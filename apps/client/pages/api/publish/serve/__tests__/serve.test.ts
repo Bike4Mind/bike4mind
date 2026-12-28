@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { JSDOM } from 'jsdom';
 import { ANNOTATION_ANCHOR_TEXT_MAX } from '@bike4mind/common';
+import { ANY_URL_CONNECTION_ALLOWLIST } from '@server/artifacts/connectionAllowlist';
 import { VIEWER_SANDBOX } from '@bike4mind/server-utils/services/publish/viewerSecurity';
 
 const {
@@ -309,6 +310,7 @@ describe('GET /api/publish/serve - sandboxed bundle', () => {
     expect(data).toContain(`sandbox="${VIEWER_SANDBOX} allow-same-origin"`);
     expect(data).not.toContain('allow-forms');
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     expect(csp).toContain("frame-src 'self' https://pub1.usercontent.app.bike4mind.com"); // can embed it
     // Wrapper has no inline scripts / bundle libs in Approach B -> tightened script-src.
     expect(csp).not.toContain("script-src 'unsafe-inline'");
@@ -333,6 +335,7 @@ describe('GET /api/publish/serve - sandboxed bundle', () => {
     expect(data).toContain('console.log(42)'); // bundle inlined into the srcdoc
     expect(data).not.toContain('usercontent.app.bike4mind.com'); // no cross-origin embed attempted
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     expect(csp).toContain("script-src 'unsafe-inline'"); // srcdoc inherits -> must permit bundle inline JS
     expect(data).toContain("b4m:'hash'"); // srcdoc mode carries the wrapper hash bridge
     expect(data).toContain("b4m:'fragment'"); // and the srcdoc carries the fragment-nav helper
@@ -373,6 +376,7 @@ describe('GET /api/publish/serve - sandboxed bundle', () => {
     // Fragment-nav helper knows BOTH the /uc alias it is served at and the canonical /p path.
     expect(data).toContain('"paths":["/uc/u/scope123/my-slug","/p/u/scope123/my-slug"]');
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     expect(csp).toContain("script-src 'unsafe-inline'"); // inline allowed - isolation is the origin, not stripping
     // frame-ancestors is the EXACT app wrapper host, no wildcard. Since usercontent
     // origins are nested under `.app.<domain>`, a `*.app.<domain>` source would suffix-match
@@ -535,6 +539,7 @@ describe('GET /api/publish/serve - gated-bundle loader shell', () => {
     expect(data).toContain("'raw=1'");
     // CSP permits the shell's inline bootstrap + the same-origin refresh/?raw=1 fetches.
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     expect(csp).toContain("script-src 'unsafe-inline'");
     expect(csp).toContain('connect-src https://app.bike4mind.com');
     expect(data).toContain("b4m:'hash'"); // hash bridge feeds deep links into the injected srcdoc
@@ -858,6 +863,7 @@ describe('GET /api/publish/serve - reply embedded HTML artifact (#708)', () => {
     expect(data).toContain('window.ok=1'); // author script preserved (runs in the sandbox)
     expect(data).toContain('Bill');
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     // Opaque origin even on direct nav; author inline JS allowed only inside the sandbox.
     expect(csp).toContain(`sandbox ${VIEWER_SANDBOX}`);
     expect(csp).toContain("script-src 'unsafe-inline'");
@@ -5000,6 +5006,15 @@ describe('GET /api/publish/serve - official byline', () => {
     const { html } = await serveBundle();
     expect(html).toContain('data-testid="official-byline"');
     expect(html).not.toContain('<span class="b4m-by-author">');
+  });
+
+  it('links the name and "More posts" to the feed, when the organization has one', async () => {
+    officialPage.byline = { ...ACME, feedPath: '/o/acme' };
+    const { html } = await serveBundle();
+    expect(html).toContain('<a class="b4m-by-name" href="/o/acme" target="_top">');
+    expect(html).toContain('<a class="b4m-obar-more" href="/o/acme" target="_top">More posts</a>');
+    officialPage.byline = ACME;
+    expect((await serveBundle()).html).not.toContain('More posts');
   });
 
   it('allows the logo origin, and only when there is a logo', async () => {

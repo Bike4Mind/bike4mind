@@ -20,6 +20,6 @@ describe('hosted completion credit hold wiring', () => {
       fileURLToPath(new URL('../chatCompletion/external/sseRoute.ts', import.meta.url)),
       'utf8'
     );
-    expect(source).toContain('createCompletionCreditHolds(logger, apiKeyInfo?.keyId)');
+    expect(source).toMatch(/createCompletionCreditHolds\(logger, apiKeyInfo\?\.keyId[,)]/);
   });
 });

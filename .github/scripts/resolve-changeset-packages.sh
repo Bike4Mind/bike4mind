@@ -61,9 +61,11 @@ if [ -z "$publishable" ]; then
 fi
 
 # Inputs a publishable package bundles from outside its own directory, as "<dir><TAB><package name>" lines.
-# The CLI inlines the private @bike4mind/local-models, which embeds the curated model list.
+# The CLI inlines the private @bike4mind/local-models, which embeds the curated model list, and
+# the private @bike4mind/mcp-server.
 bundled_inputs="catalog/model-hub	@bike4mind/cli
 b4m-core/local-models	@bike4mind/cli
+b4m-core/mcp-server	@bike4mind/cli
 "
 
 changed=""

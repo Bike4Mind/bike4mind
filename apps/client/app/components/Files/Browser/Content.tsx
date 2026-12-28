@@ -362,6 +362,7 @@ const FileBrowserContent = () => {
               t('file_browser.add_to_session_success', {
                 fileNames,
                 sessionName: formatSessionTitle(currentSession.name),
+                interpolation: { escapeValue: false },
               }),
               toastOptions
             );
@@ -369,7 +370,10 @@ const FileBrowserContent = () => {
         }
       );
     }
-    toast.success(t('file_browser.add_file_success', { fileNames }), toastOptions);
+    toast.success(
+      t('file_browser.add_file_success', { fileNames, interpolation: { escapeValue: false } }),
+      toastOptions
+    );
 
     setSelectedIds(new Set<string>());
     setOpen(false);

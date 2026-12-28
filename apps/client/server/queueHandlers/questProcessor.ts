@@ -72,7 +72,7 @@ import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index'
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { operationalBillingAdapters } from '@bike4mind/server-utils/billing/operationalBilling';
 import { accessibleBy } from '@casl/mongoose';
-import { IUserDocument, Permission, SPEND_FROZEN_ERROR_CODE, isSpendFrozenError } from '@bike4mind/common';
+import { IUserDocument, Permission, SPEND_FROZEN_ERROR_CODE, isSpendFrozenError, turnStopNow } from '@bike4mind/common';
 import type { ICompletionOptionTools } from '@bike4mind/llm-adapters';
 import { LLMEvents, SessionEvents } from '@bike4mind/server-utils/utils/eventBus';
 import {
@@ -105,6 +105,11 @@ import {
   checkFreeTierDailySpendCap,
   isFreeTierDailyCapError,
 } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import {
+  admitCheapLaneTurn,
+  cheapLaneProcessOption,
+  type CheapLaneAdmission,
+} from '@bike4mind/server-utils/billing/cheapLane';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { imageModerationIncidents } from '@bike4mind/server-utils/moderation/imageModerationIncidents';
@@ -247,6 +252,12 @@ export const getStaticOptions = () => {
     customMcp: functionAndConnectorToolHost('chat'),
     // Not spread from getDefaultChatCompletionOptions, so without this web chat never offers `decide`.
     decide: runDecideToolSeam,
+    // Same seam as getDefaultChatCompletionOptions: the Slack read tools on the user's own link.
+    resolveSlackAssistant: async params => {
+      const { resolveSlackAssistant } =
+        await import('@bike4mind/server-utils/integrations/slack/assistant/resolveSlackAssistant');
+      return resolveSlackAssistant(params);
+    },
     logEvent: logEvent,
     cacheRepository: cacheRepository,
     publishTelemetryAlert: publishTelemetryAlertCallback,
@@ -361,6 +372,7 @@ export async function processQuest(
     await questRepository.update({
       id: params.questId,
       status: 'stopped',
+      turnStop: turnStopNow('session_missing'),
       replies: ['Session not found. Please create a new session or refresh the page.'],
     });
 
@@ -377,6 +389,8 @@ export async function processQuest(
   );
 
   let user: typeof storedUser;
+  // Recheck the current policy against the door's admission. Legacy and internal turns keep ordinary caps.
+  let cheapLane: CheapLaneAdmission | undefined;
   try {
     // Every quest-creating surface (web app, public chat API, Slack, voice proxy) lands here, so this
     // is the cap's backstop. A capped turn is the user's limit, not a processing failure: settle the
@@ -393,11 +407,29 @@ export async function processQuest(
         ),
         { db: { spendFreezes: spendFreezeRepository } }
       );
+      const previousAdmission = params.cheapLaneAdmission;
+      if (previousAdmission && previousAdmission.model === params.params.model && !params.researchMode?.enabled) {
+        cheapLane = await admitCheapLaneTurn({
+          user: storedUser,
+          request: { model: previousAdmission.model, webSession: params.authOrigin === 'session' && !params.apiKeyId },
+          billingOrganizationId: params.organizationId,
+          logger,
+          previousAdmission,
+        });
+      }
+      if (!cheapLane?.turn && params.apiKeyId && params.params.model) {
+        cheapLane = {
+          turn: { model: params.params.model, webSession: false, laneModels: [] },
+          inLane: false,
+          capped: false,
+        };
+      }
       await checkFreeTierDailySpendCap({
         user: storedUser,
         billingOrganizationId: params.organizationId,
         usageEventRepository,
         logger,
+        ...(cheapLane?.turn ? { cheapLane: cheapLane.turn } : {}),
       });
     } catch (error) {
       const frozen = isSpendFrozenError(error);
@@ -407,6 +439,7 @@ export async function processQuest(
       });
       await questRepository.settleIfUnfinished(params.questId, {
         status: 'stopped',
+        turnStop: turnStopNow('refused'),
         type: 'error',
         reply: error.message,
         replies: [error.message],
@@ -453,6 +486,7 @@ export async function processQuest(
       sessionId: params.sessionId,
       user,
       audioToolJobs: buildAudioToolJobs(),
+      ...(cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {}),
       onStatusUpdate: liveActivity.onStatusUpdate,
       ...(clientMessageSender ? { clientMessageSender } : {}),
     });

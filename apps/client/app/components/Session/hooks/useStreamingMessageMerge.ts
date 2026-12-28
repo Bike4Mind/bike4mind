@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import type { IChatCompletion } from '@client/app/hooks/useSubscribeChatCompletion';
-import { isTerminalQuestStatus, terminalQuests } from '@client/app/hooks/chatCompletionState';
+import { adoptRunningQuest, isTerminalQuestStatus, terminalQuests } from '@client/app/hooks/chatCompletionState';
 import { checkQuestTimeout } from '@client/app/utils/sessionsAPICalls';
 import { updateAllQueryData } from '@client/app/utils/react-query';
 import { isOptimisticId } from '@client/app/utils/llm';
@@ -19,6 +19,7 @@ const STREAMING_RECOVERY_POLL_MS = 20_000;
 
 type UseStreamingMessageMergeParams = {
   sessionId: string;
+  viewerId: string | undefined;
   /** Flattened + de-duplicated quests from the paginated React Query cache. */
   flattenQuests: IChatHistoryItem[];
   chatCompletion: IChatCompletion;
@@ -46,6 +47,7 @@ type UseStreamingMessageMergeReturn = {
  */
 export function useStreamingMessageMerge({
   sessionId,
+  viewerId,
   flattenQuests,
   chatCompletion,
   setChatCompletion,
@@ -87,8 +89,9 @@ export function useStreamingMessageMerge({
           : baseQuest.promptMeta;
         return {
           ...baseQuest,
-          replies: chatCompletion.quest.replies || [],
-          deepResearchState: chatCompletion.quest.deepResearchState,
+          // A quest adopted from history has no streamed content until its next frame.
+          replies: chatCompletion.quest.replies ?? baseQuest.replies ?? [],
+          deepResearchState: chatCompletion.quest.deepResearchState ?? baseQuest.deepResearchState,
           prompt: chatCompletion.quest.prompt || baseQuest.prompt,
           images: chatCompletion.quest.images || baseQuest.images,
           videos: chatCompletion.quest.videos || baseQuest.videos,
@@ -172,6 +175,15 @@ export function useStreamingMessageMerge({
 
     return () => clearTimeout(timer);
   }, [flattenQuests, chatCompletion.quest?.id, chatCompletion.completed, sessionId, queryClient]);
+
+  const newestQuest = flattenQuests[0];
+  useEffect(() => {
+    const view = { sessionId, viewerId };
+    if (adoptRunningQuest(chatCompletion, newestQuest, view) === chatCompletion) return;
+    setChatCompletion(prev => adoptRunningQuest(prev, newestQuest, view));
+    // The snapshot may be a cached one from before the reply ended.
+    queryClient.invalidateQueries({ queryKey: ['quests', 'session', sessionId] });
+  }, [chatCompletion, newestQuest, sessionId, viewerId, setChatCompletion, queryClient]);
 
   // The websocket can miss the whole stream, leaving the composer on Stop for a quest the
   // server already ended. A held quest's cache entry is written only by its own frames or a

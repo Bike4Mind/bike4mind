@@ -16,6 +16,7 @@ import {
   type ShadowDetectionAccountActivity,
   type ShadowDetectionList,
   type ShadowDetectionListQuery,
+  type ShadowDetectionNonApiUsage,
   type ShadowDetectionVerdictRequest,
 } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
@@ -60,10 +61,17 @@ export type DetectionAccountActivityRow = Omit<ShadowDetectionAccountActivity, '
   lastApiKeyUseAt: string | null;
 };
 
-export type ShadowDetectionListResponse = Omit<ShadowDetectionList, 'data' | 'caseAccounts' | 'accountActivity'> & {
+/** An account's current non-API usage as it arrives over JSON. */
+export type DetectionNonApiUsageRow = Omit<ShadowDetectionNonApiUsage, 'lastAt'> & { lastAt: string | null };
+
+export type ShadowDetectionListResponse = Omit<
+  ShadowDetectionList,
+  'data' | 'caseAccounts' | 'accountActivity' | 'nonApiUsage'
+> & {
   data: ShadowDetectionRow[];
   caseAccounts: DetectionCaseAccountRow[];
   accountActivity: DetectionAccountActivityRow[];
+  nonApiUsage: DetectionNonApiUsageRow[];
 };
 
 export function useShadowDetections(query: ShadowDetectionListQuery) {

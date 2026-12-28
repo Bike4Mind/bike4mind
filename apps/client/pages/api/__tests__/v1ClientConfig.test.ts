@@ -369,6 +369,7 @@ describe('GET /api/v1/client-config', () => {
       'transport',
     ]);
     expect(Object.keys(body.limits).sort()).toEqual([
+      'continues_without_credits',
       'credits_enforced',
       'low_credits_threshold',
       'max_upload_size_mb',

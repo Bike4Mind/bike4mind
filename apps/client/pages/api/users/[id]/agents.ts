@@ -1,4 +1,4 @@
-import { Agent } from '@bike4mind/database';
+import { Agent, User, readAccessArms } from '@bike4mind/database';
 import { baseApi } from '@server/middlewares/baseApi';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 
@@ -16,8 +16,14 @@ const handler = baseApi().get(async (req, res) => {
     throw new ForbiddenError('Not authorized to view these agents');
   }
 
+  // An admin may list for another user, so the arms use that user's groups, not the admin's.
+  const reader =
+    userId === requestingUserId
+      ? req.user!
+      : { id: userId, groups: (await User.findById(userId).select('groups'))?.groups ?? [] };
+
   const agents = await Agent.find({
-    $or: [{ userId }, { 'users.userId': userId }],
+    $or: readAccessArms(reader),
     deletedAt: { $exists: false },
   })
     .select('name description')

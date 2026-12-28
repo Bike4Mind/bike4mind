@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiKeyScope, ForbiddenError, NotFoundError } from '@bike4mind/common';
+import { ApiKeyScope, ForbiddenError, NotFoundError, TooManyRequestsError } from '@bike4mind/common';
 
 const m = vi.hoisted(() => ({
   calls: [] as string[],
@@ -7,6 +7,8 @@ const m = vi.hoisted(() => ({
   assertSpendNotFrozen: vi.fn(),
   assertKeyMonthlySpendWithinCap: vi.fn(),
   checkFreeTierDailySpendCap: vi.fn(),
+  admitCheapLaneTurn: vi.fn(),
+  pickCheapLaneSwitchModel: vi.fn(),
   admitRequestCompletion: vi.fn(),
   getOrCreateSession: vi.fn(),
   sessionWillInjectAuthoredPrompt: vi.fn(),
@@ -24,8 +26,13 @@ vi.mock('@bike4mind/services/billing/keyMonthlySpendCap', () => ({
   assertKeyMonthlySpendWithinCap: m.assertKeyMonthlySpendWithinCap,
 }));
 vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({ keySpendMeterDb: {} }));
+vi.mock('@bike4mind/server-utils/billing/cheapLane', () => ({
+  admitCheapLaneTurn: m.admitCheapLaneTurn,
+  pickCheapLaneSwitchModel: m.pickCheapLaneSwitchModel,
+}));
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
   checkFreeTierDailySpendCap: m.checkFreeTierDailySpendCap,
+  isFreeTierDailyCapError: (error: unknown) => error instanceof TooManyRequestsError,
 }));
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({
   NO_COMPLETION_QUOTA: { release: () => Promise.resolve() },
@@ -79,6 +86,8 @@ const record = (name: string) => () => {
 beforeEach(() => {
   vi.clearAllMocks();
   m.calls = [];
+  m.admitCheapLaneTurn.mockReset();
+  m.admitCheapLaneTurn.mockResolvedValue({ turn: undefined, inLane: false, capped: false });
   m.assertAiAccessAllowed.mockImplementation(record('aiAccess'));
   m.assertSpendNotFrozen.mockImplementation(async () => record('spendFreeze')());
   m.assertKeyMonthlySpendWithinCap.mockImplementation(async () => record('keyMonthlyCap')());
@@ -115,6 +124,120 @@ describe('runSessionTurnGates', () => {
     expect(m.calls.slice(1, 4)).toEqual(['spendFreeze', 'keyMonthlyCap', 'dailyCap']);
     expect(m.calls.at(-1)).toBe('admit');
     expect(m.assertKeyMonthlySpendWithinCap).toHaveBeenCalledWith('key-1', {});
+  });
+
+  it.each([
+    ['session', jwtCaller, true],
+    ['API key', keyCaller([]), false],
+  ] as const)('uses the authenticated %s context for lane admission', async (_auth, caller, webSession) => {
+    const model = 'fixture-cheap';
+    const turn = webSession ? { model, webSession, laneModels: [model] } : undefined;
+    const admission = { turn, inLane: webSession, capped: webSession };
+    const onCheapLane = vi.fn();
+    m.admitCheapLaneTurn.mockResolvedValue(admission);
+
+    await runSessionTurnGates({ caller, model, billingOrganizationId: null, responseHeaders: headers(), onCheapLane });
+
+    expect(m.admitCheapLaneTurn).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ user: caller.user, billingOrganizationId: null, request: { model, webSession } })
+    );
+    expect(onCheapLane).toHaveBeenCalledExactlyOnceWith(admission);
+    expect(m.checkFreeTierDailySpendCap.mock.lastCall?.[0].cheapLane).toBe(turn);
+  });
+
+  describe('model switch at the daily cap', () => {
+    const FRONTIER = 'fixture-frontier';
+    const CHEAP = 'fixture-cheap';
+    const capError = new TooManyRequestsError('cap');
+    const refused = {
+      turn: { model: FRONTIER, webSession: true, laneModels: [CHEAP] },
+      inLane: false,
+      capped: false,
+    };
+    const switched = { turn: { model: CHEAP, webSession: true, laneModels: [CHEAP] }, inLane: true, capped: true };
+    const onCheapLane = vi.fn();
+    const onModelSwitch = vi.fn();
+    const run = (caller = jwtCaller, optIn = true) =>
+      runSessionTurnGates({
+        caller,
+        model: FRONTIER,
+        billingOrganizationId: null,
+        responseHeaders: headers(),
+        onCheapLane,
+        ...(optIn ? { onModelSwitch } : {}),
+      });
+
+    beforeEach(() => {
+      m.admitCheapLaneTurn.mockResolvedValueOnce(refused).mockResolvedValueOnce(switched);
+      m.checkFreeTierDailySpendCap.mockReset();
+      m.checkFreeTierDailySpendCap.mockRejectedValueOnce(capError).mockResolvedValue(undefined);
+      m.pickCheapLaneSwitchModel.mockReset();
+      m.pickCheapLaneSwitchModel.mockResolvedValue(CHEAP);
+    });
+
+    it('moves a web turn to the lane model and checks the lane ceiling', async () => {
+      await run();
+      expect(m.admitCheapLaneTurn.mock.lastCall?.[0].request).toEqual({ model: CHEAP, webSession: true });
+      expect(m.checkFreeTierDailySpendCap.mock.lastCall?.[0].cheapLane).toBe(switched.turn);
+      expect(onCheapLane).toHaveBeenLastCalledWith(switched);
+      expect(onModelSwitch).toHaveBeenCalledExactlyOnceWith({ from: FRONTIER, to: CHEAP, reason: 'daily_limit' });
+    });
+
+    it('moves an out-of-credits turn before the daily cap is asked about the original model', async () => {
+      m.admitCheapLaneTurn.mockReset();
+      m.admitCheapLaneTurn
+        .mockResolvedValueOnce({ ...refused, outOfCredits: true })
+        .mockResolvedValueOnce({ ...switched, outOfCredits: true });
+      m.checkFreeTierDailySpendCap.mockReset();
+      m.checkFreeTierDailySpendCap.mockResolvedValue(undefined);
+      await run();
+      expect(m.checkFreeTierDailySpendCap).toHaveBeenCalledTimes(1);
+      expect(m.checkFreeTierDailySpendCap.mock.lastCall?.[0].cheapLane).toBe(switched.turn);
+      expect(onModelSwitch).toHaveBeenCalledExactlyOnceWith({ from: FRONTIER, to: CHEAP, reason: 'out_of_credits' });
+    });
+
+    it('does not move an out-of-credits turn for a caller that did not opt in', async () => {
+      m.admitCheapLaneTurn.mockReset();
+      m.admitCheapLaneTurn.mockResolvedValueOnce({ ...refused, outOfCredits: true });
+      m.checkFreeTierDailySpendCap.mockReset();
+      m.checkFreeTierDailySpendCap.mockResolvedValue(undefined);
+      await run(jwtCaller, false);
+      expect(m.pickCheapLaneSwitchModel).not.toHaveBeenCalled();
+      expect(m.admitCheapLaneTurn).toHaveBeenCalledTimes(1);
+    });
+
+    it('never moves a request made with an API key', async () => {
+      await expect(run(keyCaller([]))).rejects.toBe(capError);
+      expect(m.pickCheapLaneSwitchModel).not.toHaveBeenCalled();
+      expect(onModelSwitch).not.toHaveBeenCalled();
+    });
+
+    it('keeps the refusal for a caller that did not opt in', async () => {
+      await expect(run(jwtCaller, false)).rejects.toBe(capError);
+      expect(m.pickCheapLaneSwitchModel).not.toHaveBeenCalled();
+    });
+
+    it('keeps the refusal when no lane model is open to the account', async () => {
+      m.pickCheapLaneSwitchModel.mockResolvedValue(undefined);
+      await expect(run()).rejects.toBe(capError);
+      expect(onModelSwitch).not.toHaveBeenCalled();
+    });
+
+    it('answers with the lane refusal once the lane ceiling is reached too', async () => {
+      const laneError = new TooManyRequestsError('lane cap');
+      m.checkFreeTierDailySpendCap.mockReset();
+      m.checkFreeTierDailySpendCap.mockRejectedValueOnce(capError).mockRejectedValueOnce(laneError);
+      await expect(run()).rejects.toBe(laneError);
+      expect(onModelSwitch).not.toHaveBeenCalled();
+    });
+
+    it('does not switch on any other error', async () => {
+      const other = new ForbiddenError('no');
+      m.checkFreeTierDailySpendCap.mockReset();
+      m.checkFreeTierDailySpendCap.mockRejectedValueOnce(other);
+      await expect(run()).rejects.toBe(other);
+      expect(m.pickCheapLaneSwitchModel).not.toHaveBeenCalled();
+    });
   });
 
   it('skips the key monthly cap unless asked', async () => {

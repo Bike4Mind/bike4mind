@@ -42,6 +42,7 @@ const EXPECTED_GATES: Record<string, string> = {
   'generate-presigned-urls-batch.ts': 'FILES_WRITE_SCOPES',
   'generate-smart-name.ts': 'FILES_WRITE_SCOPES',
   'reprocess.ts': 'FILES_WRITE_SCOPES',
+  'retry-vectorize.ts': 'FILES_WRITE_SCOPES',
   'tags/[id].ts': 'FILES_WRITE_SCOPES',
   'tags/toggle.ts': 'FILES_WRITE_SCOPES',
   '[id]/index.ts': 'FILES_READ_OR_WRITE_OR_GENERATE_SCOPES',

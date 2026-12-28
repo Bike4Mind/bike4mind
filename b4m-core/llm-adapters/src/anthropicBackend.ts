@@ -50,6 +50,7 @@ import {
   ICompletionOptions,
   replaceLastToolResultObservationCanonical,
   getLatestToolCallIdCanonical,
+  type TurnStreamEventKind,
 } from './backend';
 import { Logger } from '@bike4mind/observability';
 import { normalizeProviderCredential, type ProviderCredentialSpec } from './providerAuth';
@@ -256,6 +257,13 @@ function readToolDuration(error: unknown): number | undefined {
   if (!error || typeof error !== 'object') return undefined;
   return toolDurationsByError.get(error);
 }
+
+const streamEventKind = (event: RawMessageStreamEvent): TurnStreamEventKind => {
+  if (event.type !== 'content_block_start') return 'event';
+  const { type } = event.content_block;
+  if (type === 'thinking' || type === 'redacted_thinking') return 'thinking';
+  return type === 'tool_use' || type === 'server_tool_use' ? 'tool_call' : 'event';
+};
 
 export class AnthropicBackend implements ICompletionBackend {
   private _api: Anthropic;
@@ -1875,12 +1883,25 @@ export class AnthropicBackend implements ICompletionBackend {
                 }, timeoutMs);
               };
 
+              // The caller found the stream dead before the timer was due. `keepalive` stays false:
+              // the model was not still generating, so a same-model retry is worth it.
+              const giveUpOnStream = () => {
+                isIdleTimeout = true;
+                idleTimeoutMsForError = Math.round((Date.now() - lastEventAt) / 1000) * 1000;
+                idleTimeoutKind = eventCount === 0 ? 'first_event' : 'stream_idle';
+                idleTimeoutKeepalive = false;
+                (stream as { controller?: AbortController }).controller?.abort?.();
+              };
+              const giveUpSignal = options._internal?.giveUpOnStreamSignal;
+              giveUpSignal?.addEventListener('abort', giveUpOnStream, { once: true });
+
               // Start initial timeout. Raw body bytes also count as activity, so the keepalive pings
               // a silently thinking model sends hold the timer off, up to the silence ceiling.
               resetIdleTimer();
               onStreamBytes = () => {
                 lastByteAt = Date.now();
                 resetIdleTimer();
+                options._internal?.turnTelemetry?.onStreamEvent?.('bytes');
               };
 
               try {
@@ -1892,6 +1913,7 @@ export class AnthropicBackend implements ICompletionBackend {
                   lastEventAt = Date.now();
                   lastByteAt = lastEventAt;
                   resetIdleTimer();
+                  options._internal?.turnTelemetry?.onStreamEvent?.(streamEventKind(event));
                   const streamedText: string[] = [];
                   if (event.type === 'content_block_start') {
                     if ('content_block' in event && event.content_block.type === 'thinking') {
@@ -2122,6 +2144,7 @@ export class AnthropicBackend implements ICompletionBackend {
                 // first: a chunk the body pipe already read could otherwise re-arm it.
                 onStreamBytes = () => {};
                 if (idleTimer) clearTimeout(idleTimer);
+                giveUpSignal?.removeEventListener('abort', giveUpOnStream);
                 modelDoneAt = Date.now();
               }
 

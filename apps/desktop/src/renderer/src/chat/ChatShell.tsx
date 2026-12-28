@@ -32,6 +32,7 @@ import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import type { AttentionOpenEvent } from '@shared/attention';
 import type { AuthState } from '@shared/auth';
+import type { TownTarget } from '@shared/town';
 import { DEFAULT_PROMPT_CACHE_TTL, type PromptCacheTtl } from '@bike4mind/common';
 import type {
   ChatArtifact,
@@ -92,10 +93,11 @@ import {
 import { ApprovalModePill } from './ApprovalModePill';
 import { Composer } from './Composer';
 import { LoopHeaderControls, useLoop } from './LoopBar';
-import { CustomizeScreen, useCustomizeAttention } from './CustomizePanel';
+import { CustomizeScreen, useCustomizeAttention, type CustomizeTab } from './CustomizePanel';
 import { agentsBoard } from './rail/agentsBoard';
 import { PlaceRail, type RailAccountContext } from './rail/PlaceRail';
 import {
+  isOptionalPlace,
   isSessionPlace,
   placeHasSidebar,
   readPlaceMemory,
@@ -106,16 +108,20 @@ import {
 } from './rail/places';
 import { STUDIO_STARTING, useStudioSession } from './rail/studioSession';
 import { usePlaceShortcuts } from './rail/shortcuts';
+import { useOptionalPlaceAvailability } from './rail/useOptionalPlaceAvailability';
+import { townArtifacts, townChats, townSessions, townTargetOf, townUser } from './town/townSessions';
+import type { TownFocus } from './town/TownFrame';
+import { useTownArtifacts } from './town/useTownArtifacts';
+import { useTownMounted } from './town/useTownMounted';
 import type { LibraryView } from './rail/LibraryPlace';
 import { dismissFilesIntro, filesIntroVisible, initFilesIntro, recordFilesVisit } from './files/filesIntro';
 import { useFileUploads } from './files/useFileUploads';
-import { useBobAvailability } from './bob/useBobAvailability';
 import { readSidebarWidth } from './sidebarWidth';
 import type { ModelsInUse } from '../models/InstalledTab';
 import type { ComposerFill } from './composerInput';
 import { ComposerOllamaNotice } from '../models/OllamaNotRunning';
 import { useModelServers } from '../models/useModelHub';
-import { ConversationIcon, PanelRightIcon, StatsIcon, TemporaryChatIcon } from './icons';
+import { ConversationIcon, PanelRightIcon, ShareIcon, StatsIcon, TemporaryChatIcon } from './icons';
 import { SessionOverflowMenu } from './SessionOverflowMenu';
 import { useSessionCopy } from './useSessionCopy';
 import { PresenterPendingNotice } from './PresenterPendingNotice';
@@ -142,6 +148,7 @@ import { modelSwitchCredits } from './modelSwitchCost';
 import { ReasoningEffortPicker } from './ReasoningEffortPicker';
 import { GenerationSettingsPicker } from './GenerationSettingsPicker';
 import { PromptCacheTtlPicker } from './PromptCacheTtlPicker';
+import { LocalContextPicker } from './LocalContextPicker';
 import { TuneTray } from './TuneTray';
 import { CacheExpiryNote } from './CacheExpiryNote';
 import { ContextRing } from './ContextRing';
@@ -153,6 +160,8 @@ import { useWorkspaceChanges } from './useWorkspaceChanges';
 import { openInSessionBrowser } from './prLinks';
 import { usePrSummaries, usePullRequest } from './usePullRequest';
 import { SessionList, type SidebarWebProjects } from './SessionList';
+import { ShareChatDialog } from './ShareChatDialog';
+import { showsHeaderShare } from '@shared/chatShare';
 import { isUntouchedImport, nestedSessionsOf, projectForGroup, projectKeyOf } from './grouping';
 import { useImportedInline } from './importedInline';
 import {
@@ -174,6 +183,7 @@ import { pendingDecisionOf } from '@shared/orchestration';
 import { useSpawnSuggestions } from './useSpawnSuggestions';
 import { TurnDot, turnState } from './TurnDot';
 import { TurnStatus } from './TurnStatus';
+import { UpgradeNoticeButton } from './UpgradeNoticeButton';
 import { workspacePhrase } from './workspaceProgress';
 import { CompactPill, type CompactPillAction } from './CompactPill';
 import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
@@ -259,6 +269,7 @@ const ArtifactsMain = lazyPanel(() => import('./rail/ArtifactsPlace').then(m => 
 const AgentsPlace = lazyPanel(() => import('./rail/AgentsPlace').then(m => m.AgentsPlace));
 const FilesPlace = lazyPanel(() => import('./files/FilesPlace').then(m => m.FilesPlace));
 const BobMain = lazyPanel(() => import('./bob/BobPlace').then(m => m.BobMain));
+const TownPlace = lazyPanel(() => import('./town/TownPlace').then(m => m.TownPlace));
 const TerminalPanel = lazyPanel(() => import('./TerminalPanel').then(m => m.TerminalPanel));
 const StudioPane = lazyPanel(() => import('./studio/StudioPane').then(m => m.StudioPane));
 const SimulatorPane = lazyPanel(() => import('./SimulatorPane').then(m => m.SimulatorPane));
@@ -368,8 +379,6 @@ type IntroPhase = 'off' | 'playing' | 'shown';
 /** Key of the Add folder alert for a failure before any chat existed. */
 const NO_CHAT = '';
 
-const BOB_PLACES: readonly Place[] = ['bob'];
-
 /** An Add folder failure, or the warning that came back from a share into a chat that was not open. */
 interface AddFolderAlert {
   text: string;
@@ -417,10 +426,14 @@ export function ChatShell({
     })
   );
   const remembered = launch.session;
-  // The session to restore and the open one are fetched even when no loaded page holds them.
+  const [townFocus, setTownFocus] = useState<
+    (TownFocus & { account: string; artifact?: ChatArtifactSummary; answered?: true }) | null
+  >(null);
+  const townFocusId = townFocus && townFocus.target.type !== 'artifact' ? townFocus.target.id : null;
+  // The session to restore, the open one and the one shown in the Town are fetched even when no loaded page holds them.
   const keepIds = useMemo(
-    () => [remembered?.id, isSessionDraft(activeId) ? null : activeId].filter((id): id is string => !!id),
-    [remembered, activeId]
+    () => [remembered?.id, isSessionDraft(activeId) ? null : activeId, townFocusId].filter((id): id is string => !!id),
+    [remembered, activeId, townFocusId]
   );
   const {
     sessions,
@@ -595,6 +608,10 @@ export function ChatShell({
   // hosted models; this machine's local engine is not one it can run.
   // A chat synced with the web sends its turns to the server, so it offers the server's list instead.
   const linkedWebChat = !!conversation.session && isLinkedWebSession(conversation.session);
+  const shareableHere = showsHeaderShare(capabilities.desktopChat, conversation.session?.importOrigin);
+  const [shareOpen, setShareOpen] = useState(false);
+  // A chat switch behind the dialog (a keyboard shortcut) must not carry one chat's link to another.
+  useEffect(() => setShareOpen(false), [activeId]);
   const [importState] = useClaudeImport();
   const webSyncOn = !!importState?.signedIn && importState.web.settings.enabled;
   const projectsOn = webSyncOn && mode === 'chat';
@@ -714,11 +731,24 @@ export function ChatShell({
   const studioAccountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
   const fileUploads = useFileUploads(window.b4m.accountFiles, studioAccountKey, inLibrary);
   const startFileUploads = fileUploads.start;
-  const bobAvailability = useBobAvailability(window.b4m.bob, studioAccountKey);
+  const bobAvailability = useOptionalPlaceAvailability(window.b4m.bob, studioAccountKey);
+  const townSignedIn = auth?.status === 'signed-in' && auth.busy === 'idle' && !auth.reauthRequired;
+  const townAvailability = useOptionalPlaceAvailability(
+    townSignedIn ? window.b4m.town : undefined,
+    `${studioAccountKey}:${townSignedIn}`
+  );
+  const optionalPlaces = useMemo(() => {
+    const offered: Place[] = [];
+    if (bobAvailability === 'available') offered.push('bob');
+    if (townAvailability === 'available') offered.push('town');
+    return offered;
+  }, [bobAvailability, townAvailability]);
   const inBob = place === 'bob' && bobAvailability === 'available';
+  const inTown = place === 'town' && townAvailability === 'available';
+  const placeAvailability = place === 'bob' ? bobAvailability : place === 'town' ? townAvailability : 'available';
   useEffect(() => {
-    if (place === 'bob' && bobAvailability !== null && bobAvailability !== 'available') setPlace(mode);
-  }, [place, bobAvailability, mode]);
+    if (placeAvailability !== null && placeAvailability !== 'available') setPlace(mode);
+  }, [placeAvailability, mode]);
   // The Studio place saves into its own session; the pane beside a conversation saves into that one.
   const studioSession = useStudioSession({
     active: inStudio,
@@ -1519,6 +1549,76 @@ export function ChatShell({
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const rosterIds = useMemo(() => descendantIds(sessions, activeId), [sessions, activeId]);
   const viewerVisible = screen === 'conversation' && orchestrating && activeId !== null;
+  const townOnScreen = inTown && screen === 'conversation';
+  const townMounted = useTownMounted(townOnScreen);
+  const [townMissing, setTownMissing] = useState(false);
+  const townFocusCount = useRef(0);
+  const showInTown = useCallback(
+    (target: TownTarget, artifact?: ChatArtifactSummary) => {
+      townFocusCount.current += 1;
+      setTownFocus({ id: String(townFocusCount.current), target, artifact, account: studioAccountKey });
+      setTownMissing(false);
+      setScreen('conversation');
+      setPlace('town');
+    },
+    [studioAccountKey]
+  );
+  const showArtifactInTown = useCallback(
+    (summary: ChatArtifactSummary) => showInTown({ type: 'artifact', id: summary.id }, summary),
+    [showInTown]
+  );
+  const offerTown = townSignedIn && townAvailability === 'available';
+  const openTownTarget = conversation.session ? townTargetOf(conversation.session) : null;
+  const onTownFocused = useCallback((found: boolean) => {
+    setTownFocus(current => current && { ...current, answered: true });
+    setTownMissing(!found);
+  }, []);
+  // Coming back later is not asking for it again.
+  useEffect(() => {
+    if (townOnScreen) return;
+    setTownFocus(null);
+    setTownMissing(false);
+  }, [townOnScreen]);
+  const shownInTown = townFocus?.account === studioAccountKey ? townFocus : null;
+  const shownInTownId = shownInTown?.target.id;
+  const townRoster = useMemo(
+    () =>
+      townMounted ? townSessions(sessions, statuses, backgroundJobs, orchestratorPrefs.presenter, shownInTownId) : [],
+    [townMounted, sessions, statuses, backgroundJobs, orchestratorPrefs.presenter, shownInTownId]
+  );
+  const townChatList = useMemo(
+    () => (townMounted ? townChats(sessions, orchestratorPrefs.presenter, shownInTownId) : []),
+    [townMounted, sessions, orchestratorPrefs.presenter, shownInTownId]
+  );
+  const townLibrary = useTownArtifacts(
+    auth?.status === 'signed-in' && !auth.reauthRequired ? studioAccountKey : null,
+    townOnScreen,
+    window.b4m.chat
+  );
+  const artifactInTown = shownInTown?.artifact;
+  const townArtifactList = useMemo(
+    () => (townMounted ? townArtifacts(townLibrary, sessions, orchestratorPrefs.presenter, artifactInTown) : []),
+    [townMounted, townLibrary, sessions, orchestratorPrefs.presenter, artifactInTown]
+  );
+  const [artifactRequest, setArtifactRequest] = useState<{ account: string; summary: ChatArtifactSummary } | null>(
+    null
+  );
+  const clearArtifactRequest = useCallback(() => setArtifactRequest(null), []);
+  const openTownArtifact = (artifactId: string) => {
+    const summary = [...townLibrary, ...(artifactInTown ? [artifactInTown] : [])].find(({ id }) => id === artifactId);
+    if (!summary) return;
+    setArtifactRequest({ account: studioAccountKey, summary });
+    selectPlace('artifacts');
+  };
+  const [customizeTab, setCustomizeTab] = useState<CustomizeTab>('skills');
+  /** The Town asked for this visit to Customize, so connecting there leads back to it. */
+  const [customizeForTown, setCustomizeForTown] = useState(false);
+  const openCustomize = (tab: CustomizeTab = 'skills', forTown = false) => {
+    setCustomizeTab(tab);
+    setCustomizeForTown(forTown);
+    setScreen('customize');
+  };
+  const townAccount = useMemo(() => townUser(auth?.user), [auth?.user]);
   const selectionHost = viewerVisible ? activeId : null;
   const [previousSelectionHost, setPreviousSelectionHost] = useState(selectionHost);
   if (selectionHost !== previousSelectionHost) {
@@ -1983,7 +2083,7 @@ export function ChatShell({
   );
   usePlaceShortcuts({
     onPlace: next => {
-      if (next !== 'bob' || bobAvailability === 'available') selectPlace(next);
+      if (!isOptionalPlace(next) || optionalPlaces.includes(next)) selectPlace(next);
     },
     onToggleSidebar: () => setCollapsed(current => !current),
   });
@@ -2684,6 +2784,20 @@ export function ChatShell({
           />
         </Suspense>
       )}
+      {townMissing && (
+        <Snackbar
+          open
+          role="status"
+          variant="soft"
+          color="neutral"
+          autoHideDuration={4000}
+          onClose={() => setTownMissing(false)}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          data-testid="town-missing-notice"
+        >
+          Not in the Town yet
+        </Snackbar>
+      )}
       {deletingCount > 0 && !deleteFailure && (
         <Snackbar
           open
@@ -2768,7 +2882,7 @@ export function ChatShell({
           onSelect={selectPlaceFromRail}
           needsYou={needsYou}
           filesIntro={filesIntroVisible(filesIntro)}
-          optionalPlaces={bobAvailability === 'available' ? BOB_PLACES : undefined}
+          optionalPlaces={optionalPlaces}
           account={account?.({
             status: (
               <TurnDot
@@ -2777,7 +2891,7 @@ export function ChatShell({
             ),
             spentAt: conversation.settledTurns,
             customizeAttention,
-            onOpenCustomize: () => setScreen('customize'),
+            onOpenCustomize: () => openCustomize(),
             onOpenModels: () => setScreen('models'),
           })}
         />
@@ -2797,7 +2911,7 @@ export function ChatShell({
               />
             </Suspense>
           )
-        ) : inAgents || inBob ? null : (
+        ) : inAgents || inBob || inTown ? null : (
           <SessionList
             webProjects={sidebarProjects}
             revealRequest={projectReveal}
@@ -2831,6 +2945,7 @@ export function ChatShell({
             onRename={(session, title) => void rename(session, title)}
             onExport={(session, format) => void sessionCopy.exportSession(session, format)}
             onCopySession={(session, kind) => void sessionCopy.copy(session, kind)}
+            onShowInTown={offerTown ? target => showInTown(target) : undefined}
             renameError={renameError}
             onDismissRenameError={clearRenameError}
             userSections={userSections}
@@ -2859,6 +2974,29 @@ export function ChatShell({
       </Box>
 
       {screen !== 'conversation' && updateNotice}
+      {/* Hidden rather than unmounted for a while after leaving, so coming back does not reload the page. */}
+      {townMounted && townSignedIn && townAvailability === 'available' && (
+        <Box
+          key={`town:${studioAccountKey}`}
+          sx={{ display: townOnScreen ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }}
+        >
+          <Suspense fallback={placeFallback}>
+            <TownPlace
+              api={window.b4m.town}
+              user={townAccount}
+              sessions={townRoster}
+              chats={townChatList}
+              artifacts={townArtifactList}
+              active={townOnScreen}
+              onOpenSession={selectSessionInSurface}
+              onOpenArtifact={openTownArtifact}
+              onOpenConnectors={() => openCustomize('connectors', true)}
+              focus={shownInTown && !shownInTown.answered ? shownInTown : null}
+              onFocused={onTownFocused}
+            />
+          </Suspense>
+        </Box>
+      )}
       {screen === 'mission-control' ? (
         <Suspense fallback={placeFallback}>
           <MissionControl
@@ -2889,11 +3027,13 @@ export function ChatShell({
         </Suspense>
       ) : screen === 'skill-market' ? (
         <Suspense fallback={placeFallback}>
-          <SkillMarketPanel initial={marketListing} onClose={() => setScreen('customize')} />
+          <SkillMarketPanel initial={marketListing} onClose={() => openCustomize()} />
         </Suspense>
       ) : screen === 'customize' ? (
         <CustomizeScreen
           sessionId={activeId}
+          initialTab={customizeTab}
+          onConnected={customizeForTown && inTown ? () => setScreen('conversation') : undefined}
           onClose={() => setScreen('conversation')}
           onOpenSkillMarket={openSkillMarket}
         />
@@ -2938,6 +3078,9 @@ export function ChatShell({
             reload={artifactsReload}
             onRefresh={() => setArtifactsReload(current => current + 1)}
             onOpenInChat={openArtifactInChat}
+            openRequest={artifactRequest?.account === studioAccountKey ? artifactRequest.summary : null}
+            onOpened={clearArtifactRequest}
+            onShowInTown={offerTown ? showArtifactInTown : undefined}
           />
         </Suspense>
       ) : inAgents ? (
@@ -2974,7 +3117,7 @@ export function ChatShell({
             onOpenStudio={() => selectPlace('studio')}
           />
         </Suspense>
-      ) : inBob ? (
+      ) : inTown ? null : inBob ? (
         <Suspense fallback={placeFallback}>
           <BobMain api={window.b4m.bob} accountKey={studioAccountKey} />
         </Suspense>
@@ -3067,6 +3210,33 @@ export function ChatShell({
                     },
                   }}
                 >
+                  {shareableHere && (
+                    <Tooltip size="sm" variant="soft" placement="bottom-end" title="Share">
+                      <IconButton
+                        size="sm"
+                        variant={shareOpen ? 'soft' : 'plain'}
+                        color="neutral"
+                        aria-label="Share"
+                        aria-haspopup="dialog"
+                        aria-expanded={shareOpen}
+                        onClick={() => setShareOpen(true)}
+                        data-testid="chat-share-btn"
+                      >
+                        <ShareIcon />
+                      </IconButton>
+                    </Tooltip>
+                  )}
+                  {shareOpen && shareableHere && conversation.session && (
+                    <ShareChatDialog
+                      key={conversation.session.id}
+                      session={{
+                        id: conversation.session.id,
+                        title: activeSummary?.title ?? conversation.session.title,
+                        importOrigin: conversation.session.importOrigin,
+                      }}
+                      onClose={() => setShareOpen(false)}
+                    />
+                  )}
                   {blankChatId && draftActive && draftSession?.mode === 'chat' && (
                     <Tooltip
                       size="sm"
@@ -3155,6 +3325,7 @@ export function ChatShell({
                   </Tooltip>
                   {persistedId && conversation.session?.id === persistedId && (
                     <SessionOverflowMenu
+                      onShowInTown={openTownTarget && offerTown ? () => showInTown(openTownTarget) : undefined}
                       onExport={
                         capabilities.desktopChat
                           ? format =>
@@ -3418,6 +3589,7 @@ export function ChatShell({
                     variant="soft"
                     sx={{ cursor: 'pointer', whiteSpace: 'pre-line' }}
                     onClick={conversation.dismissNotice}
+                    endDecorator={conversation.noticeOffersUpgrade ? <UpgradeNoticeButton /> : undefined}
                     data-testid="chat-notice"
                   >
                     {conversation.notice}
@@ -3705,6 +3877,9 @@ export function ChatShell({
                             compact={compact}
                             onSelect={ttl => void conversation.setPromptCacheTtl(ttl)}
                           />
+                          {capabilities.models && !linkedWebChat && !chatSettingsLocked && (
+                            <LocalContextPicker modelId={conversation.session?.model ?? null} compact={compact} />
+                          )}
                         </>
                       )}
                     </TuneTray>

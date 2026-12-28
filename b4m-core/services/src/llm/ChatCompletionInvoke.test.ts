@@ -244,7 +244,9 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       const [updated, options] = mockDb.quests.update.mock.calls[0];
       expect(updated).toEqual(expect.objectContaining({ id: 'quest-1', status: 'running' }));
       expect(updated).not.toHaveProperty('signupActivity');
-      expect(options).toEqual({ unset: ['errorCode', 'turnTiming', 'questMasterPlanId'] });
+      expect(options).toEqual({
+        unset: ['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'retryRequestedAt', 'questMasterPlanId'],
+      });
     }
   );
 
@@ -279,7 +281,17 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
   it('resets the data lake save count when the retried prompt was edited', async () => {
     const [updated, options] = await retryQuestWithLakeSaves(`${body.message} (before edit)`);
     expect(updated).not.toHaveProperty('lakeSaveCount');
-    expect(options).toEqual({ unset: ['errorCode', 'turnTiming', 'questMasterPlanId', 'lakeSaveCount'] });
+    expect(options).toEqual({
+      unset: [
+        'errorCode',
+        'turnTiming',
+        'turnStop',
+        'turnDiagnostics',
+        'retryRequestedAt',
+        'questMasterPlanId',
+        'lakeSaveCount',
+      ],
+    });
   });
 
   it('clears a legacy plan id when a turn written by the retired plan feature is retried', async () => {
@@ -306,7 +318,14 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
     expect(quest?.questMasterPlanId).toBeUndefined();
     const [updated, options] = mockDb.quests.update.mock.calls[0];
     expect(updated).toHaveProperty('questMasterReply', null);
-    expect(options.unset).toEqual(['errorCode', 'turnTiming', 'questMasterPlanId']);
+    expect(options.unset).toEqual([
+      'errorCode',
+      'turnTiming',
+      'turnStop',
+      'turnDiagnostics',
+      'retryRequestedAt',
+      'questMasterPlanId',
+    ]);
   });
 
   // Same boundary: a workflow-style caller's integration isolation would silently lapse on the

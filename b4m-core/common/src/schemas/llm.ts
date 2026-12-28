@@ -54,6 +54,12 @@ export const b4mLLMTools = z.enum([
   // Typed decision checks (predicate/choice/score) - the same normalized answers and billing as
   // POST /api/v1/decisions, without spending a full generation turn
   'decide',
+  // Slack read tools on the user's own Slack user token, offered while their Slack link is connected
+  // (SLACK_ASSISTANT_READ_TOOL_NAMES in ../slack/assistantTools.ts)
+  'search_messages',
+  'read_message',
+  'read_thread',
+  'find_user',
   // Saving assistant-generated content into a data lake the caller can write to
   'list_my_data_lakes',
   'create_data_lake',

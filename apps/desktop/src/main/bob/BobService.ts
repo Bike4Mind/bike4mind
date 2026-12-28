@@ -361,6 +361,11 @@ export class BobService {
     const session = this.deps.reportSession();
     if (!session) return SIGNED_OUT;
     try {
+      const { you, them } = await session.client.getComparison(comparisonId.data);
+      if (!session.isCurrent()) return SESSION_CHANGED;
+      if (you?.signedIn === true || them?.signedIn === true) {
+        return { ok: false, kind: 'refused', error: 'Comparisons with signed-in reads cannot be shared.' };
+      }
       const copy = await session.client.publishComparison(comparisonId.data);
       if (!session.isCurrent()) return SESSION_CHANGED;
       return shareOf(session.webBase, copy.path, 'private', false);

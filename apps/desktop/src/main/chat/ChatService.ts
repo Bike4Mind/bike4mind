@@ -276,6 +276,7 @@ import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { localProductionContext } from './productions/localGeneration/localContext';
+import { sceneAuthoringFor } from './productions/localGeneration/sceneContext';
 import type { ProductionMediaForScope } from './productions/ProductionMediaStore';
 import { rendersLocalScenes } from './productions/localGeneration/keyFrameBackend';
 import { usableLocalModes } from './productions/localGeneration/registry';
@@ -289,6 +290,7 @@ import { devLog } from '../devlog/DevLogSink';
 import { CHAT_STREAM_TAG } from './devLogTag';
 import {
   DEFAULT_COMPLETIONS_PATH,
+  ModelSwitchOfferedError,
   payerOption,
   streamCompletion,
   supportsPromptCache,
@@ -429,6 +431,7 @@ import { projectName, relayHoldReason, resolveAgentName, resolveSessionRef } fro
 import { sceneNamesOf } from './agentNames';
 import { findTool, isOfferedEditTool, offeredMediaToolNames, toolsForRequest, usesApplyPatch } from './tools/registry';
 import { TurnSourceCounter, numberTurnSources } from '@shared/webSearch';
+import { slackContextFor } from './tools/slackTools';
 import { webContextFor } from './tools/webTools';
 import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
 import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimits';
@@ -490,6 +493,7 @@ import {
   type ToolDefinition,
   type ToolReporter,
   type ToolSchema,
+  type SlackContext,
   type WebContext,
   type BobContext,
 } from './tools/types';
@@ -842,6 +846,8 @@ export interface ChatServiceDeps {
   dependencies?: DependencyInstaller;
   /** A checkout kept ready per recently used project, so cutting a worktree is a switch. */
   spareWorktrees?: SpareWorktrees;
+  /** Whether the user's Slack is connected. Absent in tests; the Slack tools are then not offered. */
+  slackConnection?: { connected(): boolean };
   /** Bob for agents. Absent in tests; the Bob tools are then not offered. */
   bob?: {
     peekAvailability(): BobAvailability | undefined;
@@ -1022,6 +1028,34 @@ interface ResumedReply {
   /** The model the reply started on, which a resumed run keeps stamping it with. */
   model?: string;
   stats?: ChatReplyStats;
+}
+
+/** What a run carrying on a stored reply starts from. */
+function resumedReplyOf(message: ChatMessage): ResumedReply {
+  // A reply stored before it was stamped still says what it started on in its context snapshot.
+  const startedOn = message.model ?? message.contextSnapshot?.model;
+  const earlierStats = readReplyStats(message.stats);
+  return {
+    content: message.content,
+    // A message stored before rounds were recorded resumes as one round holding everything it
+    // said and everything it ran, which is the most the flat shape supports: the turn carries
+    // on correctly, and only the ordering of what came BEFORE stays unrecoverable.
+    rounds: message.rounds ?? [
+      {
+        text: message.content,
+        toolCallIds: (message.toolCalls ?? []).map(call => call.id),
+        ...(startedOn ? { model: startedOn } : {}),
+        ...(message.requestId ? { requestId: message.requestId } : {}),
+        ...(message.settled ? { settled: message.settled } : {}),
+      },
+    ],
+    toolCalls: message.toolCalls ?? [],
+    artifacts: message.artifacts ?? [],
+    ...(startedOn ? { model: startedOn } : {}),
+    ...(message.usage ? { usage: message.usage } : {}),
+    ...(message.contextSnapshot ? { contextSnapshot: message.contextSnapshot } : {}),
+    ...(earlierStats ? { stats: earlierStats } : {}),
+  };
 }
 
 /** One round as it is produced, before its artifact markup is parsed out of the text. */
@@ -4594,11 +4628,13 @@ export class ChatService {
           ...(localToolsAvailable ? { desktop_shell: true as const, desktop_directory: true as const } : {}),
           client_submitted_at: Date.parse(promptAt),
           ...(projectId ? { project_id: projectId } : {}),
+          composer: { allowModelSwitch: true },
         },
         event => {
           applying = applying.then(async () => {
             if (event.type === 'turn' && questId === null) {
               questId = event.quest_id;
+              if (event.model_switch) session = await this.followModelSwitch(session, event.model_switch);
               await this.deps.store.putLinkedMessage(sessionId, {
                 id: webQuestMessageId(questId, 'p'),
                 role: 'user',
@@ -4856,6 +4892,7 @@ export class ChatService {
         memory: undefined,
         skills: undefined,
         web: undefined,
+        slack: undefined,
         bob: undefined,
         patchEdits: false,
         ask: false,
@@ -5280,32 +5317,35 @@ export class ChatService {
     // Reached only from the Continue button, so whoever clicked it is there to answer a card.
     this.attendedTurns.add(sessionId);
     this.trackAttendedChildTurn(session, session.workerTask?.state.status === 'canceled');
-    // A reply stored before it was stamped still says what it started on in its context snapshot.
-    const startedOn = last.model ?? last.contextSnapshot?.model;
-    const earlierStats = readReplyStats(last.stats);
-    const replyId = this.startReply(session, api, {
-      id: last.id,
-      content: last.content,
-      // A message stored before rounds were recorded resumes as one round holding everything it
-      // said and everything it ran, which is the most the flat shape supports: the turn carries
-      // on correctly, and only the ordering of what came BEFORE stays unrecoverable.
-      rounds: last.rounds ?? [
-        {
-          text: last.content,
-          toolCallIds: (last.toolCalls ?? []).map(call => call.id),
-          ...(startedOn ? { model: startedOn } : {}),
-          ...(last.requestId ? { requestId: last.requestId } : {}),
-          ...(last.settled ? { settled: last.settled } : {}),
-        },
-      ],
-      toolCalls: last.toolCalls ?? [],
-      artifacts: last.artifacts ?? [],
-      ...(startedOn ? { model: startedOn } : {}),
-      ...(last.usage ? { usage: last.usage } : {}),
-      ...(last.contextSnapshot ? { contextSnapshot: last.contextSnapshot } : {}),
-      ...(earlierStats ? { stats: earlierStats } : {}),
-    });
+    const replyId = this.startReply(session, api, { id: last.id, ...resumedReplyOf(last) });
     return { ok: true, messageId: replyId };
+  }
+
+  /**
+   * Move a conversation to the low-cost model the server named when a credit limit ruled out its own, and say so.
+   * It stays there until the user picks another. Not remembered as a pick, so new chats keep the user's own model.
+   */
+  private async followModelSwitch(
+    session: ChatSession,
+    { to, reason }: ModelSwitchOfferedError['modelSwitch']
+  ): Promise<ChatSession> {
+    const current = await this.deps.store.get(session.id);
+    // A model picked while the request was out is kept for the next turn; this one still runs on `to`.
+    if (current?.model === session.model) {
+      const summary = await this.deps.store.setModel(session.id, to);
+      if (summary) this.emitSummary(summary);
+    }
+    const models = this.deps.models?.cached() ?? [];
+    const nameOf = (id: string) => findModelOption(models, id)?.name ?? id;
+    this.deps.logger.warn(`CHAT: ${session.model} refused (${reason}); continuing on ${to}`);
+    this.contextNotices.show(
+      session.id,
+      reason === 'out_of_credits'
+        ? `You are out of credits, so this chat continues on ${nameOf(to)}. Add credits to use ${nameOf(session.model)} again.`
+        : `You reached today's free limit for ${nameOf(session.model)}, so this chat continues on ${nameOf(to)}. The limit resets at midnight UTC.`,
+      'model-switch'
+    );
+    return { ...(current ?? session), model: to };
   }
 
   /**
@@ -6118,11 +6158,24 @@ export class ChatService {
           ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
           : undefined;
       const mediaStore = turnScope ? this.deps.productionMedia?.(turnScope) : undefined;
+      const productionClient = api && productionId ? new ProductionsClient(api) : undefined;
+      // Read per turn, so a brief or step change made in the editor reaches the next turn.
+      const directorBriefing =
+        productionClient && productionId
+          ? await loadDirectorBriefing({ client: productionClient, compositionId: productionId }, line =>
+              this.deps.logger.warn(line)
+            )
+          : undefined;
+      const authoring =
+        productionId && localSteps.length > 0
+          ? await sceneAuthoringFor(productionId, localSteps, directorBriefing, mediaStore)
+          : {};
+      const authoredScenes = !!authoring.scenes;
       const production: ProductionToolContext | undefined =
-        api && productionId
+        api && productionId && productionClient
           ? {
               compositionId: productionId,
-              client: new ProductionsClient(api),
+              client: productionClient,
               ...(localSteps.length > 0
                 ? {
                     local: localProductionContext(
@@ -6130,7 +6183,8 @@ export class ChatService {
                       directModes,
                       undefined,
                       directVoice,
-                      mediaStore ? { store: mediaStore, productionId } : undefined
+                      mediaStore ? { store: mediaStore, productionId } : undefined,
+                      authoring
                     ),
                   }
                 : {}),
@@ -6141,13 +6195,14 @@ export class ChatService {
           `DIRECT: session ${sessionId} directs a production but is signed out; no director context.`
         );
       }
-      // Read per turn, so a brief or step change made in the editor reaches the next turn.
-      const [directorBriefing, projectKit] = production
-        ? await Promise.all([
-            loadDirectorBriefing(production, line => this.deps.logger.warn(line)),
-            loadProjectKit(production.compositionId, line => this.deps.logger.warn(line), localScenes),
-          ])
-        : [undefined, undefined];
+      const projectKit = production
+        ? await loadProjectKit(
+            production.compositionId,
+            line => this.deps.logger.warn(line),
+            localScenes,
+            authoredScenes
+          )
+        : undefined;
       // Set by a paid tool the run's budget refused. The round still records every call's
       // result, then the turn stops as a completion refusal would (pauseRunForBudget).
       const budgetStop: { error?: RunBudgetExhaustedError } = {};
@@ -6159,6 +6214,7 @@ export class ChatService {
             log: line => this.deps.logger.warn(line),
           })
         : undefined;
+      const slack = api && this.deps.slackConnection?.connected() ? slackContextFor(api) : undefined;
       const bob = this.buildBobContext();
       // Started now and awaited where the tool list is built, so it overlaps the reads below.
       // Asked every turn that can generate, from a short cache: a server with no video model gets
@@ -6322,6 +6378,7 @@ export class ChatService {
               memory: !!memory,
               skills: !!skills,
               web: !!web,
+              slack: !!slack,
               bob: !!bob,
               // See ToolDefinition.interactive.
               ask,
@@ -6336,6 +6393,7 @@ export class ChatService {
               mcpServers: !!this.deps.mcp,
               pullRequest: session.mode === 'code' && !!this.deps.pullRequests,
               production: !!production,
+              scenes: authoredScenes,
             });
       const toolsFor = (granted: readonly string[]) =>
         modelOption?.supportsTools === false ? [] : filterEvaluationTools(offeredTools(granted));
@@ -6475,7 +6533,8 @@ export class ChatService {
           localSteps,
           production && toolsSupported ? getLinkedFolder(production.compositionId) : null,
           projectKit,
-          localScenes
+          localScenes,
+          authoredScenes
         );
       wire.unshift(
         deferred
@@ -6486,7 +6545,8 @@ export class ChatService {
               localSteps,
               production ? getLinkedFolder(production.compositionId) : null,
               projectKit,
-              localScenes
+              localScenes,
+              authoredScenes
             )
           : systemMessage()
       );
@@ -6817,6 +6877,33 @@ export class ChatService {
         // conversation and fail identically.
         if (failure) {
           if (failure instanceof LocalModelRemovedError) this.deps.models?.forgetLocal?.();
+          // A worker's model is its parent's decision, so its refusal is reported instead.
+          if (
+            failure instanceof ModelSwitchOfferedError &&
+            !session.workerSelection &&
+            failure.modelSwitch.to !== session.model
+          ) {
+            // The refused round holds nothing; the ones before it are kept and carried on from.
+            produced.pop();
+            const keepsWork = produced.length > 0;
+            if (keepsWork) {
+              await settleSegment();
+              segmentSettled = true;
+            }
+            if (carried) this.pendingPlanReminder.set(sessionId, carried);
+            const moved = await this.followModelSwitch(session, failure.modelSwitch);
+            const stored = keepsWork ? moved.messages.find(message => message.id === replyId) : undefined;
+            // Run again rather than resent: thinking, caching and tool format are all built for one model.
+            return await this.runReply(
+              moved,
+              replyId,
+              api,
+              controller,
+              stored ? resumedReplyOf(stored) : resume,
+              completed,
+              isLoopTurn
+            );
+          }
           if (!isContextOverflow(failure)) throw failure;
           this.deps.logger.warn(`CHAT: turn stopped, context exhausted: ${failure.message}`);
           stopReason = 'context_limit';
@@ -6895,6 +6982,7 @@ export class ChatService {
                 memory,
                 skills,
                 web,
+                slack,
                 bob,
                 patchEdits,
                 ask,
@@ -7637,6 +7725,7 @@ export class ChatService {
       memory: MemoryStore | undefined;
       skills: SkillContext | undefined;
       web: WebContext | undefined;
+      slack: SlackContext | undefined;
       bob: BobContext | undefined;
       /** Whether this turn's model edits with apply_patch rather than file_edit and file_write. */
       patchEdits: boolean;
@@ -7683,6 +7772,7 @@ export class ChatService {
       memory,
       skills,
       web,
+      slack,
       bob,
       patchEdits,
       ask,
@@ -7874,6 +7964,7 @@ export class ChatService {
           ...(memory ? { memory } : {}),
           ...(skills ? { skills } : {}),
           ...(web ? { web } : {}),
+          ...(slack ? { slack } : {}),
           ...(bob ? { bob } : {}),
           ...(this.deps.mcp ? { mcp: this.deps.mcp } : {}),
           // Not on the declaration alone: an undeclared tool still resolves by name, and in a turn
@@ -12475,6 +12566,8 @@ function isContextOverflow(error: Error): boolean {
     message.includes('context length') ||
     message.includes('context_length_exceeded') ||
     message.includes('too many tokens') ||
+    // The server's cheap-lane prompt limit (cheap_lane_prompt_too_large, b4m-core/services/src/cliCompletions.ts).
+    message.includes('low-cost models take up to') ||
     (message.includes('maximum') && message.includes('tokens')) ||
     (message.includes('prompt') && message.includes('too long'))
   );

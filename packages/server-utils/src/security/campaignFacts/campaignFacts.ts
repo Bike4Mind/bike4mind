@@ -1,4 +1,4 @@
-import { isRandomLookingTag } from '@bike4mind/common';
+import { patternPrefixes } from '../usernamePattern';
 
 /**
  * What a detection's accounts have in common beyond a device or network: usernames cut from one
@@ -33,47 +33,6 @@ export type CampaignFacts = {
   suspendedForAbuse: ReadonlySet<string>;
 };
 
-const MIN_PREFIX_LETTERS = 3;
-
-/**
- * Formats the product builds itself, where a shared shape says nothing about the person. Keep in sync
- * with createOAuthUser.ts (`base-<6 hex>` and `user-<8 hex>`; its `base 2` has a space, which never
- * matches a pattern), bulk-create-users.ts and reg-invites/migrate.ts (`user-<8 hex>`),
- * personaAccounts.ts and orgServiceAccount.ts.
- */
-const PRODUCT_USERNAME_FORMATS: readonly RegExp[] = [
-  /-[0-9a-f]{6}$/,
-  /^user-[0-9a-f]{8}$/,
-  /^persona-/,
-  /^org-service-account-/,
-];
-
-/** A whole suffix that is a number, a hex counter or a random string; never a word or a name. */
-function isGeneratedSuffix(suffix: string): boolean {
-  if (/^\d+$/.test(suffix)) return true;
-  if (/^[0-9a-f]{4,}$/.test(suffix)) {
-    // One digit in a short run also ends ordinary handles ("abe1"); a longer run needs only one.
-    return suffix.replace(/\D/g, '').length >= (suffix.length >= 6 ? 1 : 2);
-  }
-  return isRandomLookingTag(suffix);
-}
-
-/**
- * Every alphabetic prefix whose remainder is a generated suffix. Several, because a hex suffix can
- * start with letters: only the other accounts show where the shared prefix ends.
- */
-function patternPrefixes(username: string): string[] {
-  const value = username.normalize('NFC').trim().toLowerCase();
-  if (PRODUCT_USERNAME_FORMATS.some(format => format.test(value))) return [];
-  const letters = [...(/^\p{L}+/u.exec(value)?.[0] ?? '')];
-  const prefixes: string[] = [];
-  for (let length = MIN_PREFIX_LETTERS; length <= letters.length; length++) {
-    const prefix = letters.slice(0, length).join('');
-    if (isGeneratedSuffix(value.slice(prefix.length).replace(/^[._-]/, ''))) prefixes.push(prefix);
-  }
-  return prefixes;
-}
-
 /** The largest set of accounts whose usernames are one alphabetic prefix plus a generated suffix. */
 export function sharedUsernamePattern(
   accounts: readonly Pick<CampaignAccount, 'userId' | 'username'>[]
@@ -88,7 +47,8 @@ export function sharedUsernamePattern(
   return largest.size >= 2 ? largest : new Set();
 }
 
-function groupByDomain(accounts: readonly CampaignAccount[]): DomainGroup[] {
+/** Each non-public mail domain with its accounts, largest group first. */
+export function groupByDomain(accounts: readonly Pick<CampaignAccount, 'userId' | 'mailDomain'>[]): DomainGroup[] {
   const byDomain = new Map<string, Set<string>>();
   for (const { userId, mailDomain } of accounts) {
     if (mailDomain) byDomain.set(mailDomain, (byDomain.get(mailDomain) ?? new Set()).add(userId));

@@ -32,7 +32,7 @@ const newUser = (overrides: Partial<IUserDocument> = {}) =>
   ({ id: 'u1', createdAt: new Date(NOW.getTime() - DAY_MS), isAdmin: false, ...overrides }) as IUserDocument;
 
 const makeAdapters = (samples: SpendSample[] = []) => {
-  const personalSpendSince = vi.fn(async () => samples);
+  const personalSpendSince = vi.fn<NewAccountSpendCapAdapters['personalSpendSince']>(async () => samples);
   const adapters: NewAccountSpendCapAdapters = {
     adminSettings: {} as NewAccountSpendCapAdapters['adminSettings'],
     personalSpendSince,
@@ -252,5 +252,103 @@ describe('holdCredits with the new-account spend cap', () => {
       adapters
     );
     expect(incrementCredits).toHaveBeenCalledWith('u1', -2_000);
+  });
+});
+
+describe('checkNewAccountSpendCap with the cheap lane', () => {
+  const LANE = ['fixture-cheap-a'];
+  const turn = (model: string, webSession = true) => ({ model, webSession, laneModels: LANE });
+  const params = { user: newUser(), billedToOrganization: false, logger, now: NOW };
+
+  beforeEach(() => {
+    settings.current = {
+      ...settings.current,
+      cheapLaneEnabled: 'true',
+      cheapLaneWebOnly: 'true',
+      cheapLaneDailySpendCapCredits: '1000',
+    };
+  });
+
+  it('leaves admitted free turns to the UTC-day gate and applies the ordinary cap to frontier turns', async () => {
+    const { adapters, personalSpendSince } = makeAdapters([minutesAgo(10, 30_000)]);
+
+    await expect(
+      checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-cheap-a') }, adapters)
+    ).resolves.toBeNull();
+    expect(personalSpendSince).not.toHaveBeenCalled();
+
+    // The frontier request reads spend with the lane models left out; the adapter returns what that filter leaves.
+    personalSpendSince.mockImplementation(
+      async (_id: string, _since: Date, options?: { excludeCheapLane?: boolean }) =>
+        options?.excludeCheapLane ? [minutesAgo(5, 9_800)] : [minutesAgo(10, 30_000)]
+    );
+    await expect(
+      checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-frontier') }, adapters)
+    ).resolves.toMatch(/^New accounts can spend up to 10,000 credits per hour/);
+    expect(personalSpendSince).toHaveBeenLastCalledWith('u1', new Date(NOW.getTime() - DAY_MS), {
+      excludeCheapLane: true,
+    });
+  });
+
+  it('counts ordinary spend only for a caller that names no model while the lane is active', async () => {
+    const { adapters, personalSpendSince } = makeAdapters();
+    personalSpendSince.mockImplementation(async (_id, _since, options) =>
+      options?.excludeCheapLane ? [minutesAgo(10, 1_000)] : [minutesAgo(10, 30_000)]
+    );
+    await expect(checkNewAccountSpendCap({ ...params, requestedCredits: 500 }, adapters)).resolves.toBeNull();
+    expect(personalSpendSince).toHaveBeenCalledWith('u1', new Date(NOW.getTime() - DAY_MS), { excludeCheapLane: true });
+  });
+
+  it('does not lock a frontier request out because of lane spend alone', async () => {
+    const { adapters, personalSpendSince } = makeAdapters();
+    personalSpendSince.mockImplementation(
+      async (_id: string, _since: Date, options?: { excludeCheapLane?: boolean }) =>
+        options?.excludeCheapLane ? [] : [minutesAgo(10, 30_000)]
+    );
+    await expect(
+      checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-frontier') }, adapters)
+    ).resolves.toBeNull();
+  });
+
+  it.each(['fixture-cheap-a', 'fixture-frontier'])('counts all spend for a non-web turn on %s', async model => {
+    const { adapters, personalSpendSince } = makeAdapters([minutesAgo(10, 9_800)]);
+    await expect(
+      checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn(model, false) }, adapters)
+    ).resolves.toMatch(/^New accounts can spend up to 10,000 credits per hour/);
+    expect(personalSpendSince).toHaveBeenCalledWith('u1', new Date(NOW.getTime() - DAY_MS));
+  });
+
+  it.each([{ cheapLaneEnabled: 'false' }, { cheapLaneDailySpendCapCredits: '0' }])(
+    'counts all spend while the lane is inactive with %j',
+    async overrides => {
+      settings.current = { ...settings.current, ...overrides };
+      const { adapters, personalSpendSince } = makeAdapters([minutesAgo(10, 9_800)]);
+      await expect(
+        checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-cheap-a') }, adapters)
+      ).resolves.toMatch(/^New accounts can spend up to 10,000 credits per hour/);
+      expect(personalSpendSince).toHaveBeenCalledWith('u1', new Date(NOW.getTime() - DAY_MS));
+    }
+  );
+
+  it('counts a request with no model as before while the lane is off', async () => {
+    settings.current = { ...settings.current, cheapLaneEnabled: 'false' };
+    const { adapters, personalSpendSince } = makeAdapters([minutesAgo(10, 9_800)]);
+    await expect(checkNewAccountSpendCap({ ...params, requestedCredits: 500 }, adapters)).resolves.not.toBeNull();
+    expect(personalSpendSince).toHaveBeenCalledWith('u1', new Date(NOW.getTime() - DAY_MS));
+  });
+
+  it('leaves an exempted young account uncapped on every model', async () => {
+    const { adapters } = makeAdapters([minutesAgo(10, 50_000)]);
+    await expect(
+      checkNewAccountSpendCap(
+        {
+          ...params,
+          user: newUser({ newAccountSpendCapLifted: true }),
+          requestedCredits: 500,
+          cheapLane: turn('fixture-frontier'),
+        },
+        adapters
+      )
+    ).resolves.toBeNull();
   });
 });

@@ -10,6 +10,7 @@ import {
   ApiErrorSchema,
   BillingOrganizationForbiddenErrorSchema,
   FREE_TIER_FORBIDDEN_NOTE,
+  GENERATION_CREATE_RATE_LIMITED_DESCRIPTION,
   ScopeForbiddenErrorSchema,
   StorageLimitErrorSchema,
 } from '../../schemas/chat';
@@ -124,7 +125,7 @@ export const createImageJobContract = defineEndpoint({
         'without `files:write`; any other file is `input_image_not_found`.',
       schema: ImageJobErrorResponseSchema,
     },
-    429: rateLimited,
+    429: { description: GENERATION_CREATE_RATE_LIMITED_DESCRIPTION, schema: ApiErrorSchema },
   },
   emitsRateLimitHeaders: true,
   codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: exampleBody },

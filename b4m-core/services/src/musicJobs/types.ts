@@ -16,9 +16,11 @@ import type { Logger } from '@bike4mind/observability';
 import type { MusicProviderRegistry } from '@bike4mind/utils/musicProviders';
 import type { CreditHoldAdapters } from '../creditService/creditHold';
 import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
+import type { DailyLimitReached, DailySpendCapDeps } from '../generationJobs/dailySpendCap';
 import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { RunBudgetAdapters } from '../generationJobs/types';
 import type { SaveGeneratedAssetResult } from '../generatedAssets';
+import type { PaidSpendCheck } from '../generationJobs/createJob';
 
 // Stamped on the job as deadlineAt at create; the engine fails a pending job past it.
 export const MUSIC_JOB_MAX_WALL_CLOCK_MS = 15 * 60_000;
@@ -72,20 +74,21 @@ export type MusicJobDeps = {
   logger: Logger;
 };
 
-export type CreateMusicJobDeps = MusicJobDeps & {
-  /** organizationId is the org the job bills (input.user.organizationId), so its model policy applies. */
-  assertModelAdmission(
-    userId: string,
-    modelId: string,
-    adminRoleWithheld?: boolean,
-    organizationId?: string | null,
-    orgModelBackend?: ModelBackend | null,
-    viaApiKey?: boolean
-  ): Promise<void>;
-  engine: Pick<GenerationJobEngine, 'failBeforeStart'>;
-  /** The refusal detail when the user's Files quota lacks room for `bytes` more (the song is saved there, as saveToFiles does); undefined when there is room. */
-  checkStorageFor(userId: string, bytes: number): Promise<StorageLimitErrorInfo | undefined>;
-};
+export type CreateMusicJobDeps = MusicJobDeps &
+  DailySpendCapDeps & {
+    /** organizationId is the org the job bills (input.user.organizationId), so its model policy applies. */
+    assertModelAdmission(
+      userId: string,
+      modelId: string,
+      adminRoleWithheld?: boolean,
+      organizationId?: string | null,
+      orgModelBackend?: ModelBackend | null,
+      viaApiKey?: boolean
+    ): Promise<void>;
+    engine: Pick<GenerationJobEngine, 'failBeforeStart'>;
+    /** The refusal detail when the user's Files quota lacks room for `bytes` more (the song is saved there, as saveToFiles does); undefined when there is room. */
+    checkStorageFor(userId: string, bytes: number): Promise<StorageLimitErrorInfo | undefined>;
+  };
 
 // The most a song can take per second (320 kbps MP3), for the create-time storage check.
 export const MAX_MUSIC_BYTES_PER_SECOND = 40_000;
@@ -108,6 +111,8 @@ export type CreateMusicJobInput = {
   questId?: string;
   /** The completion run the job is made for: its hold is claimed against the run's budget (resolvePaidCallRun). */
   run?: CompletionRunAttribution;
+  /** Set by a chat turn whose paid tools have their own limit: checked before the hold (checkCallerSpend). */
+  checkPaidSpend?: PaidSpendCheck;
 };
 
 export type CreateMusicJobErrorCode =
@@ -128,4 +133,5 @@ export type CreateMusicJobResult =
       message: string;
     }
   // A 400 like the Files routes' storage_limit_exceeded, carrying the same used/limit/requested detail.
-  | { ok: false; status: 400; code: 'storage_quota_exceeded'; message: string; storage: StorageLimitErrorInfo };
+  | { ok: false; status: 400; code: 'storage_quota_exceeded'; message: string; storage: StorageLimitErrorInfo }
+  | DailyLimitReached;

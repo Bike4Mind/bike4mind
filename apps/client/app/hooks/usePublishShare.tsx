@@ -1,5 +1,11 @@
 import React, { useCallback, useRef, useState } from 'react';
-import type { CommentPolicy, PublishResult, PublishVisibility } from '@bike4mind/common';
+import type {
+  CommentPolicy,
+  ExploreAudience,
+  PublishResult,
+  PublishScopeTier,
+  PublishVisibility,
+} from '@bike4mind/common';
 import type { ArtifactPublishOpts } from '@client/app/utils/publishApi';
 import type { ResolveOfficialPost } from '@client/app/hooks/useOfficialPostLookup';
 import { PublishShareModal } from '@client/app/components/common/PublishShareModal';
@@ -13,12 +19,17 @@ export interface ExistingPublication {
   /** Current exposure of the prior publication, carried into an "update" so the default
    *  one-click re-publish can't silently widen visibility or re-enable comments. */
   visibility: PublishVisibility;
+  tier?: PublishScopeTier;
   commentPolicy?: CommentPolicy;
   /** Whether the prior publication opted into search-engine listing. Seeds the dialog's
    *  switch, so it must stay in the list endpoint's $project to be non-null in practice. */
   discoverable?: boolean;
   /** Seeds the "Show in Explore" switch. */
   listedInExplore?: boolean;
+  /** The same switch on a page published to a team. */
+  listedForTeam?: boolean;
+  /** Who the listing is shown to; absent means signed-in people only. */
+  exploreAudience?: ExploreAudience;
   /** Only the owner can turn the Explore listing on. */
   ownerId?: string;
 }

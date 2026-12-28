@@ -239,6 +239,8 @@ jobs:
       # Runs last so the release, notes and video steps are unaffected; a red run tells the deployer to alert.
       - name: Fail when the AI changelog fell back
         if: always() && steps.create.outputs.ai_changelog == 'fallback'
+        env:
+          FALLBACK_REASON: ${{ steps.create.outputs.ai_changelog_reason }}
         run: |
-          echo "::error::The release was published with the commit-message changelog because the AI changelog (Bedrock) call failed. Check the role in AWS_RELEASE_CHANGELOG_ROLE_ARN and its Bedrock access."
+          echo "::error::The release was published with the commit-message changelog because the AI changelog failed: $FALLBACK_REASON. For an access error, check the role in AWS_RELEASE_CHANGELOG_ROLE_ARN and its Bedrock access."
           exit 1

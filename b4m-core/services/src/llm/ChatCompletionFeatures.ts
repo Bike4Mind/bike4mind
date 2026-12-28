@@ -1,6 +1,6 @@
 import type { AudioToolJobs } from './tools/implementation/audioGeneration';
 import type { ClientFrameSender } from './StatusManager';
-import type { AdminAssistantBudget } from './chatPayer';
+import type { AdminAssistantBudget, CheapLaneBudget } from './chatPayer';
 import {
   type EmbeddingRuntime,
   bindEmbeddingModel,
@@ -8,7 +8,12 @@ import {
   embeddingBackendForModel,
 } from '@bike4mind/utils/embeddingProviders';
 import type { NewAccountSpendCapAdapters } from '../creditService/newAccountSpendCap';
-import type { ISpendFreezeRepository, IUserApiKeyRepository, UserLimitEventKind } from '@bike4mind/common';
+import type {
+  CheapLaneExecutionOptions,
+  ISpendFreezeRepository,
+  IUserApiKeyRepository,
+  UserLimitEventKind,
+} from '@bike4mind/common';
 import type { ModerationEscalationAlert } from '../userService/moderationPolicy';
 import type { LakeSpaceMembership } from '../dataLakeService/resolveLakeReadAccess';
 
@@ -115,7 +120,7 @@ import {
   type ResolvedLakeAccessSet,
 } from '../dataLakeService/narrowLakeAccessToSession';
 import type { ILatticeModelRepository } from '../latticeService/latticeModelService';
-import type { DecideToolFn } from './tools/base/types';
+import type { DecideToolFn, ResolveSlackAssistantFn } from './tools/base/types';
 import { nonNegativeIntOr, positiveIntOr } from '../dataLakeService/resolveSearchBudgets';
 import { resolveScopedSettingEntries, scopeForCaller } from '../settings/resolveScopedSetting';
 import {
@@ -529,6 +534,18 @@ export interface IChatCompletionServiceOptions {
    */
   adminAssistantBudget?: AdminAssistantBudget;
   /**
+   * Set by a host that applies the cheap-lane limits to this turn (admitCheapLaneTurn,
+   * packages/server-utils/src/billing/cheapLane.ts). Absent, the turn's reservation counts against the new-account
+   * spend cap exactly as before the lane existed. `turn` is what the new-account cap checks; `maxPromptTokens`, set
+   * for a capped account taking the lane, lowers the input budget the turn's context is fitted to.
+   */
+  cheapLane?: CheapLaneExecutionOptions & {
+    /** Told when the prompt budget was lowered to `maxPromptTokens`; for the host's metric. */
+    onPromptClamped?: (detail: { maxPromptTokens: number; modelInputWindow: number }) => void;
+    /** Set when the account is out of credits: the platform pays for the turn out of this budget. */
+    budget?: CheapLaneBudget;
+  };
+  /**
    * Resolve a session-activatable registry prompt's CURRENT content by id (e.g. 'triage_router').
    * Injected so the core takes no dependency on the app-layer prompt registry; the injector also
    * enforces the session-activatable allowlist. Returns null for an unknown/disabled/not-allowed id.
@@ -608,6 +625,11 @@ export interface IChatCompletionServiceOptions {
    * The app tier supplies it from the shared decision runner; absent, the tool refuses.
    */
   decide?: DecideToolFn;
+  /**
+   * Resolves the turn's Slack backend for the Slack read tools (see ToolContext.slackAssistant).
+   * Absent, or resolving to null, the tools are not offered.
+   */
+  resolveSlackAssistant?: ResolveSlackAssistantFn;
   /** Optional callback to invoke the quest processor Lambda function. */
   invokeLambda?: (params: z.infer<typeof QuestStartBodySchema>) => Promise<void>;
   user: IUserDocument;

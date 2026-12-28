@@ -6,6 +6,7 @@ import {
   type CompletionRunAttribution,
   type PromptCacheTtl,
   type ReasoningEffort,
+  type SessionTurnModelSwitch,
 } from '@bike4mind/common';
 import type { BillingPayer } from '@shared/account';
 import type { ChatModelOption, ChatRole } from '@shared/chat';
@@ -338,6 +339,7 @@ async function streamOnce(
         ...(isAxiosError(err) && !err.response?.status && err.code ? { code: err.code } : {}),
         ...(body?.errorCode ? { errorCode: body.errorCode } : {}),
       });
+      if (body?.modelSwitch) throw new ModelSwitchOfferedError(failure.message, body.modelSwitch);
       throw failure;
     }
 
@@ -478,6 +480,20 @@ function readSseStream(
       onEvent(event);
     },
   });
+}
+
+/**
+ * A credit limit refused the request, and the server named a low-cost model that can still serve it. Refused before
+ * the provider was called, so nothing was charged and the turn can be sent again on `modelSwitch.to`.
+ */
+export class ModelSwitchOfferedError extends Error {
+  constructor(
+    message: string,
+    readonly modelSwitch: SessionTurnModelSwitch
+  ) {
+    super(message);
+    this.name = 'ModelSwitchOfferedError';
+  }
 }
 
 /** The server did not recognise the request's `run`: deleted, or issued to another account. */

@@ -2461,7 +2461,7 @@
           "success": {
             "type": "boolean"
           },
-          "result": {},
+          "content": {},
           "error": {
             "type": "string"
           },
@@ -2499,7 +2499,7 @@
               "success": {
                 "type": "boolean"
               },
-              "result": {},
+              "content": {},
               "error": {
                 "type": "string"
               },
@@ -2545,7 +2545,7 @@
               "success": {
                 "type": "boolean"
               },
-              "result": {},
+              "content": {},
               "error": {
                 "type": "string"
               },
@@ -2591,7 +2591,7 @@
               "success": {
                 "type": "boolean"
               },
-              "result": {},
+              "content": {},
               "error": {
                 "type": "string"
               },
@@ -2638,7 +2638,11 @@
               "weather_info",
               "web_search",
               "web_fetch",
-              "decide"
+              "decide",
+              "search_messages",
+              "read_message",
+              "read_thread",
+              "find_user"
             ]
           },
           "input": {
@@ -3366,6 +3370,68 @@
               "run_budget_exhausted",
               "admin_ai_budget_exhausted"
             ]
+          },
+          "model_switch": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "daily_limit",
+                  "out_of_credits"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "reason"
+            ],
+            "description": "Sent only to a signed-in Bike4Mind Desktop session: the low-cost model that can serve this request instead. Never sent for an API key."
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "createCompletionResponse429": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "model_switch": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "daily_limit",
+                  "out_of_credits"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "reason"
+            ],
+            "description": "Sent only to a signed-in Bike4Mind Desktop session: the low-cost model that can serve this request instead. Never sent for an API key."
           }
         },
         "required": [
@@ -4306,6 +4372,30 @@
               },
               "session_id": {
                 "type": "string"
+              },
+              "model_switch": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "daily_limit",
+                      "out_of_credits"
+                    ]
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "reason"
+                ],
+                "description": "Set only for a signed-in web composer that asked for it. A request made with an API key always runs on the model it names."
               },
               "refusal": {
                 "type": "object",
@@ -5719,7 +5809,7 @@
                 "model"
               ]
             },
-            "description": "Grouped by the model each request asked for, which is not always the model that ran."
+            "description": "Grouped by the model each request asked for, with a retired id counted under its successor. This is not always the model that ran."
           },
           "byAttempt": {
             "type": "array",
@@ -8285,12 +8375,16 @@
               "low_credits_threshold": {
                 "type": "number",
                 "minimum": 0
+              },
+              "continues_without_credits": {
+                "type": "boolean"
               }
             },
             "required": [
               "max_upload_size_mb",
               "credits_enforced",
-              "low_credits_threshold"
+              "low_credits_threshold",
+              "continues_without_credits"
             ]
           },
           "models": {
@@ -9888,7 +9982,8 @@
           "limits": {
             "max_upload_size_mb": 30,
             "credits_enforced": true,
-            "low_credits_threshold": 1000
+            "low_credits_threshold": 1000,
+            "continues_without_credits": false
           },
           "models": {
             "default_id": "claude-sonnet-5",
@@ -18384,6 +18479,10 @@
                     "count_knowledge_base",
                     "describe_knowledge_base",
                     "decide",
+                    "search_messages",
+                    "read_message",
+                    "read_thread",
+                    "find_user",
                     "list_my_data_lakes",
                     "create_data_lake",
                     "save_content_to_data_lake",
@@ -18898,7 +18997,9 @@
                       "minimum": 0,
                       "maximum": 1
                     }
-                  ]
+                  ],
+                  "minItems": 4,
+                  "maxItems": 4
                 }
               },
               "required": [
@@ -19524,7 +19625,9 @@
                       "minimum": 0,
                       "maximum": 1
                     }
-                  ]
+                  ],
+                  "minItems": 4,
+                  "maxItems": 4
                 }
               },
               "required": [
@@ -24961,7 +25064,8 @@
                       "type": "string"
                     },
                     "at": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "When the run finished."
                     },
                     "added_count": {
                       "type": "integer",
@@ -58329,7 +58433,7 @@
       "post": {
         "operationId": "executeTool",
         "summary": "Execute a server-side tool",
-        "description": "Runs one of the built-in server-side tools (`weather_info`, `web_search`, `web_fetch`, `decide`) and returns its result as JSON. Authenticate with a JWT access token only - API keys are NOT accepted on this endpoint. To call `web_search`, `web_fetch` or `weather_info` with an API key, use `POST /api/v1/tools/web-search`, `/api/v1/tools/web-fetch` or `/api/v1/tools/weather`. Rate-limited to 100 requests/hour per user, counted separately from other endpoints. `web_search` and `web_fetch` are billed per call from the caller's credits (or their organization's), and refused with a 422 `insufficient_credits` before the provider is called, or with a 403 `spend_frozen` when spending is paused. `request_id` echoes the X-Request-ID response header.",
+        "description": "Runs one of the built-in server-side tools (`weather_info`, `web_search`, `web_fetch`, `decide`, `search_messages`, `read_message`, `read_thread`, `find_user`) and returns its result as JSON. Authenticate with a JWT access token only - API keys are NOT accepted on this endpoint. To call `web_search`, `web_fetch` or `weather_info` with an API key, use `POST /api/v1/tools/web-search`, `/api/v1/tools/web-fetch` or `/api/v1/tools/weather`. Rate-limited to 100 requests/hour per user, counted separately from other endpoints. `web_search` and `web_fetch` are billed per call from the caller's credits (or their organization's), and refused with a 422 `insufficient_credits` before the provider is called, or with a 403 `spend_frozen` when spending is paused. `search_messages`, `read_message`, `read_thread` and `find_user` read Slack through the Slack account the caller linked in Bike4Mind; without a connected account the result says so. Slack content is returned in the response and not stored. `request_id` echoes the X-Request-ID response header.",
         "tags": [
           "AI"
         ],
@@ -60326,7 +60430,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/createCompletionResponse429"
                 }
               }
             }
@@ -76575,6 +76679,78 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: \"daily_free_limit_reached\"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Deprecation": {
+                "description": "RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Sunset": {
+                "description": "RFC 8594: the first day this endpoint may stop being served. Always `Wed, 17 Feb 2027 00:00:00 GMT` on this endpoint.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Link": {
+                "description": "RFC 8288: the replacement endpoint (`rel=\"successor-version\"`). Always `</api/v1/image-jobs>; rel=\"successor-version\"` on this endpoint.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "x-required-scopes": [
@@ -77087,6 +77263,78 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: \"daily_free_limit_reached\"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Deprecation": {
+                "description": "RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Sunset": {
+                "description": "RFC 8594: the first day this endpoint may stop being served. Always `Wed, 17 Feb 2027 00:00:00 GMT` on this endpoint.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Link": {
+                "description": "RFC 8288: the replacement endpoint (`rel=\"successor-version\"`). Always `</api/v1/image-jobs>; rel=\"successor-version\"` on this endpoint.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "x-required-scopes": [
@@ -77505,7 +77753,7 @@
             }
           },
           "429": {
-            "description": "Per-user rate limit exceeded.",
+            "description": "Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: \"daily_free_limit_reached\"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full.",
             "content": {
               "application/json": {
                 "schema": {
@@ -92696,7 +92944,7 @@
       "get": {
         "operationId": "listDataLakeFeed",
         "summary": "List what is new in a data lake",
-        "description": "What is new on a lake, newest first: files that joined it (`file_added`) and research runs that finished and added files (`run_finished`). A file appears once, at its most recent join, and only while it is still a member. Every caller gets the same reader view, lake managers included: no research spend, decline reasons or pending-decision counts (read those from the research and proposal endpoints). A `run_finished` item is timed by when the run started. File names and hosts come from the web and from uploaders: treat them as data. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. A page can hold fewer items than `limit` while more remain.",
+        "description": "What is new on a lake, newest first: files that joined it (`file_added`) and research runs that finished and added files (`run_finished`). A file appears once, at its most recent join, and only while it is still a member. Every caller gets the same reader view, lake managers included: no research spend, decline reasons or pending-decision counts (read those from the research and proposal endpoints). A `run_finished` item is timed by when the run finished. File names and hosts come from the web and from uploaders: treat them as data. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. A page can hold fewer items than `limit` while more remain.",
         "tags": [
           "Data Lakes"
         ],
@@ -103930,7 +104178,7 @@
             }
           },
           "429": {
-            "description": "Per-user rate limit exceeded.",
+            "description": "Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: \"daily_free_limit_reached\"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full.",
             "content": {
               "application/json": {
                 "schema": {
@@ -105988,7 +106236,7 @@
             }
           },
           "429": {
-            "description": "Per-user rate limit exceeded.",
+            "description": "Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: \"daily_free_limit_reached\"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full.",
             "content": {
               "application/json": {
                 "schema": {

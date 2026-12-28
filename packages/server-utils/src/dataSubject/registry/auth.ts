@@ -340,6 +340,7 @@ export const authHolders = {
         "The admin's free-text reason for escalating; it may name the person but is not matched to them.",
     },
   },
+  TorExitList: { kind: 'noUserData', note: 'The published Tor exit addresses; public list, no account data.' },
   TrustedDevice: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],

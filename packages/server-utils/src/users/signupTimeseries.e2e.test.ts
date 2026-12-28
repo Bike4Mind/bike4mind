@@ -72,18 +72,27 @@ describe('getSignupTimeseries', () => {
     expect(result.bucket).toBe('hour');
     expect(result.buckets).toHaveLength(24);
     expect(result.buckets[23].start).toBe('2026-03-10T12:00:00.000Z');
-    expect(result.totals).toMatchObject({ total: 37, suspected: 30, likelyLegit: 7, unclassified: 0 });
+    expect(result.totals).toMatchObject({ total: 37, suspected: 30, likelyLegit: 0, tooNew: 7, unclassified: 0 });
     expect(result.totals.bySignal.domainCadence).toBe(30);
     expect(result.totals.bySignal.earlyApiKey).toBe(30);
     expect(result.truncated).toBe(false);
     for (const bucket of result.buckets)
-      expect(bucket.suspected + bucket.likelyLegit + bucket.unclassified).toBe(bucket.total);
+      expect(bucket.suspected + bucket.likelyLegit + bucket.tooNew + bucket.unclassified).toBe(bucket.total);
   });
 
   it('treats accounts without signup metadata as no signal', async () => {
     await insertUsers([{ email: 'old@company.test', createdAt: new Date(NOW.getTime() - HOUR) }]);
     const result = await getSignupTimeseries({ range: '24h' }, NOW);
-    expect(result.totals).toMatchObject({ total: 1, suspected: 0, likelyLegit: 1 });
+    expect(result.totals).toMatchObject({ total: 1, suspected: 0, tooNew: 1 });
+  });
+
+  it('calls a quiet account likely legit only once it is 24 hours old', async () => {
+    await insertUsers([
+      { email: 'older@company.test', createdAt: new Date(NOW.getTime() - 24 * HOUR) },
+      { email: 'younger@company.test', createdAt: new Date(NOW.getTime() - 24 * HOUR + MIN) },
+    ]);
+    const result = await getSignupTimeseries({ range: '7d' }, NOW);
+    expect(result.totals).toMatchObject({ total: 2, suspected: 0, likelyLegit: 1, tooNew: 1, unclassified: 0 });
   });
 
   it('judges a Gmail spike against hours before the range, splitting never-active accounts from real ones', async () => {
@@ -166,9 +175,9 @@ describe('getSignupTimeseries', () => {
     expect(result.truncated).toBe(true);
     expect(result.totals).toMatchObject({ total: TIMESERIES_SCAN_LIMIT + extra, unclassified: extra });
     // Twenty thousand signups in one hour is itself a spike, so only the classified total is pinned here.
-    expect(result.totals.likelyLegit + result.totals.suspected).toBe(TIMESERIES_SCAN_LIMIT);
+    expect(result.totals.likelyLegit + result.totals.tooNew + result.totals.suspected).toBe(TIMESERIES_SCAN_LIMIT);
     for (const bucket of result.buckets)
-      expect(bucket.suspected + bucket.likelyLegit + bucket.unclassified).toBe(bucket.total);
+      expect(bucket.suspected + bucket.likelyLegit + bucket.tooNew + bucket.unclassified).toBe(bucket.total);
   });
 
   it('reports truncated API key reads', async () => {
@@ -217,9 +226,14 @@ describe('getSignupVerdicts', () => {
 
     const suspected = userIds.filter(id => verdicts[id]?.suspected).length;
     expect(suspected).toBe(series.totals.suspected);
-    expect(userIds.length - suspected).toBe(series.totals.likelyLegit);
-    expect(verdicts[farmIds[0]]).toEqual({ suspected: true, signals: expect.arrayContaining(['domainCadence']) });
-    expect(verdicts[humanIds[0]]).toMatchObject({ suspected: false });
+    expect(userIds.filter(id => verdicts[id]?.tooNew).length).toBe(series.totals.tooNew);
+    expect(userIds.length - suspected - series.totals.tooNew).toBe(series.totals.likelyLegit);
+    expect(verdicts[farmIds[0]]).toEqual({
+      suspected: true,
+      tooNew: false,
+      signals: expect.arrayContaining(['domainCadence']),
+    });
+    expect(verdicts[humanIds[0]]).toMatchObject({ suspected: false, tooNew: true });
   });
 
   it('classifies at the instant it is given, so a later signup is outside the chart it matches', async () => {

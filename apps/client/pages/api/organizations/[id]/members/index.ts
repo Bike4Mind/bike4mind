@@ -1,5 +1,7 @@
+import { trackExploreListingHandover } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { publishedArtifactRepository } from '@bike4mind/database/models/content/PublishedArtifactModel';
+import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
 import { z } from 'zod';
 import { getRoster } from '@bike4mind/services/organizationService/getUsers';
 import { addMember } from '@bike4mind/services/organizationService/addMember';
@@ -122,6 +124,7 @@ const handler = baseApi()
     // lakes, and clearing the user's organizationId must commit atomically, or a failure between
     // them leaves a stale organizationId or live grants on an org the user has left. Mirrors
     // addMember above.
+    const recordExploreHandover = await trackExploreListingHandover(String(req.query.id), req.user.id, req.logger);
     const organization = await withTransaction(() =>
       leaveOrganization(
         req.user,
@@ -136,6 +139,7 @@ const handler = baseApi()
             grantOffers: dataLakeGrantOfferRepository,
             userApiKeys: userApiKeyRepository,
             publishedArtifacts: publishedArtifactRepository,
+            orgArtifactRoles: orgArtifactRoleRepository,
             ...lakeConfigAuditDb,
           },
           // See the sibling removal route: a key-driven departure must be attributed to the KEY,
@@ -149,6 +153,7 @@ const handler = baseApi()
     // After the commit, as on the removal route. The leaver gets no count back: they already know
     // what they were shared.
     await refreshSeatEntitlements(req.user.id);
+    await recordExploreHandover();
     await reportAndNotifyKeptPersonalLakeShares(req.user.id, organization, req.logger);
 
     await logEvent(

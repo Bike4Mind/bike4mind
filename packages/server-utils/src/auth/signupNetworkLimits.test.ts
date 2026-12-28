@@ -38,6 +38,9 @@ vi.mock('@bike4mind/database', () => ({
   },
 }));
 
+const mockIsTorExit = vi.fn();
+vi.mock('../security/torExit', () => ({ isTorExit: (...args: unknown[]) => mockIsTorExit(...args) }));
+
 import {
   assertSignupNetworkWithinLimits,
   createSignupRiskCollector,
@@ -150,6 +153,39 @@ describe('isSignupNetworkOverLimit', () => {
     settings({ maxSignupsPerIpPerDay: '3' });
     counts({ ipSignups: 3, prefixSignups: 3 }, 0);
     expect(await isSignupNetworkOverLimit(network, logger)).toBe(true);
+  });
+
+  describe('refuseTorSignups', () => {
+    beforeEach(() => mockIsTorExit.mockReset().mockResolvedValue(true));
+
+    it('is off by default and never asks the exit list', async () => {
+      settings({});
+      expect(await isSignupNetworkOverLimit(network, logger)).toBe(false);
+      settings({ refuseTorSignups: 'false' });
+      expect(await isSignupNetworkOverLimit(network, logger)).toBe(false);
+      expect(mockIsTorExit).not.toHaveBeenCalled();
+    });
+
+    it('refuses a known exit when on, with the generic message', async () => {
+      settings({ refuseTorSignups: 'true' });
+      expect(await isSignupNetworkOverLimit(network, logger)).toBe(true);
+      expect(mockIsTorExit).toHaveBeenCalledWith(network.ip);
+      await expect(assertSignupNetworkWithinLimits(network, logger)).rejects.not.toThrow(/tor/i);
+      await expect(assertSignupNetworkWithinLimits(network, logger)).rejects.toMatchObject({ statusCode: 429 });
+    });
+
+    it.each([false, null])('lets the signup through when the answer is %j', async answer => {
+      settings({ refuseTorSignups: 'true' });
+      mockIsTorExit.mockResolvedValue(answer);
+      expect(await isSignupNetworkOverLimit(network, logger)).toBe(false);
+    });
+
+    it('still applies the caps to an address that is not an exit', async () => {
+      settings({ refuseTorSignups: 'true', maxSignupsPerIpPerDay: '3' });
+      mockIsTorExit.mockResolvedValue(false);
+      counts({ ipSignups: 3, prefixSignups: 0 }, 0);
+      expect(await isSignupNetworkOverLimit(network, logger)).toBe(true);
+    });
   });
 
   it('skips the window of a cap that is off', async () => {

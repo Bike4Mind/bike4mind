@@ -103,7 +103,8 @@ import { confirmArchiveFromIpc } from './sessionArchive';
 import { registerSessionCreateIpc } from './sessionCreateIpc';
 import { ProjectCatalog } from './ProjectCatalog';
 import { registerWebProjectsIpc } from './webProjectsIpc';
-import { openProjectOnWeb } from '../handoff';
+import { registerChatShareIpc } from './chatShareIpc';
+import { openNotebookOnWeb, openProjectOnWeb } from '../handoff';
 import { registerTemporarySessionIpc } from './temporarySessionIpc';
 import { registerSessionOrchestrateIpc } from './sessionOrchestrateIpc';
 import { placeNewSession, registerSidebarIpc } from './sidebarIpc';
@@ -845,6 +846,7 @@ export function registerChat(
       models.forgetLocal();
     },
     fit: () => local.contextFit(),
+    broadcast: setting => send(IPC_CHANNELS.chatLocalContextChanged, setting),
   });
   registerSpawnLocationIpc(ipcMain, {
     preference: spawnLocation,
@@ -1061,6 +1063,13 @@ export function registerChat(
     catalog: projectCatalog,
     getSession: sessionId => store.get(sessionId),
     openProjectOnWeb: projectId => openProjectOnWeb(auth, projectId),
+    logger,
+  });
+  registerChatShareIpc(ipcMain, {
+    getHttp: () => auth.getApiClient()?.getAxiosInstance() ?? null,
+    getUserId: () => auth.getState().user?.id,
+    getSession: sessionId => store.get(sessionId),
+    openNotebookOnWeb: notebookId => openNotebookOnWeb(auth, notebookId),
     logger,
   });
   registerSessionCreateIpc(ipcMain, {

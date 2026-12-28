@@ -475,6 +475,35 @@ describe('PATCH /api/publish/artifacts/[id] - listedInExplore', () => {
   });
 });
 
+describe('PATCH /api/publish/artifacts/[id] - listedForTeam', () => {
+  async function patchTeamListing(listedForTeam: unknown) {
+    const artifact = {
+      ...makeArtifact(),
+      listedForTeam: true,
+    };
+    findOne.mockResolvedValue(artifact);
+    const { req, res } = createMocks({ method: 'PATCH' });
+    Object.assign(req, {
+      query: { id: 'pub-1' },
+      user: { id: OWNER },
+      body: { listedForTeam },
+      logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
+    });
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(req, res);
+    return { res, artifact };
+  }
+
+  it('passes the flag through to the page', async () => {
+    const { res, artifact } = await patchTeamListing(false);
+    expect(res._getStatusCode()).toBe(200);
+    expect(artifact.listedForTeam).toBe(false);
+  });
+
+  it('rejects a non-boolean', async () => {
+    expect((await patchTeamListing('yes')).res._getStatusCode()).toBe(400);
+  });
+});
+
 describe('PATCH /api/publish/artifacts/[id] - discoverable de-arms on leaving open-public', () => {
   async function patchBody(body: Record<string, unknown>, artifact = makeArtifact()) {
     findOne.mockResolvedValue(artifact);

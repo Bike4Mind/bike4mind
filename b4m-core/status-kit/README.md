@@ -2,6 +2,8 @@
 
 Health checks, aggregation and a two-tier status endpoint for a product that shows up on the Bike4Mind status page. No runtime dependencies; it runs anywhere with the fetch `Request` and `Response` globals (Node 18+, Next.js, edge runtimes).
 
+The package is private to this monorepo for now: it is not on npm, so a product in another repository cannot install it yet.
+
 ## Add it to a Next.js app
 
 `app/api/status/route.ts`:

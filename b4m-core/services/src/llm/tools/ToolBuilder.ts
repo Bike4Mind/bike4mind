@@ -219,8 +219,15 @@ export interface ToolBuilderConfig {
   modelAdmission?: Pick<ModelAdmission, 'assert'>;
   /** The `decide` tool's execution seam, forwarded to the tool context (see ToolContext.decide). */
   decide?: ToolContext['decide'];
+  /** The Slack tools' backend, forwarded to the tool context (see ToolContext.slackAssistant). */
+  slackAssistant?: ToolContext['slackAssistant'];
   /** The model a delegation's charge is recorded under when `id` ran in place of it (restricted tier). */
   toLedgerModel?: (id: string) => ModelInfo | undefined;
+  /**
+   * Set for a capped cheap-lane turn: checks a paid image call's credits, plus this turn's committed tool credits,
+   * against the ordinary daily cap, since tool charges are recorded as ordinary spend. Throws to refuse the call.
+   */
+  checkPaidToolSpend?: (credits: number) => Promise<void>;
 }
 
 // Short spoken preambles for tools whose latency would otherwise leave the
@@ -654,10 +661,12 @@ export class ToolBuilder {
     return total;
   }
 
-  private recordGatedToolCredits(toolName: string, credits: number): void {
+  private recordGatedToolCredits(toolName: string, credits: number): symbol {
     const estimates = this.gatedToolCredits.get(toolName) ?? new Map<symbol, number>();
-    estimates.set(gatedToolInvocation.getStore() ?? Symbol(toolName), credits);
+    const invocation = gatedToolInvocation.getStore() ?? Symbol(toolName);
+    estimates.set(invocation, credits);
     this.gatedToolCredits.set(toolName, estimates);
+    return invocation;
   }
 
   /**
@@ -738,7 +747,14 @@ export class ToolBuilder {
       organization,
       this.committedToolCredits()
     );
-    this.recordGatedToolCredits(toolName, requiredCredits);
+    const committedCredits = this.committedToolCredits();
+    const invocation = this.recordGatedToolCredits(toolName, requiredCredits);
+    try {
+      await this.deps.checkPaidToolSpend?.(requiredCredits + committedCredits);
+    } catch (error) {
+      this.gatedToolCredits.get(toolName)?.delete(invocation);
+      throw error;
+    }
   }
 
   /**
@@ -1059,6 +1075,7 @@ export class ToolBuilder {
         authOrigin: this.deps.authOrigin,
         apiKeyId: this.deps.apiKeyId,
         decide: this.deps.decide,
+        slackAssistant: this.deps.slackAssistant,
         toLedgerModel: this.deps.toLedgerModel ? id => this.deps.toLedgerModel?.(id)?.id ?? id : undefined,
         sessionRepository: this.deps.db.sessions,
         storage: this.deps.storage,

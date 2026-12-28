@@ -50,7 +50,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   getSettingsByNames: vi.fn(),
 }));
 
-import { executeCompletion } from './cliCompletions';
+import { estimateInputTokens, estimateToolTokens, executeCompletion } from './cliCompletions';
 import { subtractCredits } from './creditService';
 import { InsufficientCreditsError } from './llm/ChatCompletionProcess';
 import { conservativeRoundInputUsd } from './llm/chatCreditCap';
@@ -141,6 +141,78 @@ describe('executeCompletion - output capped at what the balance can pay for', ()
 
     expect(sentOptions().maxTokens).toBe(MAX_TOKENS);
     expect(sentOptions().outputTokenCeiling).toBeGreaterThan(MAX_TOKENS);
+  });
+
+  describe('with a platform budget for an account out of credits', () => {
+    const hold = () => ({
+      refused: false as const,
+      holdUsd: 1,
+      settle: vi.fn().mockResolvedValue(undefined),
+      release: vi.fn().mockResolvedValue(undefined),
+      abandon: vi.fn().mockResolvedValue(undefined),
+    });
+    const laneWith = (reserved: unknown) => ({
+      turn: { model: MODEL_ID, webSession: true, laneModels: [MODEL_ID] },
+      capped: true,
+      budget: { reserve: vi.fn().mockResolvedValue(reserved) },
+    });
+
+    it('settles the cost to the budget and leaves the balance and ledger alone', async () => {
+      const { db, users } = buildDb(0);
+      const held = hold();
+      const onSettled = vi.fn();
+
+      await executeCompletion({ ...baseParams, db, onSettled, cheapLane: laneWith(held) });
+
+      expect(users.incrementCredits).not.toHaveBeenCalled();
+      expect(users.decrementCreditsFloored).not.toHaveBeenCalled();
+      expect(subtractCredits).not.toHaveBeenCalled();
+      expect(held.settle).toHaveBeenCalledTimes(1);
+      expect(held.settle.mock.calls[0][0].costUsd).toBeCloseTo(getTextModelCost(MODEL_INFO, INPUT_TOKENS, 50));
+      expect(held.release).not.toHaveBeenCalled();
+      expect(db.usageEvents.record).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ creditsCharged: 0, requestMeta: { cheapLane: true } })
+      );
+      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ committed: true, creditsCharged: 0 }));
+    });
+
+    it('releases the hold when the provider call fails', async () => {
+      const { db, users } = buildDb(0);
+      const held = hold();
+      llm.complete.mockRejectedValue(new Error('provider down'));
+
+      await expect(executeCompletion({ ...baseParams, db, cheapLane: laneWith(held) })).rejects.toThrow();
+
+      expect(held.release).toHaveBeenCalledTimes(1);
+      expect(held.settle).not.toHaveBeenCalled();
+      expect(users.incrementCredits).not.toHaveBeenCalled();
+    });
+
+    it('keeps the hold charged when the provider fails after streaming part of the answer', async () => {
+      const { db } = buildDb(0);
+      const held = hold();
+      llm.complete.mockImplementation(async (_model, _messages, _options, cb) => {
+        await cb(['partial answer']);
+        throw new Error('provider dropped the stream');
+      });
+
+      await expect(executeCompletion({ ...baseParams, db, cheapLane: laneWith(held) })).rejects.toThrow();
+
+      expect(held.abandon).toHaveBeenCalledTimes(1);
+      expect(held.release).not.toHaveBeenCalled();
+      expect(held.settle).not.toHaveBeenCalled();
+    });
+
+    it('refuses before any model call once the budget is spent', async () => {
+      const { db } = buildDb(0);
+      const refused = { refused: true, refusal: { message: 'budget spent', code: 'insufficient_credits' } };
+
+      await expect(executeCompletion({ ...baseParams, db, cheapLane: laneWith(refused) })).rejects.toThrow(
+        'budget spent'
+      );
+
+      expect(llm.complete).not.toHaveBeenCalled();
+    });
   });
 
   it('refuses an unaffordable round before any model call, and moves nothing', async () => {
@@ -389,6 +461,66 @@ describe('executeCompletion - server-side tool loop', () => {
     const exactCredits = ranRoundsUsd() * CREDITS_PER_USD_COST;
     expect(charged).toBeGreaterThanOrEqual(Math.floor(exactCredits));
     expect(charged).toBeLessThanOrEqual(Math.ceil(exactCredits));
+  });
+
+  it('stops at the lane prompt ceiling and records the completed round on both billing records', async () => {
+    const startingBalance = 1_000_000;
+    const { db, balance } = buildDb(startingBalance);
+    const onPromptRefused = vi.fn();
+    const maxPromptTokens = estimateInputTokens(baseParams.messages) + estimateToolTokens(serverTools);
+    llm.complete.mockImplementation(loopingComplete(3));
+
+    await executeCompletion({
+      ...baseParams,
+      options: { maxTokens: LOOP_MAX_TOKENS },
+      db,
+      serverTools,
+      cheapLane: {
+        turn: { model: MODEL_ID, webSession: false, laneModels: [MODEL_ID] },
+        capped: true,
+        maxPromptTokens,
+        onPromptRefused,
+      },
+    });
+
+    expect(llm.complete).toHaveBeenCalledTimes(1);
+    expect(onPromptRefused).toHaveBeenCalledTimes(1);
+    expect(onChunk).toHaveBeenLastCalledWith([], expect.objectContaining({ stopReason: 'max_tokens' }));
+    const charged = startingBalance - balance();
+    const exactCredits = ranRoundsUsd() * CREDITS_PER_USD_COST;
+    expect(charged).toBeGreaterThanOrEqual(Math.floor(exactCredits));
+    expect(charged).toBeLessThanOrEqual(Math.ceil(exactCredits));
+    expect(subtractCredits).toHaveBeenCalledWith(
+      expect.objectContaining({ credits: charged, metadata: expect.objectContaining({ cheapLane: true }) }),
+      expect.anything()
+    );
+    expect(db.usageEvents.record).toHaveBeenCalledWith(
+      expect.objectContaining({ creditsCharged: charged, requestMeta: { cheapLane: true } })
+    );
+  });
+
+  it('keeps ordinary billing when the admission names a different model', async () => {
+    const { db } = buildDb(1_000_000);
+    llm.complete.mockImplementation(loopingComplete(2));
+    const admittedModel = 'different-model';
+
+    await executeCompletion({
+      ...baseParams,
+      options: { maxTokens: LOOP_MAX_TOKENS },
+      db,
+      serverTools,
+      cheapLane: {
+        turn: { model: admittedModel, webSession: false, laneModels: [admittedModel] },
+        capped: true,
+        maxPromptTokens: 1,
+      },
+    });
+
+    expect(llm.complete).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(subtractCredits).mock.lastCall?.[0].metadata).not.toHaveProperty('cheapLane');
+    expect(db.usageEvents.record).toHaveBeenCalledWith(
+      expect.not.objectContaining({ requestMeta: { cheapLane: true } })
+    );
   });
 
   it('caps every round and stops cleanly when the balance runs out mid-loop', async () => {

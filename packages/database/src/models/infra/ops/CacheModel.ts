@@ -569,6 +569,262 @@ class CacheRepository extends BaseRepository<ICacheDocument> implements ICacheRe
       waitMs: Math.max(0, result.slotAt.getTime() - result.at.getTime()),
     };
   }
+
+  /** Runs a single-document pipeline update on the native driver, retrying the first-ever upsert race. */
+  private async runCounterPipeline(key: string, pipeline: Record<string, unknown>[]): Promise<Record<string, unknown>> {
+    const attempt = () => {
+      // update-validators-off: native-driver aggregation pipeline update, which Mongoose cannot validate
+      return this.model.collection.findOneAndUpdate({ key }, pipeline, { upsert: true, returnDocument: 'after' });
+    };
+    let doc;
+    try {
+      doc = await attempt();
+    } catch (err) {
+      // Two first-ever writers raced on the upsert; the loser's retry now finds the row.
+      if ((err as { code?: number }).code !== 11000) throw err;
+      doc = await attempt();
+    }
+    const result: unknown = doc?.result;
+    if (!result || typeof result !== 'object') {
+      throw new Error(`Invalid counter result from MongoDB for key: ${key}`);
+    }
+    return result as Record<string, unknown>;
+  }
+
+  /**
+   * Takes one call from a budget shared by every process: at most `limit` calls in any rolling
+   * `windowMs`, and at most `laneLimit` of them from `lane`. Check and take are one atomic update on
+   * the server's $$NOW, so neither a window edge nor a host clock can let extra calls through.
+   * Refused while `pauseCallBudget` holds the key. `retryAt` is the earliest time a call could fit.
+   */
+  async takeFromCallBudget(
+    key: string,
+    params: { lane: string; limit: number; laneLimit: number; windowMs: number },
+    /** Replaces the server clock, for tests that simulate hours. */
+    clock?: Date
+  ): Promise<{ granted: boolean; paused: boolean; retryAt: Date }> {
+    const { lane, limit, laneLimit, windowMs } = params;
+    const now = clock ?? '$$NOW';
+    const inLane = { $filter: { input: '$_calls', cond: { $eq: ['$$this.lane', { $literal: lane }] } } };
+    const result = await this.runCounterPipeline(key, [
+      {
+        $set: {
+          _calls: {
+            $map: {
+              input: {
+                $filter: {
+                  input: { $ifNull: ['$result.calls', []] },
+                  cond: { $gt: ['$$this.at', { $subtract: [now, windowMs] }] },
+                },
+              },
+              // A clock that stepped back must not hold a call for longer than one window.
+              in: { lane: '$$this.lane', at: { $min: ['$$this.at', now] } },
+            },
+          },
+        },
+      },
+      {
+        $set: {
+          _paused: { $gt: [{ $ifNull: ['$result.pausedUntil', new Date(0)] }, now] },
+          _fits: { $and: [{ $lt: [{ $size: '$_calls' }, limit] }, { $lt: [{ $size: inLane }, laneLimit] }] },
+        },
+      },
+      { $set: { _granted: { $and: [{ $not: ['$_paused'] }, '$_fits'] } } },
+      {
+        $set: {
+          result: {
+            $mergeObjects: [
+              '$result',
+              {
+                calls: {
+                  $cond: [
+                    '$_granted',
+                    { $concatArrays: ['$_calls', [{ lane: { $literal: lane }, at: now }]] },
+                    '$_calls',
+                  ],
+                },
+                granted: '$_granted',
+                paused: '$_paused',
+                at: now,
+              },
+            ],
+          },
+          expiresAt: { $max: ['$expiresAt', { $add: [now, 2 * windowMs] }] },
+        },
+      },
+      { $unset: ['_calls', '_paused', '_fits', '_granted'] },
+    ]);
+
+    const { granted, paused, at, pausedUntil } = result as {
+      granted?: boolean;
+      paused?: boolean;
+      at?: Date;
+      pausedUntil?: Date;
+    };
+    if (typeof granted !== 'boolean' || !at) throw new Error(`Invalid call budget result from MongoDB for key: ${key}`);
+    const calls = result.calls as { lane: string; at: Date }[];
+    const opensAt = (times: number[], max: number) =>
+      times.length < max || max < 1 ? 0 : times.sort((a, b) => a - b)[times.length - max] + windowMs;
+    const retryAt = Math.max(
+      at.getTime(),
+      paused && pausedUntil ? pausedUntil.getTime() : 0,
+      opensAt(
+        calls.map(call => call.at.getTime()),
+        limit
+      ),
+      opensAt(
+        calls.filter(call => call.lane === lane).map(call => call.at.getTime()),
+        laneLimit
+      )
+    );
+    return { granted, paused: paused === true, retryAt: new Date(retryAt) };
+  }
+
+  /**
+   * Pauses a `takeFromCallBudget` key for everyone. A pause never ends earlier than one already set.
+   * Each new limit within `memoryMs` of the last pause adds a doubling extra wait, up to
+   * `maxBackoffMs`; limits answered while a pause is already running belong to the same event.
+   */
+  async pauseCallBudget(
+    key: string,
+    params: { pauseMs: number; backoffMs: number; maxBackoffMs: number; memoryMs: number },
+    clock?: Date
+  ): Promise<{ pausedUntil: Date }> {
+    const { pauseMs, backoffMs, maxBackoffMs, memoryMs } = params;
+    const now = clock ?? '$$NOW';
+    const pausedUntil = { $ifNull: ['$result.pausedUntil', new Date(0)] };
+    const strikes = { $ifNull: ['$result.strikes', 0] };
+    const result = await this.runCounterPipeline(key, [
+      {
+        $set: {
+          _strikes: {
+            $switch: {
+              branches: [
+                { case: { $gt: [pausedUntil, now] }, then: strikes },
+                { case: { $gt: [{ $add: [pausedUntil, memoryMs] }, now] }, then: { $add: [strikes, 1] } },
+              ],
+              default: 1,
+            },
+          },
+        },
+      },
+      {
+        $set: {
+          _until: {
+            $max: [
+              pausedUntil,
+              {
+                $add: [
+                  now,
+                  pauseMs,
+                  {
+                    $min: [
+                      maxBackoffMs,
+                      {
+                        $multiply: [
+                          backoffMs,
+                          { $subtract: [{ $pow: [2, { $min: [{ $subtract: ['$_strikes', 1] }, 20] }] }, 1] },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      {
+        $set: {
+          result: { $mergeObjects: ['$result', { pausedUntil: '$_until', strikes: '$_strikes' }] },
+          expiresAt: { $max: ['$expiresAt', { $add: ['$_until', memoryMs] }] },
+        },
+      },
+      { $unset: ['_strikes', '_until'] },
+    ]);
+    if (!(result.pausedUntil instanceof Date)) {
+      throw new Error(`Invalid call budget pause from MongoDB for key: ${key}`);
+    }
+    return { pausedUntil: result.pausedUntil };
+  }
+
+  /**
+   * Books `holderId` its next turn on a shared timetable of `slotMs` slots, one holder per slot, so
+   * the wait between turns stretches by itself as holders join. A holder whose turn has not come is
+   * refused and keeps it; `rebook` moves a turn that could not be used. One slot in every
+   * `openSlotEvery` is left for rebooked turns, so a newcomer is not queued behind a full timetable.
+   * A holder that does not return within `graceMs` of its turn loses its place.
+   */
+  async bookTurn(
+    key: string,
+    holderId: string,
+    params: { slotMs: number; graceMs: number; openSlotEvery: number } & (
+      { minGapMs: number; rebook?: undefined } | { rebook: { notBefore: Date } }
+    ),
+    clock?: Date
+  ): Promise<{ due: boolean; nextTurnAt: Date }> {
+    const { slotMs, graceMs, openSlotEvery, rebook } = params;
+    const nowMs = { $toLong: clock ?? '$$NOW' };
+    const earliestMs = rebook
+      ? { $max: [nowMs, { $literal: rebook.notBefore.getTime() }] }
+      : { $add: [nowMs, params.minGapMs] };
+    const result = await this.runCounterPipeline(key, [
+      {
+        $set: {
+          _live: {
+            $filter: {
+              input: { $ifNull: ['$result.turns', []] },
+              cond: { $gt: [{ $add: [{ $multiply: ['$$this.slot', slotMs] }, graceMs] }, nowMs] },
+            },
+          },
+        },
+      },
+      {
+        $set: {
+          _mine: { $first: { $filter: { input: '$_live', cond: { $eq: ['$$this.id', { $literal: holderId }] } } } },
+          _others: { $filter: { input: '$_live', cond: { $ne: ['$$this.id', { $literal: holderId }] } } },
+          _first: { $toInt: { $ceil: { $divide: [earliestMs, slotMs] } } },
+        },
+      },
+      {
+        $set: {
+          _due: rebook ? true : { $lte: [{ $multiply: [{ $ifNull: ['$_mine.slot', 0] }, slotMs] }, nowMs] },
+          // Twice the holders plus two always contains a free slot, open slots skipped.
+          _free: {
+            $first: {
+              $filter: {
+                input: { $range: ['$_first', { $add: ['$_first', { $multiply: [2, { $size: '$_others' }] }, 2] }] },
+                cond: {
+                  $and: [
+                    { $not: [{ $in: ['$$this', '$_others.slot'] }] },
+                    ...(rebook ? [] : [{ $ne: [{ $mod: ['$$this', openSlotEvery] }, 0] }]),
+                  ],
+                },
+              },
+            },
+          },
+        },
+      },
+      { $set: { _slot: { $cond: ['$_due', '$_free', '$_mine.slot'] } } },
+      {
+        $set: {
+          result: {
+            turns: { $concatArrays: ['$_others', [{ id: { $literal: holderId }, slot: '$_slot' }]] },
+            due: '$_due',
+            slot: '$_slot',
+          },
+          expiresAt: {
+            $max: ['$expiresAt', { $toDate: { $add: [{ $multiply: ['$_slot', slotMs] }, graceMs] } }],
+          },
+        },
+      },
+      { $unset: ['_live', '_mine', '_others', '_first', '_due', '_free', '_slot'] },
+    ]);
+    if (typeof result.slot !== 'number' || typeof result.due !== 'boolean') {
+      throw new Error(`Invalid turn result from MongoDB for key: ${key}`);
+    }
+    return { due: result.due, nextTurnAt: new Date(result.slot * slotMs) };
+  }
 }
 
 // minimize: false so a cache hit (findOne -> toJSON) returns `result` as stored; the default drops

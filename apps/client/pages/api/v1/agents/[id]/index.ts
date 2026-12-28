@@ -23,7 +23,7 @@ const getRoute = nextRouteForContract(getAgentContract, {
   rateLimit: perUserRateLimit('GET /api/v1/agents/[id]'),
 }).get(async (req, res) => {
   const agent = await agentRepository.findById(req.validatedParams.id);
-  assertAgentAccess(agent, req.user.id, 'view');
+  assertAgentAccess(agent, req.user, 'view');
   return res.json(toPublicAgent(agent, req.user.id));
 });
 

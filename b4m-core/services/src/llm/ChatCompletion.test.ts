@@ -104,6 +104,7 @@ import {
 } from './tools/ToolBuilder';
 import type { ToolDefinition } from './tools/base/types';
 import type { VideoToolConfig } from './tools/implementation/videoGeneration';
+import type { ImageToolConfig } from './tools/implementation/imageGeneration/imageJobTool';
 import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
 import { SkillsFeature } from './features/SkillsFeature';
@@ -394,7 +395,12 @@ describe('ChatCompletionProcess', () => {
     };
     service = new ChatCompletionProcess(baseOptions as any);
     service.db = mockDb;
-    (service as any).statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
+    (service as any).statusManager = {
+      sendStatusUpdate: vi.fn(),
+      setLiveToolSteps: vi.fn(),
+      setTurnProgress: vi.fn(),
+      deliverySnapshot: vi.fn(),
+    };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'buildOptimizedFeatures').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -1670,6 +1676,7 @@ describe('ChatCompletionProcess', () => {
           creditsCharged: 5,
           status: 'error',
           executedModel: 'cheap-model',
+          requestMeta: { stopCause: 'interrupted', endedInPhase: 'writing', charsShown: 3 },
         });
         expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(0.00025, 9);
       });
@@ -2091,6 +2098,43 @@ describe('ChatCompletionProcess', () => {
       expect(JSON.stringify(lastSave.replies ?? [])).not.toContain('interrupted');
     });
 
+    it('records who stopped it and what it was doing, and logs one summary with no content', async () => {
+      mockSession.userId = 'user1';
+      const body = wireMinimalTurn();
+      const at = new Date();
+      const abort = Object.assign(new Error('MARKER_ERROR aborted'), { name: 'AbortError' });
+      mockedGetLlmByModel.mockReturnValue({
+        complete: vi.fn().mockImplementation(async (_model, _messages, opts, cb) => {
+          opts._internal.turnTelemetry.onStreamEvent('thinking');
+          await cb(['<think>MARKER_REASONING'], {
+            toolsUsed: [{ name: 'web_search', arguments: 'MARKER_ARGUMENTS', id: 't1' }],
+          });
+          throw abort;
+        }),
+        getModelInfo: vi.fn().mockResolvedValue([]),
+        currentModel: ChatModels.GPT4,
+      } as unknown as ReturnType<typeof getLlmByModel>);
+      mockDb.quests.findByIdWithStatus
+        .mockResolvedValueOnce({ id: 'quest1', status: 'running' })
+        .mockResolvedValue({ id: 'quest1', status: 'stopped', turnStop: { cause: 'user_stop', at } });
+      const info = vi.spyOn(mockLogger, 'info');
+
+      await service.process({ body: { ...body, message: 'MARKER_PROMPT' }, logger: mockLogger });
+
+      const lastSave = mockDb.quests.update.mock.calls.at(-1)?.[0];
+      expect(lastSave.turnStop).toEqual({ cause: 'user_stop', at });
+      expect(lastSave.turnDiagnostics).toMatchObject({ phase: 'thinking', attempts: 1, charsShown: 0 });
+      const summaries = info.mock.calls.filter(([line]) => line === 'chat-turn-summary');
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0][1]).toMatchObject({
+        questId: 'quest1',
+        diagnosis: 'no_reply_thinking',
+        stopCause: 'user_stop',
+        phase: 'thinking',
+      });
+      expect(JSON.stringify([summaries, lastSave.turnStop, lastSave.turnDiagnostics])).not.toContain('MARKER');
+    });
+
     it('does not apply to an abort the user did not ask for', async () => {
       mockSession.userId = 'user1';
       const body = wireMinimalTurn();
@@ -2105,7 +2149,7 @@ describe('ChatCompletionProcess', () => {
       await service.process({ body, logger: mockLogger });
 
       const lastSave = mockDb.quests.update.mock.calls.at(-1)?.[0];
-      expect(lastSave).toMatchObject({ status: 'done', type: 'error' });
+      expect(lastSave).toMatchObject({ status: 'done', type: 'error', turnStop: { cause: 'interrupted' } });
       expect(lastSave.replies.join('')).toContain('The request was interrupted');
     });
 
@@ -8360,6 +8404,94 @@ describe('ChatCompletionProcess', () => {
         expect(state.balance).toBe(BALANCE - used);
       });
 
+      it('stops a later lane prompt and marks the completed round in both billing records', async () => {
+        const { state, incrementCredits } = fakeBalance(BALANCE);
+        const model = ChatModels.GPT4;
+        const onPromptRefused = vi.fn();
+        Object.assign(service, {
+          cheapLane: {
+            turn: { model, webSession: true, laneModels: [model] },
+            capped: true,
+            maxPromptTokens: 1_000,
+            onPromptRefused,
+          },
+        });
+        const usageEventsRecord = vi.fn().mockResolvedValue(null);
+        mockDb.usageEvents = { record: usageEventsRecord };
+        const complete = vi.fn<ICompletionBackend['complete']>().mockImplementation(async function (
+          this: ICompletionBackend,
+          model,
+          messages,
+          options,
+          callback
+        ) {
+          if (options._internal?.accumTurnUsage?.length) return;
+          await callback(['A partial reply'], { toolsUsed: [] });
+          const turnUsage = { inputTokens: 10, outputTokens: 100 };
+          await this.complete(
+            model,
+            [...messages, { role: 'user', content: 'Synthetic tool result. '.repeat(200) }],
+            { ...options, _internal: { ...options._internal, accumTurnUsage: [turnUsage] } },
+            callback
+          );
+        });
+        setupPersonalTurn(incrementCredits, complete);
+        mockQuest.sessionId = 'session1';
+
+        await service.process({ body: personalBody(), logger: mockLogger });
+
+        expect(complete).toHaveBeenCalledTimes(1);
+        expect(onPromptRefused).toHaveBeenCalledTimes(1);
+        expect((mockQuest.replies ?? []).join('')).toContain('low-cost model prompt limit');
+        const charged = BALANCE - state.balance;
+        expect(charged).toBeGreaterThan(0);
+        expect(usageEventsRecord).toHaveBeenCalledWith(
+          expect.objectContaining({
+            providerInputTokens: 10,
+            providerOutputTokens: 100,
+            creditsCharged: charged,
+            requestMeta: expect.objectContaining({ cheapLane: true }),
+          })
+        );
+        expect(mockDb.creditTransactions.createTransaction).toHaveBeenCalledWith(
+          'text_generation_usage',
+          expect.objectContaining({ credits: -charged, metadata: { cheapLane: true } })
+        );
+      });
+
+      it('keeps the lane marker on both records when a thrown abort settles partial usage', async () => {
+        const { state, incrementCredits } = fakeBalance(BALANCE);
+        const model = ChatModels.GPT4;
+        Object.assign(service, { cheapLane: { turn: { model, webSession: true, laneModels: [model] }, capped: true } });
+        const usageEventsRecord = vi.fn().mockResolvedValue(null);
+        mockDb.usageEvents = { record: usageEventsRecord };
+        const complete = vi
+          .fn<ICompletionBackend['complete']>()
+          .mockImplementation(async (_model, _messages, _options, callback) => {
+            await callback(['A partial reply'], { inputTokens: 10, outputTokens: 100 });
+            throw abortError();
+          });
+        setupPersonalTurn(incrementCredits, complete);
+        mockQuest.sessionId = 'session1';
+
+        await service.process({ body: personalBody(), logger: mockLogger });
+
+        const charged = BALANCE - state.balance;
+        expect(charged).toBeGreaterThan(0);
+        expect(usageEventsRecord).toHaveBeenCalledWith(
+          expect.objectContaining({
+            status: 'error',
+            creditsCharged: charged,
+            // The error path's own progress meta rides alongside the marker.
+            requestMeta: expect.objectContaining({ cheapLane: true }),
+          })
+        );
+        expect(mockDb.creditTransactions.createTransaction).toHaveBeenCalledWith(
+          'text_generation_usage',
+          expect.objectContaining({ credits: -charged, metadata: { cheapLane: true } })
+        );
+      });
+
       it.each([
         ['image_generation', 'absent'],
         ['image_generation', 'present'],
@@ -8835,10 +8967,20 @@ describe('ChatCompletionProcess', () => {
       const LOW = { tierKey: 200_000, input: 2 / 1_000_000, output: 12 / 1_000_000 };
       const HIGH = { tierKey: 1_000_000, input: 4 / 1_000_000, output: 18 / 1_000_000 };
 
-      const settle = async (info: Record<string, unknown>, modelExtra: Partial<ModelInfo> = {}) => {
+      const settle = async (
+        info: Record<string, unknown>,
+        modelExtra: Partial<ModelInfo> = {},
+        currentSpendCapLifted?: boolean
+      ) => {
         const { usageEventsRecord } = arrangeUsageEventScenario({
           enforceCredits: true,
           primaryComplete: async (_m, _ms, _o, cb) => {
+            if (currentSpendCapLifted !== undefined) {
+              mockDb.users.findById.mockResolvedValue({
+                ...service.user,
+                newAccountSpendCapLifted: currentSpendCapLifted,
+              });
+            }
             await cb(['Hello'], info);
           },
         });
@@ -8864,6 +9006,18 @@ describe('ChatCompletionProcess', () => {
         );
         expect(event).not.toHaveProperty('priceRowId');
         expect(event.rates).toMatchObject(LOW);
+      });
+
+      it.each([true, false])('uses current override %s after it changed during the turn', async spendCapLifted => {
+        service.user = {
+          ...service.user,
+          createdAt: new Date(Date.now() - 60_000),
+          newAccountSpendCapLifted: !spendCapLifted,
+        };
+        const event = await settle({ inputTokens: 100, outputTokens: 50 }, {}, spendCapLifted);
+        expect(logLlmUsageSettled).toHaveBeenCalledWith(
+          expect.objectContaining({ spendCapLifted, usd: event.costUsd })
+        );
       });
 
       it('stamps the catalog source and the row id for a catalog-priced model', async () => {
@@ -12578,6 +12732,7 @@ describe('ChatCompletionProcess', () => {
       enabledTools: string[];
       videoToolConfigResolver?: () => Promise<VideoToolConfig | null>;
       musicToolConfigResolver?: () => Promise<MusicToolConfig | null>;
+      imageJobsResolver?: () => Promise<ImageToolConfig['createJobs'] | null>;
       callableFunctionsResolver?: () => Promise<boolean>;
       /** Rebuilds the service with these constructor options layered over baseOptions. */
       serviceOptions?: Record<string, unknown>;
@@ -12594,7 +12749,12 @@ describe('ChatCompletionProcess', () => {
           loadAdminSettingsAsync: () => Promise<Record<string, string>>;
           fabFilesToMessages: () => Promise<unknown>;
         };
-        internals.statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
+        internals.statusManager = {
+          sendStatusUpdate: vi.fn(),
+          setLiveToolSteps: vi.fn(),
+          setTurnProgress: vi.fn(),
+          deliverySnapshot: vi.fn(),
+        };
         vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
         vi.spyOn(internals, 'buildOptimizedFeatures').mockResolvedValue(undefined);
         vi.spyOn(internals, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -12638,6 +12798,7 @@ describe('ChatCompletionProcess', () => {
           logger: mockLogger,
           videoToolConfigResolver: opts.videoToolConfigResolver,
           musicToolConfigResolver: opts.musicToolConfigResolver,
+          imageJobsResolver: opts.imageJobsResolver,
           callableFunctionsResolver: opts.callableFunctionsResolver,
         });
         return buildToolsSpy.mock.calls[0]?.[0] as BuildToolsArgs | undefined;
@@ -12675,6 +12836,41 @@ describe('ChatCompletionProcess', () => {
       const passed = await runWithResolvers({ enabledTools: [], videoToolConfigResolver: resolver });
       expect(resolver).not.toHaveBeenCalled();
       expect(passed?.config?.video_generation).toBeUndefined();
+    });
+
+    it.each([
+      ['capped', true],
+      ['uncapped', false],
+    ])('sets the paid-spend check of a %s cheap-lane turn on every job tool: %s', async (_label, capped) => {
+      const created = vi.fn(async (_input: { checkPaidSpend?: unknown }) => ({ ok: false }));
+      const checkToolSpend = vi.fn();
+      const passed = await runWithResolvers({
+        enabledTools: ['image_generation', 'edit_image', 'video_generation', 'music_generation'],
+        imageJobsResolver: async () => created as unknown as ImageToolConfig['createJobs'],
+        videoToolConfigResolver: async () => ({ usableModels: [], createJob: created }) as unknown as VideoToolConfig,
+        musicToolConfigResolver: async () => ({ usableModels: [], createJob: created }) as unknown as MusicToolConfig,
+        serviceOptions: {
+          audioToolJobs: { createSpeechJob: created, createSoundEffectJob: created } as never,
+          cheapLane: {
+            turn: { model: ChatModels.GPT4, webSession: true, laneModels: [ChatModels.GPT4] },
+            capped,
+            checkToolSpend,
+          },
+        },
+      });
+      const config = passed?.config as Record<string, { createJob?: typeof created; createJobs?: typeof created }>;
+      for (const tool of ['image_generation', 'edit_image', 'video_generation', 'music_generation']) {
+        created.mockClear();
+        await (config[tool].createJobs ?? config[tool].createJob)?.({});
+        expect(created, tool).toHaveBeenCalledTimes(1);
+        expect(created.mock.calls[0][0].checkPaidSpend, tool).toBe(capped ? checkToolSpend : undefined);
+      }
+      const { jobs } = passed?.config?.audio_generation as unknown as { jobs: Record<string, typeof created> };
+      for (const create of ['createSpeechJob', 'createSoundEffectJob']) {
+        created.mockClear();
+        await jobs[create]({});
+        expect(created.mock.calls[0][0].checkPaidSpend, create).toBe(capped ? checkToolSpend : undefined);
+      }
     });
 
     describe('callable-function note', () => {
@@ -15319,6 +15515,53 @@ describe('ChatCompletionProcess', () => {
       );
     });
 
+    it('retries a dead stream when the user asks, and ignores a request made while it was still alive', async () => {
+      setupStreamIdleTimeoutMocks();
+      const start = Date.now();
+      const elapsed = () => Date.now() - start;
+      const askedEarly = new Date(start + 1);
+      const askedWhenDead = new Date(start + 2);
+      mockDb.quests.findByIdWithStatus.mockImplementation(async () => ({
+        id: 'quest1',
+        status: 'running',
+        retryRequestedAt: elapsed() > 75_000 ? askedWhenDead : elapsed() > 20_000 ? askedEarly : undefined,
+      }));
+
+      let gaveUpAfterMs = 0;
+      const complete = vi
+        .fn()
+        .mockImplementationOnce(async (_model: unknown, _messages: unknown, opts: ICompletionOptions) => {
+          opts._internal?.turnTelemetry?.onStreamEvent?.('bytes');
+          await new Promise<void>(resolve =>
+            opts._internal?.giveUpOnStreamSignal?.addEventListener('abort', () => resolve())
+          );
+          gaveUpAfterMs = elapsed();
+          throw new Error('Anthropic API stream timeout - no response received within 75 seconds.');
+        })
+        .mockImplementationOnce(
+          async (_model: unknown, _messages: unknown, _opts: unknown, cb: (chunks: string[]) => Promise<void>) => {
+            await cb(['Hello again']);
+          }
+        );
+      mockedGetLlmByModel.mockReturnValue({
+        complete,
+        getModelInfo: vi.fn().mockResolvedValue([]),
+        currentModel: ChatModels.GPT4,
+      });
+
+      const body = { ...startQuestParams, tools: [], projectId: undefined, organizationId: undefined };
+      const turn = service.process({ body, logger: mockLogger });
+      await vi.advanceTimersByTimeAsync(90_000);
+      await turn;
+
+      expect(gaveUpAfterMs).toBeGreaterThan(75_000);
+      expect(gaveUpAfterMs).toBeLessThan(80_000);
+      expect(complete).toHaveBeenCalledTimes(2);
+      expect(mockDb.quests.update).toHaveBeenCalledWith(
+        expect.objectContaining({ replies: ['Hello again'], status: 'done', type: 'message' })
+      );
+    });
+
     it('shows a slow status, never busy, even for the old idle text that matches the overload check', async () => {
       setupStreamIdleTimeoutMocks();
       // A backend deployed before the typed errors still says "may be overloaded", which the real
@@ -16550,7 +16793,12 @@ describe('prompt moderation', () => {
     };
     service = new ChatCompletionProcess(baseOptions as any);
     service.db = db as any;
-    (service as any).statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
+    (service as any).statusManager = {
+      sendStatusUpdate: vi.fn(),
+      setLiveToolSteps: vi.fn(),
+      setTurnProgress: vi.fn(),
+      deliverySnapshot: vi.fn(),
+    };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'buildOptimizedFeatures').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'loadAdminSettingsAsync').mockResolvedValue({});

@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
-import { TooManyRequestsError } from '@bike4mind/common';
+import { settingsMap, TooManyRequestsError } from '@bike4mind/common';
 import { adminSettingsRepository } from '@bike4mind/database';
+import { isTorExit } from '../security/torExit';
 import { countRecentSignups, type SignupNetwork } from './signupNetworkSignals';
 import { SIGNUP_LIMITED_MESSAGE } from '../utils/auth/oauthFailureReason';
 
@@ -19,19 +20,32 @@ async function readLimit(key: 'maxSignupsPerIpPerDay' | 'maxSignupsPerAsnPerHour
   return Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
 
+async function refusesTorSignups(): Promise<boolean> {
+  const stored = (await adminSettingsRepository.findBySettingName('refuseTorSignups'))?.settingValue;
+  const parsed = settingsMap.refuseTorSignups.schema.safeParse(stored);
+  return parsed.success && parsed.data;
+}
+
 /**
- * Refuse a new self-serve account once its IP (24h) or ASN (1h) has reached the admin cap. Both caps
- * default to 0 (off). Fails open: a settings or count failure is logged and the signup proceeds,
- * because the staged grant still assesses the account and a refusal here locks real people out.
+ * Refuse a new self-serve account once its IP (24h) or ASN (1h) has reached the admin cap, or when it
+ * comes from a known Tor exit and refuseTorSignups is on. All three default to off. Fails open: a
+ * settings or count failure is logged and the signup proceeds, because the staged grant still assesses
+ * the account and a refusal here locks real people out.
  * Unlike the OTC rate limits this is not skipped under E2E: the caps are off unless an operator sets
  * one, and a preview or staging stage is exactly where a tester needs to see the refusal.
  */
 export async function isSignupNetworkOverLimit(network: SignupNetwork, logger: WarnLogger) {
   try {
-    const [ipLimit, asnLimit] = await Promise.all([
+    const [ipLimit, asnLimit, refuseTor] = await Promise.all([
       readLimit('maxSignupsPerIpPerDay'),
       readLimit('maxSignupsPerAsnPerHour'),
+      refusesTorSignups(),
     ]);
+    // Only a definite match refuses; null (unknown address or an old list) lets the signup through.
+    if (refuseTor && (await isTorExit(network.ip)) === true) {
+      logger.warn('[signup-limits] Refused signup', { torExit: true, asn: network.asn });
+      return true;
+    }
     if (!ipLimit && !asnLimit) return false;
     const { ipSignups, asnSignups } = await countRecentSignups({
       network,

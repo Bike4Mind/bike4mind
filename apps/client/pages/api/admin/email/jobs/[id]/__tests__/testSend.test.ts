@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   findById: vi.fn(),
   update: vi.fn(),
   claimForSending: vi.fn(),
+  findSendable: vi.fn(),
   claimForStart: vi.fn(),
   sendToQueue: vi.fn(),
   assertCampaignSendAllowed: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock('@bike4mind/database', () => ({
     findById: h.findById,
     update: h.update,
     claimForSending: h.claimForSending,
+    findSendable: h.findSendable,
     claimForStart: h.claimForStart,
   },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
@@ -88,7 +90,7 @@ const draftJob = {
 beforeEach(() => {
   vi.clearAllMocks();
   h.findById.mockResolvedValue(draftJob);
-  h.claimForSending.mockResolvedValue(draftJob);
+  h.findSendable.mockResolvedValue(draftJob);
   h.sendToQueue.mockResolvedValue(undefined);
   h.assertCampaignSendAllowed.mockResolvedValue({ recipientCount: null, internalOnly: false });
 });
@@ -103,6 +105,11 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
     );
     expect(h.sendToQueue).toHaveBeenCalledExactlyOnceWith('queue://emailJobQueue', {
       jobId: 'job-1',
+      testRun: {
+        id: expect.any(String),
+        requestedAt: expect.any(String),
+        jobUpdatedAt: draftJob.updatedAt.toISOString(),
+      },
       testMode: true,
       audienceFreeTest: true,
       testRecipients: ['me@example.com'],
@@ -112,11 +119,11 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
     });
   });
 
-  it('stamps startedAt with the claim time so computed variables anchor on this run', async () => {
+  it("leaves the job's status as it was instead of claiming it for sending", async () => {
     await call();
-    const fields = h.claimForSending.mock.calls[0][1];
-    expect(fields.startedAt).toBeInstanceOf(Date);
-    expect(fields.startedAt).toEqual(fields.lastSentAt);
+    expect(h.findSendable).toHaveBeenCalledWith('job-1', draftJob.updatedAt);
+    expect(h.claimForSending).not.toHaveBeenCalled();
+    expect(h.update).not.toHaveBeenCalled();
   });
 
   it('sends to the given addresses, normalized and deduped', async () => {
@@ -135,7 +142,7 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
 
   it('refuses when no address is given and the caller has none', async () => {
     await expect(call({}, { email: undefined })).rejects.toThrow('no email address');
-    expect(h.claimForSending).not.toHaveBeenCalled();
+    expect(h.findSendable).not.toHaveBeenCalled();
   });
 
   it('checks the test addresses with the caller as sender, so a key is held to staff addresses', async () => {
@@ -176,7 +183,7 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
       await expect(
         call({ testRecipients: ['me@staff.example', 'x@outside.example'] }, {}, asKey)
       ).rejects.toMatchObject({ statusCode: 403, additionalInfo: { errorCode: 'internal_only_for_agents' } });
-      expect(h.claimForSending).not.toHaveBeenCalled();
+      expect(h.findSendable).not.toHaveBeenCalled();
       expect(h.sendToQueue).not.toHaveBeenCalled();
     });
   });
@@ -186,21 +193,21 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
 
     await expect(call()).rejects.toMatchObject({ statusCode: 400 });
     expect(h.assertBonusTokens).toHaveBeenCalledWith(expect.objectContaining({ id: 'job-1', templateId: 'tpl-1' }));
-    expect(h.claimForSending).not.toHaveBeenCalled();
+    expect(h.findSendable).not.toHaveBeenCalled();
     expect(h.sendToQueue).not.toHaveBeenCalled();
   });
 
   it('enqueues nothing while the job is already sending', async () => {
-    h.claimForSending.mockResolvedValue(null);
+    h.findSendable.mockResolvedValue(null);
     h.findById.mockResolvedValueOnce(draftJob).mockResolvedValueOnce({ ...draftJob, overallStatus: 'sending' });
     await expect(call()).rejects.toThrow('currently being sent');
     expect(h.sendToQueue).not.toHaveBeenCalled();
   });
 
-  it('requires the content that passed the send checks to still be current when claiming', async () => {
-    h.claimForSending.mockResolvedValue(null);
+  it('requires the content that passed the send checks to still be current before enqueuing', async () => {
+    h.findSendable.mockResolvedValue(null);
     await expect(call()).rejects.toMatchObject({ statusCode: 409 });
-    expect(h.claimForSending).toHaveBeenCalledWith(draftJob.id, expect.anything(), draftJob.updatedAt);
+    expect(h.findSendable).toHaveBeenCalledWith(draftJob.id, draftJob.updatedAt);
     expect(h.sendToQueue).not.toHaveBeenCalled();
   });
 });

@@ -17,6 +17,8 @@ import {
   SIGNUP_SIGNALS,
   SIGNUP_TIMESERIES_RANGE_LABELS as RANGE_LABELS,
   SIGNUP_TIMESERIES_RANGES,
+  SIGNUP_TOO_NEW_LABEL,
+  signupSplitSummary,
   type SignupTimeseriesBucket,
   type SignupTimeseriesRange,
 } from '@bike4mind/server-utils/app/utils/signupSignals';
@@ -60,7 +62,7 @@ export function SignupActivityPanel({
           <Typography level="title-md">Signups over time</Typography>
           <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }} data-testid="users-signup-summary">
             {data
-              ? `${data.totals.total.toLocaleString()} signups: ${data.totals.likelyLegit.toLocaleString()} likely legit, ${data.totals.suspected.toLocaleString()} suspected. Select a bar to list those accounts.`
+              ? `${signupSplitSummary(data.totals)} Select a bar to list those accounts.`
               : 'Signups split by the suspected-account signals.'}
           </Typography>
         </Box>
@@ -184,6 +186,13 @@ export function SignupActivityPanel({
                   numeric: true,
                   render: bucket => bucket.suspected.toLocaleString(),
                   sortValue: bucket => bucket.suspected,
+                },
+                {
+                  id: 'tooNew',
+                  label: SIGNUP_TOO_NEW_LABEL,
+                  numeric: true,
+                  render: bucket => bucket.tooNew.toLocaleString(),
+                  sortValue: bucket => bucket.tooNew,
                 },
                 { id: 'signals', label: 'Top signals', render: bucket => topSignals(bucket) || 'None' },
                 {

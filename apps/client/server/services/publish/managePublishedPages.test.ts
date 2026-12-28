@@ -25,6 +25,10 @@ const mocks = vi.hoisted(() => ({
 }));
 mocks.consume.mockImplementation(async () => ({ refund: mocks.refund }));
 
+const recordListing = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  recordExploreListingChange: recordListing,
+}));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActionAllowed: mocks.assertOutbound }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled: mocks.exploreEnabled }));
 vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({
@@ -532,6 +536,32 @@ describe('listing a page in Explore', () => {
     expect(artifact.listedInExplore).toBe(false);
   });
 
+  it.each([
+    ['the owner lists it', { listedInExplore: true }, {}, OWNER, 'added', 'owner'],
+    ['the owner unlists it', { listedInExplore: false }, { listedInExplore: true }, OWNER, 'removed', 'owner'],
+    [
+      'a manager unlists it',
+      { listedInExplore: false },
+      { listedInExplore: true },
+      { id: 'admin-1', isAdmin: true },
+      'removed',
+      'manager',
+    ],
+    ['it leaves public', { visibility: 'private' }, { listedInExplore: true }, OWNER, 'removed', 'not_public'],
+  ])('logs one listing change when %s', async (_label, patch, page, user, change, reason) => {
+    await patchPage(patch, page, user);
+    expect(recordListing.mock.calls).toEqual([[{ publicId: 'pub-1', change, reason, userId: String(user.id) }]]);
+  });
+
+  it.each([
+    ['an unrelated edit', { title: 'New' }, { listedInExplore: true }],
+    ['listing a listed page', { listedInExplore: true }, { listedInExplore: true }],
+    ['listing a private page', { listedInExplore: true }, { visibility: 'private' }],
+  ])('logs no listing change for %s', async (_label, patch, page) => {
+    await patchPage(patch, page);
+    expect(recordListing).not.toHaveBeenCalled();
+  });
+
   it('treats listing as widening exposure, and unlisting as not', async () => {
     await patchPage({ listedInExplore: true });
     expect(mocks.assertOutbound).toHaveBeenCalledOnce();
@@ -606,6 +636,120 @@ describe('listing a page in Explore', () => {
     } finally {
       mocks.exploreEnabled.mockResolvedValue(true);
     }
+  });
+});
+
+describe('who Explore shows a page to', () => {
+  type Page = ReturnType<typeof makeArtifact> & { listedInExplore?: boolean; exploreAudience?: string };
+  const LISTED = { listedInExplore: true };
+  const load = (page: Record<string, unknown>) => {
+    const artifact = makeArtifact({ listedInExplore: false, ...page }) as Page;
+    mocks.findOne.mockResolvedValue(artifact);
+    return artifact;
+  };
+  const patchAs = (patch: Record<string, unknown>, user: object = OWNER, credential?: unknown) =>
+    updatePublishedPage({
+      user: user as never,
+      logger,
+      publicId: 'pub-1',
+      patch: patch as never,
+      credential: credential as never,
+    });
+  const patchPage = async (patch: Record<string, unknown>, page: Record<string, unknown> = {}) => {
+    const artifact = load(page);
+    await patchAs(patch);
+    return artifact;
+  };
+  const withSettings = async (on: string[], run: () => Promise<void>) => {
+    mocks.exploreEnabled.mockImplementation(async key => on.includes(key));
+    try {
+      await run();
+    } finally {
+      mocks.exploreEnabled.mockReset().mockResolvedValue(true);
+    }
+  };
+
+  it('stores the audience the owner lists it for', async () => {
+    expect(await patchPage({ listedInExplore: true, exploreAudience: 'everyone' })).toMatchObject({
+      listedInExplore: true,
+      exploreAudience: 'everyone',
+    });
+  });
+
+  it('stores members when a request lists a page without naming an audience', async () => {
+    expect((await patchPage({ listedInExplore: true })).exploreAudience).toBe('members');
+  });
+
+  it('widens an already listed page, as one counted publish action behind the trust gate', async () => {
+    expect((await patchPage({ exploreAudience: 'everyone' }, LISTED)).exploreAudience).toBe('everyone');
+    expect(mocks.assertOutbound).toHaveBeenCalledOnce();
+    expect(mocks.consume).toHaveBeenCalledOnce();
+  });
+
+  it('leaves the audience alone on an unrelated edit or a repeated listing', async () => {
+    const page = { ...LISTED, exploreAudience: 'everyone' };
+    expect((await patchPage({ title: 'New' }, page)).exploreAudience).toBe('everyone');
+    expect((await patchPage({ listedInExplore: true }, page)).exploreAudience).toBe('everyone');
+    expect((await patchPage({ title: 'New' }, LISTED)).exploreAudience).toBeUndefined();
+  });
+
+  it.each([
+    ['is unlisted', { listedInExplore: false }],
+    ['is made private', { visibility: 'private' }],
+    ['is given a passphrase', { accessGate: { kind: 'passphrase', passphrase: 'long-enough' } }],
+    [
+      'is given a passphrase in the request that widens it',
+      {
+        exploreAudience: 'everyone',
+        accessGate: { kind: 'passphrase', passphrase: 'long-enough' },
+      },
+    ],
+  ])('clears the audience with the listing when the page %s', async (_label, patch) => {
+    expect(await patchPage(patch, { ...LISTED, exploreAudience: 'everyone' })).toMatchObject({
+      listedInExplore: false,
+      exploreAudience: 'members',
+    });
+  });
+
+  it.each([
+    ['an admin', { id: 'admin-1', isAdmin: true }, {}, undefined],
+    [
+      'a manager of the organization it lives in',
+      OWNER,
+      { tier: 'organization', scopeId: '65a0000000000000000000f1', ownerId: 'other-1' },
+      undefined,
+    ],
+    ["the owner's API key", OWNER, {}, { keyId: 'key-1' }],
+  ])('refuses everyone from %s, who may still narrow it', async (_label, user, page, credential) => {
+    const refused = load({ ...LISTED, ...page });
+    const error = await errorOf(patchAs({ exploreAudience: 'everyone' }, user, credential));
+    expect(error).toMatchObject({
+      statusCode: 403,
+      message: 'Only the signed-in page owner can show it in Explore',
+    });
+    expect(refused.save).not.toHaveBeenCalled();
+
+    const narrowed = load({ ...LISTED, exploreAudience: 'everyone', ...page });
+    await patchAs({ exploreAudience: 'members' }, user, credential);
+    expect(narrowed.exploreAudience).toBe('members');
+  });
+
+  it('refuses everyone while Explore is not open to signed-out visitors, and lists for members', async () => {
+    await withSettings(['EnableExplore'], async () => {
+      const refused = load(LISTED);
+      expect(await errorOf(patchAs({ exploreAudience: 'everyone' }))).toMatchObject({
+        statusCode: 403,
+        additionalInfo: { errorCode: 'feature_disabled' },
+      });
+      expect(refused.save).not.toHaveBeenCalled();
+      expect((await patchPage({ listedInExplore: true })).exploreAudience).toBe('members');
+    });
+  });
+
+  it('answers 409 when the page is no longer in Explore', async () => {
+    const artifact = load({});
+    expect((await errorOf(patchAs({ exploreAudience: 'everyone' }))).statusCode).toBe(409);
+    expect(artifact.save).not.toHaveBeenCalled();
   });
 });
 
@@ -687,6 +831,25 @@ describe('deletePublishedPage', () => {
     expect(artifact.softDelete).toHaveBeenCalledWith('owner-1');
     expect(mocks.invalidatePublishCdn).toHaveBeenCalled();
     expect(mocks.deletePublishThumbnails).toHaveBeenCalledWith(['pub-1'], logger);
+  });
+
+  it.each([
+    ['the owner', OWNER, 'owner'],
+    ['a manager', { id: 'admin-1', isAdmin: true }, 'manager'],
+  ])('logs that a listed page left Explore when %s unpublishes it', async (_label, user, reason) => {
+    recordListing.mockClear();
+    mocks.findOne.mockResolvedValue(makeArtifact({ listedInExplore: true }));
+    await deletePublishedPage({ user, logger, publicId: 'pub-1' });
+    expect(recordListing.mock.calls).toEqual([
+      [{ publicId: 'pub-1', change: 'removed', reason, userId: String(user.id) }],
+    ]);
+  });
+
+  it('logs no listing change when the unpublished page was not in Explore', async () => {
+    recordListing.mockClear();
+    mocks.findOne.mockResolvedValue(makeArtifact());
+    await deletePublishedPage({ user: OWNER, logger, publicId: 'pub-1' });
+    expect(recordListing).not.toHaveBeenCalled();
   });
 
   it('throws not_found (404) and forbidden (403)', async () => {

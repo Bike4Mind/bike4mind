@@ -6,6 +6,12 @@ import { AnthropicBedrockBackend } from '@bike4mind/llm-adapters';
 import { ChatModels } from '@bike4mind/common';
 import { getPRWithCommits } from './utils/githubApi';
 
+/** Room for MAX_ITEMS_PER_SECTION in every section; a response that hits it is cut off mid-JSON and unusable. */
+const MAX_OUTPUT_TOKENS = 8000;
+/** Keeps the response size independent of how many PRs a release covers. */
+const MAX_ITEMS_PER_SECTION = 12;
+const SQUASH_SUFFIX = /\s*\(#(\d+)\)\s*$/;
+
 interface GitHubCommit {
   sha: string;
   message: string;
@@ -29,8 +35,8 @@ interface Changelog {
     deployedAt: string;
     deployNumber: number;
   };
-  /** True when the AI call failed or returned unusable output and the changelog was built from commit messages. */
-  aiFallback: boolean;
+  /** One line on why the changelog was built from commit messages instead of by the AI; null when the AI wrote it. */
+  aiFallbackReason: string | null;
 }
 
 interface ParsedCommit {
@@ -105,19 +111,17 @@ export function parseConventionalCommit(message: string): ParsedCommit {
  * Exported for testing.
  */
 export function extractPRNumber(message: string): number | null {
-  const subject = message.split('\n')[0];
+  return extractMergedPRNumber(message) ?? extractSquashedPRNumber(message);
+}
 
-  const mergeMatch = subject.match(/^Merge pull request #(\d+)/i);
-  if (mergeMatch) {
-    return parseInt(mergeMatch[1], 10);
-  }
+function extractMergedPRNumber(message: string): number | null {
+  const match = message.match(/^Merge pull request #(\d+)/i);
+  return match ? parseInt(match[1], 10) : null;
+}
 
-  const squashMatch = subject.match(/\(#(\d+)\)\s*$/);
-  if (squashMatch) {
-    return parseInt(squashMatch[1], 10);
-  }
-
-  return null;
+function extractSquashedPRNumber(message: string): number | null {
+  const match = message.split('\n')[0].match(SQUASH_SUFFIX);
+  return match ? parseInt(match[1], 10) : null;
 }
 
 /**
@@ -154,54 +158,44 @@ function filterMeaningfulCommits(commits: GitHubCommit[]): GitHubCommit[] {
 }
 
 /**
- * Group commits by their associated PRs
- * Efficient approach: Extract PR numbers -> Fetch PR commits -> Match by SHA
+ * Group commits by the PR they shipped in. A squash commit names its PR in the subject. Only a PR landed as a
+ * merge commit needs a GitHub read, because its own commits carry no PR number.
  */
 async function groupCommitsByPR(commits: GitHubCommit[], allCommits: GitHubCommit[]): Promise<CommitGroups> {
-  // Step 1: Extract PR numbers from ALL commits (including merge commits before filtering)
-  const prNumbers = extractPRNumbers(allCommits);
+  const mergedPRNumbers = [...new Set(allCommits.map(c => extractMergedPRNumber(c.message)))].filter(n => n !== null);
 
-  console.log(`📥 Fetching details for ${prNumbers.length} PRs...`);
-
-  // Step 2: Fetch PR details and commits for each PR (in parallel)
-  const prDataPromises = prNumbers.map(async prNumber => {
-    const prData = await getPRWithCommits(prNumber);
-    if (prData) {
-      return { prNumber, ...prData };
-    }
-    return null;
-  });
-
-  const prDataResults = await Promise.all(prDataPromises);
-  const prDataList = prDataResults.filter((pr): pr is NonNullable<typeof pr> => pr !== null);
-
-  console.log(`   ✅ Fetched ${prDataList.length} PR details\n`);
-
-  // Step 3: Build SHA -> PR mapping
-  const shaToPRMap = new Map<string, { prNumber: number; prTitle: string }>();
-  for (const prData of prDataList) {
-    for (const sha of prData.commitShas) {
-      shaToPRMap.set(sha, { prNumber: prData.prNumber, prTitle: prData.title });
-    }
+  if (mergedPRNumbers.length > 0) {
+    console.log(`📥 Fetching commits for ${mergedPRNumbers.length} PRs landed as merge commits...`);
   }
 
-  // Step 4: Group commits by matching SHAs
+  const shaToPRMap = new Map<string, { prNumber: number; prTitle: string }>();
+  await Promise.all(
+    mergedPRNumbers.map(async prNumber => {
+      const pr = await getPRWithCommits(prNumber);
+      pr?.commitShas.forEach(sha => shaToPRMap.set(sha, { prNumber, prTitle: pr.title }));
+    })
+  );
+
   const prGroupsMap = new Map<number, PRGroup>();
   const standaloneCommits: GitHubCommit[] = [];
 
   for (const commit of commits) {
-    const prInfo = shaToPRMap.get(commit.sha);
-    if (prInfo) {
-      if (!prGroupsMap.has(prInfo.prNumber)) {
-        prGroupsMap.set(prInfo.prNumber, {
-          prNumber: prInfo.prNumber,
-          prTitle: prInfo.prTitle,
-          commits: [],
-        });
-      }
-      prGroupsMap.get(prInfo.prNumber)!.commits.push(commit);
-    } else {
+    const squashedPRNumber = extractSquashedPRNumber(commit.message);
+    const prInfo =
+      squashedPRNumber !== null
+        ? { prNumber: squashedPRNumber, prTitle: commit.message.split('\n')[0].replace(SQUASH_SUFFIX, '') }
+        : shaToPRMap.get(commit.sha);
+
+    if (!prInfo) {
       standaloneCommits.push(commit);
+      continue;
+    }
+
+    const group = prGroupsMap.get(prInfo.prNumber);
+    if (group) {
+      group.commits.push(commit);
+    } else {
+      prGroupsMap.set(prInfo.prNumber, { ...prInfo, commits: [commit] });
     }
   }
 
@@ -222,6 +216,11 @@ function createChangelogPrompt(commitGroups: CommitGroups): string {
 
   // Format PR groups
   for (const prGroup of commitGroups.prGroups) {
+    if (prGroup.commits.length === 1) {
+      sections.push(`PR #${prGroup.prNumber}: ${prGroup.prTitle}`);
+      continue;
+    }
+
     const commitMessages = prGroup.commits.map(c => `    - ${c.message.split('\n')[0]}`).join('\n');
 
     sections.push(
@@ -259,6 +258,7 @@ Guidelines:
 - Prioritize user-facing changes over internal refactors
 - Use clear, non-technical language when possible
 - Each item should be concise (1 line), action-oriented, and in past tense
+- List at most ${MAX_ITEMS_PER_SECTION} items per section, most important first. Combine related changes into one item and leave out the least important
 - Omit trivial changes like typos, code formatting, or minor internal refactors
 - If a change is a hotfix, mark it as such
 - Create a title that summarizes the main theme of this release
@@ -336,8 +336,10 @@ export function buildFallbackTitle(sections: ChangelogSection[]): string {
  * Generate fallback changelog if AI fails
  */
 function generateFallbackChangelog(commits: GitHubCommit[], prNumbers: number[], reason: string): Changelog {
+  // Annotations and step outputs are one line each, and a provider error can span several.
+  const aiFallbackReason = reason.replace(/\s+/g, ' ').trim();
   // The annotation surfaces in the run summary; the release itself still goes out.
-  console.log(`::warning::AI changelog unavailable, using the commit-message fallback: ${reason}`);
+  console.log(`::warning::AI changelog unavailable, using the commit-message fallback: ${aiFallbackReason}`);
   const parsed = commits.map(c => parseConventionalCommit(c.message));
 
   const sections: ChangelogSection[] = [
@@ -379,7 +381,7 @@ function generateFallbackChangelog(commits: GitHubCommit[], prNumbers: number[],
       deployedAt: new Date().toISOString(),
       deployNumber: 1,
     },
-    aiFallback: true,
+    aiFallbackReason,
   };
 }
 
@@ -412,7 +414,7 @@ export async function generateChangelog(
         deployedAt: new Date().toISOString(),
         deployNumber: metadata.deployNumber,
       },
-      aiFallback: false,
+      aiFallbackReason: null,
     };
   }
 
@@ -436,14 +438,22 @@ export async function generateChangelog(
     const modelId = ChatModels.CLAUDE_5_5_SONNET_BEDROCK;
 
     let result = '';
+    let stopReason: string | undefined;
     await backend.complete(
       modelId,
       [{ role: 'user', content: prompt }],
-      { maxTokens: 2000, stream: true },
-      async (chunks: (string | null | undefined)[]) => {
+      { maxTokens: MAX_OUTPUT_TOKENS, stream: true },
+      async (chunks, info) => {
         result += chunks.filter(Boolean).join('');
+        stopReason = info?.stopReason ?? stopReason;
       }
     );
+
+    if (stopReason === 'max_tokens') {
+      console.error('❌ AI response was cut off:', result);
+      const reason = `AI response was cut off at the ${MAX_OUTPUT_TOKENS}-token output limit`;
+      return generateFallbackChangelog(meaningful, prNumbers, reason);
+    }
 
     // Parse AI response
     const trimmed = result.trim();
@@ -486,7 +496,7 @@ export async function generateChangelog(
         deployedAt: new Date().toISOString(),
         deployNumber: metadata.deployNumber,
       },
-      aiFallback: false,
+      aiFallbackReason: null,
     };
   } catch (error) {
     console.error('❌ AI changelog generation failed:', error);

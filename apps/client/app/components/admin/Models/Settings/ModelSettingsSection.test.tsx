@@ -52,6 +52,10 @@ vi.mock('../../AdminRecommendedModelsSetting', () => ({
 vi.mock('../../AdminGenerationModelsSetting', () => ({
   AdminGenerationModelsSetting: () => <div data-testid="admin-generation-models-card" />,
 }));
+// Tested on its own (CheapLaneFreeTierNote.test.tsx); it reads the model catalog through React Query.
+vi.mock('./CheapLaneFreeTierNote', () => ({
+  CheapLaneFreeTierNote: () => <div data-testid="models-settings-cheap-lane-note" />,
+}));
 
 import { ModelSettingsSection } from './ModelSettingsSection';
 import { leavesModelSettings } from './modelSettingsKeys';
@@ -99,6 +103,11 @@ describe('ModelSettingsSection', () => {
     for (const card of ['recommended-models', 'operations-model', 'generation-models']) {
       expect(screen.getByTestId(`admin-${card}-card`), card).toBeTruthy();
     }
+    expect(
+      screen
+        .getByTestId('models-settings-group-free-tier')
+        .querySelector('[data-testid="models-settings-cheap-lane-note"]')
+    ).toBeTruthy();
     expect(screen.queryByTestId('admin-save-bar')).toBeNull();
   });
 

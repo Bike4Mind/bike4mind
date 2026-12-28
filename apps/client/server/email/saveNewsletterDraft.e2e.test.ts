@@ -239,7 +239,13 @@ describe('saveNewsletterDraft readiness refusals write nothing', () => {
     h.mailFrom = createResource({}).MAIL_FROM.value;
     const { status, problems } = await refusal(save());
     expect(status).toBe(400);
-    expect(problems).toContainEqual(expect.objectContaining({ severity: 'error', code: 'sender_unavailable' }));
+    expect(problems).toContainEqual(
+      expect.objectContaining({
+        severity: 'error',
+        code: 'sender_unavailable',
+        message: expect.stringContaining('No global sender is configured'),
+      })
+    );
     expect(await stored()).toEqual({ templates: [], jobs: [] });
   });
 });

@@ -113,7 +113,13 @@ const VoiceSettingsTab: FC = () => {
     },
   });
 
-  const { data: voices = [], isLoading: voicesLoading } = useElevenLabsVoices();
+  const {
+    data: voices = [],
+    isLoading: voicesLoading,
+    isError: voicesError,
+    isFetching: voicesFetching,
+    refetch: refetchVoices,
+  } = useElevenLabsVoices({ admin: true });
 
   // null = closed; '' = creating; <id> = editing that agent.
   const [editorId, setEditorId] = useState<string | null>(null);
@@ -310,11 +316,7 @@ const VoiceSettingsTab: FC = () => {
       {isLoading ? (
         <LoadingState label="Loading voice agents" />
       ) : isError ? (
-        <ErrorState
-          message="Voice agents could not be loaded. Check that Voice v2 is on and the ElevenLabs server API key is set in Admin settings."
-          onRetry={() => void refetch()}
-          retrying={isFetching}
-        />
+        <ErrorState message="Voice agents could not be loaded." onRetry={() => void refetch()} retrying={isFetching} />
       ) : !agentsData || agentsData.length === 0 ? (
         <EmptyState
           title="No voice agents yet"
@@ -439,7 +441,7 @@ const VoiceSettingsTab: FC = () => {
                   data-testid="voice-settings-form-first-message"
                 />
               </FormControl>
-              <FormControl required>
+              <FormControl required error={voicesError && voices.length === 0}>
                 <FormLabel>Voice</FormLabel>
                 <Select
                   value={form.voiceId || null}
@@ -490,6 +492,21 @@ const VoiceSettingsTab: FC = () => {
                     </Option>
                   ))}
                 </Select>
+                {voicesError && (
+                  <>
+                    <FormHelperText role="alert">ElevenLabs voices could not be loaded.</FormHelperText>
+                    <Button
+                      variant="plain"
+                      size="sm"
+                      sx={{ alignSelf: 'flex-start' }}
+                      loading={voicesFetching}
+                      onClick={() => void refetchVoices()}
+                      data-testid="voice-settings-retry-voices-btn"
+                    >
+                      Retry loading voices
+                    </Button>
+                  </>
+                )}
               </FormControl>
               <FormControl required>
                 <FormLabel>System prompt</FormLabel>

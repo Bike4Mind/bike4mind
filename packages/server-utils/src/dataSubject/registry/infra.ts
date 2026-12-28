@@ -1,5 +1,5 @@
 import type { DataHolderRegistry } from '../types';
-import { AUDIT_LOG, EMAIL_SUPPRESSION, expiresAfterTtl } from './retention';
+import { AUDIT_LOG, EMAIL_SUPPRESSION, TEMPORARY_SETTING_CHANGE, expiresAfterTtl } from './retention';
 
 export const infraHolders = {
   // Historical rows remain until their existing TTL, with erased actors anonymized immediately.
@@ -10,6 +10,14 @@ export const infraHolders = {
   GeneratedFileCleanup: {
     kind: 'noUserData',
     note: 'Exact server-generated UUID Files paths awaiting cleanup; no account or session identifier.',
+  },
+  // One rolling document: the open new-account spending event and the accounts already named for it.
+  NewAccountSpendEvent: {
+    kind: 'holder',
+    references: [
+      { path: 'warn.reported.userId', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'page.reported.userId', matchBy: 'userId', action: 'pullFromArray' },
+    ],
   },
   OrganizationGeneratedObject: {
     kind: 'holder',
@@ -262,10 +270,19 @@ export const infraHolders = {
     references: [{ path: 'ownerId', matchBy: 'userId', action: 'deleteDocument' }],
     unrelatedPaths: ['shared'],
   },
+  // Platform configuration. A staff address in a notification setting is not erased per person: the operator maintains it.
   AdminSettings: {
-    kind: 'noUserData',
-    // Not erased per person: a staff address in a notification setting is operator configuration.
-    note: 'Platform configuration. Some settings hold staff email addresses (alert recipients), which the operator maintains.',
+    kind: 'holder',
+    references: [
+      {
+        path: 'temporaryChange.setBy.userId',
+        matchBy: 'userId',
+        action: 'retain',
+        ...TEMPORARY_SETTING_CHANGE,
+        identifies: ['temporaryChange.setBy.name'],
+        exportScope: 'reference',
+      },
+    ],
   },
   AdminSupportAccessAuditLog: {
     kind: 'holder',
@@ -372,7 +389,7 @@ export const infraHolders = {
   EmailAsset: {
     kind: 'holder',
     references: [{ path: 'uploadedBy', matchBy: 'userId', action: 'anonymize' }],
-    // How the upload authenticated ('session' or 'apiKey'), not a person.
+    // Which kind of client uploaded, not a person.
     unrelatedPaths: ['actor'],
   },
   EmailJob: {

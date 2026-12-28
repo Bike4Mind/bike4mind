@@ -7,6 +7,7 @@ import { MediaApiClient } from '../../media/MediaApiClient';
 import type { ProductionMediaStore } from '../ProductionMediaStore';
 import type { LocalGenerationResult, LocalGenerator, LocalStepKey } from './LocalGenerator';
 import { localGenerators, pickLocalGenerator } from './registry';
+import type { SceneAuthoring } from './sceneAuthoring';
 import { hasSceneMark, type SceneOrigin } from './sceneMark';
 
 /**
@@ -17,6 +18,10 @@ export interface LocalProductionContext {
   modes: DirectStepModes;
   /** The Kokoro voice chosen for this production's local voiceover; absent uses the generator's default. */
   voice?: string;
+  /** Set when clips are made here and a project folder is linked: the director may write the shots' scenes. */
+  scenes?: SceneAuthoring;
+  /** Why `scenes` is absent, for the result of a shot drawn from a template. */
+  scenesOff?: string;
   pick(step: LocalStepKey): Promise<LocalGenerator | null>;
   makeWorkDir(): Promise<string>;
   removeWorkDir(dir: string): Promise<void>;
@@ -76,7 +81,8 @@ export function localProductionContext(
   modes: DirectStepModes,
   generators: readonly LocalGenerator[] = localGenerators,
   voice?: string,
-  kept?: { store: Pick<ProductionMediaStore, 'keep' | 'locate' | 'isStandIn'>; productionId: string }
+  kept?: { store: Pick<ProductionMediaStore, 'keep' | 'locate' | 'isStandIn'>; productionId: string },
+  authoring: { scenes?: SceneAuthoring; scenesOff?: string } = {}
 ): LocalProductionContext {
   const media = new MediaApiClient(api);
   const locate = async (fileId: string): Promise<string | null> =>
@@ -92,6 +98,7 @@ export function localProductionContext(
     },
     modes,
     ...(voice ? { voice } : {}),
+    ...authoring,
     pick: step => pickLocalGenerator(step, generators),
     makeWorkDir: () => mkdtemp(join(tmpdir(), 'b4m-direct-')),
     removeWorkDir: dir => rm(dir, { recursive: true, force: true }),

@@ -132,11 +132,9 @@ DataLakeResearchConfigSchema.index({ dataLakeId: 1, createdAt: -1, _id: -1 });
 // The research scheduler's due-config scan (claimDueConfigs).
 DataLakeResearchConfigSchema.index({ nextRunAt: 1 });
 
-/** Rows strictly after `after` in `{createdAt: -1, _id: -1}` order; the id breaks createdAt ties. */
-export const keysetFilter = (after: ResearchKeysetPage['after']) =>
-  after
-    ? { $or: [{ createdAt: { $lt: after.createdAt } }, { createdAt: after.createdAt, _id: { $lt: after.id } }] }
-    : {};
+/** Rows strictly after `after` in `{<field>: -1, _id: -1}` order; the id breaks ties. `after.createdAt` carries the field's value. */
+export const keysetFilter = (after: ResearchKeysetPage['after'], field: string = 'createdAt') =>
+  after ? { $or: [{ [field]: { $lt: after.createdAt } }, { [field]: after.createdAt, _id: { $lt: after.id } }] } : {};
 
 export const DataLakeResearchConfigModel: IDataLakeResearchConfigModel =
   (mongoose.models[ModelName] as IDataLakeResearchConfigModel) ||

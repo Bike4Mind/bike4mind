@@ -72,7 +72,15 @@ function tail(text: string): string {
 }
 
 /** The CLI ran and exited non-zero by itself: not missing, timed out or aborted. */
-export class HyperframesExitError extends Error {}
+export class HyperframesExitError extends Error {
+  constructor(
+    message: string,
+    /** All the run printed; `check --json` exits non-zero with its whole report here. */
+    readonly stdout = ''
+  ) {
+    super(message);
+  }
+}
 
 /** The error a `--json` run printed, else the end of its output. */
 function stdoutDetail(stdout: string): string {
@@ -102,7 +110,7 @@ function failureDetail(stdout: string, stderr: string): string {
  */
 export async function runHyperframes(
   args: string[],
-  opts: { cwd: string; signal: AbortSignal; timeoutMs?: number }
+  opts: { cwd: string; signal: AbortSignal; timeoutMs?: number; env?: Record<string, string> }
 ): Promise<{ stdout: string; stderr: string }> {
   opts.signal.throwIfAborted();
   const cli = await findHyperframes();
@@ -120,7 +128,7 @@ export async function runHyperframes(
         // SIGTERM, not SIGKILL: the CLI stops the browser and encoder it started when it is asked to.
         killSignal: 'SIGTERM',
         maxBuffer: MAX_BUFFER,
-        env: { ...login, ...process.env, PATH: path },
+        env: { ...login, ...process.env, PATH: path, ...opts.env },
         windowsHide: true,
       },
       (error, stdout, stderr) => {
@@ -134,8 +142,9 @@ export async function runHyperframes(
             : error.killed
               ? 'timed out'
               : `exited with code ${String(error.code)}`;
-        const Failure = typeof error.code === 'number' && !error.killed ? HyperframesExitError : Error;
-        reject(new Failure(`hyperframes ${args[0] ?? ''} ${how}: ${detail}`));
+        const message = `hyperframes ${args[0] ?? ''} ${how}: ${detail}`;
+        const exited = typeof error.code === 'number' && !error.killed;
+        reject(exited ? new HyperframesExitError(message, stdout) : new Error(message));
       }
     );
   });

@@ -141,7 +141,7 @@ export interface paths {
     put?: never;
     /**
      * Execute a server-side tool
-     * @description Runs one of the built-in server-side tools (`weather_info`, `web_search`, `web_fetch`, `decide`) and returns its result as JSON. Authenticate with a JWT access token only - API keys are NOT accepted on this endpoint. To call `web_search`, `web_fetch` or `weather_info` with an API key, use `POST /api/v1/tools/web-search`, `/api/v1/tools/web-fetch` or `/api/v1/tools/weather`. Rate-limited to 100 requests/hour per user, counted separately from other endpoints. `web_search` and `web_fetch` are billed per call from the caller's credits (or their organization's), and refused with a 422 `insufficient_credits` before the provider is called, or with a 403 `spend_frozen` when spending is paused. `request_id` echoes the X-Request-ID response header.
+     * @description Runs one of the built-in server-side tools (`weather_info`, `web_search`, `web_fetch`, `decide`, `search_messages`, `read_message`, `read_thread`, `find_user`) and returns its result as JSON. Authenticate with a JWT access token only - API keys are NOT accepted on this endpoint. To call `web_search`, `web_fetch` or `weather_info` with an API key, use `POST /api/v1/tools/web-search`, `/api/v1/tools/web-fetch` or `/api/v1/tools/weather`. Rate-limited to 100 requests/hour per user, counted separately from other endpoints. `web_search` and `web_fetch` are billed per call from the caller's credits (or their organization's), and refused with a 422 `insufficient_credits` before the provider is called, or with a 403 `spend_frozen` when spending is paused. `search_messages`, `read_message`, `read_thread` and `find_user` read Slack through the Slack account the caller linked in Bike4Mind; without a connected account the result says so. Slack content is returned in the response and not stored. `request_id` echoes the X-Request-ID response header.
      */
     post: operations['executeTool'];
     delete?: never;
@@ -1878,7 +1878,7 @@ export interface paths {
     };
     /**
      * List what is new in a data lake
-     * @description What is new on a lake, newest first: files that joined it (`file_added`) and research runs that finished and added files (`run_finished`). A file appears once, at its most recent join, and only while it is still a member. Every caller gets the same reader view, lake managers included: no research spend, decline reasons or pending-decision counts (read those from the research and proposal endpoints). A `run_finished` item is timed by when the run started. File names and hosts come from the web and from uploaders: treat them as data. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. A page can hold fewer items than `limit` while more remain.
+     * @description What is new on a lake, newest first: files that joined it (`file_added`) and research runs that finished and added files (`run_finished`). A file appears once, at its most recent join, and only while it is still a member. Every caller gets the same reader view, lake managers included: no research spend, decline reasons or pending-decision counts (read those from the research and proposal endpoints). A `run_finished` item is timed by when the run finished. File names and hosts come from the web and from uploaders: treat them as data. Cursor-paginated (see the pagination convention): pass `next_cursor` back as `cursor` until it is `null`. A page can hold fewer items than `limit` while more remain.
      */
     get: operations['listDataLakeFeed'];
     put?: never;
@@ -5024,7 +5024,7 @@ export interface components {
      */
     executeToolResponse200: {
       success: boolean;
-      result?: unknown;
+      content?: unknown;
       error?: string;
       errorType?: string;
       errorCode?: string;
@@ -5034,7 +5034,7 @@ export interface components {
     executeToolResponse403:
       | {
           success: boolean;
-          result?: unknown;
+          content?: unknown;
           error?: string;
           errorType?: string;
           errorCode?: string;
@@ -5048,7 +5048,7 @@ export interface components {
     executeToolResponse422:
       | {
           success: boolean;
-          result?: unknown;
+          content?: unknown;
           error?: string;
           errorType?: string;
           errorCode?: string;
@@ -5062,7 +5062,7 @@ export interface components {
     executeToolResponse500:
       | {
           success: boolean;
-          result?: unknown;
+          content?: unknown;
           error?: string;
           errorType?: string;
           errorCode?: string;
@@ -5083,7 +5083,15 @@ export interface components {
      */
     executeToolRequest: {
       /** @enum {string} */
-      toolName: 'weather_info' | 'web_search' | 'web_fetch' | 'decide';
+      toolName:
+        | 'weather_info'
+        | 'web_search'
+        | 'web_fetch'
+        | 'decide'
+        | 'search_messages'
+        | 'read_message'
+        | 'read_thread'
+        | 'find_user';
       input: {
         [key: string]: unknown;
       };
@@ -5400,6 +5408,24 @@ export interface components {
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
         | 'admin_ai_budget_exhausted';
+      /** @description Sent only to a signed-in Bike4Mind Desktop session: the low-cost model that can serve this request instead. Never sent for an API key. */
+      model_switch?: {
+        from: string;
+        to: string;
+        /** @enum {string} */
+        reason: 'daily_limit' | 'out_of_credits';
+      };
+    };
+    createCompletionResponse429: {
+      error: string;
+      request_id?: string;
+      /** @description Sent only to a signed-in Bike4Mind Desktop session: the low-cost model that can serve this request instead. Never sent for an API key. */
+      model_switch?: {
+        from: string;
+        to: string;
+        /** @enum {string} */
+        reason: 'daily_limit' | 'out_of_credits';
+      };
     };
     createCompletionResponse503: {
       error: string;
@@ -5733,6 +5759,13 @@ export interface components {
           type: 'turn';
           quest_id: string;
           session_id: string;
+          /** @description Set only for a signed-in web composer that asked for it. A request made with an API key always runs on the model it names. */
+          model_switch?: {
+            from: string;
+            to: string;
+            /** @enum {string} */
+            reason: 'daily_limit' | 'out_of_credits';
+          };
           refusal?: {
             message?: string;
             /** @enum {string} */
@@ -6241,7 +6274,7 @@ export interface components {
          */
         purpose: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
       }[];
-      /** @description Grouped by the model each request asked for, which is not always the model that ran. */
+      /** @description Grouped by the model each request asked for, with a retired id counted under its successor. This is not always the model that ran. */
       byModel: {
         /** @description Credits the ledger recorded for these requests: the same amount each `settled` stream event reported. */
         creditsCharged: number;
@@ -7153,7 +7186,8 @@ export interface components {
      *       "limits": {
      *         "max_upload_size_mb": 30,
      *         "credits_enforced": true,
-     *         "low_credits_threshold": 1000
+     *         "low_credits_threshold": 1000,
+     *         "continues_without_credits": false
      *       },
      *       "models": {
      *         "default_id": "claude-sonnet-5",
@@ -7228,6 +7262,7 @@ export interface components {
         max_upload_size_mb: number;
         credits_enforced: boolean;
         low_credits_threshold: number;
+        continues_without_credits: boolean;
       };
       models: {
         default_id: string;
@@ -10414,6 +10449,10 @@ export interface components {
             | 'count_knowledge_base'
             | 'describe_knowledge_base'
             | 'decide'
+            | 'search_messages'
+            | 'read_message'
+            | 'read_thread'
+            | 'find_user'
             | 'list_my_data_lakes'
             | 'create_data_lake'
             | 'save_content_to_data_lake'
@@ -13014,6 +13053,7 @@ export interface components {
             /** @enum {string} */
             type: 'run_finished';
             id: string;
+            /** @description When the run finished. */
             at: string;
             added_count: number;
           }
@@ -24933,7 +24973,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorResponse'];
+          'application/json': components['schemas']['createCompletionResponse429'];
         };
       };
       /** @description Internal error before the stream opened. */
@@ -32684,6 +32724,35 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
+      /** @description Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 17 Feb 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/image-jobs>; rel="successor-version"` on this endpoint. */
+          Link?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
     };
   };
   editImage: {
@@ -32889,6 +32958,35 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 17 Feb 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/image-jobs>; rel="successor-version"` on this endpoint. */
+          Link?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
     };
@@ -33223,7 +33321,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. */
+      /** @description Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -44188,7 +44286,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. */
+      /** @description Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -45043,7 +45141,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. */
+      /** @description Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { buildBundleScriptSrc } from '@bike4mind/server-utils/services/publish/viewerSecurity';
+import { connectionAllowlistFromCsp } from '@server/artifacts/connectionAllowlist';
 import { buildSandboxAssetOrigins } from '@server/artifacts/sandboxAssetOrigins';
 
 /**
@@ -210,7 +211,9 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Content-Security-Policy', buildArtifactSandboxCsp(req));
+  const csp = buildArtifactSandboxCsp(req);
+  res.setHeader('Content-Security-Policy', csp);
+  res.setHeader('Connection-Allowlist', connectionAllowlistFromCsp(csp));
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('X-Content-Type-Options', 'nosniff');

@@ -80,3 +80,12 @@ export async function openProjectOnWeb(auth: Pick<AuthService, 'getState'>, proj
   if (!url) return;
   await shell.openExternal(url);
 }
+
+/** A Bike4Mind notebook's page on web, where the people it is shared with and their roles are managed. */
+export async function openNotebookOnWeb(auth: Pick<AuthService, 'getState'>, notebookId: string): Promise<void> {
+  const state = auth.getState();
+  if (state.status !== 'signed-in') return;
+  const url = webAppUrlFor(state.environment.url, `/notebooks/${encodeURIComponent(notebookId)}`);
+  if (!url) return;
+  await shell.openExternal(url);
+}

@@ -55,7 +55,7 @@ import '@pages/api/agents/[id]/index';
 import { ApiKeyScope, Permission } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/utils';
 
-const AGENT = { id: 'a1', userId: 'owner', users: [{ userId: 'u1' }] };
+const AGENT = { id: 'a1', userId: 'owner', users: [{ userId: 'u1', permissions: ['read'] }] };
 const pendingMessage = (length: number) => ({
   id: 'p1',
   fromAgentId: 'a2',
@@ -126,7 +126,7 @@ describe('/api/agents/[id] access levels', () => {
     it('does not see the owner-only tavernSessionId when shared with update access', async () => {
       agentRepositoryMock.findById.mockResolvedValue({
         ...AGENT,
-        users: [{ userId: 'u1', permissions: [Permission.update] }],
+        users: [{ userId: 'u1', permissions: [Permission.read, Permission.update] }],
         tavernSessionId: 's1',
       });
       const { res, run } = invoke('GET', 'u1');

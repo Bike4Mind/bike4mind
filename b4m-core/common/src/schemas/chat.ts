@@ -545,6 +545,12 @@ const FREE_TIER_ERROR_CODE_DESCRIPTION =
   `\`${MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE}\`: a free-tier account used a model that is not free, or not free to API ` +
   'key calls.';
 
+/** 429 description of the operations that start a credit-charging generation and check the free-tier daily cap. */
+export const GENERATION_CREATE_RATE_LIMITED_DESCRIPTION =
+  'Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: ' +
+  '"daily_free_limit_reached"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked ' +
+  'once per request: one that starts within it runs in full.';
+
 /** Sentence appended to the 403 description of a route that admits a model under the free-tier gate. */
 export const FREE_TIER_FORBIDDEN_NOTE =
   `Also \`403\` (\`errorCode: ${MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE}\`) when a free-tier account uses a model that ` +

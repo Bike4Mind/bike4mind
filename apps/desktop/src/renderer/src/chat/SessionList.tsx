@@ -11,6 +11,7 @@ import {
   type ReactNode,
   type SyntheticEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -68,6 +69,8 @@ import {
   type WebProjectGroup,
 } from './grouping';
 import { ImportedBadge } from './ImportedBadge';
+import { RowWindowSpacer } from './RowWindowSpacer';
+import { useRowWindow, windowRows } from './rowWindow';
 import { SessionListFooter, type SessionListPaging } from './SessionListFooter';
 import { withRows } from './sessionPages';
 import { NO_SESSION_MATCHES, useSessionSearch, type SessionSearchFn } from './useSessionSearch';
@@ -83,6 +86,7 @@ import {
   useExportViewFocus,
 } from './SessionExportMenuItems';
 import { MessageSessionDialog } from './MessageSessionDialog';
+import { ShareChatDialog } from './ShareChatDialog';
 import {
   AgentsIcon,
   ArrowLeftIcon,
@@ -124,6 +128,9 @@ import {
   writeSidebarWidth,
 } from './sidebarWidth';
 import type { SidebarSectionActions } from './useSidebarSections';
+import { ShowInTownItem } from './town/ShowInTownItem';
+import { townTargetOf } from './town/townSessions';
+import type { TownTarget } from '@shared/town';
 import { useSidebarSelection } from './useSidebarSelection';
 import { webNotebookIdOf, type WebProject, type WebProjectsState } from '@shared/webProjects';
 import {
@@ -401,7 +408,7 @@ function OrchestratorGlyph() {
 
 type RowClickModifiers = Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>;
 
-/** The rows the sidebar draws right now, in order; folded and "Show more" rows are not among them. */
+/** The rows the sidebar draws right now, in order; folded, "Show more" and not yet scrolled-to rows are not among them. */
 function drawnRowIds(root: HTMLElement | null): string[] {
   if (!root) return [];
   return Array.from(
@@ -432,8 +439,12 @@ interface RowActions {
   exportAs: (session: ChatSessionSummary, format: ChatSessionExportFormat) => void;
   /** Absent hides the Copy items; see useSessionCopy. */
   copy?: (session: ChatSessionSummary, kind: SessionCopyKind) => void;
+  /** Absent while the Town is not offered. */
+  showInTown?: (target: TownTarget) => void;
   /** Opens the dialog that sends a message into this session without opening it. */
   message: (session: ChatSessionSummary) => void;
+  /** Opens the share dialog, held by the list so a row redrawing under it cannot close it. */
+  share: (session: ChatSessionSummary) => void;
   /** Null takes the session out of its section. */
   moveToSection: (sessionId: string, sectionId: string | null) => void;
   /** Opens the name dialog for a section the session will be moved into. */
@@ -483,6 +494,8 @@ interface RowProps extends NestProps {
   projects?: readonly WebProject[];
   /** The project this chat is in. */
   projectId?: string;
+  /** Changes when the share dialog hands this row's chat to Export: the row opens its Export view. */
+  exportRequestAt?: number;
   /** Selected chats the bulk Archive/Unarchive item would change. */
   batchArchivable?: number;
   /** Every selected session is archived, so the bulk menu offers Unarchive. */
@@ -733,11 +746,17 @@ const SessionRow = memo(function SessionRow({
   bulkUnarchive = false,
   projects,
   projectId,
+  exportRequestAt,
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuView, setMenuView] = useState<'main' | 'move' | 'export' | 'project'>('main');
   const exportFocus = useExportViewFocus(menuView === 'export' ? 'export' : 'main');
   const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (exportRequestAt === undefined) return;
+    setMenuView('export');
+    setMenuOpen(true);
+  }, [exportRequestAt]);
   // Joy clicks a div button on Space's keyup; a Space that toggled the selection must not also open the row.
   const spaceToggled = useRef(false);
   const nestHeat: SubActivity =
@@ -755,6 +774,7 @@ const SessionRow = memo(function SessionRow({
   // that serves session actions.
   const hostId = summaryHostId(session);
   const { desktopChat, sessionActions } = useHostSessionCapabilities(hostId);
+  const townTarget = actions.showInTown ? townTargetOf(session) : null;
 
   const onRenameDone = (next: string | null) => {
     setEditing(false);
@@ -924,8 +944,23 @@ const SessionRow = memo(function SessionRow({
                       <Box sx={{ flex: 1 }}>Message session...</Box>
                       <MenuShortcut letter="M" />
                     </MenuItem>
+                    {townTarget && (
+                      <ShowInTownItem
+                        onShow={() => actions.showInTown?.(townTarget)}
+                        testId="chat-session-show-in-town-btn"
+                      />
+                    )}
                     {desktopChat && (
                       <>
+                        <MenuItem
+                          onClick={() => actions.share(session)}
+                          data-testid="chat-share-session-btn"
+                          data-shortcut="S"
+                          aria-keyshortcuts="S"
+                        >
+                          <Box sx={{ flex: 1 }}>Share...</Box>
+                          <MenuShortcut letter="S" />
+                        </MenuItem>
                         <SessionExportEntryItem onOpen={() => setMenuView('export')} testId="chat-export-session-btn" />
                         <MenuItem
                           onClick={() =>
@@ -1553,6 +1588,7 @@ export function SessionList({
   onRename,
   onExport,
   onCopySession,
+  onShowInTown,
   renameError,
   onDismissRenameError,
   sectionError,
@@ -1613,6 +1649,8 @@ export function SessionList({
   onExport: (session: ChatSessionSummary, format: ChatSessionExportFormat) => void;
   /** Copies a session's ID or debug info; absent leaves the Copy items out of the row menu. */
   onCopySession?: (session: ChatSessionSummary, kind: SessionCopyKind) => void;
+  /** Absent while the Town is not offered. */
+  onShowInTown?: (target: TownTarget) => void;
   /** Set when a rename was refused and rolled back; cleared by clicking it. */
   renameError?: string | null;
   onDismissRenameError?: () => void;
@@ -1698,6 +1736,10 @@ export function SessionList({
   const [projectError, setProjectError] = useState<string | null>(null);
   const [projectDrop, setProjectDrop] = useState<string | null>(null);
   const [messageTarget, setMessageTarget] = useState<ChatSessionSummary | null>(null);
+  const [shareTarget, setShareTarget] = useState<ChatSessionSummary | null>(null);
+  const [exportRequest, setExportRequest] = useState<{ sessionId: string; at: number } | null>(null);
+  const exportRequestFor = (sessionId: string) =>
+    exportRequest?.sessionId === sessionId ? exportRequest.at : undefined;
   // Selected title-search hits from pages not loaded yet, so a query change does not drop them.
   const [heldHits, setHeldHits] = useState<ReadonlyMap<string, ChatSessionSummary>>(NO_HELD_HITS);
   const knownIds = useMemo(
@@ -1876,6 +1918,22 @@ export function SessionList({
 
   // Also open while it holds the open session, so clearing a search does not hide the selection.
   const importedShown = importedOpen || searching || sections.imported.some(session => session.id === activeId);
+  const rowWindow = useRowWindow(mode);
+  const unfiled = useMemo(() => {
+    const rowsOf = (session: ChatSessionSummary): number =>
+      isFolded(session.id)
+        ? 1
+        : (sections.children.get(session.id) ?? []).reduce((sum, child) => sum + rowsOf(child), 1);
+    const groups: readonly DateGroup[] = sections.dated ?? [{ label: 'No project', sessions: sections.loose }];
+    return windowRows(groups, rowWindow.limit, rowsOf);
+  }, [sections, isFolded, rowWindow.limit]);
+
+  /** Select all means every loaded row, so the ones the window left out are drawn first. */
+  const selectAllRows = () => {
+    flushSync(rowWindow.drawAll);
+    selectAll(drawnRowIds(scrollRoot));
+  };
+
   const ordered = useMemo(
     () => [
       ...refHits.map(hit => hit.session),
@@ -1929,7 +1987,7 @@ export function SessionList({
       return;
     }
     const rows = drawnRowIds(scrollRoot);
-    setAllDrawnSelected(rows.length > 0 && rows.every(id => selection.has(id)));
+    setAllDrawnSelected(unfiled.hidden === 0 && rows.length > 0 && rows.every(id => selection.has(id)));
   });
 
   const selectionAllArchived = selectedSessions.length > 0 && selectedSessions.every(session => session.archived);
@@ -2090,6 +2148,7 @@ export function SessionList({
     matching,
     selection,
     scrollRoot,
+    drawAllRows: rowWindow.drawAll,
     onSelect,
     onToggleCollapsed,
     onDelete,
@@ -2100,6 +2159,7 @@ export function SessionList({
     onRename,
     onExport,
     onCopySession,
+    onShowInTown,
     sectionActions,
     requestProjectAdd,
     removeFromProject,
@@ -2133,6 +2193,7 @@ export function SessionList({
   }, []);
 
   const canCopy = !!onCopySession;
+  const canShowInTown = !!onShowInTown;
   const canDeleteMany = !!onDeleteMany;
   const actions = useMemo<RowActions>(() => {
     return {
@@ -2140,6 +2201,8 @@ export function SessionList({
         const primary = !!modifiers && (isMac ? modifiers.metaKey : modifiers.ctrlKey);
         if (modifiers?.shiftKey) {
           const { scrollRoot: root, activeId: open } = target.current;
+          // The range may start at the open row, which the window can have left out.
+          if (open && !sessionRowElement(root, open)) flushSync(target.current.drawAllRows);
           extendSelection(sessionId, drawnRowIds(root), open, primary);
           return;
         }
@@ -2167,7 +2230,9 @@ export function SessionList({
       rename: (session, title) => target.current.onRename(session, title),
       exportAs: (session, format) => target.current.onExport(session, format),
       ...(canCopy ? { copy: (session, kind) => target.current.onCopySession?.(session, kind) } : {}),
+      ...(canShowInTown ? { showInTown: place => target.current.onShowInTown?.(place) } : {}),
       message: session => setMessageTarget(session),
+      share: session => setShareTarget(session),
       moveToSection: (sessionId, sectionId) => moveSession(sessionId, sectionId),
       requestNewSection: sessionId => setNameRequest({ kind: 'create', sessionId }),
       drag: sessionId => {
@@ -2185,7 +2250,7 @@ export function SessionList({
       removeFromProject: (sessionId, project) => void target.current.removeFromProject(sessionId, project),
       requestNewProject: sessionId => setProjectNameRequest({ sessionId }),
     };
-  }, [moveSession, canCopy, canDeleteMany, extendSelection, toggleSelected, clearSelection]);
+  }, [moveSession, canCopy, canShowInTown, canDeleteMany, extendSelection, toggleSelected, clearSelection]);
 
   const selectionProps = (sessionId: string) => {
     const chosen = selection.has(sessionId);
@@ -2293,6 +2358,7 @@ export function SessionList({
         showHost={showHost}
         projects={projectsOn ? menuProjects : undefined}
         projectId={projectOfSession.get(session.id)?.id}
+        exportRequestAt={exportRequestFor(session.id)}
         {...selectionProps(session.id)}
       />,
       ...(folded
@@ -2321,6 +2387,7 @@ export function SessionList({
       orchestrator={orchestrators.shown.has(session.id)}
       orchestratorAutomatic={orchestrators.automatic.has(session.id)}
       showHost
+      exportRequestAt={exportRequestFor(session.id)}
       {...selectionProps(session.id)}
     />
   );
@@ -2766,7 +2833,7 @@ export function SessionList({
           const from = event.target;
           if (!(from instanceof Element) || from.closest('input, textarea, [role="menu"], [role="dialog"]')) return;
           event.preventDefault();
-          selectAll(drawnRowIds(scrollRoot));
+          selectAllRows();
         }}
         data-testid="sidebar-session-scroll"
         ref={setScrollRoot}
@@ -2846,7 +2913,7 @@ export function SessionList({
 
             {sections.dated ? (
               <DateGroupLists
-                groups={sections.dated}
+                groups={unfiled.groups}
                 divided={sections.pinned.length > 0 || projectsBlock !== null || sections.custom.length > 0}
                 row={row}
               />
@@ -2860,10 +2927,19 @@ export function SessionList({
                     sections.custom.length > 0 ||
                     sections.projects.length > 0) && <SectionLabel>No project</SectionLabel>}
                   <List size="sm" sx={SESSION_LIST_SX}>
-                    {sections.loose.flatMap(row)}
+                    {unfiled.groups.flatMap(group => group.sessions).flatMap(row)}
                   </List>
                 </Box>
               )
+            )}
+
+            {unfiled.hidden > 0 && (
+              <RowWindowSpacer
+                drawn={unfiled.drawn}
+                hidden={unfiled.hidden}
+                root={scrollRoot}
+                onGrow={rowWindow.growTo}
+              />
             )}
 
             {/* Shut by default so a first sync of hundreds of transcripts does not bury the
@@ -2939,7 +3015,7 @@ export function SessionList({
           movable={movableIds.length}
           busy={batchBusy}
           userSections={userSections.sections}
-          onSelectAll={() => selectAll(drawnRowIds(scrollRoot))}
+          onSelectAll={selectAllRows}
           onClear={clearSelection}
           onArchive={archiveSelected}
           onMove={moveSelected}
@@ -3026,6 +3102,16 @@ export function SessionList({
       )}
 
       {messageTarget && <MessageSessionDialog session={messageTarget} onClose={() => setMessageTarget(null)} />}
+      {shareTarget && (
+        <ShareChatDialog
+          key={shareTarget.id}
+          session={shareTarget}
+          onClose={() => setShareTarget(null)}
+          // Hands over to the row's own Export view, which focuses its first format.
+          onExport={() => setExportRequest({ sessionId: shareTarget.id, at: Date.now() })}
+          onTurnOnWebSync={mode === 'chat' ? onTurnOnWebSync : undefined}
+        />
+      )}
 
       {bulkDeleteTargets && (
         <BulkDeleteDialog

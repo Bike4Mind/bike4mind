@@ -216,6 +216,21 @@ describe('proxy CSP header', () => {
     expect(frameSrc.split(/\s+/)).not.toContain('https://www.youtube.com');
   });
 
+  it('frame-src lists only the third-party hosts the app frames', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/dashboard'));
+    const csp = response.headers.get('Content-Security-Policy') ?? '';
+    const frameSrc = csp.match(/frame-src ([^;]*)/)?.[1] ?? '';
+    expect(frameSrc.split(/\s+/).filter(source => source.startsWith('https:'))).toEqual([
+      'https://challenges.cloudflare.com',
+      'https://accounts.google.com',
+      'https://js.stripe.com',
+      'https://hooks.stripe.com',
+      // react-google-drive-picker creates this frame, so no app code names the host.
+      'https://docs.google.com',
+      'https://www.youtube-nocookie.com',
+    ]);
+  });
+
   it('CSP header contains only known directives (no leaked source comments)', () => {
     // Guards against accidentally embedding // line comments inside the cspHeader
     // template literal — JS template literals do not strip // comments, so any
@@ -263,6 +278,12 @@ describe('proxy CSP header', () => {
   it('does NOT set CSP on /a/ share-link routes (handler sets its own sandbox CSP)', () => {
     const response = proxy(makeRequest('https://app.bike4mind.com/a/lHDIsomeToken'));
     expect(response.headers.get('Content-Security-Policy')).toBeNull();
+  });
+
+  it('does NOT set CSP on /o/ feeds (handler sets its own), but still does on the app routes beside them', () => {
+    expect(proxy(makeRequest('https://app.bike4mind.com/o/acme')).headers.get('Content-Security-Policy')).toBeNull();
+    const app = proxy(makeRequest('https://app.bike4mind.com/organizations'));
+    expect(app.headers.get('Content-Security-Policy')).not.toBeNull();
   });
 
   it('does NOT clobber Referrer-Policy on /a/ routes (handler sets no-referrer)', () => {

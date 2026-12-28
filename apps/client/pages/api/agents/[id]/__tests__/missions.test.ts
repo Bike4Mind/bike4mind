@@ -67,7 +67,7 @@ import { ForbiddenError } from '@bike4mind/utils';
 import { AI_ACCESS_PENDING_REVIEW_MESSAGE } from '@bike4mind/services/userService/accountState';
 import { assertAgentsReadScope, assertAgentsWriteScope } from '@server/agents/agentScopes';
 
-const SHARED_AGENT = { id: 'a1', userId: 'owner', users: [{ userId: 'u1' }] };
+const SHARED_AGENT = { id: 'a1', userId: 'owner', users: [{ userId: 'u1', permissions: ['read'] }] };
 const OWNED_AGENT = { id: 'a1', userId: 'u1', users: [] };
 const NOT_FOUND_BODY = { error: 'Agent not found' };
 

@@ -98,6 +98,17 @@ describe('GET /api/artifact-sandbox', () => {
     expect(headers['Content-Security-Policy']).toContain("connect-src 'none'");
   });
 
+  it('sends a Connection-Allowlist covering the CDN hosts and the blessed app host', () => {
+    const { res, headers } = makeRes();
+    handler(makeReq('GET', { host: 'app.bike4mind.com', 'x-forwarded-proto': 'https' }), res);
+    const allowlist = headers['Connection-Allowlist'];
+    for (const host of ['cdn.jsdelivr.net', 'unpkg.com', 'cdn.tailwindcss.com', 'fonts.gstatic.com']) {
+      expect(allowlist).toContain(`"https://${host}/*"`);
+    }
+    expect(allowlist).toContain('"https://app.bike4mind.com/*"');
+    expect(allowlist).toMatch(/^\(response-origin .*\); redirects=allow$/);
+  });
+
   it('sets frame-src none so artifact content cannot nest iframes', () => {
     const { res, headers } = makeRes();
     handler(makeReq('GET'), res);

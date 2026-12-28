@@ -10,7 +10,7 @@ import type { Logger } from '@bike4mind/observability';
 import { userService } from '@bike4mind/services';
 import { SUSPEND_ACTIONS } from '../accountStatusAuditActions';
 import { isAbuseSuspension } from '../abuseSuspension';
-import { isConsumerMailDomain } from '../accountLinkSignals';
+import { privateMailDomain } from '../accountLinkSignals';
 import { campaignFacts, type CampaignAccount } from './campaignFacts';
 
 /**
@@ -39,12 +39,6 @@ export type CampaignAccounts = {
   accounts: ReadonlyMap<string, CampaignAccount>;
   failed: ReadonlySet<CampaignRead>;
 };
-
-/** The registrable domain one person or organization controls; null for public mail and privacy relays. */
-function privateMailDomain(email: string | null): string | null {
-  const domain = email ? userService.signupDomain(email.trim().toLowerCase()) : null;
-  return domain && !isConsumerMailDomain(domain) && !userService.isPrivacyRelayDomain(domain) ? domain : null;
-}
 
 export async function readCampaignAccounts(
   rows: readonly CampaignRow[],

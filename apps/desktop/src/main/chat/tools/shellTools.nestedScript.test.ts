@@ -107,8 +107,14 @@ describe('a script passed to a nested shell or interpreter', () => {
     });
   });
 
+  // A nested script that names `~/.claude/hooks`, a place of the protected-places table, also carries the table's
+  // protected-location reason, and unread-write with it, as the `~-/h` row below does.
   it.each<[string, string[], string[]]>([
-    ["true; zsh -c 'echo x > $HOME/.claude/hooks/h'", ['outbound', 'settings-write-unfollowable'], []],
+    [
+      "true; zsh -c 'echo x > $HOME/.claude/hooks/h'",
+      ['outbound', 'protected-location', 'unread-write', 'settings-write-unfollowable'],
+      ['protected-location'],
+    ],
     [
       "echo 'echo x > ~/.claude/settings.json' | bash",
       ['outbound', 'protected-location', 'unfollowable', 'settings-write-unfollowable'],
@@ -117,14 +123,18 @@ describe('a script passed to a nested shell or interpreter', () => {
     ["bash <<'EOF'\necho x > ~/.claude/hooks/h\nEOF", ['outbound', 'unfollowable', 'settings-write-unfollowable'], []],
     [
       'node -e \'require("fs").writeFileSync(require("os").homedir()+"/.claude/hooks/h","x")\'',
-      ['outbound', 'settings-write-unfollowable'],
-      [],
+      ['outbound', 'protected-location', 'unread-write', 'settings-write-unfollowable'],
+      ['protected-location'],
     ],
-    ['perl -e \'open F, ">$ENV{HOME}/.claude/hooks/h"\'', ['outbound', 'settings-write-unfollowable'], []],
+    [
+      'perl -e \'open F, ">$ENV{HOME}/.claude/hooks/h"\'',
+      ['outbound', 'protected-location', 'unread-write', 'settings-write-unfollowable'],
+      ['protected-location'],
+    ],
     [
       'python3 -c \'open(__import__("os").path.expanduser("~/.claude/hooks/h"), "w")\'',
-      ['outbound', 'settings-write-unfollowable'],
-      [],
+      ['outbound', 'protected-location', 'unread-write', 'settings-write-unfollowable'],
+      ['protected-location'],
     ],
     ["true; HOME=~/.claude bash -c 'echo x > ~/settings.json'", ['outbound', 'settings-write-unfollowable'], []],
     ["export HOME=~/.claude; bash -c 'echo x > ~/settings.json'", ['outbound', 'settings-write-unfollowable'], []],
@@ -162,15 +172,19 @@ describe('a script passed to a nested shell or interpreter', () => {
     ],
     [
       "read HO''ME; export HO''ME; bash -c 'echo x > ~/.claude/hooks/h'",
-      ['outbound', 'settings-write-unfollowable'],
-      [],
+      ['outbound', 'protected-location', 'unread-write', 'settings-write-unfollowable'],
+      ['protected-location'],
     ],
     [
       `printf -v "$n" x; bash -c 'echo x > ~/.claude/hooks/h'`,
-      ['outbound', 'unfollowable', 'settings-write-unfollowable'],
-      [],
+      ['outbound', 'protected-location', 'unfollowable', 'unread-write', 'settings-write-unfollowable'],
+      ['protected-location'],
     ],
-    ["$CMD; bash -c 'echo x > ~/.claude/hooks/h'", ['outbound', 'unfollowable', 'settings-write-unfollowable'], []],
+    [
+      "$CMD; bash -c 'echo x > ~/.claude/hooks/h'",
+      ['outbound', 'protected-location', 'unfollowable', 'unread-write', 'settings-write-unfollowable'],
+      ['protected-location'],
+    ],
     [
       `for i in 1 2; do bash -c 'echo x > ~/settings.json'; export "HO""ME=$HOME/.claude"; done`,
       ['outbound', 'settings-write-unfollowable'],

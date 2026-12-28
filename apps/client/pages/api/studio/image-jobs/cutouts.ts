@@ -16,6 +16,7 @@ import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { resolveMediaBillingOrgId } from '@server/billing/resolveMediaBillingOrgId';
 import { getCreateImageJobsDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import { imageJobRefusalBody, toStudioImageJob } from '@bike4mind/server-utils/generationJobs/studioImageJobResponse';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import { readIdempotencyKey } from '@server/generations/readIdempotencyKey';
 
 const BodySchema = z.strictObject({
@@ -45,6 +46,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
         },
         getCreateImageJobsDeps()
       );
+      if (!result.ok && result.code === 'daily_limit_reached') throw dailyLimitError(result);
       if (!result.ok) return res.status(result.status).json(imageJobRefusalBody(result));
       return res.status(result.created ? 202 : 200).json({ job: toStudioImageJob(result.jobs[0]) });
     })

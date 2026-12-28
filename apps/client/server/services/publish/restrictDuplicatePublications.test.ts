@@ -7,6 +7,10 @@ const { findMock, leanMock, updateManyMock, invalidateMock } = vi.hoisted(() => 
   invalidateMock: vi.fn(),
 }));
 
+const recordListing = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  recordExploreListingChange: recordListing,
+}));
 vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: {
@@ -65,10 +69,27 @@ describe('restrictDuplicatePublications', () => {
     });
     expect(updateManyMock).toHaveBeenCalledWith(
       { _id: { $in: ['id-old-pub', 'id-old-team'] }, ownerId: 'owner1', deletedAt: null },
-      { $set: { visibility: 'private', discoverable: false, listedInExplore: false } }
+      {
+        $set: {
+          visibility: 'private',
+          discoverable: false,
+          listedForTeam: false,
+          listedInExplore: false,
+          exploreAudience: 'members',
+        },
+      }
     );
     expect(invalidateMock).toHaveBeenCalledTimes(1);
     expect(invalidateMock.mock.calls[0][0]).toMatchObject({ publicId: 'old-pub', sourceKind: 'reply' });
+  });
+
+  it('logs a listing change for each listed duplicate it takes down', async () => {
+    recordListing.mockClear();
+    leanMock.mockResolvedValue([{ ...sibling('listed', 'public'), listedInExplore: true }, sibling('other', 'public')]);
+    await restrictDuplicatePublications(keeper());
+    expect(recordListing.mock.calls).toEqual([
+      [{ publicId: 'listed', change: 'removed', reason: 'not_public', userId: 'owner1' }],
+    ]);
   });
 
   it('for a Team keeper, only narrows duplicates that are still public', async () => {

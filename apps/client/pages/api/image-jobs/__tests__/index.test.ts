@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   resolveMediaBillingOrgId: vi.fn(),
   assertAiAccessAllowed: vi.fn(),
   getOrCreateSession: vi.fn(),
+  checkFreeTierDailySpendCap: vi.fn(),
   resolveImagePrompt: vi.fn(),
   resolveImageJobFiles: vi.fn(),
   quests: {
@@ -62,6 +63,9 @@ vi.mock('@bike4mind/services/imageJobs', () => ({ createImageJobs: mocks.createI
 vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({
   getCreateImageJobsDeps: mocks.getCreateImageJobsDeps,
 }));
+vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
+  checkFreeTierDailySpendCap: mocks.checkFreeTierDailySpendCap,
+}));
 vi.mock('@server/billing/resolveMediaBillingOrgId', () => ({
   resolveMediaBillingOrgId: mocks.resolveMediaBillingOrgId,
 }));
@@ -78,6 +82,7 @@ vi.mock('@bike4mind/server-utils/generations/resolveImageJobFiles', () => ({
   resolveImageJobFiles: mocks.resolveImageJobFiles,
 }));
 vi.mock('@bike4mind/database', () => ({
+  usageEventRepository: {},
   FabFile: 'FabFile',
   questRepository: mocks.quests,
   fabFileRepository: mocks.fabFiles,
@@ -233,6 +238,39 @@ describe('POST /api/image-jobs', () => {
     expect(mocks.broadcastChatImageQuest).not.toHaveBeenCalled();
     expect(mocks.maybeSummarizeAfterChatImage).not.toHaveBeenCalled();
     expect(mocks.nameNotebookAfterChatImage).not.toHaveBeenCalled();
+  });
+
+  it('refuses a user over the free-tier daily cap before any session, turn or job exists', async () => {
+    const refusal = new Error('limit');
+    mocks.checkFreeTierDailySpendCap.mockRejectedValueOnce(refusal);
+    await expect(call(generateBody())).rejects.toBe(refusal);
+    expect(mocks.getOrCreateSession).not.toHaveBeenCalled();
+    expect(mocks.quests.create).not.toHaveBeenCalled();
+    expect(mocks.createImageJobs).not.toHaveBeenCalled();
+  });
+
+  it('checks the daily cap against the resolved payer', async () => {
+    mocks.resolveMediaBillingOrgId.mockResolvedValueOnce('org-1');
+    await call(generateBody());
+    expect(mocks.checkFreeTierDailySpendCap).toHaveBeenCalledWith(
+      expect.objectContaining({ billingOrganizationId: 'org-1' })
+    );
+  });
+
+  it('throws the free-tier daily cap as a 429 and removes the turn it had started', async () => {
+    mocks.createImageJobs.mockResolvedValue({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      message: 'limit',
+      retryAfterSeconds: 60,
+    });
+    await expect(call(generateBody())).rejects.toMatchObject({
+      statusCode: 429,
+      additionalInfo: { errorCode: 'daily_free_limit_reached', retryAfter: 60 },
+    });
+    expect(mocks.quests.delete).toHaveBeenCalledWith('quest-1');
+    expect(mocks.broadcastChatImageQuest).not.toHaveBeenCalled();
   });
 
   it('clamps the requested count to what one request may start', async () => {

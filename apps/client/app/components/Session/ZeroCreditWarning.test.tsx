@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { PENDING_FREE_CREDITS_TAG } from '@bike4mind/common';
+import { PENDING_FREE_CREDITS_TAG, type SignupGrantHold } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 
 const { state, navigate, post, gearsSignal } = vi.hoisted(() => ({
@@ -15,6 +15,8 @@ const { state, navigate, post, gearsSignal } = vi.hoisted(() => ({
     },
     selectedAccount: null as { personal: boolean } | null,
     claimableCount: 0,
+    hold: null as SignupGrantHold | null,
+    holdError: false,
   },
   navigate: vi.fn(),
   post: vi.fn(),
@@ -29,6 +31,9 @@ vi.mock('@client/app/contexts/UserContext', () => ({
 vi.mock('@client/app/components/Credits/AccountSelector', () => ({
   useSelectedAccount: (selector: (s: { selectedAccount: unknown }) => unknown) =>
     selector({ selectedAccount: state.selectedAccount }),
+}));
+vi.mock('@client/app/hooks/data/signupGrantHold', () => ({
+  useSignupGrantHold: () => ({ hold: state.hold, isChecking: false, isError: state.holdError }),
 }));
 vi.mock('@client/app/hooks/useVisibleGears', () => ({
   useGearsNavSignal: () => {
@@ -63,6 +68,8 @@ describe('ZeroCreditWarning', () => {
     state.currentUser = { emailVerified: true, tags: [] };
     state.selectedAccount = null;
     state.claimableCount = 0;
+    state.hold = null;
+    state.holdError = false;
     navigate.mockClear();
     gearsSignal.mockClear();
     post.mockReset();
@@ -83,6 +90,21 @@ describe('ZeroCreditWarning', () => {
       'Your free credits are on hold while we review your signup.'
     );
     expect(screen.queryByTestId('credits-warning-verify-btn')).toBeNull();
+  });
+
+  it('says the credits are locked, not used up, while the grant policy holds them', () => {
+    state.hold = { unlocksAfterPayment: true, paidCredits: 'after_purchase' };
+    renderWarning();
+    expect(screen.getByTestId('credits-warning-reason')).toHaveTextContent(
+      'Your free credits are locked. Credits you buy work right away. Your free credits may unlock after your payment is verified.'
+    );
+    expect(screen.getByTestId('credit-offer-actions')).toBeInTheDocument();
+  });
+
+  it('does not say the credits are used up when the hold could not be loaded', () => {
+    state.holdError = true;
+    renderWarning();
+    expect(screen.getByTestId('credits-warning-reason')).toHaveTextContent('We could not load the details.');
   });
 
   it('names the email domain for a verified account under a domain hold', () => {
