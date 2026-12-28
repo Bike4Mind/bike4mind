@@ -84,7 +84,7 @@ export const TRUST_AND_SAFETY_GUIDE: readonly AdminGuideEntry[] = [
     howTo: [
       'Search by email or domain, or use the Domain and Signal filters. Click a row to open the user profile.',
       'Approve account (row menu) or Approve accounts (bulk bar) lifts the review hold and removes the account from the queue. A reason is required. An Undo toast stays for 30 seconds and restores the hold.',
-      'If the signup credits were held, approving pays them, and Undo does not take them back. Separate admin restrictions still apply after approval.',
+      'If the signup credits were held, approving pays them, and Undo does not take them back. A settled payment also releases them without an admin while settledPayment in signupRiskAutoApproval is on. Separate admin restrictions still apply after approval.',
       'Suspend account or Suspend accounts opens the bulk abuse response dialog. Select rows first to use the bulk bar. Full admin access is required.',
     ],
     keywords: ['risk queue', 'suspicious signups', 'approve account', 'suspend account', 'review hold', 'new accounts'],

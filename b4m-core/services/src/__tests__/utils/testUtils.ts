@@ -302,6 +302,7 @@ export const createMockUserRepository = (): MockedObject<IUserRepository> =>
     recordPaymentRiskEvent: vi.fn().mockResolvedValue(undefined),
     countPendingRiskReviews: vi.fn().mockResolvedValue(0),
     setRiskReviewState: vi.fn(),
+    clearRiskReviewCause: vi.fn(),
     claimRiskEvidenceRefresh: vi.fn().mockResolvedValue(true),
     releaseRiskEvidenceRefresh: vi.fn(),
     setRiskEvidenceSummary: vi.fn().mockResolvedValue(true),
