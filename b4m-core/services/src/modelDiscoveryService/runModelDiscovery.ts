@@ -1521,7 +1521,7 @@ interface RunHistory {
   lastOkAt: Map<string, Date>;
   /** Newest cached validators per source, for conditional GETs. */
   validators: Map<string, { etag?: string; contentHash?: string }>;
-  /** Newest parser row counts per source, for the docs-parser shift guard. */
+  /** Newest row count of each parser per source, for the docs-parser shift guard. */
   parserRows: Map<string, Record<string, number>>;
   /** Newest listing size per source, for the provider-listing shrink guard. */
   recordCounts: Map<string, number>;
@@ -1544,12 +1544,17 @@ async function recentRunHistory(
   const recordCounts = new Map<string, number>();
   for (const run of ordered) {
     for (const report of run.sources ?? []) {
-      if (!report.ok || lastOkAt.has(report.name)) continue;
+      if (!report.ok) continue;
+      // Per parser, from the newest run that has a count: a run that leaves one out (a page went
+      // unread) must not hide a row shift from the run after it.
+      if (report.parserRows) {
+        parserRows.set(report.name, { ...report.parserRows, ...parserRows.get(report.name) });
+      }
+      if (lastOkAt.has(report.name)) continue;
       lastOkAt.set(report.name, run.startedAt);
       if (report.etag || report.contentHash) {
         validators.set(report.name, { etag: report.etag, contentHash: report.contentHash });
       }
-      if (report.parserRows) parserRows.set(report.name, report.parserRows);
       if (typeof report.recordCount === 'number') recordCounts.set(report.name, report.recordCount);
     }
   }

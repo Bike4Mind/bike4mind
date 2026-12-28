@@ -1655,6 +1655,25 @@ describe('runModelDiscovery', () => {
         expect(result.lifecycle.suggestions).toEqual([]);
         expect(shifting.warnings.some(message => message.includes('parser "deprecations"'))).toBe(true);
       });
+
+      it.each([
+        ['every count', undefined],
+        ['only that count', { deprecations: 9 }],
+      ])('catches a row shift one run late when the run it happened in left out %s', async (_label, partialRows) => {
+        const pagesSource = (parserRows: Record<string, number> | undefined) =>
+          stubSource({
+            name: 'openai',
+            result: { ok: true, records: [gpt6], authoritativeFor: [ModelBackend.OpenAI], parserRows },
+          });
+        const bench = harness([]);
+        const shifts: number[] = [];
+        for (const rows of [{ pricing: 36 }, partialRows, { pricing: 25 }, { pricing: 25 }]) {
+          bench.adapters.sources = [pagesSource(rows)];
+          shifts.push((await runModelDiscovery(bench.adapters, bench.options)).metrics.DocsParserRowShift);
+          bench.advance(60_000);
+        }
+        expect(shifts).toEqual([0, 0, 1, 0]);
+      });
     });
   });
 
@@ -1933,8 +1952,17 @@ describe('runModelDiscovery', () => {
             expect(await newCounts([quiet, down(2, 4), up(2), up(2)])).toEqual([0, 1, 0, 0]);
           });
 
-          it('counts a price that moved after the outage first flagged it', async () => {
-            expect(await newCounts([quiet, down(2, 4), down(5, 4), up(5), up(5)])).toEqual([0, 1, 0, 1, 0]);
+          it('counts a price that moved after the outage first flagged it, during the outage', async () => {
+            expect(await newCounts([quiet, down(2, 4), down(5, 4), up(5), up(5)])).toEqual([0, 1, 1, 0, 0]);
+          });
+
+          it('counts a real move to the price that an earlier outage proposed', async () => {
+            const runs = [quiet, down(2, 4), quiet, down(2, 4), up(2), up(2)];
+            expect(await newCounts(runs)).toEqual([0, 1, 0, 0, 1, 0]);
+          });
+
+          it('counts a price that moved between two outages', async () => {
+            expect(await newCounts([quiet, down(2, 4), quiet, down(5, 4), up(5)])).toEqual([0, 1, 0, 1, 0]);
           });
 
           it('counts a provider move after an outage flagged only the price in force', async () => {
@@ -1953,6 +1981,68 @@ describe('runModelDiscovery', () => {
               [listing([repriced]), ...moved],
             ])
           ).toEqual([1, 0, 1, 0]);
+        });
+
+        describe('and stays unreadable', () => {
+          const mirrorsAt = (price: number) => [mirror('models.dev', price), mirror('litellm', price)];
+          const down = (price: number) => [noPage(), ...mirrorsAt(price)];
+
+          it('counts each price change once', async () => {
+            expect(await newCounts([down(2), down(2), down(5), down(5), down(2), down(2)])).toEqual([1, 0, 1, 0, 1, 0]);
+          });
+
+          it('counts a price change on a model of another provider, whose page is fine', async () => {
+            const modelId = 'claude-next';
+            await bench.prices.append({
+              modelId,
+              unit: 'per_token',
+              pricing: { '0': { input: 8e-6, output: 8e-6 } },
+              effectiveFrom: new Date(START.getTime() - 60_000),
+              note: 'adapter-seed',
+            });
+            const at = (inputPerMTok: number) => [
+              noPage(),
+              stubSource({
+                name: 'anthropic',
+                result: {
+                  ok: true,
+                  records: [{ ...gpt6, modelId, pricing: { inputPerMTok, outputPerMTok: 8 } }],
+                  authoritativeFor: [ModelBackend.Anthropic],
+                  parserRows: { pricing: 40 },
+                },
+              }),
+            ];
+            expect(await newCounts([at(2), at(2), at(5), at(5)])).toEqual([1, 0, 1, 0]);
+          });
+
+          it('does not count a change again when the page is back', async () => {
+            const up = (inputPerMTok: number) => [
+              listing([{ ...gpt6, pricing: { inputPerMTok, outputPerMTok: 8 } }]),
+              ...mirrorsAt(inputPerMTok),
+            ];
+            expect(await newCounts([up(2), down(2), down(3), up(3), up(3)])).toEqual([1, 0, 1, 0, 0]);
+          });
+
+          it('takes a price from other sources for the same flag, not for a change', async () => {
+            // Prices were read, but the source reports them incomplete: another model's page went unread.
+            const modelPageUnread = [
+              stubSource({
+                name: 'openai',
+                result: {
+                  ok: true,
+                  records: [{ ...gpt6, pricing: { inputPerMTok: 2, outputPerMTok: 8 } }],
+                  authoritativeFor: [ModelBackend.OpenAI],
+                },
+              }),
+              ...mirrorsAt(3),
+            ];
+            const runs = [down(3), modelPageUnread, down(3), modelPageUnread, down(4), modelPageUnread];
+            expect(await newCounts(runs)).toEqual([1, 0, 0, 0, 1, 0]);
+          });
+
+          it('does not count a flag that clears and returns, unless its price changed', async () => {
+            expect(await newCounts([down(2), down(8), down(2), down(8), down(5)])).toEqual([1, 0, 0, 0, 1]);
+          });
         });
 
         it('counts a flag that only an outage raises at the first outage, not at each one', async () => {

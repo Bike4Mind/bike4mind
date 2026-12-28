@@ -1,6 +1,6 @@
 import type { IModelDiscoveryRun } from '@bike4mind/common';
 import { describe, expect, it } from 'vitest';
-import { newPriceFlags, priceFlagHistory } from './newPriceFlags';
+import { newPriceFlags, priceFlagHistory, type PriceFlagHistory } from './newPriceFlags';
 import type { PriceFlag } from './types';
 
 const flag = (overrides: Partial<PriceFlag> = {}): PriceFlag => ({
@@ -121,6 +121,45 @@ describe('newPriceFlags', () => {
       const history = { pagelessSince: [run({ sources, ...overlapped })], pagelessBefore: [] };
       expect(newPriceFlags([flag(), overlap], { status: 'ok' }, history)).toEqual([overlap]);
       expect(newPriceFlags([flag(), overlap], { status: 'ok', sources }, history)).toEqual([overlap]);
+    });
+
+    it('compares a price with the same model only', () => {
+      const other = flag({ modelId: 'gpt-7', proposed: { inputPerMTok: 3, outputPerMTok: 8 } });
+      const history = { pagelessSince: [run({ sources, priceFlags: [flag(), other] })], pagelessBefore: [] };
+      const moved = flag({ proposed: other.proposed });
+      expect(newPriceFlags([moved, other], { status: 'ok' }, history)).toEqual([moved]);
+      expect(newPriceFlags([moved, other], { status: 'ok', sources }, history)).toEqual([moved]);
+    });
+
+    describe('in another run that lost the page', () => {
+      const fromMirrors = (input: number) => flag({ proposed: { inputPerMTok: input, outputPerMTok: 8 } });
+      const fromAll = (input: number) => ({ ...fromMirrors(input), sources: ['openai', 'models.dev', 'litellm'] });
+      const pageless = (priceFlag: PriceFlag) => run({ sources, priceFlags: [priceFlag] });
+      const full = (priceFlag: PriceFlag) => run({ priceFlags: [priceFlag] });
+
+      it.each<[string, PriceFlag, PriceFlagHistory]>([
+        [
+          'the last full run proposed',
+          fromMirrors(3),
+          { pagelessSince: [], baseline: full(fromAll(3)), pagelessBefore: [pageless(fromMirrors(2))] },
+        ],
+        [
+          'was last counted, from other sources',
+          fromAll(5),
+          { pagelessSince: [fromMirrors(5), fromAll(2), fromMirrors(3)].map(pageless), pagelessBefore: [] },
+        ],
+        [
+          'the same sources gave in the newest earlier outage',
+          fromMirrors(5),
+          {
+            baseline: run({ priceFlags: [] }),
+            pagelessSince: [],
+            pagelessBefore: [5, 2].map(fromMirrors).map(pageless),
+          },
+        ],
+      ])('does not count the price that %s', (_label, current, history) => {
+        expect(newPriceFlags([current], { status: 'ok', sources }, history)).toEqual([]);
+      });
     });
 
     it('knows a model by id alone when the list of the run that counted it was cut', () => {
