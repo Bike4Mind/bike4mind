@@ -100,6 +100,29 @@ function measuresOf({ signedIn }: ExploreUsage): Measure[] {
   ];
 }
 
+const signedOutMeasuresOf = ({ signedOut }: ExploreUsage): Measure[] => [
+  { id: 'visits', label: 'Visits', stat: signedOut.visits, unit: 'count' },
+  { id: 'pageOpens', label: 'Page opens', stat: signedOut.pageOpens, unit: 'count' },
+  { id: 'signUpClicks', label: 'Sign up clicks', stat: signedOut.signUpClicks, unit: 'count' },
+];
+
+/** Signed-in and signed-out counting began on different days, so each table names its own. */
+function RecordingStarted({
+  period,
+  testId,
+}: {
+  period: Pick<ExploreUsage, 'recordingStarted' | 'reachesBeforeRecording'>;
+  testId: string;
+}) {
+  const { recordingStarted, reachesBeforeRecording } = period;
+  if (!recordingStarted || !reachesBeforeRecording) return null;
+  return (
+    <Typography level="body-xs" sx={{ color: 'admin.inkMuted', mt: 1 }} data-testid={testId}>
+      {`Recording started ${formatDayLabel(recordingStarted)}, ${recordingStarted.slice(0, 4)}. Earlier days are not counted.`}
+    </Typography>
+  );
+}
+
 const subheadingSx = { color: 'admin.ink', mt: 2.5, mb: 1 } as const;
 
 /** Weekly people who opened someone else's page from Explore, and the measures around that number. */
@@ -225,19 +248,35 @@ export function ExploreSection({ data, loading, error, onRetry, onShowDefaultRan
         minWidth="0"
         testId="analytics-explore-signed-in-table"
       />
+      <RecordingStarted period={data} testId="analytics-explore-recording-started" />
       <Typography level="title-md" component="h4" sx={subheadingSx}>
         Signed out
       </Typography>
-      <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }} data-testid="analytics-explore-signed-out-off">
-        Only signed-in people can open Explore, so there is nothing to count yet.
-      </Typography>
-      {data.reachesBeforeRecording && data.recordingStarted && (
-        <Typography
-          level="body-xs"
-          sx={{ color: 'admin.inkMuted', mt: 2 }}
-          data-testid="analytics-explore-recording-started"
-        >
-          {`Recording started ${formatDayLabel(data.recordingStarted)}, ${data.recordingStarted.slice(0, 4)}. Earlier days are not counted.`}
+      {data.signedOut.open || data.signedOut.hasTotals ? (
+        <>
+          <DataTable
+            rows={signedOutMeasuresOf(data)}
+            columns={measureColumns}
+            getRowId={({ id }) => id}
+            label="Signed-out visits to Explore"
+            onRetry={onRetry}
+            pagination={false}
+            minWidth="0"
+            testId="analytics-explore-signed-out-table"
+          />
+          <Typography
+            level="body-xs"
+            sx={{ color: 'admin.inkMuted', mt: 1 }}
+            data-testid="analytics-explore-signed-out-note"
+          >
+            Visits, not people: signed-out visitors are counted but never identified. The Accounts filter does not apply
+            here.
+          </Typography>
+          <RecordingStarted period={data.signedOut} testId="analytics-explore-signed-out-recording-started" />
+        </>
+      ) : (
+        <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }} data-testid="analytics-explore-signed-out-off">
+          Only signed-in people can open Explore, so there is nothing to count yet.
         </Typography>
       )}
     </>

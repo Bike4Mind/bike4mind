@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
-import { ExploreEvents } from '@bike4mind/common';
-import { CounterLog, User } from '@bike4mind/database';
+import { ExploreEvents, type ExplorePublicMetric } from '@bike4mind/common';
+import { CounterLog, ExploreDailyTotal, exploreDailyTotalRepository, User } from '@bike4mind/database';
 import { analyticsOverviewQuerySchema } from '@client/app/utils/analyticsOverview';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 import { getExploreUsage } from './exploreUsage';
@@ -11,6 +11,8 @@ vi.mock('@bike4mind/server-utils/analytics/signupCohort', async importOriginal =
   const actual = await importOriginal<typeof import('@bike4mind/server-utils/analytics/signupCohort')>();
   return { ...actual, loadCountingContext: async () => ({ staffRegex: /@staff\.example$/, testDomains: [] }) };
 });
+const publicExplore = vi.hoisted(() => ({ open: false }));
+vi.mock('@server/services/publish/exploreAccess', () => ({ isExplorePublicOpen: async () => publicExplore.open }));
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
 // A Wednesday. The 28d range is 2027-03-04..2027-03-31, its complete days end 2027-03-30.
@@ -28,7 +30,8 @@ afterAll(async () => {
   await mongo.stop();
 });
 beforeEach(async () => {
-  await Promise.all([CounterLog.collection.deleteMany({}), User.collection.deleteMany({})]);
+  publicExplore.open = false;
+  await Promise.all([CounterLog, User, ExploreDailyTotal].map(({ collection }) => collection.deleteMany({})));
   await User.collection.insertMany([
     ...[ann, ben, cat].map(id => ({ _id: new mongoose.Types.ObjectId(id), email: `${id}@example.com` })),
     { _id: new mongoose.Types.ObjectId(staff), email: 'dev@staff.example' },
@@ -54,6 +57,59 @@ const usage = (query: Record<string, string> = {}, now = NOW) =>
   getExploreUsage(analyticsOverviewQuerySchema.parse(query), now);
 // Puts the start of recording before both periods.
 const recordedSince: Seed = [EXPLORE_VIEWED, cat, '2027-01-10'];
+
+const count = async (metric: ExplorePublicMetric, ...days: string[]) => {
+  for (const day of days) await exploreDailyTotalRepository.increment(metric, new Date(`${day}T10:00:00Z`));
+};
+
+describe('getExploreUsage signed-out totals', () => {
+  it('sums the complete days of both periods, whatever the Accounts filter', async () => {
+    publicExplore.open = true;
+    // The previous period is 2027-02-05..2027-03-03; today is left out of the table.
+    await count(
+      'visit',
+      '2027-02-04',
+      '2027-02-05',
+      '2027-03-03',
+      '2027-03-04',
+      '2027-03-30',
+      '2027-03-30',
+      '2027-03-31'
+    );
+    await count('page_open', '2027-03-10');
+    const { signedOut, hasActivity } = await usage();
+    expect(signedOut).toEqual({
+      open: true,
+      hasTotals: true,
+      recordingStarted: '2027-02-04',
+      reachesBeforeRecording: false,
+      visits: { value: 3, previous: 2 },
+      pageOpens: { value: 1, previous: 0 },
+      signUpClicks: { value: 0, previous: 0 },
+    });
+    expect(hasActivity).toBe(true);
+    expect((await usage({ accounts: 'internal' })).signedOut).toEqual(signedOut);
+  });
+
+  it('never shows days before counting started as 0, though signed-in events are older', async () => {
+    await seed([EXPLORE_VIEWED, cat, '2027-01-10']);
+    await count('visit', '2027-03-20');
+    const report = await usage();
+    expect(report.signedOut).toMatchObject({
+      recordingStarted: '2027-03-20',
+      reachesBeforeRecording: true,
+      visits: { value: 1, previous: null },
+    });
+    expect(report).toMatchObject({ recordingStarted: '2027-01-10', reachesBeforeRecording: false });
+  });
+
+  it('has no numbers and no activity before the first count', async () => {
+    const { signedOut, hasActivity } = await usage();
+    expect(signedOut).toMatchObject({ open: false, hasTotals: false, recordingStarted: null });
+    expect(signedOut.visits).toEqual({ value: null, previous: null });
+    expect(hasActivity).toBe(false);
+  });
+});
 
 describe('getExploreUsage', () => {
   it('counts distinct people per period and per week, and leaves staff out under External', async () => {
