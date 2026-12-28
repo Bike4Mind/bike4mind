@@ -22,8 +22,13 @@ import {
   type ChatModelName,
   type IAgent,
   type ISessionDocument,
+  type ModelInfo,
   type VoiceClientBootstrap,
 } from '@bike4mind/common';
+import { getEffectiveLLMApiKeys } from '@bike4mind/auth/apiKeyService';
+import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
+import { buildApiKeyTable, getAvailableModels } from '@bike4mind/llm-adapters';
+import { resolveSuccessorChain } from '@bike4mind/llm-adapters/resolveDeprecatedModel';
 import { sessionService } from '@bike4mind/services';
 import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
@@ -34,6 +39,7 @@ import {
   spendFreezeSubjectForRequest,
 } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
 import { createElevenLabsConversationalTransport, type ElevenLabsClientBootstrap } from '@bike4mind/voice';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { createModelAdmission } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
@@ -97,6 +103,15 @@ function remapVoiceModel(modelId: ChatModelName): ChatModelName {
     return remapped;
   }
   return modelId;
+}
+
+/** The models the call's turns pick from: the caller's keys, as ChatCompletionInvoke reads them for the LLM proxy. */
+async function loadReasoningCatalog(userId: string): Promise<ModelInfo[]> {
+  const keys = await getEffectiveLLMApiKeys(userId, {
+    db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository },
+    getSettingsByNames,
+  });
+  return getAvailableModels(buildApiKeyTable(keys));
 }
 
 const handler = nextRouteForContract(createVoiceSessionContract).post(async (req, res) => {
@@ -173,13 +188,15 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   const elevenLabsAgentId = voiceAgent.elevenLabsAgentId;
 
   const reasoningModelId = remapVoiceModel((bodyModelId ?? DEFAULT_MODEL) as ChatModelName);
-  const admission = await createModelAdmission(req.user!, undefined, false, {
+  const catalog = await loadReasoningCatalog(req.user.id);
+  const admission = await createModelAdmission(req.user!, catalog, false, {
     feature: 'voiceConversation',
     viaApiKey: Boolean(req.apiKeyInfo),
   });
   await admission.assert(CONVERSATIONAL_VOICE_MODEL_ID);
-  // The reasoning model answers as a chat turn, which the proxy admits under the chat rule.
-  await admission.assert(reasoningModelId, { feature: 'chat' });
+  // The reasoning model answers as a chat turn, which the proxy admits under the chat rule. A retired id is
+  // checked as its successor, the model that answers; the catalog read above loads the current successors.
+  await admission.assert(resolveSuccessorChain(reasoningModelId), { feature: 'chat' });
 
   // Before the notebook, the provider and the hold, so a refused call leaves nothing behind. A
   // reconnect keeps the slot its call already holds, and is never paused mid-call.

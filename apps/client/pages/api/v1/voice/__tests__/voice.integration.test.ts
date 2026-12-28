@@ -131,6 +131,15 @@ vi.mock('@bike4mind/services', async orig => {
     },
   };
 });
+// Admission is stubbed above, so the catalog the route reads for it can be empty.
+vi.mock('@bike4mind/auth/apiKeyService', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  getEffectiveLLMApiKeys: async () => ({}),
+}));
+vi.mock('@bike4mind/llm-adapters', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  getAvailableModels: async () => [],
+}));
 vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   validateUserApiKey: (...a: unknown[]) => mocks.validate(...a),

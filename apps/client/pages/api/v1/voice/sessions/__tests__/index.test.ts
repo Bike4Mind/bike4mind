@@ -91,6 +91,9 @@ vi.mock('@bike4mind/utils', () => ({
   ),
   getSettingsValue: (name: string, settings: Record<string, unknown>) => settings[name],
 }));
+vi.mock('@bike4mind/llm-adapters', () => ({ buildApiKeyTable: () => ({}), getAvailableModels: async () => [] }));
+vi.mock('@bike4mind/auth/apiKeyService', () => ({ getEffectiveLLMApiKeys: async () => ({}) }));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: {} }));
 vi.mock('@bike4mind/voice', () => ({
   createElevenLabsConversationalTransport: () => ({
     estimateCost: () => ({ creditsToReserve: 1 }),
@@ -164,7 +167,7 @@ describe('POST /api/v1/voice/sessions - admin role in the session token', () => 
     vi.mocked(createModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => true });
     await expect(run()).rejects.toBe(refusal);
     expect(assertAdmission).toHaveBeenCalledWith('elevenlabs');
-    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), undefined, false, {
+    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), [], false, {
       feature: 'voiceConversation',
       viaApiKey: false,
     });
@@ -176,7 +179,7 @@ describe('POST /api/v1/voice/sessions - admin role in the session token', () => 
     const assertAdmission = vi.fn(async () => {});
     vi.mocked(createModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => true });
     await run({ keyId: 'key-1', scopes: [ApiKeyScope.AI_GENERATE] });
-    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), undefined, false, {
+    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), [], false, {
       feature: 'voiceConversation',
       viaApiKey: true,
     });
