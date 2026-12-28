@@ -167,20 +167,13 @@ function StepsPicker({
                   aria-label={`Where ${label} runs`}
                 >
                   <Button
-                    type="button"
-                    data-agent-dialog-setup=""
                     value="local"
                     disabled={!localInfo?.available}
                     data-testid={`studio-production-direct-step-${key}-local-btn`}
                   >
                     Generate locally (free)
                   </Button>
-                  <Button
-                    type="button"
-                    data-agent-dialog-setup=""
-                    value="cloud"
-                    data-testid={`studio-production-direct-step-${key}-cloud-btn`}
-                  >
+                  <Button value="cloud" data-testid={`studio-production-direct-step-${key}-cloud-btn`}>
                     Use Bike4Mind credits
                   </Button>
                 </ToggleButtonGroup>
@@ -456,7 +449,6 @@ export function useDirectLauncher({
                 loading={starting}
                 disabled={!brief.trim() || photoBusy}
                 onClick={() => void start()}
-                data-agent-approval="Start directing this production with the selected settings."
                 data-testid="studio-production-direct-submit-btn"
               >
                 {existing ? 'Start a new direction' : 'Direct'}
@@ -465,8 +457,6 @@ export function useDirectLauncher({
                 variant="plain"
                 color="neutral"
                 disabled={starting || photoBusy}
-                type="button"
-                data-agent-dialog-setup=""
                 onClick={close}
                 data-testid="studio-production-direct-cancel-btn"
               >

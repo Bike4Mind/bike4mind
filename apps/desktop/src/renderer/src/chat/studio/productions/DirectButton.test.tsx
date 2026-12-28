@@ -233,13 +233,6 @@ describe('DirectButton', () => {
       'Not available locally: Kokoro not installed'
     );
     expect((byTestId('studio-production-direct-step-voiceover-local-btn') as HTMLButtonElement).disabled).toBe(true);
-    expect(byTestId('studio-production-direct-step-clips-local-btn')?.hasAttribute('data-agent-dialog-setup')).toBe(
-      true
-    );
-    expect(byTestId('studio-production-direct-step-clips-cloud-btn')?.hasAttribute('data-agent-dialog-setup')).toBe(
-      true
-    );
-    expect(byTestId('studio-production-direct-submit-btn')?.hasAttribute('data-agent-approval')).toBe(true);
     await click('studio-production-direct-step-clips-local-btn');
     expect(estimate()).not.toBe(before);
     expect(byTestId('studio-production-direct-local-steps')?.textContent).toContain('Animated clips');
