@@ -136,7 +136,9 @@ describe('ReplyStatus', () => {
 
     it('promises neither an automatic retry nor a free one when the server does not', () => {
       renderStalled({ autoRetry: false, freeRetry: false });
-      expect(screen.getByTestId('reply-status-hint')).toHaveTextContent(/^Retrying now starts this reply over\.$/);
+      expect(screen.getByTestId('reply-status-hint')).toHaveTextContent(
+        /^Retrying now starts this reply over, and may use another model\.$/
+      );
     });
 
     it('cannot be pressed twice', () => {

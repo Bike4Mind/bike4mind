@@ -74,8 +74,10 @@ export function describeReplyStatus(
     return { status: 'The model stopped responding', thinkingSilently: false, stalled: turnProgress.stalled };
   }
   const hasPassed = !!passedStatus && passedStatus === statusMessage;
-  const namedStep =
-    hasPassed || namesNoOtherWork(statusMessage) || statusMessage === RUNNING_STATUS ? null : statusMessage;
+  // One tool's own message cannot speak for several: it may announce that it finished while the rest run.
+  const runsSeveralTools = (turnProgress.tools?.running ?? 0) > 1;
+  const namesNoStep = namesNoOtherWork(statusMessage) || statusMessage === RUNNING_STATUS;
+  const namedStep = hasPassed || runsSeveralTools || namesNoStep ? null : statusMessage;
   const awaitsModel = turnProgress.phase === 'waiting_for_model' || turnProgress.phase === 'thinking';
   return {
     status: namedStep || describeWork(turnProgress),

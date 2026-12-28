@@ -15,7 +15,8 @@ const LONG_WAIT_HINT = 'Hard requests can take several minutes.';
 const stalledHint = ({ autoRetry, freeRetry }: StalledReply): string =>
   [
     autoRetry && 'We will try again automatically.',
-    `Retrying now starts this reply over${freeRetry ? ' at no extra charge' : ''}.`,
+    // With the same-model retry spent, the server moves on to a fallback model.
+    `Retrying now starts this reply over${freeRetry ? ' at no extra charge' : ''}${autoRetry ? '' : ', and may use another model'}.`,
   ]
     .filter(Boolean)
     .join(' ');

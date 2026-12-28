@@ -27,6 +27,12 @@ describe('describeReplyStatus', () => {
     expect(label({ phase: 'thinking' }, RETRYING, RETRYING)).toBe('Thinking');
   });
 
+  it('counts the tools instead of repeating the message of one that finished', () => {
+    const done = 'WebFetch completed successfully';
+    expect(label({ phase: 'tool_call', tools: { running: 2 } }, done)).toBe('Running 2 tools');
+    expect(label({ phase: 'tool_call', tools: { running: 1, name: 'web_fetch' } }, done)).toBe(done);
+  });
+
   it('keeps the old text for a server that sends no progress', () => {
     const line = describeReplyStatus({ status: 'running' }, { statusMessage: AWAITING_MODEL_STATUS, stopped: false });
     expect(line).toEqual({ status: AWAITING_MODEL_STATUS, thinkingSilently: true });
