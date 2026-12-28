@@ -58,8 +58,7 @@ export interface BobServiceDeps {
   comparisonPoller: BobComparisonPoller;
   /** Captures the authenticated client and a guard for the report's local side effects. */
   reportSession: () => { client: BobApiClient; webBase: string; isCurrent: () => boolean } | null;
-  /** Signed-in reads; absent where the app cannot capture a site. */
-  signedIn?: {
+  signedIn: {
     capture: (url: string) => Promise<BobCaptureResult>;
     consent: Pick<BobSignedInConsent, 'allowed'>;
     put?: BobPut;
@@ -203,14 +202,16 @@ export class BobService {
     return { ok: true, runId };
   }
 
-  /** Consent, then capture, then upload. Nothing is uploaded unless the user allowed it and the capture was signed in. */
+  /**
+   * Server support, consent, capture, then upload. Nothing is captured for a server that would read signed out, and
+   * nothing is uploaded unless the user allowed it and the capture was signed in.
+   */
   private async prepareSignedIn(
     client: BobApiClient,
     rawUrl: string,
     ask: BobAskConsent | undefined
   ): Promise<BobResult<{ captureId: string }>> {
-    const signedIn = this.deps.signedIn;
-    if (!signedIn) return { ok: false, kind: 'failed', error: 'Signed-in reads are not available in this app.' };
+    const { signedIn } = this.deps;
     const url = bobSignedInUrl(rawUrl);
     if (!url) return { ok: false, kind: 'failed', error: 'That is not an address Bob reads.', field: 'url' };
     const covered = this.deps.cookies.usesImportedCookies({ url: url.href });
@@ -220,6 +221,11 @@ export class BobService {
         kind: 'failed',
         error: 'Bob has no imported sign-in for this site. Import it again to read it signed in.',
       };
+    }
+    try {
+      await client.requireSignedInReads();
+    } catch (error) {
+      return failureOf(error, 'Checking for signed-in reads');
     }
     if (!(await signedIn.consent.allowed(url, ask))) {
       return { ok: false, kind: 'refused', error: 'Bob did not read this site signed in: you did not allow it.' };

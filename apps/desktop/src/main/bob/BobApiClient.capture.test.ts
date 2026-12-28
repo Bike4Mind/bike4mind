@@ -1,3 +1,4 @@
+import { AxiosError, type AxiosResponse } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { BobApiClient } from './BobApiClient';
@@ -7,6 +8,35 @@ const CAPTURE_ID = '7f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b';
 const upload = (name: string) => ({ url: `https://store.example.com/${name}`, headers: { 'x-amz-meta': '1' } });
 
 const clientWith = (post: unknown) => new BobApiClient({ post } as unknown as AuthenticatedApiClient);
+
+const httpError = (status: number, data: unknown) =>
+  new AxiosError('refused', 'ERR_BAD_REQUEST', undefined, undefined, { status, data, headers: {} } as AxiosResponse);
+
+describe('BobApiClient.requireSignedInReads', () => {
+  it('passes on the signed-in refusal, from a start no server accepts', async () => {
+    const post = vi.fn().mockRejectedValue(httpError(400, { ok: false, error: 'Needs a capture.', code: 'signed_in' }));
+    await expect(clientWith(post).requireSignedInReads()).resolves.toBeUndefined();
+    expect(post).toHaveBeenCalledOnce();
+    expect(post.mock.calls[0][0]).toBe('/api/premium-bob/bob-run');
+    expect(post.mock.calls[0][1]).toEqual({ url: 'http://127.0.0.1', runId: expect.any(String), signedIn: true });
+  });
+
+  it('refuses a server that ignores signedIn, whether it refuses the address or answers ok', async () => {
+    const ignored = vi.fn().mockRejectedValue(httpError(400, { ok: false, error: 'Bob cannot read that address.' }));
+    await expect(clientWith(ignored).requireSignedInReads()).rejects.toThrow('does not support signed-in reads yet');
+    const accepted = vi.fn().mockResolvedValue({ ok: true });
+    await expect(clientWith(accepted).requireSignedInReads()).rejects.toThrow('does not support signed-in reads yet');
+  });
+
+  it('keeps any other failure in its own words', async () => {
+    const missing = vi.fn().mockRejectedValue(httpError(404, { error: 'No API route matches this path' }));
+    await expect(clientWith(missing).requireSignedInReads()).rejects.toMatchObject({ kind: 'unavailable' });
+    const denied = vi.fn().mockRejectedValue(httpError(403, { ok: false, error: 'Your plan does not include Bob.' }));
+    await expect(clientWith(denied).requireSignedInReads()).rejects.toThrow('Your plan does not include Bob.');
+    const refused = vi.fn().mockResolvedValue({ ok: false, error: 'Bob is busy.' });
+    await expect(clientWith(refused).requireSignedInReads()).rejects.toMatchObject({ kind: 'refused' });
+  });
+});
 
 describe('BobApiClient signed-in capture', () => {
   it('asks the server for upload URLs with the object sizes', async () => {

@@ -14,6 +14,7 @@ function serviceWith(client: Partial<Record<keyof BobApiClient, unknown>> | null
   const api = client as unknown as BobApiClient | null;
   const service = new BobService({
     cookies: { clearOnQuit: vi.fn(async () => undefined) } as unknown as BobCookies,
+    signedIn: { capture: vi.fn(), consent: { allowed: vi.fn() } },
     client: () => api,
     scopeKey: () => scope.key,
     payer,

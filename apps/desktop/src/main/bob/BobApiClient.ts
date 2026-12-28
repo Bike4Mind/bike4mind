@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { isAxiosError } from 'axios';
 import {
@@ -65,6 +66,8 @@ const listOrganizationParam = (organizationId: BobOrganizationId) =>
 /** A 2xx `{ ok: false, error }` is Bob refusing the request (the daily cap, credits), not a transport error. */
 const bobRefusalSchema = z.object({ ok: z.literal(false), error: z.string() });
 const bobStartAcceptedSchema = z.object({ ok: z.literal(true) });
+
+const bobSignedInRefusalSchema = z.object({ code: z.literal('signed_in') });
 
 const bobCaptureUploadSchema = z.object({
   url: z.string().regex(/^https?:\/\//),
@@ -184,6 +187,25 @@ export class BobApiClient {
       this.api.post<unknown>(`${BOB_ROUTE}/bob-run`, body, { timeout: TIMEOUT_MS.start })
     );
     throwBobRefusal(response);
+  }
+
+  /**
+   * Throws unless this server reads signed in. One that does not ignores `signedIn` and would read the site signed
+   * out, so this sends a start no server accepts (a loopback address, no capture id): only a server that reads
+   * signed in refuses it with the signed-in code.
+   */
+  async requireSignedInReads(): Promise<void> {
+    const body = { url: 'http://127.0.0.1', runId: randomUUID(), signedIn: true };
+    let response: unknown;
+    try {
+      response = await this.api.post<unknown>(`${BOB_ROUTE}/bob-run`, body, { timeout: TIMEOUT_MS.read });
+    } catch (error) {
+      if (isAxiosError(error) && bobSignedInRefusalSchema.safeParse(error.response?.data).success) return;
+      const failure = toBobError(error, 'Checking for signed-in reads');
+      if (failure.status !== 400) throw failure;
+    }
+    throwBobRefusal(response);
+    throw new BobApiError('failed', 'This server does not support signed-in reads yet, so Bob did not read the site.');
   }
 
   /** POST bob-capture: a capture id and one signed upload URL per object of a signed-in capture. */

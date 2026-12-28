@@ -46,12 +46,14 @@ function setup(
     put?: BobPut;
     startRun?: unknown;
     startCapture?: unknown;
+    requireSignedInReads?: () => Promise<void>;
     covered?: boolean;
   } = {}
 ) {
   const startRun = options.startRun ?? vi.fn().mockResolvedValue(undefined);
   const startCapture = options.startCapture ?? vi.fn().mockResolvedValue({ captureId: CAPTURE_ID, uploads: UPLOADS });
-  const client = { startRun, startCapture } as unknown as BobApiClient;
+  const requireSignedInReads = vi.fn(options.requireSignedInReads ?? (async () => undefined));
+  const client = { startRun, startCapture, requireSignedInReads } as unknown as BobApiClient;
   const capture = vi.fn(async () => options.captured ?? CAPTURED);
   const allowed = vi.fn(async () => options.allowed ?? true);
   const put = vi.fn<BobPut>(options.put ?? (async () => ({ ok: true, status: 200 })));
@@ -67,7 +69,7 @@ function setup(
     reportSession: () => null,
     signedIn: { capture, consent: { allowed }, put },
   });
-  return { service, startRun, startCapture, capture, allowed, put, payer, usesImportedCookies };
+  return { service, startRun, startCapture, requireSignedInReads, capture, allowed, put, payer, usesImportedCookies };
 }
 
 const ask: BobAskConsent = async () => 'once';
@@ -112,12 +114,32 @@ describe('BobService.start signed in', () => {
   });
 
   it('sends the same start as today with the switch off, and never captures', async () => {
-    const { service, startRun, capture, allowed } = setup();
+    const { service, startRun, requireSignedInReads, capture, allowed } = setup();
     const result = await service.start({ url: 'acme.io' }, ask);
+    expect(requireSignedInReads).not.toHaveBeenCalled();
     if (!result.ok) throw new Error(result.error);
     expect(startRun).toHaveBeenCalledWith({ url: 'acme.io', runId: result.runId, organizationId: 'org1' });
     expect(allowed).not.toHaveBeenCalled();
     expect(capture).not.toHaveBeenCalled();
+  });
+
+  it('never falls back to a signed-out read on a server without signed-in reads', async () => {
+    const error = 'This server does not support signed-in reads yet, so Bob did not read the site.';
+    const { service, startRun, startCapture, capture, allowed, put } = setup({
+      requireSignedInReads: async () => {
+        throw new BobApiError('failed', error);
+      },
+    });
+    expect(await service.start({ url: 'mail.example.com', signedIn: true }, ask)).toEqual({
+      ok: false,
+      kind: 'failed',
+      error,
+    });
+    expect(allowed).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+    expect(startCapture).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
   });
 
   it('starts nothing and uploads nothing when the user declines', async () => {
