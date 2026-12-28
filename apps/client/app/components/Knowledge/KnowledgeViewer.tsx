@@ -5,7 +5,7 @@ has a dedicated viewer; a retired in-chat QuestMaster plan tab shows the legacy 
 */
 
 import HighlightedCode from '@client/app/components/common/HighlightedCode';
-import React, { useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { downloadData } from '@client/app/utils/download';
 import { isOptimisticId } from '@client/app/utils/llm';
 import { inlineBlessedScripts } from '@client/app/utils/inlineBlessedScripts';
@@ -505,7 +505,17 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const pendingMessageFiles = useMemo(() => pendingMessageFilesRaw || [], [pendingMessageFilesRaw]);
 
   const [isLoading, setIsLoading] = useState(false);
-  const [isCopying, setIsCopying] = useState(false);
+  const [hasCopied, setHasCopied] = useState(false);
+  const copyRequest = useRef<AbortController | null>(null);
+  const copyResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const loadedFileText = useRef<string | undefined>(undefined);
+  const setLoadedFileText = useCallback((text: string | undefined) => {
+    loadedFileText.current = text;
+  }, []);
+  const cancelCopy = useCallback(() => {
+    copyRequest.current?.abort();
+    clearTimeout(copyResetTimer.current);
+  }, []);
   const [isPreparingDownload, setIsPreparingDownload] = useState(false);
   // Publish-and-share for the artifact currently in the viewer.
   const shareUser = useUser(s => s.currentUser);
@@ -1070,6 +1080,11 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const currentItem = useMemo(() => {
     return knowledgeItems[selectedTabIndex];
   }, [knowledgeItems, selectedTabIndex]);
+  const selectedFile = currentItem?.type === 'file' ? currentItem.content : undefined;
+  useLayoutEffect(() => {
+    setHasCopied(false);
+    return cancelCopy;
+  }, [cancelCopy, currentSessionId, currentItem?.id, currentItem?.type, selectedFile?.fileUrl, fileRefreshKey, layout]);
 
   const restoreOpenArtifact = React.useCallback(
     (artifactId: string) => {
@@ -1349,12 +1364,18 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   };
 
   const handleCopy = async () => {
-    const currentItem = knowledgeItems[selectedTabIndex];
     if (!currentItem) return;
 
-    // copyToClipboard reports a rejected write by returning false, not by throwing.
+    cancelCopy();
+    const request = new AbortController();
+    copyRequest.current = request;
+    const { signal } = request;
+    setHasCopied(false);
+
     const copyText = async (text: string, successMessage: string) => {
+      if (signal.aborted) return false;
       const ok = await copyToClipboard(text);
+      if (signal.aborted) return false;
       if (ok) toast.success(successMessage);
       else toast.error('Failed to copy content');
       return ok;
@@ -1370,20 +1391,23 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
             break;
           }
           try {
-            const response = await fetch(file.fileUrl);
+            const response = await fetch(file.fileUrl, { signal });
             if (!response.ok) {
               throw new Error(`Failed to fetch image: ${response.status}`);
             }
             const blob = await response.blob();
+            if (signal.aborted) break;
 
             await navigator.clipboard.write([
               new ClipboardItem({
                 [blob.type]: blob,
               }),
             ]);
+            if (signal.aborted) break;
             toast.success('Image copied to clipboard');
             copied = true;
           } catch (error) {
+            if (signal.aborted) break;
             console.error('Error copying image:', error);
             // Fallback to copying URL if image copy fails
             copied = await copyText(file.fileUrl, 'Image URL copied to clipboard');
@@ -1393,8 +1417,19 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
 
         let text: string;
         try {
-          text = (await readFabFileText({ id: file.id, fileUrl: file.fileUrl, mimeType: file.mimeType })) || '';
+          // Reuse the text on screen and write during the click. Retry the read if the viewer
+          // has yet to load the file or the previous download failed.
+          text =
+            loadedFileText.current ??
+            (await readFabFileText({
+              id: file.id,
+              fileUrl: file.fileUrl,
+              mimeType: file.mimeType,
+              bustCache: fileRefreshKey > 0,
+              signal,
+            }));
         } catch (error) {
+          if (signal.aborted) break;
           console.error('Error fetching file content:', error);
           toast.error('Failed to fetch file content');
           break;
@@ -1406,7 +1441,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
             // Not valid JSON: copy it as it is.
           }
         }
-        // The browser can refuse the clipboard when the read took long after the click.
         copied = await copyText(text, 'Content copied to clipboard');
         break;
       }
@@ -1434,9 +1468,9 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     }
 
     // The check mark is the success signal, so it shows only once the clipboard holds the copy.
-    if (!copied) return;
-    setIsCopying(true);
-    setTimeout(() => setIsCopying(false), 2000);
+    if (!copied || signal.aborted) return;
+    setHasCopied(true);
+    copyResetTimer.current = setTimeout(() => setHasCopied(false), 2000);
   };
 
   const handleDownload = async () => {
@@ -1836,7 +1870,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                 title={
                   knowledgeItems[selectedTabIndex]?.type === 'questmaster'
                     ? 'Nothing to copy'
-                    : isCopying
+                    : hasCopied
                       ? 'Copied!'
                       : 'Copy Content'
                 }
@@ -1849,7 +1883,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                     disabled={knowledgeItems[selectedTabIndex]?.type === 'questmaster'}
                     sx={(theme: Theme) => ({
                       borderColor: theme.palette.divider,
-                      ...(isCopying && {
+                      ...(hasCopied && {
                         backgroundColor: theme.palette.success.softActiveBg,
                         '&:hover': {
                           backgroundColor: theme.palette.success.softActiveBg,
@@ -1859,7 +1893,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                     data-testid="knowledgeviewer-copy-btn"
                     aria-label="Copy content"
                   >
-                    {isCopying ? <CheckIcon sx={{ fontSize: 16 }} /> : <ContentCopyIcon sx={{ fontSize: 16 }} />}
+                    {hasCopied ? <CheckIcon sx={{ fontSize: 16 }} /> : <ContentCopyIcon sx={{ fontSize: 16 }} />}
                   </IconButton>
                 </span>
               </Tooltip>
@@ -1971,6 +2005,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                   currentSession={currentSession}
                   refreshKey={fileRefreshKey}
                   showLineNumbers={showLineNumbers}
+                  onLoadedFileText={selectedTabIndex === index ? setLoadedFileText : undefined}
                 />
               </Box>
             </TabPanel>
@@ -2022,7 +2057,8 @@ const KnowledgeContent: React.FC<{
   currentSession: ISessionDocument | null;
   refreshKey?: number;
   showLineNumbers?: boolean;
-}> = ({ item, isLoading, currentSession, refreshKey, showLineNumbers = false }) => {
+  onLoadedFileText?: (text: string | undefined) => void;
+}> = ({ item, isLoading, currentSession, refreshKey, showLineNumbers = false, onLoadedFileText }) => {
   // Saving persists the artifact to the library and can promote it to a tool, so it is an export.
   const exportActionsDisabled = useSessionExportActionsDisabled();
   // Lazy loading state for large code blocks
@@ -2292,6 +2328,7 @@ const KnowledgeContent: React.FC<{
           fetching={isLoading}
           bustCache={refreshKey !== undefined && refreshKey > 0}
           showLineNumbers={showLineNumbers}
+          onLoadedFileText={onLoadedFileText}
           key={refreshKey}
         />
       );
@@ -2499,16 +2536,31 @@ export const FileContent = ({
   fetching,
   bustCache = false,
   showLineNumbers = false,
+  onLoadedFileText,
 }: {
   file: IFabFileDocument;
   signedUrl?: string;
   fetching: boolean;
   bustCache?: boolean;
   showLineNumbers?: boolean;
+  onLoadedFileText?: (text: string | undefined) => void;
 }) => {
-  const [content, setContent] = useState<string>('');
-  const [isLoading, setIsLoading] = useState(true);
   const { fileUrl: signedUrl, waiting: waitingForUrl } = useFileUrlWhenReady(file, initialSignedUrl);
+  const { id, mimeType, fileUrlExpireAt } = file;
+  const textRequest = useMemo(
+    () => ({ id, mimeType, fileUrlExpireAt, signedUrl, bustCache }),
+    [id, mimeType, fileUrlExpireAt, signedUrl, bustCache]
+  );
+  const [textResult, setTextResult] = useState<{ request: typeof textRequest; text?: string }>();
+  const currentResult = textResult?.request === textRequest ? textResult : undefined;
+  const loadedText = currentResult?.text;
+  const content = loadedText ?? '';
+
+  useLayoutEffect(() => {
+    if (!onLoadedFileText || fetching || waitingForUrl || loadedText === undefined) return;
+    onLoadedFileText(loadedText);
+    return () => onLoadedFileText(undefined);
+  }, [onLoadedFileText, fetching, waitingForUrl, loadedText]);
   // The passage a citation click asked us to mark (#3038), narrowed to THIS file. The anchor is a
   // single store slot shared by every open tab, so without the id guard a citation into one
   // document would mark whatever text happens to collide in the others.
@@ -2518,51 +2570,46 @@ export const FileContent = ({
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
+    const { id, mimeType, fileUrlExpireAt, signedUrl, bustCache } = textRequest;
     const fetchContent = async () => {
-      if (!file?.mimeType) return;
+      if (!mimeType) return;
 
       // These viewers load their own bytes. For text, wait for the URL hook so a separate
       // metadata request cannot keep the viewer loading after the polling window ends.
       if (
         !signedUrl ||
-        file.mimeType === SupportedFabFileMimeTypes.PDF ||
-        file.mimeType === SupportedFabFileMimeTypes.DOCX ||
-        file.mimeType === SupportedFabFileMimeTypes.XLS ||
-        file.mimeType === SupportedFabFileMimeTypes.XLSX ||
-        isMediaOnlyMimeType(file.mimeType)
+        mimeType === SupportedFabFileMimeTypes.PDF ||
+        mimeType === SupportedFabFileMimeTypes.DOCX ||
+        mimeType === SupportedFabFileMimeTypes.XLS ||
+        mimeType === SupportedFabFileMimeTypes.XLSX ||
+        isMediaOnlyMimeType(mimeType)
       ) {
-        setContent('');
-        setIsLoading(false);
+        setTextResult({ request: textRequest });
         return;
       }
 
       try {
-        setIsLoading(true);
-
-        const expiresSoon =
-          file.fileUrlExpireAt && new Date(file.fileUrlExpireAt).getTime() - Date.now() < 5 * 60 * 1000;
-        const currentUrl = expiresSoon ? (await getFabFileByIdFromServer(file.id)).fileUrl : signedUrl;
+        const expiresSoon = fileUrlExpireAt && new Date(fileUrlExpireAt).getTime() - Date.now() < 5 * 60 * 1000;
+        const currentUrl = expiresSoon ? (await getFabFileByIdFromServer(id)).fileUrl : signedUrl;
         if (signal.aborted) return;
         const fetchedContent = await readFabFileText({
-          id: file.id,
+          id,
           fileUrl: currentUrl,
-          mimeType: file.mimeType,
+          mimeType,
           bustCache,
           signal,
         });
-        if (!signal.aborted) setContent(fetchedContent || '');
+        if (!signal.aborted) setTextResult({ request: textRequest, text: fetchedContent });
       } catch (error) {
         if (signal.aborted) return;
         console.error('Error fetching file content:', error);
-        setContent('');
-      } finally {
-        if (!signal.aborted) setIsLoading(false);
+        setTextResult({ request: textRequest });
       }
     };
 
     fetchContent();
     return () => controller.abort();
-  }, [file?.id, file?.mimeType, file?.fileUrlExpireAt, signedUrl, bustCache]); // specific file properties, not the whole file object
+  }, [textRequest]);
 
   // The player re-signs its own URL, so it does not wait for the file's link below.
   if (file && !fetching && isMediaOnlyMimeType(file.mimeType)) {
@@ -2574,7 +2621,7 @@ export const FileContent = ({
     );
   }
 
-  if (!file || fetching || isLoading || waitingForUrl) {
+  if (!file || fetching || !currentResult || waitingForUrl) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
         <CircularProgress />
