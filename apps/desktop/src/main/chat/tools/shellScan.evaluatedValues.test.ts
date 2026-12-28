@@ -490,6 +490,18 @@ describe('shell scan: values bash evaluates', () => {
     'x=$(cat g); y=-n:-p; IFS=:; ls & wait $y "$x"',
     'x=$(cat g); o=-; test "$o"[v] "$x"',
     'x=$(cat g); o=-; test "$o"v*"" "$x"',
+    'touch x1; read x* < g; echo $((x1))',
+    'touch x; printf -v x* %s "$(cat g)"; echo $((x))',
+    'touch x; mapfile -t x* < g; echo $((x))',
+    'x=$(cat g); touch y; declare -i y*; y=x',
+    'x=$(cat g); touch -- -i; declare -? y; y=x',
+    'printf -v y -v x %s "$(cat g)"; echo $((x))',
+    'printf -vy -vx %s "$(cat g)"; echo $((x))',
+    'a=$(cat g); getopts -- a x -a; echo $((x))',
+    'b=$(cat g); set -- -b; while getopts -- ab x; do echo $((x)); done',
+    'b=$(cat g); set -- -b; getopts $e ab x; echo $((x))',
+    'e=--; b=$(cat g); set -- -b; getopts "$e" ab x; echo $((x))',
+    'printf -v y $o x "$(cat g)"; echo $((x))',
   ])('does not call the script fully read by way of what bash makes of its words: %j', async command => {
     expect(await notFullyRead(command)).toBe(true);
   });
@@ -600,6 +612,13 @@ describe('shell scan: values bash evaluates', () => {
     'y="($(cat f))"; declare "PIPESTATUS=$y"',
     'y="($(cat f))"; [[ a =~ a ]]; declare "BASH_REMATCH=$y"',
     'y="($(cat f))"; coproc cat; declare "COPROC=$y"',
+    'dev=$(cat g); a=(1>(:)); echo $((a[0]))',
+    'dev=$(cat g); declare x=1>(:); echo $((x))',
+    'dev=$(cat g); let y=1>(:)',
+    'x=$(cat g); o=v; touch -- -v; test *-"$o" "$x"',
+    'd=-; o=\']\'; printf "${d}va[$(cat g)$o" x',
+    "x=$(cat g); builtin eval 'echo $((x))'",
+    'IFS= read -r x < g; echo $((x))',
   ])('does not call a script fully read that evaluates a value the scan cannot prove: %j', async command => {
     expect(await notFullyRead(command)).toBe(true);
   });
@@ -679,6 +698,18 @@ describe('shell scan: values bash evaluates', () => {
     'diff <(ls) <(ls)',
     'while read -r l; do echo "$l"; done < <(ls)',
     'mapfile -t a < <(ls)',
+    'export x=5>/dev/null; echo $((x))',
+    'IFS=,; n=5; [ $n -gt 3 ] && echo y',
+    'p=/usr; export "A="$p',
+    'printf "$1: %s\\n" "$2"',
+    'fmt=\'%s\\n\'; printf "$fmt" x',
+    'read -rp \'Sure?\' x; echo "$x"',
+    'while getopts "ab:" o; do echo "$o"; done',
+    'letters=ab:; while getopts "$letters" o; do echo "$o"; done',
+    'while getopts ":h?" o; do echo "$o"; done',
+    'declare -a files=(*.ts); echo "${files[0]}"',
+    'export FILES=*.ts',
+    'printf -v out %s hi; echo "$out"',
   ])('still reads a command whose words hold only known values: %j', async command => {
     expect(await notFullyRead(command)).toBe(false);
   });
