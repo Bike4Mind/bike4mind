@@ -13,6 +13,8 @@ const { mockFindAccessibleById, mockFindPageAfter, baseApiOptions } = vi.hoisted
   baseApiOptions: [] as Array<Record<string, unknown> | undefined>,
 }));
 
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async (u: unknown) => u }));
+
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: (options?: Record<string, unknown>) => {
     baseApiOptions.push(options);

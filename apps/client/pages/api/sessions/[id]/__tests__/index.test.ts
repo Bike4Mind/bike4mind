@@ -21,6 +21,8 @@ import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 
 const mockRescope = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async (u: unknown) => u }));
+
 vi.mock('@server/websocket/rescopeUserSubscriptions', () => ({ rescopeUserSubscriptions: mockRescope }));
 
 const {
@@ -239,7 +241,7 @@ describe('/api/sessions/[id] (integration - dispatcher + contract wiring)', () =
       const { req, res } = fire({ method: 'GET' });
       await runGet(req, res);
       expect(res._getStatusCode()).toBe(200);
-      expect(mockGetSession).toHaveBeenCalledWith('user-1', { id: sessionId }, expect.anything());
+      expect(mockGetSession).toHaveBeenCalledWith('user-1', { id: sessionId }, expect.anything(), expect.anything());
       expect(res._getJSONData()).not.toHaveProperty('systemPromptText');
     });
 
@@ -713,7 +715,7 @@ describe('/api/sessions/[id] (integration - dispatcher + contract wiring)', () =
       const { req, res } = fire({ method: 'HEAD' });
       await handler(req, res);
       expect(res._getStatusCode()).toBe(200);
-      expect(mockGetSession).toHaveBeenCalledWith('user-1', { id: 'sess-1' }, expect.anything());
+      expect(mockGetSession).toHaveBeenCalledWith('user-1', { id: 'sess-1' }, expect.anything(), expect.anything());
     });
   });
 });

@@ -2,6 +2,7 @@ import { questRepository, sessionRepository } from '@bike4mind/database';
 import { listSessionQuestsContract, questReplyText, type SessionQuest } from '@bike4mind/common';
 import type { IChatHistoryItemDocument, IPendingAction, SessionQuestPendingAction } from '@bike4mind/common';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { decodeTimeIdCursor, encodeTimeIdCursor } from '@server/utils/cursorPagination';
 
@@ -44,9 +45,9 @@ const handler = nextRouteForContract(listSessionQuestsContract, {
   const { limit, cursor, order } = req.validatedQuery;
   const cursorScope = CURSOR_SCOPES[order];
 
-  // Same read gate as GET /api/sessions/{id}/chat: the owner, or a user/group the session is shared with.
-  // A malformed id answers null, so it is the same 404 as an unknown or foreign one.
-  const session = await sessionRepository.shareable.findAccessibleById(req.user, sessionId);
+  // Same read gate as GET /api/sessions/{id}/chat: the owner, or a user, group or Space the session is
+  // shared with. A malformed id answers null, so it is the same 404 as an unknown or foreign one.
+  const session = await sessionRepository.shareable.findAccessibleById(await withSpaceReach(req.user), sessionId);
   if (!session) throw new NotFoundError('Session not found');
 
   const after = cursor === undefined ? undefined : decodeTimeIdCursor(cursor, cursorScope);

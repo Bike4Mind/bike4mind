@@ -14,6 +14,8 @@ const mockRefs = vi.hoisted(() => ({
   postHandler: null as null | RouteHandler,
 }));
 
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async (u: unknown) => u }));
+
 vi.mock('@server/middlewares/baseApi', () => {
   const chain: Record<string, (fn: RouteHandler) => unknown> = {
     use: () => chain,

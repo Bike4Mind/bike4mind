@@ -19,6 +19,8 @@ import {
  * further down the handler never runs and doesn't need mocking.
  */
 
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async (u: unknown) => u }));
+
 vi.mock('@aws-sdk/client-apigatewaymanagementapi', () => ({
   GoneException: class GoneException extends Error {},
 }));

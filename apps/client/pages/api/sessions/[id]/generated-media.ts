@@ -2,6 +2,7 @@ import { questRepository, sessionRepository } from '@bike4mind/database';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import {
   GENERATED_MEDIA_URL_TTL_SECONDS,
   signGeneratedMediaUrls,
@@ -44,7 +45,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).get(
 
     const { keys } = querySchema.parse({ keys: req.query.keys });
 
-    const session = await sessionRepository.shareable.findAccessibleById(req.user!, sessionId);
+    const session = await sessionRepository.shareable.findAccessibleById(await withSpaceReach(req.user!), sessionId);
     if (!session) throw new NotFoundError('Session not found');
 
     const readableKeys = await questRepository.findGeneratedMediaKeysInSession(sessionId, keys);

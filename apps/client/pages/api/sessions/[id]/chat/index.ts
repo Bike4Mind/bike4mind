@@ -3,6 +3,7 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { z } from 'zod';
 import qs from 'qs';
 import { secureParameters } from '@bike4mind/utils';
@@ -37,7 +38,7 @@ const handler = baseApi({
       const { id: sessionId } = req.query;
       const { search, ...options } = secureParameters(qs.parse(req.query), searchSchema);
 
-      const result = await getMessagesFromSession(req.user!, sessionId!, search, options);
+      const result = await getMessagesFromSession(await withSpaceReach(req.user!), sessionId!, search, options);
       return respond(res, chatMessagePageResponseSchema, result);
     })
   )

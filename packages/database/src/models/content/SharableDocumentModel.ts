@@ -2,6 +2,7 @@ import mongoose, { Schema } from 'mongoose';
 import {
   IGroupShare,
   IShareableStaticMethods,
+  ISpaceShare,
   IUserDocument,
   IUserShare,
   Permission,
@@ -9,6 +10,7 @@ import {
   UserShareMatch,
   UserSharesChange,
   readableGroupIds,
+  spaceShareReadCondition,
 } from '@bike4mind/common';
 import { usableObjectIds } from '../../utils/mongo';
 import {
@@ -25,6 +27,15 @@ export const GroupShareableSchema: Schema<IGroupShare> = new Schema<IGroupShare>
     required: true,
   },
 });
+
+/** Spread into Session only (and later Agent), not ShareableDocumentSchema, which seven models share. */
+export const SpaceShareableSchema: Schema<ISpaceShare> = new Schema<ISpaceShare>(
+  {
+    spaceId: { type: String, required: true },
+    permissions: { type: [String], enum: [Permission.read], required: true },
+  },
+  { _id: false, id: false, versionKey: false }
+);
 
 export const UserShareableSchema: Schema<IUserShare> = new Schema<IUserShare>(
   {
@@ -97,11 +108,17 @@ export const updateAccessArms = (
 /**
  * readAccessArms without the owner arm. The group arm reads `readableGroupIds`, which adds an
  * org-owned key's granted groups (b4m-core/common utils/orgApiKeyReach.ts) to the caller's own.
+ * The Space arm is present only when a reader route attached the caller's Space reach
+ * (b4m-core/common utils/spaceReach.ts); on a collection without `spaces` it matches nothing.
  */
-const sharedReadArms = (user: Pick<IUserDocument, 'id' | 'groups'>): Record<string, unknown>[] => [
-  { users: { $elemMatch: { userId: user.id, permissions: { $in: ['read', 'write'] } } } },
-  { groups: { $elemMatch: { groupId: { $in: readableGroupIds(user) }, permissions: { $in: ['read', 'write'] } } } },
-];
+const sharedReadArms = (user: Pick<IUserDocument, 'id' | 'groups'>): Record<string, unknown>[] => {
+  const spaceArm = spaceShareReadCondition(user);
+  return [
+    { users: { $elemMatch: { userId: user.id, permissions: { $in: ['read', 'write'] } } } },
+    { groups: { $elemMatch: { groupId: { $in: readableGroupIds(user) }, permissions: { $in: ['read', 'write'] } } } },
+    ...(spaceArm ? [spaceArm] : []),
+  ];
+};
 
 /**
  * The `$or` arms granting read access: owner, users[] read|write, groups[] read|write. Deliberately

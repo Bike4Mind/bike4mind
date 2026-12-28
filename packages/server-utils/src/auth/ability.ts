@@ -1,6 +1,10 @@
 import { ExtractSubjectType, MongoAbility } from '@casl/ability';
 import { AbilityBuilder, createMongoAbility, MongoQuery } from '@casl/ability';
-import { applySharedShareableRules, applyOrganizationShareableRules } from '@bike4mind/database/ability';
+import {
+  applySharedShareableRules,
+  applyOrganizationShareableRules,
+  applySpaceShareReadRule,
+} from '@bike4mind/database/ability';
 import { Session } from '@bike4mind/database/models/auth/SessionModel';
 import { UserActivityCounter } from '@bike4mind/database/models/auth/UserActivityCounterModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
@@ -86,6 +90,7 @@ function defineAbilitiesFor(user: IUserDocument | undefined) {
     }
 
     applySharedShareableRules(allow, user, [Session, FabFile, Project]);
+    applySpaceShareReadRule(allow, user, Session);
     applyOrganizationShareableRules(allow, user, Organization);
 
     // Org manager permissions: read and update the orgs they manage (but not billing-related fields).
