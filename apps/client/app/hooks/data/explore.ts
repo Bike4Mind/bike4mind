@@ -1,5 +1,4 @@
 import {
-  keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQueryClient,
@@ -25,15 +24,17 @@ import {
 } from '@client/app/components/explore/exploreSearch';
 
 export const EXPLORE_PAGE_SIZE = 24;
+/** How many of the team's pages the section on Trending asks for. */
+export const EXPLORE_SHELF_SIZE = 4;
 const EXPLORE_KEY = 'explore';
 const EXPLORE_PUBLIC_KEY = 'explore-public';
 
 /** Query string for GET /api/explore. Defaults are sent explicitly so the cache key and request agree. */
-export function buildExploreParams(search: ExploreSearch, skip: number): URLSearchParams {
+export function buildExploreParams(search: ExploreSearch, skip: number, limit = EXPLORE_PAGE_SIZE): URLSearchParams {
   const params = new URLSearchParams({
     tab: search.tab ?? DEFAULT_EXPLORE_TAB,
     period: search.period ?? DEFAULT_EXPLORE_PERIOD,
-    limit: String(EXPLORE_PAGE_SIZE),
+    limit: String(limit),
     skip: String(skip),
   });
   if (search.lens) params.set('lens', search.lens);
@@ -75,16 +76,52 @@ async function fetchExplorePage(list: ExploreList, params: URLSearchParams): Pro
   return fromPublicResponse((await api.get<ExplorePublicResponse>(`/api/explore/public?${params}`)).data);
 }
 
-/** Explore's pages, one infinite query per filter. Only the first page carries the rail. */
-export function useExplorePages(search: ExploreSearch, list: ExploreList) {
+/**
+ * True when every page of a team list is for this team. The server picks the team from the session, so
+ * an answer can be for another one, or none, while the browser still has the old account.
+ */
+export function isTeamAnswer({ pages }: InfiniteData<ExploreResponse>, teamId: string): boolean {
+  return pages.every(page => page.teamId === teamId);
+}
+
+/** A page of the team's list. An answer for another team is emptied, and the viewer's account is read again. */
+async function fetchTeamPage(client: QueryClient, teamId: string, params: URLSearchParams): Promise<ExploreResponse> {
+  const page = await fetchExplorePage('signed-in', params);
+  if (page.teamId === teamId) return page;
+  void client.invalidateQueries({ queryKey: ['identify'] });
+  return { items: [], nextSkip: null, teamId: page.teamId };
+}
+
+/**
+ * Explore's pages, one infinite query per filter. Only the first page carries the rail. `teamId` is the
+ * viewer's team while the Your team tab is open; it keys the cache and is never sent.
+ */
+export function useExplorePages(search: ExploreSearch, list: ExploreList, teamId?: string) {
   const { tab, period, lens, tag, q } = search;
   return useInfiniteQuery({
-    queryKey: [list === 'public' ? EXPLORE_PUBLIC_KEY : EXPLORE_KEY, { tab, period, lens, tag, q }],
+    queryKey: [list === 'public' ? EXPLORE_PUBLIC_KEY : EXPLORE_KEY, { tab, period, lens, tag, q, teamId }],
     initialPageParam: 0,
-    queryFn: ({ pageParam }) => fetchExplorePage(list, buildExploreParams(search, pageParam)),
+    queryFn: ({ client, pageParam }) => {
+      const params = buildExploreParams(search, pageParam);
+      return teamId ? fetchTeamPage(client, teamId, params) : fetchExplorePage(list, params);
+    },
     getNextPageParam: lastPage => lastPage.nextSkip ?? undefined,
-    placeholderData: keepPreviousData,
+    // The last results stay up while a filter loads, but never across teams or between a team and the public.
+    placeholderData: (previous, previousQuery) =>
+      (previousQuery?.queryKey[1] as { teamId?: string } | undefined)?.teamId === teamId ? previous : undefined,
     // A failed page is retried only by the user ("Try again" / "Load more"), never in a loop.
+    retry: false,
+  });
+}
+
+/** The team's newest pages for the section on Trending. Infinite, like every Explore list, so reactions reach it. */
+export function useExploreTeamShelf(teamId: string) {
+  return useInfiniteQuery({
+    queryKey: [EXPLORE_KEY, { tab: 'team', teamId, limit: EXPLORE_SHELF_SIZE }],
+    initialPageParam: 0,
+    queryFn: ({ client, pageParam }) =>
+      fetchTeamPage(client, teamId, buildExploreParams({ tab: 'team' }, pageParam, EXPLORE_SHELF_SIZE)),
+    getNextPageParam: () => undefined,
     retry: false,
   });
 }

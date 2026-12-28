@@ -16,7 +16,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { brand } from '@client/app/utils/themes/colors';
 import { useUser } from '@client/app/contexts/UserContext';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
-import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
+import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { buildArtifactPublishWiring } from '@client/app/utils/publishApi';
 import type { ArtifactType } from '@bike4mind/common';
 import type { ReactArtifactGroupRole } from '@client/app/utils/reactArtifactGroup';
@@ -134,9 +134,7 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
   const queryClient = useQueryClient();
 
   const shareUser = useUser(s => s.currentUser);
-  const selectedAccount = useSelectedAccount(s => s.selectedAccount);
-  const activeOrg = selectedAccount && !selectedAccount.personal ? selectedAccount : null;
-  const teamOrg = activeOrg && String(activeOrg.id) === String(shareUser?.organizationId) ? activeOrg : null;
+  const teamOrg = useTeamOrg();
   const { publishAndShare: publishAndShareArtifact, modal: artifactShareModal } = usePublishShare();
   const { outputSlot, outlet } = useCodeBlockActionOutlet();
 
