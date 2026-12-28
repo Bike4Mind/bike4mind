@@ -1,3 +1,4 @@
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import {
   downloadPublishedIndex,
   deleteRetiredPublishedIndex,
@@ -561,7 +562,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     deletedAt: null,
   })
     .select(
-      'publicId publishedAt ownerId publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission'
+      'publicId publishedAt ownerId publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission listedInExplore'
     )
     .lean<{
       publicId: string;
@@ -584,6 +585,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       embedOrigins?: string[];
       gatedToGroupId?: string;
       agentUpdatePermission?: { visibility: string } | null;
+      listedInExplore?: boolean;
     } | null>();
 
   // Checked again here: another publish may have taken the address since the upload.
@@ -949,6 +951,9 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   }
 
   await recordOfficialPostChange(previous ? 'updated' : 'published', saved, user.id);
+  if (previous?.listedInExplore && manifest.visibility !== 'public') {
+    await recordExploreListingChange({ publicId, change: 'removed', reason: 'not_public', userId: user.id });
+  }
 
   if (previous && archivedPrevious) {
     await deleteRetiredPublishedIndex({ ...previous, storageKeyPrefix: canonicalPrefix }, storage, error =>

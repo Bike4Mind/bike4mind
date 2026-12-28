@@ -146,6 +146,7 @@ export const bobRunSchema = z.object({
   publishedPath: z.string().nullish(),
   visibility: z.string().nullish(),
   shareLink: z.string().nullish(),
+  signedIn: z.boolean().nullish(),
 });
 export type BobRun = z.infer<typeof bobRunSchema>;
 
@@ -318,6 +319,7 @@ export const bobFullRunSchema = z.object({
   report: bobRunReportSchema.nullish(),
   machineRead: bobMachineReadSchema.nullish(),
   screenshots: z.array(z.object({ screenshot: bobScreenshotViewSchema })).nullish(),
+  signedIn: z.boolean().nullish(),
 });
 export type BobFullRun = z.infer<typeof bobFullRunSchema>;
 
@@ -395,6 +397,7 @@ const bobHistoryRowFields = {
   label: z.string().nullish(),
   archivedAt: z.string().nullish(),
   panelName: z.string().nullish(),
+  signedIn: z.boolean().nullish(),
 };
 
 /** One row of `GET bob-run?list=`: a settled single-site run, or a comparison of two. Unknown fields are stripped. */

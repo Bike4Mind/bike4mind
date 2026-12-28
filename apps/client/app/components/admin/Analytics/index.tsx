@@ -39,8 +39,10 @@ import { ActiveUsersSection } from './ActiveUsersSection';
 import { AcquisitionSection } from './AcquisitionSection';
 import { ActivationFunnelSection } from './ActivationFunnelSection';
 import { CohortsSection } from './CohortsSection';
+import { ExploreSection } from './ExploreSection';
 import { ByCountrySection } from './ByCountry/ByCountrySection';
 import { useAnalyticsByCountry } from './useAnalyticsByCountry';
+import { useAnalyticsExplore } from './useAnalyticsExplore';
 import { useScrollToHash } from './useScrollToHash';
 import { SignupsSection, type SignupWindowSelection } from './SignupsSection';
 import { CreditsSection, FeatureUsageSection, ModelUsageSection } from './UsageSections';
@@ -210,6 +212,7 @@ const AnalyticsTab = () => {
   const queryReady = !customIncomplete && !customInverted;
   const { data, isPending, isError, isPlaceholderData, refetch } = useAnalyticsOverview(query, queryReady);
   const topAccounts = useAnalyticsTopAccounts(query, queryReady);
+  const exploreQuery = useAnalyticsExplore(query, queryReady);
   const [exporting, setExporting] = useState(false);
 
   const funnelQuery = useActivationFunnel(query, queryReady);
@@ -233,7 +236,11 @@ const AnalyticsTab = () => {
     queryReady
   );
   const sectionsAboveSettled =
-    !isPending && !topAccounts.isPending && !funnelQuery.isPending && !acquisitionQuery.isPending;
+    !isPending &&
+    !topAccounts.isPending &&
+    !funnelQuery.isPending &&
+    !exploreQuery.isPending &&
+    !acquisitionQuery.isPending;
   useScrollToHash(ANALYTICS_BY_COUNTRY_ANCHOR, sectionsAboveSettled && !byCountryQuery.isPending);
 
   const setQuery = (patch: Partial<AnalyticsOverviewQuery>) =>
@@ -564,6 +571,14 @@ const AnalyticsTab = () => {
           />
         ))}
       </Box>
+
+      <ExploreSection
+        data={exploreQuery.data}
+        loading={exploreQuery.isPending && !exploreQuery.isError}
+        error={exploreQuery.isError}
+        onRetry={() => void exploreQuery.refetch()}
+        onShowDefaultRange={showDefaultRange}
+      />
 
       <AcquisitionSection
         data={acquisitionQuery.data}

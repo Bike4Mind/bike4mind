@@ -7,6 +7,7 @@ import {
 } from '@bike4mind/database/models/content/purgeOwnerPublishedArtifacts';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { deletePublishThumbnails } from '../../utils/publishThumbnails';
+import { recordExploreListingChange } from './exploreListingLog';
 import { invalidatePublishCdnMany, toCacheTarget } from './invalidatePublishCdn';
 import type { MinimalLogger } from './minimalLogger';
 
@@ -31,6 +32,15 @@ export async function purgeUserPublishedArtifacts(
     .select('publicId tier scopeId slug visibility source.kind')
     .lean<PurgedPublishedArtifact[]>();
   await invalidatePublicPages([...result.artifacts, ...result.transferred, ...officialPosts], logger);
+  // Against the new owner: the log refuses an account that is being deleted.
+  for (const page of result.transferred.filter(a => a.wasListedInExplore)) {
+    await recordExploreListingChange({
+      publicId: page.publicId,
+      change: 'removed',
+      reason: 'owner_changed',
+      userId: page.ownerId,
+    });
+  }
   // Only bundles are ever rendered (apps/workers/src/queueHandlers/publishThumbnail.ts).
   await deletePublishThumbnails(
     result.artifacts.filter(a => a.source.kind === 'bundle').map(a => a.publicId),

@@ -227,7 +227,7 @@ describe('GET /api/admin/shadow-detections', () => {
       maskedEmail: 'pe***@example.test',
       username: 'person',
       signedUpAt: new Date('2026-09-30T00:00:00Z'),
-      spent30d: 0,
+      spent30d: 2,
       grantCredits: 2000,
       balance: 0,
       activeApiKeys: 0,
@@ -247,6 +247,15 @@ describe('GET /api/admin/shadow-detections', () => {
       members: [{ userId: 'u1', role: 'named', gapMinutes: 3, sharesDevice: false }],
       recommendedVerdict: null,
       recommendedAction: { kind: 'none' },
+      usage: {
+        credits: 2,
+        accountsWithUsage: 1,
+        firstUsageAt: new Date('2026-10-26T00:00:00.000Z'),
+        lastUsageAt: new Date('2026-10-26T00:00:00.000Z'),
+        models: [{ model: 'model-a', credits: 2, events: 1 }],
+        otherCredits: 0,
+        partial: false,
+      },
     };
     h.list.mockResolvedValue({ data: [item()], truncated: false });
     h.listContext.mockResolvedValue({ accounts, burstPeers, reviewers: [] });
@@ -260,6 +269,7 @@ describe('GET /api/admin/shadow-detections', () => {
       items: [expect.objectContaining({ id: DETECTION_ID })],
       burstPeers,
       accounts,
+      includeUsage: true,
       onEvidenceReadError: expect.any(Function),
     });
     const { onEvidenceReadError } = h.loadCaseBriefs.mock.calls[0][0] as {
@@ -271,8 +281,21 @@ describe('GET /api/admin/shadow-detections', () => {
       { read: 'deviceBaseline', errorName: 'TypeError' }
     );
     expect(res._getJSONData()).toMatchObject({
-      caseAccounts: [{ userId: 'u1', maskedEmail: 'pe***@example.test', spent30d: 0 }],
-      briefs: [{ detectionId: DETECTION_ID, brief: { conclusion: 'needs_review', recommendedVerdict: null } }],
+      caseAccounts: [{ userId: 'u1', maskedEmail: 'pe***@example.test', spent30d: 2 }],
+      briefs: [
+        {
+          detectionId: DETECTION_ID,
+          brief: {
+            conclusion: 'needs_review',
+            recommendedVerdict: null,
+            usage: {
+              credits: 2,
+              lastUsageAt: '2026-10-26T00:00:00.000Z',
+              models: [{ model: 'model-a', credits: 2, events: 1 }],
+            },
+          },
+        },
+      ],
     });
   });
 

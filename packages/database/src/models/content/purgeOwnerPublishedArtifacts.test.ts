@@ -178,7 +178,9 @@ describe('purgeOwnerPublishedArtifacts - org pages', () => {
     const result = await purgeOwnerPublishedArtifacts('owner1', { deletedBy: 'admin1' });
 
     expect(result.artifacts).toEqual([]);
-    expect(result.transferred).toEqual([expect.objectContaining({ publicId: a.publicId, ownerId: teammate })]);
+    expect(result.transferred).toEqual([
+      expect.objectContaining({ publicId: a.publicId, ownerId: teammate, wasListedInExplore: true }),
+    ]);
     expect(result).toMatchObject({ annotations: 0, reports: 0, viewAudits: 0 });
     const row = await PublishedArtifact.findOne({ publicId: a.publicId }).lean();
     expect(row).toMatchObject({

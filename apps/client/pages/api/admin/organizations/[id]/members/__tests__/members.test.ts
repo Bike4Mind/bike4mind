@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   audit: vi.fn(),
   keptShares: vi.fn(),
   refreshSeatEntitlements: vi.fn(),
+  recordHandover: vi.fn(),
   logEvent: vi.fn(),
 }));
 
@@ -73,6 +74,9 @@ vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConf
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEventSafe: mocks.logEvent }));
 vi.mock('@server/utils/keptPersonalLakeSharesNotifier', () => ({
   reportAndNotifyKeptPersonalLakeShares: mocks.keptShares,
+}));
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  trackExploreListingHandover: async () => mocks.recordHandover,
 }));
 vi.mock('@server/organizations/refreshSeatEntitlements', () => ({
   refreshSeatEntitlements: mocks.refreshSeatEntitlements,
@@ -321,6 +325,7 @@ describe('DELETE /api/admin/organizations/[id]/members/[userId]', () => {
     );
     expect(mocks.keptShares).toHaveBeenCalledWith(USER, expect.objectContaining({ id: ORG }), expect.anything());
     expect(mocks.refreshSeatEntitlements).toHaveBeenCalledWith(USER);
+    expect(mocks.recordHandover).toHaveBeenCalledOnce();
     expect(res._getJSONData()).toEqual({ organizationId: ORG, userId: USER, personalLakeSharesKept: 0 });
   });
 
@@ -331,6 +336,7 @@ describe('DELETE /api/admin/organizations/[id]/members/[userId]', () => {
     await expect(call('DELETE,PATCH', 'DELETE', { reason: 'Left the team' })).rejects.toThrow('boom');
 
     expect(mocks.refreshSeatEntitlements).not.toHaveBeenCalled();
+    expect(mocks.recordHandover).not.toHaveBeenCalled();
   });
 });
 

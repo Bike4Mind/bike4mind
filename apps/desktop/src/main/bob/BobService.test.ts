@@ -164,12 +164,40 @@ describe('BobService', () => {
   });
 
   it('builds a private link for a published comparison', async () => {
+    const getComparison = vi.fn().mockResolvedValue({ you: {}, them: { signedIn: false } });
     const publishComparison = vi.fn().mockResolvedValue({ publicId: 'p1', path: '/p/u/u1/bob-compare-x' });
-    const { service } = serviceWith({ publishComparison }, { key: 'srv|u1' });
+    const { service } = serviceWith({ getComparison, publishComparison }, { key: 'srv|u1' });
     expect(await service.publishComparison(RUN_ID)).toEqual({
       ok: true,
       share: { url: 'https://app.example.com/p/u/u1/bob-compare-x', visibility: 'private', republished: false },
     });
+  });
+
+  it.each(['you', 'them'] as const)('refuses to share a comparison with a signed-in %s side', async side => {
+    const getComparison = vi.fn().mockResolvedValue({ you: {}, them: {}, [side]: { signedIn: true } });
+    const publishComparison = vi.fn();
+    const { service } = serviceWith({ getComparison, publishComparison }, { key: 'srv|u1' });
+
+    expect(await service.publishComparison(RUN_ID)).toMatchObject({ ok: false, kind: 'refused' });
+    expect(getComparison).toHaveBeenCalledExactlyOnceWith(RUN_ID);
+    expect(publishComparison).not.toHaveBeenCalled();
+  });
+
+  it('does not share a comparison if reading it fails or the session closes during the read', async () => {
+    const scope = { key: 'srv|u1' as string | null };
+    const getComparison = vi
+      .fn()
+      .mockRejectedValueOnce(new BobApiError('failed', 'Reading the comparison failed.'))
+      .mockImplementationOnce(async () => {
+        scope.key = null;
+        return { you: {}, them: {} };
+      });
+    const publishComparison = vi.fn();
+    const { service } = serviceWith({ getComparison, publishComparison }, scope);
+
+    expect(await service.publishComparison(RUN_ID)).toMatchObject({ ok: false, kind: 'failed' });
+    expect(await service.publishComparison(RUN_ID)).toMatchObject({ ok: false, kind: 'signed-out' });
+    expect(publishComparison).not.toHaveBeenCalled();
   });
 
   it('discards a web copy result when its session has since closed', async () => {
@@ -184,8 +212,9 @@ describe('BobService', () => {
   });
 
   it('refuses a published path that leaves the server', async () => {
+    const getComparison = vi.fn().mockResolvedValue({ you: {}, them: {} });
     const publishComparison = vi.fn().mockResolvedValue({ publicId: 'p1', path: '//evil.example/x' });
-    const { service } = serviceWith({ publishComparison }, { key: 'srv|u1' });
+    const { service } = serviceWith({ getComparison, publishComparison }, { key: 'srv|u1' });
     expect((await service.publishComparison(RUN_ID)).ok).toBe(false);
     expect(bobWebLink('https://app.example.com', 'https://evil.example/x')).toBeNull();
   });
