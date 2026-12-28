@@ -8463,6 +8463,84 @@ describe('ChatCompletionProcess', () => {
         expect(state.balance).toBe(BALANCE - used);
       });
 
+      describe('closing the credit hold', () => {
+        const HOLD = 50;
+        const setupHold = (complete: ReturnType<typeof vi.fn>, incrementCredits: ReturnType<typeof vi.fn>) => {
+          setupPersonalTurn(incrementCredits, complete);
+          mockedUsdToCredits.mockReturnValue(HOLD);
+          mockedUsdToCreditsStochastic.mockReturnValue(HOLD);
+          mockQuest.sessionId = 'session1';
+        };
+        const answer = async (
+          _m: unknown,
+          _ms: unknown,
+          _o: unknown,
+          cb: (texts: string[], usage: { inputTokens: number; outputTokens: number }) => Promise<void>
+        ) => {
+          await cb(['An answer'], { inputTokens: 10, outputTokens: 10 });
+        };
+
+        it.each([
+          { ending: 'a completed turn', complete: answer },
+          {
+            ending: 'a thrown abort',
+            complete: async (...args: Parameters<typeof answer>) => {
+              await answer(...args);
+              throw abortError();
+            },
+          },
+        ])('closes it when $ending used exactly what was held', async ({ complete }) => {
+          const { state, incrementCredits } = fakeBalance(BALANCE);
+          setupHold(vi.fn().mockImplementation(complete), incrementCredits);
+
+          await service.process({ body: personalBody(), logger: mockLogger });
+
+          expect(incrementCredits.mock.calls).toEqual([['user1', -HOLD]]);
+          expect(state.balance).toBe(BALANCE - HOLD);
+          expect(mockDb.chatCreditHolds.openCount()).toBe(0);
+        });
+
+        it('leaves the held credits as the charge when a served turn fails to settle', async () => {
+          const { state, incrementCredits } = fakeBalance(BALANCE);
+          setupHold(vi.fn().mockImplementation(answer), incrementCredits);
+          mockedUsdToCreditsStochastic.mockReturnValue(HOLD - 20);
+          const move = incrementCredits.getMockImplementation()!;
+          incrementCredits.mockImplementationOnce(move).mockRejectedValueOnce(new Error('write failed'));
+
+          await service.process({ body: personalBody(), logger: mockLogger });
+
+          expect(incrementCredits.mock.calls).toEqual([
+            ['user1', -HOLD],
+            ['user1', 20],
+          ]);
+          expect(state.balance).toBe(BALANCE - HOLD);
+          expect(mockDb.chatCreditHolds.openCount()).toBe(0);
+        });
+
+        it('returns it when an intervention that landed after the debit refuses the turn', async () => {
+          const { state, incrementCredits } = fakeBalance(BALANCE);
+          const complete = vi.fn();
+          setupHold(complete, incrementCredits);
+          mockDb.users.findById = vi.fn(async () => ({
+            id: 'user1',
+            currentCredits: state.balance,
+            interventionHolds:
+              state.balance < BALANCE
+                ? [{ tier: 'verify', releasedAt: null, expiresAt: new Date(Date.now() + 3_600_000) }]
+                : [],
+          }));
+
+          await service.process({ body: personalBody(), logger: mockLogger }).catch(() => {});
+
+          expect(complete).not.toHaveBeenCalled();
+          expect(incrementCredits.mock.calls).toEqual([
+            ['user1', -HOLD],
+            ['user1', HOLD],
+          ]);
+          expect(mockDb.chatCreditHolds.openCount()).toBe(0);
+        });
+      });
+
       it('stops a later lane prompt and marks the completed round in both billing records', async () => {
         const { state, incrementCredits } = fakeBalance(BALANCE);
         const model = ChatModels.GPT4;

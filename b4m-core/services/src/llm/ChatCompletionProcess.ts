@@ -7900,8 +7900,14 @@ export class ChatCompletionProcess {
               `Credits reconciliation failed for quest ${quest.id} (${totalCreditsUsed} credits used, ${reservedAtSettlement} reserved). Manual reconciliation needed.`,
               creditError
             );
-            // Do not re-throw: balance already adjusted at reservation time
-            // Audit trail failure is logged above; request has already been served
+            // Do not re-throw: the request has already been served. If the balance never settled, the held
+            // credits stand as the charge; after a settlement (an audit trail failure) this is a no-op.
+            await this.reservedPayer?.keepHeldCredits().catch((keepError: unknown) => {
+              logger.error(
+                `Failed to close the credit hold for quest ${quest.id} - left for the expired-hold sweep`,
+                keepError
+              );
+            });
           }
         }
 

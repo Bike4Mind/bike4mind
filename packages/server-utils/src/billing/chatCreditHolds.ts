@@ -7,6 +7,7 @@ import { mongoose } from '@bike4mind/database/mongoose';
 import { withTransaction } from '@bike4mind/db-core';
 import { Logger } from '@bike4mind/observability';
 import type { ChatCreditHolds } from '@bike4mind/services/llm';
+import { recordSettlementAfterSweep } from './creditHoldTelemetry';
 
 /** Past this a hold is swept. A turn still running then is charged in full when it settles. */
 export const CHAT_CREDIT_HOLD_TTL_MS = 60 * 60_000;
@@ -45,6 +46,10 @@ export const chatCreditHolds: ChatCreditHolds = {
           return true;
         }),
 
+      async keep() {
+        await pendingCreditHoldRepository.markSettled(id, hold.reservedCredits);
+      },
+
       async settle(settledCredits, move) {
         let holder: ICreditHolder | null = null;
         for (let attempt = 1; ; attempt++) {
@@ -65,6 +70,15 @@ export const chatCreditHolds: ChatCreditHolds = {
               Logger.warn('[chatCreditHolds] settled a hold that was already returned; charged the turn in full', {
                 holdId: id,
               });
+              recordSettlementAfterSweep(
+                {
+                  ownerId: hold.ownerId,
+                  ownerType: hold.ownerType,
+                  featureLabel: CHAT_CREDIT_HOLD_LABEL,
+                  lifecycle: 'request',
+                },
+                id
+              );
             }
             return holder;
           } catch (error) {

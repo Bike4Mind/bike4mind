@@ -591,6 +591,20 @@ describe.each([
     expect(incrementCredits).toHaveBeenLastCalledWith(ownerId, 40);
   });
 
+  it('can be kept as the charge after a failed settlement, so nothing returns it', async () => {
+    const { payer, incrementCredits, chatCreditHolds } = arrange();
+    await payer.holdCredits(40);
+    incrementCredits.mockRejectedValueOnce(new Error('settle failed'));
+    await expect(payer.settleHeldCredits(30, 10)).rejects.toThrow('settle failed');
+
+    await payer.keepHeldCredits();
+    await payer.returnHeldCredits();
+
+    // The hold and the failed settlement only.
+    expect(incrementCredits).toHaveBeenCalledTimes(2);
+    expect(chatCreditHolds.openCount()).toBe(0);
+  });
+
   it('charges in full a turn that settles after its hold was returned', async () => {
     const { payer, incrementCredits } = arrange();
     await payer.holdCredits(40);

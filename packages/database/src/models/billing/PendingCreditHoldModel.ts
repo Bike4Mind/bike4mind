@@ -9,6 +9,7 @@ export const CHAT_CREDIT_HOLD_LABEL = 'chat turn';
  * A request's reserved credits. Refund and sweep delete pending rows in the same transaction as the
  * balance increment. Settlement instead commits a receipt together with its refund, member usage and
  * ledger. A lost commit acknowledgement can then be reconciled without charging or refunding twice.
+ * A chat turn's settlement commits only its balance move with the receipt; its ledger rows follow.
  *
  * expiresAt is never a TTL index. Only settledAt expires: those rows describe completed money movement.
  */
@@ -116,7 +117,10 @@ export class PendingCreditHoldRepository {
     return toPendingCreditHold(doc.toObject());
   }
 
-  /** Must share a transaction with settlement's balance, member usage and ledger writes. */
+  /**
+   * Must share a transaction with settlement's balance, member usage and ledger writes. Chat turns share it
+   * with the balance move only, and mark alone to keep a hold as the charge (chatCreditHolds.ts).
+   */
   async markSettled(id: string, settledCredits: number): Promise<boolean> {
     const result = await this.model.updateOne(
       { _id: id, settledAt: { $exists: false } },

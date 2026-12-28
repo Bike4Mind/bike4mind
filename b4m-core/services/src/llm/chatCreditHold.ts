@@ -4,7 +4,7 @@ import type { CreditHoldRecord, ICreditHolder } from '@bike4mind/common';
  * One chat turn's stored credit hold. The host implements it (packages/server-utils/src/billing/
  * chatCreditHolds.ts) with a PendingCreditHold row that commits together with each balance move, under
  * an id fixed before the first write. The row, not the reply to the write, says whether the hold applied,
- * and exactly one of release, settle and the expired-hold sweep closes it.
+ * and exactly one of release, settle, keep and the expired-hold sweep closes it.
  */
 export type ChatCreditHold = {
   id: string;
@@ -23,6 +23,8 @@ export type ChatCreditHold = {
     settledCredits: number,
     move: (stillHeld: boolean) => Promise<ICreditHolder | null>
   ): Promise<ICreditHolder | null>;
+  /** Closes the hold without moving the balance, so the held credits stand as the charge. A no-op once closed. */
+  keep(): Promise<void>;
 };
 
 export type ChatCreditHolds = {

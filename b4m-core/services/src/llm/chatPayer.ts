@@ -194,6 +194,11 @@ type ChatPayerOperations = {
    * just moves the balance. After a throw the hold can still be returned.
    */
   settleHeldCredits(usedCredits: number, delta: number): Promise<ICreditHolder | null>;
+  /**
+   * Leaves the held credits as the charge for a served turn whose settlement failed, so the sweep does not
+   * return them. A no-op with no hold open.
+   */
+  keepHeldCredits(): Promise<void>;
   /** The text ledger row for a turn whose balance already moved (the hold and its reconciliation). */
   recordTextUsage(entry: ChatTextUsageEntry, currentCreditHolder: ICreditHolder | null): Promise<void>;
   /** The aggregate tool ledger row for a turn whose balance already moved. */
@@ -274,7 +279,13 @@ function sharedOperations(
   owner: { ownerId: string; ownerType: CreditHolderType; holderMethods: ICreditHolderMethods }
 ): Pick<
   ChatPayerOperations,
-  'holdCredits' | 'returnHeldCredits' | 'settleHeldCredits' | 'recordTextUsage' | 'recordToolUsage' | 'releaseHold'
+  | 'holdCredits'
+  | 'returnHeldCredits'
+  | 'settleHeldCredits'
+  | 'keepHeldCredits'
+  | 'recordTextUsage'
+  | 'recordToolUsage'
+  | 'releaseHold'
 > {
   return {
     ...storedHoldOperations(deps, owner),
@@ -322,7 +333,7 @@ function sharedOperations(
 function storedHoldOperations(
   deps: ChatPayerDeps,
   owner: { ownerId: string; ownerType: CreditHolderType; holderMethods: ICreditHolderMethods }
-): Pick<ChatPayerOperations, 'holdCredits' | 'returnHeldCredits' | 'settleHeldCredits'> {
+): Pick<ChatPayerOperations, 'holdCredits' | 'returnHeldCredits' | 'settleHeldCredits' | 'keepHeldCredits'> {
   const { ownerId, ownerType, holderMethods } = owner;
   const moveBalance = (delta: number) => holderMethods.incrementCredits(ownerId, delta);
   let open: { hold: ChatCreditHold; credits: number } | null = null;
@@ -369,6 +380,12 @@ function storedHoldOperations(
       const holder = await hold.settle(usedCredits, stillHeld => move(stillHeld ? delta : delta - credits));
       open = null;
       return holder;
+    },
+    keepHeldCredits: async () => {
+      if (!open) return;
+      const { hold } = open;
+      open = null;
+      await hold.keep();
     },
   };
 }
@@ -504,6 +521,9 @@ function platformPayer(deps: ChatPayerDeps, budget: CheapLaneBudget): PlatformCh
     settleHeldCredits: async (_usedCredits, delta) => {
       heldCredits = 0;
       return moveBalance(delta);
+    },
+    keepHeldCredits: async () => {
+      heldCredits = 0;
     },
     recordToolUsage: async entry => {
       toolCredits += entry.credits;

@@ -34,6 +34,9 @@ export function fakeChatCreditHolds() {
           }
           return true;
         },
+        async keep() {
+          if (rows.get(id) === 'open') rows.set(id, 'settled');
+        },
         async settle(_settledCredits, move) {
           const stillHeld = rows.get(id) === 'open';
           const holder = await move(stillHeld);

@@ -167,9 +167,14 @@ describe.each(['user', 'organization'] as const)('chat credit hold on a %s balan
     await pendingCreditHoldRepository.claimExpired(expired.id, afterExpiry());
     await (kind === 'user' ? userRepository : organizationRepository).incrementCredits(expired.ownerId, HELD);
 
+    const telemetry = vi.spyOn(console, 'info').mockImplementation(() => {});
+
     await payer.settleHeldCredits(20, 10);
 
     expect(await balance()).toBe(STARTING_CREDITS - 20);
+    expect(telemetry.mock.calls.flat().filter(line => String(line).includes('"SettlementsAfterSweep":1'))).toHaveLength(
+      1
+    );
   });
 
   it('keeps the hold open when a settlement rolls back', async () => {
@@ -184,6 +189,45 @@ describe.each(['user', 'organization'] as const)('chat credit hold on a %s balan
 
     await payer.returnHeldCredits();
     expect(await balance()).toBe(STARTING_CREDITS);
+  });
+
+  it('does not repeat the full charge when its reply is lost after the sweep returned the hold', async () => {
+    const { payer, balance } = await arrange();
+    await payer.holdCredits(HELD);
+    const [expired] = await pendingCreditHoldRepository.findExpired(afterExpiry(), 1);
+    await pendingCreditHoldRepository.claimExpired(expired.id, afterExpiry());
+    await (kind === 'user' ? userRepository : organizationRepository).incrementCredits(expired.ownerId, HELD);
+    loseNextReply();
+
+    await expect(payer.settleHeldCredits(20, 10)).rejects.toThrow('connection timed out');
+
+    expect(await balance()).toBe(STARTING_CREDITS - 20);
+  });
+
+  it('keeps the held credits as the charge when the settlement failed', async () => {
+    const { payer, balance } = await arrange();
+    await payer.holdCredits(HELD);
+    const holders = kind === 'user' ? userRepository : organizationRepository;
+    const failing = vi.spyOn(holders, 'incrementCredits').mockRejectedValue(new Error('settle failed'));
+    await expect(payer.settleHeldCredits(20, 10)).rejects.toThrow('settle failed');
+    failing.mockRestore();
+
+    await payer.keepHeldCredits();
+    await payer.returnHeldCredits();
+
+    expect(await balance()).toBe(STARTING_CREDITS - HELD);
+    expect(await pendingCreditHoldRepository.findExpired(afterExpiry(), 10)).toEqual([]);
+  });
+
+  it('expires a hold one hour after it was taken', async () => {
+    const { payer } = await arrange();
+    const before = Date.now();
+    await payer.holdCredits(HELD);
+    const after = Date.now();
+
+    const row = await PendingCreditHoldModel.findOne({});
+    expect(row?.expiresAt.getTime()).toBeGreaterThanOrEqual(before + 3_600_000);
+    expect(row?.expiresAt.getTime()).toBeLessThanOrEqual(after + 3_600_000);
   });
 
   it('takes every hold when turns of one balance start together', async () => {
