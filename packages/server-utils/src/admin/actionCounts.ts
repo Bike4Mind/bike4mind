@@ -1,5 +1,7 @@
 import {
   ADMIN_PERMISSIONS,
+  FILE_REPAIR_RETRY,
+  VECTOR_REPAIR_MIN_AGE_MS,
   hasAdminPermission,
   isFullAdmin,
   meetsAdminPermissionRequirement,
@@ -20,6 +22,7 @@ import {
   subscriberRepository,
   userRepository,
   countNewFeedback,
+  fabFileRepository,
   oldestNewFeedbackAt,
 } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
@@ -240,6 +243,11 @@ export const ADMIN_ACTION_COUNTERS: Record<AdminActionCountKey, AdminActionCount
   deadLetters: {
     access: 'support:read',
     count: countDeadLetters,
+  },
+  fileRepair: {
+    access: FILE_REPAIR_RETRY,
+    count: ({ now, cap }) =>
+      fabFileRepository.countGaveUpVectorRepairs(new Date(now.getTime() - VECTOR_REPAIR_MIN_AGE_MS), { limit: cap }),
   },
 };
 
