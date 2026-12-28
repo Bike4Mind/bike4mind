@@ -38,13 +38,13 @@
     "@bike4mind/common": "workspace:*",
     "@bike4mind/mcp": "workspace:*",
     "@bike4mind/services": "workspace:@bike4mind/services-core@*",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "electron-updater": "^6.8.9",
     "eventsource-parser": "^3.1.0",
     "graphql": "^17.1.0",
     "node-pty": "1.2.0-beta.15",
     "unpdf": "^1.6.2",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@bike4mind/agents": "workspace:*",

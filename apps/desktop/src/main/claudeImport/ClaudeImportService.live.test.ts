@@ -6,7 +6,8 @@ import { IPC_CHANNELS } from '@shared/ipc';
 import { SessionStore } from '../chat/SessionStore';
 import { sessionScopeKey, type SessionScope } from '../chat/sessionScope';
 import { importScopeTag } from './ClaudeCodeSync';
-import { ClaudeImportService, type LiveApi } from './ClaudeImportService';
+import { ClaudeImportService } from './ClaudeImportService';
+import type { LiveApi } from './webLiveConnect';
 import { backoffDelay, type LiveSocket } from './WebLiveSocket';
 import { webSessionId } from './WebSessionSync';
 
@@ -141,7 +142,8 @@ describe('ClaudeImportService live updates', () => {
     await vi.waitFor(async () =>
       expect(await contents(store)).toEqual(['p:Where to?', 'r:Lisbon', 'p:And food?', 'r:Pastel'])
     );
-    expect(send).toHaveBeenCalledWith(IPC_CHANNELS.claudeImportedSessionUpdated, SESSION_ID);
+    // The window is told just after the reply is saved, so seeing the saved reply is not enough.
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(IPC_CHANNELS.claudeImportedSessionUpdated, SESSION_ID));
 
     Object.assign(web.quests[1], { reply: 'Pastel de nata', status: 'done' });
     web.touch();

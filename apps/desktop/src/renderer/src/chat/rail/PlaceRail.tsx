@@ -13,6 +13,7 @@ import {
   RailCodeIcon,
   RailFilesIcon,
   RailStudioIcon,
+  RailTownIcon,
 } from '../icons';
 import { hiddenScrollbarSx } from '../layout';
 import { PLACES, placeHasSidebar, type Place } from './places';
@@ -43,6 +44,7 @@ const ICONS: Record<Place, () => ReactNode> = {
   agents: RailAgentsIcon,
   library: RailFilesIcon,
   bob: RailBobIcon,
+  town: RailTownIcon,
 };
 
 /** A tooltip's label with its shortcut beside it, dimmer, so the label is read first. */

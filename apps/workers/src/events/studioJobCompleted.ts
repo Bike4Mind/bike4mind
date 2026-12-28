@@ -33,7 +33,9 @@ const handleWithContext = withEventContext(async (event, logger) => {
   const sender = new ClientMessageSender({ connections: Connection }, logger);
   await relayStudioJobCompleted(
     event.properties,
-    (userId, action) => sender.sendToClient(userId, Resource.websocket.managementEndpoint, action),
+    async (userId, action) => {
+      await sender.sendToClient(userId, Resource.websocket.managementEndpoint, action);
+    },
     logger
   );
 });

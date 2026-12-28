@@ -159,7 +159,7 @@
     "sst": "4.17.1",
     "stripe": "^22.6.2",
     "yargs": "^18.1.0",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@bike4mind/auth": "workspace:*",

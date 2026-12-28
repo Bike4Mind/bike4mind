@@ -49,7 +49,8 @@ export function llmSpendFilterPattern(value: 'usd' | 'outputTokens', byModel = f
   return `{ $.message = "${USAGE_MESSAGE}" && $.provider = *${modelSelector} && $.${value} >= 0 }`;
 }
 
-export const LLM_SPEND_YOUNG_ACCOUNT_FILTER_PATTERN = `{ $.message = "${USAGE_MESSAGE}" && $.isYoungAccount IS TRUE && $.usd >= 0 }`;
+/** Must stay in sync with YOUNG_ACCOUNT_SPEND_QUERY in apps/workers/src/events/youngAccountSpendDetail.ts. */
+export const LLM_SPEND_YOUNG_ACCOUNT_FILTER_PATTERN = `{ $.message = "${USAGE_MESSAGE}" && $.isYoungAccount IS TRUE && $.spendCapLifted NOT EXISTS && $.usd >= 0 }`;
 export const COMPLETION_CREDIT_OVERDRAFT_FILTER_PATTERN = `{ ${COMPLETION_CREDIT_OVERDRAFT_MESSAGES.map(message => `$.message = "${message}"`).join(' || ')} }`;
 
 const spendThreshold = parseAlarmThreshold(

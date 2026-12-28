@@ -24,6 +24,22 @@ import { AbuseControlBadge } from './shared/AbuseControlBadge';
 import ScopedSettingOverrides from './ScopedSettingOverrides';
 import { moneyChangeWarning, rangeMessage } from './settingFieldHelpers';
 import { useRequiredSettingsDraft } from './SettingsDraftProvider';
+import { TemporaryChip, TemporarySettingControls, useTemporaryState } from './TemporarySettingControls';
+import {
+  holdError,
+  holdSaveOptions,
+  isHoldStaged,
+  withHold,
+  withValue,
+  type FieldDraft,
+  type TemporaryState,
+} from './temporarySettingDraft';
+
+const temporaryBlockedReason = (
+  key: (typeof settingsMap)[keyof typeof settingsMap]['key'],
+  state: TemporaryState | null,
+  draft: FieldDraft<unknown>
+) => (state ? holdError(key, { ...draft, goesBackTo: state.goesBackTo }, new Date()) : undefined);
 
 interface SubSetting {
   setting: (typeof settingsMap)[keyof typeof settingsMap];
@@ -39,11 +55,20 @@ const SubSettingToggle = ({ setting, defaultValue, hideAbuseBadge }: SubSetting 
     return false;
   })();
   const updateSettings = useUpdateSettings();
-  const draft = useRequiredSettingsDraft('AdminSettingInputField', setting.key, initialValue, {
-    name: setting.name,
-    save: value => updateSettings.mutateAsync({ key: setting.key, value }),
-  });
-  const { value, setValue } = draft;
+  const temporaryState = useTemporaryState(setting.key);
+  const draft = useRequiredSettingsDraft<FieldDraft<boolean>>(
+    'AdminSettingInputField',
+    setting.key,
+    { value: initialValue, hold: null },
+    {
+      name: setting.name,
+      equals: (left, right) => left.value === right.value && !isHoldStaged(left.hold, temporaryState),
+      save: ({ value: next, hold: nextHold }) =>
+        updateSettings.mutateAsync({ key: setting.key, value: next, ...holdSaveOptions(nextHold, new Date()) }),
+      blocked: next => temporaryBlockedReason(setting.key, temporaryState, next),
+    }
+  );
+  const { value, hold } = draft.value;
 
   return (
     <Box tabIndex={0} aria-label={`${setting.name} settings editor`} sx={{ py: 0.75 }}>
@@ -52,15 +77,37 @@ const SubSettingToggle = ({ setting, defaultValue, hideAbuseBadge }: SubSetting 
           <Typography level="title-md" sx={{ fontSize: '13px' }}>
             {setting.name}
             <AbuseControlBadge settingKey={setting.key} abuseControl={setting.abuseControl} hidden={hideAbuseBadge} />
+            <TemporaryChip settingKey={setting.key} state={temporaryState} />
           </Typography>
           <Typography level="body-xs" sx={{ color: 'text.secondary', mt: 0.25 }}>
             {setting.description}
           </Typography>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
-          <Switch checked={value} disabled={draft.pending} onChange={e => setValue(e.target.checked)} />
+          <Switch
+            checked={value}
+            disabled={draft.pending}
+            onChange={e => draft.setValue(previous => withValue(previous, e.target.checked))}
+          />
         </Box>
       </Box>
+
+      {temporaryState && (
+        <Box sx={{ '&:not(:empty)': { mt: 1 } }}>
+          <TemporarySettingControls
+            settingKey={setting.key}
+            state={temporaryState}
+            value={value}
+            valueEdited={value !== initialValue}
+            hold={hold}
+            disabled={draft.pending}
+            onHoldChange={next => draft.setValue(previous => withHold(previous, next, initialValue))}
+            onGoBack={() =>
+              draft.setValue({ value: temporaryState.goesBackTo.value === true, hold: { kind: 'goBack' } })
+            }
+          />
+        </Box>
+      )}
 
       {/* A scope-capable setting can be an inline child rather than a card of its own (a boolean
           whose dependsOn points into its own group - see AdminSettingsTab.renderSettingGroup), so
@@ -91,27 +138,33 @@ const AdminSettingInputField = ({
   hideAbuseBadge?: boolean;
 }) => {
   const updateSettings = useUpdateSettings();
-  const draft = useRequiredSettingsDraft<string | number | boolean | null>(
+  const temporaryState = useTemporaryState(setting.key);
+  const savedValue = typeof defaultValue === 'object' ? null : (defaultValue ?? null);
+  const draft = useRequiredSettingsDraft<FieldDraft<string | number | boolean | null>>(
     'AdminSettingInputField',
     setting.key,
-    typeof defaultValue === 'object' ? null : (defaultValue ?? null),
+    { value: savedValue, hold: null },
     {
       name: setting.name,
-      equals: (left, right) => (setting.clearDeletesRow && left === '' ? null : left) === right,
-      save: async next => {
+      equals: (left, right) =>
+        (setting.clearDeletesRow && left.value === '' ? null : left.value) === right.value &&
+        !isHoldStaged(left.hold, temporaryState),
+      save: async ({ value: next, hold: nextHold }) => {
         if (next === null) throw new Error('Enter a setting value before saving.');
         return updateSettings.mutateAsync({
           key: setting.key,
           value: next,
           ...(setting.isSensitive && next === '' ? { confirmClear: true } : {}),
           ...(floorWarning ? { confirmAboveMeasuredFloor: true } : {}),
+          ...holdSaveOptions(nextHold, new Date()),
         });
       },
       blocked: next =>
         lockedNote ??
-        (setting.type === 'number' && next !== '' && next !== null
-          ? rangeMessage(Number(next), setting.min, setting.max)
-          : undefined),
+        (setting.type === 'number' && next.value !== '' && next.value !== null
+          ? rangeMessage(Number(next.value), setting.min, setting.max)
+          : undefined) ??
+        temporaryBlockedReason(setting.key, temporaryState, next),
       // The SaveBar commits every edit, so the price and embedding confirmations are the warnings it batches.
       warning: next =>
         setting.key === 'defaultEmbeddingModel'
@@ -119,11 +172,12 @@ const AdminSettingInputField = ({
               'Changing the embedding model affects new files. Existing files may need reprocessing to restore search accuracy.',
             ]
           : setting.changesCustomerPrice
-            ? [moneyChangeWarning(setting.key, setting.name, defaultValue, next)]
+            ? [moneyChangeWarning(setting.key, setting.name, defaultValue, next.value)]
             : [],
     }
   );
-  const { value, setValue } = draft;
+  const { value, hold } = draft.value;
+  const setValue = (next: string | number | boolean | null) => draft.setValue(previous => withValue(previous, next));
   // Focus only hides the stored mask; the draft changes when the admin types, so a focused,
   // untouched secret stages nothing and an emptied one is a deliberate clear.
   const [secretFocused, setSecretFocused] = useState(false);
@@ -166,6 +220,7 @@ const AdminSettingInputField = ({
                 </Box>
               )}
               <AbuseControlBadge settingKey={setting.key} abuseControl={setting.abuseControl} hidden={hideAbuseBadge} />
+              <TemporaryChip settingKey={setting.key} state={temporaryState} />
             </FormLabel>
 
             {setting.type === 'boolean' ? (
@@ -246,6 +301,19 @@ const AdminSettingInputField = ({
           </FormControl>
         </Grid>
       </Grid>
+
+      {temporaryState && (
+        <TemporarySettingControls
+          settingKey={setting.key}
+          state={temporaryState}
+          value={value}
+          valueEdited={value !== savedValue}
+          hold={hold}
+          disabled={Boolean(lockedNote) || draft.pending}
+          onHoldChange={next => draft.setValue(previous => withHold(previous, next, savedValue))}
+          onGoBack={() => draft.setValue({ value: temporaryState.goesBackTo.value, hold: { kind: 'goBack' } })}
+        />
+      )}
 
       {/* Warning alert for embedding model changes */}
       {isEmbeddingModelSetting && draft.dirty && (

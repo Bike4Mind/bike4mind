@@ -22,13 +22,17 @@ export const executeToolContract = defineEndpoint({
   operationId: 'executeTool',
   summary: 'Execute a server-side tool',
   description:
-    'Runs one of the built-in server-side tools (`weather_info`, `web_search`, `web_fetch`, `decide`) and ' +
+    'Runs one of the built-in server-side tools (`weather_info`, `web_search`, `web_fetch`, `decide`, ' +
+    '`search_messages`, `read_message`, `read_thread`, `find_user`) and ' +
     'returns its result as JSON. Authenticate with a JWT access token only - API keys are NOT ' +
     'accepted on this endpoint. To call `web_search`, `web_fetch` or `weather_info` with an API key, use ' +
     '`POST /api/v1/tools/web-search`, `/api/v1/tools/web-fetch` or `/api/v1/tools/weather`. Rate-limited to 100 requests/hour per user, counted separately from ' +
     "other endpoints. `web_search` and `web_fetch` are billed per call from the caller's credits (or " +
     "their organization's), and refused with a 422 `insufficient_credits` before the provider is called, or " +
     'with a 403 `spend_frozen` when spending is paused. ' +
+    '`search_messages`, `read_message`, `read_thread` and `find_user` read Slack through the Slack account the ' +
+    'caller linked in Bike4Mind; without a connected account the result says so. Slack content is returned in ' +
+    'the response and not stored. ' +
     '`request_id` echoes the X-Request-ID response header.',
   tags: ['AI'],
   auth: 'jwtOnly',

@@ -62,6 +62,12 @@ const CORE_TOOL_SIDE_EFFECTS: Record<B4MLLMTools, ToolSideEffects> = {
   // behalf. Its spend is capped by the same up-front credit reservation the route uses, which is
   // why auto-allowing it is the same call deep_research makes.
   decide: 'none',
+  // Read the user's own Slack as that user: nothing is written or sent, and the output is
+  // turn-scoped (TOOL_OUTPUT_RETENTION), so it is never stored either.
+  search_messages: 'none',
+  read_message: 'none',
+  read_thread: 'none',
+  find_user: 'none',
 
   // Emit an <artifact> block or a UI suggestion and nothing else.
   recharts: 'local',

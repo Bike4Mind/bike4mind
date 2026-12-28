@@ -103,6 +103,15 @@ describe('toolsForRequest', () => {
     for (const name of bobNames) expect(findTool(name)).toBeDefined();
   });
 
+  it('declares the Slack tools only when Slack is connected, and never in a Studio session', () => {
+    const slackNames = ['search_messages', 'read_message', 'read_thread', 'find_user'];
+    expect(names({ roots: [], media: false, host: false, slack: true })).toEqual(expect.arrayContaining(slackNames));
+    for (const options of [{ slack: false }, {}, { slack: true, studio: true }]) {
+      const none = names({ roots: [], media: false, host: false, ...options });
+      for (const name of slackNames) expect(none).not.toContain(name);
+    }
+  });
+
   it('declares generate_video only when the server offers a video model', () => {
     const gemini = publicVideoModel('gemini-omni-1.1-flash');
     expect(names({ roots: [], media: true, host: false })).not.toContain('generate_video');

@@ -44,6 +44,6 @@
     "@bike4mind/common": "workspace:*",
     "@bike4mind/sdk": "workspace:*",
     "@modelcontextprotocol/server": "2.5.0",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   }
 }

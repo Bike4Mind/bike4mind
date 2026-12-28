@@ -6,6 +6,10 @@ import {
   type LapsingOrganization,
 } from '../dataLakeService/lapseDepartedMemberLakeAccess';
 
+export interface OrgArtifactRoleDepartureAdapter {
+  deleteForDepartedMember(organizationId: string, userId: string): Promise<number>;
+}
+
 export interface PurgeOrgMembershipAdapters extends LapseDepartedMemberLakeAccessAdapters {
   db: LapseDepartedMemberLakeAccessAdapters['db'] & {
     groups: Pick<IGroupRepository, 'findByOrganization'>;
@@ -14,6 +18,7 @@ export interface PurgeOrgMembershipAdapters extends LapseDepartedMemberLakeAcces
     publishedArtifacts: {
       transferOrgTierOwnership(organizationId: string, fromUserId: string, toUserId: string): Promise<number>;
     };
+    orgArtifactRoles: OrgArtifactRoleDepartureAdapter;
   };
   /**
    * Who the audit trail should name when the caller is an API key rather than a browser session.
@@ -56,7 +61,9 @@ export const ORG_MEMBERSHIP_ENDED_REVOKE_REASON = 'org-membership-ended';
  *     org's credits after the membership ended (a real DB write; not undoable),
  *   - pass the pages they published into the org's namespace to `pageSuccessorUserId` (the billing
  *     owner unless the caller names a current member), since page management is authorized by
- *     `ownerId` alone (a real DB write), AND
+ *     `ownerId` alone (a real DB write),
+ *   - delete their roles on the organization's artifacts, so rejoining does not bring them back (a real DB
+ *     write; `adminUpdateUser` and `deleteOrganization` do the same on their own paths), AND
  *   - compute `adminUserIds`, `billingManagerUserIds` and `publisherUserIds` with the member removed and RETURN them.
  *
  * Neither `user.groups[]` nor `adminUserIds` carries an org qualifier, so a member who keeps them
@@ -118,6 +125,7 @@ export async function purgeOrgMembershipArtifacts(
     organization.id,
     { revokedBy: triggeredBy.userId, revokedReason: ORG_MEMBERSHIP_ENDED_REVOKE_REASON }
   );
+  await adapters.db.orgArtifactRoles.deleteForDepartedMember(organization.id, targetUserId);
   const transferredPageCount = await adapters.db.publishedArtifacts.transferOrgTierOwnership(
     organization.id,
     targetUserId,

@@ -114,6 +114,7 @@ import { InsufficientCreditsError } from './llm/ChatCompletionProcess';
 import type { LimitEventRecord } from './llm/ChatCompletionFeatures';
 import { usageEventStatusForFinish } from './llm/earlyStopStamp';
 import { logLlmUsageSettled } from './llm/llmUsageSettledLog';
+import { resolveLlmSpendCapLifted } from './llm/llmUsageSettledAccount';
 import { createModelAdmission, loadFreeTierAllowedModels, loadModelConfigurations } from './llm/modelAdmission';
 import {
   executedModelFields,
@@ -1669,8 +1670,9 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       cacheWriteTokens: finalCacheCreationTokens,
       usd: finalUsdCost,
       source,
-      userId: storedActor?.id,
-      accountCreatedAt: storedActor?.createdAt,
+      userId: storedActor.id,
+      accountCreatedAt: storedActor.createdAt,
+      spendCapLifted: await resolveLlmSpendCapLifted(storedActor, db.users),
     });
 
     logger?.info?.(

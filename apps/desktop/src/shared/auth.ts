@@ -62,6 +62,8 @@ export interface DesktopUser {
   email?: string;
   username?: string;
   nickname?: string;
+  /** Only what the server said at sign-in; the server still decides what an admin may do. */
+  isAdmin?: boolean;
   /**
    * The profile picture, as a `b4m-media://` URL served by the main process out of this app's
    * own media folder - never the backend's URL. The bytes are fetched once in main and written

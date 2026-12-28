@@ -75,6 +75,7 @@ import {
   ModerationThrottleError,
   Permission,
   stripSearchResultCardFences,
+  turnStopNow,
 } from '@bike4mind/common';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import { getMcpClientAdapter } from '@bike4mind/server-utils/utils/getMcpClientAdapter';
@@ -437,6 +438,7 @@ export const handler = withEventContext(async (event, logger) => {
     await questRepository.update({
       id: params.questId,
       status: 'stopped',
+      turnStop: turnStopNow('session_missing'),
       replies: ['Session not found. Please create a new session or refresh the page.'],
     });
 

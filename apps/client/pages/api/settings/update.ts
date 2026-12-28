@@ -23,6 +23,7 @@ import {
   SIGNUP_GRANT_GUARD_SETTING_KEYS,
   type SignupGrantGuardSettings,
 } from '@bike4mind/common';
+import { z } from 'zod';
 import { withTransaction } from '@bike4mind/database';
 import { AdminSettings } from '@bike4mind/database/infra';
 import { invalidateSettingsCache } from '@bike4mind/utils';
@@ -36,15 +37,22 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import {
   BadRequestError,
+  ConflictError,
   ForbiddenError,
   NotFoundError,
   UnprocessableEntityError,
 } from '@bike4mind/server-utils/utils/errors';
 import { encryptSecret, isEncrypted, isValidEncryptionKey } from '@bike4mind/server-utils/security/secretEncryption';
-import { materializePublicSettingsArtifactSafe } from '@server/utils/publicSettingsArtifact';
+import { materializePublicSettingsArtifactSafe } from '@bike4mind/server-utils/utils/publicSettingsArtifact';
+import { respond } from '@server/utils/respond';
 import { refuseFloorAboveMeasured } from '@server/utils/refuseFloorAboveMeasured';
 import { appReservedHosts } from '@server/utils/pythonArtifactDataOrigins';
-import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { recordAdminActionFromRequest, resolveAdminAuditFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  assertTemporaryChangeAllowed,
+  buildTemporaryChange,
+  endTemporaryChange,
+} from '@bike4mind/server-utils/utils/temporarySettings';
 import { recordAdminSettingChange } from '@bike4mind/server-utils/utils/adminSettingsAudit';
 import { AdminAiConfigSchema } from '@bike4mind/common';
 import { validateAdminAiConfigPromotion } from '@bike4mind/server-utils/admin/ai/readiness';
@@ -69,13 +77,27 @@ const DOMAIN_LIST_KEYS: ReadonlySet<string> = new Set([
   'campaignBlockedSenderDomains',
 ]);
 
+const TemporaryOptionSchema = z.object({ until: z.iso.datetime({ offset: true }) });
+
 // Update Admin Setting
+
+/** `settingValue` is null when nothing is saved any more, so the setting's default applies. */
+const GoBackResponseSchema = z.object({ settingName: z.string(), settingValue: z.unknown() });
 
 const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
   asyncHandler<
     unknown,
     unknown,
-    { key: string; value: unknown; confirmClear?: boolean; confirmAboveMeasuredFloor?: boolean }
+    {
+      key: string;
+      value: unknown;
+      confirmClear?: boolean;
+      confirmAboveMeasuredFloor?: boolean;
+      /** Keep the value only until this time, then put the previous one back. */
+      temporary?: { until: string };
+      /** End an active temporary value now; `value` is ignored. */
+      goBack?: boolean;
+    }
   >(async (req, res) => {
     // A contributed key is accepted once registered; anything else still fails SettingKeySchema (400).
     const key: string =
@@ -88,6 +110,26 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
       throw new ForbiddenError('Only full administrators can change this setting');
     }
     const definition = resolveSettingDefinition(key)!;
+
+    if (req.body.goBack === true) {
+      const result = await endTemporaryChange(key, {
+        write: (input, options) => recordAdminActionFromRequest(req, input, options),
+        describe: change => ({
+          summary: `ended the temporary change to ${key} set by ${change.setBy.name}`,
+          reason: 'An admin ended the temporary value early.',
+        }),
+      });
+      if (result !== 'reverted') {
+        throw new ConflictError('This setting has already changed. Reload the page to see its current value.');
+      }
+      if (definition.publicSafe) await materializePublicSettingsArtifactSafe(req.logger);
+      const row = await AdminSettings.findOne(keyFilter).lean();
+      return respond(res, GoBackResponseSchema, { settingName: key, settingValue: row?.settingValue ?? null });
+    }
+
+    const temporaryUntil =
+      req.body.temporary == null ? null : new Date(TemporaryOptionSchema.parse(req.body.temporary).until);
+    if (temporaryUntil) assertTemporaryChangeAllowed(key, temporaryUntil, new Date());
 
     // Delete, not store the default, so the setting reads as unset again. hardDelete: the upsert below
     // would match a soft-deleted tombstone without reviving it (softDeletePlugin, db-core/src/utils/mongo.ts).
@@ -263,6 +305,8 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
       }
     }
 
+    const temporarySetBy = temporaryUntil ? (await resolveAdminAuditFromRequest(req)).actor : null;
+
     const updatedSetting = await withTransaction(async () => {
       const existing = await AdminSettings.findOne(keyFilter).lean();
       // Every signup receives these tags (register.ts). Compared against the row read in this
@@ -272,15 +316,36 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
         assertCanChangeManagedTags(req.user, splitTags(existing?.settingValue), splitTags(value));
         await assertCanChangeLakeGateTagsBetween(req.user, splitTags(existing?.settingValue), splitTags(value));
       }
+      const temporaryChange =
+        temporaryUntil && temporarySetBy
+          ? buildTemporaryChange(key, {
+              existing,
+              value,
+              endsAt: temporaryUntil,
+              setBy: { userId: temporarySetBy.userId ?? req.user.id, name: temporarySetBy.name },
+            })
+          : null;
       const written = await AdminSettings.findOneAndUpdate(
         keyFilter,
-        { $set: { settingValue: settingValueToStore } },
+        // An ordinary save is a newer decision, so it ends any temporary change.
+        temporaryChange
+          ? { $set: { settingValue: settingValueToStore, temporaryChange } }
+          : { $set: { settingValue: settingValueToStore }, $unset: { temporaryChange: 1 } },
         { upsert: true, returnDocument: 'after' }
       );
       await recordAdminSettingChange(req, {
         settingName: key,
         before: existing?.settingValue ?? null,
         after: written?.settingValue ?? null,
+        ...(temporaryChange && {
+          summary: `updated ${key} temporarily`,
+          details: {
+            temporaryChange: {
+              endsAt: temporaryChange.endsAt,
+              goesBackTo: temporaryChange.hadRow ? temporaryChange.previousValue : null,
+            },
+          },
+        }),
       });
       return written;
     });

@@ -456,6 +456,7 @@ describe('processQuest', () => {
       type: 'error',
       reply: capError.message,
       replies: [capError.message],
+      turnStop: { cause: 'refused', at: expect.any(Date) },
     });
     expect(mockProcess).not.toHaveBeenCalled();
     settle.mockRestore();

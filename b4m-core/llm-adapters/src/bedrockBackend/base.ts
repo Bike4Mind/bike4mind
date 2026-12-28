@@ -615,6 +615,13 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
             const { done, chunk } = this.translateStreamChunk(model, JSON.parse(json), options);
             sawTerminalEvent ||= done;
             if (chunk?.stopReason) stopReason = chunk.stopReason;
+            options._internal?.turnTelemetry?.onStreamEvent?.(
+              chunk?.choices?.some(choice => choice.channel === 'reasoning')
+                ? 'thinking'
+                : chunk?.choices?.some(choice => choice.tool?.name)
+                  ? 'tool_call'
+                  : 'event'
+            );
 
             chunk?.choices?.forEach(choice => {
               func[choice.index] ||= {};

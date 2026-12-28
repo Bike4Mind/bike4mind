@@ -5,6 +5,7 @@ import { PlatformAttribution, platformAccountingPayload } from './PlatformAccoun
 import { IBaseRepository } from './BaseTypes';
 import { IMongoDocument } from './common';
 import { CreditHolderType } from './CreditHolderTypes';
+import { TURN_PHASES, TURN_STOP_CAUSES } from './SessionTypes';
 import { NamedApiKeyUsage, ISourceUsage, ILedgerUsageTotal } from './CreditTransactionTypes';
 import { ApiKeyCompletionSource, COMPLETION_SOURCES, CompletionSource, IPlatformEndpointUsage } from '../analytics';
 import { COMPLETION_RUN_PURPOSES, COMPLETION_RUN_ROLES } from '../../constants/completionRuns';
@@ -166,6 +167,12 @@ export const UsageEventRequestMeta = z.object({
   /** Total size of the attachments, in bytes. */
   attachmentBytes: z.number().optional(),
   operation: z.enum(USAGE_EVENT_OPERATIONS).optional(),
+  /** What ended the turn early. Kept here too because retrying a turn overwrites its quest. */
+  stopCause: z.enum(TURN_STOP_CAUSES).optional(),
+  /** What the model was doing when it was cut off; `thinking` explains a charge with no output. */
+  endedInPhase: z.enum(TURN_PHASES).optional(),
+  /** Reply characters the user was shown; 0 is meaningful. */
+  charsShown: z.number().optional(),
 });
 
 export type IUsageEventRequestMeta = z.infer<typeof UsageEventRequestMeta>;
@@ -997,6 +1004,23 @@ export interface IUserUsageActivity {
   latestAt: Date | null;
 }
 
+/** One minute of an account's usage that had any events. */
+export interface IUsageMinute {
+  /** Start of the UTC minute. */
+  at: Date;
+  /** Credits the account paid: charged less written off. */
+  credits: number;
+  apiEvents: number;
+  /** Events not made with an API key. */
+  nonApiEvents: number;
+}
+
+/** An account's usage events that were not made with an API key; `lastAt` is the newest one's time. */
+export interface INonApiUsage {
+  events: number;
+  lastAt: Date;
+}
+
 export interface IUsageEventRepository extends IBaseRepository<IUsageEventDocument> {
   /** Append one event. Must never throw into the billing path; callers fire-and-forget. */
   record(event: IAttributedUsageEventInput): Promise<IUsageEventDocument | null>;
@@ -1018,6 +1042,12 @@ export interface IUsageEventRepository extends IBaseRepository<IUsageEventDocume
 
   /** Credits each user has spent in total (write-offs included); users with none are absent. */
   creditsSpentByUsers(userIds: string[]): Promise<Record<string, number>>;
+
+  /** The user's usage in [from, to) per minute, oldest first; minutes without usage are absent. */
+  usageTimelineByUser(userId: string, from: Date, to: Date): Promise<IUsageMinute[]>;
+
+  /** Each user's lifetime usage made without an API key; users with none are absent. */
+  nonApiUsageByUsers(userIds: string[]): Promise<Record<string, INonApiUsage>>;
 
   /**
    * Per user, the chat settlement since `since` that settled furthest above its hold: settled credits
