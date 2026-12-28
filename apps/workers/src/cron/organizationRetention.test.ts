@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   fileCleanup: vi.fn(),
   temporaryCleanup: vi.fn(),
   orgArtifactCleanup: vi.fn(),
+  liveDocumentCleanup: vi.fn(),
   logError: vi.fn(),
   logInfo: vi.fn(),
   PolicyChanged: class extends Error {},
@@ -21,6 +22,7 @@ vi.mock('@workers/organizations/retentionCleanup', () => ({
 vi.mock('@bike4mind/server-utils/utils/generatedFileCleanup', () => ({ retryGeneratedFileCleanup: h.fileCleanup }));
 vi.mock('@workers/cron/temporarySessionCleanup', () => ({ cleanupExpiredTemporarySessions: h.temporaryCleanup }));
 vi.mock('@bike4mind/server-utils/orgArtifacts/cleanup', () => ({ cleanupOrgArtifacts: h.orgArtifactCleanup }));
+vi.mock('@bike4mind/server-utils/liveDocuments/cleanup', () => ({ cleanupLiveDocuments: h.liveDocumentCleanup }));
 import { runOrganizationRetention, organizationRetentionFilter } from './organizationRetention';
 import { registerOrganizationRetention } from '../selfhost/organizationRetention';
 
@@ -29,6 +31,7 @@ beforeEach(() => {
   h.fileCleanup.mockReset().mockResolvedValue(0);
   h.temporaryCleanup.mockReset().mockResolvedValue({ deleted: 0, failed: 0 });
   h.orgArtifactCleanup.mockReset().mockResolvedValue({ failed: 0 });
+  h.liveDocumentCleanup.mockReset().mockResolvedValue({ failed: 0 });
   const query = {
     sort: vi.fn(),
     limit: vi.fn(),
@@ -111,6 +114,15 @@ describe('organization retention schedule', () => {
     h.orgArtifactCleanup.mockResolvedValueOnce({ failed: 2 });
     await expect(runOrganizationRetention()).rejects.toThrow('2 organization artifact(s)');
     expect(h.orgArtifactCleanup).toHaveBeenCalledExactlyOnceWith({ deadline: expect.any(Number) });
+    expect(h.cleanup).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['some fail', () => h.liveDocumentCleanup.mockResolvedValueOnce({ failed: 2 }), '2 live document(s)'],
+    ['the batch fails', () => h.liveDocumentCleanup.mockRejectedValueOnce(new Error('down')), '1 live document(s)'],
+  ])('reports live documents while still visiting organizations, when %s', async (_name, arrange, message) => {
+    arrange();
+    await expect(runOrganizationRetention()).rejects.toThrow(message);
     expect(h.cleanup).toHaveBeenCalledTimes(2);
   });
 

@@ -27,7 +27,7 @@ import {
 } from './access';
 import { orgArtifactEraseCutoff } from './changes';
 import { prepareOrgArtifactFrame } from './orgArtifactHtml';
-import { loadPeople, UNKNOWN_PERSON } from './people';
+import { listMembersWithAccess, loadPeople } from './people';
 import { refusingTooComplex, readOrgArtifactSource, type OrgArtifactSource } from './source';
 
 type Accessible = { artifact: IOrgArtifact; organization: IOrganizationDocument; role: OrgArtifactRole };
@@ -159,22 +159,5 @@ export async function previewOrgArtifact(
 export async function readOrgArtifactAccess(user: IUserDocument, id: string): Promise<OrgArtifactAccessResponse> {
   const { artifact, organization } = await loadLiveOrgArtifactAccess(user, id, 'manage');
   const rows = await OrgArtifactRoleModel.find({ orgArtifactId: String(artifact._id) }).lean();
-  const roleByUser = new Map(rows.map(row => [row.userId, row.role]));
-  const memberIds = [...new Set([organization.userId, ...organization.users.map(member => member.userId)])];
-  const people = await loadPeople(memberIds);
-  return {
-    everyoneRole: artifact.everyoneRole,
-    members: memberIds.flatMap(memberId => {
-      const teamRole = organizationMemberRole(organization, memberId);
-      if (!teamRole) return [];
-      return [
-        {
-          id: memberId,
-          name: people.get(memberId)?.name ?? UNKNOWN_PERSON,
-          role: roleByUser.get(memberId) ?? null,
-          alwaysManages: teamRole === 'owner' || teamRole === 'manager',
-        },
-      ];
-    }),
-  };
+  return { everyoneRole: artifact.everyoneRole, members: await listMembersWithAccess(organization, rows) };
 }

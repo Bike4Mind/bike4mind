@@ -15,6 +15,9 @@ const effects = vi.hoisted(() => ({
   PolicyChanged: class extends Error {},
 }));
 vi.mock('@bike4mind/server-utils/orgArtifacts/cleanup', () => ({ cleanupOrgArtifacts: effects.orgArtifacts }));
+vi.mock('@bike4mind/server-utils/liveDocuments/cleanup', () => ({
+  cleanupLiveDocuments: async () => ({ erased: 0, failed: 0 }),
+}));
 vi.mock('@workers/organizations/retentionCleanup', () => ({
   cleanupOrganizationRetention: effects.cleanup,
   RetentionPolicyChangedError: effects.PolicyChanged,

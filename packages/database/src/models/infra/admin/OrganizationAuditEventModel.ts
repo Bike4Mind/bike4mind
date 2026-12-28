@@ -36,6 +36,11 @@ export const ORGANIZATION_AUDIT_ACTIONS = [
   'org_artifact.versions_deleted',
   'org_artifact.deleted',
   'org_artifact.restored',
+  'live_document.created',
+  'live_document.renamed',
+  'live_document.access_changed',
+  'live_document.deleted',
+  'live_document.restored',
 ] as const;
 
 export type OrganizationAuditAction = (typeof ORGANIZATION_AUDIT_ACTIONS)[number];

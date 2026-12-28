@@ -40,6 +40,8 @@ import {
   retentionChatFilter,
   retentionFileFilter,
 } from '@bike4mind/server-utils/organizations/retentionPolicy';
+import { LiveDocumentModel } from '@bike4mind/database/models/content/LiveDocumentModel';
+import { eraseLiveDocument, expiredLiveDocumentFilter } from '@bike4mind/server-utils/liveDocuments/cleanup';
 import {
   deleteExpiredOrgArtifactVersions,
   findExpiredOrgArtifactVersions,
@@ -270,6 +272,35 @@ export async function cleanupOrganizationRetention(
         });
       } catch (error) {
         await skipFailedItem(error, logger, 'files', row.orgArtifactId);
+      }
+    }
+  }
+
+  // Documents follow the uploaded files policy too, aged by their last edit.
+  // They use what the files left over, never the share kept for the chats and generated media below.
+  const reservedForLater = phaseLimit * (Number(policy.chats !== null) + Number(policy.media !== null));
+  const documentLimit = Math.min(phaseLimit, remaining - reservedForLater);
+  if (versionCutoff && documentLimit > 0 && Date.now() < deadline) {
+    const expired = expiredLiveDocumentFilter(organizationId, versionCutoff);
+    const documents = await LiveDocumentModel.find(expired)
+      .select('_id')
+      .sort({ updatedAt: 1, _id: 1 })
+      .limit(documentLimit)
+      .maxTimeMS(Math.max(1, Math.min(RETENTION_QUERY_MS, deadline - Date.now())))
+      .lean();
+    for (const { _id } of documents) {
+      if (Date.now() >= deadline || remaining-- <= 0) break;
+      const documentId = String(_id);
+      try {
+        const erased = await withTransaction(async session => {
+          await lockPolicy(organizationId, version);
+          if (!(await eraseLiveDocument(documentId, expired, session))) return false;
+          await audit(organizationId, 'files', `live_document:${documentId}`, version);
+          return true;
+        });
+        if (erased) counts.files++;
+      } catch (error) {
+        await skipFailedItem(error, logger, 'files', documentId);
       }
     }
   }

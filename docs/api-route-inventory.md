@@ -1148,6 +1148,15 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/lattice/models/[id]/rules` | POST | jwt+key | - | - | no | - | 1: `hooks/useLatticeApi.ts` |
 | `/api/lattice/models/[id]/values` | PUT | jwt+key | - | - | no | - | 1: `hooks/useLatticeApi.ts` |
 
+### live-documents
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/live-documents` | GET, POST | jwt | - | - | no | - | 0 |
+| `/api/live-documents/[id]` | GET, PATCH, DELETE | jwt | - | - | no | - | 0 |
+| `/api/live-documents/[id]/access` | GET, PUT | jwt | - | - | no | - | 0 |
+| `/api/live-documents/[id]/restore` | POST | jwt | - | - | no | - | 0 |
+
 ### logout
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
