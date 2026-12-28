@@ -3,9 +3,13 @@ import { ReplSession } from '@bike4mind/agents';
 import { buildDataLakeTools } from './tools';
 
 // Mock the Anthropic SDK so subAgentQuery doesn't make real network calls.
+const clientConfig = vi.hoisted(() => vi.fn());
 vi.mock('@anthropic-ai/sdk', () => {
   return {
     default: class MockAnthropic {
+      constructor(config: unknown) {
+        clientConfig(config);
+      }
       messages = {
         create: vi.fn(async ({ messages }: { messages: Array<{ content: string }> }) => ({
           content: [{ type: 'text', text: `[mock] ${messages[0].content.slice(0, 50)}` }],
@@ -29,6 +33,13 @@ describe('buildDataLakeTools — wiring through ReplContext', () => {
   afterEach(() => {
     // Restore the global fetch spy so it doesn't leak across test files
     fetchSpy.mockRestore();
+  });
+
+  it('pins the anthropic-version header on the sub-agent client', () => {
+    buildDataLakeTools({ baseUrl: 'http://localhost:3000', authHeaders: {}, anthropicApiKey: 'a', session });
+    expect(clientConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultHeaders: { 'anthropic-version': '2023-06-01' } })
+    );
   });
 
   it('exposes all five tools as callable async functions in the REPL', async () => {

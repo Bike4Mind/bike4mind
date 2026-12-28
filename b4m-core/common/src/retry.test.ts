@@ -1,5 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
-import { withRetry, isRetryableError, calculateRetryDelay, getRetryAfterMs, isUserInitiatedAbort } from './retry';
+import {
+  withRetry,
+  isRetryableError,
+  isSdkExhaustedConnectionFailure,
+  calculateRetryDelay,
+  getRetryAfterMs,
+  isUserInitiatedAbort,
+} from './retry';
 import { AxiosError } from 'axios';
 
 function createAxiosError(status: number, code?: string, headers?: Record<string, string>): AxiosError {
@@ -18,8 +25,25 @@ function createAxiosError(status: number, code?: string, headers?: Record<string
   return error;
 }
 
+/** Mirrors the Anthropic SDK 1.x error shape: a named APIConnectionError, optionally with a cause. */
+function sdkConnectionError(message: string, cause?: Error, name = 'APIConnectionError'): Error {
+  const error = new Error(message, cause ? { cause } : undefined);
+  error.name = name;
+  return error;
+}
+
 describe('retry', () => {
   describe('isRetryableError', () => {
+    it('classifies an SDK 1.x dropped stream by the transport error it wraps', () => {
+      const terminated = new TypeError('terminated');
+      expect(isRetryableError(sdkConnectionError('Connection error.', terminated))).toBe(true);
+    });
+
+    it('does not retry a bare SDK connection error with no transport cause', () => {
+      expect(isRetryableError(sdkConnectionError('Connection error.'))).toBe(false);
+      expect(isRetryableError(sdkConnectionError('Connection error.', new Error('bad certificate')))).toBe(false);
+    });
+
     it('should return true for 429 rate limit errors', () => {
       const error = createAxiosError(429);
       expect(isRetryableError(error)).toBe(true);
@@ -462,5 +486,25 @@ describe('retry', () => {
       // Delays: 10, 15 (capped from 20), 15 (capped from 40) = 40ms
       expect(totalDelayMs).toBe(40);
     });
+  });
+});
+
+describe('isSdkExhaustedConnectionFailure', () => {
+  it('matches the SDK 1.x pre-response connection failure', () => {
+    expect(
+      isSdkExhaustedConnectionFailure(sdkConnectionError('Connection to api.anthropic.com failed: ENOTFOUND'))
+    ).toBe(true);
+  });
+
+  it('does not match a dropped stream, a timeout or other errors', () => {
+    expect(isSdkExhaustedConnectionFailure(sdkConnectionError('Connection error.', new TypeError('terminated')))).toBe(
+      false
+    );
+    expect(
+      isSdkExhaustedConnectionFailure(
+        sdkConnectionError('Connection to api.anthropic.com failed: x', undefined, 'APIConnectionTimeoutError')
+      )
+    ).toBe(false);
+    expect(isSdkExhaustedConnectionFailure(new Error('Connection to api.anthropic.com failed: ENOTFOUND'))).toBe(false);
   });
 });

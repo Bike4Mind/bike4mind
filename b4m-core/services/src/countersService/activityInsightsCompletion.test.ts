@@ -180,7 +180,9 @@ describe('activity insights provider boundary', () => {
       expect.objectContaining({ temperature: 0.7, max_tokens: 500, store: false, stream: false }),
       { signal: expect.any(AbortSignal) }
     );
-    expect(h.anthropicConfig).toHaveBeenCalledWith(expect.objectContaining({ maxRetries: 0 }));
+    expect(h.anthropicConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ maxRetries: 0, defaultHeaders: { 'anthropic-version': '2023-06-01' } })
+    );
     expect(h.anthropic).toHaveBeenCalledWith(
       expect.objectContaining({ messages: [{ role: 'user', content: 'system\n\nuser' }], max_tokens: 500 }),
       { signal: expect.any(AbortSignal) }

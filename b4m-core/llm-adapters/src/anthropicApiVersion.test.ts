@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { isRetryableError, isSdkExhaustedConnectionFailure } from '@bike4mind/common';
 import { describe, expect, it } from 'vitest';
 import { ANTHROPIC_API_VERSION_HEADERS, type AnthropicSamplingParams } from './anthropicApiVersion';
 
@@ -45,5 +46,58 @@ describe('ANTHROPIC_API_VERSION_HEADERS', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0].headers.get('anthropic-version')).toBe('2023-06-01');
     expect(requests[0].body).toMatchObject({ temperature: 0.4, top_p: 0.9, top_k: 40 });
+  });
+});
+
+// Canary for the SDK error shapes that retry and fallback classification read
+// (`isRetryableError`, `isSdkExhaustedConnectionFailure` and the APIConnectionError name check in
+// `shouldTriggerFallback`). If an SDK bump rewords these, those classifiers need updating too.
+describe('Anthropic SDK connection error shapes', () => {
+  it('reports an unreachable host as an exhausted APIConnectionError after its own retries', async () => {
+    let fetchCalls = 0;
+    const fetchStub: typeof fetch = async () => {
+      fetchCalls++;
+      const dns = Object.assign(new Error('getaddrinfo ENOTFOUND api.anthropic.com'), { code: 'ENOTFOUND' });
+      throw new TypeError('fetch failed', { cause: dns });
+    };
+    const client = new Anthropic({ apiKey: 'test-key', maxRetries: 1, fetch: fetchStub });
+
+    const error: unknown = await client.messages
+      .create({ model: 'claude-sonnet-4-6', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).name).toBe('APIConnectionError');
+    expect(isSdkExhaustedConnectionFailure(error as Error)).toBe(true);
+    expect(fetchCalls).toBe(2);
+  });
+
+  it('reports a dropped stream as a retryable transport error', async () => {
+    const encoder = new TextEncoder();
+    const fetchStub: typeof fetch = async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { ...MESSAGE_RESPONSE, content: [], stop_reason: null } })}\n\n`
+            )
+          );
+          controller.error(new TypeError('terminated'));
+        },
+      });
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    const client = new Anthropic({ apiKey: 'test-key', maxRetries: 0, fetch: fetchStub });
+
+    const stream = client.messages.stream({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 16,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    const error: unknown = await stream.finalMessage().catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(isRetryableError(error as Error)).toBe(true);
+    expect(isSdkExhaustedConnectionFailure(error as Error)).toBe(false);
   });
 });
