@@ -40,6 +40,8 @@ const mocks = vi.hoisted(() => ({
   audience: 0,
   /** How many of the audience are on a staff domain. */
   staff: 0,
+  /** Subscribers without an account, all on a staff domain. */
+  staffSubscribers: 0,
   audit: vi.fn(),
 }));
 
@@ -63,12 +65,18 @@ vi.mock('@server/middlewares/baseApi', () => ({
 vi.mock('@bike4mind/server-utils/email/emailRecipients', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/email/emailRecipients')>()),
   configuredInternalStaffDomains: () => ['staff.example'],
-  resolveEligibleRecipients: async () =>
-    Array.from({ length: mocks.audience }, (_, i) => ({
+  resolveEligibleRecipients: async () => [
+    ...Array.from({ length: mocks.audience }, (_, i) => ({
       id: `u${i}`,
       type: 'user',
       email: `u${i}@${i < mocks.staff ? 'staff.example' : 'example.com'}`,
     })),
+    ...Array.from({ length: mocks.staffSubscribers }, (_, i) => ({
+      id: `s${i}`,
+      type: 'subscriber',
+      email: `s${i}@staff.example`,
+    })),
+  ],
 }));
 
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
@@ -115,6 +123,7 @@ beforeEach(async () => {
   await Promise.all([GearPromotion.createIndexes(), GearPromotionCampaign.createIndexes()]);
   mocks.audience = 200;
   mocks.staff = 0;
+  mocks.staffSubscribers = 0;
   mocks.audit.mockReset();
   process.env.APP_URL = 'https://app.example.com';
 });
@@ -564,6 +573,9 @@ describe('staff counts', () => {
       status: 'delivered',
     });
 
+  const poolOf = async (id: string) => (await GearPromotion.findById(id).lean())?.pool;
+  const edit = (id: string, body: Record<string, unknown>) => call(route.item, 'PATCH', { query: { id }, body });
+
   it('lists the staff share of recipients before, during and after a send', async () => {
     mocks.staff = 9;
     const campaign = await seedCampaign();
@@ -582,7 +594,9 @@ describe('staff counts', () => {
     await reach(campaign.id, 'u1', 'staff.example');
     await reach(campaign.id, 'u2', 'example.com');
     expect((await activate(id, 100_000)).status).toBe(200);
-    expect((await GearPromotion.findById(id).lean())?.pool).toMatchObject({ recipients: 200, recipientsStaff: 9 });
+    expect(await poolOf(id)).toMatchObject({ recipients: 200, recipientsStaff: 9 });
+    // The list shows who the send has reached so far, not the stored estimate.
+    expect(await statsNow()).toMatchObject({ recipients: 3, recipientsStaff: 2 });
 
     await EmailJob.updateOne({ _id: campaign.id }, { $set: { status: 'completed' } });
     await recomputeCampaignPools(campaign);
@@ -615,6 +629,64 @@ describe('staff counts', () => {
     mocks.audience = 210;
     mocks.staff = 12;
     expect((await activate(id, 100_000)).body).toMatchObject({ recipients: 210, recipientsStaff: 12 });
+  });
+
+  it('stores the staff re-counted at activation, not the count the draft was saved with', async () => {
+    const { id } = await createDraft(await seedCampaign());
+    expect(await poolOf(id)).toMatchObject({ recipients: 200, recipientsStaff: 0 });
+    mocks.audience = 210;
+    mocks.staff = 12;
+    expect((await activate(id, 105_000)).status).toBe(200);
+    expect(await poolOf(id)).toMatchObject({ recipients: 210, recipientsStaff: 12 });
+  });
+
+  it.each([{ reward: { kind: 'credits', amount: 300 } }, { firstN: 50 }])(
+    're-counts staff when a draft edit changes its max spend: %j',
+    async body => {
+      const { id } = await createDraft(await seedCampaign());
+      mocks.staff = 7;
+      expect((await edit(id, body)).status).toBe(200);
+      expect(await poolOf(id)).toMatchObject({ recipients: 200, recipientsStaff: 7 });
+    }
+  );
+
+  it('keeps the staff count when a first-N edit lands on a running bonus', async () => {
+    mocks.staff = 9;
+    const { id } = await createDraft(await seedCampaign(), { firstN: 10 });
+    expect((await activate(id, 5_000)).status).toBe(200);
+    mocks.staff = 20;
+    expect((await edit(id, { firstN: 20 })).status).toBe(200);
+    expect(await poolOf(id)).toMatchObject({ maxClaims: 20, recipients: 200, recipientsStaff: 9 });
+  });
+
+  it('stores the new staff count on a recount', async () => {
+    mocks.staff = 9;
+    const { id } = await createDraft(await seedCampaign());
+    expect((await activate(id, 100_000)).status).toBe(200);
+    mocks.audience = 210;
+    mocks.staff = 12;
+    const recounted = await call(route.recount, 'POST', { query: { id }, body: { confirmMaxSpend: 105_000 } });
+    expect(recounted.status).toBe(200);
+    expect(await poolOf(id)).toMatchObject({ recipients: 210, recipientsStaff: 12 });
+  });
+
+  it('takes both numbers from the delivered count when a send in progress has passed the estimate', async () => {
+    mocks.audience = 2;
+    mocks.staff = 1;
+    const campaign = await seedCampaign();
+    await EmailJob.updateOne({ _id: campaign.id }, { $set: { status: 'processing' } });
+    await reach(campaign.id, 'u0', 'staff.example');
+    await reach(campaign.id, 'u1', 'staff.example');
+    await reach(campaign.id, 'u2', 'example.com');
+    const { id } = await createDraft(campaign);
+    expect(await poolOf(id)).toMatchObject({ recipients: 3, recipientsStaff: 2 });
+  });
+
+  it('leaves subscribers without an account out of both counts, even on a staff domain', async () => {
+    mocks.staff = 9;
+    mocks.staffSubscribers = 4;
+    const { id } = await createDraft(await seedCampaign());
+    expect(await poolOf(id)).toMatchObject({ recipients: 200, recipientsStaff: 9 });
   });
 });
 

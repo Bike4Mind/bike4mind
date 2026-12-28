@@ -398,9 +398,9 @@ describe('POST /api/gears/claim with a promotion', () => {
     }
   });
 
-  /** A ready recipient on a staff domain, with raw fields set over it (some are immutable to Mongoose). */
-  const seedReadyStaff = async (fields: Record<string, unknown> = {}) => {
-    const user = await seedUser(`staff-${randomUUID()}@staff.example`);
+  /** A ready recipient on the domain, with raw fields set over it (some are immutable to Mongoose). */
+  const seedReadyOn = async (domain: string, fields: Record<string, unknown> = {}) => {
+    const user = await seedUser(`user-${randomUUID()}@${domain}`);
     await User.collection.updateOne({ _id: user._id }, { $set: { isAdmin: false, ...fields } });
     await sendTo(user.id);
     await voiceCall(user.id);
@@ -417,7 +417,7 @@ describe('POST /api/gears/claim with a promotion', () => {
     expect(await grantedTotals()).toEqual({ credits: 250, claims: 1 });
 
     for (const fields of [{}, { isAdmin: true }, { isInternal: true }]) {
-      const staff = await seedReadyStaff(fields);
+      const staff = await seedReadyOn('staff.example', fields);
       expect(await claim(staff.id)).toMatchObject({ status: 200, body: { promotionState: 'claimed' } });
       expect(await balanceOf(staff.id)).toBe(500);
     }
@@ -439,7 +439,10 @@ describe('POST /api/gears/claim with a promotion', () => {
     expect(await granted()).toBe(0);
   });
 
-  it('holds staff to every other payout gate, and to the campaign audience', async () => {
+  it.each([
+    ['customers', 'example.com'],
+    ['staff', 'staff.example'],
+  ])('holds %s to every other payout gate, and to the campaign audience', async (_who, domain) => {
     await seedPromotion();
     for (const fields of [
       { emailVerified: false },
@@ -448,10 +451,10 @@ describe('POST /api/gears/claim with a promotion', () => {
       { signupGrant: { blocked: true } },
       { createdAt: new Date() },
     ]) {
-      const staff = await seedReadyStaff(fields);
-      expect({ fields, ...(await claim(staff.id)) }).toEqual({ fields, status: 403, body: { error: 'not_eligible' } });
+      const user = await seedReadyOn(domain, fields);
+      expect({ fields, ...(await claim(user.id)) }).toEqual({ fields, status: 403, body: { error: 'not_eligible' } });
     }
-    const notSent = await seedUser(`staff-${randomUUID()}@staff.example`);
+    const notSent = await seedUser(`user-${randomUUID()}@${domain}`);
     await voiceCall(notSent.id);
     expect(await claim(notSent.id)).toEqual({ status: 403, body: { error: 'not_eligible' } });
     expect(await granted()).toBe(0);

@@ -260,6 +260,20 @@ describe('resetGearClaim', () => {
     expect(await grantedNow()).toEqual({ credits: 0, claims: 0, staffCredits: 0, staffClaims: 0 });
   });
 
+  it("leaves another person's staff totals alone when a customer's bonus is reset", async () => {
+    await seedPromotion();
+    const staff = await seedReadyRecipient();
+    await User.updateOne({ _id: staff.id }, { $set: { email: `ann-${randomUUID()}@staff.example` } });
+    const customer = await seedReadyRecipient();
+    await claim(staff.id, BONUS);
+    await claim(customer.id, BONUS);
+    const grantedNow = async () => (await GearPromotion.findOne({ key: PROMO }).lean())?.granted;
+    expect(await grantedNow()).toEqual({ credits: 500, claims: 2, staffCredits: 250, staffClaims: 1 });
+
+    expect(await reset(customer.id, BONUS)).toMatchObject({ was: 'paid' });
+    expect(await grantedNow()).toEqual({ credits: 250, claims: 1, staffCredits: 250, staffClaims: 1 });
+  });
+
   it.each(['held', 'paused'])('cancels a queued bonus whose row is %s, taking nothing back', async status => {
     await setDailyPool('0');
     await seedPromotion();
