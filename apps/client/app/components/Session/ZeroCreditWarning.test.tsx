@@ -16,6 +16,7 @@ const { state, navigate, post, gearsSignal } = vi.hoisted(() => ({
     selectedAccount: null as { personal: boolean } | null,
     claimableCount: 0,
     hold: null as SignupGrantHold | null,
+    holdError: false,
   },
   navigate: vi.fn(),
   post: vi.fn(),
@@ -32,7 +33,7 @@ vi.mock('@client/app/components/Credits/AccountSelector', () => ({
     selector({ selectedAccount: state.selectedAccount }),
 }));
 vi.mock('@client/app/hooks/data/signupGrantHold', () => ({
-  useSignupGrantHold: () => ({ hold: state.hold, isChecking: false }),
+  useSignupGrantHold: () => ({ hold: state.hold, isChecking: false, isError: state.holdError }),
 }));
 vi.mock('@client/app/hooks/useVisibleGears', () => ({
   useGearsNavSignal: () => {
@@ -68,6 +69,7 @@ describe('ZeroCreditWarning', () => {
     state.selectedAccount = null;
     state.claimableCount = 0;
     state.hold = null;
+    state.holdError = false;
     navigate.mockClear();
     gearsSignal.mockClear();
     post.mockReset();
@@ -94,9 +96,15 @@ describe('ZeroCreditWarning', () => {
     state.hold = { unlocksAfterPayment: true, paidCredits: 'after_purchase' };
     renderWarning();
     expect(screen.getByTestId('credits-warning-reason')).toHaveTextContent(
-      'Your free credits are locked. Credits you buy work right away. Your free credits unlock once the payment settles.'
+      'Your free credits are locked. Credits you buy work right away. Your free credits may unlock after your payment is verified.'
     );
     expect(screen.getByTestId('credit-offer-actions')).toBeInTheDocument();
+  });
+
+  it('does not say the credits are used up when the hold could not be loaded', () => {
+    state.holdError = true;
+    renderWarning();
+    expect(screen.getByTestId('credits-warning-reason')).toHaveTextContent('We could not load the details.');
   });
 
   it('names the email domain for a verified account under a domain hold', () => {

@@ -49,7 +49,7 @@ export const adminSignupGrantPendingSchema = z.object({
   /**
    * The signup tranche the grant assessment withheld and nobody has released yet, with why. `queued` is false
    * when the policy could not be read: those accounts are not on the risk review queue. `unlocksAfterPayment`:
-   * a settled payment releases it without an admin.
+   * a verified payment can release it without an admin.
    */
   reviewHold: z
     .object({ queued: z.boolean(), unlocksAfterPayment: z.boolean(), reasons: z.array(z.string()) })

@@ -85,17 +85,21 @@ export function isSignupGrantBudgetPaused(
 /** Shown wherever the budget pause is explained, so the welcome card and the composer cannot drift. */
 export const SIGNUP_GRANT_BUDGET_PAUSE_COPY = 'Your free credits are being prepared.';
 
+/** Shown when the hold lookup failed, so neither the unlock steps nor a hold can be claimed. */
+export const SIGNUP_GRANT_HOLD_UNKNOWN_COPY =
+  'Some of your free credits are still locked. We could not load the details. Reload the page to try again.';
+
 /** Shown wherever a signup grant hold is explained. It never says what was checked. */
 export function signupGrantLockedCopy({ unlocksAfterPayment, paidCredits }: SignupGrantHold): string {
   const parts = ['Your free credits are locked.'];
   if (paidCredits === 'usable') {
     parts.push('Credits you paid for work now.');
-    if (unlocksAfterPayment) parts.push('Your free credits unlock once the payment settles.');
+    if (unlocksAfterPayment) parts.push('Your free credits may unlock after your payment is verified.');
   } else if (paidCredits === 'after_purchase') {
     parts.push('Credits you buy work right away.');
-    if (unlocksAfterPayment) parts.push('Your free credits unlock once the payment settles.');
+    if (unlocksAfterPayment) parts.push('Your free credits may unlock after your payment is verified.');
   } else if (unlocksAfterPayment) {
-    parts.push('Buying credits or starting a plan unlocks them once the payment settles.');
+    parts.push('Buying credits or starting a plan may unlock them after the payment is verified.');
   }
   return [...parts, 'If you think this is a mistake, contact support.'].join(' ');
 }

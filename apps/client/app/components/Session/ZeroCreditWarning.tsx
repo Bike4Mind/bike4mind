@@ -61,7 +61,7 @@ function PersonalZeroCreditWarning({ hasDraft }: { hasDraft: boolean }) {
   const awaitingVerification = useUser(s => isAwaitingEmailVerification(s.currentUser));
   const budgetPaused = useUser(s => isSignupGrantBudgetPaused(s.currentUser));
   const heldForReview = useUser(s => signupReviewHold(s.currentUser));
-  const { hold: lockedGrant } = useSignupGrantHold();
+  const { hold: lockedGrant, isError: holdUnknown } = useSignupGrantHold();
   const { claimableCount } = useGearsNavSignal();
   const showGears = claimableCount > 0;
 
@@ -69,7 +69,14 @@ function PersonalZeroCreditWarning({ hasDraft }: { hasDraft: boolean }) {
     <CreditsWarning
       show
       hasDraft={hasDraft}
-      reason={zeroCreditReason({ awaitingVerification, budgetPaused, heldForReview, lockedGrant, personal: true })}
+      reason={zeroCreditReason({
+        awaitingVerification,
+        budgetPaused,
+        heldForReview,
+        lockedGrant,
+        holdUnknown,
+        personal: true,
+      })}
       freeRoutes={
         awaitingVerification || showGears ? (
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'flex-start' }}>

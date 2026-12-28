@@ -111,7 +111,11 @@ async function heldAccount(reviewState: 'none' | 'approved' = 'none') {
 let paymentCount = 0;
 async function recordPayment(
   userId: string,
-  { ageHours = 25, ...fields }: { ageHours?: number; riskLevel?: string; radarBlocked?: boolean } = {}
+  {
+    ageHours = 25,
+    startedHoursAgo = ageHours,
+    ...fields
+  }: { ageHours?: number; startedHoursAgo?: number; riskLevel?: string; radarBlocked?: boolean } = {}
 ) {
   await PaymentAttemptModel.collection.insertOne({
     paymentIntentId: `synthetic-payment-${paymentCount++}`,
@@ -122,7 +126,9 @@ async function recordPayment(
     riskLevel: 'normal',
     radarBlocked: false,
     ...fields,
-    createdAt: new Date(Date.now() - ageHours * HOUR_MS),
+    createdAt: new Date(Date.now() - startedHoursAgo * HOUR_MS),
+    succeededAt: new Date(Date.now() - ageHours * HOUR_MS),
+    updatedAt: new Date(),
   } as never);
 }
 
@@ -157,6 +163,17 @@ describe('releasing a held signup tranche on a settled payment', () => {
     ]);
     expect(audits.map(entry => entry.actor.kind)).toEqual(['system', 'system']);
     expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('waits from when the payment succeeded, not from when it was started', async () => {
+    const userId = await heldAccount();
+    await recordPayment(userId, { ageHours: 1, startedHoursAgo: 48 });
+
+    await sweep();
+
+    const after = await account(userId);
+    expect(after?.signupGrant?.creditsReleased).toBe(0);
+    expect(after?.riskScore?.reviewState).toBe('pending');
   });
 
   it('pays once when both triggers race', async () => {

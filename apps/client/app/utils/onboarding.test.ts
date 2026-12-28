@@ -165,13 +165,13 @@ describe('isSignupGrantBudgetPaused', () => {
 });
 
 describe('signupGrantLockedCopy', () => {
-  const SETTLES = 'Your free credits unlock once the payment settles.';
+  const VERIFIED = 'Your free credits may unlock after your payment is verified.';
   it.each([
-    ['usable', true, `Credits you paid for work now. ${SETTLES}`],
+    ['usable', true, `Credits you paid for work now. ${VERIFIED}`],
     ['usable', false, 'Credits you paid for work now.'],
-    ['after_purchase', true, `Credits you buy work right away. ${SETTLES}`],
+    ['after_purchase', true, `Credits you buy work right away. ${VERIFIED}`],
     ['after_purchase', false, 'Credits you buy work right away.'],
-    ['blocked', true, 'Buying credits or starting a plan unlocks them once the payment settles.'],
+    ['blocked', true, 'Buying credits or starting a plan may unlock them after the payment is verified.'],
     ['blocked', false, ''],
   ] as const)('says what paid credits do now (%s, payment unlocks: %s)', (paidCredits, unlocksAfterPayment, middle) => {
     expect(signupGrantLockedCopy({ paidCredits, unlocksAfterPayment })).toBe(

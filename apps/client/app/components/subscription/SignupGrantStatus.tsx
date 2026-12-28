@@ -10,6 +10,7 @@ import {
   signupGrantLockedCopy,
   signupReviewHold,
   signupReviewSubject,
+  SIGNUP_GRANT_HOLD_UNKNOWN_COPY,
   SIGNUP_GRANT_BUDGET_PAUSE_COPY,
 } from '@client/app/utils/onboarding';
 
@@ -21,7 +22,7 @@ export default function SignupGrantStatus() {
   const { dailyCredits, dripCap } = useSignupGrantSchedule();
   const minActiveSeconds = useGetSettingsValue('signupGrantActivityMinActiveSeconds');
   const paymentHoldHours = useGetSettingsValue('signupUnlockPaymentHoldHours');
-  const { hold, isChecking } = useSignupGrantHold();
+  const { hold, isChecking, isError } = useSignupGrantHold();
   const grant = currentUser?.signupGrant;
   if (isSignupGrantBudgetPaused(currentUser)) {
     return (
@@ -44,6 +45,13 @@ export default function SignupGrantStatus() {
     return (
       <Typography level="body-sm" data-testid="signup-grant-locked">
         {signupGrantLockedCopy(hold)}
+      </Typography>
+    );
+  }
+  if (isError) {
+    return (
+      <Typography level="body-sm" data-testid="signup-grant-unknown">
+        {SIGNUP_GRANT_HOLD_UNKNOWN_COPY}
       </Typography>
     );
   }

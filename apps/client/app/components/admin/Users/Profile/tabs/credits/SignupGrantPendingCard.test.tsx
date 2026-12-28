@@ -156,7 +156,7 @@ describe('SignupGrantPendingCard', () => {
       heldUnlock: { reason: 'subscription', releaseAt: '2026-11-04T10:00:00.000Z' },
     });
     renderCard();
-    expect(!!screen.queryByText('Unlocks automatically after a settled payment.')).toBe(unlocksAfterPayment);
+    expect(!!screen.queryByText('May unlock automatically after a payment is verified.')).toBe(unlocksAfterPayment);
     // The recheck date is not a payout date while the review holds the tranche.
     expect(screen.queryByTestId('pending-credits-held-unlock')).not.toBeInTheDocument();
   });

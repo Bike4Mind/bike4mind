@@ -47,7 +47,7 @@ describe('zeroCreditReason', () => {
     paidCredits => {
       const lockedGrant = { unlocksAfterPayment: true, paidCredits };
       expect(zeroCreditReason({ awaitingVerification: false, lockedGrant, personal: true })).toBe(
-        'Your free credits are locked. Credits you buy work right away. Your free credits unlock once the payment settles. If you think this is a mistake, contact support.'
+        'Your free credits are locked. Credits you buy work right away. Your free credits may unlock after your payment is verified. If you think this is a mistake, contact support.'
       );
       expect(zeroCreditReason({ awaitingVerification: false, lockedGrant, personal: false })).toMatch(/organization/i);
     }

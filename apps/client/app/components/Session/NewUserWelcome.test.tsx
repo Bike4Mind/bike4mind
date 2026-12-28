@@ -54,7 +54,7 @@ vi.mock('@client/app/hooks/data/sessions', () => ({
   }),
 }));
 vi.mock('@client/app/hooks/data/signupGrantHold', () => ({
-  useSignupGrantHold: () => ({ hold: null, isChecking: false }),
+  useSignupGrantHold: () => ({ hold: null, isChecking: false, isError: false }),
 }));
 vi.mock('@client/app/hooks/data/settings', () => ({
   useGetSettingsValue: (key: string) => {

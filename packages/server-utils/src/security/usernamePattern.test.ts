@@ -5,8 +5,8 @@ const pair = (a: string, b: string) => fitsUsernamePattern(b, usernamePatterns(a
 
 describe('usernamePatterns', () => {
   it.each([
-    ['numeric suffixes', 'drift410923', 'drift775018'],
-    ['mixed case and separators', 'Drift_410923', 'drift.775018'],
+    ['numeric suffixes', 'drift719345', 'drift775018'],
+    ['mixed case and separators', 'Drift_719345', 'drift.775018'],
     ['hex suffixes, one starting with a letter', 'drift7f3a91', 'driftc04b77'],
   ])('pairs names with %s', (_, a, b) => {
     expect(pair(a, b)).toBe(true);
@@ -14,18 +14,29 @@ describe('usernamePatterns', () => {
   });
 
   it.each([
-    ['different suffix lengths', 'drift410923', 'drift7750184'],
-    ['different prefixes', 'drift410923', 'stone775018'],
+    ['different suffix lengths', 'drift7f3a91', 'driftc04b77e'],
+    ['different prefixes', 'drift719345', 'stone775018'],
     ['short suffixes, such as a year', 'drift1990', 'drift1984'],
     ['ordinary names', 'marketa', 'markham'],
     ['full names with a year', 'christopher1990', 'christianna1985'],
     ['full names with a separator', 'maria.gonzalez', 'maria.robinson'],
+    ['a full birth date, year first', 'maria19900412', 'maria19851103'],
+    ['a full birth date, year last', 'maria_12041990', 'maria_03111985'],
+    ['a short birth date', 'maria120490', 'maria031185'],
+    ['a birth date after a letter that is also hex', 'jada19900412', 'jada19851103'],
+    ['a year after letters that are also hex', 'rebecca1990', 'rebecca1984'],
+    ['a phone-like number', 'maria5550142', 'maria5550187'],
+    ['a long phone-like number', 'maria2025550142', 'maria2025550187'],
+    ['a run of consonants', 'knightsbridge', 'knightsbrooke'],
+    ['a run of consonants after a separator', 'maria.knightsbridge', 'maria.hirschsprung'],
+    ['a run of consonants and a year', 'maria.knightsbridge90', 'maria.hirschsprunger85'],
   ])('does not pair names with %s', (_, a, b) => {
     expect(pair(a, b)).toBe(false);
   });
 
-  it('stops looking after 64 letters, so a very long name stays cheap', () => {
-    expect(patternPrefixes(`${'lo'.repeat(32)}410923`)).toEqual(['lo'.repeat(32)]);
+  it('ignores a name longer than any real one, so it stays cheap', () => {
+    expect(patternPrefixes(`${'lo'.repeat(61)}410923`)).toEqual(['lo'.repeat(61)]);
+    expect(patternPrefixes(`${'lo'.repeat(62)}410923`)).toEqual([]);
     expect(patternPrefixes(`${'lo'.repeat(100_000)}410923`)).toEqual([]);
   });
 

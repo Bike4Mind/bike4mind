@@ -100,7 +100,7 @@ export const PendingCreditsFacts: React.FC<{ pending: AdminSignupGrantPending }>
           <ReasonList reasons={reviewHold.reasons} />
           {reviewHold.queued && reviewHold.unlocksAfterPayment && (
             <Box sx={{ mt: 0.5, color: 'text.tertiary' }} data-testid="pending-credits-unlocks-after-payment">
-              Unlocks automatically after a settled payment.
+              May unlock automatically after a payment is verified.
             </Box>
           )}
         </Fact>

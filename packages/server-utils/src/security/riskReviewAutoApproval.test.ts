@@ -179,7 +179,7 @@ describe('autoApproveRiskReview: settled payment', () => {
 
     expect(h.attempts).toHaveBeenCalledExactlyOnceWith(USER_ID, {
       riskLevel: 'normal',
-      createdBefore: new Date(NOW.getTime() - DAY_MS),
+      succeededBefore: new Date(NOW.getTime() - DAY_MS),
       limit: 50,
     });
   });

@@ -5,7 +5,8 @@ import { useUser } from '@client/app/contexts/UserContext';
 
 /**
  * The review hold on the user's signup credits, asked for only while part of the signup tranche is unpaid. A
- * reduced signup looks the same from the client and gets no hold back. `isChecking` is true until the first answer.
+ * reduced signup looks the same from the client and gets no hold back. `isChecking` is true until the first answer;
+ * `isError` means there is none, so a null `hold` is unknown.
  */
 export const useSignupGrantHold = () => {
   const grant = useUser(s => s.currentUser?.signupGrant);
@@ -17,5 +18,9 @@ export const useSignupGrantHold = () => {
     queryFn: async () => (await api.get<SignupGrantHoldResponse>('/api/users/me/signup-grant-hold')).data,
     enabled,
   });
-  return { hold: enabled ? (query.data?.hold ?? null) : null, isChecking: enabled && query.isLoading };
+  return {
+    hold: enabled ? (query.data?.hold ?? null) : null,
+    isChecking: enabled && query.isLoading,
+    isError: enabled && query.isLoadingError,
+  };
 };

@@ -106,7 +106,7 @@ describe('grant risk observations', () => {
     const account = (signupMeta: object | null) =>
       ({
         id: 'user-1',
-        username: 'drift410923',
+        username: 'drift719345',
         email: 'person@example.test',
         createdAt: new Date('2026-06-08T00:00:00Z'),
         signupMeta,
@@ -139,7 +139,7 @@ describe('grant risk observations', () => {
       expect(await createSignupGrantRiskCollector()(account(null))).toMatchObject({ usernamePatternSignups: 5 });
       expect(mocks.patternSignups).toHaveBeenCalledWith({
         userId: 'user-1',
-        username: 'drift410923',
+        username: 'drift719345',
         createdAt: new Date('2026-06-08T00:00:00Z'),
       });
     });

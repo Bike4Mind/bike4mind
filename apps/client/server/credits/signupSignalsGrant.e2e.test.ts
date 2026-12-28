@@ -124,9 +124,9 @@ async function expectHeld(userId: string, reasons: string[]) {
 describe('signup grant under the exit list and username pattern signals', () => {
   /** Three earlier signups on one username pattern, so the next one reaches the count rule. */
   async function seedPattern() {
-    const first = await signUp('drift410923', 'a@one.example', network(HOME_IP));
+    const first = await signUp('drift719345', 'a@one.example', network(HOME_IP));
     await signUp('drift775018', 'b@two.example', network(HOME_IP));
-    await signUp('Drift_100200', 'c@three.example', network(HOME_IP));
+    await signUp('Drift_900200', 'c@three.example', network(HOME_IP));
     await User.updateOne({ _id: first }, { $set: { isBanned: true } });
     expect((await read(first)).currentCredits).toBe(1000);
   }
@@ -225,7 +225,7 @@ describe('signup grant under the exit list and username pattern signals', () => 
   it('holds accounts with both signals, reduces those with one and pays ordinary signups in full', async () => {
     const group: string[] = [];
     for (let i = 0; i < 6; i++)
-      group.push(await signUp(`stone${700100 + i * 37}`, `x@relay${i}.example`, network(EXIT_IP)));
+      group.push(await signUp(`stone${775100 + i * 37}`, `x@relay${i}.example`, network(EXIT_IP)));
     const people = [
       await signUp('ada.marsh', 'ada@example.test', network(HOME_IP)),
       await signUp('ben1987', 'ben@example.test', network('198.51.100.21')),

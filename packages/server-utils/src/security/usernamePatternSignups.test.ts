@@ -16,8 +16,8 @@ describe('countUsernamePatternSignups', () => {
   });
 
   it('counts only names with the same prefix and suffix length, over the week up to creation', async () => {
-    find.mockResolvedValue(['drift775018', 'Drift_100200', 'drift12', 'drift1234567', 'driftwood']);
-    expect(await count('drift410923')).toBe(2);
+    find.mockResolvedValue(['drift775018', 'Drift_900200', 'drift12', 'drift1234567', 'driftwood']);
+    expect(await count('drift719345')).toBe(2);
     expect(find).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         prefix: 'drift',
@@ -35,10 +35,10 @@ describe('countUsernamePatternSignups', () => {
 
   it('is unknown, never low, on a truncated or failed read or missing facts', async () => {
     find.mockResolvedValueOnce(null);
-    expect(await count('drift410923')).toBeNull();
+    expect(await count('drift719345')).toBeNull();
     find.mockRejectedValueOnce(new Error('timeout'));
-    expect(await count('drift410923')).toBeNull();
+    expect(await count('drift719345')).toBeNull();
     expect(await count(null)).toBeNull();
-    expect(await count('drift410923', null)).toBeNull();
+    expect(await count('drift719345', null)).toBeNull();
   });
 });

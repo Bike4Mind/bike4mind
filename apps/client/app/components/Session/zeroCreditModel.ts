@@ -3,6 +3,7 @@ import {
   signupGrantLockedCopy,
   signupReviewSubject,
   SIGNUP_GRANT_BUDGET_PAUSE_COPY,
+  SIGNUP_GRANT_HOLD_UNKNOWN_COPY,
   type SignupReviewHold,
 } from '@client/app/utils/onboarding';
 
@@ -12,6 +13,7 @@ export function zeroCreditReason({
   budgetPaused,
   heldForReview,
   lockedGrant,
+  holdUnknown,
   personal,
 }: {
   awaitingVerification: boolean;
@@ -21,6 +23,8 @@ export function zeroCreditReason({
   heldForReview?: SignupReviewHold | null;
   /** The grant policy is holding the signup credits (useSignupGrantHold). */
   lockedGrant?: SignupGrantHold | null;
+  /** Whether the grant policy holds them could not be loaded (useSignupGrantHold isError). */
+  holdUnknown?: boolean;
   /** The spent balance is the user's own, not an organization's. */
   personal: boolean;
 }): string {
@@ -33,5 +37,6 @@ export function zeroCreditReason({
     const paidCredits = lockedGrant.paidCredits === 'usable' ? 'after_purchase' : lockedGrant.paidCredits;
     return signupGrantLockedCopy({ ...lockedGrant, paidCredits });
   }
+  if (holdUnknown) return SIGNUP_GRANT_HOLD_UNKNOWN_COPY;
   return "You've used all of your credits.";
 }

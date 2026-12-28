@@ -81,8 +81,9 @@ const isDisqualified = (user: IUserDocument) =>
 const isLeftToAdmins = (user: IUserDocument) => !!user.riskReviewReopenedAt || isDisqualified(user);
 
 /**
- * Whether a settled payment would release the signup tranche the grant policy holds on this account. The
- * account and admin copy promise the unlock only while this holds.
+ * Whether a payment can still release the signup tranche the grant policy holds on this account. The payment
+ * itself is checked only once it settles (hasSettledPayment, and any other hold in releaseHeldGrant), so the
+ * account and admin copy say it may unlock, never that it will.
  */
 export const heldGrantUnlocksAfterPayment = (user: IUserDocument, rules: SignupRiskAutoApproval): boolean =>
   rules.settledPayment.enabled &&
@@ -148,7 +149,7 @@ async function hasSettledPayment(
   if (blocked.account > 0) return false;
   const attempts = await paymentAttemptRepository.findSettledByUser(userId, {
     riskLevel: RADAR_NORMAL_RISK,
-    createdBefore: new Date(now.getTime() - rule.minPaymentAgeHours * HOUR_MS),
+    succeededBefore: new Date(now.getTime() - rule.minPaymentAgeHours * HOUR_MS),
     limit: PAYMENT_LOOKBACK,
   });
   for (const attempt of attempts) {
