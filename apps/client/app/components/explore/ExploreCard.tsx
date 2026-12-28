@@ -7,6 +7,7 @@ import { Sparkline } from '@client/app/components/artifacts/library/Sparkline';
 import { formatRelativeDate } from '@client/app/components/artifacts/library/artifactLibraryFormat';
 import { formatCompactCount, initialsOf, periodLabel, publisherImageUrl, publisherName } from './exploreFormat';
 import { ReactionPills } from './ReactionBar';
+import type { TrackPageOpened } from './useExploreTracking';
 
 const KIND_LABELS: Record<ExploreItem['kind'], string> = { page: 'Page', reply: 'Reply', file: 'File' };
 
@@ -25,6 +26,32 @@ export function quickLookClick(onOpen: OpenQuickLook | undefined) {
     if (!onOpen || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     onOpen(event.currentTarget);
+  };
+}
+
+/** Reports a click that follows the link itself: any click Quick look did not take, or a middle click. */
+export function pageOpenHandlers(onOpened: () => void) {
+  return {
+    onClick: (event: React.MouseEvent<HTMLElement>) => {
+      // Alt-click downloads the link instead of opening it.
+      if (!event.defaultPrevented && !event.altKey) onOpened();
+    },
+    onAuxClick: (event: React.MouseEvent<HTMLElement>) => {
+      if (event.button === 1) onOpened();
+    },
+  };
+}
+
+/** A link that opens Quick look on a plain click and the page itself on any other. */
+export function quickLookLinkHandlers(onOpen: OpenQuickLook | undefined, onOpened: () => void) {
+  const openPage = pageOpenHandlers(onOpened);
+  const openQuickLook = quickLookClick(onOpen);
+  return {
+    onClick: (event: React.MouseEvent<HTMLElement>) => {
+      openQuickLook(event);
+      openPage.onClick(event);
+    },
+    onAuxClick: openPage.onAuxClick,
   };
 }
 
@@ -165,16 +192,17 @@ export type ExploreCardProps = {
   tab: ExploreTab;
   period: ExplorePeriod;
   onOpen?: OpenQuickLook;
+  onPageOpened?: TrackPageOpened;
 };
 
 /** One listed page. The whole card is a single link: Quick look on click, the live page in a new tab otherwise. */
-export function ExploreCard({ item, rank, tab, period, onOpen }: ExploreCardProps) {
+export function ExploreCard({ item, rank, tab, period, onOpen, onPageOpened }: ExploreCardProps) {
   return (
     <Sheet
       component="a"
       href={item.url}
       {...NEW_TAB_LINK}
-      onClick={quickLookClick(onOpen)}
+      {...quickLookLinkHandlers(onOpen, () => onPageOpened?.(item, 'card'))}
       data-explore-id={item.publicId}
       aria-label={item.title}
       variant="outlined"

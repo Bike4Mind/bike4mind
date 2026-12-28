@@ -38,6 +38,7 @@ import {
   ExploreRailSkeleton,
   ExploreSpotlightSkeleton,
 } from './ExploreStates';
+import { useExploreTracking } from './useExploreTracking';
 import { DEFAULT_EXPLORE_PERIOD, DEFAULT_EXPLORE_TAB, type ExploreSearch } from './exploreSearch';
 
 export type ExplorePageProps = {
@@ -269,16 +270,21 @@ function SkeletonCards({ count }: { count: number }) {
 }
 
 /** Which page Quick look shows, by id so it survives list refetches, and the element to refocus on close. */
-function useQuickLook(items: ExploreItem[]) {
+function useQuickLook(items: ExploreItem[], onOpened: (item: ExploreItem) => void) {
   const [openId, setOpenId] = useState<string | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const index = openId === null ? -1 : items.findIndex(item => item.publicId === openId);
 
-  const open = useCallback<OpenQuickLook>(opener => {
-    openerRef.current = opener;
-    const id = opener.dataset.exploreId;
-    if (id) setOpenId(id);
-  }, []);
+  const open = useCallback<OpenQuickLook>(
+    opener => {
+      const item = items.find(({ publicId }) => publicId === opener.dataset.exploreId);
+      if (!item) return;
+      openerRef.current = opener;
+      setOpenId(item.publicId);
+      onOpened(item);
+    },
+    [items, onOpened]
+  );
   const close = useCallback(() => setOpenId(null), []);
   const step = useCallback((next: number) => setOpenId(items[next]?.publicId ?? null), [items]);
 
@@ -319,7 +325,13 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
   const gridItems = spotlight ? items.slice(1) : items;
   const rankOffset = spotlight ? 2 : 1;
   const hasFilters = Boolean(search.q || search.tag || search.lens);
-  const quickLook = useQuickLook(items);
+  const { trackQuickLook, trackPageOpened } = useExploreTracking({
+    tab,
+    query: search.q,
+    // Placeholder results belong to the previous filter.
+    resultCount: data && !isPlaceholderData ? items.length : null,
+  });
+  const quickLook = useQuickLook(items, trackQuickLook);
 
   const clearFilters = () => onSearchChange({ tab: search.tab, period: search.period });
   const loadNextPage = () => {
@@ -359,7 +371,14 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
       <TwoColumns
         main={
           <>
-            {spotlight && <ExploreSpotlight item={spotlight} period={period} onOpen={quickLook.open} />}
+            {spotlight && (
+              <ExploreSpotlight
+                item={spotlight}
+                period={period}
+                onOpen={quickLook.open}
+                onPageOpened={trackPageOpened}
+              />
+            )}
             {(gridItems.length > 0 || isFetchingNextPage) && (
               <Box component="ul" sx={gridSx} data-testid="explore-grid">
                 {gridItems.map((item, index) => (
@@ -370,6 +389,7 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
                       tab={tab}
                       period={period}
                       onOpen={quickLook.open}
+                      onPageOpened={trackPageOpened}
                     />
                   </li>
                 ))}
@@ -458,6 +478,7 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
         index={quickLook.index}
         onIndexChange={quickLook.step}
         onClose={quickLook.close}
+        onPageOpened={trackPageOpened}
       />
     </Box>
   );

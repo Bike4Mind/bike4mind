@@ -27,6 +27,10 @@ const m = vi.hoisted(() => ({
   audience: vi.fn(),
 }));
 
+const recordListing = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  recordExploreListingChange: recordListing,
+}));
 vi.mock('@bike4mind/server-utils/sessions/temporarySessionGuard', () => ({
   anyTemporarySession: m.anyTemporarySession,
 }));
@@ -1059,6 +1063,23 @@ describe('finalizeBundle', () => {
       await run();
       expect(savedSet()).not.toHaveProperty('listedInExplore');
       expect(savedSet()).not.toHaveProperty('exploreAudience');
+    });
+
+    it('logs a listing change only when a republish takes a listed page out of Explore', async () => {
+      recordListing.mockClear();
+      m.findOne.mockReturnValue(prev({ listedInExplore: true }));
+      setDraft(manifest({ visibility: 'public' }));
+      await run();
+      m.findOne.mockReturnValue(prev());
+      setDraft(manifest({ visibility: 'private' }));
+      await run();
+      expect(recordListing).not.toHaveBeenCalled();
+
+      m.findOne.mockReturnValue(prev({ listedInExplore: true }));
+      await run();
+      expect(recordListing.mock.calls).toEqual([
+        [expect.objectContaining({ change: 'removed', reason: 'not_public' })],
+      ]);
     });
 
     it('maps a ConflictError from the resolver straight through', async () => {

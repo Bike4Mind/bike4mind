@@ -46,6 +46,7 @@ vi.mock('@client/app/hooks/data/subscriptions', () => ({
     data: state.subscriptionsError ? undefined : state.subscriptions,
     isPending: state.subscriptionsPending,
     isError: state.subscriptionsError,
+    errorUpdateCount: state.subscriptionsError ? 1 : 0,
     isFetching: false,
     refetch: state.refetch,
   }),
@@ -55,6 +56,7 @@ vi.mock('@client/app/hooks/data/subscriptions', () => ({
       data: state.teamSubscriptionsError ? undefined : state.teamSubscriptions,
       isPending: state.teamSubscriptionsPending,
       isError: state.teamSubscriptionsError,
+      errorUpdateCount: state.teamSubscriptionsError ? 1 : 0,
       isFetching: false,
       refetch: state.teamRefetch,
     };

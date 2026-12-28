@@ -283,6 +283,7 @@ export interface IEmailSendAttempt {
 
   // Test mode fields
   isTestEmail?: boolean; // Was this a test send?
+  testRequestedAt?: Date; // Present on manual tests that did not claim a campaign run
   originalRecipient?: string; // If test, the original intended recipient email
   testSubjectIndicator?: boolean; // Whether [TEST] was added to subject
   isStaffOnly?: boolean; // Sent by a run restricted to staff domains; absent on attempts that predate the marker

@@ -23,9 +23,10 @@ import type { ExploreItem, ExplorePublisher } from '@bike4mind/common';
 import { formatRelativeDate } from '@client/app/components/artifacts/library/artifactLibraryFormat';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { copyTextWithToast } from '@client/app/utils/copyToClipboard';
-import { ExplorePublisherAvatar, NEW_TAB_LINK } from './ExploreCard';
+import { ExplorePublisherAvatar, NEW_TAB_LINK, pageOpenHandlers } from './ExploreCard';
 import { formatCompactCount, publisherName } from './exploreFormat';
 import { ReactionBar } from './ReactionBar';
+import type { TrackPageOpened } from './useExploreTracking';
 
 /**
  * The framed document is our own `/p/` wrapper; the author's code runs one frame deeper on its own
@@ -90,7 +91,7 @@ function QuickLookMenu({ item }: { item: ExploreItem }) {
   );
 }
 
-function QuickLookHeader({ item }: { item: ExploreItem }) {
+function QuickLookHeader({ item, onPageOpened }: { item: ExploreItem; onPageOpened?: TrackPageOpened }) {
   return (
     <Box
       sx={{
@@ -117,6 +118,7 @@ function QuickLookHeader({ item }: { item: ExploreItem }) {
         component="a"
         href={item.url}
         {...NEW_TAB_LINK}
+        {...pageOpenHandlers(() => onPageOpened?.(item, 'quick_look'))}
         size="sm"
         aria-label="Open page"
         endDecorator={<OpenInNewIcon />}
@@ -193,10 +195,11 @@ export type ExploreQuickLookProps = {
   index: number | null;
   onIndexChange: (index: number) => void;
   onClose: () => void;
+  onPageOpened?: TrackPageOpened;
 };
 
 /** A page previewed in place, with Left/Right stepping through the loaded list (stopping at its ends). */
-export function ExploreQuickLook({ items, index, onIndexChange, onClose }: ExploreQuickLookProps) {
+export function ExploreQuickLook({ items, index, onIndexChange, onClose, onPageOpened }: ExploreQuickLookProps) {
   const isMobile = useIsMobile();
   const item = index === null ? undefined : items[index];
 
@@ -234,7 +237,7 @@ export function ExploreQuickLook({ items, index, onIndexChange, onClose }: Explo
       >
         {item && (
           <>
-            <QuickLookHeader item={item} />
+            <QuickLookHeader item={item} onPageOpened={onPageOpened} />
             <QuickLookFrame item={item} />
             <QuickLookFooter item={item} />
           </>

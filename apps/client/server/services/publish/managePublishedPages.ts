@@ -1,3 +1,4 @@
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import { ownerBoundAgentUpdatePermission } from './ownerBoundAgentUpdatePermission';
 import bcrypt from 'bcryptjs';
 import {
@@ -226,6 +227,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
   // An Explore card carries the owner's name and avatar, so only the signed-in owner can list a page;
   // a manager, an admin or the owner's API key can only unlist it.
+  const wasListed = !!artifact.listedInExplore;
   const turnsOnExplore = !!input.patch.listedInExplore && !artifact.listedInExplore;
   const showsToEveryone = input.patch.exploreAudience === 'everyone' && artifact.exploreAudience !== 'everyone';
   const widensExplore = turnsOnExplore || showsToEveryone;
@@ -471,6 +473,15 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
 
   await recordOfficialPostChange('updated', artifact, String(user.id));
+  if (wasListed !== !!artifact.listedInExplore) {
+    const chosenBy = artifact.ownerId === String(user.id) ? 'owner' : 'manager';
+    await recordExploreListingChange({
+      publicId,
+      change: wasListed ? 'removed' : 'added',
+      reason: isOpenPublicNow ? chosenBy : 'not_public',
+      userId: String(user.id),
+    });
+  }
 
   // Any change to the CACHED public response must purge the CDN or the stale copy serves until its
   // TTL: (a) leaving open-public, (b) the embed allowlist (frame-ancestors CSP) while open-public,
@@ -570,6 +581,14 @@ export async function deletePublishedPage(input: DeletePublishedPageInput): Prom
   const wasPublic = artifact.visibility === 'public';
   await artifact.softDelete(String(user.id));
   await recordOfficialPostChange('unpublished', artifact, String(user.id));
+  if (artifact.listedInExplore) {
+    await recordExploreListingChange({
+      publicId,
+      change: 'removed',
+      reason: artifact.ownerId === String(user.id) ? 'owner' : 'manager',
+      userId: String(user.id),
+    });
+  }
   // Best-effort and never blocks the delete: a deleted public page must stop serving from cache.
   if (wasPublic) void invalidatePublishCdn(toCacheTarget(artifact), logger);
   // softDelete dropped the owner-only thumbnail record; drop its objects too. Never throws.
