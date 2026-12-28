@@ -343,6 +343,10 @@ describe('audience lock between schedule and send', () => {
 });
 
 const asKey = { apiKeyInfo: { scopes: ['email-campaigns:write'] } };
+const agents = [
+  ['key', asKey],
+  ['Desktop', { headers: { 'user-agent': 'b4m-desktop/1.0.0' } }],
+] as const;
 
 describe('claim-time recheck', () => {
   it.each([
@@ -382,10 +386,10 @@ describe('claim-time recheck', () => {
 describe('content lock on a scheduled campaign', () => {
   const scheduledJob = { ...draftJob, status: 'scheduled' };
 
-  it('refuses a key changing the variables of a scheduled campaign', async () => {
+  it.each(agents)('refuses a %s changing the variables of a scheduled campaign', async (_caller, extra) => {
     h.findById.mockResolvedValue(scheduledJob);
 
-    await expect(call(jobHandler, { variables: { headline: 'Changed' } }, 'PUT', asKey)).rejects.toMatchObject({
+    await expect(call(jobHandler, { variables: { headline: 'Changed' } }, 'PUT', extra)).rejects.toMatchObject({
       statusCode: 403,
       additionalInfo: expect.objectContaining({ errorCode: 'campaign_content_locked' }),
     });
