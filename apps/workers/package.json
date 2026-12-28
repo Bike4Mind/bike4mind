@@ -38,7 +38,7 @@
     "@bike4mind/status-kit": "workspace:*",
     "@bike4mind/utils": "workspace:*",
     "@casl/mongoose": "^8.0.5",
-    "@modelcontextprotocol/sdk": "1.32.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@octokit/rest": "^22.0.1",
     "@slack/web-api": "^7.19.0",
     "@sparticuz/chromium": "153.0.0",
