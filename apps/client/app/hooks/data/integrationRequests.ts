@@ -3,10 +3,12 @@ import type { IntegrationId } from '@bike4mind/common';
 import { toast } from 'sonner';
 import { api } from '@client/app/contexts/ApiContext';
 
-/** GET /api/integrations/requests: roadmap demand, and which entries the caller asked for. */
+/** GET /api/integrations/requests: roadmap demand, which entries the caller asked for, and the OAuth presets offered here. */
 export interface IntegrationRequestSummary {
   counts: Partial<Record<IntegrationId, number>>;
   mine: IntegrationId[];
+  /** OAuth presets with a client saved on this deployment; the rest stay on the roadmap. */
+  configuredPresets: IntegrationId[];
 }
 
 export const integrationRequestKeys = {
@@ -33,10 +35,11 @@ function withRequest(
   integrationId: IntegrationId,
   requested: boolean
 ): IntegrationRequestSummary {
-  const base = summary ?? { counts: {}, mine: [] };
+  const base = summary ?? { counts: {}, mine: [], configuredPresets: [] };
   const others = base.mine.filter(id => id !== integrationId);
   const count = base.counts[integrationId] ?? 0;
   return {
+    ...base,
     counts: { ...base.counts, [integrationId]: Math.max(0, count + (requested ? 1 : -1)) },
     mine: requested ? [...others, integrationId] : others,
   };

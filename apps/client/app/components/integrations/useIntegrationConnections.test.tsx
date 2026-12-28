@@ -152,8 +152,8 @@ describe('useIntegrationConnections', () => {
     it('does not ask for connections while custom connectors are switched off', () => {
       const { result } = renderConnections();
       expect(api.get).not.toHaveBeenCalledWith('/api/mcp-connections');
-      expect(result.current['custom-mcp']).toEqual({ connected: false, needsReconnect: false });
-      expect(result.current.linear).toEqual({ connected: false, needsReconnect: false });
+      expect(result.current['custom-mcp']).toEqual({ connected: false, needsReconnect: false, held: false });
+      expect(result.current.linear).toEqual({ connected: false, needsReconnect: false, held: false });
     });
 
     it('marks a preset by its presetId and the custom entry by the connections with none', async () => {
@@ -167,23 +167,27 @@ describe('useIntegrationConnections', () => {
       });
       const { result } = renderConnections();
 
-      await waitFor(() => expect(result.current.linear).toEqual({ connected: true, needsReconnect: false }));
+      await waitFor(() =>
+        expect(result.current.linear).toEqual({ connected: true, needsReconnect: false, held: true })
+      );
       expect(api.get).toHaveBeenCalledWith('/api/mcp-connections');
-      expect(result.current.gitlab).toEqual({ connected: false, needsReconnect: true });
-      expect(result.current.airtable).toEqual({ connected: false, needsReconnect: false });
-      expect(result.current['custom-mcp']).toEqual({ connected: false, needsReconnect: false });
+      expect(result.current.gitlab).toEqual({ connected: false, needsReconnect: true, held: true });
+      expect(result.current.airtable).toEqual({ connected: false, needsReconnect: false, held: false });
+      expect(result.current['custom-mcp']).toEqual({ connected: false, needsReconnect: false, held: true });
     });
 
     it('stops reading cached connections once the switch is turned off mid-session', async () => {
       h.flags = new Set(['EnableCustomMcpConnectors']);
       vi.mocked(api.get).mockResolvedValue({ data: [conn({ presetId: 'linear', status: 'connected' })] });
       const { result, rerender } = renderConnections();
-      await waitFor(() => expect(result.current.linear).toEqual({ connected: true, needsReconnect: false }));
+      await waitFor(() =>
+        expect(result.current.linear).toEqual({ connected: true, needsReconnect: false, held: true })
+      );
 
       h.flags = new Set();
       rerender();
 
-      expect(result.current.linear).toEqual({ connected: false, needsReconnect: false });
+      expect(result.current.linear).toEqual({ connected: false, needsReconnect: false, held: false });
     });
   });
 
