@@ -6,12 +6,13 @@ import {
   hasAdminPermission,
   isEnforceCreditsLocked,
   settingsMap,
+  TEMPORARY_SETTING_FIELD,
   userReadableSettingKeys,
   type AdminSettingDoc,
 } from '@bike4mind/common';
 import { redactStoredSetting } from '@server/utils/redactStoredSetting';
 import { baseApi } from '@server/middlewares/baseApi';
-import { ensurePublicSettingsArtifactOncePerInstance } from '@server/utils/publicSettingsArtifact';
+import { ensurePublicSettingsArtifactOncePerInstance } from '@bike4mind/server-utils/utils/publicSettingsArtifact';
 
 const handler = baseApi({
   requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMIN],
@@ -60,6 +61,11 @@ const handler = baseApi({
   // Sensitive values are stored encrypted; redactStoredSetting decrypts only those, so the mask
   // carries the real last-4 rather than the ciphertext tail and only the mask leaves the server.
   const redacted: AdminSettingDoc[] = (settings ?? []).map(redactStoredSetting);
+
+  // Who set a temporary value, and what it goes back to, is for admins who can manage settings.
+  if (!canReadFullCatalog) {
+    for (const row of redacted) delete row[TEMPORARY_SETTING_FIELD];
+  }
 
   // Hosted always meters credits, even if a stored row says false.
   if (isEnforceCreditsLocked()) {

@@ -5,6 +5,7 @@ export * from './dlqPolicy';
 export * from './adminUserNotes';
 export * from './signupGrant';
 export * from './signupGrantGuard';
+export * from './temporarySetting';
 export * from './signupRiskPolicy';
 export * from './apiErrorCodes';
 export * from './accountSuspensionCategories';

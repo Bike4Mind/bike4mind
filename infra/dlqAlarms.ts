@@ -96,6 +96,7 @@ import { apiProbeDetectorDeadLetter } from './apiProbeDetectorDeadLetter';
 import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
+import { temporarySettingsSweepDeadLetter } from './temporarySettingsSweepDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
 import { lakeDigestDeadLetter } from './lakeDigestDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
@@ -749,6 +750,15 @@ if (isMonitoredStage) {
       displayName: 'Signup Grant Held Release',
       application: 'Signup',
       queue: signupGrantHeldReleaseDeadLetter.queue,
+    });
+  }
+
+  if (temporarySettingsSweepDeadLetter) {
+    createDlqAlarms({
+      label: 'temporary-settings-sweep',
+      displayName: 'Temporary Settings Sweep',
+      application: 'Admin',
+      queue: temporarySettingsSweepDeadLetter.queue,
     });
   }
 

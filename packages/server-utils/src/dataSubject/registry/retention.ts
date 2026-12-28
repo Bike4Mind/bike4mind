@@ -44,6 +44,12 @@ export const AUDIT_LOG = {
   retention: ACCOUNTABILITY_RETENTION,
 } as const satisfies RetentionBasis;
 
+export const TEMPORARY_SETTING_CHANGE = {
+  reason:
+    'Names who set a temporary admin setting, for the audit entry written when it goes back (legitimate interest, GDPR Art. 6(1)(f))',
+  retention: { expiresBy: 'condition', until: 'the temporary value goes back or is replaced, at most 90 days' },
+} as const satisfies RetentionBasis;
+
 export const ADMIN_NOTE = {
   reason:
     'Administrative case note kept as a tamper-proof accountability record (legitimate interest, GDPR Art. 6(1)(f))',
