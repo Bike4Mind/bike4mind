@@ -28,8 +28,8 @@ export type ExploreUsage = {
   signedIn: {
     visitors: AnalyticsStat;
     openers: AnalyticsStat;
-    /** Percent, 0 to 100. */
-    cameBack: AnalyticsStat;
+    /** Percent, 0 to 100. `hasFullWeeks`: the period holds two full weeks in a row, so a null is only a lack of visitors. */
+    cameBack: AnalyticsStat & { hasFullWeeks: boolean };
     pagesAdded: AnalyticsStat & { owners: number };
     pagesRemoved: AnalyticsStat & { owners: number };
     /** Percent, 0 to 100. */

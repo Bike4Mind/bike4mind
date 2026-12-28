@@ -92,7 +92,12 @@ describe('getExploreUsage', () => {
     );
     // Week of Mar 8: ann of two. Week of Mar 15: ann did not return.
     expect((await usage()).signedIn.cameBack.value).toBeCloseTo((1 / 3) * 100);
-    expect((await usage({ range: '7d' })).signedIn.cameBack.value).toBeNull();
+    expect((await usage({ range: '7d' })).signedIn.cameBack).toMatchObject({ value: null, hasFullWeeks: false });
+  });
+
+  it('tells full weeks without visitors apart from a range too short to judge', async () => {
+    await seed(recordedSince);
+    expect((await usage()).signedIn.cameBack).toMatchObject({ value: null, hasFullWeeks: true });
   });
 
   it('judges new pages once they are 7 days old, on opens by someone else within 7 days', async () => {

@@ -557,6 +557,14 @@ export async function deletePublishedPage(input: DeletePublishedPageInput): Prom
   const wasPublic = artifact.visibility === 'public';
   await artifact.softDelete(String(user.id));
   await recordOfficialPostChange('unpublished', artifact, String(user.id));
+  if (artifact.listedInExplore) {
+    await recordExploreListingChange({
+      publicId,
+      change: 'removed',
+      reason: artifact.ownerId === String(user.id) ? 'owner' : 'manager',
+      userId: String(user.id),
+    });
+  }
   // Best-effort and never blocks the delete: a deleted public page must stop serving from cache.
   if (wasPublic) void invalidatePublishCdn(toCacheTarget(artifact), logger);
   // softDelete dropped the owner-only thumbnail record; drop its objects too. Never throws.

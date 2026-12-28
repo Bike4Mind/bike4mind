@@ -111,9 +111,18 @@ async function loadAccountFilter(userIds: string[], accounts: AnalyticsAccounts)
   return userId => isCountedUser(users.get(userId), context) === (accounts === 'external');
 }
 
+/** The Mondays of the full weeks inside `days` that a second full week follows. */
+function weeksWithNext(days: Days): string[] {
+  const mondays: string[] = [];
+  for (let week = mondayOf(shiftDay(days.from, 6)); shiftDay(week, 13) <= days.to; week = shiftDay(week, 7)) {
+    mondays.push(week);
+  }
+  return mondays;
+}
+
 /**
  * Of the people who visited in a week, the share who visited again the week after, over every pair of
- * full weeks inside `days`. Null when there is no such pair.
+ * full weeks inside `days`. Null when there is no such pair, or nobody visited in the first week of one.
  */
 function cameBackShare(visits: readonly UserDay[], days: Days): number | null {
   const byWeek = new Map<string, Set<string>>();
@@ -123,8 +132,7 @@ function cameBackShare(visits: readonly UserDay[], days: Days): number | null {
   }
   let visitors = 0;
   let returned = 0;
-  const firstMonday = mondayOf(shiftDay(days.from, 6));
-  for (let week = firstMonday; shiftDay(week, 13) <= days.to; week = shiftDay(week, 7)) {
+  for (const week of weeksWithNext(days)) {
     const next = byWeek.get(shiftDay(week, 7));
     for (const userId of byWeek.get(week) ?? []) {
       visitors++;
@@ -253,7 +261,10 @@ async function buildExploreUsage(query: AnalyticsOverviewQuery, now: Date): Prom
     signedIn: {
       visitors: stat(people(visits)),
       openers: stat(people(openDays)),
-      cameBack: stat(days => cameBackShare(visits, days)),
+      cameBack: {
+        ...stat(days => cameBackShare(visits, days)),
+        hasFullWeeks: current !== null && weeksWithNext(current).length > 0,
+      },
       pagesAdded: pagesChanged('added'),
       pagesRemoved: pagesChanged('removed'),
       openedWithin7Days: { ...stat(days => newPages(days).share), tooNew: current ? newPages(current).tooNew : 0 },

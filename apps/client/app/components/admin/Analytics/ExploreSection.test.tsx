@@ -34,7 +34,7 @@ const usage = (patch: Partial<ExploreUsage> = {}, signedIn: Partial<ExploreUsage
   signedIn: {
     visitors: { value: 80, previous: 64 },
     openers: { value: 38, previous: 29 },
-    cameBack: { value: 31, previous: 27 },
+    cameBack: { value: 31, previous: 27, hasFullWeeks: true },
     pagesAdded: { value: 14, previous: 0, owners: 9 },
     pagesRemoved: { value: 1, previous: 2, owners: 1 },
     openedWithin7Days: { value: 71.4, previous: 58, tooNew: 3 },
@@ -117,7 +117,7 @@ describe('ExploreSection', () => {
     renderSection({
       data: usage(
         { reachesBeforeRecording: true },
-        { cameBack: { value: null, previous: null }, openers: { value: 3, previous: null } }
+        { cameBack: { value: null, previous: null, hasFullWeeks: false }, openers: { value: 3, previous: null } }
       ),
     });
     expect(screen.getByTestId('analytics-explore-recording-started')).toHaveTextContent(
@@ -129,6 +129,11 @@ describe('ExploreSection', () => {
       '-',
       '-',
     ]);
+  });
+
+  it('does not ask for more weeks when the full weeks had no visitors', () => {
+    renderSection({ data: usage({}, { cameBack: { value: null, previous: null, hasFullWeeks: true } }) });
+    expect(cellsOf('analytics-explore-signed-in-table')).toContainEqual(['Came back the next week', '-', '-', '-']);
   });
 
   it('drops the Previous column on a phone', () => {

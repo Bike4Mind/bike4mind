@@ -110,11 +110,11 @@ The **Signed in** table covers the complete days of the range:
 | People who opened someone else's page | Different people who opened a page they do not own from Explore                                                          |
 | Came back the next week               | Of the people who visited in a week, the share who visited again the week after. Needs two full weeks in the range       |
 | Pages added to Explore                | Different pages whose owner listed them                                                                                  |
-| Pages removed from Explore            | Different pages whose owner took them out                                                                                |
+| Pages removed from Explore            | Different pages whose owner took them out or unpublished them                                                            |
 | New pages opened within 7 days        | Of the pages added at least 7 days ago, the share someone other than the owner opened from Explore in their first 7 days |
 | Searches with no results              | Share of searches in Explore that found nothing                                                                          |
 
-Opening your own page is not counted, and search text is never stored. When the range or its comparison reaches back before recording started, a line gives the start date, and earlier days show "-" rather than zero.
+Opening your own page is not counted, and search text is never stored. **Pages removed** counts only the owner's own choice: a page that leaves Explore because an admin took it down, or because its notebook, message, file or account was deleted, is not counted. When the range or its comparison reaches back before recording started, a line gives the start date, and earlier days show "-" rather than zero.
 
 ## Acquisition & conversion
 

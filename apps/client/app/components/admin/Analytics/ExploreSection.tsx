@@ -72,7 +72,7 @@ function measuresOf({ signedIn }: ExploreUsage): Measure[] {
       label: 'Came back the next week',
       stat: signedIn.cameBack,
       unit: 'percent',
-      detail: signedIn.cameBack.value === null ? 'Needs two full weeks' : undefined,
+      detail: signedIn.cameBack.hasFullWeeks ? undefined : 'Needs two full weeks',
     },
     {
       id: 'pagesAdded',

@@ -719,6 +719,25 @@ describe('deletePublishedPage', () => {
     expect(mocks.deletePublishThumbnails).toHaveBeenCalledWith(['pub-1'], logger);
   });
 
+  it.each([
+    ['the owner', OWNER, 'owner'],
+    ['a manager', { id: 'admin-1', isAdmin: true }, 'manager'],
+  ])('logs that a listed page left Explore when %s unpublishes it', async (_label, user, reason) => {
+    recordListing.mockClear();
+    mocks.findOne.mockResolvedValue(makeArtifact({ listedInExplore: true }));
+    await deletePublishedPage({ user, logger, publicId: 'pub-1' });
+    expect(recordListing.mock.calls).toEqual([
+      [{ publicId: 'pub-1', change: 'removed', reason, userId: String(user.id) }],
+    ]);
+  });
+
+  it('logs no listing change when the unpublished page was not in Explore', async () => {
+    recordListing.mockClear();
+    mocks.findOne.mockResolvedValue(makeArtifact());
+    await deletePublishedPage({ user: OWNER, logger, publicId: 'pub-1' });
+    expect(recordListing).not.toHaveBeenCalled();
+  });
+
   it('throws not_found (404) and forbidden (403)', async () => {
     mocks.findOne.mockResolvedValue(null);
     const missing = await errorOf(deletePublishedPage({ user: OWNER, logger, publicId: 'x' }));
