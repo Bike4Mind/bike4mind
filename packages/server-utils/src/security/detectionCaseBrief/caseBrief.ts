@@ -355,12 +355,12 @@ function aliasDomainRoute(accounts: readonly CaseEvidenceInput[], concernsNamed:
   };
 }
 
-/** Accounts on one device that belong to a run of CAMPAIGN_MIN_ACCOUNTS+ signups inside the window. */
-function sameDeviceUserIds(
+/** Per device, the accounts in a run of CAMPAIGN_MIN_ACCOUNTS+ signups inside the window. */
+function sameDeviceGroups(
   accounts: readonly CaseEvidenceInput[],
   { devices }: DeviceLinks,
   concernsNamed: ConcernsNamed
-): ReadonlySet<string> {
+): readonly ReadonlySet<string>[] {
   const met = devices.map(ids => {
     const onDevice = new Set<string>();
     const signups = accounts
@@ -372,7 +372,7 @@ function sameDeviceUserIds(
     }
     return onDevice;
   });
-  return new Set(met.filter(concernsNamed).flatMap(ids => [...ids]));
+  return met.filter(concernsNamed);
 }
 
 const isPatternReason = (reason: DetectionCaseReason) => reason.key === 'username_pattern';
@@ -390,7 +390,8 @@ type CaseEvidence = {
   groupReasons: Reasons;
   /** Accounts that met any route except the device route, whose action is per account (abuseAction). */
   groupIds: ReadonlySet<string>;
-  sameDeviceIds: ReadonlySet<string>;
+  /** The accounts that met the same-device route, as links of their own; null when none did. */
+  sameDevice: DeviceLinks | null;
   /** Accounts a throwaway-domain or alias-domain line already covers. */
   onListedDomain: ReadonlySet<string>;
 };
@@ -411,7 +412,8 @@ function caseEvidence(
   const throwaway = throwawayRoute(campaignAccounts, facts, options.links);
   const series = usernameSeriesRoute(campaignAccounts, concernsNamed);
   const alias = aliasDomainRoute(accounts, concernsNamed);
-  const sameDeviceIds = sameDeviceUserIds(accounts, device, concernsNamed);
+  const deviceGroups = sameDeviceGroups(accounts, device, concernsNamed);
+  const sameDeviceIds = new Set(deviceGroups.flatMap(ids => [...ids]));
   const onListedDomain = new Set([
     ...throwawayGroups(facts).flatMap(group => [...group.userIds]),
     ...(alias?.userIds ?? []),
@@ -431,7 +433,7 @@ function caseEvidence(
     campaign: campaignReasons(facts).map(reason => (isPatternReason(reason) && seriesReason) || reason),
     groupReasons: reasons.filter((reason, index) => reasons.findIndex(other => other.key === reason.key) === index),
     groupIds: new Set([...routes.flatMap(route => [...route.userIds]), ...sameDeviceIds]),
-    sameDeviceIds,
+    sameDevice: sameDeviceIds.size > 0 ? { linked: sameDeviceIds, devices: deviceGroups, commonOnly: false } : null,
     onListedDomain,
   };
 }
@@ -542,9 +544,9 @@ function largerCaseBrief(
 }
 
 function abuseHeadline(evidence: CaseEvidence, device: DetectionCaseReason, campaign: Reasons): string {
-  const { deviceFarming, groupReasons, sameDeviceIds } = evidence;
+  const { deviceFarming, groupReasons, sameDevice } = evidence;
   if (groupReasons.length > 0) {
-    const cited = sameDeviceIds.size > 0 ? [...groupReasons, device] : groupReasons;
+    const cited = sameDevice ? [...groupReasons, device] : groupReasons;
     return cited
       .slice(0, 2)
       .map(reason => reason.text)
@@ -596,7 +598,9 @@ export function buildDetectionCaseBrief(
 
   const linked = accounts.filter(input => deviceLinked.has(input.account.userId));
   const hosting = accounts.some(input => input.hostingNetwork !== false);
-  const device = deviceReason(evidence.device, sharesNetwork(accounts), hosting);
+  // The device route rests on every linked account; the same-device route only on the accounts that met it.
+  const citedLinks = evidence.deviceFarming ? evidence.device : (evidence.sameDevice ?? evidence.device);
+  const device = deviceReason(citedLinks, sharesNetwork(accounts), hosting);
   const spend = spendReason(accounts);
   const match = nameMatch(accounts);
   // Different names say little once the usernames are visibly one series.
@@ -606,7 +610,7 @@ export function buildDetectionCaseBrief(
     (reason): reason is DetectionCaseReason => reason !== null
   );
 
-  const { deviceFarming, throwaway, alias, groupIds, sameDeviceIds } = evidence;
+  const { deviceFarming, throwaway, alias, groupIds, sameDevice } = evidence;
   if (deviceFarming || groupIds.size > 0) {
     const onDevice = deviceFarming ? linked : [];
     const action = withGroupAccounts(accounts, abuseAction(onDevice), groupIds);
@@ -623,7 +627,7 @@ export function buildDetectionCaseBrief(
     return parse({
       conclusion: 'likely_abuse',
       headline: abuseHeadline(evidence, device, campaign),
-      reasons: deviceFarming || sameDeviceIds.size > 0 ? [device, ...shared] : [...shared, device],
+      reasons: deviceFarming || sameDevice ? [device, ...shared] : [...shared, device],
       members,
       recommendedAction: action,
       excludedFromAction: actionExclusions(accounts, onDevice, action, userId => offScopeReason(evidence, userId)),
