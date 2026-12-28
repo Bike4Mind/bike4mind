@@ -399,6 +399,7 @@ describe('GET /api/admin/shadow-detections', () => {
         truncated: false,
         accounts: [],
         accountActivity: [],
+        accountPaid: [],
         nonApiUsage: [],
         burstPeers: [],
         reviewers: [],
