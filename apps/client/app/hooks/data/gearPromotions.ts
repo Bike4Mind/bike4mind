@@ -17,10 +17,13 @@ export type CampaignBonusReward = { kind: 'credits'; amount: number };
 
 export type CampaignBonusStats = {
   recipients: number;
+  recipientsStaff: number;
   clicks: number;
   claims: number;
+  claimsStaff: number;
   queued: number;
   paidCredits: number;
+  paidCreditsStaff: number;
   maxSpend: number;
   fullyClaimed: boolean;
 };
