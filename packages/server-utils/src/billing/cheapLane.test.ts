@@ -86,7 +86,8 @@ beforeEach(() => {
 });
 
 describe('pickCheapLaneSwitchModel', () => {
-  const pick = (laneModels: string[]) => pickCheapLaneSwitchModel({ user: user(), laneModels, logger });
+  const pick = (laneModels: string[]) =>
+    pickCheapLaneSwitchModel({ user: user(), laneModels, viaApiKey: false, logger });
 
   it('takes the first listed model the account may use', async () => {
     mocks.admits.mockImplementation(async (id: string) => id !== 'first');

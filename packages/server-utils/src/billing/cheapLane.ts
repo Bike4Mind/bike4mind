@@ -194,13 +194,18 @@ export async function admitCheapLaneTurn(input: {
 export async function pickCheapLaneSwitchModel(input: {
   user: IUserDocument;
   laneModels: readonly string[];
+  /** Whether the turn was authenticated with an API key; applies the chat feature's free-tier rule for it. */
+  viaApiKey: boolean;
   logger: ILogger;
 }): Promise<string | undefined> {
-  const { user, laneModels, logger } = input;
+  const { user, laneModels, viaApiKey, logger } = input;
   if (laneModels.length === 0) return undefined;
   try {
     const { createModelAdmission } = await import('./modelAdmission');
-    const admission = await createModelAdmission(user, await loadPlatformCatalog(), false, { feature: 'chat' });
+    const admission = await createModelAdmission(user, await loadPlatformCatalog(), false, {
+      feature: 'chat',
+      viaApiKey,
+    });
     for (const id of laneModels) {
       if (await admission.admits(id)) return id;
     }

@@ -141,7 +141,13 @@ export async function runSessionTurnGates({
     if (!onModelSwitch || !model || caller.apiKeyInfo || cheapLane.inLane || !isFreeTierDailyCapError(error)) {
       throw error;
     }
-    const target = await pickCheapLaneSwitchModel({ user, laneModels: cheapLane.turn?.laneModels ?? [], logger });
+    const { apiKeyInfo } = caller;
+    const target = await pickCheapLaneSwitchModel({
+      user,
+      laneModels: cheapLane.turn?.laneModels ?? [],
+      viaApiKey: Boolean(apiKeyInfo),
+      logger,
+    });
     if (!target) throw error;
     const switched = await admitToLane({ model: target, webSession: true });
     if (!switched.inLane) throw error;
