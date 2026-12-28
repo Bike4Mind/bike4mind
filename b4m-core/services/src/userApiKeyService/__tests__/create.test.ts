@@ -1344,6 +1344,15 @@ describe('createUserApiKey - MCP key', () => {
     await expect(result).rejects.toThrow(scope);
   });
 
+  it('refuses the email campaign scope, alone or mixed', async () => {
+    for (const scopes of [
+      [ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
+      [ApiKeyScope.ME_READ, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
+    ]) {
+      await expect(mint({ scopes }).result).rejects.toThrow('An MCP key cannot hold email-campaigns:write');
+    }
+  });
+
   it('refuses a key with no scopes, before the MCP rules run', async () => {
     await expect(mint({ scopes: [] }).result).rejects.toThrow('scopes: Too small: expected array to have >=1 items');
   });

@@ -23,6 +23,8 @@ export interface IPaymentAttemptDocument extends Document {
   currency: string | null;
   cardFingerprints: string[];
   outcome: PaymentAttemptOutcome;
+  /** When the first `succeeded` outcome arrived; a redelivery never moves it. Absent until then, and on older rows. */
+  succeededAt?: Date;
   /** Stripe Radar `outcome.risk_level` of the latest charge, when Stripe reported one. */
   riskLevel: string | null;
   /** Stripe Radar blocked a charge on this intent (`outcome.type === 'blocked'`). */
@@ -67,6 +69,8 @@ const PaymentAttemptSchema = new Schema<IPaymentAttemptDocument>(
     currency: { type: String, default: null },
     cardFingerprints: { type: [String], default: [] },
     outcome: { type: String, enum: ['started', 'succeeded', 'failed'], required: true },
+    // No default: recordOutcome's $min would keep a null.
+    succeededAt: { type: Date },
     riskLevel: { type: String, default: null },
     radarBlocked: { type: Boolean, default: false },
     ipHash: { type: String, default: null },
@@ -217,6 +221,8 @@ class PaymentAttemptRepository {
           // Sticky: a later successful retry on the same intent does not erase that Radar blocked it.
           ...(radarBlocked && { radarBlocked: true }),
         },
+        // Sets the field when it is absent and otherwise keeps the earlier time.
+        ...(outcome === 'succeeded' && { $min: { succeededAt: new Date() } }),
         $setOnInsert: { userId, kind, ipHash: null, hostingNetwork },
         ...(cardFingerprint && { $addToSet: { cardFingerprints: cardFingerprint } }),
       },
@@ -231,16 +237,22 @@ class PaymentAttemptRepository {
     return { attempt: toAttempt(after), changed };
   }
 
-  /** This account's succeeded attempts with this Radar risk level, created at or before `createdBefore`, newest first. */
+  /**
+   * This account's attempts with this Radar risk level that succeeded at or before `succeededBefore`, newest
+   * first. A row from before `succeededAt` existed counts from its last write, which is never earlier.
+   */
   async findSettledByUser(
     userId: string,
-    input: { riskLevel: string; createdBefore: Date; limit: number }
+    input: { riskLevel: string; succeededBefore: Date; limit: number }
   ): Promise<PaymentAttempt[]> {
     const rows = await PaymentAttemptModel.find({
       userId,
       outcome: 'succeeded',
       riskLevel: input.riskLevel,
-      createdAt: { $lte: input.createdBefore },
+      $or: [
+        { succeededAt: { $lte: input.succeededBefore } },
+        { succeededAt: { $exists: false }, updatedAt: { $lte: input.succeededBefore } },
+      ],
     })
       .sort({ createdAt: -1 })
       .limit(input.limit)

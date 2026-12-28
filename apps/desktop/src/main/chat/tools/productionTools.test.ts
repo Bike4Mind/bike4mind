@@ -690,3 +690,35 @@ describe('production tools', () => {
     expect(video?.clips[0]).toMatchObject({ fileId: CLIP, startMs: 0, durationMs: 4000 });
   });
 });
+
+describe('production_generate_shot with scenes the director wrote', () => {
+  const authored = (has: boolean) => {
+    const { local } = fakeLocal({ clips: 'local' });
+    const { context, client } = harness(composition({ shots: [shot()] }));
+    local.scenes = {
+      has: async () => has,
+      prepare: async () => ({ reason: 'no scene was written for this shot.' }),
+    } as unknown as LocalProductionContext['scenes'];
+    return { client, context: { ...context, production: { ...context.production!, local } } as ToolContext };
+  };
+
+  it('asks for credits only for a shot that has no scene', async () => {
+    expect(await productionGenerateShotTool.needsApproval!({ compositionId: ID }, authored(true).context)).toBe(false);
+    expect(await productionGenerateShotTool.needsApproval!({ compositionId: ID }, authored(false).context)).toBe(true);
+  });
+
+  it('reports a template clip and asks the director to tell the user', async () => {
+    const { local } = fakeLocal({ images: 'local', clips: 'local' });
+    const { context } = harness(composition({ shots: [shot()] }));
+    local.keyFrame = vi.fn(async () => ({}));
+    local.scenesOff = 'no project folder is linked.';
+    const said = JSON.parse(
+      await productionGenerateShotTool.run({ compositionId: ID }, {
+        ...context,
+        production: { ...context.production!, local },
+      } as ToolContext)
+    ) as { shots: { template?: string }[]; next: string };
+    expect(said.shots[0]!.template).toMatch(/plain template: no project folder is linked/);
+    expect(said.next).toMatch(/Tell the user/);
+  });
+});

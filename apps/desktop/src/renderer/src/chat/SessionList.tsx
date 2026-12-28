@@ -11,6 +11,7 @@ import {
   type ReactNode,
   type SyntheticEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -68,6 +69,8 @@ import {
   type WebProjectGroup,
 } from './grouping';
 import { ImportedBadge } from './ImportedBadge';
+import { RowWindowSpacer } from './RowWindowSpacer';
+import { useRowWindow, windowRows } from './rowWindow';
 import { SessionListFooter, type SessionListPaging } from './SessionListFooter';
 import { withRows } from './sessionPages';
 import { NO_SESSION_MATCHES, useSessionSearch, type SessionSearchFn } from './useSessionSearch';
@@ -405,7 +408,7 @@ function OrchestratorGlyph() {
 
 type RowClickModifiers = Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>;
 
-/** The rows the sidebar draws right now, in order; folded and "Show more" rows are not among them. */
+/** The rows the sidebar draws right now, in order; folded, "Show more" and not yet scrolled-to rows are not among them. */
 function drawnRowIds(root: HTMLElement | null): string[] {
   if (!root) return [];
   return Array.from(
@@ -1915,6 +1918,22 @@ export function SessionList({
 
   // Also open while it holds the open session, so clearing a search does not hide the selection.
   const importedShown = importedOpen || searching || sections.imported.some(session => session.id === activeId);
+  const rowWindow = useRowWindow(mode);
+  const unfiled = useMemo(() => {
+    const rowsOf = (session: ChatSessionSummary): number =>
+      isFolded(session.id)
+        ? 1
+        : (sections.children.get(session.id) ?? []).reduce((sum, child) => sum + rowsOf(child), 1);
+    const groups: readonly DateGroup[] = sections.dated ?? [{ label: 'No project', sessions: sections.loose }];
+    return windowRows(groups, rowWindow.limit, rowsOf);
+  }, [sections, isFolded, rowWindow.limit]);
+
+  /** Select all means every loaded row, so the ones the window left out are drawn first. */
+  const selectAllRows = () => {
+    flushSync(rowWindow.drawAll);
+    selectAll(drawnRowIds(scrollRoot));
+  };
+
   const ordered = useMemo(
     () => [
       ...refHits.map(hit => hit.session),
@@ -1968,7 +1987,7 @@ export function SessionList({
       return;
     }
     const rows = drawnRowIds(scrollRoot);
-    setAllDrawnSelected(rows.length > 0 && rows.every(id => selection.has(id)));
+    setAllDrawnSelected(unfiled.hidden === 0 && rows.length > 0 && rows.every(id => selection.has(id)));
   });
 
   const selectionAllArchived = selectedSessions.length > 0 && selectedSessions.every(session => session.archived);
@@ -2129,6 +2148,7 @@ export function SessionList({
     matching,
     selection,
     scrollRoot,
+    drawAllRows: rowWindow.drawAll,
     onSelect,
     onToggleCollapsed,
     onDelete,
@@ -2181,6 +2201,8 @@ export function SessionList({
         const primary = !!modifiers && (isMac ? modifiers.metaKey : modifiers.ctrlKey);
         if (modifiers?.shiftKey) {
           const { scrollRoot: root, activeId: open } = target.current;
+          // The range may start at the open row, which the window can have left out.
+          if (open && !sessionRowElement(root, open)) flushSync(target.current.drawAllRows);
           extendSelection(sessionId, drawnRowIds(root), open, primary);
           return;
         }
@@ -2811,7 +2833,7 @@ export function SessionList({
           const from = event.target;
           if (!(from instanceof Element) || from.closest('input, textarea, [role="menu"], [role="dialog"]')) return;
           event.preventDefault();
-          selectAll(drawnRowIds(scrollRoot));
+          selectAllRows();
         }}
         data-testid="sidebar-session-scroll"
         ref={setScrollRoot}
@@ -2891,7 +2913,7 @@ export function SessionList({
 
             {sections.dated ? (
               <DateGroupLists
-                groups={sections.dated}
+                groups={unfiled.groups}
                 divided={sections.pinned.length > 0 || projectsBlock !== null || sections.custom.length > 0}
                 row={row}
               />
@@ -2905,10 +2927,19 @@ export function SessionList({
                     sections.custom.length > 0 ||
                     sections.projects.length > 0) && <SectionLabel>No project</SectionLabel>}
                   <List size="sm" sx={SESSION_LIST_SX}>
-                    {sections.loose.flatMap(row)}
+                    {unfiled.groups.flatMap(group => group.sessions).flatMap(row)}
                   </List>
                 </Box>
               )
+            )}
+
+            {unfiled.hidden > 0 && (
+              <RowWindowSpacer
+                drawn={unfiled.drawn}
+                hidden={unfiled.hidden}
+                root={scrollRoot}
+                onGrow={rowWindow.growTo}
+              />
             )}
 
             {/* Shut by default so a first sync of hundreds of transcripts does not bury the
@@ -2984,7 +3015,7 @@ export function SessionList({
           movable={movableIds.length}
           busy={batchBusy}
           userSections={userSections.sections}
-          onSelectAll={() => selectAll(drawnRowIds(scrollRoot))}
+          onSelectAll={selectAllRows}
           onClear={clearSelection}
           onArchive={archiveSelected}
           onMove={moveSelected}

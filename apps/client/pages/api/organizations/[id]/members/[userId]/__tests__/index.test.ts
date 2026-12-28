@@ -22,6 +22,11 @@ const mockRefs = vi.hoisted(() => ({
 // which is how the real transaction behaves when any step throws.
 const txState = vi.hoisted(() => ({ committed: false, staged: [] as string[], persisted: [] as string[] }));
 
+const recordHandover = vi.hoisted(() => vi.fn(async (): Promise<unknown> => undefined));
+const trackHandover = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => recordHandover));
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  trackExploreListingHandover: trackHandover,
+}));
 vi.mock('@server/middlewares/baseApi', () => {
   const chain: any = {
     use: () => chain,
@@ -269,6 +274,20 @@ describe('DELETE /api/organizations/[id]/members/[userId] - personal-lake shares
     expect(refreshSeatEntitlements).toHaveBeenCalledTimes(1);
     expect(refreshSeatEntitlements).toHaveBeenCalledWith('member2');
     await expect(refreshSeatEntitlements.mock.results[0].value).resolves.toEqual({ committed: true });
+  });
+
+  it("logs the removed member's listed pages after the commit, and never on a failed removal", async () => {
+    recordHandover.mockClear().mockImplementation(async () => ({ committed: txState.committed }));
+    const { req, res } = request();
+    await mockRefs.deleteHandler!(req, res);
+    expect(trackHandover).toHaveBeenLastCalledWith('org1', 'member2', undefined);
+    await expect(recordHandover.mock.results[0].value).resolves.toEqual({ committed: true });
+
+    recordHandover.mockClear();
+    revokeAccess.mockRejectedValueOnce(new Error('boom'));
+    const failed = request();
+    await expect(mockRefs.deleteHandler!(failed.req, failed.res)).rejects.toThrow('boom');
+    expect(recordHandover).not.toHaveBeenCalled();
   });
 });
 

@@ -9,6 +9,8 @@ import {
   AI_ACCESS_DELETION_PENDING_MESSAGE,
   AI_ACCESS_PENDING_REVIEW_MESSAGE,
   AI_ACCESS_REVOKED_MESSAGE,
+  AI_ACCESS_UNDER_REVIEW_MESSAGE,
+  heldGrantPaidCreditsState,
   entersBlockedState,
   entersSuspension,
   isPersonaExpired,
@@ -184,6 +186,68 @@ describe('aiAccessDeniedMessage', () => {
     expect(aiAccessDeniedMessage({ deletion })).toBe(AI_ACCESS_DELETION_PENDING_MESSAGE);
     expect(aiAccessDeniedMessage({ deletion, isBanned: true })).toBe(ACCOUNT_BANNED_MESSAGE);
     expect(aiAccessDeniedMessage({ deletion: null })).toBeNull();
+  });
+});
+
+describe('aiAccessDeniedMessage during a signup grant hold', () => {
+  const at = new Date('2026-11-01T00:00:00.000Z');
+  const grant = { stage: 'signup' as const, signupCredits: 12, unlockCredits: 28, creditsReleased: 0 };
+  const held = {
+    riskScore: { reviewState: 'pending' as const, reviewCause: 'grant_hold' as const },
+    signupGrant: { ...grant, nextCondition: 'verification' as const },
+    signupGrantAssessment: { band: 'review', status: 'evaluated' },
+  } as Parameters<typeof aiAccessDeniedMessage>[0];
+  const unlock = (reason: 'subscription' | 'credit_purchase' | 'card_verified') => ({
+    signupGrant: { ...held.signupGrant!, heldUnlock: { reason, heldAt: at, releaseAt: at } },
+  });
+  const paid = { ...held, lastCreditsPurchasedAt: at };
+
+  it.each([
+    ['a credit pack', { lastCreditsPurchasedAt: at }],
+    ['a paid plan invoice', unlock('subscription')],
+    ['a credit pack recorded as a held unlock', unlock('credit_purchase')],
+  ])('allows an account that paid for %s', (_label, fields) => {
+    expect(aiAccessDeniedMessage({ ...held, ...fields })).toBeNull();
+    expect(heldGrantPaidCreditsState({ ...held, ...fields })).toBe('usable');
+  });
+
+  it.each([
+    ['nothing', {}],
+    ['only a card check', unlock('card_verified')],
+  ])('keeps refusing an account that paid for %s', (_label, fields) => {
+    expect(aiAccessDeniedMessage({ ...held, ...fields })).toBe(AI_ACCESS_PENDING_REVIEW_MESSAGE);
+    expect(heldGrantPaidCreditsState({ ...held, ...fields })).toBe('after_purchase');
+  });
+
+  it.each<[string, Partial<typeof held>]>([
+    ['a risk score or an unknown cause', { riskScore: { reviewState: 'pending' } }],
+    ['a grant that is no longer held', { signupGrant: { ...held.signupGrant!, creditsReleased: 12 } }],
+    ['a policy that could not be read', { signupGrantAssessment: null }],
+    ['another hold on the grant', { signupGrantHeldReason: 'risk_review' }],
+    ['a reopened review', { riskReviewReopenedAt: at }],
+    ['a refund, dispute or fraud warning', { paymentRiskEventAt: at }],
+    ['a forfeited unlock', { signupGrant: { ...held.signupGrant!, unlockForfeited: { cause: 'refund', at } } }],
+    ['an admin grant block', { signupGrant: { ...held.signupGrant!, blocked: { at } } }],
+    ['a suspension awaiting confirmation', { moderation: { status: 'suspend_pending' } }],
+  ])('keeps refusing a paid account under review with %s', (_label, fields) => {
+    expect(aiAccessDeniedMessage({ ...paid, ...fields })).toBe(AI_ACCESS_PENDING_REVIEW_MESSAGE);
+    expect(heldGrantPaidCreditsState({ ...paid, ...fields })).toBe('blocked');
+  });
+
+  it.each<[string, Partial<typeof held>, string]>([
+    ['banned', { isBanned: true }, ACCOUNT_BANNED_MESSAGE],
+    ['disputed', { disputePending: true }, ACCOUNT_DISPUTE_PENDING_MESSAGE],
+    ['suspended', { moderation: { status: 'suspended' } }, ACCOUNT_SUSPENDED_MESSAGE],
+    ['AI-revoked', { isModerated: true }, AI_ACCESS_REVOKED_MESSAGE],
+  ])('keeps refusing a paid %s account', (_label, fields, message) => {
+    expect(aiAccessDeniedMessage({ ...paid, ...fields })).toBe(message);
+  });
+
+  it('still applies an automated hold to a paid account', () => {
+    const interventionHolds = [
+      { decisionId: 'd1', tier: 'review' as const, releasedAt: null, expiresAt: new Date('2026-11-09T00:00:00.000Z') },
+    ] as Parameters<typeof aiAccessDeniedMessage>[0]['interventionHolds'];
+    expect(aiAccessDeniedMessage({ ...paid, interventionHolds }, at)).toBe(AI_ACCESS_UNDER_REVIEW_MESSAGE);
   });
 });
 

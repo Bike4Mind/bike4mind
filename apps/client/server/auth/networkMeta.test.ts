@@ -10,6 +10,9 @@ vi.mock('./withAccountNotPurging', () => ({
   withAccountNotPurging: (...args: Parameters<typeof guardAccount>) => guardAccount(...args),
 }));
 
+const isTorExit = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/security/torExit', () => ({ isTorExit }));
+
 const updateOne = vi.fn();
 const record = vi.fn();
 const alertSignupNetworkBurst = vi.fn();
@@ -156,6 +159,7 @@ describe('recordSignupNetwork', () => {
   beforeEach(() => {
     updateOne.mockReset().mockResolvedValue({});
     record.mockReset().mockResolvedValue(undefined);
+    isTorExit.mockReset().mockResolvedValue(null);
     alertSignupNetworkBurst.mockReset().mockResolvedValue(undefined);
     warn.mockClear();
   });
@@ -184,6 +188,14 @@ describe('recordSignupNetwork', () => {
       expect.objectContaining({ userId: 'u1', type: 'signup', method: 'google', ip: '203.0.113.7' })
     );
     expect(requestRiskEvidenceRefresh).toHaveBeenCalledWith('u1', 'signup', expect.any(Logger));
+  });
+
+  it.each([true, false, null])('records the exit list answer %j on the user, not on the event', async answer => {
+    isTorExit.mockResolvedValue(answer);
+    await recordSignupNetwork({ req: AWS_REQUEST, userId: 'u1', method: 'google' });
+    expect(isTorExit).toHaveBeenCalledWith('203.0.113.7');
+    expect(updateOne.mock.calls[0][1].$set.signupMeta).toMatchObject({ isTorExit: answer });
+    expect(record.mock.calls[0][0]).not.toHaveProperty('isTorExit');
   });
 
   it('writes the signup client on the event when given', async () => {

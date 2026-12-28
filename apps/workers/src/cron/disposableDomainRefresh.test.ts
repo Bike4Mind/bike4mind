@@ -36,7 +36,6 @@ import {
   handler,
   parseDisposableJsonList,
   parseDisposableList,
-  rejectSnapshot,
 } from './disposableDomainRefresh';
 
 describe('parseDisposableList', () => {
@@ -78,15 +77,6 @@ describe('parseDisposableJsonList', () => {
     expect(() => parseDisposableJsonList('{"domains":[]}')).toThrow(/JSON array/);
     expect(() => parseDisposableJsonList('[1]')).toThrow(/JSON array/);
     expect(() => parseDisposableJsonList('<html>')).toThrow();
-  });
-});
-
-describe('rejectSnapshot', () => {
-  it('refuses empty or truncated snapshots and accepts normal drift', () => {
-    expect(rejectSnapshot(0, undefined)).toMatch(/empty/i);
-    expect(rejectSnapshot(499, 1000)).toMatch(/under half/);
-    expect(rejectSnapshot(500, 1000)).toBeNull();
-    expect(rejectSnapshot(10, undefined)).toBeNull();
   });
 });
 

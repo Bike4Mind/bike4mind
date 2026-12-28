@@ -197,6 +197,8 @@ export type TurnActivity =
   | { kind: 'thinking'; label: string; reasoning?: string }
   | { kind: 'stalled'; label: string; silentMs: number };
 
+export const COMPACTING_LABEL = 'Compacting conversation - context limit reached';
+
 /** As much of a label as fits a line that must not wrap at any window width. */
 const MAX_LABEL_CHARS = 90;
 

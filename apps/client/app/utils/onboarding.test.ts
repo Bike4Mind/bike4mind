@@ -6,6 +6,7 @@ import {
   isSignupGrantBudgetPaused,
   resendVerificationErrorMessage,
   shouldShowVerificationNag,
+  signupGrantLockedCopy,
   signupReviewHold,
   signupReviewSubject,
   NEW_ACCOUNT_GRACE_MS,
@@ -160,6 +161,24 @@ describe('isSignupGrantBudgetPaused', () => {
     expect(isSignupGrantBudgetPaused({ signupGrantHeldReason: 'risk_review' })).toBe(false);
     expect(isSignupGrantBudgetPaused({ signupGrantHeldReason: null })).toBe(false);
     expect(isSignupGrantBudgetPaused(null)).toBe(false);
+  });
+});
+
+describe('signupGrantLockedCopy', () => {
+  const VERIFIED = 'Your free credits may unlock after your payment is verified.';
+  it.each([
+    ['usable', true, `Credits you paid for work now. ${VERIFIED}`],
+    ['usable', false, 'Credits you paid for work now.'],
+    ['after_purchase', true, `Credits you buy work right away. ${VERIFIED}`],
+    ['after_purchase', false, 'Credits you buy work right away.'],
+    ['blocked', true, 'Buying credits or starting a plan may unlock them after the payment is verified.'],
+    ['blocked', false, ''],
+  ] as const)('says what paid credits do now (%s, payment unlocks: %s)', (paidCredits, unlocksAfterPayment, middle) => {
+    expect(signupGrantLockedCopy({ paidCredits, unlocksAfterPayment })).toBe(
+      ['Your free credits are locked.', middle, 'If you think this is a mistake, contact support.']
+        .filter(Boolean)
+        .join(' ')
+    );
   });
 });
 

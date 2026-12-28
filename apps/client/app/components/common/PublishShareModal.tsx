@@ -1,25 +1,26 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Modal,
-  ModalDialog,
-  ModalClose,
-  Typography,
-  Box,
-  Input,
-  IconButton,
-  Tooltip,
-  Button,
-  RadioGroup,
-  Radio,
-  FormControl,
-  FormLabel,
-  FormHelperText,
-  Switch,
   Alert,
+  Box,
+  Button,
   Checkbox,
-  Select,
+  FormControl,
+  FormHelperText,
+  FormLabel,
+  IconButton,
+  Input,
+  Modal,
+  ModalClose,
+  ModalDialog,
   Option,
+  Radio,
+  RadioGroup,
+  Select,
+  Stack,
+  Switch,
+  Tooltip,
   type ColorPaletteProp,
+  Typography,
 } from '@mui/joy';
 import { useTheme } from '@mui/joy/styles';
 import PublicIcon from '@mui/icons-material/Public';
@@ -38,6 +39,7 @@ import { getValidationViolationsMessage } from '@client/app/utils/error';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useOfficialPostLookup, type ResolveOfficialPost } from '@client/app/hooks/useOfficialPostLookup';
+import { officialFeedPath } from '@client/app/utils/officialFeedPath';
 import { useOfficialPublisherOrg, type OfficialPublisherOrg } from '@client/app/hooks/useOfficialPublisherOrg';
 import { PublishAsPicker, type PublishAsChoice } from './PublishAsPicker';
 import { ShareActions } from './ShareActions';
@@ -1232,7 +1234,9 @@ export function PublishShareModal({
         </Typography>
         <Typography level="body-sm" textColor="text.secondary" sx={{ mb: 2 }} data-testid="publish-share-intro">
           {officialPostOrg
-            ? 'This post is live. Anyone with the link can read it.'
+            ? officialPostOrg.slug
+              ? `This post is live on the ${officialPostOrg.name} feed.`
+              : 'This post is live. Anyone with the link can read it.'
             : phase === 'shared'
               ? reopened
                 ? 'This is already published. Change who can see it below - choosing Private stops this link from working for anyone else.'
@@ -1858,17 +1862,32 @@ export function PublishShareModal({
             )}
 
             {officialPostOrg && (
-              <Button
-                size="sm"
-                variant="outlined"
-                color="danger"
-                loading={busy}
-                onClick={() => void unpublishOfficial()}
-                sx={{ mt: 2 }}
-                data-testid="publish-share-official-unpublish"
-              >
-                Unpublish
-              </Button>
+              <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
+                <Button
+                  size="sm"
+                  variant="outlined"
+                  color="danger"
+                  loading={busy}
+                  onClick={() => void unpublishOfficial()}
+                  data-testid="publish-share-official-unpublish"
+                >
+                  Unpublish
+                </Button>
+                {officialPostOrg.slug && (
+                  <Button
+                    component="a"
+                    href={officialFeedPath(officialPostOrg.slug)}
+                    target="_blank"
+                    rel="noopener"
+                    size="sm"
+                    variant="outlined"
+                    color="neutral"
+                    data-testid="publish-share-official-view-feed"
+                  >
+                    View feed
+                  </Button>
+                )}
+              </Stack>
             )}
           </>
         )}

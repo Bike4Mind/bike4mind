@@ -16,6 +16,7 @@ import {
   lakeDigest,
   dataLakeVectorIndexKeepWarmCron,
   disposableDomainRefreshCron,
+  torExitRefresh,
   modelDiscoveryCronEnabled,
   modelDiscoveryFunction,
   modelDiscoveryStalenessFunction,
@@ -897,6 +898,37 @@ if (isMonitoredStage) {
       threshold: 0,
       treatMissingData: 'notBreaching',
       dimensions: { FunctionName: disposableDomainRefreshCron.nodes.function.name },
+      alarmActions: [dlqAlarmTopic.arn],
+      tags: {
+        Application: 'SignupProtection',
+        Severity: 'Medium',
+      },
+    });
+  }
+
+  /**
+   * Alarm: Tor exit list refresh failing three hours running
+   *
+   * The stored list answers for 24 hours, so this leaves most of a day to fix the refresh before the
+   * signup checks stop using it. Minimum, not Sum: one good retry within the hour clears that hour.
+   * A crash before the emit reaches the job's DLQ alarm instead.
+   *
+   * Metric emitted by: apps/workers/src/cron/torExitRefresh.ts
+   * MUST STAY IN SYNC with that handler's namespace, metric name and dimensions.
+   */
+  if (torExitRefresh) {
+    new aws.cloudwatch.MetricAlarm('torExitRefreshFailures', {
+      name: `${$app.name}-${$app.stage}-tor-exit-refresh-failures`,
+      alarmDescription: 'Tor exit list refresh failed for three consecutive hours',
+      comparisonOperator: 'GreaterThanThreshold',
+      evaluationPeriods: 3,
+      metricName: 'RefreshFailures',
+      namespace: 'Lumina5/TorExitList',
+      period: 3600, // 1 hour, the run cadence
+      statistic: 'Minimum',
+      threshold: 0,
+      treatMissingData: 'notBreaching',
+      dimensions: { Stage: $app.stage },
       alarmActions: [dlqAlarmTopic.arn],
       tags: {
         Application: 'SignupProtection',
