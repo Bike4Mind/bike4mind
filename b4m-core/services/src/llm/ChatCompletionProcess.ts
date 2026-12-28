@@ -211,6 +211,7 @@ import { b4mTools, LATTICE_TOOL_NAMES } from './tools';
 import { withAudioToolJobs } from './tools/implementation/audioGeneration';
 import { createWebSearchBudget, MAX_WEB_SEARCHES_PER_TURN } from './tools/implementation/websearch';
 import { createToolFailureGuard } from './tools/toolFailureGuard';
+import { createToolRunTracker } from './tools/toolRunTracker';
 import {
   getDynamicDataLakeAccess,
   lakeMembershipsFrom,
@@ -351,6 +352,7 @@ import {
 import { resolveFollowedLakeIds } from '../dataLakeService/resolveFollowedLakeIds';
 import { renderCallerPromptMessages } from './renderCallerPromptBlock';
 import { buildInsufficientCreditsMessage } from './insufficientCreditsMessage';
+import { claimEmptyTurnWaiver } from './emptyTurnWaiver';
 import { openAdminAssistantBudget, resolveChatPayer, type ChatHoldRelease, type ChatPayer } from './chatPayer';
 import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult } from './ResearchModeService';
 import { assertInterventionSpendAllowed } from '../creditService';
@@ -1174,6 +1176,9 @@ export function researchModeUsages(
 }
 
 export { sentMaxTokensFor } from '@bike4mind/llm-adapters/model-sizing';
+
+/** Someone ended the turn, as opposed to our time budget, a provider or a refusal. */
+const REQUESTED_STOPS: ReadonlySet<TurnStopCause> = new Set(['user_stop', 'api_stop', 'voice_cancel']);
 
 function stopCauseForError(error: unknown): TurnStopCause {
   if (
@@ -2461,6 +2466,10 @@ export class ChatCompletionProcess {
       failure?: TurnFailure;
       model?: string;
       effort?: string;
+      /** No reply text before any server notice was appended, so the notice does not read as an answer. */
+      noReplyText?: boolean;
+      /** turnDeliveredNothing, read before the finalize strips and notices change the reply. */
+      deliveredNothing?: boolean;
       usage?: Pick<
         CompletionInfo,
         'inputTokens' | 'outputTokens' | 'cacheReadInputTokens' | 'cacheCreationInputTokens' | 'stopReason'
@@ -2636,6 +2645,9 @@ export class ChatCompletionProcess {
       cancelPendingStreamingSend?.();
       target.status = status;
     };
+    // Set once inference starts. True when the user got nothing from this turn: no reply text, file, job
+    // card, pending action or charged tool, and no tool call that may have succeeded.
+    let turnDeliveredNothing = () => false;
     // Replaced once the turn's deliverable baselines exist; until then nothing can have answered.
     let clearStaleFallbackInfoIfNoAnswer = () => {
       quest.fallbackInfo = null;
@@ -4321,8 +4333,9 @@ export class ChatCompletionProcess {
       // would let one configuration's searches cap another's.
       const webSearchBudget = createWebSearchBudget(MAX_WEB_SEARCHES_PER_TURN);
       const toolFailureGuard = createToolFailureGuard();
+      const toolRuns = createToolRunTracker();
       if (allTools && !isResearchMode) {
-        allTools = toolFailureGuard.apply(webSearchBudget.apply(allTools));
+        allTools = toolFailureGuard.apply(webSearchBudget.apply(toolRuns.apply(allTools)));
       }
 
       // Local (Ollama) models are small and easily confused by tools they weren't
@@ -5807,7 +5820,7 @@ export class ChatCompletionProcess {
             const latestQuestCheck = await this.db.quests.findByIdWithStatus(questId);
             if (latestQuestCheck?.status === 'stopped' && !stopSignalSent) {
               logger.info(`Cancellation watcher detected stopped quest ${questId}`);
-              recordStop(latestQuestCheck.turnStop);
+              recordStop(latestQuestCheck.turnStop ?? turnStopNow('user_stop'));
               // If the quest is stopped, try to abort the underlying request
               if (this.abortControllers && this.abortControllers.has(questId)) {
                 logger.info(`Aborting request for quest ${questId} via cancellation watcher`);
@@ -6072,6 +6085,9 @@ export class ChatCompletionProcess {
       // themselves can't say this: every iteration appends into the same indices.
       let toolCallsSeen = 0;
       let visibleCharsAtLastToolCall = 0;
+      // The live array the backend mutates (recordToolResult stamps results in place), so it
+      // still holds the final tool result at post_process when no callback followed it.
+      let echoToolsUsed: ToolsUsedEntry[] = [];
       // Generating tools deliver through statusUpdate({ images }) or, for a background job (video, music, image),
       // statusUpdate({ generationJobs }); applyQuestStatusChanges (tools/ToolBuilder.ts) merges both with
       // dedup, so growth means a new file or a new job card.
@@ -6089,6 +6105,13 @@ export class ChatCompletionProcess {
       const producedNonTextDeliverable = () =>
         countDeliverables() > deliverableCountAtTurnStart ||
         (quest.pendingAction != null && quest.pendingAction !== pendingActionAtTurnStart);
+
+      turnDeliveredNothing = () =>
+        countVisibleChars(quest.replies?.length ? quest.replies : [quest.reply ?? '']) === 0 &&
+        !producedNonTextDeliverable() &&
+        this.chargedToolCredits() === 0 &&
+        !toolRuns.mayHaveSucceeded() &&
+        Math.max(toolCallsSeen, echoToolsUsed.length) <= echoToolsUsed.filter(tool => tool.success === false).length;
 
       // Re-snapshotted at each fallback hop: a deliverable the failed primary produced must not
       // count as the fallback's answer.
@@ -6117,10 +6140,6 @@ export class ChatCompletionProcess {
 
       const modelInferenceStartTime = Date.now();
       try {
-        // The live array the backend mutates (recordToolResult stamps results in place), so it
-        // still holds the final tool result at post_process when no callback followed it.
-        let echoToolsUsed: ToolsUsedEntry[] = [];
-
         // Loop covers the primary attempt plus up to MAX_FALLBACK_HOPS cross-model hops
         // (same-model overload/timeout retries below re-enter without advancing fallbackAttempt).
         while (!completionSuccess && fallbackAttempt <= MAX_FALLBACK_HOPS) {
@@ -7028,6 +7047,9 @@ export class ChatCompletionProcess {
         setTerminalQuestStatus(quest, finalStatus);
         clearStaleFallbackInfoIfNoAnswer();
         const visibleCharsBeforeStrip = countVisibleChars(quest.replies);
+        // Read before the strips and notices below: text the user watched stream counts, a notice does not.
+        summary.deliveredNothing = turnDeliveredNothing();
+        summary.noReplyText = visibleCharsBeforeStrip === 0;
         // A Stop that resolves ends the stream wherever it was, same as the rejecting Stop below.
         const narratedStrip = applyNarratedToolCallStrip(quest, turnOfferedToolNames, {
           truncated: finalStatus === 'stopped',
@@ -7098,7 +7120,7 @@ export class ChatCompletionProcess {
               ? NARRATED_TOOL_CALL_NOTICE
               : incompleteAnswerNotice;
         if (incompleteAnswerNotice && !narratedCallLeftNoAnswer && !stoppedForPromptLimit) {
-          logger.warn('[IncompleteAnswer] Turn ended without an answer after its last tool call', {
+          logger.warn('[IncompleteAnswer] Turn ended without an answer', {
             questId,
             model: currentModel.id,
             stopReason: actualTokenUsage.stopReason,
@@ -7539,7 +7561,16 @@ export class ChatCompletionProcess {
         // Single stochastic settlement draw, shared by the quest meta, the
         // usage event, and the ledger deduction below so they can never
         // disagree about what was charged.
-        const textCreditsUsed = usdToCreditsStochastic(chargedCost);
+        const chargeWaived =
+          !!summary.deliveredNothing &&
+          adminSettingsEnforceCredits &&
+          (await this.waiveEmptyTurn(logger, {
+            questId: quest.id,
+            model: currentModel.id,
+            costUsd: estimatedCost,
+            stopCause: summary.stop?.cause,
+          }));
+        const textCreditsUsed = chargeWaived ? 0 : usdToCreditsStochastic(chargedCost);
         unrecordedShadowUsage = undefined;
         await recordShadowTokenUsage(
           this.user,
@@ -7876,21 +7907,23 @@ export class ChatCompletionProcess {
               );
             }
 
-            await payer.recordTextUsage(
-              {
-                credits: textCreditsUsed,
-                sessionId: quest.sessionId,
-                questId: quest.id,
-                model: settledLedgerModel.id,
-                ...(cheapLane ? { cheapLane } : {}),
-                inputTokens,
-                outputTokens,
-                apiKeyId: this.turnApiKeyId,
-                cacheReadTokens: cacheReadInputTokens || undefined,
-                cacheWriteTokens: cacheCreationInputTokens || undefined,
-              },
-              reconciledHolder
-            );
+            if (!chargeWaived) {
+              await payer.recordTextUsage(
+                {
+                  credits: textCreditsUsed,
+                  sessionId: quest.sessionId,
+                  questId: quest.id,
+                  model: settledLedgerModel.id,
+                  ...(cheapLane ? { cheapLane } : {}),
+                  inputTokens,
+                  outputTokens,
+                  apiKeyId: this.turnApiKeyId,
+                  cacheReadTokens: cacheReadInputTokens || undefined,
+                  cacheWriteTokens: cacheCreationInputTokens || undefined,
+                },
+                reconciledHolder
+              );
+            }
 
             this.reservedCreditHolder = null;
           } catch (creditError) {
@@ -8326,7 +8359,7 @@ export class ChatCompletionProcess {
           resolveQuestErrorCode(err) === 'insufficient_credits' ||
           err instanceof AiAccessRefusedError)
       ) {
-        await this.settleAbortedReservation(quest, processStartTime, logger, {
+        await this.settleAbortedReservation(quest, processStartTime, logger, turnDeliveredNothing(), {
           stopCause: summary.stop?.cause ?? stopCauseForError(err),
           reasoningEffort: summary.effort,
           ...usageProgress(progress.snapshot()),
@@ -8587,10 +8620,12 @@ export class ChatCompletionProcess {
           diagnostics: quest.turnDiagnostics ?? diagnosticsNow(),
           timing: quest.turnTiming,
           firstVisibleMs: performance?.firstTokenTime,
-          replyChars: (quest.replies?.length ? quest.replies : [quest.reply])
-            .map(slot => visibleReplyText(slot))
-            .join('')
-            .trim().length,
+          replyChars: summary.noReplyText
+            ? 0
+            : (quest.replies?.length ? quest.replies : [quest.reply])
+                .map(slot => visibleReplyText(slot))
+                .join('')
+                .trim().length,
           hasOtherOutput:
             !!quest.images?.length ||
             questGenerationJobs(quest).length > 0 ||
@@ -8703,7 +8738,9 @@ export class ChatCompletionProcess {
     logger: Logger,
     status: 'ok' | 'error' = 'ok',
     toolCredits = 0,
-    requestMeta?: IUsageEventRequestMeta
+    requestMeta?: IUsageEventRequestMeta,
+    /** Decides, from the usages' total cost, whether they are recorded but not charged. */
+    waiveCharge?: (costUsd: number) => Promise<boolean>
   ): Promise<void> {
     const payer = this.reservedPayer;
     if (!payer) throw new Error(`No credit reservation to settle for quest ${quest.id}`);
@@ -8729,6 +8766,9 @@ export class ChatCompletionProcess {
       const chargedUsd = costOn(ledgerModelInfo);
       return { ...usage, ledgerModelInfo, costUsd, credits: usdToCreditsStochastic(chargedUsd) };
     });
+    if (await waiveCharge?.(priced.reduce((sum, usage) => sum + usage.costUsd, 0))) {
+      for (const usage of priced) usage.credits = 0;
+    }
     const textCredits = priced.reduce((sum, usage) => sum + usage.credits, 0);
     const totalCredits = textCredits + toolCredits;
     const { delta, writtenOffCredits } = this.holderSettlement(
@@ -8866,13 +8906,15 @@ export class ChatCompletionProcess {
    * estimate plus the streamed replies, the same for every adapter, so a throwing adapter is billed
    * like one that resolves on abort. Provider counts keep their cache split, priced and recorded as
    * the main settlement does. Tools that already ran (image, audio, ...) bill their reserved charges
-   * (toolCreditsMap) as the main settlement does. Nothing streamed, reported or charged means nothing
-   * billable, and the caller's rollback refunds the whole hold.
+   * (toolCreditsMap) as the main settlement does. A turn that delivered nothing goes through
+   * waiveEmptyTurn, like the main settlement. With no usage at all, only a requested stop after the
+   * provider call started is settled; for any other, the caller's rollback refunds the whole hold.
    */
   private async settleAbortedReservation(
     quest: IChatHistoryItemDocument,
     processStartTime: number,
     logger: Logger,
+    deliveredNothing: boolean,
     ending: Pick<IUsageEventRequestMeta, 'stopCause' | 'reasoningEffort' | 'endedInPhase' | 'charsShown'>
   ): Promise<void> {
     const basis = this.reservationBasis;
@@ -8892,7 +8934,9 @@ export class ChatCompletionProcess {
       streamedChars > 0 ? estimateStreamedOutputTokens(streamedChars, basis.modelInfo.id) : 0
     );
     const toolCredits = this.chargedToolCredits();
-    if (outputTokens === 0 && toolCredits === 0) return;
+    const noUsage = outputTokens === 0 && toolCredits === 0;
+    const stopRequested = !!ending.stopCause && REQUESTED_STOPS.has(ending.stopCause);
+    if (noUsage && !(this.providerCallStarted && stopRequested)) return;
     // Each reported turn ran at its own instants and output streamed past them ran until now; one
     // untimed turn leaves the whole usage at the list rate.
     const turnInstants = reported.turnUsage?.map(turn => turnPricingInstants(turn)) ?? [];
@@ -8935,7 +8979,45 @@ export class ChatCompletionProcess {
       functionCalls: quest.promptMeta?.functionCalls,
       attachedFiles: quest.promptMeta?.context?.attachedFiles,
     });
-    await this.settleReservation(quest, [usage], processStartTime, logger, 'error', toolCredits, requestMeta);
+    await this.settleReservation(
+      quest,
+      [usage],
+      processStartTime,
+      logger,
+      'error',
+      toolCredits,
+      requestMeta,
+      deliveredNothing
+        ? costUsd =>
+            this.waiveEmptyTurn(logger, {
+              questId: quest.id,
+              model: basis.modelInfo.id,
+              costUsd,
+              stopCause: ending.stopCause,
+            })
+        : undefined
+    );
+  }
+
+  /**
+   * Whether a turn that delivered nothing goes uncharged (see claimEmptyTurnWaiver for the limits).
+   * A platform-paid turn debits the user nothing and must keep recording its cost, so it never is.
+   */
+  private async waiveEmptyTurn(
+    logger: Logger,
+    turn: { questId: string; model: string; costUsd: number; stopCause: TurnStopCause | undefined }
+  ): Promise<boolean> {
+    if (!this.reservedPayer || this.reservedPayer.kind === 'platform') return false;
+    const { keys, resolved } = await this.resolveEntitlementKeys();
+    const waived = await claimEmptyTurnWaiver(
+      { user: this.user, hasPaidPlan: resolved && keys.includes(PAID_PLAN_ENTITLEMENT_KEY), costUsd: turn.costUsd },
+      { cache: this.db.caches, logger }
+    );
+    logger.warn(waived ? '[UNCHARGED_TURN] Empty turn not charged' : '[EMPTY_TURN_CHARGED] Empty turn charged', {
+      ...turn,
+      userId: this.user.id,
+    });
+    return waived;
   }
 
   /**
