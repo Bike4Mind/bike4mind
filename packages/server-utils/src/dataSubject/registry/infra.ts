@@ -11,6 +11,14 @@ export const infraHolders = {
     kind: 'noUserData',
     note: 'Exact server-generated UUID Files paths awaiting cleanup; no account or session identifier.',
   },
+  // One rolling document: the open new-account spending event and the accounts already named for it.
+  NewAccountSpendEvent: {
+    kind: 'holder',
+    references: [
+      { path: 'warn.reported.userId', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'page.reported.userId', matchBy: 'userId', action: 'pullFromArray' },
+    ],
+  },
   OrganizationGeneratedObject: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'anonymize' }],
@@ -381,7 +389,7 @@ export const infraHolders = {
   EmailAsset: {
     kind: 'holder',
     references: [{ path: 'uploadedBy', matchBy: 'userId', action: 'anonymize' }],
-    // How the upload authenticated ('session' or 'apiKey'), not a person.
+    // Which kind of client uploaded, not a person.
     unrelatedPaths: ['actor'],
   },
   EmailJob: {

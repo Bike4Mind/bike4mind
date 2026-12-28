@@ -14,6 +14,11 @@ describe('MCP connector scopes', () => {
     for (const scope of MCP_CONNECTOR_FORBIDDEN_SCOPES) expect(isMcpConnectorRequestableScope(scope)).toBe(false);
   });
 
+  it('never lets a connector request the email campaign scope', () => {
+    expect(MCP_CONNECTOR_FORBIDDEN_SCOPES).toContain('email-campaigns:write');
+    expect(isMcpConnectorRequestableScope('email-campaigns:write')).toBe(false);
+  });
+
   it('covers the MCP key preset, the Bob scopes included', () => {
     for (const scope of MCP_API_KEY_SCOPES) expect(isMcpConnectorRequestableScope(scope)).toBe(true);
     expect(isMcpConnectorRequestableScope('bob:read')).toBe(true);

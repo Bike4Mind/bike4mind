@@ -46,6 +46,16 @@ export const adminSignupGrantPendingSchema = z.object({
       credits: z.number(),
     })
     .nullable(),
+  /**
+   * The signup tranche the grant assessment withheld and nobody has released yet, with why. `queued` is false
+   * when the policy could not be read: those accounts are not on the risk review queue. `unlocksAfterPayment`:
+   * a verified payment can release it without an admin.
+   */
+  reviewHold: z
+    .object({ queued: z.boolean(), unlocksAfterPayment: z.boolean(), reasons: z.array(z.string()) })
+    .nullable(),
+  /** Why the assessment paid only part of the signup tranche; null once the grant is fully released. */
+  reducedReasons: z.array(z.string()).nullable(),
   /** A payment unlock waiting for its payment to settle. */
   heldUnlock: z.object({ reason: z.string(), releaseAt: z.string() }).nullable(),
   /** A disputed, refunded or fraud-warned payment: only an admin can release more. */

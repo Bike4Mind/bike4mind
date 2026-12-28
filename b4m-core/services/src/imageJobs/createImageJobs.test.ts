@@ -810,3 +810,84 @@ describe('createImageJobs with a completion run', () => {
     expect(budget.adapters.transact).not.toHaveBeenCalled();
   });
 });
+
+describe('createImageJobs and the free-tier daily cap', () => {
+  const refusal = { message: 'Daily free-tier credit limit reached. Try again tomorrow.', retryAfterSeconds: 3_600 };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(holdCredits).mockImplementation(async params => fakeHold(params));
+  });
+
+  it('refuses a capped user with a 429, holding nothing and creating no job', async () => {
+    const checkDailySpendCap = vi.fn(async () => refusal);
+    const { deps, repository } = makeDeps({ checkDailySpendCap });
+    expect(await run(deps, validRequest, { count: 2 })).toEqual({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      ...refusal,
+    });
+    expect(checkDailySpendCap).toHaveBeenCalledWith({ userId: 'u1', billingOrganizationId: null });
+    expect(holdCredits).not.toHaveBeenCalled();
+    expect(deps.enqueue).not.toHaveBeenCalled();
+    expect(repository.jobs.size).toBe(0);
+  });
+
+  it('checks once per batch, so a batch that starts under the cap is created whole', async () => {
+    const checkDailySpendCap = vi
+      .fn<() => Promise<typeof refusal | undefined>>()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValue(refusal);
+    const { deps } = makeDeps({ checkDailySpendCap });
+    expect(await run(deps, validRequest, { count: 3 })).toMatchObject({ ok: true, createdCount: 3 });
+    expect(checkDailySpendCap).toHaveBeenCalledTimes(1);
+    expect(await run(deps, validRequest)).toMatchObject({ ok: false, code: 'daily_limit_reached' });
+  });
+
+  it('checks the cap against the billed organization', async () => {
+    const checkDailySpendCap = vi.fn(async () => undefined);
+    const { deps } = makeDeps({ checkDailySpendCap });
+    await createImageJobs(
+      { user: { id: 'u1', organizationId: 'org1' }, request: validRequest, count: 1, source: 'api' },
+      deps
+    );
+    expect(checkDailySpendCap).toHaveBeenCalledWith({ userId: 'u1', billingOrganizationId: 'org1' });
+  });
+
+  it('replays an idempotent batch after the cap is reached', async () => {
+    const checkDailySpendCap = vi.fn<() => Promise<typeof refusal | undefined>>(async () => undefined);
+    const { deps } = makeDeps({ checkDailySpendCap });
+    const first = await run(deps, validRequest, { count: 2, idempotencyKey: 'k1' });
+    checkDailySpendCap.mockResolvedValue(refusal);
+    const second = await run(deps, validRequest, { count: 2, idempotencyKey: 'k1' });
+    if (!first.ok || !second.ok) throw new Error('expected both calls to succeed');
+    expect(second.jobs.map(job => job.id)).toEqual(first.jobs.map(job => job.id));
+  });
+
+  it('finishes a partly created batch on retry after the cap is reached', async () => {
+    const checkDailySpendCap = vi.fn<() => Promise<typeof refusal | undefined>>(async () => undefined);
+    const { deps, repository } = makeDeps({ checkDailySpendCap });
+    const createJob = repository.createJob.bind(repository);
+    let calls = 0;
+    const spy = vi.spyOn(repository, 'createJob').mockImplementation(async input => {
+      if (++calls === 2) throw new Error('mongo down');
+      return createJob(input);
+    });
+    await expect(run(deps, validRequest, { count: 2, idempotencyKey: 'k1' })).rejects.toThrow('mongo down');
+    spy.mockImplementation(createJob);
+    checkDailySpendCap.mockResolvedValue(refusal);
+    expect(await run(deps, validRequest, { count: 2, idempotencyKey: 'k1' })).toMatchObject({
+      ok: true,
+      createdCount: 1,
+    });
+    expect(repository.jobs.size).toBe(2);
+  });
+
+  it('does not check the cap while credits are not enforced', async () => {
+    const checkDailySpendCap = vi.fn(async () => refusal);
+    const { deps } = makeDeps({ checkDailySpendCap, getSettings: async () => ({ enforceCredits: false }) });
+    expect(await run(deps, validRequest)).toMatchObject({ ok: true });
+    expect(checkDailySpendCap).not.toHaveBeenCalled();
+  });
+});

@@ -54,7 +54,12 @@ const candidate = (id: string, over: Partial<UserSignupLinkCandidate> = {}): Use
   ...over,
 });
 
-const spent = (totalCredits: number): IUserSpendProfile => ({ firstSpendAt: SIGNUP, totalCredits, byModel: [] });
+const spent = (totalCredits: number): IUserSpendProfile => ({
+  firstSpendAt: SIGNUP,
+  lastSpendAt: SIGNUP,
+  totalCredits,
+  byModel: [],
+});
 
 function makeDeps(over: Partial<LinkRuleFactsDeps> = {}): LinkRuleFactsDeps {
   return {

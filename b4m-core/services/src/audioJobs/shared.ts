@@ -10,9 +10,10 @@ import {
 import { mp3DurationSeconds } from '@bike4mind/utils/musicProviders';
 import { ProviderOutputTooLargeError, type ProviderOutput } from '@bike4mind/utils/generationProviders';
 import { checkCallerSpend } from '../generationJobs/createJob';
+import type { DailyLimitReached } from '../generationJobs/dailySpendCap';
 import { FALLBACK_SAVE_BUDGET_MS, storeGeneratedOutput } from '../generationJobs/storeOutput';
 import type { GenerationJobStepContext, StepResult } from '../generationJobs/types';
-import type { AudioJobDeps, CreateAudioJobInput, CreateAudioJobResult, CreateSpeechJobDeps } from './types';
+import type { AudioJobDeps, CreateSpeechJobDeps } from './types';
 
 export type AudioJobKind = 'speech' | 'sound_effect';
 type AudioJob = IGenerationJobDocumentOf<AudioJobKind>;
@@ -179,20 +180,6 @@ export const unreachableStep = (
   deps.logger.error(`${job.kind}_job_unexpected_step`, { jobId: job.id, state: job.state, step });
   return failStep('provider_error', `${job.kind} jobs finish in submit; ${step} is never reached`);
 };
-
-type DailyLimitReached = Extract<CreateAudioJobResult<never>, { code: 'daily_limit_reached' }>;
-
-/** The free-tier daily cap, checked before the hold; it counts credits, so it applies only while they are enforced. */
-export async function dailyLimitRefusal(
-  user: CreateAudioJobInput['user'],
-  enforceCredits: boolean,
-  deps: Pick<CreateSpeechJobDeps, 'checkDailySpendCap'>
-): Promise<DailyLimitReached | undefined> {
-  if (!enforceCredits || !deps.checkDailySpendCap) return undefined;
-  const refusal = await deps.checkDailySpendCap({ userId: user.id, billingOrganizationId: user.organizationId });
-  if (!refusal) return undefined;
-  return { ok: false, status: 429, code: 'daily_limit_reached', ...refusal };
-}
 
 /**
  * The caller's own spend check (checkCallerSpend). Refuses as a daily limit, not insufficient_credits, because the

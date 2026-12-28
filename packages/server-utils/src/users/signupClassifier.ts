@@ -1,4 +1,5 @@
 import { emailDomain } from '../app/utils/signupAnomaly';
+import { patternPrefixes } from '../security/usernamePattern';
 import {
   type DomainSignupSignal,
   type SignupSignal,
@@ -90,6 +91,7 @@ export const MAJOR_WEBMAIL_DOMAINS: ReadonlySet<string> = new Set([
 export type SignupCandidate = {
   id: string;
   email: string | null;
+  username?: string | null;
   createdAt: Date;
   lastActiveAt?: Date | null;
   signupMeta?: { ip?: string | null; isDatacenter?: boolean | null; wafBotSignal?: boolean | null } | null;
@@ -100,7 +102,7 @@ export type SignupCandidate = {
 };
 
 type CohortMember = Pick<SignupCandidate, 'id' | 'email' | 'createdAt'>;
-type ClusterMember = Pick<SignupCandidate, 'id' | 'email' | 'createdAt' | 'signupMeta'>;
+type ClusterMember = Pick<SignupCandidate, 'id' | 'email' | 'createdAt' | 'signupMeta' | 'username'>;
 
 const addSignal = <T extends SignupSignal>(signals: Map<string, Set<T>>, id: string, signal: T) => {
   const set = signals.get(id) ?? new Set();
@@ -209,16 +211,19 @@ export function networkPrefix(ip: string | null | undefined): string | null {
 }
 
 /**
- * Network and inbox signals for a cohort of signups, keyed by account id. Both apply to webmail too:
- * a farm on Gmail shares a network range or rotates dots and plus-tags on one inbox. Weak signals.
+ * Network, inbox and username signals for a cohort of signups, keyed by account id. All apply to
+ * webmail too: a farm on Gmail shares a network range, rotates dots and plus-tags on one inbox, or
+ * cuts usernames from one template. Weak signals.
  */
 export function classifySignupClusters(users: ClusterMember[]): Map<string, Set<SignupSignal>> {
   const byNetwork = new Map<string, ClusterMember[]>();
   const byMailbox = new Map<string, ClusterMember[]>();
+  const byUsernamePrefix = new Map<string, ClusterMember[]>();
   for (const user of users) {
     const network = networkPrefix(user.signupMeta?.ip);
     if (network) pushTo(byNetwork, network, user);
     if (user.email) pushTo(byMailbox, deliveryMailbox(user.email), user);
+    for (const prefix of user.username ? patternPrefixes(user.username) : []) pushTo(byUsernamePrefix, prefix, user);
   }
   const signals = new Map<string, Set<SignupSignal>>();
   for (const members of byNetwork.values()) {
@@ -229,6 +234,12 @@ export function classifySignupClusters(users: ClusterMember[]): Map<string, Set<
   }
   for (const members of byMailbox.values()) {
     if (members.length > 1) members.forEach(member => addSignal(signals, member.id, 'aliasedEmail'));
+  }
+  for (const members of byUsernamePrefix.values()) {
+    members.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    for (const id of membersOfDenseWindows(members, PATTERN_WINDOW_MS, PATTERN_MIN_ACCOUNTS)) {
+      addSignal(signals, id, 'patternedUsername');
+    }
   }
   return signals;
 }
@@ -302,8 +313,9 @@ export function classifySignups(
 export type SignupVerdict = 'suspected' | 'legit' | 'unclassified';
 
 /**
- * An account's verdict from its signals. The analytics rollup and the users list's verdict filter both
- * decide here, so they can never disagree. Unclassified is never folded into legit.
+ * An account's verdict from its signals. The signup chart, the Users table's Verdict column, the account
+ * page and the verdict eval all decide here. Unclassified is never folded into legit. The analytics rollup
+ * and the users list's verdict filter use a different rule, `realSignupVerdictOf`.
  */
 export function signupVerdictOf(signals: readonly SignupSignal[], createdAt: Date, now: Date): SignupVerdict {
   if (isSuspectedSignup(signals)) return 'suspected';

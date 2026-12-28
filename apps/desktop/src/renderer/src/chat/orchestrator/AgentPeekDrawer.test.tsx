@@ -430,6 +430,77 @@ describe('AgentPeekDrawer', () => {
     expect(stop).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the turn line while the agent works, and drops it when the turn ends', async () => {
+    const reply = { role: 'assistant' as const, content: '' };
+    chat.getSession.mockResolvedValue({
+      ...sessionWithMessages({ role: 'user', content: 'go' }, reply),
+      replyInFlight: { messageId: 'm1', startedAt: Date.now() },
+    });
+    await renderDrawer(agentFixture('a1', 'working'));
+    expect(el('chat-thread').contains(el('chat-turn-status'))).toBe(true);
+    expect(el('chat-turn-status-text').textContent).toContain('Thinking...');
+    chat.getSession.mockResolvedValue(
+      sessionWithMessages({ role: 'user', content: 'go' }, { ...reply, content: 'done' })
+    );
+    await renderDrawer(agentFixture('a1', 'done'));
+    expect(query('chat-turn-status')).toBeNull();
+  });
+
+  it('does not carry a running turn over to the next agent when its session cannot be read', async () => {
+    chat.getSession.mockResolvedValue({
+      ...sessionWithMessages({ role: 'user', content: 'go' }, { content: '' }),
+      replyInFlight: { messageId: 'm1', startedAt: Date.now() },
+    });
+    await renderDrawer(agentFixture('a1', 'working'));
+    expect(query('chat-turn-status')).not.toBeNull();
+    chat.getSession.mockRejectedValue(new Error('disk gone'));
+    await renderDrawer(agentFixture('a2', 'done'));
+    expect(query('chat-turn-status')).toBeNull();
+    expect(el('orchestrator-peek-send-btn').dataset.composerAction).toBe('send');
+  });
+
+  it('stops a working agent from the empty reply box button only, never from Enter or Escape', async () => {
+    await renderDrawer(agentFixture('a1', 'working'));
+    const button = el('orchestrator-peek-send-btn') as HTMLButtonElement;
+    expect(button.dataset.composerAction).toBe('stop');
+    expect(button.getAttribute('aria-label')).toBe('Stop generating');
+    await pressEnter();
+    await act(async () => {
+      input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(actions.stop).not.toHaveBeenCalled();
+    await act(async () => button.click());
+    expect(actions.stop).toHaveBeenCalledExactlyOnceWith('a1');
+
+    await renderDrawer(agentFixture('a1', 'done'));
+    expect(button.dataset.composerAction).toBe('send');
+    expect(button.disabled).toBe(true);
+  });
+
+  it('does not stop the agent on the second click of a double-click on Queue', async () => {
+    await renderDrawer(agentFixture('a1', 'working'));
+    await typeAndSend('hello');
+    const button = el('orchestrator-peek-send-btn');
+    expect(button.dataset.composerAction).toBe('stop');
+    await act(async () => {
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    });
+    expect(actions.stop).not.toHaveBeenCalled();
+  });
+
+  it('offers Queue, not Stop, while a file uploads and once it is attached', async () => {
+    let finishUpload!: (result: AttachmentUploadResult) => void;
+    chat.pickAttachments.mockReturnValueOnce(new Promise(resolve => (finishUpload = resolve)));
+    await renderDrawer(agentFixture('a1', 'working'));
+    await pickFile();
+    const button = el('orchestrator-peek-send-btn') as HTMLButtonElement;
+    expect(button.dataset.composerAction).toBe('queue');
+    expect(button.disabled).toBe(true);
+    await act(async () => finishUpload({ attachments: [attachment], rejected: [], failed: [] }));
+    expect(button.dataset.composerAction).toBe('queue');
+    expect(button.disabled).toBe(false);
+  });
+
   it('sends once when Enter is pressed twice before the first send settles', async () => {
     let finish: (value: unknown) => void = () => {};
     chat.sendMessage.mockReturnValue(new Promise(resolve => (finish = resolve)));
@@ -677,7 +748,7 @@ describe('AgentPeekDrawer', () => {
     await renderDrawer(agentFixture('a1'));
     const row = el('orchestrator-peek-action-row');
     expect(row.firstElementChild).toBe(el('orchestrator-peek-actions'));
-    expect(row.lastElementChild).toBe(el('orchestrator-peek-send-btn'));
+    expect(row.lastElementChild?.contains(el('orchestrator-peek-send-btn'))).toBe(true);
     const rowStyle = getComputedStyle(row);
     expect(rowStyle.display).toBe('flex');
     expect(rowStyle.justifyContent).toBe('space-between');

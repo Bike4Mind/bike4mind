@@ -34,10 +34,10 @@ const handler = adminApi({
   assertParseableDate('startDate', startDate);
   assertParseableDate('endDate', endDate);
 
-  // A key sees recipients masked (campaignRedaction), so it may not search by address either.
+  // An agent sees recipients masked (campaignRedaction), so it may not search by address either.
   const forAgent = campaignSenderOf(req).actor !== 'session';
   if (forAgent && search) {
-    throw new ForbiddenError('An API key cannot search a campaign by recipient address.');
+    throw new ForbiddenError('An agent cannot search a campaign by recipient address.');
   }
 
   const job = await emailJobRepository.findById(id);

@@ -398,6 +398,7 @@ describe('ChatCompletionProcess', () => {
     (service as any).statusManager = {
       sendStatusUpdate: vi.fn(),
       setLiveToolSteps: vi.fn(),
+      setTurnProgress: vi.fn(),
       deliverySnapshot: vi.fn(),
     };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
@@ -12748,7 +12749,12 @@ describe('ChatCompletionProcess', () => {
           loadAdminSettingsAsync: () => Promise<Record<string, string>>;
           fabFilesToMessages: () => Promise<unknown>;
         };
-        internals.statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn(), deliverySnapshot: vi.fn() };
+        internals.statusManager = {
+          sendStatusUpdate: vi.fn(),
+          setLiveToolSteps: vi.fn(),
+          setTurnProgress: vi.fn(),
+          deliverySnapshot: vi.fn(),
+        };
         vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
         vi.spyOn(internals, 'buildOptimizedFeatures').mockResolvedValue(undefined);
         vi.spyOn(internals, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -15509,6 +15515,53 @@ describe('ChatCompletionProcess', () => {
       );
     });
 
+    it('retries a dead stream when the user asks, and ignores a request made while it was still alive', async () => {
+      setupStreamIdleTimeoutMocks();
+      const start = Date.now();
+      const elapsed = () => Date.now() - start;
+      const askedEarly = new Date(start + 1);
+      const askedWhenDead = new Date(start + 2);
+      mockDb.quests.findByIdWithStatus.mockImplementation(async () => ({
+        id: 'quest1',
+        status: 'running',
+        retryRequestedAt: elapsed() > 75_000 ? askedWhenDead : elapsed() > 20_000 ? askedEarly : undefined,
+      }));
+
+      let gaveUpAfterMs = 0;
+      const complete = vi
+        .fn()
+        .mockImplementationOnce(async (_model: unknown, _messages: unknown, opts: ICompletionOptions) => {
+          opts._internal?.turnTelemetry?.onStreamEvent?.('bytes');
+          await new Promise<void>(resolve =>
+            opts._internal?.giveUpOnStreamSignal?.addEventListener('abort', () => resolve())
+          );
+          gaveUpAfterMs = elapsed();
+          throw new Error('Anthropic API stream timeout - no response received within 75 seconds.');
+        })
+        .mockImplementationOnce(
+          async (_model: unknown, _messages: unknown, _opts: unknown, cb: (chunks: string[]) => Promise<void>) => {
+            await cb(['Hello again']);
+          }
+        );
+      mockedGetLlmByModel.mockReturnValue({
+        complete,
+        getModelInfo: vi.fn().mockResolvedValue([]),
+        currentModel: ChatModels.GPT4,
+      });
+
+      const body = { ...startQuestParams, tools: [], projectId: undefined, organizationId: undefined };
+      const turn = service.process({ body, logger: mockLogger });
+      await vi.advanceTimersByTimeAsync(90_000);
+      await turn;
+
+      expect(gaveUpAfterMs).toBeGreaterThan(75_000);
+      expect(gaveUpAfterMs).toBeLessThan(80_000);
+      expect(complete).toHaveBeenCalledTimes(2);
+      expect(mockDb.quests.update).toHaveBeenCalledWith(
+        expect.objectContaining({ replies: ['Hello again'], status: 'done', type: 'message' })
+      );
+    });
+
     it('shows a slow status, never busy, even for the old idle text that matches the overload check', async () => {
       setupStreamIdleTimeoutMocks();
       // A backend deployed before the typed errors still says "may be overloaded", which the real
@@ -16743,6 +16796,7 @@ describe('prompt moderation', () => {
     (service as any).statusManager = {
       sendStatusUpdate: vi.fn(),
       setLiveToolSteps: vi.fn(),
+      setTurnProgress: vi.fn(),
       deliverySnapshot: vi.fn(),
     };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);

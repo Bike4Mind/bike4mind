@@ -283,6 +283,20 @@ describe('EmailJob computedVariables bounds', () => {
 });
 
 describe('EmailJobRepository claim revision precondition', () => {
+  it('checks a manual test without modifying the campaign version or allowing an active campaign', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    expect(await emailJobRepository.findSendable(job.id, new Date(job.updatedAt.getTime() - 1))).toBeNull();
+    expect(await emailJobRepository.findSendable(job.id, job.updatedAt)).toMatchObject({
+      status: EmailJobStatus.DRAFT,
+      updatedAt: job.updatedAt,
+      __v: 0,
+    });
+    expect(await EmailJob.findById(job.id).lean()).toMatchObject({ updatedAt: job.updatedAt, __v: 0 });
+
+    await emailJobRepository.claimForSending(job.id);
+    expect(await emailJobRepository.findSendable(job.id)).toBeNull();
+  });
+
   it('claims for sending only while the job is unchanged since it was read', async () => {
     const job = await createJob(EmailJobStatus.DRAFT);
     const readAt = job.updatedAt;

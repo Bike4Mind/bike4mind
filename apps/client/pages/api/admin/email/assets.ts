@@ -9,6 +9,7 @@ import {
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { emailAssetRepository, type IEmailAsset } from '@bike4mind/database/models/infra/email/EmailAssetModel';
+import { campaignSenderOf } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 import { emailAssetPublicUrl } from '@bike4mind/server-utils/utils/emailAssetUrl';
 import { EMAIL_IMAGE_WARN_BYTES, isEmailImageMime } from '@server/email/emailAssetImage';
 import {
@@ -132,7 +133,7 @@ const handler = adminApi({
         declaredMime: declared,
         product,
         originalName,
-        actor: 'session',
+        actor: campaignSenderOf(req).actor,
       });
       if (!result.ok) return res.status(result.status).json({ error: result.error });
       return res.status(200).json(emailAssetResponse(result.asset, result.deduped));

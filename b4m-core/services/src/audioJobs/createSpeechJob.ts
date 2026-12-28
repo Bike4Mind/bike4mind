@@ -17,7 +17,8 @@ import {
   persistAndEnqueueJob,
   resolveJobOwner,
 } from '../generationJobs/createJob';
-import { callerSpendRefusal, dailyLimitRefusal, fullFilesQuota } from './shared';
+import { dailyLimitRefusal } from '../generationJobs/dailySpendCap';
+import { callerSpendRefusal, fullFilesQuota } from './shared';
 import {
   AUDIO_JOB_MAX_WALL_CLOCK_MS,
   type CreateSpeechJobDeps,

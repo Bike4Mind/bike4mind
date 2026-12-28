@@ -101,6 +101,17 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'Hosted CloudWatch account census on monitored stages; no local notification destination is configured.',
     ['cloudwatch:PutMetricData', 'cloudwatch:namespace', 'import:@aws-sdk/client-cloudwatch']
   ),
+  hostedOnly(
+    'eventRule:infra/dlqAlarms.ts:RefusedRequestRecheckSchedule',
+    'c21780621710d7a9d5b7e8820f171a8b54742ec80d9029cd1410fa5cc24791c7',
+    'Rechecks CloudWatch alarms that exist only on hosted monitored stages.',
+    [
+      'cloudwatch:DescribeAlarms',
+      'cloudwatch:GetInsightRuleReport',
+      'lambda:ListEventSourceMappings',
+      'ssm:GetParameter',
+    ]
+  ),
   broker(
     'queue:infra/lakeDigestDeadLetter.ts:lakeDigestDlq',
     '46f4fac913862c8bd273c2dd057a0be87ce43ffaa7b65fe3d03bac411b998e56'
@@ -980,6 +991,10 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     '140899e5b0b073d0e57b8353215bab0e047fd5458b964a2a5d759174d3383008'
   ),
   broker(
+    'queue:infra/torExitRefreshDeadLetter.ts:torExitRefreshDlq',
+    '15e3e88780125bb814a129b2570c6a5f1b4877abd53d26bb7fe2582213517381'
+  ),
+  broker(
     'queue:infra/spendMonitorDeadLetter.ts:spendMonitorDlq',
     'b6f7ca530bcea6691fd948bea6ca89c12ace90abbba2631120a48fbac98ec9b1'
   ),
@@ -1237,6 +1252,9 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'f0ef26dc174828ff47549512fda2780a4941250bf877423afb5a9abfd4c5b3a0',
     ['cloudwatch:PutMetricData']
   ),
+  gap('schedule:infra/cron.ts:torExitRefresh', 'e3c0769083bd1abcfe31d641e809db3a1a4262b11015af797e37a93d3118ae50', [
+    'cloudwatch:PutMetricData',
+  ]),
   // Works the holds the refresh above makes possible (rule, then the advisory assessment), so it ports with it.
   gap(
     'schedule:infra/cron.ts:signupDomainHoldTriage',
@@ -1464,7 +1482,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'snsSubscription:infra/dlqAlarms.ts:DlqAlarmTopic',
-    '49b3ed0ad40c1ed6c5207c65be19903caf550b866872648be5459a20208a41c3',
+    '1b68fc3adaac5d85e5bf5d99df2dead8f1d78c5191e8bf90a0889273dab730df',
     [
       'cloudwatch:DescribeAlarms',
       'cloudwatch:GetInsightRuleReport',

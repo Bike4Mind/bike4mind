@@ -4,6 +4,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from '@shared/attention';
 import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
 import type { SpawnLocation } from '@shared/spawnLocation';
+import type { LocalContextSetting } from '@shared/localContextSetting';
 import type { AccountSelection } from '@shared/account';
 import type { BobComparisonChangedEvent, BobRunChangedEvent } from '@shared/bob';
 import type { SlackConnectorState } from '@shared/connectors';
@@ -465,6 +466,11 @@ const api: DesktopApi = {
     getLocalContext: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetLocalContext),
     setLocalContext: setting => ipcRenderer.invoke(IPC_CHANNELS.chatSetLocalContext, setting),
     getLocalContextFit: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetLocalContextFit),
+    onLocalContextChanged: listener => {
+      const handler = (_event: unknown, setting: LocalContextSetting) => listener(setting);
+      ipcRenderer.on(IPC_CHANNELS.chatLocalContextChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.chatLocalContextChanged, handler);
+    },
     getLocalImageEndpoint: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetLocalImageEndpoint),
     setLocalImageEndpoint: (endpoint: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSetLocalImageEndpoint, endpoint),
     getSpawnLocation: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetSpawnLocation),

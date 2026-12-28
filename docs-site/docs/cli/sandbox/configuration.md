@@ -214,7 +214,7 @@ The CLI picks the runtime from the operating system at startup: Seatbelt on macO
 
 - `platform.macos.runtime` accepts only `"seatbelt"`, and `platform.linux.runtime` only `"bubblewrap"`.
 - `platform.macos.profileTemplate` defaults to `"default"`. The runtime does not read it; the profile is generated from the settings above.
-- `platform.linux.seccompProfile` is optional, has no default and applies only on Linux. When set, the CLI passes its value to Bubblewrap's `--seccomp` option when it wraps a command. A project or local layer cannot set `platform`.
+- `platform.linux.seccompProfile` is optional, has no default and applies only on Linux. Set it to the path of a compiled seccomp (cBPF) program file. When set, the CLI opens the file and hands it to Bubblewrap's `--seccomp` option as a file descriptor when it wraps a command. If the file cannot be opened or is not a regular file, the command is not run and the CLI reports an error. A project or local layer cannot set `platform`.
 
 On Windows and other platforms there is no runtime, so `platform` has no effect. If the sandbox is enabled but the runtime binary is not on your `PATH`, the CLI prints a warning at startup.
 

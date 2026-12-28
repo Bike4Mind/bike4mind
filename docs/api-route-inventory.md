@@ -93,6 +93,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/analytics/activation` | GET | jwt | - | GET: `support:read` | no | - | 1: `components/admin/Analytics/useActivationFunnel.ts` |
 | `/api/admin/analytics/by-country` | GET | jwt | - | GET: `support:read` or `analytics:read` | no | - | 1: `components/admin/Analytics/useAnalyticsByCountry.ts` |
 | `/api/admin/analytics/cohorts` | GET | jwt | - | GET: `support:read` | no | - | 1: `components/admin/Analytics/useAnalyticsCohorts.ts` |
+| `/api/admin/analytics/explore` | GET | jwt | - | GET: `support:read` | no | - | 1: `components/admin/Analytics/useAnalyticsExplore.ts` |
 | `/api/admin/analytics/feature-adoption` | GET | jwt | - | GET: `support:read` | no | - | 1: `components/admin/EventMetrics/AdoptionView.tsx` |
 | `/api/admin/analytics/feature-adoption/operations` | GET | jwt | - | GET: `support:read` | no | - | 1: `components/admin/EventMetrics/AdoptionReceipts.tsx` |
 | `/api/admin/analytics/feature-releases` | POST | jwt | - | POST: `settings:manage` | no | - | 1: `components/admin/EventMetrics/AdoptionReleases.tsx` |
@@ -514,6 +515,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/users/tags` | GET | jwt | - | GET: `support:read` or `settings:manage` | no | - | 1: `hooks/data/adminModels.ts` |
 | `/api/admin/voice-agents` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/VoiceSettingsTab.tsx` |
 | `/api/admin/voice-agents/[id]` | GET, PATCH, DELETE | jwt+key | `admin:*` | GET: `settings:manage`; PATCH: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `components/admin/VoiceSettingsTab.tsx` |
+| `/api/admin/voice-agents/voices` | GET | jwt | - | GET: `support:read` | no | - | 1: `hooks/data/elevenLabsVoices.ts` |
 | `/api/admin/voice-realtime/agent-voices` | GET | jwt | - | GET: `settings:manage` | no | - | 1: `components/admin/RealtimeVoicesSetting.tsx` |
 | `/api/admin/webhook-logs` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
 | `/api/admin/webhook-logs/[deliveryId]` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
@@ -906,6 +908,8 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/explore` | GET | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
+| `/api/explore/audience` | POST | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
+| `/api/explore/public` | GET | handler | - | - | no | - | 1: `hooks/data/explore.ts` |
 
 ### external-image
 
@@ -972,6 +976,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/files/getFabFileNameById` | GET | jwt+key | `files:read` | - | no | - | 1: `utils/filesAPICalls.ts` |
 | `/api/files/presigned-url` | GET | jwt+key | `files:read` | - | no | - | 3: `hooks/data/fabFileMutations.ts`, `hooks/data/fabFileQueries.ts`, `utils/filesAPICalls.ts` |
 | `/api/files/reprocess` | POST | jwt+key | `files:write` | - | no | - | 2: `hooks/data/dataLakes.ts`, `hooks/data/fabFileMutations.ts` |
+| `/api/files/retry-vectorize` | POST | jwt | `files:write` | - | no | - | 1: `hooks/data/useRetryVectorize.ts` |
 | `/api/files/search` | GET | jwt+key | `files:read` | - | no | - | 1: `hooks/data/fabFileSearch.ts` |
 | `/api/files/tags` | GET, POST | jwt+key | `files:read`, `files:write` | - | no | - | 1: `hooks/data/tag.ts` |
 | `/api/files/tags/[id]` | PUT, DELETE | jwt+key | `files:write` | - | no | - | 1: `hooks/data/tag.ts` |
@@ -1158,7 +1163,7 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/mcp` | POST | handler, jwt+key | `agents:read`, `ai:chat`, `ai:generate`, `artifacts:publish`, `bob:read`, `bob:run`, `datalake:query`, `datalake:read`, `datalake:write`, `files:read`, `files:write`, `functions:author`, `functions:invoke`, `me:read`, `notebooks:read`, `notebooks:write`, `projects:read`, `projects:write`, `skills:write` | - | no | - | 0 |
+| `/api/mcp` | POST | handler, jwt+key | `agents:read`, `ai:chat`, `ai:generate`, `artifacts:publish`, `bob:read`, `bob:run`, `datalake:query`, `datalake:read`, `datalake:write`, `email-campaigns:write`, `files:read`, `files:write`, `functions:author`, `functions:invoke`, `me:read`, `notebooks:read`, `notebooks:write`, `projects:read`, `projects:write`, `skills:write` | - | no | - | 0 |
 | `/api/mcp/confirm` | POST | jwt | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
 | `/api/mcp/delete-attachment` | POST | jwt+key | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
 | `/api/mcp/download-attachment` | POST | jwt+key | - | - | no | - | 1: `components/Session/PromptReplies.tsx` |
@@ -1475,6 +1480,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/publish/artifacts/[id]/report` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/event` | POST | optional | - | - | no | - | 0 |
 | `/api/publish/fabfile` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |
+| `/api/publish/feed/[...path]` | GET | handler | - | - | no | - | 0 |
 | `/api/publish/gate/owner` | POST | optional | - | - | no | - | 0 |
 | `/api/publish/gate/passphrase` | POST | handler | - | - | no | - | 0 |
 | `/api/publish/policy` | GET | jwt | - | - | no | - | 1: `components/common/PublishShareModal.tsx` |
@@ -1588,6 +1594,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/sessions/[id]/chat/[messageId]` | GET, PUT, DELETE | jwt+key | GET: `notebooks:read`, `notebooks:write`; PUT, DELETE: `notebooks:write` | - | yes | `/api/v1/sessions/[id]/messages/[messageId]` | 1: `utils/sessionsAPICalls.ts` |
 | `/api/sessions/[id]/chat/[messageId]/fork` | POST | jwt+key | - | - | no | - | 1: `hooks/data/sessions.ts` |
 | `/api/sessions/[id]/chat/[messageId]/snip` | POST | jwt+key | - | - | no | - | 1: `hooks/data/sessions.ts` |
+| `/api/sessions/[id]/chat/retry-stalled` | POST | jwt | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 | `/api/sessions/[id]/chat/stop-reply` | POST | jwt+key | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 | `/api/sessions/[id]/clone` | POST | jwt+key | `notebooks:write` | - | yes | `/api/v1/sessions/[id]/clone` | 1: `utils/sessionsAPICalls.ts` |
 | `/api/sessions/[id]/correction-pairs` | GET | jwt | - | - | no | - | 0 |
@@ -1894,6 +1901,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/users/me/data-export/[jobId]` | GET | jwt | - | - | no | - | 1: `hooks/data/user.ts` |
 | `/api/users/me/sessions` | GET, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/user.ts` |
 | `/api/users/me/sessions/revoke-others` | POST | jwt+key | - | - | no | - | 1: `hooks/data/user.ts` |
+| `/api/users/me/signup-grant-hold` | GET | jwt | - | - | no | - | 1: `hooks/data/signupGrantHold.ts` |
 | `/api/users/me/storage-breakdown` | GET | jwt | - | - | no | - | 1: `hooks/data/storageBreakdown.ts` |
 | `/api/users/report` | POST | jwt+key | `admin:*` | - | no | - | 0 |
 | `/api/users/signup-grant-eligibility` | POST | jwt | - | - | no | - | 0 |

@@ -1883,6 +1883,18 @@ export class AnthropicBackend implements ICompletionBackend {
                 }, timeoutMs);
               };
 
+              // The caller found the stream dead before the timer was due. `keepalive` stays false:
+              // the model was not still generating, so a same-model retry is worth it.
+              const giveUpOnStream = () => {
+                isIdleTimeout = true;
+                idleTimeoutMsForError = Math.round((Date.now() - lastEventAt) / 1000) * 1000;
+                idleTimeoutKind = eventCount === 0 ? 'first_event' : 'stream_idle';
+                idleTimeoutKeepalive = false;
+                (stream as { controller?: AbortController }).controller?.abort?.();
+              };
+              const giveUpSignal = options._internal?.giveUpOnStreamSignal;
+              giveUpSignal?.addEventListener('abort', giveUpOnStream, { once: true });
+
               // Start initial timeout. Raw body bytes also count as activity, so the keepalive pings
               // a silently thinking model sends hold the timer off, up to the silence ceiling.
               resetIdleTimer();
@@ -2132,6 +2144,7 @@ export class AnthropicBackend implements ICompletionBackend {
                 // first: a chunk the body pipe already read could otherwise re-arm it.
                 onStreamBytes = () => {};
                 if (idleTimer) clearTimeout(idleTimer);
+                giveUpSignal?.removeEventListener('abort', giveUpOnStream);
                 modelDoneAt = Date.now();
               }
 

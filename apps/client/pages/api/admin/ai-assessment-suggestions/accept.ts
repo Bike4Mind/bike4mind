@@ -46,7 +46,8 @@ const SURFACE_LABEL = {
 
 /**
  * Accepts an abuse assessment on a user queue (Risk review, Held signup grants). Accepting there means
- * leaving the account as it is, so this records the agreement and changes nothing on the account;
+ * leaving the account as it is, so this records the agreement. On Risk review it also makes the review the
+ * admin's own, so a payment no longer opens AI access during a signup grant hold (services accountState.ts);
  * approving or releasing against the assessment goes through those queues' own audited endpoints.
  */
 const handler = adminApi({
@@ -85,6 +86,7 @@ const handler = adminApi({
           overrideCostly: false,
         });
         if (!decided) throw new ConflictError('This suggestion was already reviewed');
+        if (surface === 'signupRiskReview') await userRepository.clearRiskReviewCause(userId);
         await recordAdminActionFromRequest(req, {
           action: 'security.ai_assessment.accepted',
           target: await userAuditTarget(userId),

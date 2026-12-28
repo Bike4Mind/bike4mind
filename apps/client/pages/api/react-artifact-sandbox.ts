@@ -7,6 +7,7 @@ import {
   LUCIDE_WRAPPER_FN,
 } from '@bike4mind/server-utils/app/utils/reactArtifactDeps';
 import { IMPORT_SCANNER_FACTORY_SRC } from '@client/app/utils/importStatements';
+import { connectionAllowlistFromCsp } from '@server/artifacts/connectionAllowlist';
 import { buildSandboxAssetOrigins } from '@server/artifacts/sandboxAssetOrigins';
 import { ARTIFACT_MODULE_RUNTIME_FACTORY_SRC } from '@bike4mind/server-utils/app/utils/reactArtifactModules';
 
@@ -25,7 +26,8 @@ import { ARTIFACT_MODULE_RUNTIME_FACTORY_SRC } from '@bike4mind/server-utils/app
  * an authoritative `Content-Security-Policy` RESPONSE HEADER that includes `'unsafe-eval'`
  * - scoped to this one route. The app-origin CSP (`proxy.ts`) is never touched and keeps
  * NO `'unsafe-eval'` in prod, so a future app-CSP hardening pass cannot silently break
- * artifacts again. `connect-src 'none'` blocks exfiltration from inside the sandbox.
+ * artifacts again. `connect-src 'none'` and the `Connection-Allowlist` header limit
+ * where the sandbox can connect.
  *
  * The iframe runs `sandbox="allow-scripts"` WITHOUT `allow-same-origin`, so the eval'd
  * artifact code executes in an OPAQUE origin and cannot read app cookies/localStorage/
@@ -436,7 +438,9 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
   }
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Content-Security-Policy', buildReactSandboxCsp(req));
+  const csp = buildReactSandboxCsp(req);
+  res.setHeader('Content-Security-Policy', csp);
+  res.setHeader('Connection-Allowlist', connectionAllowlistFromCsp(csp));
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('X-Content-Type-Options', 'nosniff');

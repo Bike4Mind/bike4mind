@@ -213,9 +213,9 @@ b4m mcp enable <name>
 b4m mcp disable <name>
 ```
 
-- `b4m mcp list` prints each server with **Enabled** or **Disabled**, its command, and its env variable names. It lists your user config's servers; in a trusted folder, the project servers you approved and the project servers set to `"enabled": false`; and the servers from `--mcp-config` when you pass it. An HTTP server shows `(internal)` as its command.
+- `b4m mcp list` prints each server with **Enabled** or **Disabled**, its command (or its URL, for an HTTP server), and its env variable names. It lists your user config's servers; in a trusted folder, the project servers you approved and the project servers set to `"enabled": false`; and the servers from `--mcp-config` when you pass it.
 - `b4m mcp add` needs the `--` separator between the name and the command. The name may contain only letters, digits, dashes and underscores, and must not already be in the list `b4m mcp list` shows. The server is saved to `~/.bike4mind/config.json` with an empty `env` and is available the next time you start the CLI. To add env variables, edit the file.
-- `b4m mcp remove` edits only the servers saved in `~/.bike4mind/config.json`. It does not remove a server that comes from a project file or from `--mcp-config`; to remove one of those, edit the file it comes from.
+- `b4m mcp remove` removes only servers saved in `~/.bike4mind/config.json`. For a server from a project file or from `--mcp-config`, it refuses and tells you where the server comes from; to remove one of those, edit that file. If you remove a saved server and another source defines the same name, the command tells you that definition remains.
 - `b4m mcp enable` and `b4m mcp disable` change only servers saved in `~/.bike4mind/config.json`. For a server from a project file or from `--mcp-config`, they refuse and tell you to change it in that file.
 
 ```bash

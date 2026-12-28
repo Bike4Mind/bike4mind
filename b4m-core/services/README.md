@@ -79,6 +79,10 @@ server integration, receives the persisted user. Without it, only persisted sign
 datacenter metadata is known; other observations remain unknown, never clean.
 An invalid policy or missing required observation releases zero initial credits.
 
+While an evaluated `review` band withholds the signup tranche, every later release waits
+for it, the activity drip and payment unlocks included. A payment unlock stays recorded in
+`heldUnlock` and is rechecked. Only the `admin` and `settled_payment` reasons pay the tranche.
+
 `unlockSignupGrant` accepts server-owned validators. A validator may return `true`
 to authorize the configured maximum, `false` to refuse, or
 `{ cumulativeCredits }` for an identity-specific cumulative entitlement bounded by
@@ -126,6 +130,9 @@ contain no raw policy, network observations, or collector error contents.
 
 The web integration supplies network counts, blocked/disposable domain observations
 (including refreshed lists), and prior canonical-inbox entitlement collisions.
+It also supplies whether the signup IP is a published Tor exit and how many other
+accounts from the previous week share the username's generated pattern. Either is unknown
+when its lookup fails, and an unknown value always scores 0.
 Collision means another account already claimed that inbox's default grant, not
 merely that an alias account exists. The unique entitlement claim remains the
 concurrency guard. Domain lookup failures keep the assessment pending for retry.
@@ -169,7 +176,23 @@ It labels each signup with `classifySignupOutcome`: legitimate when the email is
 verified, the account is not banned, moderated or held by signup review, and it
 made a successful AI request (operational and embedding spend excluded) within 7
 days of signup; everything else is suspected. Signups whose 7-day window is still
-open are skipped. It prints aggregate counts only and refuses to overwrite `--out`.
+open are skipped, suspended accounts included. It prints aggregate counts only and
+refuses to overwrite `--out`. Set `--since` after the newest signal the policy scores
+started being recorded: earlier signups replay with that signal missing.
+
+To see which accounts the policy would reduce or hold, add `--include-account-ids` to
+the labeler and `--accounts-out` to the replay:
+
+```bash
+pnpm --filter @bike4mind/scripts exec tsx src/replaySignupRisk.ts /private/path/signup-risk.json \
+  --accounts-out /private/path/affected-accounts.json
+```
+
+The list has one entry per account: `accountId`, `cohort`, `band` (`reduced` or
+`review`), `signals` (names that scored) and `missing` (ruled signals with no recorded
+value). It is written with mode 600, never overwritten and never printed. A suspected
+entry can still be a real person who signed up and never made a request, so read both
+cohorts.
 
 The input has `policy` (an enabled `signupRiskPolicySchema` policy) and a `samples`
 array. Each sample has `cohort` (`suspected` or `legitimate`), `signupCredits` and

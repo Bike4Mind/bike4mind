@@ -57,6 +57,7 @@ import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSwe
 import { feedbackEscalationSweepDeadLetter } from './feedbackEscalationSweepDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
+import { torExitRefreshDeadLetter } from './torExitRefreshDeadLetter';
 import { temporarySettingsSweepDeadLetter } from './temporarySettingsSweepDeadLetter';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
@@ -316,6 +317,7 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       ...(signupGrantHeldReleaseDeadLetter && {
         'signup-grant-held-release': signupGrantHeldReleaseDeadLetter.queue.url,
       }),
+      ...(torExitRefreshDeadLetter && { 'tor-exit-refresh': torExitRefreshDeadLetter.queue.url }),
       ...(temporarySettingsSweepDeadLetter && {
         'temporary-settings-sweep': temporarySettingsSweepDeadLetter.queue.url,
       }),

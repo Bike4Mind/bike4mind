@@ -5,6 +5,7 @@ import {
   AiEvents,
   CreditPurchaseEvents,
   DesktopEvents,
+  ExploreEvents,
   FirstRunEvents,
   MfaEnrollmentEvents,
   OrganizationEvents,
@@ -126,6 +127,7 @@ describe('POST /api/analytics/log-event', () => {
     FirstRunEvents.POLICIES_SHOWN,
     ...Object.values(MfaEnrollmentEvents),
     ...Object.values(OrganizationEvents),
+    ExploreEvents.EXPLORE_LISTING_CHANGED,
   ])('refuses the server-only %s event', async type => {
     const { run } = call(
       { type, metadata: { paymentIntentId: 'pi_forged', amount: 999, credits: 500 } },
@@ -135,6 +137,36 @@ describe('POST /api/analytics/log-event', () => {
     await expect(run()).rejects.toBeInstanceOf(ForbiddenError);
     expect(mockLogEvent).not.toHaveBeenCalled();
     expect(mockEmitProductEvent).not.toHaveBeenCalled();
+  });
+
+  describe('Explore events', () => {
+    it.each([
+      [ExploreEvents.EXPLORE_VIEWED, { tab: 'trending' }],
+      [ExploreEvents.EXPLORE_VIEWED, { tab: 'discover' }],
+      [ExploreEvents.EXPLORE_PAGE_OPENED, { publicId: 'page1', tab: 'discover', source: 'stage' }],
+      [ExploreEvents.EXPLORE_QUICK_LOOK_OPENED, { publicId: 'page1', tab: 'new' }],
+      [ExploreEvents.EXPLORE_PAGE_OPENED, { publicId: 'page1', tab: 'views', source: 'quick_look' }],
+      [ExploreEvents.EXPLORE_SEARCHED, { resultCount: 0 }],
+    ])('records %s with only its listed fields', async (type, metadata) => {
+      const { run } = call({ type, metadata, counterValue: 500, query: 'my private search' });
+
+      await run();
+
+      expect(mockLogEvent).toHaveBeenCalledWith({ type, metadata, userId: 'user_1' }, expect.anything());
+    });
+
+    it.each([
+      ['search text', ExploreEvents.EXPLORE_SEARCHED, { resultCount: 0, query: 'my private search' }],
+      ['an unknown field', ExploreEvents.EXPLORE_VIEWED, { tab: 'new', extra: 1 }],
+      ['an unknown tab', ExploreEvents.EXPLORE_VIEWED, { tab: 'my private search' }],
+      ['an unknown source', ExploreEvents.EXPLORE_PAGE_OPENED, { publicId: 'p', tab: 'new', source: 'x' }],
+      ['no metadata', ExploreEvents.EXPLORE_SEARCHED, undefined],
+    ])('refuses %s', async (_name, type, metadata) => {
+      const { run } = call({ type, metadata });
+
+      await expect(run()).rejects.toBeInstanceOf(BadRequestError);
+      expect(mockLogEvent).not.toHaveBeenCalled();
+    });
   });
 
   describe('Rounds quest events', () => {

@@ -276,6 +276,7 @@ import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { localProductionContext } from './productions/localGeneration/localContext';
+import { sceneAuthoringFor } from './productions/localGeneration/sceneContext';
 import type { ProductionMediaForScope } from './productions/ProductionMediaStore';
 import { rendersLocalScenes } from './productions/localGeneration/keyFrameBackend';
 import { usableLocalModes } from './productions/localGeneration/registry';
@@ -6157,11 +6158,24 @@ export class ChatService {
           ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
           : undefined;
       const mediaStore = turnScope ? this.deps.productionMedia?.(turnScope) : undefined;
+      const productionClient = api && productionId ? new ProductionsClient(api) : undefined;
+      // Read per turn, so a brief or step change made in the editor reaches the next turn.
+      const directorBriefing =
+        productionClient && productionId
+          ? await loadDirectorBriefing({ client: productionClient, compositionId: productionId }, line =>
+              this.deps.logger.warn(line)
+            )
+          : undefined;
+      const authoring =
+        productionId && localSteps.length > 0
+          ? await sceneAuthoringFor(productionId, localSteps, directorBriefing, mediaStore)
+          : {};
+      const authoredScenes = !!authoring.scenes;
       const production: ProductionToolContext | undefined =
-        api && productionId
+        api && productionId && productionClient
           ? {
               compositionId: productionId,
-              client: new ProductionsClient(api),
+              client: productionClient,
               ...(localSteps.length > 0
                 ? {
                     local: localProductionContext(
@@ -6169,7 +6183,8 @@ export class ChatService {
                       directModes,
                       undefined,
                       directVoice,
-                      mediaStore ? { store: mediaStore, productionId } : undefined
+                      mediaStore ? { store: mediaStore, productionId } : undefined,
+                      authoring
                     ),
                   }
                 : {}),
@@ -6180,13 +6195,14 @@ export class ChatService {
           `DIRECT: session ${sessionId} directs a production but is signed out; no director context.`
         );
       }
-      // Read per turn, so a brief or step change made in the editor reaches the next turn.
-      const [directorBriefing, projectKit] = production
-        ? await Promise.all([
-            loadDirectorBriefing(production, line => this.deps.logger.warn(line)),
-            loadProjectKit(production.compositionId, line => this.deps.logger.warn(line), localScenes),
-          ])
-        : [undefined, undefined];
+      const projectKit = production
+        ? await loadProjectKit(
+            production.compositionId,
+            line => this.deps.logger.warn(line),
+            localScenes,
+            authoredScenes
+          )
+        : undefined;
       // Set by a paid tool the run's budget refused. The round still records every call's
       // result, then the turn stops as a completion refusal would (pauseRunForBudget).
       const budgetStop: { error?: RunBudgetExhaustedError } = {};
@@ -6377,6 +6393,7 @@ export class ChatService {
               mcpServers: !!this.deps.mcp,
               pullRequest: session.mode === 'code' && !!this.deps.pullRequests,
               production: !!production,
+              scenes: authoredScenes,
             });
       const toolsFor = (granted: readonly string[]) =>
         modelOption?.supportsTools === false ? [] : filterEvaluationTools(offeredTools(granted));
@@ -6516,7 +6533,8 @@ export class ChatService {
           localSteps,
           production && toolsSupported ? getLinkedFolder(production.compositionId) : null,
           projectKit,
-          localScenes
+          localScenes,
+          authoredScenes
         );
       wire.unshift(
         deferred
@@ -6527,7 +6545,8 @@ export class ChatService {
               localSteps,
               production ? getLinkedFolder(production.compositionId) : null,
               projectKit,
-              localScenes
+              localScenes,
+              authoredScenes
             )
           : systemMessage()
       );

@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { buildBundleScriptSrc } from '@bike4mind/server-utils/services/publish/viewerSecurity';
+import { ANY_URL_CONNECTION_ALLOWLIST } from '@server/artifacts/connectionAllowlist';
 
 /**
  * GET /api/print-sandbox - the frame "Save as PDF" prints from (app/utils/printToPdf.ts).
@@ -84,6 +85,7 @@ export default function handler(req: NextApiRequest, res: NextApiResponse) {
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Content-Security-Policy', buildPrintSandboxCsp(req));
+  res.setHeader('Connection-Allowlist', ANY_URL_CONNECTION_ALLOWLIST);
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');

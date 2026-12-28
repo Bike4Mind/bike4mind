@@ -148,6 +148,7 @@ import { modelSwitchCredits } from './modelSwitchCost';
 import { ReasoningEffortPicker } from './ReasoningEffortPicker';
 import { GenerationSettingsPicker } from './GenerationSettingsPicker';
 import { PromptCacheTtlPicker } from './PromptCacheTtlPicker';
+import { LocalContextPicker } from './LocalContextPicker';
 import { TuneTray } from './TuneTray';
 import { CacheExpiryNote } from './CacheExpiryNote';
 import { ContextRing } from './ContextRing';
@@ -3876,6 +3877,9 @@ export function ChatShell({
                             compact={compact}
                             onSelect={ttl => void conversation.setPromptCacheTtl(ttl)}
                           />
+                          {capabilities.models && !linkedWebChat && !chatSettingsLocked && (
+                            <LocalContextPicker modelId={conversation.session?.model ?? null} compact={compact} />
+                          )}
                         </>
                       )}
                     </TuneTray>

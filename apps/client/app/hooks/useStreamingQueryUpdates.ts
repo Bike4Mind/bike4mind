@@ -1,6 +1,8 @@
 import { useCallback, useMemo, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { replaceQueryData, updateSingleQueryDataFast } from '../utils/react-query';
+import type { LiveTurnProgress } from '@bike4mind/common';
+import { nextTurnProgress } from '../utils/liveTurnProgress';
 import { isTerminalQuestStatus } from './chatCompletionState';
 
 /**
@@ -53,7 +55,7 @@ export function useStreamingQueryUpdates(params: {
 
   // Streaming React Query updates that drive UI updates mid-stream (mainly the quest reply).
   const updateStreamingQuest = useCallback(
-    (streamedQuest: any, isCompleteArg = false, statusMessage?: string | null) => {
+    (streamedQuest: any, isCompleteArg = false, statusMessage?: string | null, turnProgress?: LiveTurnProgress) => {
       const quest = withoutLiveToolSteps(streamedQuest);
       // Any ended status completes the turn, not just 'done' - a 'stopped' frame
       // must not leave `completed: false` behind.
@@ -134,6 +136,7 @@ export function useStreamingQueryUpdates(params: {
               }
             : questForUpdate,
         statusMessage: isComplete ? statusMessage : statusMessage || prev.statusMessage,
+        ...nextTurnProgress(prev, { questId: quest.id, isComplete, statusMessage, turnProgress }),
       }));
     },
     [queryClient, chatCompletionRef, setChatCompletion]

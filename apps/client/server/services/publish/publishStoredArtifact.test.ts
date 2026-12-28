@@ -18,6 +18,7 @@ const m = vi.hoisted(() => ({
   enqueuePublishThumbnail: vi.fn(),
   deletePublishThumbnails: vi.fn(),
   softDelete: vi.fn(),
+  recordListing: vi.fn(),
   buildReactArtifactBundle: vi.fn(),
   createConfirmation: vi.fn(),
   organizationAudience: vi.fn(),
@@ -52,6 +53,9 @@ vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({
 vi.mock('@bike4mind/server-utils/services/publish/invalidatePublishCdn', () => ({
   invalidatePublishCdn: (...a: unknown[]) => m.invalidatePublishCdn(...a),
   toCacheTarget: (doc: unknown) => doc,
+}));
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  recordExploreListingChange: (...a: unknown[]) => m.recordListing(...a),
 }));
 vi.mock('./organizationPolicy', () => ({
   assertPublicationPublicLink: (...a: unknown[]) => m.assertPublicationPublicLink(...a),
@@ -378,6 +382,22 @@ describe('unpublishStoredArtifact', () => {
     expect(m.softDelete).toHaveBeenCalledWith('user-1');
     expect(m.invalidatePublishCdn).toHaveBeenCalledTimes(1);
     expect(m.deletePublishThumbnails).toHaveBeenCalledWith(['abc123def456'], logger);
+  });
+
+  it.each([
+    [
+      'logs that a listed page left Explore',
+      true,
+      [[{ publicId: 'p1', change: 'removed', reason: 'owner', userId: 'user-1' }]],
+    ],
+    ['logs no listing change for a page that was not listed', false, []],
+  ])('%s', async (_label, listedInExplore, calls) => {
+    m.recordListing.mockClear();
+    m.findOne.mockReturnValue(
+      query({ publicId: 'p1', visibility: 'public', listedInExplore, softDelete: m.softDelete })
+    );
+    await unpublishStoredArtifact({ user, artifactId: 'art-1', logger });
+    expect(m.recordListing.mock.calls).toEqual(calls);
   });
 
   it('does not purge the CDN for a page that was never public', async () => {

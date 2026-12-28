@@ -26,6 +26,7 @@ import {
   type IdempotencyKeyReused,
   type JobOwner,
 } from '../generationJobs/createJob';
+import { dailyLimitRefusal } from '../generationJobs/dailySpendCap';
 import { resolveBilledImageQuality } from '../imageCost';
 import { estimateImageJobUsd } from './imageJobCost';
 import {
@@ -44,7 +45,7 @@ type Refusal = Extract<CreateImageJobsResult, { ok: false }>;
 
 const refuse = (
   status: 400 | 402 | 422,
-  code: Exclude<Refusal['code'], 'storage_quota_exceeded' | 'unsupported_by_model'>,
+  code: Exclude<Refusal['code'], 'storage_quota_exceeded' | 'unsupported_by_model' | 'daily_limit_reached'>,
   message: string
 ): Refusal => ({ ok: false, status, code, message });
 
@@ -167,6 +168,11 @@ export async function createImageJobs(
   }
 
   const { enforceCredits } = await deps.getSettings();
+  // A retry that finds part of its batch finishes it: the batch was admitted under the cap when it started.
+  if (replayed.length === 0) {
+    const capped = await dailyLimitRefusal(input.user, enforceCredits, deps);
+    if (capped) return capped;
+  }
   const requiredCredits = usdToCredits(estimateImageJobUsd(request));
   const refusedSpend = await checkCallerSpend({
     enforceCredits,

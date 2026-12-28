@@ -53,6 +53,7 @@ vi.mock('@casl/mongoose', () => ({
 import {
   addMessageToSession,
   deleteMessageFromSession,
+  requestStalledRetry,
   stopReply,
   summarizeSession,
   contextSummarizeSession,
@@ -219,6 +220,32 @@ describe('sessionOperations', () => {
         { _id: 'm1', sessionId: 's1' },
         { $set: { deletedAt: expect.any(Date) } }
       );
+    });
+  });
+
+  describe('requestStalledRetry', () => {
+    it('flags only a running quest of that session', async () => {
+      SessionMock.findOne.mockResolvedValueOnce({ id: 's1' });
+      QuestMock.findOneAndUpdate.mockResolvedValueOnce({ id: 'q9' });
+
+      expect(await requestStalledRetry('s1', ability, 'q9')).toBe(true);
+      expect(QuestMock.findOneAndUpdate).toHaveBeenCalledWith(
+        { _id: 'q9', sessionId: 's1', status: 'running' },
+        { retryRequestedAt: expect.any(Date) },
+        { timestamps: false, runValidators: true }
+      );
+    });
+
+    it('reports a turn that is already over', async () => {
+      SessionMock.findOne.mockResolvedValueOnce({ id: 's1' });
+      QuestMock.findOneAndUpdate.mockResolvedValueOnce(null);
+      expect(await requestStalledRetry('s1', ability, 'q9')).toBe(false);
+    });
+
+    it('writes nothing for a caller who cannot update the session', async () => {
+      SessionMock.findOne.mockResolvedValueOnce(null);
+      await expect(requestStalledRetry('s1', ability, 'q9')).rejects.toThrow('Session not found');
+      expect(QuestMock.findOneAndUpdate).not.toHaveBeenCalled();
     });
   });
 

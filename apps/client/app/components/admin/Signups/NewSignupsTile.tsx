@@ -1,5 +1,6 @@
 import { Alert, Box, Button, LinearProgress, Sheet, Stack, Typography } from '@mui/joy';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import { SIGNUP_TOO_NEW_LABEL } from '@bike4mind/server-utils/app/utils/signupSignals';
 import { adminSurface } from '../shared/adminStyles';
 import { SignupChart } from './SignupChart';
 import { useSignupTimeseries } from './useSignupTimeseries';
@@ -36,6 +37,7 @@ export function NewSignupsTile({ onReview }: { onReview: () => void }) {
               data-testid="admin-dashboard-signups-suspected"
             >
               {totals.suspected.toLocaleString()} suspected not counted
+              {totals.tooNew > 0 && `, ${totals.tooNew.toLocaleString()} ${SIGNUP_TOO_NEW_LABEL.toLowerCase()}`}
               {totals.unclassified > 0 && `, ${totals.unclassified.toLocaleString()} not classified`}
             </Typography>
           )}

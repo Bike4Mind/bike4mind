@@ -270,9 +270,16 @@ vi.mock('@bike4mind/database', async orig => {
   };
 });
 
-import { API_KEY_RATE_LIMIT_HEADER_NAMES, ApiKeyScope, CreditHolderType, MCP_API_KEY_SCOPES } from '@bike4mind/common';
+import {
+  API_KEY_RATE_LIMIT_HEADER_NAMES,
+  ApiKeyScope,
+  CreditHolderType,
+  MCP_API_KEY_SCOPES,
+  MCP_ROUTE_CONFINED_SCOPE_FAMILIES,
+} from '@bike4mind/common';
 import { CREDENTIAL_MESSAGES, KEYLESS_INITIALIZE_REFUSED_CLIENTS } from '@server/mcp/hosted/credential';
 import { McpServer, WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
+import { ALL_TOOLS } from '@bike4mind/mcp-server';
 import { routeBodyLimit } from '@server/mcp/hosted/operationHandlers';
 import route, { config, MCP_KEYLESS_REQUESTS_PER_MINUTE, MCP_ROUTE_SCOPES } from '../index';
 
@@ -403,6 +410,18 @@ describe('credential screen', () => {
     },
     60_000
   );
+
+  it('serves a personal key confined to the email campaign scope only the tools that need no scope', async () => {
+    withKey({ explicitScopeOnly: undefined, scopes: [ApiKeyScope.EMAIL_CAMPAIGNS_WRITE] });
+    expect((await post(initialize('2025-06-18'))).status).toBe(200);
+
+    const list = await post(rpc('tools/list'));
+    expect(list.status).toBe(200);
+    const unscoped = new Set(ALL_TOOLS.filter(tool => tool.scope === null).map(tool => tool.name));
+    const names = list.json.result.tools.map((tool: { name: string }) => tool.name);
+    expect(names.length).toBeGreaterThan(0);
+    expect(names.filter((name: string) => !unscoped.has(name))).toEqual([]);
+  }, 60_000);
 
   it('refuses a key holding none of the MCP scopes with the MCP-key message, not a scope 403', async () => {
     withKey({ explicitScopeOnly: false, scopes: [ApiKeyScope.CHAT_COMPLETIONS] });
@@ -775,8 +794,10 @@ describe('protocol', () => {
     expect(routeBodyLimit({ config })).toBeGreaterThanOrEqual(6 * 1024 * 1024);
   });
 
-  it('names exactly the MCP key scopes on its door', () => {
-    expect([...MCP_ROUTE_SCOPES].sort()).toEqual([...MCP_API_KEY_SCOPES].sort());
+  it('names exactly the MCP key scopes and the admitted confined families on its door', () => {
+    expect([...MCP_ROUTE_SCOPES].sort()).toEqual(
+      [...MCP_API_KEY_SCOPES, ...MCP_ROUTE_CONFINED_SCOPE_FAMILIES.flat()].sort()
+    );
   });
 
   it('refuses GET', async () => {
