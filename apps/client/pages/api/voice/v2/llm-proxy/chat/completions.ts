@@ -267,9 +267,9 @@ async function runFullPipeline(
   // process() mutates the quest in place. Use the last reply item (the visible
   // answer after any thinking reply) to match what onReplyStream forwarded.
   const reply = stripToolOutputMarker(quest.replies?.[quest.replies.length - 1] ?? quest.reply ?? '');
-  // A settled budget error resolves without throwing and its reply never went through onReplyStream,
+  // A settled budget error, or an error the turn was charged for, resolves without throwing and its reply never went through onReplyStream,
   // so speak it here rather than leave the caller in silence.
-  if (processService.terminalError) onReplyStream(reply);
+  if (processService.terminalError || processService.errorChargeNotice) onReplyStream(reply);
   return reply;
 }
 

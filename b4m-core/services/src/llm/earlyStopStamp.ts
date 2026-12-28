@@ -78,6 +78,11 @@ export function chargedEmptyTurnNotice(credits: number, stopped: boolean): strin
   return stopped ? `Stopped before the reply started. ${charge}` : charge;
 }
 
+/** Appended to the error reply of a turn that was charged. */
+export function chargedErroredTurnNotice(credits: number): string {
+  return `This turn used ${credits.toLocaleString('en-US')} credits. Replies that end in an error are free only up to a daily limit.`;
+}
+
 /** Cap on the tool error text shown in the failed-tool notice. */
 export const TOOL_FAILED_NOTICE_MAX_CHARS = 500;
 

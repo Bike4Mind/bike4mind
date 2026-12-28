@@ -451,13 +451,17 @@ async function handleChat(
     // without rethrowing. Who chose the budget decides the status - the caller (422) or us (502).
     if (processService.terminalError) {
       const details = { quest_id: quest.id, sessionId };
+      const charge = processService.errorChargeNotice ? ` ${processService.errorChargeNotice}` : '';
       const budgetError =
         internalRequest.params.max_tokens !== undefined
           ? new UnprocessableEntityError(
-              'The model used its whole max_tokens budget reasoning before it could answer. Raise max_tokens, or omit it to use the model default.',
+              `The model used its whole max_tokens budget reasoning before it could answer. Raise max_tokens, or omit it to use the model default.${charge}`,
               { errorCode: OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE, ...details }
             )
-          : new BadGatewayError('The model used its whole output budget reasoning before it could answer.', details);
+          : new BadGatewayError(
+              `The model used its whole output budget reasoning before it could answer.${charge}`,
+              details
+            );
       // An expected, classified failure rather than a server fault: errorHandler logs it at warn.
       budgetError.expected = true;
       throw budgetError;

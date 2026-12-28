@@ -38,7 +38,11 @@ const {
   mockInvokeOptions: vi.fn(),
   mockOptionsFindUser: vi.fn(),
   mockSseChunk: vi.fn(),
-  processState: { terminalError: undefined as Error | undefined, options: undefined as unknown },
+  processState: {
+    terminalError: undefined as Error | undefined,
+    errorChargeNotice: undefined as string | undefined,
+    options: undefined as unknown,
+  },
   invokeState: { resolvedProjectId: undefined as string | undefined },
 }));
 
@@ -122,6 +126,7 @@ vi.mock('@bike4mind/services/llm', () => ({
       processState.options = options;
     }
     terminalError = processState.terminalError;
+    errorChargeNotice = processState.errorChargeNotice;
     process = (...args: unknown[]) => mockProcess(...args);
   },
 }));
@@ -190,6 +195,7 @@ function primeSuccessfulTurn() {
   mockInvoke.mockResolvedValue({ id: 'quest-1', replies: [], reply: '' });
   mockProcess.mockResolvedValue(undefined);
   processState.terminalError = undefined;
+  processState.errorChargeNotice = undefined;
   invokeState.resolvedProjectId = undefined;
 }
 
@@ -680,6 +686,20 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - settled budget error',
     await handler(makeReq() as never, makeRes() as never);
 
     expect(mockSseChunk).toHaveBeenCalledWith(expect.objectContaining({ contentDelta: 'Out of room.' }));
+  });
+});
+
+describe('POST /api/voice/v2/llm-proxy/chat/completions - charged error', () => {
+  beforeEach(primeSuccessfulTurn);
+
+  it('speaks the settled reply, which says the turn was charged', async () => {
+    processState.errorChargeNotice = 'This turn used 40 credits.';
+    const reply = 'Something went wrong.\n\nThis turn used 40 credits.';
+    mockInvoke.mockResolvedValue({ id: 'quest-1', replies: [reply], reply });
+
+    await handler(makeReq() as never, makeRes() as never);
+
+    expect(mockSseChunk).toHaveBeenCalledWith(expect.objectContaining({ contentDelta: reply }));
   });
 });
 

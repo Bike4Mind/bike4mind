@@ -1,16 +1,23 @@
 import { CREDITS_PER_USD_COST, isShadowTier, type ICacheRepository } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
+import { getSettingsValue } from '@bike4mind/utils';
 import { isYoungAccount } from './llmUsageSettledAccount';
 
-/**
- * A chat turn that delivered nothing is not charged, up to this much model cost per user per day.
- * What does not fit is charged, so the recorded cost a user leaves uncharged stays within the allowance.
- */
-export const EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS = 12_000;
-export const EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS = 2_000;
+/** Daily model cost, in credits, that may go uncharged per user. */
+export type UnchargedTurnAllowances = {
+  paid: number;
+  free: number;
+  /** Any plan, less than a week old or of unknown age. */
+  newAccount: number;
+};
 
-/** Any plan, less than a week old or of unknown age. */
-export const EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS = 500;
+export function unchargedTurnAllowances(settings: Record<string, string>): UnchargedTurnAllowances {
+  return {
+    paid: Number(getSettingsValue('unchargedTurnPaidDailyCredits', settings)),
+    free: Number(getSettingsValue('unchargedTurnFreeDailyCredits', settings)),
+    newAccount: Number(getSettingsValue('unchargedTurnNewAccountDailyCredits', settings)),
+  };
+}
 
 /** The same limit summed over all accounts of a kind. New accounts have their own, so they cannot use up the other. */
 export const EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS = 200_000;
@@ -47,7 +54,8 @@ async function claimUpTo(
 }
 
 /**
- * The share of the turn's cost, 0 to 1, that goes uncharged. The allowance is claimed atomically.
+ * The share, 0 to 1, of the cost of a chat turn that delivered nothing or ended in an error that goes
+ * uncharged. Both draw on the same daily limits, claimed atomically; what does not fit is charged.
  * Never throws: a failed claim charges the turn.
  */
 export async function claimEmptyTurnWaiver(
@@ -55,16 +63,22 @@ export async function claimEmptyTurnWaiver(
     user,
     hasPaidPlan,
     costUsd,
+    allowances,
     now = new Date(),
-  }: { user: WaiverUser; hasPaidPlan: boolean; costUsd: number; now?: Date },
+  }: {
+    user: WaiverUser;
+    hasPaidPlan: boolean;
+    costUsd: number;
+    allowances: UnchargedTurnAllowances;
+    now?: Date;
+  },
   { cache, logger }: { cache: WaiverCache; logger: Pick<Logger, 'warn'> }
 ): Promise<number> {
   if (isShadowTier(user) || !Number.isFinite(costUsd)) return 0;
   const established = !!user.createdAt && !isYoungAccount(user.createdAt, now);
-  const establishedAllowance = hasPaidPlan
-    ? EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS
-    : EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS;
-  const allowance = established ? establishedAllowance : EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS;
+  const establishedAllowance = hasPaidPlan ? allowances.paid : allowances.free;
+  const allowance = established ? establishedAllowance : allowances.newAccount;
+  if (!(allowance > 0)) return 0;
   const shared = established
     ? { kind: 'established', limit: EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS }
     : { kind: 'new', limit: EMPTY_TURN_WAIVER_NEW_ACCOUNTS_SHARED_DAILY_CREDITS };
