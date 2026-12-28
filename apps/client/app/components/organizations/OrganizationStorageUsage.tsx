@@ -68,6 +68,20 @@ const OrganizationStorageUsage: FC<{ organizationId: string }> = ({ organization
           </Stack>
         )}
       </Box>
+
+      {data.sharedArtifactBytes > 0 && (
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          spacing={2}
+          data-testid="org-storage-usage-shared-artifacts"
+        >
+          <Typography level="body-sm">Shared artifacts</Typography>
+          <Typography level="body-sm" sx={{ flexShrink: 0 }}>
+            {prettyBytes(data.sharedArtifactBytes)}
+          </Typography>
+        </Stack>
+      )}
     </Stack>
   );
 };

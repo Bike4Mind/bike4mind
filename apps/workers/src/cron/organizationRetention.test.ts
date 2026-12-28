@@ -5,6 +5,8 @@ const h = vi.hoisted(() => ({
   cleanup: vi.fn(),
   fileCleanup: vi.fn(),
   temporaryCleanup: vi.fn(),
+  orgArtifactCleanup: vi.fn(),
+  liveDocumentCleanup: vi.fn(),
   logError: vi.fn(),
   logInfo: vi.fn(),
   PolicyChanged: class extends Error {},
@@ -19,6 +21,8 @@ vi.mock('@workers/organizations/retentionCleanup', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/generatedFileCleanup', () => ({ retryGeneratedFileCleanup: h.fileCleanup }));
 vi.mock('@workers/cron/temporarySessionCleanup', () => ({ cleanupExpiredTemporarySessions: h.temporaryCleanup }));
+vi.mock('@bike4mind/server-utils/orgArtifacts/cleanup', () => ({ cleanupOrgArtifacts: h.orgArtifactCleanup }));
+vi.mock('@bike4mind/server-utils/liveDocuments/cleanup', () => ({ cleanupLiveDocuments: h.liveDocumentCleanup }));
 import { runOrganizationRetention, organizationRetentionFilter } from './organizationRetention';
 import { registerOrganizationRetention } from '../selfhost/organizationRetention';
 
@@ -26,6 +30,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.fileCleanup.mockReset().mockResolvedValue(0);
   h.temporaryCleanup.mockReset().mockResolvedValue({ deleted: 0, failed: 0 });
+  h.orgArtifactCleanup.mockReset().mockResolvedValue({ failed: 0 });
+  h.liveDocumentCleanup.mockReset().mockResolvedValue({ failed: 0 });
   const query = {
     sort: vi.fn(),
     limit: vi.fn(),
@@ -93,6 +99,39 @@ describe('organization retention schedule', () => {
     });
   });
 
+  it('keeps every step inside the time limit when each one uses all it is given', async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      const steps = [h.fileCleanup, h.temporaryCleanup, h.orgArtifactCleanup, h.liveDocumentCleanup];
+      const allowed: number[] = [];
+      for (const step of steps)
+        step.mockImplementation(async ({ deadline }: { deadline: number }) => {
+          allowed.push(deadline - Date.now());
+          vi.setSystemTime(deadline);
+          return { failed: 0 };
+        });
+      await runOrganizationRetention();
+      expect(allowed).toEqual([90_000, 45_000, 20_000, 10_000]);
+      expect(Date.now() - startedAt).toBeLessThan(180_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shortens the later steps when an earlier one overruns', async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      h.fileCleanup.mockImplementation(async () => void vi.setSystemTime(startedAt + 150_000));
+      await runOrganizationRetention();
+      expect(h.temporaryCleanup).toHaveBeenCalledWith({ deadline: startedAt + 165_000 });
+      expect(h.orgArtifactCleanup).toHaveBeenCalledWith({ deadline: startedAt + 165_000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sweeps expired temporary sessions on every run', async () => {
     await runOrganizationRetention();
     expect(h.temporaryCleanup).toHaveBeenCalledExactlyOnceWith({ deadline: expect.any(Number) });
@@ -101,6 +140,22 @@ describe('organization retention schedule', () => {
   it('reports failed temporary sessions for the dead-letter path while still visiting organizations', async () => {
     h.temporaryCleanup.mockResolvedValueOnce({ deleted: 3, failed: 2 });
     await expect(runOrganizationRetention()).rejects.toThrow('2 temporary session(s)');
+    expect(h.cleanup).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports failed organization artifacts while still visiting organizations', async () => {
+    h.orgArtifactCleanup.mockResolvedValueOnce({ failed: 2 });
+    await expect(runOrganizationRetention()).rejects.toThrow('2 organization artifact(s)');
+    expect(h.orgArtifactCleanup).toHaveBeenCalledExactlyOnceWith({ deadline: expect.any(Number) });
+    expect(h.cleanup).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['some fail', () => h.liveDocumentCleanup.mockResolvedValueOnce({ failed: 2 }), '2 live document(s)'],
+    ['the batch fails', () => h.liveDocumentCleanup.mockRejectedValueOnce(new Error('down')), '1 live document(s)'],
+  ])('reports live documents while still visiting organizations, when %s', async (_name, arrange, message) => {
+    arrange();
+    await expect(runOrganizationRetention()).rejects.toThrow(message);
     expect(h.cleanup).toHaveBeenCalledTimes(2);
   });
 

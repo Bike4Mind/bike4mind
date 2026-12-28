@@ -11,6 +11,9 @@ import {
   Session,
   User,
 } from '@bike4mind/database';
+import { LiveDocumentModel } from '@bike4mind/database/models/content/LiveDocumentModel';
+import { LiveDocumentRoleModel } from '@bike4mind/database/models/content/LiveDocumentRoleModel';
+import { OrgArtifactVersionModel } from '@bike4mind/database/models/content/OrgArtifactVersionModel';
 import { FabFileSourceType, foreverRetention } from '@bike4mind/common';
 import {
   createMongoReplSet,
@@ -102,10 +105,13 @@ beforeEach(async () => {
   for (const effect of Object.values(effects)) effect.mockReset();
   for (const model of [
     FabFile,
+    LiveDocumentModel,
+    LiveDocumentRoleModel,
     Organization,
     OrganizationAuditEventModel,
     OrganizationGeneratedObject,
     OrganizationRetentionEstimate,
+    OrgArtifactVersionModel,
     Quest,
     Session,
     User,
@@ -138,6 +144,112 @@ describe('explicit organization retention on disposable data', () => {
       files: 1,
       media: 1,
     });
+  });
+  it('deletes replaced versions of shared artifacts under the files policy, never the current one', async () => {
+    const orgArtifactId = new mongoose.Types.ObjectId().toString();
+    const versions = (organizationId: string, id: string, ages: Date[]) =>
+      OrgArtifactVersionModel.collection.insertMany(
+        ages.map((createdAt, index) => ({
+          orgArtifactId: id,
+          organizationId,
+          version: index + 1,
+          content: '0123456789',
+          contentSize: 10,
+          createdAt,
+        }))
+      );
+    await versions(orgId, orgArtifactId, [old, old, now]);
+    await versions(otherOrg, new mongoose.Types.ObjectId().toString(), [old, old]);
+    expect(await estimateRetention(orgId, { chats: null, files: 1, media: null }, now)).toMatchObject({ files: 1 });
+    expect(await cleanupOrganizationRetention(orgId, options())).toEqual({ chats: 0, files: 1, media: 0 });
+
+    const kept = await OrgArtifactVersionModel.find({ orgArtifactId }).sort({ version: 1 }).lean();
+    expect(kept.map(row => row.version)).toEqual([2, 3]);
+    expect(await OrgArtifactVersionModel.countDocuments({ organizationId: otherOrg })).toBe(2);
+    expect((await Organization.findById(orgId))?.currentStorageSize).toBe(990);
+    expect(
+      await OrganizationAuditEventModel.countDocuments({ targetId: `files:org_artifact:${orgArtifactId}:policy:1` })
+    ).toBe(1);
+  });
+  it('erases documents nobody has edited since the files cutoff, with their roles', async () => {
+    const document = async (organizationId: string, updatedAt: Date, deletedAt: Date | null = null) => {
+      const { insertedId } = await LiveDocumentModel.collection.insertOne({
+        organizationId,
+        title: 'Agenda',
+        createdBy: ownerId,
+        everyoneRole: 'view',
+        createdAt: old,
+        updatedAt,
+        deletedAt,
+        deletedBy: null,
+      });
+      const documentId = String(insertedId);
+      await LiveDocumentRoleModel.collection.insertOne({ documentId, organizationId, userId: ownerId, role: 'manage' });
+      return documentId;
+    };
+    const expired = await document(orgId, old);
+    // Edited since, already waiting out its 30 days, and another organization's.
+    const kept = [await document(orgId, now), await document(orgId, old, now), await document(otherOrg, old)];
+
+    expect(await estimateRetention(orgId, { chats: null, files: 1, media: null }, now)).toMatchObject({ files: 1 });
+    expect(await cleanupOrganizationRetention(orgId, options())).toEqual({ chats: 0, files: 1, media: 0 });
+    expect((await LiveDocumentModel.distinct('_id')).map(String).sort()).toEqual([...kept].sort());
+    expect((await LiveDocumentRoleModel.distinct('documentId')).sort()).toEqual([...kept].sort());
+    expect(
+      await OrganizationAuditEventModel.countDocuments({ targetId: `files:live_document:${expired}:policy:1` })
+    ).toBe(1);
+  });
+  it('leaves room for chats when files and documents both have a backlog', async () => {
+    await Organization.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(orgId) },
+      { $set: { retentionPolicy: { chats: 1, files: 1, media: null } } }
+    );
+    for (let i = 0; i < 30; i++) await file(orgId);
+    await LiveDocumentModel.collection.insertMany(
+      Array.from({ length: 30 }, () => ({
+        organizationId: orgId,
+        title: 'Agenda',
+        createdBy: ownerId,
+        everyoneRole: null,
+        createdAt: old,
+        updatedAt: old,
+        deletedAt: null,
+        deletedBy: null,
+      }))
+    );
+    await message(await notebook(orgId));
+    // 25 of the files and 25 of the documents.
+    expect(await cleanupOrganizationRetention(orgId, options())).toMatchObject({ chats: 1, files: 50 });
+  });
+  it('erases an expired document while fifty files keep failing', async () => {
+    await Organization.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(orgId) },
+      { $set: { retentionPolicy: { chats: null, files: 1, media: null } } }
+    );
+    for (let i = 0; i < 50; i++) await file(orgId);
+    await LiveDocumentModel.collection.insertOne({
+      organizationId: orgId,
+      title: 'Agenda',
+      createdBy: ownerId,
+      everyoneRole: null,
+      createdAt: old,
+      updatedAt: old,
+      deletedAt: null,
+      deletedBy: null,
+    });
+    const create = OrganizationAuditEventModel.create.bind(OrganizationAuditEventModel);
+    const audit = vi.spyOn(OrganizationAuditEventModel, 'create').mockImplementation((async (...args: unknown[]) => {
+      const { targetId } = args[0] as { targetId: string };
+      if (targetId.startsWith('files:') && !targetId.includes('live_document')) throw new Error('audit down');
+      return (create as (...a: unknown[]) => unknown)(...args);
+    }) as never);
+    try {
+      expect(await cleanupOrganizationRetention(orgId, options())).toEqual({ chats: 0, files: 1, media: 0 });
+    } finally {
+      audit.mockRestore();
+    }
+    expect(await LiveDocumentModel.countDocuments({})).toBe(0);
+    expect(await FabFile.countDocuments({ deletedAt: null })).toBe(50);
   });
   it('does nothing for forever or absent policies', async () => {
     await message(await notebook(orgId));

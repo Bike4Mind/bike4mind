@@ -357,6 +357,8 @@ export const SettingKeySchema = z.enum([
   'EnableCallableFunctions',
   'EnableCallableFunctionsMcp',
   'EnableInstalledApps',
+  'EnableOrgArtifacts',
+  'EnableLiveDocuments',
   'CallableFunctionTimeLimitSeconds',
   'CallableFunctionPendingCallLimit',
   'CallableFunctionDataFileMaxMb',
@@ -2835,6 +2837,8 @@ export const API_SERVICE_GROUPS = {
       { key: 'CallableFunctionDataFileMaxMb', order: 24.7 },
       { key: 'CallableFunctionDataTotalMaxMb', order: 24.8 },
       { key: 'EnableInstalledApps', order: 24.9 },
+      { key: 'EnableOrgArtifacts', order: 24.95 },
+      { key: 'EnableLiveDocuments', order: 24.96 },
       { key: 'EnableBriefcase', order: 25 },
       { key: 'EnableBriefcaseDefault', order: 26 },
       { key: 'EnableImageTemplates', order: 27 },
@@ -3946,6 +3950,31 @@ export const settingsMap = {
     order: 24,
     dependsOn: 'EnableCallableFunctions',
     // Read through resolveCallableFunctionsMcpEnabled in packages/server-utils, never as the raw platform value.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
+  EnableOrgArtifacts: makeBooleanSetting({
+    key: 'EnableOrgArtifacts',
+    name: 'Enable Organization Artifacts',
+    defaultValue: false,
+    description:
+      'Lets members share a copy of an HTML artifact with their organization, which then owns the copy. Off (default): nothing can be shared or updated. Copies shared before it was turned off stay readable. Can be overridden per organization.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.95,
+    dependsOn: 'EnableArtifacts',
+    // Read through isOrgArtifactSharingOn in packages/server-utils, never as the raw platform value.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
+  EnableLiveDocuments: makeBooleanSetting({
+    key: 'EnableLiveDocuments',
+    name: 'Enable Live Documents',
+    defaultValue: false,
+    description:
+      'Lets members of an organization on a paid plan create documents the organization owns. Off (default): nothing can be created or changed. Documents created before it was turned off stay readable. Can be overridden per organization.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.96,
+    // Read through readLiveDocumentStatus in packages/server-utils, never as the raw platform value.
     scope: { settableAt: [SettingScopeLevel.Organization] },
   }),
   EnableInstalledApps: makeBooleanSetting({

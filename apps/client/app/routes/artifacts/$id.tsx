@@ -254,7 +254,7 @@ const ArtifactPage: React.FC = () => {
     refetch: refetchLivePages,
   } = useArtifactLivePages(isOwner && artifact ? artifact.id : null);
   const livePage: ManagedArtifact | undefined = livePages?.pages[0];
-  const actions = useArtifactActions({ onDeleted: () => navigate({ to: '/artifacts' }) });
+  const actions = useArtifactActions({ isOwner, onDeleted: () => navigate({ to: '/artifacts' }) });
 
   const isViewingOlderVersion = pinnedVersion !== null && pinnedVersion !== artifact?.version;
   const {
