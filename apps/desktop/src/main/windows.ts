@@ -4,6 +4,7 @@ const agentBrowserWindows = new WeakSet<BrowserWindow>();
 const developerWindows = new WeakSet<BrowserWindow>();
 const companionWindows = new WeakSet<BrowserWindow>();
 const installedAppWindows = new WeakSet<BrowserWindow>();
+const exportWindows = new WeakSet<BrowserWindow>();
 
 /** The agent's hidden browser windows are not app windows: see {@link appWindows}. */
 export function markAgentBrowserWindow(window: BrowserWindow): void {
@@ -33,6 +34,11 @@ export function markInstalledAppWindow(window: BrowserWindow): void {
   installedAppWindows.add(window);
 }
 
+/** The hidden window that renders a local production export (main/chat/productions/localExport). */
+export function markExportWindow(window: BrowserWindow): void {
+  exportWindows.add(window);
+}
+
 /**
  * The windows the user sees. `BrowserWindow.getAllWindows()` also returns the agent's hidden
  * browsers and the developer log window, none of which must receive app IPC, keep "reopen from
@@ -44,7 +50,8 @@ export function appWindows(): BrowserWindow[] {
       !agentBrowserWindows.has(window) &&
       !developerWindows.has(window) &&
       !companionWindows.has(window) &&
-      !installedAppWindows.has(window)
+      !installedAppWindows.has(window) &&
+      !exportWindows.has(window)
   );
 }
 

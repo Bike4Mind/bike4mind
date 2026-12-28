@@ -1,4 +1,5 @@
 import { studioClipCropFor, studioCropFfmpegFilter } from '../crop';
+import { studioClipFrameWindow, studioTotalFrames, type StudioClipFrameWindow } from '../frameWindow';
 import type {
   StudioAudioClip,
   StudioCaptionClip,
@@ -103,7 +104,7 @@ const seconds = (value: number): string => String(Number(value.toFixed(6)));
 
 const evenFloor = (value: number): number => value - (value % 2);
 
-type ClipWindow = { startFrame: number; endFrame: number; startSec: number; durationSec: number };
+type ClipWindow = StudioClipFrameWindow;
 
 type MediaClip = StudioVideoClip | StudioAudioClip;
 
@@ -267,16 +268,8 @@ export const buildStudioRenderPlan = (input: StudioRenderPlanInput): StudioRende
   const { fps } = timeline;
   const width = evenFloor(input.output.width);
   const height = evenFloor(input.output.height);
-  const frameOf = (ms: number) => Math.round((ms * fps) / 1000);
-  const totalFrames = Math.max(1, frameOf(timeline.durationMs));
-  const totalSec = totalFrames / fps;
-
-  const windowOf = (clip: { startMs: number; durationMs: number }): ClipWindow | null => {
-    const startFrame = frameOf(clip.startMs);
-    const endFrame = Math.min(frameOf(clip.startMs + clip.durationMs), totalFrames);
-    if (endFrame <= startFrame) return null;
-    return { startFrame, endFrame, startSec: startFrame / fps, durationSec: (endFrame - startFrame) / fps };
-  };
+  const totalSec = studioTotalFrames(timeline) / fps;
+  const windowOf = (clip: { startMs: number; durationMs: number }) => studioClipFrameWindow(timeline, clip);
 
   const graph: GraphBuilder = { inputs: [], inputCount: 0, videoChains: [], audioLabels: [], audioChains: [] };
   const files: StudioRenderPlanFile[] = [];

@@ -7,7 +7,6 @@ import {
   studioClipCropFor,
   studioCropShownRect,
   type StudioAudioClip,
-  type StudioCaptionClip,
   type StudioCropRect,
   type StudioPixelSize,
   type StudioTimeline,
@@ -17,6 +16,7 @@ import {
 import { studioColor, studioRadius } from '../design/studioTokens';
 import CropEditor from './CropEditor';
 import { aspectText } from './outputAspects';
+import { TimelineCaption } from './TimelineCaption';
 import {
   activeCaptionsAt,
   clipFadeGain,
@@ -222,7 +222,7 @@ const TimelinePreview = ({
                 ))
         )}
         {activeCaptionsAt(timeline, timeMs).map(clip => (
-          <Caption key={clip.id} clip={clip} />
+          <TimelineCaption key={clip.id} clip={clip} />
         ))}
         {reframing && (
           <ReframeLayer
@@ -456,46 +456,6 @@ const AudioClip = ({ clip, file, timeMs, isPlaying, onSourceDuration }: MediaCli
       data-testid={`production-preview-clip-${clip.id}`}
       onLoadedMetadata={reportDuration(clip.fileId, onSourceDuration)}
     />
-  );
-};
-
-const CAPTION_INSET_PCT = 6;
-const CAPTION_JUSTIFY = { top: 'flex-start', center: 'center', bottom: 'flex-end' } as const;
-const CAPTION_ALIGN_ITEMS = { left: 'flex-start', center: 'center', right: 'flex-end' } as const;
-
-const Caption = ({ clip }: { clip: StudioCaptionClip }) => {
-  const { style } = clip;
-  return (
-    <Layer
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: CAPTION_JUSTIFY[style.position],
-        alignItems: CAPTION_ALIGN_ITEMS[style.align],
-        // Vertical inset only: the spec wraps at `maxWidthPct` of the full output width, so no side padding.
-        padding: `${CAPTION_INSET_PCT}cqh 0`,
-        pointerEvents: 'none',
-      }}
-    >
-      <span
-        data-testid={`production-preview-caption-${clip.id}`}
-        style={{
-          maxWidth: `${style.maxWidthPct}cqw`,
-          fontSize: `${style.fontSizePct}cqh`,
-          fontFamily: style.fontFamily,
-          color: style.color,
-          background: style.backgroundColor,
-          padding: style.backgroundColor ? '0.15em 0.4em' : undefined,
-          textAlign: style.align,
-          lineHeight: 1.25,
-          fontWeight: 700,
-          whiteSpace: 'pre-wrap',
-          textShadow: style.backgroundColor ? undefined : '0 0.05em 0.2em rgba(0, 0, 0, 0.6)',
-        }}
-      >
-        {clip.text}
-      </span>
-    </Layer>
   );
 };
 

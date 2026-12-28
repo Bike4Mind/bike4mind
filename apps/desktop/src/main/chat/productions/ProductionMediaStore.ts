@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { copyFile, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { STUDIO_LOCAL_FILE_TYPES, isStudioLocalFileId, studioLocalFileMedia } from '@bike4mind/common';
@@ -28,6 +28,12 @@ const STAND_IN_SUFFIX = '.standin';
 
 /** The scenes the director wrote for this production (localGeneration/sceneAuthoring.ts). */
 const SCENES_FILE = 'scenes.json';
+
+/** The finished local exports of this production (LocalExports.ts); each MP4 is a kept file beside it. */
+const EXPORTS_FILE = 'exports.json';
+
+/** Where one local export run writes until it is done; a leftover one is from a run that was cut short. */
+const EXPORT_WORK_DIRECTORY = /^export-[a-f0-9]{32}\.work$/;
 
 export interface LocatedProductionMedia {
   path: string;
@@ -120,19 +126,60 @@ export class ProductionMediaStore {
   }
 
   /** The production's saved scenes as written, or null when there are none. */
-  async readScenes(productionId: string): Promise<string | null> {
+  readScenes(productionId: string): Promise<string | null> {
+    return this.readText(productionId, SCENES_FILE);
+  }
+
+  writeScenes(productionId: string, text: string): Promise<void> {
+    return this.writeText(productionId, SCENES_FILE, text);
+  }
+
+  /** The production's list of finished local exports as written, or null when there is none. */
+  readExports(productionId: string): Promise<string | null> {
+    return this.readText(productionId, EXPORTS_FILE);
+  }
+
+  writeExports(productionId: string, text: string): Promise<void> {
+    return this.writeText(productionId, EXPORTS_FILE, text);
+  }
+
+  async createExportWorkDirectory(productionId: string): Promise<string> {
+    if (!valid(productionId)) throw new Error('the production id is not valid.');
+    const path = join(await this.directory(productionId, true), `export-${randomBytes(16).toString('hex')}.work`);
+    await mkdir(path, { mode: 0o700 });
+    return path;
+  }
+
+  /** Moves a finished export out of its work directory; no size cap, since a long cut can be large. */
+  async adoptExport(productionId: string, path: string): Promise<string> {
+    const fileId = `local_${randomBytes(16).toString('hex')}.mp4`;
+    await rename(path, join(await this.directory(productionId), fileId));
+    return fileId;
+  }
+
+  /** Removes every export work directory; call it only while no export of the production runs. */
+  async sweepExportWork(productionId: string): Promise<void> {
+    if (!valid(productionId)) return;
+    const directory = await this.directory(productionId).catch(() => null);
+    if (!directory) return;
+    for (const name of await readdir(directory)) {
+      if (EXPORT_WORK_DIRECTORY.test(name)) await rm(join(directory, name), { recursive: true, force: true });
+    }
+  }
+
+  private async readText(productionId: string, file: string): Promise<string | null> {
     if (!valid(productionId)) return null;
     try {
-      const path = join(await this.directory(productionId), SCENES_FILE);
+      const path = join(await this.directory(productionId), file);
       return (await realpath(path)) === path ? await readFile(path, 'utf8') : null;
     } catch {
       return null;
     }
   }
 
-  async writeScenes(productionId: string, text: string): Promise<void> {
+  private async writeText(productionId: string, file: string, text: string): Promise<void> {
     if (!valid(productionId)) throw new Error('the production id is not valid.');
-    const path = join(await this.directory(productionId, true), SCENES_FILE);
+    const path = join(await this.directory(productionId, true), file);
     const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`;
     await writeFile(temporary, text, { flag: 'wx', mode: 0o600 });
     await rename(temporary, path);

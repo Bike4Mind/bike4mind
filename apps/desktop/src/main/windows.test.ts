@@ -9,8 +9,14 @@ vi.mock('electron', () => ({
   },
 }));
 
-const { appWindows, focusedAppWindow, markAgentBrowserWindow, markCompanionWindow, markDeveloperWindow } =
-  await import('./windows');
+const {
+  appWindows,
+  focusedAppWindow,
+  markAgentBrowserWindow,
+  markCompanionWindow,
+  markDeveloperWindow,
+  markExportWindow,
+} = await import('./windows');
 
 type Window = Parameters<typeof markAgentBrowserWindow>[0];
 
@@ -30,6 +36,13 @@ describe('focusedAppWindow', () => {
 
   it('leaves the mini Tavern out of the app windows', () => {
     expect(appWindows()).toEqual([chat, second]);
+  });
+
+  it('leaves the hidden export window out of the app windows', () => {
+    const exporting = {} as Window;
+    markExportWindow(exporting);
+    electron.all = [exporting, chat];
+    expect(appWindows()).toEqual([chat]);
   });
 
   it('picks the focused app window', () => {

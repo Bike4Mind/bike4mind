@@ -148,6 +148,8 @@ export default defineConfig(({ mode }) => {
             index: resolve(__dirname, 'src/preload/index.ts'),
             mini: resolve(__dirname, 'src/preload/mini.ts'),
             orchestrateMini: resolve(__dirname, 'src/preload/orchestrateMini.ts'),
+            // The hidden local export window (main/chat/productions/localExport); the same rule applies.
+            productionExport: resolve(__dirname, 'src/preload/productionExport.ts'),
             // Every installed app's window (main/apps); the same import-nothing rule applies.
             installedApp: resolve(__dirname, 'src/preload/installedApp.ts'),
           },
@@ -156,6 +158,14 @@ export default defineConfig(({ mode }) => {
     },
     renderer: {
       root: resolve(__dirname, 'src/renderer'),
+      build: {
+        rollupOptions: {
+          input: {
+            index: resolve(__dirname, 'src/renderer/index.html'),
+            productionExport: resolve(__dirname, 'src/renderer/production-export.html'),
+          },
+        },
+      },
       resolve: {
         alias: {
           '@shared': sharedDir,
