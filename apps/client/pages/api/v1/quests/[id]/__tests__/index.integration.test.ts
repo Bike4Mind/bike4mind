@@ -610,6 +610,7 @@ describe('GET /api/quests/[id] (integration — scope enforcement via real middl
         finishReason: 'timeout',
         replies: ['partial answer', `\n\n${UNFINISHED_REPLY_NOTICE}`],
         reply: `partial answer\n\n${UNFINISHED_REPLY_NOTICE}`,
+        turnStop: { cause: 'worker_lost', at: expect.any(Date) },
       });
     });
 

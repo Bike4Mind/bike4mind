@@ -22,6 +22,8 @@ export * from './campaignScanAccounts';
 export * from './deviceLinkAccounts';
 export * from './caseBriefAccounts';
 export * from './SignupTraceModel';
+export * from './signupUsernames';
+export * from './TorExitListModel';
 export * from './OAuthAuthorizationCodeModel';
 export * from './OAuthClientModel';
 export * from './OAuthClientSignInModel';

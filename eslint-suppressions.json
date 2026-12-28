@@ -53,7 +53,6 @@
   "apps/client/pages/api/slack/feedback/status.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/slack/interactive.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/slack/oauth/org-connect/callback.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/slack/oauth/user-link/callback.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/stripe/portal.ts": { "b4m/require-update-validators": { "count": 2 } },
   "apps/client/pages/api/test/admin-approval.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/test/expire-account-deletion.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -567,7 +566,7 @@
   },
   "apps/client/app/components/Knowledge/KnowledgeViewer.tsx": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 4
+      "count": 3
     }
   },
   "apps/client/app/components/Knowledge/PythonArtifactViewer.tsx": {
@@ -1417,11 +1416,6 @@
   "apps/client/pages/api/admin/create-user.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 3
-    }
-  },
-  "apps/client/pages/api/admin/email/__tests__/whats-new-content.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
     }
   },
   "apps/client/pages/api/admin/email/attempts/[id].ts": {

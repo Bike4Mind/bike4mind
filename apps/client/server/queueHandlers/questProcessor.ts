@@ -72,7 +72,7 @@ import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index'
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { operationalBillingAdapters } from '@bike4mind/server-utils/billing/operationalBilling';
 import { accessibleBy } from '@casl/mongoose';
-import { IUserDocument, Permission, SPEND_FROZEN_ERROR_CODE, isSpendFrozenError } from '@bike4mind/common';
+import { IUserDocument, Permission, SPEND_FROZEN_ERROR_CODE, isSpendFrozenError, turnStopNow } from '@bike4mind/common';
 import type { ICompletionOptionTools } from '@bike4mind/llm-adapters';
 import { LLMEvents, SessionEvents } from '@bike4mind/server-utils/utils/eventBus';
 import {
@@ -367,6 +367,7 @@ export async function processQuest(
     await questRepository.update({
       id: params.questId,
       status: 'stopped',
+      turnStop: turnStopNow('session_missing'),
       replies: ['Session not found. Please create a new session or refresh the page.'],
     });
 
@@ -413,6 +414,7 @@ export async function processQuest(
       });
       await questRepository.settleIfUnfinished(params.questId, {
         status: 'stopped',
+        turnStop: turnStopNow('refused'),
         type: 'error',
         reply: error.message,
         replies: [error.message],

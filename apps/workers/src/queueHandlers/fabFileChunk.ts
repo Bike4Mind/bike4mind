@@ -56,10 +56,14 @@ const ChunkFabFilePayload = z.object({
   // value from a legacy or hand-crafted message falls back to the default instead of turning
   // the whole message into a DLQ poison pill.
   chunkSize: z.coerce.number().int().positive().optional().catch(undefined),
-  // Set only by the server's repair sweeps: the resumed fan-out is not charged to the owner.
+  // A free repair does not charge the owner for resumed fan-out.
   repair: z.boolean().optional(),
+  // Forwarded to the vectorize handler: free, but still counted against the owner's embedding window.
+  enforceSpendWindow: z.boolean().optional(),
   // Binds an automatic repair to the sweep claim for these chunks.
   repairAttemptedAt: z.number().int().positive().optional(),
+  // Binds an owner Retry to its claim regardless of whether it is billed.
+  retryAttemptedAt: z.number().int().positive().optional(),
   // Provenance for the convergence kill switch (#1676): distinguishes background lake work
   // (haltable) from real-time user uploads (never halted). Absent => user work.
   ...provenancePayloadShape,
@@ -146,8 +150,9 @@ async function enqueueVectorizeBatches(params: {
   origin?: string;
   lakeId?: string;
   repair?: boolean;
+  enforceSpendWindow?: boolean;
 }): Promise<number> {
-  const { fabFileId, userId, embeddingModel, chunkIds, batchSize, origin, lakeId, repair } = params;
+  const { fabFileId, userId, embeddingModel, chunkIds, batchSize, origin, lakeId, repair, enforceSpendWindow } = params;
   const queueUrl = Resource.fabFileVectorizeQueue.url;
   if (!queueUrl) throw new Error('Vectorize queue URL not found');
 
@@ -168,6 +173,7 @@ async function enqueueVectorizeBatches(params: {
         origin,
         lakeId,
         repair,
+        enforceSpendWindow,
       })
     )
   );
@@ -207,6 +213,7 @@ async function accountFileFailure(params: {
   supersedes?: boolean;
   /** A deterministic verdict a retry cannot change: account it on this delivery instead of deferring. */
   terminal?: boolean;
+  repairRefusal?: { vectorsPendingSince: Date | null };
 }): Promise<void> {
   const {
     event,
@@ -218,6 +225,7 @@ async function accountFileFailure(params: {
     errorMessage,
     supersedes = false,
     terminal = false,
+    repairRefusal,
   } = params;
 
   if (
@@ -234,6 +242,12 @@ async function accountFileFailure(params: {
   }
 
   const isFirstFailure = await fabFileRepository.markFailedIfNotAlready(fabFileId, errorMessage);
+  if (repairRefusal) {
+    // Record the terminal cause before notifying so a client refetch sees the end of the repair.
+    await fabFileRepository
+      .recordVectorizeFailure(fabFileId, 'provider', errorMessage, repairRefusal.vectorsPendingSince)
+      .catch(err => logger.error(`Failed to record the refusal cause for ${fabFileId}: ${err}`));
+  }
   // The guard declined because the file already holds an error, which for a superseding verdict is
   // the case it most needs to write into: `clearStrandedMarkers` only clears an error this handler
   // owns, so a stranded file carrying a FOREIGN one keeps it, drops the marker that was its route
@@ -701,11 +715,13 @@ async function resumeVectorizeEnqueue(
     embeddingModel?: string | null;
     error?: string | null;
     vectorizeEnqueueFailedAt?: Date | null;
+    vectorsPendingSince?: Date | null;
   },
   userId: string,
   defaultEmbeddingModel: string,
-  provenance: { origin?: string; lakeId?: string; repair?: boolean },
-  isAutomaticRepair: boolean
+  provenance: { origin?: string; lakeId?: string; repair?: boolean; enforceSpendWindow?: boolean },
+  isAutomaticRepair: boolean,
+  isOwnerRetry: boolean
 ): Promise<void> {
   const fabFileId = fabFile.id;
   const pendingChunkIds = await fabFileChunkRepository.findVectorlessChunkIds(fabFileId);
@@ -716,7 +732,7 @@ async function resumeVectorizeEnqueue(
     if (wasStranded) {
       await undoStrand({ fabFileId, batchId: fabFile.batchId, userId, to: 'complete', ownsError, logger });
     }
-    if (!provenance.repair) return;
+    if (!provenance.repair && !isOwnerRetry) return;
     // Every chunk has a vector but the file never completed (its rollup write was lost). One
     // already-embedded chunk is enough to make the vectorize handler recompute and stamp it.
     const chunkId = await fabFileChunkRepository.findAnyChunkId(fabFileId);
@@ -796,6 +812,9 @@ async function resumeVectorizeEnqueue(
       action: 'Vectorize enqueue',
       errorMessage: err instanceof Error ? err.message : String(err),
       supersedes: true,
+      ...(isAutomaticRepair || isOwnerRetry
+        ? { repairRefusal: { vectorsPendingSince: fabFile.vectorsPendingSince ?? null } }
+        : {}),
     });
     throw err;
   }
@@ -824,10 +843,19 @@ async function resumeVectorizeEnqueue(
 
 export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   const body = event.Records[0].body;
-  const { fabFileId, userId, chunkSize, origin, lakeId, repair, repairAttemptedAt } = ChunkFabFilePayload.parse(
-    JSON.parse(body)
-  );
+  const {
+    fabFileId,
+    userId,
+    chunkSize,
+    origin,
+    lakeId,
+    repair,
+    enforceSpendWindow,
+    repairAttemptedAt,
+    retryAttemptedAt,
+  } = ChunkFabFilePayload.parse(JSON.parse(body));
   const isAutomaticRepair = repair === true && repairAttemptedAt !== undefined;
+  const isOwnerRetry = retryAttemptedAt !== undefined;
 
   logger.updateMetadata({ fabFileId, userId });
 
@@ -947,6 +975,15 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         ...(isAutomaticRepair
           ? { chunkCount: { $gt: 0 }, deletedAt: null, vectorizeRepairAttemptedAt: new Date(repairAttemptedAt) }
           : {}),
+        ...(isOwnerRetry
+          ? {
+              chunkCount: { $gt: 0 },
+              deletedAt: null,
+              archivedAt: null,
+              vectorized: { $ne: true },
+              vectorizeRepairAttemptedAt: new Date(retryAttemptedAt),
+            }
+          : {}),
         $or: [
           { isChunking: { $ne: true } },
           { isChunking: true, chunkClaimedAt: { $lt: staleClaimBefore } },
@@ -1014,8 +1051,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     // retryable, both on SQS redelivery and from the stranded-vectorize rescue sweep. The vectorize
     // handler is itself idempotent, and a file that really did finish has nothing left to send.
     // Runs under this run's claim, so two deliveries cannot resume the same file at once.
-    // An automatic repair claim already checked the stored chunk count, including legacy files.
-    const hasCommittedChunks = fabFile.chunked || isAutomaticRepair;
+    // Repair claims already checked the stored chunk count, including legacy files.
+    if (isOwnerRetry && fabFile.vectorizeRepairAttemptedAt?.getTime() !== retryAttemptedAt) return;
+    const hasCommittedChunks = fabFile.chunked || isAutomaticRepair || isOwnerRetry;
     if (hasCommittedChunks || fabFile.noExtractableTextAt) {
       logger.log(`FabFile ${fabFileId} already chunked, skipping re-chunk`);
       if (hasCommittedChunks) {
@@ -1028,8 +1066,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           fabFile,
           userId,
           defaultEmbeddingModel,
-          { origin, lakeId, repair: repair && !rechunkedSinceSend },
-          isAutomaticRepair
+          { origin, lakeId, repair: repair && !rechunkedSinceSend, enforceSpendWindow },
+          isAutomaticRepair,
+          isOwnerRetry
         );
       }
       return;

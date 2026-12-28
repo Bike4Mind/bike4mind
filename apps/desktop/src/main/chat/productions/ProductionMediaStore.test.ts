@@ -65,6 +65,22 @@ describe('ProductionMediaStore', () => {
     await expect(readdir(join(base, SCOPE, PRODUCTION))).rejects.toThrow();
   });
 
+  it('keeps scenes with the production: copied with its files, never over its own, and removed with it', async () => {
+    const { store, source } = await setup();
+    expect(await store.readScenes(PRODUCTION)).toBeNull();
+    await store.writeScenes(PRODUCTION, 'one');
+    await store.writeScenes(PRODUCTION, 'two');
+    const fileId = await store.keep(PRODUCTION, source, 'video/mp4');
+    await store.copy(PRODUCTION, OTHER, [fileId]);
+    expect(await store.readScenes(OTHER)).toBe('two');
+    await store.writeScenes(OTHER, 'own');
+    await store.copy(PRODUCTION, OTHER, [fileId]);
+    expect(await store.readScenes(OTHER)).toBe('own');
+    await store.removeProduction(PRODUCTION);
+    expect(await store.readScenes(PRODUCTION)).toBeNull();
+    await expect(store.writeScenes('..', 'x')).rejects.toThrow(/not valid/);
+  });
+
   it('copies the named files to another production', async () => {
     const { store, source } = await setup();
     const fileId = await store.keep(PRODUCTION, source, 'video/mp4');

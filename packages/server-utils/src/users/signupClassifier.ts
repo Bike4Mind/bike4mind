@@ -1,5 +1,5 @@
 import { emailDomain } from '../app/utils/signupAnomaly';
-import { patternPrefixes } from '../security/campaignFacts/campaignFacts';
+import { patternPrefixes } from '../security/usernamePattern';
 import {
   type DomainSignupSignal,
   type SignupSignal,

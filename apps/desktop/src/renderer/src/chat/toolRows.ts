@@ -79,6 +79,8 @@ const ARGUMENT_PRIORITY: Record<string, readonly string[]> = {
   glob_files: ['pattern', 'path'],
   explore: ['question'],
   web_search: ['query'],
+  search_messages: ['query'],
+  find_user: ['query'],
   screen_capture: ['target'],
   // The title if it was given one, never the seed prompt: that is a paragraph, and a row
   // showing its first 56 characters names the task less well than "Started a session" does.

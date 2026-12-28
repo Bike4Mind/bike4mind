@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import mongoose from 'mongoose';
 import { createMongoServer } from '../../__test__/createMongoServer';
 import { PublishedArtifact, publishedArtifactRepository } from './PublishedArtifactModel';
+import { UNLISTED_FROM_EXPLORE } from './exploreListedFilter';
 
 let server: Awaited<ReturnType<typeof createMongoServer>>;
 
@@ -57,13 +58,13 @@ describe('publishedArtifactRepository.transferOrgTierOwnership', () => {
   });
 
   it('takes a moved page out of Explore and leaves the others listed', async () => {
-    const listed = { visibility: 'public', listedInExplore: true };
+    const listed = { visibility: 'public', listedInExplore: true, exploreAudience: 'everyone' };
     const moved = await makeArtifact({ tier: 'organization', scopeId: 'org1', ownerId: 'leaver', ...listed });
     const personal = await makeArtifact({ tier: 'user', scopeId: 'leaver', ownerId: 'leaver', ...listed });
 
     await publishedArtifactRepository.transferOrgTierOwnership('org1', 'leaver', 'owner');
 
-    expect((await PublishedArtifact.findById(moved._id).lean())!.listedInExplore).toBe(false);
-    expect((await PublishedArtifact.findById(personal._id).lean())!.listedInExplore).toBe(true);
+    expect(await PublishedArtifact.findById(moved._id).lean()).toMatchObject(UNLISTED_FROM_EXPLORE);
+    expect(await PublishedArtifact.findById(personal._id).lean()).toMatchObject(listed);
   });
 });

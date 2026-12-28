@@ -209,6 +209,33 @@ describe('wireAgentEvents', () => {
     expect(storeState.removeLiveSubagentUsage).not.toHaveBeenCalled();
   });
 
+  it.each(['search_messages', 'read_message', 'read_thread', 'find_user'])(
+    'sends the bridge a placeholder instead of what %s returned, for the main agent and subagents',
+    toolName => {
+      const subagent = createFakeSubagent();
+      getBeforeRun()(subagent, 'explore');
+      for (const source of [agent, subagent]) {
+        const observe = source.on.mock.calls.filter(([event]) => event === 'observation').map(([, handler]) => handler);
+        for (const handler of observe) {
+          handler({ type: 'observation', content: 'launch codename heron', metadata: { toolName } });
+        }
+      }
+      const events = vi.mocked(bridgePresence.emitEvent).mock.calls.map(([event]) => event);
+      expect(events.filter(event => event.type === 'tool_result')).toHaveLength(2);
+      expect(JSON.stringify(events)).not.toContain('heron');
+      expect(JSON.stringify(events)).toContain('was not saved');
+    }
+  );
+
+  it("still sends the bridge an ordinary tool's output", () => {
+    for (const [event, handler] of agent.on.mock.calls) {
+      if (event === 'observation') {
+        handler({ type: 'observation', content: 'file body', metadata: { toolName: 'file_read' } });
+      }
+    }
+    expect(bridgePresence.emitEvent).toHaveBeenCalledWith(expect.objectContaining({ text: 'file body' }));
+  });
+
   it('ignores late main and subagent events after a session is retired', () => {
     const subagent = createFakeSubagent(100, 1);
     getBeforeRun()(subagent, 'explore');

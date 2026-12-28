@@ -329,6 +329,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET|PUT|DELETE /api/admin/email/templates/:id',
     'POST /api/admin/email/templates/:id/clone',
     'GET /api/admin/email/whats-new-content',
+    'POST /api/mcp',
   ],
   [ApiKeyScope.EMBED_CHAT]: [
     'GET /api/embed/branding',

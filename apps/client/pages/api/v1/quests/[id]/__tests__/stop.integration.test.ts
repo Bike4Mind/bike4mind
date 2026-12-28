@@ -121,7 +121,7 @@ describe('POST /api/v1/quests/{id}/stop', () => {
     const res = await fire();
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toEqual({ id: QUEST, status: 'stopped' });
-    expect(mockStopReply).toHaveBeenCalledWith('sess-1', expect.anything(), QUEST);
+    expect(mockStopReply).toHaveBeenCalledWith('sess-1', expect.anything(), QUEST, 'api_stop');
     expect(mockDispatch).toHaveBeenCalledWith(QUEST, expect.anything());
     expect(mockSettle).toHaveBeenCalledWith(QUEST, expect.anything());
   });

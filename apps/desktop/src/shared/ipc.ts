@@ -9,6 +9,7 @@ import type { LibraryApi } from './library';
 import type { AccountFilesApi } from './accountFiles';
 import type { DictationApi } from './dictation';
 import type { BobApi } from './bob';
+import type { ConnectorsApi } from './connectors';
 import type { TownApi } from './town';
 import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
 import type { RolePolicy } from './orchestration';
@@ -151,7 +152,7 @@ import type {
   TerminalInfo,
   TerminalsChangedEvent,
 } from './terminal';
-import type { UpdateCheckResult, UpdateInstallResult, UpdateState } from './update';
+import type { UpdateCheckReply, UpdateInstallResult, UpdateState } from './update';
 import type { WhatsNewLaunchInfo } from './whatsNewNotes';
 import type {
   CuratedCheckResult,
@@ -313,6 +314,15 @@ export const IPC_CHANNELS = {
   /** main -> renderer pushes while the Town is on screen; see @shared/town. */
   townLive: 'town:live',
   townChord: 'town:chord',
+  slackConnectorGetState: 'connectors:slack-get-state',
+  slackConnectorRefresh: 'connectors:slack-refresh',
+  slackConnectorConnect: 'connectors:slack-connect',
+  slackConnectorReopen: 'connectors:slack-reopen',
+  slackConnectorCancel: 'connectors:slack-cancel',
+  slackConnectorDisconnect: 'connectors:slack-disconnect',
+  slackConnectorRemoveLink: 'connectors:slack-remove-link',
+  /** main -> renderer push of the whole derived state. */
+  slackConnectorChanged: 'connectors:slack-changed',
   productionsList: 'productions:list',
   productionsGet: 'productions:get',
   productionsCreate: 'productions:create',
@@ -1041,6 +1051,7 @@ export interface DesktopApi {
   dictation: DictationApi;
   bob: BobApi;
   town: TownApi;
+  connectors: ConnectorsApi;
   productions: ProductionsApi & ProductionsEditingApi;
   productionDirect: ProductionDirectApi;
   getAppInfo(): Promise<AppInfo>;
@@ -1064,10 +1075,10 @@ export interface DesktopApi {
   update: {
     getState(): Promise<UpdateState>;
     /**
-     * Resolves when the check finishes, with whether it reached the feed. What the feed said
-     * arrives on onStateChanged.
+     * Resolves with the result and snapshot once this check finishes. Background checks and
+     * download progress still arrive on onStateChanged.
      */
-    check(): Promise<UpdateCheckResult>;
+    check(): Promise<UpdateCheckReply>;
     download(): Promise<void>;
     /** Hide the "update available" notice for this version only. Arrives back on onStateChanged. */
     dismiss(version: string): Promise<void>;

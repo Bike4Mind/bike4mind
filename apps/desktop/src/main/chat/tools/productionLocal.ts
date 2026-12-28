@@ -1,9 +1,17 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { STUDIO_COMPOSITION_LIMITS, directorStepOn, type StudioAudioClip, type StudioShot } from '@bike4mind/common';
 import { runsLocally } from '@shared/directSteps';
 import { getLinkedFolder } from '../productions/linkedFolder';
 import { requireLocalMediaSupport } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
-import type { LocalGenerationRequest, LocalStepKey } from '../productions/localGeneration/LocalGenerator';
+import type {
+  LocalGenerationRequest,
+  LocalGenerationResult,
+  LocalStepKey,
+} from '../productions/localGeneration/LocalGenerator';
+import { RENDERED_FRAMES_ID } from '../productions/localGeneration/renderedFrameGenerator';
+import { markSceneKeyFrame } from '../productions/localGeneration/sceneMark';
 import {
   DEFAULT_SHOT_DURATION_MS,
   VOICE_LEAD_IN_MS,
@@ -36,6 +44,13 @@ type LocalProduction = ProductionToolContext & { local: LocalProductionContext }
 export const runsHere = (production: ProductionToolContext, step: LocalStepKey): production is LocalProduction =>
   !!production.local && runsLocally(production.local.modes, step);
 
+/** A shot with a scene the director wrote takes its picture from that scene, free, whatever the Images step is set to. */
+export const takesHere = (
+  production: ProductionToolContext,
+  shotId: string,
+  authored: ReadonlySet<string>
+): production is LocalProduction => runsHere(production, 'images') || (!!production.local && authored.has(shotId));
+
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** Runs one local step once per remembered call; a failure is reported, an abort is rethrown. */
@@ -58,7 +73,8 @@ export async function localStep(
   }
 }
 
-const aspectOf = (composition: ProductionComposition): string => composition.timeline.outputs[0]?.aspectRatio ?? '16:9';
+export const aspectOf = (composition: ProductionComposition): string =>
+  composition.timeline.outputs[0]?.aspectRatio ?? '16:9';
 
 const shotSeconds = (shot: StudioShot): number => (shot.durationMs ?? DEFAULT_SHOT_DURATION_MS) / 1000;
 
@@ -67,27 +83,65 @@ type Ask = Omit<LocalGenerationRequest, 'productionId' | 'aspectRatio' | 'workDi
 /** A stand-in's chosen image that is still not downloadable, so the stand-in is kept. */
 class KeyFrameUnavailable extends Error {}
 
+/** The shot's own scene as a key frame or clip, or why it must be drawn from a template. */
+async function fromScene(
+  { local, compositionId: productionId }: LocalProduction,
+  shot: StudioShot,
+  step: LocalStepKey,
+  aspectRatio: string,
+  workDir: string,
+  signal: AbortSignal
+): Promise<LocalGenerationResult | { reason: string }> {
+  if (!local.scenes) return { reason: local.scenesOff ?? 'no project folder is linked.' };
+  try {
+    const scene = await local.scenes.prepare(shot, aspectRatio, workDir);
+    if ('reason' in scene) return scene;
+    if (step === 'clips') return { path: await scene.render(signal), mimeType: 'video/mp4' };
+    const path = join(workDir, 'scene-keyframe.png');
+    await writeFile(path, markSceneKeyFrame(await scene.frame(signal), { productionId, shotId: shot.id }));
+    return { path, mimeType: 'image/png' };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { reason: `its scene could not be rendered: ${errorText(error)}` };
+  }
+}
+
 /** One generation in a work dir of its own, removed afterwards; returns the kept file and its measured length. */
 async function make(
   production: LocalProduction,
   composition: ProductionComposition,
   ask: Ask,
   signal: AbortSignal,
-  inputFile?: { fileId: string; required?: boolean }
-): Promise<{ fileId: string; durationMs?: number; note?: string; assetId?: string }> {
+  inputFile?: { fileId: string; required?: boolean },
+  sceneOf?: StudioShot
+): Promise<{ fileId: string; durationMs?: number; note?: string; assetId?: string; template?: string }> {
   requireLocalMediaSupport(composition);
   const { local, compositionId: productionId } = production;
-  const generator = await local.pick(ask.step);
-  if (!generator) {
-    throw new Error(
-      `no local ${ask.step} generator is usable on this computer; set the step back to Bike4Mind credits in the Direct dialog.`
-    );
-  }
   const workDir = await local.makeWorkDir();
   const origin = { productionId, shotId: ask.shotId };
   try {
     const input = inputFile ? await local.keyFrame(inputFile.fileId, workDir, origin, signal) : {};
     if (inputFile?.required && input.note) throw new KeyFrameUnavailable(input.note);
+    let reason: string | undefined;
+    // A picture the user or a model made is animated as it is; only a scene's own key frame has no path.
+    if (sceneOf && !input.path && !input.note) {
+      const made = await fromScene(production, sceneOf, ask.step, aspectOf(composition), workDir, signal);
+      if (!('reason' in made)) {
+        signal.throwIfAborted();
+        const fileId = await local.keep(made);
+        signal.throwIfAborted();
+        return { fileId };
+      }
+      reason = made.reason;
+      // Falling back here would make a step the user set to credits.
+      if (!runsHere(production, ask.step)) throw new Error(reason);
+    }
+    const generator = await local.pick(ask.step);
+    if (!generator) {
+      throw new Error(
+        `no local ${ask.step} generator is usable on this computer; set the step back to Bike4Mind credits in the Direct dialog.`
+      );
+    }
     const result = await generator.generate({
       ...ask,
       ...(input.path ? { inputPath: input.path } : {}),
@@ -103,6 +157,7 @@ async function make(
       fileId,
       ...(input.note ? { note: input.note } : {}),
       ...(result.assetId ? { assetId: result.assetId } : {}),
+      ...(reason && (ask.step === 'clips' || generator.id === RENDERED_FRAMES_ID) ? { template: reason } : {}),
       ...(result.durationSeconds && result.durationSeconds > 0
         ? { durationMs: Math.round(result.durationSeconds * 1000) }
         : {}),
@@ -166,14 +221,18 @@ function sceneOptions(composition: ProductionComposition, shot: StudioShot): Rec
   };
 }
 
-/** A new key frame, chosen at once; the shot's old clip no longer matches it, so it is dropped. */
+/**
+ * A new key frame, chosen at once; the shot's old clip no longer matches it, so it is dropped. `onTemplate` hears why
+ * the shot was drawn from a fixed template instead of a scene of its own.
+ */
 export async function localTake(
   production: LocalProduction,
   composition: ProductionComposition,
   shot: StudioShot,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onTemplate?: (reason: string) => void
 ): Promise<void> {
-  const { fileId } = await make(
+  const { fileId, template } = await make(
     production,
     composition,
     {
@@ -185,8 +244,11 @@ export async function localTake(
       options: sceneOptions(composition, shot),
       durationSeconds: shotSeconds(shot),
     },
-    signal
+    signal,
+    undefined,
+    shot
   );
+  if (template) onTemplate?.(template);
   await patchShot(
     production,
     shot.id,
@@ -205,7 +267,8 @@ export async function localClip(
   composition: ProductionComposition,
   shot: StudioShot,
   signal: AbortSignal,
-  replacingStandIn = false
+  replacingStandIn = false,
+  onTemplate?: (reason: string) => void
 ): Promise<string | undefined> {
   let made: Awaited<ReturnType<typeof make>>;
   try {
@@ -221,13 +284,15 @@ export async function localClip(
         durationSeconds: shotSeconds(shot),
       },
       signal,
-      shot.chosenFileId ? { fileId: shot.chosenFileId, required: replacingStandIn } : undefined
+      shot.chosenFileId ? { fileId: shot.chosenFileId, required: replacingStandIn } : undefined,
+      shot
     );
   } catch (error) {
     if (error instanceof KeyFrameUnavailable) return error.message;
     throw error;
   }
-  const { fileId, note } = made;
+  const { fileId, note, template } = made;
+  if (template) onTemplate?.(template);
   await patchShot(
     production,
     shot.id,

@@ -285,6 +285,11 @@ type KnowledgeItem =
   | ILatticeKnowledgeItem
   | IPythonKnowledgeItem;
 
+interface EditPreviewState {
+  result: { original: string; modified: string; diff: React.ComponentProps<typeof DiffPreview>['diff'] };
+  item: IFileKnowledgeItem;
+}
+
 interface KnowledgeViewerState {
   selectedTabIndex: number;
   showLineNumbers: boolean;
@@ -515,7 +520,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const { publishAndShare: publishAndShareArtifact, modal: artifactShareModal } = usePublishShare();
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [isDiffPreviewOpen, setIsDiffPreviewOpen] = useState(false);
-  const [editResult, setEditResult] = useState<any>(null);
+  const [editPreview, setEditPreview] = useState<EditPreviewState | null>(null);
   const [fileRefreshKey, setFileRefreshKey] = useState(0);
   const [showBlogPreviewModal, setShowBlogPreviewModal] = useState(false);
   const [blogPreviewContent, setBlogPreviewContent] = useState<string>('');
@@ -538,6 +543,10 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
 
   // Track previous session ID to detect actual session changes
   const prevSessionIdRef = useRef(currentSessionId);
+  const liveSessionIdRef = useRef(currentSessionId);
+  useEffect(() => {
+    liveSessionIdRef.current = currentSessionId;
+  }, [currentSessionId]);
 
   // Auto-hide bookkeeping: whether the pane has shown items since the last session change, and
   // the session that latch belongs to. See shouldAutoHideKnowledgePane.
@@ -1143,6 +1152,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     if (!currentItem || currentItem.type !== 'file') return;
 
     const fileId = currentItem.content.id;
+    const requestSessionId = currentSessionId;
 
     try {
       const response = await api.post(`/api/fabfiles/${fileId}/edit`, {
@@ -1154,12 +1164,15 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
         ...(currentSessionId && { sessionId: currentSessionId }),
       });
 
+      const modified: unknown = response.data?.modified;
       if (options.applyImmediately) {
-        updateAttachedTile(currentItem, fileId, response.data.modified);
+        if (typeof modified === 'string') updateAttachedTile(currentItem, fileId, modified);
         await refreshEditedFile(fileId);
         toast.success('Edit applied successfully');
       } else if (options.returnDiff) {
-        setEditResult(response.data);
+        if (liveSessionIdRef.current !== requestSessionId) return;
+        if (typeof modified !== 'string') throw new Error('Edit response has no modified content');
+        setEditPreview({ result: response.data, item: currentItem });
         setIsDiffPreviewOpen(true);
         setIsEditDialogOpen(false);
       }
@@ -1173,21 +1186,19 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   };
 
   const handleApplyEdit = async () => {
-    if (!editResult) return;
+    if (!editPreview) return;
 
-    const currentItem = knowledgeItems[selectedTabIndex];
-    if (!currentItem || currentItem.type !== 'file') return;
-
-    const fileId = currentItem.content.id;
+    const { result, item } = editPreview;
+    const fileId = item.content.id;
 
     try {
       await api.post(`/api/fabfiles/${fileId}/apply-edit`, {
-        newContent: editResult.modified,
+        newContent: result.modified,
       });
 
-      updateAttachedTile(currentItem, fileId, editResult.modified);
+      updateAttachedTile(item, fileId, result.modified);
       setIsDiffPreviewOpen(false);
-      setEditResult(null);
+      setEditPreview(null);
 
       await refreshEditedFile(fileId);
       toast.success('Changes applied successfully');
@@ -1199,7 +1210,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
 
   const handleRejectEdit = () => {
     setIsDiffPreviewOpen(false);
-    setEditResult(null);
+    setEditPreview(null);
   };
 
   const handlePublishClick = async () => {
@@ -1984,16 +1995,14 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       )}
 
       {/* Diff Preview Dialog */}
-      {editResult && (
+      {editPreview && (
         <DiffPreview
           open={isDiffPreviewOpen}
           onClose={() => setIsDiffPreviewOpen(false)}
-          fileName={
-            knowledgeItems[selectedTabIndex]?.type === 'file' ? knowledgeItems[selectedTabIndex].content.fileName : ''
-          }
-          original={editResult.original}
-          modified={editResult.modified}
-          diff={editResult.diff}
+          fileName={editPreview.item.content.fileName}
+          original={editPreview.result.original}
+          modified={editPreview.result.modified}
+          diff={editPreview.result.diff}
           onApply={handleApplyEdit}
           onReject={handleRejectEdit}
         />

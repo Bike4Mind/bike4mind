@@ -4,7 +4,7 @@ import { useSelectedAccount } from '@client/app/components/Credits/selectedAccou
 import { useUser } from '@client/app/contexts/UserContext';
 import { useGetUserOrganizations } from '@client/app/hooks/data/organizations';
 
-export type OfficialPublisherOrg = Pick<IOrganizationDocument, 'name' | 'logo'> & { id: string };
+export type OfficialPublisherOrg = Pick<IOrganizationDocument, 'name' | 'logo' | 'slug'> & { id: string };
 
 /**
  * The selected team, when the current user may publish as it; otherwise null. Loads the team list only while
@@ -20,6 +20,6 @@ export function useOfficialPublisherOrg(enabled: boolean): OfficialPublisherOrg 
     if (!enabled || !teamId || !userId) return null;
     const organization = organizations?.find(candidate => candidate.id === teamId);
     if (!organization || !canPublishAsOrganization(organization, userId)) return null;
-    return { id: organization.id, name: organization.name, logo: organization.logo };
+    return { id: organization.id, name: organization.name, logo: organization.logo, slug: organization.slug };
   }, [enabled, teamId, userId, organizations]);
 }

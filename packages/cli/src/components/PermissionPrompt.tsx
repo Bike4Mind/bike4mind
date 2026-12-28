@@ -74,6 +74,8 @@ export interface PermissionPromptProps {
   canBeTrusted: boolean; // Whether this tool can be trusted (not prompt_always)
   /** What allow-session remembers for a shell command (PermissionPromptOptions.sessionScope). */
   sessionScope?: string[] | null;
+  /** Blocked by config: only a one-off allow is possible, so no session or always option is offered. */
+  isDenied?: boolean;
   /** 'sandbox-escalation' offers a retry outside the sandbox with no trust options. */
   kind?: PermissionPromptKind;
   onResponse: (response: PermissionResponse) => void;
@@ -107,6 +109,7 @@ export function PermissionPrompt({
   preview,
   canBeTrusted,
   sessionScope,
+  isDenied,
   kind,
   onResponse,
 }: PermissionPromptProps) {
@@ -117,20 +120,25 @@ export function PermissionPrompt({
     ? [
         { label: '\u2713 Retry once without sandbox', value: 'allow-once' },
         { label: '\u2713 Allow this command unsandboxed for the session', value: 'allow-session' },
-        { label: '✗ Deny', value: 'deny' },
+        { label: '\u2717 Deny', value: 'deny' },
       ]
-    : canBeTrusted
+    : isDenied
       ? [
-          { label: '✓ Allow once', value: 'allow-once' },
-          { label: '✓ Allow for this session', value: 'allow-session' },
-          { label: '✓ Always allow (trust this tool)', value: 'allow-always' },
-          { label: '✗ Deny', value: 'deny' },
+          { label: '\u2713 Allow once', value: 'allow-once' },
+          { label: '\u2717 Deny', value: 'deny' },
         ]
-      : [
-          { label: '✓ Allow once', value: 'allow-once' },
-          { label: '✓ Allow for this session', value: 'allow-session' },
-          { label: '✗ Deny', value: 'deny' },
-        ];
+      : canBeTrusted
+        ? [
+            { label: '\u2713 Allow once', value: 'allow-once' },
+            { label: '\u2713 Allow for this session', value: 'allow-session' },
+            { label: '\u2713 Always allow (trust this tool)', value: 'allow-always' },
+            { label: '\u2717 Deny', value: 'deny' },
+          ]
+        : [
+            { label: '\u2713 Allow once', value: 'allow-once' },
+            { label: '\u2713 Allow for this session', value: 'allow-session' },
+            { label: '\u2717 Deny', value: 'deny' },
+          ];
   const items =
     isSandboxEscalation || sessionScope === undefined ? baseItems : withSessionScope(baseItems, sessionScope);
 
@@ -293,7 +301,15 @@ export function PermissionPrompt({
         </Box>
       )}
 
-      {!canBeTrusted && !isSandboxEscalation && (
+      {isDenied && !isSandboxEscalation && (
+        <Box marginTop={1}>
+          <Text color="red" dimColor>
+            Note: This tool is blocked by your configuration. Allowing it applies to this call only.
+          </Text>
+        </Box>
+      )}
+
+      {!canBeTrusted && !isDenied && !isSandboxEscalation && (
         <Box marginTop={1}>
           <Text color="red" dimColor>
             Note: This tool cannot be trusted due to its dangerous nature.

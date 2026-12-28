@@ -83,6 +83,7 @@ export const townFrameMessageSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ ...envelope, kind: z.literal('open-session'), sessionId: z.string().min(1).max(256) }),
   z.object({ ...envelope, kind: z.literal('open-artifact'), artifactId: z.string().min(1).max(256) }),
+  z.object({ ...envelope, kind: z.literal('open-connectors') }),
   z.object({ ...envelope, kind: z.literal('portrait'), id: z.string().min(1).max(128), login: z.string().max(256) }),
   z.object({ ...envelope, kind: z.literal('focused'), id: z.string().min(1).max(128), found: z.boolean() }),
   z.object({ ...envelope, kind: z.literal('open-external'), url: z.string().min(1).max(4096) }),

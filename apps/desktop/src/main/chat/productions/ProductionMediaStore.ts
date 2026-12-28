@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { copyFile, lstat, mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { STUDIO_LOCAL_FILE_TYPES, isStudioLocalFileId, studioLocalFileMedia } from '@bike4mind/common';
@@ -25,6 +25,9 @@ const EXTENSION_BY_MIME: Record<string, string> = Object.fromEntries(
 
 // An empty file beside a kept clip marks it as a stand-in (localGeneration/localContext.ts `keep`).
 const STAND_IN_SUFFIX = '.standin';
+
+/** The scenes the director wrote for this production (localGeneration/sceneAuthoring.ts). */
+const SCENES_FILE = 'scenes.json';
 
 export interface LocatedProductionMedia {
   path: string;
@@ -116,6 +119,25 @@ export class ProductionMediaStore {
     }
   }
 
+  /** The production's saved scenes as written, or null when there are none. */
+  async readScenes(productionId: string): Promise<string | null> {
+    if (!valid(productionId)) return null;
+    try {
+      const path = join(await this.directory(productionId), SCENES_FILE);
+      return (await realpath(path)) === path ? await readFile(path, 'utf8') : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async writeScenes(productionId: string, text: string): Promise<void> {
+    if (!valid(productionId)) throw new Error('the production id is not valid.');
+    const path = join(await this.directory(productionId, true), SCENES_FILE);
+    const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`;
+    await writeFile(temporary, text, { flag: 'wx', mode: 0o600 });
+    await rename(temporary, path);
+  }
+
   async removeProduction(productionId: string): Promise<void> {
     if (!valid(productionId)) return;
     try {
@@ -145,6 +167,10 @@ export class ProductionMediaStore {
     const local = fileIds.filter(isStudioLocalFileId);
     if (local.length === 0) return;
     const target = await this.directory(toProductionId, true);
+    const scenes = await this.readScenes(fromProductionId);
+    if (scenes !== null && (await this.readScenes(toProductionId)) === null) {
+      await this.writeScenes(toProductionId, scenes);
+    }
     await Promise.all(
       local.map(async fileId => {
         const source = await this.locate(fromProductionId, fileId);

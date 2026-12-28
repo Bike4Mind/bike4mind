@@ -1,6 +1,7 @@
 import { ExploreQuerySchema } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { requireExploreAccess } from '@server/services/publish/exploreAccess';
+import { countMembersOnlyPages } from '@server/services/publish/exploreAudience';
 import { listExplorePages } from '@server/services/publish/listExplorePages';
 
 /**
@@ -17,9 +18,13 @@ const handler = baseApi({ auth: 'jwtOnly', allowedMethods: ['GET'] })
     if (!parsed.success) {
       return res.status(400).json({ error: 'Invalid query', issues: parsed.error.issues });
     }
-    const result = await listExplorePages({ viewerId: String(req.user.id), query: parsed.data });
+    const viewerId = String(req.user.id);
+    const [result, membersOnlyCount] = await Promise.all([
+      listExplorePages({ viewerId, query: parsed.data }),
+      parsed.data.skip === 0 ? countMembersOnlyPages(viewerId) : undefined,
+    ]);
     res.setHeader('Cache-Control', 'private, no-store');
-    return res.status(200).json(result);
+    return res.status(200).json({ ...result, ...(membersOnlyCount === undefined ? {} : { membersOnlyCount }) });
   });
 
 export default handler;

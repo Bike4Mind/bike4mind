@@ -310,6 +310,9 @@ can use. It is never set for a call that has an unread sub-command.
   `$'...'` or `$"..."` word anywhere in the call is refused rather than decoded.
   `GH_TOKEN` is set for the whole call, as the launch has one environment; on this route every
   program in the call is gh, git or `cd`.
+- On both rules, a file a gh part reads and sends (`--input`, `--body-file`, a `key=@file` field,
+  the files of `gist create`) must resolve inside the granted roots or the temp dirs, as the scan
+  places it (`sendsFromOutside`). Any other call keeps today's route.
 - A `required` call that neither rule nor the read grant admits keeps today's route, logged as
   `gh-call-shape` unless the app's last login read, still current, found none. gh is not run to find out.
 - With no token, a `required` call keeps the `gh-credentials` deferral, so it routes as before. An

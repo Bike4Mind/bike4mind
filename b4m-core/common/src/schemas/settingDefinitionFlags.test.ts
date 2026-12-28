@@ -101,6 +101,7 @@ describe('abuseControl', () => {
       'holdSignupsFromDomainsYoungerThanDays',
       'maxSignupsPerAsnPerHour',
       'maxSignupsPerIpPerDay',
+      'refuseTorSignups',
       'signupAnomaly',
       'signupBotChecksEnabled',
       'signupBurstAutoHold',

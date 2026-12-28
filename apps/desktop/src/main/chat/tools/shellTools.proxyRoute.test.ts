@@ -793,6 +793,19 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(result).toContain('token=0');
     });
 
+    it('keeps a gh call that sends a file from a protected place off the login route', async () => {
+      const command = 'gh gist create private/notes.txt';
+      const open = await shellApproval('bash_execute', { command }, contextFor());
+      const guarded = await shellApproval(
+        'bash_execute',
+        { command },
+        contextFor({ protectedPaths: [join(root, 'private')] })
+      );
+
+      expect(open.sandboxRoute).toBe('proxy');
+      expect(guarded.sandboxRoute).toBe('network');
+    });
+
     it('logs gh-credentials, not gh-call-shape, for a refused shape when no login can be read', async () => {
       const knownMissing = { ...network, githubLoginKnownMissing: () => true };
       const prompt = await shellApproval(

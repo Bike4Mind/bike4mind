@@ -151,6 +151,7 @@ interface TownFrameProps {
   onReady(): void;
   onOpenSession(sessionId: string): void;
   onOpenArtifact(artifactId: string): void;
+  onOpenConnectors(): void;
   /** `found` is false too when the page did not answer in time. */
   onFocused(found: boolean): void;
 }
@@ -232,6 +233,9 @@ export function TownFrame(props: TownFrameProps) {
           if (mayOpen(message.artifactId, 'artifact', latest.current.artifacts)) {
             latest.current.onOpenArtifact(message.artifactId);
           }
+          return;
+        case 'open-connectors':
+          if (latest.current.visible && userIsActing()) latest.current.onOpenConnectors();
           return;
         case 'portrait':
           void portrait(message.id, message.login);

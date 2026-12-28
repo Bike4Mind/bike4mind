@@ -1,3 +1,4 @@
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import {
   downloadPublishedIndex,
   deleteRetiredPublishedIndex,
@@ -28,6 +29,7 @@ import {
   UnprocessableEntityError,
 } from '@bike4mind/server-utils/utils/errors';
 import { PublishedArtifact, liveShareTokens, type PublishedArtifactShareToken } from '@bike4mind/database';
+import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
 import {
   PUBLISH_LIMITS,
   ALLOWED_MIME_PREFIXES,
@@ -560,7 +562,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     deletedAt: null,
   })
     .select(
-      'publicId publishedAt ownerId publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission'
+      'publicId publishedAt ownerId publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission listedInExplore'
     )
     .lean<{
       publicId: string;
@@ -583,6 +585,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       embedOrigins?: string[];
       gatedToGroupId?: string;
       agentUpdatePermission?: { visibility: string } | null;
+      listedInExplore?: boolean;
     } | null>();
 
   // Checked again here: another publish may have taken the address since the upload.
@@ -895,7 +898,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       visibility: manifest.visibility,
       organizationId: audience.organizationId,
       // Same de-arm as PATCH: a later public re-publish must not re-list the page on its own.
-      ...(manifest.visibility !== 'public' && { listedInExplore: false }),
+      ...(manifest.visibility !== 'public' && UNLISTED_FROM_EXPLORE),
       gatedToGroupId: manifest.gatedToGroupId,
       // An omitted policy keeps the current one on a republish.
       ...(manifest.commentPolicy || !previous ? { commentPolicy: manifest.commentPolicy ?? 'none' } : {}),
@@ -948,6 +951,9 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   }
 
   await recordOfficialPostChange(previous ? 'updated' : 'published', saved, user.id);
+  if (previous?.listedInExplore && manifest.visibility !== 'public') {
+    await recordExploreListingChange({ publicId, change: 'removed', reason: 'not_public', userId: user.id });
+  }
 
   if (previous && archivedPrevious) {
     await deleteRetiredPublishedIndex({ ...previous, storageKeyPrefix: canonicalPrefix }, storage, error =>

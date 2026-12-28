@@ -2,8 +2,8 @@ import { z } from 'zod';
 import type { SlackAssistantToolName } from './userLink';
 
 /**
- * The assistant's Slack read tools: one contract for the native tools, and later the coding-session
- * route and the Desktop/CLI declarations. The backend behind it is swappable (SlackAssistantBackend),
+ * The assistant's Slack read tools: one contract for the native tools, the coding-session route
+ * (/api/ai/v1/tools) and the Desktop/CLI declarations. The backend behind it is swappable (SlackAssistantBackend),
  * so moving to another Slack transport changes only the implementation.
  *
  * Slack content these tools return is turn-scoped (TOOL_OUTPUT_RETENTION in
@@ -56,6 +56,15 @@ type SlackToolParameters = {
   type: 'object';
   properties: Record<string, { type: 'string' | 'number'; description: string }>;
   required: string[];
+};
+
+/** Model-facing descriptions, shared by every surface that declares the tools. */
+export const SLACK_ASSISTANT_TOOL_DESCRIPTIONS: Record<SlackAssistantReadToolName, string> = {
+  search_messages:
+    "Search the user's Slack messages (everything they can see). Returns text, author, channel and permalink, newest first.",
+  read_message: 'Read one Slack message from its permalink.',
+  read_thread: 'Read a Slack thread (root message and replies, oldest first) from a link to any message in it.',
+  find_user: 'Find people in Slack by name, display name or user id. Returns ids usable in search, e.g. from:<@U123>.',
 };
 
 /** Model-facing JSON schemas; each mirrors the Zod schema of the same tool above. */

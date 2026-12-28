@@ -28,20 +28,27 @@ interface Recount {
   cancelledCount: number;
 }
 
-async function recount(jobId: string, runStartedAt: Date | undefined): Promise<Recount> {
+// Only claimed attempts can affect run completion. Older and scheduled tests still own a claim.
+async function recount(jobId: string, runStartedAt: Date | undefined, claimed: boolean): Promise<Recount> {
+  const real = { jobId, isTestEmail: { $ne: true } };
+  const run = claimed ? { jobId, testRequestedAt: null } : real;
   const [inFlight, currentRunAttempts, sentCount, failedCount, cancelledCount] = await Promise.all([
-    emailSendAttemptRepository.count({ jobId, status: { $in: IN_FLIGHT_STATUSES } }),
-    emailSendAttemptRepository.count(runStartedAt ? { jobId, createdAt: { $gte: runStartedAt } } : { jobId }),
-    emailSendAttemptRepository.count({ jobId, status: { $in: SENT_STATUSES } }),
-    emailSendAttemptRepository.count({ jobId, status: { $in: FAILED_STATUSES } }),
-    emailSendAttemptRepository.count({ jobId, status: EmailSendStatus.CANCELLED }),
+    emailSendAttemptRepository.count({ ...run, status: { $in: IN_FLIGHT_STATUSES } }),
+    emailSendAttemptRepository.count(runStartedAt ? { ...run, createdAt: { $gte: runStartedAt } } : run),
+    emailSendAttemptRepository.count({ ...real, status: { $in: SENT_STATUSES } }),
+    emailSendAttemptRepository.count({ ...real, status: { $in: FAILED_STATUSES } }),
+    emailSendAttemptRepository.count({ ...real, status: EmailSendStatus.CANCELLED }),
   ]);
   return { inFlight, currentRunAttempts, sentCount, failedCount, cancelledCount };
 }
 
-// The Slack summary reports one run, so it counts only attempts made since the run's claim.
-async function countRun(jobId: string, runStartedAt: Date) {
-  const run = { jobId, createdAt: { $gte: runStartedAt } };
+async function countRun(jobId: string, runStartedAt: Date | undefined, isTestRun: boolean) {
+  const run = {
+    jobId,
+    testRequestedAt: null,
+    isTestEmail: isTestRun ? true : { $ne: true },
+    ...(runStartedAt && { createdAt: { $gte: runStartedAt } }),
+  };
   const [sentCount, failedCount, cancelledCount] = await Promise.all([
     emailSendAttemptRepository.count({ ...run, status: { $in: SENT_STATUSES } }),
     emailSendAttemptRepository.count({ ...run, status: { $in: FAILED_STATUSES } }),
@@ -64,15 +71,47 @@ export async function reconcileEmailJob(jobId: string): Promise<void> {
     const job = await emailJobRepository.findById(jobId);
     if (!job) return;
     const version = (job as { __v?: number }).__v;
-    const current = await recount(jobId, job.lastSentAt);
+    const claimed =
+      job.overallStatus === EmailJobOverallStatus.SENDING ||
+      job.status === EmailJobStatus.QUEUED ||
+      job.status === EmailJobStatus.PROCESSING;
+    // /start and the scheduler stamp startedAt without setting lastSentAt.
+    const runStartedAt =
+      job.startedAt && (!job.lastSentAt || job.startedAt > job.lastSentAt) ? job.startedAt : job.lastSentAt;
+    const current = await recount(jobId, runStartedAt, claimed);
     const { sentCount, failedCount, cancelledCount } = current;
     const counts = { sentCount, failedCount, cancelledCount };
+    const countsUnchanged =
+      job.sentCount === sentCount && job.failedCount === failedCount && job.cancelledCount === cancelledCount;
 
-    if (current.inFlight === 0 && current.currentRunAttempts > 0 && job.status !== EmailJobStatus.CANCELLED) {
+    const canComplete = claimed || job.status === EmailJobStatus.COMPLETED || job.status === EmailJobStatus.FAILED;
+    if (
+      canComplete &&
+      current.inFlight === 0 &&
+      current.currentRunAttempts > 0 &&
+      job.status !== EmailJobStatus.CANCELLED
+    ) {
+      const legacyTestRun =
+        claimed &&
+        !(await emailSendAttemptRepository.count({
+          jobId,
+          isTestEmail: { $ne: true },
+          ...(runStartedAt && { createdAt: { $gte: runStartedAt } }),
+        }));
+      const outcome = legacyTestRun ? await countRun(jobId, runStartedAt, true) : counts;
       let overallStatus: EmailJobOverallStatus;
-      if (failedCount === 0 && cancelledCount === 0) overallStatus = EmailJobOverallStatus.COMPLETE;
-      else if (sentCount === 0) overallStatus = EmailJobOverallStatus.FAILED;
+      if (outcome.failedCount === 0 && outcome.cancelledCount === 0) overallStatus = EmailJobOverallStatus.COMPLETE;
+      else if (outcome.sentCount === 0) overallStatus = EmailJobOverallStatus.FAILED;
       else overallStatus = EmailJobOverallStatus.PARTIAL;
+
+      if (
+        !claimed &&
+        job.status === EmailJobStatus.COMPLETED &&
+        job.overallStatus === overallStatus &&
+        countsUnchanged
+      ) {
+        return;
+      }
 
       // A rerun moves status off COMPLETED (orchestrator), so a fresh stamp marks each run's end.
       const completedAt = job.status === EmailJobStatus.COMPLETED && job.completedAt ? job.completedAt : new Date();
@@ -86,14 +125,16 @@ export async function reconcileEmailJob(jobId: string): Promise<void> {
         // write that moved it to COMPLETED posts, so a run gets exactly one Slack summary.
         if (job.status !== EmailJobStatus.COMPLETED) {
           // The summary is best-effort: a failed run count falls back to the lifetime counts.
-          const runCounts = job.lastSentAt ? await countRun(jobId, job.lastSentAt).catch(() => counts) : counts;
-          await postCampaignRunSummary(job, { ...runCounts, overallStatus });
+          const runCounts =
+            !legacyTestRun && runStartedAt ? await countRun(jobId, runStartedAt, false).catch(() => counts) : outcome;
+          await postCampaignRunSummary({ ...job, lastSentAt: runStartedAt }, { ...runCounts, overallStatus });
           // The campaign's bonuses are capped on its audience estimate until now; re-cap them on who it reached.
           await recomputeCampaignPoolsSafely({ channel: 'email', id: jobId });
         }
         return;
       }
     }
+    if (countsUnchanged) return;
     // Also reached when completion was refused by a cancel or a newer claim: the counts still land.
     if (await emailJobRepository.updateCounts(jobId, version, counts)) return;
   }
