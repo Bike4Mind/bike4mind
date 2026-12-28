@@ -612,7 +612,7 @@ function BobRunView({
           reportMarkdown={run.reportMarkdown}
           signedIn={run.signedIn}
           actionsTarget={actionsEl}
-          footer={
+          comparePicker={
             <Box sx={{ ...bobCardSx, mt: 6, maxHeight: '40vh', overflowY: 'auto', ...thinScrollbarSx }}>
               <BobComparePicker api={api} runId={run.runId} onPick={candidate => onCompareWith(candidate.runId)} />
             </Box>

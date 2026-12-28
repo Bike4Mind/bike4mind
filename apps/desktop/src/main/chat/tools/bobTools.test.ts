@@ -253,6 +253,16 @@ describe('the unattended Bob tools', () => {
     await expect(bobRecheckTool.run({ runId: 'nope', checkId: 'k1' }, ok.context)).rejects.toThrow('UUID');
   });
 
+  it('validates the check id before reading the run', async () => {
+    const getRun = vi.fn();
+    const recheck = vi.fn();
+    const { context } = harness({ getRun, recheck });
+
+    await expect(bobRecheckTool.run({ runId: RUN_ID }, context)).rejects.toThrow('checkId');
+    expect(getRun).not.toHaveBeenCalled();
+    expect(recheck).not.toHaveBeenCalled();
+  });
+
   it('recheck refuses a signed-in run without re-reading it', async () => {
     const recheck = vi.fn();
     const { context } = harness({ getRun: vi.fn().mockResolvedValue(run({ signedIn: true })), recheck });

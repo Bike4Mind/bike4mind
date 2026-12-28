@@ -436,12 +436,12 @@ function MachineReadSection({
   runId,
   read,
   api,
-  signedIn = false,
+  signedIn,
 }: {
   runId: string;
   read: BobMachineRead;
   api: Pick<BobApi, 'rechecks' | 'recheck'>;
-  signedIn?: boolean;
+  signedIn: boolean;
 }) {
   const [latest, setLatest] = useState<Record<string, BobRecheck>>({});
   const [rows, setRows] = useState<Record<string, RowState>>({});
@@ -450,8 +450,9 @@ function MachineReadSection({
   const live = useRef(true);
 
   useEffect(() => {
-    live.current = true;
+    live.current = !signedIn;
     setLatest({});
+    if (signedIn) return;
     api.rechecks(runId).then(
       result => {
         if (!live.current || !result.ok) return;
@@ -465,7 +466,7 @@ function MachineReadSection({
     return () => {
       live.current = false;
     };
-  }, [api, runId]);
+  }, [api, runId, signedIn]);
 
   const runOne = useCallback(
     async (checkId: string, batchId?: string): Promise<BobFailure | null> => {
@@ -615,7 +616,17 @@ function MachineReadSection({
   );
 }
 
-function FullReport({ run, report, api }: { run: BobFullRun; report: BobRunReport; api: BobReportApi }) {
+function FullReport({
+  run,
+  report,
+  api,
+  signedIn,
+}: {
+  run: BobFullRun;
+  report: BobRunReport;
+  api: BobReportApi;
+  signedIn: boolean;
+}) {
   const shots = useShotUrls(api, run._id);
   const readers = report.header.panel?.readers;
   const readerName = useMemo(() => {
@@ -634,7 +645,7 @@ function FullReport({ run, report, api }: { run: BobFullRun; report: BobRunRepor
         <Typography level="inherit" sx={{ ...bodyQuiet, mt: 0.5 }}>
           {[report.header.panel?.label, report.header.date].filter(Boolean).join(' - ')}
         </Typography>
-        {run.signedIn === true && (
+        {signedIn && (
           <Box sx={{ mt: 1 }}>
             <BobSignedInBadge testId="bob-report-signed-in-badge" />
           </Box>
@@ -690,9 +701,7 @@ function FullReport({ run, report, api }: { run: BobFullRun; report: BobRunRepor
           ))}
         </Section>
       )}
-      {machineRead && (
-        <MachineReadSection runId={run._id} read={machineRead} api={api} signedIn={run.signedIn === true} />
-      )}
+      {machineRead && <MachineReadSection runId={run._id} read={machineRead} api={api} signedIn={signedIn} />}
       {report.limits.length > 0 && (
         <Section title="Limits of this read" testId="bob-report-limits">
           {report.limits.map((limit, index) => (
@@ -717,19 +726,19 @@ export function BobReport({
   api,
   reportMarkdown,
   actionsTarget,
-  footer,
+  comparePicker,
   signedIn: signedInHint,
 }: {
   runId: string;
   api: BobReportApi;
-  /** The run's signed-in flag from the agent view, used when the full report is not readable. */
-  signedIn?: boolean | null;
+  /** The agent view's flag. Either report response can mark this run as signed in. */
+  signedIn: boolean | null | undefined;
   /** The run's markdown from the agent view, shown when the full report is not ready. */
   reportMarkdown?: string | null;
   /** When set, the share and download actions render into this element (the page header) instead of above the title. */
   actionsTarget?: HTMLElement | null;
-  /** Rendered in the report column, after the report body. */
-  footer?: ReactNode;
+  /** The comparison picker for ordinary reports. */
+  comparePicker?: ReactNode;
 }) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
@@ -749,6 +758,8 @@ export function BobReport({
     };
   }, [api, runId, attempt]);
 
+  const signedIn = signedInHint === true || (load.status === 'ready' && load.run.signedIn === true);
+
   let body: ReactNode;
   if (load.status === 'loading') {
     body = <BobLoading label="Loading the report" testId="bob-report-loading" />;
@@ -761,9 +772,12 @@ export function BobReport({
           title="Bob couldn't finish this read"
           body={load.run.error || 'The read stopped before it finished.'}
         />
-        {machineRead && (
-          <MachineReadSection runId={load.run._id} read={machineRead} api={api} signedIn={load.run.signedIn === true} />
+        {signedIn && (
+          <Box>
+            <BobSignedInBadge testId="bob-report-signed-in-badge" />
+          </Box>
         )}
+        {machineRead && <MachineReadSection runId={load.run._id} read={machineRead} api={api} signedIn={signedIn} />}
       </Box>
     );
   } else if (load.status === 'ready' && load.run.status === 'reading') {
@@ -773,11 +787,11 @@ export function BobReport({
       </Typography>
     );
   } else if (load.status === 'ready' && load.run.report) {
-    body = <FullReport run={load.run} report={load.run.report} api={api} />;
+    body = <FullReport run={load.run} report={load.run.report} api={api} signedIn={signedIn} />;
   } else if (reportMarkdown) {
     body = (
       <Box sx={{ fontSize: 'sm' }} data-testid="bob-report-markdown">
-        {signedInHint === true && (
+        {signedIn && (
           <Box sx={{ mb: 2 }}>
             <BobSignedInBadge testId="bob-report-signed-in-badge" />
           </Box>
@@ -808,7 +822,6 @@ export function BobReport({
     );
   }
 
-  const signedIn = (load.status === 'ready' && load.run.signedIn === true) || signedInHint === true;
   const canUseReportActions =
     (load.status === 'ready' && load.run.status === 'ok') || (load.status === 'error' && Boolean(reportMarkdown));
 
@@ -838,7 +851,7 @@ export function BobReport({
       >
         {actions && (actionsTarget ? createPortal(actions, actionsTarget) : actions)}
         {body}
-        {footer}
+        {load.status !== 'loading' && !signedIn && comparePicker}
       </Box>
     </Box>
   );

@@ -262,7 +262,7 @@ describe('the Bob history sidebar', () => {
     expect(byTestId('bob-history-notice')?.textContent).toContain('Saving the change failed.');
   });
 
-  it('marks a signed-in row and says its uploaded pages are deleted with it', async () => {
+  it('marks a signed-in row and describes the capture cleanup request', async () => {
     const { api } = fakeApi({
       history: vi.fn<BobApi['history']>(async () => ({
         ok: true,
@@ -276,7 +276,7 @@ describe('the Bob history sidebar', () => {
 
     await rowMenu(idOf(1));
     await click(byTestId('bob-history-menu-delete'));
-    expect(byTestId('bob-history-delete-text')?.textContent).toContain('pages Bob uploaded');
+    expect(byTestId('bob-history-delete-text')?.textContent).toContain('requests deletion of the pages uploaded');
   });
 
   it('keeps the ordinary delete text for a run read signed out', async () => {

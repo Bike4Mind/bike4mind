@@ -463,7 +463,7 @@ export function BobSidebar({
     if (run.status === 'ok') {
       setLists(prev => ({
         ...prev,
-        recent: { ...prev.recent, rows: [row, ...without(prev.recent.rows, run.runId)] },
+        recent: { ...prev.recent, rows: [{ ...row, signedIn: run.signedIn }, ...without(prev.recent.rows, run.runId)] },
       }));
     }
   }, []);
@@ -855,7 +855,7 @@ export function BobSidebar({
             <DialogTitle>Delete this report?</DialogTitle>
             <DialogContent data-testid="bob-history-delete-text">
               {deleting.row.signedIn === true
-                ? `${rowTitle(deleting.row)} is removed for good, and the pages Bob uploaded while reading it signed in are deleted with it.`
+                ? `${rowTitle(deleting.row)} will be removed. Bob also requests deletion of the pages uploaded for this signed-in read.`
                 : `${rowTitle(deleting.row)} is removed for good, here and on the web.`}
             </DialogContent>
             <DialogActions>

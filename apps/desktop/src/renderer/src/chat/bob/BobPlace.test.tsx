@@ -690,6 +690,24 @@ describe('the Bob place', () => {
     expect(byTestId('bob-download-md-btn')).not.toBeNull();
   });
 
+  it('keeps a newly settled signed-in report marked in history, with download and no share or compare picker', async () => {
+    const { api } = fakeApi({
+      read: vi.fn<BobApi['read']>(async () => ({
+        ok: true,
+        run: run({ status: 'ok', reportMarkdown: 'Done.', signedIn: true }),
+      })),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await start();
+
+    expect(byTestId('bob-history-row-signed-in')?.textContent).toBe('Signed in');
+    expect(byTestId('bob-report-markdown')?.textContent).toContain('Done.');
+    expect(byTestId('bob-report-signed-in-badge')).not.toBeNull();
+    expect(byTestId('bob-report-share-btn')).toBeNull();
+    expect(byTestId('bob-compare-with-btn')).toBeNull();
+    expect(byTestId('bob-download-md-btn')).not.toBeNull();
+  });
+
   it('does not watch a run that has already settled', async () => {
     window.localStorage.setItem('b4m.bob.openRun', JSON.stringify({ a: RUN_ID }));
     const { api } = fakeApi({
