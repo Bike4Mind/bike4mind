@@ -3,6 +3,7 @@ import {
   PERSONAL_PUBLICATION_FILTER,
   PublishedArtifact,
 } from '@bike4mind/database/models/content/PublishedArtifactModel';
+import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
 import {
   VISIBILITY_ORDER,
   type PublishScopeTier,
@@ -67,7 +68,7 @@ export async function restrictDuplicatePublications(keep: DuplicateKeeper, logge
 
   await PublishedArtifact.updateMany(
     { _id: { $in: siblings.map(s => s._id) }, ownerId: keep.ownerId, deletedAt: null },
-    { $set: { visibility: 'private', discoverable: false, listedInExplore: false } }
+    { $set: { visibility: 'private', discoverable: false, ...UNLISTED_FROM_EXPLORE } }
   );
   // Awaited, not fire-and-forget: a Lambda can freeze before a dangling promise sends.
   for (const sibling of siblings) {

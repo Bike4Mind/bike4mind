@@ -19,6 +19,8 @@ import {
 import { PaginationQuerySchema } from '../../schemas/pagination';
 import {
   ApiErrorSchema,
+  FREE_TIER_FORBIDDEN_NOTE,
+  FreeTierMeteredForbiddenErrorSchema,
   InsufficientCreditsErrorSchema,
   MeteredForbiddenErrorSchema,
   ScopeForbiddenErrorSchema,
@@ -237,7 +239,10 @@ export const generateAgentAvatarContract = defineEndpoint({
         `${BILLING_400} Nothing is written.`,
       schema: ApiErrorSchema,
     },
-    403: { description: AUTHORING_FORBIDDEN, schema: MeteredForbiddenErrorSchema },
+    403: {
+      description: `${AUTHORING_FORBIDDEN} ${FREE_TIER_FORBIDDEN_NOTE}`,
+      schema: FreeTierMeteredForbiddenErrorSchema,
+    },
     404: { description: OWNER_ONLY_404, schema: ApiErrorSchema },
     422: { description: `${BODY_422} ${AUTHORING_CREDITS_422}`, schema: InsufficientCreditsErrorSchema },
     429: {

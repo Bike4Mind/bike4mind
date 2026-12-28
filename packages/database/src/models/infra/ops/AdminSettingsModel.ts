@@ -9,6 +9,7 @@ import {
   resolveSettingDefinition,
   SettingKey,
   SettingValue,
+  TemporarySettingChange,
 } from '@bike4mind/common';
 import { decryptAtRest } from '@bike4mind/utils/security';
 import { softDeletePlugin } from '../../../utils/mongo';
@@ -40,6 +41,21 @@ function isDuplicateKey(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 11000;
 }
 
+// No index on endsAt: the collection holds one row per setting, so the sweep's scan stays small.
+const TemporaryChangeSchema = new Schema<TemporarySettingChange>(
+  {
+    value: { type: Schema.Types.Mixed, required: true },
+    previousValue: { type: Schema.Types.Mixed, default: null },
+    hadRow: { type: Boolean, required: true },
+    endsAt: { type: Date, required: true },
+    setBy: {
+      userId: { type: String, required: true },
+      name: { type: String, required: true },
+    },
+  },
+  { _id: false }
+);
+
 interface IAdminSettingsMethods {}
 
 interface IAdminSettingsModel extends Model<IAdminSettings, {}, IAdminSettingsMethods> {}
@@ -48,6 +64,7 @@ const AdminSettingsSchema = new Schema<IAdminSettings, IAdminSettingsModel, IAdm
   {
     settingValue: { type: Schema.Types.Mixed, required: true },
     settingName: { type: String, required: true, unique: true },
+    temporaryChange: { type: TemporaryChangeSchema, default: undefined },
   },
   {
     timestamps: true,

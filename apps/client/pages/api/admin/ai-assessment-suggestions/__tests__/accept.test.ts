@@ -25,9 +25,18 @@ vi.mock('@server/middlewares/baseApi', () => ({
     return chain;
   },
 }));
-const db = vi.hoisted(() => ({ findAdminTargetsByIds: vi.fn(), findById: vi.fn(), committed: vi.fn() }));
+const db = vi.hoisted(() => ({
+  findAdminTargetsByIds: vi.fn(),
+  findById: vi.fn(),
+  clearCause: vi.fn(),
+  committed: vi.fn(),
+}));
 vi.mock('@bike4mind/database', () => ({
-  userRepository: { findAdminTargetsByIds: db.findAdminTargetsByIds, findById: db.findById },
+  userRepository: {
+    findAdminTargetsByIds: db.findAdminTargetsByIds,
+    findById: db.findById,
+    clearRiskReviewCause: db.clearCause,
+  },
   withTransaction: async (work: () => Promise<unknown>) => {
     const result = await work();
     db.committed();
@@ -70,6 +79,7 @@ const run = async (payload: unknown, user: Record<string, unknown> = { isAdmin: 
 beforeEach(() => {
   db.findAdminTargetsByIds.mockReset().mockResolvedValue([]);
   db.committed.mockReset();
+  db.clearCause.mockReset();
   db.findById.mockReset().mockResolvedValue({
     riskScore: { reviewState: 'pending' },
     signupGrantHeldReason: 'budget_exhausted',
@@ -81,7 +91,7 @@ beforeEach(() => {
 });
 
 describe('POST /api/admin/ai-assessment-suggestions/accept', () => {
-  it('records the accept and a strict audit entry linking the suggestion, changing nothing else', async () => {
+  it('records the accept and a strict audit entry linking the suggestion', async () => {
     const res = await run(body());
 
     expect(res.statusCode).toBe(200);
@@ -100,6 +110,13 @@ describe('POST /api/admin/ai-assessment-suggestions/accept', () => {
       })
     );
     expect(db.committed).toHaveBeenCalledOnce();
+  });
+
+  it("makes a risk review the admin's own, and leaves the held grant queue alone", async () => {
+    await run(body('heldSignupGrant'));
+    expect(db.clearCause).not.toHaveBeenCalled();
+    await run(body());
+    expect(db.clearCause).toHaveBeenCalledExactlyOnceWith(USER_ID.toLowerCase());
   });
 
   it.each([

@@ -15,7 +15,7 @@ vi.mock('@bike4mind/services', () => ({ creditService: creditServiceMock }));
 import { ForbiddenError, NotFoundError } from '@bike4mind/utils';
 import { InsufficientTransferBalanceError, transferCreditsToAgent } from './transferCreditsToAgent';
 
-const AGENT = { id: 'a1', name: 'Scout', userId: 'owner', users: [{ userId: 'u1' }] };
+const AGENT = { id: 'a1', name: 'Scout', userId: 'owner', users: [{ userId: 'u1', permissions: ['read'] }] };
 
 describe('transferCreditsToAgent', () => {
   beforeEach(() => {

@@ -77,7 +77,9 @@ export async function createMusicJob(
     input.user.id,
     request.model,
     input.user.adminRoleWithheld,
-    input.user.organizationId
+    input.user.organizationId,
+    undefined,
+    Boolean(input.apiKeyId)
   );
   // After the replay lookup so a same-key retry still gets its job once the key is gone.
   if (!isUsableApiKey(await deps.resolveApiKey(caps.provider, input.user.id))) {

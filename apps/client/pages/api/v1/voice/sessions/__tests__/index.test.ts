@@ -163,9 +163,23 @@ describe('POST /api/v1/voice/sessions - admin role in the session token', () => 
     vi.mocked(createModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => true });
     await expect(run()).rejects.toBe(refusal);
     expect(assertAdmission).toHaveBeenCalledWith('elevenlabs');
-    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }));
+    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), undefined, false, {
+      feature: 'voiceConversation',
+      viaApiKey: false,
+    });
     expect(h.createSession).not.toHaveBeenCalled();
     expect(h.signToken).not.toHaveBeenCalled();
+  });
+
+  it('judges the transport under the voice rule and the reasoning model under the chat rule, for a key too', async () => {
+    const assertAdmission = vi.fn(async () => {});
+    vi.mocked(createModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => true });
+    await run({ keyId: 'key-1', scopes: [ApiKeyScope.AI_GENERATE] });
+    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), undefined, false, {
+      feature: 'voiceConversation',
+      viaApiKey: true,
+    });
+    expect(assertAdmission.mock.calls).toEqual([['elevenlabs'], [expect.any(String), { feature: 'chat' }]]);
   });
 
   it.each([false, true])('signs trusted file-input admission %s for a key', async allowed => {

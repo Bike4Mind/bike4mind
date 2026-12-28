@@ -24,6 +24,7 @@ import { ApprovalModePreference } from '../main/chat/ApprovalModePreference';
 import { ChatService, type ChatServiceDeps, type ChatServiceLogger } from '../main/chat/ChatService';
 import { createCompletionRunMinter } from '../main/chat/completionRuns';
 import { DeferredToolsSetting, parseDeferredToolsOverride } from '../main/chat/DeferredToolsSetting';
+import { SlackConnectionStatus } from '../main/chat/SlackConnectionStatus';
 import type { MessageSearchControl, MessageSearchPatch } from '../main/chat/MessageIndexer';
 import { MessageQueue } from '../main/chat/MessageQueue';
 import { ModelPreference } from '../main/chat/ModelPreference';
@@ -40,7 +41,7 @@ import { archiveFromSidebar, type ArchiveDecision, type SessionArchiveResult } f
 import { SessionActivity } from '../main/chat/SessionActivity';
 import { BackgroundJobsFeed } from '../main/chat/backgroundJobsFeed';
 import { BACKGROUND_EXIT_HOLD_MS } from '../main/chat/backgroundWake';
-import { sessionScopeForChat, sessionScopeKey } from '../main/chat/sessionScope';
+import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from '../main/chat/sessionScope';
 import { SessionEventLog } from '../main/chat/SessionEventLog';
 import { SessionStore } from '../main/chat/SessionStore';
 import { TurnExtensionsPreference } from '../main/chat/TurnExtensionsPreference';
@@ -159,6 +160,8 @@ export class HostRuntime {
   readonly uploads: AttachmentUploads | null;
   /** Self-hosted model usage from the stored conversations; one scan per scope serves every client. */
   readonly localUsage: LocalUsageService;
+  /** Whether turns are offered the Slack tools; the composer refreshes it when the account changes. */
+  readonly slackConnection: SlackConnectionStatus;
 
   constructor(options: HostRuntimeOptions) {
     const { environment, events, auth, logger, protection, machine = {}, collaborators = {}, hooks = {} } = options;
@@ -208,6 +211,15 @@ export class HostRuntime {
     });
     // Asked at launch so the first turn already has the server's answer.
     void deferredTools.refresh();
+    this.slackConnection = new SlackConnectionStatus({
+      getApiClient: () => auth.getApiClient(),
+      getAccountKey: () => {
+        const scope = sessionScopeFor(auth.getState());
+        return scope && sessionScopeKey(scope);
+      },
+      logger,
+    });
+    this.slackConnection.refreshIfStale();
     // Scoped to the backend and the account, not just to this machine: one install reaches
     // production and a local server, and can be signed in as a different person on each. The
     // provider is read per operation, so a switch takes effect on the next list with nothing
@@ -339,6 +351,7 @@ export class HostRuntime {
       get deferredTools() {
         return deferredTools.current();
       },
+      slackConnection: this.slackConnection,
       getApiClient: () => auth.getApiClient(),
       eventLog: this.eventLog,
       isDeviceLocal: () => sessionScopeForChat(auth.getState())?.local === true,

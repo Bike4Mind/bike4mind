@@ -126,6 +126,9 @@ export function ArtifactsMain({
   onRefresh,
   api = window.b4m.chat,
   onOpenInChat,
+  openRequest,
+  onOpened,
+  onShowInTown,
 }: {
   /** The shell's auth state, so the place and the rest of the window agree on who is signed in. */
   auth: AuthState | null | undefined;
@@ -138,6 +141,11 @@ export function ArtifactsMain({
   onRefresh: () => void;
   api?: ArtifactsApi;
   onOpenInChat: (artifact: ChatArtifactView, summary: ChatArtifactSummary) => void;
+  /** An artifact picked in another place, to open in the pane; `onOpened` says it is done with. */
+  openRequest?: ChatArtifactSummary | null;
+  onOpened?: () => void;
+  /** Absent while the Town is not offered. */
+  onShowInTown?: (summary: ChatArtifactSummary) => void;
 }) {
   const signedIn = auth?.status === 'signed-in';
   const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
@@ -153,6 +161,7 @@ export function ArtifactsMain({
   const [sortBy, setSortBy] = useState<ChatArtifactSortBy>('updatedAt');
   const [selection, setSelection] = useState<Selection>(null);
   const [publishRequest, setPublishRequest] = useState<{ id: string; nonce: number } | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ id: string } | null>(null);
   const scroller = useRef<HTMLDivElement | null>(null);
   const searchField = useRef<HTMLInputElement | null>(null);
   const { peek, handlers: peekHandlers } = usePeek();
@@ -270,11 +279,20 @@ export function ArtifactsMain({
   const select = useCallback(
     (summary: ChatArtifactSummary) => {
       setPublishRequest(null);
+      setFocusRequest(null);
       setSelection(current => ({ summary, expanded: current?.summary.id === summary.id ? current.expanded : false }));
       now(summary.id);
     },
     [now]
   );
+  // Below the account effect, which clears the selection on mount.
+  useEffect(() => {
+    if (!openRequest) return;
+    select(openRequest);
+    // What was picked has gone from the screen, and the keyboard focus with it.
+    setFocusRequest({ id: openRequest.id });
+    onOpened?.();
+  }, [openRequest, onOpened, select]);
   const expand = useCallback(
     (summary: ChatArtifactSummary) => {
       setSelection({ summary, expanded: true });
@@ -423,6 +441,7 @@ export function ArtifactsMain({
       actions={actions}
       settling={feed.initial || feed.loading}
       publishRequest={publishRequest}
+      focusRequest={focusRequest?.id === selection.summary.id ? focusRequest : null}
       onPublished={onPublished}
       onAccessChanged={onAccessChanged}
       body={bodies[selection.summary.id]}
@@ -433,6 +452,7 @@ export function ArtifactsMain({
       onToggleExpanded={toggleExpanded}
       onClose={close}
       onOpenInChat={onOpenInChat}
+      onShowInTown={onShowInTown}
     />
   );
 
@@ -552,6 +572,7 @@ export function ArtifactsMain({
       onOpenInChat: openFromCard,
       onPublish: publishFromCard,
       ...(webBase ? { onPageSettings: pageSettings } : {}),
+      onShowInTown,
     });
     const row = (summary: ChatArtifactSummary) => (
       <ArtifactRow

@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { toast } from 'sonner';
 import ProjectAddFilesModal from './AddFilesModal';
 
@@ -28,8 +29,7 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 const theme = extendTheme({ ...getThemeConfig() });
 
-function renderModal(onAdd: (ids: string[]) => void = vi.fn()) {
-  const queryClient = new QueryClient();
+function renderModal(onAdd: (ids: string[]) => void = vi.fn(), queryClient = new QueryClient()) {
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>
       <CssVarsProvider theme={theme}>{children}</CssVarsProvider>
@@ -72,6 +72,19 @@ describe('ProjectAddFilesModal empty state', () => {
       )
     );
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('marks cached file search lists stale after an upload', async () => {
+    createFabFileOnServerWithUpload.mockResolvedValue({ id: 'new-file', fileName: 'notes.txt' });
+    const listKey = fabFileKeys.searchPaginated({ page: 1 });
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(listKey, { data: [], total: 0 });
+    renderModal(vi.fn(), queryClient);
+
+    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    fireEvent.change(screen.getByTestId('add-files-modal-file-input'), { target: { files: [file] } });
+
+    await waitFor(() => expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true));
   });
 
   it('toasts the error and selects nothing when the upload fails', async () => {

@@ -93,7 +93,7 @@ export const API_ERROR_CODES = [
   'provider_rejected',
   /** The `model` is not one this caller can use; remediation is choosing an id from GET /api/v1/models. */
   UNKNOWN_MODEL_ERROR_CODE,
-  /** The model is outside the free-tier allowlist; remediation is a paid plan or a model from GET /api/v1/models. */
+  /** The free-tier rule of the feature refuses the model or the API key call; remediation is a paid plan, or another model unless `reason` says API keys need one. */
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
   /** No longer raised: kept because quests that settled before the in-chat QuestMaster plan was retired carry it. */
   FREE_QUEST_LIMIT_REACHED_ERROR_CODE,

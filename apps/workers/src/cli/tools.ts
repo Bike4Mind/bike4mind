@@ -4,13 +4,18 @@ import { buildDecideExecutor } from '@bike4mind/server-utils/decisions/cliDecide
 import { executeToolContract } from '@bike4mind/common';
 import { checkRateLimit } from '@bike4mind/server-utils/cli/auth';
 import { buildWebToolExecutors } from '@bike4mind/server-utils/cli/webToolExecutors';
+import { buildSlackToolExecutors } from '@bike4mind/server-utils/integrations/slack/assistant/slackToolExecutors';
 import { executeToolWithLogging, toolResultStatus } from '@bike4mind/server-utils/cli/toolsHandler.shared';
 import { defineLambdaRoute } from '@workers/cli/defineLambdaRoute';
 
-/** The app-tier tools, billed to the calling CLI user - see cliDecideExecutor and webToolExecutors. */
+/**
+ * The app-tier tools, run as the calling user: decide and the web tools bill them (cliDecideExecutor,
+ * webToolExecutors), the Slack tools read their own Slack link (slackToolExecutors).
+ */
 const buildExecutors = (logger: Logger): ServerToolExecutors => ({
   decide: buildDecideExecutor(logger),
   ...buildWebToolExecutors(logger),
+  ...buildSlackToolExecutors(logger),
 });
 
 /**

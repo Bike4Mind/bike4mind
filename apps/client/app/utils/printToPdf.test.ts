@@ -2,12 +2,24 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { buildPrintDocument, printHtmlForPdf, PRINT_SANDBOX_PATH } from './printToPdf';
 
 describe('buildPrintDocument', () => {
-  it('injects the print trigger just before </body>', () => {
-    const doc = buildPrintDocument('<html><body><h1>Hi</h1></body></html>');
-    expect(doc).toContain('window.print()');
-    // The trigger precedes the closing body so it runs after the artifact's content.
-    expect(doc.indexOf('window.print()')).toBeLessThan(doc.indexOf('</body>'));
-    expect(doc).toContain('<h1>Hi</h1>');
+  it('appends the print trigger after the whole document', () => {
+    const html = '<html><body><h1>Hi</h1></body></html>';
+    const doc = buildPrintDocument(html);
+    expect(doc.startsWith(html)).toBe(true);
+    expect(doc.slice(html.length)).toContain('window.print()');
+  });
+
+  it('leaves an embedded full-page artifact intact and keeps the trigger outside it', () => {
+    const artifact = '<!DOCTYPE html><html><body class="report"><p>Chart &amp; data</p></body></html>';
+    // Same escaping as srcdocFrame in pages/api/publish/serve/[...path].ts.
+    const srcdoc = artifact.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    const html = `<!DOCTYPE html><html><body><p>Reply</p><iframe srcdoc="${srcdoc}"></iframe></body></html>`;
+
+    const parsed = new DOMParser().parseFromString(buildPrintDocument(html), 'text/html');
+
+    expect(parsed.querySelector('iframe')?.getAttribute('srcdoc')).toBe(artifact);
+    const triggers = [...parsed.querySelectorAll('script')].filter(s => s.textContent?.includes('window.print()'));
+    expect(triggers).toHaveLength(1);
   });
 
   it('appends the trigger when there is no body tag (e.g. a bare fragment)', () => {

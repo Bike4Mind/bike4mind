@@ -4,6 +4,7 @@ import {
   DIRECT_ONE_TURN_RULE,
   LOCAL_FILM_SCENES_RULE,
   LOCAL_SCENES_RULE,
+  authoredScenesRule,
   directLocalStepsRule,
   loadDirectorBriefing,
   withDirectorContext,
@@ -118,5 +119,38 @@ describe('directed session', () => {
     );
     expect(briefing).toBeUndefined();
     expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe('a director that writes its own scenes', () => {
+  const content = (template: 'ad_campaign' | 'short_film', captions = true) =>
+    String(
+      withDirectorContext(
+        { role: 'system', content: 'base' },
+        ID,
+        { template, steps: { captions } },
+        ['images', 'clips'],
+        '/tmp/app',
+        'kit',
+        true,
+        true
+      ).content
+    );
+
+  it('gets the scene rule instead of the template rule, and is not told it cannot read the folder', () => {
+    expect(content('ad_campaign')).toContain(authoredScenesRule(false, true));
+    expect(content('ad_campaign')).not.toContain(LOCAL_SCENES_RULE);
+    expect(content('ad_campaign')).not.toContain('You have no file');
+  });
+
+  it('asks for a call to action only in an ad, and for caption room only with captions on', () => {
+    expect(authoredScenesRule(false, true)).toContain('call to action');
+    expect(authoredScenesRule(true, true)).not.toContain('call to action');
+    expect(content('ad_campaign')).toContain('bottom 22%');
+    expect(content('ad_campaign', false)).not.toContain('bottom 22%');
+  });
+
+  it('names no particular product', () => {
+    expect(authoredScenesRule(false, true)).not.toMatch(/bike4mind|tavern|orchestrat/i);
   });
 });

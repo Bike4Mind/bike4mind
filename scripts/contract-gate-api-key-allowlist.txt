@@ -402,6 +402,7 @@ apps/client/pages/api/embed/serve.ts
 apps/client/pages/api/embed/session.ts
 apps/client/pages/api/embed/widget.ts
 apps/client/pages/api/entitlements/index.ts
+apps/client/pages/api/explore/public.ts  # deliberately unauthenticated (auth: false): the Explore list for signed-out visitors; reads only public, ungated pages whose owner chose to show them to everyone
 apps/client/pages/api/external-image.ts
 apps/client/pages/api/fabfiles/[id]/apply-auto-rename.ts
 apps/client/pages/api/fabfiles/[id]/apply-edit.ts
@@ -624,6 +625,7 @@ apps/client/pages/api/publish/artifacts/[id]/report.ts
 apps/client/pages/api/publish/artifacts/index.ts
 apps/client/pages/api/publish/event.ts  # deliberately auth: false for anonymous page visitors; optionalJwtAuth reads a Bearer JWT only, never an API key
 apps/client/pages/api/publish/fabfile.ts
+apps/client/pages/api/publish/feed/[...path].ts  # deliberately unauthenticated (auth: false): an organization's public feed page and RSS; reads only public, ungated official posts
 apps/client/pages/api/publish/gate/owner.ts
 apps/client/pages/api/publish/gate/passphrase.ts
 apps/client/pages/api/publish/reply.ts
@@ -821,3 +823,4 @@ apps/client/pages/api/work-items/ready.ts
 apps/client/pages/api/mcp-connections/oauth/client-metadata.ts # public OAuth client metadata document fetched by authorization servers
 apps/client/pages/api/status/[file].ts # Deliberately public status snapshot for deployments without a static status origin; serves only the stored public projection, and answers 404 where a status site is configured and when disabled
 apps/client/pages/api/status/ecosystem/[...path].ts # Deliberately public ecosystem status files; same handler and gating as status/[file].ts, stored public projection only
+apps/client/pages/api/csp-report.ts # Browser CSP violation reports: requires no auth (browsers send no auth header), so no jwtOnly form applies; logs only, no DB

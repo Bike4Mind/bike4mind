@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
+import { FreeTierFeatureAccessSchema } from '../freeTierFeatureAccess';
 import { CustomMcpPrivateCidrSchema, McpHostPatternListSchema } from './customMcpHosts';
+import { FULL_ADMIN_SETTING_KEYS } from '../adminPermissions';
 // The leaf module, not the api-contract barrel, which pulls in every contract.
 import { MinimumClientVersionsSchema } from '../api-contract/clientVersion';
 import {
@@ -369,6 +371,7 @@ export const SettingKeySchema = z.enum([
   'EnableLatticeDefault',
   'EnableDataLakes',
   'EnableExplore',
+  'EnableExplorePublic',
   'EnableSpaces',
   'SpaceCreationRequiresPaidStanding',
   'SpaceMaxMembers',
@@ -638,6 +641,7 @@ export const SettingKeySchema = z.enum([
   'signupGrantInviteBonusCredits',
   'maxSignupsPerIpPerDay',
   'maxSignupsPerAsnPerHour',
+  'refuseTorSignups',
   'teamPlanMinSeats',
   'teamPlanMaxSeats',
   'teamPlanCreditsPerSeat',
@@ -858,6 +862,7 @@ export const SettingKeySchema = z.enum([
   'freeTierModelGateEnabled',
   'freeTierModelGateScope',
   'freeTierAllowedModels',
+  'freeTierFeatureAccess',
 
   // OAUTH SIGN-UP ABUSE CONTROLS
   'oauthAbuseAutoBlockEnabled',
@@ -1249,6 +1254,11 @@ export interface BaseSetting {
    * `userReadableSettingKeys()` -- and do not need tagging.
    */
   userReadable?: boolean;
+  /**
+   * Opt-in: only a full admin may change this setting, and a `settings:manage` delegate is refused.
+   * The same rule as FULL_ADMIN_SETTING_KEYS, for a contributed setting, which cannot join that list.
+   */
+  fullAdminOnly?: boolean;
   /** Parent setting key - this setting is hidden in admin UI when the parent is off. */
   dependsOn?: SettingKey;
   /**
@@ -2827,6 +2837,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableDeepResearch', order: 40 },
       { key: 'EnableDeepResearchDefault', order: 41 },
       { key: 'EnableExplore', order: 45 },
+      { key: 'EnableExplorePublic', order: 46 },
       { key: 'EnableLattice', order: 50 },
       { key: 'EnableLatticeDefault', order: 51 },
       { key: 'EnableMementos', order: 60 },
@@ -2905,6 +2916,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'signupGrantUnprotectedMaxCredits', order: 8.1 },
       { key: 'maxSignupsPerIpPerDay', order: 15 },
       { key: 'maxSignupsPerAsnPerHour', order: 16 },
+      { key: 'refuseTorSignups', order: 16.1 },
       { key: 'newAccountSpendCapDays', order: 19.1 },
       { key: 'newAccountHourlySpendCapCredits', order: 19.2 },
       { key: 'newAccountDailySpendCapCredits', order: 19.3 },
@@ -3132,6 +3144,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'freeTierModelGateEnabled', order: 1 },
       { key: 'freeTierModelGateScope', order: 2 },
       { key: 'freeTierAllowedModels', order: 3 },
+      { key: 'freeTierFeatureAccess', order: 4 },
     ],
   },
   THINKING_VISIBILITY: {
@@ -3485,6 +3498,16 @@ export const settingsMap = {
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 45,
+  }),
+  EnableExplorePublic: makeBooleanSetting({
+    key: 'EnableExplorePublic',
+    name: 'Open Explore to signed-out visitors',
+    defaultValue: false,
+    description:
+      'Lets people browse Explore without an account. They see only pages whose owners chose to show them to everyone. Needs Enable Explore. Off by default.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 46,
   }),
   EnableDataLakeSlackAdd: makeBooleanSetting({
     key: 'EnableDataLakeSlackAdd',
@@ -5862,12 +5885,25 @@ export const settingsMap = {
       ChatModels.GEMINI_2_5_FLASH_LITE,
     ],
     description:
-      'Model IDs free accounts may call across all modalities while the Free-Tier Model Gate is on, one per line (with the gate scope set to "media", text models pass without being listed). Media models are paid-only unless explicitly listed. Conversational voice uses the ID elevenlabs. A model missing here, including a newly added one and the Default API Model, is paid-only (with the scope set to "media", only a missing media model is). A free account that calls the chat or agent-execution API without a model starts on the first text model listed here that it can use.',
+      'Model IDs free accounts may call across all modalities while the Free-Tier Model Gate is on, one per line (with the gate scope set to "media", text models pass without being listed). Media models are paid-only unless explicitly listed. Conversational voice uses the ID elevenlabs. A model missing here, including a newly added one and the Default API Model, is paid-only (with the scope set to "media", only a missing media model is). Free Tier by Feature can replace this list for one feature or make its API key calls paid-only. A free account that calls the chat or agent-execution API without a model starts on the first text model listed here that it can use.',
     category: 'SecOps',
     group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
     order: 3,
     dependsOn: 'freeTierModelGateEnabled',
     schema: z.array(z.string()),
+  }),
+  freeTierFeatureAccess: makeObjectSetting({
+    key: 'freeTierFeatureAccess',
+    name: 'Free Tier by Feature',
+    defaultValue: {},
+    description:
+      'Per-feature exceptions to the free-tier model allowlist while the Free-Tier Model Gate is on, keyed by feature (chat, voiceConversation, tts, soundEffects, music, image, video). models: "inherit" (the default) uses Free-Tier Allowed Models and the gate scope; a list of model IDs makes only those free for that feature. allowApiKey: false makes API key calls to that feature paid-only. A feature or field left out keeps the platform-wide behavior.',
+    category: 'SecOps',
+    group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
+    order: 4,
+    dependsOn: 'freeTierModelGateEnabled',
+    hideFromSettingsList: true, // no admin editor
+    schema: FreeTierFeatureAccessSchema,
   }),
   // Tiers resolve in b4m-core/services/src/thinkingVisibility.ts. Multi-turn tool replay is
   // unaffected: provider thinking blocks still go back to the provider whatever the level.
@@ -6289,6 +6325,16 @@ export const settingsMap = {
     int: true,
     description:
       'Refuse a self-serve signup once this many accounts signed up from the same network (ASN) in the last hour. Zero disables the limit. Best effort: simultaneous signups can overshoot by a few.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  refuseTorSignups: makeBooleanSetting({
+    key: 'refuseTorSignups',
+    abuseControl: 'signup',
+    name: 'Refuse Signups From Tor',
+    defaultValue: false,
+    description:
+      'Refuses new accounts created from a Tor exit address. Existing accounts can still sign in. If the exit list is more than 24 hours old, signups are allowed.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
   }),
@@ -6950,7 +6996,9 @@ export const settingsMap = {
       'the payment-attempt retention window, at least minPaymentAgeHours old. quietAccount (off by default): an account at least ' +
       'minAccountAgeDays old, scoring at most maxScore, not rescored for minQuietDays and named in no open ' +
       'shadow detection. Neither applies to a banned, suspended or disputed account, one whose payment unlock ' +
-      'was forfeited, one with a signup tranche held for review, or one an admin reopened. Each approval is ' +
+      'was forfeited, or one an admin reopened. When signupGrantRiskPolicy held the signup credits for review, ' +
+      'settledPayment pays them before approving, and quietAccount does not apply. While settledPayment is off, ' +
+      'only an admin releases them. Each approval and release is ' +
       'audited and listed in Risk review, where it can be reopened; a refund, dispute or early fraud warning ' +
       'reopens a settledPayment approval automatically. A stored value that fails to parse turns ' +
       'both rules off.',
@@ -7253,7 +7301,7 @@ export const settingsMap = {
   }),
   shadowDetectionAutoGradeAfterDays: makeNumberSetting({
     key: 'shadowDetectionAutoGradeAfterDays',
-    name: 'Shadow Detections: Auto-grade Stale Signup Bursts After (days)',
+    name: 'Shadow Detections: Auto-grade Stale Signup Bursts and Fast-key Farming After (days)',
     defaultValue: 7,
     int: true,
     min: 0,
@@ -7261,7 +7309,7 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.CREDITS.id,
     description:
-      'Ungraded signup network burst detections older than this are graded insufficient evidence by automation, unless the signup that triggered the burst was suspended, reinstated or flagged by another detector, or the latest advisory assessment says abuse, or says legitimate automation when that signup has spent credits. Automation verdicts are shown apart from admin verdicts. 0 turns it off.',
+      'Ungraded signup network burst and fast-key farming detections older than this are graded insufficient evidence by automation, unless the named account was suspended, reinstated or flagged by another detector, or the latest advisory assessment says abuse, or says legitimate automation when that account has spent credits. A fast-key farming detection also stays ungraded while a link to other accounts, its spend or sustained API-only use still backs it. Automation verdicts are shown apart from admin verdicts. 0 turns it off.',
   }),
   paymentRiskAutoRefundEnabled: makeBooleanSetting({
     key: 'paymentRiskAutoRefundEnabled',
@@ -9824,6 +9872,11 @@ export function resetContributedSettings(): void {
 export function resolveSettingDefinition(key: string): SettingDefinition<string> | undefined {
   if (isCoreSettingKey(key)) return settingsMap[key];
   return contributedSettings.get(key);
+}
+
+/** Whether only a full admin may change `key`: it is in FULL_ADMIN_SETTING_KEYS or tagged `fullAdminOnly`. */
+export function isFullAdminOnlySetting(key: string): boolean {
+  return FULL_ADMIN_SETTING_KEYS.has(key) || resolveSettingDefinition(key)?.fullAdminOnly === true;
 }
 
 export function isRegisteredSettingKey(key: string): boolean {

@@ -17,9 +17,11 @@ work. Image services check both invocation and queue execution.
 
 The Free-Tier Model Gate now applies to all model IDs, including media. Add approved
 media IDs to `freeTierAllowedModels` in Admin Settings to offer them to free accounts;
-the default list contains text models only. Conversational voice uses the billing
-identifier `elevenlabs`; its text reasoning model must also be allowed. A refusal
-uses `model_requires_subscription`. Check the allowlist and the account's paid-plan
+the default list contains text models only. `freeTierFeatureAccess` can replace that list
+for one feature or make the feature's API key calls paid-only. Conversational voice uses the
+billing identifier `elevenlabs` under the `voiceConversation` rule; its text reasoning model is
+checked separately under the `chat` rule, or the allowlist when `chat` has none. A refusal
+uses `model_requires_subscription`. Check the allowlist, the feature's rule and the account's paid-plan
 entitlement when diagnosing an unexpected refusal; plan-read outages return a
 retryable error instead of an upgrade prompt.
 
@@ -77,6 +79,10 @@ server integration, receives the persisted user. Without it, only persisted sign
 datacenter metadata is known; other observations remain unknown, never clean.
 An invalid policy or missing required observation releases zero initial credits.
 
+While an evaluated `review` band withholds the signup tranche, every later release waits
+for it, the activity drip and payment unlocks included. A payment unlock stays recorded in
+`heldUnlock` and is rechecked. Only the `admin` and `settled_payment` reasons pay the tranche.
+
 `unlockSignupGrant` accepts server-owned validators. A validator may return `true`
 to authorize the configured maximum, `false` to refuse, or
 `{ cumulativeCredits }` for an identity-specific cumulative entitlement bounded by
@@ -124,6 +130,9 @@ contain no raw policy, network observations, or collector error contents.
 
 The web integration supplies network counts, blocked/disposable domain observations
 (including refreshed lists), and prior canonical-inbox entitlement collisions.
+It also supplies whether the signup IP is a published Tor exit and how many other
+accounts from the previous week share the username's generated pattern. Either is unknown
+when its lookup fails, and an unknown value always scores 0.
 Collision means another account already claimed that inbox's default grant, not
 merely that an alias account exists. The unique entitlement claim remains the
 concurrency guard. Domain lookup failures keep the assessment pending for retry.

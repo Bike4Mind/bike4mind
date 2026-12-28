@@ -33,7 +33,7 @@ const listRoute = nextRouteForContract(listAgentsContract, {
   }
 
   // Same reach as GET /api/v1/agents/{id} (assertAgentAccess 'view'), so every listed id can be fetched.
-  const page = await agentRepository.listAccessibleAfterId(req.user.id, { afterId, limit });
+  const page = await agentRepository.listAccessibleAfterId(req.user, { afterId, limit });
   const lastId = page.data.at(-1)?.id;
 
   return res.json({

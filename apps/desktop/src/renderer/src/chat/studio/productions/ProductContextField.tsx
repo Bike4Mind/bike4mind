@@ -28,6 +28,7 @@ export function ProductContextField({
   onBusyChange,
   onProjectBrief,
   onProjectImported,
+  onFolderChange,
 }: {
   productionId: string;
   api: ContextApi;
@@ -41,6 +42,8 @@ export function ProductContextField({
   /** Takes the brief text the user accepted from the linked folder's scan; without it the review is not shown. */
   onProjectBrief?: (brief: string) => void;
   onProjectImported?: (detail: ProductionDetail) => void;
+  /** Hears a folder linked or removed here. */
+  onFolderChange?: (folder: string | null) => void;
 }) {
   const [folder, setFolder] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -81,7 +84,10 @@ export function ProductContextField({
       } else if (result.value) {
         const known = new Set(files.map(file => file.fileId));
         updateFiles([...files, ...result.value.files.filter(file => !known.has(file.fileId))]);
-        if (result.value.folder) setFolder(result.value.folder);
+        if (result.value.folder) {
+          setFolder(result.value.folder);
+          onFolderChange?.(result.value.folder);
+        }
         const [first] = result.value.skipped;
         if (first) {
           const more = result.value.skipped.length - 1;
@@ -107,6 +113,7 @@ export function ProductContextField({
 
   const removeFolder = async () => {
     setFolder(null);
+    onFolderChange?.(null);
     await api.clearLinkedFolder?.({ id: productionId });
   };
 

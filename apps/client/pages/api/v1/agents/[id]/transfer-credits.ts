@@ -16,7 +16,7 @@ const handler = nextRouteForContract(transferAgentCreditsContract, {
   const { amount } = req.validated;
 
   try {
-    const result = await transferCreditsToAgent(agent.id, req.user.id, amount);
+    const result = await transferCreditsToAgent(agent.id, req.user, amount);
     return res.json({
       transferred: amount,
       user_credits: result.userCredits,

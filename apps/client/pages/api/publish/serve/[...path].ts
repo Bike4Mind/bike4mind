@@ -1,4 +1,12 @@
 import { ApiKeyScope } from '@bike4mind/common';
+import {
+  OFFICIAL_BAR_HEIGHT_PX,
+  OFFICIAL_BYLINE_CSS,
+  loadOfficialByline,
+  officialLogoOrigin,
+  renderOfficialByline,
+  type OfficialByline,
+} from '@server/services/publish/officialByline';
 import { recordPublishedArtifactView } from '@bike4mind/database/models/content/recordPublishedArtifactView';
 import { recordVerifiedView } from '@server/services/publish/recordVerifiedView';
 import { isCrawlerUserAgent } from '@server/services/publish/isCrawlerUserAgent';
@@ -31,7 +39,6 @@ import {
   prepareShareTokenMeta,
   recordGatedView,
   renderBundleLoaderShell,
-  renderNotFoundPage,
   renderSandboxedBundle,
   encodeBundlePath,
   isBundlePagePath,
@@ -48,6 +55,7 @@ import {
   type CitableSource,
 } from '@bike4mind/common';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
+import { sendLinkNotFound } from '@server/services/publish/sendLinkNotFound';
 import { parsePublishPath } from '@server/services/publish/parsePublishPath';
 import { HASH_BRIDGE_JS } from '@bike4mind/server-utils/services/publish/fragmentNav';
 import {
@@ -331,29 +339,6 @@ const NOINDEX_META = '<meta name="robots" content="noindex,nofollow">';
 // configuration rather than a deliberate choice. Emitted alongside the matching
 // Referrer-Policy header, so meta and header always agree.
 const NO_REFERRER_META = '<meta name="referrer" content="no-referrer">';
-
-// The not-found answer for a link that resolves to nothing. A browser navigation gets a
-// readable page instead of a bare JSON body; every other caller keeps the JSON. Unknown,
-// revoked and lapsed share tokens all land here, so both forms must stay identical across
-// those cases (no enumeration signal).
-function sendLinkNotFound(req: Request, res: Response) {
-  res.setHeader('Vary', 'Accept');
-  // Neither form may be stored by an edge cache that does not key on Accept: a cached JSON
-  // 404 would otherwise be handed to the next browser navigation of the same link.
-  res.setHeader('Cache-Control', 'no-store');
-  if (!String(req.headers.accept ?? '').includes('text/html')) {
-    return res.status(404).json({ error: 'Not found' });
-  }
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader(
-    'Content-Security-Policy',
-    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
-  );
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  return res.status(404).send(renderNotFoundPage());
-}
 
 const handler = baseApi({ auth: false }).get(async (req: Request, res: Response) => {
   // Cache keys may omit Host; denials must not be reused on another artifact's origin either.
@@ -816,6 +801,8 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
         : isShare && !artifact.accessGate
           ? view => shareTokenMeta(artifact, view.title)
           : null;
+    const byline = isIsolated ? null : await loadOfficialByline(artifact);
+    const logoOrigin = officialLogoOrigin(byline);
     const page = renderViewerPage(artifact, {
       noindex: !searchIndexable,
       noReferrer: isShare,
@@ -823,6 +810,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
       canFrameArtifacts,
       exportFormats,
       sharedBy: pickSharedByName(owner),
+      byline,
       signupGate: showSignupGate,
       starterCredits: showSignupGate ? await getOpenSignupStarterCredits() : 0,
       signupReturnTo: selfPath,
@@ -838,7 +826,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
         "default-src 'none'",
         "script-src 'none'",
         "style-src 'unsafe-inline'",
-        withAppHost("img-src 'self' data:"),
+        `${withAppHost("img-src 'self' data:")}${logoOrigin ? ` ${logoOrigin}` : ''}`,
         "font-src 'self' https://fonts.gstatic.com",
         "frame-src 'self'",
         "child-src 'self'",
@@ -1266,6 +1254,8 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   // could never leave out a signed-in owner, so the page reports its own view through the widget
   // to /api/publish/event instead. An embed carries no widget and keeps counting here.
   const pageReportsView = !isEmbed && bundleCacheControl.startsWith('public');
+  const byline = isEmbed ? null : await loadOfficialByline(artifact);
+  const logoOrigin = officialLogoOrigin(byline);
   const wrapperPage = renderBundleWrapper(
     wrapperArtifact,
     srcdoc,
@@ -1283,13 +1273,14 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     // carries: the gate, or the footer card baked into a gate-less page (full HTML documents).
     !signupGateShown && !(showSignupGate && hasShareFooterCardHtml(indexHtml)),
     signupGateShown,
-    pageReportsView
+    pageReportsView,
+    byline
   );
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader(
     'Content-Security-Policy',
-    buildWrapperCsp(req, isolatedSrc ? artifactHost : '', embedGrants, await signFile.origin())
+    buildWrapperCsp(req, isolatedSrc ? artifactHost : '', embedGrants, await signFile.origin(), logoOrigin)
   );
   res.setHeader('Cache-Control', bundleCacheControl);
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1329,6 +1320,21 @@ function liveryBarMark(brandName: string): string {
     : `<strong>${escapeHtml(brandName)}</strong>`;
 }
 
+// The page theme menu opens upwards in the bottom bar; here it has to open downwards.
+const OFFICIAL_BAR_CSS = `.b4m-obar{position:relative;z-index:2147483647;height:${OFFICIAL_BAR_HEIGHT_PX}px;box-sizing:border-box;display:flex;align-items:center;
+  justify-content:space-between;gap:12px;padding:0 16px;background:#fff;color:#111a20;border-bottom:1px solid #e1e6eb;
+  font:600 13px/1 ui-sans-serif,system-ui,-apple-system,sans-serif}
+.b4m-obar-r{display:flex;align-items:center;gap:10px;flex:none}
+.b4m-obar-more{color:inherit;text-decoration:none}
+.b4m-obar-more:hover{text-decoration:underline}
+.b4m-obar-more:focus-visible{outline:2px solid currentColor;outline-offset:3px;border-radius:4px}
+.b4m-obar .b4m-bar-theme{color:inherit}
+.b4m-obar .b4m-bar-theme:hover,.b4m-obar .b4m-bar-theme[aria-expanded="true"]{color:inherit;background:rgba(127,127,127,.16)}
+.b4m-obar .b4m-bar-theme:focus-visible{outline-color:currentColor}
+.b4m-obar .b4m-theme-menu{left:auto;right:0;bottom:auto;top:calc(100% + 8px)}
+@media (prefers-color-scheme:dark){.b4m-obar{background:#151a1d;color:#eef2f5;border-color:#2a3238}}
+@media (max-width:600px){.b4m-obar{padding:0 12px}.b4m-obar-more{display:none}}`;
+
 /**
  * Minimal trusted wrapper page hosting the bundle in an iframe. Its only script is the
  * first-party widget (`/api/publish/widget`), which binds the comment overlay when the
@@ -1365,7 +1371,9 @@ function renderBundleWrapper(
   /** The framed render carries the sign-up gate bridge (see signupGateBridge.ts). */
   gateBridge = false,
   /** The widget reports this page view (`data-b4m-report-view`); the same for every viewer, so cache-safe. */
-  reportView = false
+  reportView = false,
+  /** Set on an official post: its bar sits above the frame and replaces the bottom bar. */
+  byline: OfficialByline | null = null
 ): string {
   const titleHtml = escapeHtml(artifact.title || SHARED_FALLBACK_TITLE);
   // HTML attribute escape: inside a double-quoted attribute value only `&` and `"` are
@@ -1431,7 +1439,8 @@ function renderBundleWrapper(
           brandName
         )}${LIVERY_REG}</a>`
       : '';
-  const barPresent = !embed && !!barHref && !!brandName;
+  const officialBarPresent = !embed && !!byline;
+  const barPresent = !embed && !byline && !!barHref && !!brandName;
   // Plain top-level `download` anchor - no JS, so it works under the tightened
   // Approach-B wrapper CSP (script-src admits only the first-party widget).
   const barExport = exportHtmlHref
@@ -1474,6 +1483,20 @@ function renderBundleWrapper(
   </span>
 </div>`
     : '';
+  // Drawn here, outside the sandboxed frame, so the page's own content can neither imitate nor cover it.
+  const officialCta =
+    barHref && brandName
+      ? `<a class="b4m-bar-cta" href="${escapeHtml(barHref)}" target="_blank" rel="noopener noreferrer"${
+          barCta ? '' : ' hidden'
+        }>Try ${escapeHtml(brandName)}${LIVERY_REG}</a>`
+      : '';
+  const morePosts = byline?.feedPath
+    ? `<a class="b4m-obar-more" href="${escapeHtml(byline.feedPath)}" target="_top">More posts</a>`
+    : '';
+  const officialBar =
+    officialBarPresent && byline
+      ? `<header class="b4m-obar">${renderOfficialByline(byline)}<span class="b4m-obar-r">${morePosts}${barTheme}${officialCta}</span></header>\n`
+      : '';
   const floatingExport = exportHtmlHref
     ? `<a class="b4m-export" href="${escapeHtml(exportHtmlHref)}" download target="_top">&#8681; HTML</a>`
     : '';
@@ -1481,7 +1504,12 @@ function renderBundleWrapper(
   const floatingReport = barPresent
     ? ''
     : `\n<div class="b4m-actions">${floatingPrint}${floatingExport}<a class="b4m-report" href="${reportHref}" rel="nofollow" target="_top">&#9873; Report</a></div>`;
-  const iframeHeight = barPresent ? 'calc(100vh - 52px)' : '100vh';
+  const iframeHeight = officialBarPresent
+    ? `calc(100vh - ${OFFICIAL_BAR_HEIGHT_PX}px)`
+    : barPresent
+      ? 'calc(100vh - 52px)'
+      : '100vh';
+  const officialCss = officialBarPresent ? `\n${OFFICIAL_BYLINE_CSS}\n${OFFICIAL_BAR_CSS}` : '';
 
   return `<!doctype html>
 <html lang="en">
@@ -1551,10 +1579,10 @@ function renderBundleWrapper(
   font:500 11px/1 ui-sans-serif,system-ui,-apple-system,sans-serif;color:#cbd5e1;background:rgba(13,24,48,.78);
   padding:5px 9px;border-radius:8px;backdrop-filter:blur(4px)}
 .b4m-ver a{color:#8ab4ff;text-decoration:none;font-weight:600}
-.b4m-ver .b4m-vd{opacity:.4}</style>
+.b4m-ver .b4m-vd{opacity:.4}${officialCss}</style>
 </head>
 <body>
-${iframeTag}${hashBridge}${chromeBody}${brandBadge}${floatingReport}${bar}${widgetScript}
+${officialBar}${iframeTag}${hashBridge}${chromeBody}${brandBadge}${floatingReport}${bar}${widgetScript}
 ${noscriptBody}
 </body>
 </html>`;
@@ -1660,7 +1688,9 @@ function buildWrapperCsp(
   artifactHost?: string,
   embedOrigins: string[] = [],
   /** Storage origin of signed file links (see signedFiles.ts); the srcdoc inherits this CSP. */
-  signedOrigin = ''
+  signedOrigin = '',
+  /** Origin of the publishing organization's logo when the page's own origin does not serve it. */
+  logoOrigin = ''
 ): string {
   const docOrigin = resolveDocOrigin(req.headers.host, req.headers['x-forwarded-proto']);
   // Approach B: the wrapper embeds the bundle via a cross-origin iframe to the artifact's
@@ -1688,7 +1718,7 @@ function buildWrapperCsp(
     frameSrc,
     `script-src ${scriptSrc}`,
     `style-src 'unsafe-inline' ${docOrigin}${appHostSrc} https://fonts.googleapis.com`,
-    `img-src data: ${docOrigin}${appHostSrc}${signedOrigin ? ` ${signedOrigin}` : ''}`,
+    `img-src data: ${docOrigin}${appHostSrc}${signedOrigin ? ` ${signedOrigin}` : ''}${logoOrigin ? ` ${logoOrigin}` : ''}`,
     `media-src data: ${docOrigin}${appHostSrc}${signedOrigin ? ` ${signedOrigin}` : ''}`,
     `font-src data: ${docOrigin}${appHostSrc} https://fonts.gstatic.com`,
     `connect-src ${docOrigin}${appHostSrc}`,
@@ -2101,6 +2131,8 @@ function renderViewerPage(
     standalone?: boolean;
     /** Display name of the artifact owner, shown in the page header. Omitted when unknown. */
     sharedBy?: string;
+    /** Set on an official post: replaces the "Shared by" line. */
+    byline?: OfficialByline | null;
     /**
      * Show the anonymous-visitor sign-up affordances (header link + prompt card). See
      * shouldShowSignupGate; ignored for a standalone export, which never carries either.
@@ -2122,6 +2154,7 @@ function renderViewerPage(
     exportFormats = [],
     standalone = false,
     sharedBy,
+    byline,
     signupGate = false,
     starterCredits = 0,
     signupReturnTo,
@@ -2198,7 +2231,7 @@ function renderViewerPage(
     ? ''
     : `\n<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; ${withAppHost(
         "img-src 'self' data:"
-      )}; font-src 'self' https://fonts.gstatic.com; frame-src 'self'; child-src 'self'; base-uri 'self'; form-action 'none'">`;
+      )}${officialLogoOrigin(byline ?? null) ? ` ${officialLogoOrigin(byline ?? null)}` : ''}; font-src 'self' https://fonts.gstatic.com; frame-src 'self'; child-src 'self'; base-uri 'self'; form-action 'none'">`;
   const footer = standalone
     ? buildShareFooterHtml({ source: artifact.source.kind === 'reply' ? 'reply' : 'fabfile' })
     : buildShareFooterHtml({
@@ -2288,7 +2321,7 @@ ${
     .b4m-ph-sub { color: rgba(255,255,255,.5); }
     .b4m-live { background: rgba(41,211,245,.2); color: #29D3F5; }
   }
-  ${gateStyles}
+  ${gateStyles}${byline ? `\n  .b4m-ph-by { margin-top: 8px; }\n${OFFICIAL_BYLINE_CSS}` : ''}
 </style>
 </head>
 <body>
@@ -2300,7 +2333,11 @@ ${
     <img src="/images/logos/Colored_Favicon.svg" alt="" class="b4m-ph-icon">
     <div>
       <div class="b4m-ph-title">${titleHtml}</div>
-      <div class="b4m-ph-sub">${sharedBy ? `Shared by ${escapeHtml(sharedBy)} \u00B7 ` : ''}read-only artifact</div>
+      ${
+        byline
+          ? `<div class="b4m-ph-by">${renderOfficialByline(byline)}</div>`
+          : `<div class="b4m-ph-sub">${sharedBy ? `Shared by ${escapeHtml(sharedBy)} \u00B7 ` : ''}read-only artifact</div>`
+      }
     </div>
   </div>
   <div class="b4m-ph-right">

@@ -1,6 +1,6 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
-import { IMongoDocument } from '@bike4mind/common';
+import type { ApiKeyModelAdmission, IMongoDocument } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { EvidenceTier, EVIDENCE_TIERS, IDriveVector, driveVectorSchemaDef } from './deepAgentTypes';
 
@@ -57,6 +57,7 @@ export interface ISemanticMemoryEntry {
 
 export interface IDeepAgentCharter extends IMongoDocument {
   identity: ICharterIdentity;
+  apiKeyModelAdmission?: ApiKeyModelAdmission;
   goal: ICharterGoal;
   drives: IDriveVector;
   subgoals: ISubgoal[];
@@ -125,6 +126,11 @@ const SemanticMemoryEntrySchema = new Schema<ISemanticMemoryEntry>(
 const DeepAgentCharterSchema = new Schema<IDeepAgentCharter>(
   {
     identity: { type: IdentitySchema, required: true },
+    // Older wake workers replace identity wholesale. Keep enrollment's admission context outside it.
+    apiKeyModelAdmission: {
+      type: new Schema<ApiKeyModelAdmission>({ adminRoleWithheld: { type: Boolean, required: true } }, { _id: false }),
+      immutable: true,
+    },
     goal: { type: GoalSchema, required: true },
     drives: { type: driveVectorSchemaDef, required: true, _id: false },
     subgoals: { type: [SubgoalSchema], default: [] },

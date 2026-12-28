@@ -49,6 +49,18 @@ describe('executeTool routing', () => {
     expect(local).not.toHaveBeenCalled();
   });
 
+  it.each(['search_messages', 'read_message', 'read_thread', 'find_user'])(
+    'routes %s to the server and never reaches the local implementation',
+    async toolName => {
+      serverExecute.mockResolvedValue('{"messages":[]}');
+      const local = vi.fn(async () => 'ran locally');
+
+      expect(await executeTool(toolName, { query: 'x' }, apiClient, local)).toBe('{"messages":[]}');
+      expect(serverExecute).toHaveBeenCalledWith(toolName, { query: 'x' });
+      expect(local).not.toHaveBeenCalled();
+    }
+  );
+
   it('rejects a non-server tool with no implementation', async () => {
     await expect(executeTool('mcp__demo__ping', {}, apiClient)).rejects.toThrow('Unknown tool: mcp__demo__ping');
   });

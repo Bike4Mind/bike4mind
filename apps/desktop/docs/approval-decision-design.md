@@ -172,6 +172,31 @@ Under the config folder (`~/.claude`, or the folder `CLAUDE_CONFIG_DIR` names):
   when the config folder is or holds the home folder, or when it lies in a protected subfolder of
   another config folder.
 
+Under a project folder:
+
+- asked about: `.mcp.json*`; the `.claude` subfolders `hooks`, `skills`, `commands`, `agents` and
+  `output-styles`; and `.bike4mind/commands`. Unlike the config folder's places, the file tools ask
+  about a write here (reason `protected-location`, in every mode, never covered by a saved rule)
+  instead of refusing it, and a shell write to the same place asks with the same code. Both sandbox
+  profiles deny these writes, so a command that runs without asking cannot change them.
+- released: any other file or folder in the project, including other `.claude` subfolders.
+- quiet: reading these places, staging them with `git add`, and running a skill's own script.
+- a `git pull`, or a `git merge` or `git rebase` of fetched commits, is checked before it starts: Desktop fetches
+  first, then compares the incoming file names with these places. If none is touched the call runs unchanged under
+  the same sandbox profile. If one is, the call is not started; the model is told which files, and sending the same
+  call again in that turn asks first.
+  Only three shapes are read for certain: plain git parts, git parts with `-C <folder>`, and one `cd <folder>` as
+  the first part, joined by `&&`, before them. A folder word is certain when it is printable ASCII, has no `..`
+  and no symlink component, every component is an enterable folder, the start folder is its own realpath, and
+  CDPATH (read from the environment the command gets) does not apply. Any other plain chain that updates does not
+  start and asks on the retry: a `cd` with `;`, `pushd`, a second or later folder change, a shell-state step, a
+  git step before the update that can change its branch, upstream, remote or mode (only `fetch`, `status`, `log`,
+  `diff`, `show`, `rev-parse` and `branch --show-current` may come before it), a folder it cannot place, or a character other than ASCII and letters
+  and digits of any script (so an accented branch name is quiet). Whichever part causes it, it counts wherever it
+  sits; ordinary steps after the last update, such as an install, do not. Calls holding quotes, pipes or
+  substitutions, and calls with a step before the update that is not git, run unread, as before. Words split on
+  space and tab only, as bash does.
+
 Unchanged: a command the scan cannot follow that names `.claude` anywhere still asks every time
 (`settings-write-unfollowable`); a followed command is judged by the paths it reaches. A write the
 user asks for into a protected place (creating a skill) asks on every call. A test enumerates the

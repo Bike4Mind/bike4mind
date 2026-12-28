@@ -26,6 +26,8 @@ const h = vi.hoisted(() => ({
   payerCanFund: vi.fn(async () => true),
   logEvent: vi.fn(),
   upload: vi.fn(),
+  deleteObject: vi.fn(),
+  txnSession: { id: 'txn' },
   findPrefixArmLakes: vi.fn(
     async () => [] as { createdByUserId: string; fileTagPrefix: string; datalakeTag: string }[]
   ),
@@ -72,7 +74,7 @@ vi.mock('@bike4mind/database', () => ({
   // Scoped-override store the admission contract's lever (#1680) resolves through.
   scopedSettingsRepository: { findOverrides: vi.fn().mockResolvedValue([]) },
   userRepository: {},
-  withTransaction: (fn: () => Promise<unknown>) => fn(),
+  withTransaction: (fn: (session: unknown) => Promise<unknown>) => fn(h.txnSession),
 }));
 
 vi.mock('@bike4mind/services', () => ({
@@ -123,7 +125,11 @@ vi.mock('@bike4mind/server-utils/services/operationsModelService', () => ({
 }));
 
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
-  getFilesStorage: () => ({ upload: h.upload, getSignedUrl: vi.fn(async () => 'https://example.test/signed') }),
+  getFilesStorage: () => ({
+    upload: h.upload,
+    delete: h.deleteObject,
+    getSignedUrl: vi.fn(async () => 'https://example.test/signed'),
+  }),
 }));
 
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: h.logEvent }));
@@ -212,6 +218,17 @@ describe('sessionSummarization summary-file lookup', () => {
       expect.objectContaining({ id: 'summary-1', fileName: '[Automatic summary] Notebook.txt' }),
       expect.anything()
     );
+  });
+
+  it('hands a refresh the transaction session and a delete on the files bucket', async () => {
+    h.fabFileStore.push({ id: 'summary-1', userId: OWNER, sessionId: SESSION_ID, fileName: 'Notebook Summary.txt' });
+
+    await run();
+
+    const adapters = h.updateFabFile.mock.calls[0][2];
+    expect(adapters.session).toBe(h.txnSession);
+    await adapters.storage.delete('old/key');
+    expect(h.deleteObject).toHaveBeenCalledExactlyOnceWith('old/key');
   });
 
   it('drops unjoinable prefix-arm tags when creating a new summary file', async () => {

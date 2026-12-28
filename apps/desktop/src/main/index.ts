@@ -41,6 +41,7 @@ import { registerLocalHost } from './localHost';
 import { registerModels } from './models';
 import { isExternallyOpenable } from '@shared/externalLinks';
 import { persistConsoleWarnings } from './logFile';
+import { logProcessExits } from './processExits';
 import { initialMainWindowPlacement, MainWindowStateStore, trackMainWindowState } from './mainWindowState';
 import { registerSkins } from './mods';
 import { trustRendererWindow } from './ipcGate';
@@ -50,6 +51,9 @@ import { registerRendererErrorLog } from './rendererErrors';
 import { claimSingleInstance } from './singleInstance';
 import { registerUpdates } from './update';
 import { registerTerminals } from './terminal';
+import { registerConnectors } from './connectors';
+import { registerTown } from './town';
+import { attachTownKeys } from './town/townKeys';
 import { registerLocalUsage, registerUsage } from './usage';
 import { registerAmbientGlowAnalytics } from './appearance/ambientGlowAnalytics';
 import { registerAttention } from './attention';
@@ -136,6 +140,7 @@ function createWindow(): void {
   });
 
   attachDevLogShortcut(window.webContents);
+  attachTownKeys(window.webContents);
 
   // A window opened in-app would inherit this app's session and privileges, so hand
   // every outbound link to the user's real browser instead.
@@ -207,6 +212,7 @@ void app.whenReady().then(async () => {
   // Right after the lock, so a failure below is on disk too (a packaged build has no terminal);
   // warnings before app ready are not persisted.
   persistConsoleWarnings(console, app.getPath('logs'));
+  logProcessExits(app);
   // Started now so the first command or PR poll does not wait on a slow login shell.
   void resolveUserPath();
 
@@ -238,6 +244,8 @@ void app.whenReady().then(async () => {
     },
     baseUrl: () => auth.getState().environment.url,
   };
+  const disposeTown = registerTown(auth, app.getPath('userData'));
+  const disposeConnectors = registerConnectors(auth);
   registerUsage(auth);
   registerAmbientGlowAnalytics(auth);
   const {
@@ -387,6 +395,8 @@ void app.whenReady().then(async () => {
 
   const prepareQuit = async () => {
     quitState = 'cleaning-up';
+    disposeTown();
+    disposeConnectors();
     const results = await Promise.allSettled([
       background.shutdown(),
       mcp.shutdown(),

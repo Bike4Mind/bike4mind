@@ -241,6 +241,12 @@ describe('Explore platform switch', () => {
   it('is readable by signed-in users, who need it to show or hide Explore', () => {
     expect(userReadableSettingKeys()).toContain('EnableExplore');
   });
+
+  it('keeps Explore closed to signed-out visitors until an admin opens it', () => {
+    expect(settingsMap.EnableExplorePublic.defaultValue).toBe(false);
+    expect(settingsMap.EnableExplorePublic.schema.parse(undefined)).toBe(false);
+    expect(userReadableSettingKeys()).toContain('EnableExplorePublic');
+  });
 });
 
 describe('public settings projection (M2.5 security boundary)', () => {
@@ -1776,5 +1782,21 @@ describe('ReferralMilestones', () => {
     expect(schema.safeParse('5 friends: 500').success).toBe(false);
     expect(schema.safeParse('5:500, 5:900').success).toBe(false);
     expect(schema.safeParse(500).success).toBe(false);
+  });
+});
+
+describe('freeTierFeatureAccess', () => {
+  const { schema, defaultValue } = settingsMap.freeTierFeatureAccess;
+
+  it('defaults to no rules', () => {
+    expect(schema.parse(defaultValue)).toEqual({});
+  });
+
+  it('reads a value stored as a JSON string', () => {
+    expect(schema.parse('{"tts":{"models":["tts-1"]}}')).toEqual({ tts: { models: ['tts-1'] } });
+  });
+
+  it('rejects an array', () => {
+    expect(schema.safeParse([]).success).toBe(false);
   });
 });

@@ -326,6 +326,27 @@ describe('authorizeConnector consent', () => {
   });
 });
 
+describe('the email campaign scope', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.APP_URL = APP_URL;
+    (h.tier as Mock).mockResolvedValue('full');
+    (h.findGrant as Mock).mockResolvedValue(null);
+  });
+
+  it('is not a connector default', async () => {
+    expect(MCP_CONNECTOR_DEFAULT_SCOPES).not.toContain('email-campaigns:write');
+    expect((await call('', false)).body?.scopes).not.toContain('email-campaigns:write');
+  });
+
+  it('is refused when a connector requests it', async () => {
+    const res = await call('me:read email-campaigns:write', true);
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatchObject({ error: 'invalid_scope' });
+    expect(h.upsertGrant).not.toHaveBeenCalled();
+  });
+});
+
 describe('authorizeConnector unverified client', () => {
   const unverified = {
     clientId: 'mcp_unverified',

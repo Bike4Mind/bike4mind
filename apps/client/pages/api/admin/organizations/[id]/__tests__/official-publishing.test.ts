@@ -9,16 +9,26 @@ vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: (options: unknown) => {
     baseApiOptions.value = options;
     const middlewares: ((req: unknown, res: unknown, next: () => void) => unknown)[] = [];
-    const chain = {
-      use: (middleware: (req: unknown, res: unknown, next: () => void) => unknown) => {
-        middlewares.push(middleware);
-        return chain;
-      },
-      put: (handler: (req: unknown, res: unknown) => Promise<unknown>) => async (req: unknown, res: unknown) => {
-        for (const middleware of middlewares) await middleware(req, res, () => {});
-        return handler(req, res);
-      },
+    type Handler = (req: unknown, res: unknown) => Promise<unknown>;
+    const handlers: Record<string, Handler> = {};
+    const register = (method: string) => (handler: Handler) => {
+      handlers[method] = handler;
+      return chain;
     };
+    const chain = Object.assign(
+      async (req: { method: string }, res: unknown) => {
+        for (const middleware of middlewares) await middleware(req, res, () => {});
+        return handlers[req.method](req, res);
+      },
+      {
+        use: (middleware: (req: unknown, res: unknown, next: () => void) => unknown) => {
+          middlewares.push(middleware);
+          return chain;
+        },
+        get: register('GET'),
+        put: register('PUT'),
+      }
+    );
     return chain;
   },
 }));
@@ -27,7 +37,9 @@ vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown)
 const mockFindById = vi.fn();
 const mockFind = vi.fn();
 const mockSetOfficialPublishing = vi.fn();
+const mockCountDocuments = vi.fn();
 vi.mock('@bike4mind/database', () => ({
+  PublishedArtifact: { countDocuments: (...args: unknown[]) => mockCountDocuments(...args) },
   organizationRepository: {
     findById: (...args: unknown[]) => mockFindById(...args),
     find: (...args: unknown[]) => mockFind(...args),
@@ -53,12 +65,33 @@ const REASON = 'Verified team';
 const ADMIN = { id: 'admin-1', isAdmin: true };
 const DELEGATE = { id: 'delegate', isAdmin: false, adminPermissions: ['orgs:manage'] };
 
-const call = async (body: unknown, user: Record<string, unknown> = ADMIN) => {
-  const { req, res } = createMocks({ method: 'PUT', query: { id: 'org-1' }, body });
+const call = async (body: unknown, user: Record<string, unknown> = ADMIN, method: 'GET' | 'PUT' = 'PUT') => {
+  const { req, res } = createMocks({ method, query: { id: 'org-1' }, body });
   Object.assign(req, { user, logger: { info: vi.fn(), warn: vi.fn() } });
   await (handler as HandlerFn)(req, res);
   return { req, res };
 };
+
+describe('GET /api/admin/organizations/[id]/official-publishing', () => {
+  it('counts only the live official posts of the organization', async () => {
+    mockCountDocuments.mockResolvedValue(3);
+    const { res } = await call(undefined, DELEGATE, 'GET');
+    expect(res._getJSONData()).toEqual({ postCount: 3 });
+    expect(mockCountDocuments).toHaveBeenCalledWith({
+      tier: 'organization',
+      scopeId: 'org-1',
+      publishedAs: 'organization',
+      deletedAt: null,
+    });
+  });
+
+  it('refuses a caller without orgs:manage', async () => {
+    mockCountDocuments.mockClear();
+    const outsider = { id: 'd', isAdmin: false, adminPermissions: ['support:read'] };
+    await expect(call(undefined, outsider, 'GET')).rejects.toMatchObject({ statusCode: 403 });
+    expect(mockCountDocuments).not.toHaveBeenCalled();
+  });
+});
 
 describe('PUT /api/admin/organizations/[id]/official-publishing', () => {
   beforeEach(() => {
@@ -68,8 +101,8 @@ describe('PUT /api/admin/organizations/[id]/official-publishing', () => {
     mockSetOfficialPublishing.mockReset();
   });
 
-  it('declares first-party JWT-only authentication and only PUT', () => {
-    expect(baseApiOptions.value).toMatchObject({ auth: 'jwtOnly', allowedMethods: ['PUT'] });
+  it('declares first-party JWT-only authentication for GET and PUT', () => {
+    expect(baseApiOptions.value).toMatchObject({ auth: 'jwtOnly', allowedMethods: ['GET', 'PUT'] });
   });
 
   it('refuses a caller without orgs:manage before writing', async () => {

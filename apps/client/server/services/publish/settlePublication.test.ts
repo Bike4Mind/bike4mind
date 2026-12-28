@@ -179,12 +179,14 @@ describe('settlePublication - re-publish rewrites the existing record in place',
       visibility: 'private',
       discoverable: false,
       listedInExplore: false,
+      exploreAudience: 'members',
     });
 
     mocks.findOneAndUpdate.mockClear();
     await settlePublication(input({ visibility: 'public' }));
     expect(writeCall()[1].$set).not.toHaveProperty('discoverable');
     expect(writeCall()[1].$set).not.toHaveProperty('listedInExplore');
+    expect(writeCall()[1].$set).not.toHaveProperty('exploreAudience');
   });
 
   it("quota replaces the row's OLD tier and scope, not the requested ones", async () => {

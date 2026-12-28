@@ -16,7 +16,7 @@ import { getSettingsByNames } from '@bike4mind/utils';
 import { buildApiKeyTable, getAvailableModels } from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
 import { apiKeyService } from '@bike4mind/services';
-import { resolveOpenAiBareModelAlias } from '@bike4mind/services/cliCompletions';
+import { resolveRequestedModelId } from '@bike4mind/services/cliCompletions';
 import { z } from 'zod';
 import { completionFailureCode } from './completionFailureCode';
 import type { CompletionRequestSchema } from '@bike4mind/common';
@@ -111,7 +111,7 @@ export async function logCompletionAnalytics(params: LogCompletionAnalyticsParam
       // Same resolution executeCompletion applies to the request before billing it, so a
       // bare OpenAI alias (e.g. "gpt-4.1") that the completion succeeded on doesn't come
       // back here as "model not found" and log a spurious zero-credit event.
-      const resolvedModelId = resolveOpenAiBareModelAlias(body.model);
+      const resolvedModelId = resolveRequestedModelId(body.model);
       const modelInfo = models.find(m => m.id === (resolvedModelId as ChatModels));
 
       if (finalCreditsUsed !== undefined) {

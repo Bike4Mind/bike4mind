@@ -226,6 +226,8 @@ async function handleRlmAnswer(req: Request, res: Response) {
   // --- Resolve the root LLM backend ---
   const models = await getAvailableModels(apiKeyTable);
   const admission = await createModelAdmission(req.user, models, false, {
+    feature: 'chat',
+    viaApiKey: Boolean(req.apiKeyInfo),
     organizationId: resolveRequestBillingOrgId(req),
   });
   let modelInfo: ModelInfo | undefined;

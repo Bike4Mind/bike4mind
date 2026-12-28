@@ -11,6 +11,7 @@ import {
   type ImageJobPurpose,
   type ImageProviderId,
   type ImageValidationFailure,
+  type ModelBackend,
   type StorageLimitErrorInfo,
   type UsageEventStatus,
 } from '@bike4mind/common';
@@ -103,7 +104,9 @@ export type CreateImageJobsDeps = ImageJobDeps & {
     userId: string,
     modelId: string,
     adminRoleWithheld?: boolean,
-    organizationId?: string | null
+    organizationId?: string | null,
+    orgModelBackend?: ModelBackend | null,
+    viaApiKey?: boolean
   ): Promise<void>;
   engine: Pick<GenerationJobEngine, 'failBeforeStart'>;
   /** The refusal detail when the user's Files quota lacks room for `bytes` more; undefined when there is room. */

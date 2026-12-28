@@ -19,6 +19,8 @@ const harness = vi.hoisted(() => {
     purgeTemporarySessions: shutdown(),
     spareWorktrees: { dispose: shutdown() },
     stopLocalServers: shutdown(),
+    disposeTown: vi.fn(),
+    disposeConnectors: vi.fn(),
     initialize: shutdown(),
     runLiveEvaluation: vi.fn(async () => undefined),
     quit: vi.fn(),
@@ -79,6 +81,9 @@ vi.mock('./attention', () => ({
   registerAttention: () => ({ watchNeedsYou: () => ({}) }),
 }));
 vi.mock('./usage', () => ({ registerUsage: vi.fn(), registerLocalUsage: vi.fn() }));
+vi.mock('./connectors', () => ({ registerConnectors: () => harness.disposeConnectors }));
+vi.mock('./town', () => ({ registerTown: () => harness.disposeTown }));
+vi.mock('./town/townKeys', () => ({ attachTownKeys: vi.fn() }));
 vi.mock('./fleet', () => ({
   registerFleet: () => ({ dispose: vi.fn() }),
 }));
@@ -168,6 +173,8 @@ describe('application quit', () => {
     harness.installCaptureGrant.mockReset();
     harness.sessionStatuses.mockReset().mockReturnValue([]);
     harness.registerUpdates.mockReset();
+    harness.disposeTown.mockReset();
+    harness.disposeConnectors.mockReset();
     harness.showMessageBox.mockReset().mockResolvedValue({ response: 0, checkboxChecked: false });
     harness.background.runningCount.mockReset().mockReturnValue(0);
     harness.terminals.runningCount.mockReset().mockReturnValue(0);
@@ -203,6 +210,12 @@ describe('application quit', () => {
     expect(session).toBe(harness.defaultSession);
     expect(isAppRenderer(id)).toBe(true);
     expect(isAppRenderer(id + 100)).toBe(false);
+  });
+
+  it('logs why a helper process ended', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    app.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed', exitCode: 5 });
+    expect(warn).toHaveBeenCalledExactlyOnceWith('PROCESS: GPU ended: crashed, exit code 5');
   });
 
   it('restores authentication before bootstrapping with evaluation disabled', async () => {
@@ -247,6 +260,8 @@ describe('application quit', () => {
 
     expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(harness.showMessageBox).not.toHaveBeenCalled();
+    expect(harness.disposeTown).toHaveBeenCalledOnce();
+    expect(harness.disposeConnectors).toHaveBeenCalledOnce();
     for (const task of cleanupTasks) expect(task).toHaveBeenCalledOnce();
     await vi.runAllTimersAsync();
     expect(harness.quit).not.toHaveBeenCalled();
@@ -322,6 +337,8 @@ describe('application quit', () => {
       })
     );
     for (const task of cleanupTasks) expect(task).not.toHaveBeenCalled();
+    expect(harness.disposeTown).not.toHaveBeenCalled();
+    expect(harness.disposeConnectors).not.toHaveBeenCalled();
     expect(harness.quit).not.toHaveBeenCalled();
 
     requestQuit();
@@ -364,6 +381,8 @@ describe('application quit', () => {
     requestQuit();
     await settlePromises(0);
     for (const task of cleanupTasks) expect(task).not.toHaveBeenCalled();
+    expect(harness.disposeTown).not.toHaveBeenCalled();
+    expect(harness.disposeConnectors).not.toHaveBeenCalled();
     expect(harness.quit).not.toHaveBeenCalled();
     expect(console.warn).toHaveBeenCalledWith('QUIT: could not prepare to quit', expect.any(Error));
     requestQuit();
@@ -389,6 +408,8 @@ describe('application quit', () => {
     await deps.prepareQuit();
     expect(requestQuit().preventDefault).not.toHaveBeenCalled();
     expect(harness.showMessageBox).not.toHaveBeenCalled();
+    expect(harness.disposeTown).toHaveBeenCalledOnce();
+    expect(harness.disposeConnectors).toHaveBeenCalledOnce();
     for (const task of cleanupTasks) expect(task).toHaveBeenCalledOnce();
   });
 

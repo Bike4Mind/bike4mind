@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { render, act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -79,8 +79,7 @@ vi.mock('../common/DownloadMenu', () => ({
 }));
 
 import axios from 'axios';
-import KnowledgeViewer, { FileContent, setKnowledgeViewer } from './KnowledgeViewer';
-import type { IFabFileDocument } from '@bike4mind/common';
+import KnowledgeViewer, { setKnowledgeViewer } from './KnowledgeViewer';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
 
 const FILE_URL = 'https://f.test/n';
@@ -137,14 +136,9 @@ describe('KnowledgeViewer copy button', () => {
     vi.restoreAllMocks();
   });
 
-  it('copies the text the viewer loaded for a fresh upload that has no link of its own', async () => {
+  it('copies a fresh upload once the server hands out its link', async () => {
     h.getFabFileByIdFromServer.mockResolvedValue({ id: 'file-1', moderationStatus: 'clean', fileUrl: FILE_URL });
     await renderViewer(freshNotes);
-    // The viewer polls for the link once a second, then loads the text with it.
-    await waitFor(() => expect(h.getContentFromFabfile).toHaveBeenCalledWith(expect.objectContaining({ fileUrl: FILE_URL })), {
-      timeout: 3000,
-    });
-    await act(async () => {});
     vi.useFakeTimers();
 
     const copyButton = await clickCopy();
@@ -161,12 +155,13 @@ describe('KnowledgeViewer copy button', () => {
     expectNoCheckMark(copyButton);
   });
 
-  it('shows the error and no check mark when there is neither loaded text nor a link', async () => {
+  it('shows the error and no check mark when the server has no link for the file', async () => {
+    h.getFabFileByIdFromServer.mockResolvedValue({ ...freshNotes, moderationStatus: 'approved' });
     await renderViewer(freshNotes);
 
     const copyButton = await clickCopy();
 
-    expect(h.toast.error).toHaveBeenCalledExactlyOnceWith('No file URL available');
+    expect(h.toast.error).toHaveBeenCalledExactlyOnceWith('Failed to fetch file content');
     expect(h.toast.success).not.toHaveBeenCalled();
     expect(h.copyToClipboard).not.toHaveBeenCalled();
     expectNoCheckMark(copyButton);
@@ -179,7 +174,7 @@ describe('KnowledgeViewer copy button', () => {
     const copyButton = await clickCopy();
 
     expect(h.copyToClipboard).toHaveBeenCalledExactlyOnceWith('# Notes');
-    expect(h.toast.error).toHaveBeenCalledExactlyOnceWith('Failed to copy to clipboard');
+    expect(h.toast.error).toHaveBeenCalledExactlyOnceWith('Failed to copy content');
     expect(h.toast.success).not.toHaveBeenCalled();
     expectNoCheckMark(copyButton);
   });
@@ -194,6 +189,36 @@ describe('KnowledgeViewer copy button', () => {
     expect(h.toast.error).toHaveBeenCalledExactlyOnceWith('Failed to fetch file content');
     expect(h.copyToClipboard).not.toHaveBeenCalled();
     expectNoCheckMark(copyButton);
+  });
+
+  describe('image whose bytes cannot be copied', () => {
+    const image: TestFile = { fileName: 'cat.png', mimeType: 'image/png', fileSize: 10, fileUrl: FILE_URL };
+
+    beforeEach(() => {
+      vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network down'));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    it('copies the image link instead and shows the check mark', async () => {
+      await renderViewer(image);
+
+      const copyButton = await clickCopy();
+
+      expect(h.copyToClipboard).toHaveBeenCalledExactlyOnceWith(FILE_URL);
+      expect(h.toast.success).toHaveBeenCalledExactlyOnceWith('Image URL copied to clipboard');
+      expect(screen.getByLabelText('Copied!')).toContainElement(copyButton);
+    });
+
+    it('shows the error and no check mark when the clipboard also rejects the link', async () => {
+      h.copyToClipboard.mockResolvedValue(false);
+      await renderViewer(image);
+
+      const copyButton = await clickCopy();
+
+      expect(h.toast.error).toHaveBeenCalledExactlyOnceWith('Failed to copy content');
+      expect(h.toast.success).not.toHaveBeenCalled();
+      expectNoCheckMark(copyButton);
+    });
   });
 
   describe('with the real download', () => {
@@ -233,61 +258,12 @@ describe('KnowledgeViewer copy button', () => {
     });
   });
 
-  it('copies the loaded text of a file with a link without fetching it again', async () => {
-    h.getContentFromFabfile.mockResolvedValue('plain notes');
-    await renderViewer({ fileName: 'notes.txt', mimeType: 'text/plain', fileSize: 10, fileUrl: FILE_URL });
-    expect(h.getContentFromFabfile).toHaveBeenCalledTimes(1);
-
-    const copyButton = await clickCopy();
-
-    expect(h.getContentFromFabfile).toHaveBeenCalledTimes(1);
-    expect(h.copyToClipboard).toHaveBeenCalledExactlyOnceWith('plain notes');
-    expect(screen.getByLabelText('Copied!')).toContainElement(copyButton);
-  });
-
-  it('pretty-prints loaded JSON before copying it', async () => {
+  it('pretty-prints JSON before copying it', async () => {
     h.getContentFromFabfile.mockResolvedValue('{"a":1}');
     await renderViewer({ fileName: 'data.json', mimeType: 'application/json', fileSize: 10, fileUrl: FILE_URL });
 
     await clickCopy();
 
     expect(h.copyToClipboard).toHaveBeenCalledExactlyOnceWith('{\n  "a": 1\n}');
-  });
-});
-
-describe('FileContent text report', () => {
-  beforeEach(() => {
-    h.getContentFromFabfile.mockReset().mockResolvedValue('# Notes');
-  });
-
-  afterEach(() => {
-    cleanup();
-  });
-
-  const renderFileContent = async (mimeType: string, onTextLoaded: (fileId: string, text: string | null) => void) => {
-    const file = { id: 'file-1', fileName: 'notes', mimeType, fileUrl: FILE_URL } as IFabFileDocument;
-    render(
-      <CssVarsProvider theme={appTheme}>
-        <FileContent file={file} signedUrl={FILE_URL} fetching={false} onTextLoaded={onTextLoaded} />
-      </CssVarsProvider>
-    );
-    await act(async () => {});
-  };
-
-  it('clears the text before a load and reports it once shown', async () => {
-    const onTextLoaded = vi.fn();
-    await renderFileContent('text/markdown', onTextLoaded);
-
-    expect(onTextLoaded.mock.calls).toEqual([
-      ['file-1', null],
-      ['file-1', '# Notes'],
-    ]);
-  });
-
-  it('reports no text for a file whose viewer loads its own bytes', async () => {
-    const onTextLoaded = vi.fn();
-    await renderFileContent('application/pdf', onTextLoaded);
-
-    expect(onTextLoaded.mock.calls).toEqual([['file-1', null]]);
   });
 });

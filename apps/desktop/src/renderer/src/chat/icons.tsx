@@ -346,6 +346,16 @@ export function TextSizeIcon() {
 }
 
 /** The background-task panel's collapse toggle: a panel with its right column marked off. */
+/** Share a chat: the macOS share shape, a box with an arrow leaving it upward. */
+export function ShareIcon() {
+  return (
+    <Glyph>
+      <path d="M8 9.5V2.25M5.25 5 8 2.25 10.75 5" />
+      <path d="M5.5 7H4.25a.75.75 0 0 0-.75.75v5.5c0 .41.34.75.75.75h7.5c.41 0 .75-.34.75-.75v-5.5a.75.75 0 0 0-.75-.75H10.5" />
+    </Glyph>
+  );
+}
+
 export function PanelRightIcon() {
   return (
     <Glyph>
@@ -1109,6 +1119,17 @@ export function RailFilesIcon() {
   return (
     <Glyph size={RAIL_GLYPH}>
       <path d="M2 4.5A1.5 1.5 0 013.5 3h2.4l1.3 1.6h5.3A1.5 1.5 0 0114 6.1v5.4A1.5 1.5 0 0112.5 13h-9A1.5 1.5 0 012 11.5z" />
+    </Glyph>
+  );
+}
+
+/** Two rooftops side by side: the Town place. */
+export function RailTownIcon() {
+  return (
+    <Glyph size={RAIL_GLYPH}>
+      <path d="M2 13.5V8l3.25-3L8.5 8v5.5" />
+      <path d="M7 6.6V5l3.5-3L14 5v8.5H2" />
+      <path d="M5.25 13.5V11M11 7.5v1.25" />
     </Glyph>
   );
 }

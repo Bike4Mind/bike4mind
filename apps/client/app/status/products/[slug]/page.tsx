@@ -2,14 +2,14 @@ import type { Metadata } from 'next';
 // eslint-disable-next-line no-restricted-imports -- notFound() is a server-only App Router API, not a client routing hook
 import { notFound } from 'next/navigation';
 import { productPreviewMetadata } from '@server/status/productPreviewMetadata';
-import { isStaticAssetPath } from '../../../[[...slug]]/isStaticAssetPath';
-import { SpaShell } from '../../../[[...slug]]/SpaShell';
+import { isStaticAssetPath } from '../../../(spa)/isStaticAssetPath';
+import { SpaShell } from '../../../(spa)/SpaShell';
 
 interface PageProps {
   params: Promise<{ slug: string }>;
 }
 
-// The same client-rendered SPA as app/[[...slug]], which draws the product; this route exists only to
+// The same client-rendered SPA as app/(spa), which draws the product; this route exists only to
 // put the product's link-preview tags in the server HTML, since chat unfurlers do not run JavaScript.
 export default async function Page({ params }: PageProps) {
   const { slug } = await params;

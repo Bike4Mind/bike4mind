@@ -25,6 +25,8 @@ import {
   VECTORIZE_FAILURE_CAUSES,
   OWNER_ACTION_VECTORIZE_CAUSES,
   type VectorizeFailureCause,
+  type VectorizeRetrySnapshot,
+  VECTOR_REPAIR_MIN_AGE_MS,
   GENERATED_ASSET_LINEAGE_ROLES,
   KnowledgeType,
   countTagPathsByTagSet,
@@ -2072,6 +2074,86 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     return previous?.error ?? null;
   }
 
+  async claimVectorizeRetry(fabFileId: string, attemptedAt: Date): Promise<VectorizeRetrySnapshot | null> {
+    const cutoff = new Date(attemptedAt.getTime() - VECTOR_REPAIR_MIN_AGE_MS);
+    // `error` stays set, so a repeat failure is not charged to the file's batch a second time.
+    // update-validators-off: the pipeline writes only literals, nulls and dates.
+    const previous = await this.fabFileModel.findOneAndUpdate(
+      {
+        _id: fabFileId,
+        chunkCount: { $gt: 0 },
+        deletedAt: null,
+        archivedAt: null,
+        isChunking: { $ne: true },
+        vectorized: { $ne: true },
+        $and: [
+          // A first run still in flight has nothing to retry.
+          {
+            $or: [
+              { error: { $nin: [null, ''] } },
+              { vectorizeFailureCause: { $ne: null } },
+              { vectorizeEnqueueFailedAt: { $ne: null } },
+              { vectorsPendingSince: { $lt: cutoff } },
+              { vectorizeRepairAttemptedAt: { $lt: cutoff } },
+            ],
+          },
+          // Refuses a second click while the first Retry is still running.
+          {
+            $or: [
+              { vectorizeFailureCause: { $ne: null } },
+              // An old hand-off failure stays on the row for the worker to reconcile.
+              { $expr: { $gt: ['$vectorizeEnqueueFailedAt', '$vectorizeRepairAttemptedAt'] } },
+              { vectorizeRepairAttemptedAt: { $not: { $gte: cutoff } } },
+            ],
+          },
+        ],
+      },
+      [
+        {
+          $set: {
+            // Stops the chunk handler from re-chunking a legacy file that has chunks but no flag.
+            chunked: true,
+            chunkStallReason: null,
+            vectorizeFailureCause: null,
+            vectorizeRepairAttempts: 0,
+            vectorizeRepairAttemptedAt: attemptedAt,
+            vectorsPendingSince: { $ifNull: ['$vectorsPendingSince', attemptedAt] },
+          },
+        },
+      ],
+      { returnDocument: 'before', updatePipeline: true }
+    );
+    if (!previous) return null;
+    return {
+      chunked: previous.chunked ?? false,
+      chunkStallReason: previous.chunkStallReason ?? null,
+      vectorizeFailureCause: previous.vectorizeFailureCause ?? null,
+      vectorizeRepairAttempts: previous.vectorizeRepairAttempts ?? 0,
+      vectorizeRepairAttemptedAt: previous.vectorizeRepairAttemptedAt ?? null,
+      vectorsPendingSince: previous.vectorsPendingSince ?? null,
+    };
+  }
+
+  async restoreVectorizeRetry(
+    fabFileId: string,
+    attemptedAt: Date,
+    previous: VectorizeRetrySnapshot
+  ): Promise<void> {
+    await this.fabFileModel.updateOne(
+      {
+        _id: fabFileId,
+        vectorizeRepairAttemptedAt: attemptedAt,
+        vectorsPendingSince: previous.vectorsPendingSince ?? attemptedAt,
+        vectorizeFailureCause: null,
+        chunkStallReason: null,
+        vectorized: { $ne: true },
+        isChunking: { $ne: true },
+      },
+      { $set: previous },
+      { runValidators: true }
+    );
+  }
+
   /** Records a failure for the current chunk set, returning true only for its first error. */
   async recordVectorizeFailure(
     fabFileId: string,
@@ -3239,18 +3321,27 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     );
   }
 
-  async resetChunkStateByIds(ids: string[], options: { concurrency?: number } = {}): Promise<string[]> {
+  async resetChunkStateByIds(
+    ids: string[],
+    options: { concurrency?: number; supersedeRunning?: boolean } = {}
+  ): Promise<string[]> {
     if (ids.length === 0) return [];
     // The ONE reset shape for re-chunking, shared by the bulk "Rebuild passages" wave and the
     // per-file reprocess route, so the two cannot drift on which fields they clear.
     //
-    // `isChunking: {$ne: true}` is a REQUIRED precondition, not a claim. The reset writes
+    // `isChunking: {$ne: true}` is a REQUIRED precondition by default, not a claim. The reset writes
     // isChunking:false, so without it a reset lands on a file a worker is actively chunking and
     // RELEASES that worker's lease - which is strictly worse than not claiming, because the freed
     // file can then be acquired by a second worker while the first is still inside chunkFabfile's
     // unconditional delete-then-insert. Per-document atomicity makes this race-free: a file that
     // raced to isChunking:true after selection is simply not reset, and its stray enqueue then
     // correctly LOSES the worker CAS instead of racing it.
+    //
+    // `supersedeRunning` is the one exception, for a content rewrite: the running worker holds the
+    // OLD text, so it must lose. Nulling `chunkClaimedAt` is what makes releasing its lease safe -
+    // `confirmChunkClaim` and its release both match on that stamp, so it can neither commit nor
+    // clear a successor's claim. The filter skips a never-chunked file, whose raw text is what
+    // readers already use; it is decided here because the caller's copy of the file can be stale.
     //
     // Returns the ids actually reset - never the input set - so the caller enqueues exactly what it
     // changed and its reported count cannot overstate the work.
@@ -3266,14 +3357,30 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     // other request - it stalls unrelated queries for the length of the wave. Purely a scheduling
     // bound: the per-document precondition and the exact returned-id set are unchanged.
     const concurrency = Math.max(1, options.concurrency ?? RESET_CONCURRENCY);
+    const precondition = options.supersedeRunning
+      ? {
+          deletedAt: null,
+          $or: [
+            { chunked: true },
+            { isChunking: true },
+            { chunkCount: { $gt: 0 } },
+            { vectorized: true },
+            { vectorizedChunkCount: { $gt: 0 } },
+            { chunkRebuildRequestedAt: { $ne: null } },
+            // Halted between its reset and its rebuild: chunkCount is 0 but the old rows still exist.
+            { chunkStallReason: 'rechunkPaused' as const },
+          ],
+        }
+      : { isChunking: { $ne: true } };
     const results: (string | null)[] = [];
     for (let i = 0; i < ids.length; i += concurrency) {
       const batch = await Promise.all(
         ids.slice(i, i + concurrency).map(async id => {
           const doc = await this.fabFileModel.findOneAndUpdate(
-            { _id: id, isChunking: { $ne: true } },
+            { _id: id, ...precondition },
             {
               $set: {
+                ...(options.supersedeRunning && { chunkClaimedAt: null }),
                 isChunking: false,
                 chunked: false,
                 chunkCount: 0,

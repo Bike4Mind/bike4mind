@@ -11,19 +11,24 @@ import {
   usageEventRepository,
   User,
 } from '@bike4mind/database';
+import { userService } from '@bike4mind/services';
 import type { Logger } from '@bike4mind/observability';
 import type { AdminAuditWriter } from '@bike4mind/server-utils/utils/adminAudit';
 import { ACCOUNT_STATUS_ACTIONS_FILTER } from '@bike4mind/server-utils/security/accountStatusAuditActions';
+import { loadFastKeyCorroboration } from './fastKeyCorroboration';
 
 /**
- * Grades stale, ungraded signup network burst detections insufficient_evidence as automation, unless
- * a named account was suspended or reinstated, another detector names it, or the latest assessment says
- * abuse, or says legitimate automation when a named account has spent credits. A person grading in
- * between wins. The rule is also stated in ShadowDetectionsTab.tsx and the description of
- * shadowDetectionAutoGradeAfterDays (common/src/schemas/settings.ts); keep them in sync.
+ * Grades stale, ungraded signup network burst and fast-key farming detections insufficient_evidence as
+ * automation, unless a named account was suspended or reinstated, another detector names it, or the
+ * latest assessment says abuse, or says legitimate automation when a named account has spent credits. A
+ * fast-key detection also stays ungraded while the account is corroborated now
+ * (evaluateFastKeyCorroboration). A person grading in between wins. The rule is also stated in
+ * ShadowDetectionsTab.tsx and the description of shadowDetectionAutoGradeAfterDays
+ * (common/src/schemas/settings.ts); keep them in sync.
  */
 
-export const AUTO_GRADED_DETECTOR: ShadowDetector = 'signupNetworkBurst';
+export const AUTO_GRADED_DETECTORS = ['signupNetworkBurst', 'fastKeyFarming'] as const satisfies ShadowDetector[];
+export type AutoGradedDetector = (typeof AUTO_GRADED_DETECTORS)[number];
 const AUTO_GRADE_VERDICT: ShadowDetectionVerdict = 'insufficient_evidence';
 /** Detections read per page. */
 export const AUTO_GRADE_BATCH_LIMIT = 500;
@@ -51,6 +56,11 @@ export type StaleDetectionGradeDeps = {
   latestAssessments: (detectionIds: string[]) => Promise<Map<string, AbuseAssessmentResult>>;
   /** Of these users, those that ever spent credits. */
   usersWithSpend: (userIds: string[]) => Promise<Set<string>>;
+  /**
+   * Judges the detection again on current facts. Absent for a detector whose evidence does not change.
+   * `evidence` completes the verdict reason.
+   */
+  recheck?: (detection: ShadowDetectionItem) => Promise<{ corroborated: boolean; evidence: string }>;
   grade: (input: {
     id: string;
     expectedRevision: number;
@@ -69,6 +79,7 @@ export type StaleDetectionGradeReport = {
     otherDetector: number;
     assessment: number;
     spend: number;
+    corroborated: number;
     changedMeanwhile: number;
   };
   failed: number;
@@ -76,12 +87,14 @@ export type StaleDetectionGradeReport = {
   scanLimitReached: boolean;
   /** True when the run stopped at the grade limit with more ungraded detections possibly left. */
   gradeLimitReached: boolean;
+  /** True when `shouldStop` ended the run with more ungraded detections possibly left. */
+  stopped: boolean;
 };
 
 export const autoGradeReason = (afterDays: number) =>
   `No suspension, reinstatement or other detector within ${afterDays} days, and no abuse in the latest assessment`;
 
-type SkipReason = Exclude<keyof StaleDetectionGradeReport['skipped'], 'changedMeanwhile'>;
+type SkipReason = Exclude<keyof StaleDetectionGradeReport['skipped'], 'corroborated' | 'changedMeanwhile'>;
 
 function skipReason(
   detection: ShadowDetectionItem,
@@ -108,13 +121,14 @@ function skipReason(
   return 'assessment';
 }
 
-export async function gradeStaleSignupBursts({
+export async function gradeStaleDetections({
   afterDays,
   now,
   deps,
   limit = AUTO_GRADE_BATCH_LIMIT,
   scanLimit = AUTO_GRADE_SCAN_LIMIT,
   gradeLimit = AUTO_GRADE_GRADE_LIMIT,
+  shouldStop = () => false,
 }: {
   afterDays: number;
   now: Date;
@@ -122,14 +136,17 @@ export async function gradeStaleSignupBursts({
   limit?: number;
   scanLimit?: number;
   gradeLimit?: number;
+  /** Read before each detection; a true result ends the run, leaving the rest for a later one. */
+  shouldStop?: () => boolean;
 }): Promise<StaleDetectionGradeReport> {
   const report: StaleDetectionGradeReport = {
     considered: 0,
     graded: 0,
-    skipped: { accountActioned: 0, otherDetector: 0, assessment: 0, spend: 0, changedMeanwhile: 0 },
+    skipped: { accountActioned: 0, otherDetector: 0, assessment: 0, spend: 0, corroborated: 0, changedMeanwhile: 0 },
     failed: 0,
     scanLimitReached: false,
     gradeLimitReached: false,
+    stopped: false,
   };
   if (!Number.isInteger(afterDays) || afterDays <= 0) return report;
 
@@ -142,7 +159,8 @@ export async function gradeStaleSignupBursts({
     report.considered += page.length;
     const last = page[page.length - 1];
     after = { detectedAt: last.detectedAt, id: last.id };
-    await gradePage(page, reason, deps, report, gradeLimit);
+    await gradePage(page, reason, deps, report, gradeLimit, shouldStop);
+    if (report.stopped) return report;
     if (report.graded >= gradeLimit) {
       report.gradeLimitReached = true;
       return report;
@@ -157,7 +175,8 @@ async function gradePage(
   reason: string,
   deps: StaleDetectionGradeDeps,
   report: StaleDetectionGradeReport,
-  gradeLimit: number
+  gradeLimit: number,
+  shouldStop: () => boolean
 ): Promise<void> {
   const userIds = [...new Set(stale.flatMap(detection => detection.userIds))];
   const earliest = new Date(Math.min(...stale.map(detection => detection.detectedAt.getTime())));
@@ -176,18 +195,29 @@ async function gradePage(
 
   for (const detection of stale) {
     if (report.graded >= gradeLimit) return;
+    if (shouldStop()) {
+      report.stopped = true;
+      return;
+    }
     const skip = skipReason(detection, { suspended, statusChanges, flagged, assessments, spenders });
     if (skip) {
       report.skipped[skip] += 1;
       continue;
     }
     let graded: ShadowDetectionItem | null;
+    let detectionReason = reason;
     try {
+      const current = await deps.recheck?.(detection);
+      if (current?.corroborated) {
+        report.skipped.corroborated += 1;
+        continue;
+      }
+      if (current) detectionReason = `${reason}. ${current.evidence}`;
       graded = await deps.grade({
         id: detection.id,
         expectedRevision: detection.revision,
         verdict: AUTO_GRADE_VERDICT,
-        reason,
+        reason: detectionReason,
       });
     } catch (error) {
       report.failed += 1;
@@ -204,7 +234,7 @@ async function gradePage(
         action: 'security.detection.reviewed',
         target: { kind: 'system', id: graded.id, displayName: `Shadow detection ${graded.id}` },
         summary: `graded a stale ${graded.detector} detection as ${AUTO_GRADE_VERDICT} by automation`,
-        reason,
+        reason: detectionReason,
         details: {
           detectionId: graded.id,
           detector: graded.detector,
@@ -223,13 +253,22 @@ async function gradePage(
 
 const validObjectIds = (userIds: string[]) => userIds.filter(id => OBJECT_ID.test(id));
 
-/** Deps reading the live collections; the audit writer and logger come from the caller. */
+async function recheckFastKey(detection: ShadowDetectionItem): Promise<{ corroborated: boolean; evidence: string }> {
+  const now = new Date();
+  const [userId] = detection.userIds;
+  const facts = userId ? await loadFastKeyCorroboration(userId, now) : null;
+  if (!facts) return { corroborated: false, evidence: 'The account no longer exists' };
+  const { corroborated, explanation, nonApiUsageEvents } = userService.evaluateFastKeyCorroboration(facts, now);
+  return { corroborated, evidence: `${explanation}. Usage events outside the API now: ${nonApiUsageEvents}` };
+}
+
+/** Deps reading the live collections for one detector; the audit writer and logger come from the caller. */
 export const liveStaleDetectionGradeDeps = (
+  detector: AutoGradedDetector,
   deps: Pick<StaleDetectionGradeDeps, 'writeAudit' | 'logger'>
 ): StaleDetectionGradeDeps => ({
   ...deps,
-  listStale: (before, limit, after) =>
-    shadowDetectionRepository.listUngradedBefore({ detector: AUTO_GRADED_DETECTOR, before, limit, after }),
+  listStale: (before, limit, after) => shadowDetectionRepository.listUngradedBefore({ detector, before, limit, after }),
   suspendedUserIds: async userIds => {
     const ids = validObjectIds(userIds);
     if (ids.length === 0) return new Set();
@@ -260,8 +299,7 @@ export const liveStaleDetectionGradeDeps = (
     }
     return latest;
   },
-  flaggedByOtherDetectors: userIds =>
-    shadowDetectionRepository.findUsersFlaggedByOtherDetectors(userIds, AUTO_GRADED_DETECTOR),
+  flaggedByOtherDetectors: userIds => shadowDetectionRepository.findUsersFlaggedByOtherDetectors(userIds, detector),
   latestAssessments: async detectionIds =>
     new Map(
       (await abuseAssessmentRepository.findLatestJudgedForDetections(detectionIds)).map(row => [
@@ -273,5 +311,6 @@ export const liveStaleDetectionGradeDeps = (
     const spent = await usageEventRepository.creditsSpentByUsers(userIds);
     return new Set(userIds.filter(id => spent[id] > 0));
   },
+  ...(detector === 'fastKeyFarming' && { recheck: recheckFastKey }),
   grade: input => shadowDetectionRepository.addAutomationVerdict(input),
 });

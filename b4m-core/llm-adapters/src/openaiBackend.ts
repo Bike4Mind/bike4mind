@@ -59,6 +59,7 @@ import {
   ICompletionOptions,
   replaceLastToolResultObservationOpenAI,
   getLatestToolCallIdOpenAI,
+  type TurnStreamEventKind,
 } from './backend';
 import {
   declaredArtifactType,
@@ -335,6 +336,12 @@ async function consumeAbortAwareChatStream(
 const nativeUsageCaptureOwner = Symbol('native usage capture owner');
 type NativeUsageInternal = NonNullable<ICompletionOptions['_internal']> & {
   [nativeUsageCaptureOwner]?: OpenAiNativeUsageCapture;
+};
+
+const responsesEventKind = (event: { type: string; item?: { type: string } }): TurnStreamEventKind => {
+  if (event.type !== 'response.output_item.added') return 'event';
+  if (event.item?.type === 'reasoning') return 'thinking';
+  return event.item?.type === 'function_call' ? 'tool_call' : 'event';
 };
 
 export class OpenAIBackend implements ICompletionBackend {
@@ -2094,6 +2101,9 @@ export class OpenAIBackend implements ICompletionBackend {
     for await (const chunk of response) {
       firstChunkAt ??= Date.now();
       chunkCount++;
+      options._internal?.turnTelemetry?.onStreamEvent?.(
+        chunk.choices?.some(choice => choice.delta?.tool_calls?.length) ? 'tool_call' : 'event'
+      );
       const streamedText: string[] = [];
       if (chunk.usage) {
         usageChunkCount++;
@@ -2784,6 +2794,7 @@ export class OpenAIBackend implements ICompletionBackend {
     let streamedRoundText = '';
     for await (const event of stream) {
       firstChunkAt ??= Date.now();
+      options._internal?.turnTelemetry?.onStreamEvent?.(responsesEventKind(event));
       if (event.type === 'response.output_text.delta') {
         streamedRoundText += event.delta;
         await callback([event.delta], {

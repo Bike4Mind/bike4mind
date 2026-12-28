@@ -16,6 +16,7 @@ import {
   LinkIcon,
   MoreIcon,
   PenIcon,
+  RailTownIcon,
   TrashIcon,
   UsersIcon,
 } from '../icons';
@@ -25,6 +26,8 @@ export interface ArtifactMenuHandlers {
   /** Opens the artifact in the detail pane, as Enter on its row does. */
   open: () => void;
   openInChat: () => void;
+  /** Absent while the Town is not offered. */
+  showInTown?: () => void;
   copyLiveLink: () => void;
   openLivePage: () => void;
   /** Opens the publish form for an artifact that is not live, Share (Manage access) for one that is. */
@@ -157,6 +160,8 @@ export function ArtifactCardMenu({
       >
         {item('Open', handlers.open, 'artifacts-place-menu-open', <ArrowRightIcon />, { shortcut: '\u21b5' })}
         {item('Open in chat', handlers.openInChat, 'artifacts-place-menu-open-in-chat', <ConversationIcon />)}
+        {handlers.showInTown &&
+          item('Show in Town', handlers.showInTown, 'artifacts-place-menu-show-in-town', <RailTownIcon />)}
         {live &&
           item('Copy link', handlers.copyLiveLink, 'artifacts-place-menu-copy-link', <LinkIcon />, { shortcut: 'C' })}
         {live && item('Open live page', handlers.openLivePage, 'artifacts-place-menu-open-live', <ExternalLinkIcon />)}

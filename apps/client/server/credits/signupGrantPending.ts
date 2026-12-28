@@ -1,6 +1,7 @@
 import {
   isSignupGrantBlocked,
   PENDING_FREE_CREDITS_TAG,
+  signupGrantHoldReasons,
   signupGrantDripOpen,
   signupGrantDripRemaining,
   signupGrantRemaining,
@@ -17,6 +18,8 @@ export type SignupGrantPendingInput = {
     Partial<Pick<IUserDocument, 'grantPackageId' | 'pendingCreditGrant' | 'signupGrantHeldAt' | 'signupInvite'>>;
   schedule: { dripCap: number; dailyCredits: number };
   rewards: RewardTotals;
+  /** heldGrantUnlocksAfterPayment for this account (riskReviewAutoApproval.ts). */
+  unlocksAfterPayment: boolean;
   /** Release-remaining is the one budget-exempt payout, so it needs `credits:adjust`, not just the read. */
   viewerCanRelease: boolean;
 };
@@ -47,6 +50,27 @@ const inviteBonusUnpayable = (
   return invite?.source !== 'organization' && !signupGrantDripOpen(grant) && signupGrantRemaining(grant, dripCap) === 0;
 };
 
+const reviewHold = ({
+  user,
+  unlocksAfterPayment,
+}: Pick<SignupGrantPendingInput, 'user' | 'unlocksAfterPayment'>): AdminSignupGrantPending['reviewHold'] => {
+  const { signupGrant: grant, signupGrantAssessment: assessment } = user;
+  if (!grant || assessment?.band !== 'review' || grant.creditsReleased >= grant.signupCredits) return null;
+  return {
+    queued: userService.isSignupGrantHeldForReview(user),
+    unlocksAfterPayment,
+    reasons: signupGrantHoldReasons(assessment),
+  };
+};
+
+const reducedReasons = ({
+  signupGrant: grant,
+  signupGrantAssessment: assessment,
+}: SignupGrantPendingInput['user']): string[] | null =>
+  grant?.stage === 'signup' && assessment?.band === 'reduced' && assessment.status === 'evaluated'
+    ? signupGrantHoldReasons(assessment)
+    : null;
+
 /**
  * Everything the profile pending panel shows, read from the account and the live schedule only. Each action's
  * state comes from the same classifier the mutators and the bulk dry-run gate on, so the panel never offers
@@ -56,6 +80,7 @@ export function buildSignupGrantPending({
   user,
   schedule,
   rewards,
+  unlocksAfterPayment,
   viewerCanRelease,
 }: SignupGrantPendingInput): AdminSignupGrantPending {
   const grant = user.signupGrant ?? null;
@@ -86,6 +111,8 @@ export function buildSignupGrantPending({
           credits: user.pendingCreditGrant ?? 0,
         }
       : null,
+    reviewHold: reviewHold({ user, unlocksAfterPayment }),
+    reducedReasons: reducedReasons(user),
     heldUnlock: grant?.heldUnlock
       ? { reason: grant.heldUnlock.reason, releaseAt: iso(grant.heldUnlock.releaseAt) ?? '' }
       : null,

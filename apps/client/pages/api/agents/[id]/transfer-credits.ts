@@ -13,7 +13,7 @@ const handler = baseApi({ requiredScopes: AGENTS_WRITE_SCOPES }).post<Request<{}
       throw new BadRequestError('Invalid transfer amount. Amount must be greater than 0.');
     }
 
-    const result = await transferCreditsToAgent(id as string, req.user!.id, amount);
+    const result = await transferCreditsToAgent(id as string, req.user!, amount);
 
     return res.json({
       success: true,

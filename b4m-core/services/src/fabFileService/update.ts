@@ -14,8 +14,9 @@ import {
   LakeAuditPrincipal,
   isImageServeable,
 } from '@bike4mind/common';
-import { NotFoundError, secureParameters } from '@bike4mind/utils';
-import mime from 'mime-types';
+import { nextVersionNumber, NotFoundError, secureParameters, versionedFileKey } from '@bike4mind/utils';
+import type mongoose from 'mongoose';
+import { deleteStoredObjectsAfterCommit } from './deleteStoredObjects';
 import { reconcileLakeTags } from './reconcileLakeTags';
 import { signedUrlExpiresAt } from './get';
 import { assertRewriteFits, commitContentRewrite } from './rewriteStorage';
@@ -84,6 +85,8 @@ interface UpdateFabFileAdapters extends LakeConfigAuditAdapters, LakeMembershipA
   logger?: { warn?: (msg: string, ...args: unknown[]) => void };
   storage: {
     upload: (filePath: string, content: string, metadata?: Record<string, unknown>) => Promise<unknown>;
+    /** Removes the object a content rewrite replaced. */
+    delete: (filePath: string) => Promise<unknown>;
     generateSignedUrl: (path: string, expireInSeconds: number) => Promise<string>;
     getMetadata?: (path: string) => Promise<{
       size?: number;
@@ -92,6 +95,11 @@ interface UpdateFabFileAdapters extends LakeConfigAuditAdapters, LakeMembershipA
       etag?: string;
     }>;
   };
+  /**
+   * The caller's withTransaction session, so a replaced object is deleted only once that commits.
+   * Required (though nullable): omitting it inside a transaction would delete bytes a rollback still needs.
+   */
+  session: mongoose.mongo.ClientSession | undefined;
   /**
    * The acting principal's org-admin set, when the caller has already resolved it (toAccessContext
    * does). It cannot be read off the user document, so omitting it drops the two org rungs of
@@ -120,6 +128,7 @@ export const updateFabFile = async (
     db,
     logger,
     storage,
+    session,
     administeredOrgIds,
     auditPrincipal,
     assertWriteScope,
@@ -144,6 +153,7 @@ export const updateFabFile = async (
 
   const contentChanges: Partial<IFabFileDocument> = {};
   let freshFileUrl: string | undefined;
+  let replacedObject: Pick<IFabFileDocument, 'id' | 'filePath' | 'moderationStatus' | 'blockReason'> | undefined;
   // Measured up front so a joining tag write can be quota-gated against the bytes this rewrite will
   // charge, before anything is uploaded or persisted. Refreshed from storage metadata after upload.
   const rewrite =
@@ -186,8 +196,15 @@ export const updateFabFile = async (
   if (rewrite) {
     const { content, size } = rewrite;
     const mimeType = params.mimeType ?? fabFile.mimeType;
-    const ext = mime.extension(mimeType) || null;
-    const filePath = fabFile.filePath ?? `${crypto.randomUUID()}${ext ? `.${ext}` : '.txt'}`;
+    const { filePath: replacedPath, versions } = fabFile;
+    // Always a new key, never the live one: a rolled-back transaction cannot undo a storage overwrite.
+    const filePath = versionedFileKey({
+      userId: fabFile.userId,
+      fabFileId: fabFile.id,
+      fileName: params.fileName ?? fabFile.fileName,
+      version: nextVersionNumber(versions),
+      nonce: crypto.randomUUID(),
+    });
 
     let fileSize = size;
     // A transfer moves every byte off the current owner, and the gate above graded the new owner on this size.
@@ -210,11 +227,19 @@ export const updateFabFile = async (
     }
     // Persisted only by commitContentRewrite (with the counter move); kept out of the trailing write.
     fabFile.fileSize = fileSize;
-    if (!fabFile.filePath) contentChanges.filePath = filePath;
-    const committed = await commitContentRewrite({ fabFileId: fabFile.id, newSize: fileSize }, db);
+    fabFile.filePath = filePath;
+    const committed = await commitContentRewrite({ fabFileId: fabFile.id, newSize: fileSize, set: { filePath } }, db);
     if (!committed) {
-      // The row vanished (soft-deleted) after it was read: the bytes are uploaded but nothing was charged.
-      Logger.globalInstance.warn(`Content rewrite of FabFile ${fabFile.id} matched no live row; storage not charged`);
+      // The row vanished after it was read. A signed URL for the staged bytes would claim a save that never landed.
+      throw new NotFoundError('Invalid ID');
+    }
+    if (replacedPath && !versions?.some(v => v.filePath === replacedPath)) {
+      replacedObject = {
+        id: fabFile.id,
+        filePath: replacedPath,
+        moderationStatus: fabFile.moderationStatus,
+        blockReason: fabFile.blockReason,
+      };
     }
 
     freshFileUrl = await storage.generateSignedUrl(filePath, EXPIRE_IN_SECONDS);
@@ -265,6 +290,19 @@ export const updateFabFile = async (
     const transfer = await reassignStorageOwner(fabFile.id, db);
     if (transfer) updatedFabFile.organizationId = transfer.nextOrganizationId;
     await lakeTags.commit();
+  }
+
+  // Last, so that without a session every write above has already succeeded.
+  if (replacedObject) {
+    try {
+      await deleteStoredObjectsAfterCommit(
+        [replacedObject],
+        { files: storage },
+        { session, key: `replacedObject|${fabFile.id}`, logger }
+      );
+    } catch (error) {
+      Logger.globalInstance.warn(`Failed to delete the replaced object of FabFile ${fabFile.id}`, error);
+    }
   }
 
   return updatedFabFile;

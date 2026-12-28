@@ -35,6 +35,7 @@ import {
   GlobeIcon,
   MoreIcon,
   PenIcon,
+  RailTownIcon,
   PhoneIcon,
   RailCodeIcon,
   TrashIcon,
@@ -471,9 +472,11 @@ export function ArtifactDetailPane({
   onToggleExpanded,
   onClose,
   onOpenInChat,
+  onShowInTown,
   actions,
   settling,
   publishRequest,
+  focusRequest,
   onPublished,
   onAccessChanged,
 }: {
@@ -488,6 +491,8 @@ export function ArtifactDetailPane({
   onToggleExpanded: () => void;
   onClose: () => void;
   onOpenInChat: (artifact: ChatArtifactView, summary: ChatArtifactSummary) => void;
+  /** Absent while the Town is not offered. */
+  onShowInTown?: (summary: ChatArtifactSummary) => void;
   actions: ArtifactActions;
   /**
    * True while the list is being re-read, so the live state shown may be about to change. The
@@ -497,6 +502,8 @@ export function ArtifactDetailPane({
   settling: boolean;
   /** Asks for the publish form (Publish or Share) from outside the pane, once per `nonce`. */
   publishRequest: { id: string; nonce: number } | null;
+  /** Moves the keyboard focus to the title, once per object. */
+  focusRequest: { id: string } | null;
   onPublished: (result: ChatArtifactPublish) => void;
   onAccessChanged: (visibility: ChatArtifactPublishVisibility) => void;
 }) {
@@ -514,6 +521,11 @@ export function ArtifactDetailPane({
   useMenuDismiss(menuOpen, () => setMenuOpen(false), moreButton, moreMenuList);
   const versions = useVersionList(api, summary.id);
   const versionBody = useVersionBody(api, summary.id, selectedVersion);
+
+  const title = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (focusRequest) title.current?.focus({ preventScroll: true });
+  }, [focusRequest]);
 
   const handledRequest = useRef(0);
   useEffect(() => {
@@ -601,6 +613,14 @@ export function ArtifactDetailPane({
           </ListItemDecorator>
           Open on web
         </MenuItem>
+        {onShowInTown && (
+          <MenuItem onClick={run(() => onShowInTown(summary))} data-testid="artifacts-place-show-in-town-btn">
+            <ListItemDecorator>
+              <RailTownIcon />
+            </ListItemDecorator>
+            Show in Town
+          </MenuItem>
+        )}
         <MenuItem onClick={run(() => actions.requestRename(target))} data-testid="artifacts-place-menu-rename">
           <ListItemDecorator>
             <PenIcon />
@@ -876,7 +896,15 @@ export function ArtifactDetailPane({
     <Stack spacing={1} sx={{ minWidth: 0 }}>
       <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ minWidth: 0 }}>
         <Stack direction="row" spacing={1.25} alignItems="center" sx={{ flex: 1, minWidth: 0 }}>
-          <Typography level="title-lg" noWrap title={summary.title} data-testid="artifacts-place-detail-title">
+          <Typography
+            ref={title}
+            tabIndex={-1}
+            level="title-lg"
+            noWrap
+            title={summary.title}
+            sx={{ outline: 'none' }}
+            data-testid="artifacts-place-detail-title"
+          >
             {summary.title}
           </Typography>
           <Box sx={{ flexShrink: 0 }}>

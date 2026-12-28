@@ -2,20 +2,21 @@ import { SUPPORTED_LANGUAGES } from '@client/app/utils/i18n';
 import LanguageIcon from '@mui/icons-material/Language';
 import { Dropdown, Menu, MenuButton, MenuItem, Button, Box } from '@mui/joy';
 import { useCallback, useMemo, useRef, useState, useEffect } from 'react';
-import { useShallow } from 'zustand/react/shallow';
 import { useLanguage } from '../contexts/TranslationProvider';
+import { useUserSettings } from '../contexts/UserSettingsContext';
 
 const LanguageSelector = () => {
-  const [selectedLanguage, setSelectedLanguage] = useLanguage(useShallow(state => [state.language, state.setLanguage]));
+  const selectedLanguage = useLanguage(state => state.language);
+  const { updatePreferences } = useUserSettings();
   const [showTopScroll, setShowTopScroll] = useState(false);
   const [showBottomScroll, setShowBottomScroll] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const handleLanguageChange = useCallback(
     (lang: string) => () => {
-      setSelectedLanguage(lang);
+      if (lang !== useLanguage.getState().language) void updatePreferences({ language: lang });
     },
-    [setSelectedLanguage]
+    [updatePreferences]
   );
 
   const currentLanguage = useMemo(

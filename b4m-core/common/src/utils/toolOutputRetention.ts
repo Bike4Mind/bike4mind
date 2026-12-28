@@ -17,7 +17,13 @@ export type ToolOutputRetention = 'turn' | 'conversation';
 export type ToolOutputRetentionRegistry = Readonly<Record<string, ToolOutputRetention>>;
 
 /** Tool name -> retention level. A tool absent here is `conversation`. */
-export const TOOL_OUTPUT_RETENTION: ToolOutputRetentionRegistry = {};
+export const TOOL_OUTPUT_RETENTION: ToolOutputRetentionRegistry = {
+  // Slack content is used for the turn that read it and never stored.
+  search_messages: 'turn',
+  read_message: 'turn',
+  read_thread: 'turn',
+  find_user: 'turn',
+};
 
 export function isTurnScopedToolOutput(
   toolName: string | undefined,

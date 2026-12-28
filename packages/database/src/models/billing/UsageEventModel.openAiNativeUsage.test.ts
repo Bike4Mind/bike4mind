@@ -48,6 +48,14 @@ vi.mock('../../../../../b4m-core/services/src/creditService', async original => 
   ...(await original<typeof import('../../../../../b4m-core/services/src/creditService')>()),
   subtractCredits: vi.fn().mockResolvedValue(undefined),
 }));
+// The fixtures use gpt-5 as a stand-in; run it as given. Retired-id resolution is covered in
+// b4m-core/services/src/cliCompletions.modelAlias.test.ts.
+vi.mock('@bike4mind/llm-adapters/resolveDeprecatedModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/llm-adapters/resolveDeprecatedModel')>()),
+  resolveDeprecatedModelId: (modelId: string) => modelId,
+  resolveSuccessorChain: (modelId: string) => modelId,
+}));
+
 vi.mock('@bike4mind/llm-adapters', async original => ({
   ...(await original<typeof import('@bike4mind/llm-adapters')>()),
   getAvailableModels: vi.fn(async () => [model]),

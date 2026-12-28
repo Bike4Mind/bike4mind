@@ -8,6 +8,7 @@ import {
   redactTurnScopedMessages,
   turnScopedOutputPlaceholder,
 } from './toolOutputRetention';
+import { SLACK_ASSISTANT_READ_TOOL_NAMES } from '../slack/assistantTools';
 
 const registry = { probe_reader: 'turn', web_search: 'conversation' } as const;
 const RAW = 'raw probe output: the quarterly numbers are 42';
@@ -25,8 +26,10 @@ describe('isTurnScopedToolOutput', () => {
     expect(isTurnScopedToolOutput('toString', registry)).toBe(false);
   });
 
-  it('defaults every tool to conversation retention', () => {
-    expect(Object.values(TOOL_OUTPUT_RETENTION)).not.toContain('turn');
+  it('keeps every Slack read tool turn-scoped, and nothing else', () => {
+    expect(Object.keys(TOOL_OUTPUT_RETENTION).sort()).toEqual([...SLACK_ASSISTANT_READ_TOOL_NAMES].sort());
+    for (const name of SLACK_ASSISTANT_READ_TOOL_NAMES) expect(isTurnScopedToolOutput(name)).toBe(true);
+    expect(isTurnScopedToolOutput('web_search')).toBe(false);
   });
 });
 

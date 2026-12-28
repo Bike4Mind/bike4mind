@@ -1,3 +1,9 @@
+/**
+ * What every write that takes a page out of Explore sets, whatever the reason. The audience goes with the
+ * listing: whoever lists the page again chooses it again.
+ */
+export const UNLISTED_FROM_EXPLORE = { listedInExplore: false, exploreAudience: 'members' } as const;
+
 /** Reports since the last staff review at which a page leaves Explore. A person can have one open report per page. */
 export const EXPLORE_HIDE_REPORT_COUNT = 3;
 
@@ -28,4 +34,13 @@ export function exploreListedFilter(): Record<string, unknown> {
       },
     ],
   };
+}
+
+/**
+ * The pages Explore may show to anyone, signed in or not: listed pages whose owner chose that audience.
+ * An absent audience means `members`, so a page listed before the choice existed never matches. Pair it
+ * with excludeNonLiveOwners, as exploreListedFilter says.
+ */
+export function explorePublicFilter(): Record<string, unknown> {
+  return { ...exploreListedFilter(), exploreAudience: 'everyone' };
 }

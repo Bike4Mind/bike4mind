@@ -70,6 +70,7 @@ import {
   federatedSharedKeyProviders,
 } from '@bike4mind/llm-adapters';
 import {
+  type FreeTierFeatureAccess,
   ADAPTIVE_THINKING_MAX_TOKENS_FLOOR,
   ADMIN_ASSISTANT_SURFACE,
   ADMIN_ASSISTANT_TOOL_NAMES,
@@ -107,6 +108,7 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
 import { SkillsFeature } from './features/SkillsFeature';
 import { LakeMemoryFeature, KnowledgeRetrievalFeature } from './ChatCompletionFeatures';
+import { QuestStartBodySchema } from './questStartBody';
 import { monthlySpendPeriod } from '@bike4mind/common';
 import type { ISkill, IDataLakeDocument, IUserDocument } from '@bike4mind/common';
 import { runWithFakeTimers } from './__tests__/helpers/fakeTimers';
@@ -392,7 +394,11 @@ describe('ChatCompletionProcess', () => {
     };
     service = new ChatCompletionProcess(baseOptions as any);
     service.db = mockDb;
-    (service as any).statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
+    (service as any).statusManager = {
+      sendStatusUpdate: vi.fn(),
+      setLiveToolSteps: vi.fn(),
+      deliverySnapshot: vi.fn(),
+    };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'buildOptimizedFeatures').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -1012,7 +1018,7 @@ describe('ChatCompletionProcess', () => {
         } as any); // any: minimal backend shape, as elsewhere in this file
         return { body, complete };
       };
-      const gateOn = async () => {
+      const gateOn = async (featureRules?: FreeTierFeatureAccess) => {
         const [requested] = (await mockedGetAvailableModels()) as unknown as Array<Record<string, unknown>>;
         mockedGetAvailableModels.mockResolvedValue([requested, gatedSuccessor] as never);
         vi.mocked(resolveDeprecatedModelId).mockImplementationOnce(() => ChatModels.GPT4_1);
@@ -1021,7 +1027,9 @@ describe('ChatCompletionProcess', () => {
             ? true
             : key === 'freeTierAllowedModels'
               ? ['some-free-model']
-              : undefined) as typeof getSettingsValue);
+              : key === 'freeTierFeatureAccess'
+                ? featureRules
+                : undefined) as typeof getSettingsValue);
         onTestFinished(() => mockedGetSettingsValue.mockReset());
       };
 
@@ -1037,6 +1045,28 @@ describe('ChatCompletionProcess', () => {
           type: 'error',
           reply: expect.stringContaining('requires a paid plan'),
         });
+      });
+
+      it.each([
+        ['session', 'session', undefined],
+        ['API key', 'apiKey', 'key-1'],
+        ['legacy API key', undefined, 'key-1'],
+      ] as const)('applies the chat rule to a queued %s turn', async (_label, authOrigin, apiKeyId) => {
+        const { body, complete } = turn();
+        await gateOn({ chat: { models: [ChatModels.GPT4_1], allowApiKey: false } });
+        Object.assign(service, { getEntitlements: vi.fn().mockResolvedValue(['base']) });
+
+        const queued = QuestStartBodySchema.parse({ ...body, authOrigin, apiKeyId });
+        await service.process({ body: queued, logger: mockLogger }).catch(() => undefined);
+
+        if (authOrigin === 'session') expect(complete).toHaveBeenCalled();
+        else {
+          expect(complete).not.toHaveBeenCalled();
+          expect(mockDb.quests.update.mock.calls.at(-1)?.[0]).toMatchObject({
+            type: 'error',
+            reply: expect.stringContaining('with an API key requires a paid plan'),
+          });
+        }
       });
 
       it('answers a failed entitlement read with a retryable error, not the upgrade prompt', async () => {
@@ -1644,6 +1674,7 @@ describe('ChatCompletionProcess', () => {
           creditsCharged: 5,
           status: 'error',
           executedModel: 'cheap-model',
+          requestMeta: { stopCause: 'interrupted', endedInPhase: 'writing', charsShown: 3 },
         });
         expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(0.00025, 9);
       });
@@ -2065,6 +2096,43 @@ describe('ChatCompletionProcess', () => {
       expect(JSON.stringify(lastSave.replies ?? [])).not.toContain('interrupted');
     });
 
+    it('records who stopped it and what it was doing, and logs one summary with no content', async () => {
+      mockSession.userId = 'user1';
+      const body = wireMinimalTurn();
+      const at = new Date();
+      const abort = Object.assign(new Error('MARKER_ERROR aborted'), { name: 'AbortError' });
+      mockedGetLlmByModel.mockReturnValue({
+        complete: vi.fn().mockImplementation(async (_model, _messages, opts, cb) => {
+          opts._internal.turnTelemetry.onStreamEvent('thinking');
+          await cb(['<think>MARKER_REASONING'], {
+            toolsUsed: [{ name: 'web_search', arguments: 'MARKER_ARGUMENTS', id: 't1' }],
+          });
+          throw abort;
+        }),
+        getModelInfo: vi.fn().mockResolvedValue([]),
+        currentModel: ChatModels.GPT4,
+      } as unknown as ReturnType<typeof getLlmByModel>);
+      mockDb.quests.findByIdWithStatus
+        .mockResolvedValueOnce({ id: 'quest1', status: 'running' })
+        .mockResolvedValue({ id: 'quest1', status: 'stopped', turnStop: { cause: 'user_stop', at } });
+      const info = vi.spyOn(mockLogger, 'info');
+
+      await service.process({ body: { ...body, message: 'MARKER_PROMPT' }, logger: mockLogger });
+
+      const lastSave = mockDb.quests.update.mock.calls.at(-1)?.[0];
+      expect(lastSave.turnStop).toEqual({ cause: 'user_stop', at });
+      expect(lastSave.turnDiagnostics).toMatchObject({ phase: 'thinking', attempts: 1, charsShown: 0 });
+      const summaries = info.mock.calls.filter(([line]) => line === 'chat-turn-summary');
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0][1]).toMatchObject({
+        questId: 'quest1',
+        diagnosis: 'no_reply_thinking',
+        stopCause: 'user_stop',
+        phase: 'thinking',
+      });
+      expect(JSON.stringify([summaries, lastSave.turnStop, lastSave.turnDiagnostics])).not.toContain('MARKER');
+    });
+
     it('does not apply to an abort the user did not ask for', async () => {
       mockSession.userId = 'user1';
       const body = wireMinimalTurn();
@@ -2079,7 +2147,7 @@ describe('ChatCompletionProcess', () => {
       await service.process({ body, logger: mockLogger });
 
       const lastSave = mockDb.quests.update.mock.calls.at(-1)?.[0];
-      expect(lastSave).toMatchObject({ status: 'done', type: 'error' });
+      expect(lastSave).toMatchObject({ status: 'done', type: 'error', turnStop: { cause: 'interrupted' } });
       expect(lastSave.replies.join('')).toContain('The request was interrupted');
     });
 
@@ -8809,10 +8877,20 @@ describe('ChatCompletionProcess', () => {
       const LOW = { tierKey: 200_000, input: 2 / 1_000_000, output: 12 / 1_000_000 };
       const HIGH = { tierKey: 1_000_000, input: 4 / 1_000_000, output: 18 / 1_000_000 };
 
-      const settle = async (info: Record<string, unknown>, modelExtra: Partial<ModelInfo> = {}) => {
+      const settle = async (
+        info: Record<string, unknown>,
+        modelExtra: Partial<ModelInfo> = {},
+        currentSpendCapLifted?: boolean
+      ) => {
         const { usageEventsRecord } = arrangeUsageEventScenario({
           enforceCredits: true,
           primaryComplete: async (_m, _ms, _o, cb) => {
+            if (currentSpendCapLifted !== undefined) {
+              mockDb.users.findById.mockResolvedValue({
+                ...service.user,
+                newAccountSpendCapLifted: currentSpendCapLifted,
+              });
+            }
             await cb(['Hello'], info);
           },
         });
@@ -8838,6 +8916,18 @@ describe('ChatCompletionProcess', () => {
         );
         expect(event).not.toHaveProperty('priceRowId');
         expect(event.rates).toMatchObject(LOW);
+      });
+
+      it.each([true, false])('uses current override %s after it changed during the turn', async spendCapLifted => {
+        service.user = {
+          ...service.user,
+          createdAt: new Date(Date.now() - 60_000),
+          newAccountSpendCapLifted: !spendCapLifted,
+        };
+        const event = await settle({ inputTokens: 100, outputTokens: 50 }, {}, spendCapLifted);
+        expect(logLlmUsageSettled).toHaveBeenCalledWith(
+          expect.objectContaining({ spendCapLifted, usd: event.costUsd })
+        );
       });
 
       it('stamps the catalog source and the row id for a catalog-priced model', async () => {
@@ -12568,7 +12658,7 @@ describe('ChatCompletionProcess', () => {
           loadAdminSettingsAsync: () => Promise<Record<string, string>>;
           fabFilesToMessages: () => Promise<unknown>;
         };
-        internals.statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
+        internals.statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn(), deliverySnapshot: vi.fn() };
         vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
         vi.spyOn(internals, 'buildOptimizedFeatures').mockResolvedValue(undefined);
         vi.spyOn(internals, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -16524,7 +16614,11 @@ describe('prompt moderation', () => {
     };
     service = new ChatCompletionProcess(baseOptions as any);
     service.db = db as any;
-    (service as any).statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
+    (service as any).statusManager = {
+      sendStatusUpdate: vi.fn(),
+      setLiveToolSteps: vi.fn(),
+      deliverySnapshot: vi.fn(),
+    };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'buildOptimizedFeatures').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -16866,10 +16960,10 @@ describe('prompt moderation', () => {
     } else {
       expect(completeModel).toHaveBeenCalledTimes(1);
       expect(applyModerationHit).not.toHaveBeenCalled();
-      expect(mockLogger.info).toHaveBeenCalledWith(
-        expect.stringContaining('below the block floor'),
-        { provider: 'openai', categories: ['violence'] }
-      );
+      expect(mockLogger.info).toHaveBeenCalledWith(expect.stringContaining('below the block floor'), {
+        provider: 'openai',
+        categories: ['violence'],
+      });
     }
   });
 

@@ -1,7 +1,14 @@
 import { ownerBoundAgentUpdatePermission } from './ownerBoundAgentUpdatePermission';
 import bcrypt from 'bcryptjs';
-import { VISIBILITY_ORDER, normalizePublishTags, parseShareImageUrl, type PublishVisibility } from '@bike4mind/common';
+import {
+  VISIBILITY_ORDER,
+  normalizePublishTags,
+  parseShareImageUrl,
+  type ExploreAudience,
+  type PublishVisibility,
+} from '@bike4mind/common';
 import { PublishedArtifact, liveShareTokenMatch, liveShareTokens } from '@bike4mind/database';
+import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { deletePublishThumbnails } from '@bike4mind/server-utils/utils/publishThumbnails';
 import {
@@ -34,7 +41,7 @@ import {
 } from './publicationControl';
 import { OFFICIAL_POST_ERROR_CODES, officialMustBePublic, recordOfficialPostChange } from './officialPublication';
 import { consumePublishAction } from './publishRateLimit';
-import { isExploreOpenTo } from './exploreAccess';
+import { isExploreOpenTo, isExplorePublicOpen } from './exploreAccess';
 import { enforceExposureCeiling, opensComments, pageAudience } from './exposureCeiling';
 import type { PublishedPageRecord } from './listPublishedPages';
 
@@ -191,6 +198,8 @@ export interface PublishedPagePatch {
   discoverable?: boolean;
   /** Only the owner may turn it on; cleared whenever the page is not public and ungated. */
   listedInExplore?: boolean;
+  /** Who Explore shows the listed page to. Only the owner may choose `everyone`; listing without it means `members`. */
+  exploreAudience?: ExploreAudience;
   /** `null` clears the gate. */
   accessGate?: PublishedPageAccessGatePatch;
   /** Raw strings, normalized and validated here. `[]` clears the allowlist. */
@@ -218,15 +227,23 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   // An Explore card carries the owner's name and avatar, so only the signed-in owner can list a page;
   // a manager, an admin or the owner's API key can only unlist it.
   const turnsOnExplore = !!input.patch.listedInExplore && !artifact.listedInExplore;
-  if (turnsOnExplore && isOfficialPost(artifact)) {
+  const showsToEveryone = input.patch.exploreAudience === 'everyone' && artifact.exploreAudience !== 'everyone';
+  const widensExplore = turnsOnExplore || showsToEveryone;
+  if (widensExplore && isOfficialPost(artifact)) {
     fail(ForbiddenError, 'forbidden', 'An official post cannot be listed under its author in Explore');
   }
-  if (turnsOnExplore && (artifact.ownerId !== String(user.id) || credential)) {
+  if (widensExplore && (artifact.ownerId !== String(user.id) || credential)) {
     fail(ForbiddenError, 'forbidden', 'Only the signed-in page owner can show it in Explore');
   }
   // Unlisting stays open while Explore is switched off, so an owner can still take a page out.
   if (turnsOnExplore && !(await isExploreOpenTo(user))) {
     fail(ForbiddenError, 'feature_disabled', 'Explore is turned off on this server');
+  }
+  if (showsToEveryone && !(await isExplorePublicOpen())) {
+    fail(ForbiddenError, 'feature_disabled', 'Explore is not open to signed-out visitors on this server');
+  }
+  if (showsToEveryone && !(input.patch.listedInExplore ?? artifact.listedInExplore)) {
+    fail(ConflictError, 'page_changed', 'This page is not shown in Explore');
   }
   // Hashed first, so a patch frozen for confirmation never stores the passphrase itself.
   const gatePatch = input.patch.accessGate;
@@ -359,9 +376,15 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   // a choice nobody made in that context, so leaving open-public clears them.
   if (!isOpenPublicNow && artifact.discoverable) artifact.discoverable = false;
   if (!isOpenPublicNow || patch.listedInExplore === false) {
-    artifact.listedInExplore = false;
-    // Written even when it was already false, so it also undoes a listing saved since this page was loaded.
+    Object.assign(artifact, UNLISTED_FROM_EXPLORE);
+    // Written even when already unlisted, so it also undoes a listing saved since this page was loaded.
     artifact.markModified('listedInExplore');
+    artifact.markModified('exploreAudience');
+  } else if (patch.exploreAudience) {
+    if (artifact.listedInExplore) artifact.exploreAudience = patch.exploreAudience;
+  } else if (turnsOnExplore) {
+    // A client that does not say who it is for, such as a tab opened before the choice existed.
+    artifact.exploreAudience = 'members';
   }
 
   // Compared against the pre-PATCH value so an implicit de-arm counts: the flag changes the cached
@@ -393,7 +416,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     (artifact.visibility === 'public' && !wasPublic) ||
     gateLoosened ||
     (!!artifact.discoverable && !discoverableBefore) ||
-    (turnsOnExplore && isOpenPublicNow) ||
+    (widensExplore && isOpenPublicNow) ||
     (artifact.embedOrigins ?? []).some(origin => !embedOriginsBefore.includes(origin));
   // Moving an organization-visible page to another organization changes who sees it under the same label.
   const organizationChanged =
@@ -427,12 +450,13 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
   // One widening PATCH is one publish action, however many of the flags above it flips.
   const action = widensExposure ? await consumePublishAction(user) : undefined;
-  if (turnsOnExplore && isOpenPublicNow) {
+  if (widensExplore && isOpenPublicNow) {
     // Save only onto the state checked above: the page may have been narrowed, gated or handed to
     // another owner since it was loaded.
     artifact.$where = {
       ownerId: artifact.ownerId,
       visibility: before.visibility,
+      ...(turnsOnExplore ? {} : { listedInExplore: true }),
       ...(gateKindBefore ? { 'accessGate.kind': gateKindBefore } : { accessGate: null }),
     };
   }

@@ -47,6 +47,9 @@ import { classifyQueryComplexity } from './queryComplexityClassifier';
 import { orgDisallowedTools } from './orgToolPolicy';
 import { filterBuiltInTools } from './tools/toolManager';
 
+/** What one attempt left on the quest; a retry reuses the document and must not inherit any of it. */
+const PER_ATTEMPT_FIELDS = ['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'questMasterPlanId'] as const;
+
 export class ChatCompletionInvoke {
   public db: IChatCompletionServiceOptions['db'];
   private logger: Logger;
@@ -482,6 +485,8 @@ export class ChatCompletionInvoke {
             // `null` is not an option: ChatAckSchema types errorCode as an optional enum and rejects null.
             q.errorCode = undefined;
             q.turnTiming = undefined;
+            q.turnStop = undefined;
+            q.turnDiagnostics = undefined;
             // A turn written by the retired in-chat plan feature keeps its plan id, and the client
             // shows a legacy-plan note in place of any reply that has one. A retry is an ordinary turn.
             q.questMasterPlanId = undefined;
@@ -502,9 +507,7 @@ export class ChatCompletionInvoke {
                 agentIds: q.agentIds,
               },
               {
-                unset: promptEdited
-                  ? ['errorCode', 'turnTiming', 'questMasterPlanId', 'lakeSaveCount']
-                  : ['errorCode', 'turnTiming', 'questMasterPlanId'],
+                unset: promptEdited ? [...PER_ATTEMPT_FIELDS, 'lakeSaveCount'] : [...PER_ATTEMPT_FIELDS],
               }
             );
             if (promptEdited) q.lakeSaveCount = undefined;
@@ -562,6 +565,7 @@ export class ChatCompletionInvoke {
         models: modelInfo,
         enforceCredits: enforceCredits === true,
         freeTierAllowedModels,
+        call: { feature: 'chat', viaApiKey: authOrigin === 'apiKey' },
         orgModelPolicy: readOrgModelPolicy(organization?.modelPolicy),
       });
       for (const gatedModelId of [originalModel, ...researchModelIds]) {

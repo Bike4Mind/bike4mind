@@ -164,7 +164,9 @@ describe('GET /api/v1/agents', () => {
 
   it('withholds the system prompt of an agent shared with the caller', async () => {
     mockListAccessibleAfterId.mockResolvedValue({
-      data: [agentDoc('65a000000000000000000001', { userId: 'owner', users: [{ userId: 'u1' }] })],
+      data: [
+        agentDoc('65a000000000000000000001', { userId: 'owner', users: [{ userId: 'u1', permissions: ['read'] }] }),
+      ],
       hasMore: false,
     });
 
@@ -176,7 +178,10 @@ describe('GET /api/v1/agents', () => {
   it('defaults to 25 per page and reads with the caller id', async () => {
     mockListAccessibleAfterId.mockResolvedValue({ data: [], hasMore: false });
     await call({ method: 'GET' });
-    expect(mockListAccessibleAfterId).toHaveBeenCalledWith('u1', { afterId: undefined, limit: 25 });
+    expect(mockListAccessibleAfterId).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), {
+      afterId: undefined,
+      limit: 25,
+    });
   });
 
   it('mints an opaque cursor from the last id served and resumes after it', async () => {
@@ -191,7 +196,7 @@ describe('GET /api/v1/agents', () => {
     mockListAccessibleAfterId.mockResolvedValueOnce({ data: [agentDoc('65a000000000000000000003')], hasMore: false });
     const second = (await call({ method: 'GET', query: { limit: '2', cursor: first.next_cursor } }))._getJSONData();
 
-    expect(mockListAccessibleAfterId).toHaveBeenLastCalledWith('u1', {
+    expect(mockListAccessibleAfterId).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'u1' }), {
       afterId: '65a000000000000000000002',
       limit: 2,
     });

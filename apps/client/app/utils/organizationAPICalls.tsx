@@ -186,6 +186,14 @@ export type OfficialPublishingState = {
   officialPublishing?: { enabled: boolean; verifiedAt: string | Date | null };
 };
 
+// GET /api/admin/organizations/:id/official-publishing - needs orgs:manage. Live official posts only.
+export const getOfficialPostCount = async (organizationId: string): Promise<number> => {
+  const response = await api.get<{ postCount: number }>(
+    `/api/admin/organizations/${organizationId}/official-publishing`
+  );
+  return response.data.postCount;
+};
+
 // PUT /api/admin/organizations/:id/official-publishing - needs orgs:manage.
 export const setOrganizationOfficialPublishing = async (
   organizationId: string,

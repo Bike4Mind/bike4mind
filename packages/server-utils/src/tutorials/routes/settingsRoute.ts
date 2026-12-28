@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ForbiddenError, type SettingKey } from '@bike4mind/common';
+import { ForbiddenError, TEMPORARY_SETTING_FIELD, type SettingKey } from '@bike4mind/common';
 import { AdminSettings } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { withTransaction } from '@bike4mind/db-core';
 import { isFeatureEnabled } from '../../middlewares/featureFlag';
@@ -41,7 +41,8 @@ export function settingsRoute({ api, settingName, isAdmin }: SettingsRouteOption
       await withTransaction(async () => {
         const prior = await AdminSettings.findOneAndUpdate(
           { settingName },
-          { $set: { settingValue: enabled, deletedAt: null } },
+          // An ordinary save is a newer decision, so it ends any temporary change.
+          { $set: { settingValue: enabled, deletedAt: null }, $unset: { [TEMPORARY_SETTING_FIELD]: 1 } },
           { upsert: true, returnDocument: 'before', includeDeleted: true }
         );
         await recordAdminSettingChange(req, {

@@ -26,6 +26,7 @@ import {
   IFabFileRepository,
   IMessage,
   isAudioMimeType,
+  isChunkRebuildPending,
   isMediaOnlyMimeType,
   isGeminiModelId,
   isImageAttachment,
@@ -2112,7 +2113,11 @@ export async function processFabFilesServer(
         // A vectorized file with no usable query vector (the query embedding failed above, or the
         // file was stored under a different embedding model than this turn's default) must NOT be
         // dropped - fall through to the raw-content path so the attachment still reaches the model.
-        const canCosineSearch = hasChunkContent(file) && !!userVector && userVector.length > 0;
+        //
+        // A pending rebuild means the stored passages may predate the file's current text, so they are
+        // never used here, whatever the chunk fields say.
+        const rebuildPending = isChunkRebuildPending(file.chunkRebuildRequestedAt);
+        const canCosineSearch = hasChunkContent(file) && !rebuildPending && !!userVector && userVector.length > 0;
 
         // Whether the cosine path actually put content in front of the model. It can select nothing
         // even on a vectorized file - every chunk embedded under another model, say - and an attachment
@@ -2328,7 +2333,9 @@ export async function processFabFilesServer(
               file.error === UNREADABLE_FILE_ERROR ||
               file.error === PASSWORD_PROTECTED_PDF_MESSAGE;
             const awaitingVectors = (file.vectorizedChunkCount ?? 0) < (file.chunkCount ?? 0);
-            if (ownsError && !awaitingVectors) {
+            // A pending rebuild owns the error field until it settles. Even clearing the field here
+            // could overwrite a failure the worker recorded after this turn loaded the file.
+            if (ownsError && !awaitingVectors && !rebuildPending) {
               await db.fabfiles.update({ id: file.id, error: errorMsg });
             }
           } catch (e) {

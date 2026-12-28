@@ -9,6 +9,7 @@ import {
   type MusicProviderId,
   type PublicMusicModel,
 } from '@bike4mind/common';
+import { isUsableApiKey } from '@bike4mind/services/generationJobs/apiKey';
 import type { MusicJobDeps } from '@bike4mind/services/musicJobs';
 import { isMediaModelAdmitted, type MediaModelCaller } from '../billing/assertMediaModelAdmission';
 
@@ -52,9 +53,13 @@ export async function listUsableMusicModels(
   for (const id of MUSIC_MODEL_IDS) {
     const { provider } = MUSIC_MODEL_CATALOG[id];
     if (!isMusicModelEnabled(id, settings.musicGeneration) || !deps.providers.get(provider)) continue;
-    if (!keys.has(provider)) keys.set(provider, deps.resolveApiKey(provider, userId).then(Boolean));
+    if (!keys.has(provider)) keys.set(provider, deps.resolveApiKey(provider, userId).then(isUsableApiKey));
     if (!(await keys.get(provider))) continue;
-    if (await isMediaModelAdmitted(userId, id, caller.adminRoleWithheld, caller.organizationId)) {
+    if (
+      await isMediaModelAdmitted(userId, id, caller.adminRoleWithheld, caller.organizationId, undefined, {
+        feature: 'music',
+      })
+    ) {
       usable.push(toPublicMusicModel(id));
     }
   }

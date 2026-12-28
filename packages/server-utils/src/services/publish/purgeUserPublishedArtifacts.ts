@@ -5,6 +5,7 @@ import {
   type PurgedPublishedArtifact,
   type PurgeOwnerPublishedArtifactsResult,
 } from '@bike4mind/database/models/content/purgeOwnerPublishedArtifacts';
+import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { deletePublishThumbnails } from '../../utils/publishThumbnails';
 import { invalidatePublishCdnMany, toCacheTarget } from './invalidatePublishCdn';
 import type { MinimalLogger } from './minimalLogger';
@@ -12,7 +13,8 @@ import type { MinimalLogger } from './minimalLogger';
 /**
  * Take down everything `userId` has published (see purgeOwnerPublishedArtifacts) and purge the
  * CDN for the public pages among them, the same way an owner delete does. Org pages handed to
- * their last publisher are invalidated too, so a cached copy stops naming the deleted owner.
+ * their last publisher, and the official posts the user wrote (which stay live), are invalidated too, so a
+ * cached copy stops naming the deleted owner.
  * Idempotent. The removed bundles' owner-only thumbnails are deleted from storage; transferred org
  * pages keep theirs, since they stay live.
  *
@@ -25,7 +27,10 @@ export async function purgeUserPublishedArtifacts(
   { deletedBy, logger }: { deletedBy: string; logger?: MinimalLogger }
 ): Promise<PurgeOwnerPublishedArtifactsResult> {
   const result = await purgeOwnerPublishedArtifacts(userId, { deletedBy });
-  await invalidatePublicPages([...result.artifacts, ...result.transferred], logger);
+  const officialPosts = await PublishedArtifact.find({ ownerId: userId, publishedAs: 'organization', deletedAt: null })
+    .select('publicId tier scopeId slug visibility source.kind')
+    .lean<PurgedPublishedArtifact[]>();
+  await invalidatePublicPages([...result.artifacts, ...result.transferred, ...officialPosts], logger);
   // Only bundles are ever rendered (apps/workers/src/queueHandlers/publishThumbnail.ts).
   await deletePublishThumbnails(
     result.artifacts.filter(a => a.source.kind === 'bundle').map(a => a.publicId),

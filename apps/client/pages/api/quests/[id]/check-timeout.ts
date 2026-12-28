@@ -1,5 +1,5 @@
 import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
-import { chatMessageResponseSchema, redactChatMessageForViewer } from '@bike4mind/common';
+import { chatMessageResponseSchema, redactChatMessageForViewer, turnStopNow } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { respond } from '@server/utils/respond';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
@@ -51,7 +51,10 @@ const handler = baseApi({ recordsActivity: false }).post(async (req: Request<{},
 
   // Conditional, so a real answer that landed after the read above is returned rather than
   // overwritten; the re-read returns whichever state won.
-  const applied = await questRepository.settleIfUnfinished(quest.id, recovery);
+  const applied = await questRepository.settleIfUnfinished(quest.id, {
+    ...recovery,
+    turnStop: turnStopNow('worker_lost'),
+  });
   const updatedQuest = await questRepository.findById(quest.id);
   if (!updatedQuest) {
     throw new NotFoundError('Quest not found');

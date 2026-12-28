@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ApiKeyScope, EMAIL_ASSET_PRODUCT_RE, EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
+import { campaignSenderOf } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import {
@@ -65,7 +66,7 @@ const handler = adminApi({
       body,
       product,
       originalName: parseOriginalName(fileName),
-      actor: req.apiKeyInfo ? 'apiKey' : 'session',
+      actor: campaignSenderOf(req).actor,
     });
     if (!result.ok) return res.status(result.status).json({ error: result.error });
     return res.status(result.deduped ? 200 : 201).json(emailAssetResponse(result.asset, result.deduped));

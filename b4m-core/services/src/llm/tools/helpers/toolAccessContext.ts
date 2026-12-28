@@ -35,3 +35,8 @@ export function toolAuditPrincipal(context: Pick<ToolContext, 'userId' | 'apiKey
   if (!context.apiKeyId) return undefined;
   return { principalKind: 'apiKey', principalId: context.apiKeyId, onBehalfOfUserId: context.userId };
 }
+
+/** Whether model admission treats the call as an API key's: a key made the turn, or set up the work it continues. */
+export function isApiKeyCall(context: Pick<ToolContext, 'authOrigin' | 'apiKeyModelAdmission'>): boolean {
+  return context.authOrigin === 'apiKey' || Boolean(context.apiKeyModelAdmission);
+}

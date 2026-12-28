@@ -48,9 +48,9 @@ const PRINT_BOOTSTRAP =
  */
 export function buildPrintDocument(html: string): string {
   const withoutCsp = html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, '');
-  return /<\/body\s*>/i.test(withoutCsp)
-    ? withoutCsp.replace(/<\/body\s*>/i, `${PRINT_BOOTSTRAP}</body>`)
-    : withoutCsp + PRINT_BOOTSTRAP;
+  // Append rather than target `</body>`: that text can also sit inside an embedded frame's
+  // srcdoc attribute or a script. The parser still runs a script placed after `</html>`.
+  return withoutCsp + PRINT_BOOTSTRAP;
 }
 
 /**

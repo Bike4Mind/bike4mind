@@ -87,7 +87,7 @@ describe('createVideoJob', () => {
     await expect(
       createVideoJob({ user: { ...user, adminRoleWithheld: true }, request: validRequest, source: 'api' }, deps)
     ).rejects.toBe(refusal);
-    expect(deps.assertModelAdmission).toHaveBeenCalledWith(user.id, 'test-video', true, null);
+    expect(deps.assertModelAdmission).toHaveBeenCalledWith(user.id, 'test-video', true, null, undefined, false);
     expect(holdCredits).not.toHaveBeenCalled();
     expect(deps.enqueue).not.toHaveBeenCalled();
   });
@@ -181,6 +181,7 @@ describe('createVideoJob', () => {
     const { deps } = makeDeps();
     const result = await createVideoJob({ user, request: validRequest, source: 'api', apiKeyId: 'key-1' }, deps);
     expect(result).toMatchObject({ ok: true, job: { apiKeyId: 'key-1' } });
+    expect(vi.mocked(deps.assertModelAdmission).mock.lastCall?.[5]).toBe(true);
   });
 
   it('leaves delivery unset when none is given', async () => {
@@ -402,7 +403,14 @@ describe('createVideoJob', () => {
       { user: { id: 'u1', organizationId: 'org1' }, request: validRequest, source: 'api' },
       deps
     );
-    expect(deps.assertModelAdmission).toHaveBeenCalledWith('u1', expect.any(String), undefined, 'org1');
+    expect(deps.assertModelAdmission).toHaveBeenCalledWith(
+      'u1',
+      expect.any(String),
+      undefined,
+      'org1',
+      undefined,
+      false
+    );
     expect(result).toMatchObject({ ok: true, job: { ownerType: CreditHolderType.Organization, ownerId: 'org1' } });
     expect(holdCredits).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'u1', organizationId: 'org1', featureLabel: 'video generation' }),

@@ -59,6 +59,7 @@ import { readNetworkMeta, recordSignupNetwork } from '@server/auth/networkMeta';
 import { creditShareLinkSignup } from '@server/referrals/shareLink';
 import { assertSignupNetworkWithinLimits } from '@bike4mind/server-utils/auth/signupNetworkLimits';
 import { createSignupGrantRiskCollector } from '@bike4mind/server-utils/auth/signupGrantRisk';
+import { isTorExit } from '@bike4mind/server-utils/security/torExit';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
@@ -470,6 +471,7 @@ const handler = baseApi({ auth: false })
         res.setHeader('Retry-After', String(domainBudget.retryAfter));
         throw new TooManyRequestsError('Too many new accounts on this email domain. Please try again later.');
       }
+      const torExit = await isTorExit(signupNetwork.ip);
       const register = () =>
         userService.registerViaOTC(
           {
@@ -519,6 +521,7 @@ const handler = baseApi({ auth: false })
               ...signupNetwork,
               capturedAt: new Date(),
               challengeVerified: tokenPayload.challengeVerified === true ? true : null,
+              isTorExit: torExit,
             },
             collectRiskSignals: createSignupGrantRiskCollector(signupNetwork),
             emitRiskBand: async band => {

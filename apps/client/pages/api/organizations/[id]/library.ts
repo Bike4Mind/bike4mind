@@ -44,7 +44,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
           kind === 'agent'
             ? (
                 await agentRepository.searchAccessible(
-                  req.user.id,
+                  req.user,
                   '',
                   { query: { userId: req.user.id, type: { $ne: 'voice' } } },
                   { page: 1, limit: 100 },

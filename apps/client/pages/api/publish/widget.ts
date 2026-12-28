@@ -504,7 +504,7 @@ const WIDGET_JS = String.raw`(function () {
     '#b4m-launch{display:flex;align-items:center;gap:8px;background:#1a1a2e;color:#fff;border:0;border-radius:999px;padding:11px 16px;font-size:14px;font-weight:600;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.28)}',
     '#b4m-launch:hover{background:#2a2a44}',
     '#b4m-launch .dot{background:#8ab4ff;color:#0f0f1a;border-radius:999px;min-width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:0 5px}',
-    '#b4m-panel{position:fixed;z-index:2147483000;bottom:calc(20px + var(--b4m-chrome,0px));right:20px;width:360px;max-width:calc(100vw - 32px);max-height:min(640px,calc(100vh - 40px - var(--b4m-chrome,0px)));background:#fff;color:#1a1a2e;border-radius:14px;box-shadow:0 12px 48px rgba(0,0,0,.32);display:none;flex-direction:column;overflow:hidden}',
+    '#b4m-panel{position:fixed;z-index:2147483000;bottom:calc(20px + var(--b4m-chrome,0px));right:20px;width:360px;max-width:calc(100vw - 32px);max-height:min(640px,calc(100vh - 40px - var(--b4m-chrome,0px) - var(--b4m-top,0px)));background:#fff;color:#1a1a2e;border-radius:14px;box-shadow:0 12px 48px rgba(0,0,0,.32);display:none;flex-direction:column;overflow:hidden}',
     '#b4m-panel.b4m-open{display:flex}',
     '#b4m-head{display:flex;align-items:center;justify-content:space-between;padding:13px 15px;border-bottom:1px solid #ececf3}',
     '#b4m-head b{font-size:15px}',
@@ -529,7 +529,7 @@ const WIDGET_JS = String.raw`(function () {
     '#b4m-signin a{color:#3949d4;font-weight:600;text-decoration:none}',
     '#b4m-foot{padding:9px 12px;border-top:1px solid #ececf3;text-align:center;font-size:11px;color:#9a9ab0}',
     '#b4m-foot a{color:#3949d4;text-decoration:none;font-weight:600}',
-    '#b4m-hint{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#1a1a2e;color:#fff;padding:8px 16px;border-radius:999px;font-size:13px;z-index:2147483600;box-shadow:0 6px 24px rgba(0,0,0,.3)}'
+    '#b4m-hint{position:fixed;top:calc(14px + var(--b4m-top,0px));left:50%;transform:translateX(-50%);background:#1a1a2e;color:#fff;padding:8px 16px;border-radius:999px;font-size:13px;z-index:2147483600;box-shadow:0 6px 24px rgba(0,0,0,.3)}'
   ].join('\n');
   document.head.appendChild(css);
 
@@ -574,9 +574,13 @@ const WIDGET_JS = String.raw`(function () {
   // The bottom livery bar is present only on own-tab open-public renders, and its height
   // grows when its contents wrap on narrow viewports - so measure rather than hardcode 52px.
   function syncChrome() {
-    var bar = document.querySelector('.b4m-bar');
+    // A page without the bottom bar has the same actions in a floating row instead.
+    var bar = document.querySelector('.b4m-bar,.b4m-actions');
     var h = bar ? bar.getBoundingClientRect().height : 0;
     document.documentElement.style.setProperty('--b4m-chrome', h + 'px');
+    // An official page has its bar on top instead (.b4m-obar).
+    var top = document.querySelector('.b4m-obar');
+    document.documentElement.style.setProperty('--b4m-top', (top ? Math.ceil(top.getBoundingClientRect().height) : 0) + 'px');
   }
   syncChrome();
   window.addEventListener('resize', syncChrome);

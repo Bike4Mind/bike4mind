@@ -1016,7 +1016,9 @@ describe('review', () => {
 
 describe('invoke', () => {
   it('runs the live function on the rest surface and returns { output, stamp }', async () => {
-    const res = await invoke(LIVE_ID, { input: { load: 2000, span: 4 } });
+    // Time spent before the run comes off its limit, so the exact limit below needs a clock that stands still.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const res = await invoke(LIVE_ID, { input: { load: 2000, span: 4 } }).finally(() => vi.useRealTimers());
     expect(res.status).toBe(200);
     expect(Object.keys(res.body).sort()).toEqual(['output', 'stamp']);
     expect(res.body.output).toEqual({ deflection: 0.0081 });
@@ -1244,7 +1246,7 @@ describe('invoke', () => {
 
 describe('synchronous stop', () => {
   const pastBudget = async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
       h.runner.mockImplementation(() => new Promise(() => undefined));
       const pending = invoke(LIVE_ID, { input: { load: 1, span: 2 } });
