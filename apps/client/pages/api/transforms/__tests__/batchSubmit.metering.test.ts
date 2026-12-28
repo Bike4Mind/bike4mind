@@ -18,6 +18,7 @@ const m = vi.hoisted(() => ({
   submitBatch: vi.fn(),
   create: vi.fn(),
   cancel: vi.fn(),
+  clientConfig: vi.fn(),
   ceiling: vi.fn(),
   substitute: vi.fn(),
   catalogModels: [] as unknown[],
@@ -49,6 +50,9 @@ vi.mock('@bike4mind/llm-adapters', () => ({
 }));
 vi.mock('@anthropic-ai/sdk', () => ({
   default: class {
+    constructor(config: unknown) {
+      m.clientConfig(config);
+    }
     messages = { batches: { cancel: m.cancel } };
   },
 }));
@@ -230,6 +234,9 @@ describe('POST /api/transforms/batch metering', () => {
 
     await expect(submit([item('a')])).rejects.toThrow('db down');
     expect(m.submitBatch).toHaveBeenCalledTimes(1);
+    expect(m.clientConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultHeaders: { 'anthropic-version': '2023-06-01' } })
+    );
     expect(m.cancel).toHaveBeenCalledWith('msgbatch_1');
     expect(order).toEqual(['cancel', 'refund']);
   });

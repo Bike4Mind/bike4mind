@@ -186,6 +186,13 @@ export function shouldTriggerFallback(error: Error): boolean {
     return true;
   }
 
+  // Anthropic SDK 1.x connection failures ("Connection to <host> failed: ENOTFOUND", dropped
+  // streams). 0.x said "Connection error.", which the 'connection error' trigger below matched.
+  // The timeout subclass carries its own name and is not matched here.
+  if (error.name === 'APIConnectionError') {
+    return true;
+  }
+
   // Model-specific errors
   const fallbackTriggers = [
     'model not available',

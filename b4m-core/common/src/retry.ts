@@ -63,9 +63,24 @@ export interface RetryResult<T> {
 }
 
 /**
+ * Whether `error` is the Anthropic SDK (1.x) reporting that it could not connect at all
+ * ("Connection to <host> failed: ..."). The SDK has already spent its own retries by the time it
+ * throws this, so wrapping retries must not run them again; fallback to another model still applies.
+ */
+export function isSdkExhaustedConnectionFailure(error: Error): boolean {
+  return error.name === 'APIConnectionError' && error.message.startsWith('Connection to ');
+}
+
+/**
  * Default retryable errors for LLM API calls
  */
 export function isRetryableError(error: Error): boolean {
+  // Anthropic SDK 1.x wraps a dropped stream (`TypeError: terminated`) in a bare
+  // APIConnectionError; classify it by the transport error it carries.
+  if (error.name === 'APIConnectionError' && error.cause instanceof Error && isRetryableError(error.cause)) {
+    return true;
+  }
+
   const message = error.message.toLowerCase();
 
   // Check Axios errors

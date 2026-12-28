@@ -73,6 +73,7 @@ import {
   withRetry,
   isUserInitiatedAbort,
   isRetryableError,
+  isSdkExhaustedConnectionFailure,
   stripToolArtifactMarkup,
   ARTIFACT_DELIVERED_PLACEHOLDER,
   ARTIFACT_REMOVED_PLACEHOLDER,
@@ -1764,7 +1765,10 @@ export class AnthropicBackend implements ICompletionBackend {
                   initialDelayMs: 500,
                   maxDelayMs: 10000,
                   jitterFactor: 0.25,
-                  isRetryable: err => isRetryableError(err) && !isUserInitiatedAbort(err, options.abortSignal),
+                  isRetryable: err =>
+                    isRetryableError(err) &&
+                    !isSdkExhaustedConnectionFailure(err) &&
+                    !isUserInitiatedAbort(err, options.abortSignal),
                   logger: this.logger,
                   abortSignal: combinedSignal,
                   onRetry: ({ error, delayMs }) => options._internal?.turnTelemetry?.onRetry({ error, delayMs, model }),
@@ -2896,7 +2900,10 @@ export class AnthropicBackend implements ICompletionBackend {
                     initialDelayMs: 500,
                     maxDelayMs: 10000,
                     jitterFactor: 0.25,
-                    isRetryable: err => isRetryableError(err) && !isUserInitiatedAbort(err, options.abortSignal),
+                    isRetryable: err =>
+                      isRetryableError(err) &&
+                      !isSdkExhaustedConnectionFailure(err) &&
+                      !isUserInitiatedAbort(err, options.abortSignal),
                     logger: this.logger,
                     abortSignal: options.abortSignal,
                     onRetry: ({ error, delayMs }) =>

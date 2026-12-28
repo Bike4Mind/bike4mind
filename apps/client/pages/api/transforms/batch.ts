@@ -22,6 +22,7 @@ import { ANTHROPIC_BATCH_RATE, batchHoldModel } from '@server/billing/anthropicB
 import { batchSubmitKey } from '@server/billing/batchAnthropicKeys';
 import { resolveRequestUsageSource } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
 import Anthropic from '@anthropic-ai/sdk';
+import { ANTHROPIC_API_VERSION_HEADERS } from '@bike4mind/llm-adapters/anthropicApiVersion';
 import type { MessageParam } from '@anthropic-ai/sdk/resources/messages';
 import { z } from 'zod';
 
@@ -196,7 +197,7 @@ const handler = baseApi({
   } catch (error) {
     req.logger.error(`[transforms/batch] Failed to persist batch ${anthropicBatchId} after submit`, error);
     // Unrecorded, the batch would run on the platform key with nothing to settle it.
-    await new Anthropic({ apiKey }).messages.batches
+    await new Anthropic({ apiKey, defaultHeaders: ANTHROPIC_API_VERSION_HEADERS }).messages.batches
       .cancel(anthropicBatchId)
       .catch(cancelError =>
         req.logger.error(`[transforms/batch] Failed to cancel unrecorded batch ${anthropicBatchId}`, cancelError)
