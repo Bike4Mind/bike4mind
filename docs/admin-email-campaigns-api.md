@@ -238,7 +238,8 @@ preserves past attempts. Wait for any test email already being processed to fini
   - `campaign_changed`: the campaign or its template changed during the save. Save again.
 
 Saving also stores the issue and its sources on the campaign, and a later save replaces both. A clone of the campaign
-keeps the issue but not its id or sources, so history lists the issue once.
+keeps the issue but not its id or sources, so history lists the issue once. Giving the campaign another template
+before it is sent drops its sources, so history leaves it out; save the issue again to restore both.
 
 ### 9. See what past issues covered
 
@@ -262,7 +263,8 @@ needs a permission that can read campaigns. Drafts, test sends and cancelled cam
 ```
 
 `since` is the latest `sentAt`, or `null` when no issue was sent. Pass it to
-`GET /api/admin/email/whats-new-content?since=` for what was published after it. `featuredSources` come from the lead
+`GET /api/admin/email/whats-new-content?since=<since>&limit=20` for what was published after it. `limit` defaults to
+1, so set it above the number of entries you expect: nothing in the response says the list was cut. `featuredSources` come from the lead
 story and its `anchorSteps`; every other source is in `otherSources`. A send to internal staff counts as sent.
 
 `POST /api/admin/email/newsletter/history` with `{ "campaignId": "...", "issue": {...} }` adds an issue sent before its
@@ -286,4 +288,5 @@ the template nor what the campaign sent. The response is the new history entry.
 5. **Audience wave**: a person with `email:send` opens the campaign in Admin > Email Marketing, picks the real
    audience, checks the preview count, clicks Send and types the count. No agent can do this step.
 6. **Results**: check the Slack summary and the campaign's analytics (step 6). A completed campaign is never
-   sent again; clone it for next week.
+   sent again; clone it for next week. For a newsletter issue, do not clone: save the next one through step 8 with a
+   new issue id. A clone that is sent is not listed in the history (step 9) and does not move `since`.
