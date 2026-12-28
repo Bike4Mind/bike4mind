@@ -88,9 +88,16 @@ const CombinedNotebooks = () => {
     isFetching: isFetchingShared,
     isError: isSharedError,
   } = useGetSharedSessions(search, listFilters);
-  // Use the same hook as the projects page to ensure we get all projects
-  const { data: projectsResponse, isLoading: isLoadingProjects } = useSearchProjects(
-    '', // No search filter, we'll filter locally
+  // Server-searched and paged like the session lists, so a project past the first page is
+  // still found by search and reached by scrolling.
+  const {
+    data: projectsResponse,
+    isLoading: isLoadingProjects,
+    fetchNextPage: fetchNextProjects,
+    hasNextPage: hasNextProjects,
+    isFetching: isFetchingProjects,
+  } = useSearchProjects(
+    search,
     { favorite: false },
     { by: 'updatedAt', direction: 'desc' },
     { enabled: !!currentUser?.id }
@@ -99,6 +106,9 @@ const CombinedNotebooks = () => {
   const { data: agentsData, isLoading: isLoadingAgents } = useGetAgents(isAgentsEnabled);
   const { data: favoriteSessions, isFetching: isFetchingFavorites } = useGetFavoriteSessions();
   const [typeFilter, setTypeFilter] = useState<'all' | 'notebooks' | 'projects' | 'agents'>('all');
+  // No paging for projects the current filters hide.
+  const canLoadMoreProjects =
+    !!hasNextProjects && !isFetchingProjects && !onlyNotebooks && (typeFilter === 'all' || typeFilter === 'projects');
   const [showMessageCounts, setShowMessageCounts] = useNotebookLayout(
     useShallow(s => [s.showMessageCounts, s.setShowMessageCounts])
   );
@@ -136,15 +146,16 @@ const CombinedNotebooks = () => {
   const handleFetchNext = useCallback(
     async (e: React.UIEvent<HTMLDivElement>) => {
       const element = e.target as HTMLDivElement;
-      if (!hasNextOwn && !hasNextShared) return;
+      if (!hasNextOwn && !hasNextShared && !canLoadMoreProjects) return;
 
       const value = Math.floor(element.scrollHeight - element.scrollTop);
       if (value + 2 >= element.clientHeight && value - 2 <= element.clientHeight) {
         if (hasNextOwn) await fetchNextOwn();
         if (hasNextShared) await fetchNextShared();
+        if (canLoadMoreProjects) await fetchNextProjects();
       }
     },
-    [fetchNextOwn, fetchNextShared, hasNextOwn, hasNextShared]
+    [fetchNextOwn, fetchNextShared, fetchNextProjects, hasNextOwn, hasNextShared, canLoadMoreProjects]
   );
 
   // This fixes infinite scroll not enabled for lengthy screen height
@@ -158,6 +169,14 @@ const CombinedNotebooks = () => {
       }
     }
   }, [fetchNextOwn, fetchNextShared, ownData?.pages, sharedData?.pages, isFetchingOwn, isFetchingShared]);
+
+  // Same fill-the-viewport top-up for projects. It waits for the session lists, which usually
+  // fill the sidebar on their own, so the default view does not page projects on mount.
+  useEffect(() => {
+    const element = sidenavRef.current;
+    if (!element || !canLoadMoreProjects || isFetchingOwn || isFetchingShared) return;
+    if (element.scrollHeight <= element.clientHeight) fetchNextProjects();
+  }, [canLoadMoreProjects, fetchNextProjects, projectsResponse?.pages, isFetchingOwn, isFetchingShared]);
 
   // The page-1 trim on remount lives in the useGetOwnSessions / useGetSharedSessions
   // `refetchOnMount` callbacks. Evicting the queries here ran AFTER the observers had already
@@ -237,7 +256,8 @@ const CombinedNotebooks = () => {
       return [];
     }
 
-    // Filter projects by search and format them to look like sessions for display
+    // The server already searched name and description; the same filter here also hides a
+    // project a cache write added under a search it does not match.
     const projects = projectsData
       .filter(
         project =>
@@ -473,6 +493,7 @@ const CombinedNotebooks = () => {
       {/* One unified scroll region: pinned nav (frosted) + remaining nav + search + list. */}
       <Stack
         className="notebook-sidenav-content combined-notebooks-content"
+        data-testid="combined-notebooks-scroll-region"
         ref={sidenavRef}
         sx={{
           overflowY: 'auto',
