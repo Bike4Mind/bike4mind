@@ -28,6 +28,10 @@ const {
 }));
 
 vi.mock('@server/dataLakes/assertLakeResearchManage', () => ({ assertLakeResearchManage }));
+vi.mock('@bike4mind/llm-adapters', () => ({ buildApiKeyTable: () => ({}), getAvailableModels: async () => [] }));
+vi.mock('@bike4mind/auth/apiKeyService', () => ({ getEffectiveLLMApiKeys: async () => ({}) }));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/server-utils/billing/modelAdmission', () => ({
   createModelAdmission: async () => ({ assert: assertModel }),
 }));
@@ -37,7 +41,7 @@ vi.mock('@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb', () => ({ lake
 vi.mock('@bike4mind/server-utils/files/storageOwnerTransferDb', () => ({ storageOwnerTransferDb: {} }));
 vi.mock('@bike4mind/services', () => ({
   dataLakeResearchService: research,
-  dataLakeService: { undoLakeConfigChange, addFileToDataLake, removeFileFromDataLake },
+  dataLakeService: { isPlatformLake: () => false, undoLakeConfigChange, addFileToDataLake, removeFileFromDataLake },
 }));
 vi.mock('@bike4mind/database', () => ({
   withTransaction: (fn: () => Promise<unknown>) => fn(),

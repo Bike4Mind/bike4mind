@@ -82,7 +82,7 @@ export async function undoLakeConfigChangeHandler(
       actions: {
         updateResearchConfig: async (configId, input, audit) => {
           await refuseMcpKeyAutoAdmitWidening(req, lake.id, configId, input);
-          await assertJudgeModelAllowed(req, input.model);
+          await assertJudgeModelAllowed(req, lake, input.model);
           return dataLakeResearchService.updateResearchConfig(configId, lake, actor, grants, input, research(audit));
         },
         setSchedulePaused: async (configId, paused, audit) => {
@@ -98,7 +98,7 @@ export async function undoLakeConfigChangeHandler(
         },
         createResearchConfig: async (input, audit) => {
           await refuseMcpKeyAutoAdmitWidening(req, lake.id, null, input);
-          await assertJudgeModelAllowed(req, input.model);
+          await assertJudgeModelAllowed(req, lake, input.model);
           return dataLakeResearchService.createResearchConfig(lake, actor, grants, input, research(audit));
         },
         deleteResearchConfig: (configId, audit) =>

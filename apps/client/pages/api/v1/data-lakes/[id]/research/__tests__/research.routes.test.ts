@@ -128,6 +128,16 @@ vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConf
 vi.mock('@bike4mind/server-utils/dataLakes/queueResearchRun', () => ({ queueResearchRun: h.enqueue }));
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({ admitRequestCompletion: h.admit }));
 vi.mock('@bike4mind/services/billing/keyMonthlySpendCap', () => ({ assertKeyMonthlySpendWithinCap: h.assertCap }));
+vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/llm-adapters')>()),
+  getAvailableModels: async () => [{ id: 'claude-haiku-4-5-20251001', type: 'text' }],
+}));
+vi.mock('@bike4mind/auth/apiKeyService', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/auth/apiKeyService')>()),
+  getEffectiveLLMApiKeys: async () => ({}),
+}));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/server-utils/billing/modelAdmission', () => ({
   createModelAdmission: async (...args: unknown[]) => (h.admission(...args), { assert: h.assertModel }),
 }));
@@ -766,6 +776,19 @@ describe('the judge model an API key picks', () => {
     expect(h.assertModel).toHaveBeenCalledExactlyOnceWith('claude-haiku-4-5-20251001');
     expect((await save()).status).toBe(201);
     expect(h.assertModel).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks the model against the catalog on create, edit and run', async () => {
+    const model = 'claude-haiku-4-5-20251001';
+    h.store.configs.push(configDoc(CFG, { model }));
+    const created = await call(configsIndex, { method: 'POST', body: { name: 'n', query: 'q', model }, apiKey: true });
+    const edited = await call(configOne, { ...patch, body: { model }, apiKey: true });
+    const started = await call(runsIndex, { method: 'POST', body: { config_id: CFG }, apiKey: true });
+    expect([created.status, edited.status, started.status]).toEqual([201, 200, 202]);
+    expect(h.admission).toHaveBeenCalledTimes(3);
+    for (const [, catalog] of h.admission.mock.calls) {
+      expect(catalog).toEqual([expect.objectContaining({ id: model, type: 'text' })]);
+    }
   });
 
   it('leaves a signed-in caller alone', async () => {

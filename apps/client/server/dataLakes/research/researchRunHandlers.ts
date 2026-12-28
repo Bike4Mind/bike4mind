@@ -73,7 +73,7 @@ export async function startLakeResearchRun(
 
     if (req.apiKeyInfo) {
       const config = await dataLakeResearchConfigRepository.findByIdInLake(configId, lake.id);
-      await assertJudgeModelAllowed(req, config?.model);
+      await assertJudgeModelAllowed(req, lake, config?.model);
     }
 
     await admitRequestCompletion(req, { holdSlot: false });

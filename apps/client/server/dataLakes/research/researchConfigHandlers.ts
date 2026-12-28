@@ -117,7 +117,7 @@ export async function createLakeResearchConfig(
     const { lake, actor, grants } = await assertLakeResearchManage(req, lakeId, ctx);
     const input = parseInput();
     await refuseMcpKeyAutoAdmitWidening(req, lake.id, null, input);
-    await assertJudgeModelAllowed(req, input.model);
+    await assertJudgeModelAllowed(req, lake, input.model);
 
     const created = await dataLakeResearchService.createResearchConfig(lake, actor, grants, input, {
       db,
@@ -140,7 +140,7 @@ export async function updateLakeResearchConfig(
     const { lake, actor, grants } = await assertLakeResearchManage(req, lakeId, ctx);
     const input = parseInput();
     await refuseMcpKeyAutoAdmitWidening(req, lake.id, configId, input);
-    await assertJudgeModelAllowed(req, input.model);
+    await assertJudgeModelAllowed(req, lake, input.model);
 
     // Only a pause-only body skips the lever validation, so a config saved before a limit
     // tightened can still be stopped. A mixed body is a full edit.
