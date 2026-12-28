@@ -35,8 +35,8 @@ import { stubFetch } from './sources/__fixtures__/testSupport';
 import { ANTHROPIC_MODELS_URL, createAnthropicSource } from './sources/anthropic';
 import { ANTHROPIC_PRICING_URL } from './sources/anthropicDocs';
 import { normalizeBedrockModels } from './sources/bedrock';
-import { createOpenAiSource, OPENAI_MODELS_URL } from './sources/openai';
-import { OPENAI_PRICING_URL } from './sources/openaiDocs';
+import { createOpenAiSource, OPENAI_DOCS_BUDGET_MS, OPENAI_MODELS_URL } from './sources/openai';
+import { OPENAI_PRICING_URL, openAiModelDocUrl } from './sources/openaiDocs';
 import type {
   DiscoveredModel,
   DiscoveryLogger,
@@ -1915,7 +1915,31 @@ describe('runModelDiscovery', () => {
               [listing(both), ...after],
               [listing(both), ...after],
             ])
-          ).toEqual([1, 0, 1, 0, 0, 0]);
+            // The provider proposes 1 where the outage's mirrors proposed 2: a different price, so new.
+          ).toEqual([1, 0, 1, 0, 1, 0]);
+        });
+
+        describe('on a model that no full run had flagged', () => {
+          const at = (inputPerMTok: number) => ({ ...gpt6, pricing: { inputPerMTok, outputPerMTok: 8 } });
+          const quiet = [listing([at(8)]), mirror('models.dev', 8), mirror('litellm', 8)];
+          const down = (devPrice: number, litellmPrice: number) => [
+            noPage(),
+            mirror('models.dev', devPrice),
+            mirror('litellm', litellmPrice),
+          ];
+          const up = (price: number) => [listing([at(price)]), mirror('models.dev', price), mirror('litellm', 8)];
+
+          it('does not count the same price again after the outage', async () => {
+            expect(await newCounts([quiet, down(2, 4), up(2), up(2)])).toEqual([0, 1, 0, 0]);
+          });
+
+          it('counts a price that moved after the outage first flagged it', async () => {
+            expect(await newCounts([quiet, down(2, 4), down(5, 4), up(5), up(5)])).toEqual([0, 1, 0, 1, 0]);
+          });
+
+          it('counts a provider move after an outage flagged only the price in force', async () => {
+            expect(await newCounts([quiet, down(8, 4), up(2), up(2)])).toEqual([0, 1, 1, 0]);
+          });
         });
 
         it('counts a price that changed during the outage once the page is back', async () => {
@@ -1988,6 +2012,77 @@ describe('runModelDiscovery', () => {
           } finally {
             restore();
           }
+        });
+
+        describe('when only an OpenAI model page is unread', () => {
+          const RATES = {
+            'gpt-5.6-sol': { inputPerMTok: 5, outputPerMTok: 30 },
+            'gpt-5.6-terra': { inputPerMTok: 2, outputPerMTok: 12 },
+            'gpt-5.6-luna': { inputPerMTok: 0.2, outputPerMTok: 1.2 },
+          };
+          type ModelId = keyof typeof RATES;
+          const IN_FORCE = { inputPerMTok: 1000, outputPerMTok: 1000 };
+          const modelPage = readFileSync(
+            new URL('./sources/__fixtures__/openai/model-gpt-5.6-sol.md', import.meta.url),
+            'utf8'
+          );
+
+          it.each<[string, ModelId[], 'http-503' | 'budget-spent', boolean]>([
+            ['both mirrors disagree, page gives 503', ['gpt-5.6-sol'], 'http-503', false],
+            ['one mirror disagrees, page gives 503', ['gpt-5.6-sol'], 'http-503', true],
+            ['three models, docs budget spent', Object.keys(RATES) as ModelId[], 'budget-spent', false],
+          ])('keeps standing flags known: %s', async (_label, modelIds, failure, mirrorAgrees) => {
+            let pagesUp = true;
+            let docsTimeSpent = 0;
+            // The source budgets its page reads by Date.now(), the runner by the bench clock.
+            const clock = vi
+              .spyOn(Date, 'now')
+              .mockImplementation(() => bench.options.now!().getTime() + docsTimeSpent);
+            const restore = stubFetch(url => {
+              if (url === OPENAI_MODELS_URL) return { body: { data: modelIds.map(id => ({ id, object: 'model' })) } };
+              if (url === OPENAI_PRICING_URL) {
+                if (!pagesUp && failure === 'budget-spent') docsTimeSpent = OPENAI_DOCS_BUDGET_MS;
+                return { raw: PRICING_PAGES.openai.pricing };
+              }
+              const modelId = modelIds.find(id => url === openAiModelDocUrl(id));
+              if (!modelId || !pagesUp) return { status: 503, raw: 'unavailable' };
+              return { raw: modelPage.replaceAll('gpt-5.6-sol', modelId) };
+            });
+            for (const modelId of modelIds) {
+              await bench.prices.append({
+                modelId,
+                unit: 'per_token',
+                pricing: { '0': { input: 1e-3, output: 1e-3 } },
+                effectiveFrom: new Date(START.getTime() - 60_000),
+                note: 'adapter-seed',
+              });
+            }
+            const mirrorOf = (name: string, agrees: boolean) =>
+              stubSource({
+                name,
+                kind: 'aggregator',
+                records: modelIds.map(modelId => ({
+                  modelId,
+                  patch: { name: modelId, contextWindow: 1_050_000 },
+                  pricing: agrees ? RATES[modelId] : IN_FORCE,
+                })),
+              });
+            const sources = [createOpenAiSource(), mirrorOf('models.dev', mirrorAgrees), mirrorOf('litellm', false)];
+            try {
+              const counts: number[] = [];
+              for (const up of [true, false, true, true]) {
+                pagesUp = up;
+                const { outcome, metrics } = await runWith(sources);
+                docsTimeSpent = 0;
+                expect(outcome).toBe('ok');
+                counts.push(metrics.NewPriceFlags);
+              }
+              expect(counts).toEqual([modelIds.length, 0, 0, 0]);
+            } finally {
+              clock.mockRestore();
+              restore();
+            }
+          });
         });
       });
     });

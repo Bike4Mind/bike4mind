@@ -4,8 +4,8 @@ import type { PriceFlag } from './types';
 type RunCoverage = Pick<IModelDiscoveryRun, 'status' | 'skippedSources' | 'sources'>;
 
 /**
- * Providers that read prices from a page of their own. They stay `ok` when only that page fails,
- * and then report no `pricing` parser count.
+ * Providers that read prices from pages of their own. They stay `ok` when only such a page goes
+ * unread, and then report no `pricing` parser count.
  */
 const PRICING_PAGE_SOURCES: ReadonlySet<string> = new Set(['anthropic', 'openai']);
 
@@ -15,8 +15,8 @@ const PRICING_PAGE_SOURCES: ReadonlySet<string> = new Set(['anthropic', 'openai'
  * mirror alone).
  *
  * - `none`: a source failed, or was skipped as recently fetched (which leaves the run 'ok').
- * - `models`: only a provider's pricing page is missing. Which models are flagged still means
- *   something; the kind and price do not.
+ * - `models`: only a provider's own pricing pages were not all read. Which models are flagged
+ *   still means something; the kind and price do not.
  * - `full`: every source answered.
  */
 function flagCoverage(run: RunCoverage): 'full' | 'models' | 'none' {
@@ -66,13 +66,19 @@ const flaggedModels = (runs: readonly IModelDiscoveryRun[]): Set<string> =>
 // A run raises at most one flag per model and kind (see aggregate in runModelDiscovery.ts).
 const flagKey = (flag: { modelId: string; kind: string }): string => `${flag.modelId} ${flag.kind}`;
 
+const samePrice = (a: PriceFlag['proposed'], b: PriceFlag['proposed']): boolean =>
+  a.inputPerMTok === b.inputPerMTok && a.outputPerMTok === b.outputPerMTok;
+
 /**
- * The flags that earlier runs have not already counted. With no usable earlier run, all of them.
+ * The flags that are new since the last full run. With no usable earlier run, all of them. A flag
+ * that clears and later returns is counted again.
  *
  * - A full run compares model, kind and proposed price with the baseline. A changed `current`,
  *   `sources` or `detail` is not new: it restates the same proposal.
+ * - A model the baseline did not flag, but a run without a pricing page has since, is compared by
+ *   proposed price with the run that counted it. The kind is ignored, since an outage can change it.
  * - A run without a pricing page compares by model only. A price that changed on a flagged model
- *   is left to the first full run, whose baseline still holds the old price.
+ *   is left to the next full run.
  * - An incomplete run counts nothing; the next full one compares against the same baseline.
  */
 export function newPriceFlags(flags: readonly PriceFlag[], run: RunCoverage, history: PriceFlagHistory): PriceFlag[] {
@@ -81,10 +87,10 @@ export function newPriceFlags(flags: readonly PriceFlag[], run: RunCoverage, his
   if (coverage === 'none') return [];
 
   const inBaseline = flaggedModels(baseline ? [baseline] : []);
-  const inPagelessSince = flaggedModels(pagelessSince);
   const inPagelessBefore = flaggedModels(pagelessBefore);
 
   if (coverage === 'models') {
+    const inPagelessSince = flaggedModels(pagelessSince);
     // pagelessBefore too, or a page that keeps failing would count the same models at every outage.
     return flags.filter(
       ({ modelId }) => !inBaseline.has(modelId) && !inPagelessSince.has(modelId) && !inPagelessBefore.has(modelId)
@@ -95,11 +101,15 @@ export function newPriceFlags(flags: readonly PriceFlag[], run: RunCoverage, his
   const truncated = baseline !== undefined && isTruncated(baseline);
   return flags.filter(flag => {
     const before = known.get(flagKey(flag));
-    if (before) {
-      return before.inputPerMTok !== flag.proposed.inputPerMTok || before.outputPerMTok !== flag.proposed.outputPerMTok;
-    }
+    if (before) return !samePrice(before, flag.proposed);
     if (inBaseline.has(flag.modelId)) return !truncated;
-    // Counted by a pageless run since the baseline, unless that run left it out as seen in an earlier outage.
-    return !inPagelessSince.has(flag.modelId) || inPagelessBefore.has(flag.modelId);
+    // Pageless runs leave out a model seen in an earlier outage, so none of them has counted it.
+    if (inPagelessBefore.has(flag.modelId)) return true;
+    // Newest first, so the last match is the run that counted the model.
+    const countedBy = pagelessSince.findLast(earlier => flaggedModels([earlier]).has(flag.modelId));
+    if (!countedBy) return true;
+    const counted = (countedBy.priceFlags ?? []).filter(({ modelId }) => modelId === flag.modelId);
+    // None stored means the model is past the cap, known by id alone.
+    return counted.length > 0 && !counted.some(({ proposed }) => samePrice(proposed, flag.proposed));
   });
 }

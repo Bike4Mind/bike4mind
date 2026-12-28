@@ -499,7 +499,7 @@ export interface ModelDiscoveryMetrics {
   PriceRowsAppended: number;
   /** Counted in both modes: a flag is a work item whether or not writes are on. */
   PriceFlagged: number;
-  /** Flags that earlier runs on this host have not counted; drives an alarm. Rules in newPriceFlags.ts. */
+  /** Flags new since the last complete run on this host; drives an alarm. Rules in newPriceFlags.ts. */
   NewPriceFlags: number;
   CatalogRowsRejected: number;
   /** Parsers whose row count moved past the tolerance; their docs signals were dropped. */

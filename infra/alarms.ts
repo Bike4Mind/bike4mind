@@ -1106,9 +1106,10 @@ if (isMonitoredStage) {
   /**
    * Alarm: New price flag
    *
-   * NewPriceFlags counts the flags earlier runs have not already counted, so a
-   * standing flag alarms once. Discovery runs every 6h; the 1h period returns the
-   * alarm to OK between runs, so each run with a new flag sends its own message.
+   * NewPriceFlags counts the flags that are new since the last complete run, so a
+   * standing flag alarms once, and again only if its price moves or it clears and
+   * returns. Discovery runs every 6h; the 1h period returns the alarm to OK between
+   * runs, so each run with a new flag sends its own message.
    *
    * Notify, not page (sec 10): a flagged price was NOT applied, so the risk is
    * a stale price rather than a wrong charge. Every entry has to be explainable
@@ -1117,7 +1118,7 @@ if (isMonitoredStage) {
   new aws.cloudwatch.MetricAlarm('modelDiscoveryPriceFlagged', {
     name: `${$app.name}-${$app.stage}-model-discovery-price-flagged`,
     alarmDescription:
-      'Model discovery flagged a price that earlier runs had not. The price in force is unchanged. ' +
+      'Model discovery raised a price flag that is new since the last complete run. The price in force is unchanged. ' +
       'Review the price flags on the latest run under Admin > Models > Discovery.',
     comparisonOperator: 'GreaterThanThreshold',
     evaluationPeriods: 1,

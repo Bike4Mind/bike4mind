@@ -249,6 +249,7 @@ describe('openai source pricing', () => {
       const result = await createOpenAiSource().fetch(makeContext());
       expect(result.ok).toBe(true);
       expect(pricedBy(result, 'gpt-5.6-luna')).toBeUndefined();
+      expect(result.ok && result.parserRows).toBeUndefined();
     } finally {
       restore();
     }
@@ -267,6 +268,7 @@ describe('openai source pricing', () => {
       const result = await createOpenAiSource().fetch(makeContext());
       expect(result.ok).toBe(true);
       expect(pricedBy(result, 'gpt-5.6-luna')).toBeUndefined();
+      expect(result.ok && result.parserRows).toBeUndefined();
     } finally {
       restore();
     }
@@ -295,9 +297,10 @@ describe('openai source pricing', () => {
     });
     const restore = stubFetch(route);
     try {
-      await createOpenAiSource().fetch(makeContext());
+      const result = await createOpenAiSource().fetch(makeContext());
       const modelPages = seen.filter(url => url !== OPENAI_MODELS_URL && url !== OPENAI_PRICING_URL);
       expect(modelPages).toHaveLength(OPENAI_MAX_MODEL_DOC_FETCHES);
+      expect(result.ok && result.parserRows).toBeUndefined();
     } finally {
       restore();
     }
@@ -310,6 +313,7 @@ describe('openai source pricing', () => {
       const result = await createOpenAiSource().fetch(makeContext({ deadlineAt: new Date(Date.now() - 1) }));
       expect(seen).toEqual([OPENAI_MODELS_URL, OPENAI_PRICING_URL]);
       expect(pricedBy(result, 'gpt-5.6-luna')).toBeUndefined();
+      expect(result.ok && result.parserRows).toBeUndefined();
     } finally {
       restore();
     }
@@ -320,6 +324,21 @@ describe('openai source pricing', () => {
     const restore = stubFetch(route);
     try {
       const result = await createOpenAiSource().fetch(makeContext());
+      expect(result.ok && result.parserRows).toEqual({ pricing: expect.any(Number) });
+    } finally {
+      restore();
+    }
+  });
+
+  it('still reports the row count when a model page loads but states no breakpoint', async () => {
+    const { route } = routes({
+      list: listing(['gpt-5.6-luna']),
+      modelPages: { 'gpt-5.6-luna': { raw: 'Model ID: `gpt-5.6-luna`' } },
+    });
+    const restore = stubFetch(route);
+    try {
+      const result = await createOpenAiSource().fetch(makeContext());
+      expect(pricedBy(result, 'gpt-5.6-luna')).toBeUndefined();
       expect(result.ok && result.parserRows).toEqual({ pricing: expect.any(Number) });
     } finally {
       restore();

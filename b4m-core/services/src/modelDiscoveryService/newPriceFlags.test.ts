@@ -106,4 +106,28 @@ describe('newPriceFlags', () => {
     const overlap = flag({ modelId: 'operator-model' });
     expect(newAgainst([overlap], run({ changes: { flagged: ['gpt-6', 'operator-model'] } }))).toEqual([overlap]);
   });
+
+  describe('around a lost pricing page', () => {
+    const sources = [{ name: 'openai', ok: true, durationMs: 1 }];
+    const overlap = flag({ modelId: 'operator-model' });
+    const overlapped = { changes: { flagged: ['gpt-6', 'operator-model'] } };
+
+    it('ignores operator overlaps in the baseline when this run lost the page', () => {
+      const history = { baseline: run(overlapped), pagelessSince: [], pagelessBefore: [] };
+      expect(newPriceFlags([flag(), overlap], { status: 'ok', sources }, history)).toEqual([overlap]);
+    });
+
+    it('ignores operator overlaps in the runs that lost the page', () => {
+      const history = { pagelessSince: [run({ sources, ...overlapped })], pagelessBefore: [] };
+      expect(newPriceFlags([flag(), overlap], { status: 'ok' }, history)).toEqual([overlap]);
+      expect(newPriceFlags([flag(), overlap], { status: 'ok', sources }, history)).toEqual([overlap]);
+    });
+
+    it('knows a model by id alone when the list of the run that counted it was cut', () => {
+      const cut = run({ sources, detailTotals: { priceFlags: 201 }, changes: { flagged: ['gpt-6', 'past-the-cap'] } });
+      const history = { pagelessSince: [cut], pagelessBefore: [] };
+      const moved = flag({ proposed: { inputPerMTok: 3, outputPerMTok: 8 } });
+      expect(newPriceFlags([moved, flag({ modelId: 'past-the-cap' })], { status: 'ok' }, history)).toEqual([moved]);
+    });
+  });
 });
