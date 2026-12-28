@@ -1528,6 +1528,24 @@ describe('ShadowDetectionsTab', () => {
         expect(within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-spend-spending-now`)).toBeTruthy();
       });
 
+      it('says spending is unknown on unreviewed rows and in the dialog when the read failed', async () => {
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            data: [burst, { ...burst, id: SPEND_ID, verdict: 'confirmed_abuse' }],
+            spendingNow: null,
+          })
+        );
+        renderTab();
+
+        expect(screen.getByTestId(`${spendLine}-spending-now`)).toHaveTextContent('Spending unknown');
+        expect(screen.queryByTestId(`shadow-detection-account-${SPEND_ID}-${ACTOR}-spend-spending-now`)).toBeNull();
+        const dialog = await openDialog();
+        expect(
+          within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-spend-spending-now`)
+        ).toHaveTextContent('Spending unknown');
+      });
+
       it('shows no spending marker on a reviewed row', () => {
         m.useShadowDetections.mockReturnValue(
           queryResult({
@@ -2050,6 +2068,23 @@ describe('ShadowDetectionsTab', () => {
       fireEvent.mouseOver(screen.getByTestId(`shadow-detection-group-account-${ACTOR}-spend-spending-now`));
       expect((await screen.findByRole('tooltip')).textContent).toBe(
         'This account used 1,623 credits after its first unreviewed detection. An organization paid for all of it.'
+      );
+    });
+
+    it('says an account header total may be higher when the list was cut', async () => {
+      m.useShadowDetections.mockReturnValue(
+        queryResult({
+          ...triageList(),
+          truncated: true,
+          spendingNow: [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 40, organizationCredits: 0 }],
+        })
+      );
+      renderTab();
+      fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
+
+      fireEvent.mouseOver(screen.getByTestId(`shadow-detection-group-account-${ACTOR}-spend-spending-now`));
+      expect((await screen.findByRole('tooltip')).textContent).toBe(
+        'This account used 40 credits after its first unreviewed detection. The total may be higher: some detections may be hidden by the filters or the list limit.'
       );
     });
 

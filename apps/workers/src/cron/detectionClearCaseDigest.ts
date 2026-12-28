@@ -1,7 +1,7 @@
 /**
  * Posts the daily digest of ungraded likely_abuse detections, the count of accounts still active in
- * confirmed abuse cases, and the accounts on unreviewed detections charged credits since detection in the
- * window, to the security Slack webhook
+ * confirmed abuse cases, and the accounts on unreviewed detections whose usage was charged since
+ * detection in the window, to the security Slack webhook
  * (AdminSettings SlackSecurityAlertsWebhookUrl; unset turns it off). The message is built by
  * packages/server-utils/src/security/detectionCaseBrief/clearCaseDigest.ts from the same case briefs
  * the Detections page shows. A failed post, or briefs built without all of their evidence (which can

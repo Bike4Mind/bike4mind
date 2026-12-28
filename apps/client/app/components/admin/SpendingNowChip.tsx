@@ -25,14 +25,15 @@ const organizationText = ({ credits, organizationCredits }: SpentSinceDetection)
     : ` An organization paid ${creditsText(organizationCredits)} of that.`;
 };
 
-/** For one account on one detection. */
-export const rowSpending = (spent: SpentSinceDetection | undefined): SpendingNow | undefined =>
-  spent && spent.credits > 0
-    ? {
-        status: 'spending',
-        explanation: `This account used ${creditsText(spent.credits)} after this detection.${organizationText(spent)}`,
-      }
-    : undefined;
+/** For one account on one unreviewed detection; null when its spend could not be read. */
+export const rowSpending = (spent: SpentSinceDetection | null | undefined): SpendingNow | undefined => {
+  if (spent === null) return { status: 'unknown' };
+  if (!spent || spent.credits <= 0) return undefined;
+  return {
+    status: 'spending',
+    explanation: `This account used ${creditsText(spent.credits)} after this detection.${organizationText(spent)}`,
+  };
+};
 
 /**
  * The accounts named by an unreviewed row. Every window runs until now, so the largest amount is the one
@@ -68,7 +69,10 @@ export const accountHeaderSpending = (
   };
 };
 
-/** For a case header: how many of the case's accounts are spending, each counted once. */
+/**
+ * For a case header: how many of the case's linked accounts are spending, each counted once. Accounts
+ * listed under "Not in this case" are not counted; their own rows show the chip.
+ */
 export const caseSpending = (
   accounts: DetectionCase<ShadowDetectionRow>['accounts'],
   spending: AccountSpending,
@@ -101,7 +105,7 @@ export const SpendingNowChip: React.FC<{ spending: SpendingNow; testId: string }
       title={isUnknown ? 'Usage since detection could not be read.' : spending.explanation}
       sx={{ maxWidth: '20rem' }}
     >
-      <Box component="span" tabIndex={0} aria-label={label} data-testid={testId}>
+      <Box component="span" tabIndex={0} aria-label={label} sx={{ display: 'inline-flex' }} data-testid={testId}>
         <StatusChip tone={isUnknown ? 'neutral' : 'warn'} dot={!isUnknown} label={label} />
       </Box>
     </Tooltip>

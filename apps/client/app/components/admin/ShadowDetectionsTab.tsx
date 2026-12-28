@@ -237,8 +237,8 @@ export type DetectionContext = {
   caseAccounts: ReadonlyMap<string, DetectionCaseAccountRow>;
   activity: ReadonlyMap<string, DetectionAccountActivityRow>;
   nonApiUsage: ReadonlyMap<string, DetectionNonApiUsageRow>;
-  /** Credits charged since an unreviewed detection, keyed by spendingNowKey. */
-  spendingNow: ReadonlyMap<string, SpentSinceDetection>;
+  /** Credits charged since an unreviewed detection, keyed by spendingNowKey; null when they could not be read. */
+  spendingNow: ReadonlyMap<string, SpentSinceDetection> | null;
   campaignMembers: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
   listTruncated: boolean;
   keepActive: KeepActiveContext;
@@ -248,8 +248,10 @@ const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
 
 const spendingNowKey = (detectionId: string, userId: string) => `${detectionId}:${userId}`;
 
-const spendingOnRow = (row: ShadowDetectionRow, userId: string, context: DetectionContext) =>
-  row.verdict ? undefined : rowSpending(context.spendingNow.get(spendingNowKey(row.id, userId)));
+const spendingOnRow = (row: ShadowDetectionRow, userId: string, context: DetectionContext) => {
+  if (row.verdict) return undefined;
+  return rowSpending(context.spendingNow && context.spendingNow.get(spendingNowKey(row.id, userId)));
+};
 
 /** The one account a row names, or undefined when it names none or several. */
 const soleAccount = (row: ShadowDetectionRow): string | undefined => {
@@ -1704,7 +1706,9 @@ export const ShadowDetectionsTab: React.FC = () => {
       caseAccounts: new Map((caseAccounts ?? []).map(account => [account.userId, account])),
       activity: new Map((accountActivity ?? []).map(entry => [entry.userId, entry])),
       nonApiUsage: new Map((nonApiUsage ?? []).map(entry => [entry.userId, entry])),
-      spendingNow: new Map((spendingNow ?? []).map(entry => [spendingNowKey(entry.detectionId, entry.userId), entry])),
+      spendingNow: spendingNow
+        ? new Map(spendingNow.map(entry => [spendingNowKey(entry.detectionId, entry.userId), entry]))
+        : null,
       campaignMembers: new Map(campaignNests.map(nest => [nest.campaign.id, nest.members])),
       listTruncated: !!detections.data?.truncated,
       keepActive,

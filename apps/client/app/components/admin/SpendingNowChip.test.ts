@@ -25,6 +25,10 @@ describe('rowSpending', () => {
     expect(rowSpending({ credits, organizationCredits })).toEqual({ status: 'spending', explanation });
   });
 
+  it('is unknown when the spend could not be read', () => {
+    expect(rowSpending(null)).toEqual({ status: 'unknown' });
+  });
+
   it('is absent without a charge', () => {
     expect(rowSpending(undefined)).toBeUndefined();
     expect(rowSpending({ credits: 0, organizationCredits: 0 })).toBeUndefined();
@@ -46,6 +50,10 @@ describe('header spending', () => {
       explanation:
         '2 of 3 linked accounts used 105 credits after their first unreviewed detection. An organization paid 30 credits of that.',
     });
+  });
+
+  it('ignores spenders that are not among the linked accounts', () => {
+    expect(caseSpending(accounts('u3'), spending, false)).toBeUndefined();
   });
 
   it('says a case total may be too low when detections may be hidden', () => {
