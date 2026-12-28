@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ShadowDetectionAccount, ShadowDetectionItem } from '@bike4mind/common';
 import type { CaseBriefAccountRow, IUserSpendProfile, LatestUserAuditEntry } from '@bike4mind/database';
 import { userService } from '@bike4mind/services';
-import { loadCaseBriefs, type CaseBriefDeps } from './loadCaseBriefs';
+import { loadCaseBriefs, type CaseBriefDeps, type LargerCaseCandidate } from './loadCaseBriefs';
 
 const NOW = new Date('2026-11-02T00:00:00Z');
 const T0 = new Date('2026-11-01T12:00:00Z');
@@ -62,7 +62,8 @@ function deps(
   spread: Map<string, number> = new Map([[DEVICE_KEY, 1]])
 ) {
   const fake = {
-    loadAccounts: vi.fn(async () => rows),
+    findLargerCases: vi.fn(async (): Promise<LargerCaseCandidate[]> => []),
+    loadAccounts: vi.fn(async (_ids: readonly string[]) => rows),
     spendByUsers: vi.fn(async (): Promise<Record<string, IUserSpendProfile>> =>
       Object.fromEntries(
         Object.entries(spend).map(([id, totalCredits]) => [
@@ -71,7 +72,7 @@ function deps(
         ])
       )
     ),
-    deviceSpread: vi.fn(async () => spread),
+    deviceSpread: vi.fn(async (_devices: userService.DeviceRecord[], _keys: Set<string>) => spread),
     findAdminBlockedDomains: vi.fn(async (): Promise<ReadonlySet<string>> => new Set()),
     latestSuspensions: vi.fn(async (): Promise<ReadonlyMap<string, LatestUserAuditEntry>> => new Map()),
     now: () => NOW,
@@ -455,5 +456,216 @@ describe('loadCaseBriefs', () => {
         expect(briefs[0].brief.conclusion).toBe('needs_review');
       }
     );
+  });
+});
+
+describe('loadCaseBriefs: larger cases', () => {
+  const SERIES = ['maple7f3a9c1e', 'maple1b2d84e6', 'maple91c5f0a7', 'maple3e8b6d2c'];
+  const ROWS = [
+    ...SERIES.map((username, index) =>
+      row(`m${index}`, `person${index}@gmail.com`, index, { username, devices: [], signupIp: `198.51.100.${index}` })
+    ),
+    row('innocent', 'fay.moss@gmail.com', 9, { username: 'fay.moss', devices: [] }),
+    row('friend', 'eli.frost@gmail.com', 10, { username: 'eli.frost', devices: [] }),
+  ];
+  const candidate = (id: string, userIds: string[], over: Partial<LargerCaseCandidate> = {}): LargerCaseCandidate => ({
+    id,
+    userIds,
+    detectedAt: T0,
+    ...over,
+  });
+  const CAMPAIGN = candidate('big', ['m0', 'm1', 'm2', 'm3', 'innocent']);
+
+  const load = async (
+    detections: [string, string[]][],
+    candidates: LargerCaseCandidate[],
+    { includeLargerCases = true, onEvidenceReadError = vi.fn(), fake = deps(ROWS) } = {}
+  ) => {
+    fake.findLargerCases.mockImplementation(async () => candidates);
+    const named = [...new Set(detections.flatMap(([, userIds]) => userIds))];
+    const { briefs, caseAccounts } = await loadCaseBriefs(
+      {
+        items: detections.map(([id, userIds]) => item(id, userIds)),
+        burstPeers: [],
+        accounts: named.map(userId => status(userId)),
+        includeLargerCases,
+        onEvidenceReadError,
+      },
+      fake
+    );
+    return { fake, caseAccounts, headlines: briefs.map(entry => entry.brief.headline), briefs };
+  };
+
+  it('a single account that qualified in a larger case is part of it', async () => {
+    const { briefs, caseAccounts } = await load([['d1', ['m0']]], [CAMPAIGN]);
+
+    expect(briefs[0].brief).toMatchObject({
+      conclusion: 'likely_abuse',
+      headline: 'Part of a 5-account case',
+      recommendedAction: { kind: 'suspend', userIds: ['m0'] },
+    });
+    expect(caseAccounts.map(account => account.userId)).toEqual(['m0']);
+  });
+
+  it('an innocent account in the larger case that did not qualify there is not', async () => {
+    const { briefs } = await load(
+      [
+        ['d1', ['innocent']],
+        ['d2', ['m0', 'innocent']],
+      ],
+      [CAMPAIGN]
+    );
+
+    for (const { brief } of briefs) expect(brief.conclusion).not.toBe('likely_abuse');
+  });
+
+  it('never chains through a case that is itself only part of a larger one', async () => {
+    const inherited = candidate('pair', ['m0', 'm1']);
+    const { briefs } = await load([['d1', ['m0']]], [inherited]);
+    expect(briefs[0].brief.conclusion).toBe('needs_review');
+
+    const linking = candidate('bridge', ['m0', 'm1', 'friend']);
+    const viaBridge = await load([['d1', ['friend']]], [CAMPAIGN, linking]);
+    expect(viaBridge.briefs[0].brief.conclusion).toBe('needs_review');
+  });
+
+  it('does not lean on itself', async () => {
+    const { headlines } = await load([['big', CAMPAIGN.userIds]], [CAMPAIGN]);
+    expect(headlines).toEqual(['4 usernames follow the same pattern']);
+  });
+
+  it('names the case with the most accounts', async () => {
+    const smaller = candidate('small', ['m0', 'm1', 'm2'], { detectedAt: NOW });
+    const { headlines } = await load([['d1', ['m0']]], [smaller, CAMPAIGN]);
+    expect(headlines).toEqual(['Part of a 5-account case']);
+  });
+
+  it('adds one read however many detections are listed, over the last 30 days', async () => {
+    const { fake } = await load(
+      [
+        ['d1', ['m0']],
+        ['d2', ['m1']],
+        ['d3', ['innocent']],
+      ],
+      [CAMPAIGN, candidate('other', ['m1', 'friend'])]
+    );
+
+    expect(fake.findLargerCases).toHaveBeenCalledTimes(1);
+    expect(fake.findLargerCases).toHaveBeenCalledWith(['m0', 'm1', 'innocent'], new Date('2026-10-03T00:00:00Z'));
+    expect(fake.loadAccounts.mock.calls).toEqual([[['m0', 'm1', 'innocent']], [['m2', 'm3', 'friend']]]);
+    expect(fake.spendByUsers).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the briefs of the page when the other accounts of a larger case cannot be read', async () => {
+    const fake = deps(ROWS);
+    const failure = new Error('timed out');
+    fake.loadAccounts.mockImplementation(async (ids: readonly string[]) => {
+      if (ids.includes('m3')) throw failure;
+      return ROWS;
+    });
+    const onEvidenceReadError = vi.fn();
+    const { briefs } = await load([['d1', ['m0']]], [CAMPAIGN], { fake, onEvidenceReadError });
+
+    expect(onEvidenceReadError).toHaveBeenCalledWith('largerCases', failure);
+    expect(briefs.map(entry => entry.brief.conclusion)).toEqual(['needs_review']);
+  });
+
+  it.each([
+    ['common', COMMON_NETWORKS, 'needs_review'],
+    ['uncommon', 1, 'likely_abuse'],
+  ])('judges a device only the larger case shares by its spread (%s)', async (_label, networks, conclusion) => {
+    const rows = ['x', 'y', 'z'].map((id, index) => row(id, `${id}@gmail.com`, index, { username: `${id}.stone` }));
+    const fake = deps(rows, {}, new Map([[DEVICE_KEY, networks]]));
+    const { briefs } = await load([['d1', ['x']]], [candidate('lab', ['x', 'y', 'z'])], { fake });
+
+    expect(fake.deviceSpread).toHaveBeenCalledWith(expect.anything(), new Set([DEVICE_KEY]));
+    expect(briefs[0].brief.conclusion).toBe(conclusion);
+  });
+
+  describe('evidence only the larger case needs', () => {
+    const OTHER_DEVICE = { ...DEVICE, userAgent: 'Mozilla/5.0 (Linux; Android 16) Mobile' };
+    const OTHER_KEY = userService.deviceKey(OTHER_DEVICE)!;
+    const failure = new Error('timed out');
+    const lab = candidate('lab', ['u1', 'x', 'y', 'z']);
+    const others = ['x', 'y', 'z'].map((id, index) =>
+      row(id, `${id}@held.example`, index, { devices: [OTHER_DEVICE], suspension: { category: null } })
+    );
+    const readRows = (fake: ReturnType<typeof deps>) =>
+      fake.loadAccounts.mockImplementation(async ids => [...FARM_ROWS, ...others].filter(r => ids.includes(r.userId)));
+
+    it('measures its devices apart, so a failure there keeps the links of the page', async () => {
+      const fake = deps([]);
+      readRows(fake);
+      fake.deviceSpread.mockImplementation(async (_devices, keys) => {
+        if (keys.has(OTHER_KEY)) throw failure;
+        return new Map([[DEVICE_KEY, 1]]);
+      });
+      const onEvidenceReadError = vi.fn();
+
+      const { briefs } = await load([['d1', ['u1', 'u2']]], [lab], { fake, onEvidenceReadError });
+
+      expect(fake.deviceSpread.mock.calls.map(([, keys]) => [...keys])).toEqual([[DEVICE_KEY], [OTHER_KEY]]);
+      expect(onEvidenceReadError).toHaveBeenCalledExactlyOnceWith('largerCases', failure);
+      expect(briefs[0].brief.headline).toContain('2 accounts on one device');
+    });
+
+    it.each(['findAdminBlockedDomains', 'latestSuspensions'] as const)(
+      'reports a failed %s for its accounts as larger cases, not as evidence of the page',
+      async failing => {
+        const fake = deps([]);
+        readRows(fake);
+        fake[failing].mockRejectedValue(failure);
+        const onEvidenceReadError = vi.fn();
+
+        await load([['d1', ['u1', 'u2']]], [lab], { fake, onEvidenceReadError });
+
+        expect(onEvidenceReadError).toHaveBeenCalledExactlyOnceWith('largerCases', failure);
+      }
+    );
+
+    it('reads the accounts of the page without waiting for the lookup', async () => {
+      const fake = deps(ROWS);
+      void loadCaseBriefs(
+        {
+          items: [item('d1', ['m0'])],
+          burstPeers: [],
+          accounts: [status('m0')],
+          includeLargerCases: true,
+          onEvidenceReadError: vi.fn(),
+        },
+        { ...fake, findLargerCases: () => new Promise<LargerCaseCandidate[]>(() => {}) }
+      );
+
+      expect(fake.loadAccounts).toHaveBeenCalledExactlyOnceWith(['m0']);
+      expect(fake.spendByUsers).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('reads nothing extra unless asked', async () => {
+    const { fake, briefs } = await load([['d1', ['m0']]], [CAMPAIGN], { includeLargerCases: false });
+
+    expect(fake.findLargerCases).not.toHaveBeenCalled();
+    expect(briefs[0].brief.conclusion).toBe('needs_review');
+  });
+
+  it('reports a failed read and withholds the conclusion', async () => {
+    const fake = deps(ROWS);
+    const failure = new Error('timed out');
+    const onEvidenceReadError = vi.fn();
+    const rejecting = { ...fake, findLargerCases: vi.fn(async () => Promise.reject(failure)) };
+
+    const { briefs } = await loadCaseBriefs(
+      {
+        items: [item('d1', ['m0'])],
+        burstPeers: [],
+        accounts: [status('m0')],
+        includeLargerCases: true,
+        onEvidenceReadError,
+      },
+      rejecting
+    );
+
+    expect(onEvidenceReadError).toHaveBeenCalledWith('largerCases', failure);
+    expect(briefs[0].brief.conclusion).toBe('needs_review');
   });
 });

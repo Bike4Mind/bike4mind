@@ -273,6 +273,7 @@ describe('GET /api/admin/shadow-detections', () => {
       burstPeers,
       accounts,
       includeUsage: true,
+      includeLargerCases: true,
       onEvidenceReadError: expect.any(Function),
     });
     const { onEvidenceReadError } = h.loadCaseBriefs.mock.calls[0][0] as {

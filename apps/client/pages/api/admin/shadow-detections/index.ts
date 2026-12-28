@@ -101,6 +101,7 @@ const handler = adminApi({
         burstPeers,
         accounts,
         includeUsage: true,
+        includeLargerCases: true,
         onEvidenceReadError: (read, error) =>
           req.logger.warn('Detection case brief evidence could not be read; shown without it', {
             read,

@@ -48,9 +48,10 @@ vi.mock('../utils/dlqRegistry', () => ({
   getDlqUrl: (label: string) => `https://sqs.test/${label}`,
 }));
 vi.mock('../utils/sqs', () => ({ getQueueAttributes: m.getQueueAttributes }));
-vi.mock('../security/detectionCaseBrief/unreviewedCaseBriefs', () => ({
+vi.mock('../security/detectionCaseBrief/loadCaseBriefs', () => ({ loadCaseBriefs: vi.fn() }));
+vi.mock('../security/detectionCaseBrief/unreviewedCaseBriefs', async importOriginal => ({
+  ...(await importOriginal<object>()),
   loadUnreviewedCaseBriefs: m.loadUnreviewedCaseBriefs,
-  isLikelyAbuse: ({ brief }: { brief: { conclusion: string } }) => brief.conclusion === 'likely_abuse',
 }));
 
 import {
@@ -312,7 +313,7 @@ describe('dead letters count', () => {
 
 describe('likelyAbuseDetections count', () => {
   const moderator = { id: 'r', isAdmin: false, adminPermissions: ['users:moderate'] };
-  const brief = (conclusion: string) => ({ brief: { conclusion } });
+  const brief = (conclusion: string, reasons: { key: string }[] = []) => ({ brief: { conclusion, reasons } });
   const briefs = (cases: unknown[], evidenceReadFailed = false) => ({
     cases,
     accounts: new Map(),
@@ -329,6 +330,14 @@ describe('likelyAbuseDetections count', () => {
 
     expect(counts.likelyAbuseDetections).toBe(2);
     expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledWith(expect.not.objectContaining({ since: expect.anything() }));
+  });
+
+  it('leaves out a detection that is only part of a larger case', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(
+      briefs([brief('likely_abuse'), brief('likely_abuse', [{ key: 'part_of_larger_case' }])])
+    );
+
+    expect((await computeAdminActionCounts(moderator, 'r', NOW)).likelyAbuseDetections).toBe(1);
   });
 
   it('adds the accounts still active in confirmed cases, each once', async () => {

@@ -182,6 +182,7 @@ const ACCOUNT_LINK_DETECTORS: ShadowDetector[] = [
 
 /** Under the sidebar badge's own build timeout (packages/server-utils/src/admin/actionCounts.ts). */
 const STILL_ACTIVE_MAX_TIME_MS = 5_000;
+const MULTI_ACCOUNT_CASES_MAX_TIME_MS = 5_000;
 
 // Matches the automation grader time budget (apps/workers/src/security/shadowDetectionAutoGrade.ts).
 const FLAGGED_BY_OTHERS_MAX_TIME_MS = 20_000;
@@ -690,6 +691,41 @@ class ShadowDetectionRepository {
       detector: doc.detector,
       userIds: doc.userIds,
       detectedAt: doc.detectedAt,
+    }));
+  }
+
+  /**
+   * Detections recorded since `since` that name two or more accounts, at least one of them in `userIds`,
+   * newest first: the cases a smaller detection about those accounts may be part of. One read however
+   * many accounts are asked about. A detection graded legitimate is left out, since an admin cleared it.
+   */
+  async findMultiAccountCases(
+    userIds: readonly string[],
+    query: { since: Date; limit: number }
+  ): Promise<
+    (Pick<ShadowDetectionItem, 'id' | 'userIds' | 'detectedAt'> & Partial<Pick<AccountCampaignGroup, 'links'>>)[]
+  > {
+    if (userIds.length === 0) return [];
+    const docs = await ShadowDetectionModel.find({
+      userIds: { $in: [...userIds] },
+      'userIds.1': { $exists: true },
+      detectedAt: { $gte: query.since },
+      verdict: { $nin: ['legitimate_human', 'legitimate_automation'] },
+    })
+      .select('userIds detectedAt group.links')
+      .sort({ detectedAt: -1, _id: -1 })
+      .limit(query.limit)
+      .maxTimeMS(MULTI_ACCOUNT_CASES_MAX_TIME_MS)
+      .lean<
+        (Pick<LeanShadowDetection, '_id' | 'userIds' | 'detectedAt'> & {
+          group?: Pick<AccountCampaignGroup, 'links'> | null;
+        })[]
+      >();
+    return docs.map(doc => ({
+      id: doc._id.toString(),
+      userIds: doc.userIds,
+      detectedAt: doc.detectedAt,
+      links: doc.group?.links,
     }));
   }
 
