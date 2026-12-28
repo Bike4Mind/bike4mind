@@ -11,6 +11,10 @@ export const FIELD_TOOLTIPS = {
     'Average credits consumed per day over your recent activity. Use this to estimate how long your balance will last.',
   temperature: 'Controls randomness: lower values are more deterministic, higher values are more creative.',
   fixedTemperature: 'This model only supports temperature 1.0.',
+  defaultSampling:
+    "This model uses its default sampling, so temperature doesn't apply. Your setting is kept for models that use it.",
+  defaultSamplingWithTopP:
+    "This model uses its default sampling, so temperature and Top P don't apply. Your settings are kept for models that use them.",
   maxTokensOutput:
     'Maximum tokens the model can generate in a single response. Higher values allow longer answers but cost more credits.',
   responseHistory: 'How many recent messages from this conversation are sent back to the model as context.',

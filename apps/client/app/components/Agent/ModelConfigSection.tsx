@@ -5,6 +5,9 @@ import type { ModelBackend } from '@bike4mind/common';
 import { FormState } from '../../types/agentForm';
 import { useAccessibleModels } from '../../hooks/useAccessibleModels';
 import { backendLabel } from '../../utils/agentOpsModels';
+import { usesDefaultSampling } from '../../utils/samplingParams';
+import FieldTooltip from '../help/FieldTooltip';
+import { FIELD_TOOLTIPS } from '../help/fieldTooltips';
 
 interface ModelConfigSectionProps {
   formState: FormState;
@@ -24,6 +27,10 @@ const ModelConfigSection: React.FC<ModelConfigSectionProps> = ({
   readOnly = false,
 }) => {
   const { accessibleTextModels, accessibleImageModels } = useAccessibleModels();
+
+  const isDefaultSampling = usesDefaultSampling(
+    accessibleTextModels.find(model => model.id === formState.preferredModel)
+  );
 
   // Group models by backend for the dropdown
   const groupedModels = accessibleTextModels.reduce(
@@ -105,7 +112,16 @@ const ModelConfigSection: React.FC<ModelConfigSectionProps> = ({
 
         {/* Temperature Input */}
         <FormControl size="sm">
-          <FormLabel sx={{ fontWeight: 400, color: 'text.primary50' }}>Temperature</FormLabel>
+          <FormLabel sx={{ fontWeight: 400, color: 'text.primary50' }}>
+            Temperature
+            {isDefaultSampling && (
+              <FieldTooltip
+                ariaLabel="Help: Temperature"
+                content={FIELD_TOOLTIPS.defaultSampling}
+                data-testid="model-config-temperature-tooltip"
+              />
+            )}
+          </FormLabel>
           <Input
             size="sm"
             type="number"
@@ -123,7 +139,9 @@ const ModelConfigSection: React.FC<ModelConfigSectionProps> = ({
                 step: 0.1,
               },
             }}
-            value={formState.temperature}
+            value={isDefaultSampling ? '' : formState.temperature}
+            placeholder={isDefaultSampling ? 'Default' : undefined}
+            disabled={isDefaultSampling}
             onChange={e => {
               const val = parseFloat(e.target.value);
               if (!isNaN(val) && val >= 0 && val <= 2) {

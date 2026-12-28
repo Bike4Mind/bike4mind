@@ -382,6 +382,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
    * is the same statement in record form.
    */
   private omitsSamplingParams(model: string): boolean {
+    if (this.modelRecordFor(model)?.acceptsSamplingParams === false) return true;
     if (NO_TEMPERATURE_MODELS.has(model)) return true;
     const listed = this.getModelInfoList().some(m => m.id === model);
     return !listed && this._dispatch.for(model)?.thinkingStyle === 'adaptive';
@@ -400,6 +401,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Opus 4.1',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 200000,
         max_tokens: 8192,
@@ -426,6 +428,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Sonnet 4.5',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         contextWindow: 200000,
         max_tokens: 64000,
         can_stream: true,
@@ -455,6 +458,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Haiku 4.5',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         contextWindow: 200000,
         max_tokens: 64000,
         can_stream: true,
@@ -477,6 +481,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Opus 4.5',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 200000,
         max_tokens: 64000,
@@ -500,6 +505,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Sonnet 4.6',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
         can_stream: true,
@@ -525,6 +531,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Sonnet 5',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
         can_stream: true,
@@ -551,6 +558,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Sonnet 5.5',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
         can_stream: true,
@@ -579,6 +587,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Opus 4.6',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -602,6 +611,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Opus 4.7',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -626,6 +636,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Opus 4.8',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -650,6 +661,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Fable 5',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -673,6 +685,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Fable 5.1',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -702,6 +715,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Opus 5',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -723,6 +737,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Opus 5.5',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -750,6 +765,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         type: 'text',
         name: 'Claude Haiku 5.5',
         backend: ModelBackend.Bedrock,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -966,13 +982,11 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
       body.tools = this.formatTools(options.tools, options.providerTools);
     }
 
-    // Add temperature if provided (Claude 4.7 Opus does not accept temperature at all)
     if (typeof options.temperature === 'number' && !this.omitsSamplingParams(model)) {
       body.temperature = options.temperature;
     }
 
-    // Add top_p if provided
-    // top_p and temperature together is not supported for claude-4-5-sonnet
+    // Some models take temperature or top_p, not both
     if (
       typeof options.topP === 'number' &&
       !TEMPERATURE_ONLY_MODELS.includes(model as ChatModels) &&

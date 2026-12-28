@@ -100,6 +100,12 @@ describe('buildThinkingParams', () => {
       const result = buildThinkingParams(ChatModels.CLAUDE_4_6_OPUS, legacyModel, 16000, 4096);
       expect(result.temperature).toBe(1);
     });
+
+    it('returns temperature "delete" when the record takes no sampling params', () => {
+      const flagged: ModelInfo = { ...legacyModel, acceptsSamplingParams: false };
+      const result = buildThinkingParams(ChatModels.CLAUDE_4_6_OPUS, flagged, 16000, 4096);
+      expect(result.temperature).toBe('delete');
+    });
   });
 
   describe('adaptive models (thinkingStyle: "adaptive")', () => {

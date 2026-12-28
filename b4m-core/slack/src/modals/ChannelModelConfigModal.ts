@@ -105,6 +105,10 @@ export async function buildChannelModelConfigModal(params: ChannelModelConfigMod
         initial_value: String(temperature),
       }),
     },
+    hint: {
+      type: 'plain_text',
+      text: 'Not used by Claude models.',
+    },
     optional: true,
   });
 

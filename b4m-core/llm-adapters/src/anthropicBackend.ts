@@ -517,6 +517,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Sonnet 4.5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         contextWindow: 200000,
         max_tokens: 16384,
         can_stream: true,
@@ -546,6 +547,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Haiku 4.5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         contextWindow: 200000,
         max_tokens: 64000,
         can_stream: true,
@@ -567,6 +569,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Sonnet 4.6',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
         can_stream: true,
@@ -592,6 +595,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Sonnet 5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
         can_stream: true,
@@ -618,6 +622,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Sonnet 5.5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
         can_stream: true,
@@ -641,6 +646,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Opus 4.6',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -664,6 +670,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Opus 4.7',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -688,6 +695,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Opus 4.8',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -712,6 +720,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Fable 5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -741,6 +750,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Fable 5.1',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -766,6 +776,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Fable 5.2',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -791,6 +802,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Opus 5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -814,6 +826,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Opus 5.5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -837,6 +850,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Haiku 5.5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -920,6 +934,7 @@ export class AnthropicBackend implements ICompletionBackend {
    * form (the two agree on every model in the table today).
    */
   private omitsSamplingParams(model: string): boolean {
+    if (this.modelRecordFor(model)?.acceptsSamplingParams === false) return true;
     if (NO_TEMPERATURE_MODELS.has(model)) return true;
     return this.isCatalogOnly(model) && this._dispatch.for(model)?.thinkingStyle === 'adaptive';
   }
@@ -1271,9 +1286,8 @@ export class AnthropicBackend implements ICompletionBackend {
         // part of the content blocks.
         content: toAnthropicContent(m.content, this.logger),
       })),
-      // Claude 4.7 Opus does not accept temperature at all
       ...(this.omitsSamplingParams(model) ? {} : { temperature: options.temperature }),
-      // top_p and temperature together is not supported for claude-4-5-sonnet and claude-opus-4-1, use temp only
+      // Some models take temperature or top_p, not both
       ...(TEMPERATURE_ONLY_MODELS.includes(model as ChatModels) || this.omitsSamplingParams(model)
         ? {}
         : { top_p: options.topP }),

@@ -418,6 +418,8 @@ export const MODEL_INFO_FIELD_GROUP_OF: Record<
   supportsImageVariation: 'modalities',
   supportsSafetyTolerance: 'modalities',
 
+  acceptsSamplingParams: 'sampling',
+
   isSuperseded: 'lifecycle',
   deprecationDate: 'lifecycle',
   replacedBy: 'lifecycle',

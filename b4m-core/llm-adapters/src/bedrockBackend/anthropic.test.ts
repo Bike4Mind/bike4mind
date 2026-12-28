@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ChatModels, type ICacheStrategy } from '@bike4mind/common';
+import { ChatModels, ModelBackend, type ICacheStrategy, type ModelInfo } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import AnthropicBedrockBackend from './anthropic';
 import type { IMessage } from '@bike4mind/common';
@@ -170,6 +170,51 @@ describe('AnthropicBedrockBackend current inference profiles', () => {
     expect(body).not.toHaveProperty('top_p');
     // The Bedrock Anthropic body never carries top_k for any model; native top_k gating is pinned in anthropicBackend.dispatchModel.test.ts
     expect(body).not.toHaveProperty('top_k');
+  });
+
+  it('lists every model as taking no sampling params', async () => {
+    const models = await backend.getModelInfo();
+    expect(models.filter(model => model.acceptsSamplingParams !== false)).toEqual([]);
+  });
+
+  it.each([undefined, { enabled: true, budget_tokens: 2000 }])(
+    'omits sampling parameters for a legacy-thinking model (thinking: %o)',
+    thinking => {
+      const body = JSON.parse(
+        backend.getPayload(ChatModels.CLAUDE_4_5_SONNET_BEDROCK, [{ role: 'user', content: 'Hello' }], {
+          temperature: 0.2,
+          topP: 0.8,
+          topK: 5,
+          thinking,
+        }).body
+      ) as Record<string, unknown>;
+
+      if (thinking) expect(body.thinking).toMatchObject({ type: 'enabled' });
+      expect(body).not.toHaveProperty('temperature');
+      expect(body).not.toHaveProperty('top_p');
+      expect(body).not.toHaveProperty('top_k');
+    }
+  );
+
+  it('keeps sampling parameters for a catalog-only model that does not opt out', () => {
+    const catalogBackend = new AnthropicBedrockBackend();
+    catalogBackend.setDispatchModel({
+      id: 'anthropic.claude-sonnet-9' as ModelInfo['id'],
+      type: 'text',
+      name: 'Claude Sonnet 9',
+      backend: ModelBackend.Bedrock,
+      contextWindow: 200_000,
+      max_tokens: 64_000,
+      supportsImageVariation: false,
+      pricing: {},
+    });
+    const body = JSON.parse(
+      catalogBackend.getPayload('anthropic.claude-sonnet-9', [{ role: 'user', content: 'Hello' }], {
+        temperature: 0.2,
+      }).body
+    ) as Record<string, unknown>;
+
+    expect(body.temperature).toBe(0.2);
   });
 
   it.each(profiles)('omits sampling parameters for %s', (id, _input, _output) => {

@@ -451,6 +451,30 @@ describe('ConverseBedrockBackend', () => {
     expect(out.last()).toMatchObject({ inputTokens: 75, outputTokens: 7 });
   });
 
+  it('sends no temperature or topP for a record that takes no sampling params', async () => {
+    const backend = new TestConverseBackend();
+    const id = 'us.anthropic.claude-sonnet-9';
+    backend.setDispatchModel({
+      ...CONVERSE_BEDROCK_MODELS[0],
+      id: id as ModelInfo['id'],
+      acceptsSamplingParams: false,
+    });
+    const { sent } = withMockClient(backend, () => ({
+      output: { message: { content: [{ text: 'ok' }] } },
+      stopReason: 'end_turn',
+      usage: { inputTokens: 1, outputTokens: 1 },
+    }));
+
+    await backend.complete(
+      id,
+      [{ role: 'user', content: 'hi' }],
+      { stream: false, maxTokens: 100, temperature: 0.2, topP: 0.8 },
+      collect().callback
+    );
+
+    expect(sent[0].input.inferenceConfig).toEqual({ maxTokens: 100 });
+  });
+
   it('withholds toolConfig and tool blocks from a model whose record lacks supportsTools', async () => {
     const backend = new TestConverseBackend();
     backend.setDispatchModel({

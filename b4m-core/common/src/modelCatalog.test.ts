@@ -170,6 +170,19 @@ describe('toModelRecord', () => {
     expect(toModelInfo(toModelRecord(info))).toEqual({ ...info, pricing: {}, private: false, disabled: false });
   });
 
+  it('round-trips the sampling opt-out as temperatureMode unsupported', () => {
+    const flagged: ModelInfo = { ...info, acceptsSamplingParams: false };
+    expect(toModelRecord(flagged).temperatureMode).toBe('unsupported');
+    expect(toModelInfo(toModelRecord(flagged)).acceptsSamplingParams).toBe(false);
+  });
+
+  it('leaves the sampling flag absent unless temperatureMode is unsupported', () => {
+    expect(toModelRecord(info)).not.toHaveProperty('temperatureMode');
+    expect(toModelInfo({ ...toModelRecord(info), temperatureMode: 'free' })).not.toHaveProperty(
+      'acceptsSamplingParams'
+    );
+  });
+
   it('does not write a derived cap back as a declared one', () => {
     const derived: ModelInfo = { ...info, max_tokens: DEFAULT_MAX_OUTPUT_TOKENS, maxOutputTokensDerived: true };
     expect(toModelRecord(derived).maxOutputTokens).toBeUndefined();

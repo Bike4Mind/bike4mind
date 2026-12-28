@@ -187,7 +187,9 @@ describe('activity insights provider boundary', () => {
       expect.objectContaining({ messages: [{ role: 'user', content: 'system\n\nuser' }], max_tokens: 500 }),
       { signal: expect.any(AbortSignal) }
     );
+    expect(h.anthropic.mock.calls[0][0]).not.toHaveProperty('temperature');
     expect(h.bedrockConfig).toHaveBeenCalledWith(expect.objectContaining({ maxAttempts: 1 }));
+    expect(JSON.parse(h.bedrock.mock.calls[0][0].input.body)).not.toHaveProperty('temperature');
     expect(h.bedrock).toHaveBeenCalledWith(
       expect.objectContaining({
         input: expect.objectContaining({ modelId: 'anthropic.test-model', body: expect.any(String) }),

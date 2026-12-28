@@ -288,8 +288,10 @@ export class ConverseBedrockBackend extends BaseBedrockBackend {
     const inferenceConfig: WireRequest['inferenceConfig'] = {
       maxTokens: this.getEffectiveMaxOutputTokens(options, model),
     };
-    if (typeof options.temperature === 'number') inferenceConfig.temperature = options.temperature;
-    if (typeof options.topP === 'number') inferenceConfig.topP = options.topP;
+    // A catalog row's adapterFamily can route a model that takes no sampling params (Claude) here
+    const acceptsSampling = record?.acceptsSamplingParams !== false;
+    if (acceptsSampling && typeof options.temperature === 'number') inferenceConfig.temperature = options.temperature;
+    if (acceptsSampling && typeof options.topP === 'number') inferenceConfig.topP = options.topP;
     if (Array.isArray(options.stop) && options.stop.length > 0) inferenceConfig.stopSequences = options.stop;
 
     const request: WireRequest = {
