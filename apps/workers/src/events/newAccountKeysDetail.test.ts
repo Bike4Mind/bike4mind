@@ -43,7 +43,7 @@ const account = (overrides: Partial<NewKeyAccount> = {}): NewKeyAccount => {
     userId,
     keys: 1,
     username: 'plainname',
-    email: 'plainname@gmail.com',
+    email: 'mailbox@gmail.com',
     createdAt: new Date('2026-01-02T02:20:00Z'),
     suspended: false,
     inRiskReview: false,
@@ -167,6 +167,16 @@ describe('formatNewAccountKeys', () => {
     expect(shown.length).toBeGreaterThan(0);
     for (const line of shown) expect(line.endsWith('|admin>')).toBe(true);
     expect(text).toContain(`and ${30 - shown.length} more accounts`);
+  });
+
+  it.each([
+    ['jane.doe', 'jane.doe@example.org'],
+    ['janedoe', 'Jane.Doe@example.org'],
+    ['jane.doe-a1b2c3', 'jane.doe@example.org'],
+  ])('leaves the domain out of a row when %s would complete the address %s', (username, email) => {
+    const text = formatNewAccountKeys([account({ username, email })], { window, flags: noFlags });
+    expect(text).toContain(`1. \`${username}\` 1 key, 40 min old`);
+    expect(text).not.toContain('example.org');
   });
 
   it('keeps an account holder from adding links, mentions or lines through their name', () => {

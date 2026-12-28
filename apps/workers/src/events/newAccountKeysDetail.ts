@@ -1,7 +1,8 @@
 /**
  * Lists the accounts behind the new-account API key alarm and what they share. The accounts come from the
  * same key filter and clock hour as the metric (../cron/newAccountKeyStages.ts), so the list explains the
- * number the alarm measured. Slack gets usernames, email domains and counts, never an email address or an IP.
+ * number the alarm measured. Slack gets usernames, email domains and counts, never an email address or an IP;
+ * a row leaves the domain out when the username is the rest of the address.
  * Every failure, a slow database included, degrades to a one-line note so the alarm itself still posts.
  */
 import { emailDomainOf } from '@bike4mind/common';
@@ -123,6 +124,19 @@ function accountName({ username, userId }: NewKeyAccount): string {
   return username && visibleText(username) && !username.includes('@') ? chosenText(username) : inlineCode(userId);
 }
 
+const lettersAndDigits = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+/**
+ * Whether the username is the part of the email before the '@', so that showing it beside the domain would
+ * spell out the address. Punctuation is ignored, since signup cleans it out of a derived username, and so is
+ * the `-<6 hex>` suffix createOAuthUser.ts adds to a taken one.
+ */
+function usernameIsMailbox({ username, email }: NewKeyAccount): boolean {
+  if (!username || !email) return false;
+  const mailbox = lettersAndDigits(email.trim().split('@')[0]);
+  return [username, username.replace(/-[0-9a-f]{6}$/i, '')].some(name => lettersAndDigits(name) === mailbox);
+}
+
 /** How many accounts share each signup address, largest first; the address itself is never returned. */
 function sharedNetworkSizes(accounts: readonly NewKeyAccount[]): number[] {
   const byIp = new Map<string, number>();
@@ -178,7 +192,8 @@ function formatAccountLine(
   rank: number,
   options: { window: CensusWindow; flags: AiFlags | null; appUrl?: string }
 ): string {
-  const domain = account.email ? emailDomainOf(account.email.trim().toLowerCase()) : null;
+  const domain =
+    account.email && !usernameIsMailbox(account) ? emailDomainOf(account.email.trim().toLowerCase()) : null;
   const status = account.suspended
     ? ['suspended']
     : [
