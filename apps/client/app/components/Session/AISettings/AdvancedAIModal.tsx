@@ -119,6 +119,7 @@ import { useAdvancedAISettings } from './useAdvancedAISettingsStore';
 import { HEADER_ICON_BUTTON_SX } from './headerIconButtonSx';
 import { TabIntro } from './TabIntro';
 import { isImageModel } from '@client/app/utils/commands';
+import { usesDefaultSampling } from '@client/app/utils/samplingParams';
 import { updateSessionToServer } from '@client/app/utils/sessionsAPICalls';
 import { ImageTemplatePanel } from '../ImageTemplates/ImageTemplatePanel';
 
@@ -667,6 +668,9 @@ const SelectedModelDetails: React.FC<SelectedModelDetailsProps> = ({
   // brand[800] is under 4.5:1 as small text on a dark surface.
   const noteColor = mode === 'dark' ? brand[500] : brand[800];
 
+  const isDefaultSampling = usesDefaultSampling(modelInfo);
+  const isFixedTemperature = FIXED_TEMPERATURE_MODELS.has(model);
+
   // Provider and capability notices, rendered as one stacked block below the description.
   const notices: Array<{ key: string; content: React.ReactNode }> = [
     // Every model gets this line, named for the route that serves it (see ModelDataHandlingNotice).
@@ -1133,23 +1137,29 @@ const SelectedModelDetails: React.FC<SelectedModelDetailsProps> = ({
               opacity: readOnly ? 0.6 : 1,
             }}
           >
-            {/* Temperature - hidden for models that reject the parameter */}
-            {!NO_TEMPERATURE_MODELS.has(model) && (
+            {/* Temperature - disabled for default-sampling models, hidden for others that reject it */}
+            {(isDefaultSampling || !NO_TEMPERATURE_MODELS.has(model)) && (
               <SettingsRow
                 label="Temperature"
                 tooltip={
-                  FIXED_TEMPERATURE_MODELS.has(model) ? FIELD_TOOLTIPS.fixedTemperature : FIELD_TOOLTIPS.temperature
+                  isDefaultSampling
+                    ? FIELD_TOOLTIPS.defaultSampling
+                    : isFixedTemperature
+                      ? FIELD_TOOLTIPS.fixedTemperature
+                      : FIELD_TOOLTIPS.temperature
                 }
               >
                 <Input
+                  data-testid="ai-settings-temperature-input"
                   sx={commonInputStyles(mode || 'light')}
                   size="sm"
                   variant="outlined"
                   color="primary"
                   type="number"
-                  value={FIXED_TEMPERATURE_MODELS.has(model) ? 1.0 : temperature}
+                  value={isDefaultSampling ? '' : isFixedTemperature ? 1.0 : temperature}
+                  placeholder={isDefaultSampling ? 'Default' : undefined}
                   onChange={handleTemperatureChange}
-                  disabled={FIXED_TEMPERATURE_MODELS.has(model)}
+                  disabled={isDefaultSampling || isFixedTemperature}
                   slotProps={{
                     input: {
                       min: 0,

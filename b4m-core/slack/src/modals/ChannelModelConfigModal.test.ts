@@ -29,6 +29,16 @@ const metadata = JSON.stringify({ slackTeamId: 'T12345' });
 
 describe('ChannelModelConfigModal', () => {
   describe('buildChannelModelConfigModal', () => {
+    it('should hint that Claude models do not use temperature', async () => {
+      const modal = await buildChannelModelConfigModal({ slackTeamId: 'T12345' });
+
+      const temperatureBlock = (modal.blocks || []).find(
+        (b: { block_id?: string }) => b.block_id === 'temperature_block'
+      ) as { hint?: { text?: string } };
+
+      expect(temperatureBlock?.hint?.text).toBe('Not used by Claude models.');
+    });
+
     it('should include GitHub owner and repo input blocks', async () => {
       const modal = await buildChannelModelConfigModal({ slackTeamId: 'T12345' });
 

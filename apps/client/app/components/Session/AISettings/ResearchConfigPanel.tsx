@@ -23,6 +23,9 @@ import { useAdminSettings } from '@client/app/contexts/AdminSettingsContext';
 import { sortModelsForPicker } from '@client/app/utils/modelRanking';
 import { dedupeModelsForPicker } from '@client/app/utils/pickerModelDedupe';
 import { resolveRecommendedModelIds } from '@client/app/utils/recommendedModels';
+import FieldTooltip from '@client/app/components/help/FieldTooltip';
+import { FIELD_TOOLTIPS } from '@client/app/components/help/fieldTooltips';
+import { usesDefaultSampling } from '@client/app/utils/samplingParams';
 import ModelSelection from '../ModelSelection';
 
 interface ResearchConfigPanelProps {
@@ -54,15 +57,24 @@ const ParameterField: FC<{
   max: number;
   step: number;
   parse?: (raw: string) => number;
-}> = ({ testId, label, value, onChange, min, max, step, parse = parseFloat }) => (
+  // Set when the selected model ignores the field: shown disabled and empty, with this explanation.
+  defaultSamplingHint?: string;
+}> = ({ testId, label, value, onChange, min, max, step, parse = parseFloat, defaultSamplingHint }) => (
   <Box data-testid={testId} sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-    <Typography level="body-xs" sx={{ color: 'text.primary50', fontSize: '14px' }}>
-      {label}
-    </Typography>
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+      <Typography level="body-xs" sx={{ color: 'text.primary50', fontSize: '14px' }}>
+        {label}
+      </Typography>
+      {defaultSamplingHint && (
+        <FieldTooltip ariaLabel={`Help: ${label}`} content={defaultSamplingHint} data-testid={`${testId}-tooltip`} />
+      )}
+    </Box>
     <Input
       size="sm"
       type="number"
-      value={value}
+      value={defaultSamplingHint ? '' : value}
+      placeholder={defaultSamplingHint ? 'Default' : undefined}
+      disabled={!!defaultSamplingHint}
       // Clearing the field yields parseFloat('')/parseInt('') -> NaN; drop it so
       // NaN never lands in config.parameters (and never feeds a controlled input).
       onChange={e => {
@@ -104,10 +116,11 @@ export const ResearchConfigPanel: FC<ResearchConfigPanelProps> = ({ index, confi
   const selectedModel = config ? textModels.find(m => m.id === config.model) : undefined;
   const modelName = selectedModel?.name ?? config?.label ?? config?.model ?? '';
 
-  // Newer Anthropic models (Opus 4.7/4.8, Sonnet 5, Fable 5) reject temperature/
-  // top_p/top_k with a 400 - hide the sampling-parameter inputs for them, matching
-  // the gating in AdvancedAIModal. Max Tokens is supported by every model.
+  // Matches the gating in AdvancedAIModal: default-sampling models show Temperature and Top P
+  // disabled; other NO_TEMPERATURE_MODELS hide them. Max Tokens is supported by every model.
   const supportsSamplingParams = config ? !NO_TEMPERATURE_MODELS.has(config.model) : true;
+  const defaultSamplingHint = usesDefaultSampling(selectedModel) ? FIELD_TOOLTIPS.defaultSamplingWithTopP : undefined;
+  const showsTemperatureAndTopP = supportsSamplingParams || !!defaultSamplingHint;
 
   return (
     <Card
@@ -308,7 +321,7 @@ export const ResearchConfigPanel: FC<ResearchConfigPanelProps> = ({ index, confi
 
                 {/* Parameters */}
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: 1 }}>
-                  {supportsSamplingParams && (
+                  {showsTemperatureAndTopP && (
                     <ParameterField
                       testId="research-param-temperature"
                       label="Temperature"
@@ -317,6 +330,7 @@ export const ResearchConfigPanel: FC<ResearchConfigPanelProps> = ({ index, confi
                       min={0}
                       max={2}
                       step={0.1}
+                      defaultSamplingHint={defaultSamplingHint}
                     />
                   )}
 
@@ -331,30 +345,31 @@ export const ResearchConfigPanel: FC<ResearchConfigPanelProps> = ({ index, confi
                     parse={raw => parseInt(raw, 10)}
                   />
 
-                  {supportsSamplingParams && (
-                    <>
-                      <ParameterField
-                        testId="research-param-top-p"
-                        label="Top P (0-1)"
-                        value={config.parameters.topP ?? 1}
-                        onChange={topP => onUpdate({ parameters: { ...config.parameters, topP } })}
-                        min={0}
-                        max={1}
-                        step={0.1}
-                      />
+                  {showsTemperatureAndTopP && (
+                    <ParameterField
+                      testId="research-param-top-p"
+                      label="Top P (0-1)"
+                      value={config.parameters.topP ?? 1}
+                      onChange={topP => onUpdate({ parameters: { ...config.parameters, topP } })}
+                      min={0}
+                      max={1}
+                      step={0.1}
+                      defaultSamplingHint={defaultSamplingHint}
+                    />
+                  )}
 
-                      <ParameterField
-                        testId="research-param-frequency-penalty"
-                        label="Frequency penalty (-2 to 2)"
-                        value={config.parameters.frequencyPenalty ?? 0}
-                        onChange={frequencyPenalty =>
-                          onUpdate({ parameters: { ...config.parameters, frequencyPenalty } })
-                        }
-                        min={-2}
-                        max={2}
-                        step={0.1}
-                      />
-                    </>
+                  {supportsSamplingParams && (
+                    <ParameterField
+                      testId="research-param-frequency-penalty"
+                      label="Frequency penalty (-2 to 2)"
+                      value={config.parameters.frequencyPenalty ?? 0}
+                      onChange={frequencyPenalty =>
+                        onUpdate({ parameters: { ...config.parameters, frequencyPenalty } })
+                      }
+                      min={-2}
+                      max={2}
+                      step={0.1}
+                    />
                   )}
                 </Box>
               </>

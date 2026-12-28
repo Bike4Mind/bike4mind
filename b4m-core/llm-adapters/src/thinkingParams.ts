@@ -358,8 +358,12 @@ export interface ThinkingResult {
   thinkingConfig: ThinkingConfig;
   /** The max_tokens value to use (ensures headroom beyond thinking budget) */
   maxTokens: number;
-  /** Temperature constraint: set to 1 for legacy thinking, delete for NO_TEMPERATURE_MODELS */
+  /** Temperature constraint: 1 where thinking requires it, delete where the model takes no sampling params */
   temperature: number | 'delete';
+}
+
+function omitsThinkingTemperature(model: string, modelInfo: ModelInfo): boolean {
+  return NO_TEMPERATURE_MODELS.has(model) || modelInfo.acceptsSamplingParams === false;
 }
 
 /**
@@ -381,7 +385,7 @@ export function buildThinkingParams(
   effort: AnthropicEffort = DEFAULT_ANTHROPIC_EFFORT
 ): ThinkingResult {
   const isAdaptive = supportsAnthropicEffort(model, modelInfo);
-  const rejectsTemperature = NO_TEMPERATURE_MODELS.has(model);
+  const rejectsTemperature = omitsThinkingTemperature(model, modelInfo);
 
   if (isAdaptive) {
     // Adaptive models self-manage thinking allocation within max_tokens, and
@@ -607,7 +611,7 @@ export function planReasoningEffort(
   return {
     kind: 'budget',
     thinking: { type: 'enabled', budget_tokens: budgetTokens },
-    temperature: NO_TEMPERATURE_MODELS.has(model) ? 'delete' : 1,
+    temperature: omitsThinkingTemperature(model, modelInfo) ? 'delete' : 1,
   };
 }
 

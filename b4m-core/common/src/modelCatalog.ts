@@ -176,6 +176,7 @@ export function toModelInfo(record: RenderableModelRecord): ModelInfo {
     dispatchProfile: record.dispatchProfile,
     // Absent stays absent too: resolveApiSurface tells "no row said" apart from a stated false.
     ...statedApiSurface(record),
+    ...(record.temperatureMode === 'unsupported' ? { acceptsSamplingParams: false } : {}),
     supportsVision: record.supportsVision,
     supportsTools: record.supportsTools,
     supportsImageVariation: record.supportsImageVariation ?? false,
@@ -367,6 +368,7 @@ export function toModelRecord(info: ModelInfo): RenderableModelRecord {
     adapterFamily: info.adapterFamily,
     dispatchProfile: info.dispatchProfile,
     ...statedApiSurface(info),
+    ...(info.acceptsSamplingParams === false ? { temperatureMode: 'unsupported' as const } : {}),
     supportsVision: info.supportsVision,
     supportsTools: info.supportsTools,
     supportsImageVariation: info.supportsImageVariation,

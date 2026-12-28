@@ -79,7 +79,7 @@ describe('AnthropicBackend reasoningEffort', () => {
     expect(request.max_tokens).toBe(2000);
   });
 
-  it('sends a clamped thinking budget to a legacy model, with temperature 1 and no top_p', async () => {
+  it('sends a clamped thinking budget to a legacy model, with no temperature or top_p', async () => {
     const request = await requestFor(ChatModels.CLAUDE_4_5_SONNET, {
       reasoningEffort: 'high',
       maxTokens: 8192,
@@ -88,8 +88,8 @@ describe('AnthropicBackend reasoningEffort', () => {
     });
 
     expect(request.thinking).toEqual({ type: 'enabled', budget_tokens: 7192 });
-    expect(request.temperature).toBe(1);
-    expect(request.top_p).toBeUndefined();
+    expect(request).not.toHaveProperty('temperature');
+    expect(request).not.toHaveProperty('top_p');
     expect(request.max_tokens).toBe(8192);
   });
 

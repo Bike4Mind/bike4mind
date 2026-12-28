@@ -736,6 +736,11 @@ export type ModelInfo = {
   maxOutputTokensDerived?: boolean;
   can_stream?: boolean;
   /**
+   * False means requests send no temperature/top_p/top_k and the model uses its default
+   * sampling. Absent means they are accepted.
+   */
+  acceptsSamplingParams?: boolean;
+  /**
    * Whether the model supports the thinking feature.
    * This allows the model to perform extended reasoning before responding.
    */
