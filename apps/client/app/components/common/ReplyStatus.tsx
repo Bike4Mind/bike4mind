@@ -16,7 +16,7 @@ const stalledHint = ({ autoRetry, freeRetry }: StalledReply): string =>
   [
     autoRetry && 'We will try again automatically.',
     // With the same-model retry spent, the server moves on to a fallback model.
-    `Retrying now starts this reply over${freeRetry ? ' at no extra charge' : ''}${autoRetry ? '' : ', and may use another model'}.`,
+    `Retrying now starts this reply over${freeRetry ? ' at no extra charge' : ''}${!autoRetry ? ', and may use another model' : ''}.`,
   ]
     .filter(Boolean)
     .join(' ');
