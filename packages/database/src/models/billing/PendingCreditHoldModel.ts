@@ -2,6 +2,9 @@ import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import { CreditHolderType, type CreditHoldRecord } from '@bike4mind/common';
 
+/** featureLabel of a chat turn's hold (packages/server-utils/src/billing/chatCreditHolds.ts). */
+export const CHAT_CREDIT_HOLD_LABEL = 'chat turn';
+
 /**
  * A request's reserved credits. Refund and sweep delete pending rows in the same transaction as the
  * balance increment. Settlement instead commits a receipt together with its refund, member usage and
@@ -98,7 +101,9 @@ export class PendingCreditHoldRepository {
     featureLabel: string,
     expiresAt: Date,
     runClaim?: PendingCreditHoldRunClaim,
-    holdKey?: string
+    holdKey?: string,
+    /** Fixed by a caller that must find the row again even when the reply to this write is lost. */
+    id?: string
   ): Promise<PendingCreditHold> {
     const doc = await this.model.create({
       ...hold,
@@ -106,6 +111,7 @@ export class PendingCreditHoldRepository {
       expiresAt,
       ...(runClaim && { runClaim }),
       ...(holdKey && { holdKey }),
+      ...(id && { _id: id }),
     });
     return toPendingCreditHold(doc.toObject());
   }
@@ -173,12 +179,17 @@ export class PendingCreditHoldRepository {
     return doc ? toPendingCreditHold(doc) : null;
   }
 
-  /** The user's own (not org-billed) holds created since `since` that have not settled yet. */
+  /**
+   * The user's own (not org-billed) holds created since `since` that have not settled yet. Chat turns are
+   * left out: the new-account spend cap counts a turn once it settles, and a turn's own hold must not
+   * count against the paid tools it runs.
+   */
   async findOutstandingForUser(userId: string, since: Date): Promise<Array<{ at: Date; credits: number }>> {
     const docs = await this.model
       .find({
         userId,
         ownerType: CreditHolderType.User,
+        featureLabel: { $ne: CHAT_CREDIT_HOLD_LABEL },
         createdAt: { $gte: since },
         settledAt: { $exists: false },
       })
