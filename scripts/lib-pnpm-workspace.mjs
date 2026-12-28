@@ -28,16 +28,60 @@ export function parseOverrides(text) {
   return overrides;
 }
 
+const packageName = key => key.replace(/^(@?[^@]+).*$/, '$1');
+
+// Each override's reason lives in the comment lines directly above it. A comment group before
+// the first entry and followed by a blank line is the block's header.
+function collectComments(blockLines) {
+  const header = [];
+  const byKey = new Map();
+  const byName = new Map();
+  let pending = [];
+  let seenEntry = false;
+  for (const line of blockLines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('#')) {
+      pending.push(line);
+    } else if (trimmed === '') {
+      if (!seenEntry && pending.length > 0) header.push(...pending, '');
+      if (!seenEntry) pending = [];
+    } else {
+      const m = line.match(ENTRY);
+      if (!m) continue;
+      seenEntry = true;
+      if (pending.length > 0) {
+        const key = unquote(m[1]);
+        byKey.set(key, pending);
+        if (!byName.has(packageName(key))) byName.set(packageName(key), { key, comment: pending });
+      }
+      pending = [];
+    }
+  }
+  return { header, byKey, byName };
+}
+
 export function renderOverrides(text, overrides) {
-  const block = [
-    'overrides:',
-    ...Object.entries(overrides).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`),
-  ];
   const lines = text.split('\n');
   const start = lines.findIndex(l => BLOCK_START.test(l));
-  if (start === -1) return text.replace(/\n*$/, '\n') + block.join('\n') + '\n';
   let end = start + 1;
-  while (end < lines.length && (lines[end].startsWith(' ') || lines[end].trim() === '')) end++;
+  while (start !== -1 && end < lines.length && (lines[end].startsWith(' ') || lines[end].trim() === '')) end++;
+  const { header, byKey, byName } =
+    start === -1 ? { header: [], byKey: new Map(), byName: new Map() } : collectComments(lines.slice(start + 1, end));
+
+  // A raised floor changes its key, so fall back to the package name; each comment is emitted once.
+  const emitted = new Set();
+  const block = ['overrides:', ...header];
+  for (const [key, value] of Object.entries(overrides)) {
+    const fallback = byName.get(packageName(key));
+    const comment = byKey.get(key) ?? (fallback && !(fallback.key in overrides) ? fallback.comment : undefined);
+    if (comment && !emitted.has(comment)) {
+      block.push(...comment);
+      emitted.add(comment);
+    }
+    block.push(`  ${JSON.stringify(key)}: ${JSON.stringify(value)}`);
+  }
+
+  if (start === -1) return text.replace(/\n*$/, '\n') + block.join('\n') + '\n';
   const trailingBlank = lines[end - 1]?.trim() === '' ? [''] : [];
   return [...lines.slice(0, start), ...block, ...trailingBlank, ...lines.slice(end)].join('\n');
 }
