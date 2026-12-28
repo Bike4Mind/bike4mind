@@ -28,18 +28,31 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
   const { run, start } = useCheckRun(state, check);
   const scanning = run.phase === 'scanning';
   const checkRequested = useUpdateCheckRequest(request => request.pending);
-  const canStartCheck = state.status !== 'unsupported' && state.status !== 'ready' && state.status !== 'downloading';
+  // Main skips a check once an update is downloading or staged.
+  const canCheck = state.status !== 'unsupported' && state.status !== 'ready' && !blockedBy;
+  const downloading = state.status === 'downloading';
 
   useEffect(() => {
-    if (initialization === 'loading' || !checkRequested || !takeUpdateCheckRequest()) return;
-    if (canStartCheck && !blockedBy) start();
-  }, [initialization, checkRequested, canStartCheck, blockedBy, start]);
+    if (initialization?.status === 'loading' || !checkRequested || !takeUpdateCheckRequest()) return;
+    if (initialization?.status === 'failed') {
+      initialization.retry();
+      return;
+    }
+    if (canCheck && !downloading) start();
+  }, [initialization, checkRequested, canCheck, downloading, start]);
 
   if (initialization) {
     return (
-      <Typography level="body-sm" data-testid="update-body" role="status">
-        {initialization === 'loading' ? 'Loading update status...' : "Couldn't load update status."}
-      </Typography>
+      <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
+        <Typography level="body-sm" data-testid="update-body" role="status">
+          {initialization.status === 'loading' ? 'Loading update status...' : "Couldn't load update status."}
+        </Typography>
+        {initialization.status === 'failed' && (
+          <Button size="sm" variant="outlined" onClick={initialization.retry} data-testid="update-retry-status-btn">
+            Reload update status
+          </Button>
+        )}
+      </Stack>
     );
   }
 
@@ -75,9 +88,6 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
     }
   })();
 
-  // A staged download is past anything a check can change (main skips the check outright), so
-  // the button would be a no-op that looks broken; restarting is the only next step there.
-  const canCheck = state.status !== 'unsupported' && state.status !== 'ready' && !blockedBy;
   const releaseUrl = state.releaseUrl;
 
   return (
@@ -117,7 +127,7 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
             size="sm"
             variant="outlined"
             color="neutral"
-            disabled={scanning || state.status === 'downloading'}
+            disabled={scanning || downloading}
             onClick={start}
             data-testid="update-check-btn"
           >

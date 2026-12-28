@@ -130,22 +130,23 @@ const rowIds = () =>
   );
 
 it.each([
-  ['idle', 'Check for updates'],
-  ['available', 'Update available - check for updates'],
-  ['downloading', 'View update'],
-  ['ready', 'View update'],
-] as const)('opens updates from the rail when %s', async (status, label) => {
+  ['idle', 'Check for updates', true],
+  ['available', 'Update available - check for updates', true],
+  ['downloading', 'View update', false],
+  ['ready', 'View update', false],
+  ['unsupported', 'About and updates', false],
+] as const)('opens updates from the rail when %s', async (status, label, requestsCheck) => {
   const update = controllerIn(status);
   mount(<SignedInRailAccount state={signedIn} update={update} context={contextWith()} />);
   const button = byTestId('rail-update-btn');
   expect(button?.getAttribute('aria-label')).toBe(label);
   await act(async () => button?.click());
   expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'about' } });
-  expect(takeUpdateCheckRequest()).toBe(true);
+  expect(takeUpdateCheckRequest()).toBe(requestsCheck);
 });
 
 it('lets Settings clear its search when opening updates', async () => {
-  const update = controllerIn('ready');
+  const update = controllerIn('available');
   const onOpenUpdates = vi.fn(async () => {});
   mount(<LocalRailAccount update={update} context={contextWith({ onOpenUpdates })} onSignIn={vi.fn()} />);
 

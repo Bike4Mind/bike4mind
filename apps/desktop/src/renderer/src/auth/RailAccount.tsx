@@ -48,15 +48,22 @@ function RailUpdateButton({
 }) {
   const navigate = useNavigate();
   const { status } = update.state;
-  const active = status === 'available' || status === 'downloading' || status === 'ready';
-  const label =
-    status === 'available' ? 'Update available - check for updates' : active ? 'View update' : 'Check for updates';
+  const updateInProgress = status === 'downloading' || status === 'ready';
+  const unsupported = status === 'unsupported' && !update.initialization;
+  const active = status === 'available' || updateInProgress;
+  const label = updateInProgress
+    ? 'View update'
+    : unsupported
+      ? 'About and updates'
+      : status === 'available'
+        ? 'Update available - check for updates'
+        : 'Check for updates';
 
   const openUpdates = async () => {
     try {
       if (onOpenUpdates) await onOpenUpdates();
       else await navigate({ to: '/settings', search: { section: 'about' } });
-      requestUpdateCheck();
+      if (!updateInProgress && !unsupported) requestUpdateCheck();
     } catch (error) {
       console.error('Could not open About and updates', error);
     }
@@ -420,8 +427,7 @@ export function LocalRailAccount({
   const openSettings = useOpenSettings();
   return (
     <>
-      {' '}
-      <RailUpdateButton update={update} onOpenUpdates={context.onOpenUpdates} />{' '}
+      <RailUpdateButton update={update} onOpenUpdates={context.onOpenUpdates} />
       <RailAccountButton
         dot={context.customizeAttention ? 'warning' : null}
         face={

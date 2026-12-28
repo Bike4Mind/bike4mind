@@ -6,7 +6,7 @@ import {
   initialUpdateState,
   reduceUpdate,
   type UpdateBusyReport,
-  type UpdateCheckResult,
+  type UpdateCheckReply,
   type UpdateInstallResult,
   type UpdateState,
 } from '@shared/update';
@@ -245,7 +245,7 @@ describe('AppUpdateNotice', () => {
         push = listener;
         return () => {};
       }),
-      check: vi.fn(async (): Promise<UpdateCheckResult> => 'checked'),
+      check: vi.fn(async (): Promise<UpdateCheckReply> => ({ result: 'checked', state: initial })),
       download: vi.fn(async () => {}),
       dismiss: vi.fn(async () => {}),
       install: vi.fn(async (): Promise<UpdateInstallResult> => ({ ok: false, reason: 'not-ready' })),
@@ -287,8 +287,9 @@ describe('AppUpdateNotice', () => {
   it('runs a rail-requested check from About and reports failure alongside the retained offer', async () => {
     vi.useFakeTimers();
     try {
-      const { bridge } = stubBridge(offered('0.2.0'));
-      const check = deferred<UpdateCheckResult>();
+      const offer = offered('0.2.0');
+      const { bridge } = stubBridge(offer);
+      const check = deferred<UpdateCheckReply>();
       bridge.check.mockReturnValueOnce(check.promise);
       const Wired = () => <UpdateSettings controller={useAppUpdate()} />;
 
@@ -299,7 +300,7 @@ describe('AppUpdateNotice', () => {
       expect(byTestId('update-download-btn')).toHaveProperty('disabled', true);
 
       await act(async () => {
-        check.resolve('unreachable');
+        check.resolve({ result: 'unreachable', state: offer });
         await vi.advanceTimersByTimeAsync(MIN_SCAN_MS);
       });
       expect(byTestId('update-check-outcome')?.dataset.outcome).toBe('unreachable');
@@ -313,6 +314,40 @@ describe('AppUpdateNotice', () => {
       takeUpdateCheckRequest();
       vi.useRealTimers();
     }
+  });
+
+  it('lets the user retry a rejected state snapshot without starting a check', async () => {
+    const { bridge } = stubBridge(offered('0.2.0'));
+    bridge.getState.mockRejectedValueOnce(new Error('update IPC unavailable'));
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const Wired = () => <UpdateSettings controller={useAppUpdate()} />;
+
+    try {
+      await render(<Wired />);
+      expect(byTestId('update-body')?.textContent).toBe("Couldn't load update status.");
+      expect(logError).toHaveBeenCalledWith('Could not read update status', expect.any(Error));
+      await act(async () => byTestId('update-retry-status-btn')?.click());
+      expect(byTestId('update-body')?.textContent).toContain('0.2.0 is available');
+      expect(bridge.check).not.toHaveBeenCalled();
+    } finally {
+      logError.mockRestore();
+    }
+  });
+
+  it.each([
+    ['unsupported', 'This build does not check for updates.'],
+    ['downloading', 'Downloading version 0.2.0'],
+    ['ready', 'Version 0.2.0 is downloaded'],
+  ] as const)('opens About without checking in the %s state', async (status, body) => {
+    const { bridge } = stubBridge(offered('0.2.0', { status }));
+    const Wired = () => <UpdateSettings controller={useAppUpdate()} />;
+
+    requestUpdateCheck();
+    await render(<Wired />);
+
+    expect(byTestId('update-body')?.textContent).toContain(body);
+    expect(bridge.check).not.toHaveBeenCalled();
+    expect(takeUpdateCheckRequest()).toBe(false);
   });
 
   it('surfaces a download that failed, then lets the user close it', async () => {
