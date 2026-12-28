@@ -17,6 +17,7 @@ overrides:
   browserslist@>=4.0.0 <5.0.0: ^4.28.7
   js-yaml@>=5.0.0 <6.0.0: ^5.2.2
   htmlparser2@>=11.0.0: ^10.1.0
+  sharp@<0.35.5: ^0.35.5
   smol-toml@<1.9.0: ^1.9.0
   zod@<4.0.0: ^4.6.7
   zod@>=4.0.0 <4.6.7: ^4.6.7
@@ -577,8 +578,8 @@ importers:
         specifier: ^2.18.2
         version: 2.18.2
       sharp:
-        specifier: ^0.35.4
-        version: 0.35.6(@types/node@24.12.3)
+        specifier: ^0.35.5
+        version: 0.35.5(@types/node@24.12.3)
       sonner:
         specifier: ^2.0.8
         version: 2.0.8(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1755,8 +1756,8 @@ importers:
         specifier: ^6.46.0
         version: 6.47.0(@aws-sdk/credential-provider-node@3.973.2)(@smithy/signature-v4@5.7.6)(ws@8.23.1)(zod@4.6.7)
       sharp:
-        specifier: ^0.35.4
-        version: 0.35.6(@types/node@25.9.6)
+        specifier: ^0.35.5
+        version: 0.35.5(@types/node@25.9.6)
       turndown:
         specifier: ^7.2.4
         version: 7.2.4
@@ -2126,8 +2127,8 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1
       sharp:
-        specifier: ^0.35.4
-        version: 0.35.6(@types/node@24.12.3)
+        specifier: ^0.35.5
+        version: 0.35.5(@types/node@24.12.3)
       shell-quote:
         specifier: ^1.12.0
         version: 1.12.0
@@ -14755,7 +14756,7 @@ snapshots:
       outdent: 0.5.0
       prettier: 2.8.8
       resolve-from: 5.0.0
-      semver: 7.8.6
+      semver: 7.8.5
 
   '@changesets/assemble-release-plan@6.0.10':
     dependencies:
@@ -14764,7 +14765,7 @@ snapshots:
       '@changesets/should-skip-package': 0.1.2
       '@changesets/types': 6.1.0
       '@manypkg/get-packages': 1.1.3
-      semver: 7.8.6
+      semver: 7.8.5
 
   '@changesets/changelog-git@0.2.1':
     dependencies:
@@ -14829,7 +14830,7 @@ snapshots:
       '@changesets/types': 6.1.0
       '@manypkg/get-packages': 1.1.3
       picocolors: 1.1.1
-      semver: 7.8.6
+      semver: 7.8.5
 
   '@changesets/get-github-info@0.8.0(encoding@0.1.13)':
     dependencies:
@@ -14942,7 +14943,7 @@ snapshots:
   '@commitlint/is-ignored@21.2.0':
     dependencies:
       '@commitlint/types': 21.2.0
-      semver: 7.8.6
+      semver: 7.8.5
 
   '@commitlint/lint@21.2.0':
     dependencies:
@@ -15014,7 +15015,7 @@ snapshots:
     dependencies:
       '@simple-libs/child-process-utils': 2.0.0
       '@simple-libs/stream-utils': 2.0.0
-      semver: 7.8.6
+      semver: 7.8.5
     optionalDependencies:
       conventional-commits-parser: 7.1.1
 
@@ -15092,7 +15093,7 @@ snapshots:
       env-paths: 3.0.0
       graceful-fs: 4.2.11
       progress: 2.0.3
-      semver: 7.8.6
+      semver: 7.8.5
       sumchecker: 3.0.1
     optionalDependencies:
       undici: 7.30.1
@@ -18614,7 +18615,7 @@ snapshots:
       '@typescript-eslint/visitor-keys': 8.63.0
       debug: 4.4.3(supports-color@10.2.2)
       minimatch: 11.0.10
-      semver: 7.8.6
+      semver: 7.8.5
       tinyglobby: 0.2.17
       ts-api-utils: 2.5.0(typescript@6.0.3)
       typescript: 6.0.3
@@ -21364,7 +21365,7 @@ snapshots:
       es6-error: 4.1.1
       matcher: 3.0.0
       roarr: 2.15.4
-      semver: 7.8.6
+      semver: 7.8.5
       serialize-error: 7.0.1
     optional: true
 
@@ -22696,7 +22697,7 @@ snapshots:
 
   make-dir@4.0.0:
     dependencies:
-      semver: 7.8.6
+      semver: 7.8.5
 
   mammoth@1.12.3:
     dependencies:
@@ -23682,7 +23683,7 @@ snapshots:
 
   node-abi@4.37.0:
     dependencies:
-      semver: 7.8.6
+      semver: 7.8.5
 
   node-addon-api@7.1.1: {}
 
@@ -23690,7 +23691,7 @@ snapshots:
 
   node-api-version@0.2.1:
     dependencies:
-      semver: 7.8.6
+      semver: 7.8.5
 
   node-domexception@1.0.0: {}
 
@@ -23715,7 +23716,7 @@ snapshots:
       graceful-fs: 4.2.11
       nopt: 9.0.0
       proc-log: 6.1.0
-      semver: 7.8.6
+      semver: 7.8.5
       tar: 8.0.5
       tinyglobby: 0.2.17
       undici: 6.29.1
@@ -25267,6 +25268,39 @@ snapshots:
       '@img/sharp-win32-x64': 0.35.5
       '@types/node': 24.12.3
 
+  sharp@0.35.5(@types/node@25.9.6):
+    dependencies:
+      '@img/colour': 1.1.0
+      detect-libc: 2.1.2
+      semver: 7.8.5
+    optionalDependencies:
+      '@img/sharp-darwin-arm64': 0.35.5
+      '@img/sharp-darwin-x64': 0.35.5
+      '@img/sharp-freebsd-wasm32': 0.35.5
+      '@img/sharp-libvips-darwin-arm64': 1.3.4
+      '@img/sharp-libvips-darwin-x64': 1.3.4
+      '@img/sharp-libvips-linux-arm': 1.3.4
+      '@img/sharp-libvips-linux-arm64': 1.3.4
+      '@img/sharp-libvips-linux-ppc64': 1.3.4
+      '@img/sharp-libvips-linux-riscv64': 1.3.4
+      '@img/sharp-libvips-linux-s390x': 1.3.4
+      '@img/sharp-libvips-linux-x64': 1.3.4
+      '@img/sharp-libvips-linuxmusl-arm64': 1.3.4
+      '@img/sharp-libvips-linuxmusl-x64': 1.3.4
+      '@img/sharp-linux-arm': 0.35.5
+      '@img/sharp-linux-arm64': 0.35.5
+      '@img/sharp-linux-ppc64': 0.35.5
+      '@img/sharp-linux-riscv64': 0.35.5
+      '@img/sharp-linux-s390x': 0.35.5
+      '@img/sharp-linux-x64': 0.35.5
+      '@img/sharp-linuxmusl-arm64': 0.35.5
+      '@img/sharp-linuxmusl-x64': 0.35.5
+      '@img/sharp-webcontainers-wasm32': 0.35.5
+      '@img/sharp-win32-arm64': 0.35.5
+      '@img/sharp-win32-ia32': 0.35.5
+      '@img/sharp-win32-x64': 0.35.5
+      '@types/node': 25.9.6
+
   sharp@0.35.6(@types/node@24.12.3):
     dependencies:
       '@img/colour': 1.1.0
@@ -25299,39 +25333,6 @@ snapshots:
       '@img/sharp-win32-ia32': 0.35.6
       '@img/sharp-win32-x64': 0.35.6
       '@types/node': 24.12.3
-
-  sharp@0.35.6(@types/node@25.9.6):
-    dependencies:
-      '@img/colour': 1.1.0
-      detect-libc: 2.1.2
-      semver: 7.8.6
-    optionalDependencies:
-      '@img/sharp-darwin-arm64': 0.35.6
-      '@img/sharp-darwin-x64': 0.35.6
-      '@img/sharp-freebsd-wasm32': 0.35.6
-      '@img/sharp-libvips-darwin-arm64': 1.3.5
-      '@img/sharp-libvips-darwin-x64': 1.3.5
-      '@img/sharp-libvips-linux-arm': 1.3.5
-      '@img/sharp-libvips-linux-arm64': 1.3.5
-      '@img/sharp-libvips-linux-ppc64': 1.3.5
-      '@img/sharp-libvips-linux-riscv64': 1.3.5
-      '@img/sharp-libvips-linux-s390x': 1.3.5
-      '@img/sharp-libvips-linux-x64': 1.3.5
-      '@img/sharp-libvips-linuxmusl-arm64': 1.3.5
-      '@img/sharp-libvips-linuxmusl-x64': 1.3.5
-      '@img/sharp-linux-arm': 0.35.6
-      '@img/sharp-linux-arm64': 0.35.6
-      '@img/sharp-linux-ppc64': 0.35.6
-      '@img/sharp-linux-riscv64': 0.35.6
-      '@img/sharp-linux-s390x': 0.35.6
-      '@img/sharp-linux-x64': 0.35.6
-      '@img/sharp-linuxmusl-arm64': 0.35.6
-      '@img/sharp-linuxmusl-x64': 0.35.6
-      '@img/sharp-webcontainers-wasm32': 0.35.6
-      '@img/sharp-win32-arm64': 0.35.6
-      '@img/sharp-win32-ia32': 0.35.6
-      '@img/sharp-win32-x64': 0.35.6
-      '@types/node': 25.9.6
 
   shebang-command@2.0.0:
     dependencies:
@@ -25391,7 +25392,7 @@ snapshots:
 
   simple-update-notifier@2.0.0:
     dependencies:
-      semver: 7.8.6
+      semver: 7.8.5
 
   simple-xml-to-json@1.2.7: {}
 

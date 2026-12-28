@@ -56,6 +56,8 @@ overrides:
   "js-yaml@>=5.0.0 <6.0.0": "^5.2.2"
   # Holds the dual-published v10 so CJS requires of sanitize-html load (#2946).
   "htmlparser2@>=11.0.0": "^10.1.0"
+  # Floor for the OpenNext image optimizer's pinned sharp; openNextImageOptimizer.test.ts reads it.
+  "sharp@<0.35.5": "^0.35.5"
   # markdownlint-cli still asks for smol-toml below 1.9 (GHSA-r4xh-jqrq-34v2, #4584).
   "smol-toml@<1.9.0": "^1.9.0"
   # Moves zod 3 dependents onto zod 4 (#6605); firecrawlApp.zod.test.ts guards it.
