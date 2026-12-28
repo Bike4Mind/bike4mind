@@ -269,16 +269,13 @@ describe('checkNewAccountSpendCap with the cheap lane', () => {
     };
   });
 
-  it('lets a young account far past both caps on lane spend keep running a lane model, and refuses a frontier one past them', async () => {
-    // 30,000 credits of frontier-and-lane spend in the last hour: past the hourly and daily caps. With a lane
-    // ceiling of 40,000, the 30,000 of it that is lane spend leaves room for the lane turn.
-    settings.current = { ...settings.current, cheapLaneDailySpendCapCredits: '40000' };
+  it('leaves admitted free turns to the UTC-day gate and applies the ordinary cap to frontier turns', async () => {
     const { adapters, personalSpendSince } = makeAdapters([minutesAgo(10, 30_000)]);
 
     await expect(
       checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-cheap-a') }, adapters)
     ).resolves.toBeNull();
-    expect(personalSpendSince).toHaveBeenCalledWith('u1', new Date(NOW.getTime() - DAY_MS), { onlyCheapLane: true });
+    expect(personalSpendSince).not.toHaveBeenCalled();
 
     // The frontier request reads spend with the lane models left out; the adapter returns what that filter leaves.
     personalSpendSince.mockImplementation(
@@ -291,36 +288,6 @@ describe('checkNewAccountSpendCap with the cheap lane', () => {
     expect(personalSpendSince).toHaveBeenLastCalledWith('u1', new Date(NOW.getTime() - DAY_MS), {
       excludeCheapLane: true,
     });
-  });
-
-  it('refuses a young account lane turn past the lane ceiling over the last 24 hours', async () => {
-    const { adapters, personalSpendSince } = makeAdapters();
-    personalSpendSince.mockImplementation(async (_id: string, _since: Date, options?: { onlyCheapLane?: boolean }) =>
-      options?.onlyCheapLane ? [minutesAgo(600, 900)] : []
-    );
-    await expect(
-      checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-cheap-a') }, adapters)
-    ).resolves.toMatch(/^New accounts can spend up to 1,000 credits a day on the low-cost models; this resets at/);
-  });
-
-  it('holds a lane turn to the lane ceiling even with the ordinary caps off, and reports the refusal as lane', async () => {
-    settings.current = {
-      ...settings.current,
-      newAccountHourlySpendCapCredits: '0',
-      newAccountDailySpendCapCredits: '0',
-    };
-    const { adapters, personalSpendSince } = makeAdapters();
-    personalSpendSince.mockImplementation(async (_id, _since, options) =>
-      options?.onlyCheapLane ? [minutesAgo(30, 900)] : []
-    );
-    const onRefused = vi.fn(async () => undefined);
-    adapters.onRefused = onRefused;
-    await expect(
-      checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-cheap-a') }, adapters)
-    ).resolves.toMatch(/credits a day on the low-cost models/);
-    expect(onRefused).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'u1', requestedCredits: 500, cheapLane: true })
-    );
   });
 
   it('counts ordinary spend only for a caller that names no model while the lane is active', async () => {

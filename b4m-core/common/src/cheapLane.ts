@@ -7,7 +7,7 @@ import { pricingTierForTokens } from './models';
  * (cheapLaneEnabled with a positive daily credit ceiling), eligible turns are exempt from the
  * ordinary free-tier daily cap (packages/server-utils/src/billing/freeTierDailyCapGate.ts) and the
  * new-account spend cap (b4m-core/services/src/creditService/newAccountSpendCap.ts). The lane has its
- * own daily credit ceiling for free and young accounts, plus prompt and request-rate limits
+ * own UTC-day credit ceiling for free accounts, plus prompt and request-rate limits
  * (packages/server-utils/src/billing/cheapLane.ts).
  * Membership is read from the admin list and the model catalog at request time.
  */
@@ -36,7 +36,7 @@ export type CheapLaneSettings = {
   maxOutputUsdPer1M: number;
   /** Prompt-token ceiling for a capped account's lane turn; 0 turns it off. */
   maxPromptTokens: number;
-  /** Lane credits per account per day (UTC day for free accounts, rolling 24 hours for young ones); 0 keeps the lane inactive. */
+  /** Lane credits per free account per UTC day; 0 keeps the lane inactive. */
   dailySpendCapCredits: number;
   /** Lane turns per user per minute; 0 turns the limit off. */
   requestsPerMinute: number;

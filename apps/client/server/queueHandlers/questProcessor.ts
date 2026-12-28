@@ -417,6 +417,13 @@ export async function processQuest(
           previousAdmission,
         });
       }
+      if (!cheapLane?.turn && params.apiKeyId && params.params.model) {
+        cheapLane = {
+          turn: { model: params.params.model, webSession: false, laneModels: [] },
+          inLane: false,
+          capped: false,
+        };
+      }
       await checkFreeTierDailySpendCap({
         user: storedUser,
         billingOrganizationId: params.organizationId,

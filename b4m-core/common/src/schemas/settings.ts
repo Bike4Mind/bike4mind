@@ -6484,7 +6484,7 @@ export const settingsMap = {
     name: 'Cheap Lane',
     defaultValue: false,
     description:
-      'Lets free and new accounts use eligible text models from Free-Tier Allowed Models. The lane is active only while Cheap Lane - Daily Credit Ceiling is above 0. Eligible turns use the lane limits. Free accounts also keep the system cost cap. The ordinary spend caps apply while the lane is inactive.',
+      'Lets free accounts use eligible text models from Free-Tier Allowed Models. The lane requires a positive daily credit ceiling and keeps the free-tier system cost cap. Paid accounts keep their ordinary spend limits.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
   }),
@@ -6519,7 +6519,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      "Largest prompt a free or new account may send on a cheap-lane model. Chat trims older history and context to fit; a request that cannot be trimmed (the completions API) is refused. Keep it at or under the point where the cheap models' price steps up. It also sets which price tier the output price ceiling checks. Set to 0 for no limit.",
+      "Largest prompt a free account may send on a cheap-lane model. Chat trims older history and context to fit; a request that cannot be trimmed (the completions API) is refused. Keep it at or under the point where the cheap models' price steps up. It also sets which price tier the output price ceiling checks. Set to 0 for no limit.",
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
     dependsOn: 'cheapLaneEnabled',
@@ -6532,7 +6532,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Most cheap-lane requests a free or new account may make in a minute; the next one gets a 429 with Retry-After. A person chatting stays well under 10. Set to 0 for no limit.',
+      'Most cheap-lane requests a free account may make in a minute; the next one gets a 429 with Retry-After. A person chatting stays well under 10. Set to 0 for no limit.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
     dependsOn: 'cheapLaneEnabled',
@@ -6541,11 +6541,11 @@ export const settingsMap = {
     key: 'cheapLaneDailySpendCapCredits',
     abuseControl: 'spend',
     name: 'Cheap Lane - Daily Credit Ceiling',
-    defaultValue: 10_000,
+    defaultValue: 2_000,
     int: true,
     min: 0,
     description:
-      'Most credits a free or new account may spend on cheap-lane models in a day (about $5 at the default 10,000). Free accounts count per UTC day. Accounts still inside the New Account Spend Cap window, paid ones included, also count over the last 24 hours. Set to 0 to switch the lane off: the ordinary spend caps then apply.',
+      'Most credits a free account may spend on cheap-lane models per UTC day. The default is 2,000 credits. Set to 0 to switch off the lane and apply ordinary spend caps.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
     dependsOn: 'cheapLaneEnabled',

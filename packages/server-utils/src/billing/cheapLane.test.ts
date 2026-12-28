@@ -127,17 +127,18 @@ describe('admitCheapLaneTurn', () => {
     });
   });
 
-  it('caps a young paid account too, without asking for its tier', async () => {
-    const admission = await admit({ user: user({ createdAt: new Date(Date.now() - DAY_MS) }) });
-    expect(admission.capped).toBe(true);
-    expect(mocks.isFreeTierCapUser).not.toHaveBeenCalled();
-  });
-
-  it('applies no limits to a paid account past the new-account window', async () => {
+  it.each([DAY_MS, 30 * DAY_MS])('keeps ordinary admission for a paid account at age %s ms', async ageMs => {
     mocks.isFreeTierCapUser.mockResolvedValue(false);
-    const admission = await admit();
-    expect(admission).toMatchObject({ inLane: true, capped: false });
-    expect(admission.maxPromptTokens).toBeUndefined();
+    const admission = await admit({
+      user: user({ createdAt: new Date(Date.now() - ageMs) }),
+      previousAdmission: { model: CHEAP.id, requestsPerMinute: 10 },
+    });
+    expect(admission).toEqual({
+      turn: { model: CHEAP.id, webSession: true, laneModels: [] },
+      inLane: false,
+      capped: false,
+      queuedAdmission: { model: CHEAP.id, requestsPerMinute: null },
+    });
     expect(mocks.tryIncrement).not.toHaveBeenCalled();
   });
 
@@ -178,7 +179,7 @@ describe('admitCheapLaneTurn', () => {
 
   it.each([null, 0, 11])('keeps ordinary caps after the door recorded a rate limit of %s', async requestsPerMinute => {
     await expect(admit({ previousAdmission: { model: CHEAP.id, requestsPerMinute } })).resolves.toMatchObject({
-      turn: undefined,
+      turn: { model: CHEAP.id, webSession: true, laneModels: [] },
       inLane: false,
     });
     expect(mocks.tryIncrement).not.toHaveBeenCalled();
@@ -194,7 +195,7 @@ describe('admitCheapLaneTurn', () => {
 
   it.each([CHEAP.id, PRICEY.id])('keeps ordinary caps on API-key turns on %s under Web Only', async model => {
     await expect(admit({ request: { model, webSession: false } })).resolves.toMatchObject({
-      turn: undefined,
+      turn: { model, webSession: false, laneModels: [] },
       inLane: false,
       capped: false,
     });
@@ -206,9 +207,10 @@ describe('admitCheapLaneTurn', () => {
     expect(admission).toMatchObject({ inLane: false, turn: { model: PRICEY.id, laneModels: [CHEAP.id] } });
   });
 
-  it('treats a failed tier lookup as capped', async () => {
+  it('keeps ordinary admission if the free tier cannot be verified', async () => {
     mocks.isFreeTierCapUser.mockRejectedValue(new Error('subscriptions unavailable'));
-    await expect(admit()).resolves.toMatchObject({ capped: true });
+    await expect(admit()).resolves.toMatchObject({ turn: { laneModels: [] }, inLane: false, capped: false });
+    expect(mocks.tryIncrement).not.toHaveBeenCalled();
   });
 
   it('leaves every model on the normal caps when the catalog is unavailable', async () => {

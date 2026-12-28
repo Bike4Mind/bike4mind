@@ -740,6 +740,28 @@ describe('checkFreeTierDailySpendCap with the cheap lane', () => {
     expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', expect.any(Date), { cheapLane: 'only' });
   });
 
+  it('counts lane spend from UTC midnight and refuses at 2,000 credits', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-28T23:55:00Z'));
+      settingsWithLane();
+      findDailySpendByUserMock.mockResolvedValueOnce(1_999).mockResolvedValueOnce(2_000);
+      const turn = laneTurn('fixture-cheap-a');
+
+      await expect(callWithTurn(turn)).resolves.toEqual({
+        limitCredits: 2_000,
+        remainingCredits: 1,
+        resetAt: new Date('2026-12-29T00:00:00Z'),
+      });
+      await expect(callWithTurn(turn)).rejects.toThrow('Daily limit for the low-cost models reached');
+      expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', new Date('2026-12-28T00:00:00Z'), {
+        cheapLane: 'only',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['fixture-cheap-a', 'fixture-frontier'])('counts all spend for a non-web turn on %s', async model => {
     settingsWithLane();
     findDailySpendByUserMock.mockResolvedValue(250);

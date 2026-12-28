@@ -262,3 +262,10 @@ describe('abuseControl', () => {
     expect(abuseControlSettingKeys('traffic')).toContain('ExtensionAbuseLever');
   });
 });
+
+describe('cheap lane rollout', () => {
+  it('defaults the master flag off and the free-account daily ceiling to 2,000 credits', () => {
+    expect(settingsMap.cheapLaneEnabled.defaultValue).toBe(false);
+    expect(settingsMap.cheapLaneDailySpendCapCredits.defaultValue).toBe(2_000);
+  });
+});

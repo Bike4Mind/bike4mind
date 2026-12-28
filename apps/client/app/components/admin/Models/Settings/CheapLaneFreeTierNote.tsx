@@ -18,7 +18,7 @@ import { StatusChip } from '../../shared/StatusChip';
 import { AdminPointerLink } from '../../shared/AdminPointerLink';
 
 export const CHEAP_LANE_HELP_TEXT =
-  'Eligible text models in this list can use the cheap lane once it is switched on and a daily credit ceiling is set. The lane applies prompt and request-rate limits to free and new accounts and a daily credit ceiling to free accounts. Media models and text models above the output price ceiling stay under the ordinary limits.';
+  'Eligible text models in this list can use the cheap lane once it is switched on and a daily credit ceiling is set. The lane applies prompt, request-rate, and daily credit limits to free accounts. Media models and text models above the output price ceiling stay under the ordinary limits.';
 export const CHEAP_LANE_POINTER_TEXT = 'Cheap Lane and its limits are edited in';
 export const CHEAP_LANE_POINTER_LINK = 'Admin Settings > Credits';
 

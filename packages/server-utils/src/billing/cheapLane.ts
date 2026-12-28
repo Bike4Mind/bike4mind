@@ -4,7 +4,6 @@ import {
   decideCheapLane,
   HTTPError,
   insufficientCreditsError,
-  isNewAccountSpendCapped,
   readCheapLaneSettings,
   TooManyRequestsError,
   type CheapLaneCatalogEntry,
@@ -25,8 +24,7 @@ import { emitCheapLaneMetric } from './cheapLaneMetric';
 import { checkFreeTierDailySpendCap, isFreeTierCapUser, isFreeTierDailyCapError } from './freeTierDailyCapGate';
 
 /**
- * The cheap-lane limits that are not based on credits, for a capped account (a free-tier cap user or a young
- * account, personally billed) on a cheap-lane model: a requests-per-minute limit and a prompt-token ceiling.
+ * Admission and limits for personally billed free-tier turns on cheap-lane models.
  * Membership itself is b4m-core/common/src/cheapLane.ts; the caps a lane turn skips are freeTierDailyCapGate.ts
  * and b4m-core/services/src/creditService/newAccountSpendCap.ts. A turn door calls admitCheapLaneTurn once and
  * hands the returned turn to both caps. The quest worker rechecks eligibility using the door's admission, so it
@@ -112,37 +110,7 @@ export async function loadCheapLaneModels(settings: CheapLaneSettings, logger: I
 }
 
 /**
- * A free-tier cap user or a young account whose turn bills them personally. Admins are never capped. A failed tier
- * lookup counts as capped, so the limits still apply.
- */
-export async function isCheapLaneCappedUser(
-  user: IUserDocument,
-  input: {
-    settings: Record<string, string>;
-    billingOrganizationId?: string | null;
-    req?: ActiveSubscriptionsRequest;
-    logger: ILogger;
-    now?: Date;
-  }
-): Promise<boolean> {
-  if (input.billingOrganizationId) return false;
-  if (getSettingsValue('enforceCredits', input.settings) !== true) return false;
-  if (persistedIsAdmin(user)) return false;
-  const accountAgeDays = getSettingsValue('newAccountSpendCapDays', input.settings) ?? 0;
-  if (isNewAccountSpendCapped(user, accountAgeDays, input.now ?? new Date())) return true;
-  try {
-    return await isFreeTierCapUser(user, input.req, { strict: true });
-  } catch (error) {
-    input.logger.warn('[CHEAP_LANE] Tier lookup failed; applying the cheap-lane limits', {
-      userId: user.id,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return true;
-  }
-}
-
-/**
- * Resolves a turn against the cheap lane and, for a capped account taking it, applies the requests-per-minute
+ * Resolves a personally billed free-tier turn against the cheap lane and applies the requests-per-minute
  * limit (a 429 with Retry-After). Returns the turn for the two caps and the prompt ceiling for the chat path.
  * While the lane is off, or the request names no model, it reads only the settings and returns at once. Any other
  * failure is logged and the turn is treated as outside the lane, so the normal caps apply.
@@ -164,46 +132,47 @@ export async function admitCheapLaneTurn(input: {
   ) {
     return NOT_IN_LANE;
   }
+  const ordinaryAdmission: CheapLaneAdmission = {
+    ...NOT_IN_LANE,
+    turn: { ...request, laneModels: [] },
+    queuedAdmission: { model: request.model, requestsPerMinute: null },
+  };
   try {
     const settings = await getSettingsMap({ adminSettings: adminSettingsRepository });
     const laneSettings = readCheapLaneSettings(key => getSettingsValue(key, settings));
-    if (!laneSettings.enabled || (laneSettings.webOnly && !request.webSession)) return NOT_IN_LANE;
+    if (!laneSettings.enabled || getSettingsValue('enforceCredits', settings) !== true) return NOT_IN_LANE;
+    if (laneSettings.webOnly && !request.webSession) return ordinaryAdmission;
 
     const user = typeof input.user === 'function' ? await input.user() : input.user;
-    if (!user || persistedIsAdmin(user)) return NOT_IN_LANE;
+    if (!user || persistedIsAdmin(user) || !(await isFreeTierCapUser(user, input.req, { strict: true }))) {
+      return ordinaryAdmission;
+    }
     const turn: CheapLaneTurn = { ...request, laneModels: await loadCheapLaneModels(laneSettings, logger) };
     if (decideCheapLane(laneSettings, turn) !== 'lane') {
       return { turn, inLane: false, capped: false, queuedAdmission: { model: request.model, requestsPerMinute: null } };
     }
-    const capped = await isCheapLaneCappedUser(user, {
-      settings,
-      billingOrganizationId: input.billingOrganizationId,
-      req: input.req,
-      logger,
-    });
-
-    const requestsPerMinute = capped ? laneSettings.requestsPerMinute : 0;
+    const { requestsPerMinute } = laneSettings;
     if (previousAdmission) {
       const previouslyEnforced = previousAdmission.requestsPerMinute;
       if (
         previouslyEnforced === null ||
         (requestsPerMinute > 0 && (previouslyEnforced === 0 || previouslyEnforced > requestsPerMinute))
       ) {
-        return NOT_IN_LANE;
+        return ordinaryAdmission;
       }
     } else {
       if (requestsPerMinute > 0) await enforceCheapLaneRate(user.id, requestsPerMinute, logger);
-      logger.info('[CHEAP_LANE] Turn takes the cheap lane', { userId: user.id, model: request.model, capped });
+      logger.info('[CHEAP_LANE] Turn takes the cheap lane', { userId: user.id, model: request.model });
       void emitCheapLaneMetric('taken', 'none');
     }
 
-    const maxPromptTokens = capped && laneSettings.maxPromptTokens > 0 ? laneSettings.maxPromptTokens : undefined;
+    const { maxPromptTokens } = laneSettings;
     return {
       turn,
       inLane: true,
-      capped,
+      capped: true,
       ...(maxPromptTokens ? { maxPromptTokens } : {}),
-      ...(capped ? { checkToolSpend: (credits: number) => checkLaneToolSpend(user, credits, logger) } : {}),
+      checkToolSpend: credits => checkLaneToolSpend(user, credits, logger),
       queuedAdmission: previousAdmission ?? { model: request.model, requestsPerMinute },
     };
   } catch (error) {
@@ -211,7 +180,7 @@ export async function admitCheapLaneTurn(input: {
     logger.warn('[CHEAP_LANE] Cheap-lane check failed; the normal caps apply', {
       error: error instanceof Error ? error.message : String(error),
     });
-    return NOT_IN_LANE;
+    return ordinaryAdmission;
   }
 }
 

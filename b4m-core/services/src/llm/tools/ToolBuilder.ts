@@ -661,10 +661,12 @@ export class ToolBuilder {
     return total;
   }
 
-  private recordGatedToolCredits(toolName: string, credits: number): void {
+  private recordGatedToolCredits(toolName: string, credits: number): symbol {
     const estimates = this.gatedToolCredits.get(toolName) ?? new Map<symbol, number>();
-    estimates.set(gatedToolInvocation.getStore() ?? Symbol(toolName), credits);
+    const invocation = gatedToolInvocation.getStore() ?? Symbol(toolName);
+    estimates.set(invocation, credits);
     this.gatedToolCredits.set(toolName, estimates);
+    return invocation;
   }
 
   /**
@@ -745,10 +747,14 @@ export class ToolBuilder {
       organization,
       this.committedToolCredits()
     );
-    if (this.deps.checkPaidToolSpend) {
-      await this.deps.checkPaidToolSpend(requiredCredits + this.committedToolCredits());
+    const committedCredits = this.committedToolCredits();
+    const invocation = this.recordGatedToolCredits(toolName, requiredCredits);
+    try {
+      await this.deps.checkPaidToolSpend?.(requiredCredits + committedCredits);
+    } catch (error) {
+      this.gatedToolCredits.get(toolName)?.delete(invocation);
+      throw error;
     }
-    this.recordGatedToolCredits(toolName, requiredCredits);
   }
 
   /**

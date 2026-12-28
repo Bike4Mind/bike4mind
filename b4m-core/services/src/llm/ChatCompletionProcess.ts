@@ -352,6 +352,7 @@ import { buildInsufficientCreditsMessage } from './insufficientCreditsMessage';
 import { openAdminAssistantBudget, resolveChatPayer, type ChatHoldRelease, type ChatPayer } from './chatPayer';
 import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult } from './ResearchModeService';
 import { assertInterventionSpendAllowed } from '../creditService';
+import { assertNewAccountSpendWithinCap } from '../creditService/newAccountSpendCap';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
 import { spendFreezeSubjectForHold } from '../spendFreezeService/spendFreezeSubjectForHold';
 import { assertKeyMonthlySpendWithinCap } from '../billing/keyMonthlySpendCap';
@@ -3996,6 +3997,7 @@ export class ChatCompletionProcess {
       // a tool ever grows a consumer for that count.
       const { keys: entitlementKeys } = await this.resolveEntitlementKeys();
 
+      const checkLaneToolSpend = laneModels ? this.cheapLane?.checkToolSpend : undefined;
       const toolBuilder = new ToolBuilder({
         urlProvenance,
         user: this.user,
@@ -4044,7 +4046,17 @@ export class ChatCompletionProcess {
         decide: this.decide,
         slackAssistant: turnSlack.backend,
         toLedgerModel: id => (this.isSubstituteId(id) ? this.shadowSubstitution?.requested : undefined),
-        ...(laneModels && this.cheapLane?.checkToolSpend ? { checkPaidToolSpend: this.cheapLane.checkToolSpend } : {}),
+        ...(checkLaneToolSpend
+          ? {
+              checkPaidToolSpend: async (requestedCredits: number) => {
+                await checkLaneToolSpend(requestedCredits);
+                await assertNewAccountSpendWithinCap(
+                  { user: this.user, billedToOrganization: false, requestedCredits, logger },
+                  this.db.newAccountSpendCap
+                );
+              },
+            }
+          : {}),
       });
 
       const { mcpToolsByServer, serverAgentConfig, customMcpToolNames } = await toolBuilder.buildMcpTools({

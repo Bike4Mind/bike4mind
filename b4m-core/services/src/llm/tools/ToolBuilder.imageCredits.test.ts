@@ -324,6 +324,21 @@ describe('ToolBuilder.gateImageCredits - paid tools in a cheap-lane turn', () =>
     expect(check).toHaveBeenCalledWith(118);
   });
 
+  it('includes concurrent estimates and releases a refused estimate', async () => {
+    const check = vi.fn(async (credits: number) => {
+      if (credits > 118) throw new Error('daily free-tier credit limit');
+    });
+    const builder = laneBuilder(check);
+    const first = builder.gateImageCredits('image_generation', data, true, null, AVAILABLE_MODELS);
+    const second = builder.gateImageCredits('image_generation', data, true, null, AVAILABLE_MODELS);
+    await expect(first).resolves.toBeUndefined();
+    await expect(second).rejects.toThrow(/daily free-tier credit limit/);
+    await expect(builder.gateImageCredits('image_generation', data, true, null, AVAILABLE_MODELS)).rejects.toThrow(
+      /daily free-tier credit limit/
+    );
+    expect(check.mock.calls).toEqual([[118], [136], [136]]);
+  });
+
   it('refuses the call when the ordinary cap would be passed', async () => {
     const check = vi.fn(async () => {
       throw new Error('This would pass your daily free-tier credit limit.');

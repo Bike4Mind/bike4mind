@@ -21,11 +21,7 @@ export const newAccountSpendCapAdaptersWithAlert: creditService.NewAccountSpendC
   },
   // Loaded on first refusal: the Slack module reads deploy config at import, and every hold path
   // (and every suite that imports one) would otherwise pull it in.
-  onRefused: async ({ userId, refusal, requestedCredits, cheapLane }) => {
-    if (cheapLane) {
-      const { emitCheapLaneMetric } = await import('./cheapLaneMetric');
-      void emitCheapLaneMetric('refused', 'dailyCredits');
-    }
+  onRefused: async ({ userId, refusal, requestedCredits }) => {
     await recordUserLimitEvent({
       userId,
       kind: refusal.window === 'hour' ? 'new_account_hourly_cap' : 'new_account_daily_cap',
@@ -33,7 +29,6 @@ export const newAccountSpendCapAdaptersWithAlert: creditService.NewAccountSpendC
         capCredits: refusal.capCredits,
         spentCredits: Math.ceil(refusal.spentCredits),
         requestedCredits: Math.ceil(requestedCredits),
-        ...(cheapLane ? { cheapLane } : {}),
       },
     });
     const { alertFraudBlock } = await import('./fraudBlockAlert');
@@ -41,7 +36,7 @@ export const newAccountSpendCapAdaptersWithAlert: creditService.NewAccountSpendC
       kind: 'newAccountSpendCap',
       userId,
       details: [
-        `*Cap:* ${refusal.capCredits.toLocaleString('en-US')} credits per ${refusal.window}${cheapLane ? ' (cheap lane)' : ''}, ` +
+        `*Cap:* ${refusal.capCredits.toLocaleString('en-US')} credits per ${refusal.window}, ` +
           `${Math.ceil(refusal.spentCredits).toLocaleString('en-US')} spent, ` +
           `${Math.ceil(requestedCredits).toLocaleString('en-US')} requested`,
       ],
