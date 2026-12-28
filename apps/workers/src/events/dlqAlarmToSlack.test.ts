@@ -49,6 +49,11 @@ vi.mock('./refusedRequestRecheck', async importOriginal => ({
   ...recheck,
 }));
 
+const keysDetail = vi.hoisted(() => ({
+  newAccountKeysSection: vi.fn(async () => '*Accounts that made the keys*\n1. `mira4821` 3 keys'),
+}));
+vi.mock('./newAccountKeysDetail', () => keysDetail);
+
 import { handler } from './dlqAlarmToSlack';
 
 const makeEvent = (message: string): SNSEvent => ({
@@ -114,6 +119,7 @@ describe('dlqAlarmToSlack handler', () => {
     quiet.clearAlarmQuiet.mockReset();
     quiet.wasAlarmQuiet.mockReset().mockResolvedValue(false);
     recheck.activeRefusedRequestAlarm.mockReset();
+    keysDetail.newAccountKeysSection.mockClear();
     fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, statusText: 'OK' });
     vi.stubGlobal('fetch', fetchMock);
   });
@@ -197,16 +203,29 @@ describe('dlqAlarmToSlack handler', () => {
     expect(quiet.markAlarmQuiet).not.toHaveBeenCalled();
   });
 
+  it('lists the accounts on a new-account API key alarm', async () => {
+    await handler(makeEvent(alarmPayload('ALARM', 'bike4mind-production-NewAccountApiKeys')));
+    expect(keysDetail.newAccountKeysSection).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ AlarmName: 'bike4mind-production-NewAccountApiKeys' }),
+      { appUrl: 'https://app.bike4mind.com' }
+    );
+    expect(detail.lookupAlarmSpenders).not.toHaveBeenCalled();
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(JSON.stringify(body.attachments)).toContain('*Accounts that made the keys*');
+  });
+
   it('does not look accounts up for other alarms, resolutions, or alarms this stage drops', async () => {
     await handler(makeEvent(alarmPayload('ALARM')));
     await handler(makeEvent(alarmPayload('OK', YOUNG_ACCOUNT_ALARM)));
     await handler(makeEvent(alarmPayload('OK', 'bike4mind-production-refused-request-burst')));
+    await handler(makeEvent(alarmPayload('OK', 'bike4mind-production-NewAccountApiKeys')));
     resource.App.stage = 'dev';
     await handler(makeEvent(alarmPayload('ALARM', 'bike4mind-dev-test-alarm')));
     expect(detail.lookupAlarmSpenders).not.toHaveBeenCalled();
     expect(providerDetail.providerSpendSection).not.toHaveBeenCalled();
     expect(refusedDetail.refusedRequestBurstNotice).not.toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(keysDetail.newAccountKeysSection).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it('posts an explained message when alarm transitions to ALARM state', async () => {

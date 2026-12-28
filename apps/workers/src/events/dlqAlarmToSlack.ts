@@ -12,8 +12,9 @@
  * Production page-level alarms carry the mention token from the per-stage SSM parameter.
  * Alarms whose catalog entry asks for a detail get it loaded first (young-account spend lists
  * the accounts behind the breach; provider spend breaks the window down by account age, source,
- * model and account; a refused-request burst names its top IPs, paths and signup accounts); a
- * failed load posts the alarm with a note instead.
+ * model and account; a refused-request burst names its top IPs, paths and signup accounts; new-account
+ * API keys list the accounts that made them and what those accounts share); a failed load posts the
+ * alarm with a note instead.
  * The new-account spend alarms share one alert per spending event; see newAccountSpendAlert.ts.
  * The refused-request burst posts each source once a day; an alarm with nothing new is logged, not
  * posted, and neither is its recovery. A schedule also invokes this handler to recheck that alarm
@@ -34,6 +35,7 @@ import {
   type FormatOptions,
 } from './alarmSlackMessage';
 import { readAlarmMention } from './alarmSlackMention';
+import { newAccountKeysSection } from './newAccountKeysDetail';
 import { providerSpendSection } from './providerSpendDetail';
 import { relaySpendAlarm, spendSignalChange } from './newAccountSpendAlert';
 import { refusedRequestBurstNotice } from './refusedRequestBurstDetail';
@@ -55,6 +57,7 @@ async function loadDetails(
   if (alarm.NewStateValue !== 'ALARM') return [];
   const detail = alarmCatalogEntry(alarm, stage)?.detail;
   if (detail === 'provider-spend') return [await providerSpendSection(alarm, { appUrl })];
+  if (detail === 'new-account-keys') return [await newAccountKeysSection(alarm, { appUrl })];
   return [];
 }
 
