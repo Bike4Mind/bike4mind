@@ -4,7 +4,7 @@ import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent } from 'electron';
  * The one sender check for every main-process IPC handler: default deny.
  *
  * A handler runs only for a renderer this app created from its own bundle and marked with
- * trustRendererWindow (the main window, the developer log, the floating windows). Everything
+ * trustRendererWindow (the main window, the developer log, the floating windows, the hidden export window). Everything
  * else that can hold an `ipcRenderer` - an installed app's window, and any other renderer added
  * later - gets nothing, unless the channel is one listed in UNTRUSTED_CHANNELS and registered
  * with handleFromUntrustedRenderer, whose handler then decides who the caller is itself.

@@ -3,14 +3,14 @@ import type { ProductionExportBridge } from '@shared/productionExport';
 
 /** Spelled out for the same reason as MINI_CHANNELS (mini.ts); bridges.test.ts holds them equal to IPC_CHANNELS. */
 export const PRODUCTION_EXPORT_CHANNELS = {
-  productionExportJob: 'production-export:job',
-  productionExportRead: 'production-export:read',
-  productionExportWrite: 'production-export:write',
-  productionExportProgress: 'production-export:progress',
-  productionExportFinish: 'production-export:finish',
+  productionExportJob: 'productionexport:job',
+  productionExportRead: 'productionexport:read',
+  productionExportWrite: 'productionexport:write',
+  productionExportProgress: 'productionexport:progress',
+  productionExportFinish: 'productionexport:finish',
 } as const;
 
-// Main answers these on this one window's own ipc (localExport/exportWindow.ts), so no other renderer can call them.
+// Main answers these only for the window of a running export (localExport/exportWindow.ts).
 const bridge: ProductionExportBridge = {
   job: () => ipcRenderer.invoke(PRODUCTION_EXPORT_CHANNELS.productionExportJob),
   read: (fileId, start, end) => ipcRenderer.invoke(PRODUCTION_EXPORT_CHANNELS.productionExportRead, fileId, start, end),

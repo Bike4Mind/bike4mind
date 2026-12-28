@@ -1,12 +1,106 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
-import { exportRequestAllowed } from './exportWindow';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { IPC_CHANNELS } from '@shared/ipc';
+import type { ProductionExportJob } from '@shared/productionExport';
+import { createExportRenderer, exportRequestAllowed } from './exportWindow';
 
-vi.mock('electron', () => ({ BrowserWindow: class {}, powerSaveBlocker: {}, session: {} }));
+type Handler = (event: { sender: { id: number } }, ...args: unknown[]) => unknown;
+
+const electron = vi.hoisted(() => ({
+  handlers: new Map<string, unknown>(),
+  windows: [] as { webContents: { id: number }; destroyed: boolean }[],
+}));
+
+vi.mock('electron', () => ({
+  BrowserWindow: class {
+    destroyed = false;
+    webContents = {
+      id: electron.windows.length + 1,
+      on: vi.fn(),
+      once: vi.fn(),
+      setWindowOpenHandler: vi.fn(),
+    };
+    on = vi.fn();
+    loadFile = vi.fn(async () => undefined);
+    loadURL = vi.fn(async () => undefined);
+    constructor() {
+      electron.windows.push(this);
+    }
+    isDestroyed() {
+      return this.destroyed;
+    }
+    destroy() {
+      this.destroyed = true;
+    }
+  },
+  ipcMain: { handle: (channel: string, handler: unknown) => electron.handlers.set(channel, handler) },
+  powerSaveBlocker: { start: () => 1, stop: vi.fn() },
+  session: {
+    fromPartition: () => ({
+      setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn(),
+      webRequest: { onBeforeRequest: vi.fn() },
+    }),
+  },
+}));
 
 const root = resolve('/apps/b4m~1/[beta] build/renderer');
 const page = pathToFileURL(join(root, 'production-export.html')).href;
+
+describe('the export channels', () => {
+  let directory: string;
+  beforeEach(async () => {
+    electron.handlers.clear();
+    electron.windows.length = 0;
+    directory = await mkdtemp(join(tmpdir(), 'export-window-'));
+  });
+  afterEach(() => rm(directory, { recursive: true, force: true }));
+
+  const call = async (windowId: number, channel: string, ...args: unknown[]) =>
+    (electron.handlers.get(channel) as Handler)({ sender: { id: windowId } }, ...args);
+
+  it('answer each running export window about its own export only', async () => {
+    const render = createExportRenderer({ warn: vi.fn() });
+    const start = async (name: string) => {
+      const source = join(directory, `${name}.src`);
+      await writeFile(source, name);
+      // The renderer hands the job through untouched, so its shape does not matter here.
+      const job = { name } as unknown as ProductionExportJob;
+      const outputPath = join(directory, `${name}.mp4`);
+      const done = render({
+        job,
+        paths: new Map([[name, source]]),
+        outputPath,
+        signal: new AbortController().signal,
+        onProgress: vi.fn(),
+      });
+      const count = electron.windows.length;
+      await vi.waitFor(() => expect(electron.windows.length).toBe(count + 1));
+      return { id: electron.windows[count].webContents.id, job, outputPath, done };
+    };
+    const first = await start('one');
+    const second = await start('two');
+
+    expect(await call(first.id, IPC_CHANNELS.productionExportJob)).toBe(first.job);
+    expect(await call(second.id, IPC_CHANNELS.productionExportJob)).toBe(second.job);
+    expect(String(await call(first.id, IPC_CHANNELS.productionExportRead, 'one', 0, 3))).toBe('one');
+    await expect(call(first.id, IPC_CHANNELS.productionExportRead, 'two', 0, 3)).rejects.toThrow(/Not a readable/);
+    await expect(call(99, IPC_CHANNELS.productionExportJob)).rejects.toThrow(/Not the window/);
+
+    await call(first.id, IPC_CHANNELS.productionExportWrite, 0, new Uint8Array([111, 107]));
+    await call(first.id, IPC_CHANNELS.productionExportFinish);
+    await first.done;
+    expect(await readFile(first.outputPath, 'utf8')).toBe('ok');
+    expect(electron.windows[0].destroyed).toBe(true);
+    await expect(call(first.id, IPC_CHANNELS.productionExportJob)).rejects.toThrow(/Not the window/);
+
+    await call(second.id, IPC_CHANNELS.productionExportFinish);
+    await second.done;
+  });
+});
 
 describe('exportRequestAllowed', () => {
   it('loads the app files however the URL escapes the install path', () => {

@@ -1,9 +1,10 @@
 import { open, type FileHandle } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BrowserWindow, powerSaveBlocker, session } from 'electron';
+import { BrowserWindow, ipcMain, powerSaveBlocker, session } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { PRODUCTION_EXPORT_MAX_TRANSFER_BYTES, type ProductionExportJob } from '@shared/productionExport';
+import { trustRendererWindow } from '../../../ipcGate';
 import { markExportWindow } from '../../../windows';
 import { LocalExportError } from './LocalExportError';
 
@@ -12,6 +13,16 @@ const PAGE = 'production-export.html';
 // The window reports at least every few frames, so this long without a call means it hung.
 const STALL_MS = 3 * 60_000;
 const MAX_FAILURE_CHARS = 300;
+
+const EXPORT_CHANNELS = [
+  IPC_CHANNELS.productionExportJob,
+  IPC_CHANNELS.productionExportRead,
+  IPC_CHANNELS.productionExportWrite,
+  IPC_CHANNELS.productionExportProgress,
+  IPC_CHANNELS.productionExportFinish,
+] as const;
+
+type ExportAnswers = Record<(typeof EXPORT_CHANNELS)[number], (...args: unknown[]) => unknown>;
 
 export interface ExportRender {
   job: ProductionExportJob;
@@ -61,9 +72,18 @@ async function writeAt(file: FileHandle, data: Uint8Array, position: number): Pr
 
 /**
  * Renders one export in a hidden, sandboxed window with no network. The window never sees a path: it asks for bytes
- * of a file id, and main writes the MP4. Its channels live on this window's own ipc, so no other renderer has them.
+ * of a file id, and main writes the MP4. Its channels answer only the window of a running export, about that export.
  */
 export function createExportRenderer(deps: { warn(message: string): void }): RenderExport {
+  const running = new Map<number, ExportAnswers>();
+  for (const channel of EXPORT_CHANNELS) {
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      const answers = running.get(event.sender.id);
+      if (!answers) throw new Error('Not the window of a running export');
+      return answers[channel](...args);
+    });
+  }
+
   return async ({ job, paths, outputPath, signal, onProgress }) => {
     signal.throwIfAborted();
     const devUrl = process.env.ELECTRON_RENDERER_URL;
@@ -79,6 +99,7 @@ export function createExportRenderer(deps: { warn(message: string): void }): Ren
     const sources = new Map<string, Promise<FileHandle>>();
     const blocker = powerSaveBlocker.start('prevent-app-suspension');
     let window: BrowserWindow | undefined;
+    let contentsId: number | undefined;
     let stall: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
     try {
@@ -99,7 +120,9 @@ export function createExportRenderer(deps: { warn(message: string): void }): Ren
           },
         });
         markExportWindow(window);
+        trustRendererWindow(window);
         const contents = window.webContents;
+        contentsId = contents.id;
         contents.setWindowOpenHandler(() => ({ action: 'deny' }));
         contents.on('will-navigate', event => event.preventDefault());
         contents.on('console-message', ({ level, message }) => {
@@ -115,52 +138,56 @@ export function createExportRenderer(deps: { warn(message: string): void }): Ren
           stall = setTimeout(() => reject(new Error('The export stopped responding')), STALL_MS);
         };
         alive();
-        const handle = (channel: string, answer: (...args: unknown[]) => unknown) =>
-          contents.ipc.handle(channel, (_event, ...args: unknown[]) => {
+        const whileAlive =
+          (answer: (...args: unknown[]) => unknown) =>
+          (...args: unknown[]) => {
             alive();
             return answer(...args);
-          });
-        handle(IPC_CHANNELS.productionExportJob, () => job);
-        handle(IPC_CHANNELS.productionExportRead, async (fileId, start, end) => {
-          const path = typeof fileId === 'string' ? paths.get(fileId) : undefined;
-          const inRange =
-            isOffset(start) && isOffset(end) && end >= start && end - start <= PRODUCTION_EXPORT_MAX_TRANSFER_BYTES;
-          if (typeof fileId !== 'string' || !path || !inRange) throw new Error('Not a readable part of this export');
-          let file = sources.get(fileId);
-          if (!file) {
-            file = open(path, 'r');
-            sources.set(fileId, file);
-          }
-          return readRange(await file, start, end);
-        });
-        handle(IPC_CHANNELS.productionExportWrite, async (position, data) => {
-          if (
-            !isOffset(position) ||
-            !(data instanceof Uint8Array) ||
-            data.length > PRODUCTION_EXPORT_MAX_TRANSFER_BYTES
-          ) {
-            throw new Error('Not a part of the exported file');
-          }
-          try {
-            await writeAt(output, data, position);
-          } catch (error) {
-            // Rejected here too: the window could only report it as a generic failure.
-            reject(error);
-            throw error;
-          }
-        });
-        handle(IPC_CHANNELS.productionExportProgress, fraction => {
-          if (typeof fraction === 'number' && fraction >= 0 && fraction <= 1) onProgress(fraction);
-        });
-        handle(IPC_CHANNELS.productionExportFinish, failure => {
-          if (failure === undefined) resolve();
-          else reject(new LocalExportError(String(failure).slice(0, MAX_FAILURE_CHARS)));
+          };
+        running.set(contentsId, {
+          [IPC_CHANNELS.productionExportJob]: whileAlive(() => job),
+          [IPC_CHANNELS.productionExportRead]: whileAlive(async (fileId, start, end) => {
+            const path = typeof fileId === 'string' ? paths.get(fileId) : undefined;
+            const inRange =
+              isOffset(start) && isOffset(end) && end >= start && end - start <= PRODUCTION_EXPORT_MAX_TRANSFER_BYTES;
+            if (typeof fileId !== 'string' || !path || !inRange) throw new Error('Not a readable part of this export');
+            let file = sources.get(fileId);
+            if (!file) {
+              file = open(path, 'r');
+              sources.set(fileId, file);
+            }
+            return readRange(await file, start, end);
+          }),
+          [IPC_CHANNELS.productionExportWrite]: whileAlive(async (position, data) => {
+            if (
+              !isOffset(position) ||
+              !(data instanceof Uint8Array) ||
+              data.length > PRODUCTION_EXPORT_MAX_TRANSFER_BYTES
+            ) {
+              throw new Error('Not a part of the exported file');
+            }
+            try {
+              await writeAt(output, data, position);
+            } catch (error) {
+              // Rejected here too: the window could only report it as a generic failure.
+              reject(error);
+              throw error;
+            }
+          }),
+          [IPC_CHANNELS.productionExportProgress]: whileAlive(fraction => {
+            if (typeof fraction === 'number' && fraction >= 0 && fraction <= 1) onProgress(fraction);
+          }),
+          [IPC_CHANNELS.productionExportFinish]: whileAlive(failure => {
+            if (failure === undefined) resolve();
+            else reject(new LocalExportError(String(failure).slice(0, MAX_FAILURE_CHARS)));
+          }),
         });
 
         const loaded = devUrl ? window.loadURL(new URL(PAGE, devUrl).href) : window.loadFile(join(rendererRoot, PAGE));
         loaded.catch(reject);
       });
     } finally {
+      if (contentsId !== undefined) running.delete(contentsId);
       clearTimeout(stall);
       if (onAbort) signal.removeEventListener('abort', onAbort);
       if (window && !window.isDestroyed()) window.destroy();
