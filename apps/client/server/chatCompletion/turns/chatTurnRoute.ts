@@ -32,6 +32,7 @@ import {
   type ChatToolMode,
   type RequestBodyOf,
   type SimplifiedChatRequest,
+  turnStopNow,
 } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
@@ -408,7 +409,10 @@ async function handleChat(
         { ...(persistedQuest ?? quest), reply: quest.reply, replies: quest.replies },
         TIMED_OUT_RUN
       );
-      const settled = await questRepository.settleIfUnfinished(quest.id, recovery);
+      const settled = await questRepository.settleIfUnfinished(quest.id, {
+        ...recovery,
+        turnStop: turnStopNow('caller_deadline'),
+      });
       req.logger.warn(`POST /api/chat wait=true turn for quest ${quest.id} ran past its deadline`, {
         outcome: turn.outcome,
         settled,

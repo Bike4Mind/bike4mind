@@ -5,6 +5,7 @@ import { PlatformAttribution, platformAccountingPayload } from './PlatformAccoun
 import { IBaseRepository } from './BaseTypes';
 import { IMongoDocument } from './common';
 import { CreditHolderType } from './CreditHolderTypes';
+import { TURN_PHASES, TURN_STOP_CAUSES } from './SessionTypes';
 import { NamedApiKeyUsage, ISourceUsage, ILedgerUsageTotal } from './CreditTransactionTypes';
 import { ApiKeyCompletionSource, COMPLETION_SOURCES, CompletionSource, IPlatformEndpointUsage } from '../analytics';
 import { COMPLETION_RUN_PURPOSES, COMPLETION_RUN_ROLES } from '../../constants/completionRuns';
@@ -164,6 +165,12 @@ export const UsageEventRequestMeta = z.object({
   /** Total size of the attachments, in bytes. */
   attachmentBytes: z.number().optional(),
   operation: z.enum(USAGE_EVENT_OPERATIONS).optional(),
+  /** What ended the turn early. Kept here too because retrying a turn overwrites its quest. */
+  stopCause: z.enum(TURN_STOP_CAUSES).optional(),
+  /** What the model was doing when it was cut off; `thinking` explains a charge with no output. */
+  endedInPhase: z.enum(TURN_PHASES).optional(),
+  /** Reply characters the user was shown; 0 is meaningful. */
+  charsShown: z.number().optional(),
 });
 
 export type IUsageEventRequestMeta = z.infer<typeof UsageEventRequestMeta>;

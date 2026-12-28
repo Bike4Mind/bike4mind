@@ -163,6 +163,13 @@ describe('UsageEventRepository', () => {
       }
     );
 
+    it('persists how a cut-off turn ended, a zero included', async () => {
+      const requestMeta = { stopCause: 'user_stop', endedInPhase: 'thinking', charsShown: 0 } as const;
+      const doc = await record({ requestMeta });
+      const stored = await UsageEvent.findById(doc!.id).lean();
+      expect(stored!.requestMeta).toEqual(requestMeta);
+    });
+
     it('keeps a row with no operation valid, with or without requestMeta', async () => {
       const bare = await record();
       const stopOnly = await record({ requestId: 'quest-2', requestMeta: { stopReason: 'end_turn' } });

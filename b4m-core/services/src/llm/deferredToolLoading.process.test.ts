@@ -261,6 +261,7 @@ const runTurn = async (input: TurnInput): Promise<{ primary?: Call; hop?: Call }
     workspaceSessionSettings: {},
   } as unknown as ConstructorParameters<typeof ChatCompletionProcess>[0]);
   (service as unknown as { statusManager: unknown }).statusManager = {
+    deliverySnapshot: vi.fn(),
     sendStatusUpdate: vi.fn(),
     setLiveToolSteps: vi.fn(),
   };

@@ -28,6 +28,28 @@ describe('ClientMessageSender - failed sends', () => {
     expect(deleteByConnectionId).toHaveBeenCalledTimes(1);
     expect(deleteByConnectionId).toHaveBeenCalledWith('c-gone');
   });
+
+  it('reports each failure and warns once per reply, with the size but not the text', async () => {
+    const tooLarge = Object.assign(new Error('MARKER'), { name: 'PayloadTooLargeException' });
+    mocks.sendToConnection.mockImplementation(async (id: string) => {
+      if (id === 'c-flaky') throw tooLarge;
+    });
+    const sender = new ClientMessageSender({ connections: { findByUserId, deleteByConnectionId } }, logger as never);
+    const frame = { action: 'streamed_chat_completion', quest: { id: 'quest-1', reply: 'MARKER' } } as never;
+
+    const delivery = await sender.sendToClient('user-1', 'https://ws.example.com/test', frame);
+    await sender.sendToClient('user-1', 'https://ws.example.com/test', frame);
+
+    expect(delivery).toEqual({ connections: 2, delivered: 1, failures: ['too_large'] });
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+      reason: 'too_large',
+      action: 'streamed_chat_completion',
+      questId: 'quest-1',
+      connectionId: 'c-flaky',
+      frameBytes: Buffer.byteLength(JSON.stringify(frame)),
+    });
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('MARKER');
+  });
 });
 
 describe('ClientMessageSender - key scope', () => {
