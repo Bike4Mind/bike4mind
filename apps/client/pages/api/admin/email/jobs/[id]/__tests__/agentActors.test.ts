@@ -24,6 +24,7 @@ vi.mock('@bike4mind/database', () => ({
     claimForSending: h.claim,
     claimForStart: h.claim,
     claimForSchedule: h.claim,
+    findSendable: h.claim,
   },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
