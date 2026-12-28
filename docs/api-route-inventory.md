@@ -998,6 +998,7 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/gears/claim` | POST | jwt | - | - | no | - | 1: `hooks/useGearsStatus.ts` |
 | `/api/gears/stamp` | POST | jwt+key | - | - | no | - | 1: `hooks/useGearCta.ts` |
+| `/api/gears/start` | POST | jwt | - | - | no | - | 1: `hooks/useGearCta.ts` |
 | `/api/gears/status` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 1: `hooks/useGearsStatus.ts` |
 
 ### generated-content
