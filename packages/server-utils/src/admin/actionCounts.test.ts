@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   countPendingSuggestions: vi.fn(),
   countFailed: vi.fn(),
   countNewFeedback: vi.fn(),
+  countGaveUpVectorRepairs: vi.fn(),
   getQueueAttributes: vi.fn(),
   getDlqRegistry: vi.fn(),
   loggerError: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock('@bike4mind/database', () => ({
   modelDiscoveryStateRepository: { countPendingSuggestions: m.countPendingSuggestions },
   sreErrorTrackingRepository: { countFailed: m.countFailed },
   countNewFeedback: m.countNewFeedback,
+  fabFileRepository: { countGaveUpVectorRepairs: m.countGaveUpVectorRepairs },
   oldestNewFeedbackAt: vi.fn(),
   shadowDetectionRepository: { findConfirmedStillActive: m.findConfirmedStillActive },
 }));
@@ -82,6 +84,7 @@ beforeEach(() => {
     m.countPendingSuggestions,
     m.countFailed,
     m.countNewFeedback,
+    m.countGaveUpVectorRepairs,
   ]) {
     fn.mockResolvedValue(1);
   }
@@ -138,6 +141,7 @@ describe('computeAdminActionCounts access gating', () => {
 
     expect(Object.keys(counts).sort()).toEqual(
       [
+        'fileRepair',
         'heldSignupGrants',
         'likelyAbuseDetections',
         'modelLifecycle',
@@ -225,6 +229,7 @@ describe('computeAdminActionCounts failures and caps', () => {
     expect(m.countPendingSuggestions).toHaveBeenCalledWith(limit);
     expect(m.countFailed).toHaveBeenCalledWith(limit);
     expect(m.countNewFeedback).toHaveBeenCalledWith(limit);
+    expect(m.countGaveUpVectorRepairs).toHaveBeenCalledWith(new Date('2026-11-09T06:00:00.000Z'), limit);
   });
 
   it('uses the capped unreviewed audit count', async () => {
