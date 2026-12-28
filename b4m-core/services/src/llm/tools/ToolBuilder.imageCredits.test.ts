@@ -300,3 +300,36 @@ describe('charging models -> aggregate ledger model', () => {
     expect(resolveAggregateToolModel(toolCreditModels)).toBeUndefined();
   });
 });
+
+// A capped cheap-lane turn: its chat skips the credit-velocity caps, but a paid tool charge is ordinary spend.
+describe('ToolBuilder.gateImageCredits - paid tools in a cheap-lane turn', () => {
+  const data = { model: ImageModels.GPT_IMAGE_1_5, n: 1, quality: 'low', size: '1024x1024' };
+  const laneBuilder = (checkPaidToolSpend: (credits: number) => Promise<void>) => {
+    const toolCreditsMap = new Map<string, number[]>([['image_generation', [100]]]);
+    const deps = {
+      user: { id: 'u1', currentCredits: 1_000_000 },
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), updateMetadata: vi.fn() },
+      db: { creditTransactions: {}, usageEvents: { record: vi.fn() } },
+      toolCreditsMap,
+      toolCreditModels: new Set<string>(),
+      checkPaidToolSpend,
+    } as unknown as ToolBuilderConfig;
+    return new ToolBuilder(deps);
+  };
+
+  it("checks the call's estimate plus the turn's committed tool credits as ordinary spend", async () => {
+    const check = vi.fn(async () => undefined);
+    await laneBuilder(check).gateImageCredits('image_generation', data, true, null, AVAILABLE_MODELS);
+    // 18 is the call's round-up estimate (no input image); 100 is a charge this turn already settled.
+    expect(check).toHaveBeenCalledWith(118);
+  });
+
+  it('refuses the call when the ordinary cap would be passed', async () => {
+    const check = vi.fn(async () => {
+      throw new Error('This would pass your daily free-tier credit limit.');
+    });
+    await expect(
+      laneBuilder(check).gateImageCredits('image_generation', data, true, null, AVAILABLE_MODELS)
+    ).rejects.toThrow(/daily free-tier credit limit/);
+  });
+});

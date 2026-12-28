@@ -303,6 +303,35 @@ describe('checkNewAccountSpendCap with the cheap lane', () => {
     ).resolves.toMatch(/^New accounts can spend up to 1,000 credits a day on the low-cost models; this resets at/);
   });
 
+  it('holds a lane turn to the lane ceiling even with the ordinary caps off, and reports the refusal as lane', async () => {
+    settings.current = {
+      ...settings.current,
+      newAccountHourlySpendCapCredits: '0',
+      newAccountDailySpendCapCredits: '0',
+    };
+    const { adapters, personalSpendSince } = makeAdapters();
+    personalSpendSince.mockImplementation(async (_id, _since, options) =>
+      options?.onlyCheapLane ? [minutesAgo(30, 900)] : []
+    );
+    const onRefused = vi.fn(async () => undefined);
+    adapters.onRefused = onRefused;
+    await expect(
+      checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-cheap-a') }, adapters)
+    ).resolves.toMatch(/credits a day on the low-cost models/);
+    expect(onRefused).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'u1', requestedCredits: 500, cheapLane: true })
+    );
+  });
+
+  it('counts ordinary spend only for a caller that names no model while the lane is active', async () => {
+    const { adapters, personalSpendSince } = makeAdapters();
+    personalSpendSince.mockImplementation(async (_id, _since, options) =>
+      options?.excludeCheapLane ? [minutesAgo(10, 1_000)] : [minutesAgo(10, 30_000)]
+    );
+    await expect(checkNewAccountSpendCap({ ...params, requestedCredits: 500 }, adapters)).resolves.toBeNull();
+    expect(personalSpendSince).toHaveBeenCalledWith('u1', new Date(NOW.getTime() - DAY_MS), { excludeCheapLane: true });
+  });
+
   it('does not lock a frontier request out because of lane spend alone', async () => {
     const { adapters, personalSpendSince } = makeAdapters();
     personalSpendSince.mockImplementation(
@@ -334,7 +363,8 @@ describe('checkNewAccountSpendCap with the cheap lane', () => {
     }
   );
 
-  it('counts a request with no model as before', async () => {
+  it('counts a request with no model as before while the lane is off', async () => {
+    settings.current = { ...settings.current, cheapLaneEnabled: 'false' };
     const { adapters, personalSpendSince } = makeAdapters([minutesAgo(10, 9_800)]);
     await expect(checkNewAccountSpendCap({ ...params, requestedCredits: 500 }, adapters)).resolves.not.toBeNull();
     expect(personalSpendSince).toHaveBeenCalledWith('u1', new Date(NOW.getTime() - DAY_MS));

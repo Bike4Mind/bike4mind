@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>,
   tryIncrement: vi.fn(),
   isFreeTierCapUser: vi.fn(),
+  checkFreeTierDailySpendCap: vi.fn(),
   emitCheapLaneMetric: vi.fn(async () => undefined),
   catalog: [] as unknown[],
 }));
@@ -24,7 +25,12 @@ vi.mock('@bike4mind/llm-adapters', () => ({
   buildApiKeyTable: vi.fn(() => ({})),
   getAvailableModels: vi.fn(async () => mocks.catalog),
 }));
-vi.mock('./freeTierDailyCapGate', () => ({ isFreeTierCapUser: mocks.isFreeTierCapUser }));
+vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({ usageEventRepository: {} }));
+vi.mock('./freeTierDailyCapGate', () => ({
+  isFreeTierCapUser: mocks.isFreeTierCapUser,
+  checkFreeTierDailySpendCap: mocks.checkFreeTierDailySpendCap,
+  isFreeTierDailyCapError: (error: unknown) => error instanceof TooManyRequestsError,
+}));
 vi.mock('./cheapLaneMetric', () => ({ emitCheapLaneMetric: mocks.emitCheapLaneMetric }));
 
 import { admitCheapLaneTurn, CHEAP_LANE_RATE_LIMITED_ERROR_CODE, laneModelsFromCatalog } from './cheapLane';
@@ -98,10 +104,27 @@ describe('admitCheapLaneTurn', () => {
       inLane: true,
       capped: true,
       maxPromptTokens: 100_000,
+      checkToolSpend: expect.any(Function),
       queuedAdmission: { model: CHEAP.id, requestsPerMinute: 10 },
     });
     expect(mocks.tryIncrement).toHaveBeenCalledWith('rate-limit:u1:cheap-lane-turns', 10, 60_000);
     expect(mocks.emitCheapLaneMetric).toHaveBeenCalledWith('taken', 'none');
+  });
+
+  it('checks a paid tool charge in a capped lane turn against the ordinary daily cap', async () => {
+    const admission = await admit();
+    mocks.checkFreeTierDailySpendCap.mockResolvedValueOnce(undefined);
+    await expect(admission.checkToolSpend?.(120)).resolves.toBeUndefined();
+    expect(mocks.checkFreeTierDailySpendCap).toHaveBeenCalledWith(
+      expect.objectContaining({ billingOrganizationId: null, pendingCredits: 120 })
+    );
+    // No cheapLane turn is passed: the gate counts the charge as ordinary spend, with lane spend left out.
+    expect(mocks.checkFreeTierDailySpendCap.mock.calls[0][0]).not.toHaveProperty('cheapLane');
+
+    mocks.checkFreeTierDailySpendCap.mockRejectedValueOnce(new TooManyRequestsError('cap'));
+    await expect(admission.checkToolSpend?.(120)).rejects.toMatchObject({
+      additionalInfo: { errorCode: 'insufficient_credits' },
+    });
   });
 
   it('caps a young paid account too, without asking for its tier', async () => {

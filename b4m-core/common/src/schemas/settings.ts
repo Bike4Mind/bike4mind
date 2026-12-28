@@ -6494,7 +6494,7 @@ export const settingsMap = {
     name: 'Cheap Lane - Web Only',
     defaultValue: true,
     description:
-      'On (default): only chats from a signed-in web session use the cheap lane. Requests made with a personal API key or the CLI still work, but keep the normal daily spend caps.',
+      'On (default): only requests signed in without an API key use the cheap lane. Requests made with a personal API key, including the CLI, still work but keep the normal daily spend caps. A script that reuses a signed-in browser session is not told apart from a person; the request-rate limit covers that case.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
     dependsOn: 'cheapLaneEnabled',
@@ -6545,7 +6545,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Most credits a free or new account may spend on cheap-lane models in a day (about $5 at the default 10,000). Free accounts count per UTC day; paid accounts still inside the New Account Spend Cap window count over the last 24 hours. Set to 0 to switch the lane off: the ordinary spend caps then apply.',
+      'Most credits a free or new account may spend on cheap-lane models in a day (about $5 at the default 10,000). Free accounts count per UTC day. Accounts still inside the New Account Spend Cap window, paid ones included, also count over the last 24 hours. Set to 0 to switch the lane off: the ordinary spend caps then apply.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
     dependsOn: 'cheapLaneEnabled',

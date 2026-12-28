@@ -3,6 +3,7 @@ import {
   cheapLaneModelStatuses,
   decideCheapLane,
   HTTPError,
+  insufficientCreditsError,
   isNewAccountSpendCapped,
   readCheapLaneSettings,
   TooManyRequestsError,
@@ -21,7 +22,7 @@ import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { persistedIsAdmin } from '../auth/apiKeyAdminScope';
 import type { ActiveSubscriptionsRequest } from '../entitlements/activeSubscriptions';
 import { emitCheapLaneMetric } from './cheapLaneMetric';
-import { isFreeTierCapUser } from './freeTierDailyCapGate';
+import { checkFreeTierDailySpendCap, isFreeTierCapUser, isFreeTierDailyCapError } from './freeTierDailyCapGate';
 
 /**
  * The cheap-lane limits that are not based on credits, for a capped account (a free-tier cap user or a young
@@ -47,6 +48,8 @@ export type CheapLaneAdmission = {
   /** The prompt-token ceiling for this turn, set only for a capped lane turn. */
   maxPromptTokens?: number;
   queuedAdmission?: QueuedCheapLaneAdmission;
+  /** For a capped lane turn: checks a paid tool charge against the free-tier daily cap as ordinary spend. */
+  checkToolSpend?: (credits: number) => Promise<void>;
 };
 
 const NOT_IN_LANE: CheapLaneAdmission = { turn: undefined, inLane: false, capped: false };
@@ -200,6 +203,7 @@ export async function admitCheapLaneTurn(input: {
       inLane: true,
       capped,
       ...(maxPromptTokens ? { maxPromptTokens } : {}),
+      ...(capped ? { checkToolSpend: (credits: number) => checkLaneToolSpend(user, credits, logger) } : {}),
       queuedAdmission: previousAdmission ?? { model: request.model, requestsPerMinute },
     };
   } catch (error) {
@@ -223,7 +227,32 @@ export function cheapLaneProcessOption(admission: CheapLaneAdmission): CheapLane
     ...(admission.maxPromptTokens ? { maxPromptTokens: admission.maxPromptTokens } : {}),
     onPromptClamped: () => void emitCheapLaneMetric('clamped', 'promptTokens'),
     onPromptRefused: () => void emitCheapLaneMetric('refused', 'promptTokens'),
+    ...(admission.checkToolSpend ? { checkToolSpend: admission.checkToolSpend } : {}),
   };
+}
+
+/**
+ * A paid tool call in a capped lane turn is recorded as ordinary spend, so it is checked as ordinary spend: the
+ * free-tier daily credit cap with lane spend left out. A refusal is the insufficient_credits error the image gate
+ * already raises, so the tool call fails rather than the turn being answered with a 429.
+ */
+async function checkLaneToolSpend(user: IUserDocument, credits: number, logger: ILogger): Promise<void> {
+  if (credits <= 0) return;
+  const { usageEventRepository } = await import('@bike4mind/database/models/billing/UsageEventModel');
+  try {
+    await checkFreeTierDailySpendCap({
+      user,
+      usageEventRepository,
+      logger,
+      billingOrganizationId: null,
+      pendingCredits: credits,
+    });
+  } catch (error) {
+    if (!isFreeTierDailyCapError(error)) throw error;
+    throw insufficientCreditsError(
+      'This would pass your daily free-tier credit limit. Image tools and other paid tools count toward it; chat on the low-cost models does not.'
+    );
+  }
 }
 
 async function enforceCheapLaneRate(userId: string, limit: number, logger: ILogger): Promise<void> {

@@ -221,6 +221,11 @@ export interface ToolBuilderConfig {
   decide?: ToolContext['decide'];
   /** The model a delegation's charge is recorded under when `id` ran in place of it (restricted tier). */
   toLedgerModel?: (id: string) => ModelInfo | undefined;
+  /**
+   * Set for a capped cheap-lane turn: checks a paid image call's credits, plus this turn's committed tool credits,
+   * against the ordinary daily cap, since tool charges are recorded as ordinary spend. Throws to refuse the call.
+   */
+  checkPaidToolSpend?: (credits: number) => Promise<void>;
 }
 
 // Short spoken preambles for tools whose latency would otherwise leave the
@@ -738,6 +743,9 @@ export class ToolBuilder {
       organization,
       this.committedToolCredits()
     );
+    if (this.deps.checkPaidToolSpend) {
+      await this.deps.checkPaidToolSpend(requiredCredits + this.committedToolCredits());
+    }
     this.recordGatedToolCredits(toolName, requiredCredits);
   }
 

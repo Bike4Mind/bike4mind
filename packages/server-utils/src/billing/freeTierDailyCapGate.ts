@@ -87,7 +87,8 @@ export async function isFreeTierCapUser(
  *
  * With `cheapLane` (from admitCheapLaneTurn, packages/server-utils/src/billing/cheapLane.ts) a cheap-lane turn
  * skips the credit cap and is held only to Cheap Lane - Daily Credit Ceiling when that is set; a turn on any
- * other model leaves cheap-lane spend out of its count. The system-cost cap applies either way.
+ * other model leaves cheap-lane spend out of its count, as does a caller that passes no turn while the lane is active
+ * (a feature with its own hold, a paid tool in a lane turn). The system-cost cap applies either way.
  */
 export async function checkFreeTierDailySpendCap({
   usageEventRepository,
@@ -104,6 +105,11 @@ export async function checkFreeTierDailySpendCap({
   billingOrganizationId?: string | null;
   /** The turn's model against the cheap lane; absent counts the turn as before the lane existed. */
   cheapLane?: CheapLaneTurn;
+  /**
+   * Credits about to be charged (a paid tool call in a lane turn). With it, the credit cap refuses when spend plus
+   * this would pass the cap, instead of only once spend has reached it.
+   */
+  pendingCredits?: number;
 }): Promise<FreeTierDailyAllowance | undefined> {
   try {
     const settings = await getSettingsMap({ adminSettings: adminSettingsRepository });
@@ -179,11 +185,12 @@ export async function checkFreeTierDailySpendCap({
         cap = steadyCap;
       }
 
-      const todaySpend = shouldExcludeCheapLaneSpend(lane, input.cheapLane)
+      const todaySpend = shouldExcludeCheapLaneSpend(lane, input.cheapLane, laneSettings)
         ? await usageEventRepository.findDailySpendByUser(user.id, startOfDay, { cheapLane: 'exclude' })
         : await usageEventRepository.findDailySpendByUser(user.id, startOfDay);
       allowance = { limitCredits: cap, remainingCredits: Math.max(0, Math.ceil(cap - todaySpend)), resetAt };
-      if (todaySpend >= cap) {
+      const pending = input.pendingCredits ?? 0;
+      if (pending > 0 ? todaySpend + pending > cap : todaySpend >= cap) {
         await recordUserLimitEvent({
           userId: user.id,
           kind: 'free_tier_daily_cap',

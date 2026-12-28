@@ -26,9 +26,10 @@ import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
  *
  * Cheap lane (b4m-core/common/src/cheapLane.ts): a caller that passes `cheapLane` lets a lane turn skip the
  * hourly and daily caps here, holding it instead to Cheap Lane - Daily Credit Ceiling over the last 24 hours of
- * settled lane spend, and leaves lane spend out of a frontier turn's totals. Only ChatCompletionProcess's reservation (for a
- * host that applies the cheap-lane limits) and the CLI completion holds pass it; holdCredits, the agent executor,
- * voice and image batches pass no model and are counted exactly as before.
+ * settled lane spend, and leaves lane spend out of a frontier turn's totals. While the lane is active, a caller that
+ * names no model (a hold path, a tool charge) also counts ordinary spend only. Only ChatCompletionProcess's
+ * reservation (for a host that applies the cheap-lane limits) and the CLI completion holds pass it; holdCredits, the
+ * agent executor, voice, image batches and paid tools in a lane turn pass no model and get the ordinary caps.
  */
 
 const MINUTE_MS = 60_000;
@@ -83,6 +84,8 @@ export type NewAccountSpendCapRefusalEvent = {
   userId: string;
   refusal: NewAccountSpendCapRefusal;
   requestedCredits: number;
+  /** The refusal came from the cheap lane's daily credit ceiling, not the ordinary caps. */
+  cheapLane?: true;
 };
 
 const WINDOWS = [
@@ -184,15 +187,10 @@ export async function checkNewAccountSpendCap(
   if (getSettingsValue('enforceCredits', settings) !== true) return null;
   const accountAgeDays = getSettingsValue('newAccountSpendCapDays', settings) ?? 0;
   if (!isNewAccountSpendCapped(user, accountAgeDays, now)) return null;
-  const limits: SpendCapLimits = {
-    hourlyCredits: getSettingsValue('newAccountHourlySpendCapCredits', settings) ?? 0,
-    dailyCredits: getSettingsValue('newAccountDailySpendCapCredits', settings) ?? 0,
-  };
-  if (limits.hourlyCredits <= 0 && limits.dailyCredits <= 0) return null;
-
   const laneSettings = readCheapLaneSettings(key => getSettingsValue(key, settings));
   const lane = decideCheapLane(laneSettings, params.cheapLane);
   const since = new Date(now.getTime() - DAY_MS);
+  // Before the ordinary limits are read, so the lane ceiling holds whatever they are set to.
   if (lane === 'lane') {
     // A lane turn is held to the lane's own daily ceiling (positive whenever the lane is active).
     const laneSamples = await adapters.personalSpendSince(user.id, since, { onlyCheapLane: true });
@@ -217,13 +215,20 @@ export async function checkNewAccountSpendCap(
       spentCredits: laneRefusal.spentCredits,
       requestedCredits,
     });
+    await notifyRefused(adapters, { userId: user.id, refusal: laneRefusal, requestedCredits, cheapLane: true }, logger);
     const limit = `New accounts can spend up to ${formatCredits(laneRefusal.capCredits)} credits a day on the low-cost models`;
     return laneRefusal.resetsAt === null
       ? `${limit}, and this request needs about ${formatCredits(requestedCredits)}. Try a shorter request.`
       : `${limit}; this resets at ${formatResetTime(laneRefusal.resetsAt, now)}.`;
   }
 
-  const samples = shouldExcludeCheapLaneSpend(lane, params.cheapLane)
+  const limits: SpendCapLimits = {
+    hourlyCredits: getSettingsValue('newAccountHourlySpendCapCredits', settings) ?? 0,
+    dailyCredits: getSettingsValue('newAccountDailySpendCapCredits', settings) ?? 0,
+  };
+  if (limits.hourlyCredits <= 0 && limits.dailyCredits <= 0) return null;
+
+  const samples = shouldExcludeCheapLaneSpend(lane, params.cheapLane, laneSettings)
     ? await adapters.personalSpendSince(user.id, since, { excludeCheapLane: true })
     : await adapters.personalSpendSince(user.id, since);
   const refusal = evaluateSpendWindows({ samples, requestedCredits, now, limits });
@@ -237,15 +242,23 @@ export async function checkNewAccountSpendCap(
     requestedCredits,
     resetsAt: refusal.resetsAt?.toISOString() ?? null,
   });
+  await notifyRefused(adapters, { userId: user.id, refusal, requestedCredits }, logger);
+  return newAccountSpendCapMessage(refusal, requestedCredits, now);
+}
+
+async function notifyRefused(
+  adapters: NewAccountSpendCapAdapters,
+  event: NewAccountSpendCapRefusalEvent,
+  logger: ILogger | undefined
+): Promise<void> {
   try {
-    await adapters.onRefused?.({ userId: user.id, refusal, requestedCredits });
+    await adapters.onRefused?.(event);
   } catch (error) {
     logger?.error('[NEW_ACCOUNT_SPEND_CAP] Refusal notification failed', {
-      userId: user.id,
+      userId: event.userId,
       error: error instanceof Error ? error.message : String(error),
     });
   }
-  return newAccountSpendCapMessage(refusal, requestedCredits, now);
 }
 
 /** checkNewAccountSpendCap, throwing the 422 `insufficient_credits` every hold path already surfaces. */

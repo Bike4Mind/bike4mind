@@ -166,6 +166,11 @@ export type CheapLaneExecutionOptions = {
   capped: boolean;
   maxPromptTokens?: number;
   onPromptRefused?: () => void;
+  /**
+   * Checks a paid tool charge in a capped lane turn against the free-tier daily cap as ordinary spend (lane spend
+   * left out); throws insufficient_credits on a refusal. Tool charges are recorded as ordinary spend, not lane spend.
+   */
+  checkToolSpend?: (credits: number) => Promise<void>;
 };
 
 /**
@@ -186,9 +191,18 @@ export function decideCheapLane(
   return 'lane';
 }
 
-/** A frontier turn leaves out recorded lane spend when the lane is available. */
-export function shouldExcludeCheapLaneSpend(decision: CheapLaneDecision, turn: CheapLaneTurn | undefined): boolean {
-  return decision === 'frontier' && (turn?.laneModels.length ?? 0) > 0;
+/**
+ * Whether a cap leaves out recorded lane spend: a frontier turn while the lane has models, and any request that names
+ * no model (a hold path, a tool charge) while the lane is active. Lane spend has its own ceiling. A request without a
+ * web session while Web Only is on still counts everything.
+ */
+export function shouldExcludeCheapLaneSpend(
+  decision: CheapLaneDecision,
+  turn: CheapLaneTurn | undefined,
+  settings?: Pick<CheapLaneSettings, 'enabled'>
+): boolean {
+  if (decision === 'frontier') return (turn?.laneModels.length ?? 0) > 0;
+  return decision === 'off' && settings?.enabled === true && !turn?.model;
 }
 
 /** CloudWatch namespace and metric for lane events; dashboards key on these and on the dimension names. */

@@ -670,6 +670,9 @@ interface ProcessInitContext {
   userTimezone?: string;
 }
 
+/** Tools a capped cheap-lane turn does not offer: their charge is unknown until they finish. */
+const CHEAP_LANE_WITHHELD_TOOLS: ReadonlySet<string> = new Set(['delegate_to_agent']);
+
 export class InsufficientCreditsError extends Error {
   /**
    * Optional machine-readable classifier propagated onto the error quest
@@ -3925,6 +3928,7 @@ export class ChatCompletionProcess {
         modelAdmission: this.modelAdmission,
         decide: this.decide,
         toLedgerModel: id => (this.isSubstituteId(id) ? this.shadowSubstitution?.requested : undefined),
+        ...(laneModels && this.cheapLane?.checkToolSpend ? { checkPaidToolSpend: this.cheapLane.checkToolSpend } : {}),
       });
 
       const { mcpToolsByServer, serverAgentConfig, customMcpToolNames } = await toolBuilder.buildMcpTools({
@@ -4132,6 +4136,12 @@ export class ChatCompletionProcess {
       if (deniedTools && allTools) {
         const denied = new Set(deniedTools);
         allTools = allTools.filter(t => !denied.has(t.toolSchema.name));
+      }
+      // A capped lane turn is exempt from the credit-velocity caps only for its own chat. A delegation cannot be priced
+      // before it runs and its subagent may bill any model, so it is not offered there.
+      if (laneModels && allTools?.some(t => CHEAP_LANE_WITHHELD_TOOLS.has(t.toolSchema.name))) {
+        allTools = allTools.filter(t => !CHEAP_LANE_WITHHELD_TOOLS.has(t.toolSchema.name));
+        logger.info('[CHEAP_LANE] Delegation not offered in a cheap-lane turn', { questId });
       }
       if (allTools) {
         const orgFiltered = applyOrgToolPolicy(
@@ -6112,10 +6122,15 @@ export class ChatCompletionProcess {
                     const roundInputTokens =
                       inputTokens + (round === 0 ? 0 : estimateAddedInputTokens(roundMessages.slice(hopMessageCount)));
                     if (lanePromptCeiling !== undefined && (round > 0 || laterAttempt)) {
-                      const promptTokens = Math.max(
-                        roundInputTokens,
-                        estimateInputTokens(roundMessages) + estimateToolTokens(roundOptions.tools ?? [])
-                      );
+                      // The measured count when there is one; the char estimate runs above it for ordinary prose, so
+                      // taking the larger would refuse a round whose first prompt already fit.
+                      const promptTokens =
+                        inputTokens > 0 && !inputTokensEstimated
+                          ? roundInputTokens
+                          : Math.max(
+                              roundInputTokens,
+                              estimateInputTokens(roundMessages) + estimateToolTokens(roundOptions.tools ?? [])
+                            );
                       if (promptTokens > lanePromptCeiling) {
                         this.cheapLane?.onPromptRefused?.();
                         logger.info('[CHEAP_LANE] Provider round stopped at the prompt limit', {
