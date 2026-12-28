@@ -1,4 +1,5 @@
 import {
+  activityCounterFence,
   deleteFeedbackAiForUser,
   deleteOrgAlertsForUser,
   eraseOrganizationRetentionForUser,
@@ -120,6 +121,7 @@ export async function hardDeleteUser<T>(
         subscriptionCancellation = cancellation;
         const result = await withTransaction(async session => {
           await context.assertInTransaction?.();
+          await activityCounterFence.retire(id, session);
           await deleteFeedbackAiForUser(id, { session });
           await deleteOrgAlertsForUser(id, { session });
           await eraseOrganizationRetentionForUser(id, { session });

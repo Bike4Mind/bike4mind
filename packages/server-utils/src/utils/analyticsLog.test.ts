@@ -11,8 +11,13 @@ import { Logger } from '@bike4mind/observability';
 
 const incrementUserCounter = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const organizationAudit = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-const user = vi.hoisted(() => ({ updateOne: vi.fn().mockResolvedValue({ matchedCount: 1 }) }));
+const user = vi.hoisted(() => ({
+  exists: (filter: { _id: string }) => ({ session: async () => ({ _id: filter._id }) }),
+}));
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: user }));
+vi.mock('@bike4mind/database/models/auth/ActivityCounterFenceModel', () => ({
+  activityCounterFence: { advance: vi.fn() },
+}));
 vi.mock('./organizationAudit', () => ({ recordOrganizationAuditEventSafe: organizationAudit }));
 vi.mock('@bike4mind/services/countersService/incrementUserCounter', () => ({ incrementUserCounter }));
 
