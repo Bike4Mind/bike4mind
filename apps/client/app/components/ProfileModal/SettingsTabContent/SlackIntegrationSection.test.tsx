@@ -69,6 +69,16 @@ beforeEach(() => {
   });
 });
 
+describe('Slack settings select names', () => {
+  it.each([
+    ['slack-default-project-select', 'Default Project for Slack Notebooks (Optional)'],
+    ['slack-custom-agent-select', 'Custom Agent for @agent Command (Optional)'],
+  ])('names %s after the heading above it', (testId, name) => {
+    show();
+    expect(screen.getByRole('combobox', { name })).toBe(within(screen.getByTestId(testId)).getByRole('combobox'));
+  });
+});
+
 describe('Slack settings saves', () => {
   it('preserves saved routing through a cold option load and a cold remount', async () => {
     const saved: SlackSettings = {
