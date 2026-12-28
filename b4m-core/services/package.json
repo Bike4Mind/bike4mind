@@ -500,6 +500,16 @@
         "default": "./dist/llm/tools/cliTools.cjs"
       }
     },
+    "./llm/tools/implementation/slackAssistant": {
+      "import": {
+        "types": "./dist/llm/tools/implementation/slackAssistant/index.d.mts",
+        "default": "./dist/llm/tools/implementation/slackAssistant/index.mjs"
+      },
+      "require": {
+        "types": "./dist/llm/tools/implementation/slackAssistant/index.d.cts",
+        "default": "./dist/llm/tools/implementation/slackAssistant/index.cjs"
+      }
+    },
     "./llm/tools/implementation/webfetch": {
       "import": {
         "types": "./dist/llm/tools/implementation/webfetch/index.d.mts",

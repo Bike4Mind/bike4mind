@@ -40,6 +40,9 @@ vi.mock('@bike4mind/server-utils/decisions/runDecision', () => ({ runDecision: v
 vi.mock('@bike4mind/server-utils/cli/webToolExecutors', () => ({
   buildWebToolExecutors: vi.fn(() => ({ web_search: vi.fn(), web_fetch: vi.fn() })),
 }));
+vi.mock('@bike4mind/server-utils/integrations/slack/assistant/slackToolExecutors', () => ({
+  buildSlackToolExecutors: vi.fn(() => ({ search_messages: vi.fn() })),
+}));
 // decisionErrors pulls the input resolver and the data-lake access chain in at import time; this
 // handler test only needs the executor to exist.
 vi.mock('@bike4mind/server-utils/decisions/decisionErrors', () => ({ describeDecisionFailure: vi.fn() }));
@@ -205,6 +208,24 @@ describe('decide on the CLI tools endpoint', () => {
     expect(status).toBe(200);
     const [, context] = vi.mocked(executeToolWithLogging).mock.calls[0];
     expect(typeof context.executors?.decide).toBe('function');
+    expect(context.userId).toBe('user-1');
+  });
+});
+
+describe('Slack read tools on the CLI tools endpoint', () => {
+  it('hands the Slack executors to the shared handler', async () => {
+    vi.mocked(verifyJwtToken).mockResolvedValue({ id: 'user-1', email: 'u@example.com' } as never);
+    vi.mocked(checkRateLimit).mockResolvedValue(undefined);
+    vi.mocked(executeToolWithLogging)
+      .mockReset()
+      .mockResolvedValue({ success: true, content: '{}' } as never);
+
+    const body = JSON.stringify({ toolName: 'search_messages', input: { query: 'x' } });
+    const { status } = parse((await handleToolRequest(makeEvent({ body }))) as never);
+
+    expect(status).toBe(200);
+    const [, context] = vi.mocked(executeToolWithLogging).mock.calls[0];
+    expect(typeof context.executors?.search_messages).toBe('function');
     expect(context.userId).toBe('user-1');
   });
 });
