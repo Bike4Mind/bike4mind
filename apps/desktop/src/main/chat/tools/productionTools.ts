@@ -58,6 +58,8 @@ export interface ProductionToolContext {
   waitMs?: number;
   /** ms between calls while an action answers pending. */
   pollMs?: number;
+  /** The director saved a brief with its shots, so they belong to it and the next Direct run must not replace them. */
+  briefSaved?(summary: string): Promise<void>;
   /** Set when some step of this production runs on this computer; those steps skip runAction and the card. */
   local?: LocalProductionContext;
 }
@@ -341,6 +343,7 @@ async function storyboard(input: Record<string, unknown>, production: Production
     },
     'Saving the storyboard'
   );
+  if (brief) await production.briefSaved?.(brief.slice(0, limits.briefSummaryMaxLength)).catch(() => undefined);
   forgetProductionCalls(compositionId);
   const linesChanged = resolved.flatMap(({ shot, source }) =>
     source?.voiceLine && source.voiceLine !== shot.voiceLine

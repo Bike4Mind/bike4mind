@@ -861,7 +861,7 @@ export interface ChatServiceDeps {
    */
   videoJobs?: VideoJobScheduler;
   /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
-  directModes?: Pick<DirectModeStore, 'read'> & Partial<Pick<DirectModeStore, 'readVoice'>>;
+  directModes?: Pick<DirectModeStore, 'read'> & Partial<Pick<DirectModeStore, 'readVoice' | 'writeDirectedBrief'>>;
   /** Where local Direct steps keep their results. Absent in tests, which then cannot keep local media. */
   productionMedia?: ProductionMediaForScope;
   /**
@@ -6142,6 +6142,7 @@ export class ChatService {
           ? {
               compositionId: productionId,
               client: productionClient,
+              briefSaved: async summary => this.deps.directModes?.writeDirectedBrief?.(productionId, summary),
               ...(localSteps.length > 0
                 ? {
                     local: localProductionContext(
