@@ -602,6 +602,7 @@
     "plans_change_sub": "Manage, change or cancel your subscription.",
     "plans_heading": "Plans",
     "plans_heading_sub": "Monthly plans with a credit allowance.",
+    "plans_unavailable_detail": "We could not load the plans.",
     "plans_upgrade": "Upgrade",
     "plans_upgrade_sub": "Get a monthly credit allowance instead of topping up by hand.",
     "retry": "Retry",

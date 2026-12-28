@@ -1,12 +1,13 @@
 import { Box, Button, DialogTitle, Modal, ModalClose, ModalDialog, Skeleton, Typography } from '@mui/joy';
 import dayjs from 'dayjs';
-import { ReactNode, RefObject, useEffect, useMemo, useRef } from 'react';
+import { ReactNode, RefObject, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
 import CreditIcon from '@client/app/components/svgs/icons/CreditIcon';
 import { useGetCreditTransactions } from '@client/app/hooks/data/credits';
 import { useGetSubscriptionPlans } from '@client/app/hooks/data/stripe';
 import { useGetSeatPlan, useGetSubscriptions, useGetSubscriptionsByOwner } from '@client/app/hooks/data/subscriptions';
+import { hasFailedWithoutData } from '@client/app/hooks/data/queryState';
 import { useLowCreditsThreshold } from '@client/app/hooks/data/teamPlanSettings';
 import { useEffectiveCredits } from '@client/app/hooks/useEffectiveCredits';
 import { formatCreditAmount } from '@client/app/utils/formatCredits';
@@ -174,8 +175,10 @@ const BillingModal = ({ open, focus, entry = 'unknown', onClose }: BillingModalP
   const currentSubscription = useMemo(() => pickDisplayedUserPlan(subscriptions.data ?? []), [subscriptions.data]);
   const hasPaymentIssue = !!currentSubscription && isDelinquentSubscriptionStatus(currentSubscription.status);
   // A failed read says nothing about the plan, so nothing below may read it as "no plan" (Free, Upgrade,
-  // plans-first). Data from an earlier successful read is still the user's plan.
-  const planUnknown = subscriptions.isError && !subscriptions.data;
+  // plans-first). Data from an earlier successful read is still the user's plan. Stays true while the
+  // header Retry runs, so the header and the section order hold until it settles.
+  const planUnknown = hasFailedWithoutData(subscriptions);
+  const plansFailed = hasFailedWithoutData(plans);
   // A failed payment keeps plans on top: fixing the card is the action that matters.
   // A plan held through an org seat stands in only when there is no personal one to show or fix.
   const seatPlan = currentSubscription || planUnknown ? null : (seatPlanQuery.data ?? null);
@@ -183,12 +186,15 @@ const BillingModal = ({ open, focus, entry = 'unknown', onClose }: BillingModalP
   // Waits for the plan prices too (PlansSection reads the same cached queries), so PlansSection never
   // swaps its own skeleton for cards after mount: a deep-link scroll to a section below the plans would
   // otherwise land on a position that moves. isLoading, not isPending: a disabled query stays pending.
-  const ready = !subscriptions.isPending && !plans.isLoading && !seatPlanQuery.isLoading;
+  // A failed query counts as settled, also while its Retry runs, so a retry never swaps the body for the
+  // skeleton (that would unmount CreditsSection and drop the selected pack).
+  const ready =
+    (!subscriptions.isPending || planUnknown) && (!plans.isLoading || plansFailed) && !seatPlanQuery.isLoading;
   // useGetSubscriptionPlans only fetches with enforceCredits on; a disabled query is pending forever, so
   // PlansSection would hold its skeleton for good. Without plans, Billing is the credit packs alone.
   const plansOffered = !(plans.isPending && plans.fetchStatus === 'idle');
   const plansLead = ready && plansOffered && plansFirst;
-  const nudgeToCredits = !!currentSubscription || !!seatPlan || planUnknown || !plansOffered;
+  const nudgeToCredits = !!currentSubscription || !!seatPlan || planUnknown || !plansOffered || plansFailed;
 
   useEffect(() => {
     if (!open || !plansLead || impressionShownRef.current) return;
@@ -198,6 +204,8 @@ const BillingModal = ({ open, focus, entry = 'unknown', onClose }: BillingModalP
 
   const plansHeadingRef = useRef<HTMLHeadingElement>(null);
   const creditsHeadingRef = useRef<HTMLHeadingElement>(null);
+
+  const focusPlansHeading = useCallback(() => plansHeadingRef.current?.focus({ preventScroll: true }), []);
 
   const scrollTo = (view: BillingView) => {
     const heading = (view === 'plans' ? plansHeadingRef : creditsHeadingRef).current;
@@ -213,7 +221,7 @@ const BillingModal = ({ open, focus, entry = 'unknown', onClose }: BillingModalP
   );
   const headerQuery = teamAccount ? teamSubscriptions : subscriptions;
   const headerSubscription = teamAccount ? teamSubscription : currentSubscription;
-  const headerPlanUnknown = headerQuery.isError && !headerQuery.data;
+  const headerPlanUnknown = hasFailedWithoutData(headerQuery);
   const headerReady = teamAccount ? !teamSubscriptions.isPending : ready;
   const headerPaymentIssue = !!headerSubscription && isDelinquentSubscriptionStatus(headerSubscription.status);
 
@@ -278,6 +286,7 @@ const BillingModal = ({ open, focus, entry = 'unknown', onClose }: BillingModalP
           onSubscriptionChanged={() => {
             purchasedRef.current = true;
           }}
+          onPlansRetrySucceeded={focusPlansHeading}
         />
       )}
     </Section>
