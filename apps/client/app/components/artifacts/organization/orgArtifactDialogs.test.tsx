@@ -42,7 +42,7 @@ const refusal = (status: number, data: Record<string, unknown>) =>
 const PREVIEW = {
   data: {
     document: { html: '<p>Hi</p>', links: [] },
-    notes: { interactive: false, missingImages: 0, missingStyles: 0 },
+    notes: { interactive: false, missingImages: 0, missingStyles: 0, oversizedStyles: 0 },
   },
 };
 const COPY: OrgArtifactSummary = {
@@ -61,10 +61,10 @@ beforeEach(() => {
 });
 
 describe('describeNotes', () => {
-  const none = { interactive: false, missingImages: 0, missingStyles: 0 };
+  const none = { interactive: false, missingImages: 0, missingStyles: 0, oversizedStyles: 0 };
   it('says nothing when everything is included', () => expect(describeNotes(none)).toEqual([]));
   it('names what is left out', () => {
-    expect(describeNotes({ interactive: true, missingImages: 2, missingStyles: 0 })).toEqual([
+    expect(describeNotes({ interactive: true, missingImages: 2, missingStyles: 0, oversizedStyles: 0 })).toEqual([
       "Interactive parts won't work in the copy.",
       "2 images from other sites won't be included.",
     ]);
