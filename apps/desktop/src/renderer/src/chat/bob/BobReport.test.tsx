@@ -142,7 +142,7 @@ function fakeApi(overrides: Partial<BobReportApi> = {}): BobReportApi {
 
 async function recheckRefusedWith(failure: BobFailure) {
   const api = fakeApi({ recheck: vi.fn(async () => failure) });
-  await mount(<BobReport runId={RUN_ID} api={api} />);
+  await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={api} />);
   await flush();
   await act(async () => byTestId('bob-report-recheck-btn-t1.robots')?.click());
   await flush();
@@ -151,7 +151,7 @@ async function recheckRefusedWith(failure: BobFailure) {
 
 describe('BobReport', () => {
   it('draws a full report in the web order, with only the checks that need attention', async () => {
-    await mount(<BobReport runId={RUN_ID} api={fakeApi()} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={fakeApi()} />);
     await flush();
     expect(byTestId('bob-report-verdict')?.textContent).toBe('Clear offer, hidden price.');
     const sections = [...document.querySelectorAll('section')].map(node => node.getAttribute('data-testid'));
@@ -166,7 +166,9 @@ describe('BobReport', () => {
     const api = fakeApi({
       report: vi.fn(async () => ({ ok: false as const, kind: 'failed' as const, error: 'Unknown shape.' })),
     });
-    await mount(<BobReport runId={RUN_ID} api={api} reportMarkdown={'## Report\n\n**Bold** finding'} />);
+    await mount(
+      <BobReport runId={RUN_ID} signedIn={undefined} api={api} reportMarkdown={'## Report\n\n**Bold** finding'} />
+    );
     await flush();
     const shown = byTestId('bob-report-markdown');
     expect(shown?.querySelector('h2')?.textContent).toBe('Report');
@@ -180,7 +182,7 @@ describe('BobReport', () => {
         run: { _id: RUN_ID, url: 'https://acme.io', status: 'failed' as const, error: 'The site did not answer.' },
       })),
     });
-    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={api} />);
     await flush();
     expect(byTestId('bob-report-failed')?.textContent).toContain('The site did not answer.');
 
@@ -189,7 +191,7 @@ describe('BobReport', () => {
       .fn<BobReportApi['report']>()
       .mockResolvedValueOnce({ ok: false, kind: 'failed', error: 'Reading the report timed out.' })
       .mockResolvedValue({ ok: true, run: fullRun() });
-    await mount(<BobReport runId={RUN_ID} api={fakeApi({ report })} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={fakeApi({ report })} />);
     await flush();
     expect(byTestId('bob-report-error')?.textContent).toContain('Reading the report timed out.');
     await act(async () => byTestId('bob-report-retry-btn')?.click());
@@ -199,7 +201,7 @@ describe('BobReport', () => {
 
   it('loads a screenshot from main as an object URL and revokes it on unmount', async () => {
     const api = fakeApi();
-    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={api} />);
     await flush();
     await flush();
     expect(api.screenshot).toHaveBeenCalledExactlyOnceWith({ runId: RUN_ID, view: 'desktop' });
@@ -213,7 +215,7 @@ describe('BobReport', () => {
   it('re-checks one check, keeps it pending until it settles, and shows the result inline', async () => {
     let settle: (value: Awaited<ReturnType<BobReportApi['recheck']>>) => void = () => {};
     const recheck = vi.fn<BobReportApi['recheck']>(() => new Promise(resolve => (settle = resolve)));
-    await mount(<BobReport runId={RUN_ID} api={fakeApi({ recheck })} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={fakeApi({ recheck })} />);
     await flush();
     await act(async () => byTestId('bob-report-recheck-btn-t1.robots')?.click());
     expect(recheck).toHaveBeenCalledExactlyOnceWith({ runId: RUN_ID, checkId: 't1.robots' });
@@ -267,7 +269,7 @@ describe('BobReport', () => {
     let settleHistory: (value: Awaited<ReturnType<BobReportApi['rechecks']>>) => void = () => {};
     const rechecks = vi.fn<BobReportApi['rechecks']>(() => new Promise(resolve => (settleHistory = resolve)));
     const api = fakeApi({ rechecks });
-    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={api} />);
     await flush();
     await act(async () => byTestId('bob-report-recheck-btn-t1.robots')?.click());
     await flush();
@@ -281,7 +283,7 @@ describe('BobReport', () => {
     const api = fakeApi({
       rechecks: vi.fn(async () => ({ ok: true as const, rechecks: [recheckOf('t1.robots', 'fail')] })),
     });
-    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={api} />);
     await flush();
     expect(byTestId('bob-report-check-fixes-btn')).not.toBeNull();
     await act(async () => byTestId('bob-report-recheck-btn-t1.robots')?.click());
@@ -296,7 +298,7 @@ describe('BobReport', () => {
     const openExternal = vi.fn(async () => undefined);
     vi.stubGlobal('b4m', { shell: { openExternal } });
     const api = fakeApi();
-    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={api} />);
     await flush();
     await act(async () => byTestId('bob-report-share-btn')?.click());
     await flush();
@@ -321,7 +323,7 @@ describe('BobReport', () => {
         share: { url: 'https://app.example.com/p/o/o1/r', visibility: 'organization' as const, republished: true },
       })),
     });
-    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={api} />);
     await flush();
     await act(async () => byTestId('bob-report-share-btn')?.click());
     await flush();
@@ -334,7 +336,7 @@ describe('BobReport', () => {
     const api = fakeApi({
       publishReport: vi.fn(async () => ({ ok: false as const, kind: 'refused' as const, error: line })),
     });
-    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={api} />);
     await flush();
     await act(async () => byTestId('bob-report-share-btn')?.click());
     await flush();
@@ -347,7 +349,7 @@ describe('BobReport', () => {
       .fn<BobReportApi['downloadReport']>()
       .mockResolvedValueOnce({ ok: true, saved: false })
       .mockResolvedValueOnce({ ok: true, saved: true });
-    await mount(<BobReport runId={RUN_ID} api={fakeApi({ downloadReport })} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={fakeApi({ downloadReport })} />);
     await flush();
     await act(async () => byTestId('bob-download-md-btn')?.click());
     await flush();
@@ -361,7 +363,7 @@ describe('BobReport', () => {
   it('renders the actions into the given target instead of above the title', async () => {
     const target = document.createElement('div');
     document.body.appendChild(target);
-    await mount(<BobReport runId={RUN_ID} api={fakeApi()} actionsTarget={target} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={fakeApi()} actionsTarget={target} />);
     await flush();
     const actions = byTestId('bob-report-actions');
     expect(actions).not.toBeNull();
@@ -372,7 +374,7 @@ describe('BobReport', () => {
   });
 
   it('keeps the actions inline above the title when there is no target', async () => {
-    await mount(<BobReport runId={RUN_ID} api={fakeApi()} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={fakeApi()} />);
     await flush();
     expect(byTestId('bob-report')?.contains(byTestId('bob-report-actions'))).toBe(true);
   });
@@ -384,14 +386,14 @@ describe('BobReport', () => {
         run: { _id: RUN_ID, url: 'https://acme.io', status: 'failed' as const, error: 'No answer.' },
       })),
     });
-    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={api} />);
     await flush();
     expect(byTestId('bob-report-actions')).toBeNull();
   });
 
   it('checks every fix under one batch id', async () => {
     const api = fakeApi();
-    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={api} />);
     await flush();
     await act(async () => byTestId('bob-report-check-fixes-btn')?.click());
     await flush();
@@ -400,5 +402,68 @@ describe('BobReport', () => {
     expect(calls[0].batchId).toMatch(/^[0-9a-f-]{36}$/);
     expect(calls[1].batchId).toBe(calls[0].batchId);
     expect(byTestId('bob-report-batch-note')?.textContent).toBe('Re-checked 2 of 2.');
+  });
+
+  it.each([
+    { hint: undefined, full: true },
+    { hint: true, full: undefined },
+  ])('protects a signed-in report when either response marks it ($hint, $full)', async ({ hint, full }) => {
+    const api = fakeApi({ report: vi.fn(async () => ({ ok: true as const, run: fullRun({ signedIn: full }) })) });
+    await mount(<BobReport runId={RUN_ID} signedIn={hint} api={api} />);
+    await flush();
+    expect(byTestId('bob-report-signed-in-badge')?.textContent).toBe('Read signed in');
+    expect(byTestId('bob-report-share')).toBeNull();
+    expect(byTestId('bob-report-recheck-btn-t1.robots')).toBeNull();
+    expect(byTestId('bob-report-check-fixes-btn')).toBeNull();
+    expect(api.rechecks).not.toHaveBeenCalled();
+    expect(byTestId('bob-download-md-btn')).not.toBeNull();
+  });
+
+  it('marks the markdown fallback of a signed-in run and offers no share', async () => {
+    const api = fakeApi({
+      report: vi.fn(async () => ({ ok: false as const, kind: 'failed' as const, error: 'Unknown shape.' })),
+    });
+    await mount(<BobReport runId={RUN_ID} api={api} reportMarkdown="## Report" signedIn />);
+    await flush();
+    expect(byTestId('bob-report-signed-in-badge')?.textContent).toBe('Read signed in');
+    expect(byTestId('bob-report-share')).toBeNull();
+    expect(byTestId('bob-download-md-btn')).not.toBeNull();
+  });
+
+  it('offers no re-check on the machine read of a failed signed-in run', async () => {
+    const machineRead = fullRun().report?.machineRead;
+    const failed = (signedIn: boolean) =>
+      fakeApi({
+        report: vi.fn(async () => ({
+          ok: true as const,
+          run: {
+            _id: RUN_ID,
+            url: 'https://acme.io',
+            status: 'failed' as const,
+            error: 'No answer.',
+            machineRead,
+            signedIn,
+          },
+        })),
+      });
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={failed(true)} />);
+    await flush();
+    expect(byTestId('bob-report-check-t1.robots')).not.toBeNull();
+    expect(byTestId('bob-report-recheck-btn-t1.robots')).toBeNull();
+    expect(byTestId('bob-report-check-fixes-btn')).toBeNull();
+    expect(byTestId('bob-report-actions')).toBeNull();
+
+    act(() => root?.unmount());
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={failed(false)} />);
+    await flush();
+    expect(byTestId('bob-report-recheck-btn-t1.robots')).not.toBeNull();
+  });
+
+  it('keeps the badge off and the actions on for an ordinary run', async () => {
+    await mount(<BobReport runId={RUN_ID} signedIn={undefined} api={fakeApi()} />);
+    await flush();
+    expect(byTestId('bob-report-signed-in-badge')).toBeNull();
+    expect(byTestId('bob-report-share')).not.toBeNull();
+    expect(byTestId('bob-report-recheck-btn-t1.robots')).not.toBeNull();
   });
 });

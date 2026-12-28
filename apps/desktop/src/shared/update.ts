@@ -63,6 +63,9 @@ export type UpdateEvent =
  */
 export type UpdateCheckResult = 'checked' | 'unreachable' | 'skipped';
 
+/** The state when the check settled, regardless of when the renderer paints the state push. */
+export type UpdateCheckReply = { result: UpdateCheckResult; state: UpdateState };
+
 export function initialUpdateState(currentVersion: string, supported: boolean): UpdateState {
   return {
     status: supported ? 'idle' : 'unsupported',
