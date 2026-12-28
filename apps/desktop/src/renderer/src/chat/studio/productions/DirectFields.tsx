@@ -1,6 +1,5 @@
 import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import Box from '@mui/joy/Box';
-import Button from '@mui/joy/Button';
 import Checkbox from '@mui/joy/Checkbox';
 import FormControl from '@mui/joy/FormControl';
 import FormHelperText from '@mui/joy/FormHelperText';
@@ -36,8 +35,8 @@ import type {
   ProductionDirectState,
   ProductionsApi,
 } from '@shared/productions';
-import { ChevronIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
+import { DisclosureButton } from './DisclosureButton';
 import { KokoroVoiceSelect } from './KokoroVoiceSelect';
 import { ProductContextField } from './ProductContextField';
 import type { LocalProjectUse } from './ProjectReview';
@@ -69,13 +68,12 @@ export function folderSentText(writesScenes: boolean, director?: DirectorPricing
   const model = director?.model ?? "the director's model";
   const to = director?.local ? `${model}, your local model` : `${model} through Bike4Mind`;
   if (!writesScenes) {
-    return `The linked folder's path and a short summary of it (name, description, page text, colors, font and screenshot names) are sent to ${to}.`;
+    return `Directing sends the folder's path and a short summary (name, description, page text, colors, font, screenshot names) to ${to}.`;
   }
   return (
-    `To write the scenes, the director reads text files in the linked folder and looks at contact sheets of its images. ` +
-    `The folder's path, the excerpts it reads, those sheets and frames of the scenes are sent to ${to}. ` +
-    'Files that usually hold secrets, ignored files and build output are skipped. The scenes and clips are made on ' +
-    'this computer and are not uploaded to your Files.'
+    `Directing sends the folder's path, a short summary, file names, text excerpts, contact sheets of its images and scene frames to ${to}. ` +
+    'Files that usually hold secrets, ignored files and build output are skipped. ' +
+    'Scenes and clips are not uploaded to your Files.'
   );
 }
 
@@ -171,30 +169,20 @@ function StepsPicker({
   const missing = rows.filter(row => row.reason).length;
   return (
     <Stack spacing={0.75} useFlexGap data-testid={`${idPrefix}-steps`}>
-      <Button
-        variant="plain"
-        color="neutral"
-        size="sm"
-        aria-expanded={open}
-        aria-controls={open ? listId : undefined}
-        onClick={() => setOpen(current => !current)}
-        startDecorator={<ChevronIcon open={open} />}
-        sx={{ justifyContent: 'flex-start', mx: -0.5, px: 0.5 }}
-        data-testid={`${idPrefix}-steps-toggle-btn`}
-      >
-        <Typography component="span" level="title-sm">
-          Steps
-        </Typography>
-        <Typography
-          component="span"
-          level="body-xs"
-          sx={{ ml: 1, color: studioColor('text-muted') }}
-          data-testid={`${idPrefix}-steps-summary`}
-        >
-          {on === rows.length ? 'All steps' : `${on} of ${rows.length} steps`}
-          {missing > 0 && <Typography color="warning">{`, ${missing} unavailable`}</Typography>}
-        </Typography>
-      </Button>
+      <DisclosureButton
+        title="Steps"
+        summary={
+          <>
+            {on === rows.length ? 'All steps' : `${on} of ${rows.length} steps`}
+            {missing > 0 && <Typography color="warning">{`, ${missing} unavailable`}</Typography>}
+          </>
+        }
+        open={open}
+        controls={listId}
+        onToggle={() => setOpen(current => !current)}
+        testId={`${idPrefix}-steps-toggle-btn`}
+        summaryTestId={`${idPrefix}-steps-summary`}
+      />
       {open && (
         <Stack id={listId} spacing={0.75}>
           {rows.map(({ key, label, optional, reason, checked }) => (
@@ -401,7 +389,7 @@ export function DirectFields({
               {folder !== null && (
                 <Typography
                   level="body-xs"
-                  sx={{ color: studioColor('text-muted') }}
+                  sx={{ pt: 0.5, color: studioColor('text-muted') }}
                   data-testid={`${idPrefix}-folder-sent`}
                 >
                   {folderSentText(run.writesScenes, state.pricing.director)}

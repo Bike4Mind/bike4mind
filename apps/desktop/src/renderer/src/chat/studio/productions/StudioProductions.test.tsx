@@ -320,6 +320,28 @@ describe('Direct on the production page', () => {
     expect(find('studio-production-direct-panel')).toBeNull();
   });
 
+  it('keeps the Project details row and its results when an import reloads the editor', async () => {
+    const projectScan = vi.fn(async () =>
+      ok({ name: 'Shoe', copy: [], colors: [], logoName: 'l.png', hasPage: false })
+    );
+    (window as unknown as { b4m: Record<string, unknown> }).b4m.productions = {
+      image: vi.fn(async () => ok(null)),
+      addContext: vi.fn(async () => ok(null)),
+      linkedFolder: vi.fn(async () => ok('/work/shoe')),
+      projectScan,
+      importProject: vi.fn(async () => ok({ screenFileIds: [], logoFileId: FILE, skipped: [], detail: detail() })),
+    };
+    await mountDirected(fakeApi());
+    await act(async () => el('studio-production-direct-btn').click());
+    await flush();
+    await act(async () => el('studio-production-project-toggle-btn').click());
+    await act(async () => el('studio-production-project-apply-btn').click());
+    await flush();
+    expect(el('studio-production-project-toggle-btn').getAttribute('aria-expanded')).toBe('true');
+    expect(el('studio-production-project-outcome').textContent).toBe('Logo added to the brand kit.');
+    expect(projectScan).toHaveBeenCalledTimes(1);
+  });
+
   it('starts a new direction from the panel through the Direct dialog', async () => {
     const api = fakeApi();
     const onDirected = await mountDirected(api, vi.fn(), { sessionId: 'live', title: 'Direct: shoe' });

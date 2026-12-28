@@ -47,6 +47,7 @@ export type DirectLauncher = {
   open: (options?: { fresh?: boolean }) => Promise<void>;
   loading: boolean;
   error: string | null;
+  /** The dialog. Render it outside the editor's keyed workspace, which a project import remounts. */
   element: ReactNode;
 };
 
@@ -375,7 +376,6 @@ export function DirectButton({
           {launcher.error}
         </Typography>
       )}
-      {launcher.element}
     </>
   );
 }

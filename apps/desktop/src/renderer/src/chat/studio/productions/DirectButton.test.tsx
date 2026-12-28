@@ -105,6 +105,7 @@ function Harness({
   return (
     <>
       <DirectButton launcher={launcher} />
+      {launcher.element}
       <button data-testid="fresh-direct-btn" onClick={() => void launcher.open({ fresh: true })} />
     </>
   );
@@ -532,7 +533,7 @@ describe('DirectButton', () => {
     });
   });
 
-  it('adds the project text after the typed brief and keeps the dropped images on Use in the brief', async () => {
+  it('adds the project text after the typed brief and keeps the dropped images on Add to brief', async () => {
     const directApi = api(state({ brief: '' }));
     const projectScan = vi.fn(async () =>
       ok({ name: 'Bike4Mind', tagline: 'AI studio', copy: [], colors: [], hasPage: false })
@@ -549,6 +550,7 @@ describe('DirectButton', () => {
     await click('studio-production-direct-btn');
     type('studio-production-direct-brief-input', 'A 20 second launch ad');
     await click('studio-production-direct-context-add-btn');
+    await click('studio-production-project-toggle-btn');
     await click('studio-production-project-apply-btn');
     expect((byTestId('studio-production-direct-brief-input') as HTMLTextAreaElement).value).toBe(
       'A 20 second launch ad\n\nBike4Mind: AI studio'
@@ -578,6 +580,7 @@ describe('DirectButton', () => {
         importProject,
       } as Library);
       await click('studio-production-direct-btn');
+      await click('studio-production-project-toggle-btn');
       expect(importProject).not.toHaveBeenCalled();
       return byTestId('studio-production-project-local-use')?.textContent;
     };
@@ -602,9 +605,12 @@ describe('DirectButton', () => {
       expect(text).toContain('writes each shot as its own scene');
       expect(text).toContain('plain template');
       const sent = byTestId('studio-production-direct-folder-sent')?.textContent;
-      expect(sent).toContain('excerpts it reads');
+      expect(sent).toContain('text excerpts');
+      expect(sent).toContain('scene frames');
+      expect(sent).toContain('usually hold secrets');
+      expect(sent).toContain('not uploaded to your Files');
       expect(sent).toContain('contact sheets');
-      expect(sent).toContain('sent to Claude Opus 5 through Bike4Mind');
+      expect(sent).toContain('to Claude Opus 5 through Bike4Mind');
       expect(estimateText()).toBe('Estimated cost: about 300 credits');
       expect(document.body.textContent).not.toMatch(/nothing is (sent|uploaded)/i);
     });
@@ -616,6 +622,100 @@ describe('DirectButton', () => {
 
     it('is absent when every step is on the cloud', async () => {
       expect(await localUse({}, found)).toBeUndefined();
+    });
+  });
+
+  describe('the Project details row', () => {
+    const scanned = {
+      name: 'Bike4Mind',
+      copy: [],
+      colors: ['#0B6BCB'],
+      logoName: 'logo.png',
+      hasPage: true,
+    };
+    type Importer = NonNullable<Library['importProject']>;
+    const imported: Importer = async () =>
+      ok({ screenFileIds: [], logoFileId: null, skipped: [], detail: {} as never });
+    const open = async (importProject: Importer = imported, projectScan = vi.fn(async () => ok(scanned))) => {
+      await render(api(state()), vi.fn(), {
+        ...library,
+        linkedFolder: vi.fn(async () => ok<string | null>('/work/b4m')),
+        projectScan,
+        importProject,
+      } as Library);
+      await click('studio-production-direct-btn');
+      return projectScan;
+    };
+    const toggle = () => byTestId('studio-production-project-toggle-btn');
+    const briefInput = () => byTestId('studio-production-project-brief-input') as HTMLTextAreaElement | null;
+
+    it('is closed by default, summarises what was found and still says what is sent', async () => {
+      await open();
+      expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+      expect(byTestId('studio-production-project-summary')?.textContent).toBe('Bike4Mind, 1 color, logo, screenshots');
+      expect(briefInput()).toBeNull();
+      expect(byTestId('studio-production-project-apply-btn')).toBeNull();
+      expect(byTestId('studio-production-direct-folder-sent')?.textContent).toContain('Directing sends');
+    });
+
+    it('keeps edits and ticks across close and reopen without rescanning', async () => {
+      const projectScan = await open();
+      await click('studio-production-project-toggle-btn');
+      type('studio-production-project-brief-input', 'My own words');
+      await click('studio-production-project-logo-checkbox');
+      await click('studio-production-project-toggle-btn');
+      expect(briefInput()).toBeNull();
+      await click('studio-production-project-toggle-btn');
+      expect(briefInput()?.value).toBe('My own words');
+      expect((byTestId('studio-production-project-logo-checkbox') as HTMLInputElement).checked).toBe(false);
+      expect(projectScan).toHaveBeenCalledTimes(1);
+    });
+
+    it('claims no upload when nothing is ticked', async () => {
+      await open();
+      await click('studio-production-project-toggle-btn');
+      const note = () => byTestId('studio-production-project-upload-note')?.textContent;
+      expect(note()).toContain('uploads the ticked logo and screenshots');
+      await click('studio-production-project-logo-checkbox');
+      await click('studio-production-project-screens-checkbox');
+      expect(note()).toContain('no files are uploaded');
+    });
+
+    it('keeps import errors and results visible when closed', async () => {
+      const importProject = vi
+        .fn<Importer>()
+        .mockResolvedValueOnce({ ok: false, error: { kind: 'failed', message: 'Upload refused' } })
+        .mockResolvedValueOnce(ok({ screenFileIds: [], logoFileId: PHOTO, skipped: [], detail: {} as never }));
+      await open(importProject);
+      const reapply = async () => {
+        await click('studio-production-project-toggle-btn');
+        await click('studio-production-project-apply-btn');
+        await click('studio-production-project-toggle-btn');
+        expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+      };
+      await reapply();
+      expect(byTestId('studio-production-project-error')?.textContent).toBe('Upload refused');
+      await reapply();
+      expect(byTestId('studio-production-project-outcome')?.textContent).toBe('Logo added to the brand kit.');
+    });
+
+    it('says an import is still running when closed', async () => {
+      await open(vi.fn<Importer>(() => new Promise(() => {})));
+      await click('studio-production-project-toggle-btn');
+      await click('studio-production-project-apply-btn');
+      await click('studio-production-project-toggle-btn');
+      expect(byTestId('studio-production-project-summary')?.textContent).toBe('Adding...');
+    });
+
+    it('shows a scan error with no row to open', async () => {
+      await open(
+        imported,
+        vi.fn(async () => {
+          throw new Error('Unreadable folder');
+        })
+      );
+      expect(byTestId('studio-production-project-error')?.textContent).toBe('Unreadable folder');
+      expect(toggle()).toBeNull();
     });
   });
 

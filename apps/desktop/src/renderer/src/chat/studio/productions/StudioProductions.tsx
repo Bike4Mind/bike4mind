@@ -938,6 +938,7 @@ function ProductionEditor({
         )}
         exportStage={<ExportPanel api={api} detail={detail} disabled={production.saving || editsUnsaved} />}
       />
+      {launcher.element}
       {leaving && <LeaveDialog onStay={() => setLeaving(false)} onDiscard={onBack} />}
     </Stack>
   );
