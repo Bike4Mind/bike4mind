@@ -4,7 +4,11 @@ import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 
-/** Retries a reply whose model stopped responding, inside the same turn (see requestStalledRetry). */
+/**
+ * Retries a reply whose model stopped responding, inside the same turn (see requestStalledRetry).
+ * Internal web route, not a public contract: it answers a stalled state only the chat UI can see,
+ * so it takes the JWT path rather than the api-key one its `stop-reply` sibling leaves open.
+ */
 const handler = baseApi({ auth: 'jwtOnly' }).post(
   asyncHandler<{}, unknown, { questId?: unknown }, { id?: string }>(async (req, res) => {
     const { id: sessionId } = req.query;
