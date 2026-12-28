@@ -25,6 +25,8 @@ export function useInstalledApps(
   reload: number,
   signedIn: boolean
 ): InstalledApps {
+  const latestApi = useRef(api);
+  latestApi.current = api;
   const [apps, setApps] = useState<InstalledAppSummary[]>([]);
   const [available, setAvailable] = useState(false);
   const account = useRef(accountKey);
@@ -32,15 +34,16 @@ export function useInstalledApps(
   const keep = useCallback((all: InstalledAppSummary[]) => setApps(all.filter(app => app.state !== 'revoked')), []);
 
   useEffect(() => {
+    const current = latestApi.current;
     if (account.current !== accountKey || !signedIn) {
       account.current = accountKey;
       setApps([]);
       setAvailable(false);
     }
-    if (!api || !signedIn) return;
+    if (!current || !signedIn) return;
     let live = true;
     let updates = 0;
-    const unsubscribe = api.onChanged(snapshot => {
+    const unsubscribe = current.onChanged(snapshot => {
       updates += 1;
       if (live) keep(snapshot.apps);
     });
@@ -48,7 +51,7 @@ export function useInstalledApps(
     const load = async () => {
       const beforeList = updates;
       try {
-        const snapshot = await api.list();
+        const snapshot = await current.list();
         if (live && updates === beforeList) keep(snapshot.apps);
       } catch (error) {
         if (live) console.warn('Could not list cached installed apps', error);
@@ -56,14 +59,14 @@ export function useInstalledApps(
       if (!live) return;
       const beforeRefresh = updates;
       try {
-        const snapshot = await api.refresh();
+        const snapshot = await current.refresh();
         if (live && updates === beforeRefresh) keep(snapshot.apps);
       } catch (error) {
         if (live) console.warn('Could not refresh installed apps', error);
       }
     };
     void load();
-    api.available().then(
+    current.available().then(
       value => live && setAvailable(value),
       () => live && setAvailable(false)
     );
@@ -71,7 +74,7 @@ export function useInstalledApps(
       live = false;
       unsubscribe();
     };
-  }, [accountKey, api, reload, signedIn, keep]);
+  }, [accountKey, reload, signedIn, keep]);
 
   return { apps, available, api };
 }
