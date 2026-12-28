@@ -260,7 +260,12 @@ import {
   ELISION_MATCH_MAX,
   ELISION_NAME_MAX,
 } from './elisionStamp';
-import { buildEarlyStopStamp, buildIncompleteAnswerNotice, usageEventStatusForFinish } from './earlyStopStamp';
+import {
+  buildEarlyStopStamp,
+  buildIncompleteAnswerNotice,
+  chargedEmptyTurnNotice,
+  usageEventStatusForFinish,
+} from './earlyStopStamp';
 import { logLlmUsageSettled } from './llmUsageSettledLog';
 import { resolveLlmSpendCapLifted } from './llmUsageSettledAccount';
 import type { SubagentTelemetryData } from './tools/implementation/delegateToAgent';
@@ -1173,6 +1178,14 @@ export function researchModeUsages(
       },
     ];
   });
+}
+
+/** Its own reply slot, like the other notices, so it is saved with the turn. */
+function appendChargedEmptyTurnNotice(quest: IChatHistoryItemDocument): void {
+  if (!quest.creditsUsed) return;
+  const notice = chargedEmptyTurnNotice(quest.creditsUsed, quest.status === 'stopped');
+  quest.replies = [...(quest.replies ?? []), `\n\n${notice}`];
+  quest.reply = quest.replies.map(slot => visibleReplyText(slot)).join('');
 }
 
 export { sentMaxTokensFor } from '@bike4mind/llm-adapters/model-sizing';
@@ -7742,6 +7755,7 @@ export class ChatCompletionProcess {
           const totalCreditsUsed = textCreditsUsed + toolCreditsUsed;
           // What the payer was debited, which the reply footer shows: nothing on a platform-paid turn.
           quest.creditsUsed = payer.kind === 'platform' ? 0 : totalCreditsUsed;
+          if (summary.deliveredNothing) appendChargedEmptyTurnNotice(quest);
 
           // Clamp computed BEFORE the usage event so the event can carry the
           // written-off portion; summing creditsCharged alone would over-count
@@ -8352,6 +8366,7 @@ export class ChatCompletionProcess {
       // still bills what streamed and the tools already delivered; the rollback below then has nothing
       // left to refund. Any other failure refunds the whole hold. Keyed on the basis, not the hold: a
       // hold the caller already released (a stuck turn) still bills the full actual.
+      let emptyTurnSettled = false;
       if (
         this.reservationBasis &&
         this.reservedPayer &&
@@ -8359,13 +8374,16 @@ export class ChatCompletionProcess {
           resolveQuestErrorCode(err) === 'insufficient_credits' ||
           err instanceof AiAccessRefusedError)
       ) {
-        await this.settleAbortedReservation(quest, processStartTime, logger, turnDeliveredNothing(), {
+        const deliveredNothing = turnDeliveredNothing();
+        const settled = await this.settleAbortedReservation(quest, processStartTime, logger, deliveredNothing, {
           stopCause: summary.stop?.cause ?? stopCauseForError(err),
           reasoningEffort: summary.effort,
           ...usageProgress(progress.snapshot()),
-        }).catch(settleError =>
-          logger.error(`Failed to settle the aborted turn for quest ${questId}; refunding its hold`, settleError)
-        );
+        }).catch(settleError => {
+          logger.error(`Failed to settle the aborted turn for quest ${questId}; refunding its hold`, settleError);
+          return false;
+        });
+        emptyTurnSettled = settled && deliveredNothing;
       }
 
       // Rollback reserved credits if we never completed reconciliation
@@ -8412,6 +8430,10 @@ export class ChatCompletionProcess {
         // Same rules as the success path, so an abort that rejects and one that resolves persist alike.
         flagNarratedToolCalls(applyNarratedToolCallStrip(quest, turnOfferedToolNames, { truncated: true }).toolNames);
         clearStaleFallbackInfoIfNoAnswer();
+        if (emptyTurnSettled) {
+          summary.noReplyText = true;
+          appendChargedEmptyTurnNotice(quest);
+        }
         finalQuest = await saveQuest(quest);
         return;
       }
@@ -8909,6 +8931,7 @@ export class ChatCompletionProcess {
    * (toolCreditsMap) as the main settlement does. A turn that delivered nothing goes through
    * waiveEmptyTurn, like the main settlement. With no usage at all, only a requested stop after the
    * provider call started is settled; for any other, the caller's rollback refunds the whole hold.
+   * Returns whether the hold was settled.
    */
   private async settleAbortedReservation(
     quest: IChatHistoryItemDocument,
@@ -8916,9 +8939,9 @@ export class ChatCompletionProcess {
     logger: Logger,
     deliveredNothing: boolean,
     ending: Pick<IUsageEventRequestMeta, 'stopCause' | 'reasoningEffort' | 'endedInPhase' | 'charsShown'>
-  ): Promise<void> {
+  ): Promise<boolean> {
     const basis = this.reservationBasis;
-    if (!basis) return;
+    if (!basis) return false;
     const streamedChars =
       this.withheldReasoningChars +
       (quest.replies?.length ? quest.replies : [quest.reply ?? '']).reduce(
@@ -8936,7 +8959,7 @@ export class ChatCompletionProcess {
     const toolCredits = this.chargedToolCredits();
     const noUsage = outputTokens === 0 && toolCredits === 0;
     const stopRequested = !!ending.stopCause && REQUESTED_STOPS.has(ending.stopCause);
-    if (noUsage && !(this.providerCallStarted && stopRequested)) return;
+    if (noUsage && !(this.providerCallStarted && stopRequested)) return false;
     // Each reported turn ran at its own instants and output streamed past them ran until now; one
     // untimed turn leaves the whole usage at the list rate.
     const turnInstants = reported.turnUsage?.map(turn => turnPricingInstants(turn)) ?? [];
@@ -8997,6 +9020,7 @@ export class ChatCompletionProcess {
             })
         : undefined
     );
+    return true;
   }
 
   /**

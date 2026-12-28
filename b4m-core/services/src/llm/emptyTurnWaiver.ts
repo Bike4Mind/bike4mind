@@ -4,12 +4,14 @@ import { isYoungAccount } from './llmUsageSettledAccount';
 
 /**
  * A chat turn that delivered nothing is not charged, up to this much model cost per user per day.
- * Past it, turns are charged as usual.
+ * Past it, turns are charged as usual. Sized so one turn with a very large prompt fits the free
+ * allowance, and an evening of them the paid one.
  */
-export const EMPTY_TURN_WAIVER_DAILY_CREDITS = 10_000;
+export const EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS = 12_000;
+export const EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS = 2_000;
 
-/** The allowance of an account with no paid plan, or less than a week old. */
-export const EMPTY_TURN_WAIVER_REDUCED_DAILY_CREDITS = 500;
+/** Any plan, less than a week old or of unknown age. */
+export const EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS = 500;
 
 /**
  * Each waiver uses at least 1/10 of the allowance: a stopped call reports no output, so its
@@ -32,8 +34,10 @@ export async function claimEmptyTurnWaiver(
 ): Promise<boolean> {
   if (isShadowTier(user) || !Number.isFinite(costUsd)) return false;
   const established = !!user.createdAt && !isYoungAccount(user.createdAt, now);
-  const allowance =
-    hasPaidPlan && established ? EMPTY_TURN_WAIVER_DAILY_CREDITS : EMPTY_TURN_WAIVER_REDUCED_DAILY_CREDITS;
+  const establishedAllowance = hasPaidPlan
+    ? EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS
+    : EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS;
+  const allowance = established ? establishedAllowance : EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS;
   // Trimmed before the ceil so float noise cannot add a credit.
   const costCredits = Math.ceil(Number((costUsd * CREDITS_PER_USD_COST).toFixed(6)));
   try {

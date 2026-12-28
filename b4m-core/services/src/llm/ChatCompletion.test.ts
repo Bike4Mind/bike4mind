@@ -1,4 +1,4 @@
-import { EMPTY_TURN_WAIVER_DAILY_CREDITS, EMPTY_TURN_WAIVER_REDUCED_DAILY_CREDITS } from './emptyTurnWaiver';
+import { EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS, EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS } from './emptyTurnWaiver';
 import { logLlmUsageSettled } from './llmUsageSettledLog';
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 
@@ -6392,8 +6392,8 @@ describe('ChatCompletionProcess', () => {
       });
 
       it.each([
-        { plan: 'a paid plan', keys: [PAID_PLAN_ENTITLEMENT_KEY], limit: EMPTY_TURN_WAIVER_DAILY_CREDITS },
-        { plan: 'no paid plan', keys: [], limit: EMPTY_TURN_WAIVER_REDUCED_DAILY_CREDITS },
+        { plan: 'a paid plan', keys: [PAID_PLAN_ENTITLEMENT_KEY], limit: EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS },
+        { plan: 'no paid plan', keys: [], limit: EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS },
       ])('claims from the allowance of an established account with $plan', async ({ keys, limit }) => {
         const tryAdd = allowance(true);
         const user = service['user'] as { createdAt?: Date };
@@ -6526,6 +6526,55 @@ describe('ChatCompletionProcess', () => {
         await run(async cb => cb(['Hello'], { inputTokens: 50_000, outputTokens: 5, stopReason: 'end_turn' }));
 
         expect(tryAdd).not.toHaveBeenCalled();
+      });
+
+      const CHARGE_LINE = /This turn used [\d,]+ credits\. Empty replies are free only up to a daily limit\./;
+
+      it.each([
+        { ending: 'resolves', end: () => {} },
+        {
+          ending: 'throws',
+          end: () => {
+            throw abortError();
+          },
+        },
+      ])('tells the user when a stopped empty turn that $ending is charged', async ({ end }) => {
+        allowance(false);
+        const { net, finalQuest } = await run(async cb => {
+          await cb(['<think>still going'], { inputTokens: 50_000, outputTokens: 900 });
+          mockDb.quests.findByIdWithStatus.mockResolvedValue({ ...mockQuest, status: 'stopped' });
+          // One tick of the 500 ms cancellation watcher.
+          await new Promise(resolve => setTimeout(resolve, 700));
+          end();
+        });
+
+        expect(net).toBeLessThan(0);
+        expect(finalQuest.status).toBe('stopped');
+        expect(finalQuest.reply).toMatch(/^\s*Stopped before the reply started\./);
+        expect(finalQuest.reply).toMatch(CHARGE_LINE);
+        expect(finalQuest.reply).toContain((-net).toLocaleString('en-US'));
+        expect(mockLogger.info).toHaveBeenCalledWith(
+          CHAT_TURN_SUMMARY_MESSAGE,
+          expect.objectContaining({ replyChars: 0 })
+        );
+      });
+
+      it('adds the charge to the notice of an empty finish', async () => {
+        allowance(false);
+        const { finalQuest } = await run(async cb =>
+          cb([], { inputTokens: 50_000, outputTokens: 5, stopReason: 'end_turn' })
+        );
+
+        expect(finalQuest.reply).toContain(EMPTY_REPLY_NOTICE);
+        expect(finalQuest.reply).toMatch(CHARGE_LINE);
+      });
+
+      it('says nothing about a charge on an uncharged turn', async () => {
+        const { finalQuest } = await run(async cb =>
+          cb([], { inputTokens: 50_000, outputTokens: 5, stopReason: 'end_turn' })
+        );
+
+        expect(finalQuest.reply).not.toMatch(CHARGE_LINE);
       });
 
       it('shows a message instead of a blank reply, and still logs the turn as empty', async () => {

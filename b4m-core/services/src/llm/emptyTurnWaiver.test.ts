@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { CREDITS_PER_USD_COST } from '@bike4mind/common';
 import {
   claimEmptyTurnWaiver,
-  EMPTY_TURN_WAIVER_DAILY_CREDITS,
-  EMPTY_TURN_WAIVER_REDUCED_DAILY_CREDITS,
+  EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS,
+  EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS,
+  EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS,
 } from './emptyTurnWaiver';
 
 const NOW = new Date('2026-12-28T12:00:00Z');
@@ -26,6 +27,14 @@ const meter = () => {
 };
 const usdFor = (credits: number) => credits / CREDITS_PER_USD_COST;
 
+it('sets the daily allowances', () => {
+  expect([
+    EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS,
+    EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS,
+    EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS,
+  ]).toEqual([12_000, 2_000, 500]);
+});
+
 describe('claimEmptyTurnWaiver', () => {
   const claim = (cache: ReturnType<typeof meter>, over: Partial<Parameters<typeof claimEmptyTurnWaiver>[0]> = {}) =>
     claimEmptyTurnWaiver(
@@ -36,14 +45,14 @@ describe('claimEmptyTurnWaiver', () => {
   it('waives turns until the daily allowance is used, then stops', async () => {
     const cache = meter();
     const results = [];
-    for (let turn = 0; turn < 6; turn++) results.push(await claim(cache));
-    expect(results).toEqual([true, true, true, true, true, false]);
+    for (let turn = 0; turn < 7; turn++) results.push(await claim(cache));
+    expect(results).toEqual([true, true, true, true, true, true, false]);
   });
 
   it('grants no more than the allowance to concurrent turns', async () => {
     const cache = meter();
     const results = await Promise.all(Array.from({ length: 20 }, () => claim(cache)));
-    expect(results.filter(Boolean)).toHaveLength(5);
+    expect(results.filter(Boolean)).toHaveLength(6);
   });
 
   it('counts a cheap turn as at least a tenth of the allowance', async () => {
@@ -54,17 +63,22 @@ describe('claimEmptyTurnWaiver', () => {
   });
 
   it('refuses a single turn that costs more than the allowance', async () => {
-    expect(await claim(meter(), { costUsd: usdFor(EMPTY_TURN_WAIVER_DAILY_CREDITS + 1) })).toBe(false);
+    expect(await claim(meter(), { costUsd: usdFor(EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS + 1) })).toBe(false);
   });
 
   it.each([
-    ['an account with no paid plan', { hasPaidPlan: false }],
-    ['a new account on a paid plan', { user: { id: 'user1', createdAt: new Date(NOW.getTime() - DAY_MS) } }],
-    ['an account with no known age', { user: { id: 'user1' } }],
-  ])('gives %s the reduced allowance', async (_label, over) => {
+    ['an established paid account', EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS, {}],
+    ['an established account with no paid plan', EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS, { hasPaidPlan: false }],
+    [
+      'a new account on a paid plan',
+      EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS,
+      { user: { id: 'user1', createdAt: new Date(NOW.getTime() - DAY_MS) } },
+    ],
+    ['an account with no known age', EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS, { user: { id: 'user1' } }],
+  ])('gives %s its own allowance of %i', async (_label, limit, over) => {
     const cache = meter();
-    expect(await claim(cache, { ...over, costUsd: usdFor(EMPTY_TURN_WAIVER_REDUCED_DAILY_CREDITS + 1) })).toBe(false);
-    expect(await claim(cache, { ...over, costUsd: usdFor(EMPTY_TURN_WAIVER_REDUCED_DAILY_CREDITS) })).toBe(true);
+    expect(await claim(cache, { ...over, costUsd: usdFor(limit + 1) })).toBe(false);
+    expect(await claim(cache, { ...over, costUsd: usdFor(limit) })).toBe(true);
   });
 
   it('never waives a restricted account', async () => {
@@ -75,7 +89,7 @@ describe('claimEmptyTurnWaiver', () => {
 
   it('keeps one allowance per user', async () => {
     const cache = meter();
-    await claim(cache, { costUsd: usdFor(EMPTY_TURN_WAIVER_DAILY_CREDITS) });
+    await claim(cache, { costUsd: usdFor(EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS) });
     expect(await claim(cache)).toBe(false);
     expect(await claim(cache, { user: { ...established, id: 'user2' } })).toBe(true);
   });
