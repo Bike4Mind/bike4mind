@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { detectionCaseBriefSchema, type AccountCampaignLink, type DetectionCaseBrief } from '@bike4mind/common';
+import {
+  detectionCaseBriefSchema,
+  isPartOfLargerCase,
+  type AccountCampaignLink,
+  type DetectionCaseBrief,
+} from '@bike4mind/common';
 import { accountShape, maskEmail } from './accountShape';
 import { userService } from '@bike4mind/services';
 import { isConsumerMailDomain } from '../accountLinkSignals';
-import { buildDetectionCaseBrief, type CaseBriefAccountInput } from './caseBrief';
+import {
+  buildDetectionCaseBrief,
+  qualifyingAccounts,
+  SAME_DEVICE_WINDOW_MINUTES,
+  type CaseBriefAccountInput,
+} from './caseBrief';
 
 // Every address below is synthetic and only reproduces the SHAPE of a reviewed case.
 const T0 = new Date('2026-11-01T12:00:00Z');
@@ -663,7 +673,7 @@ describe('buildDetectionCaseBrief: conservative guards', () => {
         email: 'user-c@example.test',
         username: 'user_c',
         name: 'Person-C',
-        minutesAfter: 4,
+        minutesAfter: 90,
         devices: [DEVICE],
       }),
     ]);
@@ -806,7 +816,7 @@ describe('buildDetectionCaseBrief: active accounts left out of the action', () =
         email: 'person.c@gmail.com',
         username: 'person_c',
         name: 'Person-C',
-        minutesAfter: 4,
+        minutesAfter: 90,
         devices: [DEVICE],
       }),
       account({
@@ -823,7 +833,7 @@ describe('buildDetectionCaseBrief: active accounts left out of the action', () =
         email: 'person.e@gmail.com',
         username: 'person_e',
         name: 'Person-E',
-        minutesAfter: 6,
+        minutesAfter: 95,
         devices: [DEVICE],
         status: 'suspended',
       }),
@@ -1229,5 +1239,166 @@ describe('buildDetectionCaseBrief: throwaway route scope', () => {
     expect(brief.headline).toBe(
       '3 accounts on one throwaway domain (mailinator.com); 1 account in this group is already suspended for abuse'
     );
+  });
+});
+
+describe('buildDetectionCaseBrief: campaign routes', () => {
+  const HEX_SUFFIXES = ['7f3a9c1e', 'b2d84e6f', '91c5f0a7', '3e8b6d2c', 'a45c71f9'];
+  const NAMES = ['Ada Stone', 'Ben Marsh', 'Cleo Park', 'Dev Rao', 'Eli Frost'];
+  const plainNames = ['ada.stone', 'ben.marsh', 'cleo.park', 'dev.rao', 'eli.frost'];
+  /** Unmarked accounts on separate devices and networks, a minute apart. */
+  const people = (count: number, over: (index: number) => Partial<Spec> = () => ({})) =>
+    Array.from({ length: count }, (_, index) =>
+      account({
+        id: `p${index}`,
+        email: `${plainNames[index]}@gmail.com`,
+        username: plainNames[index],
+        name: NAMES[index],
+        minutesAfter: index,
+        devices: [`device-${index}`],
+        ip: `198.51.100.${index}`,
+        ...over(index),
+      })
+    );
+  const text = (brief: DetectionCaseBrief, key: string) => brief.reasons.find(reason => reason.key === key)?.text;
+
+  describe('random username series', () => {
+    it('is abuse on any mail domain, and suspends only the active accounts in the series', () => {
+      const brief = build([
+        ...people(4, index => ({
+          username: `maple${HEX_SUFFIXES[index]}`,
+          status: index === 0 ? 'suspended' : 'active',
+        })),
+        account({ id: 'other', email: 'fay@gmail.com', username: 'fay.moss', name: 'Fay Moss', minutesAfter: 9 }),
+      ]);
+      expect(brief.conclusion).toBe('likely_abuse');
+      expect(brief.headline).toBe('4 usernames follow the same pattern');
+      expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['p1', 'p2', 'p3'] });
+      expect(brief.conclusion === 'likely_abuse' && brief.excludedFromAction).toEqual([
+        { userId: 'other', reason: 'not_in_qualifying_group' },
+      ]);
+    });
+
+    it.each([
+      ['colleagues with numbered usernames', (index: number) => `student${String(index + 1).padStart(3, '0')}`],
+      ['long numbered usernames', (index: number) => `student${20260001 + index}`],
+      ['usernames the product generates', (index: number) => `user-${HEX_SUFFIXES[index]}`],
+      ['a name the product extends', (index: number) => `maple-${HEX_SUFFIXES[index].slice(0, 6)}`],
+      ['a prefix with different names', (index: number) => `team-${plainNames[index]}`],
+    ])('%s are not a series', (_label, username) => {
+      expect(build(people(5, index => ({ username: username(index) }))).conclusion).not.toBe('likely_abuse');
+    });
+
+    it('two accounts are too few', () => {
+      const brief = build(people(2, index => ({ username: `maple${HEX_SUFFIXES[index]}` })));
+      expect(brief.conclusion).not.toBe('likely_abuse');
+    });
+  });
+
+  describe('one personal alias subdomain', () => {
+    it('three accounts on it are abuse', () => {
+      const brief = build(people(3, index => ({ email: `${plainNames[index]}@river.33mail.com` })));
+      expect(brief.conclusion).toBe('likely_abuse');
+      expect(brief.headline).toBe('3 accounts on one personal alias domain (river.33mail.com)');
+      expect(keys(brief)).not.toContain('alias_domain');
+      expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['p0', 'p1', 'p2'] });
+    });
+
+    it.each([
+      ['a relay everyone shares', () => 'simplelogin.com'],
+      ['a different subdomain each', (index: number) => `person${index}.33mail.com`],
+    ])('%s is not', (_label, domain) => {
+      const brief = build(people(4, index => ({ email: `${plainNames[index]}@${domain(index)}` })));
+      expect(brief.conclusion).not.toBe('likely_abuse');
+    });
+  });
+
+  describe('three accounts on one device', () => {
+    const onDevice = (minutes: number[]) =>
+      people(minutes.length, index => ({ devices: [DEVICE], minutesAfter: minutes[index] }));
+
+    it('signed up inside the window are abuse without any marker', () => {
+      const brief = build(onDevice([0, 20, SAME_DEVICE_WINDOW_MINUTES]));
+      expect(brief.conclusion).toBe('likely_abuse');
+      expect(brief.headline).toBe('3 accounts signed in from the same device');
+      expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['p0', 'p1', 'p2'] });
+    });
+
+    it('signed up over a longer time are not', () => {
+      expect(build(onDevice([0, 20, SAME_DEVICE_WINDOW_MINUTES + 1])).conclusion).toBe('needs_review');
+    });
+
+    it('covers only the accounts in the run, not a later one on the device', () => {
+      const brief = build(onDevice([0, 20, 40, 5000]));
+      expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['p0', 'p1', 'p2'] });
+    });
+
+    it('a family of two on one device is not abuse', () => {
+      expect(build(onDevice([0, 3])).conclusion).not.toBe('likely_abuse');
+    });
+
+    it('a common device model is not one device', () => {
+      expect(build(onDevice([0, 1, 2, 3]), [DEVICE]).conclusion).not.toBe('likely_abuse');
+    });
+
+    it('two pairs on two devices are not three on one, and the line counts per device', () => {
+      const brief = build(people(4, index => ({ devices: [index < 2 ? DEVICE : OTHER_DEVICE] })));
+      expect(brief.conclusion).toBe('needs_review');
+      expect(text(brief, 'shared_device')).toBe(
+        '4 accounts share a device with another account here, at most 2 on one device'
+      );
+    });
+
+    it('says the largest device when accounts on several devices are abuse', () => {
+      const brief = build(people(5, index => ({ devices: [index < 3 ? DEVICE : OTHER_DEVICE] })));
+      expect(brief.headline).toBe('5 accounts share a device with another account here, at most 3 on one device');
+      expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['p0', 'p1', 'p2'] });
+    });
+  });
+
+  describe('part of a larger case', () => {
+    const inherit = (accounts: CaseBriefAccountInput[]) =>
+      buildDetectionCaseBrief(accounts, { isCommonDevice: () => false, largerCase: { accounts: 20 } });
+
+    it('a single account inherits the conclusion, in the agreed words', () => {
+      const brief = inherit(people(1));
+      expect(brief.conclusion).toBe('likely_abuse');
+      expect(brief.headline).toBe('Part of a 20-account case');
+      expect(brief.reasons.map(reason => reason.text)).toEqual([
+        'This account is in a 20-account case that reads as likely abuse',
+        'Little spend: 0 credits in total over 30 days',
+      ]);
+      expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['p0'] });
+      expect(isPartOfLargerCase(brief)).toBe(true);
+    });
+
+    it('covers only the active accounts the detection names, never a peer', () => {
+      const brief = inherit(
+        people(3, index => ({ role: index === 2 ? 'peer' : 'named', status: index === 1 ? 'suspended' : 'active' }))
+      );
+      expect(text(brief, 'part_of_larger_case')).toBe(
+        'These accounts are in a 20-account case that reads as likely abuse'
+      );
+      expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['p0'] });
+      expect(brief.conclusion === 'likely_abuse' && brief.excludedFromAction).toEqual([
+        { userId: 'p2', reason: 'not_in_qualifying_group' },
+      ]);
+    });
+
+    it('a case with evidence of its own stands on it, so it is still counted', () => {
+      const brief = inherit(people(3, index => ({ username: `maple${HEX_SUFFIXES[index]}` })));
+      expect(brief.headline).toBe('3 usernames follow the same pattern');
+      expect(isPartOfLargerCase(brief)).toBe(false);
+    });
+  });
+
+  it('qualifyingAccounts names only the accounts that met a route', () => {
+    const accounts = [
+      ...people(3, index => ({ username: `maple${HEX_SUFFIXES[index]}` })),
+      account({ id: 'other', email: 'fay@gmail.com', username: 'fay.moss', name: 'Fay Moss', minutesAfter: 9 }),
+    ];
+    const options = { isCommonDevice: () => false };
+    expect([...qualifyingAccounts(accounts, options)]).toEqual(['p0', 'p1', 'p2']);
+    expect(qualifyingAccounts(accounts.slice(1), options).size).toBe(0);
   });
 });

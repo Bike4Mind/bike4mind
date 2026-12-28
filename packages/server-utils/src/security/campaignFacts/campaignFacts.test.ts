@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { campaignFacts, sharedUsernamePattern, type CampaignAccount } from './campaignFacts';
+import { campaignFacts, randomUsernameSeries, sharedUsernamePattern, type CampaignAccount } from './campaignFacts';
 
 const named = (...usernames: (string | null)[]) =>
   usernames.map((username, index) => ({ userId: `u${index}`, username }));
@@ -43,6 +43,33 @@ describe('sharedUsernamePattern', () => {
       'u3',
       'u4',
     ]);
+  });
+});
+
+describe('randomUsernameSeries', () => {
+  const sizes = (...usernames: (string | null)[]) => randomUsernameSeries(named(...usernames)).map(ids => ids.size);
+  const SERIES = ['maple7f3a9c1e', 'maple1b2d84e6', 'maple91c5f0a7'];
+
+  it('finds one prefix with random suffixes of 8 or more', () => {
+    expect(sizes(...SERIES, 'ada.stone', null)).toEqual([3]);
+    expect(sizes('maple7f3a9c', 'maple1b2d84', 'maple91c5f0')).toEqual([]);
+  });
+
+  it('adds a suffix of the same length that came out as digits, or letters then digits', () => {
+    expect(sizes(...SERIES, 'maple40718263', 'mapleab407182')).toEqual([5]);
+  });
+
+  it('needs three suffixes that interleave letters and digits', () => {
+    expect(sizes(SERIES[0], SERIES[1], 'maple40718263', 'mapleab407182')).toEqual([]);
+  });
+
+  it('leaves out a suffix of another length, a word and a year', () => {
+    expect(sizes(...SERIES, 'maple7f3a9c1e2b', 'mapleleaf', 'mapletree1990')).toEqual([3]);
+  });
+
+  it('returns each series, largest first', () => {
+    const other = ['birch2c4e6a8d', 'birch9d7b5f3a', 'birch4a6c8e1f', 'birch5b7d9f2c'];
+    expect(sizes(...SERIES, ...other)).toEqual([4, 3]);
   });
 });
 

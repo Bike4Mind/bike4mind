@@ -87,6 +87,23 @@ const accounts = new Map([
 ]);
 
 describe('DetectionCaseBriefSection', () => {
+  it('shows a case that is only part of a larger one, and who it leaves out', () => {
+    const part: DetectionCaseBrief = {
+      ...brief,
+      headline: 'Part of a 20-account case',
+      reasons: [
+        { key: 'part_of_larger_case', text: 'This account is in a 20-account case that reads as likely abuse' },
+      ],
+      recommendedAction: { kind: 'suspend', userIds: [NAMED] },
+      excludedFromAction: [{ userId: PEER, reason: 'not_in_qualifying_group' }],
+    };
+    render(<DetectionCaseBriefSection brief={part} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('detection-case-brief-reason-part_of_larger_case').textContent).toBe(
+      'This account is in a 20-account case that reads as likely abuse'
+    );
+    expect(screen.getByText(/not among the accounts this conclusion rests on/)).toBeTruthy();
+  });
+
   it('shows the throwaway-domain lines, the suspension of the whole group and who is left out', () => {
     const campaign: DetectionCaseBrief = {
       ...brief,

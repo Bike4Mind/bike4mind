@@ -160,6 +160,14 @@ describe('loadUnreviewedCaseBriefs', () => {
     expect(result.evidenceReadFailed).toBe(true);
   });
 
+  it.each([true, undefined])('passes on whether to look for larger cases (%s)', async includeLargerCases => {
+    const d = deps([item('a')], {});
+
+    await loadUnreviewedCaseBriefs({ includeLargerCases, onEvidenceReadError: vi.fn() }, d);
+
+    expect(d.loadBriefs).toHaveBeenCalledWith(expect.objectContaining({ includeLargerCases }));
+  });
+
   it('is not degraded when the device baseline was read', async () => {
     const d = deps([item('a')], { a: brief('likely_abuse') });
 

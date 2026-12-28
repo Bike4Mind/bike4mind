@@ -115,6 +115,20 @@ describe('buildClearCaseDigest', () => {
     );
   });
 
+  it('leaves out a detection that is only part of a larger case', () => {
+    const part: DetectionCaseBrief = {
+      ...abuse('Part of a 20-account case'),
+      reasons: [
+        { key: 'part_of_larger_case', text: 'This account is in a 20-account case that reads as likely abuse' },
+      ],
+    };
+
+    expect(buildClearCaseDigest(input([entry('a', part)]))).toBeNull();
+    const text = buildClearCaseDigest(input([entry('a', part), entry('b', abuse('linked'))]))!;
+    expect(text).toContain('1 likely-abuse case to review');
+    expect(text).not.toContain('Part of a');
+  });
+
   it('adds a linked count of the accounts still active in confirmed cases', () => {
     const text = buildClearCaseDigest(input([entry('a', abuse('linked'))], { stillActiveCount: 3 }))!;
 

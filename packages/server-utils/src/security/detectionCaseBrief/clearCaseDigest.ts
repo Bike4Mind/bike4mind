@@ -4,11 +4,11 @@ import {
   type DetectionCaseAccount,
   type DetectionCaseConclusion,
 } from '@bike4mind/common';
-import { isLikelyAbuse, type UnreviewedCase } from './unreviewedCaseBriefs';
+import { isCaseToReview, type UnreviewedCase } from './unreviewedCaseBriefs';
 
 /**
  * The daily Slack digest of clear detection cases (apps/workers/src/cron/detectionClearCaseDigest.ts):
- * one line per ungraded likely_abuse case with its brief headline, its masked emails and a link to the
+ * one line per ungraded likely_abuse case (isCaseToReview) with its brief headline, its masked emails and a link to the
  * Detections page, then counts only for the accounts still active in confirmed cases, for the accounts on
  * unreviewed detections still being charged credits, and for the rest.
  * The only per-account field it carries is the masked email; a headline may name an email domain, which
@@ -71,11 +71,11 @@ function restSummary(cases: readonly UnreviewedCase[]): string | null {
 }
 
 /**
- * The digest text, or null when no ungraded case concludes likely_abuse, no confirmed case has an active
+ * The digest text, or null when no ungraded case is one to review, no confirmed case has an active
  * account and no account on an unreviewed detection was charged since detection.
  */
 export function buildClearCaseDigest(input: ClearCaseDigestInput): string | null {
-  const clear = input.cases.filter(isLikelyAbuse);
+  const clear = input.cases.filter(isCaseToReview);
   if (clear.length === 0 && input.stillActiveCount === 0 && input.spendingNow.accounts === 0) return null;
 
   const pageUrl = input.toAppUrl(adminShadowDetectionsPath());
@@ -99,7 +99,7 @@ export function buildClearCaseDigest(input: ClearCaseDigestInput): string | null
     stillActive && (pageUrl ? `<${pageUrl}|${stillActive}>` : stillActive),
     spending,
     spendingNow.truncated ? 'Spending totals cover the newest unreviewed detections only.' : null,
-    restSummary(input.cases.filter(entry => !isLikelyAbuse(entry))),
+    restSummary(input.cases),
     input.truncated ? 'More detections were recorded than one digest reads; the page has the rest.' : null,
     pageUrl ? `<${pageUrl}|Open Detections>` : null,
   ].filter((line): line is string => line !== null);

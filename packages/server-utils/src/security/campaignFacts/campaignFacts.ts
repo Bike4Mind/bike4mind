@@ -1,4 +1,9 @@
-import { patternPrefixes } from '../usernamePattern';
+import {
+  generatedSuffixes,
+  patternPrefixes,
+  suffixLengthAfterSharedPrefix,
+  usernamePatterns,
+} from '../usernamePattern';
 
 /**
  * What a detection's accounts have in common beyond a device or network: usernames cut from one
@@ -45,6 +50,47 @@ export function sharedUsernamePattern(
   }
   const largest = [...byPrefix.values()].reduce((best, ids) => (ids.size > best.size ? ids : best), new Set<string>());
   return largest.size >= 2 ? largest : new Set();
+}
+
+/** Long enough that a counter, a year or a birth date never reads as a random suffix. */
+const RANDOM_SERIES_MIN_SUFFIX = 8;
+
+/**
+ * Every group of accounts whose usernames are one alphabetic prefix plus a random suffix of the same
+ * length, largest first. Stricter than sharedUsernamePattern, because it can decide a case with nothing
+ * beside it: CAMPAIGN_MIN_ACCOUNTS+ of the suffixes must interleave digits and letters (usernamePatterns),
+ * so numbered names never form a series. Once they do, a generated suffix of that length that happens to
+ * be all digits, or letters then digits, belongs to the series too.
+ */
+export function randomUsernameSeries(
+  accounts: readonly Pick<CampaignAccount, 'userId' | 'username'>[]
+): ReadonlySet<string>[] {
+  const bySeries = new Map<string, { userIds: Set<string>; interleaved: Map<string, string> }>();
+  for (const { userId, username } of accounts) {
+    if (!username) continue;
+    const interleaved = new Set(usernamePatterns(username).map(({ prefix }) => prefix));
+    for (const { prefix, suffixLength } of generatedSuffixes(username)) {
+      if (suffixLength < RANDOM_SERIES_MIN_SUFFIX) continue;
+      const key = `${prefix}:${suffixLength}`;
+      const series = bySeries.get(key) ?? { userIds: new Set(), interleaved: new Map() };
+      series.userIds.add(userId);
+      if (interleaved.has(prefix)) series.interleaved.set(userId, username);
+      bySeries.set(key, series);
+    }
+  }
+  const largestFirst = [...bySeries.values()]
+    .filter(
+      ({ interleaved }) =>
+        interleaved.size >= CAMPAIGN_MIN_ACCOUNTS &&
+        // A split inside the shared word ("map" + "le7f3a9c") would count its letters as random ones.
+        suffixLengthAfterSharedPrefix([...interleaved.values()]) >= RANDOM_SERIES_MIN_SUFFIX
+    )
+    .map(({ userIds }) => userIds)
+    .sort((a, b) => b.size - a.size);
+  // One series can be read with several prefix lengths; keep it once.
+  return largestFirst.filter(
+    (ids, index) => !largestFirst.slice(0, index).some(larger => [...ids].every(id => larger.has(id)))
+  );
 }
 
 /** Each non-public mail domain with its accounts, largest group first. */

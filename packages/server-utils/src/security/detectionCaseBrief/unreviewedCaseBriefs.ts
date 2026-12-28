@@ -1,4 +1,5 @@
 import {
+  isPartOfLargerCase,
   SHADOW_DETECTION_LIST_LIMIT,
   type DetectionCaseAccount,
   type DetectionCaseBrief,
@@ -23,7 +24,7 @@ export type UnreviewedCaseBriefs = {
   /** True when more ungraded detections matched than the window holds. */
   truncated: boolean;
   /**
-   * True when the device baseline, signup holds or suspension reasons could not be read. Briefs then
+   * True when the device baseline, signup holds, suspension reasons or larger cases could not be read. Briefs then
    * miss what that read proves, so a likely_abuse case can read as needs_review: a reader must treat
    * the conclusions as unknown, not as "nothing found".
    */
@@ -50,6 +51,8 @@ export async function loadUnreviewedCaseBriefs(
     since?: Date;
     /** Only detections recorded before this; omit for no upper bound. */
     until?: Date;
+    /** Passed to loadCaseBriefs; a reader that only counts isCaseToReview does not need it. */
+    includeLargerCases?: boolean;
     onEvidenceReadError: (read: CaseBriefEvidenceRead, error: unknown) => void;
   },
   deps: UnreviewedCaseBriefsDeps = liveUnreviewedCaseBriefsDeps
@@ -68,6 +71,7 @@ export async function loadUnreviewedCaseBriefs(
     items,
     burstPeers,
     accounts,
+    includeLargerCases: input.includeLargerCases,
     onEvidenceReadError: (read, error) => {
       evidenceReadFailed = true;
       input.onEvidenceReadError(read, error);
@@ -86,4 +90,9 @@ export async function loadUnreviewedCaseBriefs(
   };
 }
 
-export const isLikelyAbuse = ({ brief }: UnreviewedCase): boolean => brief.conclusion === 'likely_abuse';
+/**
+ * A likely_abuse case the badge and the digest count: one with evidence of its own. A detection that is only
+ * part of a larger case is left out, so one campaign is not counted once per account.
+ */
+export const isCaseToReview = ({ brief }: UnreviewedCase): boolean =>
+  brief.conclusion === 'likely_abuse' && !isPartOfLargerCase(brief);

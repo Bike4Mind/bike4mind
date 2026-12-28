@@ -23,6 +23,7 @@ import {
 } from '@bike4mind/server-utils/security/detectionCaseBrief/clearCaseDigest';
 import { spendingNowSince } from '@bike4mind/server-utils/security/detectionCaseBrief/spendingSinceDetection';
 import {
+  isCaseToReview,
   loadUnreviewedCaseBriefs,
   type UnreviewedCaseBriefs,
 } from '@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs';
@@ -77,7 +78,7 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
   return {
     status: 'posted',
     scanned: cases.length,
-    clear: cases.filter(entry => entry.brief.conclusion === 'likely_abuse').length,
+    clear: cases.filter(isCaseToReview).length,
     stillActive,
     spendingNow: spendingNow.accounts,
   };
@@ -101,6 +102,8 @@ export const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
     loadUnreviewedCaseBriefs({
       since,
       until,
+      // So the rest line never says one of these still needs review.
+      includeLargerCases: true,
       onEvidenceReadError: (read, error) =>
         logger.warn('[detectionClearCaseDigest] case evidence unreadable; briefs are incomplete', {
           read,
