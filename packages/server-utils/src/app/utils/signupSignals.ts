@@ -17,6 +17,7 @@ export const SIGNUP_SIGNALS = [
   'signupSpike',
   'sharedNetwork',
   'aliasedEmail',
+  'patternedUsername',
 ] as const;
 
 export type SignupSignal = (typeof SIGNUP_SIGNALS)[number];
@@ -67,6 +68,11 @@ export const SIGNUP_SIGNAL_LABELS: Record<SignupSignal, { label: string; descrip
   aliasedEmail: {
     label: 'Aliased address',
     description: 'Delivers to the same inbox as another new account once Gmail dots and plus tags are removed.',
+  },
+  patternedUsername: {
+    label: 'Patterned usernames',
+    description:
+      'Several accounts created within 24 hours have usernames that share one prefix followed by a generated number or code.',
   },
 };
 
