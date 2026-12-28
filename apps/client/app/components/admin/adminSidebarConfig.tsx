@@ -24,6 +24,7 @@ import {
   FileText,
   Fingerprint,
   ChartCandlestick,
+  FileExclamationPoint,
   Gauge,
   GraduationCap,
   Gavel,
@@ -161,6 +162,7 @@ export enum AdminTab {
   TextModerationReview = 84,
   Spaces = 85,
   StatusPage = 86,
+  FileRepair = 87,
 }
 
 /**
@@ -410,6 +412,13 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
         badge: 'deadLetters',
       },
       { Icon: Gauge, tab: AdminTab.RateLimits, label: 'Rate limits', testid: 'admin-rate-limits-btn' },
+      {
+        Icon: FileExclamationPoint,
+        tab: AdminTab.FileRepair,
+        label: 'File repair',
+        testid: 'admin-file-repair-btn',
+        badge: 'fileRepair',
+      },
       { Icon: Hash, tab: AdminTab.SlackWorkspaces, label: 'Slack workspaces' },
       {
         Icon: GitBranch,
