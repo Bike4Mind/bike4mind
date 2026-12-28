@@ -19,7 +19,9 @@ export function useGearCta(onStamped?: () => void) {
   const { settings: userSettings } = useUserSettings();
   const pathname = useRouterState({ select: s => s.location.pathname });
 
-  return (gear: Pick<GearStatus, 'ctaAction'>) => {
+  return (gear: Pick<GearStatus, 'key' | 'ctaAction'>) => {
+    // Analytics only, so nothing waits on it and a failure is dropped.
+    void api.post('/api/gears/start', { key: gear.key }).catch(() => undefined);
     const [action, stampDirective] = gear.ctaAction.split('#');
     const stampKey = stampDirective?.startsWith('stamp:') ? stampDirective.slice('stamp:'.length) : null;
     const claimStamp = () => {

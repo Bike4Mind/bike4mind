@@ -29,6 +29,7 @@ const { mocks } = vi.hoisted(() => ({
     rewardOutcome: vi.fn(),
     buildAdapters: vi.fn(),
     refundBudgetOnFailure: vi.fn(),
+    emitGearCompleted: vi.fn(),
   },
 }));
 
@@ -49,6 +50,10 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@server/middlewares/asyncHandler', () => ({
   asyncHandler: (fn: unknown) => fn,
+}));
+
+vi.mock('@server/analytics/gearEvents', () => ({
+  emitGearCompleted: (...a: unknown[]) => mocks.emitGearCompleted(...a),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -294,6 +299,60 @@ describe('POST /api/gears/claim', () => {
       duplicateTransactionId: 'throw',
       inTransaction: true,
     });
+  });
+
+  it('reports a paid claim as completed, with what the payout credited', async () => {
+    unlockProjects();
+    mocks.addCredits.mockResolvedValue({ currentCredits: 100, creditsAdded: 400 });
+    const { promise } = claim({ key: 'projects' });
+    await promise;
+    expect(mocks.emitGearCompleted).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ user: { id: 'u1' } }), {
+      key: 'projects',
+      kind: 'destination',
+      credits: 400,
+    });
+  });
+
+  it('reports a queued claim as completed and queued', async () => {
+    unlockProjects();
+    mocks.rewardOutcome.mockReturnValue('queued');
+    const { promise } = claim({ key: 'projects' });
+    await promise;
+    expect(mocks.emitGearCompleted).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+      key: 'projects',
+      kind: 'destination',
+      queued: true,
+    });
+  });
+
+  it.each([
+    ['a locked gear', () => undefined],
+    [
+      'a gear claimed before',
+      () => {
+        unlockProjects();
+        mocks.txFind.mockResolvedValue([{ transactionId: 'gear-unlock:u1:projects' }]);
+      },
+    ],
+    [
+      'a blocked account',
+      () => {
+        unlockProjects();
+        mocks.rewardOutcome.mockReturnValue('blocked');
+      },
+    ],
+    [
+      'a claim that lost a race',
+      () => {
+        unlockProjects();
+        mocks.rewardOutcome.mockReturnValue('duplicate');
+      },
+    ],
+  ])('reports nothing for %s', async (_case, arrange) => {
+    arrange();
+    const { promise } = claim({ key: 'projects' });
+    await promise;
+    expect(mocks.emitGearCompleted).not.toHaveBeenCalled();
   });
 
   it('tags the payout with its reward source', async () => {
