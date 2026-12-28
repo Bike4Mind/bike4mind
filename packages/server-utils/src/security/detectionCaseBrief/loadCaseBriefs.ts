@@ -17,6 +17,7 @@ import {
   type IUserSpendProfile,
 } from '@bike4mind/database';
 import { userService } from '@bike4mind/services';
+import { accountBlockReasons } from '@bike4mind/services/userService/accountState';
 import { liveDeviceLinkReaders, measureDeviceNetworkSpread } from '../autoContainment/deviceLinkEvaluation';
 import {
   liveCampaignReadDeps,
@@ -46,6 +47,7 @@ import {
  */
 
 const SPEND_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
+const RECENT_USE_MS = 24 * 60 * 60_000;
 const LARGER_CASE_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
 /** Newest first; a case past this is not considered, which can only withhold a conclusion. */
 const LARGER_CASE_LIMIT = 500;
@@ -90,6 +92,8 @@ export const liveCaseBriefDeps: CaseBriefDeps = {
 export type CaseBriefs = { caseAccounts: DetectionCaseAccount[]; briefs: DetectionCaseBriefEntry[] };
 
 type AccountFacts = CaseEvidenceInput & { row: CaseBriefAccountRow | null };
+
+type CaseMember = { account: DetectionCaseAccount; row: CaseBriefAccountRow | null };
 
 function toAccountFacts(
   userId: string,
@@ -142,7 +146,30 @@ function toBriefInput(
   };
 }
 
-function caseUsage(profiles: readonly IUserSpendProfile[], partial: boolean): DetectionCaseUsage {
+/** `status` covers suspension and deletion only; a dispute hold or a moderation suspension blocks the account too. */
+const canUseCredits = ({ account, row }: CaseMember) =>
+  account.status === 'active' && (row === null || accountBlockReasons(row).length === 0);
+
+function caseAtRisk(members: readonly CaseMember[]): DetectionCaseUsage['atRisk'] {
+  const active = members.filter(canUseCredits).map(member => member.account);
+  return {
+    // One unknown balance makes the total unknown: a sum without it would read as too low.
+    credits: active.reduce<number | null>(
+      (sum, { balance }) => (sum === null || balance === null ? null : sum + Math.max(balance, 0)),
+      0
+    ),
+    activeAccounts: active.length,
+    workingKeys: active.reduce((sum, account) => sum + account.activeApiKeys, 0),
+  };
+}
+
+function caseUsage(
+  members: readonly CaseMember[],
+  spend: ReadonlyMap<string, IUserSpendProfile>,
+  { partial, now }: { partial: boolean; now: Date }
+): DetectionCaseUsage {
+  const profiles = members.flatMap(({ account }) => spend.get(account.userId) ?? []);
+  const recentSince = now.getTime() - RECENT_USE_MS;
   const byModel = new Map<string | null, DetectionCaseUsage['models'][number]>();
   let credits = 0;
   let firstUsageAt: Date | null = null;
@@ -164,8 +191,10 @@ function caseUsage(profiles: readonly IUserSpendProfile[], partial: boolean): De
   return {
     credits,
     accountsWithUsage: profiles.length,
+    accountsUsed24h: profiles.filter(profile => profile.lastSpendAt.getTime() >= recentSince).length,
     firstUsageAt,
     lastUsageAt,
+    atRisk: caseAtRisk(members),
     partial,
     models: ranked.slice(0, DETECTION_CASE_USAGE_TOP_MODELS),
     otherCredits: ranked.slice(DETECTION_CASE_USAGE_TOP_MODELS).reduce((sum, model) => sum + model.credits, 0),
@@ -359,8 +388,12 @@ export async function loadCaseBriefs(
         : undefined;
     const brief = buildDetectionCaseBrief(members, { isCommonDevice, links, largerCase });
     if (!input.includeUsage) return { detectionId, brief };
-    const profiles = members.flatMap(member => spend.get(member.account.userId) ?? []);
-    return { detectionId, brief: { ...brief, usage: caseUsage(profiles, partial) } };
+    const usage = caseUsage(
+      members.map(({ account }) => ({ account, row: facts.get(account.userId)?.row ?? null })),
+      spend,
+      { partial, now }
+    );
+    return { detectionId, brief: { ...brief, usage } };
   });
   return { caseAccounts: [...caseAccounts.values()], briefs };
 }

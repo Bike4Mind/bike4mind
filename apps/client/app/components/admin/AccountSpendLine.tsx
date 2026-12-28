@@ -1,7 +1,7 @@
 import { Fragment, useState, type ReactNode } from 'react';
 import { Box, Stack, Tooltip, Typography } from '@mui/joy';
 import type { DetectionAccountActivityRow } from '@client/app/hooks/data/shadowDetections';
-import { formatCredits } from '@client/app/utils/formatUsd';
+import { formatCredits, withCreditUnit } from '@client/app/utils/formatUsd';
 import { StatusChip, formatUtc, relativeTime } from './shared';
 
 const muted = { color: 'admin.inkMuted' } as const;
@@ -22,7 +22,7 @@ export const AccountSpendLine: React.FC<{
 }> = ({ balance, spent30d, activity, spentSinceDetection, testId }) => {
   const [now] = useState(Date.now);
   const parts: { key: string; node: ReactNode }[] = [];
-  if (balance !== null) parts.push({ key: 'balance', node: `balance ${balance.toLocaleString()} credits` });
+  if (balance !== null) parts.push({ key: 'balance', node: `balance ${withCreditUnit(balance.toLocaleString())}` });
   if (spent30d !== undefined) parts.push({ key: 'spent', node: `spent ${spent30d.toLocaleString()} in 30d` });
   if (activity) parts.push({ key: 'key', node: <KeyUse at={activity.lastApiKeyUseAt} now={now} testId={testId} /> });
   const noGrant = activity?.receivedSignupGrant === false;
@@ -48,7 +48,7 @@ export const AccountSpendLine: React.FC<{
       {spendingNow && (
         <Tooltip
           describeChild
-          title={`Credits were charged to this account after this detection. ${formatCredits(spentSinceDetection)} credits since detection.`}
+          title={`Credits were charged to this account after this detection. ${withCreditUnit(formatCredits(spentSinceDetection))} since detection.`}
         >
           <Box component="span" tabIndex={0} aria-label="Spending now" data-testid={`${testId}-spending-now`}>
             <StatusChip tone="warn" dot label="Spending now" />
