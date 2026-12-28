@@ -196,6 +196,37 @@ describe('saveNewsletterDraft content', () => {
     expect([templates.length, jobs.length]).toEqual([1, 1]);
   });
 
+  it('stores the issue as authored and its coverage, and replaces both on a second save', async () => {
+    const lead = ['github:example/app#1'];
+    const first = await save({}, { sources: lead, features: [{ title: 'Also', sources: ['whats-new:a1'] }] });
+    expect(first.job.newsletter?.coverage).toEqual([
+      { source: 'github:example/app#1', featured: true },
+      { source: 'whats-new:a1', featured: false },
+    ]);
+    const issue = await emailJobRepository.findNewsletterIssue(first.job.id);
+    expect(issue).toMatchObject({ id: ISSUE_ID, sources: lead, signoff: { text: 'Thanks for reading.' } });
+    expect(issue?.signoff).not.toHaveProperty('name');
+
+    const second = await save({}, { subject: 'New subject', features: [{ title: 'Also' }] });
+    expect(second.job.id).toBe(first.job.id);
+    expect(second.job.newsletter).toEqual({ issueId: ISSUE_ID, coverage: [] });
+    const replaced = await emailJobRepository.findNewsletterIssue(first.job.id);
+    expect(replaced?.subject).toBe('New subject');
+    expect(replaced).not.toHaveProperty('sources');
+  });
+
+  it('adds the issue and coverage to a draft saved before they were stored', async () => {
+    const { job } = await save();
+    await EmailJob.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(job.id) },
+      { $set: { newsletter: { issueId: ISSUE_ID } } }
+    );
+    const again = await save({}, { sources: ['whats-new:a1'] });
+    expect(again.job.id).toBe(job.id);
+    expect(again.job.newsletter?.coverage).toEqual([{ source: 'whats-new:a1', featured: true }]);
+    expect(await emailJobRepository.findNewsletterIssue(job.id)).toMatchObject({ id: ISSUE_ID });
+  });
+
   it('fills the offer end token only when a rule is given', async () => {
     const offer = { cta: { ...SAMPLE_ISSUE.cta, note: 'Ends [OFFER ENDS?].' } };
     const { status, errorCode, problems } = await refusal(save({}, offer));

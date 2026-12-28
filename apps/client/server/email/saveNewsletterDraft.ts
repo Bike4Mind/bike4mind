@@ -11,6 +11,7 @@ import {
   EmailJobOverallStatus,
   EmailJobStatus,
   PREHEADER_MAX_LENGTH,
+  newsletterCoverage,
   type EmailAudienceSegment,
   type EmailComputedVariable,
   type IEmailJobDocument,
@@ -215,6 +216,7 @@ async function writeDraft(
     recipientFilter: { segment },
     variables: {},
     computedVariables,
+    newsletter: { issueId: issue.id, issue, coverage: newsletterCoverage(issue) },
   };
   // Status and send history stay as they are after a test run: a late recount completes the job by its
   // lastSentAt, and must not land on a campaign that looks new and has since been scheduled.
@@ -231,7 +233,6 @@ async function writeDraft(
         openedCount: 0,
         clickedCount: 0,
         totalEmailsSent: 0,
-        newsletter: { issueId: issue.id },
         createdBy: admin.id,
       });
   if (!job) throw changedMeanwhile();
