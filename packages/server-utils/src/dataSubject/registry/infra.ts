@@ -11,6 +11,11 @@ export const infraHolders = {
     kind: 'noUserData',
     note: 'Exact server-generated UUID Files paths awaiting cleanup; no account or session identifier.',
   },
+  // One rolling document: the open new-account spending event and the accounts already named for it.
+  NewAccountSpendEvent: {
+    kind: 'holder',
+    references: [{ path: 'accountIds', matchBy: 'userId', action: 'pullFromArray' }],
+  },
   OrganizationGeneratedObject: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'anonymize' }],

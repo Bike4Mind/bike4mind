@@ -10,8 +10,18 @@ const resource = vi.hoisted(() => ({
 
 vi.mock('sst', () => ({ Resource: resource }));
 
+// The event rules are covered end to end in newAccountSpendAlert.test.ts; here every signal posts.
+vi.mock('./newAccountSpendEvent', () => ({
+  claimSpendAlert: vi.fn(async () => ({ post: true, notes: [] })),
+  confirmSpendAlert: vi.fn(),
+  releaseSpendAlert: vi.fn(),
+  shouldPostSpendResolved: vi.fn(async () => true),
+}));
 const detail = vi.hoisted(() => ({
-  youngAccountSpendSection: vi.fn(async () => '*Top accounts in the window*\n1. `u1` 1.52 USD in 36 calls'),
+  lookupAlarmSpenders: vi.fn(async (_alarm: unknown) => ({ status: 'failed', note: '' })),
+  spenderLookupSection: vi.fn(() => '*Top accounts in the window*\n1. `u1` 1.52 USD in 36 calls'),
+  otherAccountsReachLine: vi.fn(),
+  trailingHourAccounts: vi.fn(async () => []),
 }));
 vi.mock('./youngAccountSpendDetail', () => detail);
 const triage = vi.hoisted(() => ({ collect: vi.fn(), finish: vi.fn(), notify: vi.fn() }));
@@ -85,7 +95,7 @@ describe('dlqAlarmToSlack handler', () => {
     resource.SLACK_ALARMS_WEBHOOK_URL = undefined;
     resource.SLACK_COST_ALARMS_WEBHOOK_URL = undefined;
     resource.App.stage = 'production';
-    detail.youngAccountSpendSection.mockClear();
+    detail.lookupAlarmSpenders.mockClear();
     providerDetail.providerSpendSection.mockClear();
     refusedDetail.refusedRequestBurstSection.mockClear();
     fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, statusText: 'OK' });
@@ -94,8 +104,8 @@ describe('dlqAlarmToSlack handler', () => {
 
   it('lists the top accounts on a young-account spend alarm', async () => {
     await handler(makeEvent(alarmPayload('ALARM', YOUNG_ACCOUNT_ALARM)));
-    expect(detail.youngAccountSpendSection).toHaveBeenCalledOnce();
-    expect(detail.youngAccountSpendSection.mock.calls[0][0]).toMatchObject({ AlarmName: YOUNG_ACCOUNT_ALARM });
+    expect(detail.lookupAlarmSpenders).toHaveBeenCalledOnce();
+    expect(detail.lookupAlarmSpenders.mock.calls[0][0]).toMatchObject({ AlarmName: YOUNG_ACCOUNT_ALARM });
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     const sections = (body.attachments[0].blocks as { type: string; text?: { text: string } }[])
       .filter(b => b.type === 'section' && b.text)
@@ -114,7 +124,7 @@ describe('dlqAlarmToSlack handler', () => {
   it('breaks down the spend on a ledger provider spend alarm', async () => {
     await handler(makeEvent(alarmPayload('ALARM', 'bike4mind-production-llm-spend-hourly-openai')));
     expect(providerDetail.providerSpendSection).toHaveBeenCalledOnce();
-    expect(detail.youngAccountSpendSection).not.toHaveBeenCalled();
+    expect(detail.lookupAlarmSpenders).not.toHaveBeenCalled();
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(JSON.stringify(body.attachments)).toContain('*Where the spend went*');
   });
@@ -122,7 +132,7 @@ describe('dlqAlarmToSlack handler', () => {
   it('names the top callers on a refused-request burst alarm', async () => {
     await handler(makeEvent(alarmPayload('ALARM', 'bike4mind-production-refused-request-burst')));
     expect(refusedDetail.refusedRequestBurstSection).toHaveBeenCalledOnce();
-    expect(detail.youngAccountSpendSection).not.toHaveBeenCalled();
+    expect(detail.lookupAlarmSpenders).not.toHaveBeenCalled();
     expect(providerDetail.providerSpendSection).not.toHaveBeenCalled();
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(JSON.stringify(body.attachments)).toContain('*Top refused signed-out callers*');
@@ -134,7 +144,7 @@ describe('dlqAlarmToSlack handler', () => {
     await handler(makeEvent(alarmPayload('OK', 'bike4mind-production-refused-request-burst')));
     resource.App.stage = 'dev';
     await handler(makeEvent(alarmPayload('ALARM', 'bike4mind-dev-test-alarm')));
-    expect(detail.youngAccountSpendSection).not.toHaveBeenCalled();
+    expect(detail.lookupAlarmSpenders).not.toHaveBeenCalled();
     expect(providerDetail.providerSpendSection).not.toHaveBeenCalled();
     expect(refusedDetail.refusedRequestBurstSection).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(3);
