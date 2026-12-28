@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { PENDING_FREE_CREDITS_TAG, type SignupGrant } from '@bike4mind/common';
+import { PENDING_FREE_CREDITS_TAG, type SignupGrant, type SignupGrantHold } from '@bike4mind/common';
 
 const h = vi.hoisted(() => ({
   grant: undefined as SignupGrant | undefined,
@@ -12,6 +12,11 @@ const h = vi.hoisted(() => ({
   holdHours: undefined as number | undefined,
   emailVerified: undefined as boolean | undefined,
   tags: undefined as string[] | undefined,
+  hold: null as SignupGrantHold | null,
+  isChecking: false,
+}));
+vi.mock('@client/app/hooks/data/signupGrantHold', () => ({
+  useSignupGrantHold: () => ({ hold: h.hold, isChecking: h.isChecking }),
 }));
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: () => ({
@@ -54,6 +59,8 @@ describe('signup grant status', () => {
     h.holdHours = undefined;
     h.emailVerified = undefined;
     h.tags = undefined;
+    h.hold = null;
+    h.isChecking = false;
     h.grant = {
       stage: 'signup',
       signupCredits: 1000,
@@ -137,6 +144,22 @@ describe('signup grant status', () => {
       `They unlock on ${releaseAt.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
     );
     expect(screen.queryByTestId('signup-grant-unlock-paths')).toBeNull();
+  });
+  it('says held credits are locked in place of the unlock paths and dates', () => {
+    const heldUnlock = { reason: 'subscription' as const, heldAt: new Date(), releaseAt: new Date() };
+    h.grant = { ...h.grant!, creditsReleased: 0, heldUnlock };
+    h.hold = { unlocksAfterPayment: true, paidCredits: 'usable' };
+    show();
+    expect(screen.getByTestId('signup-grant-locked').textContent).toBe(
+      'Your free credits are locked. Credits you paid for work now. Your free credits unlock once the payment settles. If you think this is a mistake, contact support.'
+    );
+    expect(screen.queryByTestId('signup-grant-status')).toBeNull();
+  });
+  it('claims nothing until it knows whether the credits are held', () => {
+    h.isChecking = true;
+    show();
+    expect(screen.queryByTestId('signup-grant-status')).toBeNull();
+    expect(screen.queryByTestId('signup-grant-locked')).toBeNull();
   });
   it('has no eligibility-check button', () => {
     show();

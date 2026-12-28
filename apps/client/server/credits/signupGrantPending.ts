@@ -18,6 +18,8 @@ export type SignupGrantPendingInput = {
     Partial<Pick<IUserDocument, 'grantPackageId' | 'pendingCreditGrant' | 'signupGrantHeldAt' | 'signupInvite'>>;
   schedule: { dripCap: number; dailyCredits: number };
   rewards: RewardTotals;
+  /** heldGrantUnlocksAfterPayment for this account (riskReviewAutoApproval.ts). */
+  unlocksAfterPayment: boolean;
   /** Release-remaining is the one budget-exempt payout, so it needs `credits:adjust`, not just the read. */
   viewerCanRelease: boolean;
 };
@@ -48,10 +50,17 @@ const inviteBonusUnpayable = (
   return invite?.source !== 'organization' && !signupGrantDripOpen(grant) && signupGrantRemaining(grant, dripCap) === 0;
 };
 
-const reviewHold = (user: SignupGrantPendingInput['user']): AdminSignupGrantPending['reviewHold'] => {
+const reviewHold = ({
+  user,
+  unlocksAfterPayment,
+}: Pick<SignupGrantPendingInput, 'user' | 'unlocksAfterPayment'>): AdminSignupGrantPending['reviewHold'] => {
   const { signupGrant: grant, signupGrantAssessment: assessment } = user;
   if (!grant || assessment?.band !== 'review' || grant.creditsReleased >= grant.signupCredits) return null;
-  return { queued: userService.isSignupGrantHeldForReview(user), reasons: signupGrantHoldReasons(assessment) };
+  return {
+    queued: userService.isSignupGrantHeldForReview(user),
+    unlocksAfterPayment,
+    reasons: signupGrantHoldReasons(assessment),
+  };
 };
 
 const reducedReasons = ({
@@ -71,6 +80,7 @@ export function buildSignupGrantPending({
   user,
   schedule,
   rewards,
+  unlocksAfterPayment,
   viewerCanRelease,
 }: SignupGrantPendingInput): AdminSignupGrantPending {
   const grant = user.signupGrant ?? null;
@@ -101,7 +111,7 @@ export function buildSignupGrantPending({
           credits: user.pendingCreditGrant ?? 0,
         }
       : null,
-    reviewHold: reviewHold(user),
+    reviewHold: reviewHold({ user, unlocksAfterPayment }),
     reducedReasons: reducedReasons(user),
     heldUnlock: grant?.heldUnlock
       ? { reason: grant.heldUnlock.reason, releaseAt: iso(grant.heldUnlock.releaseAt) ?? '' }

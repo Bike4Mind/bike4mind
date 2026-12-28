@@ -17,7 +17,14 @@ const grant = (overrides: Partial<SignupGrant> = {}): SignupGrant => ({
 });
 
 const build = (user: SignupGrantPendingInput['user'], extra: Partial<SignupGrantPendingInput> = {}) =>
-  buildSignupGrantPending({ user, schedule: SCHEDULE, rewards: NO_REWARDS, viewerCanRelease: true, ...extra });
+  buildSignupGrantPending({
+    user,
+    schedule: SCHEDULE,
+    rewards: NO_REWARDS,
+    unlocksAfterPayment: false,
+    viewerCanRelease: true,
+    ...extra,
+  });
 
 describe('buildSignupGrantPending', () => {
   it('reports the schedule and remaining-to-drip of a granted account', () => {
@@ -198,14 +205,21 @@ describe('buildSignupGrantPending', () => {
     it('explains an unpaid tranche in the review band', () => {
       expect(build({ signupGrant: held, signupGrantAssessment: assessment(), tags: [] }).reviewHold).toEqual({
         queued: true,
+        unlocksAfterPayment: false,
         reasons: ['Signed up from a Tor exit', '12 other signups this week share this username pattern'],
       });
+    });
+
+    it('passes on whether a settled payment unlocks it', () => {
+      const user = { signupGrant: held, signupGrantAssessment: assessment(), tags: [] };
+      expect(build(user, { unlocksAfterPayment: true }).reviewHold).toMatchObject({ unlocksAfterPayment: true });
     });
 
     it('marks an unreadable policy as held but not queued', () => {
       const unreadable = assessment({ status: 'unavailable', score: null, reasons: [], signals: undefined });
       expect(build({ signupGrant: held, signupGrantAssessment: unreadable, tags: [] }).reviewHold).toEqual({
         queued: false,
+        unlocksAfterPayment: false,
         reasons: ['The signup policy could not be read.'],
       });
     });

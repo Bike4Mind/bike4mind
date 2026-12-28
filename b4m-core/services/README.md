@@ -79,6 +79,10 @@ server integration, receives the persisted user. Without it, only persisted sign
 datacenter metadata is known; other observations remain unknown, never clean.
 An invalid policy or missing required observation releases zero initial credits.
 
+While an evaluated `review` band withholds the signup tranche, every later release waits
+for it, the activity drip and payment unlocks included. A payment unlock stays recorded in
+`heldUnlock` and is rechecked. Only the `admin` and `settled_payment` reasons pay the tranche.
+
 `unlockSignupGrant` accepts server-owned validators. A validator may return `true`
 to authorize the configured maximum, `false` to refuse, or
 `{ cumulativeCredits }` for an identity-specific cumulative entitlement bounded by

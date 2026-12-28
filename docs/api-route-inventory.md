@@ -1894,6 +1894,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/users/me/data-export/[jobId]` | GET | jwt | - | - | no | - | 1: `hooks/data/user.ts` |
 | `/api/users/me/sessions` | GET, DELETE | jwt+key | - | - | no | - | 1: `hooks/data/user.ts` |
 | `/api/users/me/sessions/revoke-others` | POST | jwt+key | - | - | no | - | 1: `hooks/data/user.ts` |
+| `/api/users/me/signup-grant-hold` | GET | jwt | - | - | no | - | 1: `hooks/data/signupGrantHold.ts` |
 | `/api/users/me/storage-breakdown` | GET | jwt | - | - | no | - | 1: `hooks/data/storageBreakdown.ts` |
 | `/api/users/report` | POST | jwt+key | `admin:*` | - | no | - | 0 |
 | `/api/users/signup-grant-eligibility` | POST | jwt | - | - | no | - | 0 |

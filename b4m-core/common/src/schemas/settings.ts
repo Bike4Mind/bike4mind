@@ -6984,7 +6984,9 @@ export const settingsMap = {
       'the payment-attempt retention window, at least minPaymentAgeHours old. quietAccount (off by default): an account at least ' +
       'minAccountAgeDays old, scoring at most maxScore, not rescored for minQuietDays and named in no open ' +
       'shadow detection. Neither applies to a banned, suspended or disputed account, one whose payment unlock ' +
-      'was forfeited, one with a signup tranche held for review, or one an admin reopened. Each approval is ' +
+      'was forfeited, or one an admin reopened. When signupGrantRiskPolicy held the signup credits for review, ' +
+      'settledPayment pays them before approving, and quietAccount does not apply. While settledPayment is off, ' +
+      'only an admin releases them. Each approval and release is ' +
       'audited and listed in Risk review, where it can be reopened; a refund, dispute or early fraud warning ' +
       'reopens a settledPayment approval automatically. A stored value that fails to parse turns ' +
       'both rules off.',
