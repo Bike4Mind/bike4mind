@@ -89,11 +89,17 @@ describe('renderOverrides', () => {
   });
 
   it('keeps the comment of a second commented floor when only its key changes', () => {
-    const text = 'overrides:\n  # why zod 3\n  "zod@<4.0.0": "^4.6.7"\n  # why zod 4\n  "zod@>=4.0.0 <4.6.7": "^4.6.7"\n';
+    const text =
+      'overrides:\n  # why zod 3\n  "zod@<4.0.0": "^4.6.7"\n  # why zod 4\n  "zod@>=4.0.0 <4.6.7": "^4.6.7"\n';
     const next = renderOverrides(text, { 'zod@<4.0.0': '^4.6.7', 'zod@>=4.0.0 <4.7.0': '^4.7.0' });
     expect(next).toBe(
       'overrides:\n  # why zod 3\n  "zod@<4.0.0": "^4.6.7"\n  # why zod 4\n  "zod@>=4.0.0 <4.7.0": "^4.7.0"\n'
     );
+  });
+
+  it('keeps a comment that follows the last entry', () => {
+    const text = 'overrides:\n  "a@<1.0.0": "^1.0.0"\n  # closing note\nother:\n  - x\n';
+    expect(renderOverrides(text, parseOverrides(text))).toBe(text);
   });
 
   it('appends a block when the file has none', () => {

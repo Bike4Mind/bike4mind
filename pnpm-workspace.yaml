@@ -39,11 +39,11 @@ overrides:
   # @electron/rebuild reaches it, and desktop packaging keeps npmRebuild: false.
   # app-builder-lib and node-gyp still ask for tar 7 (#9318).
   "tar@<8.0.2": "^8.0.2"
-  # express and googleapis-common still resolve an older qs 6 (#5955).
+  # express 4 still asks for qs ~6.14 (#5955).
   "qs@<6.16.1": "^6.16.1"
   # next still resolves an older postcss 8 (#2413).
   "postcss@>=8.0.0 <9.0.0": "^8.5.23"
-  # socks and express-rate-limit still ask for ip-address 9 (#5955).
+  # socks still asks for ip-address 9 (#5955).
   "ip-address@<10.7.4": "^10.7.4"
   # lib0 0.2.119 and 0.2.121 ship a stray .claude/ folder, which the Desktop sandbox refuses to
   # create. Drop this pin once a clean lib0 release is out.
