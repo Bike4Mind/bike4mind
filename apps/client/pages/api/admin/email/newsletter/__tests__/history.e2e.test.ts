@@ -53,7 +53,7 @@ import {
   NewsletterIssueSchema,
   newsletterCoverage,
 } from '@bike4mind/common';
-import { EmailJob, EmailSendAttempt, EmailTemplate, User } from '@bike4mind/database';
+import { EmailJob, EmailSendAttempt, EmailTemplate, User, emailJobRepository } from '@bike4mind/database';
 import { SAMPLE_ISSUE } from '@bike4mind/server-utils/email/newsletter/__fixtures__/sampleIssue';
 import handler from '../history';
 import cloneHandler from '../../jobs/[id]/clone';
@@ -324,6 +324,16 @@ describe('POST /api/admin/email/newsletter/history', () => {
         details: { issueId: 'issue-1', sourceCount: 2 },
       })
     );
+  });
+
+  it('gives the subject as the campaign template carries it, without markup', async () => {
+    const id = await sentCampaign();
+    const issue = { ...issueWith('issue-1'), subject: 'Meet *Example* 2.0' };
+    const attached = await call('POST', { campaignId: id, issue });
+
+    expect(attached).toMatchObject({ status: 200, body: { subject: 'Meet Example 2.0' } });
+    expect((await call('GET')).body.issues).toEqual([attached.body]);
+    expect((await emailJobRepository.findNewsletterIssue(id))?.subject).toBe('Meet *Example* 2.0');
   });
 
   it('completes a campaign that holds only the same issue id', async () => {

@@ -31,6 +31,9 @@ export const OFFER_ENDS_SLOT = '[OFFER ENDS?]';
 export const OFFER_ENDS_TOKEN = '{{offerEndsAt}}';
 const fillOfferEnds = (s: string) => s.split(OFFER_ENDS_SLOT).join(OFFER_ENDS_TOKEN);
 
+/** An authored issue subject as the campaign template carries it. */
+export const renderNewsletterSubject = (subject: string) => fillOfferEnds(plainField(subject).trim());
+
 const warn = (code: string, message: string, where?: string): NewsletterProblem => ({
   severity: 'warning',
   code,
@@ -113,7 +116,7 @@ export function renderNewsletterIssue(issue: NewsletterIssue, options: Newslette
     ctx.issue.layout === 'letter' ? letterHtml : ctx.issue.layout === 'brief' ? briefHtml : dispatchHtml;
   const html = fillOfferEnds(layoutHtml(ctx));
   const text = fillOfferEnds(renderNewsletterText(ctx));
-  const subject = fillOfferEnds(plainField(ctx.issue.subject).trim());
+  const subject = renderNewsletterSubject(ctx.issue.subject);
   const preheader = fillOfferEnds(plainField(ctx.issue.preheader).trim());
   const readiness = campaignReadiness(
     { subject, preheader, html, text },

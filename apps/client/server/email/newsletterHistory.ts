@@ -1,6 +1,7 @@
 import { emailJobRepository, emailSendAttemptRepository } from '@bike4mind/database';
 import { EmailJobStatus, newsletterCoverage, type IEmailJobDocument, type NewsletterIssue } from '@bike4mind/common';
 import { campaignSubjectSource } from '@bike4mind/server-utils/email/campaignContent';
+import { renderNewsletterSubject } from '@bike4mind/server-utils/email/newsletter/renderNewsletterIssue';
 import { ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
 import { ISSUE_ID_TAKEN } from './saveNewsletterDraft';
@@ -47,7 +48,9 @@ export async function listNewsletterHistory(): Promise<NewsletterHistoryEntry[]>
   const entries = await Promise.all(
     candidates.map(async job => {
       const sentAt = await sentAtOf(job);
-      return sentAt && entryOf(job, sentAt, (await emailJobRepository.findNewsletterSubject(job.id)) ?? job.name);
+      if (!sentAt) return null;
+      const subject = await emailJobRepository.findNewsletterSubject(job.id);
+      return entryOf(job, sentAt, subject === null ? job.name : renderNewsletterSubject(subject));
     })
   );
   return entries.filter(entry => entry !== null).sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime());
@@ -74,5 +77,5 @@ export async function attachNewsletterIssue(
     });
   if (!attached)
     throw new ConflictError('This campaign already has a newsletter issue.', { errorCode: ISSUE_ALREADY_ATTACHED });
-  return entryOf(attached, sentAt, issue.subject);
+  return entryOf(attached, sentAt, renderNewsletterSubject(issue.subject));
 }
