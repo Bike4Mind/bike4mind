@@ -330,10 +330,13 @@ export class MediaApiClient {
     return upload;
   }
 
-  async getFile(fileId: string): Promise<FileResponse> {
+  async getFile(fileId: string, signal?: AbortSignal): Promise<FileResponse> {
     try {
       return FileResponseSchema.parse(
-        await this.api.get<unknown>(`/api/v1/files/${encodeURIComponent(fileId)}`, { timeout: TIMEOUT_MS.download })
+        await this.api.get<unknown>(`/api/v1/files/${encodeURIComponent(fileId)}`, {
+          timeout: TIMEOUT_MS.download,
+          ...(signal && { signal }),
+        })
       );
     } catch (error) {
       throw toMediaError(error, 'Checking the input image');

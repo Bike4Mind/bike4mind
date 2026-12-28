@@ -1,10 +1,4 @@
-import {
-  studioTotalFrames,
-  type StudioCaptionClip,
-  type StudioTimeline,
-  type StudioTimelineClip,
-  type StudioTimelineTrack,
-} from '@bike4mind/common';
+import type { StudioCaptionClip, StudioTimeline, StudioTimelineClip, StudioTimelineTrack } from '@bike4mind/common';
 
 /**
  * How the browser preview reads the timeline spec at a moment `ms`. These follow the render rules in the spec's
@@ -19,8 +13,8 @@ export const isClipActiveAt = (clip: StudioTimelineClip, ms: number): boolean =>
  * The moment the preview draws for a clock at `ms`. Clips are half-open, so none is active at exactly `durationMs`;
  * a clock stopped there holds the timeline's last frame instead of the bare background.
  */
-export const previewFrameMs = (timeline: Pick<StudioTimeline, 'durationMs' | 'fps'>, ms: number): number =>
-  ms < timeline.durationMs ? ms : ((studioTotalFrames(timeline) - 1) * 1000) / timeline.fps;
+export const previewFrameMs = ({ durationMs }: Pick<StudioTimeline, 'durationMs'>, ms: number): number =>
+  ms < durationMs ? ms : durationMs - 1;
 
 /** Linear fade envelope, 0..1: ramps up over fadeInMs and down over the last fadeOutMs. */
 export const clipFadeGain = (

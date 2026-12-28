@@ -1,12 +1,16 @@
 import { randomBytes } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { copyFile, rm, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { open, rename, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import {
-  isStudioLocalFileId,
+  MAX_VIDEO_OUTPUT_BYTES,
+  STUDIO_OUTPUT_ASPECT_RATIOS,
+  STUDIO_TRACK_FILE_KINDS,
   studioFileMediaKind,
+  studioRenderBareMimeType,
   StudioLocalFileIdSchema,
   studioTimelineFileIds,
   studioTimelineLocalFileIds,
@@ -31,17 +35,23 @@ import type { ProductionMediaStore } from '../ProductionMediaStore';
 import type { RenderExport } from './exportWindow';
 import { localClips, missingClipLabels } from './localClips';
 import { LocalExportError } from './LocalExportError';
+import { openExportSource } from './openExportSource';
 
+const MAX_NON_VIDEO_LIBRARY_SOURCE_BYTES = 50 * 1024 * 1024;
 const DELETED_MESSAGE = 'The exported file is no longer on this computer. Export it again.';
 
 const recordSchema = z.object({
   id: z.string().regex(LOCAL_EXPORT_ID),
   groupId: z.string().regex(LOCAL_EXPORT_ID),
-  fileId: StudioLocalFileIdSchema,
+  fileId: StudioLocalFileIdSchema.refine(id => id.endsWith('.mp4')),
   output: StudioTimelineOutputSchema,
   durationSeconds: z.number().positive(),
   /** What "Save a copy" suggests. */
-  fileName: z.string().min(1).max(300),
+  fileName: z
+    .string()
+    .min(1)
+    .max(300)
+    .regex(/^[^/\\:*?"<>|]+\.mp4$/),
   createdAt: z.string(),
 });
 type ExportRecord = z.infer<typeof recordSchema>;
@@ -149,9 +159,15 @@ export class LocalExports {
     const store = this.deps.store(scope);
     const missing = await missingClipLabels(localClips(composition), fileId => store.locate(productionId, fileId));
     if (missing.length > 0) throw new LocalExportError(missingLocalClipsMessage(missing));
-    const outputs = composition.timeline.outputs.filter(output => request.outputIds.includes(output.id));
+    const outputsById = new Map(composition.timeline.outputs.map(output => [output.id, output]));
+    const outputs = [...new Set(request.outputIds)].map(id => {
+      const output = outputsById.get(id);
+      if (!output) throw new LocalExportError('An output size is no longer on this timeline. Pick the sizes again.');
+      return output;
+    });
     if (outputs.length === 0) throw new LocalExportError('Pick at least one size to export.');
     await this.sweep(scope, productionId);
+    this.requireCurrentScope(scope);
 
     const groupId = newId();
     const createdAt = (this.deps.now?.() ?? new Date()).toISOString();
@@ -182,9 +198,14 @@ export class LocalExports {
     };
     for (const entry of batch.exports) this.live.set(entry.job.id, entry);
     this.batches.add(batch);
-    this.queue = this.queue.then(() => {
-      batch.running = this.run(batch).finally(() => this.batches.delete(batch));
-      return batch.running;
+    for (const entry of batch.exports) this.notify(entry);
+    this.queue = this.queue.then(async () => {
+      batch.running = this.run(batch);
+      try {
+        await batch.running;
+      } finally {
+        this.batches.delete(batch);
+      }
     });
     return batch.exports.map(entry => entry.job);
   }
@@ -198,6 +219,7 @@ export class LocalExports {
     const store = this.deps.store(scope);
     const records = await this.records(store, productionId);
     const finished = await Promise.all(records.map(record => this.finishedJob(store, productionId, record)));
+    this.requireCurrentScope(scope);
     const finishedIds = new Set(finished.map(job => job.id));
     // Sizes render in the order picked, so finished before live keeps a batch in that order.
     return [...finished, ...live.filter(job => !finishedIds.has(job.id))];
@@ -225,12 +247,13 @@ export class LocalExports {
   }
 
   /** Where a finished export is, and the name to suggest for a copy. */
-  async locate(scope: string, productionId: string, exportId: string): Promise<{ path: string; fileName: string }> {
+  async locate(scope: string, productionId: string, exportId: string) {
     const store = this.deps.store(scope);
     const record = (await this.records(store, productionId)).find(candidate => candidate.id === exportId);
     const located = record && (await store.locate(productionId, record.fileId));
+    this.requireCurrentScope(scope);
     if (!located) throw new LocalExportError(DELETED_MESSAGE);
-    return { path: located.path, fileName: record.fileName };
+    return { path: located.path, size: located.size, fileName: record.fileName };
   }
 
   async saveCopy(
@@ -243,28 +266,49 @@ export class LocalExports {
     const target = await pickPath(fileName);
     if (!target) return false;
     // Located again: the dialog can stay open for a long time.
-    const { path } = await this.locate(scope, productionId, exportId);
+    const { path, size } = await this.locate(scope, productionId, exportId);
     if (target === path) return true;
+    const partial = join(dirname(target), `.b4m-export-${randomBytes(16).toString('hex')}.tmp`);
+    let partialCreated = false;
     try {
-      await copyFile(path, target);
+      const source = await openExportSource(path, size);
+      try {
+        this.requireCurrentScope(scope);
+        const output = await open(partial, 'wx', 0o600);
+        partialCreated = true;
+        await pipeline(source.createReadStream({ autoClose: false }), output.createWriteStream());
+      } finally {
+        await source.close();
+      }
+      this.requireCurrentScope(scope);
+      await rename(partial, target);
+      partialCreated = false;
+      return true;
     } catch (error) {
+      if (error instanceof LocalExportError) throw error;
       this.deps.warn(`PRODUCTIONS: could not save a copy of an export: ${String(error)}`);
       throw new LocalExportError(
-        (error as NodeJS.ErrnoException).code === 'ENOSPC'
+        (error as NodeJS.ErrnoException | null)?.code === 'ENOSPC'
           ? 'There is not enough free space there to save the copy.'
           : 'The copy could not be saved there. Try another folder.'
       );
+    } finally {
+      if (partialCreated) {
+        await rm(partial, { force: true }).catch((error: unknown) =>
+          this.deps.warn(`PRODUCTIONS: could not remove a partial export copy: ${String(error)}`)
+        );
+      }
     }
-    return true;
   }
 
   private async run(batch: Batch): Promise<void> {
     const { scope, productionId } = batch;
-    const store = this.deps.store(scope);
     let work: string | undefined;
     try {
       batch.controller.signal.throwIfAborted();
+      const store = this.deps.store(scope);
       work = await store.createExportWorkDirectory(productionId);
+      batch.controller.signal.throwIfAborted();
       const begin = (entry?: LiveExport) => {
         if (entry?.job.state === 'pending') this.update(entry, { state: 'running', progress: 0 });
       };
@@ -286,7 +330,7 @@ export class LocalExports {
   }
 
   private async collectSources(batch: Batch, store: ExportStore, work: string): Promise<Sources> {
-    const { timeline, productionId, files } = batch;
+    const { timeline, productionId, files, controller } = batch;
     const collected: Sources = { sources: {}, paths: new Map(), variants: new Map() };
     const add = (fileId: string, path: string, size: number, mimeType: string) => {
       const kind = studioFileMediaKind(mimeType);
@@ -295,30 +339,53 @@ export class LocalExports {
       collected.paths.set(fileId, path);
     };
     for (const fileId of studioTimelineLocalFileIds(timeline)) {
+      controller.signal.throwIfAborted();
       const located = await store.locate(productionId, fileId);
       if (!located) throw new LocalExportError('A clip on the timeline is no longer on this computer.');
       add(fileId, located.path, located.size, located.mimeType);
+      if (located.mimeType !== 'video/mp4') continue;
       const variants = await store.variants(productionId, fileId);
-      collected.variants.set(fileId, variants);
-      for (const id of Object.values(variants)) {
+      const available: ClipVariants = {};
+      for (const ratio of STUDIO_OUTPUT_ASPECT_RATIOS) {
+        const id = variants[ratio];
+        if (!id || id === fileId) continue;
+        controller.signal.throwIfAborted();
         const variant = await store.locate(productionId, id);
-        if (!variant) throw new LocalExportError('A clip on the timeline is no longer on this computer.');
+        if (variant?.mimeType !== 'video/mp4') continue;
         add(id, variant.path, variant.size, variant.mimeType);
+        available[ratio] = id;
       }
+      collected.variants.set(fileId, available);
     }
     for (const [index, fileId] of studioTimelineFileIds(timeline).entries()) {
       const path = join(work, `source-${index}`);
-      const mimeType = await this.download(files, fileId, path, batch.controller.signal);
-      add(fileId, path, (await stat(path)).size, mimeType);
+      const { size, mimeType } = await this.download(files, fileId, path, controller.signal);
+      add(fileId, path, size, mimeType);
+    }
+    for (const track of timeline.tracks) {
+      if (track.kind === 'captions') continue;
+      for (const clip of track.clips) {
+        if (!STUDIO_TRACK_FILE_KINDS[track.kind].includes(collected.sources[clip.fileId].kind)) {
+          throw new LocalExportError('A file on the timeline cannot play on its track.');
+        }
+      }
     }
     return collected;
   }
 
-  private async download(files: LibraryFiles, fileId: string, path: string, signal: AbortSignal): Promise<string> {
+  private async download(
+    files: LibraryFiles,
+    fileId: string,
+    path: string,
+    signal: AbortSignal
+  ): Promise<Pick<ProductionExportSource, 'size' | 'mimeType'>> {
     signal.throwIfAborted();
     try {
-      const file = await files.getFile(fileId);
+      const file = await files.getFile(fileId, signal);
       signal.throwIfAborted();
+      if (file.moderation_status === 'blocked') {
+        throw new LocalExportError('A Library file on the timeline cannot be downloaded.');
+      }
       if (!file.download_url) {
         throw new LocalExportError(
           file.moderation_status === 'pending'
@@ -326,11 +393,26 @@ export class LocalExports {
             : 'A Library file on the timeline cannot be downloaded.'
         );
       }
+      const mimeType = studioRenderBareMimeType(file.mime_type);
+      const kind = studioFileMediaKind(mimeType);
+      if (kind === 'other') throw new LocalExportError('A file on the timeline is not a video, image or sound.');
+      const maxBytes = kind === 'video' ? MAX_VIDEO_OUTPUT_BYTES : MAX_NON_VIDEO_LIBRARY_SOURCE_BYTES;
+      const tooLarge = () => new LocalExportError('A Library file on the timeline is too large to export.');
+      if (file.file_size > maxBytes) throw tooLarge();
       const { stream } = await files.openVideoDownload(file.download_url, signal);
-      await pipeline(stream, createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal });
-      return file.mime_type;
+      let size = 0;
+      const limit = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          size += chunk.length;
+          if (size > maxBytes) callback(tooLarge());
+          else callback(null, chunk);
+        },
+      });
+      await pipeline(stream, limit, createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal });
+      if (size === 0) throw new LocalExportError('A Library file on the timeline is empty.');
+      return { mimeType, size };
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
+      const code = (error as NodeJS.ErrnoException | null)?.code;
       if (signal.aborted || error instanceof LocalExportError || code === 'ENOSPC') throw error;
       this.deps.warn(`PRODUCTIONS: could not download an export source: ${String(error)}`);
       throw new LocalExportError('A Library file on the timeline could not be downloaded. Check your connection.');
@@ -349,9 +431,20 @@ export class LocalExports {
     const { job, fileName } = entry;
     const outputPath = join(work, `${job.id}.mp4`);
     try {
+      const outputTimeline = timelineFor(timeline, job.output.aspectRatio, variants);
+      const usedFiles = [...studioTimelineLocalFileIds(outputTimeline), ...studioTimelineFileIds(outputTimeline)];
       await this.deps.render({
-        job: { timeline: timelineFor(timeline, job.output.aspectRatio, variants), output: job.output, sources },
-        paths,
+        job: {
+          timeline: outputTimeline,
+          output: job.output,
+          sources: Object.fromEntries(usedFiles.map(id => [id, sources[id]])),
+        },
+        paths: new Map(
+          usedFiles.flatMap(id => {
+            const path = paths.get(id);
+            return path ? [[id, path] as const] : [];
+          })
+        ),
         outputPath,
         signal,
         onProgress: fraction => {
@@ -383,7 +476,9 @@ export class LocalExports {
     } catch (error) {
       this.fail(entry, error);
     } finally {
-      await rm(outputPath, { force: true }).catch(() => {});
+      await rm(outputPath, { force: true }).catch((error: unknown) =>
+        this.deps.warn(`PRODUCTIONS: could not remove a partial export: ${String(error)}`)
+      );
     }
   }
 
@@ -395,7 +490,20 @@ export class LocalExports {
 
   private update(entry: LiveExport, patch: Partial<ProductionRenderJob>): void {
     entry.job = { ...entry.job, ...patch };
-    if (this.deps.currentScope() === entry.scope) this.deps.onChanged({ id: entry.productionId, job: entry.job });
+    this.notify(entry);
+  }
+
+  private notify(entry: LiveExport): void {
+    if (this.deps.currentScope() !== entry.scope) return;
+    try {
+      this.deps.onChanged({ id: entry.productionId, job: entry.job });
+    } catch (error) {
+      this.deps.warn(`PRODUCTIONS: could not report the export state: ${String(error)}`);
+    }
+  }
+
+  private requireCurrentScope(scope: string): void {
+    if (this.deps.currentScope() !== scope) throw new LocalExportError('The account changed. Reopen the production.');
   }
 
   private async finishedJob(
@@ -420,17 +528,12 @@ export class LocalExports {
   }
 
   private async records(store: ExportStore, productionId: string): Promise<ExportRecord[]> {
-    const text = await store.readExports(productionId);
-    if (text === null) return [];
     try {
-      const raw: unknown = JSON.parse(text);
-      return (Array.isArray(raw) ? raw : []).flatMap(item => {
-        const parsed = recordSchema.safeParse(item);
-        return parsed.success && isStudioLocalFileId(parsed.data.fileId) ? [parsed.data] : [];
-      });
-    } catch {
-      this.deps.warn("PRODUCTIONS: a production's list of local exports could not be read");
-      return [];
+      const text = await store.readExports(productionId);
+      return text === null ? [] : z.array(recordSchema).parse(JSON.parse(text));
+    } catch (error) {
+      this.deps.warn(`PRODUCTIONS: could not read the list of local exports: ${String(error)}`);
+      throw new LocalExportError('The list of exports on this computer could not be read.');
     }
   }
 

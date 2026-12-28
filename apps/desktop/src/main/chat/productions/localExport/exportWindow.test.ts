@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -55,7 +55,7 @@ describe('the export channels', () => {
   beforeEach(async () => {
     electron.handlers.clear();
     electron.windows.length = 0;
-    directory = await mkdtemp(join(tmpdir(), 'export-window-'));
+    directory = await realpath(await mkdtemp(join(tmpdir(), 'export-window-')));
   });
   afterEach(() => rm(directory, { recursive: true, force: true }));
 
@@ -67,8 +67,12 @@ describe('the export channels', () => {
     const start = async (name: string) => {
       const source = join(directory, `${name}.src`);
       await writeFile(source, name);
-      // The renderer hands the job through untouched, so its shape does not matter here.
-      const job = { name } as unknown as ProductionExportJob;
+      const output = { id: 'wide', aspectRatio: '16:9' as const, width: 320, height: 180 };
+      const job: ProductionExportJob = {
+        timeline: { version: 1, durationMs: 1000, fps: 30, backgroundColor: '#000000', outputs: [output], tracks: [] },
+        output,
+        sources: { [name]: { kind: 'video', mimeType: 'video/mp4', size: name.length } },
+      };
       const outputPath = join(directory, `${name}.mp4`);
       const done = render({
         job,
@@ -88,6 +92,9 @@ describe('the export channels', () => {
     expect(await call(second.id, IPC_CHANNELS.productionExportJob)).toBe(second.job);
     expect(String(await call(first.id, IPC_CHANNELS.productionExportRead, 'one', 0, 3))).toBe('one');
     await expect(call(first.id, IPC_CHANNELS.productionExportRead, 'two', 0, 3)).rejects.toThrow(/Not a readable/);
+    await expect(call(first.id, IPC_CHANNELS.productionExportRead, 'one', 2, 4)).rejects.toThrow(/Not a readable/);
+    await writeFile(join(directory, 'two.src'), 'a different source');
+    await expect(call(second.id, IPC_CHANNELS.productionExportRead, 'two', 0, 3)).rejects.toThrow(/changed/);
     await expect(call(99, IPC_CHANNELS.productionExportJob)).rejects.toThrow(/Not the window/);
 
     await call(first.id, IPC_CHANNELS.productionExportWrite, 0, new Uint8Array([111, 107]));
@@ -98,7 +105,7 @@ describe('the export channels', () => {
     await expect(call(first.id, IPC_CHANNELS.productionExportJob)).rejects.toThrow(/Not the window/);
 
     await call(second.id, IPC_CHANNELS.productionExportFinish);
-    await second.done;
+    await expect(second.done).rejects.toThrow(/empty file/);
   });
 });
 
@@ -113,7 +120,7 @@ describe('exportRequestAllowed', () => {
 
   it.each([
     ['the network', 'https://example.com/x.js'],
-    ['a file outside the app', pathToFileURL(resolve('/etc/passwd')).href],
+    ['a file outside the app', pathToFileURL(resolve(root, '../unrelated/fixture.txt')).href],
     ['a sibling folder with the same prefix', `${pathToFileURL(root).href}-other/x.js`],
     ['a path that climbs out', `${pathToFileURL(root).href}/../main/index.js`],
     ['an escaped separator', `${pathToFileURL(root).href}/..%2Fmain/index.js`],
@@ -127,6 +134,7 @@ describe('exportRequestAllowed', () => {
     expect(exportRequestAllowed('http://localhost:4000/src/x.ts', root, dev)).toBe(true);
     expect(exportRequestAllowed('ws://localhost:4000/', root, dev)).toBe(true);
     expect(exportRequestAllowed('http://localhost:4001/x', root, dev)).toBe(false);
+    expect(exportRequestAllowed('https://localhost:4000/x', root, dev)).toBe(false);
     expect(exportRequestAllowed(page, root, dev)).toBe(false);
   });
 });

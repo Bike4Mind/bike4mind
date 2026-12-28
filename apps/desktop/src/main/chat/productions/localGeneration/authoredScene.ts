@@ -137,15 +137,19 @@ interface ShotFrame {
   captionSpace: number;
 }
 
+const timelineBody = (script: string): string =>
+  `const tl = gsap.timeline({ paused: true });\n${script}\nwindow.__timelines['${SCENE_COMPOSITION_ID}'] = tl;`;
+
+// An existing scene may already have a local variable named shotFrame.
 const timelineScript = (script: string, frame: ShotFrame): string =>
-  `const shotFrame = ${JSON.stringify(frame)};\nconst tl = gsap.timeline({ paused: true });\n${script}\nwindow.__timelines['${SCENE_COMPOSITION_ID}'] = tl;`;
+  `((shotFrame) => { {\n${timelineBody(script)}\n} })(${JSON.stringify(frame)});`;
 
 function scriptProblems(script: string): string[] {
   const found = SCRIPT_RULES.filter(([rule]) => rule.test(script)).map(([, message]) => `script: ${message}.`);
   if (/<\/script|<!--/i.test(script)) found.push('script: "</script" and "<!--" are not allowed.');
   try {
     // Compiled only, never run here.
-    new Script(timelineScript(script, { aspectRatio: '', width: 0, height: 0, captionSpace: 0 }));
+    new Script(timelineBody(script));
   } catch (error) {
     found.push(`script: it does not parse: ${error instanceof Error ? error.message : String(error)}.`);
   }

@@ -572,7 +572,7 @@ describe('local media', () => {
     list: vi.fn(async () => [localJob]),
     cancel: vi.fn(),
     stop: vi.fn(async () => undefined),
-    locate: vi.fn(async () => ({ path: '/p/export.mp4', fileName: 'Launch 16x9.mp4' })),
+    locate: vi.fn(async () => ({ path: '/p/export.mp4', size: 10, fileName: 'Launch 16x9.mp4' })),
     saveCopy: vi.fn(async () => true),
   });
   const mixedComposition = () => {
@@ -590,6 +590,24 @@ describe('local media', () => {
       expect.objectContaining({ scope: 'acct', outputIds: ['o1'], composition: expect.objectContaining({ id: ID }) })
     );
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('finishes export admission before deletion drains the production', async () => {
+    const localExports = exporter();
+    const { service, api } = setup({ localExports });
+    const saved = Promise.withResolvers<unknown>();
+    api.get.mockReturnValueOnce(saved.promise);
+
+    const rendering = service.render({ id: ID, outputIds: ['o1'], local: true });
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalled());
+    const removing = service.remove({ id: ID });
+    expect(api.delete).not.toHaveBeenCalled();
+
+    saved.resolve({ composition: mixedComposition() });
+    expect(await rendering).toMatchObject({ ok: true });
+    expect(await removing).toMatchObject({ ok: true });
+    expect(localExports.start).toHaveBeenCalledBefore(localExports.stop);
+    expect(localExports.stop).toHaveBeenCalledWith('acct', ID);
   });
 
   it('exports a Library-only timeline on the server', async () => {
@@ -629,6 +647,18 @@ describe('local media', () => {
     await service.revealLocalExport({ id: ID, exportId: localJob.id });
     expect(localExports.locate).toHaveBeenCalledWith('acct', ID, localJob.id);
     expect(reveal).toHaveBeenCalledWith('/p/export.mp4');
+  });
+
+  it('refuses to reveal an export after the account changes during lookup', async () => {
+    const localExports = exporter();
+    const { service, account, reveal } = setup({ localExports });
+    localExports.locate.mockImplementation(async () => {
+      account.scope = 'other';
+      return { path: '/p/export.mp4', size: 10, fileName: 'Launch 16x9.mp4' };
+    });
+
+    expect(await service.revealLocalExport({ id: ID, exportId: localJob.id })).toMatchObject({ ok: false });
+    expect(reveal).not.toHaveBeenCalled();
   });
 
   it('shows a local key frame as the list poster from its own scheme', async () => {

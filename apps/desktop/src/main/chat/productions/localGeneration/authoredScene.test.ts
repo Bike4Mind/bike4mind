@@ -1,3 +1,4 @@
+import { Script } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { SCENE_PART_MAX_CHARS, buildAuthoredHtml, sceneProblems, type AuthoredScene } from './authoredScene';
 
@@ -106,6 +107,21 @@ describe('sceneProblems', () => {
 });
 
 describe('buildAuthoredHtml', () => {
+  it('keeps an existing local shotFrame variable valid', () => {
+    const scene = { html: '<div>Fixture</div>', css: '', script: 'const shotFrame = { width: 320 };' };
+    expect(sceneProblems(scene, [])).toEqual([]);
+    const built = buildAuthoredHtml({
+      scene,
+      sharedCss: '',
+      size: { width: 320, height: 180 },
+      aspectRatio: '16:9',
+      durationSeconds: 1,
+    });
+    const script = /<script>([\s\S]*?)<\/script>/.exec(built)?.[1];
+    expect(script).toContain(scene.script);
+    expect(() => new Script(script ?? '')).not.toThrow();
+  });
+
   const html = buildAuthoredHtml({
     scene: scene(),
     sharedCss: ':root { --ink: #fff; }',

@@ -209,6 +209,7 @@ export class ProductionsService {
   private readonly posters = new Map<string, Promise<ProductionMedia | null>>();
   private readonly images = new Map<string, Promise<ProductionMedia | null>>();
   private readonly assets = new Map<string, Promise<ProductionAsset>>();
+  private readonly exportAdmissions = new Map<string, Promise<unknown>>();
   private posterSlots = MAX_CONCURRENT_POSTERS;
   private readonly posterQueue: Array<() => void> = [];
   private clearing: Promise<void>;
@@ -223,11 +224,13 @@ export class ProductionsService {
   }
 
   /** The production as the tab shows it, naming the local clips whose file is not on this computer. */
-  async describe(composition: StudioCompositionResponse): Promise<ProductionDetail> {
+  async describe(composition: StudioCompositionResponse, scope: string): Promise<ProductionDetail> {
+    this.requireCurrentScope(scope);
     const detail = toDetail(composition);
-    const store = this.scope ? this.deps.productionMedia?.(this.scope) : undefined;
+    const store = this.deps.productionMedia?.(scope);
     if (!store) return detail;
     const missing = await missingClipLabels(localClips(composition), fileId => store.locate(composition.id, fileId));
+    this.requireCurrentScope(scope);
     return missing.length > 0 ? { ...detail, missingLocalClips: missing } : detail;
   }
 
@@ -243,30 +246,36 @@ export class ProductionsService {
   }
 
   get(ref: ProductionRef): Promise<ProductionsResult<ProductionDetail>> {
-    return settle(async () => this.describe(await this.connect().productions.get(ref.id)));
+    return settle(async () => {
+      const { productions, scope } = this.connect();
+      return this.describe(await productions.get(ref.id), scope);
+    });
   }
 
   create(request: ProductionCreate): Promise<ProductionsResult<ProductionDetail>> {
     return settle(async () => {
       const { sizing, ...body } = request;
       const timeline = sizing ? defaultStudioTimeline(request.template, sizing) : undefined;
-      return this.describe(await this.connect().productions.create({ ...body, ...(timeline && { timeline }) }));
+      const { productions, scope } = this.connect();
+      return this.describe(await productions.create({ ...body, ...(timeline && { timeline }) }), scope);
     });
   }
 
   remove(ref: ProductionRef): Promise<ProductionsResult<ProductionRef>> {
     return settle(async () => {
       const { productions, scope } = this.connect();
-      await productions.remove(ref.id);
-      this.posters.delete(ref.id);
-      await this.deps.localExports?.stop(scope, ref.id);
-      await this.deps
-        .productionMedia?.(scope)
-        .removeProduction(ref.id)
-        .catch((error: unknown) => {
-          this.deps.warn?.(`Could not remove the production's local media: ${String(error)}`);
-        });
-      return { id: ref.id };
+      return this.serializeExportAdmission(scope, ref.id, async () => {
+        await productions.remove(ref.id);
+        this.posters.delete(ref.id);
+        await this.deps.localExports?.stop(scope, ref.id);
+        await this.deps
+          .productionMedia?.(scope)
+          .removeProduction(ref.id)
+          .catch((error: unknown) => {
+            this.deps.warn?.(`Could not remove the production's local media: ${String(error)}`);
+          });
+        return { id: ref.id };
+      });
     });
   }
 
@@ -287,20 +296,25 @@ export class ProductionsService {
   }
 
   rename(request: ProductionRename): Promise<ProductionsResult<ProductionDetail>> {
-    return settle(async () =>
-      this.describe(
-        await this.connect().productions.update(request.id, { title: request.title }, 'Renaming the production')
-      )
-    );
+    return settle(async () => {
+      const { productions, scope } = this.connect();
+      return this.describe(
+        await productions.update(request.id, { title: request.title }, 'Renaming the production'),
+        scope
+      );
+    });
   }
 
   reorder(request: ProductionReorder): Promise<ProductionsResult<ProductionDetail>> {
     return settle(async () => {
-      const { productions } = this.connect();
+      const { productions, scope } = this.connect();
       // Re-read first: PATCH replaces the whole timeline, so it must be built from the newest one.
       const current = await productions.get(request.id);
       const timeline = reorderTrackClips(current.timeline, request.trackId, request.clipIds);
-      const saved = await this.describe(await productions.update(request.id, { timeline }, 'Saving the clip order'));
+      const saved = await this.describe(
+        await productions.update(request.id, { timeline }, 'Saving the clip order'),
+        scope
+      );
       // The poster follows the first clip, which the new order may have changed.
       this.posters.delete(request.id);
       return saved;
@@ -314,7 +328,12 @@ export class ProductionsService {
         productions.renders(ref.id),
         this.deps.localExports?.list(scope, ref.id) ?? [],
       ]);
-      if (local.status === 'rejected') throw local.reason;
+      this.requireCurrentScope(scope);
+      if (local.status === 'rejected') {
+        if (server.status === 'rejected' || server.value.length === 0) throw local.reason;
+        this.deps.warn?.(`PRODUCTIONS: listing only server exports: ${String(local.reason)}`);
+        return newestFirst(server.value.map(toRenderJob));
+      }
       if (server.status === 'rejected') {
         // Exports on this computer stay reachable while the server is not.
         if (local.value.length === 0) throw server.reason;
@@ -328,18 +347,20 @@ export class ProductionsService {
   render(request: ProductionRenderRequest): Promise<ProductionsResult<ProductionRenderJob[]>> {
     return settle(async () => {
       const { productions, files, scope } = this.connect();
-      // Decided on the saved timeline, not the caller's word: only this choice keeps a local export free.
-      const composition = await productions.get(request.id);
-      if (localClips(composition).length > 0) {
-        return this.localExports().start({ scope, composition, outputIds: request.outputIds, files });
-      }
-      if (request.local) {
-        throw new ProductionsError(
-          'failed',
-          'The timeline no longer uses media on this computer, so this export would be billed. Reopen the production and export again.'
-        );
-      }
-      return (await productions.render(request.id, request.outputIds)).map(toRenderJob);
+      return this.serializeExportAdmission(scope, request.id, async () => {
+        const composition = await productions.get(request.id);
+        this.requireCurrentScope(scope);
+        if (localClips(composition).length > 0) {
+          return this.localExports().start({ scope, composition, outputIds: request.outputIds, files });
+        }
+        if (request.local) {
+          throw new ProductionsError(
+            'failed',
+            'The timeline no longer uses media on this computer, so this export would be billed. Reopen the production and export again.'
+          );
+        }
+        return (await productions.render(request.id, request.outputIds)).map(toRenderJob);
+      });
     });
   }
 
@@ -352,7 +373,9 @@ export class ProductionsService {
 
   revealLocalExport(ref: ProductionLocalExportRef): Promise<ProductionsResult<null>> {
     return settle(async () => {
-      const { path } = await this.localExports().locate(this.connect().scope, ref.id, ref.exportId);
+      const { scope } = this.connect();
+      const { path } = await this.localExports().locate(scope, ref.id, ref.exportId);
+      this.requireCurrentScope(scope);
       this.deps.reveal?.(path);
       return null;
     });
@@ -363,6 +386,25 @@ export class ProductionsService {
     pickPath: (fileName: string) => Promise<string | null>
   ): Promise<ProductionsResult<boolean>> {
     return settle(async () => this.localExports().saveCopy(this.connect().scope, ref.id, ref.exportId, pickPath));
+  }
+
+  private requireCurrentScope(scope: string): void {
+    if (this.deps.productionMediaScope && this.deps.productionMediaScope() !== scope) {
+      throw new ProductionsError('failed', 'The account changed. Reopen the production.');
+    }
+  }
+
+  /** Deletion drains exports admitted before it, and holds later requests until the production is gone. */
+  private async serializeExportAdmission<T>(scope: string, id: string, work: () => Promise<T>): Promise<T> {
+    const key = `${scope}/${id}`;
+    const previous = this.exportAdmissions.get(key) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(work);
+    this.exportAdmissions.set(key, next);
+    try {
+      return await next;
+    } finally {
+      if (this.exportAdmissions.get(key) === next) this.exportAdmissions.delete(key);
+    }
   }
 
   private localExports() {
@@ -400,8 +442,10 @@ export class ProductionsService {
 
   updateBrief(request: ProductionBriefUpdate): Promise<ProductionsResult<ProductionDetail>> {
     return settle(async () => {
+      const { productions, scope } = this.connect();
       const saved = await this.describe(
-        await this.connect().productions.update(request.id, { brief: request.brief }, 'Saving the brief')
+        await productions.update(request.id, { brief: request.brief }, 'Saving the brief'),
+        scope
       );
       // The brief's product photo can be the list poster.
       this.posters.delete(request.id);
@@ -411,8 +455,10 @@ export class ProductionsService {
 
   updateBrandKit(request: ProductionBrandKitUpdate): Promise<ProductionsResult<ProductionDetail>> {
     return settle(async () => {
+      const { productions, scope } = this.connect();
       const saved = await this.describe(
-        await this.connect().productions.update(request.id, { brandKit: request.brandKit }, 'Saving the brand kit')
+        await productions.update(request.id, { brandKit: request.brandKit }, 'Saving the brand kit'),
+        scope
       );
       this.posters.delete(request.id);
       return saved;
@@ -505,7 +551,7 @@ export class ProductionsService {
             this.deps.warn?.(`Could not copy the production's local media: ${String(error)}`);
           });
       }
-      return this.describe(created);
+      return this.describe(created, scope);
     });
   }
 

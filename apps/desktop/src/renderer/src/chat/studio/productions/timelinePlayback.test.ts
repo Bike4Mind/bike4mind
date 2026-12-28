@@ -35,9 +35,10 @@ describe('timeline playback', () => {
     const last = { ...clip, startMs: 15_000, durationMs: 3_000 };
     expect(previewFrameMs(timeline, 17_990)).toBe(17_990);
     expect(isClipActiveAt(last, 18_000)).toBe(false);
-    expect(previewFrameMs(timeline, 18_000)).toBeCloseTo(17_966.67, 1);
+    expect(previewFrameMs(timeline, 18_000)).toBe(17_999);
     expect(isClipActiveAt(last, previewFrameMs(timeline, 18_000))).toBe(true);
-    expect(previewFrameMs({ durationMs: 10, fps: 24 }, 10)).toBe(0);
+    expect(isClipActiveAt({ ...last, startMs: 17_990, durationMs: 10 }, previewFrameMs(timeline, 18_000))).toBe(true);
+    expect(previewFrameMs({ durationMs: 1 }, 1)).toBe(0);
   });
 
   it('ramps the fade in and out linearly', () => {

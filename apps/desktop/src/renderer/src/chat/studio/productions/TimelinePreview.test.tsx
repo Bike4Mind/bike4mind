@@ -159,6 +159,49 @@ describe('framing a clip in another shape', () => {
     expect(shown.exported.backdrop).toBeUndefined();
   });
 
+  it('offers a crop of the original when the preview opened on its matching variant', async () => {
+    const fileId = `local_${'2'.repeat(32)}.mp4`;
+    const vertical = StudioTimelineSchema.parse({
+      ...timeline,
+      outputs: [{ id: 'tall', aspectRatio: '9:16', ...TALL }],
+      tracks: [{ id: 'v', kind: 'video', clips: [{ id: 'one', startMs: 0, durationMs: 4000, fileId }] }],
+    });
+    const media: TimelineFile = {
+      id: fileId,
+      fileName: 'Wide',
+      mediaKind: 'video',
+      url: 'original.mp4',
+      variants: { '9:16': 'vertical.mp4' },
+    };
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root?.render(
+        <TimelinePreview
+          timeline={vertical}
+          output={vertical.outputs[0]}
+          files={new Map([[fileId, media]])}
+          clock={stoppedAt(0)}
+          onSourceDuration={() => {}}
+          selectedClipId="one"
+          onCropChange={() => {}}
+        />
+      )
+    );
+
+    const original = find('production-preview-reframe-source');
+    expect(original?.getAttribute('src')).toBe('original.mp4');
+    expect(find('production-preview-clip-one')?.querySelector('video')?.getAttribute('src')).toBe('vertical.mp4');
+    if (!original) throw new Error('Missing original video metadata loader');
+    Object.defineProperties(original, {
+      videoWidth: { value: WIDE.width },
+      videoHeight: { value: WIDE.height },
+    });
+    await act(async () => original.dispatchEvent(new Event('loadedmetadata')));
+    expect(find('production-preview-reframe-toggle')).not.toBeNull();
+  });
+
   it("plays the clip's own file when the user cropped it", async () => {
     expect((await show({ fileId: LOCAL, crop }, { variants: { '9:16': 'tall' } })).src).toBe('own');
   });

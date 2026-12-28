@@ -53,7 +53,7 @@ function fakeIpcMain() {
 
 let nextWebContentsId = 1000;
 
-function trustedWindow() {
+function trustedWindow(channels?: readonly string[]) {
   const destroyed: (() => void)[] = [];
   const window = {
     webContents: {
@@ -61,7 +61,7 @@ function trustedWindow() {
       once: (_event: 'destroyed', listener: () => void) => destroyed.push(listener),
     },
   };
-  trustRendererWindow(window);
+  trustRendererWindow(window, channels);
   return { id: window.webContents.id, destroy: () => destroyed.forEach(listener => listener()) };
 }
 
@@ -87,6 +87,19 @@ describe('the IPC sender gate', () => {
       expect(() => fake.invoke('settings:get', event)).toThrow(UntrustedSenderError);
     }
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows a restricted window to invoke only its bridge channels', () => {
+    const fake = fakeIpcMain();
+    installIpcSenderGate(fake.ipcMain);
+    const trusted = trustedWindow(['worker:result']);
+    const settings = vi.fn();
+    fake.ipcMain.handle('worker:result', () => 'ok');
+    fake.ipcMain.handle('settings:get', settings);
+
+    expect(fake.invoke('worker:result', mainFrame(trusted.id))).toBe('ok');
+    expect(() => fake.invoke('settings:get', mainFrame(trusted.id))).toThrow(UntrustedSenderError);
+    expect(settings).not.toHaveBeenCalled();
   });
 
   it('forgets a window once its renderer is destroyed', () => {

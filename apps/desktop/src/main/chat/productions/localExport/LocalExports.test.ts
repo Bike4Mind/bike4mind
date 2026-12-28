@@ -42,8 +42,9 @@ async function setup(options: { library?: boolean } = {}) {
     ],
   });
   const files = {
-    getFile: vi.fn(async () => ({
+    getFile: vi.fn(async (_fileId: string, _signal?: AbortSignal) => ({
       mime_type: 'audio/mpeg',
+      file_size: 13,
       download_url: 'https://cdn.example.test/bed.mp3',
       moderation_status: 'clean',
     })),
@@ -51,10 +52,11 @@ async function setup(options: { library?: boolean } = {}) {
   };
   const render = vi.fn(async (request: ExportRender) => writeFile(request.outputPath, 'finished video'));
   const events: ProductionRenderJob[] = [];
+  const account = { scope: SCOPE };
   const create = () =>
     new LocalExports({
       store: () => store,
-      currentScope: () => SCOPE,
+      currentScope: () => account.scope,
       render,
       onChanged: ({ job }: ProductionLocalExportEvent) => void events.push(job),
       warn: () => {},
@@ -75,7 +77,7 @@ async function setup(options: { library?: boolean } = {}) {
   const settled = (id: string, state: ProductionRenderJob['state']) =>
     vi.waitFor(() => expect(events.filter(job => job.id === id).at(-1)?.state).toBe(state));
   const folder = join(root, 'media', SCOPE, PRODUCTION);
-  return { root, store, clip, files, render, events, exports, create, start, settled, folder };
+  return { root, store, clip, files, render, events, exports, create, start, settled, folder, account };
 }
 
 const workFolders = async (folder: string) => (await readdir(folder)).filter(name => name.endsWith('.work'));
@@ -123,11 +125,38 @@ describe('LocalExports', () => {
     const [first, second] = await start(['wide', 'tall']);
     render.mockImplementationOnce(async request => {
       expect(events.some(job => job.id === first.id && job.state === 'running')).toBe(true);
-      expect(events.some(job => job.id === second.id)).toBe(false);
+      expect(events.filter(job => job.id === second.id).map(job => job.state)).toEqual(['pending']);
       await writeFile(request.outputPath, 'finished video');
     });
     await settled(second.id, 'succeeded');
     expect(events.find(job => job.id === first.id && job.state === 'failed')).toBeUndefined();
+  });
+
+  it('rejects a stale size selection without starting the remaining sizes', async () => {
+    const { start, render } = await setup();
+    await expect(start(['wide', 'removed'])).rejects.toThrow(/no longer on this timeline/);
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  it('gives each size only its own file and uses the original when its variant is gone', async () => {
+    const { root, store, clip, render, start, settled } = await setup();
+    const alternatePath = join(root, 'alternate.mp4');
+    await writeFile(alternatePath, 'alternate color fixture');
+    const alternate = await store.keep(PRODUCTION, alternatePath, 'video/mp4');
+    await store.writeVariants(PRODUCTION, clip, { '16:9': clip, '9:16': alternate });
+
+    const [tall, wide] = await start(['tall', 'wide']);
+    await settled(wide.id, 'succeeded');
+    expect(render.mock.calls.map(([request]) => Object.keys(request.job.sources))).toEqual([[alternate], [clip]]);
+    expect(render.mock.calls[0][0].paths.has(clip)).toBe(false);
+    expect(tall.output.id).toBe('tall');
+
+    const removed = await store.locate(PRODUCTION, alternate);
+    if (!removed) throw new Error('Missing fixture variant');
+    await rm(removed.path);
+    const [fallback] = await start(['tall']);
+    await settled(fallback.id, 'succeeded');
+    expect(Object.keys(render.mock.calls[2][0].job.sources)).toEqual([clip]);
   });
 
   it('downloads Library media beside the render and removes it afterwards', async () => {
@@ -169,6 +198,23 @@ describe('LocalExports', () => {
     expect(await create().list(SCOPE, PRODUCTION)).toEqual([]);
   });
 
+  it('aborts a pending Library lookup when the last size is cancelled', async () => {
+    const { files, render, exports, start, folder } = await setup({ library: true });
+    files.getFile.mockImplementation(
+      (_fileId, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        })
+    );
+    const [job] = await start();
+    await vi.waitFor(() => expect(files.getFile).toHaveBeenCalledWith(LIBRARY, expect.any(AbortSignal)));
+    exports.cancel(SCOPE, PRODUCTION, job.id);
+    await exports.stop(SCOPE, PRODUCTION);
+    expect(files.getFile.mock.calls[0][1]?.aborted).toBe(true);
+    expect(render).not.toHaveBeenCalled();
+    expect(await workFolders(folder)).toEqual([]);
+  });
+
   it('cleans up after a failure, hides its internals and still runs the next export', async () => {
     const { render, events, start, settled, folder } = await setup();
     render.mockRejectedValueOnce(new Error('/private/path exploded'));
@@ -204,6 +250,31 @@ describe('LocalExports', () => {
     await expect(exports.saveCopy(SCOPE, PRODUCTION, job.id, pick)).rejects.toThrow(
       /^The copy could not be saved there\. Try another folder\.$/
     );
+  });
+
+  it('keeps the destination intact if the account changes in the save dialog', async () => {
+    const { root, exports, start, settled, account } = await setup();
+    const [job] = await start();
+    await settled(job.id, 'succeeded');
+    const target = join(root, 'copy.mp4');
+    await writeFile(target, 'original');
+    await expect(
+      exports.saveCopy(SCOPE, PRODUCTION, job.id, async () => {
+        account.scope = 'other-account';
+        return target;
+      })
+    ).rejects.toThrow(/account changed/);
+    expect(await readFile(target, 'utf8')).toBe('original');
+  });
+
+  it('keeps unreadable history intact when a new export fails to record', async () => {
+    const { exports, store, start, settled, folder, clip } = await setup();
+    await store.writeExports(PRODUCTION, '{incomplete');
+    await expect(exports.list(SCOPE, PRODUCTION)).rejects.toThrow(/list of exports.*could not be read/);
+    const [job] = await start();
+    await settled(job.id, 'failed');
+    await vi.waitFor(async () => expect((await readdir(folder)).sort()).toEqual(['exports.json', clip].sort()));
+    expect(await store.readExports(PRODUCTION)).toBe('{incomplete');
   });
 
   it('clears work left by a run the app did not finish', async () => {

@@ -147,8 +147,8 @@ const TimelinePreview = ({
   const [reframeClipId, setReframeClipId] = useState<string | null>(null);
 
   const selectedClip = findVideoClip(timeline, selectedClipId);
-  const selectedUrl = selectedClip && fileFor(selectedClip, output, files)?.url;
-  const selectedSize = selectedUrl ? sourceSizes.sizes.get(selectedUrl) : undefined;
+  const selectedBaseUrl = selectedClip && files.get(selectedClip.fileId)?.url;
+  const selectedSize = selectedBaseUrl ? sourceSizes.sizes.get(selectedBaseUrl) : undefined;
   const reframable =
     onCropChange && selectedClip?.fit === 'cover' && selectedSize && !isSameShape(selectedSize, output)
       ? { clip: selectedClip, sourceSize: selectedSize, onCropChange }
@@ -171,6 +171,24 @@ const TimelinePreview = ({
 
   return (
     <Viewport ref={viewportRef} data-testid="production-preview">
+      {onCropChange &&
+        selectedClip?.fit === 'cover' &&
+        selectedBaseUrl &&
+        !selectedSize &&
+        fileFor(selectedClip, output, files)?.url !== selectedBaseUrl && (
+          <video
+            hidden
+            data-testid="production-preview-reframe-source"
+            src={selectedBaseUrl}
+            preload="metadata"
+            onLoadedMetadata={({ currentTarget }) =>
+              sourceSizes.report(selectedBaseUrl, {
+                width: currentTarget.videoWidth,
+                height: currentTarget.videoHeight,
+              })
+            }
+          />
+        )}
       {(reframable || resettable) && (
         <ReframeControls direction="row" spacing={1}>
           {resettable && (

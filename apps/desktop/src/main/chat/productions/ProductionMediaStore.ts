@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
+import { z } from 'zod';
 import {
   STUDIO_LOCAL_FILE_TYPES,
   STUDIO_OUTPUT_ASPECT_RATIOS,
@@ -34,6 +35,7 @@ const STAND_IN_SUFFIX = '.standin';
 
 // Beside a kept clip: the kept files of the same clip laid out for other aspect ratios (ClipVariants).
 const VARIANTS_SUFFIX = '.variants.json';
+const storedClipVariants = z.record(z.string(), z.unknown());
 
 /** The scenes the director wrote for this production (localGeneration/sceneAuthoring.ts). */
 const SCENES_FILE = 'scenes.json';
@@ -143,25 +145,31 @@ export class ProductionMediaStore {
   /** The clip's files per aspect ratio that are still here; empty for a clip made in one shape. */
   async variants(productionId: string, fileId: string): Promise<ClipVariants> {
     if (!valid(productionId, fileId)) return {};
-    const text = await this.readText(productionId, `${fileId}${VARIANTS_SUFFIX}`);
+    const text = await this.readText(productionId, `${fileId}${VARIANTS_SUFFIX}`).catch(() => null);
     if (text === null) return {};
-    let stored: Record<string, unknown> | null;
+    let stored: z.infer<typeof storedClipVariants>;
     try {
-      stored = JSON.parse(text) as Record<string, unknown> | null;
+      stored = storedClipVariants.parse(JSON.parse(text));
     } catch {
       return {};
     }
     const found: ClipVariants = {};
     for (const ratio of STUDIO_OUTPUT_ASPECT_RATIOS) {
-      const id = stored?.[ratio];
-      if (typeof id === 'string' && (await this.locate(productionId, id))) found[ratio] = id;
+      const id = stored[ratio];
+      if (
+        typeof id === 'string' &&
+        studioLocalFileMedia(id)?.kind === 'video' &&
+        (await this.locate(productionId, id))
+      ) {
+        found[ratio] = id;
+      }
     }
     return found;
   }
 
   /** The production's saved scenes as written, or null when there are none. */
   readScenes(productionId: string): Promise<string | null> {
-    return this.readText(productionId, SCENES_FILE);
+    return this.readText(productionId, SCENES_FILE).catch(() => null);
   }
 
   writeScenes(productionId: string, text: string): Promise<void> {
@@ -205,9 +213,11 @@ export class ProductionMediaStore {
     if (!valid(productionId)) return null;
     try {
       const path = join(await this.directory(productionId), file);
-      return (await realpath(path)) === path ? await readFile(path, 'utf8') : null;
-    } catch {
-      return null;
+      if ((await realpath(path)) !== path) throw new Error('The production record could not be verified.');
+      return await readFile(path, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return null;
+      throw error;
     }
   }
 
@@ -216,7 +226,11 @@ export class ProductionMediaStore {
     const path = join(await this.directory(productionId, true), file);
     const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`;
     await writeFile(temporary, text, { flag: 'wx', mode: 0o600 });
-    await rename(temporary, path);
+    try {
+      await rename(temporary, path);
+    } finally {
+      await rm(temporary, { force: true });
+    }
   }
 
   async removeProduction(productionId: string): Promise<void> {

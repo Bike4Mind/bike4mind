@@ -115,6 +115,29 @@ describe('ExportPanel with media kept on this computer', () => {
     expect(find(`studio-production-render-play-${EXPORT}`)).not.toBeNull();
   });
 
+  it('shows an export from another window even if the current list read predates it', async () => {
+    const { api, push } = fakeApi();
+    let resolveList: (jobs: ProductionsResult<ProductionRenderJob[]>) => void = () => {
+      throw new Error('The export list was not requested');
+    };
+    api.renders.mockImplementationOnce(() => new Promise(resolve => (resolveList = resolve)));
+    await mount(api);
+
+    await act(async () => push(job({ state: 'running', progress: 0.4, local: { url: null } })));
+    await act(async () => resolveList(ok([])));
+
+    expect(find(`studio-production-render-${EXPORT}`)?.textContent).toContain('40%');
+    expect(find(`studio-production-render-cancel-${EXPORT}`)).not.toBeNull();
+  });
+
+  it('can export a cut that has local audio and no video clips', async () => {
+    const { api } = fakeApi();
+    await mount(api, { videoTracks: [], localOnlyClips: ['Voiceover'] });
+    expect(exportButton()?.disabled).toBe(false);
+    await act(async () => exportButton()?.click());
+    expect(api.render).toHaveBeenCalledWith({ id: ID, outputIds: ['o1'], local: true });
+  });
+
   it('plays, shows and saves a finished export', async () => {
     const { api } = fakeApi([job()]);
     await mount(api);

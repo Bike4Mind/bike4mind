@@ -219,8 +219,11 @@ function forwardReader(samples: AsyncIterator<AudioSample, void>, sampleRate: nu
       }
       const chunkStart = Math.round(sample.timestamp * sampleRate);
       decodedTo = chunkStart + sample.numberOfFrames;
-      chunks.push({ start: chunkStart, end: decodedTo, channels: toStereo(sample) });
-      sample.close();
+      try {
+        if (decodedTo > start) chunks.push({ start: chunkStart, end: decodedTo, channels: toStereo(sample) });
+      } finally {
+        sample.close();
+      }
     }
     chunks = chunks.filter(chunk => chunk.end > start);
     const block: StereoBlock = [new Float32Array(end - start), new Float32Array(end - start)];

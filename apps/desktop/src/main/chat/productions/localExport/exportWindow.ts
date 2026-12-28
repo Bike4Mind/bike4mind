@@ -7,6 +7,7 @@ import { PRODUCTION_EXPORT_MAX_TRANSFER_BYTES, type ProductionExportJob } from '
 import { trustRendererWindow } from '../../../ipcGate';
 import { markExportWindow } from '../../../windows';
 import { LocalExportError } from './LocalExportError';
+import { openExportSource } from './openExportSource';
 
 const PARTITION = 'production-export';
 const PAGE = 'production-export.html';
@@ -41,7 +42,11 @@ export function exportRequestAllowed(url: string, rendererRoot: string, devUrl?:
   try {
     const parsed = new URL(url);
     if (parsed.protocol === 'data:' || parsed.protocol === 'blob:') return true;
-    if (devUrl) return parsed.host === new URL(devUrl).host;
+    if (devUrl) {
+      const dev = new URL(devUrl);
+      const socketProtocol = dev.protocol === 'https:' ? 'wss:' : 'ws:';
+      return parsed.origin === dev.origin || (parsed.protocol === socketProtocol && parsed.host === dev.host);
+    }
     // Compared as paths: Chromium and Node escape characters such as "~" and "[" differently in a file URL.
     return parsed.protocol === 'file:' && fileURLToPath(parsed).startsWith(`${rendererRoot}${sep}`);
   } catch {
@@ -66,6 +71,7 @@ async function writeAt(file: FileHandle, data: Uint8Array, position: number): Pr
   let written = 0;
   while (written < data.length) {
     const { bytesWritten } = await file.write(data, written, data.length - written, position + written);
+    if (bytesWritten === 0) throw new Error('The export file could not be written');
     written += bytesWritten;
   }
 }
@@ -96,13 +102,14 @@ export function createExportRenderer(deps: { warn(message: string): void }): Ren
     );
 
     const output = await open(outputPath, 'wx', 0o600);
-    const sources = new Map<string, Promise<FileHandle>>();
-    const blocker = powerSaveBlocker.start('prevent-app-suspension');
+    const reads = new Set<Promise<Buffer>>();
+    let blocker: number | undefined;
     let window: BrowserWindow | undefined;
     let contentsId: number | undefined;
     let stall: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
     try {
+      blocker = powerSaveBlocker.start('prevent-app-suspension');
       await new Promise<void>((resolve, reject) => {
         onAbort = () => reject(signal.reason);
         signal.addEventListener('abort', onAbort, { once: true });
@@ -120,7 +127,7 @@ export function createExportRenderer(deps: { warn(message: string): void }): Ren
           },
         });
         markExportWindow(window);
-        trustRendererWindow(window);
+        trustRendererWindow(window, EXPORT_CHANNELS);
         const contents = window.webContents;
         contentsId = contents.id;
         contents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -148,21 +155,39 @@ export function createExportRenderer(deps: { warn(message: string): void }): Ren
           [IPC_CHANNELS.productionExportJob]: whileAlive(() => job),
           [IPC_CHANNELS.productionExportRead]: whileAlive(async (fileId, start, end) => {
             const path = typeof fileId === 'string' ? paths.get(fileId) : undefined;
-            const inRange =
-              isOffset(start) && isOffset(end) && end >= start && end - start <= PRODUCTION_EXPORT_MAX_TRANSFER_BYTES;
-            if (typeof fileId !== 'string' || !path || !inRange) throw new Error('Not a readable part of this export');
-            let file = sources.get(fileId);
-            if (!file) {
-              file = open(path, 'r');
-              sources.set(fileId, file);
+            const source = typeof fileId === 'string' ? job.sources[fileId] : undefined;
+            if (
+              !path ||
+              !source ||
+              !isOffset(start) ||
+              !isOffset(end) ||
+              end < start ||
+              end > source.size ||
+              end - start > PRODUCTION_EXPORT_MAX_TRANSFER_BYTES
+            ) {
+              throw new Error('Not a readable part of this export');
             }
-            return readRange(await file, start, end);
+            const reading = (async () => {
+              const file = await openExportSource(path, source.size);
+              try {
+                return await readRange(file, start, end);
+              } finally {
+                await file.close();
+              }
+            })();
+            reads.add(reading);
+            try {
+              return await reading;
+            } finally {
+              reads.delete(reading);
+            }
           }),
           [IPC_CHANNELS.productionExportWrite]: whileAlive(async (position, data) => {
             if (
               !isOffset(position) ||
               !(data instanceof Uint8Array) ||
-              data.length > PRODUCTION_EXPORT_MAX_TRANSFER_BYTES
+              data.length > PRODUCTION_EXPORT_MAX_TRANSFER_BYTES ||
+              !Number.isSafeInteger(position + data.length)
             ) {
               throw new Error('Not a part of the exported file');
             }
@@ -186,13 +211,15 @@ export function createExportRenderer(deps: { warn(message: string): void }): Ren
         const loaded = devUrl ? window.loadURL(new URL(PAGE, devUrl).href) : window.loadFile(join(rendererRoot, PAGE));
         loaded.catch(reject);
       });
+      if ((await output.stat()).size === 0) throw new Error('The export window returned an empty file');
     } finally {
       if (contentsId !== undefined) running.delete(contentsId);
       clearTimeout(stall);
       if (onAbort) signal.removeEventListener('abort', onAbort);
       if (window && !window.isDestroyed()) window.destroy();
-      powerSaveBlocker.stop(blocker);
-      await Promise.allSettled([output.close(), ...[...sources.values()].map(async file => (await file).close())]);
+      if (blocker !== undefined) powerSaveBlocker.stop(blocker);
+      await Promise.allSettled(reads);
+      await output.close();
     }
   };
 }

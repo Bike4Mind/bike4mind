@@ -32,6 +32,12 @@ export async function missingClipLabels(
   clips: readonly LocalClip[],
   locate: (fileId: string) => Promise<unknown>
 ): Promise<string[]> {
-  const located = await Promise.all(clips.map(clip => locate(clip.fileId)));
-  return [...new Set(clips.filter((_clip, index) => !located[index]).map(clip => clip.label))];
+  const resolved = new Map<string, Promise<unknown>>();
+  const missing = new Set<string>();
+  for (const clip of clips) {
+    const existing = resolved.get(clip.fileId) ?? locate(clip.fileId);
+    resolved.set(clip.fileId, existing);
+    if (!(await existing)) missing.add(clip.label);
+  }
+  return [...missing];
 }

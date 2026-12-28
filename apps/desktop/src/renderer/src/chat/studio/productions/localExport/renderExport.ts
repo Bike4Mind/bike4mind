@@ -43,13 +43,11 @@ export async function renderExport(bridge: ProductionExportBridge): Promise<void
   }
   const audioQuality = new Quality({ bitrate: AUDIO_BITRATE });
   // Chromium has no AAC encoder on Linux; MP4 carries Opus there.
-  const audioCodec = (await canEncodeAudio('aac', {
-    numberOfChannels: 2,
-    sampleRate: EXPORT_SAMPLE_RATE,
-    quality: audioQuality,
-  }))
-    ? 'aac'
-    : 'opus';
+  const audioOptions = { numberOfChannels: 2, sampleRate: EXPORT_SAMPLE_RATE, quality: audioQuality };
+  const audioCodec = (await canEncodeAudio('aac', audioOptions)) ? 'aac' : 'opus';
+  if (audioCodec === 'opus' && !(await canEncodeAudio(audioCodec, audioOptions))) {
+    throw new ExportError('This computer cannot encode the sound for an MP4 video.');
+  }
 
   const canvas = new OffscreenCanvas(size.width, size.height);
   const context = canvas.getContext('2d', { alpha: false });
@@ -168,8 +166,11 @@ export async function renderExport(bridge: ProductionExportBridge): Promise<void
       sampleRate: EXPORT_SAMPLE_RATE,
       timestamp: startSec,
     });
-    await audioOut.add(sample);
-    sample.close();
+    try {
+      await audioOut.add(sample);
+    } finally {
+      sample.close();
+    }
   };
 
   try {

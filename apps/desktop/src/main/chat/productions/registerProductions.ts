@@ -247,7 +247,7 @@ export function registerProductions(deps: {
             screenFileIds: refs.screens,
             logoFileId: refs.logo,
             skipped,
-            detail: await service.describe(composition),
+            detail: await service.describe(composition, scope),
           },
         };
       } catch (error) {
