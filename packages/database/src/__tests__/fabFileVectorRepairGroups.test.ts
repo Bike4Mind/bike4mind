@@ -78,6 +78,13 @@ describe('admin file repair queries', () => {
     expect(await groups()).toEqual([]);
   });
 
+  it('leaves out a file being chunked unless the chunking is its own repair', async () => {
+    await stuck({ isChunking: true });
+    await stuck({ vectorizeFailureCause: null, vectorizeRepairAttemptedAt: ago(60_000), isChunking: true });
+
+    expect(await groups()).toEqual([{ cause: 'stopped', running: true, gaveUp: false, count: 1 }]);
+  });
+
   it('lists the oldest retryable files of a cause, up to the limit', async () => {
     const newer = await stuck();
     const oldest = await stuck({ vectorsPendingSince: ago(9 * HOUR), userId: 'u2' });
