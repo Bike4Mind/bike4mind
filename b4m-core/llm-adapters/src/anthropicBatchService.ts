@@ -4,6 +4,7 @@ import type { MessageBatchResult } from '@anthropic-ai/sdk/resources/messages/ba
 import { Logger } from '@bike4mind/observability';
 import { withRetry, isRetryableError } from '@bike4mind/common';
 import { isTransportError } from './transportRetry';
+import { ANTHROPIC_API_VERSION_HEADERS } from './anthropicApiVersion';
 import type { AnthropicEffort } from './thinkingParams';
 
 /**
@@ -129,7 +130,12 @@ export class AnthropicBatchService {
       }
       throw new TypeError('terminated');
     };
-    const api = new Anthropic({ apiKey, maxRetries: 5, fetch: retryFetch });
+    const api = new Anthropic({
+      apiKey,
+      maxRetries: 5,
+      fetch: retryFetch,
+      defaultHeaders: ANTHROPIC_API_VERSION_HEADERS,
+    });
     return new AnthropicBatchService(api, log);
   }
 

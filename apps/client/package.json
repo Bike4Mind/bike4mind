@@ -45,7 +45,7 @@
     "openapi:deployment": "pnpm --filter @bike4mind/common openapi:generate:deployment"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.111.0",
+    "@anthropic-ai/sdk": "^1.25.0",
     "@aws-sdk/client-apigatewaymanagementapi": "^3.1196.0",
     "@aws-sdk/client-application-auto-scaling": "3.1196.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1196.0",

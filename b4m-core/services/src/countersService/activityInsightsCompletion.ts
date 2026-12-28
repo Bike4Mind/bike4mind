@@ -12,6 +12,8 @@ import {
   type CompletionInfo,
 } from '@bike4mind/common';
 import {
+  ANTHROPIC_API_VERSION_HEADERS,
+  type AnthropicSamplingParams,
   decodeOpenAiUsageObservation,
   matchesOpenAIResponseModel,
   splitCacheInclusiveInput,
@@ -192,16 +194,20 @@ export async function completeActivityInsights(
               finishReason: result.choices[0]?.finish_reason,
             });
         } else if (provider === ModelBackend.Anthropic) {
-          const client = new Anthropic({ apiKey, maxRetries: 0, baseURL: 'https://api.anthropic.com' });
-          const result = await client.messages.create(
-            {
-              model,
-              max_tokens: 500,
-              temperature: 0.7,
-              messages: [{ role: 'user', content: `${systemPrompt}\n\n${userPrompt}` }],
-            },
-            { signal: options.abortSignal }
-          );
+          const client = new Anthropic({
+            apiKey,
+            maxRetries: 0,
+            baseURL: 'https://api.anthropic.com',
+            defaultHeaders: ANTHROPIC_API_VERSION_HEADERS,
+          });
+          // A variable, not a literal: SDK 1.x types no longer list `temperature`.
+          const params: Anthropic.MessageCreateParamsNonStreaming & AnthropicSamplingParams = {
+            model,
+            max_tokens: 500,
+            temperature: 0.7,
+            messages: [{ role: 'user', content: `${systemPrompt}\n\n${userPrompt}` }],
+          };
+          const result = await client.messages.create(params, { signal: options.abortSignal });
           response = result;
           content = result.content[0]?.type === 'text' ? result.content[0].text : null;
         } else if (provider === ModelBackend.Bedrock) {

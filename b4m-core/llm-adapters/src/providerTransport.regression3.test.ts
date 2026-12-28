@@ -73,7 +73,9 @@ describe('fetchOptions merge: the dispatcher does not clobber the SDK request in
     expect(init.dispatcher).toBe(providerDispatcher());
     expect(init.signal).toBeInstanceOf(AbortSignal);
     expect(init.method).toBe('POST');
-    expect(new Headers(init.headers).get('x-api-key')).toBe('sk-ant-test');
+    // SDK 1.x sends API keys as a bearer token, and our clients pin the API version.
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer sk-ant-test');
+    expect(new Headers(init.headers).get('anthropic-version')).toBe('2023-06-01');
     expect(JSON.parse(String(init.body))).toMatchObject({ model: 'claude-test', max_tokens: 5 });
   });
 

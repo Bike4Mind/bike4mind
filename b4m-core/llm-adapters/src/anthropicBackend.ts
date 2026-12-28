@@ -120,16 +120,18 @@ import {
 import { buildJsonSchemaInstruction } from './responseFormatHelpers';
 import { logToolRound, summarizeToolOutcomes } from './toolRoundTiming';
 import { isTransportError } from './transportRetry';
+import { ANTHROPIC_API_VERSION_HEADERS, type AnthropicSamplingParams } from './anthropicApiVersion';
 import {
   createDegenerateStreamGuard,
   DEGENERATE_STREAM_STOP_REASON,
   type DegenerateStreamVerdict,
 } from './degenerateStreamGuard';
 
-type ExtendedMessageCreateParams = Omit<MessageCreateParamsBase, 'thinking'> & {
-  thinking?: ThinkingConfig['thinking'] | { type: 'disabled' };
-  output_config?: { effort?: AnthropicEffort; format?: JSONOutputFormat };
-};
+type ExtendedMessageCreateParams = Omit<MessageCreateParamsBase, 'thinking'> &
+  AnthropicSamplingParams & {
+    thinking?: ThinkingConfig['thinking'] | { type: 'disabled' };
+    output_config?: { effort?: AnthropicEffort; format?: JSONOutputFormat };
+  };
 
 interface ToolUseEvent {
   type: 'tool_use';
@@ -406,6 +408,7 @@ export class AnthropicBackend implements ICompletionBackend {
       maxRetries: 5,
       fetch: retryFetch,
       fetchOptions: providerFetchOptions(),
+      defaultHeaders: ANTHROPIC_API_VERSION_HEADERS,
     });
   }
 
