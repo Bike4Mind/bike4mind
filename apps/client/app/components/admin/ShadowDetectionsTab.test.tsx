@@ -1188,7 +1188,7 @@ describe('ShadowDetectionsTab', () => {
         activeApiKeys: 0,
         sameMailboxAccounts: 0,
       })),
-      spendingNow: [{ detectionId: DETECTION_ID, userId: direct3, credits: 30 }],
+      spendingNow: [{ detectionId: DETECTION_ID, userId: direct3, credits: 30, organizationCredits: 0 }],
     });
 
     expect(within(evidence).getByTestId(`shadow-detection-dialog-account-${direct3}-spend-spending-now`)).toBeVisible();
@@ -1512,8 +1512,8 @@ describe('ShadowDetectionsTab', () => {
           queryResult({
             ...triageList(),
             spendingNow: [
-              { detectionId: DETECTION_ID, userId: ACTOR, credits: 1623 },
-              { detectionId: SPEND_ID, userId: ACTOR, credits: 40 },
+              { detectionId: DETECTION_ID, userId: ACTOR, credits: 1623, organizationCredits: 0 },
+              { detectionId: SPEND_ID, userId: ACTOR, credits: 40, organizationCredits: 0 },
             ],
           })
         );
@@ -1533,7 +1533,7 @@ describe('ShadowDetectionsTab', () => {
           queryResult({
             ...triageList(),
             data: [{ ...burst, verdict: 'confirmed_abuse' }],
-            spendingNow: [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 1623 }],
+            spendingNow: [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 1623, organizationCredits: 0 }],
           })
         );
         renderTab();
@@ -2032,6 +2032,25 @@ describe('ShadowDetectionsTab', () => {
       );
       fireEvent.click(screen.getByTestId('admin-table-next-btn'));
       expect(screen.getByTestId(`admin-table-group-${ACTOR}`).textContent).toContain('5 of 30 detections on this page');
+    });
+
+    it('marks an account header with its spend since the earliest detection', async () => {
+      m.useShadowDetections.mockReturnValue(
+        queryResult({
+          ...triageList(),
+          spendingNow: [
+            { detectionId: DETECTION_ID, userId: ACTOR, credits: 1623, organizationCredits: 1623 },
+            { detectionId: SPEND_ID, userId: ACTOR, credits: 40, organizationCredits: 40 },
+          ],
+        })
+      );
+      renderTab();
+      fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
+
+      fireEvent.mouseOver(screen.getByTestId(`shadow-detection-group-account-${ACTOR}-spend-spending-now`));
+      expect((await screen.findByRole('tooltip')).textContent).toBe(
+        'This account used 1,623 credits after its first unreviewed detection. An organization paid for all of it.'
+      );
     });
 
     it("groups an account's detections together under its account line", () => {
@@ -3361,6 +3380,46 @@ describe('detection cases', () => {
     expect(toggle()).toHaveAttribute('aria-expanded', 'false');
     expect(rowOrder()).toEqual([loner.id]);
     expect(within(screen.getByTestId(testId)).queryByRole('checkbox')).toBeNull();
+  });
+
+  it('marks a collapsed case with accounts still spending, and says how many', async () => {
+    const spent = { credits: 40, organizationCredits: 0 };
+    show(
+      caseList({
+        spendingNow: [
+          { ...spent, detectionId: a1.id, userId: A },
+          { ...spent, detectionId: CORE, userId: A, credits: 100, organizationCredits: 100 },
+          { ...spent, detectionId: b1.id, userId: B },
+          { ...spent, detectionId: loner.id, userId: '5'.repeat(24) },
+        ],
+      })
+    );
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    const chip = screen.getByTestId(`${testId}-spending-now`);
+    expect(chip).toHaveTextContent('Spending now');
+    fireEvent.mouseOver(chip);
+    expect((await screen.findByRole('tooltip')).textContent).toBe(
+      '2 of 3 linked accounts used 140 credits after their first unreviewed detection. An organization paid 100 credits of that.'
+    );
+  });
+
+  it('says a case count may be low when the list was cut', async () => {
+    show(
+      caseList({
+        truncated: true,
+        spendingNow: [{ detectionId: a1.id, userId: A, credits: 40, organizationCredits: 0 }],
+      })
+    );
+    fireEvent.mouseOver(screen.getByTestId(`${testId}-spending-now`));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^At least 1 of 3 linked accounts used 40 credits/);
+  });
+
+  it('marks case spending as unknown when it could not be read, and shows no chip when nobody is spending', () => {
+    const { unmount } = show(caseList({ spendingNow: null }));
+    expect(screen.getByTestId(`${testId}-spending-now`)).toHaveTextContent('Spending unknown');
+    unmount();
+    show();
+    expect(screen.queryByTestId(`${testId}-spending-now`)).toBeNull();
   });
 
   it('keeps focus on the toggle and points it at the panel it opens', () => {
