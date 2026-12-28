@@ -237,6 +237,17 @@ describe('hardDeleteUser erasure record transaction', () => {
     expect(await ActivityCounterFence.countDocuments()).toBe(0);
   });
 
+  it.each(['deletion.purgeStartedAt', 'accountFilePurge.startedAt'])(
+    'refuses an event and writes nothing once %s is set',
+    async marker => {
+      await User.collection.updateOne({ _id: userId }, { $set: { [marker]: new Date() } });
+      await expect(logEvent(analyticsEvent())).rejects.toThrow('User is unavailable for analytics');
+      expect(await CounterLog.countDocuments({ userId: id })).toBe(0);
+      expect(await UserActivityCounter.countDocuments({ userId: id })).toBe(0);
+      expect(await ActivityCounterFence.countDocuments()).toBe(0);
+    }
+  );
+
   it('starts a file purge only after a held counter writer commits, then refuses later events', async () => {
     const hold = holdFirstEvent();
     const writer = logEvent(analyticsEvent());
