@@ -17,7 +17,7 @@ export const SCENE_COMPOSITION_ID = 'scene';
 export const SCENE_FPS = 30;
 /** Every entrance has finished and no exit has started by this point of a scene. */
 export const SCENE_SNAPSHOT_FRACTION = 0.6;
-/** The bottom of the frame kept free of scene text, for Studio's captions. */
+/** The bottom of the frame kept free of scene text, for Studio's captions, when the shot's own need is not known. */
 export const CAPTION_SAFE_FRACTION = 0.22;
 const SAFE_TOP = 0.07;
 const SAFE_SIDE = 0.07;
@@ -44,6 +44,8 @@ export interface SceneInput {
   /** The screenshot decoded small, to find the area worth moving in on. */
   screenPixels?: ScreenPixels;
   size: { width: number; height: number };
+  /** The bottom of the frame this shot's caption covers (captionSpace.ts). */
+  captionFraction?: number;
   durationSeconds: number;
 }
 
@@ -69,6 +71,7 @@ interface Ctx {
   h: number;
   short: number;
   portrait: boolean;
+  captions: number;
   safeW: number;
   safeH: number;
   d: number;
@@ -86,6 +89,7 @@ interface Ctx {
 function makeCtx(input: SceneInput, p: ScenePalette): Ctx {
   const { width: w, height: h } = input.size;
   const d = input.durationSeconds;
+  const captions = input.captionFraction ?? CAPTION_SAFE_FRACTION;
   const lead = Math.min(0.1, d * 0.04);
   const window = Math.min(1.8, d * 0.36);
   const exitDur = Math.min(0.5, d * 0.12);
@@ -96,8 +100,9 @@ function makeCtx(input: SceneInput, p: ScenePalette): Ctx {
     h,
     short: Math.min(w, h),
     portrait: h > w,
+    captions,
     safeW: w * (1 - 2 * SAFE_SIDE),
-    safeH: h * (1 - SAFE_TOP - CAPTION_SAFE_FRACTION),
+    safeH: h * (1 - SAFE_TOP - captions),
     d,
     enterDur: Math.min(0.7, d * 0.18),
     exitAt: d - exitDur - Math.min(0.15, d * 0.03),
@@ -313,7 +318,7 @@ function showcaseLayout(c: Ctx, input: Pick<SceneInput, 'screenSize' | 'screenIs
   const barH = Math.round(c.short * 0.036);
   const edge = Math.max(2, Math.round(c.short * 0.003));
   const width = c.w * (1 - 2 * SHOWCASE_SIDE);
-  const height = c.h * (1 - top - CAPTION_SAFE_FRACTION);
+  const height = c.h * (1 - top - c.captions);
   const copy = stacked ? { width, height: height * 0.22 } : { width: width * 0.26, height };
   const room = stacked ? { width, height: height - copy.height - gap } : { width: width - copy.width - gap, height };
 
@@ -425,7 +430,7 @@ function rollKeyframes(): string {
 /**
  * One shot as a standalone, seek-safe HyperFrames composition: finite CSS keyframes only (no script, nothing
  * fetched), entrances staggered over the first ~60% and one exit at the end. Scene text stays above the bottom
- * CAPTION_SAFE_FRACTION of the frame. data-no-timeline: no GSAP timeline is registered, so the renderer must not wait for one.
+ * `captionFraction` of the frame. data-no-timeline: no GSAP timeline is registered, so the renderer must not wait for one.
  */
 export function buildSceneHtml(input: SceneInput): string {
   const layout = sceneLayout(input);
@@ -457,7 +462,7 @@ html, body { width: ${width}px; height: ${height}px; overflow: hidden; backgroun
 #root { position: relative; width: 100%; height: 100%; overflow: hidden; color: ${ink}; font-family: ${cssFontStack(input.fontFamily)}; background: ${p.background}; }
 .clip { position: absolute; inset: 0; overflow: hidden; }
 .photo-bg, .photo, .scrim { position: absolute; inset: 0; }
-.safe { position: absolute; top: ${pct(SAFE_TOP)}; left: ${pct(SAFE_SIDE)}; right: ${pct(SAFE_SIDE)}; bottom: ${pct(CAPTION_SAFE_FRACTION)}; display: flex; }
+.safe { position: absolute; top: ${pct(SAFE_TOP)}; left: ${pct(SAFE_SIDE)}; right: ${pct(SAFE_SIDE)}; bottom: ${pct(c.captions)}; display: flex; }
 .center { align-items: center; justify-content: center; text-align: center; }
 .top { align-items: flex-start; }
 .stage { position: relative; width: 100%; display: flex; flex-direction: column; gap: ${px(s * 0.03)}; isolation: isolate; }

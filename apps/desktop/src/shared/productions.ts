@@ -13,6 +13,7 @@ import {
   type StudioCompositionTemplate,
   type StudioOutputAspectRatio,
 } from '@bike4mind/common';
+import type { ByAspectRatio } from './clipVariants';
 import {
   ProductionActionSchema,
   STUDIO_COMPOSITION_LIMITS,
@@ -470,6 +471,8 @@ export interface ProductionAsset {
   url: string | null;
   /** Kept only on the computer that generated it, never uploaded. */
   localOnly?: boolean;
+  /** URLs of the same local clip laid out for other aspect ratios. */
+  variants?: ByAspectRatio<string>;
 }
 
 export interface ProductionSpeechScript {

@@ -70,16 +70,16 @@ describe('clipPlacement', () => {
     ['1:1', { width: 1080, height: 1080 }, { x: 280, width: 720 }, { width: 1080, height: 607.5 }],
     ['4:5', { width: 1080, height: 1350 }, { x: 352, width: 576 }, { width: 1080, height: 607.5 }],
   ] as const)('crops to fill and letterboxes to fit at %s', (aspect, frame, cropped, fitted) => {
-    const cover = clipPlacement({ fit: 'cover' }, aspect, source, frame);
+    const cover = clipPlacement({ fileId: FILE, fit: 'cover' }, aspect, source, frame);
     expect(cover.from).toMatchObject({ ...cropped, y: 0, height: 720 });
     expect(cover.to).toEqual({ x: 0, y: 0, ...frame });
-    const contain = clipPlacement({ fit: 'contain' }, aspect, source, frame);
+    const contain = clipPlacement({ fileId: FILE, fit: 'contain' }, aspect, source, frame);
     expect(contain.from).toEqual({ x: 0, y: 0, ...source });
     expect(contain.to).toEqual({ x: 0, y: (frame.height - fitted.height) / 2, ...fitted });
   });
 
   it('uses the crop saved for that aspect ratio only', () => {
-    const clip = { fit: 'cover' as const, crop: { '1:1': { x: 0, y: 0, width: 0.5, height: 0.5 } } };
+    const clip = { fileId: FILE, fit: 'cover' as const, crop: { '1:1': { x: 0, y: 0, width: 0.5, height: 0.5 } } };
     expect(clipPlacement(clip, '1:1', source, { width: 1080, height: 1080 }).from).toEqual({
       x: 140,
       y: 0,
@@ -87,6 +87,23 @@ describe('clipPlacement', () => {
       height: 360,
     });
     expect(clipPlacement(clip, '16:9', source, { width: 1920, height: 1080 }).from.width).toBe(1280);
+  });
+
+  it('shows a clip made here whole over a backdrop, unless it fits or was cropped by the user', () => {
+    const fileId = `local_${'1'.repeat(32)}.mp4`;
+    const tall = { width: 1080, height: 1920 };
+    expect(clipPlacement({ fileId, fit: 'cover' }, '9:16', source, tall)).toEqual({
+      from: { x: 0, y: 0, ...source },
+      to: { x: 0, y: 656.25, width: 1080, height: 607.5 },
+      backdrop: true,
+    });
+    const same = clipPlacement({ fileId, fit: 'cover' }, '16:9', source, { width: 1920, height: 1080 });
+    expect(same).not.toHaveProperty('backdrop');
+    const crop = { '9:16': { x: 0, y: 0, width: 0.5, height: 1 } };
+    const cropped = clipPlacement({ fileId, fit: 'cover', crop }, '9:16', source, tall);
+    expect(cropped).not.toHaveProperty('backdrop');
+    expect(cropped.to).toEqual({ x: 0, y: 0, ...tall });
+    expect(clipPlacement({ fileId, fit: 'contain' }, '9:16', source, tall)).not.toHaveProperty('backdrop');
   });
 
   it('rounds an odd edge down for the encoder', () => {

@@ -13,8 +13,10 @@ import {
   StudioTimelineOutputSchema,
   studioTotalFrames,
   type StudioCompositionResponse,
+  type StudioOutputAspectRatio,
   type StudioTimeline,
 } from '@bike4mind/common';
+import { clipVariantFor, type ClipVariants } from '@shared/clipVariants';
 import type { ProductionExportSource } from '@shared/productionExport';
 import {
   isRenderInFlight,
@@ -65,11 +67,23 @@ type Batch = {
   running?: Promise<void>;
 };
 
-type Sources = { sources: Record<string, ProductionExportSource>; paths: Map<string, string> };
+type Sources = {
+  sources: Record<string, ProductionExportSource>;
+  paths: Map<string, string>;
+  /** By the clip's own file id. */
+  variants: Map<string, ClipVariants>;
+};
 
 type ExportStore = Pick<
   ProductionMediaStore,
-  'locate' | 'url' | 'readExports' | 'writeExports' | 'createExportWorkDirectory' | 'adoptExport' | 'sweepExportWork'
+  | 'locate'
+  | 'variants'
+  | 'url'
+  | 'readExports'
+  | 'writeExports'
+  | 'createExportWorkDirectory'
+  | 'adoptExport'
+  | 'sweepExportWork'
 >;
 
 export interface LocalExportsDeps {
@@ -79,6 +93,26 @@ export interface LocalExportsDeps {
   onChanged(event: ProductionLocalExportEvent): void;
   warn(message: string): void;
   now?: () => Date;
+}
+
+/** The timeline with each clip playing the file laid out for `aspectRatio`, where it has one. */
+function timelineFor(
+  timeline: StudioTimeline,
+  aspectRatio: StudioOutputAspectRatio,
+  variants: Sources['variants']
+): StudioTimeline {
+  const tracks = timeline.tracks.map(track =>
+    track.kind === 'video'
+      ? {
+          ...track,
+          clips: track.clips.map(clip => ({
+            ...clip,
+            fileId: clipVariantFor(clip, aspectRatio, variants.get(clip.fileId)) ?? clip.fileId,
+          })),
+        }
+      : track
+  );
+  return { ...timeline, tracks };
 }
 
 const newId = () => `export_${randomBytes(16).toString('hex')}`;
@@ -253,7 +287,7 @@ export class LocalExports {
 
   private async collectSources(batch: Batch, store: ExportStore, work: string): Promise<Sources> {
     const { timeline, productionId, files } = batch;
-    const collected: Sources = { sources: {}, paths: new Map() };
+    const collected: Sources = { sources: {}, paths: new Map(), variants: new Map() };
     const add = (fileId: string, path: string, size: number, mimeType: string) => {
       const kind = studioFileMediaKind(mimeType);
       if (kind === 'other') throw new LocalExportError('A file on the timeline is not a video, image or sound.');
@@ -264,6 +298,13 @@ export class LocalExports {
       const located = await store.locate(productionId, fileId);
       if (!located) throw new LocalExportError('A clip on the timeline is no longer on this computer.');
       add(fileId, located.path, located.size, located.mimeType);
+      const variants = await store.variants(productionId, fileId);
+      collected.variants.set(fileId, variants);
+      for (const id of Object.values(variants)) {
+        const variant = await store.locate(productionId, id);
+        if (!variant) throw new LocalExportError('A clip on the timeline is no longer on this computer.');
+        add(id, variant.path, variant.size, variant.mimeType);
+      }
     }
     for (const [index, fileId] of studioTimelineFileIds(timeline).entries()) {
       const path = join(work, `source-${index}`);
@@ -300,7 +341,7 @@ export class LocalExports {
     batch: Batch,
     entry: LiveExport,
     store: ExportStore,
-    { sources, paths }: Sources,
+    { sources, paths, variants }: Sources,
     work: string
   ): Promise<void> {
     const { productionId, timeline } = batch;
@@ -309,7 +350,7 @@ export class LocalExports {
     const outputPath = join(work, `${job.id}.mp4`);
     try {
       await this.deps.render({
-        job: { timeline, output: job.output, sources },
+        job: { timeline: timelineFor(timeline, job.output.aspectRatio, variants), output: job.output, sources },
         paths,
         outputPath,
         signal,

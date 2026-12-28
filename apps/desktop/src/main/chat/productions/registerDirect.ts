@@ -25,7 +25,9 @@ import {
   type ProductionRef,
   type ProductionsResult,
 } from '@shared/productions';
+import { withSceneRatios } from './directPricing';
 import { ProductionsError, requireLocalMediaSupport, type ProductionRead } from './ProductionsClient';
+import { aspectsOf } from '../tools/productionLocal';
 
 /** What Direct needs from main; kept apart from the IPC so it is testable without Electron. */
 export interface DirectDeps {
@@ -104,7 +106,7 @@ export function createDirect(deps: DirectDeps) {
           template: composition.template,
           durationMs: composition.timeline.durationMs,
           steps: composition.directorSteps ?? {},
-          pricing,
+          pricing: withSceneRatios(pricing, aspectsOf(composition).length),
           ...(modes && Object.keys(modes).length > 0 ? { modes } : {}),
           ...(voice ? { voice } : {}),
           ...(local ? { local } : {}),

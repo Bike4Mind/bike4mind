@@ -1,6 +1,7 @@
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
+import { requestCaptionFraction } from './captionSpace';
 import { findHyperframes, forgetHyperframes, HYPERFRAMES_NOT_INSTALLED, runHyperframes } from './hyperframesCli';
 import type {
   LocalGenerationRequest,
@@ -168,6 +169,7 @@ export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGe
         ...screen,
         ...(brand.screensArePage && { screenIsPage: true }),
         size,
+        captionFraction: requestCaptionFraction(request, size),
         durationSeconds: seconds,
       });
       await writeFile(join(projectDir, 'index.html'), html, 'utf8');

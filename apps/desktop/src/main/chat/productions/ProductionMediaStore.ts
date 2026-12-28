@@ -2,7 +2,13 @@ import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
-import { STUDIO_LOCAL_FILE_TYPES, isStudioLocalFileId, studioLocalFileMedia } from '@bike4mind/common';
+import {
+  STUDIO_LOCAL_FILE_TYPES,
+  STUDIO_OUTPUT_ASPECT_RATIOS,
+  isStudioLocalFileId,
+  studioLocalFileMedia,
+} from '@bike4mind/common';
+import type { ClipVariants } from '@shared/clipVariants';
 import { assertScopeKey } from '../sessionScope';
 
 /**
@@ -25,6 +31,9 @@ const EXTENSION_BY_MIME: Record<string, string> = Object.fromEntries(
 
 // An empty file beside a kept clip marks it as a stand-in (localGeneration/localContext.ts `keep`).
 const STAND_IN_SUFFIX = '.standin';
+
+// Beside a kept clip: the kept files of the same clip laid out for other aspect ratios (ClipVariants).
+const VARIANTS_SUFFIX = '.variants.json';
 
 /** The scenes the director wrote for this production (localGeneration/sceneAuthoring.ts). */
 const SCENES_FILE = 'scenes.json';
@@ -125,6 +134,31 @@ export class ProductionMediaStore {
     }
   }
 
+  /** Records the files of one clip per aspect ratio; `fileId` is the one the timeline names. */
+  async writeVariants(productionId: string, fileId: string, variants: ClipVariants): Promise<void> {
+    if (!valid(productionId, fileId)) throw new Error('the clip id is not valid.');
+    await this.writeText(productionId, `${fileId}${VARIANTS_SUFFIX}`, JSON.stringify(variants));
+  }
+
+  /** The clip's files per aspect ratio that are still here; empty for a clip made in one shape. */
+  async variants(productionId: string, fileId: string): Promise<ClipVariants> {
+    if (!valid(productionId, fileId)) return {};
+    const text = await this.readText(productionId, `${fileId}${VARIANTS_SUFFIX}`);
+    if (text === null) return {};
+    let stored: Record<string, unknown> | null;
+    try {
+      stored = JSON.parse(text) as Record<string, unknown> | null;
+    } catch {
+      return {};
+    }
+    const found: ClipVariants = {};
+    for (const ratio of STUDIO_OUTPUT_ASPECT_RATIOS) {
+      const id = stored?.[ratio];
+      if (typeof id === 'string' && (await this.locate(productionId, id))) found[ratio] = id;
+    }
+    return found;
+  }
+
   /** The production's saved scenes as written, or null when there are none. */
   readScenes(productionId: string): Promise<string | null> {
     return this.readText(productionId, SCENES_FILE);
@@ -214,19 +248,27 @@ export class ProductionMediaStore {
     const local = fileIds.filter(isStudioLocalFileId);
     if (local.length === 0) return;
     const target = await this.directory(toProductionId, true);
+    const copyKept = async (fileId: string): Promise<boolean> => {
+      const source = await this.locate(fromProductionId, fileId);
+      if (!source) return false;
+      try {
+        await copyFile(source.path, join(target, fileId), constants.COPYFILE_EXCL);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+      return true;
+    };
     const scenes = await this.readScenes(fromProductionId);
     if (scenes !== null && (await this.readScenes(toProductionId)) === null) {
       await this.writeScenes(toProductionId, scenes);
     }
     await Promise.all(
       local.map(async fileId => {
-        const source = await this.locate(fromProductionId, fileId);
-        if (!source) return;
-        try {
-          await copyFile(source.path, join(target, fileId), constants.COPYFILE_EXCL);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        }
+        if (!(await copyKept(fileId))) return;
+        const variants = await this.variants(fromProductionId, fileId);
+        const variantIds = Object.values(variants);
+        for (const id of variantIds) if (id !== fileId) await copyKept(id);
+        if (variantIds.length > 0) await this.writeVariants(toProductionId, fileId, variants);
         if (await this.isStandIn(fromProductionId, fileId)) {
           try {
             await writeFile(join(target, `${fileId}${STAND_IN_SUFFIX}`), '', { flag: 'wx' });

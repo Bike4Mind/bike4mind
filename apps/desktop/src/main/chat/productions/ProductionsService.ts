@@ -95,7 +95,9 @@ export interface ProductionsDeps {
   connection(): { scope: string; productions: ProductionsClient; files: MediaApiClient } | null;
   media: Pick<MediaStore, 'saveStream' | 'clearReusableBucket' | 'locate'>;
   /** Media the local Direct steps kept on this computer. Absent in tests that do not use it. */
-  productionMedia?: (scope: string) => Pick<ProductionMediaStore, 'locate' | 'url' | 'removeProduction' | 'copy'>;
+  productionMedia?: (
+    scope: string
+  ) => Pick<ProductionMediaStore, 'locate' | 'url' | 'variants' | 'removeProduction' | 'copy'>;
   productionMediaScope?: () => string | null;
   /** Renders the timelines that use media kept on this computer. */
   localExports?: Pick<LocalExports, 'start' | 'list' | 'cancel' | 'stop' | 'locate' | 'saveCopy'>;
@@ -530,17 +532,24 @@ export class ProductionsService {
     if (!media) throw new ProductionsError('failed', 'Not a local file.');
     const scope = this.deps.productionMediaScope?.();
     const store = scope ? this.deps.productionMedia?.(scope) : undefined;
-    const found = store && ref.productionId ? await store.locate(ref.productionId, ref.fileId) : null;
+    const { productionId } = ref;
+    const found = store && productionId ? await store.locate(productionId, ref.fileId) : null;
+    const files = found && store && productionId ? await store.variants(productionId, ref.fileId) : {};
+    const here = found && store && productionId && this.deps.productionMediaScope?.() === scope;
     return {
       id: ref.fileId,
       fileName: ref.fileId,
       mimeType: media.mimeType,
       mediaKind: media.kind,
-      url:
-        found && store && ref.productionId && this.deps.productionMediaScope?.() === scope
-          ? store.url(ref.productionId, ref.fileId)
-          : null,
+      url: here ? store.url(productionId, ref.fileId) : null,
       localOnly: true,
+      ...(here && Object.keys(files).length > 0
+        ? {
+            variants: Object.fromEntries(
+              Object.entries(files).map(([ratio, id]) => [ratio, store.url(productionId, id)])
+            ),
+          }
+        : {}),
     };
   }
 
