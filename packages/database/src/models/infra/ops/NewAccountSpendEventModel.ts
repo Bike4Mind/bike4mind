@@ -17,11 +17,21 @@ export type SpendPostClaim = {
   leaseUntil: Date;
 };
 
+export type ReportedSpender = {
+  userId: string;
+  /** Made up a large part of an alert, in whichever unit that alert measured. */
+  main: boolean;
+  usd: number;
+  credits: number;
+};
+
 export type SentSpendAlert = {
   key: string;
   at: Date;
-  /** The accounts behind the spending this alert, and earlier ones of its level, reported. */
-  accountIds: string[];
+  /** What this alert, and earlier ones of its level in the event, reported per account. */
+  reported: ReportedSpender[];
+  /** Spending this alert could not put to an account. */
+  unseenUsd: number;
 };
 
 export const NEW_ACCOUNT_SPEND_POSTS = ['warn', 'page', 'resolved'] as const;
@@ -55,11 +65,21 @@ const postClaim = new Schema<SpendPostClaim>(
   },
   { _id: false }
 );
+const reportedSpender = new Schema<ReportedSpender>(
+  {
+    userId: { type: String, required: true },
+    main: { type: Boolean, required: true },
+    usd: { type: Number, required: true },
+    credits: { type: Number, required: true },
+  },
+  { _id: false }
+);
 const sentAlert = new Schema<SentSpendAlert>(
   {
     key: { type: String, required: true },
     at: { type: Date, required: true },
-    accountIds: { type: [String], default: [] },
+    reported: { type: [reportedSpender], default: [] },
+    unseenUsd: { type: Number, default: 0 },
   },
   { _id: false }
 );

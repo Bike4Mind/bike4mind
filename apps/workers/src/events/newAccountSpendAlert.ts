@@ -7,15 +7,9 @@ import type { NewAccountSpendSignal } from '@bike4mind/database';
 
 import { alarmSuffix, parseStateChangeTime } from './alarmSlackMessage';
 import type { CloudWatchAlarmPayload } from './cloudwatchAlarmTypes';
-import {
-  accountsBehind,
-  claimSpendAlert,
-  claimSpendResolved,
-  deliverSpendPost,
-  type SpendSignalChange,
-} from './newAccountSpendEvent';
+import { claimSpendAlert, claimSpendResolved, deliverSpendPost, type SpendSignalChange } from './newAccountSpendEvent';
 import { connectRelayDb } from './relayDb';
-import { lookupAlarmSpenders, otherAccountsReachLine, spenderLookupSection } from './youngAccountSpendDetail';
+import { alarmSpendBreakdown, lookupAlarmSpenders, spenderLookupSection } from './youngAccountSpendDetail';
 
 const DB_TIMEOUT_MS = 3_000;
 
@@ -53,17 +47,14 @@ export async function relaySpendAlarm(
 
   // Started before the claim so the event check adds nothing to the time a page takes.
   const lookup = lookupAlarmSpenders(alarm);
-  const claim = await claimSpendAlert(
-    change,
-    async known => otherAccountsReachLine(await lookup, known, alarm),
-    connect
-  );
+  const breakdown = async () => alarmSpendBreakdown(await lookup, alarm);
+  const claim = await claimSpendAlert(change, breakdown, connect);
   if (!claim.post) return;
 
   const found = await lookup;
-  const reported =
-    found.status === 'ok'
-      ? accountsBehind(found.spend.spenders.map(({ userId, usd }) => ({ userId, spent: usd })))
-      : [];
-  await deliverSpendPost(change.key, () => post([...claim.notes, spenderLookupSection(found, appUrl)]), reported);
+  await deliverSpendPost(
+    change.key,
+    () => post([...claim.notes, spenderLookupSection(found, appUrl)]),
+    await breakdown()
+  );
 }

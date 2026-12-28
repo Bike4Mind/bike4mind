@@ -14,13 +14,12 @@ vi.mock('sst', () => ({ Resource: resource }));
 vi.mock('./newAccountSpendEvent', () => ({
   claimSpendAlert: vi.fn(async () => ({ post: true, notes: [] })),
   claimSpendResolved: vi.fn(async () => true),
-  accountsBehind: vi.fn(() => []),
   deliverSpendPost: vi.fn(async (_key: string, post: () => Promise<void>) => post()),
 }));
 const detail = vi.hoisted(() => ({
   lookupAlarmSpenders: vi.fn(async (_alarm: unknown) => ({ status: 'failed', note: '' })),
   spenderLookupSection: vi.fn(() => '*Top accounts in the window*\n1. `u1` 1.52 USD in 36 calls'),
-  otherAccountsReachLine: vi.fn(),
+  alarmSpendBreakdown: vi.fn(() => ({ spenders: [], unseen: 0 })),
 }));
 vi.mock('./youngAccountSpendDetail', () => detail);
 const triage = vi.hoisted(() => ({ collect: vi.fn(), finish: vi.fn(), notify: vi.fn() }));

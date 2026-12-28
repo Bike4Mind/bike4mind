@@ -13,6 +13,7 @@ import { rowToObject, runLogsInsightsQuery, type LogsClient } from '../utils/log
 
 import { escapeMrkdwn, parseReason, parseStateChangeTime } from './alarmSlackMessage';
 import type { CloudWatchAlarmPayload } from './cloudwatchAlarmTypes';
+import type { SpendBreakdown } from './newAccountSpendEvent';
 
 /** Set by infra/dlqAlarms.ts on the relay; comma-separated, the groups infra/llmSpend.ts filters. */
 export const LLM_SPEND_LOG_GROUPS_ENV = 'LLM_SPEND_LOG_GROUPS';
@@ -293,19 +294,19 @@ export async function youngAccountSpendSection(
 }
 
 /**
- * Whether accounts outside `known` reach the alarm's own line. Spending no line names counts as
- * theirs, and a lookup that cannot answer counts as yes, so uncertainty alerts.
+ * An alarm's spending against its line. Spending the lookup did not name is `unseen`: all of it when
+ * the lookup failed. An alarm that does not say how much was spent reaches any line.
  */
-export function otherAccountsReachLine(
-  lookup: SpenderLookup,
-  known: ReadonlySet<string>,
-  alarm: CloudWatchAlarmPayload
-): boolean {
-  if (lookup.status === 'failed' || lookup.spend.truncated || lookup.measuredUsd === undefined) return true;
+export function alarmSpendBreakdown(lookup: SpenderLookup, alarm: CloudWatchAlarmPayload): SpendBreakdown {
   const parsed = parseReason(alarm);
   const line = parsed.kind === 'threshold' ? Number(parsed.threshold) : NaN;
-  if (!(line > 0)) return true;
-  const { spenders } = lookup.spend;
-  const unnamed = Math.max(0, lookup.measuredUsd - totalUsd(spenders));
-  return totalUsd(spenders.filter(({ userId }) => !known.has(userId))) + unnamed >= line;
+  const measured = measuredWindowUsd(alarm);
+  if (!(line > 0) || measured === undefined) return { unit: 'usd', line: 0, spenders: [], unseen: 0 };
+  const spenders = lookup.status === 'ok' ? lookup.spend.spenders : [];
+  return {
+    unit: 'usd',
+    line,
+    spenders: spenders.map(({ userId, usd }) => ({ userId, amount: usd })),
+    unseen: Math.max(0, measured - totalUsd(spenders)),
+  };
 }

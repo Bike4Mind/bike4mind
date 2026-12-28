@@ -15,8 +15,8 @@ export const infraHolders = {
   NewAccountSpendEvent: {
     kind: 'holder',
     references: [
-      { path: 'warn.accountIds', matchBy: 'userId', action: 'pullFromArray' },
-      { path: 'page.accountIds', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'warn.reported.userId', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'page.reported.userId', matchBy: 'userId', action: 'pullFromArray' },
     ],
   },
   OrganizationGeneratedObject: {

@@ -17,10 +17,10 @@ import {
 } from '../events/alarmSlackMessage';
 import { readAlarmMention } from '../events/alarmSlackMention';
 import {
-  accountsBehind,
   claimCreditResolved,
   claimSpendAlert,
   deliverSpendPost,
+  type SpendBreakdown,
   type SpendSignalChange,
 } from '../events/newAccountSpendEvent';
 import {
@@ -70,16 +70,6 @@ export function shouldAlertYoungAccountSpend(
   thresholds: YoungAccountSpendThresholds
 ): boolean {
   return summary.totalCredits > thresholds.credits || summary.accountCount > thresholds.accounts;
-}
-
-/** The same summary without the accounts an open event already named. */
-function withoutAccounts(summary: YoungAccountSpendSummary, known: ReadonlySet<string>): YoungAccountSpendSummary {
-  const topSpenders = summary.topSpenders.filter(({ userId }) => !known.has(userId));
-  return {
-    totalCredits: topSpenders.reduce((sum, { creditsSpent }) => sum + creditsSpent, 0),
-    accountCount: topSpenders.length,
-    topSpenders,
-  };
 }
 
 function slackLink(url: string, label: string): string {
@@ -263,9 +253,14 @@ async function alertOnYoungAccountSpend(
     return { status: 'ok', totalCredits, accountCount };
   }
 
-  const claim = await claimSpendAlert(change, async known =>
-    shouldAlertYoungAccountSpend(withoutAccounts(summary, known), thresholds)
-  );
+  const breakdown: SpendBreakdown = {
+    unit: 'credits',
+    line: thresholds.credits,
+    spenders: summary.topSpenders.map(({ userId, creditsSpent }) => ({ userId, amount: creditsSpent })),
+    unseen: 0,
+    accountCeiling: thresholds.accounts,
+  };
+  const claim = await claimSpendAlert(change, async () => breakdown);
   if (!claim.post) return { status: 'covered', totalCredits, accountCount };
 
   const appUrl = appUrlFromEnv();
@@ -273,11 +268,6 @@ async function alertOnYoungAccountSpend(
     // Still post: a spend alert without admin links beats no alert at all.
     logger.error('young-account spend alert has no SERVER_DOMAIN; admin links omitted');
   }
-  // Past the account ceiling every account is what the alert reports, however little each one spent.
-  const reported =
-    accountCount > thresholds.accounts
-      ? summary.topSpenders.map(({ userId }) => userId)
-      : accountsBehind(summary.topSpenders.map(({ userId, creditsSpent }) => ({ userId, spent: creditsSpent })));
   const post = async () =>
     postAlarmToSlack(
       webhookUrl,
@@ -291,6 +281,6 @@ async function alertOnYoungAccountSpend(
         claim.notes
       )
     );
-  await deliverSpendPost(change.key, post, reported);
+  await deliverSpendPost(change.key, post, breakdown);
   return { status: 'alerted', totalCredits, accountCount };
 }

@@ -8,8 +8,8 @@
  *   A page-level signal counts only page-level signals once the event has paged, so a lingering
  *   warning cannot hold back the page for a later burst.
  * - No event outlives EVENT_MAX_MS, so the next breach after that alerts even if an OK was lost.
- * - A signal the event already covers still alerts when accounts not reported yet reach that
- *   signal's line on their own.
+ * - A signal the event already covers still alerts when spending not reported yet reaches that
+ *   signal's line on its own (unreportedReachesLine).
  * - Only a delivered alert covers a signal. While one is still being posted, other signals fail and
  *   are retried by Lambda, so none is dropped behind a post that never arrives.
  * - Anything that cannot be read or decided alerts.
@@ -19,6 +19,8 @@ import {
   type NewAccountSpendEvent,
   type NewAccountSpendPost,
   type NewAccountSpendSignal,
+  type ReportedSpender,
+  type SentSpendAlert,
   type SpendPostClaim,
   type StoredNewAccountSpendEvent,
 } from '@bike4mind/database';
@@ -40,8 +42,10 @@ const STATE_BUDGET_MS = 2_000;
 const CONNECT_BUDGET_MS = 4_000;
 const MAX_SAVE_ATTEMPTS = 5;
 const MAX_REPORTED_ACCOUNTS = 5_000;
-/** An alert reports the accounts behind this share of its spending; the rest stay unreported. */
-const REPORTED_SHARE = 0.9;
+/** An account behind this much of a line is part of the event, however much more it spends. */
+const MAIN_SPENDER_SHARE = 0.25;
+/** The shortest window a signal measures: signals this close together measure much of the same spending. */
+const SAME_SPENDING_MS = 5 * MINUTE_MS;
 
 export type SpendAlertLevel = 'warn' | 'page';
 
@@ -59,10 +63,21 @@ export type SpendSignalChange = {
   key: string;
 };
 
+/** The spending behind one breach, in the unit its signal measures. */
+export type SpendBreakdown = {
+  unit: 'usd' | 'credits';
+  line: number;
+  spenders: { userId: string; amount: number }[];
+  /** Spending no account could be named for. */
+  unseen: number;
+  /** For a signal that also breaches when more accounts than this spend anything. */
+  accountCeiling?: number;
+};
+
 export type BreachDecision =
   | { kind: 'post'; event: NewAccountSpendEvent; warnedAt?: Date }
-  /** An open event reported this already, unless accounts outside `known` breach on their own. */
-  | { kind: 'covered'; event: NewAccountSpendEvent; known: string[] }
+  /** An open event reported this already, unless spending beyond `reported` breaches on its own. */
+  | { kind: 'covered'; event: NewAccountSpendEvent; reported: ReportedSpender[]; cover: SentSpendAlert }
   /** Another delivery of this same change posted. */
   | { kind: 'delivered'; event: NewAccountSpendEvent }
   /** An alert that would cover this one is still being posted. */
@@ -111,7 +126,13 @@ function withoutPending(event: NewAccountSpendEvent, post: NewAccountSpendPost):
   return { ...event, pending };
 }
 
-/** Decides one breach. `separate` means accounts not reported yet are known to breach on their own. */
+/** Signals still red belong to a new event too, but one red past the cap may have lost its OK. */
+const recentSignals = (stored: NewAccountSpendEvent | null, at: Date): NewAccountSpendEvent['signals'] =>
+  Object.fromEntries(
+    Object.entries(stored?.signals ?? {}).filter(([, mark]) => at.getTime() - mark.at.getTime() < EVENT_MAX_MS)
+  );
+
+/** Decides one breach. `separate` means spending not reported yet is known to breach on its own. */
 export function applyBreach(
   stored: NewAccountSpendEvent | null,
   change: SpendSignalChange,
@@ -127,12 +148,11 @@ export function applyBreach(
   const open = stored && isOpen(stored, level, change.at) ? stored : null;
   const cover = level === 'page' ? open?.page : (open?.page ?? open?.warn);
   if (open && cover && !separate) {
-    const known = [...(open.page?.accountIds ?? []), ...(level === 'warn' ? (open.warn?.accountIds ?? []) : [])];
-    return { kind: 'covered', event: withMark(open, change, 'red'), known };
+    const reported = mergeReported(open.page?.reported, level === 'warn' ? open.warn?.reported : undefined);
+    return { kind: 'covered', event: withMark(open, change, 'red'), reported, cover };
   }
 
-  // Signals still red belong to a new event too.
-  const base = open ?? { startedAt: change.at, signals: stored?.signals ?? {}, pending: {} };
+  const base = open ?? { startedAt: change.at, signals: recentSignals(stored, change.at), pending: {} };
   // The alert needs a resolved line of its own, whatever was resolved before it.
   const event = { ...withoutPending(withMark(base, change, 'red'), 'resolved'), resolvedKey: undefined };
   return {
@@ -152,20 +172,52 @@ export function applyClear(stored: NewAccountSpendEvent, change: SpendSignalChan
   return { kind: 'post', event: { ...event, pending: { ...event.pending, resolved: claimFor(change, now) } } };
 }
 
-/**
- * The biggest spenders that together make up REPORTED_SHARE of the spending. An account with a
- * trivial part in one alert is left out, so its own later burst still alerts.
- */
-export function accountsBehind(spenders: readonly { userId: string; spent: number }[]): string[] {
-  const target = spenders.reduce((sum, { spent }) => sum + spent, 0) * REPORTED_SHARE;
-  const reported: string[] = [];
-  let covered = 0;
-  for (const { userId, spent } of [...spenders].sort((a, b) => b.spent - a.spent)) {
-    if (covered >= target) break;
-    reported.push(userId);
-    covered += spent;
+/** Each account at the most any of the lists reported for it, main spenders and big amounts first. */
+function mergeReported(...lists: (readonly ReportedSpender[] | undefined)[]): ReportedSpender[] {
+  const merged = new Map<string, ReportedSpender>();
+  for (const { userId, main, usd, credits } of lists.flatMap(list => list ?? [])) {
+    const other = merged.get(userId);
+    merged.set(userId, {
+      userId,
+      main: main || (other?.main ?? false),
+      usd: Math.max(usd, other?.usd ?? 0),
+      credits: Math.max(credits, other?.credits ?? 0),
+    });
   }
-  return reported;
+  return [...merged.values()].sort((a, b) => Number(b.main) - Number(a.main) || b.usd - a.usd || b.credits - a.credits);
+}
+
+const reportOf = ({ unit, line, spenders }: SpendBreakdown): ReportedSpender[] =>
+  spenders.map(({ userId, amount }) => ({
+    userId,
+    main: amount >= line * MAIN_SPENDER_SHARE,
+    usd: 0,
+    credits: 0,
+    [unit]: amount,
+  }));
+
+/**
+ * Whether the spending behind a covered breach that was not reported yet reaches the line by itself.
+ * A main spender of an earlier alert adds nothing; a minor one adds what it spent beyond the report,
+ * so its own later burst still alerts.
+ */
+export function unreportedReachesLine(
+  { unit, line, spenders, unseen, accountCeiling }: SpendBreakdown,
+  reported: readonly ReportedSpender[],
+  cover: Pick<SentSpendAlert, 'at' | 'unseenUsd'>,
+  at: Date
+): boolean {
+  const before = new Map(reported.map(spender => [spender.userId, spender]));
+  if (accountCeiling !== undefined && spenders.filter(({ userId }) => !before.has(userId)).length > accountCeiling) {
+    return true;
+  }
+  const growth = spenders.reduce((sum, { userId, amount }) => {
+    const earlier = before.get(userId);
+    return earlier?.main ? sum : sum + Math.max(0, amount - (earlier?.[unit] ?? 0));
+  }, 0);
+  // What the earlier alert could not name is most likely what this one sees moments later.
+  const sameSpending = unit === 'usd' && Math.abs(at.getTime() - cover.at.getTime()) <= SAME_SPENDING_MS;
+  return growth + unseen - (sameSpending ? cover.unseenUsd : 0) >= line;
 }
 
 /** Reads, changes and writes the event, starting over when another signal wrote in between. */
@@ -200,16 +252,15 @@ const clock = (at: Date) => `${at.toISOString().slice(11, 16)} UTC`;
 const STATE_UNAVAILABLE_NOTE =
   '*Event check failed*\nCould not check whether this spending was already reported, so this alert may repeat one.';
 const SEPARATE_NOTE =
-  '*Other accounts*\nAn earlier spending alert is still open, but accounts it did not report may reach this line on their own.';
+  '*More spending*\nAn earlier spending alert is still open, but spending it did not report may reach this line on its own.';
 
 /**
- * Whether this breach posts; a claimed post goes through deliverSpendPost. `otherAccountsBreach` is
- * asked only about a breach the open event already covers: do the accounts outside `known` reach
- * the signal's line on their own? Throws SpendAlertInFlightError when it is too early to tell.
+ * Whether this breach posts; a claimed post goes through deliverSpendPost. `breakdown` is
+ * asked for only when the open event already covers the breach. Throws SpendAlertInFlightError when it is too early to tell.
  */
 export async function claimSpendAlert(
   change: SpendSignalChange,
-  otherAccountsBreach: (known: ReadonlySet<string>) => Promise<boolean>,
+  breakdown: () => Promise<SpendBreakdown>,
   connect?: () => Promise<unknown>
 ): Promise<SpendAlertClaim> {
   const { signal, key } = change;
@@ -217,10 +268,8 @@ export async function claimSpendAlert(
     let decision = await updateEvent(stored => applyBreach(stored, change, new Date()), connect);
     let notes = decision.kind === 'post' && decision.warnedAt ? [sameEventNote(decision.warnedAt)] : [];
     if (decision.kind === 'covered') {
-      const separate = await otherAccountsBreach(new Set(decision.known)).catch(error => {
-        Logger.warn(`[newAccountSpendEvent] could not compare accounts for ${key}; alerting: ${reason(error)}`);
-        return true;
-      });
+      const { reported, cover } = decision;
+      const separate = unreportedReachesLine(await breakdown(), reported, cover, change.at);
       if (separate) {
         decision = await updateEvent(stored => applyBreach(stored, change, new Date(), true));
         notes = [SEPARATE_NOTE];
@@ -257,12 +306,12 @@ async function settleClaim(
 
 /**
  * Makes a claimed post. A failure gives the claim up and rethrows, so the retry posts it; success
- * records the alert with the accounts it `reported`.
+ * records the alert with the spending it reported.
  */
 export async function deliverSpendPost(
   key: string,
   post: () => Promise<void>,
-  reported: readonly string[] = []
+  breakdown?: SpendBreakdown
 ): Promise<void> {
   try {
     await post();
@@ -272,8 +321,11 @@ export async function deliverSpendPost(
   }
   await settleClaim(key, (event, kind, { at }) => {
     if (kind === 'resolved') return { ...event, resolvedKey: key };
-    const accountIds = [...new Set([...(event[kind]?.accountIds ?? []), ...reported])].slice(0, MAX_REPORTED_ACCOUNTS);
-    return { ...event, [kind]: { key, at, accountIds } };
+    const reported = mergeReported(event[kind]?.reported, breakdown && reportOf(breakdown)).slice(
+      0,
+      MAX_REPORTED_ACCOUNTS
+    );
+    return { ...event, [kind]: { key, at, reported, unseenUsd: breakdown?.unit === 'usd' ? breakdown.unseen : 0 } };
   });
 }
 

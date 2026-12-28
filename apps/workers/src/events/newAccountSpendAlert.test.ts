@@ -227,15 +227,45 @@ describe('one alert per new-account spending event', () => {
     await clear('burst', at('10:26'));
     await breach('burst', at('10:40'), { a: 0.5, b: 3.1 });
     expect(posts()).toEqual(['page', 'resolved', 'page']);
-    expect(lastPost()).toContain('*Other accounts*');
+    expect(lastPost()).toContain('*More spending*');
   });
 
-  it('pages for an account whose part in the first burst was trivial', async () => {
-    await breach('burst', at('10:00'), { a: 3.5, b: 0.01 });
+  it.each([0.01, 0.4])('pages when an account reported at %s USD later bursts by itself', async usd => {
+    await breach('burst', at('10:00'), { a: 3.5, b: usd });
     await clear('burst', at('10:06'));
     await breach('burst', at('10:20'), { b: 40 });
     expect(posts()).toEqual(['page', 'resolved', 'page']);
-    expect(lastPost()).toContain('`b` 40.00 USD');
+  });
+
+  it('does not page twice for an account the first page listed beside a much bigger one', async () => {
+    await breach('burst', at('10:00'), { a: 100, b: 9 });
+    await breach('hourlyPage', at('10:01'), { a: 100, b: 9 });
+    expect(posts()).toEqual(['page']);
+  });
+
+  it('pages once when more accounts spend than one lookup can list', async () => {
+    const farm = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`u${i}`, 0.02]));
+    spentBy(farm);
+    await relay(change('burst', 'ALARM', at('10:00'), 12));
+    await relay(change('hourlyPage', 'ALARM', at('10:01'), 12));
+    await relay(change('hourlyWarn', 'ALARM', at('10:02'), 12));
+    expect(posts()).toEqual(['page']);
+  });
+
+  it('does not repeat a page moments later because the first could not list its accounts', async () => {
+    mocks.runLogsInsightsQuery.mockRejectedValue(new Error('query failed'));
+    await relay(change('burst', 'ALARM', at('10:00'), 5.5));
+    await breach('hourlyPage', at('10:01'), { a: 5.5 });
+    expect(posts()).toEqual(['page']);
+    await breach('burst', at('10:20'), { b: 3.5 });
+    expect(posts()).toEqual(['page', 'page']);
+  });
+
+  it('still posts resolved lines after the OK of an earlier alarm was lost', async () => {
+    await breach('hourlyPage', at('10:00'), { a: 5.5 });
+    await breach('burst', at('15:00'), { c: 3.5 });
+    await clear('burst', at('15:06'));
+    expect(posts()).toEqual(['page', 'page', 'resolved']);
   });
 
   it('compares accounts even for signals minutes apart', async () => {

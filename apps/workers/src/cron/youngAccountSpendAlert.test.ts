@@ -40,7 +40,6 @@ vi.mock('./providerSpendAlarmThresholds', async importOriginal => ({
 vi.mock('../events/newAccountSpendEvent', () => ({
   claimSpendAlert: vi.fn(async () => ({ post: true, notes: [] })),
   claimCreditResolved: vi.fn(async () => false),
-  accountsBehind: vi.fn(() => []),
   deliverSpendPost: vi.fn(async (_key: string, post: () => Promise<void>) => post()),
 }));
 vi.mock('../events/alarmSlackMention', () => ({ readAlarmMention: mocks.readAlarmMention }));
