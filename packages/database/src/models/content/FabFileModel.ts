@@ -2180,7 +2180,13 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
       count: number;
       oldestAt: Date;
     }>([
-      { $match: stuckVectorFilter(cutoff) },
+      {
+        $match: {
+          ...stuckVectorFilter(cutoff),
+          // A file being chunked is one the retry skips, unless the chunking is the repair itself.
+          $nor: [{ isChunking: true, $nor: [runningRepairFilter(cutoff)] }],
+        },
+      },
       {
         $project: {
           vectorsPendingSince: 1,
