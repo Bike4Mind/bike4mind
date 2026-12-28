@@ -64,7 +64,7 @@ describe('getSignupVerdicts coverage flags', () => {
     );
 
     expect(await getSignupVerdicts({ range: '24h', userIds: ['user-1'] }, now)).toEqual({
-      verdicts: { 'user-1': { suspected: false, signals: [] } },
+      verdicts: { 'user-1': { suspected: false, tooNew: true, signals: [] } },
       truncated,
       keysTruncated,
     });
@@ -101,15 +101,16 @@ it('reports normalized username patterns in both the timeseries and account verd
   expect(chart.buckets.find(bucket => bucket.start === '2026-11-01T11:00:00.000Z')).toMatchObject({
     bySignal: { patternedUsername: group.length },
     suspected: 1,
-    likelyLegit: group.length - 1,
+    likelyLegit: 0,
+    tooNew: group.length - 1,
   });
   expect(chart.totals).toMatchObject({ bySignal: { patternedUsername: group.length }, suspected: 1 });
 
   const userIds = ['group-0', 'group-1', historical._id];
   const { verdicts } = await getSignupVerdicts({ range: '7d', userIds }, new Date(chart.until));
   expect(verdicts).toEqual({
-    'group-0': { suspected: true, signals: ['earlyApiKey', 'patternedUsername'] },
-    'group-1': { suspected: false, signals: ['patternedUsername'] },
-    historical: { suspected: false, signals: [] },
+    'group-0': { suspected: true, tooNew: false, signals: ['earlyApiKey', 'patternedUsername'] },
+    'group-1': { suspected: false, tooNew: true, signals: ['patternedUsername'] },
+    historical: { suspected: false, tooNew: false, signals: [] },
   });
 });

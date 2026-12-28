@@ -6,6 +6,7 @@ import {
   SIGNUP_SIGNAL_LABELS,
   SIGNUP_TIMESERIES_RANGES,
   SIGNUP_TIMESERIES_RANGE_LABELS,
+  SIGNUP_TOO_NEW_LABEL,
   STRONG_SIGNUP_SIGNALS,
   type SignupTimeseriesRange,
 } from '@bike4mind/server-utils/app/utils/signupSignals';
@@ -63,7 +64,7 @@ export function SignupClassificationCard({ userId }: { userId: string }) {
           ))}
         </Select>
         <Typography level="body-sm">
-          This explains the Suspected label in the Users table. It is a signup heuristic, separate from the AI advisory
+          This explains the Verdict label in the Users table. It is a signup heuristic, separate from the AI advisory
           and account access.
         </Typography>
         {failed ? (
@@ -79,12 +80,14 @@ export function SignupClassificationCard({ userId }: { userId: string }) {
           <>
             <StatusChip
               tone={verdict.suspected ? 'warn' : 'neutral'}
-              label={verdict.suspected ? 'Suspected' : 'Likely legit'}
+              label={verdict.suspected ? 'Suspected' : verdict.tooNew ? SIGNUP_TOO_NEW_LABEL : 'Likely legit'}
             />
             <Typography level="body-sm" data-testid="signup-classification-rule">
               {verdict.suspected
                 ? 'Flagged because at least one strong signal or two weaker signals matched.'
-                : 'The matched signals do not meet the suspected-signup rule in this window.'}
+                : verdict.tooNew
+                  ? 'This account is under 24 hours old, so it is too early to check whether it came back after signup. The signals so far do not meet the suspected-signup rule.'
+                  : 'The matched signals do not meet the suspected-signup rule in this window.'}
             </Typography>
             {SIGNUP_SIGNALS.filter(signal => verdict.signals.includes(signal)).map(signal => (
               <Stack gap={0.25} key={signal} data-testid={`signup-classification-reason-${signal}`}>

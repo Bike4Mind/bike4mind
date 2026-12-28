@@ -274,6 +274,23 @@ describe('username patterns', () => {
     expect(group.every(u => isSuspectedSignup(result.get(u.id) ?? []))).toBe(true);
   });
 
+  it('calls a paced group suspected within hours, before any of it is old enough to look dormant', () => {
+    // About ten an hour. Webmail addresses, so no domain signal can decide it instead.
+    const group = Array.from({ length: 35 }, (_, i) =>
+      named(
+        `p${i}`,
+        `quill${hexSuffix(i)}`,
+        i * 6 * MIN,
+        i % 2 === 0 ? { firstApiKeyAt: at(i * 6 * MIN + MIN) } : { signupMeta: { ip: '198.51.100.7' } }
+      )
+    );
+    const now = at(4 * HOUR);
+    const result = classifySignups(group, now);
+    expect(group.map(u => signupVerdictOf(result.get(u.id) ?? [], u.createdAt, now))).toEqual(
+      group.map(() => 'suspected')
+    );
+  });
+
   it('leaves numbered usernames likely legit on the pattern alone', () => {
     const team = Array.from({ length: 8 }, (_, i) => named(`t${i}`, `studygroup${i + 1}`, i * 10 * MIN));
     const result = classifySignups(team, NOW);
