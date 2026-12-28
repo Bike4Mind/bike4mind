@@ -179,7 +179,7 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   async updateIfCurrent(
     expected: Pick<IEmailJobDocument, 'id' | 'status' | 'updatedAt'>,
     updates: Partial<IEmailJob>,
-    unset: readonly (keyof IEmailJob)[] = []
+    unset: readonly (keyof IEmailJob | 'newsletter.coverage')[] = []
   ): Promise<IEmailJobDocument | null> {
     const updatedAt = new Date(Math.max(Date.now(), (expected.updatedAt?.getTime() ?? 0) + 1));
     return this._plainUpdate(

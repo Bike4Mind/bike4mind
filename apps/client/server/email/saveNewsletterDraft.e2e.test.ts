@@ -227,6 +227,18 @@ describe('saveNewsletterDraft content', () => {
     expect(await emailJobRepository.findNewsletterIssue(job.id)).toMatchObject({ id: ISSUE_ID });
   });
 
+  it('restores the template and coverage of a campaign that was moved to another template', async () => {
+    const { job, template } = await save({}, { sources: ['whats-new:a1'] });
+    const moved = await emailJobRepository.updateIfCurrent(job, { templateId: 'f'.repeat(24) }, [
+      'newsletter.coverage',
+    ]);
+    expect(moved?.newsletter).toEqual({ issueId: ISSUE_ID });
+
+    const again = await save({}, { sources: ['whats-new:a1'] });
+    expect(again.job).toMatchObject({ id: job.id, templateId: template.id });
+    expect(again.job.newsletter?.coverage).toEqual([{ source: 'whats-new:a1', featured: true }]);
+  });
+
   it('fills the offer end token only when a rule is given', async () => {
     const offer = { cta: { ...SAMPLE_ISSUE.cta, note: 'Ends [OFFER ENDS?].' } };
     const { status, errorCode, problems } = await refusal(save({}, offer));

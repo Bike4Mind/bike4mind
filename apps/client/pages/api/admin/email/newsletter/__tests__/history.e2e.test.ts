@@ -57,6 +57,7 @@ import { EmailJob, EmailSendAttempt, EmailTemplate, User } from '@bike4mind/data
 import { SAMPLE_ISSUE } from '@bike4mind/server-utils/email/newsletter/__fixtures__/sampleIssue';
 import handler from '../history';
 import cloneHandler from '../../jobs/[id]/clone';
+import jobHandler from '../../jobs/[id]/index';
 
 const OWNER_ID = new mongoose.Types.ObjectId();
 const day = (n: number) => new Date(Date.UTC(2026, 10, n));
@@ -80,7 +81,7 @@ const keyHolds = (...scopes: ApiKeyScope[]) =>
     rateLimit: { requestsPerMinute: 60, requestsPerDay: 1000 },
   });
 
-async function call(method: 'GET' | 'POST', body?: object, { route = handler, query = {} } = {}) {
+async function call(method: 'GET' | 'POST' | 'PUT', body?: object, { route = handler, query = {} } = {}) {
   const { req, res } = createMocks(
     {
       method,
@@ -94,6 +95,7 @@ async function call(method: 'GET' | 'POST', body?: object, { route = handler, qu
   await route(req as never, res as never);
   return { status: res._getStatusCode(), body: res._getJSONData() };
 }
+const edit = (id: string, body: object) => call('PUT', body, { route: jobHandler, query: { id } });
 const attach = (campaignId: string, issueId = 'issue-1') => call('POST', { campaignId, issue: issueWith(issueId) });
 const listedIds = async () => (await call('GET')).body.issues.map((entry: { campaignId: string }) => entry.campaignId);
 
@@ -238,6 +240,55 @@ describe('GET /api/admin/email/newsletter/history', () => {
     await attempt(id, { createdAt: day(5) });
 
     expect((await call('GET')).body.since).toBe(day(3).toISOString());
+  });
+
+  it('dates a send by its first real delivery when a later test moved startedAt', async () => {
+    const id = await campaign({ newsletter: newsletterOf('issue-1'), startedAt: day(20) });
+    await attempt(id, { createdAt: day(3) });
+    await attempt(id, { isTestEmail: true, createdAt: day(20) });
+
+    const { body } = await call('GET');
+    expect([body.since, body.issues[0].sentAt]).toEqual([day(3).toISOString(), day(3).toISOString()]);
+  });
+
+  it('falls back to the campaign name once the template is deleted', async () => {
+    const id = await sentCampaign({ newsletter: newsletterOf('issue-1'), startedAt: day(4) });
+    await EmailTemplate.collection.deleteMany({});
+
+    const { status, body } = await call('GET');
+    expect(status).toBe(200);
+    expect(body.issues).toEqual([expect.objectContaining({ campaignId: id, subject: 'Weekly' })]);
+  });
+
+  describe('after a campaign edit', () => {
+    const otherTemplateId = async () =>
+      (await EmailJob.findById(await campaign({ status: EmailJobStatus.DRAFT })))!.templateId;
+    const draft = () => campaign({ newsletter: newsletterOf('issue-1'), status: EmailJobStatus.DRAFT });
+
+    it('leaves out an issue whose campaign was sent with another template', async () => {
+      const id = await draft();
+      expect((await edit(id, { templateId: await otherTemplateId() })).status).toBe(200);
+      await attempt(id);
+
+      expect((await call('GET')).body).toEqual({ since: null, issues: [] });
+      expect((await EmailJob.findById(id))?.newsletter?.issueId).toBe('issue-1');
+    });
+
+    it('keeps the issue when the edit leaves the template unchanged', async () => {
+      const id = await draft();
+      const { templateId } = (await EmailJob.findById(id))!;
+      expect((await edit(id, { name: 'Renamed', subject: 'New', templateId })).status).toBe(200);
+      await attempt(id);
+
+      expect(await listedIds()).toEqual([id]);
+    });
+
+    it('keeps the issue when the template changes after the send', async () => {
+      const id = await sentCampaign({ newsletter: newsletterOf('issue-1') });
+      expect((await edit(id, { templateId: await otherTemplateId() })).status).toBe(200);
+
+      expect(await listedIds()).toEqual([id]);
+    });
   });
 });
 

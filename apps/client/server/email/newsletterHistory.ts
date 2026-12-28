@@ -22,8 +22,8 @@ export interface NewsletterHistoryEntry {
 async function sentAtOf(job: IEmailJobDocument): Promise<Date | null> {
   if (job.status === EmailJobStatus.CANCELLED) return null;
   const delivered = await emailSendAttemptRepository.firstRealDeliveryAt(job.id);
-  // Older sends have no startedAt. lastSentAt cannot stand in for it, since test sends used to move it.
-  return delivered && (job.startedAt ?? delivered);
+  // A real run starts before its first attempt. Older sends have no startedAt, or one that a later test send moved.
+  return delivered && (job.startedAt && job.startedAt < delivered ? job.startedAt : delivered);
 }
 
 async function entryOf(job: IEmailJobDocument, sentAt: Date): Promise<NewsletterHistoryEntry> {

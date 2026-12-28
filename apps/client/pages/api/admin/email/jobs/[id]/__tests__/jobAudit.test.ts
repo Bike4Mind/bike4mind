@@ -494,7 +494,7 @@ describe('PUT /api/admin/email/jobs/:id', () => {
     h.updateIfCurrent.mockResolvedValueOnce(null);
 
     await expect(call(updateHandler, 'PUT', { subject: 'New subject' })).rejects.toMatchObject({ statusCode: 409 });
-    expect(h.updateIfCurrent).toHaveBeenCalledExactlyOnceWith(draftJob, { subject: 'New subject' });
+    expect(h.updateIfCurrent).toHaveBeenCalledExactlyOnceWith(draftJob, { subject: 'New subject' }, []);
     expect(h.update).not.toHaveBeenCalled();
     expect(h.audit).not.toHaveBeenCalled();
   });
