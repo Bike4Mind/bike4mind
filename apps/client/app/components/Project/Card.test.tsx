@@ -122,3 +122,21 @@ describe('ProjectCard updated date', () => {
     expect(updated.opacity).not.toBe('0.5');
   });
 });
+
+describe('ProjectCard owner name', () => {
+  // The provider stores the mode, so a previous render would otherwise win over defaultMode.
+  beforeEach(() => localStorage.clear());
+
+  it.each([
+    ['light', 'rgb(11, 107, 203)'],
+    ['dark', 'rgb(59, 130, 246)'],
+  ] as const)('uses the %s mode brand colour', (mode, color) => {
+    render(
+      <CssVarsProvider theme={appTheme} defaultMode={mode}>
+        <ProjectCard project={project('Alpha')} />
+      </CssVarsProvider>
+    );
+
+    expect(getComputedStyle(screen.getByTestId('project-card-owner')).color).toBe(color);
+  });
+});
