@@ -63,6 +63,7 @@ const brief = (conclusion: 'likely_abuse' | 'needs_review'): DetectionCaseBrief 
 
 const briefs = (...conclusions: Array<'likely_abuse' | 'needs_review'>): UnreviewedCaseBriefs => ({
   evidenceReadFailed: false,
+  largerCasesReadFailed: false,
   cases: conclusions.map((conclusion, index) => ({
     item: {
       id: String(index),
@@ -197,6 +198,14 @@ describe('runDetectionClearCaseDigest', () => {
 
     await expect(runDetectionClearCaseDigest(d)).rejects.toThrow('without all of their evidence');
     expect(d.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('still posts, with a caveat, when only the larger cases could not be read', async () => {
+    const loaded = { ...briefs('likely_abuse', 'needs_review'), largerCasesReadFailed: true };
+    const d = deps({ loadBriefs: vi.fn(async () => loaded), countStillActive: vi.fn(async () => 4) });
+
+    expect(await runDetectionClearCaseDigest(d)).toEqual({ status: 'posted', scanned: 2, clear: 1, stillActive: 4 });
+    expect(d.postMessage.mock.calls[0][1]).toContain('Larger cases could not be checked');
   });
 });
 

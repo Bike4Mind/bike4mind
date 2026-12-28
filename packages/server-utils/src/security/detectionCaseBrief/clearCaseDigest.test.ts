@@ -81,6 +81,7 @@ const input = (cases: UnreviewedCase[], overrides: Partial<ClearCaseDigestInput>
     cases.flatMap(({ item }) => item.userIds.map(id => [id, account(id, `${id.slice(-2)}***@example.test`)] as const))
   ),
   truncated: false,
+  largerCasesReadFailed: false,
   windowHours: 24,
   stillActiveCount: 0,
   spendingNow: { accounts: 0, credits: 0, truncated: false },
@@ -115,7 +116,7 @@ describe('buildClearCaseDigest', () => {
     );
   });
 
-  it('leaves out a detection that is only part of a larger case', () => {
+  it('counts a detection that is only part of a larger case, without listing it', () => {
     const part: DetectionCaseBrief = {
       ...abuse('Part of a 20-account case'),
       reasons: [
@@ -127,6 +128,17 @@ describe('buildClearCaseDigest', () => {
     const text = buildClearCaseDigest(input([entry('a', part), entry('b', abuse('linked'))]))!;
     expect(text).toContain('1 likely-abuse case to review');
     expect(text).not.toContain('Part of a');
+    expect(text).toContain('Other ungraded detections: 1 part of a larger case.');
+  });
+
+  it('says when larger cases could not be checked, only beside the counts it affects', () => {
+    const caveat = 'Larger cases could not be checked';
+    const failed = { largerCasesReadFailed: true };
+
+    expect(buildClearCaseDigest(input([entry('a', abuse('linked')), entry('b', needsReview)], failed))).toContain(
+      `Other ungraded detections: 1 need review. ${caveat}, so some may be part of one.`
+    );
+    expect(buildClearCaseDigest(input([entry('a', abuse('linked'))], failed))).not.toContain(caveat);
   });
 
   it('adds a linked count of the accounts still active in confirmed cases', () => {

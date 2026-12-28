@@ -323,21 +323,24 @@ function throwawayRoute(
   return { userIds, reasons: [...own, ...setupReasons], matchingSetup: setupReasons };
 }
 
-function usernameSeriesRoute(accounts: readonly CampaignAccount[]): GroupRoute | null {
-  const series = randomUsernameSeries(accounts);
+/** Whether a group holds an account the detection names; asked of each group, before any are merged. */
+type ConcernsNamed = (userIds: ReadonlySet<string>) => boolean;
+
+function usernameSeriesRoute(accounts: readonly CampaignAccount[], concernsNamed: ConcernsNamed): GroupRoute | null {
+  const series = randomUsernameSeries(accounts).filter(concernsNamed);
   if (series.length === 0) return null;
   const userIds = new Set(series.flatMap(ids => [...ids]));
   const pattern = series.length === 1 ? 'the same pattern' : `${series.length} patterns`;
   return { userIds, reasons: [{ key: 'username_pattern', text: `${userIds.size} usernames follow ${pattern}` }] };
 }
 
-function aliasDomainRoute(accounts: readonly CaseEvidenceInput[]): GroupRoute | null {
+function aliasDomainRoute(accounts: readonly CaseEvidenceInput[], concernsNamed: ConcernsNamed): GroupRoute | null {
   const byDomain = new Map<string, Set<string>>();
   for (const { account, emailDomain } of accounts) {
     if (!emailDomain || !account.shape.aliasDomain) continue;
     byDomain.set(emailDomain, (byDomain.get(emailDomain) ?? new Set()).add(account.userId));
   }
-  const groups = [...byDomain].filter(([, ids]) => ids.size >= CAMPAIGN_MIN_ACCOUNTS);
+  const groups = [...byDomain].filter(([, ids]) => ids.size >= CAMPAIGN_MIN_ACCOUNTS && concernsNamed(ids));
   if (groups.length === 0) return null;
   const count = groups.reduce((sum, [, ids]) => sum + ids.size, 0);
   const where = groups.length === 1 ? 'one personal alias domain' : `${groups.length} personal alias domains`;
@@ -353,18 +356,23 @@ function aliasDomainRoute(accounts: readonly CaseEvidenceInput[]): GroupRoute | 
 }
 
 /** Accounts on one device that belong to a run of CAMPAIGN_MIN_ACCOUNTS+ signups inside the window. */
-function sameDeviceUserIds(accounts: readonly CaseEvidenceInput[], { devices }: DeviceLinks): ReadonlySet<string> {
-  const met = new Set<string>();
-  for (const ids of devices) {
+function sameDeviceUserIds(
+  accounts: readonly CaseEvidenceInput[],
+  { devices }: DeviceLinks,
+  concernsNamed: ConcernsNamed
+): ReadonlySet<string> {
+  const met = devices.map(ids => {
+    const onDevice = new Set<string>();
     const signups = accounts
       .filter(({ account }) => ids.has(account.userId))
       .flatMap(({ account }) => (account.signedUpAt ? [{ id: account.userId, at: account.signedUpAt.getTime() }] : []));
     for (const { at } of signups) {
       const run = signups.filter(other => other.at >= at && other.at - at <= SAME_DEVICE_WINDOW_MINUTES * MINUTE_MS);
-      if (run.length >= CAMPAIGN_MIN_ACCOUNTS) for (const { id } of run) met.add(id);
+      if (run.length >= CAMPAIGN_MIN_ACCOUNTS) for (const { id } of run) onDevice.add(id);
     }
-  }
-  return met;
+    return onDevice;
+  });
+  return new Set(met.filter(concernsNamed).flatMap(ids => [...ids]));
 }
 
 const isPatternReason = (reason: DetectionCaseReason) => reason.key === 'username_pattern';
@@ -388,26 +396,22 @@ type CaseEvidence = {
 };
 
 /**
- * Which routes the accounts meet on their own evidence. The series, alias and same-device routes need one
- * of the `named` accounts in them: a group among its signup neighbours says nothing about the detection.
+ * Which routes the accounts meet on their own evidence. Each series, alias domain and shared device needs one
+ * of the `named` accounts in it: a group among its signup neighbours says nothing about the detection.
  */
 function caseEvidence(
   accounts: readonly CaseEvidenceInput[],
   options: CaseEvidenceOptions,
   named: ReadonlySet<string> = new Set(accounts.map(input => input.account.userId))
 ): CaseEvidence {
-  const concernsNamed = (ids: ReadonlySet<string> | undefined) =>
-    ids !== undefined && intersection(ids, named).size > 0;
+  const concernsNamed: ConcernsNamed = ids => intersection(ids, named).size > 0;
   const device = deviceLinks(accounts, options);
   const campaignAccounts = accounts.flatMap(input => input.campaign ?? []);
   const facts = campaignFacts(campaignAccounts);
   const throwaway = throwawayRoute(campaignAccounts, facts, options.links);
-  const foundSeries = usernameSeriesRoute(campaignAccounts);
-  const series = concernsNamed(foundSeries?.userIds) ? foundSeries : null;
-  const foundAlias = aliasDomainRoute(accounts);
-  const alias = concernsNamed(foundAlias?.userIds) ? foundAlias : null;
-  const onOneDevice = sameDeviceUserIds(accounts, device);
-  const sameDeviceIds: ReadonlySet<string> = concernsNamed(onOneDevice) ? onOneDevice : new Set();
+  const series = usernameSeriesRoute(campaignAccounts, concernsNamed);
+  const alias = aliasDomainRoute(accounts, concernsNamed);
+  const sameDeviceIds = sameDeviceUserIds(accounts, device, concernsNamed);
   const onListedDomain = new Set([
     ...throwawayGroups(facts).flatMap(group => [...group.userIds]),
     ...(alias?.userIds ?? []),

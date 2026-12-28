@@ -1306,7 +1306,7 @@ describe('buildDetectionCaseBrief: campaign routes', () => {
     });
 
     it('counts every series it recommends suspending', () => {
-      const second = ['4d7a2f9b', '8c3e5a1d', 'f62b9d4e'].map((suffix, index) =>
+      const second = ['4d7a2f9b', '83ce5a1d', 'f62b9d4e'].map((suffix, index) =>
         account({
           id: `s${index}`,
           email: `other${index}@gmail.com`,
@@ -1433,6 +1433,50 @@ describe('buildDetectionCaseBrief: campaign routes', () => {
     const neighbours = people(3, index => ({ ...over(index), role: 'peer' }));
     expect(build([named, ...neighbours]).conclusion).not.toBe('likely_abuse');
     expect(build([named, ...people(3, over)]).conclusion).toBe('likely_abuse');
+  });
+
+  it.each([
+    [
+      'username series',
+      (index: number): Partial<Spec> => ({ username: `maple${HEX_SUFFIXES[index]}` }),
+      (index: number): Partial<Spec> => ({ username: `birch${['4d7a2f9b', '83ce5a1d', 'f62b9d4e'][index]}` }),
+      '3 usernames follow the same pattern',
+    ],
+    [
+      'alias domains',
+      (index: number): Partial<Spec> => ({ email: `${plainNames[index]}@river.33mail.com` }),
+      (index: number): Partial<Spec> => ({ email: `other${index}@brook.33mail.com` }),
+      '3 accounts on one personal alias domain (river.33mail.com)',
+    ],
+    [
+      'devices',
+      (): Partial<Spec> => ({ devices: [DEVICE] }),
+      (): Partial<Spec> => ({ devices: [OTHER_DEVICE] }),
+      '6 accounts share a device with another account here, at most 3 on one device',
+    ],
+  ])('of two %s, only the one holding a named account counts', (_label, over, otherOver, headline) => {
+    const withNamed = people(3, index => ({ ...over(index), role: index === 0 ? 'named' : 'peer' }));
+    const neighbours = Array.from({ length: 3 }, (_, index) =>
+      account({
+        id: `n${index}`,
+        email: `other${index}@gmail.com`,
+        username: `other.${NAMES[index]}`,
+        name: `Other ${NAMES[index]}`,
+        minutesAfter: 5 + index,
+        role: 'peer',
+        ...otherOver(index),
+      })
+    );
+
+    const brief = build([...withNamed, ...neighbours]);
+
+    expect(brief.headline).toBe(headline);
+    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['p0', 'p1', 'p2'] });
+    expect(brief.conclusion === 'likely_abuse' && brief.excludedFromAction.map(({ userId }) => userId)).toEqual([
+      'n0',
+      'n1',
+      'n2',
+    ]);
   });
 
   it('qualifyingAccounts names only the accounts that met a route', () => {

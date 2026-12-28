@@ -72,7 +72,7 @@ function deps(
         ])
       )
     ),
-    deviceSpread: vi.fn(async () => spread),
+    deviceSpread: vi.fn(async (_devices: userService.DeviceRecord[], _keys: Set<string>) => spread),
     findAdminBlockedDomains: vi.fn(async (): Promise<ReadonlySet<string>> => new Set()),
     latestSuspensions: vi.fn(async (): Promise<ReadonlyMap<string, LatestUserAuditEntry>> => new Map()),
     now: () => NOW,
@@ -472,7 +472,6 @@ describe('loadCaseBriefs: larger cases', () => {
     id,
     userIds,
     detectedAt: T0,
-    group: null,
     ...over,
   });
   const CAMPAIGN = candidate('big', ['m0', 'm1', 'm2', 'm3', 'innocent']);
@@ -581,6 +580,65 @@ describe('loadCaseBriefs: larger cases', () => {
 
     expect(fake.deviceSpread).toHaveBeenCalledWith(expect.anything(), new Set([DEVICE_KEY]));
     expect(briefs[0].brief.conclusion).toBe(conclusion);
+  });
+
+  describe('evidence only the larger case needs', () => {
+    const OTHER_DEVICE = { ...DEVICE, userAgent: 'Mozilla/5.0 (Linux; Android 16) Mobile' };
+    const OTHER_KEY = userService.deviceKey(OTHER_DEVICE)!;
+    const failure = new Error('timed out');
+    const lab = candidate('lab', ['u1', 'x', 'y', 'z']);
+    const others = ['x', 'y', 'z'].map((id, index) =>
+      row(id, `${id}@held.example`, index, { devices: [OTHER_DEVICE], suspension: { category: null } })
+    );
+    const readRows = (fake: ReturnType<typeof deps>) =>
+      fake.loadAccounts.mockImplementation(async ids => [...FARM_ROWS, ...others].filter(r => ids.includes(r.userId)));
+
+    it('measures its devices apart, so a failure there keeps the links of the page', async () => {
+      const fake = deps([]);
+      readRows(fake);
+      fake.deviceSpread.mockImplementation(async (_devices, keys) => {
+        if (keys.has(OTHER_KEY)) throw failure;
+        return new Map([[DEVICE_KEY, 1]]);
+      });
+      const onEvidenceReadError = vi.fn();
+
+      const { briefs } = await load([['d1', ['u1', 'u2']]], [lab], { fake, onEvidenceReadError });
+
+      expect(fake.deviceSpread.mock.calls.map(([, keys]) => [...keys])).toEqual([[DEVICE_KEY], [OTHER_KEY]]);
+      expect(onEvidenceReadError).toHaveBeenCalledExactlyOnceWith('largerCases', failure);
+      expect(briefs[0].brief.headline).toContain('2 accounts on one device');
+    });
+
+    it.each(['findAdminBlockedDomains', 'latestSuspensions'] as const)(
+      'reports a failed %s for its accounts as larger cases, not as evidence of the page',
+      async failing => {
+        const fake = deps([]);
+        readRows(fake);
+        fake[failing].mockRejectedValue(failure);
+        const onEvidenceReadError = vi.fn();
+
+        await load([['d1', ['u1', 'u2']]], [lab], { fake, onEvidenceReadError });
+
+        expect(onEvidenceReadError).toHaveBeenCalledExactlyOnceWith('largerCases', failure);
+      }
+    );
+
+    it('reads the accounts of the page without waiting for the lookup', async () => {
+      const fake = deps(ROWS);
+      void loadCaseBriefs(
+        {
+          items: [item('d1', ['m0'])],
+          burstPeers: [],
+          accounts: [status('m0')],
+          includeLargerCases: true,
+          onEvidenceReadError: vi.fn(),
+        },
+        { ...fake, findLargerCases: () => new Promise<LargerCaseCandidate[]>(() => {}) }
+      );
+
+      expect(fake.loadAccounts).toHaveBeenCalledExactlyOnceWith(['m0']);
+      expect(fake.spendByUsers).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('reads nothing extra unless asked', async () => {

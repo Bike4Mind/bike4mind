@@ -68,6 +68,16 @@ function unrelatedSuffixes(suffixes: Iterable<string>): string[] {
   return unrelated;
 }
 
+/** Where the letters and digits sit: "2k21co045" and "2k19ee312" are both "0a00aa000". */
+const layoutOf = (suffix: string) => suffix.replace(/\d/g, '0').replace(/\p{L}/gu, 'a');
+
+/** Whether one layout covers most suffixes: ids issued by one scheme share it, random ones rarely do. */
+function followOneLayout(suffixes: readonly string[]): boolean {
+  const counts = new Map<string, number>();
+  for (const suffix of suffixes) counts.set(layoutOf(suffix), (counts.get(layoutOf(suffix)) ?? 0) + 1);
+  return Math.max(0, ...counts.values()) > suffixes.length / 2;
+}
+
 type SeriesMember = { username: string; suffix: string };
 
 /** Whether an ending that is not shuffled still belongs to a series: never a year or a date. */
@@ -79,8 +89,9 @@ function joinsSeries(suffix: string, shuffledCount: number): boolean {
 /**
  * Every group of accounts whose usernames are one alphabetic prefix plus a random suffix of the same
  * length, largest first. Stricter than sharedUsernamePattern, because it can decide a case with nothing
- * beside it: CAMPAIGN_MIN_ACCOUNTS+ of the suffixes must be shuffled and unrelated to each other, so
- * numbered names, student ids and staff ids never form a series.
+ * beside it: CAMPAIGN_MIN_ACCOUNTS+ of the suffixes must be shuffled and unrelated to each other, with no
+ * one letter-and-digit layout behind most of them, so numbered names, student ids and staff ids never
+ * form a series.
  */
 export function randomUsernameSeries(
   accounts: readonly Pick<CampaignAccount, 'userId' | 'username'>[]
@@ -96,7 +107,8 @@ export function randomUsernameSeries(
   const largestFirst = [...bySeries.values()]
     .flatMap(members => {
       const shuffled = [...members.values()].filter(({ suffix }) => isShuffled(suffix));
-      if (unrelatedSuffixes(shuffled.map(({ suffix }) => suffix)).length < CAMPAIGN_MIN_ACCOUNTS) return [];
+      const suffixes = shuffled.map(({ suffix }) => suffix);
+      if (unrelatedSuffixes(suffixes).length < CAMPAIGN_MIN_ACCOUNTS || followOneLayout(suffixes)) return [];
       // A split inside the shared word ("map" + "le7f3a9c") would count its letters as random ones.
       if (suffixLengthAfterSharedPrefix(shuffled.map(({ username }) => username)) < RANDOM_SERIES_MIN_SUFFIX) return [];
       const belongs = [...members].filter(

@@ -5,7 +5,8 @@
  * (AdminSettings SlackSecurityAlertsWebhookUrl; unset turns it off). The message is built by
  * packages/server-utils/src/security/detectionCaseBrief/clearCaseDigest.ts from the same case briefs
  * the Detections page shows. A failed post, or briefs built without all of their evidence (which can
- * miss likely_abuse), throws, so the run lands in the DLQ instead of reading as a quiet day.
+ * miss likely_abuse), throws, so the run lands in the DLQ instead of reading as a quiet day. Unread
+ * larger cases do not: they never change which cases are listed, so the digest says so and still posts.
  * Schedule: daily (infra/cron.ts detectionClearCaseDigest); the window ends at the scheduled time, so
  * consecutive runs tile. APP_URL builds the links.
  */
@@ -58,7 +59,7 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
 
   const until = deps.now();
   const since = new Date(until.getTime() - DIGEST_WINDOW_HOURS * HOUR_MS);
-  const { cases, accounts, truncated, evidenceReadFailed } = await deps.loadBriefs(since, until);
+  const { cases, accounts, truncated, evidenceReadFailed, largerCasesReadFailed } = await deps.loadBriefs(since, until);
   if (evidenceReadFailed) throw new Error('Detection briefs were built without all of their evidence');
   const stillActive = await deps.countStillActive();
   const spendingNow = await deps.loadSpendingNow(since, until);
@@ -67,6 +68,7 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
     cases,
     accounts,
     truncated,
+    largerCasesReadFailed,
     windowHours: DIGEST_WINDOW_HOURS,
     stillActiveCount: stillActive,
     spendingNow,

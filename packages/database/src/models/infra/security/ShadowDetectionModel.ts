@@ -702,7 +702,9 @@ class ShadowDetectionRepository {
   async findMultiAccountCases(
     userIds: readonly string[],
     query: { since: Date; limit: number }
-  ): Promise<Pick<ShadowDetectionItem, 'id' | 'userIds' | 'detectedAt' | 'group'>[]> {
+  ): Promise<
+    (Pick<ShadowDetectionItem, 'id' | 'userIds' | 'detectedAt'> & Partial<Pick<AccountCampaignGroup, 'links'>>)[]
+  > {
     if (userIds.length === 0) return [];
     const docs = await ShadowDetectionModel.find({
       userIds: { $in: [...userIds] },
@@ -710,16 +712,20 @@ class ShadowDetectionRepository {
       detectedAt: { $gte: query.since },
       verdict: { $nin: ['legitimate_human', 'legitimate_automation'] },
     })
-      .select('userIds detectedAt group')
+      .select('userIds detectedAt group.links')
       .sort({ detectedAt: -1, _id: -1 })
       .limit(query.limit)
       .maxTimeMS(MULTI_ACCOUNT_CASES_MAX_TIME_MS)
-      .lean<Pick<LeanShadowDetection, '_id' | 'userIds' | 'detectedAt' | 'group'>[]>();
+      .lean<
+        (Pick<LeanShadowDetection, '_id' | 'userIds' | 'detectedAt'> & {
+          group?: Pick<AccountCampaignGroup, 'links'> | null;
+        })[]
+      >();
     return docs.map(doc => ({
       id: doc._id.toString(),
       userIds: doc.userIds,
       detectedAt: doc.detectedAt,
-      group: doc.group ?? null,
+      links: doc.group?.links,
     }));
   }
 

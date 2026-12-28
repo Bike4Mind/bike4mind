@@ -61,6 +61,11 @@ describe('randomUsernameSeries', () => {
     ['staff ids', ['emp2024b0001', 'emp2024b0002', 'emp2024b0003']],
     ['counted hex ids', ['dev00000a01', 'dev00000a02', 'dev00000a03']],
     ['ids counted up behind a shuffled code', ['eng1a2b3c01', 'eng1a2b3c02', 'eng1a2b3c03']],
+    ['ids with a short year and a branch', ['dtu2k21co045', 'dtu2k19ee312', 'dtu2k22me178']],
+    [
+      'ids of one layout with one odd one out',
+      ['dtu2k21co045', 'dtu2k19ee312', 'dtu2k22me178', 'dtu2k20ce561', 'dtu7f3a9c1e2'],
+    ],
     ['a year and a word', ['chris1990abcd', 'chris1985cafe', 'chris2001beef']],
     ['numbers', ['student20260001', 'student20260002', 'student20260003']],
   ])('%s are not a series', (_label, usernames) => {
@@ -97,7 +102,7 @@ describe('randomUsernameSeries', () => {
   });
 
   it('returns each series, largest first', () => {
-    const other = ['birch2c4e6a8d', 'birch9d7b5f3a', 'birch4a6c8e1f', 'birch5b7d9f2c'];
+    const other = ['birch2c4e6a8d', 'birchd97b5f3a', 'birch46ac8e1f', 'birch5b7d92fc'];
     expect(sizes(...SERIES, ...other)).toEqual([4, 3]);
   });
 });

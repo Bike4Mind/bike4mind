@@ -24,11 +24,16 @@ export type UnreviewedCaseBriefs = {
   /** True when more ungraded detections matched than the window holds. */
   truncated: boolean;
   /**
-   * True when the device baseline, signup holds, suspension reasons or larger cases could not be read. Briefs then
+   * True when the device baseline, signup holds or suspension reasons could not be read. Briefs then
    * miss what that read proves, so a likely_abuse case can read as needs_review: a reader must treat
    * the conclusions as unknown, not as "nothing found".
    */
   evidenceReadFailed: boolean;
+  /**
+   * True when larger cases were asked for and could not be read in full. No case to review is missed, since
+   * isCaseToReview leaves those out, but one counted as needs_review may be part of a larger case.
+   */
+  largerCasesReadFailed: boolean;
 };
 
 export type UnreviewedCaseBriefsDeps = {
@@ -63,17 +68,27 @@ export async function loadUnreviewedCaseBriefs(
     input.until
   );
   const items = listed.slice(0, SHADOW_DETECTION_LIST_LIMIT);
-  if (items.length === 0) return { cases: [], accounts: new Map(), truncated: false, evidenceReadFailed: false };
+  if (items.length === 0) {
+    return {
+      cases: [],
+      accounts: new Map(),
+      truncated: false,
+      evidenceReadFailed: false,
+      largerCasesReadFailed: false,
+    };
+  }
 
   const { accounts, burstPeers } = await deps.listContext(items);
   let evidenceReadFailed = false;
+  let largerCasesReadFailed = false;
   const { caseAccounts, briefs } = await deps.loadBriefs({
     items,
     burstPeers,
     accounts,
     includeLargerCases: input.includeLargerCases,
     onEvidenceReadError: (read, error) => {
-      evidenceReadFailed = true;
+      if (read === 'largerCases') largerCasesReadFailed = true;
+      else evidenceReadFailed = true;
       input.onEvidenceReadError(read, error);
     },
   });
@@ -87,6 +102,7 @@ export async function loadUnreviewedCaseBriefs(
     accounts: new Map(caseAccounts.map(account => [account.userId, account])),
     truncated: listed.length > SHADOW_DETECTION_LIST_LIMIT,
     evidenceReadFailed,
+    largerCasesReadFailed,
   };
 }
 

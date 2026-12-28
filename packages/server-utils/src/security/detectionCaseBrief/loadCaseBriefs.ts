@@ -1,6 +1,7 @@
 import {
   DETECTION_CASE_USAGE_TOP_MODELS,
   emailDomainOf,
+  type AccountCampaignLink,
   type DetectionCaseAccount,
   type DetectionCaseUsage,
   type DetectionCaseBriefEntry,
@@ -39,8 +40,9 @@ import {
  * account the detections and their burst peers name, one lookup each for signup holds on their mail
  * domains and for why suspended accounts were suspended, then one baseline read for the devices any case
  * shares, which the common-device guard needs before a shared device counts as a link. With
- * `includeLargerCases`, one detection read before those adds the recent cases the listed accounts are also
- * named in, and their accounts join the same batched reads.
+ * `includeLargerCases`, one detection read adds the recent cases the listed accounts are also named in, and
+ * the accounts and devices only those cases have go through a second batch of the same reads. Kept apart so
+ * that a failure there costs the larger cases (reported as `largerCases`) and never changes the page's own.
  */
 
 const SPEND_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
@@ -55,7 +57,9 @@ export type CaseBriefEvidenceRead = 'deviceBaseline' | 'largerCases' | CampaignR
 type OnEvidenceReadError = (read: CaseBriefEvidenceRead, error: unknown) => void;
 
 /** A recent detection that names several accounts, as stored: burst peers are not part of it. */
-export type LargerCaseCandidate = Pick<ShadowDetectionItem, 'id' | 'userIds' | 'detectedAt' | 'group'>;
+export type LargerCaseCandidate = Pick<ShadowDetectionItem, 'id' | 'userIds' | 'detectedAt'> & {
+  links?: AccountCampaignLink[];
+};
 
 export type CaseBriefDeps = CampaignReadDeps & {
   findLargerCases: (userIds: string[], since: Date) => Promise<LargerCaseCandidate[]>;
@@ -191,7 +195,7 @@ async function commonDeviceGuard(
   facts: ReadonlyMap<string, AccountFacts>,
   keys: Set<string>,
   deps: CaseBriefDeps,
-  onEvidenceReadError: OnEvidenceReadError
+  onReadError: (error: unknown) => void
 ): Promise<(deviceKey: string) => boolean> {
   if (keys.size === 0) return () => true;
   const devices = [...facts.values()].flatMap(fact => fact.row?.devices ?? []);
@@ -199,7 +203,7 @@ async function commonDeviceGuard(
     const spread = await deps.deviceSpread(devices, keys);
     return key => (spread.get(key) ?? 0) >= COMMON_DEVICE_MIN_NETWORKS;
   } catch (error) {
-    onEvidenceReadError('deviceBaseline', error);
+    onReadError(error);
     return () => true;
   }
 }
@@ -222,14 +226,48 @@ function largerCases(
   isCommonDevice: CaseEvidenceOptions['isCommonDevice']
 ): LargerCase[] {
   return candidates
-    .map(({ id, userIds, detectedAt, group }) => {
+    .map(({ id, userIds, detectedAt, links }) => {
       const ids = [...new Set(userIds)];
       const members = ids.flatMap(userId => facts.get(userId) ?? []);
-      const qualified = qualifyingAccounts(members, { isCommonDevice, links: group?.links });
+      const qualified = qualifyingAccounts(members, { isCommonDevice, links });
       return { id, accounts: ids.length, detectedAt, qualified };
     })
     .filter(({ qualified }) => qualified.size > 0)
     .sort(byCaseSize);
+}
+
+type AccountReads = { facts: ReadonlyMap<string, AccountFacts>; spend: ReadonlyMap<string, IUserSpendProfile> };
+
+async function readAccountFacts(
+  userIds: string[],
+  query: {
+    since: Date;
+    until: Date;
+    maxModels: number | 'all';
+    onReadError: (read: CampaignRead, error: unknown) => void;
+  },
+  deps: CaseBriefDeps
+): Promise<AccountReads> {
+  if (userIds.length === 0) return { facts: new Map(), spend: new Map() };
+  const [rows, spendById] = await Promise.all([
+    deps.loadAccounts(userIds),
+    deps.spendByUsers(userIds, query.since, query.maxModels, query.until),
+  ]);
+  const { accounts: campaign } = await readCampaignAccounts(rows, { onReadError: query.onReadError }, deps);
+  const rowById = new Map(rows.map(row => [row.userId, row]));
+  const spend = new Map(Object.entries(spendById));
+  const facts = new Map(
+    userIds.map(userId => [
+      userId,
+      toAccountFacts(
+        userId,
+        rowById.get(userId) ?? null,
+        spend.get(userId)?.totalCredits ?? 0,
+        campaign.get(userId) ?? null
+      ),
+    ])
+  );
+  return { facts, spend };
 }
 
 export async function loadCaseBriefs(
@@ -248,56 +286,34 @@ export async function loadCaseBriefs(
 ): Promise<CaseBriefs> {
   const now = deps.now();
   const since = new Date(now.getTime() - SPEND_LOOKBACK_MS);
-  const namedOnPage = [...new Set(input.items.flatMap(item => item.userIds))];
-  const recorded =
-    input.includeLargerCases && namedOnPage.length > 0
-      ? await deps
-          .findLargerCases(namedOnPage, new Date(now.getTime() - LARGER_CASE_LOOKBACK_MS))
-          .catch((error: unknown): LargerCaseCandidate[] => {
-            input.onEvidenceReadError('largerCases', error);
-            return [];
-          })
-      : [];
+  const reportLargerCases = (error: unknown) => input.onEvidenceReadError('largerCases', error);
   const listedIds = [...new Set(input.accounts.map(account => account.userId))];
-  const listed = new Set(listedIds);
-  const otherIds = [...new Set(recorded.flatMap(({ userIds }) => userIds))].filter(id => !listed.has(id));
-  const readAccounts = async (userIds: string[], maxModels: number | 'all') => {
-    if (userIds.length === 0) return { rows: [], spend: {} };
-    const [rows, spend] = await Promise.all([
-      deps.loadAccounts(userIds),
-      deps.spendByUsers(userIds, since, maxModels, now),
-    ]);
-    return { rows, spend };
+  const namedOnPage = [...new Set(input.items.flatMap(item => item.userIds))];
+  const readCandidates = async () => {
+    const found = await deps.findLargerCases(namedOnPage, new Date(now.getTime() - LARGER_CASE_LOOKBACK_MS));
+    const listed = new Set(listedIds);
+    const otherIds = [...new Set(found.flatMap(({ userIds }) => userIds))].filter(id => !listed.has(id));
+    const { facts } = await readAccountFacts(
+      otherIds,
+      { since, until: now, maxModels: 1, onReadError: (_read, error) => reportLargerCases(error) },
+      deps
+    );
+    return { candidates: found, otherFacts: facts };
   };
-  const [listedRead, otherRead] = await Promise.all([
-    readAccounts(listedIds, input.includeUsage ? 'all' : 1),
-    // Read apart, so a failure costs the larger cases and never the briefs of the page.
-    readAccounts(otherIds, 1).catch((error: unknown) => {
-      input.onEvidenceReadError('largerCases', error);
-      return null;
-    }),
+  const noCandidates: Awaited<ReturnType<typeof readCandidates>> = { candidates: [], otherFacts: new Map() };
+  const [{ facts, spend }, { candidates, otherFacts }] = await Promise.all([
+    readAccountFacts(
+      listedIds,
+      { since, until: now, maxModels: input.includeUsage ? 'all' : 1, onReadError: input.onEvidenceReadError },
+      deps
+    ),
+    input.includeLargerCases && namedOnPage.length > 0
+      ? readCandidates().catch((error: unknown) => {
+          reportLargerCases(error);
+          return noCandidates;
+        })
+      : noCandidates,
   ]);
-  const candidates = otherRead ? recorded : [];
-  const ids = otherRead ? [...listedIds, ...otherIds] : listedIds;
-  const rows = [...listedRead.rows, ...(otherRead?.rows ?? [])];
-  const spend = new Map(Object.entries({ ...listedRead.spend, ...otherRead?.spend }));
-  const { accounts: campaignAccounts } = await readCampaignAccounts(
-    rows,
-    { onReadError: input.onEvidenceReadError },
-    deps
-  );
-  const rowById = new Map(rows.map(row => [row.userId, row]));
-  const facts = new Map<string, AccountFacts>(
-    ids.map(userId => [
-      userId,
-      toAccountFacts(
-        userId,
-        rowById.get(userId) ?? null,
-        spend.get(userId)?.totalCredits ?? 0,
-        campaignAccounts.get(userId) ?? null
-      ),
-    ])
-  );
   const caseAccounts = new Map(
     input.accounts.map(status => [status.userId, toCaseAccount(status, facts.get(status.userId)!)])
   );
@@ -319,16 +335,23 @@ export async function loadCaseBriefs(
       campaignMembersOmitted || Boolean(burstPeers?.truncated) || members.length < namedIds.size + peerIds.size;
     return { detectionId: item.id, namedIds, members, links: group?.links, partial };
   });
-  const isCommonDevice = await commonDeviceGuard(
-    facts,
-    sharedDeviceKeys([
-      ...cases.map(entry => entry.members),
-      ...candidates.map(({ userIds }) => [...new Set(userIds)].flatMap(id => facts.get(id) ?? [])),
-    ]),
-    deps,
-    input.onEvidenceReadError
+  const pageKeys = sharedDeviceKeys(cases.map(entry => entry.members));
+  const candidateFacts = new Map([...facts, ...otherFacts]);
+  const candidateKeys = sharedDeviceKeys(
+    candidates.map(({ userIds }) => [...new Set(userIds)].flatMap(id => candidateFacts.get(id) ?? []))
   );
-  const larger = largerCases(candidates, facts, isCommonDevice);
+  const [isCommonDevice, isCommonCandidateDevice] = await Promise.all([
+    commonDeviceGuard(facts, pageKeys, deps, error => input.onEvidenceReadError('deviceBaseline', error)),
+    commonDeviceGuard(
+      candidateFacts,
+      new Set([...candidateKeys].filter(key => !pageKeys.has(key))),
+      deps,
+      reportLargerCases
+    ),
+  ]);
+  const larger = largerCases(candidates, candidateFacts, key =>
+    pageKeys.has(key) ? isCommonDevice(key) : isCommonCandidateDevice(key)
+  );
   const briefs = cases.map(({ detectionId, namedIds, members, links, partial }) => {
     const largerCase =
       namedIds.size > 0

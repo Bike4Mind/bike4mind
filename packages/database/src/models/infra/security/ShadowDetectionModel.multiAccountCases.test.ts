@@ -54,6 +54,21 @@ describe('shadowDetectionRepository.findMultiAccountCases', () => {
     expect(await find([])).toEqual([]);
   });
 
+  it('returns only the links of a campaign group, and none without a group', async () => {
+    const links = [{ userIds: ['a', 'b'], relationships: ['lifecycle'] }];
+    const linked = await record('linked', ['a', 'b']);
+    const plain = await record('plain', ['a', 'b'], { detectedAt: daysAgo(2) });
+    await ShadowDetectionModel.collection.updateOne(
+      { summary: 'linked' },
+      { $set: { group: { links, members: [{ userId: 'a' }] } } }
+    );
+
+    expect(await shadowDetectionRepository.findMultiAccountCases(['a'], { since: SINCE, limit: 10 })).toEqual([
+      { id: linked, userIds: ['a', 'b'], detectedAt: daysAgo(1), links },
+      { id: plain, userIds: ['a', 'b'], detectedAt: daysAgo(2) },
+    ]);
+  });
+
   it('leaves out a case an admin graded legitimate, and keeps every other verdict', async () => {
     await record('human', ['a', 'b'], { verdict: 'legitimate_human' });
     await record('automation', ['a', 'b'], { verdict: 'legitimate_automation' });
