@@ -313,8 +313,9 @@ export function classifySignups(
 export type SignupVerdict = 'suspected' | 'legit' | 'unclassified';
 
 /**
- * An account's verdict from its signals. The analytics rollup and the users list's verdict filter both
- * decide here, so they can never disagree. Unclassified is never folded into legit.
+ * An account's verdict from its signals. The signup chart, the Users table's Verdict column, the account
+ * page and the verdict eval all decide here. Unclassified is never folded into legit. The analytics rollup
+ * and the users list's verdict filter use a different rule, `realSignupVerdictOf`.
  */
 export function signupVerdictOf(signals: readonly SignupSignal[], createdAt: Date, now: Date): SignupVerdict {
   if (isSuspectedSignup(signals)) return 'suspected';

@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   verdicts: vi.fn(),
   refreshChart: vi.fn(),
   refreshVerdicts: vi.fn(),
-  verdict: { suspected: true, signals: ['earlyApiKey', 'signupSpike'] } as SignupVerdict | null,
+  verdict: { suspected: true, tooNew: false, signals: ['earlyApiKey', 'signupSpike'] } as SignupVerdict | null,
   failed: false,
   pending: false,
   truncated: false,
@@ -48,7 +48,7 @@ beforeEach(() => {
   mocks.verdictsTruncated = false;
   mocks.coldChart = false;
   mocks.search = {};
-  mocks.verdict = { suspected: true, signals: ['earlyApiKey', 'signupSpike'] };
+  mocks.verdict = { suspected: true, tooNew: false, signals: ['earlyApiKey', 'signupSpike'] };
 });
 
 describe('profile signup classification', () => {
@@ -67,13 +67,22 @@ describe('profile signup classification', () => {
   });
 
   it('identifies a strong signal, while a single weak signal remains likely legit', () => {
-    mocks.verdict = { suspected: true, signals: ['domainBurst'] };
+    mocks.verdict = { suspected: true, tooNew: false, signals: ['domainBurst'] };
     const { rerender } = renderCard();
     expect(screen.getByTestId('signup-classification-reason-domainBurst')).toHaveTextContent('strong signal');
-    mocks.verdict = { suspected: false, signals: ['earlyApiKey'] };
+    mocks.verdict = { suspected: false, tooNew: false, signals: ['earlyApiKey'] };
     rerender(<SignupClassificationCard userId="example" />);
     expect(screen.getByText('Likely legit')).toBeInTheDocument();
     expect(screen.getByTestId('signup-classification-rule')).toHaveTextContent('do not meet');
+  });
+
+  it('says an account under 24 hours old is too new to tell, with what matched so far', () => {
+    mocks.verdict = { suspected: false, tooNew: true, signals: ['earlyApiKey'] };
+    renderCard();
+    expect(screen.getByText('Too new to tell')).toBeInTheDocument();
+    expect(screen.queryByText('Likely legit')).not.toBeInTheDocument();
+    expect(screen.getByTestId('signup-classification-rule')).toHaveTextContent('under 24 hours old');
+    expect(screen.getByTestId('signup-classification-reason-earlyApiKey')).toBeInTheDocument();
   });
 
   it('does not show missing coverage as a legitimate-user verdict', () => {
