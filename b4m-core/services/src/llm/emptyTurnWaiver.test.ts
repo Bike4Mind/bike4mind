@@ -1,11 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CREDITS_PER_USD_COST } from '@bike4mind/common';
-import {
-  claimEmptyTurnWaiver,
-  EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS,
-  EMPTY_TURN_WAIVER_NEW_ACCOUNTS_SHARED_DAILY_CREDITS,
-  unchargedTurnAllowances,
-} from './emptyTurnWaiver';
+import { claimEmptyTurnWaiver, unchargedTurnAllowances } from './emptyTurnWaiver';
 
 const NOW = new Date('2026-12-28T12:00:00Z');
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -30,18 +25,17 @@ const meter = () => {
 };
 const usdFor = (credits: number) => credits / CREDITS_PER_USD_COST;
 
-it('sets the shared daily limits', () => {
-  expect([
-    EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS,
-    EMPTY_TURN_WAIVER_NEW_ACCOUNTS_SHARED_DAILY_CREDITS,
-  ]).toEqual([200_000, 40_000]);
-});
-
 const allowances = unchargedTurnAllowances({});
 
 describe('unchargedTurnAllowances', () => {
   it('defaults to the shipped amounts', () => {
-    expect(allowances).toEqual({ paid: 12_000, free: 2_000, newAccount: 500 });
+    expect(allowances).toEqual({
+      paid: 12_000,
+      free: 2_000,
+      newAccount: 500,
+      sharedEstablished: 200_000,
+      sharedNewAccounts: 40_000,
+    });
   });
 
   it('reads the admin settings', () => {
@@ -50,8 +44,10 @@ describe('unchargedTurnAllowances', () => {
         unchargedTurnPaidDailyCredits: '900',
         unchargedTurnFreeDailyCredits: '80',
         unchargedTurnNewAccountDailyCredits: '0',
+        unchargedTurnEstablishedSharedDailyCredits: '7000',
+        unchargedTurnNewAccountsSharedDailyCredits: '600',
       })
-    ).toEqual({ paid: 900, free: 80, newAccount: 0 });
+    ).toEqual({ paid: 900, free: 80, newAccount: 0, sharedEstablished: 7000, sharedNewAccounts: 600 });
   });
 });
 
@@ -113,7 +109,7 @@ describe('claimEmptyTurnWaiver', () => {
     it('stops covering new accounts at their shared daily limit, and still covers established ones', async () => {
       const cache = meter();
       const perAccount = allowances.newAccount;
-      const accounts = EMPTY_TURN_WAIVER_NEW_ACCOUNTS_SHARED_DAILY_CREDITS / perAccount;
+      const accounts = allowances.sharedNewAccounts / perAccount;
       const over = (id: number) => ({ user: newAccount(id), costUsd: usdFor(perAccount) });
       expect(await spend(cache, accounts + 20, over)).toBe(accounts);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('[EMPTY_TURN_SHARED_LIMIT]'), expect.anything());
@@ -126,9 +122,15 @@ describe('claimEmptyTurnWaiver', () => {
       expect(cache.totals.get('empty-turn-waiver-shared:established')).toBe(50);
     });
 
+    it('covers nothing on a shared limit of 0, and leaves the user allowance as it was', async () => {
+      const cache = meter();
+      expect(await claim(cache, { allowances: { ...allowances, sharedEstablished: 0 } })).toBe(0);
+      expect(cache.totals.get('empty-turn-waiver:user1')).toBe(0);
+    });
+
     it('gives back the part of the user allowance that the shared limit did not cover', async () => {
       const cache = meter();
-      const limit = EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS;
+      const limit = allowances.sharedEstablished;
       cache.totals.set('empty-turn-waiver-shared:established', limit - 500);
       expect(await claim(cache)).toBe(0.25);
       expect(cache.totals.get('empty-turn-waiver:user1')).toBe(500);
@@ -139,10 +141,10 @@ describe('claimEmptyTurnWaiver', () => {
     it('stops covering established accounts at their shared daily limit', async () => {
       const cache = meter();
       const perAccount = allowances.paid;
-      const accounts = Math.ceil(EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS / perAccount);
+      const accounts = Math.ceil(allowances.sharedEstablished / perAccount);
       const over = (id: number) => ({ user: { ...established, id: `user${id}` }, costUsd: usdFor(perAccount) });
       const covered = await spend(cache, accounts + 5, over);
-      expect(covered * perAccount).toBeCloseTo(EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS);
+      expect(covered * perAccount).toBeCloseTo(allowances.sharedEstablished);
     });
   });
 

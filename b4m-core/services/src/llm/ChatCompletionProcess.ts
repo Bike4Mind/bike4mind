@@ -1526,7 +1526,13 @@ export class ChatCompletionProcess {
   private reservedPayer: ChatPayer | null = null;
   private providerCallStarted = false;
   // Read with the hold, so a turn is judged by the settings it started under.
-  private unchargedAllowances: UnchargedTurnAllowances = { paid: 0, free: 0, newAccount: 0 };
+  private unchargedAllowances: UnchargedTurnAllowances = {
+    paid: 0,
+    free: 0,
+    newAccount: 0,
+    sharedEstablished: 0,
+    sharedNewAccounts: 0,
+  };
   private reservedCreditHolder: ICreditHolder | null = null;
   // Caps what the turn may spend at its hold plus the balance plus the overdraft allowance; null
   // while credits are not enforced and on Research mode turns (see chatCreditCap.ts).

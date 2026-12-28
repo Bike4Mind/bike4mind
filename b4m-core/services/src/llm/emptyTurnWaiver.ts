@@ -3,12 +3,15 @@ import type { Logger } from '@bike4mind/observability';
 import { getSettingsValue } from '@bike4mind/utils';
 import { isYoungAccount } from './llmUsageSettledAccount';
 
-/** Daily model cost, in credits, that may go uncharged per user. */
+/** Daily model cost, in credits, that may go uncharged: per user, and over all users. */
 export type UnchargedTurnAllowances = {
   paid: number;
   free: number;
   /** Any plan, less than a week old or of unknown age. */
   newAccount: number;
+  /** The same limit summed over all accounts of a kind. New accounts have their own, so they cannot use up the other. */
+  sharedEstablished: number;
+  sharedNewAccounts: number;
 };
 
 export function unchargedTurnAllowances(settings: Record<string, string>): UnchargedTurnAllowances {
@@ -16,12 +19,10 @@ export function unchargedTurnAllowances(settings: Record<string, string>): Uncha
     paid: Number(getSettingsValue('unchargedTurnPaidDailyCredits', settings)),
     free: Number(getSettingsValue('unchargedTurnFreeDailyCredits', settings)),
     newAccount: Number(getSettingsValue('unchargedTurnNewAccountDailyCredits', settings)),
+    sharedEstablished: Number(getSettingsValue('unchargedTurnEstablishedSharedDailyCredits', settings)),
+    sharedNewAccounts: Number(getSettingsValue('unchargedTurnNewAccountsSharedDailyCredits', settings)),
   };
 }
-
-/** The same limit summed over all accounts of a kind. New accounts have their own, so they cannot use up the other. */
-export const EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS = 200_000;
-export const EMPTY_TURN_WAIVER_NEW_ACCOUNTS_SHARED_DAILY_CREDITS = 40_000;
 
 /**
  * Each waiver uses at least 1/10 of the allowance: a stopped call reports no output, so its
@@ -80,8 +81,8 @@ export async function claimEmptyTurnWaiver(
   const allowance = established ? establishedAllowance : allowances.newAccount;
   if (!(allowance > 0)) return 0;
   const shared = established
-    ? { kind: 'established', limit: EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS }
-    : { kind: 'new', limit: EMPTY_TURN_WAIVER_NEW_ACCOUNTS_SHARED_DAILY_CREDITS };
+    ? { kind: 'established', limit: allowances.sharedEstablished }
+    : { kind: 'new', limit: allowances.sharedNewAccounts };
   // Trimmed before the ceil so float noise cannot add a credit.
   const costCredits = Math.ceil(Number((costUsd * CREDITS_PER_USD_COST).toFixed(6)));
   const claim = Math.max(costCredits, allowance / MAX_WAIVERS_PER_DAY);

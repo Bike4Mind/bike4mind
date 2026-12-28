@@ -6345,6 +6345,8 @@ describe('ChatCompletionProcess', () => {
           unchargedTurnPaidDailyCredits: 90_000,
           unchargedTurnFreeDailyCredits: 8_000,
           unchargedTurnNewAccountDailyCredits: 7,
+          unchargedTurnEstablishedSharedDailyCredits: 200_000,
+          unchargedTurnNewAccountsSharedDailyCredits: 40_000,
         };
         mockedGetSettingsValue.mockImplementation(
           ((key: string, settings: Record<string, string>) =>
@@ -8308,7 +8310,10 @@ describe('ChatCompletionProcess', () => {
       mockedIsOverloadedError.mockReturnValue(false);
       mockedGetLlmWithFallback.mockResolvedValue(null);
       enableAdminFlags('enforceCredits');
-      setAdminSettingValues({ unchargedTurnNewAccountDailyCredits: '100000' });
+      setAdminSettingValues({
+        unchargedTurnNewAccountDailyCredits: '100000',
+        unchargedTurnNewAccountsSharedDailyCredits: '100000',
+      });
       mockDb.caches = {
         tryAddWithinLimitFixedWindow: vi.fn().mockResolvedValue({ success: true, count: 1, expiresAt: new Date() }),
       };
