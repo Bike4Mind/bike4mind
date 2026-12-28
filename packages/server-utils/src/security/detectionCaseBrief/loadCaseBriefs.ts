@@ -220,8 +220,12 @@ export async function loadCaseBriefs(
     const named = [...namedIds].flatMap(id => facts.get(id) ?? []).map(fact => toBriefInput(fact, 'named'));
     const peers = [...peerIds].flatMap(id => facts.get(id) ?? []).map(fact => toBriefInput(fact, 'peer'));
     const members = [...named, ...peers];
-    const partial = Boolean(burstPeers?.truncated) || members.length < namedIds.size + peerIds.size;
-    return { detectionId: item.id, members, links: item.group?.links, partial };
+    const group = item.group;
+    const campaignMembersOmitted =
+      group?.truncated === true && group.members.length < group.totals.direct + group.totals.transitive;
+    const partial =
+      campaignMembersOmitted || Boolean(burstPeers?.truncated) || members.length < namedIds.size + peerIds.size;
+    return { detectionId: item.id, members, links: group?.links, partial };
   });
   const isCommonDevice = await commonDeviceGuard(
     facts,
