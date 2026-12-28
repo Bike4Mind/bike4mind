@@ -106,6 +106,18 @@ describe('DeepResearchProgress', () => {
     expect(screen.getByTestId('deep-research-percent')).toHaveTextContent('100%');
   });
 
+  it.each([
+    ['light', 'rgb(22, 114, 48)'],
+    ['dark', 'rgb(31, 184, 75)'],
+  ] as const)('colours the done check for %s mode', (mode, color) => {
+    render(
+      <CssVarsProvider theme={appTheme} defaultMode={mode} modeStorageKey={`deep-research-test-${mode}`}>
+        <DeepResearchProgress {...props} researchCompleted turnDone />
+      </CssVarsProvider>
+    );
+    expect(getComputedStyle(screen.getByTestId('CheckIcon').parentElement!).color).toBe(color);
+  });
+
   it('says it stopped when the turn settled without the research completing', () => {
     render(<DeepResearchProgress {...props} turnDone />, { wrapper: Wrapper });
     expect(screen.getByTestId('deep-research-status')).toHaveTextContent(/^Stopped/);
