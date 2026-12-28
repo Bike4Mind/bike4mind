@@ -87,7 +87,9 @@ export const receiptCall = (
   const meta = event.requestMeta;
   const cost = count(event.creditsCharged);
   const writtenOff = Math.min(count(event.writtenOffCredits), cost);
-  const visibleOutput = count(event.outputTokens);
+  // Thinking of a cut-off call: inside outputTokens, and in no provider count.
+  const estimatedThinking = count(meta?.estimatedThinkingTokens);
+  const visibleOutput = Math.max(0, count(event.outputTokens) - estimatedThinking);
   const providerOutput = event.providerOutputTokens;
   return {
     id: event._id.toHexString(),
@@ -105,9 +107,12 @@ export const receiptCall = (
       input: event.providerInputTokens ?? count(event.inputTokens),
       cacheRead: count(event.cachedInputTokens),
       cacheWrite: count(event.cacheWriteTokens),
-      output: providerOutput ?? visibleOutput,
+      output: (providerOutput ?? visibleOutput) + estimatedThinking,
       visibleOutput,
-      thinking: providerOutput !== undefined ? Math.max(0, providerOutput - visibleOutput) : undefined,
+      thinking:
+        providerOutput !== undefined || estimatedThinking > 0
+          ? Math.max(0, (providerOutput ?? visibleOutput) - visibleOutput) + estimatedThinking
+          : undefined,
       basis: event.settledBasis,
     },
     credits: { cost, charged: cost - writtenOff, writtenOff, reserved: event.reservedCredits },

@@ -82,7 +82,19 @@ import {
 } from '@bike4mind/common';
 import { normalizeOpenAIFinishReason, normalizeOpenAIResponsesStopReason } from './stopReason';
 import { appendIdentityReminder, buildIdentityReminder, shouldOmitIdentityReminder } from './identityReminder';
+import type { ThinkingPace } from './thinkingMeter';
 import { exchangeFetch, selectedWifTokenSource, subjectTokenSource } from './wifTokenSource';
+
+/**
+ * OpenAI streams nothing while a model reasons. Measured from `response.created` to the first text, the
+ * slowest model ran at 34 tokens a second.
+ */
+const RESPONSES_THINKING_PACE: ThinkingPace = { tokensPerSecond: 30, from: 'stream', overheadMs: 1_500 };
+/** Chat completions send not even headers until the answer starts, so the clock covers connecting too. */
+const CHAT_THINKING_PACE: ThinkingPace = { tokensPerSecond: 30, from: 'request', overheadMs: 3_000 };
+
+/** An unset effort is the model's own default, which may be no reasoning at all. */
+const thinksBeforeAnswering = (effort: string | null | undefined): boolean => !!effort && effort !== 'none';
 
 // Type for the reasoning_effort parameter that can be added to ChatCompletionCreateParams
 // OpenAI API expects reasoning_effort as a top-level string, not a nested object
@@ -1639,29 +1651,29 @@ export class OpenAIBackend implements ICompletionBackend {
       assertEvaluationWireBound(parameters, info.contextWindow);
       await evaluation.admit(info, parameters.model, parameters.max_completion_tokens ?? parameters.max_tokens ?? 0);
     }
+    const thinkingMeter = options._internal?.thinkingMeter;
+    // Boolean() keeps the compiler from narrowing `parameters` to nothing inside the check.
+    const streaming = Boolean(parameters.stream);
+    const createCompletion = (requestOptions: OpenAI.RequestOptions) => {
+      if (streaming) {
+        thinkingMeter?.callStarted({
+          maxOutputTokens: parameters.max_completion_tokens ?? undefined,
+          pace: thinksBeforeAnswering(parameters.reasoning_effort) ? CHAT_THINKING_PACE : undefined,
+        });
+      }
+      return this.api.chat.completions.create(parameters as ChatCompletionCreateParams, requestOptions);
+    };
     // Wrap with retry for transient network errors (TLS abort, fetch terminated)
     const response = retrySignal
-      ? await retryAbortAware(
-          () =>
-            this.api.chat.completions.create(parameters as ChatCompletionCreateParams, {
-              signal: retrySignal,
-              maxRetries: 0,
-            }),
-          retrySignal,
-          {
-            ...(options.retryMode === 'single-attempt' ? { maxAttempts: 1 } : {}),
-            onRetry: ({ error, delayMs }) => {
-              this.logger.warn('Retrying OpenAI completion', { model, delayMs });
-              options._internal?.turnTelemetry?.onRetry({ error, delayMs, model });
-            },
-          }
-        )
+      ? await retryAbortAware(() => createCompletion({ signal: retrySignal, maxRetries: 0 }), retrySignal, {
+          ...(options.retryMode === 'single-attempt' ? { maxAttempts: 1 } : {}),
+          onRetry: ({ error, delayMs }) => {
+            this.logger.warn('Retrying OpenAI completion', { model, delayMs });
+            options._internal?.turnTelemetry?.onRetry({ error, delayMs, model });
+          },
+        })
       : await withRetry(
-          () =>
-            this.api.chat.completions.create(parameters as ChatCompletionCreateParams, {
-              signal: options.abortSignal,
-              ...(evaluation ? { maxRetries: 0 } : {}),
-            }),
+          () => createCompletion({ signal: options.abortSignal, ...(evaluation ? { maxRetries: 0 } : {}) }),
           {
             maxRetries: evaluation ? 0 : 3,
             initialDelayMs: 500,
@@ -2104,8 +2116,12 @@ export class OpenAIBackend implements ICompletionBackend {
       options._internal?.turnTelemetry?.onStreamEvent?.(
         chunk.choices?.some(choice => choice.delta?.tool_calls?.length) ? 'tool_call' : 'event'
       );
+      if (chunk.choices?.some(choice => choice.delta?.content || choice.delta?.tool_calls?.length)) {
+        thinkingMeter?.answerStarted();
+      }
       const streamedText: string[] = [];
       if (chunk.usage) {
+        thinkingMeter?.callFinished();
         usageChunkCount++;
         this.logger.debug('[OpenAI] Chunk has usage data', {
           chunkNumber: chunkCount,
@@ -2180,6 +2196,8 @@ export class OpenAIBackend implements ICompletionBackend {
         ...(normalizedFinishReason ? { stopReason: normalizedFinishReason } : {}),
       });
     }
+    // A stream that ended by itself without sending usage: tool time must not be counted as its thinking.
+    if (!options.abortSignal?.aborted) thinkingMeter?.callFinished();
     modelDoneAt = Date.now();
 
     this.logger.debug('[OpenAI] Streaming completed', {
@@ -2752,8 +2770,13 @@ export class OpenAIBackend implements ICompletionBackend {
       await evaluation.admit(info, params.model ?? '', params.max_output_tokens ?? 0);
     }
     let activeAttemptId: string | undefined;
+    const thinkingMeter = options._internal?.thinkingMeter;
     const stream = await withRetry(
       async () => {
+        thinkingMeter?.callStarted({
+          maxOutputTokens: params.max_output_tokens ?? undefined,
+          pace: thinksBeforeAnswering(reasoningEffort) ? RESPONSES_THINKING_PACE : undefined,
+        });
         const capture = this.usageCapture.getStore();
         const attemptId = capture?.begin(randomUUID(), this.api.baseURL, model);
         try {
@@ -2795,7 +2818,9 @@ export class OpenAIBackend implements ICompletionBackend {
     for await (const event of stream) {
       firstChunkAt ??= Date.now();
       options._internal?.turnTelemetry?.onStreamEvent?.(responsesEventKind(event));
+      thinkingMeter?.streamOpened();
       if (event.type === 'response.output_text.delta') {
+        thinkingMeter?.answerStarted();
         streamedRoundText += event.delta;
         await callback([event.delta], {
           ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
@@ -2805,6 +2830,7 @@ export class OpenAIBackend implements ICompletionBackend {
           toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
         });
       } else if (event.type === 'response.output_item.added' && event.item.type === 'function_call') {
+        thinkingMeter?.answerStarted();
         await callback([], {
           ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
           outputTokens: accumOutputTokens + outputTokens,
@@ -2815,6 +2841,7 @@ export class OpenAIBackend implements ICompletionBackend {
         });
       } else if (event.type === 'response.completed' || event.type === 'response.incomplete') {
         finalResponse = event.response;
+        thinkingMeter?.callFinished();
         this.usageCapture
           .getStore()
           ?.terminal(activeAttemptId, event.response, event.type === 'response.completed' ? 'completed' : 'incomplete');

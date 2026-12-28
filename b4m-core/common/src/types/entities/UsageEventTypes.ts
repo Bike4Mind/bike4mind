@@ -161,6 +161,8 @@ export const UsageEventRequestMeta = z.object({
   reasoningEffort: z.string().max(32).optional(),
   /** The extended-thinking budget sent, when thinking was on. */
   thinkingBudgetTokens: z.number().optional(),
+  /** The part of outputTokens that is our estimate of thinking in a call cut off before its usage was reported. */
+  estimatedThinkingTokens: z.number().optional(),
   /** Tool calls by tool name. */
   toolCalls: z.array(z.object({ name: z.string().max(128), count: z.number() })).optional(),
   attachmentCount: z.number().optional(),

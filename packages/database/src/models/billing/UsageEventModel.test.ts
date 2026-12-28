@@ -164,7 +164,12 @@ describe('UsageEventRepository', () => {
     );
 
     it('persists how a cut-off turn ended, a zero included', async () => {
-      const requestMeta = { stopCause: 'user_stop', endedInPhase: 'thinking', charsShown: 0 } as const;
+      const requestMeta = {
+        stopCause: 'user_stop',
+        endedInPhase: 'thinking',
+        charsShown: 0,
+        estimatedThinkingTokens: 1_200,
+      } as const;
       const doc = await record({ requestMeta });
       const stored = await UsageEvent.findById(doc!.id).lean();
       expect(stored!.requestMeta).toEqual(requestMeta);

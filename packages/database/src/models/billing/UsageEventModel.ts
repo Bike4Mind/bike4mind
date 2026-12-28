@@ -325,6 +325,7 @@ const UsageEventSchema = new Schema<IUsageEventDocument>(
           cheapLane: { type: Boolean, required: false },
           reasoningEffort: { type: String, required: false },
           thinkingBudgetTokens: { type: Number, required: false },
+          estimatedThinkingTokens: { type: Number, required: false },
           toolCalls: {
             type: [
               new Schema(

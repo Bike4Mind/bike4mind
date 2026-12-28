@@ -85,6 +85,23 @@ const schemaKeys = (schema: z.ZodType, path = ''): string[] => {
 };
 
 describe('buildUsageReceipt', () => {
+  it.each([
+    { basis: 'provider' as const, reported: 40, shown: 10, output: 1_240, thinking: 1_230 },
+    { basis: 'local' as const, reported: undefined, shown: 10, output: 1_210, thinking: 1_200 },
+  ])('shows estimated thinking as thinking, not as visible output ($basis basis)', row => {
+    const stopped: ReceiptEventRow = {
+      ...cappedTurn,
+      outputTokens: row.shown + 1_200,
+      providerOutputTokens: row.reported,
+      settledBasis: row.basis,
+      requestMeta: { stopCause: 'user_stop', estimatedThinkingTokens: 1_200 },
+    };
+
+    const [call] = buildUsageReceipt('quest-1', [stopped], [], new Map()).calls;
+
+    expect(call.tokens).toMatchObject({ output: row.output, visibleOutput: row.shown, thinking: row.thinking });
+  });
+
   it('explains a capped turn: charged vs written off, cap bound, thinking, tools and attachments', () => {
     const receipt = buildUsageReceipt('quest-1', [cappedTurn], [ledgerRow], new Map());
 

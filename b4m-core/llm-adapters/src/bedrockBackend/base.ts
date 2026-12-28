@@ -30,6 +30,7 @@ import {
   ICompletionOptions,
   ICompletionResponseChunk,
 } from '../backend';
+import type { ThinkingPace } from '../thinkingMeter';
 import { getCachingAdapter } from '../caching/adapters';
 import { resolveSunsetIdAtBackend } from '../resolveDeprecatedModel';
 import { describePayloadShape } from './payloadShape';
@@ -286,6 +287,11 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
    */
   protected takeReasoningBlocks(): unknown[] {
     return [];
+  }
+
+  /** How to time this model's thinking when a call is cut off and the provider streams no count of it. */
+  protected thinkingPace(_model: string): ThinkingPace | undefined {
+    return undefined;
   }
 
   /**
@@ -595,6 +601,8 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
         let response;
         const roundStart = Date.now();
         let firstChunkAt: number | null = null;
+        const thinkingMeter = options._internal?.thinkingMeter;
+        thinkingMeter?.callStarted({ pace: this.thinkingPace(model) });
         try {
           response = await this.invokeModelStream(input, options.abortSignal, requestClient);
         } catch (err: unknown) {
@@ -620,6 +628,7 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
 
         for await (const streamEvent of response.body) {
           firstChunkAt ??= Date.now();
+          thinkingMeter?.streamOpened();
           if (streamEvent.chunk?.bytes) {
             const json = new TextDecoder().decode(streamEvent.chunk.bytes);
             const { done, chunk } = this.translateStreamChunk(model, JSON.parse(json), options);

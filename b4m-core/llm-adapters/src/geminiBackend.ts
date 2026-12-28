@@ -39,6 +39,7 @@ import { stripToolDependentMessages } from './toolPairingUtils';
 import { appendCacheInclusiveTurn, splitCacheInclusiveInput } from './cacheInclusiveUsage';
 import { handleToolResultStreaming, createRecursiveArtifactGuard, declaredArtifactType } from './toolStreamingHelper';
 import { getCachingAdapter, logCacheStats } from './caching/adapters';
+import type { ThinkingPace } from './thinkingMeter';
 import { injectJsonSchemaInstruction, isBestEffortJsonSchema } from './responseFormatHelpers';
 import { geminiThinkingOutputCap } from './thinkingParams';
 import { withAbortListener } from './withAbortListener';
@@ -46,6 +47,18 @@ import { isHeadersTimeoutError, isTransportError, retryTransportErrors } from '.
 import { DispatchModel } from './dispatchModel';
 import { normalizeGeminiFinishReason } from './stopReason';
 import { appendIdentityReminder, buildIdentityReminder, shouldOmitIdentityReminder } from './identityReminder';
+
+/**
+ * Gemini sends nothing until its answer starts, so the clock runs from the request. The overhead and
+ * prompt speed cover the time an easy question took to answer; the slowest model then thought at 42
+ * tokens a second.
+ */
+const GEMINI_THINKING_PACE: ThinkingPace = {
+  tokensPerSecond: 40,
+  from: 'request',
+  overheadMs: 5_000,
+  promptTokensPerSecond: 15_000,
+};
 
 // Gemini 3 and 4 require a thought_signature on replayed function calls and take thinkingLevel.
 // A new major opts in here deliberately once its request shape is confirmed.
@@ -899,21 +912,30 @@ export class GeminiBackend implements ICompletionBackend {
       let streamLoopOpen = true;
       let streamedChars = 0;
       let latestUsage: GenerateContentResponse['usageMetadata'];
+      const thinkingMeter = options._internal?.thinkingMeter;
       try {
         // @google/genai ignores a signal that is already aborted, so the request would still go out.
         if (options.abortSignal?.aborted) throw new Error('Request aborted');
         const result = await retryTransportErrors(
-          () =>
-            api.models.generateContentStream({
+          () => {
+            thinkingMeter?.callStarted({
+              maxOutputTokens: request.config?.maxOutputTokens,
+              pace: modelInfo.can_think ? GEMINI_THINKING_PACE : undefined,
+            });
+            return api.models.generateContentStream({
               ...request,
               config: { ...request.config, abortSignal: options.abortSignal },
-            }),
+            });
+          },
           { logger: this.logger, label: 'GeminiBackend', abortSignal: options.abortSignal }
         );
 
         let lastChunk: any = null;
         for await (const chunk of result) {
-          if (chunk.usageMetadata) latestUsage = chunk.usageMetadata;
+          if (chunk.usageMetadata) {
+            latestUsage = chunk.usageMetadata;
+            if (latestUsage.thoughtsTokenCount || latestUsage.candidatesTokenCount) thinkingMeter?.callFinished();
+          }
           // Check for abort signal
           if (options.abortSignal?.aborted) {
             throw new Error('Request aborted');
@@ -929,6 +951,8 @@ export class GeminiBackend implements ICompletionBackend {
             // Iterate through ALL parts, not just parts[0]
             // A chunk can have multiple parts (text, functionCall, etc.)
             candidate.content.parts.forEach((part: GeminiPart, _partIndex: number) => {
+              if (part.thought) thinkingMeter?.thinkingText(part.text?.length ?? 0);
+              else thinkingMeter?.answerStarted();
               if (part.text) {
                 // Gemini already sends incremental text deltas, not accumulated text
                 // Accumulate text if multiple parts have text
@@ -963,6 +987,7 @@ export class GeminiBackend implements ICompletionBackend {
         }
 
         streamLoopOpen = false;
+        thinkingMeter?.callFinished();
 
         // At completion, send token usage info but NO text (already streamed)
         // IMPORTANT: Gemini may send function calls ONLY in the final chunk
