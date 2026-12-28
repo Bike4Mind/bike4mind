@@ -20,6 +20,7 @@ import { updateAttention } from '@shared/update';
 import {
   BillingIcon,
   ConversationIcon,
+  DownloadIcon,
   ExternalLinkIcon,
   GearIcon,
   ModelsIcon,
@@ -29,6 +30,7 @@ import {
 } from '../chat/icons';
 import { railButtonSx, RailTooltipTitle, type RailAccountContext } from '../chat/rail/PlaceRail';
 import type { AppUpdateController } from '../chat/useAppUpdate';
+import { requestUpdateCheck } from '../chat/UpdateCheckStatus';
 import { RuntimeInfo } from '../components/RuntimeInfo';
 import { CreditsMenuHeader } from '../credits/CreditsGlance';
 import { CreditsOrb } from '../credits/CreditsOrb';
@@ -36,6 +38,50 @@ import { useAccountSelection } from '../credits/useAccountSelection';
 import { useCreditsGlance } from '../credits/useCreditsGlance';
 import { AccountSwitcher } from './AccountSwitcher';
 import { SendFeedbackDialog } from './SendFeedbackDialog';
+
+function RailUpdateButton({
+  update,
+  onOpenUpdates,
+}: {
+  update: AppUpdateController;
+  onOpenUpdates?: () => Promise<void>;
+}) {
+  const navigate = useNavigate();
+  const { status } = update.state;
+  const active = status === 'available' || status === 'downloading' || status === 'ready';
+  const label =
+    status === 'available' ? 'Update available - check for updates' : active ? 'View update' : 'Check for updates';
+
+  const openUpdates = async () => {
+    try {
+      if (onOpenUpdates) await onOpenUpdates();
+      else await navigate({ to: '/settings', search: { section: 'about' } });
+      requestUpdateCheck();
+    } catch (error) {
+      console.error('Could not open About and updates', error);
+    }
+  };
+  return (
+    <Tooltip title={label} placement="right" size="sm" variant="outlined">
+      <IconButton
+        variant="plain"
+        color={active ? 'primary' : 'neutral'}
+        aria-label={label}
+        data-testid="rail-update-btn"
+        sx={{
+          ...railButtonSx(false),
+          ...(active && {
+            color: 'primary.plainColor',
+            '&:hover': { bgcolor: 'primary.plainHoverBg', color: 'primary.plainColor' },
+          }),
+        }}
+        onClick={() => void openUpdates()}
+      >
+        <DownloadIcon />
+      </IconButton>
+    </Tooltip>
+  );
+}
 
 /** What a click on the update chip does, or undefined in a state with no next step to take. */
 export function updateNextStep(update: AppUpdateController): (() => void) | undefined {
@@ -219,6 +265,7 @@ export function SignedInRailAccount({
 
   return (
     <>
+      <RailUpdateButton update={update} onOpenUpdates={context.onOpenUpdates} />
       <CreditsOrb glance={credits} onOpenChange={setOrbOpen} onTopUp={() => void navigate({ to: '/billing' })} />
       <RailAccountButton
         dot={dot}
@@ -361,21 +408,33 @@ export function SignedInRailAccount({
  * The account slot while chatting with local models and no account. Customize and Models stay:
  * local models are configured there, and the sidebar no longer carries those rows.
  */
-export function LocalRailAccount({ context, onSignIn }: { context: RailAccountContext; onSignIn: () => void }) {
+export function LocalRailAccount({
+  context,
+  onSignIn,
+  update,
+}: {
+  update: AppUpdateController;
+  context: RailAccountContext;
+  onSignIn: () => void;
+}) {
   const openSettings = useOpenSettings();
   return (
-    <RailAccountButton
-      dot={context.customizeAttention ? 'warning' : null}
-      face={
-        <Avatar variant="outlined" color="neutral" sx={{ '--Avatar-size': '26px' }}>
-          <UserIcon />
-        </Avatar>
-      }
-    >
-      <Row icon={<GearIcon />} label="Settings" onClick={openSettings} testId="local-chat-settings-btn" />
-      <ConfigRows context={context} />
-      <ListDivider />
-      <Row icon={<UserIcon />} label="Sign in" onClick={onSignIn} testId="local-chat-signin-btn" />
-    </RailAccountButton>
+    <>
+      {' '}
+      <RailUpdateButton update={update} onOpenUpdates={context.onOpenUpdates} />{' '}
+      <RailAccountButton
+        dot={context.customizeAttention ? 'warning' : null}
+        face={
+          <Avatar variant="outlined" color="neutral" sx={{ '--Avatar-size': '26px' }}>
+            <UserIcon />
+          </Avatar>
+        }
+      >
+        <Row icon={<GearIcon />} label="Settings" onClick={openSettings} testId="local-chat-settings-btn" />
+        <ConfigRows context={context} />
+        <ListDivider />
+        <Row icon={<UserIcon />} label="Sign in" onClick={onSignIn} testId="local-chat-signin-btn" />
+      </RailAccountButton>
+    </>
   );
 }

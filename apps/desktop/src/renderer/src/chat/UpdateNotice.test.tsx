@@ -6,11 +6,13 @@ import {
   initialUpdateState,
   reduceUpdate,
   type UpdateBusyReport,
+  type UpdateCheckResult,
   type UpdateInstallResult,
   type UpdateState,
 } from '@shared/update';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppUpdateNotice, UpdateNotice, type UpdateNoticeActions } from './UpdateNotice';
+import { MIN_SCAN_MS, requestUpdateCheck, takeUpdateCheckRequest } from './UpdateCheckStatus';
 import { useAppUpdate, type AppUpdateController } from './useAppUpdate';
 import { UpdateSettings } from './UpdateSettings';
 
@@ -226,6 +228,14 @@ describe('UpdateNotice with in-app updates', () => {
   });
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 describe('AppUpdateNotice', () => {
   function stubBridge(initial: UpdateState) {
     let push: (state: UpdateState) => void = () => {};
@@ -235,14 +245,75 @@ describe('AppUpdateNotice', () => {
         push = listener;
         return () => {};
       }),
-      check: vi.fn(async () => {}),
+      check: vi.fn(async (): Promise<UpdateCheckResult> => 'checked'),
       download: vi.fn(async () => {}),
       dismiss: vi.fn(async () => {}),
       install: vi.fn(async (): Promise<UpdateInstallResult> => ({ ok: false, reason: 'not-ready' })),
     };
-    (window as unknown as { b4m: unknown }).b4m = { update: bridge, shell: { openExternal: vi.fn() } };
+    (window as unknown as { b4m: unknown }).b4m = {
+      update: bridge,
+      shell: { openExternal: vi.fn() },
+      whatsNew: { getLaunchInfo: () => new Promise(() => {}) },
+    };
     return { bridge, push: (state: UpdateState) => push(state) };
   }
+
+  it('shows loading, keeps a pushed check over a stale snapshot and reopens with the result', async () => {
+    const idle = initialUpdateState('0.1.10', true);
+    const checking = reduceUpdate(idle, { type: 'check-started' });
+    const upToDate = reduceUpdate(checking, { type: 'up-to-date', at: 1 });
+    const { bridge, push } = stubBridge(idle);
+    const snapshot = deferred<UpdateState>();
+    bridge.getState.mockReturnValueOnce(snapshot.promise);
+    const Wired = () => <UpdateSettings controller={useAppUpdate()} />;
+
+    await render(<Wired />);
+    expect(byTestId('update-body')?.textContent).toBe('Loading update status...');
+
+    act(() => push(checking));
+    expect(byTestId('update-body')?.textContent).toBe('Checking for updates...');
+    await act(async () => snapshot.resolve(idle));
+    expect(byTestId('update-body')?.textContent).toBe('Checking for updates...');
+
+    act(() => push(upToDate));
+    expect(byTestId('update-body')?.textContent).toBe('This is the newest version.');
+    expect(byTestId('update-check-btn')).toHaveProperty('disabled', false);
+
+    bridge.getState.mockResolvedValueOnce(upToDate);
+    await render(<Wired />);
+    expect(byTestId('update-body')?.textContent).toBe('This is the newest version.');
+  });
+
+  it('runs a rail-requested check from About and reports failure alongside the retained offer', async () => {
+    vi.useFakeTimers();
+    try {
+      const { bridge } = stubBridge(offered('0.2.0'));
+      const check = deferred<UpdateCheckResult>();
+      bridge.check.mockReturnValueOnce(check.promise);
+      const Wired = () => <UpdateSettings controller={useAppUpdate()} />;
+
+      requestUpdateCheck();
+      await render(<Wired />);
+      expect(bridge.check).toHaveBeenCalledExactlyOnceWith();
+      expect(byTestId('update-check-status')?.dataset.phase).toBe('scanning');
+      expect(byTestId('update-download-btn')).toHaveProperty('disabled', true);
+
+      await act(async () => {
+        check.resolve('unreachable');
+        await vi.advanceTimersByTimeAsync(MIN_SCAN_MS);
+      });
+      expect(byTestId('update-check-outcome')?.dataset.outcome).toBe('unreachable');
+      expect(byTestId('update-body')?.textContent).toContain('0.2.0 is available');
+      expect(byTestId('update-download-btn')).toHaveProperty('disabled', false);
+
+      await render(<Wired />);
+      expect(byTestId('update-body')?.textContent).toContain('0.2.0 is available');
+      expect(bridge.check).toHaveBeenCalledTimes(1);
+    } finally {
+      takeUpdateCheckRequest();
+      vi.useRealTimers();
+    }
+  });
 
   it('surfaces a download that failed, then lets the user close it', async () => {
     const declined = offered('0.2.0', { dismissedVersion: '0.2.0' });

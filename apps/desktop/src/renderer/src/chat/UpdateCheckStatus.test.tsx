@@ -109,6 +109,14 @@ describe('useCheckRun', () => {
     expect(result.current.run).toEqual({ phase: 'settled', outcome: { kind: 'unreachable' } });
   });
 
+  it('does not show an outcome when main skips the check', async () => {
+    const { result } = renderHook(base({ status: 'available', version: '2.0.0' }), async () => 'skipped');
+
+    act(() => result.current.start());
+    await act(async () => vi.advanceTimersByTimeAsync(MIN_SCAN_MS));
+    expect(result.current.run.phase).toBe('idle');
+  });
+
   it('drops the outcome after OUTCOME_HOLD_MS', async () => {
     const { result } = renderHook(base({ status: 'up-to-date' }), checked);
 

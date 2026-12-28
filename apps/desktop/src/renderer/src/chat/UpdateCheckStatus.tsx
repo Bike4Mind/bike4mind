@@ -5,6 +5,7 @@ import Typography from '@mui/joy/Typography';
 import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { UpdateCheckResult, UpdateState } from '@shared/update';
+import { create } from 'zustand';
 
 /**
  * A check against a fast feed settles in a few hundred ms, which reads as a flicker or, when the
@@ -23,6 +24,20 @@ export type CheckOutcome =
   | { kind: 'unchanged'; version: string };
 
 export type CheckRun = { phase: 'idle' } | { phase: 'scanning' } | { phase: 'settled'; outcome: CheckOutcome };
+
+// The rail can open About before the page mounts. About consumes the request so the same
+// check flow owns both the in-progress display and the result.
+export const useUpdateCheckRequest = create<{ pending: boolean }>(() => ({ pending: false }));
+
+export function requestUpdateCheck(): void {
+  useUpdateCheckRequest.setState({ pending: true });
+}
+
+export function takeUpdateCheckRequest(): boolean {
+  if (!useUpdateCheckRequest.getState().pending) return false;
+  useUpdateCheckRequest.setState({ pending: false });
+  return true;
+}
 
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -68,6 +83,7 @@ export function useCheckRun(
   }, [run]);
 
   const start = useCallback(() => {
+    if (run.phase === 'scanning') return;
     const before = latest.current;
     setRun({ phase: 'scanning' });
     void (async () => {
@@ -80,9 +96,13 @@ export function useCheckRun(
         result = 'unreachable';
       }
       if (!alive.current) return;
-      setRun({ phase: 'settled', outcome: outcomeOf(result, before, latest.current) });
+      setRun(
+        result === 'skipped'
+          ? { phase: 'idle' }
+          : { phase: 'settled', outcome: outcomeOf(result, before, latest.current) }
+      );
     })();
-  }, [check]);
+  }, [check, run.phase]);
 
   const scanning = run.phase === 'scanning' || state.status === 'checking';
   return { run: scanning && run.phase !== 'scanning' ? { phase: 'scanning' } : run, start };

@@ -5,8 +5,9 @@ import LinearProgress from '@mui/joy/LinearProgress';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { describeBusy, type UpdateBusyReport } from '@shared/update';
+import { useEffect } from 'react';
 import { CopyMessageButton } from './CopyMessageButton';
-import { UpdateCheckStatus, useCheckRun } from './UpdateCheckStatus';
+import { takeUpdateCheckRequest, UpdateCheckStatus, useCheckRun, useUpdateCheckRequest } from './UpdateCheckStatus';
 import type { AppUpdateController } from './useAppUpdate';
 import { WhatsNewSection } from './WhatsNewSection';
 
@@ -23,9 +24,24 @@ import { WhatsNewSection } from './WhatsNewSection';
  * the user did not ask about a feed they cannot reach (see updateAttention).
  */
 export function UpdateSettings({ controller }: { controller: AppUpdateController }) {
-  const { state, blockedBy, check, download, install, dismissBlock } = controller;
+  const { state, initialization, blockedBy, check, download, install, dismissBlock } = controller;
   const { run, start } = useCheckRun(state, check);
   const scanning = run.phase === 'scanning';
+  const checkRequested = useUpdateCheckRequest(request => request.pending);
+  const canStartCheck = state.status !== 'unsupported' && state.status !== 'ready' && state.status !== 'downloading';
+
+  useEffect(() => {
+    if (initialization === 'loading' || !checkRequested || !takeUpdateCheckRequest()) return;
+    if (canStartCheck && !blockedBy) start();
+  }, [initialization, checkRequested, canStartCheck, blockedBy, start]);
+
+  if (initialization) {
+    return (
+      <Typography level="body-sm" data-testid="update-body" role="status">
+        {initialization === 'loading' ? 'Loading update status...' : "Couldn't load update status."}
+      </Typography>
+    );
+  }
 
   const body = (() => {
     switch (state.status) {
@@ -110,7 +126,7 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
         )}
 
         {state.status === 'available' && (
-          <Button size="sm" variant="solid" onClick={download} data-testid="update-download-btn">
+          <Button size="sm" variant="solid" disabled={scanning} onClick={download} data-testid="update-download-btn">
             Download and update
           </Button>
         )}
