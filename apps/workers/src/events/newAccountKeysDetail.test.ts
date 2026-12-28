@@ -173,6 +173,8 @@ describe('formatNewAccountKeys', () => {
     ['jane.doe', 'jane.doe@example.org'],
     ['janedoe', 'Jane.Doe@example.org'],
     ['jane.doe-a1b2c3', 'jane.doe@example.org'],
+    ['jane.doe 2', 'jane.doe@example.org'],
+    ['jane.doe', 'jane.doe+tag@example.org'],
   ])('leaves the domain out of a row when %s would complete the address %s', (username, email) => {
     const text = formatNewAccountKeys([account({ username, email })], { window, flags: noFlags });
     expect(text).toContain(`1. \`${username}\` 1 key, 40 min old`);

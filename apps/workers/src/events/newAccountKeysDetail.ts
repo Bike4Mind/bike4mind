@@ -128,13 +128,15 @@ const lettersAndDigits = (value: string) => value.toLowerCase().replace(/[^\p{L}
 
 /**
  * Whether the username is the part of the email before the '@', so that showing it beside the domain would
- * spell out the address. Punctuation is ignored, since signup cleans it out of a derived username, and so is
- * the `-<6 hex>` suffix createOAuthUser.ts adds to a taken one.
+ * spell out the address. Punctuation is ignored, since signup cleans it out of a derived username. So are a
+ * plus tag, and the ` 2` to ` 5` or `-<6 hex>` suffix createOAuthUser.ts adds to a taken username.
  */
 function usernameIsMailbox({ username, email }: NewKeyAccount): boolean {
   if (!username || !email) return false;
-  const mailbox = lettersAndDigits(email.trim().split('@')[0]);
-  return [username, username.replace(/-[0-9a-f]{6}$/i, '')].some(name => lettersAndDigits(name) === mailbox);
+  const local = email.trim().split('@')[0];
+  const mailboxes = [local, local.replace(/\+.*$/, '')].map(lettersAndDigits);
+  const names = [username, username.replace(/(?: [2-5]|-[0-9a-f]{6})$/i, '')].map(lettersAndDigits);
+  return names.some(name => mailboxes.includes(name));
 }
 
 /** How many accounts share each signup address, largest first; the address itself is never returned. */

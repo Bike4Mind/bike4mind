@@ -209,7 +209,7 @@ describe('dlqAlarmToSlack handler', () => {
       expect.objectContaining({ AlarmName: 'bike4mind-production-NewAccountApiKeys' }),
       { appUrl: 'https://app.bike4mind.com' }
     );
-    expect(detail.youngAccountSpendSection).not.toHaveBeenCalled();
+    expect(detail.lookupAlarmSpenders).not.toHaveBeenCalled();
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(JSON.stringify(body.attachments)).toContain('*Accounts that made the keys*');
   });
