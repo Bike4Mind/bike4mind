@@ -324,7 +324,9 @@ export function useDirectLauncher({
     setSteps(result.value.steps);
     setModes(result.value.local ? usableDirectModes(result.value.modes, result.value.local) : {});
     setVoice(result.value.voice ?? DEFAULT_KOKORO_VOICE);
-    const linked = await (library as Partial<typeof library>).linkedFolder?.({ id: productionId }).catch(() => null);
+    const linked = await (library as Partial<typeof library> | undefined)
+      ?.linkedFolder?.({ id: productionId })
+      .catch(() => null);
     setFolder(linked?.ok ? linked.value : null);
     setDialog({ status: 'ready', state: result.value });
   };

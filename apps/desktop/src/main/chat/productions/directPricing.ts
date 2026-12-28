@@ -22,7 +22,7 @@ const SERVER_DEFAULT_OUTPUT_TOKENS = 4096;
  * What studying a linked project and writing one scene adds per shot, over all its requests. Input is in full-price
  * tokens: most of what those requests resend is read from the prompt cache at a fraction of the price.
  */
-const SCENE_INPUT_TOKENS = 40_000;
+const SCENE_INPUT_TOKENS = 60_000;
 const SCENE_OUTPUT_TOKENS = 12_000;
 
 const BACKENDS: ReadonlySet<string> = new Set(Object.values(ModelBackend));
