@@ -12844,6 +12844,7 @@ describe('ChatCompletionProcess', () => {
         videoToolConfigResolver: async () => ({ usableModels: [], createJob: created }) as unknown as VideoToolConfig,
         musicToolConfigResolver: async () => ({ usableModels: [], createJob: created }) as unknown as MusicToolConfig,
         serviceOptions: {
+          audioToolJobs: { createSpeechJob: created, createSoundEffectJob: created } as never,
           cheapLane: {
             turn: { model: ChatModels.GPT4, webSession: true, laneModels: [ChatModels.GPT4] },
             capped,
@@ -12857,6 +12858,12 @@ describe('ChatCompletionProcess', () => {
         await (config[tool].createJobs ?? config[tool].createJob)?.({});
         expect(created, tool).toHaveBeenCalledTimes(1);
         expect(created.mock.calls[0][0].checkPaidSpend, tool).toBe(capped ? checkToolSpend : undefined);
+      }
+      const { jobs } = passed?.config?.audio_generation as unknown as { jobs: Record<string, typeof created> };
+      for (const create of ['createSpeechJob', 'createSoundEffectJob']) {
+        created.mockClear();
+        await jobs[create]({});
+        expect(created.mock.calls[0][0].checkPaidSpend, create).toBe(capped ? checkToolSpend : undefined);
       }
     });
 

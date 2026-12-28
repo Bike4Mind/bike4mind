@@ -188,6 +188,21 @@ describe('executeCompletion - output capped at what the balance can pay for', ()
       expect(users.incrementCredits).not.toHaveBeenCalled();
     });
 
+    it('keeps the hold charged when the provider fails after streaming part of the answer', async () => {
+      const { db } = buildDb(0);
+      const held = hold();
+      llm.complete.mockImplementation(async (_model, _messages, _options, cb) => {
+        await cb(['partial answer']);
+        throw new Error('provider dropped the stream');
+      });
+
+      await expect(executeCompletion({ ...baseParams, db, cheapLane: laneWith(held) })).rejects.toThrow();
+
+      expect(held.abandon).toHaveBeenCalledTimes(1);
+      expect(held.release).not.toHaveBeenCalled();
+      expect(held.settle).not.toHaveBeenCalled();
+    });
+
     it('refuses before any model call once the budget is spent', async () => {
       const { db } = buildDb(0);
       const refused = { refused: true, refusal: { message: 'budget spent', code: 'insufficient_credits' } };

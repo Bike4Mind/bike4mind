@@ -4182,6 +4182,11 @@ export class ChatCompletionProcess {
 
       // Generation jobs hold their own credits and skip the ToolBuilder gate above, so the lane check goes with them.
       const paidJobGate = createPaidJobGate(checkLaneToolSpend);
+      const audioToolJobs = this.audioToolJobs && {
+        ...this.audioToolJobs,
+        createSpeechJob: paidJobGate.wrap(this.audioToolJobs.createSpeechJob),
+        createSoundEffectJob: paidJobGate.wrap(this.audioToolJobs.createSoundEffectJob),
+      };
       const videoToolConfig = enabledTools.includes('video_generation')
         ? await resolveToolConfigSafely('video_generation', videoToolConfigResolver, logger)
         : null;
@@ -4230,7 +4235,7 @@ export class ChatCompletionProcess {
           edit_file: shadowSettings ? { model: runModel } : undefined,
           image_generation: imageToolConfig,
           edit_image: imageToolConfig,
-          audio_generation: withAudioToolJobs(audioConfig, this.audioToolJobs),
+          audio_generation: withAudioToolJobs(audioConfig, audioToolJobs),
           web_search: { imageUrlSigningSecret: this.imageUrlSigningSecret ?? this.telemetryHmacSecret },
           video_generation: videoToolConfig ? paidJobGate.wrapConfig(videoToolConfig) : undefined,
           music_generation: musicToolConfig ? paidJobGate.wrapConfig(musicToolConfig) : undefined,

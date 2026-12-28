@@ -92,6 +92,26 @@ describe('createSoundEffectJob', () => {
     vi.mocked(holdCredits).mockImplementation(async params => fakeHold(params));
   });
 
+  it('runs the caller spend check on the estimate and holds nothing when it refuses', async () => {
+    const { deps, repository } = makeDeps();
+    const input = { user, request: validRequest, source: 'agent' as const };
+    const allowed = vi.fn(async () => undefined);
+    expect(await createSoundEffectJob({ ...input, checkPaidSpend: allowed }, deps)).toMatchObject({ ok: true });
+    expect(allowed).toHaveBeenCalledExactlyOnceWith(vi.mocked(holdCredits).mock.calls[0][0].requiredCredits);
+
+    vi.mocked(holdCredits).mockClear();
+    const refuse = vi.fn().mockRejectedValue(insufficientCreditsError('Over the daily limit'));
+    expect(await createSoundEffectJob({ ...input, checkPaidSpend: refuse }, deps)).toEqual({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      message: 'Over the daily limit',
+      retryAfterSeconds: 86_400,
+    });
+    expect(holdCredits).not.toHaveBeenCalled();
+    expect(repository.jobs.size).toBe(1);
+  });
+
   describe('validation', () => {
     it.each([
       ['an empty body', {}],

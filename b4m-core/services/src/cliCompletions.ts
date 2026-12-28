@@ -1541,8 +1541,16 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     if (params.abortSignal?.aborted && streamedOutputChars > 0) {
       abortError = error;
     } else {
-      // If completion fails, refund the reserved credits to whichever pool paid
-      if (reservedCredits > 0) {
+      const providerSpent =
+        streamedOutputChars > 0 ||
+        finalInputTokens + finalOutputTokens > 0 ||
+        completedErrorTurns.length > 0 ||
+        timedOutUsageOf(error) !== undefined;
+      if (platformHold && providerSpent) {
+        // The provider was already paid for part of this, so the platform's daily budget keeps the whole hold.
+        await platformHold.abandon();
+      } else if (reservedCredits > 0) {
+        // If completion fails, refund the reserved credits to whichever pool paid
         logger?.info?.(`[CLI_CREDITS] Completion failed, refunding ${reservedCredits} reserved credits`);
         await refundReservation();
       }
