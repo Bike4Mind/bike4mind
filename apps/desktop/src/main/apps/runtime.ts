@@ -1,13 +1,18 @@
 import {
   APP_BRIDGE_SUPPORTED_API_VERSIONS,
+  InstallAppRequestSchema,
   isAppId,
   isInstalledAppRunnable,
+  readInstalledAppForClient,
   readInstalledAppListForClient,
   type AppId,
   type InstalledApp,
   type InstalledAppForClient,
 } from '@bike4mind/common';
 import type {
+  InstalledAppInstallFailureReason,
+  InstalledAppInstallRequest,
+  InstalledAppInstallResult,
   InstalledAppLaunchRefusal,
   InstalledAppOpenResult,
   InstalledAppsSnapshot,
@@ -27,12 +32,13 @@ import type { AppWindowHost } from './windowHost';
 import type { AppWindowStateStore } from './windowState';
 
 const RawPageSchema = z.object({ data: z.array(z.unknown()) });
+const SettingRowsSchema = z.array(z.object({ settingName: z.string(), settingValue: z.unknown() }));
 
 /** A guard against a server that never ends its cursor chain. 100 per page. */
 const MAX_LIST_PAGES = 50;
 
 export type InstalledAppRuntimeDeps<S extends AppSessionPort> = {
-  server: Pick<InstalledAppsServer, 'listInstalledApps' | 'revokeInstalledApp'>;
+  server: Pick<InstalledAppsServer, 'listInstalledApps' | 'installApp' | 'fetchSettings' | 'revokeInstalledApp'>;
   cache: InstallCache;
   bundles: Pick<AppBundleStore, 'load' | 'prune'>;
   sessions: Pick<AppSessionFactory<S>, 'sessionFor' | 'clearData'>;
@@ -52,7 +58,7 @@ type RunningApp = { slot: AppSlot; record: InstalledApp; bundle: VerifiedAppBund
 type RefreshOutcome = { status: 'ok' } | { status: 'failed'; refusal: InstalledAppLaunchRefusal };
 
 /**
- * The installed-app lifecycle: list, open, uninstall, and acting on what the server's records say.
+ * The installed-app lifecycle: list, install, open, uninstall, and acting on what the server's records say.
  * Online and signed-in only: every launch re-reads the records first, so a revoke or an
  * organization switch-off takes effect at the next launch on every device, and every refresh
  * applies to running apps too (closeUnrunnable).
@@ -94,6 +100,7 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     for (const entry of this.deps.cache.list(scope)) {
       const appId = appIdOfEntry(entry);
       if (appId === null) continue;
+      const record = entry.compatibility === 'supported' ? entry.record : null;
       apps.push({
         appId,
         name: entry.compatibility === 'supported' ? entry.record.name : entry.name,
@@ -101,6 +108,10 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
         supported: entry.compatibility === 'supported',
         runnable: isInstalledAppRunnable(entry),
         running: this.deps.windows.isOpen(appId),
+        artifactId: record?.artifact_id ?? null,
+        artifactVersion: record?.artifact_version ?? null,
+        grants: record?.grants.map(grant => grant.capability.kind) ?? [],
+        declined: record?.declined.map(decline => decline.capability.kind) ?? [],
       });
     }
     return { apps };
@@ -110,6 +121,60 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
   async refresh(): Promise<InstalledAppsSnapshot> {
     await this.refreshRecords();
     return this.snapshot();
+  }
+
+  /**
+   * Whether the server offers installs to this account. Reads the platform value only, and false on
+   * any failure; the install endpoint is what enforces the rule.
+   */
+  async available(): Promise<boolean> {
+    if (this.deps.signedInScope() === null || !this.deps.isOnline()) return false;
+    try {
+      const rows = SettingRowsSchema.safeParse(await this.deps.server.fetchSettings());
+      const row = rows.data?.find(candidate => candidate.settingName === 'EnableInstalledApps');
+      return String(row?.settingValue).toLowerCase() === 'true';
+    } catch (error) {
+      console.warn(`INSTALLED APPS: could not read the settings: ${String(error)}`);
+      return false;
+    }
+  }
+
+  async install({ artifactId, artifactVersion }: InstalledAppInstallRequest): Promise<InstalledAppInstallResult> {
+    // Browser tier only: there is no consent UI for capabilities, so none is ever granted here.
+    const request = InstallAppRequestSchema.safeParse({
+      artifact_id: artifactId,
+      artifact_version: artifactVersion,
+      grants: [],
+    });
+    if (!request.success) return { status: 'failed', reason: 'not_found' };
+    const scope = this.deps.signedInScope();
+    if (scope === null) return { status: 'failed', reason: 'signed_out' };
+    if (!this.deps.isOnline()) return { status: 'failed', reason: 'offline' };
+
+    let response: unknown;
+    try {
+      response = await this.deps.server.installApp(request.data);
+    } catch (error) {
+      const failure = serverFailureOf(error);
+      // A 409, a lost answer or a server fault can all mean the install exists.
+      if (
+        failure.kind === 'network' ||
+        (failure.kind === 'http' && (failure.status === 409 || failure.status >= 500))
+      ) {
+        await this.refreshRecords();
+      }
+      return installFailure(failure);
+    }
+    const appId = appIdOfEntry(readInstalledAppForClient(response));
+    await this.exclusive(async () => {
+      if (this.deps.signedInScope() !== scope) return;
+      // From the server's own answer, so the list is right even if the re-read below fails.
+      if (appId !== null) await this.deps.cache.add(scope, appId, response);
+      this.emit();
+    });
+    if (this.deps.signedInScope() !== scope) return { status: 'failed', reason: 'signed_out' };
+    await this.refreshRecords();
+    return { status: 'installed', appId };
   }
 
   open(rawAppId: string): Promise<InstalledAppOpenResult> {
@@ -138,6 +203,9 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
       }
       if (this.deps.signedInScope() !== scope) return { status: 'failed', reason: 'signed_out' };
       await this.removeLocally(scope, appId);
+      // Dropped now, so the list is right even if the re-read below fails.
+      await this.deps.cache.drop(scope, appId);
+      this.emit();
       return { status: 'uninstalled' };
     });
     // Best effort: the record now reads revoked, and removeLocally has already run for it.
@@ -395,6 +463,21 @@ function uninstallFailure(failure: InstalledAppsServerFailure): InstalledAppUnin
       return { status: 'failed', reason: 'unavailable', detail: `Server answered ${failure.status}` };
   }
 }
+
+function installFailure(failure: InstalledAppsServerFailure): InstalledAppInstallResult {
+  if (failure.kind === 'signed_out') return { status: 'failed', reason: 'signed_out' };
+  if (failure.kind === 'network') return { status: 'failed', reason: 'offline', detail: failure.message };
+  const reason = INSTALL_FAILURE_BY_STATUS[failure.status] ?? 'unavailable';
+  return { status: 'failed', reason, ...(failure.serverMessage ? { detail: failure.serverMessage } : {}) };
+}
+
+const INSTALL_FAILURE_BY_STATUS: Partial<Record<number, InstalledAppInstallFailureReason>> = {
+  403: 'forbidden',
+  404: 'not_found',
+  409: 'conflict',
+  422: 'not_installable',
+  429: 'rate_limited',
+};
 
 function refused(refusal: InstalledAppLaunchRefusal): InstalledAppOpenResult {
   return { status: 'refused', refusal };
