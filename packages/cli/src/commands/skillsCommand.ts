@@ -215,7 +215,7 @@ export async function pushSkill(file: SkillFile, deps: PushDeps): Promise<PushRe
 
   try {
     const me = await (deps.whoAmI ?? (() => api.getCurrentUser()))();
-    if (!me) throw new Error('Not authenticated. Run `b4m /login` to authenticate.');
+    if (!me) throw new Error('Not authenticated. Run `/login` in a `b4m` session.');
 
     // ?query is a fuzzy name/description match over every visible skill, so page until the own exact match.
     let existing: SkillRow | undefined;
@@ -336,7 +336,7 @@ export async function handleSkillsCommand(subcommand: string | undefined, argv: 
   const apiKey = argv['api-key'] ?? process.env.B4M_API_KEY;
   // A stale access token is fine: ApiClient refreshes it on the first 401.
   if (!apiKey && !(await configStore.getAuthTokens())) {
-    throw new Error('Not authenticated. Run `b4m /login` to authenticate, or set B4M_API_KEY.');
+    throw new Error('Not authenticated. Run `/login` in a `b4m` session, or set B4M_API_KEY.');
   }
   const apiUrl = requireApiUrl(config.apiConfig);
   const apiClient = new ApiClient(apiUrl, configStore, apiKey);
