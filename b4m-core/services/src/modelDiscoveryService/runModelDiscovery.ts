@@ -32,7 +32,7 @@ import { PLATFORM_KEY_PROVIDERS } from './credentials';
 import { applyAbsence, planAbsence, type AbsencePlan } from './absence';
 import { findAbsenceRecoveries, sunsetsReported } from './absenceRecovery';
 import { modelListChanges } from './modelListImpact';
-import { isPriceFlagComparable, newPriceFlags, priceFlagBaseline } from './newPriceFlags';
+import { newPriceFlags, priceFlagHistory, type PriceFlagHistory } from './newPriceFlags';
 import { planCatalogWrites, providerSightings, summarizeDiff, type CatalogWritePlan } from './catalogWrite';
 import {
   detectListingShrink,
@@ -512,10 +512,11 @@ async function executeRun(
   const finishedAt = ctx.now();
   const plannedPrices = describePriceRows(merged.priceRows);
 
-  // An incomplete run claims nothing new; the next complete one compares against the same baseline.
-  const newFlags = isPriceFlagComparable({ status, skippedSources })
-    ? newPriceFlags(merged.priceFlags, history.priceFlagBaseline)
-    : [];
+  const newFlags = newPriceFlags(
+    merged.priceFlags,
+    { status, skippedSources, sources: sourceReports },
+    history.priceFlags
+  );
   logPriceFlags(merged.priceFlags, new Set(newFlags), logger);
   logLifecycle(merged, logger);
   const { frozenProfileIds } = passes[0].plan.absence;
@@ -1524,8 +1525,8 @@ interface RunHistory {
   parserRows: Map<string, Record<string, number>>;
   /** Newest listing size per source, for the provider-listing shrink guard. */
   recordCounts: Map<string, number>;
-  /** The run this one's price flags are compared with; same host only. */
-  priceFlagBaseline?: IModelDiscoveryRun;
+  /** What this run's price flags are compared with; same host only. */
+  priceFlags: PriceFlagHistory;
 }
 
 async function recentRunHistory(
@@ -1552,7 +1553,7 @@ async function recentRunHistory(
       if (typeof report.recordCount === 'number') recordCounts.set(report.name, report.recordCount);
     }
   }
-  return { lastOkAt, validators, parserRows, recordCounts, priceFlagBaseline: priceFlagBaseline(ordered, host) };
+  return { lastOkAt, validators, parserRows, recordCounts, priceFlags: priceFlagHistory(ordered, host) };
 }
 
 /**

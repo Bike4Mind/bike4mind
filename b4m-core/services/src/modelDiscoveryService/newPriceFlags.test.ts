@@ -1,6 +1,6 @@
 import type { IModelDiscoveryRun } from '@bike4mind/common';
 import { describe, expect, it } from 'vitest';
-import { newPriceFlags, priceFlagBaseline } from './newPriceFlags';
+import { newPriceFlags, priceFlagHistory } from './newPriceFlags';
 import type { PriceFlag } from './types';
 
 const flag = (overrides: Partial<PriceFlag> = {}): PriceFlag => ({
@@ -23,7 +23,7 @@ const run = (overrides: Partial<IModelDiscoveryRun> = {}): IModelDiscoveryRun =>
   ...overrides,
 });
 
-describe('priceFlagBaseline', () => {
+describe('priceFlagHistory', () => {
   it.each<[string, Partial<IModelDiscoveryRun>]>([
     ['another host', { host: 'selfhost' }],
     ['a partial run', { status: 'partial' }],
@@ -32,19 +32,42 @@ describe('priceFlagBaseline', () => {
     ['a run that skipped a fresh source', { skippedSources: [{ name: 'litellm', reason: 'recently-fetched' }] }],
   ])('passes over %s', (_label, unusable) => {
     const usable = run();
-    expect(priceFlagBaseline([run(unusable), usable], 'hosted')).toBe(usable);
-    expect(priceFlagBaseline([run(unusable)], 'hosted')).toBeUndefined();
+    const none = { pagelessSince: [], pagelessBefore: [] };
+    expect(priceFlagHistory([run(unusable), usable], 'hosted')).toEqual({ ...none, baseline: usable });
+    expect(priceFlagHistory([run(unusable)], 'hosted')).toEqual({ ...none, baseline: undefined });
   });
 
   it('takes the newest usable run, including one that flagged nothing or left a source unconfigured', () => {
     const newest = run({ priceFlags: [], skippedSources: [{ name: 'bedrock', reason: 'not-configured' }] });
-    expect(priceFlagBaseline([newest, run()], 'hosted')).toBe(newest);
+    expect(priceFlagHistory([newest, run()], 'hosted').baseline).toBe(newest);
+  });
+
+  it.each(['anthropic', 'openai'])('sets apart a run that lost the %s pricing page', name => {
+    const report = { name, ok: true, durationMs: 1 };
+    const since = run({ sources: [{ ...report, parserRows: { deprecations: 9 } }] });
+    const baseline = run({ sources: [{ ...report, parserRows: { pricing: 40 } }] });
+    const before = run({ sources: [report] });
+    expect(priceFlagHistory([since, baseline, before], 'hosted')).toEqual({
+      baseline,
+      pagelessSince: [since],
+      pagelessBefore: [before],
+    });
+    expect(priceFlagHistory([since], 'hosted')).toEqual({ pagelessSince: [since], pagelessBefore: [] });
+  });
+
+  it('expects no pricing page from a provider that has none', () => {
+    const plain = run({ sources: [{ name: 'gemini', ok: true, durationMs: 1 }] });
+    expect(priceFlagHistory([plain], 'hosted').baseline).toBe(plain);
   });
 });
 
+/** What a run with every source counts against `baseline`. */
+const newAgainst = (flags: PriceFlag[], baseline: IModelDiscoveryRun | undefined) =>
+  newPriceFlags(flags, { status: 'ok' }, { baseline, pagelessSince: [], pagelessBefore: [] });
+
 describe('newPriceFlags', () => {
   it('counts every flag when there is no baseline', () => {
-    expect(newPriceFlags([flag()], undefined)).toEqual([flag()]);
+    expect(newAgainst([flag()], undefined)).toEqual([flag()]);
   });
 
   it.each<[string, Partial<PriceFlag>]>([
@@ -53,7 +76,7 @@ describe('newPriceFlags', () => {
     ['proposed input price', { proposed: { inputPerMTok: 3, outputPerMTok: 8 } }],
     ['proposed output price', { proposed: { inputPerMTok: 2, outputPerMTok: 9 } }],
   ])('counts a different %s as new', (_label, change) => {
-    expect(newPriceFlags([flag(), flag(change)], run())).toEqual([flag(change)]);
+    expect(newAgainst([flag(), flag(change)], run())).toEqual([flag(change)]);
   });
 
   it('does not count a flag that only restates the same proposal', () => {
@@ -62,7 +85,7 @@ describe('newPriceFlags', () => {
       sources: ['litellm'],
       current: { inputPerMTok: 1, outputPerMTok: 1 },
     });
-    expect(newPriceFlags([restated], run())).toEqual([]);
+    expect(newAgainst([restated], run())).toEqual([]);
   });
 
   describe('against a baseline whose stored list was cut', () => {
@@ -70,17 +93,17 @@ describe('newPriceFlags', () => {
 
     it('knows a model past the cap by the uncapped id list', () => {
       const unseen = flag({ modelId: 'never-flagged' });
-      expect(newPriceFlags([flag({ modelId: 'past-the-cap' }), unseen], cut)).toEqual([unseen]);
+      expect(newAgainst([flag({ modelId: 'past-the-cap' }), unseen], cut)).toEqual([unseen]);
     });
 
     it('still sees a stored flag change its price', () => {
       const moved = flag({ proposed: { inputPerMTok: 3, outputPerMTok: 8 } });
-      expect(newPriceFlags([moved], cut)).toEqual([moved]);
+      expect(newAgainst([moved], cut)).toEqual([moved]);
     });
   });
 
   it('ignores the id list of an uncut baseline, which also names operator overlaps', () => {
     const overlap = flag({ modelId: 'operator-model' });
-    expect(newPriceFlags([overlap], run({ changes: { flagged: ['gpt-6', 'operator-model'] } }))).toEqual([overlap]);
+    expect(newAgainst([overlap], run({ changes: { flagged: ['gpt-6', 'operator-model'] } }))).toEqual([overlap]);
   });
 });

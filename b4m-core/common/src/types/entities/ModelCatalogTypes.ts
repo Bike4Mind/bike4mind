@@ -822,7 +822,7 @@ export const DiscoveryPriceOverride = z.object({
 /**
  * A flat row that a trusted source's long-context ladder outruns: prompts past a
  * reachable bracket bill at the base rate. Applied, not refused, so it is kept
- * apart from the flags (and out of the PriceFlagged alarm); an operator fixes it
+ * apart from the flags (and out of the PriceFlagged count); an operator fixes it
  * by repricing the row as a ladder. Mirrors LongContextGap in the service types.
  */
 export const DiscoveryLongContextGap = z.object({

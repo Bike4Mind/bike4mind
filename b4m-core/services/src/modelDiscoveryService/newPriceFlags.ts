@@ -1,41 +1,105 @@
 import type { DiscoveryRunHost, IModelDiscoveryRun } from '@bike4mind/common';
 import type { PriceFlag } from './types';
 
+type RunCoverage = Pick<IModelDiscoveryRun, 'status' | 'skippedSources' | 'sources'>;
+
 /**
- * Whether a run's flags cover every source, so they can be compared with another run's.
- *
- * Status alone is not enough: a run that stood aside for recently fetched sources is 'ok' but
- * priced models from only what was left. A missing source both drops flags and changes the kind
- * of the ones that stay (two mirrors disagreeing becomes one mirror alone).
+ * Providers that read prices from a page of their own. They stay `ok` when only that page fails,
+ * and then report no `pricing` parser count.
  */
-export function isPriceFlagComparable(run: Pick<IModelDiscoveryRun, 'status' | 'skippedSources'>): boolean {
-  return run.status === 'ok' && !run.skippedSources?.some(skip => skip.reason === 'recently-fetched');
+const PRICING_PAGE_SOURCES: ReadonlySet<string> = new Set(['anthropic', 'openai']);
+
+/**
+ * How far a run's flags can be compared with another run's. A missing price source both drops
+ * flags and changes the kind and price of the ones that stay (two mirrors disagreeing becomes one
+ * mirror alone).
+ *
+ * - `none`: a source failed, or was skipped as recently fetched (which leaves the run 'ok').
+ * - `models`: only a provider's pricing page is missing. Which models are flagged still means
+ *   something; the kind and price do not.
+ * - `full`: every source answered.
+ */
+function flagCoverage(run: RunCoverage): 'full' | 'models' | 'none' {
+  if (run.status !== 'ok' || run.skippedSources?.some(skip => skip.reason === 'recently-fetched')) return 'none';
+  const lostPricingPage = run.sources?.some(
+    report => report.ok && PRICING_PAGE_SOURCES.has(report.name) && report.parserRows?.pricing === undefined
+  );
+  return lostPricingPage ? 'models' : 'full';
 }
 
-export function priceFlagBaseline(
+export interface PriceFlagHistory {
+  /** The newest run with full coverage. */
+  baseline?: IModelDiscoveryRun;
+  /** Runs since the baseline that lost a pricing page. */
+  pagelessSince: readonly IModelDiscoveryRun[];
+  /** The same, from before the baseline. */
+  pagelessBefore: readonly IModelDiscoveryRun[];
+}
+
+export function priceFlagHistory(
   runsNewestFirst: readonly IModelDiscoveryRun[],
   host: DiscoveryRunHost
-): IModelDiscoveryRun | undefined {
-  return runsNewestFirst.find(run => run.host === host && run.priceFlags !== undefined && isPriceFlagComparable(run));
+): PriceFlagHistory {
+  const runs = runsNewestFirst.filter(run => run.host === host && run.priceFlags !== undefined);
+  const baselineAt = runs.findIndex(run => flagCoverage(run) === 'full');
+  const split = baselineAt === -1 ? runs.length : baselineAt;
+  const pageless = (slice: readonly IModelDiscoveryRun[]) => slice.filter(run => flagCoverage(run) === 'models');
+  return {
+    baseline: runs[baselineAt],
+    pagelessSince: pageless(runs.slice(0, split)),
+    pagelessBefore: pageless(runs.slice(split)),
+  };
 }
+
+// Stored flags are capped but `changes.flagged` is not. It also names operator conflicts, so it is
+// read only past the cap.
+const isTruncated = (run: IModelDiscoveryRun): boolean => run.detailTotals?.priceFlags !== undefined;
+
+const flaggedModels = (runs: readonly IModelDiscoveryRun[]): Set<string> =>
+  new Set(
+    runs.flatMap(run => [
+      ...(run.priceFlags ?? []).map(flag => flag.modelId),
+      ...(isTruncated(run) ? (run.changes?.flagged ?? []) : []),
+    ])
+  );
 
 // A run raises at most one flag per model and kind (see aggregate in runModelDiscovery.ts).
 const flagKey = (flag: { modelId: string; kind: string }): string => `${flag.modelId} ${flag.kind}`;
 
 /**
- * The flags the baseline run did not raise at the same proposed price. With no baseline, all of them.
+ * The flags that earlier runs have not already counted. With no usable earlier run, all of them.
  *
- * A changed `current`, `sources` or `detail` is not new: it restates the same proposal.
+ * - A full run compares model, kind and proposed price with the baseline. A changed `current`,
+ *   `sources` or `detail` is not new: it restates the same proposal.
+ * - A run without a pricing page compares by model only. A price that changed on a flagged model
+ *   is left to the first full run, whose baseline still holds the old price.
+ * - An incomplete run counts nothing; the next full one compares against the same baseline.
  */
-export function newPriceFlags(flags: readonly PriceFlag[], baseline: IModelDiscoveryRun | undefined): PriceFlag[] {
-  const known = new Map((baseline?.priceFlags ?? []).map(flag => [flagKey(flag), flag.proposed] as const));
-  // Stored flags are capped but `changes.flagged` is not, so past the cap the model id is all there is to match on.
-  const truncated = baseline?.detailTotals?.priceFlags !== undefined;
-  const flaggedModels = new Set(truncated ? baseline?.changes?.flagged : []);
+export function newPriceFlags(flags: readonly PriceFlag[], run: RunCoverage, history: PriceFlagHistory): PriceFlag[] {
+  const { baseline, pagelessSince, pagelessBefore } = history;
+  const coverage = flagCoverage(run);
+  if (coverage === 'none') return [];
 
+  const inBaseline = flaggedModels(baseline ? [baseline] : []);
+  const inPagelessSince = flaggedModels(pagelessSince);
+  const inPagelessBefore = flaggedModels(pagelessBefore);
+
+  if (coverage === 'models') {
+    // pagelessBefore too, or a page that keeps failing would count the same models at every outage.
+    return flags.filter(
+      ({ modelId }) => !inBaseline.has(modelId) && !inPagelessSince.has(modelId) && !inPagelessBefore.has(modelId)
+    );
+  }
+
+  const known = new Map((baseline?.priceFlags ?? []).map(flag => [flagKey(flag), flag.proposed] as const));
+  const truncated = baseline !== undefined && isTruncated(baseline);
   return flags.filter(flag => {
     const before = known.get(flagKey(flag));
-    if (!before) return !flaggedModels.has(flag.modelId);
-    return before.inputPerMTok !== flag.proposed.inputPerMTok || before.outputPerMTok !== flag.proposed.outputPerMTok;
+    if (before) {
+      return before.inputPerMTok !== flag.proposed.inputPerMTok || before.outputPerMTok !== flag.proposed.outputPerMTok;
+    }
+    if (inBaseline.has(flag.modelId)) return !truncated;
+    // Counted by a pageless run since the baseline, unless that run left it out as seen in an earlier outage.
+    return !inPagelessSince.has(flag.modelId) || inPagelessBefore.has(flag.modelId);
   });
 }
