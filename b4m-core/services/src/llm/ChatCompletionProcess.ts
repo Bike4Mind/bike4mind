@@ -5833,6 +5833,9 @@ export class ChatCompletionProcess {
             const latestQuestCheck = await this.db.quests.findByIdWithStatus(questId);
             if (latestQuestCheck?.status === 'stopped' && !stopSignalSent) {
               logger.info(`Cancellation watcher detected stopped quest ${questId}`);
+              // The watcher only ever sees a quest somebody stopped, so an unstamped stop is attributed
+              // to the user. The cause is read back by REQUESTED_STOPS in settleAbortedReservation, where
+              // it decides whether a turn with no output settles or returns the whole hold.
               recordStop(latestQuestCheck.turnStop ?? turnStopNow('user_stop'));
               // If the quest is stopped, try to abort the underlying request
               if (this.abortControllers && this.abortControllers.has(questId)) {
