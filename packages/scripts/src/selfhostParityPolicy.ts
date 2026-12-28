@@ -101,6 +101,17 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'Hosted CloudWatch account census on monitored stages; no local notification destination is configured.',
     ['cloudwatch:PutMetricData', 'cloudwatch:namespace', 'import:@aws-sdk/client-cloudwatch']
   ),
+  hostedOnly(
+    'eventRule:infra/dlqAlarms.ts:RefusedRequestRecheckSchedule',
+    'deb538dea9bfd70c7616b6e30e88e0b335233725e598e4f9204a530bc3b2f852',
+    'Rechecks a CloudWatch alarm that exists only on hosted monitored stages.',
+    [
+      'cloudwatch:DescribeAlarms',
+      'cloudwatch:GetInsightRuleReport',
+      'lambda:ListEventSourceMappings',
+      'ssm:GetParameter',
+    ]
+  ),
   broker(
     'queue:infra/lakeDigestDeadLetter.ts:lakeDigestDlq',
     '46f4fac913862c8bd273c2dd057a0be87ce43ffaa7b65fe3d03bac411b998e56'
