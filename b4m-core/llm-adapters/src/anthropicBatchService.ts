@@ -2,7 +2,7 @@ import { Anthropic } from '@anthropic-ai/sdk';
 import type { MessageCreateParamsNonStreaming, MessageParam } from '@anthropic-ai/sdk/resources/messages';
 import type { MessageBatchResult } from '@anthropic-ai/sdk/resources/messages/batches';
 import { Logger } from '@bike4mind/observability';
-import { withRetry, isRetryableError } from '@bike4mind/common';
+import { withRetry, isRetryableError, isSdkRetriedConnectionError } from '@bike4mind/common';
 import { isTransportError } from './transportRetry';
 import { ANTHROPIC_API_VERSION_HEADERS } from './anthropicApiVersion';
 import type { AnthropicEffort } from './thinkingParams';
@@ -95,7 +95,7 @@ const RETRY_OPTS = (logger: Logger) => ({
   initialDelayMs: 500,
   maxDelayMs: 10000,
   jitterFactor: 0.25,
-  isRetryable: isRetryableError,
+  isRetryable: (err: Error) => isRetryableError(err) && !isSdkRetriedConnectionError(err),
   logger,
 });
 

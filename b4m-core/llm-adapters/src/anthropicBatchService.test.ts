@@ -98,6 +98,19 @@ describe('AnthropicBatchService', () => {
       expect('output_config' in without.params).toBe(false);
     });
 
+    it('does not re-run a connection failure the SDK already retried', async () => {
+      // The SDK 1.x shape: named APIConnectionError carrying the undici failure as its cause.
+      const connectionError = Object.assign(
+        new Error('Connection to api.anthropic.com failed: ECONNREFUSED', { cause: new TypeError('fetch failed') }),
+        { name: 'APIConnectionError' }
+      );
+      const create = vi.fn().mockRejectedValue(connectionError);
+      const svc = new AnthropicBatchService(fakeAnthropic({ create }));
+
+      await expect(svc.submitBatch(sampleRequests)).rejects.toBe(connectionError);
+      expect(create).toHaveBeenCalledTimes(1);
+    });
+
     it('throws on an empty request list', async () => {
       const svc = new AnthropicBatchService(fakeAnthropic({}));
       await expect(svc.submitBatch([])).rejects.toThrow(/no requests/);

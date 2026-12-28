@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   withRetry,
   isRetryableError,
-  isSdkExhaustedConnectionFailure,
+  isSdkRetriedConnectionError,
   calculateRetryDelay,
   getRetryAfterMs,
   isUserInitiatedAbort,
@@ -489,22 +489,22 @@ describe('retry', () => {
   });
 });
 
-describe('isSdkExhaustedConnectionFailure', () => {
-  it('matches the SDK 1.x pre-response connection failure', () => {
-    expect(
-      isSdkExhaustedConnectionFailure(sdkConnectionError('Connection to api.anthropic.com failed: ENOTFOUND'))
-    ).toBe(true);
+describe('isSdkRetriedConnectionError', () => {
+  it('matches SDK 1.x connection failures and dropped body reads', () => {
+    expect(isSdkRetriedConnectionError(sdkConnectionError('Connection to api.anthropic.com failed: ENOTFOUND'))).toBe(
+      true
+    );
+    expect(isSdkRetriedConnectionError(sdkConnectionError('Connection error.', new TypeError('terminated')))).toBe(
+      true
+    );
   });
 
-  it('does not match a dropped stream, a timeout or other errors', () => {
-    expect(isSdkExhaustedConnectionFailure(sdkConnectionError('Connection error.', new TypeError('terminated')))).toBe(
-      false
-    );
+  it('does not match a timeout or a plain error with the same wording', () => {
     expect(
-      isSdkExhaustedConnectionFailure(
-        sdkConnectionError('Connection to api.anthropic.com failed: x', undefined, 'APIConnectionTimeoutError')
+      isSdkRetriedConnectionError(
+        sdkConnectionError('Request to api.anthropic.com timed out', undefined, 'APIConnectionTimeoutError')
       )
     ).toBe(false);
-    expect(isSdkExhaustedConnectionFailure(new Error('Connection to api.anthropic.com failed: ENOTFOUND'))).toBe(false);
+    expect(isSdkRetriedConnectionError(new Error('Connection to api.anthropic.com failed: ENOTFOUND'))).toBe(false);
   });
 });

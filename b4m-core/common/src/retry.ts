@@ -63,12 +63,14 @@ export interface RetryResult<T> {
 }
 
 /**
- * Whether `error` is the Anthropic SDK (1.x) reporting that it could not connect at all
- * ("Connection to <host> failed: ..."). The SDK has already spent its own retries by the time it
- * throws this, so wrapping retries must not run them again; fallback to another model still applies.
+ * Whether `error` is an Anthropic SDK (1.x) connection failure on a request the SDK already retried
+ * itself: it retries both a failed connection ("Connection to <host> failed: ...") and a body that
+ * drops part-way through a non-streaming read. A `withRetry` wrapped around an SDK call must not
+ * run those retries again; fallback to another model still applies. A stream that drops while
+ * being iterated has the same shape, but no SDK call wrapper is around to see it.
  */
-export function isSdkExhaustedConnectionFailure(error: Error): boolean {
-  return error.name === 'APIConnectionError' && error.message.startsWith('Connection to ');
+export function isSdkRetriedConnectionError(error: Error): boolean {
+  return error.name === 'APIConnectionError';
 }
 
 /**
