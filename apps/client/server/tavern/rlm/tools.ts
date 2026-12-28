@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { ANTHROPIC_API_VERSION_HEADERS } from '@bike4mind/llm-adapters/anthropicApiVersion';
 import type { ReplToolMap, ReplSession } from '@bike4mind/agents';
 import type { PrincipalAuthHeaders } from './principalAuthHeaders';
 import { SUB_LLM_HTTP_TIMEOUT_MS, SUB_LLM_MAX_OUTPUT_TOKENS, TOOL_HTTP_TIMEOUT_MS } from './timeouts';
@@ -146,7 +147,11 @@ export function buildDataLakeTools(deps: DataLakeToolDeps): ReplToolMap {
   // estimate for a call that produced nothing, because the abort path cannot
   // tell "cut off mid-generation" from "cut off while idle between attempts".
   // The agent retries at its own level, where it can see the error and decide.
-  const anthropic = new Anthropic({ apiKey: deps.anthropicApiKey, maxRetries: 0 });
+  const anthropic = new Anthropic({
+    apiKey: deps.anthropicApiKey,
+    maxRetries: 0,
+    defaultHeaders: ANTHROPIC_API_VERSION_HEADERS,
+  });
   const baseUrl = deps.baseUrl.replace(/\/+$/, '');
   const headers = { ...deps.authHeaders, 'Content-Type': 'application/json' };
 

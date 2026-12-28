@@ -745,6 +745,7 @@ export * from './degenerateStreamGuard';
 export * from './dispatchModel';
 export * from './dispatchResolver';
 export * from './endUserId';
+export * from './anthropicApiVersion';
 export * from './mergeCatalog';
 export * from './openaiReasoning';
 export { matchesOpenAIResponseModel } from './openaiModelIdentity';

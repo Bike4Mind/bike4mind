@@ -8,6 +8,7 @@ export default defineConfig({
     'src/backend.ts',
     'src/modelSizing.ts',
     'src/endUserId.ts',
+    'src/anthropicApiVersion.ts',
     'src/modelDataProviders.ts',
     'src/resolveDeprecatedModel.ts',
     'src/PipelineTimer.ts',

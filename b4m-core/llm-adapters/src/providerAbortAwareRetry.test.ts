@@ -52,13 +52,16 @@ const sdkBackends = [
     make: () => new AnthropicBackend('test', logger()),
     model: ChatModels.CLAUDE_4_5_HAIKU,
     defaultRetries: 5,
+    // SDK 1.x unlinks the caller's signal from an attempt once its response arrives, so the
+    // finished 429 attempt stays un-aborted; in-flight aborts are covered in providerTransport.regression3.
+    abortsFinishedAttempt: false,
   },
 ];
 
 describe('completion SDKs with injected fake fetch', () => {
   it.each(sdkBackends)(
     '$name has no nested SDK retry after server throttling when opted in',
-    async ({ make, model }) => {
+    async ({ make, model, ...traits }) => {
       vi.useFakeTimers();
       const sent = Promise.withResolvers<void>();
       const request = vi.fn(async (_input: unknown, _init: RequestInit) => {
@@ -79,7 +82,9 @@ describe('completion SDKs with injected fake fetch', () => {
 
       controller.abort();
       await vi.advanceTimersByTimeAsync(1);
-      expect(request.mock.calls[0][1].signal?.aborted).toBe(true);
+      expect(request.mock.calls[0][1].signal?.aborted).toBe(
+        !('abortsFinishedAttempt' in traits) || traits.abortsFinishedAttempt
+      );
       expect(finished).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'AbortError' }));
       expect(callback).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(120_000);
