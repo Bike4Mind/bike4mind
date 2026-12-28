@@ -34,6 +34,7 @@ export interface RailAccountContext {
   customizeAttention?: string;
   onOpenCustomize: () => void;
   onOpenModels: () => void;
+  onOpenUpdates?: () => Promise<void>;
 }
 
 const ICONS: Record<Place, () => ReactNode> = {

@@ -1,4 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+const recordHandover = vi.hoisted(() => vi.fn(async (): Promise<unknown> => undefined));
+const trackHandover = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => recordHandover));
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  trackExploreListingHandover: trackHandover,
+}));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   outboundActionGate: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   assertOutboundActionAllowed: async () => undefined,
@@ -241,6 +246,15 @@ describe('DELETE /api/organizations/[id]/members (leave) - personal-lake shares 
     expect(refreshSeatEntitlements).toHaveBeenCalledTimes(1);
     expect(refreshSeatEntitlements).toHaveBeenCalledWith('member2');
     await expect(refreshSeatEntitlements.mock.results[0].value).resolves.toEqual({ committed: true });
+  });
+
+  it("logs the leaver's listed pages after the commit", async () => {
+    recordHandover.mockClear().mockImplementation(async () => ({ committed: txState.committed }));
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: 'org1' } });
+    Object.assign(req, { user: { id: 'member2', isAdmin: false }, ability: {} });
+    await mockRefs.deleteHandler!(req, res);
+    expect(trackHandover).toHaveBeenLastCalledWith('org1', 'member2', undefined);
+    await expect(recordHandover.mock.results[0].value).resolves.toEqual({ committed: true });
   });
 });
 

@@ -35,6 +35,7 @@ import { loopTool } from './loopTool';
 import { memoryDelete, memoryRead, memoryWrite } from './memoryTools';
 import { orchestratorLabelTool } from './orchestratorLabelTool';
 import { PRODUCTION_TOOLS } from './productionTools';
+import { SCENE_TOOLS } from './sceneTools';
 import { setSessionPullRequest } from './pullRequestTool';
 import { requestDirectory } from './requestDirectoryTool';
 import { APP_TOOLS } from './appTools';
@@ -181,6 +182,7 @@ const BY_NAME = new Map(
     ...SLACK_TOOLS,
     ...BOB_TOOLS,
     ...PRODUCTION_TOOLS,
+    ...SCENE_TOOLS,
   ].map(tool => [tool.schema.name, tool])
 );
 
@@ -321,6 +323,8 @@ export function toolsForRequest(options: {
    * agent executor re-adds them. Needs a signed-in session, like the generation tools.
    */
   production?: boolean;
+  /** The directed production has local clips and a linked project folder; see LocalProductionContext.scenes. */
+  scenes?: boolean;
 }): { toolSchema: ToolSchema }[] {
   if (options.studio) return studioTools(options);
   // Shared families first and per-session ones last, so a spawned worker's list is a prefix of
@@ -362,6 +366,7 @@ export function toolsForRequest(options: {
     ...(options.pullRequest ? [setSessionPullRequest] : []),
     ...(options.mcpServers && options.ask ? MCP_MANAGE_TOOLS : []),
     ...(options.production ? PRODUCTION_TOOLS : []),
+    ...(options.production && options.scenes ? SCENE_TOOLS : []),
   ];
   const schemaOf = (tool: ToolDefinition): ToolSchema =>
     tool === sessionSpawn && options.delegates

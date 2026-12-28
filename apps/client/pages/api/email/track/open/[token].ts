@@ -9,7 +9,7 @@ const handler = baseApi({ auth: false }).get(async (req, res) => {
 
   try {
     const attempt = await emailSendAttemptRepository.markOpened(token);
-    if (attempt) {
+    if (attempt && !attempt.testRequestedAt) {
       await emailJobRepository.incrementCounts(attempt.jobId, 'openedCount');
     }
   } catch (error) {

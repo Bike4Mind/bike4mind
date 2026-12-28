@@ -308,6 +308,7 @@ export function proxy(request: NextRequest) {
   // `/a/*` (no-sign-in share links) rewrites to the same serve handler and likewise
   // sets its own per-response CSP for the sandboxed bundle - the global app CSP would
   // weaken/break it, so exclude it here too.
+  // `/o/*` (an organization's public feed) sets its own script-free CSP.
   // `/embed/*` (public embeddable chat widget) rewrites to /api/embed/serve, which
   // sets its own CSP whose frame-ancestors comes from the embed key's allowedOrigins.
   // The global CSP would clobber that, and `X-Frame-Options: SAMEORIGIN` would block
@@ -320,6 +321,7 @@ export function proxy(request: NextRequest) {
     !pathname.startsWith('/p/') &&
     !pathname.startsWith('/uc/') &&
     !pathname.startsWith('/a/') &&
+    !pathname.startsWith('/o/') &&
     !pathname.startsWith('/embed/') &&
     !isEmailWebVersionPath(pathname)
   ) {

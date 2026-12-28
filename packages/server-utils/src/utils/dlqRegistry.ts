@@ -738,6 +738,18 @@ const DLQ_REGISTRY = [
     staleWhen: 'superseded-schedule',
   },
   {
+    label: 'tor-exit-refresh',
+    displayName: 'Tor Exit List Refresh',
+    application: 'Signup',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed Tor exit list refresh invocations for inspection.',
+    replayNote: 'No SQS replay destination; the next hourly run is the retry.',
+    owner: 'Accounts',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
     label: 'temporary-settings-sweep',
     displayName: 'Temporary Settings Sweep',
     application: 'Admin',

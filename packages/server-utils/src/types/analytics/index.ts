@@ -59,6 +59,8 @@ import {
   MfaEnrollmentEventPayload,
   DesktopEvents,
   DesktopEventPayload,
+  ExploreEvents,
+  ExploreEventPayload,
 } from '@bike4mind/common';
 import {
   AdminConfigAuditEvents,
@@ -102,6 +104,7 @@ const ANALYTICS_EVENT_FAMILIES = [
   FirstRunEvents,
   MfaEnrollmentEvents,
   DesktopEvents,
+  ExploreEvents,
   // Audit-log event families (registered so logAuditEvent -> logEvent does
   // not throw "Invalid counter event" inside withTransaction handlers).
   EmailAuditEvents,
@@ -158,4 +161,5 @@ export type AnalyticsEventPayloads =
   | CreditPurchaseEventPayload
   | FirstRunEventPayload
   | MfaEnrollmentEventPayload
-  | DesktopEventPayload;
+  | DesktopEventPayload
+  | ExploreEventPayload;

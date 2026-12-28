@@ -216,6 +216,32 @@ describe('DetectionCaseBriefSection', () => {
     render(<DetectionCaseBriefSection brief={brief} accounts={new Map()} now={NOW} />, { wrapper: TestWrapper });
     expect(screen.getByTestId(`detection-case-brief-account-${NAMED}`).textContent).toContain(NAMED);
   });
+
+  it("shows the case's usage above the reasons only when the brief carries it", () => {
+    const { unmount } = render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, {
+      wrapper: TestWrapper,
+    });
+    expect(screen.queryByTestId('detection-case-usage')).not.toBeInTheDocument();
+    unmount();
+
+    const usage = {
+      credits: 40,
+      accountsWithUsage: 1,
+      firstUsageAt: new Date(NOW - HOUR),
+      lastUsageAt: new Date(NOW - HOUR),
+      models: [{ model: 'model-a', credits: 40, events: 2 }],
+      otherCredits: 0,
+      partial: false,
+    };
+    render(<DetectionCaseBriefSection brief={{ ...brief, usage }} accounts={accounts} now={NOW} />, {
+      wrapper: TestWrapper,
+    });
+    const section = screen.getByTestId('detection-case-usage');
+    expect(section.compareDocumentPosition(screen.getByTestId('detection-case-brief-reasons'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(screen.getByTestId('detection-case-usage-model-model-a')).toHaveTextContent('40 credits, 2 events, 100%');
+  });
 });
 
 describe('DetectionCaseBriefSection: active accounts left out of the action', () => {

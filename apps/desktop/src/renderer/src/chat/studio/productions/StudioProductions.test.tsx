@@ -20,18 +20,20 @@ import { StudioProductions } from './StudioProductions';
 vi.mock('./DirectPanel', () => ({
   DirectPanel: ({
     sessionId,
+    starting,
     onRunningChange,
     onProductionChanged,
     onNewDirection,
     onClose,
   }: {
     sessionId: string;
+    starting?: boolean;
     onRunningChange: (running: boolean) => void;
     onProductionChanged: () => void;
     onNewDirection?: () => void;
     onClose: () => void;
   }) => (
-    <div data-testid="studio-production-direct-panel" data-session={sessionId}>
+    <div data-testid="studio-production-direct-panel" data-session={sessionId} data-starting={String(!!starting)}>
       <button data-testid="fake-direct-close" onClick={() => onClose()} />
       <button data-testid="fake-direct-new" onClick={() => onNewDirection?.()} />
       <button data-testid="fake-direct-run" onClick={() => onRunningChange(true)} />
@@ -261,6 +263,18 @@ describe('Direct on the production page', () => {
     expect(onDirected).toHaveBeenCalledWith('directed', 'Direct this production: A shoe ad');
     expect(find('studio-production-editor')).not.toBeNull();
     expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('directed');
+  });
+
+  it('tells the directed chat its first message is on its way until the send settles', async () => {
+    let settle: () => void = () => undefined;
+    const sent = new Promise<void>(resolve => (settle = resolve));
+    await mountDirected(fakeApi(), vi.fn().mockReturnValue(sent));
+    await act(async () => el('studio-production-direct-btn').click());
+    await act(async () => el('studio-production-direct-submit-btn').click());
+    await flush();
+    expect(el('studio-production-direct-panel').dataset.starting).toBe('true');
+    await act(async () => settle());
+    expect(el('studio-production-direct-panel').dataset.starting).toBe('false');
   });
 
   it('opens the directed session beside the editor with no dialog when one exists', async () => {

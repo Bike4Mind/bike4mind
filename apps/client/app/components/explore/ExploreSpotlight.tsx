@@ -9,11 +9,13 @@ import {
   ExplorePublisherAvatar,
   ExploreThumbnail,
   NEW_TAB_LINK,
-  quickLookClick,
+  pageOpenHandlers,
+  quickLookLinkHandlers,
   type OpenQuickLook,
 } from './ExploreCard';
 import { ReactionPills } from './ReactionBar';
 import { formatCompactCount, periodLabel, publisherName } from './exploreFormat';
+import type { TrackPageOpened } from './useExploreTracking';
 import { SPOTLIGHT_SIDE_BY_SIDE_QUERY as SIDE_BY_SIDE_QUERY } from './exploreLayout';
 
 const SPOTLIGHT_TAGS = 3;
@@ -23,11 +25,14 @@ export function ExploreSpotlight({
   item,
   period,
   onOpen,
+  onPageOpened,
 }: {
   item: ExploreItem;
   period: ExplorePeriod;
   onOpen?: OpenQuickLook;
+  onPageOpened?: TrackPageOpened;
 }) {
+  const trackOpened = () => onPageOpened?.(item, 'spotlight');
   const tags = item.tags.slice(0, SPOTLIGHT_TAGS);
   return (
     <Sheet
@@ -46,7 +51,7 @@ export function ExploreSpotlight({
         component="a"
         href={item.url}
         {...NEW_TAB_LINK}
-        onClick={quickLookClick(onOpen)}
+        {...quickLookLinkHandlers(onOpen, trackOpened)}
         aria-label={item.title}
         data-explore-id={item.publicId}
         data-testid="explore-spotlight-preview-link"
@@ -129,6 +134,7 @@ export function ExploreSpotlight({
             component="a"
             href={item.url}
             {...NEW_TAB_LINK}
+            {...pageOpenHandlers(trackOpened)}
             endDecorator={<OpenInNewIcon />}
             data-testid="explore-spotlight-open-btn"
             aria-label={`Open ${item.title}`}

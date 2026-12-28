@@ -167,7 +167,10 @@ export function registerUpdates(deps: UpdateDeps): RegisteredUpdates {
   }
 
   ipcMain.handle(IPC_CHANNELS.updateGetState, () => service.snapshot());
-  ipcMain.handle(IPC_CHANNELS.updateCheck, () => service.check());
+  ipcMain.handle(IPC_CHANNELS.updateCheck, async () => {
+    const result = await service.check();
+    return { result, state: service.snapshot() };
+  });
   ipcMain.handle(IPC_CHANNELS.updateDownload, () => service.download());
   ipcMain.handle(IPC_CHANNELS.updateDismiss, (_event, version: unknown) =>
     typeof version === 'string' ? service.dismiss(version) : undefined

@@ -1,3 +1,4 @@
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import { randomUUID } from 'node:crypto';
 import type { Types } from 'mongoose';
 import {
@@ -6,6 +7,7 @@ import {
   liveShareTokens,
   type PublishedArtifactShareToken,
 } from '@bike4mind/database';
+import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
 import { recordOfficialPostChange } from './officialPublication';
 import type { CitableSource, PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import { checkPublishQuota } from './checkPublishQuota';
@@ -78,6 +80,7 @@ export async function settlePublication(input: SettlePublicationInput) {
       visibility: PublishVisibility;
       organizationId?: string | null;
       shareTokens?: PublishedArtifactShareToken[];
+      listedInExplore?: boolean;
     } | null>();
 
   if (existing?.shareTokens?.length && liveShareTokens(existing).length > 0) await assertPublicationPublicLink(input);
@@ -131,7 +134,7 @@ export async function settlePublication(input: SettlePublicationInput) {
         organizationId: audience.organizationId,
         // Same de-arm as PATCH /artifacts/[id]: both listings only count while open-public, so leaving
         // it clears the flags rather than letting a later public re-publish silently re-arm them.
-        ...(visibility !== 'public' && { discoverable: false, listedInExplore: false }),
+        ...(visibility !== 'public' && { discoverable: false, ...UNLISTED_FROM_EXPLORE }),
         lastPublishedBy: ownerId,
         source,
         storageKeyPrefix: '',
@@ -159,6 +162,9 @@ export async function settlePublication(input: SettlePublicationInput) {
   }
 
   await recordOfficialPostChange(existing ? 'updated' : 'published', saved, ownerId);
+  if (existing?.listedInExplore && visibility !== 'public') {
+    await recordExploreListingChange({ publicId, change: 'removed', reason: 'not_public', userId: ownerId });
+  }
 
   // The serve route lets a CDN cache open-public pages under this publicId. A first publish has a
   // fresh publicId with nothing cached; a re-publish that was or is public must purge, or a

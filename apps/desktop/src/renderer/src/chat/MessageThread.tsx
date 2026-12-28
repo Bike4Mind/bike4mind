@@ -72,7 +72,7 @@ import { ChangeContextSizeLink } from './localContextLink';
 import { callsIn, roundsOf } from './replyRounds';
 import { skillChipColor, skillSourceLabel } from './skillMenu';
 import { useShowDollarCosts } from './costDisplay';
-import { describeReplyCost, formatCreditsSpent, type TurnProgress } from './statusLine';
+import { COMPACTING_LABEL, describeReplyCost, formatCreditsSpent, type TurnProgress } from './statusLine';
 import { describeReplyStats, FOOTER_STATS, footerSeparator, messageStats, statLabel } from './replyStats';
 import { useReplyStatsPrefs } from './replyStatsPrefs';
 import { railGroupId, ReplyStatsRail, turnGridSx, useRailDrawn } from './ReplyStatsRail';
@@ -920,8 +920,6 @@ function CollapsedTurn({
     </Box>
   );
 }
-
-const COMPACTING_LABEL = 'Compacting conversation - context limit reached';
 
 /**
  * Where the turn line will appear once the reply starts, so the wait before it has a clock too.

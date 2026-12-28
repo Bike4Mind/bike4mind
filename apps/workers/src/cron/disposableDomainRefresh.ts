@@ -13,6 +13,7 @@ import { Config } from '@bike4mind/server-utils/utils/config';
 import { emitMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { Logger } from '@bike4mind/observability';
+import { rejectSnapshot } from './snapshotGuard';
 
 /**
  * Upstream lists, fetched at runtime into our DB; nothing is redistributed. The tier each source
@@ -34,8 +35,6 @@ export const DISPOSABLE_LIST_SOURCES: Record<DisposableListSource, string> = {
 const JSON_ARRAY_SOURCES: ReadonlySet<DisposableListSource> = new Set(['tompec']);
 
 const FETCH_TIMEOUT_MS = 30_000;
-/** A snapshot smaller than this share of the last good count is treated as truncated. */
-const MIN_SNAPSHOT_SHARE = 0.5;
 
 /** Listed domains, lowercased as published. Drops comments, bare public suffixes, mailbox providers and relays. */
 export function parseDisposableList(text: string): Set<string> {
@@ -59,14 +58,6 @@ function filterDomains(entries: Iterable<string>): Set<string> {
     domains.add(domain);
   }
   return domains;
-}
-
-/** Why a snapshot must not replace the stored entries, or null when it is safe to apply. */
-export function rejectSnapshot(size: number, previousCount: number | undefined): string | null {
-  if (size === 0) return 'Empty snapshot';
-  if (previousCount && size < previousCount * MIN_SNAPSHOT_SHARE)
-    return `Snapshot of ${size} is under half the previous ${previousCount}`;
-  return null;
 }
 
 async function refreshSource(source: DisposableListSource, previousCount: number | undefined, runAt: Date) {

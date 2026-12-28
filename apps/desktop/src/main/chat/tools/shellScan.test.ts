@@ -114,6 +114,31 @@ describe('scanShell', () => {
       expect((await scan('head ${HOME}/.ssh/config')).directories).toEqual([ssh]);
     });
 
+    it.each([
+      ['a file operand', 'grep KEY /etc/hosts'],
+      ['egrep', 'egrep KEY /etc/hosts'],
+      ['a file after -e', 'grep -e KEY /etc/hosts'],
+      ['a file after an option value', 'grep -A 2 KEY /etc/hosts'],
+      ['a file after --', 'grep -- KEY /etc/hosts'],
+      ['a pattern file', 'grep -f /etc/hosts x.txt'],
+      ['a glued pattern file', 'grep -if/etc/hosts x.txt'],
+      ['a --file= pattern file', 'grep --file=/etc/hosts x.txt'],
+      ['a recursive search', 'grep -rn KEY /etc'],
+    ])('reads a grep %s as a folder read: %s', async (_shape, command) => {
+      expect((await scan(command)).directories).toEqual(['/etc']);
+    });
+
+    it.each([
+      'grep KEY sub/a ./b',
+      'grep -n KEY /tmp/build.log',
+      'grep -e /etc/hosts sub/a',
+      'grep --regexp=/etc/hosts sub/a',
+      'echo x | grep /etc/hosts',
+      'echo x | grep -A 2 /etc/hosts -',
+    ])('does not read a grep pattern or a file inside the project as outside: %s', async command => {
+      expect((await scan(command)).directories).toEqual([]);
+    });
+
     it('allows the temp directories', async () => {
       expect((await scan(`cp a ${tmpdir()}/x && touch /tmp/y && mv a /private/tmp/z`)).directories).toEqual([]);
     });

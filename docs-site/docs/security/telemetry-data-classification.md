@@ -1,7 +1,7 @@
 ---
 title: Telemetry Data Classification
 description: What usage, attribution, analytics and operational data Bike4Mind collects, where it goes, and how to turn it off
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-28
 ---
 
 # Telemetry Data Classification
@@ -96,7 +96,7 @@ Another Overwatch product can register a click-through to this app as a hop. The
 
 ## In-app activity log
 
-The web and desktop apps report in-app actions (for example integrations gallery views, searches and filters, and the desktop **Ambient glow** switch) to `POST /api/analytics/log-event`. Each action updates a per-user counter and writes an activity row with your user id, name, tags, level, organization and the action's metadata. Neither has an expiry. The apps send these actions regardless of the cookie consent decision. The web app sends nothing while an admin is impersonating a user. Platform admins and organization members who can manage members see per-member login, export and download counts; any member sees the organization's totals.
+The web and desktop apps report in-app actions (for example integrations gallery views, searches and filters, and the desktop **Ambient glow** switch) to `POST /api/analytics/log-event`. Each action updates a per-user counter and writes an activity row with your user id, name, tags, level, organization and the action's metadata. Neither has an expiry. The apps send these actions regardless of the cookie consent decision. The web app sends nothing while an admin is impersonating a user. For Explore, the web app records visits, Quick look opens and page opens with the tab and the page's public id, and searches with the number of results only, never the search text. The server records when a page is added to or removed from Explore, and why. Platform admins and organization members who can manage members see per-member login, export and download counts; any member sees the organization's totals.
 
 The integrations gallery trims, lowercases and caps search text at 64 characters before sending it, and sends no text for a query containing `@`. The desktop app sends the **Ambient glow** choice only while you are signed in to the hosted server.
 

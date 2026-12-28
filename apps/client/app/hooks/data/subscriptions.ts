@@ -120,9 +120,10 @@ export const useGetSubscriptionsByOwner = (
 export const useGetSubscriptions = (
   options: {
     enabled?: boolean;
+    retryOnMount?: boolean;
   } = {}
 ) => {
-  const { enabled = true } = options;
+  const { enabled = true, retryOnMount } = options;
 
   return useQuery({
     queryKey: ['subscriptions'],
@@ -131,6 +132,7 @@ export const useGetSubscriptions = (
       return response.data;
     },
     enabled,
+    retryOnMount,
   });
 };
 

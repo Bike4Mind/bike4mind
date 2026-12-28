@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SignupRiskAutoApprovalSchema } from '@bike4mind/common';
+import { SignupRiskAutoApprovalSchema, type IUserDocument } from '@bike4mind/common';
 
 const h = vi.hoisted(() => ({
   findById: vi.fn(),
@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   accountsForCard: vi.fn(),
   openDetections: vi.fn(),
   record: vi.fn(),
+  unlock: vi.fn(),
   settings: vi.fn(),
   inTransaction: false,
 }));
@@ -35,6 +36,8 @@ vi.mock('@bike4mind/database', () => ({
   shadowDetectionRepository: { countOpenForUser: h.openDetections },
   adminAuditLogRepository: {},
   adminSettingsRepository: {},
+  creditLotRepository: {},
+  creditTransactionRepository: {},
   withTransaction: async (fn: () => Promise<unknown>) => {
     h.inTransaction = true;
     try {
@@ -44,17 +47,24 @@ vi.mock('@bike4mind/database', () => ({
     }
   },
 }));
+vi.mock('../auth/signupProtection', () => ({ signupProtection: {} }));
+vi.mock('../utils/adminAudit', async importOriginal => ({
+  ...(await importOriginal<typeof import('../utils/adminAudit')>()),
+  loadCreditGrantPolicy: async () => ({}),
+}));
 vi.mock('@bike4mind/services', async importOriginal => {
   const actual = await importOriginal<typeof import('@bike4mind/services')>();
   return {
     ...actual,
     adminAuditService: { ...actual.adminAuditService, recordAdminAction: h.record },
+    userService: { ...actual.userService, unlockSignupGrant: h.unlock },
   };
 });
 
 import {
   autoApproveRiskReview,
   autoApproveRiskReviewAfterPayment,
+  heldGrantUnlocksAfterPayment,
   reopenSettledPaymentApproval,
   sweepRiskReviewAutoApprovals,
 } from './riskReviewAutoApproval';
@@ -81,6 +91,11 @@ const pendingUser = (overrides: Record<string, unknown> = {}) => ({
   },
   ...overrides,
 });
+
+const HELD_GRANT = {
+  signupGrantAssessment: { band: 'review', status: 'evaluated' },
+  signupGrant: { stage: 'signup', creditsReleased: 0, signupCredits: 100 },
+};
 
 const payment = (overrides: Record<string, unknown> = {}) => ({
   paymentIntentId: 'pi_1',
@@ -164,7 +179,7 @@ describe('autoApproveRiskReview: settled payment', () => {
 
     expect(h.attempts).toHaveBeenCalledExactlyOnceWith(USER_ID, {
       riskLevel: 'normal',
-      createdBefore: new Date(NOW.getTime() - DAY_MS),
+      succeededBefore: new Date(NOW.getTime() - DAY_MS),
       limit: 50,
     });
   });
@@ -206,16 +221,13 @@ describe('autoApproveRiskReview: settled payment', () => {
     expect(h.autoApprove).not.toHaveBeenCalled();
   });
 
-  it('leaves an account with a signup tranche held for review to the admin approve path, which pays it', async () => {
-    h.findById.mockResolvedValue(
-      pendingUser({
-        signupGrantAssessment: { band: 'review', status: 'evaluated' },
-        signupGrant: { stage: 'signup', creditsReleased: 0, signupCredits: 100 },
-      })
-    );
+  // Paying the held tranche runs against a real database in heldGrantPaymentRelease.e2e.test.ts (apps/client).
+  it('does not approve while another hold still withholds the tranche a settled payment would release', async () => {
+    h.findById.mockResolvedValue(pendingUser(HELD_GRANT));
 
     const result = await autoApproveRiskReview(USER_ID, { rules: RULES, trigger: 'stripe/webhook', now: NOW });
 
+    expect(h.unlock).toHaveBeenCalledExactlyOnceWith(USER_ID, 'settled_payment', expect.anything());
     expect(result).toEqual({ outcome: 'skipped', reason: 'grant_held' });
     expect(h.autoApprove).not.toHaveBeenCalled();
   });
@@ -275,6 +287,20 @@ describe('autoApproveRiskReview: quiet account', () => {
     expect(result.outcome).toBe('skipped');
   });
 
+  it('never releases a held signup tranche', async () => {
+    h.findById.mockResolvedValue(pendingUser(HELD_GRANT));
+
+    const result = await autoApproveRiskReview(USER_ID, {
+      rules: QUIET_ONLY,
+      trigger: 'cron/signupGrantHeldRelease',
+      now: NOW,
+    });
+
+    expect(result).toEqual({ outcome: 'skipped', reason: 'grant_held' });
+    expect(h.unlock).not.toHaveBeenCalled();
+    expect(h.autoApprove).not.toHaveBeenCalled();
+  });
+
   it('does not approve an account named in an open shadow detection', async () => {
     h.openDetections.mockResolvedValue(1);
 
@@ -329,8 +355,11 @@ describe('sweepRiskReviewAutoApprovals', () => {
 
     const result = await sweepRiskReviewAutoApprovals(logger, { maxUsers: 10, pageSize: 2, now: NOW });
 
-    expect(result).toEqual({ scanned: 2, approved: 1, failed: 1 });
-    expect(h.pendingIds.mock.calls).toEqual([[{ checkedBefore: NOW, limit: 2 }], [{ checkedBefore: NOW, limit: 2 }]]);
+    expect(result).toEqual({ scanned: 2, approved: 1, grantsReleased: 0, failed: 1 });
+    expect(h.pendingIds.mock.calls).toEqual([
+      [{ checkedBefore: NOW, limit: 2, heldGrants: true }],
+      [{ checkedBefore: NOW, limit: 2, heldGrants: true }],
+    ]);
     expect(h.markChecked).toHaveBeenCalledExactlyOnceWith([USER_ID, other], NOW);
   });
 
@@ -343,7 +372,7 @@ describe('sweepRiskReviewAutoApprovals', () => {
 
     const result = await sweepRiskReviewAutoApprovals(logger, { maxUsers: 5, pageSize: 2, now: NOW });
 
-    expect(result).toEqual({ scanned: 5, approved: 0, failed: 0 });
+    expect(result).toEqual({ scanned: 5, approved: 0, grantsReleased: 0, failed: 0 });
     expect(h.pendingIds.mock.calls.map(([options]) => options.limit)).toEqual([2, 2, 1]);
   });
 
@@ -352,7 +381,7 @@ describe('sweepRiskReviewAutoApprovals', () => {
 
     const result = await sweepRiskReviewAutoApprovals(logger, { maxUsers: 10, now: NOW });
 
-    expect(result).toEqual({ scanned: 0, approved: 0, failed: 0 });
+    expect(result).toEqual({ scanned: 0, approved: 0, grantsReleased: 0, failed: 0 });
     expect(h.pendingIds).not.toHaveBeenCalled();
   });
 
@@ -362,7 +391,7 @@ describe('sweepRiskReviewAutoApprovals', () => {
 
     const result = await sweepRiskReviewAutoApprovals(logger, { maxUsers: 10, now: NOW });
 
-    expect(result).toEqual({ scanned: 1, approved: 1, failed: 0 });
+    expect(result).toEqual({ scanned: 1, approved: 1, grantsReleased: 0, failed: 0 });
   });
 
   it('reads nothing when both rules are off', async () => {
@@ -370,8 +399,28 @@ describe('sweepRiskReviewAutoApprovals', () => {
 
     const result = await sweepRiskReviewAutoApprovals(logger, { maxUsers: 10, now: NOW });
 
-    expect(result).toEqual({ scanned: 0, approved: 0, failed: 0 });
+    expect(result).toEqual({ scanned: 0, approved: 0, grantsReleased: 0, failed: 0 });
     expect(h.pendingIds).not.toHaveBeenCalled();
+  });
+});
+
+describe('heldGrantUnlocksAfterPayment', () => {
+  const unlocks = (overrides: Record<string, unknown>, rules = RULES) =>
+    heldGrantUnlocksAfterPayment(pendingUser(overrides) as unknown as IUserDocument, rules);
+
+  it('holds for a held tranche while the settled-payment rule is on', () => {
+    expect(unlocks(HELD_GRANT)).toBe(true);
+    expect(unlocks(HELD_GRANT, QUIET_ONLY)).toBe(false);
+    expect(unlocks({})).toBe(false);
+  });
+
+  it.each([
+    ['suspended', { moderation: { status: 'suspended' } }],
+    ['refunded', { signupGrant: { ...HELD_GRANT.signupGrant, unlockForfeited: { cause: 'refund', at: NOW } } }],
+    ['blocked from grants', { signupGrant: { ...HELD_GRANT.signupGrant, blocked: { at: NOW } } }],
+    ['reopened by an admin', { riskReviewReopenedAt: NOW }],
+  ])('does not hold for an account %s', (_label, overrides) => {
+    expect(unlocks({ ...HELD_GRANT, ...overrides })).toBe(false);
   });
 });
 
