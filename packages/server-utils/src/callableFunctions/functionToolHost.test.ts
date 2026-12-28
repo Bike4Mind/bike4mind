@@ -43,6 +43,7 @@ vi.mock('../mcpConnections/customMcpAccess', () => ({
   evaluateConnectionPolicy: vi.fn(() => ({ allowed: true })),
 }));
 vi.mock('../mcpConnections/invokeRemoteMcp', () => ({ invokeRemoteMcp: vi.fn() }));
+vi.mock('../integrations/composio/composioConfig', () => ({ getComposioConfig: vi.fn(async () => null) }));
 vi.mock('@bike4mind/database/models/ai/McpConnectionModel', () => ({
   mcpConnectionRepository: {
     listForUser: vi.fn(async () => [

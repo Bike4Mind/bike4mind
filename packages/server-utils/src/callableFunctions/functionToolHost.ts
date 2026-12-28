@@ -14,6 +14,7 @@ import {
   type CustomMcpToolHost,
 } from '@bike4mind/services/llm';
 import { customMcpToolHost } from '../mcpConnections/customMcpToolHost';
+import { composioToolHost } from '../integrations/composio/composioToolHost';
 import { resolveCallableFunctionsEnabled } from './access';
 import { composeToolHosts } from './composeToolHosts';
 import {
@@ -173,9 +174,9 @@ export function createFunctionToolHost(
   };
 }
 
-/** What chat and agent runs inject as `customMcp`: functions first, then the person's connectors. */
+/** What chat and agent runs inject as `customMcp`: functions first, then the person's connectors, then Composio apps. */
 export const functionAndConnectorToolHost = (surface: FunctionToolSurface): CustomMcpToolHost =>
-  composeToolHosts(createFunctionToolHost(surface), customMcpToolHost);
+  composeToolHosts(createFunctionToolHost(surface), customMcpToolHost, composioToolHost);
 
 /** Whether the confirm route may still run this function's card: offered now, as listing would offer it. */
 export async function isFunctionToolStillOffered(userId: string, toolName: string): Promise<boolean> {

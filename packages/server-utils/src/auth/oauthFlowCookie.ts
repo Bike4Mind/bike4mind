@@ -43,6 +43,7 @@ export const NONCE_SLOT = {
   githubLakeConnect: 'github-lake-connect',
   slackAppInstall: 'slack-app-install',
   notionConnect: 'notion-connect',
+  composioConnect: 'composio-connect',
 } as const;
 
 // A slot suffixes the base cookie name; no slot keeps the base cookie unchanged.

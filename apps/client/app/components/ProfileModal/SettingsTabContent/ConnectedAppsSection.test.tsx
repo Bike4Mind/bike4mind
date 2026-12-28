@@ -48,6 +48,8 @@ vi.mock('@client/app/hooks/data/mcpServers', () => ({
   useUpdateNotionSettings: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
+vi.mock('./ComposioConnectedApps', () => ({ default: () => null }));
+
 import ConnectedAppsSection from './ConnectedAppsSection';
 
 const appTheme = extendTheme({ ...getThemeConfig() });

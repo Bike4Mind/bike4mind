@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { settingsMap, userReadableSettingKeys } from '../schemas/settings';
 import {
+  COMPOSIO_INTEGRATIONS,
   INTEGRATION_IDS,
   INTEGRATIONS,
   MODEL_PROVIDER_IDS,
   MODEL_PROVIDERS,
   MCP_PRESET_IDS,
   PLANNED_INTEGRATION_IDS,
+  getComposioIntegration,
   getMcpPresetHost,
   getMcpPresetUrl,
   isMcpPresetId,
@@ -111,5 +113,24 @@ describe('custom MCP connector presets', () => {
     }
     expect(isMcpPresetId(undefined)).toBe(false);
     expect(getMcpPresetHost(undefined)).toBeUndefined();
+  });
+});
+
+describe('Composio-backed entries', () => {
+  it('backs Gmail, HubSpot and Asana without changing their stage', () => {
+    expect(COMPOSIO_INTEGRATIONS.map(i => i.id).sort()).toEqual(['asana', 'gmail', 'hubspot']);
+    for (const entry of COMPOSIO_INTEGRATIONS) {
+      expect(entry.stage).toBe('planned');
+      expect(entry.composio.tools.length).toBeGreaterThan(0);
+      const prefix = `${entry.composio.toolkit.toUpperCase()}_`;
+      for (const tool of entry.composio.tools) expect(tool.startsWith(prefix)).toBe(true);
+    }
+  });
+
+  it('resolves only catalog ids that carry a toolkit', () => {
+    expect(getComposioIntegration('gmail')?.composio.toolkit).toBe('gmail');
+    expect(getComposioIntegration('github')).toBeUndefined();
+    expect(getComposioIntegration('__proto__')).toBeUndefined();
+    expect(getComposioIntegration(42)).toBeUndefined();
   });
 });
