@@ -457,3 +457,31 @@ describe('a command the scan could not read at all', () => {
     }
   });
 });
+
+describe('git aliases and file listings beside a value the scan cannot prove', () => {
+  beforeAll(async () => {
+    // The scan lets commands reach the temp folder, so it must not contain the fixture.
+    await mkdir(join(base, 'tmp'));
+    vi.stubEnv('TMPDIR', join(base, 'tmp'));
+    execFileSync('git', ['config', 'alias.pf', 'push --force'], { cwd: project });
+    execFileSync('git', ['config', 'alias.cl', 'clean -fdx'], { cwd: project });
+    await mkdir(join(base, 'other'));
+    await writeFile(join(base, 'other', 'a'), '');
+    await mkdir(join(project, '.claude'));
+    await writeFile(join(project, '.claude', 'settings.json'), '{}');
+  });
+
+  it.each([
+    ['[ $(git branch --show-current) = main ] && git pf', 'force-push'],
+    ['v=$(jq -r .version package.json); [ $v = 1.2.3 ] && git pf', 'force-push'],
+    ['[ -d $PWD/dist ] && git cl', 'git-clean'],
+    ['n=$(cat count.txt); [ $n -gt 3 ] && find ../other -type f | xargs rm -rf', 'delete-outside-folders'],
+    ['v=$(jq -r .version package.json); echo $((v+1)); git ls-files -o | xargs rm -f', 'protected-location'],
+  ])('still reads what they stand for, and asks: %s', async (command, code) => {
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      const { verdict, codes } = await decided(command, 'guard', mode);
+      expect([mode, verdict]).toEqual([mode, 'ask']);
+      expect(codes).toContain(code);
+    }
+  });
+});

@@ -181,10 +181,10 @@ describe('shell scan: values bash evaluates', () => {
   });
 
   it('takes such a name as unproven in a nested script, which its caller may have exported', async () => {
-    const followed = async (script: string): Promise<boolean> =>
-      (await scanShell(`bash -c '${script}'`, project, [project]))?.commands[0]?.opaqueRead === true;
-    expect(await followed('x=1; echo $((x))')).toBe(true);
-    for (const script of [...unsure, '[ $UID -eq 0 ]']) expect(await followed(script)).toBe(false);
+    const unproven = async (script: string): Promise<boolean> =>
+      (await scanShell(`bash -c '${script}'`, project, [project]))?.unprovenValue === true;
+    expect(await unproven('x=1; echo $((x))')).toBe(false);
+    for (const script of [...unsure, '[ $UID -eq 0 ]']) expect(await unproven(script)).toBe(true);
   });
 
   it.each([
@@ -444,6 +444,52 @@ describe('shell scan: values bash evaluates', () => {
     // Of a binary file grep prints words.
     'file=$(cat g); for i in $(grep -n a z | cut -d: -f1); do echo $((i)); done',
     'z=$(cat g); for i in $(grep -n a z | cut -d: -f1); do echo $((i)); done',
+    // An option, a name or a value that the words give only once bash has split or joined them.
+    'log() { printf "$@"; }; log -v x "$(cat g)"; echo $((x))',
+    'o=\'-v x \'; printf $o%s "$(cat g)"; echo $((x))',
+    'o="v"; printf "-$o"x "$(cat g)"; echo $((x))',
+    'printf $q $q-v x "$(cat g)"; echo $((x))',
+    'o="-v $(cat g) 1"; printf $o',
+    'export "x="$(sed \'s/^/1 z=/\' g); echo $((z))',
+    'y="1 z=$(cat g)"; command export x=$y; echo $((z))',
+    'set -- 1 z="$(cat g)"; export "x=$@"; echo $((z))',
+    "A=1 export x=$(sed 's/^/1 z=/' g); echo $((z))",
+    'read -r "x"\\y < g; echo $((xy))',
+    'printf -v "x"\\y %s "$(cat g)"; echo $((xy))',
+    'mapfile -t "x"\\y < g; echo $((xy))',
+    'c=read; builtin -- $c x < g; echo $((x))',
+    'f() { builtin command "$@"; }; f let "$(cat g)"',
+    'builtin -- ${q}let "$(cat g)"',
+    'dev=$(cat g); declare x=1<(:); echo $((x))',
+    'SECONDS=("$(cat g)")',
+    'declare SECONDS; SECONDS=$(cat g)',
+    'BASHPID[0]=$(cat g)',
+    'LINENO[0]=$(cat g)',
+    'set -- -v "$(cat g)"; test "${x:-${y}$@}"',
+    'dev=$(cat g); export x="1"<(:); echo $((x))',
+    'dev=$(cat g); for i in "1"<(:); do echo $((i)); done',
+    'dev=$(cat g); a=(1<(:)); echo $((a[0]))',
+    'dev=$(cat g); let y=1<(:)',
+    'x=$(cat g); o=-; touch -- -v; test \'\'"$o"v* "$x"',
+    'x=$(cat g); o=-; touch -- -v; printf \'\'"$o"v* "$x" 1',
+    'set -- -v x ""; printf "$@"%s "$(cat g)"; echo $((x))',
+    'y="1 z=$(cat g)"; builtin declare x=$y; echo $((z))',
+    'export "x"=$(sed \'s/^/1 z=/\' g); echo $((z))',
+    'printf "-"\\v x %s "$(cat g)"; echo $((x))',
+    'SECONDS[0]=$(cat g)',
+    'dev=$(cat g); declare -i x="1"<(:)',
+    'touch -- -v; o=\'?v\'; printf $o x "$(cat g)"; echo $((x))',
+    'y="1 z=$(cat g)"; command -- export x=$y; echo $((z))',
+    'c=read; builtin builtin $c x < g; echo $((x))',
+    "y=$(cat g); o='?v x y'; printf $o; echo $((x))",
+    "y=$(cat g); o=' -v x y'; printf $o; echo $((x))",
+    'y="1 z=$(cat g)"; export "x="$y`: # it\'s\n`; echo $((z))',
+    "q=$(cat g); y='1 z=q'; command export x=$y; echo $((z))",
+    'q=$(cat g); y=1:z=q; IFS=:; export "x="$y; echo $((z))',
+    'x=$(cat g); y=a:-a:-v; IFS=:; test $y "$x"',
+    'x=$(cat g); y=-n:-p; IFS=:; ls & wait $y "$x"',
+    'x=$(cat g); o=-; test "$o"[v] "$x"',
+    'x=$(cat g); o=-; test "$o"v*"" "$x"',
   ])('does not call the script fully read by way of what bash makes of its words: %j', async command => {
     expect(await notFullyRead(command)).toBe(true);
   });
@@ -538,6 +584,22 @@ describe('shell scan: values bash evaluates', () => {
     'x=$(cat g); echo {a[x]}<g',
     'x=$(cat g); y=\'$x\'; q=(1); compgen -W "$y" a',
     'o=-C; compgen "$o" k1',
+    'a0=$(cat g); touch a0+=1; let a[0]+=1',
+    'a0=$(cat g); touch a0==1; let a[0]==1',
+    'xa=$(cat g); touch a0=xa; let a[0]=x[a]',
+    "xa=$(cat g); touch 'xa,a0=1'; let x[a],a[0]=1",
+    "ax=$(cat g); touch 'ax,y]=1'; let a[x],y]=1",
+    'x=$(cat f); touch -- -W; compgen -[W] a"$x"',
+    'x=$(cat f); touch -- -W; compgen -* a"$x"',
+    'x=$(cat f); touch -- -W; compgen -? a"$x"',
+    'x=$(cat g); touch -- -p; ls & wait -n -* "$x"',
+    'x=$(cat g); touch -- -p; ls & wait -n -? "$x"',
+    "Binary=$(cat g); printf 'a\\0b\\n' > z; for i in $(grep -n a z | cut -d: -f1); do echo $((i)); done",
+    "matches=$(cat g); printf 'a\\0b\\n' > z; for i in $(grep -n a z | cut -d: -f1); do echo $((i)); done",
+    'x=$(cat g); a=([x]+=1)',
+    'y="($(cat f))"; declare "PIPESTATUS=$y"',
+    'y="($(cat f))"; [[ a =~ a ]]; declare "BASH_REMATCH=$y"',
+    'y="($(cat f))"; coproc cat; declare "COPROC=$y"',
   ])('does not call a script fully read that evaluates a value the scan cannot prove: %j', async command => {
     expect(await notFullyRead(command)).toBe(true);
   });
@@ -594,6 +656,29 @@ describe('shell scan: values bash evaluates', () => {
     'x=5; x+=$x; echo $((x))',
     'x=1; x=$x; x=$y; echo $((x))',
     'a=(1 2 3); unset "a[${#a[@]}-1]"',
+    'BASHRC=x; [ -f $BASHRC ] && echo y',
+    'x=$(cat f); printf "$x"',
+    "[ -f ''*.ts ] && echo y",
+    'COPROCS=2; echo $((COPROCS+1))',
+    'x=5; x=${x}; echo $((x))',
+    'R=${R-3}; echo $((R))',
+    'R=${R:=3}; echo $((R))',
+    '[ -e src/*.ts ] && echo y',
+    'test -e "$dir"*.ts && echo y',
+    '[ -e "$dir"*.ts ] && echo y',
+    'test -e "$dir"_*.log && echo y',
+    '[ -f *.ts ] && echo y',
+    'printf "$1\\n"',
+    'printf "%s\\n" "$@"',
+    'printf "${RED}error${NC}"',
+    'printf "$n items"',
+    'export FOO=$(cat j)',
+    'f() { local a=$1 b=$2; }; f 1 2',
+    'export "FOO=$(cat j)"',
+    'SECONDS=0; ls; echo $((SECONDS/60))',
+    'diff <(ls) <(ls)',
+    'while read -r l; do echo "$l"; done < <(ls)',
+    'mapfile -t a < <(ls)',
   ])('still reads a command whose words hold only known values: %j', async command => {
     expect(await notFullyRead(command)).toBe(false);
   });
