@@ -427,7 +427,9 @@ describe('OpenAI', () => {
     await runChat([() => (stopAt(60_000)(), new Response('{}'))], {
       reasoningEffort: 'medium',
       retryMode: 'single-attempt',
+      stream: false,
     });
+    expect(chatBodies).toHaveLength(1);
     expect(meter.unreportedTokens()).toBe(0);
   });
 

@@ -9067,9 +9067,9 @@ export class ChatCompletionProcess {
    * so a throwing adapter is billed like one that resolves on abort. Provider counts keep their cache
    * split, priced and recorded as the main settlement does. Tools that already ran (image, audio, ...)
    * bill their reserved charges (toolCreditsMap) as the main settlement does. A turn that delivered
-   * nothing goes through waiveTurn, like the main settlement. With nothing streamed and no tool charged,
-   * only a requested stop after the provider call started is settled; for any other, the caller's
-   * rollback refunds the whole hold, unreported thinking included.
+   * nothing goes through waiveTurn, like the main settlement. With no output streamed or reported and
+   * no tool charged, only a requested stop after the provider call started is settled; for any other,
+   * the caller's rollback refunds the whole hold, unreported thinking included.
    * Returns whether the hold was settled.
    */
   private async settleAbortedReservation(
