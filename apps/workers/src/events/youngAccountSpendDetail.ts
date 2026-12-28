@@ -20,6 +20,7 @@ export const LLM_SPEND_LOG_GROUPS_ENV = 'LLM_SPEND_LOG_GROUPS';
 
 export const TOP_ACCOUNT_LIMIT = 5;
 const MODELS_PER_ACCOUNT = 3;
+const HOUR_SECONDS = 3600;
 /** (account, model) pairs fetched; the top accounts are cut client-side after summing per account. */
 const RESULT_ROW_LIMIT = 500;
 /** Well inside the relay's 60-second timeout; a typical hour of lines answers in a few seconds. */
@@ -234,7 +235,7 @@ export interface SpenderLookupOptions {
   now?: () => number;
 }
 
-const spendLogGroups = (configured?: string[]) =>
+export const spendLogGroups = (configured?: string[]) =>
   (configured ?? (process.env[LLM_SPEND_LOG_GROUPS_ENV] ?? '').split(',')).map(name => name.trim()).filter(Boolean);
 
 /** The accounts behind an alarm's window, or a note saying why they could not be listed. Never throws. */
@@ -301,10 +302,12 @@ export function alarmSpendBreakdown(lookup: SpenderLookup, alarm: CloudWatchAlar
   const parsed = parseReason(alarm);
   const line = parsed.kind === 'threshold' ? Number(parsed.threshold) : NaN;
   const measured = measuredWindowUsd(alarm);
-  if (!(line > 0) || measured === undefined) return { unit: 'usd', line: 0, spenders: [], unseen: 0 };
+  const basis = alarm.Trigger?.Period === HOUR_SECONDS ? 'usd-hour' : 'usd-5min';
+  if (!(line > 0) || measured === undefined) return { unit: 'usd', basis, line: 0, spenders: [], unseen: 0 };
   const spenders = lookup.status === 'ok' ? lookup.spend.spenders : [];
   return {
     unit: 'usd',
+    basis,
     line,
     spenders: spenders.map(({ userId, usd }) => ({ userId, amount: usd })),
     unseen: Math.max(0, measured - totalUsd(spenders)),

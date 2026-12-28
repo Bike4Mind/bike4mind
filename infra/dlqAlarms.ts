@@ -144,7 +144,8 @@ if (isMonitoredStage && dlqAlarmHandlerDlq) {
     application: 'AlarmPipeline',
   };
   // A new caller reaching the refused-request threshold while another holds that alarm active causes
-  // no state change, so the relay rechecks an active alarm on this schedule.
+  // no state change, so the relay rechecks an active alarm on this schedule. The new-account spend
+  // alarms are rechecked on it too, for an account that keeps spending more while one stays active.
   const refusedRequestRecheck = new aws.cloudwatch.EventRule('RefusedRequestRecheckSchedule', {
     scheduleExpression: 'rate(5 minutes)',
   });
@@ -223,12 +224,15 @@ if (isMonitoredStage && dlqAlarmHandlerDlq) {
       permissions: [
         ...mentionArgs.permissions,
         { actions: ['cloudwatch:DescribeAlarms'], resources: ['*'] },
+        { actions: ['sqs:SendMessage'], resources: [dlqAlarmHandlerDlq.arn] },
         dlqTriagePermissions(),
         ...dlqTriageEvidencePermissions(),
         { actions: ['logs:StartQuery'], resources: spendLogGroupArns },
         { actions: ['logs:GetQueryResults', 'logs:StopQuery'], resources: ['*'] },
         { actions: ['cloudwatch:GetInsightRuleReport'], resources: refusedRequestRuleArns },
       ],
+      // The subscription and rule targets cover delivery only; this keeps a run that failed its retries.
+      transform: { function: { deadLetterConfig: { targetArn: dlqAlarmHandlerDlq.arn } } },
     },
     {
       transform: {
@@ -252,6 +256,14 @@ if (isMonitoredStage && dlqAlarmHandlerDlq) {
     input: JSON.stringify({ recheck: 'refused-request-burst' }),
     deadLetterConfig: { arn: dlqAlarmHandlerDlq.arn },
     // The next run makes the same check, so an old one is not worth delivering.
+    retryPolicy: { maximumEventAgeInSeconds: 300, maximumRetryAttempts: 1 },
+  });
+  new aws.cloudwatch.EventTarget('NewAccountSpendRecheckTarget', {
+    rule: refusedRequestRecheck.name,
+    arn: triageSubscription.apply(subscription => subscription.nodes.function.arn),
+    // Must match NewAccountSpendRecheckEvent in apps/workers/src/events/newAccountSpendRecheck.ts.
+    input: JSON.stringify({ recheck: 'new-account-spend' }),
+    deadLetterConfig: { arn: dlqAlarmHandlerDlq.arn },
     retryPolicy: { maximumEventAgeInSeconds: 300, maximumRetryAttempts: 1 },
   });
 

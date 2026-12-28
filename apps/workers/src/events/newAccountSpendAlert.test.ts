@@ -5,17 +5,24 @@ type Stored = { revision: number; event: Record<string, unknown> };
 
 const mocks = vi.hoisted(() => ({
   resource: {
-    App: { stage: 'production' },
+    App: { name: 'bike4mind', stage: 'production' },
     SLACK_ALARMS_WEBHOOK_URL: { value: 'https://hooks.example.com/alarms' },
     SLACK_ERROR_REPORTING_WEBHOOK_URL: { value: 'https://hooks.example.com/errors' },
   },
-  store: { current: null as Stored | null, down: false },
+  store: { current: null as Stored | null, down: false, readOnly: false },
   fetch: vi.fn(),
   runLogsInsightsQuery: vi.fn(),
   findYoungAccountSpend: vi.fn(),
+  describeAlarms: vi.fn(),
 }));
 
 vi.mock('sst', () => ({ Resource: mocks.resource }));
+vi.mock('@aws-sdk/client-cloudwatch', async importOriginal => ({
+  ...(await importOriginal<typeof import('@aws-sdk/client-cloudwatch')>()),
+  CloudWatchClient: class {
+    send = mocks.describeAlarms;
+  },
+}));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://example/%STAGE%' } }));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
@@ -31,7 +38,7 @@ vi.mock('@bike4mind/database', () => ({
       return structuredClone(mocks.store.current);
     },
     save: async (revision: number | null, event: Record<string, unknown>) => {
-      if (mocks.store.down) throw new Error('database unavailable');
+      if (mocks.store.down || mocks.store.readOnly) throw new Error('database unavailable');
       if ((mocks.store.current?.revision ?? null) !== revision) return false;
       mocks.store.current = { revision: (revision ?? 0) + 1, event: structuredClone(event) };
       return true;
@@ -135,6 +142,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', mocks.fetch);
   mocks.store.current = null;
   mocks.store.down = false;
+  mocks.store.readOnly = false;
+  mocks.describeAlarms.mockReset().mockResolvedValue({ MetricAlarms: [] });
   mocks.fetch.mockReset().mockResolvedValue({ ok: true, status: 200, statusText: 'OK' });
   mocks.runLogsInsightsQuery.mockReset().mockResolvedValue([]);
   mocks.findYoungAccountSpend.mockReset();
@@ -414,5 +423,268 @@ describe('when something cannot be read or delivered', () => {
     mocks.fetch.mockResolvedValueOnce({ ok: false, status: 500, statusText: 'Server Error' });
     await expect(runCreditCheck(at('10:00'), { a: 6000 })).rejects.toThrow('Slack webhook failed: 500');
     expect(await runCreditCheck(at('10:00'), { a: 6000 })).toMatchObject({ status: 'alerted' });
+  });
+});
+
+describe('repeat page for an account an alert already reported', () => {
+  type Spend = { userId: string; when: Date; usd: number };
+
+  /** Log lines that every lookup sums over its own window. */
+  const spendLog = (...lines: Spend[]) =>
+    mocks.runLogsInsightsQuery.mockImplementation(async ({ window }: { window: { start: Date; end: Date } }) => {
+      const totals = new Map<string, number>();
+      for (const { userId, when, usd } of lines) {
+        if (when > window.start && when <= window.end) totals.set(userId, (totals.get(userId) ?? 0) + usd);
+      }
+      return [...totals].map(([userId, usd]) => [
+        { field: 'userId', value: userId },
+        { field: 'model', value: 'model-a' },
+        { field: 'spend', value: String(usd) },
+        { field: 'calls', value: '4' },
+      ]);
+    });
+  const spend = (userId: string, clock: string, usd: number): Spend => ({ userId, when: at(clock), usd });
+
+  /** The scheduled recheck, with these alarms red. No SNS message arrives between two of them. */
+  const recheck = (when: Date, ...red: Alarm[]) => {
+    vi.setSystemTime(when);
+    mocks.describeAlarms.mockResolvedValue({
+      MetricAlarms: (Object.keys(ALARMS) as Alarm[]).map(alarm => ({
+        AlarmName: `bike4mind-production-${ALARMS[alarm].name}`,
+        StateValue: red.includes(alarm) ? 'ALARM' : 'OK',
+        Threshold: ALARMS[alarm].line,
+      })),
+    });
+    return relay({ recheck: 'new-account-spend' });
+  };
+  const alarm = (name: Alarm, clock: string, usd: number) => relay(change(name, 'ALARM', at(clock), usd));
+
+  it('pages at 5 times the reported hour while the alarm stays red, not just under it', async () => {
+    spendLog(spend('a', '09:50', 6), spend('a', '10:10', 23.9), spend('a', '10:20', 0.1));
+    await alarm('hourlyPage', '10:00', 6);
+    await recheck(at('10:15'), 'hourlyPage');
+    expect(posts()).toEqual(['page']);
+    await recheck(at('10:20'), 'hourlyPage');
+    expect(posts()).toEqual(['page', 'page']);
+    expect(lastPost()).toContain('*Repeat page*');
+    expect(lastPost()).toContain('`a` 6.00 USD then, 30.00 USD now, each over one hour');
+    expect(lastPost()).toContain('<!here>');
+  });
+
+  it('needs another 5 times after a repeat', async () => {
+    spendLog(spend('a', '09:50', 6), spend('a', '10:10', 26), spend('a', '10:30', 120), spend('a', '10:40', 10));
+    await alarm('hourlyPage', '10:00', 6);
+    await recheck(at('10:15'), 'hourlyPage');
+    await recheck(at('10:20'), 'hourlyPage');
+    await recheck(at('10:35'), 'hourlyPage');
+    expect(posts()).toEqual(['page', 'page']);
+    await recheck(at('10:40'), 'hourlyPage');
+    await recheck(at('10:45'), 'hourlyPage');
+    expect(posts()).toEqual(['page', 'page', 'page']);
+    expect(lastPost()).toContain('`a` 32.00 USD then, 162.00 USD now');
+  });
+
+  it('does not take the hour around a 5-minute burst for growth', async () => {
+    spendLog(spend('a', '09:30', 20), spend('a', '09:58', 3.5));
+    await alarm('burst', '10:00', 3.5);
+    await recheck(at('10:05'), 'burst', 'hourlyWarn');
+    await alarm('hourlyPage', '10:06', 23.5);
+    await recheck(at('10:10'), 'burst', 'hourlyPage', 'hourlyWarn');
+    expect(posts()).toEqual(['page']);
+  });
+
+  it('pages when the spending behind a burst goes on until the hour is 5 times what it was', async () => {
+    spendLog(...['09:58', '10:03', '10:08', '10:13', '10:18'].map(clock => spend('a', clock, 3.5)));
+    await alarm('burst', '10:00', 3.5);
+    await recheck(at('10:15'), 'burst', 'hourlyPage');
+    expect(posts()).toEqual(['page']);
+    await recheck(at('10:20'), 'burst', 'hourlyPage');
+    expect(posts()).toEqual(['page', 'page']);
+  });
+
+  it('compares a credit warning with the same hour in USD, never with its credits', async () => {
+    spendLog(spend('a', '09:50', 1.5), spend('a', '10:10', 5.9), spend('a', '10:20', 0.2));
+    await runCreditCheck(at('10:00'), { a: 6000 });
+    await recheck(at('10:15'), 'hourlyWarn');
+    expect(posts()).toEqual(['warn']);
+    await recheck(at('10:20'), 'hourlyWarn');
+    expect(posts()).toEqual(['warn', 'page']);
+    expect(lastPost()).toContain('`a` 1.50 USD then, 7.60 USD now');
+    // The credits of the same growth are not a second one.
+    await runCreditCheck(at('11:00'), { a: 31_000 });
+    expect(posts()).toEqual(['warn', 'page']);
+  });
+
+  it('pages, not warns, when only a warning came before and only the warning alarm is red', async () => {
+    spendLog(spend('a', '09:50', 2.1), spend('a', '10:10', 10));
+    await alarm('hourlyWarn', '10:00', 2.1);
+    await recheck(at('10:15'), 'hourlyWarn');
+    expect(posts()).toEqual(['warn', 'page']);
+    // The page line crossed by the same spending is part of that page.
+    await alarm('hourlyPage', '10:16', 12.1);
+    expect(posts()).toEqual(['warn', 'page']);
+    await clear('hourlyWarn', at('11:15'));
+    await clear('hourlyPage', at('11:15'));
+    expect(posts()).toEqual(['warn', 'page', 'resolved']);
+  });
+
+  it('pages from the credit check at 5 times the reported credits', async () => {
+    await runCreditCheck(at('10:00'), { a: 6000 });
+    await runCreditCheck(at('11:00'), { a: 29_999 });
+    expect(posts()).toEqual(['warn']);
+    expect(await runCreditCheck(at('12:00'), { a: 30_000 })).toMatchObject({ status: 'alerted' });
+    expect(posts()).toEqual(['warn', 'page']);
+    expect(lastPost()).toContain('`a` 6,000 credits then, 30,000 credits now');
+    expect(lastPost()).toContain('<!here>');
+    await runCreditCheck(at('12:00'), { a: 30_000 });
+    await runCreditCheck(at('13:00'), { a: 60_000 });
+    expect(posts()).toEqual(['warn', 'page']);
+  });
+
+  it('pages when a warning alarm turns red again at 5 times what it reported', async () => {
+    await breach('hourlyWarn', at('10:00'), { a: 2.1 });
+    await clear('hourlyWarn', at('10:50'));
+    await breach('hourlyWarn', at('11:05'), { a: 10.5 });
+    expect(posts()).toEqual(['warn', 'resolved', 'page']);
+    expect(lastPost()).toContain('`a` 2.10 USD then, 10.50 USD now, each over one hour');
+  });
+
+  it('ignores a small account until it reaches the page line by itself', async () => {
+    spendLog(spend('a', '09:50', 6), spend('b', '09:50', 0.02), spend('b', '10:10', 1), spend('b', '10:20', 4));
+    await alarm('hourlyPage', '10:00', 6.02);
+    await recheck(at('10:15'), 'hourlyPage');
+    expect(posts()).toEqual(['page']);
+    await recheck(at('10:20'), 'hourlyPage');
+    expect(posts()).toEqual(['page', 'page']);
+  });
+
+  it('still sees growth when the alarm has been red for longer than an event lasts', async () => {
+    spendLog(spend('a', '09:50', 6), spend('a', '15:58', 40));
+    await alarm('hourlyPage', '10:00', 6);
+    await recheck(at('16:00'), 'hourlyPage');
+    expect(posts()).toEqual(['page', 'page']);
+    // The page opened a new event, which covers the burst alarm for the same spending.
+    await alarm('burst', '16:01', 40);
+    expect(posts()).toEqual(['page', 'page']);
+  });
+
+  it('does nothing while no alarm is red, or for an event that is over', async () => {
+    spendLog(spend('a', '09:50', 6), spend('a', '10:10', 60), spend('a', '15:50', 60));
+    await alarm('hourlyPage', '10:00', 6);
+    await recheck(at('10:15'));
+    await clear('hourlyPage', at('11:15'));
+    await recheck(at('16:00'), 'hourlyPage');
+    expect(posts()).toEqual(['page', 'resolved']);
+  });
+
+  it('posts one page for two checks at once', async () => {
+    spendLog(spend('a', '09:50', 6), spend('a', '10:10', 60));
+    await alarm('hourlyPage', '10:00', 6);
+    await Promise.all([recheck(at('10:15'), 'hourlyPage'), recheck(at('10:15'), 'hourlyPage')]);
+    await recheck(at('10:20'), 'hourlyPage');
+    expect(posts()).toEqual(['page', 'page']);
+  });
+
+  it('posts one page when a recheck and an alarm see the same growth at once', async () => {
+    spendLog(spend('a', '09:50', 2.1), spend('a', '10:10', 20));
+    await alarm('hourlyWarn', '10:00', 2.1);
+    const page = change('hourlyPage', 'ALARM', at('10:15'), 22.1);
+    const [, relayed] = await Promise.allSettled([recheck(at('10:15'), 'hourlyWarn', 'hourlyPage'), relay(page)]);
+    if (relayed.status === 'rejected') await relay(page);
+    await recheck(at('10:20'), 'hourlyWarn', 'hourlyPage');
+    expect(posts()).toEqual(['warn', 'page']);
+  });
+
+  it.each(['down', 'readOnly'] as const)(
+    'fails without posting while the state is %s, then pages once',
+    async outage => {
+      spendLog(spend('a', '09:50', 6), spend('a', '10:10', 60));
+      await alarm('hourlyPage', '10:00', 6);
+      mocks.store[outage] = true;
+      for (const clock of ['10:15', '10:20', '10:25']) {
+        await expect(recheck(at(clock), 'hourlyPage')).rejects.toThrow('database unavailable');
+      }
+      expect(posts()).toEqual(['page']);
+      mocks.store[outage] = false;
+      await recheck(at('10:30'), 'hourlyPage');
+      await recheck(at('10:35'), 'hourlyPage');
+      expect(posts()).toEqual(['page', 'page']);
+    }
+  );
+
+  it('pages on the retry after a repeat failed to post', async () => {
+    spendLog(spend('a', '09:50', 6), spend('a', '10:10', 60));
+    await alarm('hourlyPage', '10:00', 6);
+    mocks.fetch.mockResolvedValueOnce({ ok: false, status: 500, statusText: 'Server Error' });
+    await expect(recheck(at('10:15'), 'hourlyPage')).rejects.toThrow('Slack webhook failed: 500');
+    await recheck(at('10:16'), 'hourlyPage');
+    await recheck(at('10:20'), 'hourlyPage');
+    expect(posts()).toEqual(['page', 'page', 'page']);
+  });
+
+  it('compares a burst with the last 5-minute report, not with a bigger hourly one', async () => {
+    await breach('hourlyWarn', at('10:00'), { a: 4.9 });
+    await breach('burst', at('10:05'), { a: 3 });
+    await clear('burst', at('10:12'));
+    await breach('burst', at('10:20'), { a: 14.9 });
+    expect(posts()).toEqual(['warn', 'page']);
+    await clear('burst', at('10:27'));
+    await breach('burst', at('10:35'), { a: 15 });
+    expect(posts()).toEqual(['warn', 'page', 'page']);
+    expect(lastPost()).toContain('`a` 3.00 USD then, 15.00 USD now, each over 5 minutes');
+  });
+
+  it('compares credits with the credits of the hour a later USD alert reported', async () => {
+    await runCreditCheck(at('10:00'), { a: 6000 });
+    await breach('hourlyPage', at('10:10'), { a: 6 });
+    await clear('hourlyPage', at('10:50'));
+    const summaryOf = (credits: number) => ({
+      totalCredits: credits,
+      accountCount: 1,
+      topSpenders: [{ userId: 'a', creditsSpent: credits, accountCreatedAt: at('00:00', 9), email: null }],
+    });
+    const check = async (clock: string, credits: number) => {
+      vi.setSystemTime(at(clock));
+      mocks.findYoungAccountSpend.mockImplementation(async (_start: Date, end: Date) =>
+        summaryOf(end.getTime() === at('10:10').getTime() ? 7000 : credits)
+      );
+      await creditCheck({ time: at(clock).toISOString() });
+    };
+    await check('11:00', 34_999);
+    expect(posts()).toEqual(['warn', 'page']);
+    await check('12:00', 35_000);
+    expect(posts()).toEqual(['warn', 'page', 'page']);
+    expect(lastPost()).toContain('`a` 7,000 credits then, 35,000 credits now');
+  });
+
+  it('posts one page when the recheck finishes while an alarm still looks up the same growth', async () => {
+    const lines = [spend('a', '09:50', 6), spend('b', '09:50', 0.02), spend('b', '10:10', 6)];
+    spendLog(...lines);
+    await alarm('hourlyPage', '10:00', 6.02);
+    await clear('hourlyPage', at('10:05'));
+    const summed = mocks.runLogsInsightsQuery.getMockImplementation()!;
+    let finishLookup = () => {};
+    const held = new Promise<void>(resolve => (finishLookup = resolve));
+    mocks.runLogsInsightsQuery.mockImplementationOnce(async query => {
+      await held;
+      return summed(query);
+    });
+    const relayed = alarm('hourlyPage', '10:15', 12.02);
+    await vi.waitFor(() => expect(mocks.store.current?.event.signals).toMatchObject({ hourlyPage: { state: 'red' } }));
+    await recheck(at('10:15'), 'hourlyPage');
+    expect(posts()).toEqual(['page', 'resolved', 'page']);
+    finishLookup();
+    await relayed;
+    expect(posts()).toEqual(['page', 'resolved', 'page']);
+  });
+
+  it('does not extend an event past its limit when the repeat failed to post', async () => {
+    spendLog(spend('a', '09:50', 6), spend('a', '15:58', 40));
+    await alarm('hourlyPage', '10:00', 6);
+    mocks.fetch.mockResolvedValueOnce({ ok: false, status: 500, statusText: 'Server Error' });
+    await expect(recheck(at('16:00'), 'hourlyPage')).rejects.toThrow('Slack webhook failed: 500');
+    await breach('burst', at('16:01'), { a: 4 });
+    expect(posts()).toEqual(['page', 'page', 'page']);
+    expect(lastPost()).not.toContain('*Repeat page*');
   });
 });
