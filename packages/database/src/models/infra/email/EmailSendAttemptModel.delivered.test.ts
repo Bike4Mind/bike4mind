@@ -113,8 +113,8 @@ describe('EmailSendAttemptRepository.firstRealDeliveryAt', () => {
     await attempt(EmailSendStatus.SENT, { jobId: 'job-2', createdAt: day(5) });
     await expect(repo.firstRealDeliveryAt('job-1')).resolves.toBeNull();
 
-    await attempt(EmailSendStatus.OPENED, { createdAt: day(8) });
-    await attempt(EmailSendStatus.BOUNCED, { createdAt: day(7) });
+    await attempt(EmailSendStatus.BOUNCED, { createdAt: day(8) });
+    await attempt(EmailSendStatus.OPENED, { createdAt: day(7) });
     await expect(repo.firstRealDeliveryAt('job-1')).resolves.toEqual(day(7));
   });
 });
