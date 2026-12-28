@@ -375,6 +375,24 @@ const PHRASES: Record<string, ToolPhrases> = {
     many: n => `Started ${n} videos`,
     active: 'Starting a video...',
   },
+  studio_project: {
+    didAlone: 'Studied the project',
+    toAlone: 'study the project',
+    many: n => `Studied the project ${n} times`,
+    active: 'Studying the project...',
+  },
+  studio_look: {
+    didAlone: 'Looked at project art',
+    toAlone: 'look at project art',
+    many: n => `Looked at project art ${n} times`,
+    active: 'Looking at project art...',
+  },
+  studio_scene: {
+    didAlone: 'Wrote a scene',
+    toAlone: 'write a scene',
+    many: n => `Wrote ${n} scenes`,
+    active: 'Writing a scene...',
+  },
   production_storyboard: {
     didAlone: 'Wrote the storyboard',
     toAlone: 'write the storyboard',

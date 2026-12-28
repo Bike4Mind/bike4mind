@@ -633,10 +633,10 @@ interface ListedEntry {
 }
 
 /** The folder's files, read only through the skip rules and only from inside the folder. */
-class FolderReader {
+export class FolderReader {
   private constructor(
     readonly root: string,
-    private readonly ignored: (relativePath: string) => boolean
+    readonly ignored: (relativePath: string) => boolean
   ) {}
 
   static async open(folder: string): Promise<FolderReader> {
