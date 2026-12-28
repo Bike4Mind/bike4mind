@@ -514,13 +514,13 @@ describe('DirectButton', () => {
     const found = { colors: ['#0B6BCB'], logoName: 'logo.png', screenNames: ['editor.png'] };
 
     it('names the colours, logo and screens without an import', async () => {
-      const text = await localUse({ modes: { images: 'local', clips: 'local' } }, found);
+      const text = await localUse({ modes: { images: 'local' } }, found);
       expect(text).toContain('colors, logo (logo.png), product screens (editor.png)');
       expect(text).not.toContain('No app screenshots');
     });
 
     it('says plainly when nothing usable was found', async () => {
-      const text = await localUse({ modes: { images: 'local', clips: 'local' } }, {});
+      const text = await localUse({ modes: { images: 'local' } }, {});
       expect(text).toContain('Nothing usable for local clips was found');
       expect(text).toContain('No app screenshots were found');
     });
@@ -529,6 +529,25 @@ describe('DirectButton', () => {
       const text = await localUse({ modes: { clips: 'local' } }, found);
       expect(text).toContain('colors, logo (logo.png)');
       expect(text).not.toContain('screens');
+    });
+
+    it('says local clips are written from the folder and what is sent to which model', async () => {
+      const director = { model: 'Claude Opus 5', local: false, holdCredits: 100, sceneCredits: 50 };
+      const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director };
+      const text = await localUse({ pricing, modes: { images: 'local', clips: 'local' } }, found);
+      expect(text).toContain('writes each shot as its own scene');
+      expect(text).toContain('plain template');
+      const sent = byTestId('studio-production-direct-folder-sent')?.textContent;
+      expect(sent).toContain('excerpts it reads');
+      expect(sent).toContain('contact sheets');
+      expect(sent).toContain('sent to Claude Opus 5 through Bike4Mind');
+      expect(byTestId('studio-production-direct-director-cost')?.textContent).toContain('adds roughly 200 credits');
+      expect(document.body.textContent).not.toMatch(/nothing is (sent|uploaded)/i);
+    });
+
+    it('says a summary is sent when no scenes are written', async () => {
+      await localUse({}, found);
+      expect(byTestId('studio-production-direct-folder-sent')?.textContent).toContain('short summary');
     });
 
     it('is absent when every step is on the cloud', async () => {
