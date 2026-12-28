@@ -46,6 +46,7 @@ import {
   planChatImageGeneration,
   type ChatImageJobPlan,
 } from '@server/generations/chatImageJobRequest';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import {
   broadcastChatImageQuest,
   maybeSummarizeAfterChatImage,
@@ -233,6 +234,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       });
       if (!result.ok) {
         if (!retried) await questRepository.delete(quest.id);
+        if (result.code === 'daily_limit_reached') throw dailyLimitError(result);
         return res.status(result.status).json(imageJobRefusalBody(result));
       }
 

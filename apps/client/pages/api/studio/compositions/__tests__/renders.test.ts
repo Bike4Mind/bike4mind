@@ -183,6 +183,20 @@ describe('/api/studio/compositions/[id]/renders', () => {
       await expect(input.getEntitlements()).resolves.toEqual(['plan:paid']);
     });
 
+    it('throws the free-tier daily cap as a 429 that carries Retry-After', async () => {
+      mocks.createRenderJobs.mockResolvedValue({
+        ok: false,
+        status: 429,
+        code: 'daily_limit_reached',
+        message: 'limit',
+        retryAfterSeconds: 60,
+      });
+      await expect(call({ method: 'POST', body: { outputIds: ['out-wide'] } })).rejects.toMatchObject({
+        statusCode: 429,
+        additionalInfo: { errorCode: 'daily_free_limit_reached', retryAfter: 60 },
+      });
+    });
+
     describe('payer', () => {
       const startedWith = async (organizationId: string | null): Promise<unknown> => {
         mocks.createRenderJobs.mockResolvedValue({ ok: true, groupId: 'c'.repeat(24), jobs: [] });

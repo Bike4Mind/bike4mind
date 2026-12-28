@@ -76588,6 +76588,78 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: \"daily_free_limit_reached\"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Deprecation": {
+                "description": "RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Sunset": {
+                "description": "RFC 8594: the first day this endpoint may stop being served. Always `Wed, 17 Feb 2027 00:00:00 GMT` on this endpoint.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Link": {
+                "description": "RFC 8288: the replacement endpoint (`rel=\"successor-version\"`). Always `</api/v1/image-jobs>; rel=\"successor-version\"` on this endpoint.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "x-required-scopes": [
@@ -77100,6 +77172,78 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: \"daily_free_limit_reached\"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Deprecation": {
+                "description": "RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Sunset": {
+                "description": "RFC 8594: the first day this endpoint may stop being served. Always `Wed, 17 Feb 2027 00:00:00 GMT` on this endpoint.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Link": {
+                "description": "RFC 8288: the replacement endpoint (`rel=\"successor-version\"`). Always `</api/v1/image-jobs>; rel=\"successor-version\"` on this endpoint.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "x-required-scopes": [
@@ -77518,7 +77662,7 @@
             }
           },
           "429": {
-            "description": "Per-user rate limit exceeded.",
+            "description": "Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: \"daily_free_limit_reached\"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full.",
             "content": {
               "application/json": {
                 "schema": {
@@ -103943,7 +104087,7 @@
             }
           },
           "429": {
-            "description": "Per-user rate limit exceeded.",
+            "description": "Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: \"daily_free_limit_reached\"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full.",
             "content": {
               "application/json": {
                 "schema": {
@@ -106001,7 +106145,7 @@
             }
           },
           "429": {
-            "description": "Per-user rate limit exceeded.",
+            "description": "Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: \"daily_free_limit_reached\"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full.",
             "content": {
               "application/json": {
                 "schema": {

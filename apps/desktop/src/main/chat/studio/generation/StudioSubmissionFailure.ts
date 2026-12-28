@@ -1,4 +1,5 @@
 import {
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   IMAGE_JOB_API_ERROR_CODES,
   MUSIC_VALIDATION_ERROR_CODES,
   VIDEO_VALIDATION_ERROR_CODES,
@@ -32,6 +33,8 @@ export function studioSubmissionFailure(error: unknown, request: StudioGeneratio
   const { status, code } = failure;
   let refused = failure.requestNotStarted === true;
   if (code && status) {
+    // Checked before any job is created, on every kind.
+    refused ||= status === 429 && code === DAILY_FREE_LIMIT_REACHED_ERROR_CODE;
     if (request.kind === 'image') refused ||= imageRefusals[status]?.has(code) ?? false;
     if (request.kind === 'video')
       refused ||= (status === 422 && videoRefusals.has(code)) || (status === 404 && code === 'input_image_not_found');

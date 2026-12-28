@@ -235,6 +235,22 @@ describe('POST /api/image-jobs', () => {
     expect(mocks.nameNotebookAfterChatImage).not.toHaveBeenCalled();
   });
 
+  it('throws the free-tier daily cap as a 429 and removes the turn it had started', async () => {
+    mocks.createImageJobs.mockResolvedValue({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      message: 'limit',
+      retryAfterSeconds: 60,
+    });
+    await expect(call(generateBody())).rejects.toMatchObject({
+      statusCode: 429,
+      additionalInfo: { errorCode: 'daily_free_limit_reached', retryAfter: 60 },
+    });
+    expect(mocks.quests.delete).toHaveBeenCalledWith('quest-1');
+    expect(mocks.broadcastChatImageQuest).not.toHaveBeenCalled();
+  });
+
   it('clamps the requested count to what one request may start', async () => {
     await call(generateBody({ count: 40 }));
     expect(createInput().count).toBe(4);

@@ -23,6 +23,7 @@ import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { getCreateImageJobsDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import { limitInputFilesForKey } from '@bike4mind/server-utils/files/generateKeyInputs';
 import { listOwnGenerationJobs } from '@server/generations/listOwnGenerationJobs';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import { readIdempotencyKey } from '@server/generations/readIdempotencyKey';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveMediaBillingOrgId } from '@server/billing/resolveMediaBillingOrgId';
@@ -56,8 +57,8 @@ const toDomainRequest = (body: CreateImageJobBody): ImageJobRequest => {
 };
 
 type CreateRefusal = Extract<CreateImageJobsResult, { ok: false }>;
-// toHttpError answers the storage refusal itself; every other refusal carries an ImageJobApiErrorCode.
-type CodedRefusal = Exclude<CreateRefusal, { code: 'storage_quota_exceeded' }>;
+// toHttpError answers the storage and daily-cap refusals itself; every other refusal carries an ImageJobApiErrorCode.
+type CodedRefusal = Exclude<CreateRefusal, { code: 'storage_quota_exceeded' | 'daily_limit_reached' }>;
 
 const toErrorCode = (refusal: CodedRefusal): ImageJobApiErrorCode => {
   if (refusal.code === 'unsupported_by_model') return refusal.failures[0].code;
@@ -66,9 +67,10 @@ const toErrorCode = (refusal: CodedRefusal): ImageJobApiErrorCode => {
   return refusal.code;
 };
 
-// The storage refusal is a 400 like the Files routes' storage_limit_exceeded; every other refusal is a 422 (no
-// 402), matching video- and music-generations.
+// The storage refusal is a 400 like the Files routes' storage_limit_exceeded and the daily cap a 429; every other
+// refusal is a 422 (no 402), matching video- and music-generations.
 const toHttpError = (refusal: CreateRefusal) => {
+  if (refusal.code === 'daily_limit_reached') return dailyLimitError(refusal);
   if (refusal.code === 'storage_quota_exceeded') return new StorageLimitError(refusal.message, refusal.storage);
   const message =
     refusal.code === 'unsupported_by_model'

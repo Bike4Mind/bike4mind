@@ -14,6 +14,7 @@ import {
   persistAndEnqueueJob,
   resolveJobOwner,
 } from '../generationJobs/createJob';
+import { dailyLimitRefusal } from '../generationJobs/dailySpendCap';
 import {
   isUsableApiKey,
   VIDEO_JOB_MAX_WALL_CLOCK_MS,
@@ -97,6 +98,8 @@ export async function createVideoJob(
     };
   }
 
+  const capped = await dailyLimitRefusal(input.user, settings.enforceCredits, deps);
+  if (capped) return capped;
   const held = await holdJobCredits(
     {
       enforceCredits: settings.enforceCredits,

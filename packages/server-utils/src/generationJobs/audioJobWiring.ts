@@ -41,11 +41,11 @@ import {
   testSpeechProvider,
 } from '@bike4mind/utils/audioProviders';
 import { mediaModelAdmissionFor } from '../billing/assertMediaModelAdmission';
-import { checkFreeTierDailySpendCap, isFreeTierDailyCapError } from '../billing/freeTierDailyCapGate';
 import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendCapWithAlert';
 import { recordInsufficientCredits } from '../billing/userLimitEvents';
 import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/index';
 import { resolveApiKeyOrTest, withTestAudioFallback } from './audioTestFallback';
+import { checkDailySpendCap } from './dailySpendCap';
 import {
   checkStorageFor,
   enqueueGenerationJob,
@@ -187,24 +187,6 @@ const runSoundEffectWithCapacity: SoundEffectJobDeps['runWithCapacity'] = (apiKe
     },
     attempt
   );
-
-// The free-tier daily cap the credit reservation applied before these routes ran as jobs (reserveRequestCredits).
-const checkDailySpendCap: CreateSpeechJobDeps['checkDailySpendCap'] = async ({ userId, billingOrganizationId }) => {
-  try {
-    await checkFreeTierDailySpendCap({
-      userId,
-      userRepository,
-      billingOrganizationId,
-      usageEventRepository,
-      logger,
-    });
-    return undefined;
-  } catch (error) {
-    if (!isFreeTierDailyCapError(error)) throw error;
-    const retryAfter = error.additionalInfo?.retryAfter;
-    return { message: error.message, retryAfterSeconds: typeof retryAfter === 'number' ? retryAfter : 0 };
-  }
-};
 
 const baseDeps = (): AudioJobDeps => ({
   repository: generationJobRepository,

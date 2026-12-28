@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { StudioRenderCreateResponseSchema, StudioRenderJobListSchema, type StudioRenderJob } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { invalidateGenerationCreditBalances } from './generationCreditBalances';
+import { describeDailyLimit } from './generationErrors';
 
 const rendersUrl = (compositionId: string) => `/api/studio/compositions/${compositionId}/renders`;
 
@@ -35,6 +36,8 @@ export function useStudioRenders(compositionId: string) {
 
 /** The refusal's user-facing text: the route puts the code under `error` and the readable sentence under `message`. */
 export const renderErrorMessage = (error: unknown): string => {
+  const dailyLimit = describeDailyLimit(error);
+  if (dailyLimit) return dailyLimit;
   if (isAxiosError(error) && typeof error.response?.data === 'object' && error.response.data !== null) {
     const { message } = error.response.data as { message?: unknown };
     if (typeof message === 'string' && message.length > 0) return message;

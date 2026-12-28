@@ -14,10 +14,10 @@ import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAcce
 import { resolveAudioBillingOrgId } from '@server/billing/resolveAudioBillingOrgId';
 import { resolvePaidCallRun } from '@server/completionRuns/paidCallRun';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import {
   awaitInlineAudioJob,
   createAudioJobKeepingAudioOnFullQuota,
-  dailyLimitError,
   GENERATION_JOB_ID_HEADER,
   failureLogLevelOf,
   isQuotaExhaustedFailure,
