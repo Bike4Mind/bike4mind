@@ -38,7 +38,7 @@ export async function postCampaignRunSummary(
   try {
     const runFilter = job.lastSentAt ? { jobId: job.id, createdAt: { $gte: job.lastSentAt } } : { jobId: job.id };
     const [testAttempts, template, policy] = await Promise.all([
-      emailSendAttemptRepository.count({ ...runFilter, isTestEmail: true }),
+      emailSendAttemptRepository.count({ ...runFilter, isTestEmail: true, testRequestedAt: null }),
       emailTemplateRepository.findById(job.templateId),
       resolveSendingPolicy(),
     ]);

@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   update: vi.fn(),
   updateIfCurrent: vi.fn(),
   claimForSending: vi.fn(),
+  findSendable: vi.fn(),
   claimForStart: vi.fn(),
   claimForSchedule: vi.fn(),
   sendToQueue: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('@bike4mind/database', () => ({
     update: h.update,
     updateIfCurrent: h.updateIfCurrent,
     claimForSending: h.claimForSending,
+    findSendable: h.findSendable,
     claimForStart: h.claimForStart,
     claimForSchedule: h.claimForSchedule,
   },
@@ -99,6 +101,7 @@ beforeEach(() => {
     ...input,
   }));
   h.claimForSending.mockResolvedValue(draftJob);
+  h.findSendable.mockResolvedValue(draftJob);
   h.claimForStart.mockResolvedValue(draftJob);
   h.claimForSchedule.mockImplementation(async (_id: string, _at: Date, input: Record<string, unknown>) => ({
     ...draftJob,

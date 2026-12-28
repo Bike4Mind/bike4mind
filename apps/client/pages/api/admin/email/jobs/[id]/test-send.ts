@@ -5,6 +5,7 @@ import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { randomUUID } from 'crypto';
 import {
   assertBonusTokensResolvable,
   assertCampaignSendAllowed,
@@ -27,7 +28,7 @@ const TestSendBodySchema = z
  * Sends one test copy of the campaign to each test address, or to the caller when none is given. Unlike
  * the test mode of /send it needs no audience: each address is rendered with its own details (a matching
  * user or subscriber, else values derived from the address), never paired with a real recipient. The
- * subject is tagged [TEST], and test attempts never count toward the no-resend rule.
+ * subject is tagged [TEST], and test attempts never count toward the no-resend rule or the job's status.
  */
 const handler = adminApi({
   adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
@@ -68,29 +69,23 @@ const handler = adminApi({
     sender: campaignSenderOf(req),
   });
 
-  const actingUserId = req.user.id;
-  // startedAt anchors computed variables (offerEndsAt) for this run, as in send.ts.
-  const claimedAt = new Date();
+  // Checked, not claimed: a test is not a run, so the job keeps its status and run anchors.
   const job = await withTransaction(async () => {
-    const claimed = await emailJobRepository.claimForSending(
-      id,
-      { lastSentAt: claimedAt, startedAt: claimedAt, lastSentBy: actingUserId, startedBy: actingUserId },
-      existingJob.updatedAt
-    );
-    if (!claimed) return null;
+    const sendable = await emailJobRepository.findSendable(id, existingJob.updatedAt);
+    if (!sendable) return null;
 
     await recordAdminActionFromRequest(req, {
       action: 'email.job.test_sent',
-      target: { kind: 'settings', id, displayName: claimed.name },
-      summary: `sent test of email job ${claimed.name}`,
+      target: { kind: 'settings', id, displayName: sendable.name },
+      summary: `sent test of email job ${sendable.name}`,
       details: {
-        templateId: claimed.templateId,
+        templateId: sendable.templateId,
         testMode: true,
         audienceFree: true,
         testRecipientCount: testRecipients.length,
       },
     });
-    return claimed;
+    return sendable;
   });
   if (!job) {
     const current = await emailJobRepository.findById(id);
@@ -107,23 +102,17 @@ const handler = adminApi({
     throw new BadRequestError('Job is currently being sent. Please wait for it to complete or cancel it first.');
   }
 
-  try {
-    await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
-      jobId: id,
-      ...(job.newsletterRevision && { newsletterRevision: job.newsletterRevision }),
-      testMode: true,
-      audienceFreeTest: true,
-      testRecipients,
-      testSubjectIndicator: true,
-      triggeredBy: req.user.name || req.user.email,
-      staffOnly: sendCheck.internalOnly,
-    });
-  } catch (error) {
-    // Same release as send.ts: the committed claim would otherwise leave the job SENDING for good.
-    // A timed-out call the queue did accept still runs the job, so this can allow a second claim; accepted as rare.
-    await emailJobRepository.releaseSendingClaim(id, claimedAt, existingJob).catch(() => undefined);
-    throw error;
-  }
+  await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
+    jobId: id,
+    ...(job.newsletterRevision && { newsletterRevision: job.newsletterRevision }),
+    testRun: { id: randomUUID(), requestedAt: new Date().toISOString(), jobUpdatedAt: job.updatedAt.toISOString() },
+    testMode: true,
+    audienceFreeTest: true,
+    testRecipients,
+    testSubjectIndicator: true,
+    triggeredBy: req.user.name || req.user.email,
+    staffOnly: sendCheck.internalOnly,
+  });
 
   return res.json({
     success: true,
