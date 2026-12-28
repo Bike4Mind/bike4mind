@@ -52,8 +52,20 @@ export async function loadLiveOwner(ownerId: string): Promise<LiveOwner | null> 
   };
 }
 
+/** The names of the live owners among `ownerIds`, keyed by lowercase id; an owner loadLiveOwner rejects is absent. */
+export async function loadLiveOwnerNames(
+  ownerIds: string[]
+): Promise<Map<string, Pick<LiveOwner, 'name' | 'username'>>> {
+  const ids = ownerIds.flatMap(id => OwnerIdSchema.safeParse(id).data ?? []);
+  if (ids.length === 0) return new Map();
+  const owners = await User.find({ _id: { $in: ids }, ...LIVE_OWNER_QUERY })
+    .select('name username')
+    .lean<Array<{ _id: unknown; name?: string; username?: string }>>();
+  return new Map(owners.map(owner => [String(owner._id), { name: owner.name, username: owner.username }]));
+}
+
 // The Mongo form of "this org's official posts are served"; soft-deleted orgs drop out (softDeletePlugin).
-const LIVE_OFFICIAL_ORG_QUERY = { 'officialPublishing.enabled': true, personal: { $ne: true } } as const;
+export const LIVE_OFFICIAL_ORG_QUERY = { 'officialPublishing.enabled': true, personal: { $ne: true } } as const;
 
 /**
  * Who a page is served on behalf of, or null when it must not be served. A personal page asks its owner
