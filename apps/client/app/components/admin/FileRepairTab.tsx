@@ -19,6 +19,7 @@ import {
   StatStrip,
   StatTile,
   StatusChip,
+  useMissingAdminPermission,
   type DataColumn,
 } from './shared';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
@@ -45,19 +46,30 @@ const minutesUntil = (iso: string | null) =>
 const FileRepairTab: React.FC = () => {
   const summary = useFileRepairSummary();
   const retry = useRetryFileRepairGroup();
-  const [confirming, setConfirming] = useState<FileRepairGroup | null>(null);
+  const [confirmingCause, setConfirmingCause] = useState<VectorizeFailureCause | null>(null);
+  const missingRetryPermission = useMissingAdminPermission(FILE_REPAIR_RETRY);
 
   const groups = summary.data?.groups ?? [];
   const totals = summary.data?.totals;
+  const confirming = groups.find(group => group.cause === confirmingCause);
   const total = confirming ? confirming.repairing + confirming.gaveUp : 0;
   const retryCount = Math.min(total, FILE_REPAIR_GROUP_LIMIT);
+  const retryWait = minutesUntil(confirming?.retryAvailableAt ?? null);
+  let blockedReason = missingRetryPermission;
+  if (!blockedReason && summary.isError) blockedReason = 'Refresh the file repair counts before retrying.';
+  if (!blockedReason && (!retryCount || confirming?.ownerMustAct)) blockedReason = 'This group has no files to retry.';
+  if (!blockedReason && retryWait > 0) blockedReason = `This group can be retried again in ${retryWait} min.`;
 
   const confirmRetry = async (reason: string) => {
-    if (!confirming) return;
+    if (!confirming || blockedReason) return;
     try {
-      const { retried } = await retry.mutateAsync({ cause: confirming.cause, reason });
-      toast.success(`Retrying ${files(retried)}.`);
-      setConfirming(null);
+      const { retried, failed } = await retry.mutateAsync({ cause: confirming.cause, reason });
+      if (failed > 0) {
+        toast.warning(`Retrying ${files(retried)}. Could not queue ${files(failed)}.`);
+      } else {
+        toast.success(`Retrying ${files(retried)}.`);
+      }
+      setConfirmingCause(null);
     } catch (error) {
       // The server says why (hourly limit, nothing left to retry).
       toast.error('The retry did not start. Try again.', { description: getErrorMessage(error) });
@@ -98,7 +110,7 @@ const FileRepairTab: React.FC = () => {
                   variant="outlined"
                   color="neutral"
                   disabled={disabled || wait > 0}
-                  onClick={() => setConfirming(group)}
+                  onClick={() => setConfirmingCause(group.cause)}
                   data-testid={`file-repair-retry-${group.cause}-btn`}
                 >
                   Retry group
@@ -175,19 +187,19 @@ const FileRepairTab: React.FC = () => {
                 action={checkAgain}
               />
             ) : (
-              <EmptyState
-                title="No files need repair"
-                description={`Every processed file is searchable. Last checked ${checkedAt}.`}
-                action={checkAgain}
-              />
+              <EmptyState title="No files need repair" description={`Last checked ${checkedAt}.`} action={checkAgain} />
             )
           }
         />
       </Box>
       <ActionDialog
-        open={!!confirming}
-        onClose={() => setConfirming(null)}
-        title={confirming ? `Retry ${files(retryCount)} ${CAUSE_COPY[confirming.cause].withCause}?` : ''}
+        open={confirmingCause !== null}
+        onClose={() => setConfirmingCause(null)}
+        title={
+          confirmingCause && retryCount
+            ? `Retry ${files(retryCount)} ${CAUSE_COPY[confirmingCause].withCause}?`
+            : 'Retry group'
+        }
         description={
           <>
             Only the missing parts of each file are processed. Owners are not charged. This cannot be stopped once it
@@ -200,7 +212,8 @@ const FileRepairTab: React.FC = () => {
           </>
         }
         reasonPresets={ADMIN_REASON_PRESETS.fileRepairRetry}
-        confirmLabel={`Retry ${files(retryCount)}`}
+        confirmLabel={retryCount > 0 ? `Retry ${files(retryCount)}` : 'Retry group'}
+        blockedReason={blockedReason}
         onConfirm={confirmRetry}
         pending={retry.isPending}
         data-testid="file-repair-retry-dialog"

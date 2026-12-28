@@ -66,6 +66,15 @@ describe('admin file repair queries', () => {
     expect(await groups()).toEqual([{ cause: 'stopped', running: false, gaveUp: true, count: 1 }]);
   });
 
+  it('counts a repair started before the minimum age even after the claim cleared its only failure marker', async () => {
+    const file = await stuck({ error: null, vectorsPendingSince: ago(60_000) });
+    const attemptedAt = new Date();
+    const group = { cause: 'provider', userId: 'u1' } as const;
+
+    expect(await fabFileRepository.claimVectorizeRetry(file.id, attemptedAt, group)).not.toBeNull();
+    expect(await groups()).toEqual([{ cause: 'stopped', running: true, gaveUp: false, count: 1 }]);
+  });
+
   it('leaves out files that need no repair', async () => {
     await stuck({ vectorized: true });
     await stuck({ deletedAt: new Date() });
@@ -106,6 +115,26 @@ describe('admin file repair queries', () => {
     const listed = await fabFileRepository.findVectorRepairRetryCandidates('stopped', cutoff(), 500);
 
     expect(listed.map(file => file.id)).toEqual([noCause.id, stored.id]);
+  });
+
+  it.each([
+    { vectorizeFailureCause: 'database' },
+    { vectorizeFailureCause: 'credits' },
+    { userId: 'u2' },
+    { chunkStallReason: 'vectorizePaused' },
+  ])('leaves a listed file alone if its state changes to %j', async change => {
+    const file = await stuck();
+    const [candidate] = await fabFileRepository.findVectorRepairRetryCandidates('provider', cutoff(), 1);
+    expect(candidate.id).toBe(file.id);
+    await FabFile.updateOne({ _id: file.id }, { $set: change });
+
+    const claim = await fabFileRepository.claimVectorizeRetry(candidate.id, new Date(), {
+      cause: 'provider',
+      userId: candidate.userId,
+    });
+
+    expect(claim).toBeNull();
+    expect(await FabFile.findById(file.id).lean()).toMatchObject(change);
   });
 
   it('counts only retryable files that used every try', async () => {

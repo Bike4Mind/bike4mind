@@ -8,7 +8,7 @@ type Handler = (req: unknown, res: unknown) => Promise<void>;
 const h = vi.hoisted(() => ({
   get: undefined as Handler | undefined,
   post: undefined as Handler | undefined,
-  options: [] as { adminPermissions: Record<string, unknown> }[],
+  options: [] as { auth: string; adminPermissions: Record<string, unknown> }[],
   countGroups: vi.fn(),
   findCandidates: vi.fn(),
   claim: vi.fn(),
@@ -21,7 +21,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
-  adminApi: (options: { adminPermissions: Record<string, unknown> }) => {
+  adminApi: (options: (typeof h.options)[number]) => {
     h.options.push(options);
     return {
       get: (fn: Handler) => {
@@ -85,6 +85,7 @@ describe('file repair route permissions', () => {
       { GET: ['support:read', 'files:repair', 'settings:manage'] },
       { POST: ['files:repair', 'settings:manage'] },
     ]);
+    expect(h.options.map(options => options.auth)).toEqual(['jwtOnly', 'jwtOnly']);
   });
 });
 
@@ -142,16 +143,28 @@ describe('POST /api/admin/file-repair/retry-group', () => {
   it('queues the oldest 500 free of credits, audits the count and returns no file identity', async () => {
     const body = await retry();
 
-    expect(body).toEqual({ retried: 2 });
+    expect(body).toEqual({ retried: 2, failed: 0 });
     expect(h.findCandidates).toHaveBeenCalledWith('database', expect.any(Date), 500);
     expect(h.takeSlot).toHaveBeenCalledWith('admin-file-repair:database', 1, 1, 3_600_000);
+    expect(h.claim).toHaveBeenCalledWith('file-secret-1', expect.any(Date), {
+      cause: 'database',
+      userId: 'user-secret-1',
+    });
     expect(h.send).toHaveBeenCalledWith('chunk-queue-url', {
       fabFileId: 'file-secret-1',
       userId: 'user-secret-1',
       repair: true,
       retryAttemptedAt: expect.any(Number),
     });
-    expect(h.audit).toHaveBeenCalledWith(expect.anything(), {
+    expect(h.audit).toHaveBeenNthCalledWith(1, expect.anything(), {
+      action: 'ops.file_repair.group_retry_requested',
+      target: { kind: 'system', id: 'file-repair', displayName: 'File repair' },
+      summary: 'requested a file repair retry (database)',
+      reason: 'Cause is fixed',
+      details: { cause: 'database', candidateCount: 2 },
+    });
+    expect(h.audit.mock.invocationCallOrder[0]).toBeLessThan(h.claim.mock.invocationCallOrder[0]);
+    expect(h.audit).toHaveBeenNthCalledWith(2, expect.anything(), {
       action: 'ops.file_repair.group_retried',
       target: { kind: 'system', id: 'file-repair', displayName: 'File repair' },
       summary: 'retried 2 files that could not be made searchable (database)',
@@ -182,11 +195,11 @@ describe('POST /api/admin/file-repair/retry-group', () => {
     h.findCandidates.mockResolvedValue(Array.from({ length: 25 }, (_, i) => ({ id: `f${i}`, userId: 'u' })));
     h.send.mockRejectedValueOnce(new Error('sqs down'));
 
-    expect(await retry()).toEqual({ retried: 24 });
+    expect(await retry()).toEqual({ retried: 24, failed: 1 });
 
     expect(h.send).toHaveBeenCalledTimes(25);
     expect(h.deleteByKey).not.toHaveBeenCalled();
-    expect(h.audit.mock.calls[0][1].details).toEqual({ cause: 'database', fileCount: 24, failed: 1 });
+    expect(h.audit.mock.calls[1][1].details).toEqual({ cause: 'database', fileCount: 24, failed: 1 });
   });
 
   it('fails and gives the slot back when every listed file was claimed elsewhere', async () => {
@@ -195,7 +208,7 @@ describe('POST /api/admin/file-repair/retry-group', () => {
     await expect(retry()).rejects.toBeInstanceOf(BadRequestError);
 
     expect(h.deleteByKey).toHaveBeenCalledWith('admin-file-repair:database');
-    expect(h.audit).not.toHaveBeenCalled();
+    expect(h.audit).toHaveBeenCalledTimes(1);
   });
 
   it('does not use the hourly slot when there is nothing to retry', async () => {
@@ -205,15 +218,26 @@ describe('POST /api/admin/file-repair/retry-group', () => {
     expect(h.takeSlot).not.toHaveBeenCalled();
   });
 
-  it('puts back a file whose cause became owner-only, and one that could not be queued', async () => {
-    h.claim.mockResolvedValueOnce({ vectorizeFailureCause: 'credits' });
+  it('skips a candidate that no longer matches the group and restores one that could not be queued', async () => {
+    h.claim.mockResolvedValueOnce(null);
     h.send.mockRejectedValue(new Error('sqs down'));
 
     await expect(retry()).rejects.toThrow('No file could be queued');
 
     expect(h.send).toHaveBeenCalledTimes(1);
-    expect(h.restore).toHaveBeenCalledTimes(2);
+    expect(h.restore).toHaveBeenCalledTimes(1);
+    expect(h.restore).toHaveBeenCalledWith('file-secret-2', expect.any(Date), { vectorizeFailureCause: 'database' });
     expect(h.deleteByKey).toHaveBeenCalledWith('admin-file-repair:database');
-    expect(h.audit).not.toHaveBeenCalled();
+    expect(h.audit).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases the slot without claiming files when the request cannot be audited', async () => {
+    h.audit.mockRejectedValueOnce(new Error('audit unavailable'));
+
+    await expect(retry()).rejects.toThrow('audit unavailable');
+
+    expect(h.claim).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.deleteByKey).toHaveBeenCalledWith('admin-file-repair:database');
   });
 });

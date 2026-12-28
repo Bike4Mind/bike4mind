@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   retry: vi.fn(),
   refetch: vi.fn(),
   success: vi.fn(),
+  warning: vi.fn(),
   error: vi.fn(),
   currentUser: { isAdmin: true } as { isAdmin: boolean; adminPermissions?: string[] },
 }));
@@ -19,15 +20,13 @@ vi.mock('@client/app/hooks/data/fileRepair', () => ({
   useRetryFileRepairGroup: () => ({ mutateAsync: h.retry, isPending: false }),
 }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: h.currentUser }) }));
-vi.mock('sonner', () => ({ toast: { success: h.success, error: h.error } }));
+vi.mock('sonner', () => ({ toast: { success: h.success, warning: h.warning, error: h.error } }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const renderTab = () =>
-  render(
-    <CssVarsProvider theme={appTheme}>
-      <FileRepairTab />
-    </CssVarsProvider>
-  );
+  render(<FileRepairTab />, {
+    wrapper: ({ children }) => <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>,
+  });
 
 const group = (over: Partial<FileRepairSummary['groups'][number]> = {}) => ({
   cause: 'database' as const,
@@ -48,8 +47,9 @@ const loaded = (groups = [group()], totals = { repairing: 12, readyToRetry: 12, 
 });
 
 beforeEach(() => {
-  h.retry.mockReset().mockResolvedValue({ retried: 24 });
+  h.retry.mockReset().mockResolvedValue({ retried: 24, failed: 0 });
   h.success.mockReset();
+  h.warning.mockReset();
   h.error.mockReset();
   h.currentUser = { isAdmin: true };
   h.summary = loaded();
@@ -96,6 +96,31 @@ describe('FileRepairTab', () => {
       expect(h.error).toHaveBeenCalledWith('The retry did not start. Try again.', { description: '429' })
     );
     expect(screen.getByTestId('file-repair-retry-dialog')).toBeInTheDocument();
+  });
+
+  it('shows the number of files that could not be queued', async () => {
+    h.retry.mockResolvedValue({ retried: 23, failed: 1 });
+    renderTab();
+    openDialog();
+    confirm();
+
+    await waitFor(() => expect(h.warning).toHaveBeenCalledWith('Retrying 23 files. Could not queue 1 file.'));
+  });
+
+  it('updates an open confirmation as the group changes and blocks it if the group disappears', () => {
+    const { rerender } = renderTab();
+    openDialog();
+    h.summary = loaded([group({ repairing: 0, gaveUp: 1 })]);
+    rerender(<FileRepairTab />);
+
+    expect(screen.getByText('Retry 1 file with a database error?')).toBeInTheDocument();
+
+    h.summary = loaded([]);
+    rerender(<FileRepairTab />);
+    confirm();
+
+    expect(screen.getByText('This group has no files to retry.')).toBeInTheDocument();
+    expect(h.retry).not.toHaveBeenCalled();
   });
 
   it('says only the oldest 500 are retried for a larger group', () => {

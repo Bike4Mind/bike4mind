@@ -30,3 +30,5 @@ export type FileRepairSummary = {
   groups: FileRepairGroup[];
   checkedAt: string;
 };
+
+export type FileRepairRetryResult = { retried: number; failed: number };

@@ -6,6 +6,7 @@ import {
   VECTOR_REPAIR_MIN_AGE_MS,
   VECTORIZE_FAILURE_CAUSES,
   type FileRepairGroup,
+  type FileRepairRetryResult,
   type FileRepairSummary,
   type VectorizeFailureCause,
 } from '@bike4mind/common';
@@ -64,7 +65,13 @@ export async function summarizeFileRepair(now: Date = new Date()): Promise<FileR
  * Sends the oldest files of one cause back through the chunk queue, free of credits, each with a fresh
  * set of automatic tries. Takes the group's hourly slot, and gives it back if nothing was queued.
  */
-export async function retryFileRepairGroup(cause: VectorizeFailureCause): Promise<{ retried: number; failed: number }> {
+export async function retryFileRepairGroup(
+  cause: VectorizeFailureCause,
+  recordRequest: (candidateCount: number) => Promise<void>
+): Promise<FileRepairRetryResult> {
+  if (OWNER_ACTION_VECTORIZE_CAUSES.includes(cause))
+    throw new BadRequestError('Only the file owner can fix this cause');
+
   const queueUrl = getSourceQueueUrl('fabFileChunkQueue');
   if (!queueUrl) throw new Error('Chunk queue URL not found');
 
@@ -84,18 +91,20 @@ export async function retryFileRepairGroup(cause: VectorizeFailureCause): Promis
     });
   }
 
+  try {
+    await recordRequest(candidates.length);
+  } catch (error) {
+    await cacheRepository.deleteByKey(key);
+    throw error;
+  }
+
   let retried = 0;
   let failed = 0;
   const retryOne = async ({ id, userId }: (typeof candidates)[number]) => {
     try {
-      const previous = await fabFileRepository.claimVectorizeRetry(id, attemptedAt);
+      const previous = await fabFileRepository.claimVectorizeRetry(id, attemptedAt, { cause, userId });
       if (!previous) return;
       try {
-        // The cause can change between the listing and the claim.
-        if (previous.vectorizeFailureCause && OWNER_ACTION_VECTORIZE_CAUSES.includes(previous.vectorizeFailureCause)) {
-          await fabFileRepository.restoreVectorizeRetry(id, attemptedAt, previous);
-          return;
-        }
         await sendToQueue(queueUrl, {
           fabFileId: id,
           userId,
@@ -120,7 +129,7 @@ export async function retryFileRepairGroup(cause: VectorizeFailureCause): Promis
   if (retried === 0) {
     await cacheRepository.deleteByKey(key);
     if (failed > 0) throw new Error('No file could be queued for retry');
-    // Every listed file was claimed elsewhere or became owner-only in between.
+    // The listed files stopped matching this group before the claim.
     throw new BadRequestError('No files in this group can be retried');
   }
   return { retried, failed };

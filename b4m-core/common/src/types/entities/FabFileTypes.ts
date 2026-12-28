@@ -1897,8 +1897,12 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
    */
   markUploaded(fabFileId: string): Promise<void>;
   markFailedIfNotAlready(fabFileId: string, errorMessage: string): Promise<boolean>;
-  /** Starts an owner Retry; null when the file needs none or one is already running. */
-  claimVectorizeRetry(fabFileId: string, attemptedAt: Date): Promise<VectorizeRetrySnapshot | null>;
+  /** Claims a retry. Group retries must still match the listed cause and owner at the time of the write. */
+  claimVectorizeRetry(
+    fabFileId: string,
+    attemptedAt: Date,
+    group?: { cause: VectorizeFailureCause; userId: string }
+  ): Promise<VectorizeRetrySnapshot | null>;
   /** Puts the failure state back when a claimed Retry could not be queued. */
   restoreVectorizeRetry(fabFileId: string, attemptedAt: Date, previous: VectorizeRetrySnapshot): Promise<void>;
   /** Counts of files short of vectors, grouped for the admin File repair page. Carries no file identity. */
