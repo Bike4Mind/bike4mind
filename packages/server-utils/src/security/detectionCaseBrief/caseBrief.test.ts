@@ -1362,6 +1362,8 @@ describe('buildDetectionCaseBrief: campaign routes', () => {
 
     it('covers only the accounts in the run, not a later one on the device', () => {
       const brief = build(onDevice([0, 20, 40, 5000]));
+      expect(brief.headline).toBe('3 accounts signed in from the same device');
+      expect(brief.members.every(member => member.sharesDevice)).toBe(true);
       expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['p0', 'p1', 'p2'] });
     });
 
@@ -1381,10 +1383,35 @@ describe('buildDetectionCaseBrief: campaign routes', () => {
       );
     });
 
-    it('says the largest device when accounts on several devices are abuse', () => {
+    it('counts only the accounts that met the rule when another device is shared too', () => {
       const brief = build(people(5, index => ({ devices: [index < 3 ? DEVICE : OTHER_DEVICE] })));
-      expect(brief.headline).toBe('5 accounts share a device with another account here, at most 3 on one device');
+      expect(brief.headline).toBe('3 accounts signed in from the same device');
+      expect(text(brief, 'shared_device')).toBe(brief.headline);
       expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['p0', 'p1', 'p2'] });
+    });
+
+    it('counts across devices when more than one meets the rule', () => {
+      const sixth = account({
+        id: 'p5',
+        email: 'fay.moss@gmail.com',
+        username: 'fay.moss',
+        name: 'Fay Moss',
+        minutesAfter: 5,
+        devices: [OTHER_DEVICE],
+      });
+      const brief = build([...people(5, index => ({ devices: [index < 3 ? DEVICE : OTHER_DEVICE] })), sixth]);
+      expect(brief.headline).toBe('6 accounts share a device with another account here, at most 3 on one device');
+      expect(brief.recommendedAction).toMatchObject({ userIds: ['p0', 'p1', 'p2', 'p3', 'p4', 'p5'] });
+    });
+
+    it('still counts every linked account when farming markers decide the case', () => {
+      const marked = people(5, index => ({
+        devices: [index < 3 ? DEVICE : OTHER_DEVICE],
+        ...(index < 3 ? { email: `${plainNames[index]}@mailinator.com` } : {}),
+      }));
+      expect(text(build(marked), 'shared_device')).toBe(
+        '5 accounts share a device with another account here, at most 3 on one device'
+      );
     });
   });
 
@@ -1452,7 +1479,7 @@ describe('buildDetectionCaseBrief: campaign routes', () => {
       'devices',
       (): Partial<Spec> => ({ devices: [DEVICE] }),
       (): Partial<Spec> => ({ devices: [OTHER_DEVICE] }),
-      '6 accounts share a device with another account here, at most 3 on one device',
+      '3 accounts signed in from the same device',
     ],
   ])('of two %s, only the one holding a named account counts', (_label, over, otherOver, headline) => {
     const withNamed = people(3, index => ({ ...over(index), role: index === 0 ? 'named' : 'peer' }));
