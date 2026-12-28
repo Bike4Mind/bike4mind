@@ -33,6 +33,8 @@ export interface BoardEntry {
   /** "Agent of <root>" or "Side chat of <root>" for a session another one started. */
   context?: string;
   updatedAt: string;
+  /** Set on a waiting entry: where a worker's question to the user comes from (pendingDecisionsOf). */
+  workerTask?: ChatSessionSummary['workerTask'];
 }
 
 export interface BoardGroup {
@@ -90,6 +92,7 @@ export function agentsBoard(
         ...(detail ? { detail } : {}),
         ...(context ? { context } : {}),
         updatedAt: session.updatedAt,
+        ...(group === 'waiting' && session.workerTask ? { workerTask: session.workerTask } : {}),
       };
     })
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
