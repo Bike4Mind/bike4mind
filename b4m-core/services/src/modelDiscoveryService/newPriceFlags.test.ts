@@ -162,6 +162,12 @@ describe('newPriceFlags', () => {
       });
     });
 
+    it('knows a model past the cap of the baseline when this run lost the page', () => {
+      const cut = run({ detailTotals: { priceFlags: 201 }, changes: { flagged: ['gpt-6', 'past-the-cap'] } });
+      const history = { baseline: cut, pagelessSince: [], pagelessBefore: [] };
+      expect(newPriceFlags([flag({ modelId: 'past-the-cap' })], { status: 'ok', sources }, history)).toEqual([]);
+    });
+
     it('knows a model by id alone when the list of the run that counted it was cut', () => {
       const cut = run({ sources, detailTotals: { priceFlags: 201 }, changes: { flagged: ['gpt-6', 'past-the-cap'] } });
       const history = { pagelessSince: [cut], pagelessBefore: [] };

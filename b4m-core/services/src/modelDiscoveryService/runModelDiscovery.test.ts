@@ -1986,20 +1986,21 @@ describe('runModelDiscovery', () => {
         describe('and stays unreadable', () => {
           const mirrorsAt = (price: number) => [mirror('models.dev', price), mirror('litellm', price)];
           const down = (price: number) => [noPage(), ...mirrorsAt(price)];
+          const up = (inputPerMTok: number) => [
+            listing([{ ...gpt6, pricing: { inputPerMTok, outputPerMTok: 8 } }]),
+            ...mirrorsAt(inputPerMTok),
+          ];
 
           it('counts each price change once', async () => {
             expect(await newCounts([down(2), down(2), down(5), down(5), down(2), down(2)])).toEqual([1, 0, 1, 0, 1, 0]);
           });
 
-          it('counts a price change on a model of another provider, whose page is fine', async () => {
+          it('counts a return to the price of the last full run', async () => {
+            expect(await newCounts([up(2), down(3), down(5), down(2)])).toEqual([1, 0, 1, 1]);
+          });
+
+          describe('on a model of another provider, whose page is fine', () => {
             const modelId = 'claude-next';
-            await bench.prices.append({
-              modelId,
-              unit: 'per_token',
-              pricing: { '0': { input: 8e-6, output: 8e-6 } },
-              effectiveFrom: new Date(START.getTime() - 60_000),
-              note: 'adapter-seed',
-            });
             const at = (inputPerMTok: number) => [
               noPage(),
               stubSource({
@@ -2012,17 +2013,30 @@ describe('runModelDiscovery', () => {
                 },
               }),
             ];
-            expect(await newCounts([at(2), at(2), at(5), at(5)])).toEqual([1, 0, 1, 0]);
-            // Then the page is back: the same price is known, and a move back to an earlier one is new.
             const back = (price: number) => [listing([]), at(price)[1]];
-            expect(await newCounts([back(5), at(2), back(5), back(5)])).toEqual([0, 1, 1, 0]);
+
+            beforeEach(async () => {
+              await bench.prices.append({
+                modelId,
+                unit: 'per_token',
+                pricing: { '0': { input: 8e-6, output: 8e-6 } },
+                effectiveFrom: new Date(START.getTime() - 60_000),
+                note: 'adapter-seed',
+              });
+            });
+
+            it('counts a price change', async () => {
+              expect(await newCounts([at(2), at(2), at(5), at(5)])).toEqual([1, 0, 1, 0]);
+              // Then the page is back: the same price is known, and a move back to an earlier one is new.
+              expect(await newCounts([back(5), at(2), back(5), back(5)])).toEqual([0, 1, 1, 0]);
+            });
+
+            it('compares with the last full run, not with an outage before it', async () => {
+              expect(await newCounts([at(2), back(3), at(2)])).toEqual([1, 1, 1]);
+            });
           });
 
           it('does not count a change again when the page is back', async () => {
-            const up = (inputPerMTok: number) => [
-              listing([{ ...gpt6, pricing: { inputPerMTok, outputPerMTok: 8 } }]),
-              ...mirrorsAt(inputPerMTok),
-            ];
             expect(await newCounts([up(2), down(2), down(3), up(3), up(3)])).toEqual([1, 0, 1, 0, 0]);
           });
 
