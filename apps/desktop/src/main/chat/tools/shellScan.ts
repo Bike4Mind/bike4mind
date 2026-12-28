@@ -195,7 +195,8 @@ export interface ShellScan {
   argumentsAfterRedirect?: true;
   /**
    * The script runs code the scan did not read: inline interpreter code, a shell reading its script from stdin, a
-   * sed or awk script that acts itself, or a nested shell script the scan could not follow. It stays opaque to rules and modes; only the settings-place check
+   * sed or awk script that acts itself, or a nested shell script the scan could not follow or that evaluates a value
+   * the scan cannot prove (evaluatesUnproven). It stays opaque to rules and modes; only the settings-place check
    * of shellTools reads it.
    */
   unreadCode?: true;
@@ -1957,7 +1958,7 @@ export function scriptVariables(root: Node): ScriptVariables {
     let at = 0;
     for (let word = list[0]; word !== undefined; word = list[at]) {
       if (word === 'builtin') {
-        at++;
+        at += list[at + 1] === '--' ? 2 : 1;
         continue;
       }
       if (!isWrapper(word)) break;
@@ -4883,7 +4884,10 @@ const STARTING_NUMBERS = /^(UID|EUID|PPID|PIPESTATUS)$/;
 
 /** Variables bash fills in as it starts or runs, without the script naming them as set, whatever it set before. */
 const SHELL_FILLED =
-  /^(_|REPLY|MAPFILE|OPTARG|PWD|OLDPWD|IFS|BASH\w*|COPROC\w*|DIRSTACK|FUNCNAME|GROUPS|HISTCMD|COMP\w*|READLINE\w*|EPOCH\w+|HOSTTYPE|OSTYPE|MACHTYPE|HOSTNAME|TERM|SHELLOPTS)$/;
+  /^(_|REPLY|MAPFILE|OPTARG|PWD|OLDPWD|IFS|BASH(PID|OPTS|_\w+)?|COPROC(_PID)?|DIRSTACK|FUNCNAME|GROUPS|HISTCMD|COMP_\w+|COMPREPLY|READLINE_\w+|EPOCH(SECONDS|REALTIME)|HOSTTYPE|OSTYPE|MACHTYPE|HOSTNAME|TERM|SHELLOPTS)$/;
+
+/** Those of them, and of the numbers above, that are arrays before the script declares any. */
+const SHELL_ARRAYS = /^(MAPFILE|BASH_\w+|COPROC|DIRSTACK|FUNCNAME|GROUPS|COMP_WORDS|COMPREPLY|PIPESTATUS)$/;
 
 /** A binary operator of `[`, which makes the word before it a plain operand. */
 const TEST_BINARY = /^(=|==|!=|<|>|=~|-(eq|ne|lt|le|gt|ge|nt|ot|ef|a|o))$/;
@@ -4904,8 +4908,17 @@ const MAX_VALUE_READS = 20000;
 /** Sets, parse-tree parents and characters read to tell what surely ran before a use. */
 const MAX_ORDER_WORK = 100_000;
 
-const joined = (pieces: readonly WordPiece[]): string =>
-  pieces.map(piece => ('char' in piece ? piece.char : piece.expansion)).join('');
+/** Each piece's text, a bare `$name` braced where a quote ended it and the next character would extend it (`"$x"y`). */
+const pieceTexts = (pieces: readonly WordPiece[]): string[] =>
+  pieces.map((piece, index) => {
+    if ('char' in piece) return piece.char;
+    const next = pieces[index + 1];
+    return next && 'char' in next && /^\w?$/.test(next.char)
+      ? piece.expansion.replace(/^\$(\w+)$/, '${$1}')
+      : piece.expansion;
+  });
+
+const joined = (pieces: readonly WordPiece[]): string => pieceTexts(pieces).join('');
 
 const activeIn = (pieces: readonly WordPiece[], chars: string): boolean =>
   pieces.some(piece => 'char' in piece && piece.active && piece.char !== '' && chars.includes(piece.char));
@@ -5154,10 +5167,19 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
         if (end === at + 1) return null;
         pieces.push({ expansion: text.slice(at, end) });
         at = end - 1;
-      } else if (char !== '"' && char !== "'") pieces.push({ char, active: false });
+      } else if (char !== '"' && char !== "'") {
+        // One piece for the whole run, as nested parentheses have the same long text read many times.
+        const [run] = /^[^\\$`"']+/.exec(text.slice(at)) as RegExpExecArray;
+        pieces.push({ char: run, active: false });
+        at += run.length - 1;
+      }
     }
     return pieceValues(pieces, use, false, false);
   };
+
+  /** Whether the parse ends `word` where bash reads on, as it does at an escaped character after a quote. */
+  const cutShort = (word: Node | null): boolean =>
+    word !== null && /^[^\s;&|()<>`]/.test(source.slice(word.endIndex - base, word.endIndex - base + 1));
 
   const setValues = (set: VariableSet): string[] | null => {
     if (set.numeric) return [NUMBER];
@@ -5165,13 +5187,20 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
     const use = node.startIndex;
     if (node.type === 'for_statement') {
       const given = node.childrenForFieldName('value').filter(child => child !== null);
-      if (given.length === 0) return null;
+      if (given.length === 0 || given.some(cutShort)) return null;
       return listValues(
         given.map(child => wordPieces(child.text)),
         use
       );
     }
     if (typeof set.value !== 'string') return null;
+    // A declaration's own words are its node's children; `${x:=1}` ends at its brace.
+    if (
+      node.type !== 'expansion' &&
+      (node.type === 'variable_assignment' ? [node] : node.namedChildren).some(cutShort)
+    ) {
+      return null;
+    }
     // Only a plain assignment keeps the quoting that tells an expansion from a quoted `$`.
     if (node.type !== 'variable_assignment') return /[$`\\~{]/.test(set.value) ? null : [set.value];
     const value = node.childForFieldName('value');
@@ -5180,7 +5209,8 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
     if (elements === null) return null;
     return listValues(
       pieceWords(elements.slice(1, -1)).map(word => {
-        const key = /^\[[^\]]*\]\+?=/.exec(joined(word))?.[0];
+        // Not `[k]+=v`, which adds to what the element holds: read as a plain word, its `[` makes it a pattern.
+        const key = /^\[[^\]]*\]=/.exec(joined(word))?.[0];
         return key === undefined ? word : wordPieces(joined(word).slice(key.length));
       }),
       use
@@ -5197,6 +5227,23 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
     return [...values];
   };
 
+  /**
+   * What a set that only fills in its own name (`x=$x`, `x=${x:-1}`) adds to what the other sets give: the inherited
+   * value and the fallback. Null for any other set, or when the scan cannot tell.
+   */
+  const keptValues = (set: VariableSet, name: string): string[] | null => {
+    const [piece, ...more] = cutShort(set.node) ? [] : wordPieces(set.raw ?? '');
+    if (piece === undefined || more.length > 0 || !('expansion' in piece)) return null;
+    const [, plain, braced, fallback] = /^\$(?:(\w+)|\{(\w+)(?::?[-=]([^]*))?\})$/.exec(piece.expansion) ?? [];
+    const inherited = (plain ?? braced) === name ? inheritedValue(name) : null;
+    const given = inherited === null ? null : fallbackValues(fallback ?? '', set.node.startIndex);
+    return given && [inherited ?? '', ...given];
+  };
+
+  /** What the word after `:-` gives; one with a `~` may be a home folder's name. */
+  const fallbackValues = (text: string, use: number): string[] | null =>
+    text.includes('~') ? null : filledIn(text, use);
+
   const allValues = new Map<string, string[] | null>();
   /** What every set of `name` gives it, wherever that runs. */
   const everyValue = (name: string): string[] | null => {
@@ -5210,7 +5257,7 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
     // `unset`, or a subshell's or function's end, may leave it empty.
     const values = new Set(['']);
     for (const set of sets) {
-      const given = setValues(set);
+      const given = keptValues(set, name) ?? setValues(set);
       // Appended to, a value is a run of the ones listed, which only digits keep free of a new name.
       const runs = appended && given?.some(value => !digitsOnly(value));
       // `declare -u`, `-l` and `-c` change the letters of what is assigned.
@@ -5272,7 +5319,7 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
       }
       const fallback = /^:?[-=]([^]*)$/.exec(rest)?.[1];
       if (fallback !== undefined) {
-        const given = filledIn(fallback, use);
+        const given = fallbackValues(fallback, use);
         return given && [...values, ...given];
       }
       // `${x:?message}` stops the script rather than give the message.
@@ -5333,7 +5380,7 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
   /** Whether an unquoted expansion, or a quoted list (`"$@"`), leaves bash to split words out of this one. */
   const splits = (pieces: readonly WordPiece[]): boolean =>
     pieces.some(
-      piece => 'expansion' in piece && (piece.unquoted === true || /^\$(?:@|\{[^}]*@)/.test(piece.expansion))
+      piece => 'expansion' in piece && (piece.unquoted === true || /^\$(?:@|\{(?!#)[^}]*@)/.test(piece.expansion))
     );
 
   /** The values of a word that may stand for more than one, unless a name with a subscript may be among them. */
@@ -5347,12 +5394,21 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
     return pieceValues(pieces, use, false)?.some(value => option.test(value)) !== false;
   };
 
+  /**
+   * Whether a pattern in the word may match a file whose name starts with `-`, which the builtin reads as an option.
+   * An expansion at the start may give the `-`, unless a `/` follows it.
+   */
+  const mayGlobOption = (word: readonly WordPiece[]): boolean => {
+    const literal = word.find(piece => 'char' in piece && piece.char !== '');
+    const start = literal && 'char' in literal ? literal.char : '';
+    return activeIn(word, '*?[') && ('expansion' in (word[0] ?? {}) ? start !== '/' : '-*?['.includes(start));
+  };
+
   const provenTest = (given: readonly WordPiece[][], use: number): boolean =>
     given.every((word, index) => {
       if (activeIn(word, '{') || !splitsPlainly(word, use)) return false;
       const next = given[index + 1];
-      // A pattern may match a file named `-v`.
-      if (activeIn(word, '*?') && /^[-*?[]/.test(joined(word))) return false;
+      if (mayGlobOption(word)) return false;
       if (next === undefined || !mayBeOption(word, 'v', use)) return true;
       return (joined(word) !== '-v' && TEST_BINARY.test(joined(next))) || provenNameWord(next, use);
     });
@@ -5411,13 +5467,16 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
         return args.every(
           word =>
             !activeIn(word, '*?{') &&
+            // `y=[w-z]` may match a file `y=x`. `a[0]=1` can only match an assignment of the same value.
+            (!activeIn(word, '[') || /^[A-Za-z_]\w*\[[^[\]]*\]=[^=[]*$/.test(joined(word))) &&
             word.every(piece => 'char' in piece || pieceValues([piece], use, true) !== null) &&
             provenArithmetic(joined(word), use)
         );
       case 'compgen':
-        return provenCompletion(args, use);
+        return !args.some(word => activeIn(word, '{*?[')) && provenCompletion(args, use);
       case 'wait':
         return args.every((word, index) => {
+          if (activeIn(word, '{*?[')) return false;
           const glued = /^-[a-z]*p([^]+)$/.exec(joined(word))?.[1];
           if (glued !== undefined) return provenName(glued, use);
           if (!splitsPlainly(word, use)) return false;
@@ -5426,6 +5485,7 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
         });
       case 'printf': {
         const [first, next] = args;
+        if (first && (activeIn(first, '{') || mayGlobOption(first))) return false;
         // A format that ends in plain text is no option. `printf -v NAME` itself is among the names the script sets.
         const last = first?.at(-1);
         if (!first || !next || !last || first.every(piece => 'char' in piece)) return true;
@@ -5507,7 +5567,12 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
       );
     }
     return node.parent?.type === 'pipeline' && node.parent.parent?.type === 'command_substitution'
-      ? printsLineNumbers(node.parent.parent, file => fixedWords([file]) !== null)
+      ? printsLineNumbers(
+          node.parent.parent,
+          // Of a binary file grep prints `Binary file <file> matches`, or `grep: <file>: binary file matches`.
+          file =>
+            fixedWords([file])?.every(name => provenArithmetic(`Binary file ${name} matches grep binary`, use)) === true
+        )
       : false;
   };
 
@@ -5516,10 +5581,12 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
     return node.type === 'command' && /^(true|false|:)$/.test(text);
   };
 
+  // Bash evaluates what it fills into an integer variable (`declare -i REPLY; read`), which no set shows.
+  if ([...variables.integers].some(name => SHELL_FILLED.test(name))) return true;
   const integers = new Set([...variables.integers, ...SHELL_INTEGERS]);
   for (const [name, sets] of setsByName) {
     const mayBeArray =
-      SHELL_FILLED.test(name) ||
+      SHELL_ARRAYS.test(name) ||
       /[aA]/.test(declared.get(name) ?? '') ||
       sets.some(
         ({ raw, name: written, node }) =>
@@ -5563,15 +5630,20 @@ function evaluatesUnproven(root: Node, gateText: string, variables: ScriptVariab
       const text = textOf(node);
       if (text === null) return true;
       const pieces = wordPieces(text.slice(1, -1));
+      const texts = pieceTexts(pieces);
+      const all = texts.join('');
+      let next = 0;
       for (const [index, piece] of pieces.entries()) {
+        const at = next;
+        next += texts[index]?.length ?? 0;
         const before = pieces[index - 1];
         const starts = before === undefined || ('char' in before && before.active && /^\s$/.test(before.char));
         if (!starts || !('char' in piece) || !piece.active || piece.char !== '[') continue;
         // Bash 5 takes blanks into the key: `a=([ x ]=1)`.
-        const rest = joined(pieces.slice(index));
-        const key = bracketed(rest, 1, '[', ']');
-        if (key === null || (/^\+?=/.test(rest.slice(key.length + 2)) && !provenSubscript(key, node.startIndex)))
-          return true;
+        const key = bracketed(all, at + 1, '[', ']');
+        if (key === null) return true;
+        const after = at + key.length + 2;
+        if (/^\+?=/.test(all.slice(after, after + 2)) && !provenSubscript(key, node.startIndex)) return true;
       }
     }
   }
@@ -9255,7 +9327,9 @@ export async function scanShell(
       unreadOperands++;
     }
     if (splitAtDollar(tree.rootNode)) unreadOperands++;
-    if (!anyName && evaluatesUnproven(tree.rootNode, gateText, variables, nested)) unreadOperands++;
+    const unproven = !anyName && evaluatesUnproven(tree.rootNode, gateText, variables, nested);
+    // A nested script counts as unread code instead, so that the script it is part of still takes in what it names.
+    if (unproven && !nested) unreadOperands++;
     // A `cd` that CDPATH may redirect lands somewhere the scan cannot tell.
     const cdPath = anyName || /CDPATH/.test(gateText) || process.env.CDPATH !== undefined;
     // Nesting depth of conditionals, loops and function bodies: a directory change there may not happen.
@@ -9439,7 +9513,7 @@ export async function scanShell(
     const touchedBy: number[] = [];
     const laterChecks: { own: ReadonlySet<number>; anywhere: boolean; alongside: ReadonlySet<number> }[] = [];
     let readOnly = true;
-    let unreadCode = false;
+    let unreadCode = unproven && nested;
     let startupCode = false;
     let programPathUnplaced = false;
     let unplacedWrite = false;
@@ -11492,7 +11566,7 @@ export async function scanShell(
             : original,
         ...(opaque ? { opaque } : {}),
         ...(opaque &&
-        (nestedScan !== null ||
+        ((nestedScan !== null && !nestedScan.unreadCode) ||
           sourcesScriptFile(name, wrappedRest) ||
           idleInterpreter(name, opaque, tokens, wrappedRest, node))
           ? { opaqueRead: true as const }

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
+import { decideCall } from '../permissions/decideCall';
 import { hardFloor } from '../permissions/hardFloor';
 import { resolveSubject } from '../permissions/resolveSubject';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
@@ -265,6 +266,34 @@ describe('a script passed to a nested shell or interpreter', () => {
     const command = "true; bash -c 'git reset --hard'";
     expect((await scanShell(command, proj, [proj]))?.unreadCode).toBe(true);
     expect(await approval(command)).toEqual({ codes: ['outbound', 'discards-changes'], stops: [] });
+  });
+
+  // Such a script counts as code not read, and the call still answers for the places it names.
+  it.each([
+    "ls; bash -c 'n=$(cat count.txt); [ $n -gt 3 ] && cat .env'",
+    "ls; bash -c 'cat ~/.ssh/id_rsa; echo $((A+1))'",
+    "ls; bash -c '[ $FOO = 1 ] && echo x > ~/.ssh/config'",
+    "timeout 60 bash -c 'n=$(cat n); while [ $n -gt 0 ]; do n=$((n-1)); done; cat .env'",
+    "eval 'echo $((x)); cat .env'",
+    `ls; bash -c "sh -c 'echo \\$((x)); cat .env'"`,
+  ])('asks for the places a nested script names when it evaluates an unproven value: %s', async command => {
+    expect((await scanShell(command, proj, [proj]))?.unreadCode).toBe(true);
+    const call = { name: 'bash_execute', input: { command } };
+    const prompt = await shellApproval('bash_execute', call.input, context);
+    const subject = await resolveSubject(permissionSubject(call, prompt, context));
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      const { decision } = decideCall({
+        ...call,
+        prompt,
+        subject,
+        rules: undefined,
+        command,
+        mode,
+        looping: false,
+        sessionId: 's',
+      });
+      expect([mode, decision.verdict]).toEqual([mode, 'ask']);
+    }
   });
 
   it.each(["true; bash -c 'ls -la'", "true; sh -c 'git status && ls'", "eval 'ls src'"])(

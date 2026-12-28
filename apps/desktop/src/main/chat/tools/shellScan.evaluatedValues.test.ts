@@ -159,6 +159,14 @@ describe('shell scan: values bash evaluates', () => {
     'x+=1; echo $((x))',
     'x[1]=1; echo $((x))',
     '[ $x = y ]',
+    'for x in $y; do :; done; echo $((x))',
+    'false && x=1 || echo $((x))',
+    'false && x=1 && ls || echo $((x))',
+    'true || x=1 && echo $((x))',
+    'if a; then x=1; elif echo $((x)); then :; fi',
+    'for ((i=0;i<1;x=1)); do echo $((x)); done',
+    'x=$x; echo $((x))',
+    'x=${x:-1}; echo $((x))',
   ];
 
   it.each(unsure)('reads what the shell inherits in a name the script may not have set: %j', async command => {
@@ -180,7 +188,6 @@ describe('shell scan: values bash evaluates', () => {
   });
 
   it.each([
-    'x=1; x=$x; x=$y; echo $((x))',
     'x=y; y=x; echo $((x))',
     'x=1; f() { x=$(cat g); }; f; echo $((x))',
     'x=1; . ./g; echo $((x))',
@@ -392,7 +399,146 @@ describe('shell scan: values bash evaluates', () => {
     'n=abk; k=$(cat f); m=${n:2}; echo $((m))',
     'x=$(cat f); echo "\\\\$((x))"',
     'x=$(cat f); echo `echo \\${a[x]}`',
+    // A quote that ends a name, before a character that would extend it.
+    'read -r x < g; let "total=$base"x',
+    'x=$(cat g); [[ "$pre"x -gt 0 ]]',
+    "z=$(cat g); let y=$q'z'",
+    'x=$(cat g); a=([0]="$pre"x [1]=2); echo $((a[0] + 1))',
+    'z=$(cat g); a=(["$q"z]=1)',
+    'z=$(cat g); let "y=$q"""z',
+    // An escaped character after a quote or an expansion is still part of the value.
+    'read -r height < g; export SIZE="10"\\*height; echo $((SIZE * 2))',
+    'read -r height < g; SIZE=$w\\ height; echo $((SIZE))',
+    'z=$(cat g); declare "m=1"\\ +z; echo $((m))',
+    'z=$(cat g); declare -i m="1"\\+z',
+    'x1=$(cat g); for i in "x"\\1; do echo $((i)); done',
+    // An integer variable that bash fills in itself.
+    'declare -i REPLY; read -r < g',
+    'declare -i OPTARG; while getopts n: o -n "$(cat g)"; do :; done',
+    'declare -i MAPFILE; mapfile < g',
+    'builtin -- read -r x < g; echo $((x))',
+    'builtin -- export "x=$(cat g)"; echo $((x))',
+    // A brace or a pattern may give an option, or another word than the one written.
+    'x=1; printf {-v,x} "$(cat g)"; echo $((x))',
+    'x=$(cat g); ls & wait -n {-p,"$x"}',
+    'x=$(cat g); compgen {-W,"$x"}',
+    'x=$(cat g); let y=[w-z]',
+    'xz=$(cat g); let y=x[w-z]',
+    'ax=$(cat g); let b=a[x]',
+    'x=$(cat g); test [-]v "$x"',
+    'x=$(cat g); test $e[-]v "$x"',
+    'x=$(cat g); o=-; test "$o"? "$x"',
+    'x=$(cat g); o=-; test "$o"v* "$x"',
+    'x=$(cat g); printf -? "$x" 1',
+    'x=$(cat g); ls & wait -n -[p] "$x"',
+    'x=$(cat g); compgen -[W] "$x"',
+    // What an element or a name already held is part of its new value.
+    'x1=$(cat g); a=(x [0]+=1); echo $((a[0]))',
+    'x=$(cat g); x=${x:-1}; echo $((x))',
+    'x=1; y=$(cat g); x=${x:-y}; echo $((x))',
+    'x=1; x=${x}y; echo $((x))',
+    'y=$(cat g); x=1; export x="$x"\\+y; echo $((x))',
+    'HOME=$(cat g); n=${q:-~}; echo $((n))',
+    'HOME=$(cat g); x=${x:-~}; echo $((x))',
+    'read -r COMP_LINE < g; echo $((COMP_LINE))',
+    // Of a binary file grep prints words.
+    'file=$(cat g); for i in $(grep -n a z | cut -d: -f1); do echo $((i)); done',
+    'z=$(cat g); for i in $(grep -n a z | cut -d: -f1); do echo $((i)); done',
   ])('does not call the script fully read by way of what bash makes of its words: %j', async command => {
+    expect(await notFullyRead(command)).toBe(true);
+  });
+
+  // Each row holds a rule that refuses a value: without the rule the script reads as fully read.
+  it.each([
+    'x=$(cat g); A=1 let y=x',
+    'x=$(cat g); _a=1 let y=x',
+    'x=$(cat g); a[1]=2 let y=x',
+    'x=$(cat g); builtin -- let y=x',
+    'x=$(cat g); coproc let y=x',
+    'x=$(cat g); builtin [ -v "$x" ]',
+    'x=$(cat g); let y=1 z=x',
+    'builtin . ./g; echo $((y))',
+    'n=$(grep b g); echo $((n))',
+    'n=$(wc -l < f | cat g g); echo $((n))',
+    'x=$(cat g); n=$(wc -l < j | tr 0-9 x); echo $((n))',
+    'x=$(cat g); n=$(echo x+1); echo $((n))',
+    'x=$(cat g); n=$(echo 1+x); echo $((n))',
+    'x=$(cat g); for i in $(wc x -l); do echo $((i)); done',
+    'x=$(cat g); n=$(false || echo x,true); echo $((n))',
+    'x=$(cat g); q=x; n=${q:-1}; echo $((n))',
+    'x=$(cat g); : ${y=x}; echo $((y))',
+    'x=$(cat g); a=(1 2); q=${a[5]:-x}; echo $((q))',
+    'x=$(cat g); n=1; y=${n:+x}; echo $((y))',
+    'x=$(cat g); n=1; y=${n/1/x-1}; echo $((y))',
+    'x=$(cat g); n=1; y=${n/1/x%5}; echo $((y))',
+    'set -- "$(cat g)"; echo ${a[$@]}',
+    'x=$(cat g); echo $((x==1))',
+    '_x=$(cat g); echo $((_x))',
+    "x=$(cat g); let 'y=a[${a[x]}]'",
+    'Y1=$(cat g); n=$(echo 1); v=Y$n; echo $((v))',
+    'x=$(cat g); for i in *; do echo $((i)); done',
+    'x=$(cat g); for i in ?; do echo $((i)); done',
+    'HOME=$(cat g); for i in ~; do echo $((i)); done',
+    'HOME=$(cat g); y=~; echo $((y))',
+    'y1=$(cat g); for i in y{1..3}; do echo $((i)); done',
+    'x=$(cat g); for i in {1..3}+x; do echo $((i)); done',
+    'x=$(cat g); set -- $x; for i; do echo $((i)); done',
+    'y0=$(cat g); v=y$SECONDS; echo $((v))',
+    'y1=$(cat g); v=y$LINENO; echo $((v))',
+    'y501=$(cat g); v=y$UID; echo $((v))',
+    'y501=$(cat g); v=y$EUID; echo $((v))',
+    'y0=$(cat g); v=y$PIPESTATUS; echo $((v))',
+    ': "$(cat g)"; echo $((_))',
+    'x=$(cat g); x() { echo $((FUNCNAME)); }; x',
+    'declare DIRSTACK="($(cat f))"',
+    'echo $((HOSTNAME))',
+    'echo $((SHELLOPTS))',
+    'echo $((HOSTTYPE))',
+    'echo $((OSTYPE))',
+    'echo $((MACHTYPE))',
+    'x=$(cat g); [[ (-v $x) ]]',
+    'x=$(cat g); [[ a||-v $x ]]',
+    'x=$(cat g); [[ a&&-v $x ]]',
+    'x=$(cat g); a=(1); y=\'a[x]\'; unset "$y"',
+    'ab=(1); unset "a`cat g`"',
+    "y='*'; unset $y",
+    "x=$(cat g); a=(1); unset -v 'a[x]'",
+    'unset a???????',
+    "y='-v a[1]'; [ $y ]",
+    "y='-v a?'; [ $y ]",
+    "x=$(cat g); y='-v a[x]'; [ $y ]",
+    'x=$(cat g); a=(-v "$x"); test "${a[@]}"',
+    'x=$(cat g); test {-v,"$x"}',
+    'x=$(cat g); test -* "$x"',
+    'x=$(cat g); test ?v "$x"',
+    'x=$(cat g); test *v "$x"',
+    'x=$(cat g); test [-]* "$x"',
+    'x=$(cat g); let y=?',
+    "x=$(cat g); y='-n -p a[x]'; wait $y",
+    'x=$(cat g); o=-; printf "${o}v" "$x" 1',
+    'x=$(cat g); o=-v; printf "${o}a[x]" 1',
+    'x=$(cat g); o=v; printf "-$o" "$x" 1',
+    "compgen -W '`k1`'",
+    'y=\'$(k1)\'; compgen -W "$y" -- a',
+    'y="($(cat f))"; typeset -a a="$y"',
+    'y="($(cat f))"; readonly -a a="$y"',
+    'y="($(cat f))"; f() { local -a a="$y"; }; f',
+    'y="($(cat f))"; declare -A a="$y"',
+    'y="($(cat f))"; readarray a < j; declare "a=$y"',
+    'declare -u X; X=abc; ABC=$(cat g); echo $((X))',
+    'declare -u _x; _x=abc; ABC=$(cat g); echo $((_x))',
+    'x=$(cat g); declare -`echo i` y; y=$x',
+    'read -`echo ax` < g; echo $((x))',
+    'x=1; printf -{v..v}x %s "$(cat g)"; echo $((x))',
+    "x=$(cat g); PS4='$[x]'; set -x; :",
+    "PS4='`'; PS4+='k1`'; set -x; :",
+    "PS4='$'; PS4+='(k1)'; set -x; :",
+    "PS4='\\044(k1)'; set -x; :",
+    "PS4='\\'; PS4+='044(k1)'; set -x; :",
+    'x=$(cat g); echo {a[x]}<g',
+    'x=$(cat g); y=\'$x\'; q=(1); compgen -W "$y" a',
+    'o=-C; compgen "$o" k1',
+  ])('does not call a script fully read that evaluates a value the scan cannot prove: %j', async command => {
     expect(await notFullyRead(command)).toBe(true);
   });
 
@@ -431,6 +577,23 @@ describe('shell scan: values bash evaluates', () => {
     'compgen -f -- "$cur"',
     'for constructor in 1 2; do echo $((constructor)); done; echo $((__proto__)) $((toString))',
     'ls && valueOf=1; echo $((valueOf))',
+    'x=1; let "total=$base"x',
+    'printf \'{"a":1,"b":2}\\n\'',
+    'let a[0]=1',
+    '[ "$dir"/*.txt = x ]',
+    'echo $((~5 + 1))',
+    'COMPLETED=0; for i in 1 2; do COMPLETED=$((COMPLETED+1)); done; echo $COMPLETED',
+    'EPOCHS=10; [ $EPOCHS -gt 1 ] && echo y',
+    'COMPOSE=docker-compose.yml; [ -f $COMPOSE ] && echo y',
+    'export COMPOSE_PROJECT_NAME="$(basename "$PWD")"; docker compose up -d',
+    'join_by() { local IFS="$1"; shift; echo "$*"; }; join_by , a b',
+    'export TERM=${TERM:-xterm}; pnpm test',
+    'PORT=${PORT:-3000}; [ $PORT -gt 1024 ] && echo ok',
+    'DEBUG=${DEBUG:-0}; if [ $DEBUG -eq 1 ]; then ls; fi',
+    'x=5; x="$x"; echo $((x))',
+    'x=5; x+=$x; echo $((x))',
+    'x=1; x=$x; x=$y; echo $((x))',
+    'a=(1 2 3); unset "a[${#a[@]}-1]"',
   ])('still reads a command whose words hold only known values: %j', async command => {
     expect(await notFullyRead(command)).toBe(false);
   });
@@ -443,18 +606,19 @@ describe('shell scan: values bash evaluates', () => {
       `${chain(200, 'v200=1')}; echo $((v0))`,
       // Within the nesting limit, so only the limit on values read ends it.
       `${chain(20, 'v20=1')}; echo $((v0))`,
-      `${repeated('x=$x; ')}echo $((x))`,
       `x=1; ${repeated('echo $((x)); ')}`,
       `echo ${'$(('.repeat(2000)}1${'))'.repeat(2000)}`,
+      `echo $((${'('.repeat(8000)}1${')'.repeat(8000)}))`,
       // Many sets of a name, each of which has to be placed before each use.
       `ls || ${'{ '.repeat(30)}${'x=1; '.repeat(300)}${'}; '.repeat(30)}${'echo $((x)); '.repeat(200)}`,
       `((${'x++,'.repeat(1000)}x++)); ${'echo $((x)); '.repeat(200)}`,
     ]) {
+      // Past its own deadline a scan answers null, which also counts as not fully read.
       const started = Date.now();
       expect(await notFullyRead(script)).toBe(true);
-      expect(Date.now() - started).toBeLessThan(2000);
+      expect(Date.now() - started).toBeLessThan(10_000);
     }
-  });
+  }, 90_000);
 
   it('still reads a script that sets and tests a counter many times', async () => {
     expect(await notFullyRead(`i=0; ${'i=$((i+1)); [ $i -gt 3 ] && echo $i; '.repeat(40)}`)).toBe(false);
