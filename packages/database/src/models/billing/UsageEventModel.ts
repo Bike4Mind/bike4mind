@@ -322,6 +322,7 @@ const UsageEventSchema = new Schema<IUsageEventDocument>(
           maxOutputTokens: { type: Number, required: false },
           creditCapOutputTokens: { type: Number, required: false },
           stoppedForCredits: { type: Boolean, required: false },
+          cheapLane: { type: Boolean, required: false },
           reasoningEffort: { type: String, required: false },
           thinkingBudgetTokens: { type: Number, required: false },
           toolCalls: {
@@ -1575,11 +1576,22 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
    * Personal credits spent since UTC midnight. writtenOffCredits is already part of
    * creditsCharged, so adding it would double count. The cap's read-before-request
    * check is non-atomic; concurrent requests may overshoot the allowance.
+   * The cheap-lane filter uses the recorded admission. Rows without a marker count as ordinary spend.
    */
-  async findDailySpendByUser(userId: string, since: Date): Promise<number> {
+  async findDailySpendByUser(
+    userId: string,
+    since: Date,
+    options?: { cheapLane?: 'only' | 'exclude' }
+  ): Promise<number> {
+    const laneMatch =
+      options?.cheapLane === 'only'
+        ? { 'requestMeta.cheapLane': true }
+        : options?.cheapLane === 'exclude'
+          ? { 'requestMeta.cheapLane': { $ne: true } }
+          : {};
     // {ownerId, ownerType, createdAt} index covers this; ownerType: 'User' excludes org-billed turns.
     const [result] = await this.model.aggregate<{ total: number }>([
-      { $match: { ownerId: userId, ownerType: 'User', createdAt: { $gte: since } } },
+      { $match: { ownerId: userId, ownerType: 'User', createdAt: { $gte: since }, ...laneMatch } },
       {
         $group: {
           _id: null,

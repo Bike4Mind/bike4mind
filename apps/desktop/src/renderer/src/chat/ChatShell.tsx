@@ -183,6 +183,7 @@ import { pendingDecisionOf } from '@shared/orchestration';
 import { useSpawnSuggestions } from './useSpawnSuggestions';
 import { TurnDot, turnState } from './TurnDot';
 import { TurnStatus } from './TurnStatus';
+import { UpgradeNoticeButton } from './UpgradeNoticeButton';
 import { workspacePhrase } from './workspaceProgress';
 import { CompactPill, type CompactPillAction } from './CompactPill';
 import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
@@ -3588,6 +3589,7 @@ export function ChatShell({
                     variant="soft"
                     sx={{ cursor: 'pointer', whiteSpace: 'pre-line' }}
                     onClick={conversation.dismissNotice}
+                    endDecorator={conversation.noticeOffersUpgrade ? <UpgradeNoticeButton /> : undefined}
                     data-testid="chat-notice"
                   >
                     {conversation.notice}

@@ -18,7 +18,6 @@ import {
   Checkbox,
   FormControl,
   Input,
-  Link,
   Stack,
   Typography,
   Tabs,
@@ -45,7 +44,9 @@ import {
   MODEL_SETTINGS_ONLY_KEYS,
 } from './Models/Settings/modelSettingsKeys';
 import { ScopedOverridesByScope } from './ScopedOverridesByScope';
-import { HOME_BY_KEY, SETTING_HOMES } from './settingHomes';
+import { HOME_BY_KEY, SETTING_HOMES, settingHomeHref } from './settingHomes';
+import { AdminPointerLink, adminHref } from './shared/AdminPointerLink';
+import { modelsSectionSearch } from './Models/modelsSearch';
 import { useOpenSettingHome } from './useOpenSettingHome';
 
 import AdminLogoUpload from './AdminLogoUpload';
@@ -161,6 +162,8 @@ type CoreSettingConfig = (typeof settingsMap)[keyof typeof settingsMap];
 
 const MODEL_SETTINGS_LINK_TEXT =
   'Model discovery, default, recommended, operations, free-tier and video and music models are edited in';
+export const MODELS_SETTINGS_LINK_NAME = 'Models > Settings';
+const MODELS_SETTINGS_HREF = adminHref(modelsSectionSearch('settings'));
 
 // Settings whose value is a list of plain strings get the one-entry-per-line editor.
 const STRING_LIST_SETTING_KEYS = new Set<string>([
@@ -560,14 +563,13 @@ const AdminSettingsTab: React.FC = () => {
             SETTING_HOMES.map(home => (
               <Typography key={home.id} level="body-sm" sx={{ color: 'admin.inkMuted', mt: 1 }}>
                 {home.summary}{' '}
-                <Link
-                  component="button"
-                  type="button"
-                  onClick={() => openSettingHome(home)}
+                <AdminPointerLink
+                  href={settingHomeHref(home)}
+                  onNavigate={() => openSettingHome(home)}
                   data-testid={`admin-settings-credits-${home.id}-link`}
                 >
                   {home.label}
-                </Link>
+                </AdminPointerLink>
                 .
               </Typography>
             ))}
@@ -594,14 +596,13 @@ const AdminSettingsTab: React.FC = () => {
         {MODEL_SETTINGS_MOVED_CATEGORIES.has(category) && (
           <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }}>
             {MODEL_SETTINGS_CATEGORY_POINTERS[category] ?? MODEL_SETTINGS_FALLBACK_POINTER}{' '}
-            <Link
-              component="button"
-              type="button"
-              onClick={() => void openSection('settings')}
+            <AdminPointerLink
+              href={MODELS_SETTINGS_HREF}
+              onNavigate={() => void openSection('settings')}
               data-testid={`admin-settings-models-link-${category}`}
             >
-              Models settings
-            </Link>
+              {MODELS_SETTINGS_LINK_NAME}
+            </AdminPointerLink>
             .
           </Typography>
         )}
@@ -697,14 +698,13 @@ const AdminSettingsTab: React.FC = () => {
           {modelSettingsMatchSearch && (
             <Typography level="body-sm" sx={{ px: '1rem', pt: 1 }} data-testid="admin-settings-search-models-hint">
               {MODEL_SETTINGS_LINK_TEXT}{' '}
-              <Link
-                component="button"
-                type="button"
-                onClick={() => void openSection('settings')}
+              <AdminPointerLink
+                href={MODELS_SETTINGS_HREF}
+                onNavigate={() => void openSection('settings')}
                 data-testid="admin-settings-search-models-link"
               >
-                Models settings
-              </Link>
+                {MODELS_SETTINGS_LINK_NAME}
+              </AdminPointerLink>
               .
             </Typography>
           )}
@@ -712,14 +712,13 @@ const AdminSettingsTab: React.FC = () => {
           {matchedHomes.map(home => (
             <Typography key={home.id} level="body-sm" data-testid={`admin-settings-search-${home.id}-hint`}>
               {home.summary}{' '}
-              <Link
-                component="button"
-                type="button"
-                onClick={() => openSettingHome(home)}
+              <AdminPointerLink
+                href={settingHomeHref(home)}
+                onNavigate={() => openSettingHome(home)}
                 data-testid={`admin-settings-search-${home.id}-link`}
               >
                 {home.label}
-              </Link>
+              </AdminPointerLink>
               .
             </Typography>
           ))}

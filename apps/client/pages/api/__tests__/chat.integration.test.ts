@@ -155,6 +155,8 @@ vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
 // stubbed connectDB otherwise). Overridable per-test.
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
   checkFreeTierDailySpendCap: (...args: unknown[]) => mockCheckFreeTierDailySpendCap(...args),
+  isFreeTierDailyCapError: (error: unknown) =>
+    (error as { additionalInfo?: { errorCode?: string } }).additionalInfo?.errorCode === 'daily_free_limit_reached',
 }));
 
 vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({

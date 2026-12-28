@@ -19,6 +19,7 @@ import type { DailyLimitReached, DailySpendCapDeps } from '../generationJobs/dai
 import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { RunBudgetAdapters } from '../generationJobs/types';
 import type { SaveGeneratedAssetResult } from '../generatedAssets';
+import type { PaidSpendCheck } from '../generationJobs/createJob';
 
 export type { DailySpendCapRefusal } from '../generationJobs/dailySpendCap';
 
@@ -154,6 +155,8 @@ export type CreateAudioJobInput = {
   questId?: string;
   /** The completion run the job is made for: its hold is claimed against the run's budget (resolvePaidCallRun). */
   run?: CompletionRunAttribution;
+  /** Set by a chat turn whose paid tools have their own limit: checked before the hold (checkCallerSpend). */
+  checkPaidSpend?: PaidSpendCheck;
 };
 
 export type CreateSoundEffectJobInput = CreateAudioJobInput & {

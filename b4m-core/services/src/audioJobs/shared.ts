@@ -9,6 +9,8 @@ import {
 } from '@bike4mind/common';
 import { mp3DurationSeconds } from '@bike4mind/utils/musicProviders';
 import { ProviderOutputTooLargeError, type ProviderOutput } from '@bike4mind/utils/generationProviders';
+import { checkCallerSpend } from '../generationJobs/createJob';
+import type { DailyLimitReached } from '../generationJobs/dailySpendCap';
 import { FALLBACK_SAVE_BUDGET_MS, storeGeneratedOutput } from '../generationJobs/storeOutput';
 import type { GenerationJobStepContext, StepResult } from '../generationJobs/types';
 import type { AudioJobDeps, CreateSpeechJobDeps } from './types';
@@ -178,6 +180,26 @@ export const unreachableStep = (
   deps.logger.error(`${job.kind}_job_unexpected_step`, { jobId: job.id, state: job.state, step });
   return failStep('provider_error', `${job.kind} jobs finish in submit; ${step} is never reached`);
 };
+
+/**
+ * The caller's own spend check (checkCallerSpend). Refuses as a daily limit, not insufficient_credits, because the
+ * audio tool ends the whole turn on the latter and a chat that may not buy a clip can still answer.
+ */
+export async function callerSpendRefusal(
+  params: Parameters<typeof checkCallerSpend>[0],
+  now: Date
+): Promise<DailyLimitReached | undefined> {
+  const refusal = await checkCallerSpend(params);
+  if (!refusal) return undefined;
+  const resetsAt = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  return {
+    ok: false,
+    status: 429,
+    code: 'daily_limit_reached',
+    message: refusal.message,
+    retryAfterSeconds: Math.ceil((resetsAt - now.getTime()) / 1000),
+  };
+}
 
 /**
  * The quota refusal for a job that would save to Files, checked at create only for an account that is already

@@ -28,6 +28,7 @@ import {
   DEEP_RESEARCH_MAX_DURATION_MIN,
   EnabledPlatformMcpConnectionsSchema,
   PublicLakeScopeSchema,
+  QueuedCheapLaneAdmissionSchema,
 } from '@bike4mind/common';
 
 // Not strict: a body queued by an older server can still carry the retired QuestMaster fields
@@ -64,6 +65,8 @@ export const QuestStartBodySchema = z
      * and the voice token.
      */
     authOrigin: AuthOriginSchema.optional(),
+    /** Set by the authenticated door after admission. Legacy and internal turns may omit it. */
+    cheapLaneAdmission: QueuedCheapLaneAdmissionSchema.optional(),
     /**
      * The `b4m_live_` key that authenticated the turn (see ToolContext.apiKeyId). Deliberately NOT
      * on ChatCompletionInvokeParamsSchema: that schema parses client bodies, so it reaches here only

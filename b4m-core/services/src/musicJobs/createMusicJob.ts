@@ -9,6 +9,7 @@ import {
 } from '@bike4mind/common';
 import { isUsableApiKey } from '../generationJobs/apiKey';
 import {
+  checkCallerSpend,
   findIdempotentReplay,
   holdJobCredits,
   persistAndEnqueueJob,
@@ -109,11 +110,19 @@ export async function createMusicJob(
 
   const capped = await dailyLimitRefusal(input.user, settings.enforceCredits, deps);
   if (capped) return capped;
+  const requiredCredits = estimateMusicCostCredits(caps, request);
+  const refusedSpend = await checkCallerSpend({
+    enforceCredits: settings.enforceCredits,
+    user: input.user,
+    totalCredits: requiredCredits,
+    checkPaidSpend: input.checkPaidSpend,
+  });
+  if (refusedSpend) return refusedSpend;
   const held = await holdJobCredits(
     {
       enforceCredits: settings.enforceCredits,
       user: input.user,
-      requiredCredits: estimateMusicCostCredits(caps, request),
+      requiredCredits,
       featureLabel: 'music generation',
       apiKeyId: input.apiKeyId,
       apiKeyBillingOwnerType: input.apiKeyBillingOwnerType,

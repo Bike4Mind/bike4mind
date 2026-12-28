@@ -241,7 +241,7 @@ import {
   outOfCreditsNotice,
 } from './chatCreditCap';
 import { buildChatRequestMeta } from './chatRequestMeta';
-import { capRoundOutput, gateEveryRound } from '../completionCreditBudget';
+import { capRoundOutput, estimateInputTokens, estimateToolTokens, gateEveryRound } from '../completionCreditBudget';
 import {
   executedModelFields,
   recordShadowTokenUsage,
@@ -272,6 +272,7 @@ import { findKeyModerationExceptionCategories, moderationExceptionCovers } from 
 import { resolveModerationOpenaiKey } from './moderationOpenaiKey';
 import { resolveToolAvailability } from './toolAvailability';
 import { resolveTurnSlackTools } from './slackAssistantTurn';
+import { createPaidJobGate } from './paidJobGate';
 import { resolveToolConfigSafely } from './resolveToolConfigSafely';
 import type { VideoToolConfig } from './tools/implementation/videoGeneration';
 import type { MusicToolConfig } from './tools/implementation/musicGeneration';
@@ -353,6 +354,7 @@ import { buildInsufficientCreditsMessage } from './insufficientCreditsMessage';
 import { openAdminAssistantBudget, resolveChatPayer, type ChatHoldRelease, type ChatPayer } from './chatPayer';
 import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult } from './ResearchModeService';
 import { assertInterventionSpendAllowed } from '../creditService';
+import { assertNewAccountSpendWithinCap } from '../creditService/newAccountSpendCap';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
 import { spendFreezeSubjectForHold } from '../spendFreezeService/spendFreezeSubjectForHold';
 import { assertKeyMonthlySpendWithinCap } from '../billing/keyMonthlySpendCap';
@@ -425,6 +427,8 @@ const THROTTLE_INTERVAL = 100;
 const DISABLE_SERVER_THROTTLING = process.env.DISABLE_SERVER_THROTTLING === 'true';
 const STREAMING_HEARTBEAT_INTERVAL_MS = 10_000;
 const STREAMING_HEARTBEAT_ERROR_ESCALATION_THRESHOLD = 3;
+const CHEAP_LANE_PROMPT_LIMIT_NOTICE =
+  'This answer stopped at the low-cost model prompt limit. Shorten the conversation or choose another model to continue.';
 
 /** Final reply when the model stayed too slow through its retry and any fallback. Not "busy": the provider never said so. */
 export const SLOW_MODEL_ERROR_REPLY = 'The AI model took too long to respond. Please try again in a moment.';
@@ -681,6 +685,9 @@ interface ProcessInitContext {
   deepResearchConfig?: z.infer<typeof QuestStartBodySchema>['deepResearchConfig'];
   userTimezone?: string;
 }
+
+/** Tools a capped cheap-lane turn does not offer: their charge is unknown until they finish. */
+const CHEAP_LANE_WITHHELD_TOOLS: ReadonlySet<string> = new Set(['delegate_to_agent']);
 
 export class InsufficientCreditsError extends Error {
   /**
@@ -1198,6 +1205,7 @@ export class ChatCompletionProcess {
   public invokeCreateMemento: IChatCompletionServiceOptions['invokeCreateMemento'];
   public recallMementosV2: IChatCompletionServiceOptions['recallMementosV2'];
   private adminAssistantBudget: IChatCompletionServiceOptions['adminAssistantBudget'];
+  private cheapLane: IChatCompletionServiceOptions['cheapLane'];
   public recallLakeMemory: IChatCompletionServiceOptions['recallLakeMemory'];
   public loadSystemPromptById: IChatCompletionServiceOptions['loadSystemPromptById'];
   public logger: Logger;
@@ -1442,6 +1450,7 @@ export class ChatCompletionProcess {
   private reservationBasis: {
     modelInfo: ModelInfo;
     inputTokens: number;
+    cheapLaneModels?: readonly string[];
     // The running attempt's provider-reported counts, when the adapter reported any before the abort.
     reported?: Pick<
       CompletionInfo,
@@ -1464,6 +1473,7 @@ export class ChatCompletionProcess {
     this.invokeCreateMemento = options.invokeCreateMemento;
     this.recallMementosV2 = options.recallMementosV2;
     this.adminAssistantBudget = options.adminAssistantBudget;
+    this.cheapLane = options.cheapLane;
     this.recallLakeMemory = options.recallLakeMemory;
     this.loadSystemPromptById = options.loadSystemPromptById;
     this.storage = options.storage;
@@ -3359,6 +3369,13 @@ export class ChatCompletionProcess {
         db: this.db,
         logger,
         adminAssistantBudget: adminSettingsEnforceCredits ? adminAssistantBudget : null,
+        // Only for the lane model admitted at the door: anything else bills the user, who is out of credits.
+        cheapLaneBudget:
+          adminSettingsEnforceCredits &&
+          !isResearchMode &&
+          this.cheapLane?.turn?.model === this.ledgerModel(modelInfo).id
+            ? this.cheapLane.budget
+            : null,
       });
 
       // Before any credit gate and whether or not credits are enforced: a frozen subject spends nothing new.
@@ -3838,7 +3855,27 @@ export class ChatCompletionProcess {
       // output budget actually in play, including the adaptive-reasoning floor above, or an adaptive
       // model could reserve less than it goes on to use and land back on the negative-window bug this
       // guard exists to prevent.
-      const maxSafeInputTokens = safeInputWindow(modelInfo, safeMaxTokens, safetyBuffer);
+      const modelInputWindow = safeInputWindow(modelInfo, safeMaxTokens, safetyBuffer);
+      // Only the model admitted at the door can get the exemption. Resolving a legacy id can change the
+      // billed model, and a research turn can use several models.
+      const billedModelId = this.ledgerModel(modelInfo).id;
+      const admittedTurn =
+        !isResearchMode && this.cheapLane?.turn?.model === billedModelId ? this.cheapLane.turn : undefined;
+      const laneModels =
+        this.cheapLane?.capped && admittedTurn?.laneModels.includes(billedModelId)
+          ? admittedTurn.laneModels
+          : undefined;
+      const lanePromptCeiling = laneModels ? this.cheapLane?.maxPromptTokens : undefined;
+      const maxSafeInputTokens =
+        lanePromptCeiling !== undefined && lanePromptCeiling < modelInputWindow ? lanePromptCeiling : modelInputWindow;
+      if (maxSafeInputTokens < modelInputWindow && lanePromptCeiling !== undefined) {
+        logger.info('[CHEAP_LANE] Prompt budget lowered to the cheap-lane prompt limit', {
+          model,
+          maxPromptTokens: lanePromptCeiling,
+          modelInputWindow,
+        });
+        this.cheapLane?.onPromptClamped?.({ maxPromptTokens: lanePromptCeiling, modelInputWindow });
+      }
 
       // How much attached-file content may be extracted this turn.
       //
@@ -3983,6 +4020,7 @@ export class ChatCompletionProcess {
       // a tool ever grows a consumer for that count.
       const { keys: entitlementKeys } = await this.resolveEntitlementKeys();
 
+      const checkLaneToolSpend = laneModels ? this.cheapLane?.checkToolSpend : undefined;
       const toolBuilder = new ToolBuilder({
         urlProvenance,
         user: this.user,
@@ -4031,6 +4069,17 @@ export class ChatCompletionProcess {
         decide: this.decide,
         slackAssistant: turnSlack.backend,
         toLedgerModel: id => (this.isSubstituteId(id) ? this.shadowSubstitution?.requested : undefined),
+        ...(checkLaneToolSpend
+          ? {
+              checkPaidToolSpend: async (requestedCredits: number) => {
+                await checkLaneToolSpend(requestedCredits);
+                await assertNewAccountSpendWithinCap(
+                  { user: this.user, billedToOrganization: false, requestedCredits, logger },
+                  this.db.newAccountSpendCap
+                );
+              },
+            }
+          : {}),
       });
 
       const { mcpToolsByServer, serverAgentConfig, customMcpToolNames } = await toolBuilder.buildMcpTools({
@@ -4146,6 +4195,13 @@ export class ChatCompletionProcess {
         (dataSources as any).remainingUserPrompt = urlResult.remainingPrompt;
       }
 
+      // Generation jobs hold their own credits and skip the ToolBuilder gate above, so the lane check goes with them.
+      const paidJobGate = createPaidJobGate(checkLaneToolSpend);
+      const audioToolJobs = this.audioToolJobs && {
+        ...this.audioToolJobs,
+        createSpeechJob: paidJobGate.wrap(this.audioToolJobs.createSpeechJob),
+        createSoundEffectJob: paidJobGate.wrap(this.audioToolJobs.createSoundEffectJob),
+      };
       const videoToolConfig = enabledTools.includes('video_generation')
         ? await resolveToolConfigSafely('video_generation', videoToolConfigResolver, logger)
         : null;
@@ -4157,7 +4213,7 @@ export class ChatCompletionProcess {
           ? await resolveToolConfigSafely('image_generation', imageJobsResolver, logger)
           : null;
       const imageToolConfig: ImageToolConfig | typeof imageConfig = createImageJobs
-        ? { selection: imageConfig, createJobs: createImageJobs }
+        ? { selection: imageConfig, createJobs: paidJobGate.wrap(createImageJobs) }
         : imageConfig;
 
       const subagentModels = agentStore
@@ -4194,10 +4250,10 @@ export class ChatCompletionProcess {
           edit_file: shadowSettings ? { model: runModel } : undefined,
           image_generation: imageToolConfig,
           edit_image: imageToolConfig,
-          audio_generation: withAudioToolJobs(audioConfig, this.audioToolJobs),
+          audio_generation: withAudioToolJobs(audioConfig, audioToolJobs),
           web_search: { imageUrlSigningSecret: this.imageUrlSigningSecret ?? this.telemetryHmacSecret },
-          video_generation: videoToolConfig ?? undefined,
-          music_generation: musicToolConfig ?? undefined,
+          video_generation: videoToolConfig ? paidJobGate.wrapConfig(videoToolConfig) : undefined,
+          music_generation: musicToolConfig ? paidJobGate.wrapConfig(musicToolConfig) : undefined,
         },
         model: runModel,
         organization,
@@ -4238,6 +4294,12 @@ export class ChatCompletionProcess {
       if (deniedTools && allTools) {
         const denied = new Set(deniedTools);
         allTools = allTools.filter(t => !denied.has(t.toolSchema.name));
+      }
+      // A capped lane turn is exempt from the credit-velocity caps only for its own chat. A delegation cannot be priced
+      // before it runs and its subagent may bill any model, so it is not offered there.
+      if (laneModels && allTools?.some(t => CHEAP_LANE_WITHHELD_TOOLS.has(t.toolSchema.name))) {
+        allTools = allTools.filter(t => !CHEAP_LANE_WITHHELD_TOOLS.has(t.toolSchema.name));
+        logger.info('[CHEAP_LANE] Delegation not offered in a cheap-lane turn', { questId });
       }
       if (allTools) {
         const orgFiltered = applyOrgToolPolicy(
@@ -5220,13 +5282,15 @@ export class ChatCompletionProcess {
       // Measured counts only: the estimator assumes 3.5 chars/token against prose that really runs
       // ~6, so it over-counts prose by up to ~1.7x. Rejecting a turn on that figure would fail
       // perfectly valid requests, and the recovery loop above never ran on the estimate path either.
-      if (inputTokensEstimated && inputTokens > maxSafeInputTokens) {
+      const exceedsLaneCeiling = lanePromptCeiling !== undefined && inputTokens > lanePromptCeiling;
+      if (inputTokensEstimated && inputTokens > maxSafeInputTokens && !exceedsLaneCeiling) {
         logger.warn(
           `⚠️ Skipping the context-overflow guard: input tokens are an estimate (${inputTokens} vs ` +
             `${maxSafeInputTokens} limit), not an encoder count. Letting the provider be the judge.`
         );
       }
-      if (!inputTokensEstimated && inputTokens > maxSafeInputTokens) {
+      if ((!inputTokensEstimated || exceedsLaneCeiling) && inputTokens > maxSafeInputTokens) {
+        if (exceedsLaneCeiling) this.cheapLane?.onPromptRefused?.();
         // Persist telemetry before throwing - the outer catch block's saveQuest() writes it to MongoDB
         if (telemetryBuilder) {
           telemetryBuilder.setContextWindow({
@@ -5377,6 +5441,7 @@ export class ChatCompletionProcess {
                 ? researchCosts.reduce((sum, cost) => sum + cost.ceiling, 0)
                 : getTextModelCost(chargedModelInfo, inputTokens, sentMaxTokens)
             ),
+            ...(admittedTurn ? { cheapLane: admittedTurn } : {}),
           },
           details => this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, details)
         );
@@ -5466,7 +5531,11 @@ export class ChatCompletionProcess {
         this.reservedCredits = requiredCredits;
         this.reservedPayer = payer;
         this.reservedCreditHolder = holderAfterReservation;
-        this.reservationBasis = { modelInfo, inputTokens };
+        this.reservationBasis = {
+          modelInfo,
+          inputTokens,
+          ...(laneModels && payer.kind !== 'organization' ? { cheapLaneModels: laneModels } : {}),
+        };
 
         // The hold is a realistic estimate, not a bound: cap the turn at what this payer can pay
         // (chatCreditCap.ts), and refuse it now if that cannot buy even a short answer. Research
@@ -5950,6 +6019,7 @@ export class ChatCompletionProcess {
 
       // Initialize fallback variables in proper scope
       let completionSuccess = false;
+      let stoppedForPromptLimit = false;
       let lastError: Error | null = null;
       let currentModel = modelInfo;
       let currentLlm = llm;
@@ -6221,34 +6291,73 @@ export class ChatCompletionProcess {
             // payer can afford, priced on this hop's model (a fallback can be dearer).
             const creditLimiter = this.turnCreditLimiter;
             const hopMessageCount = hopRequest.messages.length;
-            const hopLlm = creditLimiter
-              ? gateEveryRound(currentLlm, async (roundMessages, roundOptions, round) => {
-                  const roundInputTokens =
-                    inputTokens + (round === 0 ? 0 : estimateAddedInputTokens(roundMessages.slice(hopMessageCount)));
-                  // Earlier hops' spend is not carried into round 0; the settlement floor bounds the charge.
-                  // Their tool charges are dropped with toolCreditsMap at the hop start and never billed.
-                  const budget = creditLimiter.beginRound({
-                    modelInfo: attemptLedgerModel,
-                    inputTokens: roundInputTokens,
-                    inputUsd: conservativeRoundInputUsd(attemptLedgerModel, roundInputTokens, roundCacheTtl),
-                    spentUsd: round === 0 ? 0 : accumulatedRoundsUsd(attemptLedgerModel, roundOptions._internal),
-                    toolCredits: this.chargedToolCredits(),
-                    maxOutputTokens: roundOptions.maxTokens ?? safeMaxTokens,
-                  });
-                  if (budget.affordable) return capRoundOutput(roundOptions, budget.outputTokens);
-                  // The adapter reports earlier rounds' usage only on its terminal round, which a
-                  // stopped loop never reaches, so settlement takes it from here.
-                  adoptAccumulatedUsage(actualTokenUsage, roundOptions._internal, cacheTtlForSettlement);
-                  logger.info('[CREDIT_CAP] Turn stopped: the balance cannot pay for another round', {
-                    questId,
-                    model: currentModel.id,
-                    round,
-                    requiredCredits: budget.minimumCredits,
-                    limitCredits: creditLimiter.limitCredits,
-                  });
-                  return null;
-                })
-              : currentLlm;
+            const laterAttempt = fallbackAttempt > 0 || this.providerCallStarted;
+            const hopLlm =
+              creditLimiter || lanePromptCeiling !== undefined
+                ? gateEveryRound(currentLlm, async (roundMessages, roundOptions, round) => {
+                    const roundInputTokens =
+                      inputTokens + (round === 0 ? 0 : estimateAddedInputTokens(roundMessages.slice(hopMessageCount)));
+                    if (lanePromptCeiling !== undefined && (round > 0 || laterAttempt)) {
+                      // The measured count when there is one; the char estimate runs above it for ordinary prose, so
+                      // taking the larger would refuse a round whose first prompt already fit.
+                      const promptTokens =
+                        inputTokens > 0 && !inputTokensEstimated
+                          ? roundInputTokens
+                          : Math.max(
+                              roundInputTokens,
+                              estimateInputTokens(roundMessages) + estimateToolTokens(roundOptions.tools ?? [])
+                            );
+                      if (promptTokens > lanePromptCeiling) {
+                        this.cheapLane?.onPromptRefused?.();
+                        logger.info('[CHEAP_LANE] Provider round stopped at the prompt limit', {
+                          questId,
+                          model: currentModel.id,
+                          round,
+                          promptTokens,
+                          maxPromptTokens: lanePromptCeiling,
+                        });
+                        if (round === 0) {
+                          throw new ContextOverflowError(CHEAP_LANE_PROMPT_LIMIT_NOTICE, {
+                            modelId: currentModel.id,
+                            inputTokens: promptTokens,
+                            maxSafeInputTokens: lanePromptCeiling,
+                            contextLimit: currentModel.contextWindow ?? contextLimit,
+                            reservedOutputTokens: safeMaxTokens,
+                            tokenBreakdown: null,
+                            messageCount: roundMessages.length,
+                            mementoCount: mementoMessages.length,
+                          });
+                        }
+                        adoptAccumulatedUsage(actualTokenUsage, roundOptions._internal, cacheTtlForSettlement);
+                        stoppedForPromptLimit = true;
+                        return null;
+                      }
+                    }
+                    if (!creditLimiter) return roundOptions;
+                    // Earlier hops' spend is not carried into round 0; the settlement floor bounds the charge.
+                    // Their tool charges are dropped with toolCreditsMap at the hop start and never billed.
+                    const budget = creditLimiter.beginRound({
+                      modelInfo: attemptLedgerModel,
+                      inputTokens: roundInputTokens,
+                      inputUsd: conservativeRoundInputUsd(attemptLedgerModel, roundInputTokens, roundCacheTtl),
+                      spentUsd: round === 0 ? 0 : accumulatedRoundsUsd(attemptLedgerModel, roundOptions._internal),
+                      toolCredits: this.chargedToolCredits(),
+                      maxOutputTokens: roundOptions.maxTokens ?? safeMaxTokens,
+                    });
+                    if (budget.affordable) return capRoundOutput(roundOptions, budget.outputTokens);
+                    // The adapter reports earlier rounds' usage only on its terminal round, which a
+                    // stopped loop never reaches, so settlement takes it from here.
+                    adoptAccumulatedUsage(actualTokenUsage, roundOptions._internal, cacheTtlForSettlement);
+                    logger.info('[CREDIT_CAP] Turn stopped: the balance cannot pay for another round', {
+                      questId,
+                      model: currentModel.id,
+                      round,
+                      requiredCredits: budget.minimumCredits,
+                      limitCredits: creditLimiter.limitCredits,
+                    });
+                    return null;
+                  })
+                : currentLlm;
             const attemptReasoning = chatReasoningOptionsFor(currentModel, options.reasoningEffort, options.thinking);
             urlProvenance.recordMessages(hopRequest.messages);
             this.providerCallStarted = true;
@@ -6816,7 +6925,9 @@ export class ChatCompletionProcess {
                   endUserId: this.user.id,
                   // the identity tool alone does not need a tool-capable fallback
                   requireTools: !!options.tools?.some(t => t.toolSchema.name !== CURRENT_MODEL_DETAILS_TOOL_NAME),
-                  isAdmitted: this.modelAdmission?.admits,
+                  isAdmitted: laneModels
+                    ? async id => laneModels.includes(id) && ((await this.modelAdmission?.admits(id)) ?? true)
+                    : this.modelAdmission?.admits,
                 }
               );
 
@@ -6979,12 +7090,14 @@ export class ChatCompletionProcess {
         // When the reply ended on a stripped call, say why in place of the generic notice. An answer
         // written after the call gets no notice: "try again" next to it would read as "you got nothing".
         const narratedCallLeftNoAnswer = narratedStrip.endsOnCall && statusAtEnd !== 'stopped';
-        const turnNotice = this.turnCreditLimiter?.stoppedForCredits
-          ? outOfCreditsNotice(organization?.name)
-          : narratedCallLeftNoAnswer
-            ? NARRATED_TOOL_CALL_NOTICE
-            : incompleteAnswerNotice;
-        if (incompleteAnswerNotice && !narratedCallLeftNoAnswer) {
+        const turnNotice = stoppedForPromptLimit
+          ? `_${CHEAP_LANE_PROMPT_LIMIT_NOTICE}_`
+          : this.turnCreditLimiter?.stoppedForCredits
+            ? outOfCreditsNotice(organization?.name)
+            : narratedCallLeftNoAnswer
+              ? NARRATED_TOOL_CALL_NOTICE
+              : incompleteAnswerNotice;
+        if (incompleteAnswerNotice && !narratedCallLeftNoAnswer && !stoppedForPromptLimit) {
           logger.warn('[IncompleteAnswer] Turn ended without an answer after its last tool call', {
             questId,
             model: currentModel.id,
@@ -7650,6 +7763,8 @@ export class ChatCompletionProcess {
           // Dual-write usage event: ties frozen COGS to credits debited
           // for margin reporting. Fire-and-forget - must never affect billing.
           const settledLedgerModel = this.ledgerModel(currentModel);
+          const cheapLane =
+            payer.kind !== 'organization' && laneModels?.includes(settledLedgerModel.id) ? true : undefined;
           const settledReasoning = chatReasoningOptionsFor(currentModel, explicitReasoningEffort, chatThinking);
           this.db.usageEvents
             ?.record({
@@ -7690,22 +7805,25 @@ export class ChatCompletionProcess {
               // (the provider tokens were really spent) but has to be findable for a refund.
               status: usageEventStatusForFinish(providerStopReason),
               latencyMs: Date.now() - processStartTime,
-              requestMeta: buildChatRequestMeta({
-                stopReason: providerStopReason,
-                maxOutputTokens: safeMaxTokens,
-                limiter: this.turnCreditLimiter,
-                reasoningEffort:
-                  settledReasoning.reasoningEffort ?? (queryComplexity ? `auto:${queryComplexity}` : undefined),
-                thinkingBudgetTokens:
-                  settledReasoning.thinking?.enabled && currentModel.can_think
-                    ? settledReasoning.thinking.budget_tokens
-                    : undefined,
-                functionCalls: quest.promptMeta?.functionCalls,
-                attachedFiles: quest.promptMeta?.context?.attachedFiles,
-                stopCause:
-                  summary.stop?.cause ?? (this.turnCreditLimiter?.stoppedForCredits ? 'credit_cap' : undefined),
-                ...usageProgress(progress.snapshot()),
-              }),
+              requestMeta: {
+                ...(cheapLane ? { cheapLane } : {}),
+                ...buildChatRequestMeta({
+                  stopReason: providerStopReason,
+                  maxOutputTokens: safeMaxTokens,
+                  limiter: this.turnCreditLimiter,
+                  reasoningEffort:
+                    settledReasoning.reasoningEffort ?? (queryComplexity ? `auto:${queryComplexity}` : undefined),
+                  thinkingBudgetTokens:
+                    settledReasoning.thinking?.enabled && currentModel.can_think
+                      ? settledReasoning.thinking.budget_tokens
+                      : undefined,
+                  functionCalls: quest.promptMeta?.functionCalls,
+                  attachedFiles: quest.promptMeta?.context?.attachedFiles,
+                  stopCause:
+                    summary.stop?.cause ?? (this.turnCreditLimiter?.stoppedForCredits ? 'credit_cap' : undefined),
+                  ...usageProgress(progress.snapshot()),
+                }),
+              },
             })
             .catch((usageEventError: unknown) => {
               logger.warn('Failed to record usage event', usageEventError);
@@ -7764,6 +7882,7 @@ export class ChatCompletionProcess {
                 sessionId: quest.sessionId,
                 questId: quest.id,
                 model: settledLedgerModel.id,
+                ...(cheapLane ? { cheapLane } : {}),
                 inputTokens,
                 outputTokens,
                 apiKeyId: this.turnApiKeyId,
@@ -8674,6 +8793,7 @@ export class ChatCompletionProcess {
         spendCapLifted,
       });
       const usageLedgerModel = usage.ledgerModelInfo;
+      const cheapLane = basis?.cheapLaneModels?.includes(usageLedgerModel.id) ? true : undefined;
       this.db.usageEvents
         ?.record({
           requestId: quest.id,
@@ -8702,7 +8822,8 @@ export class ChatCompletionProcess {
           writtenOffCredits: writtenOffCredits > 0 && usage === priced[0] ? writtenOffCredits : undefined,
           status,
           latencyMs: Date.now() - processStartTime,
-          requestMeta,
+          // The lane marker rides with the error path's meta, so neither replaces the other.
+          ...(cheapLane || requestMeta ? { requestMeta: { ...requestMeta, ...(cheapLane ? { cheapLane } : {}) } } : {}),
         })
         .catch((usageEventError: unknown) => logger.warn('Failed to record usage event', usageEventError));
       // A zero-credit row still settles a platform hold, which would otherwise stay charged in full.
@@ -8713,6 +8834,7 @@ export class ChatCompletionProcess {
           sessionId: quest.sessionId,
           questId: quest.id,
           model: usageLedgerModel.id,
+          ...(cheapLane ? { cheapLane } : {}),
           inputTokens: usage.inputTokens,
           outputTokens: usage.outputTokens,
           apiKeyId: this.turnApiKeyId,

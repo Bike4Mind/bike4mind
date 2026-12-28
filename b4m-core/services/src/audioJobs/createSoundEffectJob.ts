@@ -14,7 +14,7 @@ import {
   resolveJobOwner,
 } from '../generationJobs/createJob';
 import { dailyLimitRefusal } from '../generationJobs/dailySpendCap';
-import { fullFilesQuota } from './shared';
+import { callerSpendRefusal, fullFilesQuota } from './shared';
 import { estimateSoundCredits } from '../soundCost';
 import {
   AUDIO_JOB_MAX_WALL_CLOCK_MS,
@@ -92,11 +92,22 @@ export async function createSoundEffectJob(
   const settings = await deps.getSettings();
   const capped = await dailyLimitRefusal(input.user, settings.enforceCredits, deps);
   if (capped) return capped;
+  const { requiredCredits } = estimateSoundCredits(provider, { durationSeconds: request.durationSeconds });
+  const refusedSpend = await callerSpendRefusal(
+    {
+      enforceCredits: settings.enforceCredits,
+      user: input.user,
+      totalCredits: requiredCredits,
+      checkPaidSpend: input.checkPaidSpend,
+    },
+    deps.now()
+  );
+  if (refusedSpend) return refusedSpend;
   const held = await holdJobCredits(
     {
       enforceCredits: settings.enforceCredits,
       user: input.user,
-      requiredCredits: estimateSoundCredits(provider, { durationSeconds: request.durationSeconds }).requiredCredits,
+      requiredCredits,
       featureLabel: 'sound generation',
       apiKeyId: input.apiKeyId,
       ...(input.run && { run: input.run }),

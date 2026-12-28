@@ -195,7 +195,8 @@ describe('buildOpenApiDocument', () => {
     expect(json('413')).toEqual(ref('ErrorResponse'));
     expect(json('422')).toEqual(ref('createCompletionResponse422'));
     expect(doc.components.schemas.createCompletionResponse422.properties.errorCode).toBeDefined();
-    expect(json('429')).toEqual(ref('ErrorResponse'));
+    expect(json('429')).toEqual(ref('createCompletionResponse429'));
+    expect(doc.components.schemas.createCompletionResponse429.properties.model_switch).toBeDefined();
     expect(completions.responses['429'].headers['Retry-After']).toBeDefined();
     expect(json('500')).toEqual(ref('ErrorResponse'));
     expect(json('503')).toEqual(ref('createCompletionResponse503'));

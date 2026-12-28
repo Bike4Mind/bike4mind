@@ -126,6 +126,31 @@ describe('creditService - deductCreditsWithOrgSupport', () => {
       );
     });
 
+    it('keeps the lane decision alongside existing run attribution on a text charge', async () => {
+      const run = { runId: '0b6f3c2e-7d4a-4f51-9a8e-2c1d5e6f7a80', role: 'worker' as const, purpose: 'tool' as const };
+      await deductCreditsWithOrgSupport(
+        {
+          type: 'text_generation_usage',
+          user: mockUser,
+          organization: null,
+          credits: 3,
+          sessionId: 's1',
+          questId: 'q1',
+          model: 'fixture-cheap',
+          inputTokens: 100,
+          outputTokens: 10,
+          cheapLane: true,
+          run,
+        },
+        mockAdapters
+      );
+
+      expect(mockSubtractCredits).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'text_generation_usage', metadata: { run, cheapLane: true } }),
+        expect.anything()
+      );
+    });
+
     it('should handle undefined organization the same as null', async () => {
       const params: DeductCreditsParams = {
         type: 'image_generation_usage',

@@ -13,6 +13,13 @@ import {
   RunNotFoundErrorSchema,
   SPEND_FROZEN_FORBIDDEN_NOTE,
 } from '../../schemas/chat';
+import { SessionTurnModelSwitchSchema } from '../../schemas/sessionTurns';
+
+const modelSwitchOffer = {
+  model_switch: SessionTurnModelSwitchSchema.optional().describe(
+    'Sent only to a signed-in Bike4Mind Desktop session: the low-cost model that can serve this request instead. Never sent for an API key.'
+  ),
+};
 
 /**
  * Contract for POST /api/ai/v1/completions - the public streaming completions
@@ -147,11 +154,11 @@ export const createCompletionContract = defineEndpoint({
         'The body failed schema validation, or the caller cannot afford the request ' +
         '(`errorCode: "insufficient_credits"`: personal or org balance, or an org per-member credit cap), ' +
         'or the `run` budget has too little left (`errorCode: "run_budget_exhausted"`).',
-      schema: CompletionsUnprocessableErrorSchema,
+      schema: CompletionsUnprocessableErrorSchema.extend(modelSwitchOffer),
     },
     429: {
       description: 'Rate limit exceeded.',
-      schema: ApiErrorSchema,
+      schema: ApiErrorSchema.extend(modelSwitchOffer),
       headers: { 'Retry-After': 'Seconds to wait before retrying.', ...FREE_TIER_DAILY_CREDIT_HEADERS },
     },
     500: { description: 'Internal error before the stream opened.', schema: ApiErrorSchema },

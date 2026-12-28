@@ -147,6 +147,8 @@ export type UsageEventOperation = (typeof USAGE_EVENT_OPERATIONS)[number];
  * reply text, file names or titles. Absent on rows written before it existed.
  */
 export const UsageEventRequestMeta = z.object({
+  /** True when this usage took the cheap lane. An absent marker counts as ordinary spend. */
+  cheapLane: z.boolean().optional(),
   /** The provider's finish reason, e.g. end_turn, max_tokens, tool_use. */
   stopReason: z.string().max(64).optional(),
   /** The output ceiling the request was sent with, before any credit cap. */

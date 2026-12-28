@@ -114,6 +114,41 @@ describe('UsageEventRepository.findDailySpendByUser', () => {
     expect(await usageEventRepository.findDailySpendByUser('user-a', today())).toBe(75);
     expect(await usageEventRepository.findDailySpendByUser('user-b', today())).toBe(0);
   });
+
+  describe('recorded cheap-lane admission', () => {
+    const seedOn = (model: string, creditsCharged: number, cheapLane?: boolean) =>
+      usageEventRepository.record({
+        ...baseEvent,
+        requestId: `req-${++seedIndex}`,
+        model,
+        userId: 'user-a',
+        ownerId: 'user-a',
+        creditsCharged,
+        ...(cheapLane !== undefined ? { requestMeta: { cheapLane } } : {}),
+      });
+
+    it('separates admitted spend from ordinary and legacy charges on the same model', async () => {
+      await seedOn('fixture-cheap', 120, true);
+      await seedOn('fixture-cheap', 25);
+      await seedOn('fixture-cheap', 50, false);
+      await seedOn('fixture-renamed', 70, true);
+
+      await expect(usageEventRepository.findDailySpendByUser('user-a', today())).resolves.toBe(265);
+      await expect(usageEventRepository.findDailySpendByUser('user-a', today(), { cheapLane: 'only' })).resolves.toBe(
+        190
+      );
+      await expect(
+        usageEventRepository.findDailySpendByUser('user-a', today(), { cheapLane: 'exclude' })
+      ).resolves.toBe(75);
+    });
+
+    it('counts zero lane credits when all existing rows lack a recorded admission', async () => {
+      await seedOn('fixture-cheap', 100);
+      await expect(usageEventRepository.findDailySpendByUser('user-a', today(), { cheapLane: 'only' })).resolves.toBe(
+        0
+      );
+    });
+  });
 });
 
 describe('UsageEventRepository.systemCostUsdByUserSince', () => {

@@ -5408,6 +5408,24 @@ export interface components {
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
         | 'admin_ai_budget_exhausted';
+      /** @description Sent only to a signed-in Bike4Mind Desktop session: the low-cost model that can serve this request instead. Never sent for an API key. */
+      model_switch?: {
+        from: string;
+        to: string;
+        /** @enum {string} */
+        reason: 'daily_limit' | 'out_of_credits';
+      };
+    };
+    createCompletionResponse429: {
+      error: string;
+      request_id?: string;
+      /** @description Sent only to a signed-in Bike4Mind Desktop session: the low-cost model that can serve this request instead. Never sent for an API key. */
+      model_switch?: {
+        from: string;
+        to: string;
+        /** @enum {string} */
+        reason: 'daily_limit' | 'out_of_credits';
+      };
     };
     createCompletionResponse503: {
       error: string;
@@ -5741,6 +5759,13 @@ export interface components {
           type: 'turn';
           quest_id: string;
           session_id: string;
+          /** @description Set only for a signed-in web composer that asked for it. A request made with an API key always runs on the model it names. */
+          model_switch?: {
+            from: string;
+            to: string;
+            /** @enum {string} */
+            reason: 'daily_limit' | 'out_of_credits';
+          };
           refusal?: {
             message?: string;
             /** @enum {string} */
@@ -7161,7 +7186,8 @@ export interface components {
      *       "limits": {
      *         "max_upload_size_mb": 30,
      *         "credits_enforced": true,
-     *         "low_credits_threshold": 1000
+     *         "low_credits_threshold": 1000,
+     *         "continues_without_credits": false
      *       },
      *       "models": {
      *         "default_id": "claude-sonnet-5",
@@ -7236,6 +7262,7 @@ export interface components {
         max_upload_size_mb: number;
         credits_enforced: boolean;
         low_credits_threshold: number;
+        continues_without_credits: boolean;
       };
       models: {
         default_id: string;
@@ -24946,7 +24973,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorResponse'];
+          'application/json': components['schemas']['createCompletionResponse429'];
         };
       };
       /** @description Internal error before the stream opened. */
