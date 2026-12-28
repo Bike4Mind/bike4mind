@@ -121,6 +121,7 @@ const ADMIN_TAB_TO_SLUG: Readonly<Record<Exclude<AdminTab, RetiredTab>, string>>
   [AdminTab.Tutorials]: 'tutorials',
   [AdminTab.AiOperations]: 'ai-operations',
   [AdminTab.Roles]: 'roles',
+  [AdminTab.FileRepair]: 'file-repair',
   [AdminTab.StatusPage]: 'status-page',
 };
 
