@@ -204,7 +204,13 @@ describe('runDetectionClearCaseDigest', () => {
     const loaded = { ...briefs('likely_abuse', 'needs_review'), largerCasesReadFailed: true };
     const d = deps({ loadBriefs: vi.fn(async () => loaded), countStillActive: vi.fn(async () => 4) });
 
-    expect(await runDetectionClearCaseDigest(d)).toEqual({ status: 'posted', scanned: 2, clear: 1, stillActive: 4 });
+    expect(await runDetectionClearCaseDigest(d)).toEqual({
+      status: 'posted',
+      scanned: 2,
+      clear: 1,
+      stillActive: 4,
+      spendingNow: 0,
+    });
     expect(d.postMessage.mock.calls[0][1]).toContain('Larger cases could not be checked');
   });
 });
