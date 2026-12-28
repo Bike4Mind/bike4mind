@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { ExploreItem, ExploreOpenSource, ExploreTab } from '@bike4mind/common';
+import type { ExploreItem, ExploreOpenSource, ExploreView } from '@bike4mind/common';
 import { ExploreEvents } from '@bike4mind/common';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
 import { useExploreVisitor } from './exploreVisitor';
@@ -9,27 +9,39 @@ export const NEW_VISIT_AFTER_MS = 30 * 60 * 1000;
 
 export type TrackPageOpened = (item: ExploreItem, source: ExploreOpenSource) => void;
 
-type ExploreTrackingInput = {
-  tab: ExploreTab;
-  /** The settled search, or undefined when there is none. Compared here only: it is never sent. */
-  query: string | undefined;
-  /** Results on screen for `query`, or null while they load. */
-  resultCount: number | null;
-};
-
-/**
- * Records how a signed-in person uses Explore. Their own pages are left out of Quick look and page opens.
- * A signed-out visitor sends nothing: the events route needs a session.
- */
-export function useExploreTracking({ tab, query, resultCount }: ExploreTrackingInput) {
+/** Logs Explore events. A signed-out visitor sends nothing: the events route needs a session. */
+function useExploreLog() {
   const { mutate } = useLogEvent();
   const isSignedOut = useExploreVisitor() !== null;
-  const logEvent = useCallback(
+  return useCallback(
     (event: Parameters<typeof mutate>[0]) => {
       if (!isSignedOut) mutate(event);
     },
     [mutate, isSignedOut]
   );
+}
+
+/**
+ * Records one event per search: the same text under another tab, tag or refetch is not a new one. `query`
+ * is the settled search and is never sent; `resultCount` is null while its results load.
+ */
+export function useExploreSearchTracking(query: string | undefined, resultCount: number | null) {
+  const logEvent = useExploreLog();
+  const loggedQuery = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!query) {
+      loggedQuery.current = undefined;
+      return;
+    }
+    if (resultCount === null || loggedQuery.current === query) return;
+    loggedQuery.current = query;
+    logEvent({ type: ExploreEvents.EXPLORE_SEARCHED, metadata: { resultCount } });
+  }, [query, resultCount, logEvent]);
+}
+
+/** Records visits, Quick look and page opens. The viewer's own pages are left out. */
+export function useExploreTracking(tab: ExploreView) {
+  const logEvent = useExploreLog();
 
   const tabRef = useRef(tab);
   useEffect(() => {
@@ -55,18 +67,6 @@ export function useExploreTracking({ tab, query, resultCount }: ExploreTrackingI
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
   }, [logEvent]);
-
-  // One event per search: the same text under another tab, tag or refetch is not a new one.
-  const loggedQuery = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!query) {
-      loggedQuery.current = undefined;
-      return;
-    }
-    if (resultCount === null || loggedQuery.current === query) return;
-    loggedQuery.current = query;
-    logEvent({ type: ExploreEvents.EXPLORE_SEARCHED, metadata: { resultCount } });
-  }, [query, resultCount, logEvent]);
 
   const trackQuickLook = useCallback(
     (item: ExploreItem) => {
