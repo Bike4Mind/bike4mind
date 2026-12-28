@@ -244,6 +244,7 @@ export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> 
   findByDraftKey: (draftKey: string) => Promise<IEmailJobDocument | null>;
   findByNewsletterIssueId: (issueId: string) => Promise<IEmailJobDocument | null>;
   findNewsletterIssue: (id: string) => Promise<NewsletterIssue | null>;
+  findNewsletterSubject: (id: string) => Promise<string | null>;
   listNewsletterHistoryCandidates: () => Promise<IEmailJobDocument[]>;
   attachNewsletterIssue: (
     id: string,

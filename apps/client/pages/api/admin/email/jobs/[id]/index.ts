@@ -179,8 +179,8 @@ const handler = adminApi({
       throw new NotFoundError('Template not found');
     }
 
-    // Another template no longer sends the stored issue, so history must not count its sources as covered. A
-    // delivered campaign cannot be sent again, so its coverage still describes what went out.
+    // Another template no longer sends the stored issue, so history must not count its sources as covered. Once
+    // the campaign reached real recipients the issue did go out, so its coverage stays.
     const dropsCoverage =
       changesTemplate &&
       existing.newsletter?.coverage !== undefined &&

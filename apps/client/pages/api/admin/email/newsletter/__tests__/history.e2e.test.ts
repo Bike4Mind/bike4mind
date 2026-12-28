@@ -111,11 +111,11 @@ const attempt = (jobId: string, extra: Record<string, unknown> = {}) =>
     ...extra,
   });
 
-async function campaign(extra: Record<string, unknown> = {}) {
+async function campaign(extra: Record<string, unknown> = {}, templateSubject = 'Template subject') {
   const template = await EmailTemplate.create({
     name: 'Weekly',
     slug: `weekly-${++seq}`,
-    subject: 'Template subject',
+    subject: templateSubject,
     htmlContent: '<p>Hi</p>',
     category: EmailCategory.NEWSLETTER,
     createdBy: 'admin-1',
@@ -183,7 +183,7 @@ describe('GET /api/admin/email/newsletter/history', () => {
           {
             campaignId: newer,
             issueId: 'issue-2',
-            subject: 'Template subject',
+            subject: SAMPLE_ISSUE.subject,
             sentAt: day(11).toISOString(),
             featuredSources: ['github:example/app#12'],
             otherSources: ['https://example.com/post'],
@@ -251,18 +251,18 @@ describe('GET /api/admin/email/newsletter/history', () => {
     expect([body.since, body.issues[0].sentAt]).toEqual([day(3).toISOString(), day(3).toISOString()]);
   });
 
-  it('falls back to the campaign name once the template is deleted', async () => {
+  it('keeps the subject once the template is deleted', async () => {
     const id = await sentCampaign({ newsletter: newsletterOf('issue-1'), startedAt: day(4) });
     await EmailTemplate.collection.deleteMany({});
 
     const { status, body } = await call('GET');
     expect(status).toBe(200);
-    expect(body.issues).toEqual([expect.objectContaining({ campaignId: id, subject: 'Weekly' })]);
+    expect(body.issues).toEqual([expect.objectContaining({ campaignId: id, subject: SAMPLE_ISSUE.subject })]);
   });
 
   describe('after a campaign edit', () => {
     const otherTemplateId = async () =>
-      (await EmailJob.findById(await campaign({ status: EmailJobStatus.DRAFT })))!.templateId;
+      (await EmailJob.findById(await campaign({ status: EmailJobStatus.DRAFT }, 'Unrelated promo')))!.templateId;
     const draft = () => campaign({ newsletter: newsletterOf('issue-1'), status: EmailJobStatus.DRAFT });
 
     it('leaves out an issue whose campaign was sent with another template', async () => {
@@ -283,11 +283,13 @@ describe('GET /api/admin/email/newsletter/history', () => {
       expect(await listedIds()).toEqual([id]);
     });
 
-    it('keeps the issue when the template changes after the send', async () => {
+    it('keeps the whole entry when the template changes after the send', async () => {
       const id = await sentCampaign({ newsletter: newsletterOf('issue-1') });
+      const before = (await call('GET')).body;
+      expect(before.issues).toEqual([expect.objectContaining({ campaignId: id })]);
       expect((await edit(id, { templateId: await otherTemplateId() })).status).toBe(200);
 
-      expect(await listedIds()).toEqual([id]);
+      expect((await call('GET')).body).toEqual(before);
     });
   });
 });
@@ -303,7 +305,7 @@ describe('POST /api/admin/email/newsletter/history', () => {
     expect(body).toEqual({
       campaignId: id,
       issueId: 'issue-1',
-      subject: 'Template subject',
+      subject: SAMPLE_ISSUE.subject,
       sentAt: day(4).toISOString(),
       featuredSources: ['github:example/app#12'],
       otherSources: ['https://example.com/post'],
@@ -318,7 +320,7 @@ describe('POST /api/admin/email/newsletter/history', () => {
       expect.anything(),
       expect.objectContaining({
         action: 'email.job.newsletter_attached',
-        target: { kind: 'settings', id, displayName: 'Template subject' },
+        target: { kind: 'settings', id, displayName: SAMPLE_ISSUE.subject },
         details: { issueId: 'issue-1', sourceCount: 2 },
       })
     );

@@ -290,6 +290,12 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     return job?.newsletter?.issue ?? null;
   }
 
+  /** The stored issue's subject alone, so listing issues does not load their whole JSON. */
+  async findNewsletterSubject(id: string): Promise<string | null> {
+    const job = await this.model.findById(id, { 'newsletter.issue.subject': 1 }).lean();
+    return job?.newsletter?.issue?.subject ?? null;
+  }
+
   /** Campaigns holding an issue's coverage that were not cancelled, whether or not they were ever sent. */
   async listNewsletterHistoryCandidates(): Promise<IEmailJobDocument[]> {
     const jobs = await this.model.find({

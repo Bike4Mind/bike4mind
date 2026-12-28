@@ -262,7 +262,7 @@ needs a permission that can read campaigns. Drafts, test sends and cancelled cam
 }
 ```
 
-`since` is the latest `sentAt`, or `null` when no issue was sent. Pass it to
+`subject` is the campaign's own subject if it has one, else the issue's. `since` is the latest `sentAt`, or `null` when no issue was sent. Pass it to
 `GET /api/admin/email/whats-new-content?since=<since>&limit=20` for what was published after it. `limit` defaults to
 1, so set it above the number of entries you expect: nothing in the response says the list was cut. `featuredSources` come from the lead
 story and its `anchorSteps`; every other source is in `otherSources`. A send to internal staff counts as sent.

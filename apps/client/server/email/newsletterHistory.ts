@@ -1,4 +1,4 @@
-import { emailJobRepository, emailSendAttemptRepository, emailTemplateRepository } from '@bike4mind/database';
+import { emailJobRepository, emailSendAttemptRepository } from '@bike4mind/database';
 import { EmailJobStatus, newsletterCoverage, type IEmailJobDocument, type NewsletterIssue } from '@bike4mind/common';
 import { campaignSubjectSource } from '@bike4mind/server-utils/email/campaignContent';
 import { ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
@@ -26,15 +26,15 @@ async function sentAtOf(job: IEmailJobDocument): Promise<Date | null> {
   return delivered && (job.startedAt && job.startedAt < delivered ? job.startedAt : delivered);
 }
 
-async function entryOf(job: IEmailJobDocument, sentAt: Date): Promise<NewsletterHistoryEntry> {
-  const template = await emailTemplateRepository.findById(job.templateId);
+/** Takes the issue's own subject: the campaign's template can be replaced or deleted after the send. */
+function entryOf(job: IEmailJobDocument, sentAt: Date, issueSubject: string): NewsletterHistoryEntry {
   const coverage = job.newsletter?.coverage ?? [];
   const sourcesWhere = (featured: boolean) =>
     coverage.filter(entry => entry.featured === featured).map(entry => entry.source);
   return {
     campaignId: job.id,
     issueId: job.newsletter?.issueId ?? null,
-    subject: campaignSubjectSource(job.subject, template?.subject ?? job.name),
+    subject: campaignSubjectSource(job.subject, issueSubject),
     sentAt,
     featuredSources: sourcesWhere(true),
     otherSources: sourcesWhere(false),
@@ -47,7 +47,7 @@ export async function listNewsletterHistory(): Promise<NewsletterHistoryEntry[]>
   const entries = await Promise.all(
     candidates.map(async job => {
       const sentAt = await sentAtOf(job);
-      return sentAt && entryOf(job, sentAt);
+      return sentAt && entryOf(job, sentAt, (await emailJobRepository.findNewsletterSubject(job.id)) ?? job.name);
     })
   );
   return entries.filter(entry => entry !== null).sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime());
@@ -74,5 +74,5 @@ export async function attachNewsletterIssue(
     });
   if (!attached)
     throw new ConflictError('This campaign already has a newsletter issue.', { errorCode: ISSUE_ALREADY_ATTACHED });
-  return entryOf(attached, sentAt);
+  return entryOf(attached, sentAt, issue.subject);
 }

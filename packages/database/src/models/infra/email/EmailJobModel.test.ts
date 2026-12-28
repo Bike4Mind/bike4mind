@@ -583,7 +583,10 @@ describe('EmailJobRepository newsletter issue', () => {
     for (const job of [await emailJobRepository.findById(id), data[0], candidate])
       expect(job?.newsletter).toEqual({ issueId: 'issue-1', coverage });
     expect(await emailJobRepository.findNewsletterIssue(id)).toEqual(issue);
-    expect(await emailJobRepository.findNewsletterIssue((await createJob(EmailJobStatus.DRAFT)).id)).toBeNull();
+    expect(await emailJobRepository.findNewsletterSubject(id)).toBe('Hi');
+    const { id: plainId } = await createJob(EmailJobStatus.DRAFT);
+    expect(await emailJobRepository.findNewsletterIssue(plainId)).toBeNull();
+    expect(await emailJobRepository.findNewsletterSubject(plainId)).toBeNull();
   });
 
   it.each([
