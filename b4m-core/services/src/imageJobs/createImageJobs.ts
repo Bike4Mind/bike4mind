@@ -17,6 +17,7 @@ import { releaseCreditHold } from '../creditService/creditHold';
 import { isUsableApiKey } from '../generationJobs/apiKey';
 import {
   checkBatchSpendCap,
+  checkCallerSpend,
   findIdempotentReplay,
   holdJobCredits,
   persistAndEnqueueJob,
@@ -167,6 +168,13 @@ export async function createImageJobs(
 
   const { enforceCredits } = await deps.getSettings();
   const requiredCredits = usdToCredits(estimateImageJobUsd(request));
+  const refusedSpend = await checkCallerSpend({
+    enforceCredits,
+    user: input.user,
+    totalCredits: missingIndexes.length * requiredCredits,
+    checkPaidSpend: input.checkPaidSpend,
+  });
+  if (refusedSpend) return refusedSpend;
   const holds = await holdBatch(
     missingIndexes.length,
     {

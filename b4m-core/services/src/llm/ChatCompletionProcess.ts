@@ -272,6 +272,7 @@ import { findKeyModerationExceptionCategories, moderationExceptionCovers } from 
 import { resolveModerationOpenaiKey } from './moderationOpenaiKey';
 import { resolveToolAvailability } from './toolAvailability';
 import { resolveTurnSlackTools } from './slackAssistantTurn';
+import { createPaidJobGate } from './paidJobGate';
 import { resolveToolConfigSafely } from './resolveToolConfigSafely';
 import type { VideoToolConfig } from './tools/implementation/videoGeneration';
 import type { MusicToolConfig } from './tools/implementation/musicGeneration';
@@ -4179,6 +4180,8 @@ export class ChatCompletionProcess {
         (dataSources as any).remainingUserPrompt = urlResult.remainingPrompt;
       }
 
+      // Generation jobs hold their own credits and skip the ToolBuilder gate above, so the lane check goes with them.
+      const paidJobGate = createPaidJobGate(checkLaneToolSpend);
       const videoToolConfig = enabledTools.includes('video_generation')
         ? await resolveToolConfigSafely('video_generation', videoToolConfigResolver, logger)
         : null;
@@ -4190,7 +4193,7 @@ export class ChatCompletionProcess {
           ? await resolveToolConfigSafely('image_generation', imageJobsResolver, logger)
           : null;
       const imageToolConfig: ImageToolConfig | typeof imageConfig = createImageJobs
-        ? { selection: imageConfig, createJobs: createImageJobs }
+        ? { selection: imageConfig, createJobs: paidJobGate.wrap(createImageJobs) }
         : imageConfig;
 
       const subagentModels = agentStore
@@ -4229,8 +4232,8 @@ export class ChatCompletionProcess {
           edit_image: imageToolConfig,
           audio_generation: withAudioToolJobs(audioConfig, this.audioToolJobs),
           web_search: { imageUrlSigningSecret: this.imageUrlSigningSecret ?? this.telemetryHmacSecret },
-          video_generation: videoToolConfig ?? undefined,
-          music_generation: musicToolConfig ?? undefined,
+          video_generation: videoToolConfig ? paidJobGate.wrapConfig(videoToolConfig) : undefined,
+          music_generation: musicToolConfig ? paidJobGate.wrapConfig(musicToolConfig) : undefined,
         },
         model: runModel,
         organization,

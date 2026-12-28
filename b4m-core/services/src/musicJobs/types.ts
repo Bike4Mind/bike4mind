@@ -19,6 +19,7 @@ import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { RunBudgetAdapters } from '../generationJobs/types';
 import type { SaveGeneratedAssetResult } from '../generatedAssets';
+import type { PaidSpendCheck } from '../generationJobs/createJob';
 
 // Stamped on the job as deadlineAt at create; the engine fails a pending job past it.
 export const MUSIC_JOB_MAX_WALL_CLOCK_MS = 15 * 60_000;
@@ -108,6 +109,8 @@ export type CreateMusicJobInput = {
   questId?: string;
   /** The completion run the job is made for: its hold is claimed against the run's budget (resolvePaidCallRun). */
   run?: CompletionRunAttribution;
+  /** Set by a chat turn whose paid tools have their own limit: checked before the hold (checkCallerSpend). */
+  checkPaidSpend?: PaidSpendCheck;
 };
 
 export type CreateMusicJobErrorCode =

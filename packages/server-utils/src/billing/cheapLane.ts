@@ -28,7 +28,12 @@ import { persistedIsAdmin } from '../auth/apiKeyAdminScope';
 import type { ActiveSubscriptionsRequest } from '../entitlements/activeSubscriptions';
 import { createCheapLaneBudget } from './cheapLaneBudget';
 import { emitCheapLaneMetric } from './cheapLaneMetric';
-import { checkFreeTierDailySpendCap, isFreeTierCapUser, isFreeTierDailyCapError } from './freeTierDailyCapGate';
+import {
+  checkFreeTierDailySpendCap,
+  isFreeTierCapUser,
+  isFreeTierDailyCapError,
+  utcMidnight,
+} from './freeTierDailyCapGate';
 
 /**
  * Admission and limits for personally billed free-tier turns on cheap-lane models.
@@ -329,7 +334,8 @@ async function refuseOutOfCreditsToolSpend(credits: number): Promise<void> {
 /**
  * A paid tool call in a capped lane turn is recorded as ordinary spend, so it is checked as ordinary spend: the
  * free-tier daily credit cap with lane spend left out. A refusal is the insufficient_credits error the image gate
- * already raises, so the tool call fails rather than the turn being answered with a 429.
+ * already raises, so the tool call fails rather than the turn being answered with a 429. The user's generation jobs
+ * still holding credits count as spent: the cap itself reads settled usage only.
  */
 async function checkLaneToolSpend(user: IUserDocument, credits: number, logger: ILogger): Promise<void> {
   if (credits <= 0) return;
@@ -340,13 +346,27 @@ async function checkLaneToolSpend(user: IUserDocument, credits: number, logger: 
       usageEventRepository,
       logger,
       billingOrganizationId: null,
-      pendingCredits: credits,
+      pendingCredits: credits + (await outstandingJobCredits(user.id, logger)),
     });
   } catch (error) {
     if (!isFreeTierDailyCapError(error)) throw error;
     throw insufficientCreditsError(
       'This would pass your daily free-tier credit limit. Image tools and other paid tools count toward it; chat on the low-cost models does not.'
     );
+  }
+}
+
+/** Credits held today by the user's unfinished generation jobs; 0 when the read fails, as the cap itself fails open. */
+async function outstandingJobCredits(userId: string, logger: ILogger): Promise<number> {
+  try {
+    const { generationJobRepository } = await import('@bike4mind/database/models/ai/GenerationJobModel');
+    const holds = await generationJobRepository.findOutstandingHoldsForUser(userId, utcMidnight(new Date()));
+    return holds.reduce((total, hold) => total + hold.credits, 0);
+  } catch (error) {
+    logger.warn('[CHEAP_LANE] Could not read outstanding job holds; counting settled spend only', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return 0;
   }
 }
 

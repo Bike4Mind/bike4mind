@@ -21,6 +21,7 @@ import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { RunBudgetAdapters } from '../generationJobs/types';
 import type { SaveGeneratedAssetResult } from '../generatedAssets';
+import type { PaidSpendCheck } from '../generationJobs/createJob';
 
 export { isUsableApiKey } from '../generationJobs/apiKey';
 
@@ -103,6 +104,8 @@ export type CreateVideoJobInput = {
   delivery?: GenerationJobDelivery;
   /** The completion run the job is made for: its hold is claimed against the run's budget (resolvePaidCallRun). */
   run?: CompletionRunAttribution;
+  /** Set by a chat turn whose paid tools have their own limit: checked before the hold (checkCallerSpend). */
+  checkPaidSpend?: PaidSpendCheck;
 };
 
 export type CreateVideoJobErrorCode =

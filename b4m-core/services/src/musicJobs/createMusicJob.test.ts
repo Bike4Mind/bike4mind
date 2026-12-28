@@ -105,6 +105,28 @@ describe('createMusicJob', () => {
     expect(vi.mocked(deps.assertModelAdmission).mock.lastCall?.[5]).toBe(true);
   });
 
+  it('runs the caller spend check on the estimate and holds nothing when it refuses', async () => {
+    const { deps, repository } = makeDeps();
+    const request = validRequest;
+    const allowed = vi.fn(async () => undefined);
+    await expect(
+      createMusicJob({ user, request, source: 'agent', checkPaidSpend: allowed }, deps)
+    ).resolves.toMatchObject({ ok: true });
+    const held = vi.mocked(holdCredits).mock.calls[0][0].requiredCredits;
+    expect(allowed).toHaveBeenCalledExactlyOnceWith(held);
+
+    vi.mocked(holdCredits).mockClear();
+    const refuse = vi.fn().mockRejectedValue(insufficientCreditsError('Over the daily limit'));
+    await expect(createMusicJob({ user, request, source: 'agent', checkPaidSpend: refuse }, deps)).resolves.toEqual({
+      ok: false,
+      status: 402,
+      code: 'insufficient_credits',
+      message: 'Over the daily limit',
+    });
+    expect(holdCredits).not.toHaveBeenCalled();
+    expect(repository.jobs.size).toBe(1);
+  });
+
   it('refuses a paid-only model before holding credits or enqueuing work', async () => {
     const { deps } = makeDeps();
     const refusal = new Error('paid plan required');

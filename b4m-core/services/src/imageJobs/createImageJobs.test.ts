@@ -401,6 +401,49 @@ describe('createImageJobs', () => {
       expect(deps.enqueue).not.toHaveBeenCalled();
     });
 
+    it('runs the caller spend check on the whole batch and holds nothing when it refuses', async () => {
+      const { deps, repository } = makeDeps();
+      const input = { user, request: validRequest, count: 3, source: 'agent' as const };
+      const refuse = vi.fn().mockRejectedValue(insufficientCreditsError('Over the daily limit'));
+      expect(await createImageJobs({ ...input, checkPaidSpend: refuse }, deps)).toEqual({
+        ok: false,
+        status: 402,
+        code: 'insufficient_credits',
+        message: 'Over the daily limit',
+      });
+      expect(holdCredits).not.toHaveBeenCalled();
+      expect(repository.jobs.size).toBe(0);
+
+      expect(await createImageJobs({ ...input, checkPaidSpend: async () => undefined }, deps)).toMatchObject({
+        ok: true,
+      });
+      const perJob = vi.mocked(holdCredits).mock.calls[0][0].requiredCredits;
+      expect(refuse).toHaveBeenCalledExactlyOnceWith(3 * perJob);
+    });
+
+    it('does not run the caller spend check again for a replayed batch', async () => {
+      const { deps } = makeDeps();
+      const input = { user, request: validRequest, count: 2, source: 'agent' as const, idempotencyKey: 'k' };
+      const checkPaidSpend = vi.fn(async () => undefined);
+      await createImageJobs({ ...input, checkPaidSpend }, deps);
+      await createImageJobs({ ...input, checkPaidSpend }, deps);
+      expect(checkPaidSpend).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['credits are not enforced', { getSettings: async () => ({ enforceCredits: false }) }, null],
+      ['an organization pays for the job', {}, 'org-1'],
+    ])('skips the caller spend check when %s', async (_label, overrides, organizationId) => {
+      const { deps } = makeDeps(overrides);
+      const checkPaidSpend = vi.fn(async () => undefined);
+      const result = await createImageJobs(
+        { user: { id: 'u1', organizationId }, request: validRequest, count: 1, source: 'agent', checkPaidSpend },
+        deps
+      );
+      expect(result.ok).toBe(true);
+      expect(checkPaidSpend).not.toHaveBeenCalled();
+    });
+
     it('refuses a batch whose total would take a new account over its spend cap, before any hold', async () => {
       vi.mocked(checkNewAccountSpendCap).mockResolvedValueOnce('New accounts can spend up to 100 credits per day');
       const { deps, repository } = makeDeps();

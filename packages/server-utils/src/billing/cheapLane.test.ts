@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   emitCheapLaneMetric: vi.fn(async () => undefined),
   catalog: [] as unknown[],
   admits: vi.fn(),
+  outstandingHolds: vi.fn(),
 }));
 
 vi.mock('@bike4mind/utils/settings', () => ({
@@ -27,7 +28,11 @@ vi.mock('@bike4mind/llm-adapters', () => ({
   getAvailableModels: vi.fn(async () => mocks.catalog),
 }));
 vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({ usageEventRepository: {} }));
-vi.mock('./freeTierDailyCapGate', () => ({
+vi.mock('@bike4mind/database/models/ai/GenerationJobModel', () => ({
+  generationJobRepository: { findOutstandingHoldsForUser: mocks.outstandingHolds },
+}));
+vi.mock('./freeTierDailyCapGate', async importOriginal => ({
+  utcMidnight: (await importOriginal<typeof import('./freeTierDailyCapGate')>()).utcMidnight,
   isFreeTierCapUser: mocks.isFreeTierCapUser,
   checkFreeTierDailySpendCap: mocks.checkFreeTierDailySpendCap,
   isFreeTierDailyCapError: (error: unknown) => error instanceof TooManyRequestsError,
@@ -83,6 +88,7 @@ beforeEach(() => {
   };
   mocks.catalog = [CHEAP, PRICEY];
   mocks.isFreeTierCapUser.mockResolvedValue(true);
+  mocks.outstandingHolds.mockResolvedValue([]);
   mocks.tryIncrement.mockResolvedValue({ success: true, count: 1, expiresAt: new Date(Date.now() + 60_000) });
 });
 
@@ -135,6 +141,26 @@ describe('admitCheapLaneTurn', () => {
     });
     expect(mocks.tryIncrement).toHaveBeenCalledWith('rate-limit:u1:cheap-lane-turns', 10, 60_000);
     expect(mocks.emitCheapLaneMetric).toHaveBeenCalledWith('taken', 'none');
+  });
+
+  it('counts the credits unfinished generation jobs hold today toward a paid tool charge', async () => {
+    const admission = await admit();
+    mocks.outstandingHolds.mockResolvedValue([
+      { at: new Date(), credits: 30 },
+      { at: new Date(), credits: 12 },
+    ]);
+    await admission.checkToolSpend?.(100);
+    expect(mocks.checkFreeTierDailySpendCap).toHaveBeenLastCalledWith(expect.objectContaining({ pendingCredits: 142 }));
+    const [userId, since] = mocks.outstandingHolds.mock.lastCall as [string, Date];
+    expect(userId).toBe('u1');
+    expect(since.toISOString()).toMatch(/T00:00:00.000Z$/);
+  });
+
+  it('checks the charge alone when the outstanding holds cannot be read', async () => {
+    const admission = await admit();
+    mocks.outstandingHolds.mockRejectedValue(new Error('read failed'));
+    await expect(admission.checkToolSpend?.(100)).resolves.toBeUndefined();
+    expect(mocks.checkFreeTierDailySpendCap).toHaveBeenLastCalledWith(expect.objectContaining({ pendingCredits: 100 }));
   });
 
   it('checks a paid tool charge in a capped lane turn against the ordinary daily cap', async () => {

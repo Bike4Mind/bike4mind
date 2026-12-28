@@ -104,6 +104,7 @@ import {
 } from './tools/ToolBuilder';
 import type { ToolDefinition } from './tools/base/types';
 import type { VideoToolConfig } from './tools/implementation/videoGeneration';
+import type { ImageToolConfig } from './tools/implementation/imageGeneration/imageJobTool';
 import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
 import { SkillsFeature } from './features/SkillsFeature';
@@ -12730,6 +12731,7 @@ describe('ChatCompletionProcess', () => {
       enabledTools: string[];
       videoToolConfigResolver?: () => Promise<VideoToolConfig | null>;
       musicToolConfigResolver?: () => Promise<MusicToolConfig | null>;
+      imageJobsResolver?: () => Promise<ImageToolConfig['createJobs'] | null>;
       callableFunctionsResolver?: () => Promise<boolean>;
       /** Rebuilds the service with these constructor options layered over baseOptions. */
       serviceOptions?: Record<string, unknown>;
@@ -12790,6 +12792,7 @@ describe('ChatCompletionProcess', () => {
           logger: mockLogger,
           videoToolConfigResolver: opts.videoToolConfigResolver,
           musicToolConfigResolver: opts.musicToolConfigResolver,
+          imageJobsResolver: opts.imageJobsResolver,
           callableFunctionsResolver: opts.callableFunctionsResolver,
         });
         return buildToolsSpy.mock.calls[0]?.[0] as BuildToolsArgs | undefined;
@@ -12827,6 +12830,34 @@ describe('ChatCompletionProcess', () => {
       const passed = await runWithResolvers({ enabledTools: [], videoToolConfigResolver: resolver });
       expect(resolver).not.toHaveBeenCalled();
       expect(passed?.config?.video_generation).toBeUndefined();
+    });
+
+    it.each([
+      ['capped', true],
+      ['uncapped', false],
+    ])('sets the paid-spend check of a %s cheap-lane turn on every job tool: %s', async (_label, capped) => {
+      const created = vi.fn(async (_input: { checkPaidSpend?: unknown }) => ({ ok: false }));
+      const checkToolSpend = vi.fn();
+      const passed = await runWithResolvers({
+        enabledTools: ['image_generation', 'edit_image', 'video_generation', 'music_generation'],
+        imageJobsResolver: async () => created as unknown as ImageToolConfig['createJobs'],
+        videoToolConfigResolver: async () => ({ usableModels: [], createJob: created }) as unknown as VideoToolConfig,
+        musicToolConfigResolver: async () => ({ usableModels: [], createJob: created }) as unknown as MusicToolConfig,
+        serviceOptions: {
+          cheapLane: {
+            turn: { model: ChatModels.GPT4, webSession: true, laneModels: [ChatModels.GPT4] },
+            capped,
+            checkToolSpend,
+          },
+        },
+      });
+      const config = passed?.config as Record<string, { createJob?: typeof created; createJobs?: typeof created }>;
+      for (const tool of ['image_generation', 'edit_image', 'video_generation', 'music_generation']) {
+        created.mockClear();
+        await (config[tool].createJobs ?? config[tool].createJob)?.({});
+        expect(created, tool).toHaveBeenCalledTimes(1);
+        expect(created.mock.calls[0][0].checkPaidSpend, tool).toBe(capped ? checkToolSpend : undefined);
+      }
     });
 
     describe('callable-function note', () => {

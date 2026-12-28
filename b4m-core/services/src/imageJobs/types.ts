@@ -23,6 +23,7 @@ import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { RunBudgetAdapters } from '../generationJobs/types';
 import type { OutputModerationVerdict } from '../generationJobs/storeOutput';
 import type { SaveGeneratedAssetResult } from '../generatedAssets';
+import type { PaidSpendCheck } from '../generationJobs/createJob';
 
 // Stamped on the job as deadlineAt at create; covers the queue wait plus one provider call, or an async provider's
 // task from submit through its last poll.
@@ -138,6 +139,8 @@ export type CreateImageJobsInput = {
   run?: CompletionRunAttribution;
   /** Server-chosen only: inputs this request made for the batch, deleted when it ends (ImageJobPayload). */
   discardInputFileIds?: string[];
+  /** Set by a chat turn whose paid tools have their own limit: checked before the hold (checkCallerSpend). */
+  checkPaidSpend?: PaidSpendCheck;
 };
 
 export type CreateImageJobsErrorCode =
