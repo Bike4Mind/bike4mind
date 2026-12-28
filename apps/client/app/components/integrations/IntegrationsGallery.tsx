@@ -374,7 +374,7 @@ const IntegrationsGallery = ({
   const [status, setStatus] = useState<StatusFilter>('all');
   const [openId, setOpenId] = useState<IntegrationId | null>(null);
 
-  const rows = deriveGallery(viewer, connections);
+  const rows = deriveGallery(viewer, connections, requests?.configuredPresets);
   const counts = galleryCounts(rows);
   const visibleIntegrations = filterIntegrations(rows, { query, category, status });
   const visibleModels = filterModels(MODEL_PROVIDERS, { query, kind: modelKind });
