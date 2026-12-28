@@ -103,8 +103,8 @@ describe('deriveIntegrationStatus', () => {
   });
 
   it('keeps planned entries Coming soon for everyone, connected or not', () => {
-    expect(deriveIntegrationStatus(entry('hubspot'), context([], true), true).status).toBe('coming-soon');
-    expect(deriveIntegrationStatus(entry('hubspot'), context([])).status).toBe('coming-soon');
+    expect(deriveIntegrationStatus(entry('salesforce'), context([], true), true).status).toBe('coming-soon');
+    expect(deriveIntegrationStatus(entry('salesforce'), context([])).status).toBe('coming-soon');
   });
 
   it('still shows a connected entry as Connected to a non-admin once its flag goes off, with no tag, while each capability reads as off', () => {
