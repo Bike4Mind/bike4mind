@@ -52,7 +52,7 @@ vi.mock('@bike4mind/utils', () => ({
   ForbiddenError: class ForbiddenError extends Error {},
   NotFoundError: class NotFoundError extends Error {},
   getSettingsMap: async () => ({}),
-  getSettingsValue: (name: string) => (name === 'voiceV2Enabled' ? true : 'server-key'),
+  getSettingsValue: (name: string) => (name === 'voiceV2Enabled' ? false : 'server-key'),
 }));
 vi.mock('@bike4mind/voice', () => ({
   DEFAULT_TURN_EAGERNESS: 'normal',
