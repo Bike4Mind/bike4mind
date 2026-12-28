@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type MutableRefObject } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import IconButton from '@mui/joy/IconButton';
@@ -57,17 +57,20 @@ export function BrandKitPanel({
   onSaved,
   paused = false,
   onStatusChange,
+  flushRef,
 }: {
   api: Pick<ProductionsApi, 'updateBrandKit' | 'libraryImages' | 'image'>;
   detail: ProductionDetail;
   onSaved: (next: ProductionDetail) => void;
   paused?: boolean;
   onStatusChange?: (status: FieldSaveStatus) => void;
+  flushRef?: MutableRefObject<(() => Promise<string | null>) | null>;
 }) {
   const {
     value: kit,
     set,
     status,
+    flush,
   } = useFieldAutosave(
     detail.brandKit,
     async next => {
@@ -78,6 +81,13 @@ export function BrandKitPanel({
     paused
   );
   useReportStatus(status, onStatusChange);
+  useEffect(() => {
+    if (!flushRef) return;
+    flushRef.current = flush;
+    return () => {
+      flushRef.current = null;
+    };
+  }, [flushRef, flush]);
   const { pick, picker } = useLibraryPicker(api);
   const [newColor, setNewColor] = useState(DEFAULT_NEW_COLOR);
 

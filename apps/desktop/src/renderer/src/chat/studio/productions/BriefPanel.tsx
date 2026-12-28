@@ -3,7 +3,7 @@ import Input from '@mui/joy/Input';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { STUDIO_COMPOSITION_LIMITS, type DirectorSteps, type StudioCompositionBrief } from '@bike4mind/common';
-import { allLocalDirectModes } from '@shared/directSteps';
+import { LOCAL_TOOLS_MODES, localToolSteps } from '@shared/directSteps';
 import { DEFAULT_KOKORO_VOICE } from '@shared/kokoroVoices';
 import type {
   ProductionContextFile,
@@ -49,6 +49,8 @@ export function BriefPanel({
   onSaved,
   onKitChanged,
   paused = false,
+  readOnly = false,
+  onBusyChange,
   onStatusChange,
   flushRef,
 }: {
@@ -60,10 +62,13 @@ export function BriefPanel({
   /** The brand kit changed from here; `next` is the production when the change returned it. */
   onKitChanged?: (next?: ProductionDetail) => void | Promise<void>;
   paused?: boolean;
+  readOnly?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   onStatusChange?: (status: FieldSaveStatus) => void;
   /** Receives a call that sends pending edits and resolves to why they were not saved. */
   flushRef?: MutableRefObject<(() => Promise<string | null>) | null>;
 }) {
+  const directStateRead = useRef<Promise<void> | null>(null);
   const {
     value: brief,
     set,
@@ -72,6 +77,8 @@ export function BriefPanel({
   } = useFieldAutosave(
     detail.brief,
     async next => {
+      // Let main associate existing shots with the previous summary before replacing it.
+      await directStateRead.current;
       const result = await api.updateBrief({ id: detail.id, brief: next });
       if (result.ok) onSaved(result.value);
       return result;
@@ -92,24 +99,35 @@ export function BriefPanel({
 
   useEffect(() => {
     let live = true;
-    void directApi
-      ?.state({ id: detail.id })
+    directStateRead.current = directApi
+      ? directApi
+          .state({ id: detail.id })
+          .then(result => {
+            if (!live) return;
+            if (!result.ok) {
+              setError(result.error.message);
+              return;
+            }
+            setSteps(result.value.steps);
+            setSource(initialSource(result.value));
+            setVoice(result.value.voice ?? DEFAULT_KOKORO_VOICE);
+            setFiles(result.value.files ?? []);
+            setState(result.value);
+          })
+          .catch((cause: unknown) => {
+            if (live) setError(cause instanceof Error ? cause.message : String(cause));
+          })
+      : null;
+    void api
+      .linkedFolder?.({ id: detail.id })
       .then(result => {
         if (!live) return;
-        if (!result.ok) {
-          setError(result.error.message);
-          return;
-        }
-        setSteps(result.value.steps);
-        setSource(initialSource(result.value));
-        setVoice(result.value.voice ?? DEFAULT_KOKORO_VOICE);
-        setFiles(result.value.files ?? []);
-        setState(result.value);
+        if (result.ok) setFolder(result.value);
+        else setError(result.error.message);
       })
-      .catch((cause: unknown) => live && setError(cause instanceof Error ? cause.message : String(cause)));
-    void api.linkedFolder?.({ id: detail.id }).then(result => {
-      if (live && result.ok) setFolder(result.value);
-    });
+      .catch((cause: unknown) => {
+        if (live) setError(cause instanceof Error ? cause.message : String(cause));
+      });
     return () => {
       live = false;
     };
@@ -117,7 +135,11 @@ export function BriefPanel({
 
   useEffect(() => {
     if (!flushRef) return;
-    flushRef.current = async () => (await flush()) ?? (await saver.settled());
+    flushRef.current = async () => {
+      const briefError = await flush();
+      const directError = await saver.settled();
+      return briefError ?? directError;
+    };
     return () => {
       flushRef.current = null;
     };
@@ -151,19 +173,23 @@ export function BriefPanel({
         briefTestId="production-brief-summary-input"
         brief={brief.summary ?? ''}
         onBrief={summary => set(current => withField(current, 'summary', summary))}
-        disabled={paused}
+        disabled={paused || readOnly}
         productionId={detail.id}
         library={api}
         state={state}
         steps={steps}
         onSteps={next => {
           setSteps(next);
-          void saver.save({ steps: next });
+          void saver.save({ steps: source === 'local' && state?.local ? localToolSteps(next, state.local) : next });
         }}
         source={source}
         onSource={next => {
           setSource(next);
-          if (state?.local) void saver.save({ modes: next === 'local' ? allLocalDirectModes(state.local) : {} });
+          if (next === 'local' && state?.local) {
+            void saver.save({ modes: LOCAL_TOOLS_MODES, steps: localToolSteps(steps, state.local) });
+          } else if (next === 'cloud') {
+            void saver.save({ modes: {}, steps });
+          }
         }}
         voice={voice}
         onVoice={next => {
@@ -182,6 +208,7 @@ export function BriefPanel({
         }}
         folder={folder}
         onFolder={setFolder}
+        {...(onBusyChange ? { onBusyChange } : {})}
         onProjectBrief={project =>
           set(current => withField(current, 'summary', withProjectBrief(current.summary ?? '', project)))
         }
@@ -193,7 +220,7 @@ export function BriefPanel({
               size="sm"
               placeholder={placeholder}
               value={brief[field] ?? ''}
-              disabled={paused}
+              disabled={paused || readOnly}
               onChange={event => set(current => withField(current, field, event.target.value))}
               slotProps={{
                 input: {

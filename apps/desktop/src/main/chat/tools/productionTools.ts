@@ -343,7 +343,8 @@ async function storyboard(input: Record<string, unknown>, production: Production
     },
     'Saving the storyboard'
   );
-  if (brief) await production.briefSaved?.(brief.slice(0, limits.briefSummaryMaxLength)).catch(() => undefined);
+  const storyboardBrief = brief?.slice(0, limits.briefSummaryMaxLength) ?? current.brief.summary ?? '';
+  await production.briefSaved?.(storyboardBrief);
   forgetProductionCalls(compositionId);
   const linesChanged = resolved.flatMap(({ shot, source }) =>
     source?.voiceLine && source.voiceLine !== shot.voiceLine

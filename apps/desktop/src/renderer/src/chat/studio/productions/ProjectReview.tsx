@@ -110,13 +110,14 @@ export function ProjectReview({
   const importProject = api?.importProject;
 
   useEffect(() => {
+    let current = true;
     live.current = true;
     setScan(null);
     setError(null);
     setOutcome([]);
     void readScan?.({ id: productionId })
       .then(result => {
-        if (!live.current) return;
+        if (!current) return;
         if (!result.ok) {
           setError(result.error.message || 'Reading the project folder failed.');
           return;
@@ -131,9 +132,10 @@ export function ProjectReview({
         setScreenshots(found.hasPage || !!found.screenNames?.length);
       })
       .catch((cause: unknown) => {
-        if (live.current) setError(cause instanceof Error ? cause.message : String(cause));
+        if (current) setError(cause instanceof Error ? cause.message : String(cause));
       });
     return () => {
+      current = false;
       live.current = false;
     };
   }, [readScan, productionId, folder]);

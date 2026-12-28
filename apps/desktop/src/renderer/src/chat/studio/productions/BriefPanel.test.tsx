@@ -3,7 +3,12 @@ import { act, type MutableRefObject } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ProductionDetail, ProductionDirectState, ProductionsResult } from '@shared/productions';
+import type {
+  ProductionDetail,
+  ProductionDirectSave,
+  ProductionDirectState,
+  ProductionsResult,
+} from '@shared/productions';
 import { BriefPanel } from './BriefPanel';
 
 window.matchMedia ??= ((query: string) => ({
@@ -84,7 +89,7 @@ async function render({
   const directApi = {
     state: vi.fn(async () => ok(state)),
     start: vi.fn(),
-    save: vi.fn(async () => ok(null)),
+    save: vi.fn(async (_request: ProductionDirectSave): Promise<ProductionsResult<null>> => ok(null)),
   };
   host = document.createElement('div');
   document.body.append(host);
@@ -142,10 +147,11 @@ describe('BriefPanel', () => {
     expect(directApi.save).toHaveBeenLastCalledWith({
       id: ID,
       modes: { images: 'local', clips: 'local', voiceover: 'local', music: 'local', soundEffects: 'local' },
+      steps: { music: false },
     });
     expect(el('production-brief-voice-select')).not.toBeNull();
     await click('production-brief-source-cloud-radio');
-    expect(directApi.save).toHaveBeenLastCalledWith({ id: ID, modes: {} });
+    expect(directApi.save).toHaveBeenLastCalledWith({ id: ID, modes: {}, steps: { music: false } });
   });
 
   it('sends a pending edit when flushed', async () => {
@@ -156,11 +162,35 @@ describe('BriefPanel', () => {
     expect(api.updateBrief).toHaveBeenCalledTimes(1);
   });
 
-  it('reports a refused save to the next flush only', async () => {
+  it('flushes a reverted summary behind an in-flight autosave', async () => {
+    const flushRef: FlushRef = { current: null };
+    const { api } = await render({ flushRef });
+    let finish: (result: ProductionsResult<ProductionDetail>) => void = () => undefined;
+    api.updateBrief.mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
+
+    type('production-brief-summary-input', 'Temporary idea');
+    await settle();
+    type('production-brief-summary-input', 'A shoe ad');
+
+    await act(async () => {
+      const flushed = flushRef.current!();
+      finish(ok(production({ brief: { summary: 'Temporary idea' } })));
+      expect(await flushed).toBeNull();
+    });
+    expect(api.updateBrief.mock.calls.map(([request]) => request.brief.summary)).toEqual([
+      'Temporary idea',
+      'A shoe ad',
+    ]);
+  });
+
+  it('reports a refused save at the next flush even after another save succeeds', async () => {
     const flushRef: FlushRef = { current: null };
     const { directApi } = await render({ flushRef });
-    directApi.save.mockResolvedValueOnce({ ok: false, error: { kind: 'failed', message: 'Refused' } } as never);
+    directApi.save.mockResolvedValueOnce({ ok: false, error: { kind: 'failed', message: 'Refused' } });
     await click('production-brief-source-local-radio');
+    await click('production-brief-steps-toggle-btn');
+    await click('production-brief-step-music-checkbox');
+    expect(directApi.save).toHaveBeenCalledTimes(2);
     expect(el('production-brief-direct-error')?.textContent).toBe('Refused');
     await act(async () => expect(await flushRef.current!()).toBe('Refused'));
     await act(async () => expect(await flushRef.current!()).toBeNull());
@@ -173,7 +203,8 @@ describe('BriefPanel', () => {
     await settle();
     expect(api.updateBrief).toHaveBeenCalledWith({ id: ID, brief: { summary: 'A shoe ad' } });
     expect(directApi.save).toHaveBeenCalledWith({ id: ID, removeProductId: PHOTO });
-    expect(api.updateBrief.mock.invocationCallOrder[0]).toBeLessThan(directApi.save.mock.invocationCallOrder[0]!);
+    const removal = directApi.save.mock.calls.findIndex(([request]) => request.removeProductId === PHOTO);
+    expect(api.updateBrief.mock.invocationCallOrder[0]).toBeLessThan(directApi.save.mock.invocationCallOrder[removal]!);
   });
 
   it('keeps only the extra fields that hold a value', async () => {

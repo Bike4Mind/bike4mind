@@ -4,18 +4,21 @@ import Button from '@mui/joy/Button';
 import IconButton from '@mui/joy/IconButton';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import type { ProductionDetail, ProductionsApi } from '@shared/productions';
+import {
+  DIRECT_CONTEXT_DOCUMENT_LIMIT,
+  DIRECT_CONTEXT_IMAGE_LIMIT,
+  type ProductionDetail,
+  type ProductionsApi,
+} from '@shared/productions';
 import { CloseIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
 import { LibraryThumb } from './LibraryThumb';
 import { ProjectReview, type LocalProjectUse } from './ProjectReview';
+import { call } from './useProductions';
 
 export type ContextFile = { fileId: string; name: string; image: boolean };
 
-type ContextApi = Pick<
-  ProductionsApi,
-  'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder' | 'projectScan' | 'importProject'
->;
+type ContextApi = Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'projectScan' | 'importProject'>;
 
 /** Product context for Direct: one control for files and a folder, by native dialog or drop, with a removable list. */
 export function ProductContextField({
@@ -24,6 +27,7 @@ export function ProductContextField({
   api,
   disabled = false,
   files,
+  folder,
   localUse,
   onChange,
   onBusyChange,
@@ -37,6 +41,7 @@ export function ProductContextField({
   disabled?: boolean;
   /** Held by the parent, so a remount (the editor reloads after a project import) keeps what was dropped. */
   files: ContextFile[];
+  folder: string | null;
   /** What local clips take from the linked folder; absent when nothing visual runs locally. */
   localUse?: LocalProjectUse;
   onChange: (files: ContextFile[]) => void;
@@ -47,28 +52,24 @@ export function ProductContextField({
   /** Hears a folder linked or removed here. */
   onFolderChange?: (folder: string | null) => void;
 }) {
-  const [folder, setFolder] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [projectBusy, setProjectBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const live = useRef(true);
   const addContext = (api as Partial<ContextApi> | undefined)?.addContext;
-  const readFolder = (api as Partial<ContextApi> | undefined)?.linkedFolder;
 
   useEffect(() => {
     live.current = true;
-    void readFolder?.({ id: productionId }).then(result => {
-      if (live.current && result.ok) setFolder(result.value);
-    });
     return () => {
       live.current = false;
     };
-  }, [readFolder, productionId]);
+  }, [productionId]);
 
   const working = busy || projectBusy;
   useEffect(() => {
     onBusyChange?.(working);
+    return () => onBusyChange?.(false);
   }, [onBusyChange, working]);
 
   if (!addContext) return null;
@@ -85,16 +86,32 @@ export function ProductContextField({
         setError(result.error.message || 'Adding the files failed.');
       } else if (result.value) {
         const known = new Set(files.map(file => file.fileId));
-        updateFiles([...files, ...result.value.files.filter(file => !known.has(file.fileId))]);
-        if (result.value.folder) {
-          setFolder(result.value.folder);
-          onFolderChange?.(result.value.folder);
+        const next = [...files];
+        let images = files.filter(file => file.image).length;
+        let documents = files.length - images;
+        let excess = 0;
+        for (const file of result.value.files) {
+          if (known.has(file.fileId)) continue;
+          known.add(file.fileId);
+          if (file.image ? images >= DIRECT_CONTEXT_IMAGE_LIMIT : documents >= DIRECT_CONTEXT_DOCUMENT_LIMIT) {
+            excess += 1;
+            continue;
+          }
+          next.push(file);
+          if (file.image) images += 1;
+          else documents += 1;
         }
+        if (next.length !== files.length) updateFiles(next);
+        if (result.value.folder) onFolderChange?.(result.value.folder);
         const [first] = result.value.skipped;
-        if (first) {
-          const more = result.value.skipped.length - 1;
-          setError(`${first.name}: ${first.reason}${more > 0 ? ` (and ${more} more skipped)` : ''}`);
-        }
+        const skipped = first
+          ? `${first.name}: ${first.reason}${result.value.skipped.length > 1 ? ` (and ${result.value.skipped.length - 1} more skipped)` : ''}`
+          : '';
+        const limit =
+          excess > 0
+            ? `Direct accepts up to ${DIRECT_CONTEXT_IMAGE_LIMIT} images and ${DIRECT_CONTEXT_DOCUMENT_LIMIT} other files. Extra uploads are in Files.`
+            : '';
+        setError([skipped, limit].filter(Boolean).join(' ') || null);
       }
     } catch (cause) {
       if (live.current) setError(cause instanceof Error ? cause.message : 'Adding the files failed.');
@@ -114,9 +131,15 @@ export function ProductContextField({
   };
 
   const removeFolder = async () => {
-    setFolder(null);
-    onFolderChange?.(null);
-    await api.clearLinkedFolder?.({ id: productionId });
+    const clear = api.clearLinkedFolder;
+    if (!clear) return;
+    setBusy(true);
+    setError(null);
+    const result = await call(() => clear({ id: productionId }));
+    if (!live.current) return;
+    setBusy(false);
+    if (result.ok) onFolderChange?.(null);
+    else setError(result.error.message);
   };
 
   return (
@@ -162,7 +185,7 @@ export function ProductContextField({
               <IconButton
                 size="sm"
                 variant="plain"
-                disabled={disabled || working}
+                disabled={disabled || working || !api.clearLinkedFolder}
                 aria-label="Remove folder"
                 onClick={() => void removeFolder()}
                 data-testid={`${idPrefix}-context-folder-remove-btn`}
@@ -192,7 +215,7 @@ export function ProductContextField({
               <IconButton
                 size="sm"
                 variant="plain"
-                disabled={disabled || busy}
+                disabled={disabled || working}
                 aria-label={`Remove ${file.name}`}
                 onClick={() => updateFiles(files.filter(other => other.fileId !== file.fileId))}
                 data-testid={`${idPrefix}-context-remove-${file.fileId}-btn`}

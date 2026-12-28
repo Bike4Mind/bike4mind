@@ -52,6 +52,18 @@ export type DirectLocalStep = (typeof DIRECT_LOCAL_STEPS)[number];
 export type DirectStepMode = 'local' | 'cloud';
 /** Per step; an unset step runs in the cloud, as before local generation existed. */
 export type DirectStepModes = Partial<Record<DirectLocalStep, DirectStepMode>>;
+
+/** The single Local tools choice opts every media step out of cloud generation. */
+export const LOCAL_TOOLS_MODES: Readonly<DirectStepModes> = {
+  images: 'local',
+  clips: 'local',
+  voiceover: 'local',
+  music: 'local',
+  soundEffects: 'local',
+};
+
+export const usesLocalTools = (modes: DirectStepModes): boolean =>
+  DIRECT_LOCAL_STEPS.every(step => modes[step] === 'local');
 export interface DirectLocalAvailability {
   available: boolean;
   /** User-facing, when unavailable. */

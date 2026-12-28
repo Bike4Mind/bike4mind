@@ -5,6 +5,7 @@ import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultStudioTimeline } from '@bike4mind/common';
 import type {
+  ProductionContextAdded,
   ProductionDetail,
   ProductionEditorState,
   ProductionRenderJob,
@@ -234,6 +235,7 @@ describe('Direct on the production page', () => {
     (window as unknown as { b4m: Record<string, unknown> }).b4m.productionDirect = {
       state: vi.fn(async () => ok({ ...directState, session })),
       start: vi.fn(async () => ok({ sessionId: 'directed', prompt: 'Direct this production: A shoe ad' })),
+      save: vi.fn(async () => ok(null)),
     };
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -318,6 +320,22 @@ describe('Direct on the production page', () => {
     expect(find('studio-production-direct-dialog')).not.toBeNull();
     expect(onDirected).not.toHaveBeenCalled();
     expect(find('studio-production-direct-panel')).toBeNull();
+  });
+
+  it('waits for a Brief attachment before letting Direct open', async () => {
+    let finish: (result: ProductionsResult<ProductionContextAdded>) => void = () => undefined;
+    const addContext = vi.fn(() => new Promise(resolve => (finish = resolve)));
+    await mountDirected(fakeApi({ addContext }));
+    await act(async () => el('production-stage-tab-brief').click());
+    await act(async () => el('production-brief-context-add-btn').click());
+    expect(addContext).toHaveBeenCalledOnce();
+    expect((el('studio-production-direct-btn') as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () =>
+      finish(ok({ files: [{ fileId: FILE, name: 'notes.txt', image: false }], folder: null, skipped: [] }))
+    );
+    await act(async () => el('studio-production-direct-btn').click());
+    expect(find('studio-production-direct-dialog')).not.toBeNull();
   });
 
   it('keeps the Project details row and its results when an import reloads the editor', async () => {

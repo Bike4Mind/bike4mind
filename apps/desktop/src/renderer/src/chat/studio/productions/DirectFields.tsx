@@ -96,11 +96,15 @@ function SourcePicker({
 }) {
   const blocked = !!local && !local.images.available;
   const name = useId();
+  const labelId = useId();
   return (
     <FormControl disabled={disabled} data-testid={`${idPrefix}-source`}>
-      <FormLabel sx={{ typography: 'title-sm' }}>Generate using</FormLabel>
+      <FormLabel id={labelId} sx={{ typography: 'title-sm' }}>
+        Generate using
+      </FormLabel>
       <RadioGroup
         name={name}
+        aria-labelledby={labelId}
         value={source ?? ''}
         onChange={event => onChange(event.target.value === 'local' ? 'local' : 'cloud')}
         sx={{ gap: 0.75 }}
@@ -174,7 +178,7 @@ function StepsPicker({
         summary={
           <>
             {on === rows.length ? 'All steps' : `${on} of ${rows.length} steps`}
-            {missing > 0 && <Typography color="warning">{`, ${missing} unavailable`}</Typography>}
+            {missing > 0 && <Typography component="span" color="warning">{`, ${missing} unavailable`}</Typography>}
           </>
         }
         open={open}
@@ -214,8 +218,8 @@ function StepsPicker({
 
 /** The saved choice; null when it was local and local tools can no longer run here. */
 export function initialSource({ local, modes }: Pick<ProductionDirectState, 'local' | 'modes'>): Source {
-  if (!local || localDirectSteps(modes).length === 0) return 'cloud';
-  return local.images.available ? 'local' : null;
+  if (localDirectSteps(modes).length === 0) return 'cloud';
+  return local?.images.available ? 'local' : null;
 }
 
 /** What a run with these choices sends, and what it costs. */
@@ -244,27 +248,35 @@ export function useDirectSaver(
   productionId: string,
   onError: (message: string | null) => void
 ) {
-  const queue = useRef<Promise<string | null>>(Promise.resolve(null));
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const error = useRef<string | null>(null);
   const report = useRef(onError);
   report.current = onError;
   const save = useCallback(
-    (patch: Omit<ProductionDirectSave, 'id'>, after?: Promise<unknown>) => {
-      const run = queue.current
-        .then(() => after)
-        .then(() => call(async () => api!.save({ id: productionId, ...patch })));
+    (patch: Omit<ProductionDirectSave, 'id'>, after?: Promise<string | null>) => {
+      const run = queue.current.then(() =>
+        call(async () => {
+          const refused = await after;
+          if (refused) throw new Error(refused);
+          if (!api) throw new Error('The Direct connection is unavailable.');
+          return api.save({ id: productionId, ...patch });
+        })
+      );
       queue.current = run.then(result => {
-        const failed = result.ok ? null : result.error.message;
-        report.current(failed);
-        return failed;
+        if (!result.ok) error.current ??= result.error.message;
+        report.current(error.current);
       });
       return run;
     },
     [api, productionId]
   );
-  // Reported once, or one refused save would block every later open of the dialog.
   const settled = useCallback(() => {
-    const pending = queue.current;
-    queue.current = pending.then(() => null);
+    const pending = queue.current.then(() => {
+      const failure = error.current;
+      error.current = null;
+      return failure;
+    });
+    queue.current = pending.then(() => undefined);
     return pending;
   }, []);
   return useMemo(() => ({ save, settled }), [save, settled]);
@@ -377,6 +389,7 @@ export function DirectFields({
                     api={library}
                     disabled={disabled}
                     files={shown}
+                    folder={folder}
                     {...(run.localUse ? { localUse: run.localUse } : {})}
                     onChange={changeFiles}
                     {...(onBusyChange ? { onBusyChange } : {})}

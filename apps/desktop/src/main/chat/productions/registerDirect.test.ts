@@ -328,14 +328,44 @@ describe('the Direct fields shared with the Brief tab', () => {
     expect(await prompt('First idea')).not.toContain(redirect);
     await deps.saveBrief(ID, { summary: 'Edited in the tab' });
     expect(await prompt('Edited in the tab')).toContain(redirect);
+    expect(await prompt('Edited in the tab')).toContain(redirect);
+    await deps.saveDirectedBrief(ID, 'Edited in the tab');
     expect(await prompt('Edited in the tab')).not.toContain(redirect);
   });
 
   it('redirects shots this computer never directed, once their brief is edited', async () => {
     const { direct, prompt } = setup({ brief: { summary: 'Made on the web' } });
-    await direct.state({ id: ID });
     await direct.save({ id: ID, brief: 'Edited here' });
     expect(await prompt('Edited here')).toContain('from an earlier brief');
+  });
+
+  it('leaves local-only metadata alone when the production cannot be opened', async () => {
+    const { direct, deps } = setup();
+    deps.getProduction.mockRejectedValueOnce(new ProductionsError('not-found', 'Production not found.'));
+    await expect(direct.save({ id: ID, voice: 'bf_emma', files: [] })).resolves.toMatchObject({
+      ok: false,
+      error: { kind: 'not-found' },
+    });
+    expect(deps.saveVoice).not.toHaveBeenCalled();
+    expect(deps.saveFiles).not.toHaveBeenCalled();
+  });
+
+  it('keeps Local tools selected even when its generators become unavailable', async () => {
+    const { deps } = setup();
+    const probeLocal = vi.fn(async () => {
+      throw new Error('Generator check failed.');
+    });
+    const direct = createDirect({ ...deps, probeLocal });
+    const modes = {
+      images: 'local',
+      clips: 'local',
+      voiceover: 'local',
+      music: 'local',
+      soundEffects: 'local',
+    } as const;
+    await expect(direct.start({ id: ID, brief: 'Idea', modes })).resolves.toMatchObject({ ok: true });
+    expect(deps.saveModes).toHaveBeenCalledExactlyOnceWith(ID, modes);
+    expect(probeLocal).not.toHaveBeenCalled();
   });
 
   it('accepts a brief as long as the saved summary may be', () => {
@@ -358,7 +388,7 @@ describe('the Direct fields shared with the Brief tab', () => {
     const brandKit = { ...composition.brandKit, productFileIds: [PHOTO] };
     const { deps, direct } = setup({ brief: { summary: 'Idea', productFileId: PHOTO }, brandKit });
     await direct.save({ id: ID, voice: 'bf_emma', files: [] });
-    expect(deps.getProduction).not.toHaveBeenCalled();
+    expect(deps.getProduction).toHaveBeenCalledWith(ID);
     expect(deps.saveVoice).toHaveBeenCalledWith(ID, 'bf_emma');
     expect(deps.saveFiles).toHaveBeenCalledWith(ID, []);
 

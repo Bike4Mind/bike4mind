@@ -234,6 +234,9 @@ export const directStepModesSchema = z
   })
   .strict();
 
+export const DIRECT_CONTEXT_IMAGE_LIMIT = STUDIO_COMPOSITION_LIMITS.brandProductFilesMax;
+export const DIRECT_CONTEXT_DOCUMENT_LIMIT = 50;
+
 /** A product context file as remembered on this computer. */
 export const productionContextFileSchema = z
   .object({
@@ -257,7 +260,10 @@ export const productionDirectSaveSchema = z
       .string()
       .regex(/^[a-z]{2}_[a-z0-9]+$/)
       .optional(),
-    files: z.array(productionContextFileSchema).max(70).optional(),
+    files: z
+      .array(productionContextFileSchema)
+      .max(DIRECT_CONTEXT_IMAGE_LIMIT + DIRECT_CONTEXT_DOCUMENT_LIMIT)
+      .optional(),
     removeProductId: productionIdSchema.optional(),
   })
   .strict();
@@ -276,8 +282,8 @@ export const productionDirectRequestSchema = z
       .string()
       .regex(/^[a-z]{2}_[a-z0-9]+$/)
       .optional(),
-    productFileIds: z.array(productionIdSchema).max(20).optional(),
-    contextFileIds: z.array(productionIdSchema).max(50).optional(),
+    productFileIds: z.array(productionIdSchema).max(DIRECT_CONTEXT_IMAGE_LIMIT).optional(),
+    contextFileIds: z.array(productionIdSchema).max(DIRECT_CONTEXT_DOCUMENT_LIMIT).optional(),
   })
   .strict();
 export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;

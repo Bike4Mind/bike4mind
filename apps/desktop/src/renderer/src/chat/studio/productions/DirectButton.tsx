@@ -10,8 +10,10 @@ import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import { sameDirectorSteps, type DirectorSteps } from '@bike4mind/common';
 import {
+  LOCAL_TOOLS_MODES,
   directBalanceWarning,
   formatDirectCredits,
+  localToolSteps,
   type DirectEstimate,
   type DirectorPricing,
 } from '@shared/directSteps';
@@ -46,6 +48,7 @@ export type DirectLauncher = {
   /** Opens the production's directed session when it has one, else the dialog; `fresh` always asks for a new brief. */
   open: (options?: { fresh?: boolean }) => Promise<void>;
   loading: boolean;
+  active: boolean;
   error: string | null;
   /** The dialog. Render it outside the editor's keyed workspace, which a project import remounts. */
   element: ReactNode;
@@ -128,6 +131,7 @@ export function useDirectLauncher({
   const [productIds, setProductIds] = useState<string[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A start or close mid-upload would drop the photo, or set it into a dialog already gone.
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -153,12 +157,18 @@ export function useDirectLauncher({
   }, [dialogOpen]);
 
   const open = async ({ fresh = false }: { fresh?: boolean } = {}) => {
+    if (dialog.status !== 'closed') return;
     setError(null);
     setPayer(null);
     setDialog({ status: 'loading' });
     const unsaved = beforeOpen ? await beforeOpen() : null;
-    // A cancel's save may still be running.
-    await saver.settled();
+    const dialogSaveError = await saver.settled();
+    const saveError = unsaved ?? dialogSaveError;
+    if (saveError) {
+      setError(`Your last edit was not saved: ${saveError}`);
+      setDialog({ status: 'closed' });
+      return;
+    }
     const result = await api.state({ id: productionId }).catch((cause: unknown) => ({
       ok: false as const,
       error: { kind: 'failed' as const, message: errorText(cause) },
@@ -175,11 +185,6 @@ export function useDirectLauncher({
       } catch (cause) {
         setError(errorText(cause));
       }
-      setDialog({ status: 'closed' });
-      return;
-    }
-    if (unsaved) {
-      setError(`Your last edit was not saved: ${unsaved}`);
       setDialog({ status: 'closed' });
       return;
     }
@@ -201,33 +206,51 @@ export function useDirectLauncher({
   const run = state ? runChoices(state, steps, source, folder !== null) : null;
 
   // The Brief tab shows these too, so closing without a run keeps what was typed and chosen.
-  const close = () => {
-    if (starting || photoBusy || !state || !run) return;
-    setDialog({ status: 'closed' });
-    const edited = {
-      ...(brief.trim() !== state.brief.trim() ? { brief: brief.trim() } : {}),
-      ...(sameDirectorSteps(steps, state.steps) ? {} : { steps }),
-      ...(voice !== (state.voice ?? DEFAULT_KOKORO_VOICE) ? { voice } : {}),
-      ...(state.local && source && source !== initialSource(state) ? { modes: run.modes } : {}),
-    };
-    if (Object.keys(edited).length > 0) void saver.save(edited);
-    void saver.settled().then(() => onClosed?.());
+  const close = async () => {
+    if (starting || closing || photoBusy || !state || !run) return;
+    setClosing(true);
+    try {
+      const sourceChanged = !!source && source !== initialSource(state);
+      const stepsChanged = !sameDirectorSteps(steps, state.steps);
+      const nextSteps = source === 'local' && state.local ? localToolSteps(steps, state.local) : steps;
+      const edited = {
+        ...(brief.trim() !== state.brief.trim() ? { brief: brief.trim() } : {}),
+        ...((stepsChanged || sourceChanged) && !sameDirectorSteps(nextSteps, state.steps) ? { steps: nextSteps } : {}),
+        ...(voice !== (state.voice ?? DEFAULT_KOKORO_VOICE) ? { voice } : {}),
+        ...(sourceChanged ? { modes: source === 'local' ? LOCAL_TOOLS_MODES : {} } : {}),
+      };
+      if (Object.keys(edited).length > 0) void saver.save(edited);
+      const failure = await saver.settled();
+      if (failure) {
+        setError(failure);
+        return;
+      }
+      setDialog({ status: 'closed' });
+      onClosed?.();
+    } finally {
+      setClosing(false);
+    }
   };
 
   const start = async () => {
     const trimmed = brief.trim();
-    if (!trimmed || starting || !source || !state || !run) return;
+    if (!trimmed || starting || closing || photoBusy || !source || !state || !run) return;
     setStarting(true);
     setError(null);
     try {
-      await saver.settled();
+      const failure = await saver.settled();
+      if (failure) {
+        setError(failure);
+        return;
+      }
       const images = contextFiles.filter(file => file.image).map(file => file.fileId);
       const others = contextFiles.filter(file => !file.image).map(file => file.fileId);
       const result = await api.start({
         id: productionId,
         brief: trimmed,
         steps: run.runSteps,
-        ...(state.local ? { modes: run.modes, voice } : {}),
+        ...(state.local || state.modes ? { modes: source === 'local' ? LOCAL_TOOLS_MODES : {} } : {}),
+        ...(source === 'local' ? { voice } : {}),
         ...(state.template !== 'short_film' && images.length > 0 ? { productFileIds: images } : {}),
         ...(others.length > 0 ? { contextFileIds: others } : {}),
       });
@@ -250,7 +273,7 @@ export function useDirectLauncher({
   const element = (
     <>
       {state && run && (
-        <Modal open onClose={close}>
+        <Modal open onClose={() => void close()}>
           <ModalDialog
             // Portalled out of StudioScope, so the dialog declares the tokens itself.
             sx={{ ...desktopStudioVariables(mode), width: '32.5rem', maxWidth: '100%', overflow: 'hidden' }}
@@ -264,7 +287,7 @@ export function useDirectLauncher({
                   briefTestId="studio-production-direct-brief-input"
                   brief={brief}
                   onBrief={setBrief}
-                  disabled={starting}
+                  disabled={starting || closing}
                   productionId={productionId}
                   library={library}
                   state={state}
@@ -277,12 +300,16 @@ export function useDirectLauncher({
                   files={contextFiles}
                   onFiles={files => {
                     setContextFiles(files);
-                    void saver.save({ files });
+                    void saver.save({ files }).then(result => {
+                      if (!result.ok) setContextFiles(current => (current === files ? contextFiles : current));
+                    });
                   }}
                   savedProductIds={productIds}
                   onRemoveProduct={fileId => {
                     setProductIds(ids => ids.filter(id => id !== fileId));
-                    void saver.save({ removeProductId: fileId });
+                    void saver.save({ removeProductId: fileId }).then(result => {
+                      if (!result.ok) setProductIds(ids => [...ids, fileId]);
+                    });
                   }}
                   folder={folder}
                   onFolder={setFolder}
@@ -305,7 +332,7 @@ export function useDirectLauncher({
             <DialogActions>
               <Button
                 loading={starting}
-                disabled={!brief.trim() || photoBusy || !source}
+                disabled={!brief.trim() || photoBusy || closing || !source}
                 onClick={() => void start()}
                 data-testid="studio-production-direct-submit-btn"
               >
@@ -315,7 +342,8 @@ export function useDirectLauncher({
                 variant="plain"
                 color="neutral"
                 disabled={starting || photoBusy}
-                onClick={close}
+                loading={closing}
+                onClick={() => void close()}
                 data-testid="studio-production-direct-cancel-btn"
               >
                 Cancel
@@ -330,6 +358,7 @@ export function useDirectLauncher({
   return {
     open,
     loading: dialog.status === 'loading',
+    active: dialog.status !== 'closed',
     error: dialog.status === 'closed' ? error : null,
     element,
   };

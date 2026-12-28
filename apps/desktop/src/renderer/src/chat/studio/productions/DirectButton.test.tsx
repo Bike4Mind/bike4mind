@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSelection, BillingAccount } from '@shared/account';
-import { RENDERED_FRAMES_LABEL, type DirectLocalSteps } from '@shared/directSteps';
+import { LOCAL_TOOLS_MODES, RENDERED_FRAMES_LABEL, type DirectLocalSteps } from '@shared/directSteps';
 import type {
   ProductionContextAdded,
   ProductionDirectApi,
@@ -304,7 +304,7 @@ describe('DirectButton', () => {
     expect(directApi.start).toHaveBeenCalledWith(
       expect.objectContaining({
         steps: { clips: false },
-        modes: { images: 'local', voiceover: 'local', music: 'local', soundEffects: 'local' },
+        modes: LOCAL_TOOLS_MODES,
       })
     );
   });
@@ -765,8 +765,35 @@ describe('DirectButton', () => {
     await click('studio-production-direct-cancel-btn');
     await click('studio-production-direct-btn');
     expect(directApi.state).toHaveBeenCalledTimes(1);
+    expect(byTestId('studio-production-direct-dialog')).not.toBeNull();
     await act(async () => finish());
+    expect(byTestId('studio-production-direct-dialog')).toBeNull();
+    await click('studio-production-direct-btn');
     expect(directApi.state).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a cancelled draft open for retry when saving fails', async () => {
+    const directApi = api(state({ brief: 'A shoe ad' }));
+    directApi.save.mockRejectedValueOnce(new Error('Save refused'));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    type('studio-production-direct-brief-input', 'A better ad');
+    await click('studio-production-direct-cancel-btn');
+    expect(byTestId('studio-production-direct-error')?.textContent).toBe('Save refused');
+    expect((byTestId('studio-production-direct-brief-input') as HTMLTextAreaElement).value).toBe('A better ad');
+    await click('studio-production-direct-cancel-btn');
+    expect(directApi.save).toHaveBeenLastCalledWith({ id: ID, brief: 'A better ad' });
+    expect(byTestId('studio-production-direct-dialog')).toBeNull();
+  });
+
+  it('requires an explicit cloud choice when a saved local run cannot read capabilities', async () => {
+    const directApi = api(state({ brief: 'A shoe ad', modes: LOCAL_TOOLS_MODES }));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    expect((byTestId('studio-production-direct-submit-btn') as HTMLButtonElement).disabled).toBe(true);
+    await click('studio-production-direct-source-cloud-radio');
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledWith({ id: ID, brief: 'A shoe ad', steps: {}, modes: {} });
   });
 
   it('removes a file before starting', async () => {

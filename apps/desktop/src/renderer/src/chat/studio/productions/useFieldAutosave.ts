@@ -31,7 +31,7 @@ export function useFieldAutosave<Value>(
   const [savingCount, setSavingCount] = useState(0);
   const sendRef = useRef(send);
   const sentRef = useRef<Value | null>(null);
-  const queueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const queueRef = useRef<Promise<ProductionsResult<ProductionDetail> | null>>(Promise.resolve(null));
 
   useEffect(() => {
     sendRef.current = send;
@@ -44,7 +44,8 @@ export function useFieldAutosave<Value>(
     return run;
   }, []);
 
-  const isDirty = value !== saved;
+  // Reverting to the saved value still needs a write if a different value is already queued.
+  const isDirty = value !== saved || (sentRef.current !== null && value !== sentRef.current);
   const isFailedDraft = failure !== null && failure.value === value;
 
   useEffect(() => {
@@ -74,8 +75,7 @@ export function useFieldAutosave<Value>(
   useEffect(() => {
     flushRef.current = async () => {
       const unsent = !paused && isDirty && value !== sentRef.current;
-      const result = (await (unsent ? enqueue(value) : queueRef.current)) as
-        ProductionsResult<ProductionDetail> | undefined;
+      const result = await (unsent ? enqueue(value) : queueRef.current);
       if (!isDirty) return null;
       if (result && !result.ok) {
         if (sentRef.current === value) sentRef.current = null;
