@@ -1,6 +1,6 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { getThemeConfig } from '@client/app/utils/themes';
 import CombinedNotebooks from './CombinedNotebooks';
@@ -456,20 +456,23 @@ describe('CombinedNotebooks - projects past the first page', () => {
   const useServerProjects = (search: string) => {
     const [pagesByTerm, setPagesByTerm] = useState<Record<string, number>>({});
     const pageCount = pagesByTerm[search] ?? 1;
-    const matches = allProjects.filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
-    const pages = Array.from({ length: pageCount }, (_, i) => ({
-      data: matches.slice(i * PAGE_SIZE, (i + 1) * PAGE_SIZE),
-      hasMore: matches.length > (i + 1) * PAGE_SIZE,
-    }));
+    const pages = useMemo(() => {
+      const matches = allProjects.filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
+      return Array.from({ length: pageCount }, (_, i) => ({
+        data: matches.slice(i * PAGE_SIZE, (i + 1) * PAGE_SIZE),
+        hasMore: matches.length > (i + 1) * PAGE_SIZE,
+      }));
+    }, [pageCount, search]);
+    const fetchNextPage = useCallback(() => {
+      fetchNextProjects();
+      setPagesByTerm(prev => ({ ...prev, [search]: (prev[search] ?? 1) + 1 }));
+    }, [search]);
     return {
       data: { pages },
       isLoading: false,
       isFetching: false,
       hasNextPage: pages[pages.length - 1].hasMore,
-      fetchNextPage: () => {
-        fetchNextProjects();
-        setPagesByTerm(prev => ({ ...prev, [search]: pageCount + 1 }));
-      },
+      fetchNextPage,
     };
   };
 
@@ -478,11 +481,13 @@ describe('CombinedNotebooks - projects past the first page', () => {
 
   // jsdom lays nothing out (every height is 0, so the list always "has room"); these make the
   // list overflow a 500px sidebar, scrolled to the top until a test scrolls it.
+  let scrollHeight = 1000;
   let scrollTop = 0;
   const fillSidebar = () => {
+    scrollHeight = 1000;
     scrollTop = 0;
     return [
-      vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(1000),
+      vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(() => scrollHeight),
       vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(500),
       vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(() => scrollTop),
     ];
@@ -504,8 +509,13 @@ describe('CombinedNotebooks - projects past the first page', () => {
   });
 
   it('lists all 10 projects, newest first, when the Projects filter leaves room for more', async () => {
+    spies = fillSidebar();
     renderComponent();
     await openFiltersPanel();
+    expect(shownProjectIds()).toHaveLength(8);
+    expect(fetchNextProjects).not.toHaveBeenCalled();
+
+    scrollHeight = 450;
     fireEvent.click(screen.getByTestId('sidenav-filter-projects'));
 
     expect(await screen.findByTestId('project-item-proj-10')).toBeInTheDocument();
@@ -539,7 +549,7 @@ describe('CombinedNotebooks - projects past the first page', () => {
       'proj-10',
       { favorite: false },
       { by: 'updatedAt', direction: 'desc' },
-      { enabled: true }
+      { enabled: true, propagateErrors: true }
     );
     expect(fetchNextProjects).not.toHaveBeenCalled();
     expect(screen.queryByTestId('notebook-search-empty-state')).toBeNull();
@@ -584,10 +594,19 @@ describe('CombinedNotebooks - projects past the first page', () => {
     expect(fetchNextPage).not.toHaveBeenCalled();
   });
 
-  it('does not page projects while a narrowing filter hides them', () => {
+  it('does not search or page projects while a narrowing filter hides them', () => {
     const fetchNextPage = firstPageInFlight({ isFetching: false });
     mockListFilters.originFilter = 'onlyApi';
     renderComponent();
+
+    fireEvent.change(screen.getByTestId('search-stub'), { target: { value: 'proj' } });
+
+    expect(mockUseSearchProjects).toHaveBeenLastCalledWith(
+      'proj',
+      { favorite: false },
+      { by: 'updatedAt', direction: 'desc' },
+      { enabled: false, propagateErrors: true }
+    );
     expect(fetchNextPage).not.toHaveBeenCalled();
   });
 
@@ -597,9 +616,70 @@ describe('CombinedNotebooks - projects past the first page', () => {
     await openFiltersPanel();
     fireEvent.click(screen.getByTestId('sidenav-filter-notebooks'));
 
-    scrollToBottom();
-
-    await new Promise(resolve => setTimeout(resolve, 700));
+    vi.useFakeTimers();
+    try {
+      scrollToBottom();
+      act(() => vi.advanceTimersByTime(500));
+    } finally {
+      vi.useRealTimers();
+    }
     expect(fetchNextProjects).not.toHaveBeenCalled();
+  });
+
+  it('cancels pending scroll pagination when a filter hides the projects', async () => {
+    spies = fillSidebar();
+    renderComponent();
+    await openFiltersPanel();
+
+    vi.useFakeTimers();
+    try {
+      scrollToBottom();
+      fireEvent.click(screen.getByTestId('sidenav-filter-notebooks'));
+      act(() => vi.advanceTimersByTime(500));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(fetchNextProjects).not.toHaveBeenCalled();
+  });
+
+  it('offers a load-more button for projects without scrolling', async () => {
+    spies = fillSidebar();
+    renderComponent();
+    expect(shownProjectIds()).toHaveLength(8);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more projects' }));
+
+    expect(await screen.findByTestId('project-item-proj-10')).toBeInTheDocument();
+    expect(fetchNextProjects).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers a retry instead of an empty search result when the first page fails', () => {
+    const refetch = vi.fn();
+    mockUseSearchProjects.mockReturnValue({ isError: true, refetch });
+    renderComponent();
+
+    fireEvent.change(screen.getByTestId('search-stub'), { target: { value: 'proj-10' } });
+
+    expect(screen.getByRole('status')).toHaveTextContent('Could not load projects.');
+    expect(screen.queryByTestId('notebook-search-empty-state')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading projects' }));
+    expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it('keeps loaded projects and retries the failed page only when requested', () => {
+    const fetchNextPage = vi.fn();
+    mockUseSearchProjects.mockReturnValue({
+      data: { pages: [{ data: allProjects.slice(0, PAGE_SIZE), hasMore: true }] },
+      hasNextPage: true,
+      isError: true,
+      isFetchNextPageError: true,
+      fetchNextPage,
+    });
+    renderComponent();
+
+    expect(shownProjectIds()).toHaveLength(8);
+    expect(fetchNextPage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading projects' }));
+    expect(fetchNextPage).toHaveBeenCalledOnce();
   });
 });

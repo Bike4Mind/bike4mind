@@ -18,7 +18,7 @@ import type { CombinedItem, CombinedSessionDocument } from './types';
 import { ISessionDocument, IProjectDocument } from '@bike4mind/common';
 import CompareArrowsIcon from '@mui/icons-material/CompareArrows';
 import TuneIcon from '@mui/icons-material/Tune';
-import { Box, Badge, CircularProgress, Typography, Tooltip, Stack, IconButton } from '@mui/joy';
+import { Box, Badge, Button, CircularProgress, Typography, Tooltip, Stack, IconButton } from '@mui/joy';
 import debounce from 'lodash/debounce';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNotebookLayout } from '..';
@@ -70,6 +70,8 @@ const CombinedNotebooks = () => {
   // Applied by the server on both lists so infinite-scroll pages stay correct.
   const listFilters = useMemo(() => toSessionListFilters(contentFilter, originFilter), [contentFilter, originFilter]);
   const onlyNotebooks = narrowsToNotebooks(contentFilter, originFilter);
+  const [typeFilter, setTypeFilter] = useState<'all' | 'notebooks' | 'projects' | 'agents'>('all');
+  const showProjects = !onlyNotebooks && (typeFilter === 'all' || typeFilter === 'projects');
 
   // The shared sidebar serves the default surface (surface:null). Product surfaces like /opti
   // own a dedicated, fully scoped nav (e.g. OptiSidenav) and no longer render this component, so
@@ -96,19 +98,22 @@ const CombinedNotebooks = () => {
     fetchNextPage: fetchNextProjects,
     hasNextPage: hasNextProjects,
     isFetching: isFetchingProjects,
+    isError: isProjectsError,
+    isFetchNextPageError: isNextProjectsError,
+    refetch: refetchProjects,
   } = useSearchProjects(
     search,
     { favorite: false },
     { by: 'updatedAt', direction: 'desc' },
-    { enabled: !!currentUser?.id }
+    { enabled: !!currentUser?.id && showProjects, propagateErrors: true }
   );
   const projectsData = useMemo(() => projectsResponse?.pages?.map(page => page.data).flat() ?? [], [projectsResponse]);
   const { data: agentsData, isLoading: isLoadingAgents } = useGetAgents(isAgentsEnabled);
   const { data: favoriteSessions, isFetching: isFetchingFavorites } = useGetFavoriteSessions();
-  const [typeFilter, setTypeFilter] = useState<'all' | 'notebooks' | 'projects' | 'agents'>('all');
-  // No paging for projects the current filters hide.
-  const canLoadMoreProjects =
-    !!hasNextProjects && !isFetchingProjects && !onlyNotebooks && (typeFilter === 'all' || typeFilter === 'projects');
+  const canAutoPageProjects = showProjects && hasNextProjects && !isFetchingProjects && !isProjectsError;
+  const loadNextProjects = useCallback(() => {
+    void fetchNextProjects({ cancelRefetch: false });
+  }, [fetchNextProjects]);
   const [showMessageCounts, setShowMessageCounts] = useNotebookLayout(
     useShallow(s => [s.showMessageCounts, s.setShowMessageCounts])
   );
@@ -144,18 +149,17 @@ const CombinedNotebooks = () => {
   }, []);
 
   const handleFetchNext = useCallback(
-    async (e: React.UIEvent<HTMLDivElement>) => {
-      const element = e.target as HTMLDivElement;
-      if (!hasNextOwn && !hasNextShared && !canLoadMoreProjects) return;
+    async (element: HTMLDivElement) => {
+      if (!hasNextOwn && !hasNextShared && !canAutoPageProjects) return;
 
       const value = Math.floor(element.scrollHeight - element.scrollTop);
       if (value + 2 >= element.clientHeight && value - 2 <= element.clientHeight) {
+        if (canAutoPageProjects) loadNextProjects();
         if (hasNextOwn) await fetchNextOwn();
         if (hasNextShared) await fetchNextShared();
-        if (canLoadMoreProjects) await fetchNextProjects();
       }
     },
-    [fetchNextOwn, fetchNextShared, fetchNextProjects, hasNextOwn, hasNextShared, canLoadMoreProjects]
+    [fetchNextOwn, fetchNextShared, hasNextOwn, hasNextShared, canAutoPageProjects, loadNextProjects]
   );
 
   // This fixes infinite scroll not enabled for lengthy screen height
@@ -170,13 +174,14 @@ const CombinedNotebooks = () => {
     }
   }, [fetchNextOwn, fetchNextShared, ownData?.pages, sharedData?.pages, isFetchingOwn, isFetchingShared]);
 
-  // Same fill-the-viewport top-up for projects. It waits for the session lists, which usually
-  // fill the sidebar on their own, so the default view does not page projects on mount.
+  // In Show All, wait for the notebook lists because they may fill the sidebar on their own.
+  // Switching to Projects can leave room for another page even when the query data stays the same.
   useEffect(() => {
     const element = sidenavRef.current;
-    if (!element || !canLoadMoreProjects || isFetchingOwn || isFetchingShared) return;
-    if (element.scrollHeight <= element.clientHeight) fetchNextProjects();
-  }, [canLoadMoreProjects, fetchNextProjects, projectsResponse?.pages, isFetchingOwn, isFetchingShared]);
+    if (!element || !canAutoPageProjects) return;
+    if (typeFilter === 'all' && (isFetchingOwn || isFetchingShared)) return;
+    if (element.scrollHeight <= element.clientHeight) loadNextProjects();
+  }, [canAutoPageProjects, loadNextProjects, projectsResponse?.pages, isFetchingOwn, isFetchingShared, typeFilter]);
 
   // The page-1 trim on remount lives in the useGetOwnSessions / useGetSharedSessions
   // `refetchOnMount` callbacks. Evicting the queries here ran AFTER the observers had already
@@ -184,6 +189,7 @@ const CombinedNotebooks = () => {
   // double-fetch). Removed.
 
   const debounceFetch = useMemo(() => debounce(handleFetchNext, 500), [handleFetchNext]);
+  useEffect(() => () => debounceFetch.cancel(), [debounceFetch, search]);
 
   const handleNotebookClick = useCallback(
     (s: ISessionDocument) => {
@@ -278,8 +284,7 @@ const CombinedNotebooks = () => {
   // directly to avoid duplicating the predicate. The spread preserves all IProjectDocument
   // fields so the cast is safe.
   const displayProjects = processedProjects as unknown as IProjectDocument[];
-  const projectsVisible =
-    displayProjects.length > 0 && !onlyNotebooks && (typeFilter === 'all' || typeFilter === 'projects');
+  const projectsVisible = showProjects && displayProjects.length > 0;
 
   // Session IDs that belong to a *currently visible* (search-matching) project.
   // Built from processedProjects (search-filtered) so sessions of non-matching projects
@@ -466,12 +471,13 @@ const CombinedNotebooks = () => {
   });
 
   const isLoadingList =
-    isFetchingOwn || isFetchingShared || isFetchingFavorites || isLoadingProjects || isLoadingAgents;
+    isFetchingOwn || isFetchingShared || isFetchingFavorites || (showProjects && isLoadingProjects) || isLoadingAgents;
   const showSearchEmptyState =
     search.length > 0 &&
     !isLoadingList &&
     !isOwnError &&
     !isSharedError &&
+    (!showProjects || (!isFetchingProjects && !isProjectsError && !hasNextProjects)) &&
     filteredFavoriteSession.length === 0 &&
     !projectsVisible &&
     looseFilteredItems.length === 0;
@@ -502,7 +508,7 @@ const CombinedNotebooks = () => {
           scrollbarGutter: 'stable',
           ...scrollbarStyles,
         }}
-        onScroll={debounceFetch}
+        onScroll={event => debounceFetch(event.currentTarget)}
       >
         {/* Pinned nav: New Chat + Files Manager stay put. A solid backdrop
             lets scrolling content pass under it without the labels merging into it. */}
@@ -713,7 +719,7 @@ const CombinedNotebooks = () => {
           )}
 
           {/* Projects section — collapsible nodes with lazy-loaded nested notebooks */}
-          {projectsVisible && (
+          {showProjects && (projectsVisible || hasNextProjects || isProjectsError) && (
             <div>
               <Typography
                 className="notebook-sidenav-section-title"
@@ -741,6 +747,29 @@ const CombinedNotebooks = () => {
                   )}
                 </Box>
               ))}
+              {isProjectsError && (
+                <Typography role="status" level="body-xs" sx={{ color: 'text.secondary', py: 0.5 }}>
+                  {t('projects.sidebar_load_error', 'Could not load projects.')}
+                </Typography>
+              )}
+              {(hasNextProjects || isProjectsError) && (
+                <Button
+                  size="sm"
+                  variant="plain"
+                  loading={isFetchingProjects}
+                  onClick={() => {
+                    if (isProjectsError && !isNextProjectsError) {
+                      void refetchProjects({ cancelRefetch: false });
+                    } else {
+                      loadNextProjects();
+                    }
+                  }}
+                >
+                  {isProjectsError
+                    ? t('projects.sidebar_retry', 'Retry loading projects')
+                    : t('projects.sidebar_load_more', 'Load more projects')}
+                </Button>
+              )}
             </div>
           )}
 
@@ -828,7 +857,7 @@ const CombinedNotebooks = () => {
       {/* Advanced Search Drawer */}
       <AdvancedSearchDrawer
         metadata={searchResultsMetadata}
-        isLoading={isFetchingOwn || isFetchingShared || isLoadingProjects || isLoadingAgents}
+        isLoading={isFetchingOwn || isFetchingShared || (showProjects && isLoadingProjects) || isLoadingAgents}
       />
     </>
   );
