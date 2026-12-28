@@ -193,6 +193,9 @@ describe('scanShell', () => {
       '[ -n {N}</dev/null ]',
       '[ "$y" =~ ^a;ls ]',
       '[[ -v a&&N=1 -eq 1 ]]',
+      // Bash does not split a word at a non-breaking space.
+      '[[ N=1,\u00a0y -eq 0 ]]',
+      '[[ N=1,y\u3000z -eq 0 ]]',
     ])('counts what the form assigns: %s', async form => {
       expect((await scan(`${form}; ls`)).unlistedForms).toEqual([{ text: form, changesState: true }]);
     });

@@ -1702,7 +1702,7 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
         if (char === open) nested++;
         else if (closers.includes(char)) nested--;
         // Only a space that ends a word of the form itself splits it.
-        if (closers === '' && /\s/.test(char)) {
+        if (closers === '' && /[ \t\n]/.test(char)) {
           out += '\0';
           if (char === '\n') endsTest = true;
         } else if (char !== "'") {
