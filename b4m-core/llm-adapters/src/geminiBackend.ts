@@ -919,7 +919,8 @@ export class GeminiBackend implements ICompletionBackend {
           () => {
             thinkingMeter?.callStarted({
               maxOutputTokens: request.config?.maxOutputTokens,
-              pace: modelInfo.can_think ? GEMINI_THINKING_PACE : undefined,
+              // Thinking off is never timed, though no off switch goes out to Gemini.
+              pace: modelInfo.can_think && options.thinking?.enabled !== false ? GEMINI_THINKING_PACE : undefined,
             });
             return api.models.generateContentStream({
               ...request,

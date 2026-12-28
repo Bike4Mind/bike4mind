@@ -604,7 +604,8 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
         const thinkingMeter = options._internal?.thinkingMeter;
         thinkingMeter?.callStarted({
           pace: this.thinkingPace(model),
-          maxOutputTokens: this.getEffectiveMaxOutputTokens(options, model),
+          // The limit in the body: thinking raises it past the caller's maxTokens.
+          maxOutputTokens: (JSON.parse(input.body) as { max_tokens?: number }).max_tokens,
         });
         try {
           response = await this.invokeModelStream(input, options.abortSignal, requestClient);
