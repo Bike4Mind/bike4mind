@@ -14,12 +14,12 @@ export enum ExploreEvents {
  * The view someone was on. Apart from the API's tabs (ExploreTabSchema) on purpose: a view that shows
  * several lists has no tab of its own to report.
  */
-export const EXPLORE_VIEWS = ['trending', 'team', 'new', 'views'] as const;
+export const EXPLORE_VIEWS = ['discover', 'team', 'trending', 'new', 'views'] as const;
 export type ExploreView = (typeof EXPLORE_VIEWS)[number];
 const view = z.enum(EXPLORE_VIEWS);
 
-/** What a page was opened from. `team_shelf` is the team section above the public lists. */
-export const EXPLORE_OPEN_SOURCES = ['card', 'spotlight', 'quick_look', 'team_shelf'] as const;
+/** What a page was opened from. `team_shelf` is Discover's team section. `spotlight` is no longer sent; stored events have it. */
+export const EXPLORE_OPEN_SOURCES = ['card', 'spotlight', 'quick_look', 'team_shelf', 'stage'] as const;
 export type ExploreOpenSource = (typeof EXPLORE_OPEN_SOURCES)[number];
 
 /** Why a listing changed. Only `owner` is a choice; the rest follow from another change to the page. */

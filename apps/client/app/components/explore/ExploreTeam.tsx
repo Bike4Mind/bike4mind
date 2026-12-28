@@ -10,8 +10,7 @@ import { EXPLORE_SHELF_SIZE, isTeamAnswer, useExploreTeamShelf } from '@client/a
 import { ExploreCard } from './ExploreCard';
 import { ExploreQuickLook } from './ExploreQuickLook';
 import { ExploreCardSkeleton } from './ExploreStates';
-import { BAR_ROW_QUERY, TWO_COLUMN_QUERY } from './exploreLayout';
-import { DEFAULT_EXPLORE_PERIOD } from './exploreSearch';
+import { FOUR_COLUMN_QUERY, ROW_QUERY, visuallyHiddenSx } from './exploreLayout';
 import { useQuickLook } from './useQuickLook';
 import type { TrackPageOpened } from './useExploreTracking';
 
@@ -79,13 +78,8 @@ export function ExploreTeamPanel({ team, testId, action, children }: ExploreTeam
             component="span"
             sx={{
               // Narrow: the icon stands alone, with the text still there for a screen reader.
-              position: 'absolute',
-              width: '1px',
-              height: '1px',
-              overflow: 'hidden',
-              clipPath: 'inset(50%)',
-              whiteSpace: 'nowrap',
-              [BAR_ROW_QUERY]: { position: 'static', width: 'auto', height: 'auto', clipPath: 'none' },
+              ...visuallyHiddenSx,
+              [ROW_QUERY]: { position: 'static', width: 'auto', height: 'auto', clipPath: 'none' },
             }}
           >
             Only your team sees this
@@ -111,7 +105,7 @@ export function ExploreTeamEmpty({ team }: { team: Account }) {
       sx={theme => ({
         ...panelSx(theme),
         alignItems: 'flex-start',
-        [BAR_ROW_QUERY]: { flexDirection: 'row', alignItems: 'center' },
+        [ROW_QUERY]: { flexDirection: 'row', alignItems: 'center' },
       })}
     >
       <Box
@@ -160,8 +154,8 @@ const rowSx = {
   scrollSnapType: 'x mandatory',
   scrollbarWidth: 'none',
   '& > *': { scrollSnapAlign: 'start', minWidth: 0 },
-  [BAR_ROW_QUERY]: { gridAutoColumns: 'calc((100% - 2rem) / 3)' },
-  [TWO_COLUMN_QUERY]: { gridAutoColumns: 'calc((100% - 3rem) / 4)' },
+  [ROW_QUERY]: { gridAutoColumns: 'calc((100% - 2rem) / 3)' },
+  [FOUR_COLUMN_QUERY]: { gridAutoColumns: 'calc((100% - 3rem) / 4)' },
 } as const;
 
 type ExploreTeamShelfProps = {
@@ -203,9 +197,7 @@ export function ExploreTeamShelf({ team, onSeeAll, onQuickLook, onPageOpened }: 
                 <ExploreCard
                   key={item.publicId}
                   item={item}
-                  rank={null}
-                  tab="team"
-                  period={DEFAULT_EXPLORE_PERIOD}
+                  fromTeam
                   onOpen={quickLook.open}
                   onPageOpened={openedFromShelf}
                 />

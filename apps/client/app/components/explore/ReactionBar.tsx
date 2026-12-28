@@ -73,7 +73,9 @@ export function ReactionBar({ item }: { item: ExploreItem }) {
   );
 }
 
-/** The most-given reactions as read-only pills, for cards and the spotlight. Nothing when none were given. */
+/**
+ * The most-given reactions, read-only, for cards and the stage, in the text style around them. Nothing when none were given.
+ */
 export function ReactionPills({ item, limit }: { item: ExploreItem; limit: number }) {
   const types = topReactions(item.reactionCounts, limit);
   if (types.length === 0) return null;
@@ -90,13 +92,6 @@ export function ReactionPills({ item, limit }: { item: ExploreItem; limit: numbe
             display: 'inline-flex',
             alignItems: 'center',
             gap: 0.25,
-            px: 0.75,
-            borderRadius: 'xl',
-            border: '1px solid',
-            borderColor: item.myReactions.includes(type) ? 'primary.outlinedBorder' : 'divider',
-            fontSize: 'xs',
-            lineHeight: 1.6,
-            color: 'text.secondary',
             fontVariantNumeric: 'tabular-nums',
           }}
         >

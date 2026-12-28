@@ -11,7 +11,11 @@ import type { ExploreSearch } from './exploreSearch';
 const h = vi.hoisted(() => ({ useExplorePages: vi.fn(), logEvent: vi.fn() }));
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: h.logEvent }) }));
 vi.mock('@client/app/hooks/data/explore', () => ({
+  EXPLORE_SHELF_SIZE: 4,
+  EXPLORE_STAGE_SIZE: 4,
   useExplorePages: h.useExplorePages,
+  useExploreStage: h.useExplorePages,
+  useExplorePopular: h.useExplorePages,
   useToggleReaction: () => ({ mutate: vi.fn() }),
   isExploreClosedError: () => false,
   useShowMyPagesToEveryone: () => ({ mutate: vi.fn(), isPending: false }),
@@ -134,20 +138,21 @@ describe('Explore usage tracking', () => {
     expect(logged(ExploreEvents.EXPLORE_QUICK_LOOK_OPENED)).toEqual([]);
   });
 
-  it('logs a page open from the spotlight button', () => {
+  it('logs a page open from the stage button that skips Quick look', () => {
     mockResults([item('a')]);
     render(page({}));
-    fireEvent.click(screen.getByTestId('explore-spotlight-open-btn'));
+    fireEvent.click(screen.getByTestId('explore-stage-open-btn'), { metaKey: true });
     expect(logged(ExploreEvents.EXPLORE_PAGE_OPENED).map(e => e.metadata)).toEqual([
-      { publicId: 'a', tab: 'trending', source: 'spotlight' },
+      { publicId: 'a', tab: 'discover', source: 'stage' },
     ]);
+    expect(logged(ExploreEvents.EXPLORE_VIEWED).map(e => e.metadata)).toEqual([{ tab: 'discover' }]);
   });
 
   it('leaves out opens of your own page', () => {
     mockResults([item('a', true)]);
     render(page({}));
-    fireEvent.click(screen.getByTestId('explore-spotlight-open-btn'));
-    fireEvent.click(screen.getByTestId('explore-spotlight-preview-link'));
+    fireEvent.click(screen.getByTestId('explore-stage-open-btn'), { metaKey: true });
+    fireEvent.click(screen.getByTestId('explore-stage-open-btn'));
     fireEvent.click(screen.getByTestId('explore-quicklook-open-btn'));
     expect(h.logEvent.mock.calls.map(([event]) => event.type)).toEqual([ExploreEvents.EXPLORE_VIEWED]);
   });

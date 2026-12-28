@@ -111,15 +111,15 @@ beforeEach(() => {
 });
 afterEach(() => joinTeam(null));
 
-describe('From {team} on Trending', () => {
-  it("shows the team's four newest pages in their own section, above the public ones", async () => {
+describe('From {team} on Discover', () => {
+  it("shows the team's four newest pages in their own section, between the stage and the week's pages", async () => {
     renderPage();
     const shelf = await screen.findByRole('region', { name: 'From Acme' });
     await waitFor(() => expect(pageTitles(shelf)).toEqual(['Page t1', 'Page t2']));
     expect(teamRequests()[0].searchParams.get('limit')).toBe('4');
     expect(shelf.dataset.testid).toBe('explore-team-shelf');
-    const spotlight = await screen.findByTestId('explore-spotlight');
-    expect(shelf.compareDocumentPosition(spotlight) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const stage = await screen.findByTestId('explore-stage');
+    expect(shelf.compareDocumentPosition(stage) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     const note = within(shelf).getByTestId('explore-team-note');
     expect(note.textContent).toBe('Only your team sees this');
     expect(note.title).toBe('Only members of Acme see this');
@@ -128,9 +128,9 @@ describe('From {team} on Trending', () => {
   });
 
   it('opens Your team from See all', async () => {
-    const { onSearchChange } = renderPage({ period: 'week' });
+    const { onSearchChange } = renderPage();
     fireEvent.click(await screen.findByTestId('explore-team-see-all-btn'));
-    expect(onSearchChange).toHaveBeenCalledWith({ tab: 'team', period: 'week' });
+    expect(onSearchChange).toHaveBeenCalledWith({ tab: 'team' });
   });
 
   it('marks pages published in the last day as new', async () => {
@@ -171,15 +171,15 @@ describe('From {team} on Trending', () => {
   it('is left out when it fails to load, with the rest of the page still there', async () => {
     answers.team = new Error('offline');
     renderPage();
-    await screen.findByTestId('explore-spotlight');
+    await screen.findByTestId('explore-stage');
     await waitFor(() => expect(screen.queryByTestId('explore-team-shelf')).toBeNull());
     expect(teamRequests()).toHaveLength(1);
     expect(screen.queryByTestId('explore-error')).toBeNull();
   });
 
-  it('is only on Trending with no search, tag or lens', async () => {
+  it('is not on the list tabs', async () => {
     const { show } = renderPage({ q: 'maps' });
-    for (const search of [{ q: 'maps' }, { tag: 'maps' }, { lens: 'hot' }, { tab: 'new' }, { tab: 'views' }] as const) {
+    for (const search of [{ q: 'maps' }, { tab: 'trending' }, { tab: 'new' }, { tab: 'views' }] as const) {
       show(search);
       await waitFor(() => expect(screen.queryAllByTestId('explore-card').length).toBeGreaterThan(0));
       expect(screen.queryByTestId('explore-team-shelf')).toBeNull();
@@ -195,7 +195,7 @@ describe('From {team} on Trending', () => {
     fireEvent.click(first, { metaKey: true });
     expect(h.logEvent).toHaveBeenCalledWith({
       type: ExploreEvents.EXPLORE_PAGE_OPENED,
-      metadata: { publicId: 't1', tab: 'trending', source: 'team_shelf' },
+      metadata: { publicId: 't1', tab: 'discover', source: 'team_shelf' },
     });
 
     fireEvent.click(first);
@@ -216,11 +216,12 @@ describe('From {team} on Trending', () => {
 });
 
 describe('Your team tab', () => {
-  it('sits after Trending and lists the team with total views, no ranks and no period', async () => {
+  it('sits after Discover and lists the team with total views, no ranks and no period', async () => {
     renderPage({ tab: 'team' });
     expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual([
-      'Trending',
+      'Discover',
       'Your team',
+      'Trending',
       'New',
       'Most viewed',
     ]);
@@ -311,7 +312,7 @@ describe('when the team changes', () => {
 
 describe('without a team', () => {
   const expectNoTeam = async () => {
-    await screen.findByTestId('explore-spotlight');
+    await screen.findByTestId('explore-stage');
     expect(screen.queryByTestId('explore-tab-team')).toBeNull();
     expect(screen.queryByTestId('explore-team-shelf')).toBeNull();
     expect(screen.queryByTestId('explore-team-empty')).toBeNull();
@@ -322,7 +323,7 @@ describe('without a team', () => {
     joinTeam(null);
     renderPage(search);
     await expectNoTeam();
-    expect(screen.getByTestId('explore-tab-trending').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('explore-tab-discover').getAttribute('aria-selected')).toBe('true');
   });
 
   it('is the same signed out, even with a team left in the browser', async () => {

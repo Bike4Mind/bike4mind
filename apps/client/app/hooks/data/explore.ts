@@ -17,22 +17,26 @@ import type {
   ExploreReactionType,
   ExploreResponse,
 } from '@bike4mind/common';
-import {
-  DEFAULT_EXPLORE_PERIOD,
-  DEFAULT_EXPLORE_TAB,
-  type ExploreSearch,
-} from '@client/app/components/explore/exploreSearch';
+import { DEFAULT_EXPLORE_PERIOD, type ExploreListSearch } from '@client/app/components/explore/exploreSearch';
 
 export const EXPLORE_PAGE_SIZE = 24;
-/** How many of the team's pages the section on Trending asks for. */
+/** How many of the team's pages the section on Discover asks for. */
 export const EXPLORE_SHELF_SIZE = 4;
+/** Today's top pages, on Discover's stage. */
+export const EXPLORE_STAGE_SIZE = 4;
+/** Enough to fill eight cards once the pages already on the stage are left out. */
+const EXPLORE_POPULAR_FETCH_SIZE = 12;
 const EXPLORE_KEY = 'explore';
 const EXPLORE_PUBLIC_KEY = 'explore-public';
 
 /** Query string for GET /api/explore. Defaults are sent explicitly so the cache key and request agree. */
-export function buildExploreParams(search: ExploreSearch, skip: number, limit = EXPLORE_PAGE_SIZE): URLSearchParams {
+export function buildExploreParams(
+  search: ExploreListSearch,
+  skip: number,
+  limit = EXPLORE_PAGE_SIZE
+): URLSearchParams {
   const params = new URLSearchParams({
-    tab: search.tab ?? DEFAULT_EXPLORE_TAB,
+    tab: search.tab,
     period: search.period ?? DEFAULT_EXPLORE_PERIOD,
     limit: String(limit),
     skip: String(skip),
@@ -96,7 +100,7 @@ async function fetchTeamPage(client: QueryClient, teamId: string, params: URLSea
  * Explore's pages, one infinite query per filter. Only the first page carries the rail. `teamId` is the
  * viewer's team while the Your team tab is open; it keys the cache and is never sent.
  */
-export function useExplorePages(search: ExploreSearch, list: ExploreList, teamId?: string) {
+export function useExplorePages(search: ExploreListSearch, list: ExploreList, teamId?: string) {
   const { tab, period, lens, tag, q } = search;
   return useInfiniteQuery({
     queryKey: [list === 'public' ? EXPLORE_PUBLIC_KEY : EXPLORE_KEY, { tab, period, lens, tag, q, teamId }],
@@ -114,7 +118,27 @@ export function useExplorePages(search: ExploreSearch, list: ExploreList, teamId
   });
 }
 
-/** The team's newest pages for the section on Trending. Infinite, like every Explore list, so reactions reach it. */
+function useExploreSection(search: ExploreListSearch, limit: number, list: ExploreList) {
+  return useInfiniteQuery({
+    queryKey: [list === 'public' ? EXPLORE_PUBLIC_KEY : EXPLORE_KEY, { ...search, limit }],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => fetchExplorePage(list, buildExploreParams(search, pageParam, limit)),
+    getNextPageParam: () => undefined,
+    retry: false,
+  });
+}
+
+/** Today's top pages. Infinite, like every Explore list, so reactions reach it. */
+export function useExploreStage(list: ExploreList) {
+  return useExploreSection({ tab: 'trending', period: 'day' }, EXPLORE_STAGE_SIZE, list);
+}
+
+/** This week's top pages, with the creators behind them in the first page's rail. */
+export function useExplorePopular(list: ExploreList) {
+  return useExploreSection({ tab: 'trending', period: 'week' }, EXPLORE_POPULAR_FETCH_SIZE, list);
+}
+
+/** The team's newest pages for the section on Discover. Infinite, like every Explore list, so reactions reach it. */
 export function useExploreTeamShelf(teamId: string) {
   return useInfiniteQuery({
     queryKey: [EXPLORE_KEY, { tab: 'team', teamId, limit: EXPLORE_SHELF_SIZE }],

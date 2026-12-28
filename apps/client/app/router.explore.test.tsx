@@ -139,7 +139,7 @@ describe('/explore signed out', () => {
   it('draws the public page in its own header, without the signed-in app', async () => {
     open('/explore');
     expect(await screen.findByTestId('explore-public-header')).toBeInTheDocument();
-    expect(await screen.findByTestId('explore-spotlight')).toBeInTheDocument();
+    expect(await screen.findByTestId('explore-stage')).toBeInTheDocument();
     expect(screen.queryByTestId('signed-in-app')).toBeNull();
     expect(screen.getAllByRole('main')).toHaveLength(1);
     expect(screen.queryByTestId('explore-audience-callout')).toBeNull();
@@ -177,7 +177,7 @@ describe('/explore signed out', () => {
   it('offers only Sign in where registration is closed', async () => {
     serve({ openRegistration: false });
     open('/explore');
-    await screen.findByTestId('explore-spotlight');
+    await screen.findByTestId('explore-stage');
     await waitFor(() => expect(requestedPaths()).toContain('/api/v1/client-config/public'));
     expect(screen.getByTestId('explore-public-signin-btn')).toBeInTheDocument();
     expect(screen.queryByTestId('explore-public-signup-btn')).toBeNull();
