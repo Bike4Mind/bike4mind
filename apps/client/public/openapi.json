@@ -110010,7 +110010,7 @@
             }
           },
           "400": {
-            "description": "No default voice agent is configured for this deployment.",
+            "description": "No default voice agent is configured for this deployment, or `reasoningModelId` is unavailable.",
             "content": {
               "application/json": {
                 "schema": {

@@ -46571,7 +46571,7 @@ export interface operations {
           'application/json': components['schemas']['createVoiceSessionResponse200'];
         };
       };
-      /** @description No default voice agent is configured for this deployment. */
+      /** @description No default voice agent is configured for this deployment, or `reasoningModelId` is unavailable. */
       400: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

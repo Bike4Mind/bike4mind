@@ -128,7 +128,7 @@ export const createVoiceSessionContract = defineEndpoint({
       },
     },
     400: {
-      description: 'No default voice agent is configured for this deployment.',
+      description: 'No default voice agent is configured for this deployment, or `reasoningModelId` is unavailable.',
       schema: ApiErrorSchema,
     },
     403: {
