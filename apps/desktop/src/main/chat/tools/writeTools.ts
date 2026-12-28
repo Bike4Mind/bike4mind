@@ -15,7 +15,7 @@ import {
   withinGuarded,
 } from './paths';
 import { recordRecentFile } from './recentFiles';
-import { protectionFor } from './sandbox';
+import { protectionFor, writesLoadedPlace } from './sandbox';
 import { shellHome } from './shellScan';
 import { evaluationContext } from '../evaluationBudget';
 import { recordSessionWrite } from './sessionScripts';
@@ -88,6 +88,34 @@ export async function resolveWritablePath(
   }
 
   return target;
+}
+
+const LOADED_PLACE_REASON =
+  'Changes a place Claude loads or runs next time, such as skills, commands, agents, hooks or MCP configuration.';
+
+/**
+ * `prompt` for a write that reaches a place the protected-places table lists but the file tools do not refuse
+ * (sandbox.ts `writesLoadedPlace`), with the shell's `protected-location` reason, so every mode, Full access
+ * included, asks and no saved rule covers it, exactly as for the same write through the shell. Each target is
+ * checked under every spelling `resolveWritablePath` checks.
+ */
+export async function withLoadedPlaceStop(prompt: ApprovalPrompt, targets: readonly string[]): Promise<ApprovalPrompt> {
+  const reached = await Promise.all(
+    targets.map(async target => {
+      const candidates = [target, await physicalTarget(target), ownLocation(target), realpathSyncNearest(target)];
+      return writesLoadedPlace(candidates.filter((candidate): candidate is string => typeof candidate === 'string'));
+    })
+  );
+  if (!reached.some(Boolean)) return prompt;
+  return {
+    ...prompt,
+    detail: `${prompt.detail}\n\n${LOADED_PLACE_REASON}`,
+    reasons: [...(prompt.reasons ?? []), LOADED_PLACE_REASON],
+    reasonCodes: [...(prompt.reasonCodes ?? []), 'protected-location'],
+    stopCodes: { auto: ['protected-location'], full: ['protected-location'] },
+    askInAuto: true,
+    askInFull: true,
+  };
 }
 
 export function sha(text: string): string {
@@ -989,7 +1017,10 @@ export const fileWrite: ToolDefinition = {
     },
   },
 
-  approval: async (input, context) => toPrompt(await planWrite(input, context)),
+  approval: async (input, context) => {
+    const plan = await planWrite(input, context);
+    return withLoadedPlaceStop(toPrompt(plan), [plan.target]);
+  },
 
   async run(input, context) {
     return planAndApply(input, context, planWrite);
@@ -1057,7 +1088,10 @@ export const fileEdit: ToolDefinition = {
     },
   },
 
-  approval: async (input, context) => toPrompt(await planEdit(input, context)),
+  approval: async (input, context) => {
+    const plan = await planEdit(input, context);
+    return withLoadedPlaceStop(toPrompt(plan), [plan.target]);
+  },
 
   async run(input, context) {
     return planAndApply(input, context, planEdit);

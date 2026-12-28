@@ -1,3 +1,4 @@
+import { isProjectLoadedPath } from '../permissions/protectedPlaces';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -1902,8 +1903,12 @@ interface TreeWrite {
 const UNREAD_TREE: TreeWrite = { files: [], links: false, unread: true };
 const NO_TREE: TreeWrite = { files: [], links: false, unread: false };
 
-/** Whether a path git prints from the top of a work tree is under a `.claude` folder, in any case. */
-const inSettings = (path: string): boolean => path.toLowerCase().split('/').includes('.claude');
+/**
+ * Whether a path git prints from the top of a work tree is under a `.claude` folder, in any case, or is another
+ * project place Claude loads or runs next time (`.mcp.json`, `.bike4mind/commands`).
+ */
+const inSettings = (path: string): boolean =>
+  path.toLowerCase().split('/').includes('.claude') || isProjectLoadedPath(path);
 
 /** Whether git in `directory` checks text out with CRLF and compares it as LF (`core.autocrlf` true or input). */
 async function convertsCrlf(directory: string): Promise<boolean> {
@@ -2017,6 +2022,77 @@ async function treeDiff(
   }
   return { files: [...files], links, unread: false };
 }
+
+/**
+ * The project places (and `.claude` files) that moving this work tree's HEAD to any of `targets` would write, read
+ * offline from objects already fetched. A merge writes what the target changed since the merge base. A rebase also
+ * writes what differs between each target and the index or work tree, what the local commits change (it replays
+ * them) and untracked place files, so all of those count. Null when git cannot tell: a target that names no commit,
+ * unrelated histories, no HEAD.
+ */
+export async function incomingPlaceChanges(
+  cwd: string,
+  targets: readonly string[],
+  rebase: boolean
+): Promise<string[] | null> {
+  const top = await gitToplevel(cwd);
+  if (top === null || targets.length === 0) return null;
+  const compared: string[] = [];
+  const places = new Set<string>();
+  for (const target of targets) {
+    if (!REVISION.test(target) || target.startsWith('-')) return null;
+    if ((await gitQuery(top, ['rev-parse', '--verify', '-q', `${target}^{commit}`])) === null) return null;
+    const base = (await gitQuery(top, ['merge-base', 'HEAD', target]))?.trim();
+    if (!base) return null;
+    if (rebase) {
+      compared.push(target, base);
+      continue;
+    }
+    // A merge writes only what the target changed since the merge base; git stops by itself, before it writes, on
+    // a local change it would overwrite.
+    const names = await gitQuery(top, [
+      'diff-tree',
+      '-r',
+      '--name-only',
+      '-z',
+      '--no-renames',
+      '--ignore-submodules=none',
+      base,
+      target,
+    ]);
+    if (names === null) return null;
+    for (const path of names.split('\0')) if (path !== '' && inSettings(path)) places.add(path);
+  }
+  if (!rebase) return [...places].sort();
+  const diff = await treeDiff(top, compared, [], top, true);
+  if (diff.unread) return null;
+  for (const file of diff.files) {
+    const path = file.slice(top.length + 1);
+    if (path !== '' && inSettings(path)) places.add(path);
+  }
+  const untracked = await gitQuery(top, ['ls-files', '-o', '--exclude-standard', '-z']);
+  if (untracked === null) return null;
+  for (const path of untracked.split('\0')) if (path !== '' && inSettings(path)) places.add(path);
+  return [...places].sort();
+}
+
+/**
+ * Whether a plain `git pull` in `cwd` rebases, from `branch.<name>.rebase` and `pull.rebase` as git reads them here;
+ * null when they cannot be read, which a caller treats as a rebase.
+ */
+export async function pullRebases(cwd: string): Promise<boolean | null> {
+  const branch = (await gitQuery(cwd, ['symbolic-ref', '-q', '--short', 'HEAD']))?.trim();
+  if (!branch) return null;
+  for (const key of [`branch.${branch}.rebase`, 'pull.rebase']) {
+    const read = await gitRun(cwd, ['config', '--get', key]);
+    if (read === null || read.code > 1) return null;
+    if (read.code === 0) return !['false', 'no', 'off', '0', ''].includes(read.stdout.trim().toLowerCase());
+  }
+  return false;
+}
+
+/** Whether the branch checked out in `cwd` tracks an upstream; null when git cannot tell. */
+export const branchTracksUpstream = upstreamTracked;
 
 /**
  * What checking out `target` of the repository at `repository` into the new folder `destination` writes: the
