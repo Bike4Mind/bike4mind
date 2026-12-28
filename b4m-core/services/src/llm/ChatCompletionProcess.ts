@@ -7702,7 +7702,8 @@ export class ChatCompletionProcess {
         quest.promptMeta!.tokenUsage = {
           ...quest.promptMeta!.tokenUsage,
           // Local-estimate counts stay in outputTokens/totalTokens (comparable
-          // across all rows; estimatedThinkingTokens is the part no text backs); provider counts stay in actual*; settledBasis says
+          // across all rows; estimatedThinkingTokens is the part no text backs); provider
+          // counts stay in actual*; settledBasis says
           // which of the two priced this row.
           outputTokens,
           totalTokens: inputTokens + outputTokens,
@@ -7935,8 +7936,8 @@ export class ChatCompletionProcess {
               // 'web' covers all callers of ChatCompletionProcess today (matches
               // the paired ledger writes below); no API-key auth on this path.
               source: 'web',
-              // inputTokens/outputTokens are ALWAYS the local estimate and the
-              // provider* fields ALWAYS the provider counts, so drift and invoice
+              // inputTokens/outputTokens are ALWAYS the local estimate (outputTokens plus any
+              // estimatedThinkingTokens) and the provider* fields ALWAYS the provider counts, so drift and invoice
               // reconciliation stay comparable across rows; settledBasis says
               // which basis priced costUsd/creditsCharged.
               inputTokens,
@@ -9062,12 +9063,13 @@ export class ChatCompletionProcess {
   /**
    * A turn ended by a thrown abort (a Stop, a disconnect) still spent what it streamed: settle the
    * reservation on the answering model, at the larger of the provider-reported counts and the input
-   * estimate plus the streamed replies and the call's unreported thinking, the same for every adapter, so a throwing adapter is billed
-   * like one that resolves on abort. Provider counts keep their cache split, priced and recorded as
-   * the main settlement does. Tools that already ran (image, audio, ...) bill their reserved charges
-   * (toolCreditsMap) as the main settlement does. A turn that delivered nothing goes through
-   * waiveTurn, like the main settlement. With no usage at all, only a requested stop after the
-   * provider call started is settled; for any other, the caller's rollback refunds the whole hold.
+   * estimate plus the streamed replies and the call's unreported thinking, the same for every adapter,
+   * so a throwing adapter is billed like one that resolves on abort. Provider counts keep their cache
+   * split, priced and recorded as the main settlement does. Tools that already ran (image, audio, ...)
+   * bill their reserved charges (toolCreditsMap) as the main settlement does. A turn that delivered
+   * nothing goes through waiveTurn, like the main settlement. With nothing streamed and no tool charged,
+   * only a requested stop after the provider call started is settled; for any other, the caller's
+   * rollback refunds the whole hold, unreported thinking included.
    * Returns whether the hold was settled.
    */
   private async settleAbortedReservation(

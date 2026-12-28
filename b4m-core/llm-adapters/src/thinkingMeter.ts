@@ -9,7 +9,10 @@ export type ThinkingPace = {
   from: 'request' | 'stream';
   /** Time on that clock that is not thinking: connecting, queueing at the provider, starting the answer. */
   overheadMs: number;
-  /** Prompt tokens read per second before thinking starts, where the clock covers that too. */
+  /**
+   * Prompt tokens read per second before thinking starts, where the clock covers that too. Applied to the
+   * prompt size at the start of the turn, so tool results read by later rounds are timed as thinking.
+   */
   promptTokensPerSecond?: number;
   /** Estimate only when thinking text streamed, for models that may answer without thinking. */
   needsThinkingText?: boolean;
@@ -40,7 +43,7 @@ export const CLAUDE_THINKING_TEXT_PACE: ThinkingPace = {
 /** Beta that adds a running `estimated_tokens` to Claude's thinking deltas. */
 export const THINKING_COUNT_BETA = 'thinking-token-count-2026-05-13';
 
-/** Whether this Claude streams a thinking count: only the families checked against the live API. */
+/** Whether this Claude streams a thinking count: Opus 4.7 and 4.8, and any 5-series model. */
 export function streamsThinkingCount(model: string): boolean {
   return THINKING_COUNT_MODELS.test(model);
 }

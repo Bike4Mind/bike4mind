@@ -239,6 +239,8 @@ export const AttributedUsageEvent = z.object({
   // estimate and providerInputTokens/providerOutputTokens ALWAYS the provider's
   // counts, so the delta stays a comparable estimate-quality metric across all
   // rows. settledBasis says which of the two priced costUsd/creditsCharged.
+  // The exception: outputTokens also includes requestMeta.estimatedThinkingTokens,
+  // which providerOutputTokens does not and the delta leaves out.
   inputTokens: z.number().default(0),
   outputTokens: z.number().default(0),
   cachedInputTokens: z.number().default(0),
@@ -302,7 +304,8 @@ export const AttributedUsageEvent = z.object({
    * row whose turns hit different tiers or sides of an off-peak boundary carries the rates of its
    * largest turn; turnUsage has each turn's own tierKey and timestamps, but not that turn's rates,
    * so only a single-tier, single-period text charge is recomputable from its own fields. Provider-basis chat
-   * rows use providerInputTokens/providerOutputTokens plus the cache buckets. Local-estimate chat
+   * rows use providerInputTokens/providerOutputTokens plus the cache buckets, with output being
+   * providerOutputTokens + requestMeta.estimatedThinkingTokens. Local-estimate chat
    * rows use input * (inputTokens - cachedInputTokens) + cacheRead * cachedInputTokens
    * + output * outputTokens. Operational and CLI rows use disjoint input/cache buckets instead:
    * input * inputTokens + cacheRead * cachedInputTokens + cacheWrite * cacheWriteTokens
@@ -496,7 +499,10 @@ export interface ISettlementBreakdown {
   writtenOffCredits: number;
   /** Total (providerInputTokens - inputTokens) across bucketed rows; only rows with both counts > 0 contribute. */
   inputTokenDelta: number;
-  /** Total (providerOutputTokens - outputTokens) across bucketed rows; only rows with both counts > 0 contribute. */
+  /**
+   * Total (providerOutputTokens - outputTokens) across bucketed rows, with estimatedThinkingTokens taken
+   * off outputTokens first; only rows with both counts > 0 contribute.
+   */
   outputTokenDelta: number;
   /** Count of rows contributing to the token deltas above (providerInputTokens/providerOutputTokens both > 0). */
   deltaSampleSize: number;

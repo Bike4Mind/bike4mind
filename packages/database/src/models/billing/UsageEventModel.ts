@@ -520,7 +520,8 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
    * `since`, and when the oldest of those calls landed. Input plus output, plus the cache buckets
    * where they are separate: a 'chat' row's inputTokens is the estimate of the whole prompt, so its
    * cache read and write tokens are already in it; every other feature records them disjointly
-   * (see `rates` in UsageEventTypes.ts). Timeout attempts are absorbed provider cost and do not
+   * (see `rates` in UsageEventTypes.ts). outputTokens includes the estimated thinking of a cut-off call,
+   * so that counts too. Timeout attempts are absorbed provider cost and do not
    * consume the user's quota. Served by the { userId, createdAt } index.
    */
   async userTokensSince(userId: string, since: Date): Promise<{ tokens: number; oldestAt?: Date }> {
