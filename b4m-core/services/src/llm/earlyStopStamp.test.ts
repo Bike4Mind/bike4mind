@@ -10,6 +10,7 @@ import {
 import {
   buildEarlyStopStamp,
   buildIncompleteAnswerNotice,
+  chargedEmptyTurnNotice,
   chargedErroredTurnNotice,
   EMPTY_REFUSAL_NOTICE,
   EMPTY_REPLY_NOTICE,
@@ -67,6 +68,11 @@ it('says what a charged error reply cost and why', () => {
   expect(chargedErroredTurnNotice(1234)).toBe(
     'This turn used 1,234 credits. Replies that end in an error are free only up to a daily limit.'
   );
+});
+
+it('writes a one-credit charge in the singular', () => {
+  expect(chargedErroredTurnNotice(1)).toContain('This turn used 1 credit. ');
+  expect(chargedEmptyTurnNotice(1, false)).toContain('This turn used 1 credit. ');
 });
 
 describe('usageEventStatusForFinish', () => {
