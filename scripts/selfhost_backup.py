@@ -328,11 +328,6 @@ def restore_version_problem(manifest, target_server):
                 f'version or featureCompatibilityVersion as the source. Restore into a {major(recorded["version"])} '
                 'target, or pass --allow-version-mismatch to try anyway'), False
     return None, False
-    if major_key(recorded['version']) > major_key(target_server['version']):
-        return (f'The backup is from MongoDB {recorded["version"]} (featureCompatibilityVersion {recorded["fcv"]}), '
-                f'newer than the target {target_server["version"]}; restore into a {major(recorded["version"])} '
-                'target, or pass --allow-newer-backup to try anyway')
-    return None
 
 
 def run(cmd, env=None, redact_stderr=False, **kwargs):
