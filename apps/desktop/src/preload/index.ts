@@ -9,7 +9,7 @@ import type { BobComparisonChangedEvent, BobRunChangedEvent } from '@shared/bob'
 import type { SlackConnectorState } from '@shared/connectors';
 import type { TownChord, TownLiveEvent } from '@shared/town';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
-import type { InstalledAppsSnapshot } from '@shared/installedApps';
+import type { InstalledAppInstallRequest, InstalledAppsSnapshot } from '@shared/installedApps';
 import type {
   ChatArtifactPublishProgress,
   ChatArtifactCountsQuery,
@@ -394,6 +394,8 @@ const api: DesktopApi = {
   installedApps: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsList),
     refresh: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsRefresh),
+    available: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsAvailable),
+    install: (request: InstalledAppInstallRequest) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsInstall, request),
     open: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsOpen, appId),
     uninstall: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsUninstall, appId),
     onChanged: listener => {
