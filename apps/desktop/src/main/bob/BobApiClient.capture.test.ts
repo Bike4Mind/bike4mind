@@ -14,8 +14,8 @@ const httpError = (status: number, data: unknown) =>
   new AxiosError('refused', 'ERR_BAD_REQUEST', undefined, undefined, { status, data, headers: {} } as AxiosResponse);
 
 describe('BobApiClient.requireSignedInReads', () => {
-  it('passes on the signed-in refusal, from a start no server accepts', async () => {
-    const post = vi.fn().mockRejectedValue(httpError(400, { ok: false, error: 'Needs a capture.', code: 'signed_in' }));
+  it.each([{ field: 'capture' }, { code: 'signed_in' }])('passes on the missing-capture refusal %j', async marker => {
+    const post = vi.fn().mockRejectedValue(httpError(400, { ok: false, error: 'Needs a capture.', ...marker }));
     await expect(clientWith(post).requireSignedInReads()).resolves.toBeUndefined();
     expect(post).toHaveBeenCalledOnce();
     expect(post.mock.calls[0][0]).toBe('/api/premium-bob/bob-run');
@@ -23,7 +23,9 @@ describe('BobApiClient.requireSignedInReads', () => {
   });
 
   it('refuses a server that ignores signedIn, whether it refuses the address or answers ok', async () => {
-    const ignored = vi.fn().mockRejectedValue(httpError(400, { ok: false, error: 'Bob cannot read that address.' }));
+    const ignored = vi
+      .fn()
+      .mockRejectedValue(httpError(400, { ok: false, error: 'Bob cannot read that address.', field: 'url' }));
     await expect(clientWith(ignored).requireSignedInReads()).rejects.toThrow('does not support signed-in reads yet');
     const accepted = vi.fn().mockResolvedValue({ ok: true });
     await expect(clientWith(accepted).requireSignedInReads()).rejects.toThrow('does not support signed-in reads yet');
@@ -32,8 +34,10 @@ describe('BobApiClient.requireSignedInReads', () => {
   it('keeps any other failure in its own words', async () => {
     const missing = vi.fn().mockRejectedValue(httpError(404, { error: 'No API route matches this path' }));
     await expect(clientWith(missing).requireSignedInReads()).rejects.toMatchObject({ kind: 'unavailable' });
-    const denied = vi.fn().mockRejectedValue(httpError(403, { ok: false, error: 'Your plan does not include Bob.' }));
-    await expect(clientWith(denied).requireSignedInReads()).rejects.toThrow('Your plan does not include Bob.');
+    const denied = vi
+      .fn()
+      .mockRejectedValue(httpError(403, { ok: false, code: 'signed_in', error: 'Use a signed-in app session.' }));
+    await expect(clientWith(denied).requireSignedInReads()).rejects.toMatchObject({ status: 403 });
     const offline = vi.fn().mockRejectedValue(httpError(503, { ok: false, code: 'signed_in', error: 'Offline.' }));
     await expect(clientWith(offline).requireSignedInReads()).rejects.toMatchObject({ status: 503 });
     const refused = vi.fn().mockResolvedValue({ ok: false, error: 'Bob is busy.' });

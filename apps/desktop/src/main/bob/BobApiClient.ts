@@ -67,7 +67,10 @@ const listOrganizationParam = (organizationId: BobOrganizationId) =>
 const bobRefusalSchema = z.object({ ok: z.literal(false), error: z.string() });
 const bobStartAcceptedSchema = z.object({ ok: z.literal(true) });
 
-const bobSignedInRefusalSchema = bobRefusalSchema.extend({ code: z.literal('signed_in') });
+const bobMissingCaptureSchema = z.union([
+  bobRefusalSchema.extend({ field: z.literal('capture') }),
+  bobRefusalSchema.extend({ code: z.literal('signed_in') }),
+]);
 
 const loopbackUploadHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -202,7 +205,7 @@ export class BobApiClient {
   /**
    * Throws unless this server reads signed in. One that does not ignores `signedIn` and would read the site signed
    * out, so this sends a start no server accepts (a loopback address, no capture id): only a server that reads
-   * signed in refuses it with the signed-in code.
+   * signed in rejects it as missing a capture. Match the capture field or signed-in code on that 400 response.
    */
   async requireSignedInReads(signal?: AbortSignal): Promise<void> {
     const body = { url: 'http://127.0.0.1', runId: randomUUID(), signedIn: true };
@@ -213,7 +216,7 @@ export class BobApiClient {
       if (
         isAxiosError(error) &&
         error.response?.status === 400 &&
-        bobSignedInRefusalSchema.safeParse(error.response.data).success
+        bobMissingCaptureSchema.safeParse(error.response.data).success
       ) {
         return;
       }
