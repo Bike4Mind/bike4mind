@@ -27,6 +27,7 @@ import { ISessionDocument } from '@bike4mind/common';
 import { QueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
+import { describeDailyLimit } from '@client/app/hooks/data/generationErrors';
 import { getCachedModels } from '@client/app/hooks/data/useModelInfo';
 import {
   copyGeneratedImageToFabFile,
@@ -270,7 +271,7 @@ function formatImageActionError(error: unknown, action: 'generate' | 'edit'): st
   const serverMessage = (typeof data === 'object' && data?.message) || error.message;
   if (status === 400) return `Invalid request: ${serverMessage}`;
   if (status === 401 || status === 403) return `Cannot ${verbPresent} images: ${serverMessage}`;
-  if (status === 429) return 'Too many requests. Please try again later.';
+  if (status === 429) return describeDailyLimit(error) ?? 'Too many requests. Please try again later.';
   if (status && status >= 500) return `Server error \u2014 could not ${verbPresent} image. Please try again.`;
   return `${verbPast} failed: ${serverMessage}`;
 }

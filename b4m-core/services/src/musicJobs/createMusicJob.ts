@@ -14,6 +14,7 @@ import {
   persistAndEnqueueJob,
   resolveJobOwner,
 } from '../generationJobs/createJob';
+import { dailyLimitRefusal } from '../generationJobs/dailySpendCap';
 import {
   MAX_MUSIC_BYTES_PER_SECOND,
   MUSIC_JOB_MAX_WALL_CLOCK_MS,
@@ -106,6 +107,8 @@ export async function createMusicJob(
     };
   }
 
+  const capped = await dailyLimitRefusal(input.user, settings.enforceCredits, deps);
+  if (capped) return capped;
   const held = await holdJobCredits(
     {
       enforceCredits: settings.enforceCredits,
