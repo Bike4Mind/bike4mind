@@ -846,6 +846,7 @@ export function registerChat(
       models.forgetLocal();
     },
     fit: () => local.contextFit(),
+    broadcast: setting => send(IPC_CHANNELS.chatLocalContextChanged, setting),
   });
   registerSpawnLocationIpc(ipcMain, {
     preference: spawnLocation,

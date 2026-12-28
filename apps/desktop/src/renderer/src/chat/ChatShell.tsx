@@ -3875,11 +3875,9 @@ export function ChatShell({
                             compact={compact}
                             onSelect={ttl => void conversation.setPromptCacheTtl(ttl)}
                           />
-                          <LocalContextPicker
-                            modelId={conversation.session?.model ?? null}
-                            disabled={chatSettingsLocked}
-                            compact={compact}
-                          />
+                          {capabilities.models && !linkedWebChat && !chatSettingsLocked && (
+                            <LocalContextPicker modelId={conversation.session?.model ?? null} compact={compact} />
+                          )}
                         </>
                       )}
                     </TuneTray>

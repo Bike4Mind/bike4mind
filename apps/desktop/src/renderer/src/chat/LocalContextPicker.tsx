@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import Dropdown from '@mui/joy/Dropdown';
 import Menu from '@mui/joy/Menu';
 import MenuButton from '@mui/joy/MenuButton';
@@ -25,30 +26,21 @@ function shortLabel(setting: LocalContextSetting): string {
  */
 export function LocalContextPicker({
   modelId,
-  disabled,
   compact = false,
 }: {
   modelId: string | null | undefined;
-  disabled?: boolean;
   compact?: boolean;
 }) {
   // The inner component owns the IPC reads, so a cloud model never makes them.
   if (!isComputerOllamaModel(modelId)) return null;
-  return <ComputerContextPicker modelId={modelId} disabled={disabled} compact={compact} />;
+  return <ComputerContextPicker modelId={modelId} compact={compact} />;
 }
 
-function ComputerContextPicker({
-  modelId,
-  disabled,
-  compact,
-}: {
-  modelId: string | null | undefined;
-  disabled?: boolean;
-  compact: boolean;
-}) {
+function ComputerContextPicker({ modelId, compact }: { modelId: string | null | undefined; compact: boolean }) {
   const target = useLocalContextLink(modelId);
-  const [setting, save, error, fit] = useLocalContextSetting();
-  if (!setting || target === null) return null;
+  const [includeFit, setIncludeFit] = useState(false);
+  const [setting, save, error, fit, saving] = useLocalContextSetting({ includeFit });
+  if (target === null) return null;
 
   if (target === 'model') {
     if (compact) return null;
@@ -65,26 +57,36 @@ function ComputerContextPicker({
     );
   }
 
-  if (compact && setting.mode === 'auto') return null;
+  const errorNotice = error && (
+    <Typography level="body-xs" color="danger" role="alert" data-testid="local-context-picker-error">
+      {error}
+    </Typography>
+  );
+  if (!setting) return compact ? null : errorNotice;
+  if (compact && setting.mode === 'auto') return errorNotice;
 
   const chosen = setting.mode === 'auto' ? null : setting.tokens;
   const picker = (
-    <Dropdown>
-      <MenuButton
-        {...knobButtonProps(compact)}
-        disabled={disabled}
-        slotProps={{ root: { 'data-testid': 'local-context-picker-btn' } }}
-      >
+    <Dropdown
+      onOpenChange={(_event, open) => {
+        if (open) setIncludeFit(true);
+      }}
+    >
+      <MenuButton {...knobButtonProps(compact)} slotProps={{ root: { 'data-testid': 'local-context-picker-btn' } }}>
         <Typography level="body-xs" noWrap textColor="inherit">
           Context: {shortLabel(setting)}
         </Typography>
       </MenuButton>
       <Menu size="sm" placement="top-start" sx={{ minWidth: 280 }} data-testid="local-context-picker-menu">
         <Typography level="body-xs" textColor="text.tertiary" sx={{ px: 1.5, py: 0.75, maxWidth: 320 }}>
-          How much of the conversation a local model can see. More uses more memory and can make it slower.
+          A larger context lets the model read more of the conversation and uses more memory. A model stays within its
+          trained limit.
         </Typography>
         <MenuItem
+          role="menuitemradio"
+          aria-checked={chosen === null}
           selected={chosen === null}
+          disabled={saving}
           onClick={() => void save(AUTO_LOCAL_CONTEXT)}
           data-testid="local-context-picker-option-auto"
         >
@@ -99,7 +101,10 @@ function ComputerContextPicker({
           return (
             <MenuItem
               key={tokens}
+              role="menuitemradio"
+              aria-checked={chosen === tokens}
               selected={chosen === tokens}
+              disabled={saving}
               onClick={() => void save({ mode: 'fixed', tokens })}
               data-testid={`local-context-picker-option-${tokens}`}
             >
@@ -118,25 +123,26 @@ function ComputerContextPicker({
           );
         })}
         <Typography level="body-xs" textColor="text.tertiary" sx={{ px: 1.5, py: 0.75 }}>
-          Applies to every local model. A model reloads on its next message.
+          Sets the default for Ollama models on this computer. A model reloads on its next message.
         </Typography>
-        {error && (
-          <Typography level="body-xs" color="danger" role="alert" sx={{ px: 1.5, pb: 0.75 }}>
-            {error}
-          </Typography>
-        )}
       </Menu>
     </Dropdown>
   );
-  if (!compact) return picker;
   return (
-    <ChangedKnob
-      resetLabel="Reset context to Auto"
-      onReset={() => void save(AUTO_LOCAL_CONTEXT)}
-      disabled={disabled}
-      testId="local-context-picker-reset-btn"
-    >
-      {picker}
-    </ChangedKnob>
+    <>
+      {compact ? (
+        <ChangedKnob
+          resetLabel="Reset context to Auto"
+          onReset={() => void save(AUTO_LOCAL_CONTEXT)}
+          disabled={saving}
+          testId="local-context-picker-reset-btn"
+        >
+          {picker}
+        </ChangedKnob>
+      ) : (
+        picker
+      )}
+      {errorNotice}
+    </>
   );
 }
