@@ -1,10 +1,20 @@
 // Explore's layout follows the page's own width, not the window's: the app sidebar takes a varying share of it.
-// The page root is the `explore` size container; the widths keep the issue's ~1100px desktop layout.
+// The page root is the `explore` size container.
 export const EXPLORE_CONTAINER = 'explore';
 
-/** Wide enough for the spotlight's picture and text side by side. */
-export const SPOTLIGHT_SIDE_BY_SIDE_QUERY = `@container ${EXPLORE_CONTAINER} (min-width: 44rem)`;
-/** Wide enough for the tabs and the period segment on one row. */
-export const BAR_ROW_QUERY = `@container ${EXPLORE_CONTAINER} (min-width: 46rem)`;
-/** Wide enough for the rail beside the grid. */
-export const TWO_COLUMN_QUERY = `@container ${EXPLORE_CONTAINER} (min-width: 60rem)`;
+const above = (width: string) => `@container ${EXPLORE_CONTAINER} (min-width: ${width})`;
+
+/** Below this the page uses its phone layout: one column, rows that scroll sideways. */
+export const ROW_QUERY = above('46rem');
+/** Wide enough for four cards in a row (see gridSx) and for previews in the stage's ranked list. */
+export const FOUR_COLUMN_QUERY = above('58rem');
+
+/** Keeps text for a screen reader where there is no room to show it. */
+export const visuallyHiddenSx = {
+  position: 'absolute',
+  width: '1px',
+  height: '1px',
+  overflow: 'hidden',
+  clipPath: 'inset(50%)',
+  whiteSpace: 'nowrap',
+} as const;

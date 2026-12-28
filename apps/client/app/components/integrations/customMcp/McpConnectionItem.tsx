@@ -69,8 +69,13 @@ const McpConnectionItem = ({
       { id: connection.id, ...manual },
       {
         onError: error => {
-          // The server offers no client registration: the user brings the client they made with the provider.
           if (mcpConnectionErrorCode(error) === 'client_required') {
+            // A preset signs in with the client an admin saved, so a missing one is not the user's to supply.
+            if (connection.presetId) {
+              toast.error('This integration is not set up yet. Ask an admin to finish setting it up.');
+              return;
+            }
+            // The server offers no client registration: the user brings the client they made with the provider.
             setPanel('client');
             toast.info('This server needs a client id from the provider to sign in.');
             return;

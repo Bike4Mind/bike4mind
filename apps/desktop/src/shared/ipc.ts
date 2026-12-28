@@ -1,6 +1,12 @@
 import type { ArtifactCompileRequest, ArtifactCompileResult } from './artifactCompile';
 import type { HostBridgeApi } from './hostBridge';
-import type { InstalledAppOpenResult, InstalledAppsSnapshot, InstalledAppUninstallResult } from './installedApps';
+import type {
+  InstalledAppInstallRequest,
+  InstalledAppInstallResult,
+  InstalledAppOpenResult,
+  InstalledAppsSnapshot,
+  InstalledAppUninstallResult,
+} from './installedApps';
 import type { HostConnectionsApi, HostInstallApi } from './hostConnection';
 import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
@@ -390,6 +396,7 @@ export const IPC_CHANNELS = {
   chatGetLocalContext: 'chat:get-local-context',
   chatSetLocalContext: 'chat:set-local-context',
   chatGetLocalContextFit: 'chat:get-local-context-fit',
+  chatLocalContextChanged: 'chat:local-context-changed',
   /** The local image server Direct uses for key frames in local mode; see @shared/localImageEndpoint. */
   chatGetLocalImageEndpoint: 'chat:get-local-image-endpoint',
   chatSetLocalImageEndpoint: 'chat:set-local-image-endpoint',
@@ -841,10 +848,12 @@ export const IPC_CHANNELS = {
   soundPacksList: 'soundpacks:list',
   /** Pushed with the fresh list when the mods folder changes. */
   soundPacksChanged: 'soundpacks:changed',
-  // Installed apps (main/apps). The first five are the main renderer's; installed-app windows
+  // Installed apps (main/apps). All but the bridge channel are the main renderer's; installed-app windows
   // are refused on them.
   installedAppsList: 'installedapps:list',
   installedAppsRefresh: 'installedapps:refresh',
+  installedAppsAvailable: 'installedapps:available',
+  installedAppsInstall: 'installedapps:install',
   installedAppsOpen: 'installedapps:open',
   installedAppsUninstall: 'installedapps:uninstall',
   /** main -> renderer push whenever the list or a window's running state changes. */
@@ -1133,6 +1142,9 @@ export interface DesktopApi {
     list(): Promise<InstalledAppsSnapshot>;
     /** Re-read the install records from the server, then the list. */
     refresh(): Promise<InstalledAppsSnapshot>;
+    /** Whether the server offers installs to this account. */
+    available(): Promise<boolean>;
+    install(request: InstalledAppInstallRequest): Promise<InstalledAppInstallResult>;
     open(appId: string): Promise<InstalledAppOpenResult>;
     uninstall(appId: string): Promise<InstalledAppUninstallResult>;
     onChanged(listener: (snapshot: InstalledAppsSnapshot) => void): () => void;
@@ -1221,6 +1233,7 @@ export interface DesktopApi {
     setLocalContext(setting: LocalContextSetting): Promise<LocalContextSetting>;
     /** Which local models each fixed size may not fit, by the memory estimate. */
     getLocalContextFit(): Promise<LocalContextFit>;
+    onLocalContextChanged(listener: (setting: LocalContextSetting) => void): () => void;
     /** The local image server for Direct key frames, or null when unset. */
     getLocalImageEndpoint(): Promise<string | null>;
     /** Empty clears it; a refused URL keeps the old one and says why in `error`. */

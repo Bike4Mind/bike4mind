@@ -614,9 +614,17 @@ function toSource(artifact: z.output<typeof summarySchema>): Pick<ChatArtifactSu
 function toContent(data: unknown): ChatArtifactContent['artifact'] {
   const body = asRecord(data);
   const summary = toSummary(body?.artifact);
-  const content = asRecord(body?.content)?.content;
+  const contentRow = asRecord(body?.content);
+  const content = contentRow?.content;
   if (!summary || typeof content !== 'string') return undefined;
-  return { id: summary.id, type: summary.type, title: summary.title, content };
+  const version = z.number().int().positive().safeParse(contentRow?.version);
+  return {
+    id: summary.id,
+    type: summary.type,
+    title: summary.title,
+    content,
+    ...(version.success ? { version: version.data } : {}),
+  };
 }
 
 /** `GET /api/artifacts/{id}/versions` answers `{ data: [...] }`; unreadable rows are dropped. */

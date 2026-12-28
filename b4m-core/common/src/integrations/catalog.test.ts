@@ -6,11 +6,15 @@ import {
   MODEL_PROVIDER_IDS,
   MODEL_PROVIDERS,
   MCP_PRESET_IDS,
+  OAUTH_PRESET_IDS,
   PLANNED_INTEGRATION_IDS,
+  getMcpPresetAuth,
   getMcpPresetHost,
   getMcpPresetUrl,
   isMcpPresetId,
   isPlannedIntegrationId,
+  requestableIntegrationIds,
+  withPresetAvailability,
 } from './catalog';
 import { INTEGRATION_CATEGORIES, INTEGRATION_LOGO_KEYS } from './types';
 
@@ -71,24 +75,30 @@ describe('integrations catalog invariants', () => {
     for (const m of MODEL_PROVIDERS) expect(logos.has(m.logo)).toBe(true);
   });
 
-  it('lists the planned ids, and only those are requestable', () => {
-    expect(PLANNED_INTEGRATION_IDS.length).toBe(15);
+  it('lists the ids planned on every deployment', () => {
+    expect(PLANNED_INTEGRATION_IDS.length).toBe(13);
     for (const id of PLANNED_INTEGRATION_IDS) expect(isPlannedIntegrationId(id)).toBe(true);
     expect(isPlannedIntegrationId('github')).toBe(false);
     expect(isPlannedIntegrationId('not-an-integration')).toBe(false);
     expect(isPlannedIntegrationId('__proto__')).toBe(false);
-    for (const id of ['linear', 'airtable', 'gitlab']) expect(isPlannedIntegrationId(id)).toBe(false);
+    for (const id of MCP_PRESET_IDS) expect(isPlannedIntegrationId(id)).toBe(false);
   });
 });
 
 describe('custom MCP connector presets', () => {
-  it('makes Linear, Airtable and GitLab beta API-key presets behind the custom connectors switch', () => {
-    expect([...MCP_PRESET_IDS].sort()).toEqual(['airtable', 'gitlab', 'linear']);
+  it('makes every preset a beta entry behind the custom connectors switch, with its sign-in method', () => {
+    expect(Object.fromEntries(MCP_PRESET_IDS.map(id => [id, getMcpPresetAuth(id)]))).toEqual({
+      airtable: 'api_key',
+      gitlab: 'api_key',
+      linear: 'api_key',
+      hubspot: 'oauth',
+      asana: 'oauth',
+    });
+    expect([...OAUTH_PRESET_IDS].sort()).toEqual(['asana', 'hubspot']);
     for (const id of MCP_PRESET_IDS) {
       const entry = INTEGRATIONS.find(i => i.id === id)!;
       expect(entry.stage).toBe('beta');
       expect(entry.flag).toBe('EnableCustomMcpConnectors');
-      expect(entry.remoteMcp?.auth).toBe('api_key');
       expect(entry.capabilities.length).toBeGreaterThan(0);
     }
   });
@@ -97,19 +107,53 @@ describe('custom MCP connector presets', () => {
     expect(getMcpPresetUrl('linear')).toBe('https://mcp.linear.app/mcp');
     expect(getMcpPresetUrl('airtable')).toBe('https://mcp.airtable.com/mcp');
     expect(getMcpPresetUrl('gitlab')).toBe('https://gitlab.com/api/v4/mcp');
+    expect(getMcpPresetUrl('hubspot')).toBe('https://mcp.hubspot.com');
+    expect(getMcpPresetUrl('asana')).toBe('https://mcp.asana.com/v2/mcp');
     expect(getMcpPresetHost('linear')).toBe('mcp.linear.app');
     expect(getMcpPresetHost('airtable')).toBe('mcp.airtable.com');
     expect(getMcpPresetHost('gitlab')).toBe('gitlab.com');
+    expect(getMcpPresetHost('hubspot')).toBe('mcp.hubspot.com');
+    expect(getMcpPresetHost('asana')).toBe('mcp.asana.com');
     for (const id of MCP_PRESET_IDS) expect(new URL(getMcpPresetUrl(id)!).protocol).toBe('https:');
   });
 
   it('knows no preset for any other id, including prototype keys', () => {
-    for (const id of ['github', 'hubspot', 'not-an-integration', '__proto__', 'constructor', '']) {
+    for (const id of ['github', 'salesforce', 'not-an-integration', '__proto__', 'constructor', '']) {
       expect(isMcpPresetId(id)).toBe(false);
       expect(getMcpPresetHost(id)).toBeUndefined();
       expect(getMcpPresetUrl(id)).toBeUndefined();
+      expect(getMcpPresetAuth(id)).toBeUndefined();
     }
     expect(isMcpPresetId(undefined)).toBe(false);
     expect(getMcpPresetHost(undefined)).toBeUndefined();
+  });
+});
+
+describe('OAuth preset availability', () => {
+  const entry = (id: string) => INTEGRATIONS.find(i => i.id === id)!;
+
+  it('turns an OAuth preset that is not offered back into a plain planned entry', () => {
+    const { name, description, category, logo } = entry('hubspot');
+    expect(withPresetAvailability(entry('hubspot'), ['asana'])).toEqual({
+      id: 'hubspot',
+      name,
+      description,
+      category,
+      logo,
+      stage: 'planned',
+      capabilities: [],
+    });
+  });
+
+  it('leaves an offered OAuth preset, and every other entry, as the catalog has it', () => {
+    expect(withPresetAvailability(entry('hubspot'), ['hubspot'])).toBe(entry('hubspot'));
+    for (const id of ['linear', 'github', 'salesforce']) expect(withPresetAvailability(entry(id), [])).toBe(entry(id));
+  });
+
+  it('makes an OAuth preset requestable only while it is not configured', () => {
+    expect([...requestableIntegrationIds([])].sort()).toEqual([...PLANNED_INTEGRATION_IDS, 'asana', 'hubspot'].sort());
+    expect(requestableIntegrationIds(['hubspot'])).toContain('asana');
+    expect(requestableIntegrationIds(['hubspot'])).not.toContain('hubspot');
+    expect(requestableIntegrationIds(OAUTH_PRESET_IDS)).toEqual(PLANNED_INTEGRATION_IDS);
   });
 });

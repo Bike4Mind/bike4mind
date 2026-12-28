@@ -14,6 +14,7 @@ import {
   currentPublishedIndexKey,
   downloadPublishedIndex,
 } from '@bike4mind/server-utils/services/publish/currentIndex';
+import { ANY_URL_CONNECTION_ALLOWLIST } from '@server/artifacts/connectionAllowlist';
 import { baseApi } from '@server/middlewares/baseApi';
 import { apiKeyAuth } from '@server/middlewares/apiKeyAuth';
 import { optionalJwtAuth } from '@server/middlewares/optionalJwtAuth';
@@ -611,6 +612,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     if (wantsLoaderShell) {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Content-Security-Policy', buildWrapperCsp(req, '', [], await signFile.origin()));
+      res.setHeader('Connection-Allowlist', ANY_URL_CONNECTION_ALLOWLIST);
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       // Static shell - intentionally carries no artifact data (title/id), so an anonymous
@@ -746,6 +748,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
       });
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Content-Security-Policy', buildReplyArtifactCsp(req));
+      res.setHeader('Connection-Allowlist', ANY_URL_CONNECTION_ALLOWLIST);
       res.setHeader('Cache-Control', isShare ? SHARE_CACHE_CONTROL : cacheControlFor(effectiveVisibility));
       res.setHeader('X-Content-Type-Options', 'nosniff');
       // No bumpViewCount here: this sub-document is a sub-resource of the reply page (the iframe),
@@ -1174,6 +1177,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Content-Security-Policy', buildIsolatedBundleCsp(req, embedGrants, await signFile.origin()));
+    res.setHeader('Connection-Allowlist', ANY_URL_CONNECTION_ALLOWLIST);
     // The CDN cache need not key on Host; never reuse one artifact's origin response on another.
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1282,6 +1286,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     'Content-Security-Policy',
     buildWrapperCsp(req, isolatedSrc ? artifactHost : '', embedGrants, await signFile.origin(), logoOrigin)
   );
+  res.setHeader('Connection-Allowlist', ANY_URL_CONNECTION_ALLOWLIST);
   res.setHeader('Cache-Control', bundleCacheControl);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (!pageReportsView) {

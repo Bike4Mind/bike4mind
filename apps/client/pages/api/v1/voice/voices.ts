@@ -1,7 +1,7 @@
 /**
  * GET /api/v1/voice/voices - the ElevenLabs workspace voice catalog. Also served at the legacy
- * `/api/voice/v2/voices` (pages/api/voice/v2/voices.ts re-exports this), which the admin Voice
- * Settings picker calls. Auth mode and the `ai:generate` scope come from `listVoicesContract`.
+ * `/api/voice/v2/voices` for the per-user voice customizer. Auth mode and the
+ * `ai:generate` scope come from `listVoicesContract`.
  */
 import { adminSettingsRepository } from '@bike4mind/database';
 import { listVoicesContract } from '@bike4mind/common';

@@ -1,3 +1,4 @@
+export * from './ActivityCounterFenceModel';
 export * from './ApiKeyAlertModel';
 export * from './AdminUserNoteModel';
 export * from './ApiKeyModel';

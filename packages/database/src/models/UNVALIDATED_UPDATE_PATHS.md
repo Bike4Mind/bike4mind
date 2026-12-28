@@ -76,6 +76,7 @@ The table below remains the literal-update inventory, not proof that all databas
 | ActiveCodeAgent | `capabilities` | enum | `ai/ActiveCodeAgentModel.ts#upsertOnRegister` | route-schema | `apps/client/server/websocket/ccAgentRegister.ts#normalizeSourceAndCapabilities` | Sole caller: zod CcAgentRegisterAction enum, then filtered by source allowlist |
 | ActiveCodeAgent | `source` | enum | `ai/ActiveCodeAgentModel.ts#upsertOnRegister` | route-schema | `b4m-core/common/src/schemas/actions.ts#CcAgentRegisterAction` | Sole caller parses source with zod CcAgentSource enum; writer defaults to claude |
 | ActiveCodeAgent | `status` | enum | `ai/ActiveCodeAgentModel.ts#upsertOnRegister` | repository-check | `literal` | writes "running" |
+| ActivityCounterFence | `sequence` | min | `auth/ActivityCounterFenceModel.ts#advance` | schema | `runValidators` | increments by 1 |
 | AdminAccessReview | `decisions.decision` | enum | `infra/admin/AdminAccessReviewModel.ts#AdminAccessReviewRepository.recordDecision` | schema | `runValidators` | update call passes runValidators |
 | AdminAccessReview | `decisions.decision` | enum | `infra/admin/AdminAccessReviewModel.ts#AdminAccessReviewRepository.upsert` | schema | `runValidators` | update call passes runValidators |
 | AdminMorningBrief | `delivery` | enum | `infra/admin/AdminMorningBriefModel.ts#claimDelivery` | repository-check | `literal` | writes "sending" |
@@ -314,6 +315,8 @@ The table below remains the literal-update inventory, not proof that all databas
 | ModelDiscoveryState | `suggestion.resolution` | enum | `ai/ModelDiscoveryStateModel.ts#ModelDiscoveryStateRepository.recordSuggestion` | route-schema | `b4m-core/services/src/modelDiscoveryService/runModelDiscovery.ts#recordSuggestions` | Sole caller builds the suggestion object with no resolution field |
 | ModelDiscoveryState | `suggestion.resolution` | enum | `ai/ModelDiscoveryStateModel.ts#ModelDiscoveryStateRepository.resolveSuggestion` | route-schema | `apps/client/pages/api/admin/model-deprecation-status.ts#resolveSuggestion` | Both callers pass literal 'dismissed' or 'accepted' |
 | OrgAlertNotification | `kind` | enum | `infra/admin/OrgAlertNotificationModel.ts#OrgAlertNotificationRepository.writeClaim` | route-schema | `packages/server-utils/src/organizations/orgAlertDispatcher.ts#dispatchOrgAlert` | Sole caller passes kind through; every dispatchOrgAlert caller passes a literal OrgAlertKind |
+| LiveDocument | `everyoneRole` | enum | `content/OrgArtifactRoleModel.ts#endForDeletedOrganization` | schema | `runValidators` | writes null |
+| LiveDocumentRole | `role` | enum | `content/LiveDocumentRoleModel.ts#setForMember` | schema | `runValidators` | update call passes runValidators |
 | OrgArtifact | `everyoneRole` | enum | `content/OrgArtifactRoleModel.ts#endForDeletedOrganization` | schema | `runValidators` | writes null |
 | OrgArtifactRole | `role` | enum | `content/OrgArtifactRoleModel.ts#setForMember` | schema | `runValidators` | update call passes runValidators |
 | OrgDomainClaim | `policy` | enum | `infra/admin/OrgDomainClaimModel.ts#OrgDomainClaimRepository.updatePolicy` | route-schema | `b4m-core/common/src/schemas/orgDomainClaim.ts#updateOrgDomainPolicySchema` | Sole production PATCH validates ORG_DOMAIN_JOIN_POLICIES before the service passes policy through |

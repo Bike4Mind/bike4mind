@@ -575,7 +575,8 @@ function localContextEntry(
   setting: LocalContextSetting | null,
   onChange: (setting: LocalContextSetting) => void,
   error: string | null,
-  fit: LocalContextFit | undefined
+  fit: LocalContextFit | undefined,
+  saving: boolean
 ): ConfigEntry {
   return {
     id: 'local-context',
@@ -583,7 +584,7 @@ function localContextEntry(
     label: 'Memory for local models',
     summary: localContextSummary(setting),
     description: 'How much of the conversation a local model can see. More uses more memory.',
-    control: <LocalContextSettings setting={setting} onChange={onChange} error={error} fit={fit} />,
+    control: <LocalContextSettings setting={setting} onChange={onChange} error={error} fit={fit} saving={saving} />,
   };
 }
 
@@ -949,7 +950,8 @@ function useSettingsEntries(
   const [menuBar, toggleMenuBar] = useMenuBarSetting();
   const [notifyScope, setNotifyScope] = useNotifyScope();
   const [spawnLocation, setSpawnLocation] = useSpawnLocation();
-  const [localContext, setLocalContext, localContextError, localContextFit] = useLocalContextSetting();
+  const [localContext, setLocalContext, localContextError, localContextFit, savingLocalContext] =
+    useLocalContextSetting();
   const [localImageEndpoint, setLocalImageEndpoint, localImageEndpointError] = useLocalImageEndpoint();
   const [modelServers, setModelServers, modelServersError] = useModelServers();
   const curatedList = useCuratedListSettings();
@@ -1015,7 +1017,13 @@ function useSettingsEntries(
       ),
     },
     replyStatsEntry(replyStatsPrefs),
-    localContextEntry(localContext, next => void setLocalContext(next), localContextError, localContextFit),
+    localContextEntry(
+      localContext,
+      next => void setLocalContext(next),
+      localContextError,
+      localContextFit,
+      savingLocalContext
+    ),
     localImageEndpointEntry(localImageEndpoint, next => void setLocalImageEndpoint(next), localImageEndpointError),
     curatedListEntry(
       curatedList.settings,

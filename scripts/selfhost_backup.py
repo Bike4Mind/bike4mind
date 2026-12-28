@@ -311,15 +311,23 @@ def set_fcv_problems(server, target, burn_in_hours):
 
 
 def restore_version_problem(manifest, target_server):
-    """Refuse a backup from a newer MongoDB major than the target: older binaries cannot read it."""
-    recorded = manifest.get('mongo_server')
-    if not recorded:
-        return None
+    """Return (problem, newer) when mongorestore cannot be expected to work, else (None, False).
+
+    A backup without a recorded version is treated as 7.0. A newer major is always a problem; an
+    older one only when the target's featureCompatibilityVersion differs too.
+    """
+    recorded = manifest.get('mongo_server') or {'version': '7.0', 'fcv': '7.0'}
+    described = (f'MongoDB {recorded["version"]} (featureCompatibilityVersion {recorded["fcv"]})'
+                 if manifest.get('mongo_server') else 'an unrecorded MongoDB version, assumed to be 7.0')
     if major_key(recorded['version']) > major_key(target_server['version']):
-        return (f'The backup is from MongoDB {recorded["version"]} (featureCompatibilityVersion {recorded["fcv"]}), '
-                f'newer than the target {target_server["version"]}; restore into a {major(recorded["version"])} '
-                'target, or pass --allow-newer-backup to try anyway')
-    return None
+        return (f'The backup is from {described}, newer than the target {target_server["version"]}; '
+                f'restore into a {major(recorded["version"])} target, or pass --allow-newer-backup to try anyway'), True
+    if major(recorded['version']) != major(target_server['version']) and recorded['fcv'] != target_server['fcv']:
+        return (f'The backup is from {described}, but the target runs MongoDB {target_server["version"]} '
+                f'(featureCompatibilityVersion {target_server["fcv"]}); mongorestore supports only the same major '
+                f'version or featureCompatibilityVersion as the source. Restore into a {major(recorded["version"])} '
+                'target, or pass --allow-version-mismatch to try anyway'), False
+    return None, False
 
 
 def run(cmd, env=None, redact_stderr=False, **kwargs):
@@ -418,8 +426,8 @@ def restore(args):
     if not manifest.get('mongo_server'):
         print('Warning: the backup does not record its MongoDB version (taken before version tracking); '
               'it is assumed to be 7.0.', file=sys.stderr)
-    problem = restore_version_problem(manifest, target_server)
-    if problem and not args.allow_newer_backup:
+    problem, newer = restore_version_problem(manifest, target_server)
+    if problem and not (args.allow_version_mismatch or (newer and args.allow_newer_backup)):
         raise SystemExit(problem)
     if problem:
         print(f'Warning: {problem}', file=sys.stderr)
@@ -495,6 +503,7 @@ def parser():
     r.add_argument('--from', dest='source', required=True)
     r.add_argument('--yes', action='store_true', help='Overwrite a target that already has data (Mongo or any bucket object): drops every non-system database and removes objects not in the backup')
     r.add_argument('--allow-newer-backup', action='store_true', help='Restore a backup taken on a newer MongoDB major than the target (unsupported; expect failure)')
+    r.add_argument('--allow-version-mismatch', action='store_true', help='Restore a backup whose MongoDB major and featureCompatibilityVersion both differ from the target (unsupported; expect failure)')
     u = sub.add_parser('upgrade-preflight', help='Read-only: check the running MongoDB and a backup are ready for a major upgrade')
     u.add_argument('--from', dest='source', required=True, help='Backup directory taken on the running server')
     u.add_argument('--target', default='8.0', choices=sorted(UPGRADE_FROM))

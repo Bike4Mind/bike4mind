@@ -50,6 +50,7 @@ export type DetectionCaseConclusion = (typeof DETECTION_CASE_CONCLUSIONS)[number
 
 /** Stable keys, so the page and tests can match a reason without parsing its text. */
 export const DETECTION_CASE_REASON_KEYS = [
+  'part_of_larger_case',
   'single_account',
   'shared_device',
   'common_device',
@@ -57,6 +58,7 @@ export const DETECTION_CASE_REASON_KEYS = [
   'ip_only_match',
   'shared_carrier_network',
   'throwaway_domain_group',
+  'alias_domain_group',
   'username_pattern',
   'matching_setup_steps',
   'suspended_for_abuse',
@@ -96,12 +98,14 @@ export type DetectionCaseAction = z.infer<typeof detectionCaseActionSchema>;
  * - no_own_evidence: it shares the device but carries no farming marker and has not drained its grant.
  * - not_on_throwaway_domain: the case rests on a throwaway mail domain this account does not use.
  * - throwaway_domain_only: on another throwaway domain, whose accounts share nothing else.
+ * - not_in_qualifying_group: in the case, but not among the accounts its conclusion rests on.
  */
 export const DETECTION_CASE_EXCLUSION_REASONS = [
   'not_device_linked',
   'no_own_evidence',
   'not_on_throwaway_domain',
   'throwaway_domain_only',
+  'not_in_qualifying_group',
 ] as const;
 export type DetectionCaseExclusionReason = (typeof DETECTION_CASE_EXCLUSION_REASONS)[number];
 
@@ -133,8 +137,17 @@ export const DETECTION_CASE_USAGE_TOP_MODELS = 5;
 export const detectionCaseUsageSchema = z.object({
   credits: z.number().nonnegative(),
   accountsWithUsage: z.number().int().nonnegative(),
+  /** Members whose latest credit use is in the 24 hours before the list was read. */
+  accountsUsed24h: z.number().int().nonnegative(),
   firstUsageAt: z.date().nullable(),
   lastUsageAt: z.date().nullable(),
+  /** What the case's active accounts can still use; blocked, deleted and missing accounts do not count. */
+  atRisk: z.object({
+    /** Sum of the positive balances; null when an active account's balance could not be read. */
+    credits: z.number().nonnegative().nullable(),
+    activeAccounts: z.number().int().nonnegative(),
+    workingKeys: z.number().int().nonnegative(),
+  }),
   /** True when some accounts were omitted from the case members. */
   partial: z.boolean(),
   /** Largest first; `model` is null for usage recorded without one. */
@@ -181,6 +194,10 @@ export const detectionCaseBriefSchema = z.discriminatedUnion('conclusion', [
   }),
 ]);
 export type DetectionCaseBrief = z.infer<typeof detectionCaseBriefSchema>;
+
+/** Whether a brief reads likely_abuse only because a larger case holds all its accounts, not on evidence of its own. */
+export const isPartOfLargerCase = (brief: Pick<DetectionCaseBrief, 'reasons'>): boolean =>
+  brief.reasons.some(reason => reason.key === 'part_of_larger_case');
 
 export const detectionCaseBriefEntrySchema = z.object({
   detectionId: z.string(),

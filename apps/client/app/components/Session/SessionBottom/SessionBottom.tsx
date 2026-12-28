@@ -106,6 +106,8 @@ import { SlashCommandSuggestions } from '@client/app/components/common/CommandSu
 import { useContentTransformDetector } from '@client/app/hooks/useContentTransformDetector';
 import { AffordableModelOffer } from '../AffordableModelOffer';
 import { useAffordableModelOffer } from '../useAffordableModelOffer';
+import { useContinuesWithoutCredits } from '@client/app/hooks/useContinuesWithoutCredits';
+import { DailyLimitSwitchNotice } from '../DailyLimitSwitchNotice';
 import { isModelLocked, isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 import { estimateNextInputTokens } from '@client/app/utils/creditEstimate';
 import { FirstRunEvents } from '@bike4mind/common';
@@ -256,6 +258,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
   // notice sits above it without blocking typing.
   const lowCreditsThreshold = useLowCreditsThreshold();
   const tutorialWalk = useTutorialPicker(s => s.walkOnScreen);
+  const continuesWithoutCredits = useContinuesWithoutCredits();
   const creditUi = getComposerCreditUi({
     enforceCredits,
     effectiveCredits,
@@ -264,6 +267,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
     lowWarningDismissed: lowCreditsWarningDismissed,
     lowThreshold: lowCreditsThreshold,
     tutorialWalk,
+    continuesWithoutCredits,
   });
 
   // FilePond expects the max file size as an MB string, e.g. '100MB'
@@ -681,6 +685,9 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
               onSelect={affordableOffer.onSelect}
               onDismiss={affordableOffer.onDismiss}
             />
+          )}
+          {!creditUi.replaceComposer && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
+            <DailyLimitSwitchNotice sessionId={currentSessionId} selectedModelId={model} models={modelInfo} />
           )}
           <LowCreditsWarning
             show={creditUi.lowCreditsNotice}

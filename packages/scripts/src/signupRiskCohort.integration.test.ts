@@ -6,7 +6,7 @@ import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../database/src/__t
 vi.mock('../utils/config', () => ({ Config: {} }));
 
 import { buildSignupRiskCohort, replayableSignals } from './signupRiskCohort';
-import { replaySignupRisk } from './replaySignupRisk';
+import { listAffectedAccounts, replaySignupRisk } from './replaySignupRisk';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -133,6 +133,61 @@ describe('buildSignupRiskCohort', () => {
       legitimate: { samples: 1, full: 1, reduced: 0, review: 0, missingObservations: 0 },
       suspected: { samples: 1, full: 0, reduced: 0, review: 1, missingObservations: 0 },
     });
+  });
+
+  it('adds the account id only on request, and carries the newer signals through to the replay list', async () => {
+    const both = await insertSignup({ isBanned: true }, { torExit: true, usernamePatternSignups: 7 });
+    const torOnly = await insertSignup({}, { torExit: true, usernamePatternSignups: 0 });
+    await insertRequest(torOnly, new Date(since.getTime() + 2 * DAY_MS));
+    await insertSignup({}, { torExit: null, usernamePatternSignups: null });
+    const options = { since, until, now, internalEmails: [] };
+
+    expect((await buildSignupRiskCohort(options)).samples.some(sample => 'accountId' in sample)).toBe(false);
+
+    const { samples } = await buildSignupRiskCohort({ ...options, includeAccountIds: true });
+    expect(samples[0]).toEqual({
+      accountId: String(both),
+      cohort: 'suspected',
+      signupCredits: 10,
+      signals: { torExit: true, usernamePatternSignups: 7 },
+    });
+    const rule = { weight: 2, missing: 'score', missingWeight: 0 };
+    const policy = {
+      enabled: true,
+      version: 'candidate',
+      reducedAt: 2,
+      reviewAt: 4,
+      reducedFraction: 0.5,
+      rules: [
+        { ...rule, signal: 'torExit', comparison: 'eq', threshold: 1 },
+        { ...rule, signal: 'usernamePatternSignups', comparison: 'gte', threshold: 5 },
+      ],
+    };
+    expect(listAffectedAccounts({ policy, samples })).toEqual([
+      {
+        accountId: String(both),
+        cohort: 'suspected',
+        band: 'review',
+        signals: ['torExit', 'usernamePatternSignups'],
+        missing: [],
+      },
+      { accountId: String(torOnly), cohort: 'legitimate', band: 'reduced', signals: ['torExit'], missing: [] },
+    ]);
+  });
+
+  it('skips a suspended signup while its 7-day window is open and labels it once the window closes', async () => {
+    const createdAt = new Date(since.getTime() + DAY_MS);
+    await insertSignup({ createdAt, isBanned: true });
+    const at = (days: number) =>
+      buildSignupRiskCohort({
+        since,
+        until,
+        now: new Date(createdAt.getTime() + days * DAY_MS),
+        internalEmails: [],
+      });
+
+    expect(await at(6)).toEqual({ samples: [], skipped: { noRecordedSignals: 0, undecided: 1, internal: 0 } });
+    expect((await at(7)).samples).toEqual([{ cohort: 'suspected', signupCredits: 10, signals: { datacenter: false } }]);
   });
 });
 

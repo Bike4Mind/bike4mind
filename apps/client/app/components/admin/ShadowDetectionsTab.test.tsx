@@ -154,6 +154,7 @@ const list = (over: Partial<ShadowDetectionListResponse> = {}): ShadowDetectionL
   accountActivity: [],
   accountPaid: [],
   nonApiUsage: [],
+  spendingNow: [],
   briefs: [],
   ...over,
 });
@@ -1132,7 +1133,7 @@ describe('ShadowDetectionsTab', () => {
     truncated: false,
     totals: { direct: 3, transitive: 1, links: 4 },
   });
-  const openCampaignDialog = async (group: CampaignGroupRow) => {
+  const openCampaignDialog = async (group: CampaignGroupRow, overrides: Partial<ShadowDetectionListResponse> = {}) => {
     m.useShadowDetections.mockReturnValue(
       queryResult(
         list({
@@ -1144,6 +1145,7 @@ describe('ShadowDetectionsTab', () => {
               group,
             }),
           ],
+          ...overrides,
         })
       )
     );
@@ -1173,6 +1175,24 @@ describe('ShadowDetectionsTab', () => {
       'Not captured, so neither for nor against a link: client fingerprint for 1 member.'
     );
     expect(screen.queryByTestId('shadow-detection-campaign-truncated')).toBeNull();
+  });
+
+  it('shows spend for the matching campaign member in the verdict dialog', async () => {
+    const group = campaignGroup();
+    const evidence = await openCampaignDialog(group, {
+      accounts: group.members.map(({ userId }) => ({
+        userId,
+        status: 'active',
+        signupMethod: null,
+        currentCredits: null,
+        activeApiKeys: 0,
+        sameMailboxAccounts: 0,
+      })),
+      spendingNow: [{ detectionId: DETECTION_ID, userId: direct3, credits: 30 }],
+    });
+
+    expect(within(evidence).getByTestId(`shadow-detection-dialog-account-${direct3}-spend-spending-now`)).toBeVisible();
+    expect(within(evidence).queryByTestId(`shadow-detection-dialog-account-${direct1}-spend-spending-now`)).toBeNull();
   });
 
   it('offers a Watch button only on account-campaign rows, flagged incomplete when the group is truncated', () => {
@@ -1485,6 +1505,40 @@ describe('ShadowDetectionsTab', () => {
         renderTab();
 
         expect(screen.queryByTestId(`${spendLine}-no-grant`)).toBeNull();
+      });
+
+      it('marks an unreviewed row whose account was charged after detection, in the row and the dialog', async () => {
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            spendingNow: [
+              { detectionId: DETECTION_ID, userId: ACTOR, credits: 1623 },
+              { detectionId: SPEND_ID, userId: ACTOR, credits: 40 },
+            ],
+          })
+        );
+        renderTab();
+
+        expect(screen.getByTestId(`${spendLine}-spending-now`).textContent).toBe('Spending now');
+        expect(screen.getByTestId(`shadow-detection-account-${SPEND_ID}-${ACTOR}-spend-spending-now`)).toBeTruthy();
+        expect(
+          screen.queryByTestId(`shadow-detection-account-${OTHER_ID}-dddddddddddddddddddddddd-spend-spending-now`)
+        ).toBeNull();
+        const dialog = await openDialog();
+        expect(within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-spend-spending-now`)).toBeTruthy();
+      });
+
+      it('shows no spending marker on a reviewed row', () => {
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            data: [{ ...burst, verdict: 'confirmed_abuse' }],
+            spendingNow: [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 1623 }],
+          })
+        );
+        renderTab();
+
+        expect(screen.queryByTestId(`${spendLine}-spending-now`)).toBeNull();
       });
 
       it('falls back to the balance alone when the spend and activity reads came back empty', () => {

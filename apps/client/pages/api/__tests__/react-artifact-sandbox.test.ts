@@ -121,6 +121,15 @@ describe('GET /api/react-artifact-sandbox', () => {
     expect(headers['Content-Security-Policy']).toContain("connect-src 'none'");
   });
 
+  it('sends a Connection-Allowlist covering the CDN hosts it loads from', () => {
+    const { res, headers } = makeRes();
+    handler(makeReq('GET'), res);
+    const allowlist = headers['Connection-Allowlist'];
+    expect(allowlist).toContain('"https://unpkg.com/*"');
+    expect(allowlist).toContain('"https://cdn.tailwindcss.com/*"');
+    expect(allowlist).toMatch(/^\(response-origin .*\); redirects=allow$/);
+  });
+
   it('limits images to data:, blob: and the app origin, and stylesheets to Google Fonts', () => {
     const { res, headers } = makeRes();
     handler(makeReq('GET', { host: 'localhost:3000' }), res);

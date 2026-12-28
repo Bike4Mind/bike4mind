@@ -108,7 +108,7 @@ const query = <T,>(data: T | undefined, extra: Record<string, unknown> = {}) => 
   ...extra,
 });
 
-const timeseries = { totals: { total: 10, likelyLegit: 8, suspected: 2 } } as unknown as SignupTimeseries;
+const timeseries = { totals: { total: 10, likelyLegit: 8, suspected: 2, tooNew: 0 } } as unknown as SignupTimeseries;
 
 describe('IncidentView', () => {
   beforeEach(() => {

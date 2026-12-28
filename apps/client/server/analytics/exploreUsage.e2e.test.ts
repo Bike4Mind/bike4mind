@@ -81,6 +81,17 @@ describe('getExploreUsage', () => {
     expect((await usage({ compare: 'off' })).signedIn.openers.previous).toBeNull();
   });
 
+  it('counts the team view and pages opened from the team section like any other', async () => {
+    await seed(
+      recordedSince,
+      [EXPLORE_VIEWED, ann, '2027-03-16', { tab: 'team' }],
+      [EXPLORE_PAGE_OPENED, ben, '2027-03-16', { publicId: 'p', tab: 'trending', source: 'team_shelf' }]
+    );
+    const { signedIn } = await usage();
+    expect(signedIn.visitors.value).toBe(1);
+    expect(signedIn.openers.value).toBe(1);
+  });
+
   it('counts who came back only over full pairs of weeks', async () => {
     await seed(
       recordedSince,

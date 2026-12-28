@@ -341,6 +341,21 @@ describe('ledger rows without a credit store', () => {
   });
 });
 
+describe('cheap-lane platform payer', () => {
+  const refusal = { message: 'budget spent', code: 'insufficient_credits' as const };
+  const cheapLaneBudget = { reserve: vi.fn().mockResolvedValue({ refused: true, refusal }) };
+
+  it('pays for the user, passing the budget refusal on, but never for an organization', async () => {
+    const { value } = deps(null);
+    const payer = resolveChatPayer({ ...value, cheapLaneBudget });
+    expect(payer.kind).toBe('platform');
+    await expect(payer.checkCanAfford({ requiredCredits: 20, capCheckCredits: 40 }, vi.fn())).resolves.toEqual(refusal);
+    expect(resolveChatPayer({ ...value, organization: { id: 'org1' } as never, cheapLaneBudget }).kind).toBe(
+      'organization'
+    );
+  });
+});
+
 describe('admin assistant platform payer', () => {
   const ownSession = { surface: ADMIN_ASSISTANT_SURFACE, userId: 'user1' };
   const admin = { id: 'user1', isAdmin: true };

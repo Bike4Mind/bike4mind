@@ -93,6 +93,7 @@ const ExportControls = ({ showExport = true }: IExportControls) => {
               color="primary"
               onClick={handleImport}
               loading={importMutation.isPending}
+              aria-label="Import CSV"
             >
               <UploadIcon />
             </IconButton>

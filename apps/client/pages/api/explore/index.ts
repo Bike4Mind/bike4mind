@@ -3,10 +3,12 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { requireExploreAccess } from '@server/services/publish/exploreAccess';
 import { countMembersOnlyPages } from '@server/services/publish/exploreAudience';
 import { listExplorePages } from '@server/services/publish/listExplorePages';
+import { viewerTeamId } from '@server/services/publish/viewerTeam';
 
 /**
  * GET /api/explore - the Explore gallery: published pages their owners listed, for signed-in
- * users of the app. Query: ExploreQuerySchema (tab, period, lens, tag, q, limit, skip).
+ * users of the app. Query: ExploreQuerySchema (tab, period, lens, tag, q, limit, skip). `tab=team` lists
+ * the caller's own team's pages; which team that is comes from their account, never from the query.
  */
 const handler = baseApi({ auth: 'jwtOnly', allowedMethods: ['GET'] })
   .use(requireExploreAccess())
@@ -19,9 +21,11 @@ const handler = baseApi({ auth: 'jwtOnly', allowedMethods: ['GET'] })
       return res.status(400).json({ error: 'Invalid query', issues: parsed.error.issues });
     }
     const viewerId = String(req.user.id);
+    const onTeamTab = parsed.data.tab === 'team';
+    const teamId = onTeamTab ? await viewerTeamId(req.user) : null;
     const [result, membersOnlyCount] = await Promise.all([
-      listExplorePages({ viewerId, query: parsed.data }),
-      parsed.data.skip === 0 ? countMembersOnlyPages(viewerId) : undefined,
+      listExplorePages({ viewerId, teamId, query: parsed.data }),
+      parsed.data.skip === 0 && !onTeamTab ? countMembersOnlyPages(viewerId) : undefined,
     ]);
     res.setHeader('Cache-Control', 'private, no-store');
     return res.status(200).json({ ...result, ...(membersOnlyCount === undefined ? {} : { membersOnlyCount }) });

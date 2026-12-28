@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { CHAT_MESSAGE_WITHHELD_FIELDS, type IChatHistoryItemDocument, type ITurnTiming } from '@bike4mind/common';
+import { StreamedChatCompletionAction } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import type { ClientMessageSender } from '@bike4mind/utils';
 import { StatusManager } from './StatusManager';
@@ -118,6 +119,20 @@ describe('StatusManager live tool steps', () => {
     manager.setLiveToolSteps(() => [step]);
     await manager.sendStatusUpdate(makeQuest({ status: 'done', promptMeta }), null, { skipPayloadOptimization: true });
     expect(sendToClient.mock.calls[0][2].quest.promptMeta.functionCalls).toEqual(stored);
+  });
+});
+
+describe('StatusManager turn progress', () => {
+  it('is on running frames only, and passes the wire schema', async () => {
+    const { manager, sendToClient } = setup();
+    manager.setTurnProgress(() => ({ phase: 'thinking' }));
+    await manager.sendStatusUpdate(makeQuest({ status: 'running' }), null);
+    await manager.sendStatusUpdate(makeQuest({ status: 'done' }), null);
+    expect(sendToClient.mock.calls[0][2].turnProgress).toEqual({ phase: 'thinking' });
+    expect(StreamedChatCompletionAction.parse(sendToClient.mock.calls[0][2]).turnProgress).toEqual({
+      phase: 'thinking',
+    });
+    expect(sendToClient.mock.calls[1][2]).not.toHaveProperty('turnProgress');
   });
 });
 

@@ -14,6 +14,7 @@ import { redactPromptMetaForViewer } from '../utils/promptMetaRedaction';
  * - `signupActivity`: retired turn provenance a quest may still hold until its drop migration runs.
  * - `pendingActionResolution`: how the last pending action ended, read only by brief serialization.
  * - `turnStop`, `turnDiagnostics`: what ended the turn and what it was doing, for support and debugging.
+ * - `retryRequestedAt`: a signal from the retry route to the running turn.
  * - `lakeSaveCount`: the per-turn data lake save cap's counter, read only by save_content_to_data_lake.
  */
 export const CHAT_MESSAGE_WITHHELD_FIELDS = [
@@ -27,6 +28,7 @@ export const CHAT_MESSAGE_WITHHELD_FIELDS = [
   'lakeSaveCount',
   'turnStop',
   'turnDiagnostics',
+  'retryRequestedAt',
 ] as const;
 
 /**

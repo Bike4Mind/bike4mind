@@ -3,6 +3,7 @@ import {
   StreamedChatCompletionAction,
   IStreamedRapidReplyAction,
   IMessageDataToClient,
+  type LiveTurnProgress,
   IResearchModeStreamAction,
 } from '@bike4mind/common';
 import { useEffect, useState, useRef, useCallback } from 'react';
@@ -37,6 +38,10 @@ export type IChatCompletion = {
   stopped: boolean;
   quest?: z.infer<typeof StreamedChatCompletionAction>['quest'];
   statusMessage?: string | null;
+  /** What the running turn is doing; absent when the server sends none. */
+  turnProgress?: LiveTurnProgress;
+  /** A `statusMessage` whose step is over. It stays set, since other code reads it as "still running". */
+  passedStatus?: string | null;
   rapidReply?: {
     content: string;
     status: 'streaming' | 'completed' | 'replaced';
@@ -329,7 +334,7 @@ export function useSubscribeChatCompletion(sessionId: string | null) {
           }));
         }
 
-        updateStreamingQuest(typedMsg.quest, isComplete, typedMsg.statusMessage);
+        updateStreamingQuest(typedMsg.quest, isComplete, typedMsg.statusMessage, typedMsg.turnProgress);
         // A non-terminal frame means the reply is still arriving in this client session, so
         // its completion is a live arrival (see claimLiveDispatch). A terminal frame with no
         // earlier one (reconnect after the reply finished) is not: it settles instead.

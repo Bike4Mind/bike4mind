@@ -7,6 +7,7 @@ import { useSecurityIncidentSignals, useSecurityIncidentState, useSignupAnomaly 
 import {
   SIGNUP_TIMESERIES_RANGE_LABELS,
   type SignupTimeseriesRange,
+  signupSplitSummary,
 } from '@bike4mind/server-utils/app/utils/signupSignals';
 import { AnalyticsTermHelp } from '../EventMetrics/components/AnalyticsTermHelp';
 import { SignupChart } from '../Signups/SignupChart';
@@ -775,7 +776,7 @@ function SignupsSection({ range }: { range: IncidentRange }) {
     body = (
       <Stack gap={1} sx={{ px: 2, py: 1.75 }}>
         <HelpText testId="security-incident-signups-summary">
-          {`${data.totals.total.toLocaleString()} signups: ${data.totals.likelyLegit.toLocaleString()} likely legit, ${data.totals.suspected.toLocaleString()} suspected. The band is the typical range.`}
+          {`${signupSplitSummary(data.totals)} The band is the typical range.`}
         </HelpText>
         <SignupChart data={data} showBaseline height={CHART_HEIGHT} testId="security-incident-signup-chart" />
       </Stack>

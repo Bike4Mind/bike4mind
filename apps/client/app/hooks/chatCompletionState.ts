@@ -1,4 +1,4 @@
-import type { IChatHistoryItemDocument } from '@bike4mind/common';
+import type { IChatHistoryItem, IChatHistoryItemDocument } from '@bike4mind/common';
 import { isOptimisticId } from '../utils/llm';
 import type { IChatCompletion } from './useSubscribeChatCompletion';
 
@@ -13,6 +13,8 @@ export const IDLE_CHAT_COMPLETION: IChatCompletion = {
   completed: true,
   stopped: false,
   statusMessage: undefined,
+  turnProgress: undefined,
+  passedStatus: undefined,
   rapidReply: undefined,
 };
 
@@ -228,4 +230,31 @@ export function adoptSentQuest(
     ...current,
     quest: { id: quest.id, sessionId: quest.sessionId, type: quest.type, status: quest.status ?? 'running' },
   };
+}
+
+type StoredTurn = Pick<IChatHistoryItem, 'sessionId' | 'type' | 'status' | 'promptMeta'> & {
+  id?: string;
+  updatedAt?: Date | string;
+};
+
+/**
+ * A reload or a notebook switch drops the held state while the reply keeps running, and the next
+ * frame can be minutes away. Holds the stored running turn so Stop shows and works at once. A turn
+ * whose server died is released by the recovery poll in useStreamingMessageMerge.
+ */
+export function adoptRunningQuest(
+  current: IChatCompletion,
+  turn: StoredTurn | undefined,
+  view: { sessionId: string; viewerId: string | null | undefined },
+  tracker: TerminalQuestTracker = terminalQuests
+): IChatCompletion {
+  if (!current.completed || turn?.status !== 'running') return current;
+  const { id, sessionId, type, status } = turn;
+  if (!id || isOptimisticId(id) || sessionId !== view.sessionId) return current;
+  // Already held: this tab has seen it end (a Stop) before the cache caught up.
+  if (current.quest?.id === id) return current;
+  const senderId = turn.promptMeta?.session?.userId;
+  if (senderId && senderId !== view.viewerId) return current;
+  if (tracker.isStaleFrame(id, status, turn.updatedAt)) return current;
+  return { ...IDLE_CHAT_COMPLETION, completed: false, quest: { id, sessionId, type, status } };
 }

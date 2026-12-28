@@ -176,6 +176,12 @@ export const stopChatMessage = async (sessionId: string) => {
   }
 };
 
+/** Retries a reply whose model stopped responding. False when the turn has already ended. */
+export const retryStalledReply = async (sessionId: string, questId: string): Promise<boolean> => {
+  const response = await api.post<{ requested: boolean }>(`/api/sessions/${sessionId}/chat/retry-stalled`, { questId });
+  return response.data.requested;
+};
+
 export const generateNewSession = async (
   name: string,
   knowledgeIds: string[] = [],

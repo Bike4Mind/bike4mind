@@ -11,15 +11,27 @@ import type { ExploreSearch } from './exploreSearch';
 const h = vi.hoisted(() => ({ useExplorePages: vi.fn(), logEvent: vi.fn() }));
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: h.logEvent }) }));
 vi.mock('@client/app/hooks/data/explore', () => ({
+  EXPLORE_SHELF_SIZE: 4,
+  EXPLORE_STAGE_SIZE: 4,
   useExplorePages: h.useExplorePages,
+  useExploreStage: h.useExplorePages,
+  useExplorePopular: h.useExplorePages,
   useToggleReaction: () => ({ mutate: vi.fn() }),
+  isExploreClosedError: () => false,
+  useShowMyPagesToEveryone: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+vi.mock('@client/app/hooks/data/settings', () => ({
+  usePublicConfig: () => ({ data: { allowOpenRegistration: true }, isPending: false }),
 }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
   useNavigate: () => vi.fn(),
+  useRouterState: () => '/explore',
+  createLink: (component: unknown) => component,
 }));
 
 import { ExplorePage } from './ExplorePage';
+import { ExploreVisitorProvider } from './exploreVisitor';
 import { NEW_VISIT_AFTER_MS } from './useExploreTracking';
 
 const theme = extendTheme({ ...getThemeConfig() });
@@ -126,20 +138,21 @@ describe('Explore usage tracking', () => {
     expect(logged(ExploreEvents.EXPLORE_QUICK_LOOK_OPENED)).toEqual([]);
   });
 
-  it('logs a page open from the spotlight button', () => {
+  it('logs a page open from the stage button that skips Quick look', () => {
     mockResults([item('a')]);
     render(page({}));
-    fireEvent.click(screen.getByTestId('explore-spotlight-open-btn'));
+    fireEvent.click(screen.getByTestId('explore-stage-open-btn'), { metaKey: true });
     expect(logged(ExploreEvents.EXPLORE_PAGE_OPENED).map(e => e.metadata)).toEqual([
-      { publicId: 'a', tab: 'trending', source: 'spotlight' },
+      { publicId: 'a', tab: 'discover', source: 'stage' },
     ]);
+    expect(logged(ExploreEvents.EXPLORE_VIEWED).map(e => e.metadata)).toEqual([{ tab: 'discover' }]);
   });
 
   it('leaves out opens of your own page', () => {
     mockResults([item('a', true)]);
     render(page({}));
-    fireEvent.click(screen.getByTestId('explore-spotlight-open-btn'));
-    fireEvent.click(screen.getByTestId('explore-spotlight-preview-link'));
+    fireEvent.click(screen.getByTestId('explore-stage-open-btn'), { metaKey: true });
+    fireEvent.click(screen.getByTestId('explore-stage-open-btn'));
     fireEvent.click(screen.getByTestId('explore-quicklook-open-btn'));
     expect(h.logEvent.mock.calls.map(([event]) => event.type)).toEqual([ExploreEvents.EXPLORE_VIEWED]);
   });
@@ -159,5 +172,17 @@ describe('Explore usage tracking', () => {
     rerender(page({}));
     rerender(page({ q: 'secret plans' }));
     expect(logged(ExploreEvents.EXPLORE_SEARCHED)).toHaveLength(2);
+  });
+
+  it('sends nothing for a signed-out visitor', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    mockResults([item('a')]);
+    render(<ExploreVisitorProvider>{page({ tab: 'new', q: 'plans' })}</ExploreVisitorProvider>);
+    fireEvent.click(screen.getByTestId('explore-card'));
+    fireEvent.click(screen.getByTestId('explore-quicklook-open-btn'));
+    setVisibility('hidden');
+    vi.setSystemTime(Date.now() + NEW_VISIT_AFTER_MS);
+    setVisibility('visible');
+    expect(h.logEvent).not.toHaveBeenCalled();
   });
 });

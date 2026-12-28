@@ -71,4 +71,26 @@ describe('OrganizationStorageUsage', () => {
 
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100');
   });
+
+  it.each([
+    { sharedArtifactBytes: 2_000_000, expected: 'Shared artifacts2 MB' },
+    { sharedArtifactBytes: 0, expected: undefined },
+  ])('lists shared artifacts only when they use storage: $sharedArtifactBytes', ({ sharedArtifactBytes, expected }) => {
+    mockUseOrgStorageUsage.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      data: {
+        organizationId: 'o1',
+        usedBytes: 5_000_000,
+        limitBytes: 10_000_000,
+        uploaders: [],
+        uploadersTruncated: false,
+        sharedArtifactBytes,
+      },
+    });
+
+    renderPanel();
+
+    expect(screen.queryByTestId('org-storage-usage-shared-artifacts')?.textContent).toBe(expected);
+  });
 });

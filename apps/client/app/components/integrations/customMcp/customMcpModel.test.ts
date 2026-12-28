@@ -88,7 +88,10 @@ describe('connection state', () => {
     expect(galleryConnectionState([connection({ status: 'needs_reconnect' })])).toEqual({
       connected: false,
       needsReconnect: true,
+      held: true,
     });
+    expect(galleryConnectionState([connection({ status: 'pending_auth' })]).held).toBe(true);
+    expect(galleryConnectionState([]).held).toBe(false);
   });
 });
 

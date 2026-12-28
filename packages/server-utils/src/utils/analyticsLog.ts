@@ -10,6 +10,7 @@ import type mongoose from 'mongoose';
 import type { Ability } from '@bike4mind/database/ability';
 import { withTransaction } from '@bike4mind/db-core';
 import { User } from '@bike4mind/database/models/auth/UserModel';
+import { activityCounterFence } from '@bike4mind/database/models/auth/ActivityCounterFenceModel';
 import { UserActivityCounter } from '@bike4mind/database/models/auth/UserActivityCounterModel';
 import { Organization } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { CounterLog } from '@bike4mind/database/models/infra/ops/CounterLogModel';
@@ -55,14 +56,14 @@ export async function logEvent(event: AnalyticsEventPayloads, options?: LogEvent
   )?.transactionAsyncLocalStorage?.getStore()?.session;
   const existingSession = options?.session ?? ambientSession;
   const write = async (session: mongoose.ClientSession) => {
-    // A real write to the same User row serializes counter insertion against hard deletion.
-    // A read-only check permits a late producer to reintroduce personal counters after erasure.
-    const admitted = await User.updateOne(
-      { _id: event.userId, 'deletion.purgeStartedAt': null, 'accountFilePurge.startedAt': null },
-      { $inc: { activityCounterWriteFence: 1 } },
-      { session, runValidators: true }
-    );
-    if (admitted.matchedCount !== 1) throw new NotFoundError('User is unavailable for analytics');
+    const admitted = await User.exists({
+      _id: event.userId,
+      'deletion.purgeStartedAt': null,
+      'accountFilePurge.startedAt': null,
+    }).session(session);
+    if (!admitted) throw new NotFoundError('User is unavailable for analytics');
+    // The check above is only a snapshot read; this write is what orders the counters against erasure.
+    await activityCounterFence.advance(String(admitted._id), session);
     await incrementUserCounter(
       event.userId!,
       { action: event.type, metadata: event.metadata, increment: event.counterValue },

@@ -90,7 +90,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
 import { findOfficialPost, findPublishedByReply, replyPublisher } from '@client/app/utils/publishApi';
-import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
+import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import PushPinIcon from '@mui/icons-material/PushPin';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import { useGetQuest, useUpdateQuest } from '@client/app/hooks/data/quests';
@@ -622,15 +622,7 @@ const MessageContent: React.FC<ContentProps> = memo(
 
     // Publish-and-share: snapshot this reply to a public /p/r URL + social bar.
     const { publishAndShare: publishAndShareReply, modal: shareModal } = usePublishShare();
-    // Active account-switcher org (null in personal context). Enables the dialog's Team option
-    // and org-scoped publishing; the server re-validates membership before trusting it.
-    const selectedAccount = useSelectedAccount(s => s.selectedAccount);
-    const activeOrg = selectedAccount && !selectedAccount.personal ? selectedAccount : null;
-    // Only offer Team for the org the server will accept: checkScopePermission gates org
-    // publishing on user.organizationId, so a multi-org member who selected a different (still
-    // valid) org would be offered Team but 403 on publish. Gate the option on the match so the
-    // UI never invites a rejected action (fails closed either way).
-    const teamOrg = activeOrg && String(activeOrg.id) === String(currentUser?.organizationId) ? activeOrg : null;
+    const teamOrg = useTeamOrg();
     const hasShareableReply = !!(extractedReplies[0] || messageData.reply);
 
     // Correct-and-retry. Deliberately NOT the existing `isRetry` path: that re-runs this same quest

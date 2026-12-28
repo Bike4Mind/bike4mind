@@ -169,6 +169,7 @@ value class HostSessionNoticeKind(val value: String) {
         val ContextSize = HostSessionNoticeKind("context-size")
         val NoTools = HostSessionNoticeKind("no-tools")
         val RunBudget = HostSessionNoticeKind("run-budget")
+        val ModelSwitch = HostSessionNoticeKind("model-switch")
     }
 }
 

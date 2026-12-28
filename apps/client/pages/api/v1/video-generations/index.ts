@@ -24,6 +24,7 @@ import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { getCreateVideoJobDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import { limitInputFilesForKey } from '@bike4mind/server-utils/files/generateKeyInputs';
 import { listOwnGenerationJobs } from '@server/generations/listOwnGenerationJobs';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import { readIdempotencyKey } from '@server/generations/readIdempotencyKey';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveMediaBillingOrgId } from '@server/billing/resolveMediaBillingOrgId';
@@ -75,11 +76,13 @@ const toDomainRequest = (body: CreateVideoGenerationBody): VideoGenerationReques
   };
 };
 
-// CONVENTIONS allow no 402 and the contract publishes every refusal but a missing image as a 422.
-const toHttpError = (refusal: Extract<CreateVideoJobResult, { ok: false }>) =>
-  refusal.status === 404
+// CONVENTIONS allow no 402 and the contract publishes every refusal but a missing image and the daily cap as a 422.
+const toHttpError = (refusal: Extract<CreateVideoJobResult, { ok: false }>) => {
+  if (refusal.code === 'daily_limit_reached') return dailyLimitError(refusal);
+  return refusal.status === 404
     ? new NotFoundError(refusal.message, { errorCode: refusal.code })
     : new UnprocessableEntityError(refusal.message, { errorCode: refusal.code });
+};
 
 const createRouter = nextRouteForContract(createVideoGenerationContract, {
   rateLimit: perUserRateLimit('POST /api/v1/video-generations'),

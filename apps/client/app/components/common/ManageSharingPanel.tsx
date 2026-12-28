@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Box, CircularProgress, Divider } from '@mui/joy';
+import type { ExploreAudience } from '@bike4mind/common';
 import { ShareActions } from './ShareActions';
 import { AccessGateEditor } from './AccessGateEditor';
 import { EmbedAllowlistEditor } from './EmbedAllowlistEditor';
 import { DiscoverableToggle } from './DiscoverableToggle';
 import { ExploreListingToggle } from './ExploreListingToggle';
+import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { useUser } from '@client/app/contexts/UserContext';
 import { getPublishedManageState, type PublishAccessGateRead } from '@client/app/utils/publishApi';
 
@@ -30,9 +32,13 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
   const [gate, setGate] = useState<PublishAccessGateRead>(null);
   const [initialOrigins, setInitialOrigins] = useState<string[]>([]);
   const [initialDiscoverable, setInitialDiscoverable] = useState(false);
+  const [scope, setScope] = useState<{ tier: string | null; scopeId: string | null }>({ tier: null, scopeId: null });
+  const [listedForTeam, setListedForTeam] = useState(false);
   const [listedInExplore, setListedInExplore] = useState(false);
+  const [exploreAudience, setExploreAudience] = useState<ExploreAudience>('members');
   const [ownerId, setOwnerId] = useState<string | null>(null);
   const currentUserId = useUser(s => s.currentUser?.id);
+  const teamOrg = useTeamOrg();
 
   useEffect(() => {
     let active = true;
@@ -44,6 +50,9 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
         setInitialOrigins(state.embedOrigins);
         setInitialDiscoverable(state.discoverable);
         setListedInExplore(state.listedInExplore);
+        setListedForTeam(state.listedForTeam);
+        setScope({ tier: state.tier, scopeId: state.scopeId });
+        setExploreAudience(state.exploreAudience);
         setOwnerId(state.ownerId);
       })
       .finally(() => {
@@ -55,11 +64,15 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
   }, [publicId]);
 
   const isOpenPublic = visibility === 'public' && gate === null;
-  // The row's visibility changes only after its write lands, which is when the server clears the listing.
+  const isOwner = !!currentUserId && ownerId === String(currentUserId);
+  const isTeamPage = scope.tier === 'organization' && visibility === 'organization';
+  // The row's visibility changes only after its write lands, which is when the server clears the listing and
+  // shows a page its owner just shared with the team (teamListingAfterChange).
   const [seenVisibility, setSeenVisibility] = useState(visibility);
   if (visibility !== seenVisibility) {
     setSeenVisibility(visibility);
     if (visibility !== 'public') setListedInExplore(false);
+    setListedForTeam(isTeamPage && isOwner);
   }
 
   if (loading) {
@@ -95,10 +108,14 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
       <Divider />
       <ExploreListingToggle
         publicId={publicId}
-        listed={listedInExplore}
-        onListedChange={setListedInExplore}
-        eligible={isOpenPublic}
-        isOwner={!!currentUserId && ownerId === String(currentUserId)}
+        listed={isTeamPage ? listedForTeam : listedInExplore}
+        onListedChange={isTeamPage ? setListedForTeam : setListedInExplore}
+        audience={exploreAudience}
+        onAudienceChange={setExploreAudience}
+        eligible={isOpenPublic || isTeamPage}
+        team={isTeamPage ? { name: teamOrg && teamOrg.id === scope.scopeId ? teamOrg.name : undefined } : undefined}
+        teamOffered={scope.tier === 'organization' && visibility === 'private'}
+        isOwner={isOwner}
         testIdPrefix="manage-explore-listing"
       />
       {isOpenPublic && <Divider />}

@@ -4,6 +4,8 @@ import { userService } from '@bike4mind/services';
 import { MAX_REPLAY_SAMPLES } from './replaySignupRisk';
 
 export type CohortSample = {
+  /** Set only when the caller opts in with includeAccountIds. */
+  accountId?: string;
   cohort: 'suspected' | 'legitimate';
   signupCredits: number;
   signals: userService.SignupRiskSignals;
@@ -12,7 +14,7 @@ export type CohortSample = {
 export type CohortSkips = {
   /** Assessed before signal values were recorded, so there is nothing to replay. */
   noRecordedSignals: number;
-  /** The 7-day activation window is still open, so a later ban or first request could change the label. */
+  /** The 7-day activation window is still open (suspended accounts included), so a later ban or first request could change the label. */
   undecided: number;
   /** Staff-domain and test-pattern emails; admin, system and synthetic accounts are excluded in the query. */
   internal: number;
@@ -54,7 +56,7 @@ async function firstAiRequestAt(userId: string, signedUpAt: Date): Promise<Date 
 /**
  * Labels signups in [since, until) with the product's real-signup definition (classifySignupOutcome) and
  * pairs each label with the signal values recorded at grant time. Read-only. The samples carry no
- * identifiers, so the output is safe to hand to replaySignupRisk without exposing accounts.
+ * identifiers unless includeAccountIds is set, which adds the account id and nothing else about the account.
  */
 export async function buildSignupRiskCohort(options: {
   since: Date;
@@ -62,8 +64,9 @@ export async function buildSignupRiskCohort(options: {
   now: Date;
   /** Emails matching any of these (staff domains, test accounts) are skipped as internal. */
   internalEmails: RegExp[];
+  includeAccountIds?: boolean;
 }): Promise<SignupRiskCohort> {
-  const { since, until, now, internalEmails } = options;
+  const { since, until, now, internalEmails, includeAccountIds = false } = options;
   const skipped: CohortSkips = { noRecordedSignals: 0, undecided: 0, internal: 0 };
   const samples: CohortSample[] = [];
   const cursor = User.find({
@@ -105,7 +108,12 @@ export async function buildSignupRiskCohort(options: {
     if (samples.length >= MAX_REPLAY_SAMPLES) {
       throw new Error(`More than ${MAX_REPLAY_SAMPLES} labeled signups; narrow --since/--until`);
     }
-    samples.push({ cohort: outcome, signupCredits, signals });
+    samples.push({
+      ...(includeAccountIds ? { accountId: String(user._id) } : {}),
+      cohort: outcome,
+      signupCredits,
+      signals,
+    });
   }
   return { samples, skipped };
 }

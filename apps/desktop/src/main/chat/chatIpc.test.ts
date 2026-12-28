@@ -99,6 +99,7 @@ describe('localContextIpc', () => {
   async function setup() {
     const file = join(await mkdtemp(join(tmpdir(), 'b4m-local-context-ipc-')), 'local-context.json');
     const forget = vi.fn();
+    const broadcast = vi.fn();
     const fit = vi.fn(async () => ({ 262144: ['qwen3:8b'] }));
     const handlers = new Map<string, (...args: unknown[]) => unknown>();
     registerLocalContextIpc(
@@ -106,20 +107,21 @@ describe('localContextIpc', () => {
         handle: (channel: string, listener: (...args: never[]) => unknown) =>
           void handlers.set(channel, listener as never),
       },
-      { preference: new LocalContextPreference(file), forget, fit }
+      { preference: new LocalContextPreference(file), forget, fit, broadcast }
     );
     const call = (channel: string, ...args: unknown[]) => handlers.get(channel)?.({ sender: {} }, ...args);
-    return { file, forget, fit, call };
+    return { file, forget, fit, broadcast, call };
   }
 
   describe('registerLocalContextIpc', () => {
     it('saves a fixed size and makes every model size itself again', async () => {
-      const { file, forget, call } = await setup();
+      const { file, forget, broadcast, call } = await setup();
       expect(await call(IPC_CHANNELS.chatSetLocalContext, { mode: 'fixed', tokens: 65536 })).toEqual({
         mode: 'fixed',
         tokens: 65536,
       });
       expect(forget).toHaveBeenCalledOnce();
+      expect(broadcast).toHaveBeenCalledExactlyOnceWith({ mode: 'fixed', tokens: 65536 });
       expect(await call(IPC_CHANNELS.chatGetLocalContext)).toEqual({ mode: 'fixed', tokens: 65536 });
       expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ mode: 'fixed', tokens: 65536 });
     });

@@ -2,6 +2,7 @@ import React, { useEffect, useReducer } from 'react';
 import { Box, Text, useInput } from 'ink';
 import type { CliConfig } from '../storage';
 import type { McpManager } from '../utils/mcpAdapter';
+import { mcpServerTarget } from '../utils/mcpServerTarget.js';
 import { sanitizeTerminalText } from '../utils/sanitizeTerminalText.js';
 
 export interface McpViewerProps {
@@ -82,16 +83,14 @@ export function McpViewer({ config, mcpManager, onClose }: McpViewerProps) {
 
         {config.mcpServers.map(server => {
           const status = server.enabled ? '✅ Enabled' : '⏸️  Disabled';
-          const commandInfo = server.command
-            ? sanitizeTerminalText(`${server.command} ${(server.args || []).join(' ')}`)
-            : '(internal)';
+          const target = mcpServerTarget(server);
 
           return (
             <Box key={server.name} flexDirection="column" marginTop={1} marginLeft={2}>
               <Text>
                 {'\u2022'} <Text bold>{sanitizeTerminalText(server.name)}</Text> - <Text dimColor>{status}</Text>
               </Text>
-              <Text dimColor> Command: {commandInfo}</Text>
+              <Text dimColor>{` ${target.label}: ${target.value}`}</Text>
               {Object.keys(server.env).length > 0 && (
                 <Text dimColor> Env vars: {sanitizeTerminalText(Object.keys(server.env).join(', '))}</Text>
               )}

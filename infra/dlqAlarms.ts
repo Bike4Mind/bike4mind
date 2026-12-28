@@ -143,25 +143,40 @@ if (isMonitoredStage && dlqAlarmHandlerDlq) {
     displayName: 'DLQ Alarm Handler',
     application: 'AlarmPipeline',
   };
+  // A new caller reaching the refused-request threshold while another holds that alarm active causes
+  // no state change, so the relay rechecks an active alarm on this schedule. The new-account spend
+  // alarms are rechecked on it too, for an account that keeps spending more while one stays active.
+  const refusedRequestRecheck = new aws.cloudwatch.EventRule('RefusedRequestRecheckSchedule', {
+    scheduleExpression: 'rate(5 minutes)',
+  });
   // Policy not captured — SST's subscribe() has no dependsOn surface, so explicit sequencing
   // isn't achievable here. SNS validates DLQ permissions lazily on first SendMessage, not at
   // subscribe time, so convergence order is safe in practice.
   new aws.sqs.QueuePolicy('DlqAlarmHandlerDlqPolicy', {
     queueUrl: dlqAlarmHandlerDlq.url,
-    policy: $util.all([dlqAlarmHandlerDlq.arn, dlqAlarmTopic!.arn]).apply(([dlqArn, topicArn]) =>
-      JSON.stringify({
-        Version: '2012-10-17',
-        Statement: [
-          {
-            Effect: 'Allow',
-            Principal: { Service: 'sns.amazonaws.com' },
-            Action: 'sqs:SendMessage',
-            Resource: dlqArn,
-            Condition: { ArnEquals: { 'aws:SourceArn': topicArn } },
-          },
-        ],
-      })
-    ),
+    policy: $util
+      .all([dlqAlarmHandlerDlq.arn, dlqAlarmTopic!.arn, refusedRequestRecheck.arn])
+      .apply(([dlqArn, topicArn, recheckRuleArn]) =>
+        JSON.stringify({
+          Version: '2012-10-17',
+          Statement: [
+            {
+              Effect: 'Allow',
+              Principal: { Service: 'sns.amazonaws.com' },
+              Action: 'sqs:SendMessage',
+              Resource: dlqArn,
+              Condition: { ArnEquals: { 'aws:SourceArn': topicArn } },
+            },
+            {
+              Effect: 'Allow',
+              Principal: { Service: 'events.amazonaws.com' },
+              Action: 'sqs:SendMessage',
+              Resource: dlqArn,
+              Condition: { ArnEquals: { 'aws:SourceArn': recheckRuleArn } },
+            },
+          ],
+        })
+      ),
   });
 
   const mentionArgs = alarmSlackMentionFunctionArgs();
@@ -209,12 +224,15 @@ if (isMonitoredStage && dlqAlarmHandlerDlq) {
       permissions: [
         ...mentionArgs.permissions,
         { actions: ['cloudwatch:DescribeAlarms'], resources: ['*'] },
+        { actions: ['sqs:SendMessage'], resources: [dlqAlarmHandlerDlq.arn] },
         dlqTriagePermissions(),
         ...dlqTriageEvidencePermissions(),
         { actions: ['logs:StartQuery'], resources: spendLogGroupArns },
         { actions: ['logs:GetQueryResults', 'logs:StopQuery'], resources: ['*'] },
         { actions: ['cloudwatch:GetInsightRuleReport'], resources: refusedRequestRuleArns },
       ],
+      // The subscription and rule targets cover delivery only; this keeps a run that failed its retries.
+      transform: { function: { deadLetterConfig: { targetArn: dlqAlarmHandlerDlq.arn } } },
     },
     {
       transform: {
@@ -224,6 +242,30 @@ if (isMonitoredStage && dlqAlarmHandlerDlq) {
       },
     }
   );
+
+  new aws.lambda.Permission('RefusedRequestRecheckPermission', {
+    action: 'lambda:InvokeFunction',
+    function: triageSubscription.apply(subscription => subscription.nodes.function.name),
+    principal: 'events.amazonaws.com',
+    sourceArn: refusedRequestRecheck.arn,
+  });
+  new aws.cloudwatch.EventTarget('RefusedRequestRecheckTarget', {
+    rule: refusedRequestRecheck.name,
+    arn: triageSubscription.apply(subscription => subscription.nodes.function.arn),
+    // Must match RefusedRequestRecheckEvent in apps/workers/src/events/refusedRequestRecheck.ts.
+    input: JSON.stringify({ recheck: 'refused-request-burst' }),
+    deadLetterConfig: { arn: dlqAlarmHandlerDlq.arn },
+    // The next run makes the same check, so an old one is not worth delivering.
+    retryPolicy: { maximumEventAgeInSeconds: 300, maximumRetryAttempts: 1 },
+  });
+  new aws.cloudwatch.EventTarget('NewAccountSpendRecheckTarget', {
+    rule: refusedRequestRecheck.name,
+    arn: triageSubscription.apply(subscription => subscription.nodes.function.arn),
+    // Must match NewAccountSpendRecheckEvent in apps/workers/src/events/newAccountSpendRecheck.ts.
+    input: JSON.stringify({ recheck: 'new-account-spend' }),
+    deadLetterConfig: { arn: dlqAlarmHandlerDlq.arn },
+    retryPolicy: { maximumEventAgeInSeconds: 300, maximumRetryAttempts: 1 },
+  });
 
   dlqTriageRoleNames.push(triageSubscription.apply(subscription => subscription.nodes.function.nodes.role.name));
 

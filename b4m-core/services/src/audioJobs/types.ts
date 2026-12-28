@@ -15,9 +15,13 @@ import type { SoundEffectProviderRequest, SpeechProviderRequest } from '@bike4mi
 import type { SyncGenerationProvider } from '@bike4mind/utils/generationProviders';
 import type { CreditHoldAdapters } from '../creditService/creditHold';
 import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
+import type { DailyLimitReached, DailySpendCapDeps } from '../generationJobs/dailySpendCap';
 import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { RunBudgetAdapters } from '../generationJobs/types';
 import type { SaveGeneratedAssetResult } from '../generatedAssets';
+import type { PaidSpendCheck } from '../generationJobs/createJob';
+
+export type { DailySpendCapRefusal } from '../generationJobs/dailySpendCap';
 
 // Stamped on the job as deadlineAt at create; one provider call takes seconds, so this only bounds retries.
 export const AUDIO_JOB_MAX_WALL_CLOCK_MS = 5 * 60_000;
@@ -102,10 +106,7 @@ export type SoundEffectJobDeps = AudioJobDeps & {
   }): Promise<void>;
 };
 
-/** A free-tier user who has spent today's allowance: refused until `retryAfterSeconds` from now. */
-export type DailySpendCapRefusal = { message: string; retryAfterSeconds: number };
-
-type CreateAudioJobExtras = {
+type CreateAudioJobExtras = DailySpendCapDeps & {
   /**
    * As CreateMusicJobDeps.assertModelAdmission. orgModelBackend is the vendor that actually serves the clip
    * (resolveAudioVendorBackend), so an org provider allowlist judges the dispatch vendor, not a guess from the model id.
@@ -118,14 +119,6 @@ type CreateAudioJobExtras = {
     orgModelBackend?: ModelBackend | null,
     viaApiKey?: boolean
   ): Promise<void>;
-  /**
-   * As checkFreeTierDailySpendCap (server-utils billing), checked before the hold when credits are enforced.
-   * Absent: no daily cap applies.
-   */
-  checkDailySpendCap?(params: {
-    userId: string;
-    billingOrganizationId: string | null;
-  }): Promise<DailySpendCapRefusal | undefined>;
   engine: Pick<GenerationJobEngine, 'failBeforeStart'>;
   /** As CreateMusicJobDeps.checkStorageFor. */
   checkStorageFor(userId: string, bytes: number): Promise<StorageLimitErrorInfo | undefined>;
@@ -162,6 +155,8 @@ export type CreateAudioJobInput = {
   questId?: string;
   /** The completion run the job is made for: its hold is claimed against the run's budget (resolvePaidCallRun). */
   run?: CompletionRunAttribution;
+  /** Set by a chat turn whose paid tools have their own limit: checked before the hold (checkCallerSpend). */
+  checkPaidSpend?: PaidSpendCheck;
 };
 
 export type CreateSoundEffectJobInput = CreateAudioJobInput & {
@@ -191,7 +186,7 @@ export type CreateAudioJobResult<J> =
       message: string;
     }
   | { ok: false; status: 400; code: 'storage_quota_exceeded'; message: string; storage: StorageLimitErrorInfo }
-  | { ok: false; status: 429; code: 'daily_limit_reached'; message: string; retryAfterSeconds: number };
+  | DailyLimitReached;
 
 export type CreateSpeechJobResult = CreateAudioJobResult<SpeechJob>;
 export type CreateSoundEffectJobResult = CreateAudioJobResult<SoundEffectJob>;

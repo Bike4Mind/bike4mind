@@ -7,6 +7,7 @@ import { premiumWorkspaceSessionSettings } from '@bike4mind/server-utils/premium
 const mockProcess = vi.hoisted(() => vi.fn());
 const processOptions = vi.hoisted(() => vi.fn());
 const mockCapCheck = vi.hoisted(() => vi.fn());
+const mockAdmitCheapLaneTurn = vi.hoisted(() => vi.fn());
 const mockFindActiveFreeze = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
 const mockRecordFirstChatValue = vi.hoisted(() => vi.fn(async () => false));
 const mockLiveActivityEnd = vi.hoisted(() => vi.fn(async () => undefined));
@@ -96,6 +97,11 @@ vi.mock('@server/analytics/funnel', () => ({ recordFirstChatValue: mockRecordFir
 
 vi.mock('@bike4mind/server-utils/callableFunctions/access', () => ({
   resolveCallableFunctionsEnabled: mockResolveCallableFunctions,
+}));
+
+vi.mock('@bike4mind/server-utils/billing/cheapLane', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/billing/cheapLane')>()),
+  admitCheapLaneTurn: mockAdmitCheapLaneTurn,
 }));
 
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', async importOriginal => ({
@@ -237,6 +243,53 @@ describe('processQuest', () => {
       expect.objectContaining({ body: expect.objectContaining({ authOrigin: 'apiKey', apiKeyId: 'k1' }) })
     );
   }, 120_000);
+
+  describe('cheap-lane admission', () => {
+    const model = 'fixture-cheap';
+    const params = {
+      userId: 'user-1',
+      sessionId: 'session-1',
+      questId: 'quest-1',
+      params: { model },
+      authOrigin: 'session',
+    };
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), updateMetadata: vi.fn() };
+
+    beforeEach(() => {
+      mockAdmitCheapLaneTurn.mockReset();
+      mockCapCheck.mockClear();
+      processOptions.mockClear();
+    });
+
+    it.each([undefined, { model: 'different-model', requestsPerMinute: 10 }])(
+      'keeps ordinary caps without matching admission %j',
+      async cheapLaneAdmission => {
+        const { processQuest } = await import('./questProcessor');
+        await processQuest({ ...params, cheapLaneAdmission } as never, logger as never);
+
+        expect(mockAdmitCheapLaneTurn).not.toHaveBeenCalled();
+        expect(mockCapCheck.mock.lastCall?.[0]).not.toHaveProperty('cheapLane');
+        expect(processOptions.mock.lastCall?.[0]).not.toHaveProperty('cheapLane');
+      }
+    );
+
+    it('rechecks the matching door admission and passes its limits to the completion', async () => {
+      const { processQuest } = await import('./questProcessor');
+      const previousAdmission = { model, requestsPerMinute: 10 };
+      const turn = { model, webSession: true, laneModels: [model] };
+      mockAdmitCheapLaneTurn.mockResolvedValue({ turn, capped: true, inLane: true, maxPromptTokens: 100_000 });
+
+      await processQuest({ ...params, cheapLaneAdmission: previousAdmission } as never, logger as never);
+
+      expect(mockAdmitCheapLaneTurn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ previousAdmission, request: { model, webSession: true } })
+      );
+      expect(mockCapCheck).toHaveBeenLastCalledWith(expect.objectContaining({ cheapLane: turn }));
+      expect(processOptions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cheapLane: expect.objectContaining({ turn, maxPromptTokens: 100_000 }) })
+      );
+    });
+  });
 
   it('passes an injected frame sender to the process', async () => {
     const { processQuest } = await import('./questProcessor');

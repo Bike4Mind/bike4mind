@@ -62,7 +62,12 @@ export const getClientConfigContract = defineEndpoint({
           team_plan: false,
           voice_sessions: false,
         },
-        limits: { max_upload_size_mb: 30, credits_enforced: true, low_credits_threshold: 1000 },
+        limits: {
+          max_upload_size_mb: 30,
+          credits_enforced: true,
+          low_credits_threshold: 1000,
+          continues_without_credits: false,
+        },
         models: {
           default_id: 'claude-sonnet-5',
           recommended_ids: ['claude-sonnet-5'],

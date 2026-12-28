@@ -16,6 +16,8 @@ apps/client/pages/api/__tests__/csp-report.test.ts      # Test file for csp-repo
 apps/client/pages/api/artifact-sandbox.ts               # Static HTML iframe target for client-rendered artifacts; no user data, no DB
 apps/client/pages/api/__tests__/artifact-sandbox.test.ts # Test file for the handler above (script greps by path, not export)
 apps/client/pages/api/__tests__/artifact-sandbox.height.test.ts # Test file for the handler above (script greps by path, not export)
+apps/client/pages/api/org-artifact-sandbox.ts            # Static iframe target for artifacts an organization owns; no user data, no DB, document arrives by postMessage
+apps/client/pages/api/__tests__/org-artifact-sandbox.test.ts # Test file for the handler above (script greps by path, not export)
 apps/client/pages/api/print-sandbox.ts                   # Static print page for Save as PDF; no user data, no DB, document arrives by postMessage
 apps/client/pages/api/__tests__/print-sandbox.test.ts    # Test file for the handler above (script greps by path, not export)
 apps/client/pages/api/react-artifact-sandbox.ts          # Static React iframe target for client-rendered artifacts; no user data, no DB (#9403)

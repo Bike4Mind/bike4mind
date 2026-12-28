@@ -148,6 +148,7 @@ import { modelSwitchCredits } from './modelSwitchCost';
 import { ReasoningEffortPicker } from './ReasoningEffortPicker';
 import { GenerationSettingsPicker } from './GenerationSettingsPicker';
 import { PromptCacheTtlPicker } from './PromptCacheTtlPicker';
+import { LocalContextPicker } from './LocalContextPicker';
 import { TuneTray } from './TuneTray';
 import { CacheExpiryNote } from './CacheExpiryNote';
 import { ContextRing } from './ContextRing';
@@ -182,6 +183,7 @@ import { pendingDecisionOf } from '@shared/orchestration';
 import { useSpawnSuggestions } from './useSpawnSuggestions';
 import { TurnDot, turnState } from './TurnDot';
 import { TurnStatus } from './TurnStatus';
+import { UpgradeNoticeButton } from './UpgradeNoticeButton';
 import { workspacePhrase } from './workspaceProgress';
 import { CompactPill, type CompactPillAction } from './CompactPill';
 import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
@@ -3071,6 +3073,7 @@ export function ChatShell({
       ) : inArtifacts ? (
         <Suspense fallback={placeFallback}>
           <ArtifactsMain
+            key={studioAccountKey}
             auth={auth}
             accountKey={studioAccountKey}
             reload={artifactsReload}
@@ -3587,6 +3590,7 @@ export function ChatShell({
                     variant="soft"
                     sx={{ cursor: 'pointer', whiteSpace: 'pre-line' }}
                     onClick={conversation.dismissNotice}
+                    endDecorator={conversation.noticeOffersUpgrade ? <UpgradeNoticeButton /> : undefined}
                     data-testid="chat-notice"
                   >
                     {conversation.notice}
@@ -3874,6 +3878,9 @@ export function ChatShell({
                             compact={compact}
                             onSelect={ttl => void conversation.setPromptCacheTtl(ttl)}
                           />
+                          {capabilities.models && !linkedWebChat && !chatSettingsLocked && (
+                            <LocalContextPicker modelId={conversation.session?.model ?? null} compact={compact} />
+                          )}
                         </>
                       )}
                     </TuneTray>

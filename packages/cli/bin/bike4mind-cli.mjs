@@ -265,7 +265,8 @@ const argv = await yargs(hideBin(process.argv))
             })
             .option('api-url', {
               type: 'string',
-              description: 'Bike4Mind API URL (overrides B4M_API_URL and the configured backend)',
+              description:
+                'Bike4Mind API URL (overrides the configured backend; B4M_API_URL takes precedence when set)',
             })
             .option('toolsets', {
               type: 'string',

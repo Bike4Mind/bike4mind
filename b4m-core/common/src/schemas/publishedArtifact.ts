@@ -664,6 +664,10 @@ export const PublishedArtifactSchema = z.object({
   /** Who Explore shows a listed page to. Absent reads as `members`. Cleared whenever the listing is. */
   exploreAudience: ExploreAudienceSchema.optional(),
 
+  /** Shown to the owning organization's members in Explore. Independent of `listedInExplore`; only true
+   *  while the page is a Team page. */
+  listedForTeam: z.boolean().prefault(false),
+
   /** The owner's standing permission for their own API keys to republish, restore and comment on this page
    *  without a browser confirmation. Honored only while the page is at the visibility it was granted at
    *  (see isAgentUpdatePermissionLive): a visibility change pauses it with no write, and returning to that

@@ -9,11 +9,13 @@ import {
 } from '@bike4mind/common';
 import { isUsableApiKey } from '../generationJobs/apiKey';
 import {
+  checkCallerSpend,
   findIdempotentReplay,
   holdJobCredits,
   persistAndEnqueueJob,
   resolveJobOwner,
 } from '../generationJobs/createJob';
+import { dailyLimitRefusal } from '../generationJobs/dailySpendCap';
 import {
   MAX_MUSIC_BYTES_PER_SECOND,
   MUSIC_JOB_MAX_WALL_CLOCK_MS,
@@ -106,11 +108,21 @@ export async function createMusicJob(
     };
   }
 
+  const capped = await dailyLimitRefusal(input.user, settings.enforceCredits, deps);
+  if (capped) return capped;
+  const requiredCredits = estimateMusicCostCredits(caps, request);
+  const refusedSpend = await checkCallerSpend({
+    enforceCredits: settings.enforceCredits,
+    user: input.user,
+    totalCredits: requiredCredits,
+    checkPaidSpend: input.checkPaidSpend,
+  });
+  if (refusedSpend) return refusedSpend;
   const held = await holdJobCredits(
     {
       enforceCredits: settings.enforceCredits,
       user: input.user,
-      requiredCredits: estimateMusicCostCredits(caps, request),
+      requiredCredits,
       featureLabel: 'music generation',
       apiKeyId: input.apiKeyId,
       apiKeyBillingOwnerType: input.apiKeyBillingOwnerType,

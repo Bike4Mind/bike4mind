@@ -33,6 +33,7 @@ const h = vi.hoisted(() => ({
   store: new Map<string, Record<string, unknown>>(),
   nextId: 0,
   context: undefined as unknown,
+  presetClients: {} as Record<string, { clientId: string }>,
   audits: [] as Array<{ action: string; outcome: string }>,
   auditMetadata: [] as Array<{ action: string; metadata: unknown }>,
   makeCapError: undefined as unknown as (cap: number) => Error,
@@ -85,6 +86,9 @@ vi.mock('@bike4mind/server-utils/mcpConnections/customMcpAccess', async importOr
     }),
   };
 });
+vi.mock('@bike4mind/server-utils/mcpConnections/oauth/presetClients', () => ({
+  presetClientFor: vi.fn(async (id: string) => h.presetClients[id]),
+}));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled: vi.fn(async () => true) }));
 vi.mock('sst', () => ({ Resource: {} }));
 vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({
@@ -280,6 +284,7 @@ beforeEach(() => {
   h.audits.length = 0;
   h.auditMetadata.length = 0;
   h.context = context();
+  h.presetClients = {};
   discover.mockImplementation(async (id: string) => {
     const doc = h.store.get(id)!;
     Object.assign(doc, {
@@ -468,13 +473,54 @@ describe('POST /api/mcp-connections', () => {
 
   it('refuses an unknown preset id and keeps the other policy gates on a preset', async () => {
     h.context = context({ policies: [CustomMcpPolicySchema.parse({})] });
-    const unknown = await createConnection({ presetId: 'hubspot' });
+    const unknown = await createConnection({ presetId: 'salesforce' });
     expect(unknown.status).toBe(400);
     expect(unknown.body).toMatchObject({ code: 'invalid_body' });
 
     h.context = context({ platformBlockedHosts: ['*.linear.app'], policies: [CustomMcpPolicySchema.parse({})] });
     expect((await createConnection({ presetId: 'linear' })).body).toMatchObject({ reason: 'platform_blocked_host' });
     expect(repo.createWithinUserCap).not.toHaveBeenCalled();
+  });
+
+  it('creates a custom OAuth connector without any saved preset client', async () => {
+    const result = await createConnection({ url: 'https://mcp.custom.example/mcp', auth: { kind: 'oauth' } });
+    expect(result.status).toBe(201);
+    expect(result.body).toMatchObject({ urlHost: 'mcp.custom.example', auth: { kind: 'oauth' } });
+    expect(h.store.size).toBe(1);
+    expect(([...h.store.values()][0] as unknown as Doc).presetId).toBeUndefined();
+  });
+
+  describe('an OAuth preset', () => {
+    const hubspot = { presetId: 'hubspot', url: 'https://mcp.hubspot.com', auth: { kind: 'oauth' } };
+    beforeEach(() => {
+      h.context = context({ policies: [CustomMcpPolicySchema.parse({})] });
+    });
+
+    it('is refused while the deployment has no client for it, before writing or probing', async () => {
+      h.presetClients = { asana: { clientId: 'fake-client-id' } };
+      const result = await createConnection(hubspot);
+      expect(result.status).toBe(400);
+      expect(result.body).toMatchObject({ code: 'preset_not_configured' });
+      expect(h.audits).toContainEqual({ action: 'connection_created', outcome: 'failure:preset_not_configured' });
+      expect(repo.createWithinUserCap).not.toHaveBeenCalled();
+      expect(discover).not.toHaveBeenCalled();
+    });
+
+    it('is created under presets_only once a client is saved, without naming the client', async () => {
+      h.presetClients = { hubspot: { clientId: 'fake-client-id' } };
+      const result = await createConnection(hubspot);
+      expect(result.status).toBe(201);
+      expect(result.body).toMatchObject({ presetId: 'hubspot', urlHost: 'mcp.hubspot.com', auth: { kind: 'oauth' } });
+      expect(result.raw).not.toContain('fake-client-id');
+    });
+
+    it('can still be removed after its client is gone', async () => {
+      h.presetClients = { hubspot: { clientId: 'fake-client-id' } };
+      const { id } = (await createConnection(hubspot)).body as { id: string };
+      h.presetClients = {};
+      expect((await call(routes.item, { method: 'DELETE', id })).status).toBeLessThan(300);
+      expect(h.store.size).toBe(0);
+    });
   });
 
   it('keeps a stored preset connection allowed on refresh under presets_only', async () => {

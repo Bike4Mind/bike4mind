@@ -17,6 +17,7 @@ import { consumePublishAction } from './publishRateLimit';
 import { restrictDuplicatePublications } from './restrictDuplicatePublications';
 import { assertPublicationPublicLink } from './organizationPolicy';
 import { organizationAudience } from './organizationAudience';
+import { teamListingAfterChange } from './teamListing';
 
 export type SettleSource =
   { kind: 'reply'; sessionId: string; messageId: string } | { kind: 'fabfile'; fabFileId: string };
@@ -115,6 +116,13 @@ export async function settlePublication(input: SettlePublicationInput) {
     };
   }
 
+  const teamListing = await teamListingAfterChange({
+    before: existing,
+    after: { tier, visibility },
+    ownerId,
+    actor: { id: ownerId, isAdmin: input.isAdmin },
+  });
+
   // Counted after every refusal above, so a rejected publish does not use up the allowance. The
   // write below failing or finding the row gone hands the action back, since nothing was published.
   const action = await consumePublishAction({ id: ownerId, isAdmin: input.isAdmin, createdAt: input.ownerCreatedAt });
@@ -135,6 +143,7 @@ export async function settlePublication(input: SettlePublicationInput) {
         // Same de-arm as PATCH /artifacts/[id]: both listings only count while open-public, so leaving
         // it clears the flags rather than letting a later public re-publish silently re-arm them.
         ...(visibility !== 'public' && { discoverable: false, ...UNLISTED_FROM_EXPLORE }),
+        ...teamListing,
         lastPublishedBy: ownerId,
         source,
         storageKeyPrefix: '',

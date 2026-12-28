@@ -15,6 +15,7 @@ export const CREDIT_OFFER_SURFACES = {
   outOfCreditsBanner: 'out_of_credits_banner',
   insufficientCreditsNotice: 'insufficient_credits_notice',
   affordableModelOffer: 'affordable_model_offer',
+  dailyLimitSwitch: 'daily_limit_switch',
 } as const satisfies Record<string, UpsellSurface>;
 
 export const CREDIT_OFFER_TRIGGERS = { low: 'low_balance', out: 'insufficient_credits' } as const;
@@ -79,6 +80,8 @@ interface CreditOfferActionsProps {
   moment: 'low' | 'out';
   /** Reports clicks as `upsell_click` under this surface. Omitted (e.g. a preview), nothing is sent. */
   surface?: UpsellSurface;
+  /** What raised the prompt, when it is not the credit balance `moment` implies. */
+  trigger?: string;
 }
 
 /** Which remediation the account gets; see CreditOfferActions for how it is decided. */
@@ -92,10 +95,10 @@ export type CreditOfferKind =
 export function CreditOfferActionsView({
   moment,
   surface,
+  trigger = CREDIT_OFFER_TRIGGERS[moment],
   account,
 }: CreditOfferActionsProps & { account: CreditOfferKind }) {
-  const trackClick = (plan: string) =>
-    surface ? () => trackUpsell('click', { surface, trigger: CREDIT_OFFER_TRIGGERS[moment], plan }) : undefined;
+  const trackClick = (plan: string) => (surface ? () => trackUpsell('click', { surface, trigger, plan }) : undefined);
 
   if (account.kind === 'org') {
     // Low is a heads-up, so its one action stays secondary; out of credits makes it the primary one.
@@ -124,7 +127,11 @@ export function CreditOfferActionsView({
  * Pro plan as the one primary action and a credit pack as the quieter alternative (subscribers
  * get only the pack); org members cannot self-purchase (see CreditsSection's canPurchaseCredits), so they get an Ask your admin action.
  */
-export function CreditOfferActions({ moment, surface }: CreditOfferActionsProps & { surface: UpsellSurface }) {
+export function CreditOfferActions({
+  moment,
+  surface,
+  trigger = CREDIT_OFFER_TRIGGERS[moment],
+}: CreditOfferActionsProps & { surface: UpsellSurface }) {
   const selectedAccount = useSelectedAccount(s => s.selectedAccount);
   const isOrgAccount = !!selectedAccount && !selectedAccount.personal;
   const subscriptions = useGetSubscriptions({ enabled: !isOrgAccount });
@@ -148,10 +155,10 @@ export function CreditOfferActions({ moment, surface }: CreditOfferActionsProps 
     if (account.kind === 'pending' || account.kind === 'org') return;
     trackUpsell('impression', {
       surface,
-      trigger: CREDIT_OFFER_TRIGGERS[moment],
+      trigger,
       plan: account.kind === 'unsubscribed' ? PRO_PLAN : CREDIT_PACK,
     });
-  }, [account.kind, surface, moment]);
+  }, [account.kind, surface, trigger]);
 
-  return <CreditOfferActionsView moment={moment} surface={surface} account={account} />;
+  return <CreditOfferActionsView moment={moment} surface={surface} trigger={trigger} account={account} />;
 }

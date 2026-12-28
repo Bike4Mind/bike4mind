@@ -1,9 +1,8 @@
 import CountBadge from './CountBadge';
-import { green } from '../../utils/themes/colors';
 
 interface AgentsCountBadgeProps {
   count: number;
-  /** Custom color for the badge (default: green[800]) */
+  /** Text and fill color (default: see CountBadge) */
   color?: string;
   /** Custom background color opacity (default: '26' for 15% opacity) */
   backgroundOpacity?: string;
@@ -27,7 +26,7 @@ interface AgentsCountBadgeProps {
 
 const AgentsCountBadge = ({
   count,
-  color = green[800],
+  color,
   backgroundOpacity = '26',
   fontSize = '13px',
   fontWeight = '500',

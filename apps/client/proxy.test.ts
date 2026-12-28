@@ -216,6 +216,21 @@ describe('proxy CSP header', () => {
     expect(frameSrc.split(/\s+/)).not.toContain('https://www.youtube.com');
   });
 
+  it('frame-src lists only the third-party hosts the app frames', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/dashboard'));
+    const csp = response.headers.get('Content-Security-Policy') ?? '';
+    const frameSrc = csp.match(/frame-src ([^;]*)/)?.[1] ?? '';
+    expect(frameSrc.split(/\s+/).filter(source => source.startsWith('https:'))).toEqual([
+      'https://challenges.cloudflare.com',
+      'https://accounts.google.com',
+      'https://js.stripe.com',
+      'https://hooks.stripe.com',
+      // react-google-drive-picker creates this frame, so no app code names the host.
+      'https://docs.google.com',
+      'https://www.youtube-nocookie.com',
+    ]);
+  });
+
   it('CSP header contains only known directives (no leaked source comments)', () => {
     // Guards against accidentally embedding // line comments inside the cspHeader
     // template literal — JS template literals do not strip // comments, so any
