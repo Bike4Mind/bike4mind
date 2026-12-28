@@ -7577,16 +7577,16 @@ export class ChatCompletionProcess {
         // Single stochastic settlement draw, shared by the quest meta, the
         // usage event, and the ledger deduction below so they can never
         // disagree about what was charged.
-        const chargeWaived =
-          !!summary.deliveredNothing &&
-          adminSettingsEnforceCredits &&
-          (await this.waiveEmptyTurn(logger, {
-            questId: quest.id,
-            model: currentModel.id,
-            costUsd: estimatedCost,
-            stopCause: summary.stop?.cause,
-          }));
-        const textCreditsUsed = chargeWaived ? 0 : usdToCreditsStochastic(chargedCost);
+        const waivedShare =
+          summary.deliveredNothing && adminSettingsEnforceCredits
+            ? await this.waiveEmptyTurn(logger, {
+                questId: quest.id,
+                model: currentModel.id,
+                costUsd: estimatedCost,
+                stopCause: summary.stop?.cause,
+              })
+            : 0;
+        const textCreditsUsed = usdToCreditsStochastic(chargedCost * (1 - waivedShare));
         unrecordedShadowUsage = undefined;
         await recordShadowTokenUsage(
           this.user,
@@ -7924,7 +7924,7 @@ export class ChatCompletionProcess {
               );
             }
 
-            if (!chargeWaived) {
+            if (waivedShare < 1) {
               await payer.recordTextUsage(
                 {
                   credits: textCreditsUsed,
@@ -8764,8 +8764,8 @@ export class ChatCompletionProcess {
     status: 'ok' | 'error' = 'ok',
     toolCredits = 0,
     requestMeta?: IUsageEventRequestMeta,
-    /** Decides, from the usages' total cost, whether they are recorded but not charged. */
-    waiveCharge?: (costUsd: number) => Promise<boolean>
+    /** Decides, from the usages' total cost, what share of it (0 to 1) is recorded but not charged. */
+    waiveCharge?: (costUsd: number) => Promise<number>
   ): Promise<void> {
     const payer = this.reservedPayer;
     if (!payer) throw new Error(`No credit reservation to settle for quest ${quest.id}`);
@@ -8774,7 +8774,7 @@ export class ChatCompletionProcess {
     const basis = this.reservationBasis;
     this.reservedCredits = 0;
     this.reservationBasis = null;
-    const priced = usages.map(usage => {
+    const costed = usages.map(usage => {
       const costOn = (pricedModel: ModelInfo): number =>
         getTextModelCost(
           pricedModel,
@@ -8788,12 +8788,13 @@ export class ChatCompletionProcess {
         );
       const costUsd = costOn(usage.modelInfo);
       const ledgerModelInfo = usage.ledgerModelInfo ?? this.ledgerModel(usage.modelInfo);
-      const chargedUsd = costOn(ledgerModelInfo);
-      return { ...usage, ledgerModelInfo, costUsd, credits: usdToCreditsStochastic(chargedUsd) };
+      return { ...usage, ledgerModelInfo, costUsd, chargedUsd: costOn(ledgerModelInfo) };
     });
-    if (await waiveCharge?.(priced.reduce((sum, usage) => sum + usage.costUsd, 0))) {
-      for (const usage of priced) usage.credits = 0;
-    }
+    const waivedShare = (await waiveCharge?.(costed.reduce((sum, usage) => sum + usage.costUsd, 0))) ?? 0;
+    const priced = costed.map(({ chargedUsd, ...usage }) => ({
+      ...usage,
+      credits: usdToCreditsStochastic(chargedUsd * (1 - waivedShare)),
+    }));
     const textCredits = priced.reduce((sum, usage) => sum + usage.credits, 0);
     const totalCredits = textCredits + toolCredits;
     const { delta, writtenOffCredits } = this.holderSettlement(
@@ -9027,24 +9028,28 @@ export class ChatCompletionProcess {
   }
 
   /**
-   * Whether a turn that delivered nothing goes uncharged (see claimEmptyTurnWaiver for the limits).
+   * The share of a turn that delivered nothing that goes uncharged (see claimEmptyTurnWaiver for the limits).
    * A platform-paid turn debits the user nothing and must keep recording its cost, so it never is.
    */
   private async waiveEmptyTurn(
     logger: Logger,
     turn: { questId: string; model: string; costUsd: number; stopCause: TurnStopCause | undefined }
-  ): Promise<boolean> {
-    if (!this.reservedPayer || this.reservedPayer.kind === 'platform') return false;
+  ): Promise<number> {
+    if (!this.reservedPayer || this.reservedPayer.kind === 'platform') return 0;
     const { keys, resolved } = await this.resolveEntitlementKeys();
-    const waived = await claimEmptyTurnWaiver(
+    const waivedShare = await claimEmptyTurnWaiver(
       { user: this.user, hasPaidPlan: resolved && keys.includes(PAID_PLAN_ENTITLEMENT_KEY), costUsd: turn.costUsd },
       { cache: this.db.caches, logger }
     );
-    logger.warn(waived ? '[UNCHARGED_TURN] Empty turn not charged' : '[EMPTY_TURN_CHARGED] Empty turn charged', {
-      ...turn,
-      userId: this.user.id,
-    });
-    return waived;
+    logger.warn(
+      waivedShare === 1 ? '[UNCHARGED_TURN] Empty turn not charged' : '[EMPTY_TURN_CHARGED] Empty turn charged',
+      {
+        ...turn,
+        waivedShare,
+        userId: this.user.id,
+      }
+    );
+    return waivedShare;
   }
 
   /**

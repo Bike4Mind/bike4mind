@@ -6328,12 +6328,20 @@ describe('ChatCompletionProcess', () => {
       };
 
       const allowance = (success: boolean) => {
-        const tryAdd = vi.fn().mockResolvedValue({ success, count: 1, expiresAt: new Date() });
+        const count = success ? 1 : Number.MAX_SAFE_INTEGER;
+        const tryAdd = vi.fn().mockResolvedValue({ success, count, expiresAt: new Date() });
         mockDb.caches = { tryAddWithinLimitFixedWindow: tryAdd };
         return tryAdd;
       };
       beforeEach(() => {
         allowance(true);
+        // Past its first week, so one of these turns fits the daily allowance.
+        const user = service['user'] as { createdAt?: Date };
+        const { createdAt } = user;
+        user.createdAt = new Date('2020-01-01');
+        return () => {
+          user.createdAt = createdAt;
+        };
       });
 
       const waived: [string, (cb: Chunk) => Promise<void>][] = [
@@ -6396,12 +6404,8 @@ describe('ChatCompletionProcess', () => {
         { plan: 'no paid plan', keys: [], limit: EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS },
       ])('claims from the allowance of an established account with $plan', async ({ keys, limit }) => {
         const tryAdd = allowance(true);
-        const user = service['user'] as { createdAt?: Date };
-        const { createdAt } = user;
-        user.createdAt = new Date('2020-01-01');
         const entitlements = vi.spyOn(service, 'resolveEntitlementKeys').mockResolvedValue({ keys, resolved: true });
         onTestFinished(() => {
-          user.createdAt = createdAt;
           entitlements.mockRestore();
         });
         await run(async cb => cb([], { inputTokens: 50_000, outputTokens: 5, stopReason: 'end_turn' }));
@@ -6508,6 +6512,25 @@ describe('ChatCompletionProcess', () => {
         const { net } = await run(async cb => cb([], { inputTokens: 50_000, outputTokens: 0, stopReason: 'aborted' }));
 
         expect(net).toBeLessThan(0);
+      });
+
+      it.each(overAllowance)('charges only what the allowance has no room for: %s', async (_label, stream) => {
+        const room = 40;
+        const tryAdd = allowance(true);
+        tryAdd.mockImplementationOnce(async (_key, _amount, limit: number) => ({
+          success: false,
+          count: limit - room,
+          expiresAt: new Date(),
+        }));
+        const { net, usageEventsRecord, finalQuest } = await run(stream);
+
+        const [event] = usageEventsRecord.mock.calls[0];
+        const wholeCost = event.costUsd * CREDITS_PER_USD_COST;
+        expect(wholeCost).toBeGreaterThan(room);
+        expect(Math.abs(-net - (wholeCost - room))).toBeLessThanOrEqual(1);
+        expect(event.creditsCharged).toBe(-net);
+        expect(finalQuest.creditsUsed).toBe(-net);
+        expect(mockDb.creditTransactions.createTransaction).toHaveBeenCalledTimes(1);
       });
 
       it('claims the model cost of the turn from the allowance', async () => {
@@ -8677,7 +8700,7 @@ describe('ChatCompletionProcess', () => {
           await service.process({ body: personalBody(), logger: mockLogger });
 
           expect(state.balance).toBeLessThan(BALANCE);
-          expect(tryAdd).toHaveBeenCalledTimes(1);
+          expect(tryAdd.mock.calls.filter(([key]) => key === 'empty-turn-waiver:user1')).toHaveLength(1);
         });
       });
       // Far past any hold: the cost of a long tool run the hold was never priced for.
