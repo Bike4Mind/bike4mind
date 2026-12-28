@@ -7,7 +7,9 @@ import type { ExploreItem, ExploreRail, ExploreResponse } from '@bike4mind/commo
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { ExploreSearch } from './exploreSearch';
 
-const h = vi.hoisted(() => ({ useExplorePages: vi.fn() }));
+const h = vi.hoisted(() => ({ useExplorePages: vi.fn(), logEvent: vi.fn() }));
+
+vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: h.logEvent }) }));
 
 vi.mock('@client/app/hooks/data/explore', () => ({
   useExplorePages: h.useExplorePages,

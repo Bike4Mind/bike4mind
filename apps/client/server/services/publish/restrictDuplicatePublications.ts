@@ -1,3 +1,4 @@
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import type { Types } from 'mongoose';
 import {
   PERSONAL_PUBLICATION_FILTER,
@@ -52,7 +53,7 @@ export async function restrictDuplicatePublications(keep: DuplicateKeeper, logge
     deletedAt: null,
     visibility: { $in: moreOpen },
   })
-    .select('_id publicId tier scopeId slug source visibility')
+    .select('_id publicId tier scopeId slug source visibility listedInExplore')
     .lean<
       Array<{
         _id: Types.ObjectId;
@@ -62,6 +63,7 @@ export async function restrictDuplicatePublications(keep: DuplicateKeeper, logge
         slug: string;
         source: { kind: PublishSourceKind };
         visibility: PublishVisibility;
+        listedInExplore?: boolean;
       }>
     >();
   if (siblings.length === 0) return 0;
@@ -73,6 +75,14 @@ export async function restrictDuplicatePublications(keep: DuplicateKeeper, logge
   // Awaited, not fire-and-forget: a Lambda can freeze before a dangling promise sends.
   for (const sibling of siblings) {
     if (sibling.visibility === 'public') await invalidatePublishCdn(toCacheTarget(sibling), logger);
+    if (sibling.listedInExplore) {
+      await recordExploreListingChange({
+        publicId: sibling.publicId,
+        change: 'removed',
+        reason: 'not_public',
+        userId: keep.ownerId,
+      });
+    }
   }
   logger?.info(`[PUBLISH] restricted ${siblings.length} duplicate publication(s) of ${keep.source.kind}`);
   return siblings.length;

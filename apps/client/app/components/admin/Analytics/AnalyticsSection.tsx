@@ -12,6 +12,8 @@ type AnalyticsSectionProps = {
   action?: ReactNode;
   loading: boolean;
   error: boolean;
+  /** Replaces "Could not load <title>." when lowercasing the title would misspell a name. */
+  errorMessage?: string;
   onRetry: () => void;
   empty: boolean;
   onShowDefaultRange?: () => void;
@@ -31,6 +33,7 @@ export function AnalyticsSection({
   action,
   loading,
   error,
+  errorMessage = `Could not load ${title.toLowerCase()}.`,
   onRetry,
   empty,
   onShowDefaultRange,
@@ -48,7 +51,7 @@ export function AnalyticsSection({
       <Skeleton variant="rectangular" height={240} data-testid={`${testId}-skeleton`} sx={{ borderRadius: 'md' }} />
     );
   } else if (error) {
-    body = <ErrorState message={`Could not load ${title.toLowerCase()}.`} onRetry={onRetry} />;
+    body = <ErrorState message={errorMessage} onRetry={onRetry} />;
   } else if (empty) {
     body = (
       <EmptyState
