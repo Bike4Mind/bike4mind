@@ -7,17 +7,12 @@ import type { BobCookiesApi } from '@shared/bob';
 import type { CookieImportState } from '@shared/browserCookies';
 import { BobSignedInSites, bobCookieJar } from './BobSignedInSites';
 
-const platform = vi.hoisted(() => ({ mac: true, signedInReadsEnabled: true }));
+const platform = vi.hoisted(() => ({ mac: true }));
 vi.mock('../platform', () => ({
   get isMac() {
     return platform.mac;
   },
   isWindows: false,
-}));
-vi.mock('@shared/signedInReads', () => ({
-  get SIGNED_IN_READS_ENABLED() {
-    return platform.signedInReadsEnabled;
-  },
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -42,7 +37,6 @@ afterEach(() => {
   root = null;
   host = null;
   platform.mac = true;
-  platform.signedInReadsEnabled = true;
 });
 
 async function mount(node: React.ReactNode) {
@@ -133,14 +127,6 @@ describe('BobSignedInSites', () => {
 
   it('shows nothing off macOS and never asks main', async () => {
     platform.mac = false;
-    const cookies = fakeCookies();
-    await mount(<BobSignedInSites cookies={cookies} />);
-    expect(byTestId('bob-signed-in')).toBeNull();
-    expect(cookies.state).not.toHaveBeenCalled();
-  });
-
-  it('does not render or fetch cookie state while signed-in reads are disabled', async () => {
-    platform.signedInReadsEnabled = false;
     const cookies = fakeCookies();
     await mount(<BobSignedInSites cookies={cookies} />);
     expect(byTestId('bob-signed-in')).toBeNull();

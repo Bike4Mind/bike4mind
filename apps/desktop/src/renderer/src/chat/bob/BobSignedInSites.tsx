@@ -3,7 +3,6 @@ import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import type { BobCookiesApi, BobFailure, BobResult } from '@shared/bob';
 import type { CookieImportState } from '@shared/browserCookies';
-import { SIGNED_IN_READS_ENABLED } from '@shared/signedInReads';
 import {
   CookieImportDialog,
   ManageSitesDialog,
@@ -57,7 +56,7 @@ export function bobCookieJar(cookies: BobCookiesApi, onState: (state: CookieImpo
 
 /** The start screen's way into Bob's signed-in jar. macOS only: Chrome's cookies are read through its Keychain. */
 export function BobSignedInSites({ cookies, onChange }: { cookies: BobCookiesApi; onChange?: () => void }) {
-  return isMac && SIGNED_IN_READS_ENABLED ? <SignedInSites cookies={cookies} onChange={onChange} /> : null;
+  return isMac ? <SignedInSites cookies={cookies} onChange={onChange} /> : null;
 }
 
 function SignedInSites({ cookies, onChange }: { cookies: BobCookiesApi; onChange?: () => void }) {

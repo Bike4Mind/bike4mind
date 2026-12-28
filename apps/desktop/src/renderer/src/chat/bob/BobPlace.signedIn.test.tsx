@@ -14,7 +14,6 @@ vi.mock('../platform', () => ({
   },
   isWindows: false,
 }));
-vi.mock('@shared/signedInReads', () => ({ SIGNED_IN_READS_ENABLED: true }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -122,6 +121,7 @@ describe('the Read signed in switch', () => {
     expect(byTestId('bob-capturing')?.textContent).toBe('Capturing pages...');
     await act(async () => finish({ ok: false, kind: 'refused', error: 'You did not allow it.' }));
     expect(byTestId('bob-capturing')).toBeNull();
+    expect(byTestId('bob-start')?.textContent).toContain('You did not allow it.');
   });
 
   it('starts the same read as today when left off', async () => {

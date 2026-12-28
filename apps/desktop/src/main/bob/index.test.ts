@@ -15,7 +15,6 @@ const electron = vi.hoisted(() => ({
   showMessageBox: vi.fn(async (_options: unknown) => ({ response: 0 })),
 }));
 const bob = vi.hoisted(() => ({
-  enabled: false,
   startRun: vi.fn(async (_request: unknown) => undefined),
   startCapture: vi.fn(),
   capture: vi.fn(),
@@ -27,11 +26,6 @@ vi.mock('electron', () => ({
   ipcMain: { handle: electron.handle },
   session: { fromPartition: electron.fromPartition },
 }));
-vi.mock('@shared/signedInReads', () => ({
-  get SIGNED_IN_READS_ENABLED() {
-    return bob.enabled;
-  },
-}));
 vi.mock('../auth', () => ({ onAuthStateChanged: vi.fn() }));
 vi.mock('../account/billingPayer', () => ({ currentBillingPayer: vi.fn(async () => ({ organization_id: 'org1' })) }));
 vi.mock('../chat/browser/cookies/chromeCookieSource', () => ({ listChromeProfiles: vi.fn(async () => []) }));
@@ -41,6 +35,7 @@ vi.mock('./BobApiClient', async importOriginal => ({
   BobApiClient: class {
     startRun = bob.startRun;
     startCapture = bob.startCapture;
+    requireSignedInReads = async () => undefined;
   },
 }));
 vi.mock('./BobSignedInCapture', () => ({
@@ -67,17 +62,26 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  bob.enabled = false;
   vi.restoreAllMocks();
 });
 
-it('registers ordinary Bob IPC and leaves the disabled cookie partition unopened through quit', async () => {
+it('registers the cookie IPC with the rest and leaves an unused cookie partition unopened through quit', async () => {
   const auth = { getState: () => signedOut } as AuthService;
   const bob = registerBob(auth);
   const channels = electron.handle.mock.calls.map(([channel]) => channel);
 
   expect(channels).toContain(IPC_CHANNELS.bobStart);
-  expect(channels.filter(channel => channel.startsWith('bob:cookies-'))).toEqual([]);
+  expect(channels).toEqual(
+    expect.arrayContaining([
+      IPC_CHANNELS.bobCookiesState,
+      IPC_CHANNELS.bobCookiesProfiles,
+      IPC_CHANNELS.bobCookiesHosts,
+      IPC_CHANNELS.bobCookiesImport,
+      IPC_CHANNELS.bobCookiesForget,
+      IPC_CHANNELS.bobCookiesClear,
+      IPC_CHANNELS.bobCookiesUsesImported,
+    ])
+  );
   await bob.clearCookiesOnQuit();
   expect(electron.fromPartition).not.toHaveBeenCalled();
 });
@@ -86,7 +90,6 @@ describe('the signed-in start consent wiring', () => {
   type StartHandler = (event: { sender: object }, raw: unknown) => Promise<{ ok: boolean; kind?: string }>;
 
   function wire(evaluate: PermissionRuleSet['evaluate'] = () => undefined as never) {
-    bob.enabled = true;
     vi.spyOn(CookieImporter.prototype, 'usesImportedCookies').mockReturnValue(true);
     const rulesFor = vi.fn(async () => ({ evaluate }) as unknown as PermissionRuleSet);
     const rememberAllows = vi.fn(async (_rules: readonly string[]) => undefined);
@@ -138,15 +141,5 @@ describe('the signed-in start consent wiring', () => {
     );
     expect(await start()).toMatchObject({ ok: true });
     expect(electron.showMessageBox).not.toHaveBeenCalled();
-  });
-
-  it('refuses a signed-in start while the feature is off', async () => {
-    const auth = { getState: () => signedOut, getSessionBoundApiClient: () => ({}) } as unknown as AuthService;
-    registerBob(auth);
-    const call = electron.handle.mock.calls.find(([channel]) => channel === IPC_CHANNELS.bobStart);
-    const start = call?.[1] as StartHandler;
-    expect(await start({ sender: {} }, { url: 'mail.example.com', signedIn: true })).toMatchObject({ ok: false });
-    expect(electron.showMessageBox).not.toHaveBeenCalled();
-    expect(bob.capture).not.toHaveBeenCalled();
   });
 });

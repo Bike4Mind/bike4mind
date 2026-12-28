@@ -4,7 +4,6 @@ import { app, BrowserWindow, dialog, ipcMain, type WebContents } from 'electron'
 import type { AuthState } from '@shared/auth';
 import type { BobComparisonChangedEvent, BobRunChangedEvent } from '@shared/bob';
 import { IPC_CHANNELS } from '@shared/ipc';
-import { SIGNED_IN_READS_ENABLED } from '@shared/signedInReads';
 import { currentBillingPayer } from '../account/billingPayer';
 import { onAuthStateChanged, type AuthService } from '../auth';
 import { createCookieJar } from '../chat/browser/hardenedSession';
@@ -91,20 +90,15 @@ export function registerBob(
         isCurrent: () => auth.getSessionBoundApiClient() === session,
       };
     },
-    ...(SIGNED_IN_READS_ENABLED
-      ? {
-          signedIn: {
-            capture: (url: string) => new BobSignedInCapture().capture(url),
-            consent: new BobSignedInConsent({
-              rules: async () =>
-                (await options.permissions?.()?.rulesFor({ project: null, workingDirectory: null })) ?? null,
-              remember: async rules => {
-                await options.permissions?.()?.rememberAllows(rules);
-              },
-            }),
-          },
-        }
-      : {}),
+    signedIn: {
+      capture: url => new BobSignedInCapture().capture(url),
+      consent: new BobSignedInConsent({
+        rules: async () => (await options.permissions?.()?.rulesFor({ project: null, workingDirectory: null })) ?? null,
+        remember: async rules => {
+          await options.permissions?.()?.rememberAllows(rules);
+        },
+      }),
+    },
   });
 
   let scope = bobScopeKeyOf(auth.getState());
@@ -145,15 +139,12 @@ export function registerBob(
   ipcMain.handle(IPC_CHANNELS.bobHistory, (_event, raw: unknown) => service.history(raw));
   ipcMain.handle(IPC_CHANNELS.bobUpdateRun, (_event, raw: unknown) => service.updateRun(raw));
   ipcMain.handle(IPC_CHANNELS.bobDeleteRun, (_event, raw: unknown) => service.deleteRun(raw));
-  // Keep the cookie IPC unavailable while the signed-in feature is disabled.
-  if (SIGNED_IN_READS_ENABLED) {
-    ipcMain.handle(IPC_CHANNELS.bobCookiesState, () => cookies.state());
-    ipcMain.handle(IPC_CHANNELS.bobCookiesProfiles, () => cookies.profiles());
-    ipcMain.handle(IPC_CHANNELS.bobCookiesHosts, (_event, raw: unknown) => cookies.hosts(raw));
-    ipcMain.handle(IPC_CHANNELS.bobCookiesImport, (_event, raw: unknown) => cookies.importSites(raw));
-    ipcMain.handle(IPC_CHANNELS.bobCookiesForget, (_event, raw: unknown) => cookies.forget(raw));
-    ipcMain.handle(IPC_CHANNELS.bobCookiesClear, () => cookies.clear());
-    ipcMain.handle(IPC_CHANNELS.bobCookiesUsesImported, (_event, raw: unknown) => cookies.usesImportedCookies(raw));
-  }
+  ipcMain.handle(IPC_CHANNELS.bobCookiesState, () => cookies.state());
+  ipcMain.handle(IPC_CHANNELS.bobCookiesProfiles, () => cookies.profiles());
+  ipcMain.handle(IPC_CHANNELS.bobCookiesHosts, (_event, raw: unknown) => cookies.hosts(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCookiesImport, (_event, raw: unknown) => cookies.importSites(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCookiesForget, (_event, raw: unknown) => cookies.forget(raw));
+  ipcMain.handle(IPC_CHANNELS.bobCookiesClear, () => cookies.clear());
+  ipcMain.handle(IPC_CHANNELS.bobCookiesUsesImported, (_event, raw: unknown) => cookies.usesImportedCookies(raw));
   return service;
 }

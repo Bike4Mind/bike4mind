@@ -28,7 +28,6 @@ import { BobPanels } from './BobPanels';
 import { BobReaders } from './BobReaders';
 import { BobSignedInSites } from './BobSignedInSites';
 import { isMac } from '../platform';
-import { SIGNED_IN_READS_ENABLED } from '@shared/signedInReads';
 import {
   BOB_PACKS,
   DEFAULT_PACK_ID,
@@ -190,10 +189,9 @@ const COVERAGE_PAUSE_MS = 400;
 /** Whether Bob's imported cookies cover this site; always false off macOS, where nothing is imported. */
 function useSignedInCoverage(api: BobApi, site: string, jarVersion: number): boolean {
   const [covered, setCovered] = useState<{ site: string; signedIn: boolean } | null>(null);
-  const enabled = isMac && SIGNED_IN_READS_ENABLED;
   useEffect(() => {
     setCovered(null);
-    if (!enabled || !looksLikeSite(site)) return;
+    if (!isMac || !looksLikeSite(site)) return;
     let live = true;
     const timer = setTimeout(() => {
       api.cookies.usesImportedCookies({ url: site }).then(
@@ -207,8 +205,8 @@ function useSignedInCoverage(api: BobApi, site: string, jarVersion: number): boo
       live = false;
       clearTimeout(timer);
     };
-  }, [api, site, jarVersion, enabled]);
-  return enabled && covered?.site === site && covered.signedIn;
+  }, [api, site, jarVersion]);
+  return isMac && covered?.site === site && covered.signedIn;
 }
 
 const looksLikeSite = (value: string) => /\S\.\S/.test(value);
