@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { ExploreItem, ExploreOpenSource, ExploreTab } from '@bike4mind/common';
 import { ExploreEvents } from '@bike4mind/common';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
+import { useExploreVisitor } from './exploreVisitor';
 
 /** Coming back to a tab hidden for this long is a new visit. */
 export const NEW_VISIT_AFTER_MS = 30 * 60 * 1000;
@@ -16,9 +17,19 @@ type ExploreTrackingInput = {
   resultCount: number | null;
 };
 
-/** Records how a signed-in person uses Explore. Their own pages are left out of Quick look and page opens. */
+/**
+ * Records how a signed-in person uses Explore. Their own pages are left out of Quick look and page opens.
+ * A signed-out visitor sends nothing: the events route needs a session.
+ */
 export function useExploreTracking({ tab, query, resultCount }: ExploreTrackingInput) {
-  const { mutate: logEvent } = useLogEvent();
+  const { mutate } = useLogEvent();
+  const isSignedOut = useExploreVisitor() !== null;
+  const logEvent = useCallback(
+    (event: Parameters<typeof mutate>[0]) => {
+      if (!isSignedOut) mutate(event);
+    },
+    [mutate, isSignedOut]
+  );
 
   const tabRef = useRef(tab);
   useEffect(() => {

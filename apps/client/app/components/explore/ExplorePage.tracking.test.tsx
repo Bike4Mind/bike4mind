@@ -13,13 +13,21 @@ vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutat
 vi.mock('@client/app/hooks/data/explore', () => ({
   useExplorePages: h.useExplorePages,
   useToggleReaction: () => ({ mutate: vi.fn() }),
+  isExploreClosedError: () => false,
+  useShowMyPagesToEveryone: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+vi.mock('@client/app/hooks/data/settings', () => ({
+  usePublicConfig: () => ({ data: { allowOpenRegistration: true }, isPending: false }),
 }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
   useNavigate: () => vi.fn(),
+  useRouterState: () => '/explore',
+  createLink: (component: unknown) => component,
 }));
 
 import { ExplorePage } from './ExplorePage';
+import { ExploreVisitorProvider } from './exploreVisitor';
 import { NEW_VISIT_AFTER_MS } from './useExploreTracking';
 
 const theme = extendTheme({ ...getThemeConfig() });
@@ -159,5 +167,17 @@ describe('Explore usage tracking', () => {
     rerender(page({}));
     rerender(page({ q: 'secret plans' }));
     expect(logged(ExploreEvents.EXPLORE_SEARCHED)).toHaveLength(2);
+  });
+
+  it('sends nothing for a signed-out visitor', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    mockResults([item('a')]);
+    render(<ExploreVisitorProvider>{page({ tab: 'new', q: 'plans' })}</ExploreVisitorProvider>);
+    fireEvent.click(screen.getByTestId('explore-card'));
+    fireEvent.click(screen.getByTestId('explore-quicklook-open-btn'));
+    setVisibility('hidden');
+    vi.setSystemTime(Date.now() + NEW_VISIT_AFTER_MS);
+    setVisibility('visible');
+    expect(h.logEvent).not.toHaveBeenCalled();
   });
 });
