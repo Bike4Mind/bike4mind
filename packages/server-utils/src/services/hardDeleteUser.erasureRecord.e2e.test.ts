@@ -1,7 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AsyncResource } from 'node:async_hooks';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import {
+  ActivityCounterFence,
   ErasureRecordModel,
   AccountDeletionNoticeModel,
   accountDeletionNoticeRepository,
@@ -23,6 +25,7 @@ import { logEvent } from '../utils/analyticsLog';
 import { FeedbackStatus, UserApiKeyEvents } from '@bike4mind/common';
 import { withTransaction, UserActivityCounter } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
+import { claimAccountFilePurgeLease } from '../users/accountFilePurgeLease';
 import { deletePersonaAccount } from '../personas/personaAccounts';
 import { admitActivityReportSubjects } from './activityInsightsReportAdmission';
 import { DELETED_USER_ID, DELETED_USER_EMAIL, DELETED_USER_NAME } from '../dataSubject/placeholder';
@@ -66,8 +69,10 @@ afterAll(async () => {
   await mongoose.disconnect();
   await database?.stop();
 });
+afterEach(() => vi.restoreAllMocks());
 beforeEach(async () => {
   await User.collection.deleteMany({});
+  await ActivityCounterFence.collection.deleteMany({});
   await CounterLog.collection.deleteMany({});
   await UserActivityCounter.collection.deleteMany({});
   await OrgAdminNotificationPrefModel.collection.deleteMany({});
@@ -130,6 +135,9 @@ beforeEach(async () => {
   });
 });
 
+// Bound before any transaction starts, so work run through it does not join an ambient one.
+const outsideTransaction = AsyncResource.bind(<T>(work: () => Promise<T>) => work());
+
 const erase = (recordInTransaction?: () => Promise<void>) =>
   hardDeleteUser(id, { deletedBy: id, initiatedBy: 'self', logger, recordInTransaction }, users => users.delete(id));
 
@@ -146,67 +154,125 @@ describe('hardDeleteUser erasure record transaction', () => {
     ).rejects.toThrow('outer operation rolled back');
     expect(await CounterLog.countDocuments()).toBe(0);
     expect(await UserActivityCounter.countDocuments()).toBe(0);
-    expect(await User.collection.findOne({ _id: userId })).not.toHaveProperty('activityCounterWriteFence');
+    expect(await ActivityCounterFence.countDocuments()).toBe(0);
   });
 
   it('serializes concurrent analytics and preserves every successful event', async () => {
     await Promise.all(Array.from({ length: 6 }, () => logEvent(analyticsEvent())));
     expect(await CounterLog.countDocuments({ userId: id })).toBe(6);
     expect(await UserActivityCounter.findOne({ userId: id }).lean()).toMatchObject({ count: 6 });
-    expect(await User.collection.findOne({ _id: userId })).toMatchObject({ activityCounterWriteFence: 6 });
-    expect(await User.findById(userId).lean()).not.toHaveProperty('activityCounterWriteFence');
+    expect(await ActivityCounterFence.findById(userId).lean()).toMatchObject({ sequence: 6 });
+    expect(await User.collection.findOne({ _id: userId })).not.toHaveProperty('activityCounterWriteFence');
     await erase();
     expect(await CounterLog.countDocuments({ userId: DELETED_USER_ID })).toBe(6);
   });
 
-  it('makes deletion retry behind a held real counter writer, then anonymizes the committed counter', async () => {
-    let release = () => {};
-    const held = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    let inserted = false;
-    let deleteConflicted = false;
+  /** Holds the first event's transaction open once its counter row is written. */
+  function holdFirstEvent() {
     const insertOne = CounterLog.collection.insertOne.bind(CounterLog.collection);
-    const insert = vi.spyOn(CounterLog.collection, 'insertOne').mockImplementationOnce(async (...args) => {
+    const inserted = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    vi.spyOn(CounterLog.collection, 'insertOne').mockImplementationOnce(async (...args) => {
       const result = await insertOne(...args);
-      inserted = true;
-      await held;
+      inserted.resolve();
+      await gate.promise;
       return result;
     });
-    const deleteOne = User.collection.deleteOne.bind(User.collection);
-    const deletion = vi.spyOn(User.collection, 'deleteOne').mockImplementation(async (...args) => {
+    return { inserted: inserted.promise, release: gate.resolve };
+  }
+
+  it('makes deletion retry behind a held real counter writer, then anonymizes the committed counter', async () => {
+    const hold = holdFirstEvent();
+    let deletionConflicted = false;
+    const updateOne = ActivityCounterFence.collection.updateOne.bind(ActivityCounterFence.collection);
+    vi.spyOn(ActivityCounterFence.collection, 'updateOne').mockImplementation(async (...args) => {
       try {
-        return await deleteOne(...args);
+        return await updateOne(...args);
       } catch (error) {
         if (typeof error === 'object' && error !== null && 'code' in error && error.code === 112)
-          deleteConflicted = true;
+          deletionConflicted = true;
         throw error;
       }
     });
-    const writer = (async () => {
-      try {
-        await logEvent(analyticsEvent());
-        return { ok: true };
-      } catch (error) {
-        return { ok: false, error };
-      }
-    })();
+    const writer = logEvent(analyticsEvent());
     let removing: ReturnType<typeof erase> | undefined;
     try {
-      await vi.waitFor(() => expect(inserted).toBe(true), { timeout: 5000 });
+      await Promise.race([hold.inserted, writer]);
       removing = erase();
-      await vi.waitFor(() => expect(deleteConflicted).toBe(true), { timeout: 5000 });
-      release();
-      expect(await writer).toEqual({ ok: true });
+      await vi.waitFor(() => expect(deletionConflicted).toBe(true), { timeout: 5000 });
+      hold.release();
+      await writer;
       await removing;
       expect(await User.exists({ _id: userId })).toBeNull();
       expect(await CounterLog.countDocuments({ userId: id })).toBe(0);
       expect(await CounterLog.countDocuments({ userId: DELETED_USER_ID })).toBe(1);
+      expect(await ActivityCounterFence.countDocuments()).toBe(0);
     } finally {
-      release();
+      hold.release();
       await Promise.allSettled([writer, ...(removing ? [removing] : [])]);
-      insert.mockRestore();
-      deletion.mockRestore();
+    }
+  });
+
+  it.each([
+    ['an earlier event left a fence', true],
+    ['the account never had a fence', false],
+  ])('refuses an event whose transaction still sees the account after deletion: %s', async (_case, earlierEvent) => {
+    if (earlierEvent) await logEvent(analyticsEvent());
+    let attempts = 0;
+    await expect(
+      withTransaction(async session => {
+        attempts += 1;
+        const visible = await User.exists({ _id: userId }).session(session);
+        // The deletion runs outside this transaction, which keeps its earlier snapshot of the account.
+        if (attempts === 1) {
+          expect(visible).not.toBeNull();
+          await outsideTransaction(() => erase());
+        }
+        await logEvent(analyticsEvent(), { session });
+      })
+    ).rejects.toThrow('User is unavailable for analytics');
+    expect(attempts).toBe(2);
+    expect(await CounterLog.countDocuments({ userId: id })).toBe(0);
+    expect(await UserActivityCounter.countDocuments({ userId: id })).toBe(earlierEvent ? 1 : 0);
+    expect(await ActivityCounterFence.countDocuments()).toBe(0);
+  });
+
+  it.each(['deletion.purgeStartedAt', 'accountFilePurge.startedAt'])(
+    'refuses an event and writes nothing once %s is set',
+    async marker => {
+      await User.collection.updateOne({ _id: userId }, { $set: { [marker]: new Date() } });
+      await expect(logEvent(analyticsEvent())).rejects.toThrow('User is unavailable for analytics');
+      expect(await CounterLog.countDocuments({ userId: id })).toBe(0);
+      expect(await UserActivityCounter.countDocuments({ userId: id })).toBe(0);
+      expect(await ActivityCounterFence.countDocuments()).toBe(0);
+    }
+  );
+
+  it('starts a file purge only after a held counter writer commits, then refuses later events', async () => {
+    const hold = holdFirstEvent();
+    const writer = logEvent(analyticsEvent());
+    let claiming: ReturnType<typeof claimAccountFilePurgeLease> | undefined;
+    try {
+      await Promise.race([hold.inserted, writer]);
+      let claimed = false;
+      claiming = claimAccountFilePurgeLease(id, async () => {}, logger);
+      void claiming.then(() => (claimed = true));
+      await vi.waitFor(
+        async () =>
+          expect(await User.exists({ _id: userId, 'accountFilePurge.startedAt': { $ne: null } })).toBeTruthy(),
+        { timeout: 5000 }
+      );
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(claimed).toBe(false);
+      hold.release();
+      await writer;
+      await claiming;
+      expect(await CounterLog.countDocuments({ userId: id })).toBe(1);
+      await expect(logEvent(analyticsEvent())).rejects.toThrow('User is unavailable for analytics');
+      expect(await CounterLog.countDocuments({ userId: id })).toBe(1);
+    } finally {
+      hold.release();
+      await Promise.allSettled([writer, ...(claiming ? [claiming] : [])]);
     }
   });
 

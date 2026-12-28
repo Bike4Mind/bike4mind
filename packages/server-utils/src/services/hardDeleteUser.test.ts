@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   order: [] as string[],
 }));
 vi.mock('@bike4mind/database', () => ({
+  activityCounterFence: { retire: vi.fn() },
   deleteFeedbackAiForUser: vi.fn().mockResolvedValue(undefined),
   deleteOrgAlertsForUser: vi.fn().mockResolvedValue(undefined),
   eraseOrganizationRetentionForUser: vi.fn().mockResolvedValue(undefined),
