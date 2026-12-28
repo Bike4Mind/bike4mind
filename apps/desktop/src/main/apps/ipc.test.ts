@@ -16,6 +16,8 @@ function setUp() {
     refresh: vi.fn(async () => ({ apps: [] })),
     open: vi.fn(async () => ({ status: 'opened' as const })),
     uninstall: vi.fn(async () => ({ status: 'uninstalled' as const })),
+    available: vi.fn(async () => true),
+    install: vi.fn(async () => ({ status: 'installed' as const, appId: 'app-one' })),
     appInfo: vi.fn(() => ({
       appId: 'app-one',
       name: 'One',
@@ -41,6 +43,8 @@ describe('registerInstalledAppsIpc', () => {
       [
         IPC_CHANNELS.installedAppsList,
         IPC_CHANNELS.installedAppsRefresh,
+        IPC_CHANNELS.installedAppsAvailable,
+        IPC_CHANNELS.installedAppsInstall,
         IPC_CHANNELS.installedAppsOpen,
         IPC_CHANNELS.installedAppsUninstall,
       ].sort()
@@ -54,6 +58,14 @@ describe('registerInstalledAppsIpc', () => {
     await gated.get(IPC_CHANNELS.installedAppsUninstall)?.({}, { toString: () => 'app-one' });
     expect(runtime.open).toHaveBeenCalledWith('app-one');
     expect(runtime.uninstall).toHaveBeenCalledWith('');
+  });
+
+  it('passes only a typed artifact id and version to install', async () => {
+    const { gated, runtime } = setUp();
+    await gated.get(IPC_CHANNELS.installedAppsInstall)?.({}, { artifactId: 'a', artifactVersion: 2, grants: ['llm'] });
+    expect(runtime.install).toHaveBeenLastCalledWith({ artifactId: 'a', artifactVersion: 2 });
+    await gated.get(IPC_CHANNELS.installedAppsInstall)?.({}, null);
+    expect(runtime.install).toHaveBeenLastCalledWith({ artifactId: '', artifactVersion: 0 });
   });
 
   it('answers the bridge only for a mapped installed-app main frame, as the app it is', async () => {

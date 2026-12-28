@@ -110,6 +110,27 @@ export class InstallCache {
     return toRemove;
   }
 
+  /** Add the record an install answered with, ahead of the next list. */
+  async add(scope: string, appId: AppId, rawRecord: unknown): Promise<void> {
+    const section = this.scopes.get(scope) ?? { stored: { records: [], removed: [] }, entries: [] };
+    if (section.entries.some(entry => appIdOfEntry(entry) === appId)) return;
+    this.scopes.set(scope, {
+      entries: [...section.entries, readInstalledAppForClient(rawRecord)],
+      stored: { ...section.stored, records: [...section.stored.records, rawRecord] },
+    });
+    await this.save();
+  }
+
+  /** Forget an uninstalled app's record ahead of the next list; its removed mark stays. */
+  async drop(scope: string, appId: AppId): Promise<void> {
+    const section = this.scopes.get(scope);
+    if (!section) return;
+    const kept = section.entries.map(entry => appIdOfEntry(entry) !== appId);
+    section.entries = section.entries.filter((_, index) => kept[index]);
+    section.stored = { ...section.stored, records: section.stored.records.filter((_, index) => kept[index]) };
+    await this.save();
+  }
+
   async markRemoved(scope: string, appId: AppId): Promise<void> {
     const section = this.scopes.get(scope);
     if (!section || section.stored.removed.includes(appId)) return;

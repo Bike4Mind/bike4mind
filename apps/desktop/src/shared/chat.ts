@@ -642,6 +642,8 @@ export interface ChatArtifactView {
   title: string;
   /** The body, verbatim. Never rendered as markup except through an isolated frame. */
   content: string;
+  /** The server version `content` is, when read back from the library. */
+  version?: number;
   /**
    * How the copy on the server went. Only a reply's artifact carries one - a row read back out
    * of the library is on the server by definition, so saying so there would be noise.
