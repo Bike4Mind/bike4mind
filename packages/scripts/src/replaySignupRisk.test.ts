@@ -125,6 +125,16 @@ describe('listAffectedAccounts', () => {
     ]);
   });
 
+  it('leaves out a matched signal the policy weights 0', () => {
+    const [torExit, pattern] = twoSignalPolicy.rules;
+    const weightless = { ...twoSignalPolicy, rules: [{ ...torExit, weight: 0 }, pattern] };
+    const [account] = listAffectedAccounts({
+      policy: weightless,
+      samples: [identified(1, { torExit: true, usernamePatternSignups: 5 })],
+    });
+    expect(account).toMatchObject({ band: 'reduced', signals: ['usernamePatternSignups'] });
+  });
+
   it('refuses input that is not fully identified, or identified by anything but an account id', () => {
     const { accountId: _omitted, ...unidentified } = identified(2, { torExit: false });
     expect(() =>
@@ -173,4 +183,15 @@ describe('replay command', () => {
     });
     expect(await readFile(accountsPath, 'utf8')).toBe(written);
   }, 60_000);
+
+  it.each([
+    ['--accounts-out=', 'needs a file path'],
+    ['--account-out=x', 'Invalid arguments'],
+  ])('refuses %s instead of running without a list', async (flag, message) => {
+    await expect(replay(inputPath, flag)).rejects.toMatchObject({
+      code: 1,
+      stdout: '',
+      stderr: expect.stringContaining(message),
+    });
+  });
 });

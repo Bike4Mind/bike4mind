@@ -22,7 +22,8 @@ required and excludes staff accounts; test accounts match --test-pattern or
 ANALYTICS_TEST_PATTERN (the signup baseline's default otherwise). Prints aggregate counts only: no emails, ids or network data.
 
 --include-account-ids adds each account id to the --out file so replaySignupRisk.ts --accounts-out can list the
-accounts the policy would reduce or hold. Ids are never printed.
+accounts the policy would reduce or hold. Ids are never printed. Relative
+paths resolve inside packages/scripts under pnpm --filter: use an absolute path outside the repository.
 `;
 
 async function readPolicy(path: string) {

@@ -39,7 +39,8 @@ const USAGE = `Usage: replaySignupRisk.ts <private-input.json> [--accounts-out <
 Input: enabled policy and samples with cohort, signupCredits, signals. Prints aggregate counts only.
 --accounts-out also writes a private list of the accounts the policy would reduce or hold: account id, cohort,
 band, the signals that scored and the ruled signals with no recorded value. It is written with mode 600, never
-overwritten and never printed, and needs input labeled with --include-account-ids.`;
+overwritten and never printed, and needs input labeled with --include-account-ids.
+Relative paths resolve inside packages/scripts under pnpm --filter: use an absolute path outside the repository.`;
 
 /** A failure whose message is safe to print: it never quotes the private input. */
 class ReplayUsageError extends Error {}
@@ -47,8 +48,9 @@ class ReplayUsageError extends Error {}
 function parseReplayInput(input: unknown) {
   const parsed = replaySchema.safeParse(input);
   if (!parsed.success) throw new Error('Invalid replay input: expected a policy and labeled signup observations');
-  if (!parsed.data.policy.enabled) throw new Error('Replay requires an enabled policy');
-  return parsed.data;
+  const { policy, samples } = parsed.data;
+  if (!policy.enabled) throw new Error('Replay requires an enabled policy');
+  return { policy, samples };
 }
 
 /** Reads private observations without querying production or writing user data. Returns aggregates only. */
@@ -77,11 +79,15 @@ export type AffectedAccount = {
 /** The accounts the policy would reduce or hold. Private: write it to a protected file, never to the console. */
 export function listAffectedAccounts(input: unknown): AffectedAccount[] {
   const { policy, samples } = parseReplayInput(input);
+  // evaluateSignupRisk names every matched rule, including one weighted 0 that added nothing.
+  const weighted = new Set(policy.rules.filter(rule => rule.weight > 0).map(rule => rule.signal));
   return samples.flatMap(({ accountId, cohort, signals, signupCredits }) => {
     // Checked for every sample, so a partly identified input cannot yield a silently short list.
     if (!accountId) throw new ReplayUsageError('Input has no account ids; label it with --include-account-ids');
     const { band, reasons, missing } = userService.evaluateSignupRisk(policy, signals, signupCredits);
-    return band === 'full' ? [] : [{ accountId, cohort, band, signals: reasons, missing }];
+    return band === 'full'
+      ? []
+      : [{ accountId, cohort, band, signals: reasons.filter(signal => weighted.has(signal)), missing }];
   });
 }
 
@@ -96,11 +102,19 @@ async function writeAccountList(path: string, accounts: AffectedAccount[]) {
   }
 }
 
+function readArguments() {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      options: { 'accounts-out': { type: 'string' }, help: { type: 'boolean', short: 'h' } },
+    });
+  } catch {
+    throw new ReplayUsageError('Invalid arguments');
+  }
+}
+
 async function main() {
-  const { values, positionals } = parseArgs({
-    allowPositionals: true,
-    options: { 'accounts-out': { type: 'string' }, help: { type: 'boolean', short: 'h' } },
-  });
+  const { values, positionals } = readArguments();
   if (values.help) {
     process.stdout.write(`${USAGE}\n`);
     return;
