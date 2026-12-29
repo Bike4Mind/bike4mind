@@ -72,9 +72,12 @@ beforeEach(() => {
 it('opens a durable link and exposes closed history and server pagination', () => {
   render(<CampaignWatchesPanel />, { wrapper: Wrapper });
   fireEvent.click(screen.getByTestId(`campaign-watch-open-${watch.id}`));
-  expect(mocks.navigate).toHaveBeenCalledWith({
-    to: '/admin',
-    search: { tab: 'shadow-detections', campaignWatch: watch.id },
+  const [{ to, search }] = mocks.navigate.mock.calls.at(-1)!;
+  expect(to).toBe('/admin');
+  expect(search({ detectionVerdict: 'confirmed_abuse' })).toEqual({
+    detectionVerdict: 'confirmed_abuse',
+    tab: 'shadow-detections',
+    campaignWatch: watch.id,
   });
   fireEvent.click(screen.getByTestId('campaign-watches-closed-btn'));
   expect(mocks.list).toHaveBeenLastCalledWith('closed', true);
