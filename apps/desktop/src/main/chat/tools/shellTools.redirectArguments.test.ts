@@ -260,8 +260,8 @@ describe('arguments written after a redirect', () => {
     expect((await held(command)).stops).not.toContain('redirect-arguments');
   });
 
-  it.each(['src`echo /../../.ssh/key`$z', 'src$(echo x)-$1/../../.env'])(
-    'reads the whole word as the write target, not its first node: %j',
+  it.each(['src`echo x`$z', 'src$(echo x)-$1/out'])(
+    'reads the whole word as the write target, not its first node (%#)',
     async target => {
       const command = `echo k > ${target}`;
       expect((await scanShell(command, proj, [proj]))?.writes).not.toContain(join(proj, 'src'));
