@@ -182,7 +182,7 @@ const OrgAdminsEditor: FC<{
             Managers manage members, groups, team policies, API keys and team content (including GitHub and Drive
             sources for team data lakes), and can view usage and the audit trail. Billing stays with the owner,
             co-owners and billing managers, and integrations and their secrets with the owner and co-owners. Adding a
-            billing manager here makes them a manager instead.
+            billing manager or someone with a custom role here makes them a manager instead.
           </FormHelperText>
         </FormControl>
       </Stack>

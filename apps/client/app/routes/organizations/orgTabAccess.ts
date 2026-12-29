@@ -14,6 +14,7 @@ export enum OrganizationTabs {
   Overview = 'overview',
   Library = 'library',
   Members = 'members',
+  Roles = 'roles',
   Groups = 'groups',
   Usage = 'usage',
   Analysis = 'analysis',
@@ -91,6 +92,12 @@ export const canManageOrgGroups = (
   organization: (OrgRoleSubject & { personal?: boolean }) | null | undefined
 ): boolean => !!organization && !organization.personal && permissionGate('manageMembers')(currentUser, organization);
 
+/** Roles: `organizations/[id]/roles/*` (`manageRoles`). Personal orgs have no roles. */
+export const canManageOrgRoles = (
+  currentUser: TabViewer,
+  organization: (OrgRoleSubject & { personal?: boolean }) | null | undefined
+): boolean => !!organization && !organization.personal && permissionGate('manageRoles')(currentUser, organization);
+
 /** Connectors: the org's custom MCP connector policy and kill switch (`organizations/[id]/custom-mcp/*`). */
 export const canManageOrgConnectors = permissionGate('managePolicies');
 
@@ -162,6 +169,7 @@ export interface OrgTabAccess {
   /** `canViewOrgSpaces` with the EnableSpaces flag folded in by the page. */
   canViewSpaces?: boolean;
   canViewAudit?: boolean;
+  canManageRoles?: boolean;
   /**
    * Owner, current manager or platform admin. Such a caller gets an owner-only tab they cannot open
    * as a locked rail entry instead of having it vanish; a plain member is not shown admin tabs at all.
@@ -175,6 +183,7 @@ export interface OrgTabAccess {
  * tab admits the owner and current managers.
  */
 export const ORG_TAB_AUDIENCE: Readonly<Partial<Record<OrganizationTabs, 'owner' | 'managers'>>> = {
+  [OrganizationTabs.Roles]: 'owner',
   [OrganizationTabs.Groups]: 'managers',
   [OrganizationTabs.Usage]: 'managers',
   [OrganizationTabs.Analysis]: 'managers',
@@ -207,6 +216,7 @@ export const visibleIntegrationSections = (
  */
 export const resolveAccessibleTab = (selected: OrganizationTabs, access: OrgTabAccess): OrganizationTabs => {
   if (!access.canViewAudit && selected === OrganizationTabs.Audit) return OrganizationTabs.Overview;
+  if (!access.canManageRoles && selected === OrganizationTabs.Roles) return OrganizationTabs.Overview;
   if (!access.canManageOrg && selected === OrganizationTabs.Settings) return OrganizationTabs.Overview;
   if (selected === OrganizationTabs.Integrations && visibleIntegrationSections(access).length === 0) {
     return OrganizationTabs.Overview;

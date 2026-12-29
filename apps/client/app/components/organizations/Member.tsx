@@ -2,6 +2,7 @@ import {
   canAdministerOrganization,
   canRevokeOrgMember,
   canManageMemberCreditBudgets,
+  canViewOrgRoleDetails,
   hasOrgPermission,
   InviteType,
   IOrganizationDocument,
@@ -127,13 +128,15 @@ const OrganizationMembersView: FC<OrganizationMembersProps> = ({ organization })
 
   const members = useMemo((): OrganizationRosterRow[] => {
     const showUsage = !!currentUser && canManageMemberCreditBudgets(currentUser, organization);
+    // Without the details, the organization does not say who holds a custom role, so the roster does.
+    const seesRoleHolders = !!currentUser && canViewOrgRoleDetails(currentUser, organization);
     const accepted = (users ?? []).map(u => {
       const permissions = organization.users.find(m => m.userId === u.id)?.permissions || [];
       return {
         ...u,
         status: 'accepted' as const,
         permissions,
-        role: getMemberRole(organization, u.id),
+        ...getMemberRole(organization, u.id, seesRoleHolders ? null : u.customRole),
         creditUsage: showUsage ? getMemberCreditUsage(organization, u.id) : null,
       };
     });

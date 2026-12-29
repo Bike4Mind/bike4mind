@@ -49,6 +49,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@client/app/components/common/Breadcrumbs', () => ({ default: () => null }));
 vi.mock('@client/app/components/organizations/TeamOnboardingChecklist', () => ({ default: () => null }));
 vi.mock('@client/app/components/organizations/Member', () => ({ default: () => null }));
+vi.mock('@client/app/components/organizations/OrganizationRoles', () => ({ default: () => null }));
 vi.mock('@client/app/components/organizations/OrganizationGroups', () => ({ default: () => null }));
 vi.mock('@client/app/components/organizations/OrganizationBillingSection', () => ({ default: () => null }));
 vi.mock('@client/app/components/organizations/OrganizationSettingsSection', () => ({
@@ -198,6 +199,7 @@ describe('organization detail page - responsive rail', () => {
     ).toEqual([
       'Overview',
       'Members',
+      'Roles',
       'Library',
       'Groups',
       'Usage',

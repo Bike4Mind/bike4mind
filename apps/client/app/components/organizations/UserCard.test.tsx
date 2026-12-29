@@ -310,6 +310,64 @@ describe('OrganizationUserCard team role', () => {
     expect(screen.queryByTestId('organization-user-card-role-select')).toBeNull();
   });
 
+  describe('custom roles', () => {
+    const auditor = { id: 'r1', name: 'Auditor', permissions: ['viewAudit'], memberUserIds: ['a'] };
+    const payer = { id: 'r2', name: 'Payer', permissions: ['manageBilling'], memberUserIds: ['b'] };
+    const customOrg = {
+      ...managedOrg,
+      users: [...managedOrg.users, { userId: 'a' }, { userId: 'b' }, { userId: 'c' }],
+      customRoles: [auditor, payer],
+    } as unknown as IOrganizationDocument;
+    const holder = (id: string, role: { id: string; name: string }) => ({
+      ...member(id, usage, 'custom'),
+      customRole: { id: role.id, name: role.name },
+    });
+
+    it('shows the role name on the chip', () => {
+      renderCard(holder('a', auditor), false, false, { organization: customOrg });
+      expect(screen.getByTestId('organization-user-card-custom-chip').textContent).toBe('Auditor');
+    });
+
+    it('lists custom roles after the built-in ones, with the held one disabled', () => {
+      renderCard(holder('a', auditor), false, false, { organization: customOrg });
+      openSelect();
+      expect(screen.getAllByTestId(/^organization-user-card-role-option-/).map(entry => entry.textContent)).toEqual([
+        'Co-owner',
+        'Manager',
+        'Billing manager',
+        'Member',
+        'Auditor',
+        'Payer',
+      ]);
+      expect(option('r1').getAttribute('aria-disabled')).toBe('true');
+      fireEvent.click(option('r2'));
+      expect(setRole).toHaveBeenCalledWith({ organizationId: 'org1', userId: 'a', role: 'r2' });
+    });
+
+    it('offers a manager only the custom roles whose permissions they hold', () => {
+      viewer.id = 'viewerMgr';
+      renderCard(member('c', usage), false, false, { organization: customOrg });
+      openSelect();
+      expect(option('r1')).toBeTruthy();
+      expect(screen.queryByTestId('organization-user-card-role-option-r2')).toBeNull();
+    });
+
+    it('offers a manager no change to someone whose custom role has a permission they lack', () => {
+      viewer.id = 'viewerMgr';
+      renderCard(holder('b', payer), false, false, { organization: customOrg });
+      expect(screen.queryByTestId('organization-user-card-role-select')).toBeNull();
+    });
+
+    it('names the custom role when its holder steps down', async () => {
+      viewer.id = 'a';
+      hooks.confirm.mockReset();
+      renderCard(holder('a', auditor), false, false, { organization: customOrg });
+      openMenu();
+      fireEvent.click(await screen.findByTestId('organization-user-card-step-down'));
+      expect(hooks.confirm.mock.calls[0][0].description).toContain('You will stop being an Auditor of Acme');
+    });
+  });
+
   it.each([
     ['co', 'Co-owner'],
     ['mgr', 'Manager'],

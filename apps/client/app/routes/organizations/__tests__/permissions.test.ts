@@ -553,6 +553,7 @@ describe('resolveOrgTabView', () => {
 describe('ORG_TAB_AUDIENCE', () => {
   it('pins the audience of every gated tab and leaves the open tabs out', () => {
     expect(ORG_TAB_AUDIENCE).toEqual({
+      [OrganizationTabs.Roles]: 'owner',
       [OrganizationTabs.Groups]: 'managers',
       [OrganizationTabs.Usage]: 'managers',
       [OrganizationTabs.Analysis]: 'managers',

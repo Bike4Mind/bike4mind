@@ -8,6 +8,7 @@ import {
   IUser,
   IUserActivityCounterDocument,
   IUserDocument,
+  type OrganizationRosterUser,
   PaginatedResponse,
   WithOrgRef,
 } from '@bike4mind/common';
@@ -679,7 +680,9 @@ export function useGetOrganizationUsers(organizationId: string | null | undefine
       // Do NOT seed ['users', id] from this response: the members endpoint returns the
       // minimal same-org shape (toSafeUsers), so seeding would shrink the full-profile
       // cache useGetUser reads and leave it stale for the query's staleTime.
-      const { data } = await api.get<IUserDocument[]>(`/api/organizations/${organizationId}/members`);
+      const { data } = await api.get<(IUserDocument & Pick<OrganizationRosterUser, 'customRole'>)[]>(
+        `/api/organizations/${organizationId}/members`
+      );
       return data;
     },
     enabled: !!organizationId,

@@ -1,4 +1,4 @@
-import { IOrganizationDocument, organizationMemberRole } from '@bike4mind/common';
+import { IOrganizationDocument, orgCustomRoleOf, organizationMemberRole } from '@bike4mind/common';
 import { useCreateTeamModal } from '@client/app/components/organizations/CreateTeamModal';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useGetUserOrganizations, useOrganizationSeats } from '@client/app/hooks/data/organizations';
@@ -79,7 +79,9 @@ const OrganizationCard: FC<{ organization: IOrganizationDocument }> = ({ organiz
               )}
               {!isOwner && role !== null && role !== 'member' && (
                 <Chip size="sm" variant="soft" color="primary">
-                  {t(`organization.roles.${role}`)}
+                  {role === 'custom'
+                    ? orgCustomRoleOf(organization, currentUser?.id ?? '')?.name
+                    : t(`organization.roles.${role}`)}
                 </Chip>
               )}
             </Box>

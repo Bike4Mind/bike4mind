@@ -217,6 +217,31 @@ describe('MemberRoster finding people', () => {
     expect(shownIds()).toEqual(['mgr', 'me']);
   });
 
+  it('filters by a custom role, and shows everyone again once it is deleted', async () => {
+    const customRoles = [{ id: 'r1', name: 'Auditor' }];
+    const members = [...roster, row({ id: 'aud', name: 'Aud', role: 'custom', customRole: customRoles[0] })];
+    const withRoles = { ...organization, customRoles } as unknown as IOrganizationDocument;
+    const { rerender } = renderRoster({ organization: withRoles, members });
+    await choose('organization-members-role-filter', 'Auditor');
+    expect(shownIds()).toEqual(['aud']);
+
+    rerender(
+      <MemberRoster
+        organization={organization}
+        members={roster}
+        isLoading={false}
+        isError={false}
+        onRetry={vi.fn()}
+        currentUserId="me"
+        canRevokeMembers
+        canRevokeMember={() => true}
+        canManageCreditBudgets
+        showEmails
+      />
+    );
+    expect(shownIds()).toHaveLength(roster.length);
+  });
+
   it('sorts by name, role and usage, and reverses', async () => {
     renderRoster();
     expect(shownIds()).toEqual(['ada', 'bob', 'mgr', 'me', 'owner']);

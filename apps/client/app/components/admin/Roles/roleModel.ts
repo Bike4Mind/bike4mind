@@ -1,4 +1,5 @@
 import { ADMIN_PERMISSIONS, sortAdminPermissions, type AdminPermissionId } from '@bike4mind/common';
+import { diffPermissionSets } from '@client/app/utils/permissionDiff';
 import { ADMIN_PERMISSION_LABELS } from '../Users/Profile/userProfileModel';
 
 /** Permissions that hand out data or identity power, so adding one to a role asks for a second confirmation. */
@@ -22,11 +23,7 @@ export const permissionDescription = (id: AdminPermissionId): string => ADMIN_PE
 export const permissionLabels = (ids: readonly AdminPermissionId[]): string =>
   ids.length ? sortAdminPermissions(ids).map(permissionLabel).join(', ') : 'none';
 
-export function diffPermissions(before: readonly AdminPermissionId[], after: readonly AdminPermissionId[]) {
-  return {
-    granted: ADMIN_PERMISSIONS.filter(id => after.includes(id) && !before.includes(id)),
-    revoked: ADMIN_PERMISSIONS.filter(id => before.includes(id) && !after.includes(id)),
-  };
-}
+export const diffPermissions = (before: readonly AdminPermissionId[], after: readonly AdminPermissionId[]) =>
+  diffPermissionSets(ADMIN_PERMISSIONS, before, after);
 
 export const pluralUsers = (count: number): string => `${count.toLocaleString()} ${count === 1 ? 'user' : 'users'}`;

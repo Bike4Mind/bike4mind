@@ -1,12 +1,12 @@
 import {
   ASSIGNABLE_ORG_ROLES,
-  AssignableOrgRole,
   IUserDocument,
   Permission,
   IOrganizationDocument,
   canAssignOrgRole,
   canStepDownOrgRole,
   orgAclRowConfersMembership,
+  type OrgRoleRef,
 } from '@bike4mind/common';
 import { useConfirmation } from '@client/app/hooks/useConfirmation';
 import { getAppFileUrl } from '@client/app/utils/s3';
@@ -43,7 +43,7 @@ import { formatAccountAge, formatLastActiveTitle } from '@client/app/components/
 import CreditLimitModal from './CreditLimitModal';
 import OffboardMemberDialog from './OffboardMemberDialog';
 import { formatMemberCredits, formatMemberCreditUsage } from './memberCreditBudget';
-import { RosterMember, rosterGridColumns, ROSTER_TABLE_QUERY } from './memberRosterView';
+import { memberRoleName, RosterMember, rosterGridColumns, ROSTER_TABLE_QUERY } from './memberRosterView';
 
 /** A roster row: the safe user shape plus its org standing. Pending invites are not rows (PendingInvitationsTable). */
 export type OrganizationRosterRow = IUserDocument & RosterMember & { permissions: Permission[] };
@@ -121,6 +121,7 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
   const avatarUrl = user.photoUrl ? getAppFileUrl({ key: user.photoUrl }) : '';
   const isOwner = user.role === 'owner';
   const memberRole = user.role;
+  const roleName = memberRoleName(user, role => t(`organization.roles.${role}`));
   const isSelf = currentUser?.id === user.id;
   const { mutateAsync: leaveOrganization } = useLeaveOrganization();
 
@@ -146,14 +147,14 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
   const handleStepDown = useCallback(() => {
     confirm({
       title: 'Step down to Member',
-      description: `You will stop being a ${t(`organization.roles.${memberRole}`)} of ${organization.name} and stay on the team as a Member. Only the owner or someone who manages roles can give it back.`,
+      description: `You will stop being ${/^[aeiou]/i.test(roleName) ? 'an' : 'a'} ${roleName} of ${organization.name} and stay on the team as a Member. Only the owner or someone who manages roles can give it back.`,
       okLabel: 'Step down',
       keepOpenOnError: true,
       onOk: async () => {
         await stepDown({ organizationId, userId: user.id });
       },
     });
-  }, [confirm, memberRole, organization.name, organizationId, stepDown, t, user.id]);
+  }, [confirm, organization.name, organizationId, roleName, stepDown, user.id]);
 
   // The owner row is excluded from roster actions but not from budgets: the owner's own spend from
   // the pool is capped like anyone's. Your own row offers Leave team, never Remove member.
@@ -162,11 +163,14 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
   const canStepDown = isSelf && !organization.personal && canStepDownOrgRole(organization, user.id);
   // Roles above Member need an active member row (setOrganizationMemberRole); moving to Member is
   // always allowed so a deactivated manager can still be demoted.
-  const isAssignableRole = (role: AssignableOrgRole) =>
+  const isAssignableRole = (role: OrgRoleRef) =>
     canAssignOrgRole(currentUser ?? { id: '' }, organization, user.id, role) &&
     (role === 'member' || (!user.isBanned && orgAclRowConfersMembership(user)));
   const selectableRoles = ASSIGNABLE_ORG_ROLES.filter(role => role !== memberRole && isAssignableRole(role));
-  const canChangeRole = !isOwner && !organization.personal && selectableRoles.length > 0;
+  const customRoles = organization.customRoles ?? [];
+  const currentCustomRoleId = memberRole === 'custom' ? user.customRole?.id : undefined;
+  const selectableCustomRoles = customRoles.filter(({ id }) => id !== currentCustomRoleId && isAssignableRole(id));
+  const canChangeRole = !isOwner && !organization.personal && selectableRoles.length + selectableCustomRoles.length > 0;
   const setRole = useSetOrganizationMemberRole();
   const canSetCreditLimit = canManageCreditBudgets;
   const hasOtherActions = canSetCreditLimit || canRevoke;
@@ -217,7 +221,7 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
     </>
   );
 
-  const managesTeam = memberRole === 'coOwner' || memberRole === 'manager';
+  const managesTeam = memberRole === 'coOwner' || memberRole === 'manager' || memberRole === 'custom';
   const roleChip =
     memberRole === 'billingManager' ? (
       <Chip size="sm" variant="outlined" color="success" data-testid="organization-user-card-billing-manager-chip">
@@ -229,13 +233,17 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
         variant="soft"
         color={isOwner ? 'primary' : managesTeam ? 'success' : 'neutral'}
         // The neutral soft fill is close to the surface in both themes; one step up keeps the chip visible.
-        sx={!isOwner && !managesTeam ? { bgcolor: 'neutral.softHoverBg' } : undefined}
+        sx={{ maxWidth: '100%', ...(!isOwner && !managesTeam && { bgcolor: 'neutral.softHoverBg' }) }}
+        title={memberRole === 'custom' ? roleName : undefined}
         data-testid={`organization-user-card-${memberRole}-chip`}
       >
-        {t(`organization.roles.${memberRole}`)}
+        {roleName}
       </Chip>
     );
 
+  const menuCustomRoles = customRoles.filter(
+    role => role.id === currentCustomRoleId || selectableCustomRoles.includes(role)
+  );
   const roleSelect = canChangeRole && (
     <Dropdown>
       <MenuButton
@@ -247,7 +255,7 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
       >
         {t('organization.roles.label')}
       </MenuButton>
-      <Menu placement="bottom-end" sx={{ zIndex: 9999 }}>
+      <Menu placement="bottom-end" sx={{ zIndex: 9999, maxHeight: '60vh', overflow: 'auto' }}>
         {ASSIGNABLE_ORG_ROLES.filter(role => role === memberRole || selectableRoles.includes(role)).map(role => (
           <MenuItem
             key={role}
@@ -257,6 +265,18 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
             data-testid={`organization-user-card-role-option-${role}`}
           >
             {t(`organization.roles.${role}`)}
+          </MenuItem>
+        ))}
+        {menuCustomRoles.length > 0 && <ListDivider />}
+        {menuCustomRoles.map(({ id, name }) => (
+          <MenuItem
+            key={id}
+            selected={id === currentCustomRoleId}
+            disabled={setRole.isPending || id === currentCustomRoleId}
+            onClick={() => setRole.mutate({ organizationId, userId: user.id, role: id })}
+            data-testid={`organization-user-card-role-option-${id}`}
+          >
+            {name}
           </MenuItem>
         ))}
       </Menu>

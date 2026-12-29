@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient, useInfiniteQuery } from '@tansta
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import {
-  AssignableOrgRole,
   IOrganizationDocument,
   isOrgMember,
   WithId,
@@ -10,6 +9,7 @@ import {
   FileGeneratePresignedUrlResponseType,
   type IOrgBudgetAlerts,
   type OrgAlertKind,
+  type OrgRoleRef,
   type OrgAlertKindPrefs,
 } from '@bike4mind/common';
 import { toast } from 'sonner';
@@ -617,7 +617,7 @@ export function useUpdateMyOrgNotificationPrefs() {
   });
 }
 
-type MemberRoleInput = { organizationId: string; userId: string; role: AssignableOrgRole };
+type MemberRoleInput = { organizationId: string; userId: string; role: OrgRoleRef };
 
 const putMemberRole = async ({ organizationId, userId, role }: MemberRoleInput) => {
   const response = await api.put<WithId<IOrganizationDocument>>(
@@ -636,6 +636,7 @@ export function useSetOrganizationMemberRole() {
     onSuccess: organization => {
       updateAllQueryData(queryClient, 'organizations', 'write', organization);
       queryClient.invalidateQueries({ queryKey: ['organizations'] });
+      queryClient.invalidateQueries({ queryKey: ['users', 'organization'] });
       toast.success('Role updated');
     },
     onError: (error: unknown) => {
