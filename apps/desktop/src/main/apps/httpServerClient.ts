@@ -44,6 +44,13 @@ export function createHttpInstalledAppsServer(deps: HttpServerDeps): InstalledAp
     installApp: request =>
       call(client => client.post(INSTALLED_APPS_PATH, request, { timeout: INSTALL_APP_TIMEOUT_MS })),
     fetchSettings: () => call(client => client.get('/api/settings/fetch', { timeout: INSTALLED_APPS_API_TIMEOUT_MS })),
+    fetchAvailability: artifactId =>
+      call(client =>
+        client.get(`${INSTALLED_APPS_PATH}/availability`, {
+          params: { artifact_id: artifactId },
+          timeout: INSTALLED_APPS_API_TIMEOUT_MS,
+        })
+      ),
     revokeInstalledApp: appId =>
       call(client => client.delete(`${INSTALLED_APPS_PATH}/${appId}`, { timeout: INSTALLED_APPS_API_TIMEOUT_MS })),
     fetchBundle: appId =>
