@@ -1,14 +1,18 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { ModelInfo } from '@bike4mind/common';
 import { getThemeConfig } from '../../../utils/themes';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
+let themeMode: 'light' | 'dark' = 'light';
+
 const TestWrapper = ({ children }: { children: React.ReactNode }) => (
-  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  <CssVarsProvider theme={appTheme} defaultMode={themeMode} modeStorageKey={`use-model-test-${themeMode}`}>
+    {children}
+  </CssVarsProvider>
 );
 
 let llmState: Record<string, unknown> = {};
@@ -37,8 +41,10 @@ vi.mock('@client/app/hooks/data/useModelStats', () => ({
   useModelStats: () => ({ data: undefined, isLoading: false }),
 }));
 
+const userSettings = vi.hoisted(() => ({ experimentalFeatures: { enableResearchMode: false } }));
+
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
-  useUserSettings: () => ({ settings: {} }),
+  useUserSettings: () => ({ settings: userSettings }),
 }));
 
 vi.mock('@client/app/contexts/UserContext', () => ({
@@ -107,7 +113,7 @@ vi.mock('@client/app/hooks/data/useModelInfo', () => ({
 import { AdvancedAIModal } from './AdvancedAIModal';
 import { useAdvancedAISettings } from './useAdvancedAISettingsStore';
 
-const renderModal = () => {
+const renderModal = (overrides: Record<string, unknown> = {}) => {
   llmState = {
     model: 'gpt-active',
     temperature: 0.9,
@@ -117,6 +123,7 @@ const renderModal = () => {
     addResearchConfiguration: vi.fn(),
     removeResearchConfiguration: vi.fn(),
     updateResearchConfiguration: vi.fn(),
+    ...overrides,
   };
   setLLM.mockClear();
   render(
@@ -196,5 +203,42 @@ describe('AdvancedAIModal - Use this model', () => {
     expect(screen.getByText('GPT Active')).toBeInTheDocument();
     expect(screen.queryByText('Claude Other')).not.toBeInTheDocument();
     expect(screen.getByTestId('model-selection-status')).toBeEmptyDOMElement();
+  });
+});
+
+describe.each([
+  ['light', 'rgb(11, 107, 203)'],
+  ['dark', 'rgb(59, 130, 246)'],
+] as const)('AdvancedAIModal blue note text in %s mode', (mode, blue) => {
+  beforeEach(() => {
+    themeMode = mode;
+    userSettings.experimentalFeatures.enableResearchMode = false;
+    useAdvancedAISettings.getState().setModelDetailsOpen(false);
+    useAdvancedAISettings.getState().setActiveTab('ai-settings');
+  });
+
+  const colorOf = (testId: string) => getComputedStyle(screen.getByTestId(testId)).color;
+
+  it('colors the notice and the output token value', () => {
+    renderModal();
+    fireEvent.click(screen.getByTestId('open-details-active'));
+
+    expect(colorOf('model-details-notice-data-handling')).toBe(blue);
+    expect(colorOf('token-allocation-output-value')).toBe(blue);
+  });
+
+  it('colors the read-only settings note of a previewed model', () => {
+    renderModal();
+    fireEvent.click(screen.getByTestId('open-details'));
+
+    expect(colorOf('advanced-settings-readonly-note')).toBe(blue);
+  });
+
+  it('colors the research mode cost note', () => {
+    userSettings.experimentalFeatures.enableResearchMode = true;
+    renderModal({ researchMode: { enabled: true, configurations: [{ id: 'config-1' }] } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Research Mode' }));
+
+    expect(colorOf('research-mode-cost-note')).toBe(blue);
   });
 });

@@ -664,6 +664,9 @@ const SelectedModelDetails: React.FC<SelectedModelDetailsProps> = ({
   const thinking = useLLM(s => s.thinking);
   if (!modelInfo) return null;
 
+  // brand[800] is under 4.5:1 as small text on a dark surface.
+  const noteColor = mode === 'dark' ? brand[500] : brand[800];
+
   // Provider and capability notices, rendered as one stacked block below the description.
   const notices: Array<{ key: string; content: React.ReactNode }> = [
     // Every model gets this line, named for the route that serves it (see ModelDataHandlingNotice).
@@ -787,8 +790,9 @@ const SelectedModelDetails: React.FC<SelectedModelDetailsProps> = ({
                 <Typography
                   key={notice.key}
                   level="body-xs"
+                  data-testid={`model-details-notice-${notice.key}`}
                   sx={{
-                    color: brand[800],
+                    color: noteColor,
                     fontSize: '14px',
                     fontWeight: '500',
                   }}
@@ -970,7 +974,7 @@ const SelectedModelDetails: React.FC<SelectedModelDetailsProps> = ({
               // must not read as part of the dimmed content. Hence the dimming sits on the blocks
               // around it rather than on the wrapper - a child cannot undo a parent's opacity.
               sx={{
-                color: brand[800],
+                color: noteColor,
                 fontSize: '14px',
                 fontWeight: '500',
                 lineHeight: 1.4,
@@ -1034,7 +1038,11 @@ const SelectedModelDetails: React.FC<SelectedModelDetailsProps> = ({
                   sx={{ fontSize: '14px', whiteSpace: 'nowrap' }}
                   data-testid="token-allocation-output"
                 >
-                  <Box component="span" sx={{ color: readOnly ? 'text.tertiary' : brand[800], fontWeight: 'bold' }}>
+                  <Box
+                    component="span"
+                    data-testid="token-allocation-output-value"
+                    sx={{ color: readOnly ? 'text.tertiary' : noteColor, fontWeight: 'bold' }}
+                  >
                     {formatTokenBudget(outputTokens)}
                   </Box>
                   <Box component="span" sx={{ color: 'text.tertiary', fontWeight: 400 }}>
@@ -1416,6 +1424,9 @@ const ResearchModeTab: React.FC<{
   max_tokens,
   top_p,
 }) => {
+  const theme = useTheme();
+  const noteColor = theme.palette.mode === 'dark' ? brand[500] : brand[800];
+
   return (
     <Box
       sx={{
@@ -1475,8 +1486,9 @@ const ResearchModeTab: React.FC<{
         {researchMode.configurations.length > 0 && researchMode.enabled && (
           <Typography
             level="body-xs"
+            data-testid="research-mode-cost-note"
             sx={{
-              color: brand[800],
+              color: noteColor,
               fontSize: '14px',
               fontWeight: '500',
               mt: 1,

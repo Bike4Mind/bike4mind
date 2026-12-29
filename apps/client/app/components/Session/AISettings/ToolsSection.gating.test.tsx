@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, fireEvent } from '@testing-library/react';
+import { render, fireEvent, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
@@ -629,5 +629,20 @@ describe('formatImageToolPrice', () => {
     expect(formatImageToolPrice(0)).toBe('Free');
     expect(formatImageToolPrice(1)).toBe('~1 credit/image');
     expect(formatImageToolPrice(1234)).toBe('~1,234 credits/image');
+  });
+});
+
+describe.each([
+  ['light', 'rgb(11, 107, 203)'],
+  ['dark', 'rgb(59, 130, 246)'],
+] as const)('ToolsSection read-only note in %s mode', (mode, blue) => {
+  it('takes the blue that reads on that surface', () => {
+    render(
+      <CssVarsProvider theme={appTheme} defaultMode={mode} modeStorageKey={`tools-note-test-${mode}`}>
+        <ToolsSection readOnly />
+      </CssVarsProvider>
+    );
+
+    expect(getComputedStyle(screen.getByTestId('tools-readonly-note')).color).toBe(blue);
   });
 });
