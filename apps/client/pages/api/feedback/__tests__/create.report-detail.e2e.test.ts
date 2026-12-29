@@ -117,6 +117,23 @@ describe('POST /api/feedback - bug reason, diagnostics and unsaved-turn state', 
     expect(JSON.stringify(saved.diagnostics)).not.toMatch(/hunter2|secret/);
   });
 
+  it('stores a desktop report: a reason with no text, its app errors and its context entries', async () => {
+    const diagnostics = [
+      { kind: 'app_error', at: 1, message: 'spawn error: could not start in ~/p' },
+      { kind: 'context', at: 2, message: 'app_version: 1.8.0' },
+    ];
+    const saved = await submit({
+      type: FeedbackType.BUG,
+      bugReason: 'error_shown',
+      content: '',
+      tags: ['feedback', 'cs'],
+      diagnostics,
+    });
+
+    expect(saved).toMatchObject({ type: 'Bug', bugReason: 'error_shown', status: 'New', contentStored: false });
+    expect(saved.diagnostics).toEqual(diagnostics);
+  });
+
   it('stores the client id and error state of an unsaved reply, and ignores a malformed one', async () => {
     const turnState = { clientId: 'optimistic-quest-1', errorText: 'boom', timedOut: false };
     expect((await submit({ type: FeedbackType.BUG, bugReason: 'other', turnState })).turnState).toMatchObject(

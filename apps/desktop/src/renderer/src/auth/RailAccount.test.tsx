@@ -9,6 +9,7 @@ import type { AppUpdateController } from '../chat/useAppUpdate';
 import { takeUpdateCheckRequest } from '../chat/UpdateCheckStatus';
 import type { RailAccountContext } from '../chat/rail/PlaceRail';
 import { LocalRailAccount, SignedInRailAccount, updateNextStep } from './RailAccount';
+import { useFeedbackStore } from '../feedback/feedbackStore';
 
 const navigate = vi.fn();
 const route = { pathname: '/' };
@@ -176,6 +177,13 @@ describe('the rail avatar, signed in', () => {
       'account-open-web-btn',
       'auth-signout-btn',
     ]);
+  });
+
+  it('opens the feedback dialog as a bug report with nothing filled in', () => {
+    mount(<SignedInRailAccount state={signedIn} update={controllerIn('idle')} context={contextWith()} />);
+    open();
+    act(() => byTestId('account-feedback-btn')?.click());
+    expect(useFeedbackStore.getState().request).toEqual({ type: 'Bug' });
   });
 
   it('heads the menu with who is signed in and which deployment replies come from', () => {
