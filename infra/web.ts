@@ -508,7 +508,8 @@ const webRuntimePermissions = [
   },
   ...providerFederation.permissions,
   // The dispatcher for callable functions: it stores data files and signs the runtime's read links. The bucket
-  // policy refuses these to every other principal (infra/callableFunctionDataPolicy.ts).
+  // policy refuses these to every other principal (infra/callableFunctionDataPolicy.ts), so the async call consumer
+  // (callableFunctionCallQueue in infra/queues.ts), which runs the same dispatcher, cannot read them.
   ...callableFunctionDataForWeb.permissions,
   ...previewSleepForWeb.permissions,
   ...callableFunctionSourceFetchForWeb.permissions,

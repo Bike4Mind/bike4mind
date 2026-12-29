@@ -411,6 +411,41 @@ describe('a queued call', () => {
       expect((await CallableFunctionResult.findOne({ callId }).lean())?.input).toBeUndefined();
     });
 
+    it('ends a call past 900 s as worker_lost on read when no redelivery comes', async () => {
+      const callId = await claimAndAge(901_000, false);
+      expect(await readFunctionCall(OWNER, callId)).toMatchObject({
+        state: 'finished',
+        outcome: 'error',
+        reason: 'worker_lost',
+      });
+      expect((await rows()).map(r => [r.outcome, r.reason])).toEqual([['error', 'worker_lost']]);
+    });
+
+    it('keeps a call cancelled while running as cancelled on a read past 900 s', async () => {
+      const callId = await claimAndAge(0, false);
+      await cancelFunctionCall(OWNER, callId);
+      await CallableFunctionResult.collection.updateOne(
+        { callId },
+        { $set: { updatedAt: new Date(Date.now() - 901_000) } }
+      );
+      expect(await readFunctionCall(OWNER, callId)).toMatchObject({ state: 'finished', outcome: 'cancelled' });
+      expect((await rows()).map(r => r.outcome)).toEqual(['cancelled']);
+    });
+
+    it('reads cancelled when a cancel lands while a read is ending the call', async () => {
+      const callId = await claimAndAge(901_000, false);
+      const endLost = callableFunctionResultRepository.endLost.bind(callableFunctionResultRepository);
+      const spy = vi.spyOn(callableFunctionResultRepository, 'endLost').mockImplementationOnce(async (id, before) => {
+        await cancelFunctionCall(OWNER, id);
+        return endLost(id, before);
+      });
+      const read = await readFunctionCall(OWNER, callId);
+      expect(spy).toHaveBeenCalledOnce();
+      spy.mockRestore();
+      expect(read).toMatchObject({ state: 'finished', outcome: 'cancelled' });
+      expect((await rows()).map(r => r.outcome)).toEqual(['cancelled']);
+    });
+
     it('leaves a call a live worker may still be running as running just under 900 s', async () => {
       const callId = await claimAndAge(899_000);
       expect(await readFunctionCall(OWNER, callId)).toMatchObject({ state: 'running' });
