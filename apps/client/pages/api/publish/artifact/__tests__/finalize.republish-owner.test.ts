@@ -53,6 +53,7 @@ vi.mock('@bike4mind/database', () => ({
         return { lean: () => Promise.resolve(mockFindOne()) };
       },
     }),
+    updateOne: () => Promise.resolve({ matchedCount: 1 }),
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(mockFindOneAndUpdate(...a)),
   },
 }));

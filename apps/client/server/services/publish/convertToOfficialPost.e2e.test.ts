@@ -193,8 +193,17 @@ describe('converting a personal page', () => {
     const archived = archives(`user/${AUTHOR}/hello/`);
     expect(archived).toHaveLength(1);
     h.invalidate.mockClear();
+    h.publicLink.mockClear();
+    h.quota.mockClear();
 
     const result = await convert(publicId, { slug: 'launch' });
+
+    expect(h.publicLink).toHaveBeenCalledWith(
+      expect.objectContaining({ ...OFFICIAL, slug: 'launch', ownerId: AUTHOR })
+    );
+    expect(h.quota).toHaveBeenCalledWith(
+      expect.objectContaining({ orgScopeId: ORG, publishedAs: 'organization', replacing: PERSONAL })
+    );
 
     expect(result).toMatchObject({ publicId, url: `/p/o/${ORG}/launch`, visibility: 'public' });
     const after = await page(publicId);
@@ -404,6 +413,15 @@ describe('a conversion that fails part-way', () => {
     expect(await page(publicId)).toMatchObject({ ...OFFICIAL, revisingAt: null });
   });
 
+  it('refuses a page another request is changing', async () => {
+    const publicId = await personalPage({ revisingAt: new Date() });
+    await expect(convert(publicId)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { errorCode: 'page_changed' },
+    });
+    expect(await page(publicId)).toMatchObject(PERSONAL);
+  });
+
   const failSwitch = (landed: boolean) => {
     const updateOne = PublishedArtifact.updateOne.bind(PublishedArtifact);
     vi.spyOn(PublishedArtifact, 'updateOne').mockImplementation(((...args: Parameters<typeof updateOne>) => {
@@ -479,16 +497,39 @@ describe('an unpublish that overlaps a conversion', () => {
 });
 
 describe('a publish that overlaps a conversion', () => {
+  const team = { tier: 'organization', scopeId: ORG, visibility: 'organization' } as const;
+
   it('does not take a converted Team page back to its team', async () => {
-    const team = { tier: 'organization', scopeId: ORG, visibility: 'organization' } as const;
     const { publicId } = await publish('one', team);
+    // The upload asks for quota once, then finalize: the conversion lands after finalize has read the page.
+    h.quota.mockResolvedValueOnce({ ok: true }).mockImplementationOnce(async () => {
+      await convert(publicId);
+      return { ok: true };
+    });
+    await expect(publish('two', team)).rejects.toMatchObject({ statusCode: 409 });
+    expect(await page(publicId)).toMatchObject({ publishedAs: 'organization', visibility: 'public' });
+    expect(await servedHtml(publicId)).toContain('one');
+  });
+
+  it('refuses a conversion while a publish is replacing the files', async () => {
+    const { publicId } = await publish('one', team);
+    let refused: unknown;
     h.onUpload = async key => {
       if (key.startsWith('drafts/')) return;
       h.onUpload = null;
-      await convert(publicId);
+      refused = await convert(publicId).catch((error: unknown) => error);
     };
-    await expect(publish('two', team)).rejects.toMatchObject({ statusCode: 409 });
-    expect(await page(publicId)).toMatchObject({ publishedAs: 'organization', visibility: 'public' });
+    await publish('two', team);
+    expect(refused).toMatchObject({ additionalInfo: { errorCode: 'page_changed' } });
+    expect(await page(publicId)).toMatchObject({ visibility: 'organization', revisingAt: null });
+    expect(await servedHtml(publicId)).toContain('two');
+  });
+
+  it('releases the page when the files cannot be written', async () => {
+    const { publicId } = await publish('one', team);
+    h.failOn = (operation, key) => operation === 'upload' && key.endsWith('/hello/style.css');
+    await expect(publish('two', team)).rejects.toThrow('storage down');
+    expect(await page(publicId)).toMatchObject({ revisingAt: null });
   });
 
   it('refuses a draft whose address was vacated while it was being finalized', async () => {
@@ -662,6 +703,26 @@ describe('later updates from the source', () => {
       statusCode: 409,
     });
     expect(await PublishedArtifact.countDocuments({})).toBe(1);
+  });
+
+  it('leave their derived address behind, so a later publish without a slug takes another', async () => {
+    const artifact = { id: 'artifact-9', type: 'html' as const, title: 'Derived', version: 1 };
+    const stored = { user: actor(AUTHOR), artifact, content: html('v1'), logger };
+    const first = await publishStoredArtifact({ ...stored, visibility: 'public' });
+    await convert(first.publicId);
+    await unpublishStoredArtifact({ user: actor(AUTHOR), artifactId: artifact.id, logger });
+    const second = await publishStoredArtifact({ ...stored, visibility: 'public' });
+    expect((await page(second.publicId)).slug).not.toBe((await page(first.publicId)).slug);
+  });
+
+  it('answer an author without publishing rights the same way whatever visibility they ask for', async () => {
+    const publicId = await personalPage();
+    await convert(publicId);
+    await setOrg({ publisherUserIds: [] });
+    await expect(publish('three', { visibility: 'private' })).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: SLUG_OWNED_BY_OTHER },
+    });
   });
 
   it('refuse a v1 unpublish once the author may no longer publish', async () => {

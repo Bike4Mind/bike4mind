@@ -52,6 +52,7 @@ vi.mock('@bike4mind/database', () => ({
     findOne: () => ({
       select: (fields: string) => ({ lean: () => Promise.resolve(m.findOne()).then(doc => projectGated(doc, fields)) }),
     }),
+    updateOne: () => Promise.resolve({ matchedCount: 1 }),
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(m.findOneAndUpdate(...a)),
   },
   liveShareTokens: (...a: unknown[]) => m.liveTokens(...a),

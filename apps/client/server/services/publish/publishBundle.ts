@@ -364,7 +364,6 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
   if (!official) await assertScope(user, requested.tier, requested.scopeId);
   const body = await resolveBundleTarget(requested, user.id, createOnly);
   const viz = assertVisibility(body.tier, body.visibility);
-  assertOfficialShape({ ...body, visibility: viz.visibility });
 
   const existing = await PublishedArtifact.findOne({
     tier: body.tier,
@@ -382,8 +381,13 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
       manifest?: ArtifactFile[];
     } | null>();
   if (existing && createOnly) throw slugTaken();
+  // For an existing page the right to manage it is asked first, so an author who lost it is refused for that
+  // rather than for the shape of the request.
+  const assertShape = () => assertOfficialShape({ ...body, visibility: viz.visibility });
+  if (!existing) assertShape();
   await assertMayWriteAddress(existing, body, user);
   if (viz.visibility !== 'private' || body.gatedToGroupId) assertNotOwnerOnly(existing);
+  if (existing) assertShape();
   if (viz.visibility === 'public')
     await assertPublicationPublicLink({ ...body, ownerId: existing?.ownerId ?? user.id, credential });
 
@@ -544,6 +548,9 @@ const DraftManifestSchema = z.object({
   allowanceActionId: z.string().optional(),
 });
 type DraftManifest = z.infer<typeof DraftManifestSchema>;
+
+/** Must match the lock revise and restore share, see restorePublishedVersion.ts. */
+const LOCK_TTL_MS = 180_000;
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -923,6 +930,37 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
     throw new BadRequestError(embed.error, { errorCode: embed.code });
   }
 
+  // A based republish that loses the race lost to a newer version, not to another owner.
+  const lostRace = () =>
+    previous && (manifest.baseSha256Index !== undefined || manifest.keep?.length)
+      ? baseVersionMismatch()
+      : slugOwnedByOther('This slug was published by another request', ConflictError);
+
+  // The uploads below replace the served files, so hold the lock that conversion, revise and restore share.
+  const lockedAt = new Date();
+  if (previous) {
+    const locked = await PublishedArtifact.updateOne(
+      {
+        publicId: previous.publicId,
+        deletedAt: null,
+        publishedAs: previous.publishedAs ?? null,
+        ...publishedContentSnapshotFilter(previous),
+        $or: [{ revisingAt: null }, { revisingAt: { $lt: new Date(lockedAt.getTime() - LOCK_TTL_MS) } }],
+      },
+      { $set: { revisingAt: lockedAt } },
+      { runValidators: true }
+    );
+    if (locked.matchedCount === 0) throw lostRace();
+  }
+  const releaseLock = async () => {
+    if (!previous) return;
+    await PublishedArtifact.updateOne(
+      { publicId: previous.publicId, revisingAt: lockedAt },
+      { $set: { revisingAt: null } },
+      { runValidators: true }
+    ).catch(() => undefined);
+  };
+
   // 6. Promote draft -> canonical prefix, archiving the prior index.html read at 3a first. Best-effort.
   let archivedPrevious = false;
   if (previous?.sha256Index && priorIndex) {
@@ -935,10 +973,15 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
       logger.warn('[PUBLISH] Could not archive the prior page; retaining its payload', { error });
     }
   }
-  for (const file of filesWithMeta) {
-    await storage.upload(bufferCache.get(file.path)!, `${canonicalPrefix}${file.path}`, {
-      ContentType: file.mimeType,
-    });
+  try {
+    for (const file of filesWithMeta) {
+      await storage.upload(bufferCache.get(file.path)!, `${canonicalPrefix}${file.path}`, {
+        ContentType: file.mimeType,
+      });
+    }
+  } catch (error) {
+    await releaseLock();
+    throw error;
   }
   bufferCache.clear();
 
@@ -1005,19 +1048,28 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
       ...scope,
       publicId,
       ...(previous
-        ? { ...publishedContentSnapshotFilter(previous), publishedAs: previous.publishedAs ?? null, revisingAt: null }
+        ? {
+            ...publishedContentSnapshotFilter(previous),
+            publishedAs: previous.publishedAs ?? null,
+            revisingAt: lockedAt,
+          }
         : {}),
     },
-    { ...update, ...(previous ? { $unset: { indexObjectPath: 1, ...v1MarkerUnset } } : {}) },
+    {
+      ...update,
+      ...(previous
+        ? { $set: { ...update.$set, revisingAt: null }, $unset: { indexObjectPath: 1, ...v1MarkerUnset } }
+        : {}),
+    },
     { upsert: !previous, returnDocument: 'after' }
-  ).catch((err: unknown) => {
+  ).catch(async (err: unknown) => {
     if (isDuplicateKeyError(err)) return null;
+    await releaseLock();
     throw err;
   });
   if (!saved) {
-    // A based republish that loses the snapshot race lost to a newer version, not to another owner.
-    if (previous && (manifest.baseSha256Index !== undefined || manifest.keep?.length)) throw baseVersionMismatch();
-    throw slugOwnedByOther('This slug was published by another request', ConflictError);
+    await releaseLock();
+    throw lostRace();
   }
 
   await recordOfficialPostChange(previous ? 'updated' : 'published', saved, user.id);

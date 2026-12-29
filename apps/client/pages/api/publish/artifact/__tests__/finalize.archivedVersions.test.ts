@@ -46,6 +46,7 @@ vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({
 vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
     findOne: () => ({ select: () => ({ lean: () => Promise.resolve(m.findOne()) }) }),
+    updateOne: () => Promise.resolve({ matchedCount: 1 }),
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(m.findOneAndUpdate(...a)),
     aggregate: (...a: unknown[]) => m.aggregate(...a),
   },
