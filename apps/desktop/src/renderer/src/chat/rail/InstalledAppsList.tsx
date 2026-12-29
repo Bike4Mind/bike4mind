@@ -77,7 +77,7 @@ function AppRow({
   return (
     <Sheet variant="outlined" sx={{ borderRadius: 'lg', p: 1.5 }} data-testid={testId}>
       <Stack direction="row" spacing={1.5} alignItems="center" useFlexGap flexWrap="wrap">
-        <AppIcon name={nameOf(app)} />
+        <AppIcon name={nameOf(app)} icon={app.icon} />
         <Box sx={{ flex: '1 1 160px', minWidth: 0 }}>
           <Typography level="title-md" noWrap title={nameOf(app)} data-testid={`${testId}-name`}>
             {nameOf(app)}
