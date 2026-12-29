@@ -107,6 +107,18 @@ it('shows exact profile/activity links, refreshes details, and records a reasone
   );
 });
 
+it('stays on the Watching view when a watch opened by link is closed', () => {
+  mocks.search = { campaignWatch: watch.id };
+  render(<CampaignWatchesPanel />, { wrapper: Wrapper });
+  fireEvent.click(screen.getByTestId('campaign-watch-detail-close-btn'));
+  const { search } = mocks.navigate.mock.calls.at(-1)![0];
+  expect(search({ tab: 'shadow-detections', campaignWatch: watch.id })).toEqual({
+    tab: 'shadow-detections',
+    campaignWatch: undefined,
+    detectionView: 'watching',
+  });
+});
+
 it.each([
   ['close', 'Monitoring complete'],
   ['claim', 'Take responsibility for this watch'],

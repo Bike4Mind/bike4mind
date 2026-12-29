@@ -1414,6 +1414,7 @@ class ShadowDetectionRepository {
         detector: _id.detector,
         policyVersion: _id.policyVersion,
         recorded: 0,
+        unreviewed: 0,
         noAction: 0,
         confirmedAbuse: 0,
         legitimateHuman: 0,
@@ -1422,6 +1423,7 @@ class ShadowDetectionRepository {
         automated: 0,
       };
       row.recorded += count;
+      if (!_id.verdict) row.unreviewed += count;
       if (_id.noAction) row.noAction += count;
       else if (_id.automated) row.automated += count;
       else if (_id.verdict) row[VERDICT_COUNT_FIELDS[_id.verdict]] += count;

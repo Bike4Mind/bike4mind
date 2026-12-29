@@ -1,4 +1,5 @@
 import { ReviewGroupGrantsButton } from './shared/ReviewGroupGrantsButton';
+import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,7 +17,7 @@ import {
   Tooltip,
   Typography,
 } from '@mui/joy';
-import { Link } from '@tanstack/react-router';
+import { Link, useSearch } from '@tanstack/react-router';
 import {
   SHADOW_DETECTION_LIST_LIMIT,
   groupDetectionCases,
@@ -43,6 +44,7 @@ import {
 } from '@bike4mind/common';
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
 import { useUser } from '@client/app/contexts/UserContext';
+import { canUseCampaignWatches } from '@client/app/hooks/data/campaignWatches';
 import { useAiAdvisory, type AiAbuseAdvisoryRow } from '@client/app/hooks/data/aiAdvisory';
 import {
   ACCEPTED_AI_REASON,
@@ -61,6 +63,7 @@ import {
   StatStrip,
   StatTile,
   StatusChip,
+  ViewTabs,
   formatUtc,
   relativeTime,
   useAdminListUrlState,
@@ -77,8 +80,10 @@ import { SameMailboxChip, sameMailboxCount } from './SameMailboxChip';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
 import {
   ALL_VERDICTS_FILTER,
+  CAMPAIGN_WATCH_SEARCH_PARAM,
   SHADOW_DETECTION_SEARCH_KEYS,
   readShadowDetectionFilters,
+  resolveDetectionsView,
   toListQuery,
   type VerdictFilter,
 } from './shadowDetectionSearch';
@@ -133,13 +138,8 @@ import type { UsersBulkActionOutcome } from './Users/List/UsersBulkActionDialog'
 import { InterventionDecisionsPanel } from './InterventionHolds';
 import { WatchAccountsButton } from './CampaignWatches/WatchAccountsButton';
 import { CampaignWatchesPanel } from './CampaignWatches/CampaignWatchesPanel';
-import {
-  DetectionsIntro,
-  EnforceBarTile,
-  ReversibleTierBarTile,
-  TermHelp,
-  VERDICT_GUIDES,
-} from './shadowDetectionExplainer';
+import { DetectionsFirstVisitSteps, DetectionsGuideDialog } from './DetectionsGuide';
+import { EnforceBarTile, ReversibleTierBarTile, TermHelp, VERDICT_GUIDES } from './shadowDetectionExplainer';
 import { VerdictEvalPanel } from './VerdictEvalPanel';
 import { DETECTOR_LABELS } from './shadowDetectorLabels';
 import { getErrorMessage } from '@client/app/utils/error';
@@ -1623,6 +1623,12 @@ const EMPTY_SELECTION: AdminSelection = { mode: 'explicit', ids: [] };
  * Shadow detections: what an abuse detector would have done to an actor, recorded without acting.
  * Grading each one measures the detector's precision before any automated containment exists.
  */
+const DETECTOR_FILTER = {
+  id: 'detector',
+  label: 'Detector',
+  options: SHADOW_DETECTORS.map(value => ({ value, label: DETECTOR_LABELS[value] })),
+};
+
 export const ShadowDetectionsTab: React.FC = () => {
   const [view, updateView] = useAdminListUrlState(SHADOW_DETECTION_SEARCH_KEYS);
   const { detector, verdict } = readShadowDetectionFilters(view.filters);
@@ -1636,8 +1642,16 @@ export const ShadowDetectionsTab: React.FC = () => {
   const [grouping, setGrouping] = useState<DetectionGrouping>('case');
   const [openCases, setOpenCases] = useState<OpenCases>(new Map());
   const [sort, setSort] = useState<DataTableSort>();
+  const [guideOpen, setGuideOpen] = useState(false);
   const [now] = useState(() => Date.now());
   const { currentUser } = useUser();
+  const search: Record<string, unknown> = useSearch({ strict: false });
+  const canWatch = canUseCampaignWatches(currentUser);
+  const activeView = resolveDetectionsView({
+    view: view.view,
+    watchId: search[CAMPAIGN_WATCH_SEARCH_PARAM],
+    canWatch,
+  });
   const canGrade = hasAdminPermission(currentUser, 'users:moderate');
   const stillActiveRead = useConfirmedStillActive();
   // After a failed recount the last answer may be stale, so nothing is claimed from it.
@@ -1847,6 +1861,9 @@ export const ShadowDetectionsTab: React.FC = () => {
     .filter(row => !detector || row.detector === detector)
     .sort((a, b) => a.detector.localeCompare(b.detector) || b.policyVersion - a.policyVersion);
 
+  // From the server's summary, so neither the filters nor the list limit changes it.
+  const waitingCount = detections.data?.summary.reduce((total, row) => total + row.unreviewed, 0);
+
   const columns: readonly DataColumn<ShadowDetectionRow>[] = [
     {
       id: 'detectedAt',
@@ -1980,34 +1997,20 @@ export const ShadowDetectionsTab: React.FC = () => {
     >
       <AdminPageHeader
         title="Detections"
-        // A truncated list is not the total: the summary tiles carry the real counts.
-        count={detections.data && !detections.data.truncated ? rows.length : undefined}
-        description="Review flagged activity, inspect the evidence, and keep account groups under watch while you investigate. Detector suggestions and recorded judgments do not change account access."
+        description="Decide which flagged accounts are abuse. A verdict does not change an account; suspending does."
+        actions={
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            startDecorator={<HelpOutlineIcon />}
+            onClick={() => setGuideOpen(true)}
+            data-testid="shadow-detection-guide-btn"
+          >
+            How this page works
+          </Button>
+        }
       />
-      <DetectionsIntro />
-      {summary.length > 0 && (
-        <Stack gap={2} data-testid="shadow-detection-summary">
-          {summary.map(row => (
-            <SummaryStrip key={`${row.detector}-${row.policyVersion}`} row={row} />
-          ))}
-          <Typography level="body-xs" sx={muted} data-testid="shadow-detection-precision-note">
-            Precision is confirmed abuse over conclusive verdicts; insufficient evidence is left out. Automation
-            verdicts are counted apart from admin verdicts. Automation grades a stale signup burst or fast-key farming
-            detection as insufficient evidence unless the named account was suspended, reinstated or flagged by another
-            detector, or the latest AI advisory says abuse, or says legitimate automation when that account has spent
-            credits. A fast-key farming detection also stays ungraded while a link to other accounts, its spend or
-            sustained API-only use still backs it. Recall is estimated from the evaluation sets below, which label a
-            sample of the accounts the detectors did not flag.
-          </Typography>
-        </Stack>
-      )}
-      <VerdictEvalPanel />
-      {detections.data?.truncated && (
-        <Alert color="warning" data-testid="shadow-detection-truncated">
-          Showing the {SHADOW_DETECTION_LIST_LIMIT.toLocaleString()} most recent detections. Narrow the filters to see
-          older ones.
-        </Alert>
-      )}
       {notice && (
         <Alert
           color="warning"
@@ -2027,124 +2030,181 @@ export const ShadowDetectionsTab: React.FC = () => {
           {notice}
         </Alert>
       )}
-      <ConfirmedStillActiveAlert onReview={setBulkSuspend} />
-      <FilterBar
-        search={false}
-        state={{
-          ...view,
-          filters: { detector: detector ?? '', verdict: verdict === ALL_VERDICTS_FILTER ? '' : verdict },
-        }}
-        onChange={patch => {
-          if (!patch.filters) return;
-          // Clearing the verdict chip means every verdict; an absent value would mean the Unreviewed default.
-          updateView({
-            filters: { detector: patch.filters.detector ?? '', verdict: patch.filters.verdict || ALL_VERDICTS_FILTER },
-            view: '',
-          });
-          setSelection(EMPTY_SELECTION);
-        }}
-        filters={[
-          {
-            id: 'detector',
-            label: 'Detector',
-            options: SHADOW_DETECTORS.map(value => ({ value, label: DETECTOR_LABELS[value] })),
-          },
-          {
-            id: 'verdict',
-            label: 'Verdict',
-            options: (['unreviewed', ...SHADOW_DETECTION_VERDICTS, 'automated', ALL_VERDICTS_FILTER] as const).map(
-              value => ({
-                value,
-                label: VERDICT_FILTER_LABELS[value],
-              })
-            ),
-          },
+      <ViewTabs
+        aria-label="Detections views"
+        data-testid="shadow-detection-views"
+        views={[
+          { id: 'review', label: 'Review', count: waitingCount },
+          ...(canWatch ? [{ id: 'watching', label: 'Watching' }] : []),
+          { id: 'accuracy', label: 'Detector accuracy' },
         ]}
+        activeId={activeView}
+        onSelect={id => updateView({ view: id === 'review' ? '' : id })}
       />
-      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-        <Typography level="body-xs" aria-hidden sx={muted}>
-          Group by
-        </Typography>
-        <SegmentedControl
-          options={DETECTION_GROUPINGS}
-          value={grouping}
-          onChange={setGrouping}
-          aria-label="Group by"
-          data-testid="shadow-detection-group-by"
-        />
-      </Stack>
-      <DataTable
-        rows={rows}
-        columns={columns}
-        label="Shadow detections"
-        getRowId={row => row.id}
-        selection={selection}
-        onSelectionChange={setSelection}
-        groups={tableGroups}
-        pageResetKey={JSON.stringify([detector, verdict, grouping])}
-        sort={sort}
-        onSortChange={setSort}
-        testId="shadow-detection-table"
-        rowTestId={row => `shadow-detection-row-${row.id}`}
-        loading={detections.isPending}
-        error={detections.error ? "Couldn't load detections." : undefined}
-        onRetry={() => void detections.refetch()}
-        onRowActivate={row => setGrading({ row })}
-        rowActions={rowActions}
-        // Two icon buttons: Review evidence, and Watch on campaign rows.
-        actionsWidth="5.75rem"
-        rowShortcuts={decisions}
-        // Fixed-width columns (incl. the 2.75rem selection and 5.75rem row-action columns) total 68rem,
-        // leaving Summary a 12rem floor; keep in sync with the column widths above and in DataTable.
-        // Narrower screens scroll sideways.
-        minWidth="80rem"
-        empty={
-          <EmptyState
-            title={emptyTitle}
-            description={
-              verdict === 'unreviewed'
-                ? 'Every recorded detection has a verdict. New ones appear here as detectors fire.'
-                : undefined
-            }
-            action={
-              <Button
-                variant="outlined"
-                data-testid="shadow-detection-reset-btn"
-                onClick={() => {
-                  if (filtered) updateView({ filters: {}, view: '' });
-                  else void detections.refetch();
-                }}
-              >
-                {filtered ? 'Clear filters' : 'Refresh'}
-              </Button>
+      {activeView === 'review' && (
+        <>
+          <DetectionsFirstVisitSteps onOpenGuide={() => setGuideOpen(true)} />
+          <ConfirmedStillActiveAlert onReview={setBulkSuspend} />
+          {detections.data?.truncated && (
+            <Alert color="warning" data-testid="shadow-detection-truncated">
+              Showing the {SHADOW_DETECTION_LIST_LIMIT.toLocaleString()} most recent detections. Narrow the filters to
+              see older ones.
+            </Alert>
+          )}
+          <Stack direction="row" gap={1} alignItems="center" justifyContent="space-between" flexWrap="wrap">
+            <FilterBar
+              search={false}
+              state={{
+                ...view,
+                filters: { detector: detector ?? '', verdict: verdict === ALL_VERDICTS_FILTER ? '' : verdict },
+              }}
+              onChange={patch => {
+                if (!patch.filters) return;
+                // Clearing the verdict chip means every verdict; an absent value would mean the Unreviewed default.
+                updateView({
+                  filters: {
+                    detector: patch.filters.detector ?? '',
+                    verdict: patch.filters.verdict || ALL_VERDICTS_FILTER,
+                  },
+                  view: '',
+                });
+                setSelection(EMPTY_SELECTION);
+              }}
+              filters={[
+                DETECTOR_FILTER,
+                {
+                  id: 'verdict',
+                  label: 'Verdict',
+                  options: (
+                    ['unreviewed', ...SHADOW_DETECTION_VERDICTS, 'automated', ALL_VERDICTS_FILTER] as const
+                  ).map(value => ({
+                    value,
+                    label: VERDICT_FILTER_LABELS[value],
+                  })),
+                },
+              ]}
+            />
+            <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+              <Typography level="body-xs" aria-hidden sx={muted}>
+                Group by
+              </Typography>
+              <SegmentedControl
+                options={DETECTION_GROUPINGS}
+                value={grouping}
+                onChange={setGrouping}
+                aria-label="Group by"
+                data-testid="shadow-detection-group-by"
+              />
+            </Stack>
+          </Stack>
+          <DataTable
+            rows={rows}
+            columns={columns}
+            label="Shadow detections"
+            getRowId={row => row.id}
+            selection={selection}
+            onSelectionChange={setSelection}
+            groups={tableGroups}
+            pageResetKey={JSON.stringify([detector, verdict, grouping])}
+            sort={sort}
+            onSortChange={setSort}
+            testId="shadow-detection-table"
+            rowTestId={row => `shadow-detection-row-${row.id}`}
+            loading={detections.isPending}
+            error={detections.error ? "Couldn't load detections." : undefined}
+            onRetry={() => void detections.refetch()}
+            onRowActivate={row => setGrading({ row })}
+            rowActions={rowActions}
+            // Two icon buttons: Review evidence, and Watch on campaign rows.
+            actionsWidth="5.75rem"
+            rowShortcuts={decisions}
+            // Fixed-width columns (incl. the 2.75rem selection and 5.75rem row-action columns) total 68rem,
+            // leaving Summary a 12rem floor; keep in sync with the column widths above and in DataTable.
+            // Narrower screens scroll sideways.
+            minWidth="80rem"
+            empty={
+              <EmptyState
+                title={emptyTitle}
+                description={
+                  verdict === 'unreviewed'
+                    ? 'Every recorded detection has a verdict. New ones appear here as detectors fire.'
+                    : undefined
+                }
+                action={
+                  <Button
+                    variant="outlined"
+                    data-testid="shadow-detection-reset-btn"
+                    onClick={() => {
+                      if (filtered) updateView({ filters: {}, view: '' });
+                      else void detections.refetch();
+                    }}
+                  >
+                    {filtered ? 'Clear filters' : 'Refresh'}
+                  </Button>
+                }
+              />
             }
           />
-        }
-      />
-      <CampaignWatchesPanel />
-      <BulkActionBar
-        selection={listedSelection}
-        totalMatching={rows.length}
-        selectAllLabel={detections.data?.truncated ? `Select all ${rows.length.toLocaleString()} loaded` : undefined}
-        onSelectAllMatching={() => setSelection({ mode: 'allMatching' })}
-        onClear={() => setSelection(EMPTY_SELECTION)}
-      >
-        <AdminPermissionAction requirement="users:moderate">
-          {disabled => (
-            <Button
-              size="sm"
-              disabled={disabled || selectedRows.length === 0}
-              onClick={() => {
-                if (selectedRows.length > 0) setBulkGrading([...selectedRows]);
-              }}
-              data-testid="shadow-detection-bulk-grade-btn"
-            >
-              Record verdict
-            </Button>
+          <BulkActionBar
+            selection={listedSelection}
+            totalMatching={rows.length}
+            selectAllLabel={
+              detections.data?.truncated ? `Select all ${rows.length.toLocaleString()} loaded` : undefined
+            }
+            onSelectAllMatching={() => setSelection({ mode: 'allMatching' })}
+            onClear={() => setSelection(EMPTY_SELECTION)}
+          >
+            <AdminPermissionAction requirement="users:moderate">
+              {disabled => (
+                <Button
+                  size="sm"
+                  disabled={disabled || selectedRows.length === 0}
+                  onClick={() => {
+                    if (selectedRows.length > 0) setBulkGrading([...selectedRows]);
+                  }}
+                  data-testid="shadow-detection-bulk-grade-btn"
+                >
+                  Record verdict
+                </Button>
+              )}
+            </AdminPermissionAction>
+            <DetectionBulkSuspendButton plan={suspendPlan} onOpen={() => setBulkSuspend(suspendPlan)} />
+          </BulkActionBar>
+        </>
+      )}
+      {activeView === 'watching' && <CampaignWatchesPanel />}
+      {activeView === 'accuracy' && (
+        <>
+          <FilterBar
+            search={false}
+            state={{ ...view, filters: { detector: detector ?? '' } }}
+            // Only the detector is shown here, so the Review view's verdict filter is left alone.
+            onChange={patch => {
+              if (patch.filters)
+                updateView({ filters: { ...view.filters, detector: patch.filters.detector ?? '' }, view: 'accuracy' });
+            }}
+            filters={[DETECTOR_FILTER]}
+          />
+          {summary.length > 0 && (
+            <Stack gap={2} data-testid="shadow-detection-summary">
+              {summary.map(row => (
+                <SummaryStrip key={`${row.detector}-${row.policyVersion}`} row={row} />
+              ))}
+              <Typography level="body-xs" sx={muted} data-testid="shadow-detection-precision-note">
+                Precision is confirmed abuse over conclusive verdicts; insufficient evidence is left out. Automation
+                verdicts are counted apart from admin verdicts. Automation grades a stale signup burst or fast-key
+                farming detection as insufficient evidence unless the named account was suspended, reinstated or flagged
+                by another detector, or the latest AI advisory says abuse, or says legitimate automation when that
+                account has spent credits. A fast-key farming detection also stays ungraded while a link to other
+                accounts, its spend or sustained API-only use still backs it. Recall is estimated from the evaluation
+                sets below, which label a sample of the accounts the detectors did not flag.
+              </Typography>
+            </Stack>
           )}
-        </AdminPermissionAction>
-        <DetectionBulkSuspendButton plan={suspendPlan} onOpen={() => setBulkSuspend(suspendPlan)} />
-      </BulkActionBar>
+          <VerdictEvalPanel />
+        </>
+      )}
+      {guideOpen && <DetectionsGuideDialog onClose={() => setGuideOpen(false)} />}
       {grading && (
         <VerdictDialog
           row={grading.row}

@@ -103,7 +103,12 @@ export function CampaignWatchesPanel({ compact = false }: { compact?: boolean })
   const openWatch = (id: string) =>
     void navigate({ to: '/admin', search: { tab: 'shadow-detections', campaignWatch: id } });
   const closeDetails = () =>
-    void navigate({ to: '/admin', search: previous => ({ ...previous, campaignWatch: undefined }), replace: true });
+    void navigate({
+      to: '/admin',
+      // The link may name only the watch; without the view, closing it would land on Review.
+      search: previous => ({ ...previous, campaignWatch: undefined, detectionView: 'watching' }),
+      replace: true,
+    });
   return (
     <>
       <SectionCard
@@ -116,7 +121,9 @@ export function CampaignWatchesPanel({ compact = false }: { compact?: boolean })
               variant="plain"
               size="sm"
               color="neutral"
-              onClick={() => void navigate({ to: '/admin', search: { tab: 'shadow-detections' } })}
+              onClick={() =>
+                void navigate({ to: '/admin', search: { tab: 'shadow-detections', detectionView: 'watching' } })
+              }
             >
               View all watches
             </Button>
