@@ -1,6 +1,7 @@
 import {
   APP_BRIDGE_SUPPORTED_API_VERSIONS,
   InstallAppRequestSchema,
+  InstalledAppAvailabilitySchema,
   isAppId,
   isInstalledAppRunnable,
   readInstalledAppForClient,
@@ -38,7 +39,10 @@ const SettingRowsSchema = z.array(z.object({ settingName: z.string(), settingVal
 const MAX_LIST_PAGES = 50;
 
 export type InstalledAppRuntimeDeps<S extends AppSessionPort> = {
-  server: Pick<InstalledAppsServer, 'listInstalledApps' | 'installApp' | 'fetchSettings' | 'revokeInstalledApp'>;
+  server: Pick<
+    InstalledAppsServer,
+    'listInstalledApps' | 'installApp' | 'fetchSettings' | 'fetchAvailability' | 'revokeInstalledApp'
+  >;
   cache: InstallCache;
   bundles: Pick<AppBundleStore, 'load' | 'prune'>;
   sessions: Pick<AppSessionFactory<S>, 'sessionFor' | 'clearData'>;
@@ -125,22 +129,42 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
   }
 
   /**
-   * Whether the server offers installs to this account. Reads the platform value only, and false on
-   * any failure; the install endpoint is what enforces the rule.
+   * Whether to offer Install: for one artifact the server's own answer, without one the platform
+   * setting. False on any failure; the install endpoint is what enforces the rule.
    */
-  async available(): Promise<boolean> {
+  async available(artifactId?: string): Promise<boolean> {
     const scope = this.deps.signedInScope();
     const generation = this.generation;
     if (scope === null || !this.deps.isOnline()) return false;
     try {
-      const rows = SettingRowsSchema.safeParse(await this.deps.server.fetchSettings());
-      if (!this.scopeIsCurrent(scope, generation)) return false;
-      const row = rows.data?.find(candidate => candidate.settingName === 'EnableInstalledApps');
-      return String(row?.settingValue).toLowerCase() === 'true';
+      const answer =
+        artifactId === undefined ? await this.platformSettingOn() : await this.artifactAvailable(artifactId);
+      return this.scopeIsCurrent(scope, generation) && answer;
     } catch (error) {
-      console.warn(`INSTALLED APPS: could not read the settings: ${String(error)}`);
+      console.warn(`INSTALLED APPS: could not read whether installs are offered: ${String(error)}`);
       return false;
     }
+  }
+
+  private async artifactAvailable(artifactId: string): Promise<boolean> {
+    let response: unknown;
+    try {
+      response = await this.deps.server.fetchAvailability(artifactId);
+    } catch (error) {
+      const failure = serverFailureOf(error);
+      // A server without the route answers 404, or 405 when its `[appId]` route catches the path.
+      if (failure.kind === 'http' && (failure.status === 404 || failure.status === 405)) {
+        return this.platformSettingOn();
+      }
+      throw error;
+    }
+    return InstalledAppAvailabilitySchema.safeParse(response).data?.available === true;
+  }
+
+  private async platformSettingOn(): Promise<boolean> {
+    const rows = SettingRowsSchema.safeParse(await this.deps.server.fetchSettings());
+    const row = rows.data?.find(candidate => candidate.settingName === 'EnableInstalledApps');
+    return String(row?.settingValue).toLowerCase() === 'true';
   }
 
   async install({
