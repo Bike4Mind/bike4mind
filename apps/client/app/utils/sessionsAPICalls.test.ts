@@ -27,6 +27,20 @@ describe('includeLibraryFiles on the session PUT', () => {
   });
 });
 
+describe('knowledgeIds on the session PUT', () => {
+  beforeEach(() => put.mockClear());
+
+  it('strips an echoed list, so a rename cannot undo a newer attach or detach', async () => {
+    await updateSessionToServer({ id: 's1', name: 'renamed', knowledgeIds: ['stale'] });
+    expect(put).toHaveBeenCalledWith('/api/sessions/s1', { id: 's1', name: 'renamed' });
+  });
+
+  it('sends a delta with its mode', async () => {
+    await updateSessionToServer({ id: 's1', knowledgeIds: ['f1'], knowledgeIdsMode: 'add' });
+    expect(put).toHaveBeenCalledWith('/api/sessions/s1', { id: 's1', knowledgeIds: ['f1'], knowledgeIdsMode: 'add' });
+  });
+});
+
 describe('generateNewSession', () => {
   beforeEach(() => post.mockClear());
 

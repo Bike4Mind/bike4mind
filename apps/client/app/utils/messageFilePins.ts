@@ -3,7 +3,7 @@ import type { PendingMessageFile } from '@client/app/hooks/useSessionLayout';
 import { useWorkBenchStore } from '@client/app/contexts/SessionsContext';
 import { isOptimisticId } from '@client/app/utils/llm';
 
-type SetCurrentSessionRaw = (update: (prev: ISessionDocument | null) => ISessionDocument | null) => void;
+type SetCurrentSession = (update: (prev: ISessionDocument | null) => ISessionDocument | null) => void;
 
 /** Ids of the attachments the user scoped to this message only; the server never pins them. */
 export const messageOnlyFileIds = (files: PendingMessageFile[]): string[] =>
@@ -25,23 +25,21 @@ export const filesPinnedBySend = (
 
 /**
  * Mirrors the server's pin of a send into the workbench and the current session copy, BEFORE the
- * send is dispatched. knowledgeIds writes from this client are full replaces of the workbench, and
- * the server cannot tell a stale list from a deliberate removal, so a write that went out without
- * the file would unpin it; mirroring first means every write after the dispatch carries it. Returns
- * the ids it added, for rollbackMirroredPins when the send fails.
+ * send is dispatched, so the file shows as attached at once. Returns the ids it added, for
+ * rollbackMirroredPins when the send fails.
  */
 export const mirrorPinnedMessageFiles = (
   sessionId: string | null | undefined,
   files: PendingMessageFile[],
   sentIds: string[],
-  setCurrentSessionRaw: SetCurrentSessionRaw
+  setCurrentSession: SetCurrentSession
 ): string[] => {
   if (!sessionId || isOptimisticId(sessionId)) return [];
   const store = useWorkBenchStore.getState();
   const pinned = filesPinnedBySend(files, sentIds, store.getWorkBenchFiles(sessionId));
   if (pinned.length === 0) return [];
   store.setWorkBenchFiles(sessionId, prev => [...prev, ...pinned.filter(f => !prev.some(p => p.id === f.id))]);
-  setCurrentSessionRaw(prev =>
+  setCurrentSession(prev =>
     prev && prev.id === sessionId
       ? { ...prev, knowledgeIds: [...new Set([...(prev.knowledgeIds ?? []), ...pinned.map(f => f.id)])] }
       : prev
@@ -50,15 +48,11 @@ export const mirrorPinnedMessageFiles = (
 };
 
 /** Undoes mirrorPinnedMessageFiles for a send the server refused, so it pinned nothing. */
-export const rollbackMirroredPins = (
-  sessionId: string,
-  ids: string[],
-  setCurrentSessionRaw?: SetCurrentSessionRaw
-): void => {
+export const rollbackMirroredPins = (sessionId: string, ids: string[], setCurrentSession?: SetCurrentSession): void => {
   if (ids.length === 0) return;
   const dropped = new Set(ids);
   useWorkBenchStore.getState().setWorkBenchFiles(sessionId, prev => prev.filter(f => !dropped.has(f.id)));
-  setCurrentSessionRaw?.(prev =>
+  setCurrentSession?.(prev =>
     prev && prev.id === sessionId
       ? { ...prev, knowledgeIds: (prev.knowledgeIds ?? []).filter(id => !dropped.has(id)) }
       : prev

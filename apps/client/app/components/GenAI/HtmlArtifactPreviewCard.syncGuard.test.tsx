@@ -12,10 +12,12 @@ import type { HtmlArtifact } from '@bike4mind/common';
 
 vi.mock('./InlineArtifactPreview', () => ({ default: () => <div data-testid="inline-artifact-preview" /> }));
 
+vi.mock('@client/app/hooks/useNotebookContextFiles', () => ({
+  useNotebookContextFiles: () => ({ addFilesToNotebookContext: vi.fn().mockResolvedValue(true) }),
+}));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSession: null, setCurrentSession: vi.fn(), currentSessionId: 's1' }),
   useWorkBenchFiles: () => [],
-  useWorkBenchActions: () => ({ setWorkBenchFiles: vi.fn() }),
 }));
 
 // Hoisted so the vi.mock factory (also hoisted) can close over them.
