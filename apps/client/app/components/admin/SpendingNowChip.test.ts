@@ -102,6 +102,16 @@ describe('header spending', () => {
     });
   });
 
+  it('says how many suspended accounts are not counted when there are several', () => {
+    const suspended = new Set(['u1', 'u3']);
+    const unsuspended = accountSpending(rows, spendingNow, suspended);
+    expect(caseSpending(accounts('u1', 'u2', 'u3'), unsuspended, suspended, false)).toEqual({
+      status: 'spending',
+      explanation:
+        '1 of 1 linked account used 5 credits after its first unreviewed detection. 2 suspended accounts are not counted.',
+    });
+  });
+
   it('is absent when only suspended accounts were spending, or all are suspended', () => {
     const suspended = new Set(['u1', 'u2']);
     const unsuspended = accountSpending(rows, spendingNow, suspended);
