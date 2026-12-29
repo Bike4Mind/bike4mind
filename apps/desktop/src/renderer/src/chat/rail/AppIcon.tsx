@@ -1,8 +1,8 @@
 import Box from '@mui/joy/Box';
 import { initialOf } from '../artifactLibrary';
 
-/** The default icon: an app's initial. Installed apps carry no icon of their own yet. */
-export function AppIcon({ name }: { name: string }) {
+/** The chosen emoji, or the app's initial. */
+export function AppIcon({ name, icon }: { name: string; icon?: string | null }) {
   return (
     <Box
       aria-hidden="true"
@@ -20,7 +20,7 @@ export function AppIcon({ name }: { name: string }) {
         fontWeight: 'lg',
       }}
     >
-      {initialOf(name)}
+      {icon ?? initialOf(name)}
     </Box>
   );
 }
