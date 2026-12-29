@@ -365,6 +365,63 @@ describe('RewardSection', () => {
     expect(within(await openBonus('b2')).queryByTestId('email-job-reward-amount-helper')).not.toBeInTheDocument();
   });
 
+  it('shows the platform spend limit on the max spend row of a draft, not only at activation', async () => {
+    settings.rows = [{ settingName: 'gearPromotionMaxPool', settingValue: 1_000 }];
+    const overDraft = { ...draftBonus, reward: { kind: 'credits' as const, amount: 2_000 } };
+    renderSection(listing([{ ...overDraft, stats: { ...draftBonus.stats, maxSpend: 4_800_000 } }]));
+    const card = await openBonus('b2');
+    expect(within(card).getByTestId('email-job-reward-bonus-b2-max-spend-error')).toHaveTextContent(
+      'This bonus could spend 4,800,000; the platform limit is 1,000.'
+    );
+  });
+
+  it('checks a running bonus against the spend limit only when an edit raises its max spend', async () => {
+    settings.rows = [{ settingName: 'gearPromotionMaxPool', settingValue: 1_000 }];
+    const early = { ...activeBonus, firstN: 500, stats: { ...activeBonus.stats, maxSpend: 125_000 } };
+    renderSection(listing([early]));
+    const card = await openBonus('b1');
+    expect(within(card).queryByTestId('email-job-reward-bonus-b1-max-spend-error')).not.toBeInTheDocument();
+    typeInto('email-job-reward-first-n-input', '600', card);
+    expect(within(card).getByTestId('email-job-reward-bonus-b1-max-spend-error')).toHaveTextContent(
+      'the platform limit is 1,000.'
+    );
+  });
+
+  it.each([
+    ['it is off', { isAdmin: true, adminPermissions: [] }, 0],
+    ['the admin cannot read it', { isAdmin: false, adminPermissions: ['email:manage', 'email:send'] }, 1_000],
+  ])('shows no spend limit when %s', async (_reason, currentUser, settingValue) => {
+    user.current = currentUser;
+    settings.rows = [{ settingName: 'gearPromotionMaxPool', settingValue }];
+    renderSection(listing([draftBonus]));
+    const card = await openBonus('b2');
+    expect(within(card).queryByTestId('email-job-reward-bonus-b2-max-spend-error')).not.toBeInTheDocument();
+  });
+
+  it('says a campaign has no recipients yet instead of counting to zero', async () => {
+    const empty = {
+      ...draftBonus,
+      reward: { kind: 'credits' as const, amount: 2_000 },
+      firstN: 500,
+      stats: { ...draftBonus.stats, recipients: 0, maxSpend: 2_000 },
+    };
+    const data = listing([empty]);
+    renderSection({ ...data, summary: { ...data.summary, recipients: 0 } });
+    const card = await openBonus('b2');
+    expect(within(card).getByTestId('email-job-reward-bonus-max-spend')).toHaveTextContent(
+      '2,000 credits = 1 person x 2,000, no recipients counted yet'
+    );
+    expect(screen.getByTestId('email-job-reward-total')).toHaveTextContent('1 bonus \u00b7 no recipients yet');
+
+    fireEvent.click(within(card).getByTestId('email-job-reward-activate-btn'));
+    const dialog = await screen.findByTestId('email-job-reward-activate-dialog');
+    expect(dialog).toHaveTextContent('enough for one person, because no recipients are counted yet');
+    expect(within(dialog).getByTestId('email-job-reward-activate-preview')).toHaveTextContent(
+      '2,000 credits (1 person x 2,000, no recipients counted yet)'
+    );
+    expect(dialog).not.toHaveTextContent('0 recipients');
+  });
+
   it('disables Activate, Pause and End with the reason when the admin lacks email:send', async () => {
     user.current = { isAdmin: false, adminPermissions: ['email:manage'] };
     renderSection(listing([activeBonus, draftBonus]));

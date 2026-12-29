@@ -83,16 +83,19 @@ function serverErrorOf(error: unknown): {
 }
 
 /**
- * The most credits one bonus can pay a person, or null while unknown. The settings read leaves the row
- * out for an admin without `settings:manage`, so its default must not be shown to them as the limit.
+ * The platform's limits on one bonus, each null while unknown or off. The settings read leaves these rows
+ * out for an admin without `settings:manage`, so a default must not be shown to them as the limit.
  */
-function useMaxBonusCredits(): number | null {
+function useBonusLimits(): { maxAmount: number | null; maxPool: number | null } {
   const { currentUser } = useUser();
   const { data: settings } = useSettingsFromServer();
-  if (!settings || !hasAdminPermission(currentUser, 'settings:manage')) return null;
-  const stored = settings.find(setting => setting.settingName === 'gearPromotionMaxCredits')?.settingValue;
-  const limit = Number(stored ?? settingsMap.gearPromotionMaxCredits.defaultValue);
-  return Number.isFinite(limit) && limit > 0 ? limit : null;
+  if (!settings || !hasAdminPermission(currentUser, 'settings:manage')) return { maxAmount: null, maxPool: null };
+  const limitOf = (name: 'gearPromotionMaxCredits' | 'gearPromotionMaxPool') => {
+    const stored = settings.find(setting => setting.settingName === name)?.settingValue;
+    const limit = Number(stored ?? settingsMap[name].defaultValue);
+    return Number.isFinite(limit) && limit > 0 ? limit : null;
+  };
+  return { maxAmount: limitOf('gearPromotionMaxCredits'), maxPool: limitOf('gearPromotionMaxPool') };
 }
 
 const ceilingText = (value: number | null) => (value === null ? '' : String(value));
@@ -145,7 +148,7 @@ export function RewardSection({
   const canManage = meetsAdminPermissionRequirement(currentUser, EMAIL_CAMPAIGNS_MANAGE);
   const canSend = meetsAdminPermissionRequirement(currentUser, EMAIL_CAMPAIGNS_BROAD_SEND);
 
-  const maxAmount = useMaxBonusCredits();
+  const { maxAmount, maxPool } = useBonusLimits();
 
   const [edits, setEdits] = useState<Record<string, BonusForm>>({});
   // Each edited bonus's form as it was when editing began. Save sends what changed since then, so a
@@ -471,7 +474,7 @@ export function RewardSection({
           </Stack>
           <Stack gap={0.25} sx={{ textAlign: { sm: 'right' } }}>
             <Typography level="body-sm" sx={{ color: 'admin.inkSecondary' }}>
-              {`${count} ${count === 1 ? 'bonus' : 'bonuses'} \u00b7 ${formatNumber(campaignRecipients)} recipients`}
+              {`${count} ${count === 1 ? 'bonus' : 'bonuses'} \u00b7 ${campaignRecipients > 0 ? `${formatNumber(campaignRecipients)} recipients` : 'no recipients yet'}`}
             </Typography>
             {rows.length > 0 && (
               <Typography
@@ -534,6 +537,7 @@ export function RewardSection({
             recipients={campaignRecipients}
             actions={actions}
             maxAmount={maxAmount}
+            maxPool={maxPool}
             readOnly={!canManage}
             sendBlockedReason={canSend ? null : SEND_PERMISSION_REASON}
             pending={transition.isPending || removeBonus.isPending}
@@ -568,6 +572,7 @@ export function RewardSection({
             recipients={campaignRecipients}
             actions={actions}
             maxAmount={maxAmount}
+            maxPool={maxPool}
             readOnly={!canManage}
             sendBlockedReason={canSend ? null : SEND_PERMISSION_REASON}
             pending={false}
@@ -689,9 +694,18 @@ function BonusConfirmDialog({
   const { stats, reward, firstN } = bonus;
   const copy = actionCopy(bonus.trigger.action);
   const limited = firstN !== null && firstN < stats.recipients;
-  const who = limited
-    ? `if the first ${formatNumber(firstN)} people claim it`
-    : `if all ${formatNumber(stats.recipients)} recipients claim it`;
+  // The server prices a campaign with no recipients as one person, whatever first N says.
+  const noRecipients = stats.recipients === 0;
+  const who = noRecipients
+    ? '- enough for one person, because no recipients are counted yet'
+    : limited
+      ? `if the first ${formatNumber(firstN)} people claim it`
+      : `if all ${formatNumber(stats.recipients)} recipients claim it`;
+  const people = noRecipients
+    ? `1 person x ${formatNumber(reward.amount)}, no recipients counted yet`
+    : limited
+      ? `first ${formatNumber(firstN)} people x ${formatNumber(reward.amount)}`
+      : `${formatNumber(stats.recipients)} recipients x ${formatNumber(reward.amount)}`;
   return (
     <ActionDialog
       open
@@ -715,11 +729,7 @@ function BonusConfirmDialog({
         <PreviewRow label="Limit">
           {firstN === null ? 'Everyone who qualifies' : `First ${formatNumber(firstN)} people`}
         </PreviewRow>
-        <PreviewRow label="Max spend">
-          {limited
-            ? `${formatCredits(stats.maxSpend)} (first ${formatNumber(firstN)} people x ${formatNumber(reward.amount)})`
-            : `${formatCredits(stats.maxSpend)} (${formatNumber(stats.recipients)} recipients x ${formatNumber(reward.amount)})`}
-        </PreviewRow>
+        <PreviewRow label="Max spend">{`${formatCredits(stats.maxSpend)} (${people})`}</PreviewRow>
         <PreviewRow label="Campaign total">
           {`${formatCredits(campaignTotal)} across ${bonusCount} ${bonusCount === 1 ? 'bonus' : 'bonuses'}`}
         </PreviewRow>
