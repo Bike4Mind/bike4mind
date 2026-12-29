@@ -10,6 +10,7 @@ const {
   removeFileFromDataLake,
   research,
   findConfig,
+  assertModel,
 } = vi.hoisted(() => ({
   assertLakeResearchManage: vi.fn(),
   undoLakeConfigChange: vi.fn(),
@@ -23,15 +24,24 @@ const {
     deleteResearchConfig: vi.fn(),
   },
   findConfig: vi.fn(),
+  assertModel: vi.fn(),
 }));
 
 vi.mock('@server/dataLakes/assertLakeResearchManage', () => ({ assertLakeResearchManage }));
+vi.mock('@bike4mind/llm-adapters', () => ({ buildApiKeyTable: () => ({}), getAvailableModels: async () => [] }));
+vi.mock('@bike4mind/auth/apiKeyService', () => ({ getEffectiveLLMApiKeys: async () => ({}) }));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/server-utils/billing/modelAdmission', () => ({
+  createModelAdmission: async () => ({ assert: assertModel }),
+}));
+vi.mock('@bike4mind/server-utils/billing/reserveRequestCredits', () => ({ resolveRequestBillingOrgId: () => null }));
 vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConfigAuditDb: {} }));
 vi.mock('@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb', () => ({ lakeMembershipAuditDb: {} }));
 vi.mock('@bike4mind/server-utils/files/storageOwnerTransferDb', () => ({ storageOwnerTransferDb: {} }));
 vi.mock('@bike4mind/services', () => ({
   dataLakeResearchService: research,
-  dataLakeService: { undoLakeConfigChange, addFileToDataLake, removeFileFromDataLake },
+  dataLakeService: { isPlatformLake: () => false, undoLakeConfigChange, addFileToDataLake, removeFileFromDataLake },
 }));
 vi.mock('@bike4mind/database', () => ({
   withTransaction: (fn: () => Promise<unknown>) => fn(),
@@ -181,6 +191,22 @@ describe('undoLakeConfigChangeHandler', () => {
         expect.objectContaining({ autoAdmitTrusted: true }),
         expect.anything()
       );
+    });
+
+    it('refuses a key restoring a judge model it may not use', async () => {
+      assertModel.mockRejectedValue(new Error('model refused'));
+      const restore = (perform: (deps: ConfigActions) => Promise<unknown>) => {
+        undoLakeConfigChange.mockImplementationOnce(async (_e: string, _l: unknown, deps: ConfigActions) =>
+          perform(deps)
+        );
+        return undoLakeConfigChangeHandler(plainKeyReq, 'lake-1', 'evt-1', ctx);
+      };
+      const model = 'claude-fable-5-2';
+
+      await expect(restore(d => d.actions.updateResearchConfig('c1', { model }, {}))).rejects.toThrow('model refused');
+      await expect(restore(d => d.actions.createResearchConfig({ model }, {}))).rejects.toThrow('model refused');
+      expect(research.updateResearchConfig).not.toHaveBeenCalled();
+      expect(research.createResearchConfig).not.toHaveBeenCalled();
     });
 
     it('lets an MCP key undo a change on a config that does not auto-admit', async () => {

@@ -1,5 +1,6 @@
 import {
   getTextModelCreditsPer1M,
+  isFreeTierApiBlockedModel,
   isFreeTierExempt,
   isModelAllowedByOrgPolicy,
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
@@ -29,8 +30,13 @@ import { holdsPaidPlan } from './paidFeatureAdmission';
  * The free-tier allowlist. `textModelsOpen` (freeTierModelGateScope "media") also admits any model the catalog
  * reports as text; only loadFreeTierAllowedModels sets it, so a plain Set keeps the all-modality gate.
  * `featureRules` holds the per-feature exceptions; read them through resolveFreeTierModels.
+ * `apiBlockedModels` (freeTierApiBlockedModels) refuses API key calls and wins over everything that opens a model;
+ * resolveFreeTierModels does not carry it, so decide one call with isFreeTierModelForCall.
  */
-export type FreeTierAllowedModels = FreeTierModelSet & { readonly featureRules?: FreeTierFeatureAccess };
+export type FreeTierAllowedModels = FreeTierModelSet & {
+  readonly featureRules?: FreeTierFeatureAccess;
+  readonly apiBlockedModels?: readonly string[];
+};
 
 export type ModelAdmissionInput = {
   user: AiAccessStateFields & { isAdmin?: boolean | null; tags?: string[] | null };
@@ -100,15 +106,24 @@ export async function loadFreeTierAllowedModels(
   const settings = await getSettingsMap(
     { adminSettings },
     {
-      names: ['freeTierModelGateEnabled', 'freeTierModelGateScope', 'freeTierAllowedModels', 'freeTierFeatureAccess'],
+      names: [
+        'freeTierModelGateEnabled',
+        'freeTierModelGateScope',
+        'freeTierAllowedModels',
+        'freeTierFeatureAccess',
+        'freeTierApiBlockedModels',
+      ],
     }
   );
   if (getSettingsValue('freeTierModelGateEnabled', settings) !== true) return undefined;
   const allowed = new Set(getSettingsValue('freeTierAllowedModels', settings) ?? []);
   const featureRules = getSettingsValue('freeTierFeatureAccess', settings) ?? {};
+  // An unreadable stored list comes back as the default one, never as an empty list.
+  const apiBlockedModels = getSettingsValue('freeTierApiBlockedModels', settings) ?? [];
   return Object.assign(allowed, {
     ...(getSettingsValue('freeTierModelGateScope', settings) === 'media' && { textModelsOpen: true }),
     ...(Object.keys(featureRules).length > 0 && { featureRules }),
+    ...(apiBlockedModels.length > 0 && { apiBlockedModels }),
   });
 }
 
@@ -125,6 +140,17 @@ const API_KEY_REQUIRES_SUBSCRIPTION_REASON = 'api_key_requires_subscription';
 export function isApiKeyRequiresSubscriptionError(error: unknown): error is ForbiddenError {
   return (
     isModelRequiresSubscriptionError(error) && error.additionalInfo?.reason === API_KEY_REQUIRES_SUBSCRIPTION_REASON
+  );
+}
+
+/** Marks the refusal of one model to API key calls (freeTierApiBlockedModels); another model may be admitted. */
+const API_KEY_MODEL_REQUIRES_SUBSCRIPTION_REASON = 'api_key_model_requires_subscription';
+
+/** Whether an admission error refuses this model to a free account's API key. */
+export function isApiKeyModelRequiresSubscriptionError(error: unknown): error is ForbiddenError {
+  return (
+    isModelRequiresSubscriptionError(error) &&
+    error.additionalInfo?.reason === API_KEY_MODEL_REQUIRES_SUBSCRIPTION_REASON
   );
 }
 
@@ -158,13 +184,17 @@ export function isFreeTierModel(
   return allowedModels.has(modelId) || (Boolean(allowedModels.textModelsOpen) && model?.type === 'text');
 }
 
-/** isFreeTierModel under the rule for what the call is for. */
-function isFreeTierModelForCall(
+const isBlockedForCall = (modelId: string, allowedModels: FreeTierAllowedModels, { viaApiKey }: FreeTierCall) =>
+  viaApiKey === true && isFreeTierApiBlockedModel(modelId, allowedModels.apiBlockedModels ?? []);
+
+/** isFreeTierModel under the rule for what the call is for, and the API block list for a call made with a key. */
+export function isFreeTierModelForCall(
   modelId: string,
   allowedModels: FreeTierAllowedModels,
   call: FreeTierCall,
   model?: { type: string }
 ): boolean {
+  if (isBlockedForCall(modelId, allowedModels, call)) return false;
   return isFreeTierModel(modelId, resolveFreeTierModels(allowedModels, allowedModels.featureRules, call), model);
 }
 
@@ -191,6 +221,25 @@ export function isFreeTierListedModel(
 export function isUnpricedTextModel(model: ModelInfo): boolean {
   return model.type === 'text' && !model.freeToRun && getTextModelCreditsPer1M(model) === null;
 }
+
+const PAID_PLAN_REFUSALS: Record<
+  'model' | 'modelViaApiKey' | 'apiKey',
+  { message: (modelId: string) => string; reason?: string }
+> = {
+  model: {
+    message: id =>
+      `Model "${id}" requires a paid plan. Upgrade your plan to use it, or choose one of the free-tier models.`,
+  },
+  modelViaApiKey: {
+    message: id =>
+      `Model "${id}" is not available to free accounts through the API. Buy any credits or upgrade your plan to use it, or choose another model.`,
+    reason: API_KEY_MODEL_REQUIRES_SUBSCRIPTION_REASON,
+  },
+  apiKey: {
+    message: id => `Calling model "${id}" with an API key requires a paid plan. Upgrade your plan to use it.`,
+    reason: API_KEY_REQUIRES_SUBSCRIPTION_REASON,
+  },
+};
 
 /**
  * The single model-admission rule for every model-selection path: chat primary (ChatCompletionInvoke),
@@ -222,24 +271,27 @@ export function createModelAdmission({
       return [];
     }));
 
-  /** What needs the paid plan: the model, or any call to the feature with an API key. */
+  /** What needs the paid plan: the model, this model with an API key, or any API key call to the feature. */
   const paidPlanReason = async (
     modelId: string,
     model: ModelInfo | undefined,
     options: ModelAdmissionCallOptions | undefined
-  ): Promise<'model' | 'apiKey' | null> => {
+  ): Promise<keyof typeof PAID_PLAN_REFUSALS | null> => {
     if (!freeTierAllowedModels) return null;
     const feature = options?.feature ?? call?.feature;
     const viaApiKey = options?.viaApiKey ?? call?.viaApiKey;
     const { featureRules } = freeTierAllowedModels;
     const rule = feature ? featureRules?.[feature] : undefined;
     const keysRefused = viaApiKey === true && rule?.allowApiKey === false;
-    const useKeyRole = featureAdminRoleWithheld && viaApiKey && (keysRefused || Array.isArray(rule?.models));
+    const modelBlocked = isBlockedForCall(modelId, freeTierAllowedModels, { viaApiKey });
+    const useKeyRole =
+      featureAdminRoleWithheld && viaApiKey && (keysRefused || modelBlocked || Array.isArray(rule?.models));
     if (isFreeTierExempt(useKeyRole ? { tags: user.tags } : user)) return null;
 
     if (isFreeTierModelForCall(modelId, freeTierAllowedModels, { feature, viaApiKey }, model)) return null;
     if (holdsPaidPlan(await resolveEntitlements())) return null;
-    return keysRefused ? 'apiKey' : 'model';
+    if (keysRefused) return 'apiKey';
+    return modelBlocked ? 'modelViaApiKey' : 'model';
   };
 
   const assertAiAccess = (): void => {
@@ -277,15 +329,11 @@ export function createModelAdmission({
       if (entitlementReadFailed) {
         return new ServiceUnavailableError(`Could not verify your plan for model "${modelId}". Please try again.`);
       }
-      return new ForbiddenError(
-        paidFor === 'apiKey'
-          ? `Calling model "${modelId}" with an API key requires a paid plan. Upgrade your plan to use it.`
-          : `Model "${modelId}" requires a paid plan. Upgrade your plan to use it, or choose one of the free-tier models.`,
-        {
-          errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
-          ...(paidFor === 'apiKey' && { reason: API_KEY_REQUIRES_SUBSCRIPTION_REASON }),
-        }
-      );
+      const { message, reason } = PAID_PLAN_REFUSALS[paidFor];
+      return new ForbiddenError(message(modelId), {
+        errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+        ...(reason && { reason }),
+      });
     }
     if (enforceCredits && model && isUnpricedTextModel(model)) {
       return new ForbiddenError(`Model "${modelId}" has no price configured and cannot be used`);

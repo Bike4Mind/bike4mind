@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
+import { FreeTierApiBlockedModelsSchema } from '../freeTierApiBlockedModels';
 import { FreeTierFeatureAccessSchema } from '../freeTierFeatureAccess';
 import { CustomMcpPrivateCidrSchema, McpHostPatternListSchema } from './customMcpHosts';
 import { FULL_ADMIN_SETTING_KEYS } from '../adminPermissions';
@@ -876,6 +877,7 @@ export const SettingKeySchema = z.enum([
   'freeTierModelGateEnabled',
   'freeTierModelGateScope',
   'freeTierAllowedModels',
+  'freeTierApiBlockedModels',
   'freeTierFeatureAccess',
 
   // OAUTH SIGN-UP ABUSE CONTROLS
@@ -3173,6 +3175,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'freeTierModelGateScope', order: 2 },
       { key: 'freeTierAllowedModels', order: 3 },
       { key: 'freeTierFeatureAccess', order: 4 },
+      { key: 'freeTierApiBlockedModels', order: 5 },
     ],
   },
   THINKING_VISIBILITY: {
@@ -5944,6 +5947,18 @@ export const settingsMap = {
     order: 3,
     dependsOn: 'freeTierModelGateEnabled',
     schema: z.array(z.string()),
+  }),
+  freeTierApiBlockedModels: makeObjectSetting<string[]>({
+    key: 'freeTierApiBlockedModels',
+    name: 'Models Blocked for Free API Use',
+    defaultValue: ['claude-fable-*', 'claude-mythos-*', 'gpt-*-astra*'],
+    description:
+      'One model ID per line. Use * to cover a whole family, for example claude-opus-*. Free accounts cannot call these with an API key. Web chat is not affected, and buying any credits or a plan lifts the block.',
+    category: 'SecOps',
+    group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
+    order: 5,
+    dependsOn: 'freeTierModelGateEnabled',
+    schema: FreeTierApiBlockedModelsSchema,
   }),
   freeTierFeatureAccess: makeObjectSetting({
     key: 'freeTierFeatureAccess',
