@@ -2321,9 +2321,26 @@ export const ShadowDetectionsTab: React.FC = () => {
           />
           <DetectorAccuracyTable
             summary={summary}
-            loading={detections.isLoading}
-            error={detections.isError ? "Couldn't load detector accuracy." : undefined}
+            loading={detections.isPending}
+            error={detections.isError && summary.length === 0 ? "Couldn't load detector accuracy." : undefined}
             onRetry={() => void detections.refetch()}
+            empty={
+              <EmptyState
+                title={detector ? 'No detections recorded for this detector' : 'No detections recorded yet'}
+                action={
+                  <Button
+                    variant="outlined"
+                    data-testid="shadow-detection-accuracy-reset-btn"
+                    onClick={() => {
+                      if (detector) updateView({ filters: { ...view.filters, detector: '' }, view: 'accuracy' });
+                      else void detections.refetch();
+                    }}
+                  >
+                    {detector ? 'Clear filters' : 'Refresh'}
+                  </Button>
+                }
+              />
+            }
           />
           <VerdictEvalPanel />
         </>

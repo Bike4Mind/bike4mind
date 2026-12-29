@@ -12,7 +12,7 @@ import {
 import { DETECTOR_LABELS } from './shadowDetectorLabels';
 import { PRECISION_NOTE, TermHelp } from './shadowDetectionExplainer';
 import { AnalyticsTermHelp } from './EventMetrics/components/AnalyticsTermHelp';
-import { DataTable, SectionCard, type DataColumn } from './shared';
+import { Dash, DataTable, SectionCard, type DataColumn } from './shared';
 
 type SummaryRow = ShadowDetectionSummaryRow;
 
@@ -25,7 +25,7 @@ const rowTestId = ({ summary }: AccuracyRow) =>
 const clearVerdicts = (row: SummaryRow) => row.confirmedAbuse + row.legitimateHuman + row.legitimateAutomation;
 
 /** One row per detector, on its newest rules version; an expanded detector's older versions follow it. */
-export function accuracyRows(summary: readonly SummaryRow[], expanded: ReadonlySet<string>): AccuracyRow[] {
+function accuracyRows(summary: readonly SummaryRow[], expanded: ReadonlySet<string>): AccuracyRow[] {
   const byDetector = new Map<string, SummaryRow[]>();
   for (const row of summary) byDetector.set(row.detector, [...(byDetector.get(row.detector) ?? []), row]);
   return [...byDetector.entries()].flatMap(([detector, versions]) => {
@@ -55,7 +55,7 @@ function Figure({
         {value}
       </Box>
       {note && (
-        <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+        <Typography level="body-xs" sx={{ color: 'admin.inkMuted', whiteSpace: 'normal' }}>
           {note}
         </Typography>
       )}
@@ -146,7 +146,7 @@ const accuracyColumns = (
     id: 'flagged',
     label: 'Flagged',
     help: <TermHelp term="recorded" />,
-    wrap: true,
+    numeric: true,
     width: '6.5rem',
     render: ({ summary }) => (
       <Figure
@@ -159,7 +159,7 @@ const accuracyColumns = (
     id: 'reviewed',
     label: 'Reviewed',
     help: <TermHelp term="graded" />,
-    wrap: true,
+    numeric: true,
     width: '7.25rem',
     render: row => {
       const { summary } = row;
@@ -178,7 +178,7 @@ const accuracyColumns = (
     id: 'automated',
     label: 'Closed automatically',
     help: <TermHelp term="automated" />,
-    wrap: true,
+    numeric: true,
     wrapHeader: true,
     width: '7.5rem',
     render: row => <Figure testId={`${rowTestId(row)}-automated`} value={row.summary.automated.toLocaleString()} />,
@@ -187,7 +187,7 @@ const accuracyColumns = (
     id: 'precision',
     label: 'Right when it flags',
     help: <TermHelp term="precision" />,
-    wrap: true,
+    numeric: true,
     wrapHeader: true,
     width: '8.5rem',
     render: row => {
@@ -195,7 +195,7 @@ const accuracyColumns = (
       return (
         <Figure
           testId={`${rowTestId(row)}-precision`}
-          value={precision === null ? '-' : `${Math.round(precision * 100)}%`}
+          value={precision === null ? <Dash /> : `${Math.round(precision * 100)}%`}
           note={
             precision === null
               ? 'No clear verdicts yet'
@@ -209,7 +209,7 @@ const accuracyColumns = (
     id: 'wrongFlags',
     label: 'Wrong flags',
     help: <TermHelp term="falsePositives" />,
-    wrap: true,
+    numeric: true,
     wrapHeader: true,
     width: '8.5rem',
     render: ({ summary }) => (
@@ -229,7 +229,7 @@ const accuracyColumns = (
     // Review-only detectors are skipped by the temporary limits too; the next column says so once.
     render: row =>
       isReviewOnlyCompletionDetector(row.summary.detector) ? (
-        '-'
+        <Dash />
       ) : (
         <BarProgress
           row={row.summary}
@@ -270,9 +270,10 @@ type DetectorAccuracyTableProps = {
   loading: boolean;
   error?: string;
   onRetry: () => void;
+  empty: ReactNode;
 };
 
-export function DetectorAccuracyTable({ summary, loading, error, onRetry }: DetectorAccuracyTableProps) {
+export function DetectorAccuracyTable({ summary, loading, error, onRetry, empty }: DetectorAccuracyTableProps) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const toggle = (detector: string) =>
     setExpanded(current => {
@@ -303,7 +304,7 @@ export function DetectorAccuracyTable({ summary, loading, error, onRetry }: Dete
         loading={loading}
         error={error}
         onRetry={onRetry}
-        empty="No detections recorded yet."
+        empty={empty}
         pagination={false}
         minWidth="67rem"
         maxHeight="none"

@@ -242,6 +242,12 @@ describe('ShadowDetectionsTab', () => {
     m.useShadowDetections.mockReturnValue(queryResult(list()));
   });
 
+  // The URL patch the last navigate wrote, applied to an empty search.
+  const lastSearchPatch = (): Record<string, unknown> => {
+    const { search } = m.navigate.mock.lastCall?.[0] as { search: (previous: object) => Record<string, unknown> };
+    return search({});
+  };
+
   describe('accounts still active in confirmed cases', () => {
     const [FIRST, SECOND] = ['bbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccc'];
     const TRANSITIVE = 'eeeeeeeeeeeeeeeeeeeeeeee';
@@ -773,6 +779,107 @@ describe('ShadowDetectionsTab', () => {
     expect(note).not.toContain('corroborated');
   });
 
+  it('labels the accuracy columns in order', () => {
+    renderAccuracy();
+    const table = screen.getByRole('table', { name: 'Detector accuracy' });
+    const headers = within(table).getAllByRole('columnheader');
+    const labels = [
+      'Detector',
+      'Flagged',
+      'Reviewed',
+      'Closed automatically',
+      'Right when it flags',
+      'Wrong flags',
+      'Ready for temporary limits?',
+      'Ready for automatic suspension?',
+    ];
+    expect(headers).toHaveLength(labels.length);
+    labels.forEach((label, index) => expect(headers[index]).toHaveTextContent(label));
+  });
+
+  it('names the rules version on a review row', () => {
+    renderTab();
+    showCaseDetections();
+    expect(screen.getByTestId(`shadow-detection-row-${DETECTION_ID}`)).toHaveTextContent('Rules version 1');
+  });
+
+  it('gives each detector its own row and older-versions toggle', () => {
+    m.useShadowDetections.mockReturnValue(
+      queryResult(
+        list({
+          summary: [
+            summaryRow({ detector: 'paymentRisk', policyVersion: 1 }),
+            summaryRow({ detector: 'fastKeyFarming', policyVersion: 1 }),
+            summaryRow({ detector: 'paymentRisk', policyVersion: 2 }),
+            summaryRow({ detector: 'fastKeyFarming', policyVersion: 2 }),
+          ],
+        })
+      )
+    );
+    renderAccuracy();
+    const row = (id: string) => screen.queryByTestId(`shadow-detection-summary-${id}`);
+    expect(row('paymentRisk-v2')).toBeTruthy();
+    expect(row('fastKeyFarming-v2')).toBeTruthy();
+    expect(row('paymentRisk-v1')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('shadow-detection-older-versions-paymentRisk'));
+    expect(row('paymentRisk-v1')).toBeTruthy();
+    expect(row('fastKeyFarming-v1')).toBeNull();
+  });
+
+  it('shows a failed first load on the accuracy view with a retry', () => {
+    const query = { ...queryResult(list()), data: undefined, isError: true, error: new Error('boom') };
+    m.useShadowDetections.mockReturnValue(query);
+    renderAccuracy();
+    expect(screen.getByText("Couldn't load detector accuracy.")).toBeTruthy();
+    fireEvent.click(screen.getByTestId('admin-error-retry-btn'));
+    expect(query.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the loaded figures when a refetch fails', () => {
+    m.useShadowDetections.mockReturnValue({ ...queryResult(list()), isError: true, error: new Error('boom') });
+    renderAccuracy();
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeTruthy();
+    expect(screen.queryByText("Couldn't load detector accuracy.")).toBeNull();
+  });
+
+  it('shows the skeleton, not the empty state, until the figures load', () => {
+    m.useShadowDetections.mockReturnValue({ ...queryResult(list()), data: undefined, isPending: true });
+    renderAccuracy();
+    expect(screen.getAllByTestId('admin-table-skeleton-row').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('admin-empty-state')).toBeNull();
+  });
+
+  it('clears the detector filter from an empty accuracy view', async () => {
+    m.search = { detectionDetector: 'paymentRisk', detectionVerdict: 'confirmed_abuse' };
+    renderAccuracy();
+    expect(screen.getByText('No detections recorded for this detector')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('shadow-detection-accuracy-reset-btn'));
+    await waitFor(() => expect(m.navigate).toHaveBeenCalled());
+    // Applied to the current search, so a handler that clears nothing or too much fails.
+    const next = m.navigate.mock.lastCall![0].search(m.search);
+    expect(next.detectionDetector).toBeUndefined();
+    expect(next.detectionVerdict).toBe('confirmed_abuse');
+    expect(next.detectionView).toBe('accuracy');
+  });
+
+  it('shows the error when a refresh of an empty list fails', () => {
+    const query = { ...queryResult(list({ data: [], summary: [] })), isError: true, error: new Error('boom') };
+    m.useShadowDetections.mockReturnValue(query);
+    renderAccuracy();
+    expect(screen.getByText("Couldn't load detector accuracy.")).toBeTruthy();
+    expect(screen.queryByText('No detections recorded yet')).toBeNull();
+  });
+
+  it('refreshes from an empty accuracy view with no filter', () => {
+    const query = queryResult(list({ data: [], summary: [] }));
+    m.useShadowDetections.mockReturnValue(query);
+    renderAccuracy();
+    expect(screen.getByText('No detections recorded yet')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('shadow-detection-accuracy-reset-btn'));
+    expect(query.refetch).toHaveBeenCalledTimes(1);
+  });
+
   it('folds older rules versions under the newest, each with its own precision', () => {
     m.useShadowDetections.mockReturnValue(
       queryResult(
@@ -890,7 +997,7 @@ describe('ShadowDetectionsTab', () => {
       )
     );
     renderAccuracy();
-    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-precision').textContent).toBe('-');
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-precision').textContent).toBe('\u2014');
     expect(screen.getByText('No clear verdicts yet')).toBeTruthy();
   });
 
@@ -1050,12 +1157,6 @@ describe('ShadowDetectionsTab', () => {
       expect(within(screen.getByTestId('admin-filter-bar')).queryByText(/Verdict/)).toBeNull();
     });
   });
-
-  // The URL patch the last navigate wrote, applied to an empty search.
-  const lastSearchPatch = (): Record<string, unknown> => {
-    const { search } = m.navigate.mock.lastCall?.[0] as { search: (previous: object) => Record<string, unknown> };
-    return search({});
-  };
 
   it('lists every verdict once the Verdict chip is cleared, not the Unreviewed default', async () => {
     renderTab();
