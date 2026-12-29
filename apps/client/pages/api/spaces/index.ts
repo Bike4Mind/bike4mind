@@ -2,6 +2,7 @@
 import { organizationRepository, spaceRepository, withTransaction } from '@bike4mind/database';
 import { spaceService } from '@bike4mind/services';
 import { SPACE_DESCRIPTION_MAX, SPACE_NAME_MAX } from '@bike4mind/common';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
@@ -43,7 +44,9 @@ const handler = baseApi({ auth: 'jwtOnly' })
           gate: { canCreate },
         })
       );
-      res.status(201).json(await loadSpaceView(req.user!, space.id));
+      const view = await loadSpaceView(req.user!, space.id);
+      await recordRequestFeatureUsed(req, 'space_created');
+      res.status(201).json(view);
     })
   );
 

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { emailJobRepository, emailTemplateRepository } from '@bike4mind/database';
+import { emailJobRepository, emailSendAttemptRepository, emailTemplateRepository } from '@bike4mind/database';
 import { withNewsletterTemplateAttachment } from '@server/email/withNewsletterTemplateAttachment';
 import {
   ApiKeyScope,
@@ -179,6 +179,13 @@ const handler = adminApi({
       throw new NotFoundError('Template not found');
     }
 
+    // Another template no longer sends the stored issue, so history must not count its sources as covered. Once
+    // the campaign reached real recipients the issue did go out, so its coverage stays.
+    const dropsCoverage =
+      changesTemplate &&
+      existing.newsletter?.coverage !== undefined &&
+      !(await emailSendAttemptRepository.hasDeliveredToRealRecipients(id));
+
     const changes = {
       ...(name !== undefined && { name }),
       ...(template && { templateId: template.id, category: template.category }),
@@ -191,7 +198,9 @@ const handler = adminApi({
     };
     const guardWrite = changesContent || changesSendTarget;
     const updated = guardWrite
-      ? await withNewsletterTemplateAttachment(template, () => emailJobRepository.updateIfCurrent(existing, changes))
+      ? await withNewsletterTemplateAttachment(template, () =>
+          emailJobRepository.updateIfCurrent(existing, changes, dropsCoverage ? ['newsletter.coverage'] : [])
+        )
       : await emailJobRepository.update({ id, ...changes });
     if (guardWrite && !updated) {
       throw new ConflictError('The campaign changed while it was being saved. Reload it before saving again.');

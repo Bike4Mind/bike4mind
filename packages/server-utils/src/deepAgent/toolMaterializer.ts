@@ -55,6 +55,7 @@ import type { Logger } from '@bike4mind/observability';
 import { lakeWriteToolDb } from '../dataLakes/lakeWriteToolDb';
 import { lakeSpaceMembership } from '../dataLakes/lakeSpaceMembership';
 import { buildAudioToolJobs } from '../generationJobs/audioJobWiring';
+import type { RequestOrigin } from '../generationJobs/requestOrigin';
 import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/index';
 import { signingKey } from '../security/signingKeys';
 import type { ToolMaterializer } from '@bike4mind/agents';
@@ -169,6 +170,18 @@ async function settleMediaToolFinish(toolName: string, data: unknown, ctx: Media
   }
 }
 
+/** The person whose request started a wake, and where that request came from. */
+export type WakeStarter = RequestOrigin & { userId: string };
+
+/**
+ * The origin stored on the wake's jobs. A job is credited to the owner, so one from a wake the owner did not start
+ * (scheduled, or started by someone else) is not counted.
+ */
+const wakeJobOrigin = (startedBy: WakeStarter | undefined, ownerUserId: string): RequestOrigin =>
+  startedBy?.userId === ownerUserId
+    ? { client: startedBy.client, impersonated: startedBy.impersonated }
+    : { notCounted: true };
+
 /**
  * Builds the owner-scoped b4m toolbelt for a deep agent's act step.
  *
@@ -195,6 +208,10 @@ export interface DeepAgentToolMaterializerConfig {
    * this path is not silently unable to exclude if a session-aware caller is added later.
    */
   retrievalFilter?: RetrievalExclusionOptions;
+  /** Set only for a wake a person started, since scheduled wakes are not counted as use. */
+  onFeatureUsed?: ToolBuilderDeps['onFeatureUsed'];
+  /** Omitted for a scheduled wake, whose jobs are then not counted as use. */
+  startedBy?: WakeStarter;
 }
 
 export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterializerConfig): ToolMaterializer {
@@ -241,6 +258,7 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
       getEntitlements: () => getUserEntitlements(owner),
       logger: config.logger,
       retrievalFilter: config.retrievalFilter,
+      onFeatureUsed: config.onFeatureUsed,
       followedLakeIds: await dataLakeService.resolveFollowedLakeIds(
         { adminSettings: adminSettingsRepository, lakeFollows: lakeFollowRepository },
         ownerUserId,
@@ -303,7 +321,12 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
         config: {
           deep_research: true,
           web_search: { imageUrlSigningSecret: signingKey('search-image-url') },
-          audio_generation: { jobs: buildAudioToolJobs(apiKeyModelAdmission?.adminRoleWithheld) },
+          audio_generation: {
+            jobs: buildAudioToolJobs(
+              apiKeyModelAdmission?.adminRoleWithheld,
+              wakeJobOrigin(config.startedBy, ownerUserId)
+            ),
+          },
         },
         toolAvailability,
         orgToolPolicy,

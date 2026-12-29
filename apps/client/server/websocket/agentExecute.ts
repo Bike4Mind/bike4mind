@@ -17,7 +17,7 @@ import { withWebSocketContext } from '@bike4mind/server-utils/websocket/utils';
 import { TooManyRequestsError } from '@bike4mind/common';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { isAuthInfraFailure } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
-import { agentExecutionRepository, sessionToolApprovalRepository } from '@bike4mind/database';
+import { agentExecutionRepository, Connection, sessionToolApprovalRepository } from '@bike4mind/database';
 import type { AgentCheckpoint, AgentStep } from '@bike4mind/agents';
 import { buildChildExecutionSnapshots } from '@server/utils/childExecutionSnapshot';
 import { recordUserActivity } from '@server/users/recordUserActivity';
@@ -47,6 +47,7 @@ import {
   AudioGenerationToolCallSchema,
   MAX_THINKING_BUDGET_TOKENS,
   PROMPT_TEXT_MAX,
+  type ClientSurface,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { handleGateResponse } from '@bike4mind/server-utils/agentExecution/gateResponse';
@@ -288,6 +289,22 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
 // Command handlers
 // ---------------------------------------------------------------------------
 
+/**
+ * The client behind a socket, for usage analytics. Only `handoffPlatform` names one: `source` is 'cli' for every
+ * socket opened with a token header, whatever app opened it. Undefined when unknown; never fails the start.
+ */
+async function connectionClient(connectionId: string, logger: Logger): Promise<ClientSurface | undefined> {
+  try {
+    const connection = await Connection.findOne({ connectionId }, { handoffPlatform: 1 }).lean();
+    return connection?.handoffPlatform;
+  } catch (error) {
+    logger.warn('[Start] Could not read the client of the connection', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return undefined;
+  }
+}
+
 async function handleStart(
   cmd: z.infer<typeof StartCommandSchema>,
   userId: string,
@@ -315,6 +332,8 @@ async function handleStart(
         enabledToolsAreAmbient: cmd.enabledToolsAreAmbient,
         // A b4m_live_ key authenticates this transport too, so it gets the REST door's scope gate and audit principal.
         apiKeyInfo,
+        // No `impersonated`: verifyJwtToken refuses impersonated sessions on this transport.
+        client: await connectionClient(connectionId, logger),
         maxIterations: cmd.maxIterations,
         messageFileIds: cmd.messageFileIds,
         pinMessageFiles: true,

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { ModelBackend, toModelInfo, type RenderableModelRecord, type SettingKey } from '@bike4mind/common';
 import { mergeCatalogWithDrops, resolveCatalogRecords } from '@bike4mind/llm-adapters';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -30,7 +31,12 @@ import {
   presentationOwnedOutsideDiscovery,
   runModelDiscovery,
 } from './runModelDiscovery';
+import { stubFetch } from './sources/__fixtures__/testSupport';
+import { ANTHROPIC_MODELS_URL, createAnthropicSource } from './sources/anthropic';
+import { ANTHROPIC_PRICING_URL } from './sources/anthropicDocs';
 import { normalizeBedrockModels } from './sources/bedrock';
+import { createOpenAiSource, OPENAI_DOCS_BUDGET_MS, OPENAI_MODELS_URL } from './sources/openai';
+import { OPENAI_PRICING_URL, openAiModelDocUrl } from './sources/openaiDocs';
 import type {
   DiscoveredModel,
   DiscoveryLogger,
@@ -61,6 +67,27 @@ const gpt6mini: DiscoveredModel = {
   modelId: 'gpt-6-mini',
   patch: { ...gpt6.patch, id: 'gpt-6-mini', name: 'GPT-6 mini' },
   pricing: { inputPerMTok: 1, outputPerMTok: 4 },
+};
+
+const pricingFixture = (provider: string) =>
+  readFileSync(new URL(`./sources/__fixtures__/${provider}/pricing.md`, import.meta.url), 'utf8');
+
+/** One listed model per provider that reads its prices from a page of its own. */
+const PRICING_PAGES = {
+  anthropic: {
+    modelId: 'claude-sonnet-5',
+    listUrl: ANTHROPIC_MODELS_URL,
+    list: { data: [{ id: 'claude-sonnet-5', type: 'model' }], has_more: false },
+    pricingUrl: ANTHROPIC_PRICING_URL,
+    pricing: pricingFixture('anthropic'),
+  },
+  openai: {
+    modelId: 'gpt-5.4-mini',
+    listUrl: OPENAI_MODELS_URL,
+    list: { data: [{ id: 'gpt-5.4-mini', object: 'model' }] },
+    pricingUrl: OPENAI_PRICING_URL,
+    pricing: pricingFixture('openai'),
+  },
 };
 
 const dispatchResolver: ModelDiscoveryAdapters['resolveDispatch'] = () => ({
@@ -1628,6 +1655,25 @@ describe('runModelDiscovery', () => {
         expect(result.lifecycle.suggestions).toEqual([]);
         expect(shifting.warnings.some(message => message.includes('parser "deprecations"'))).toBe(true);
       });
+
+      it.each([
+        ['every count', undefined],
+        ['only that count', { deprecations: 9 }],
+      ])('catches a row shift one run late when the run it happened in left out %s', async (_label, partialRows) => {
+        const pagesSource = (parserRows: Record<string, number> | undefined) =>
+          stubSource({
+            name: 'openai',
+            result: { ok: true, records: [gpt6], authoritativeFor: [ModelBackend.OpenAI], parserRows },
+          });
+        const bench = harness([]);
+        const shifts: number[] = [];
+        for (const rows of [{ pricing: 36 }, partialRows, { pricing: 25 }, { pricing: 25 }]) {
+          bench.adapters.sources = [pagesSource(rows)];
+          shifts.push((await runModelDiscovery(bench.adapters, bench.options)).metrics.DocsParserRowShift);
+          bench.advance(60_000);
+        }
+        expect(shifts).toEqual([0, 0, 1, 0]);
+      });
     });
   });
 
@@ -1700,6 +1746,460 @@ describe('runModelDiscovery', () => {
       expect(result.prices.flags[0]).toMatchObject({ modelId: 'gpt-6', kind: 'band-exceeded' });
       expect(bench.runs.docs[0].changes?.flagged).toEqual(['gpt-6']);
       expect(bench.warnings.some(message => message.startsWith('[PRICE_BAND]'))).toBe(true);
+    });
+
+    describe('new price flags', () => {
+      const SIX_HOURS = 6 * 60 * 60_000;
+      const listing = (records: DiscoveredModel[] = [gpt6]) =>
+        stubSource({
+          name: 'openai',
+          result: {
+            ok: true,
+            records,
+            authoritativeFor: [ModelBackend.OpenAI],
+            parserRows: { pricing: 40 },
+          },
+        });
+      const failing = (name: string) => stubSource({ name, result: { ok: false, error: 'HTTP 500' } });
+      const mirror = (name: string, inputPerMTok: number) =>
+        stubSource({
+          name,
+          kind: 'aggregator',
+          records: [{ modelId: 'gpt-6', patch: {}, pricing: { inputPerMTok, outputPerMTok: 8 } }],
+        });
+
+      const runWith = async (sources: DiscoverySource[], options: Partial<RunModelDiscoveryOptions> = {}) => {
+        bench.adapters.sources = sources;
+        const result = await runModelDiscovery(bench.adapters, { ...bench.options, ...options });
+        bench.advance(SIX_HOURS);
+        return result;
+      };
+
+      const seedMini = () =>
+        bench.prices.append({
+          modelId: 'gpt-6-mini',
+          unit: 'per_token',
+          pricing: { '0': { input: 8e-6, output: 8e-6 } },
+          effectiveFrom: new Date(START.getTime() - 60_000),
+          note: 'adapter-seed',
+        });
+
+      beforeEach(() => seedPrice(bench, { input: 8e-6, output: 8e-6 }));
+
+      it('counts every flag on the first run and none when the next run repeats them', async () => {
+        const first = await runWith([listing()]);
+        expect(first.metrics).toMatchObject({ PriceFlagged: 1, NewPriceFlags: 1 });
+        expect(bench.warnings.some(message => message.startsWith('[PRICE_BAND] gpt-6 band-exceeded (new):'))).toBe(
+          true
+        );
+
+        bench.warnings.length = 0;
+        const second = await runWith([listing()]);
+        expect(second.metrics).toMatchObject({ PriceFlagged: 1, NewPriceFlags: 0 });
+        expect(bench.warnings.some(message => message.startsWith('[PRICE_BAND] gpt-6 band-exceeded:'))).toBe(true);
+      });
+
+      it('counts only the flag that was added', async () => {
+        await seedMini();
+        await runWith([listing()]);
+
+        bench.warnings.length = 0;
+        const second = await runWith([listing([gpt6, gpt6mini])]);
+
+        expect(second.metrics).toMatchObject({ PriceFlagged: 2, NewPriceFlags: 1 });
+        const flagLines = bench.warnings.filter(message => message.startsWith('[PRICE_BAND]'));
+        expect(flagLines).toHaveLength(2);
+        expect(flagLines.filter(message => message.includes('(new)'))).toEqual([
+          expect.stringContaining('gpt-6-mini band-exceeded (new):'),
+        ]);
+
+        // Against the second run, not the first, which never saw gpt-6-mini.
+        const third = await runWith([listing([gpt6, gpt6mini])]);
+        expect(third.metrics).toMatchObject({ PriceFlagged: 2, NewPriceFlags: 0 });
+      });
+
+      it('compares with runs of the same host only', async () => {
+        await runWith([listing()]);
+        expect((await runWith([listing()], { host: 'selfhost' })).metrics.NewPriceFlags).toBe(1);
+        expect((await runWith([listing()], { host: 'selfhost' })).metrics.NewPriceFlags).toBe(0);
+      });
+
+      it('compares past a failed run', async () => {
+        await runWith([listing()]);
+        expect((await runWith([failing('openai')])).outcome).toBe('failed');
+
+        expect((await runWith([listing()])).metrics).toMatchObject({ PriceFlagged: 1, NewPriceFlags: 0 });
+      });
+
+      it('compares past a run that skipped its sources as recently fetched', async () => {
+        await runWith([listing()]);
+        const skipped = await runWith([listing()], { minSourceIntervalMs: 2 * SIX_HOURS });
+        expect(skipped).toMatchObject({ outcome: 'ok', metrics: { PriceFlagged: 0 } });
+
+        expect((await runWith([listing()])).metrics).toMatchObject({ PriceFlagged: 1, NewPriceFlags: 0 });
+      });
+
+      it('claims nothing new while a source is down, and leaves a real one to the next complete run', async () => {
+        const unpriced = listing([{ ...gpt6, pricing: undefined }]);
+        await runWith([unpriced, mirror('models.dev', 2), mirror('litellm', 4)]);
+
+        // The standing disagreement is now one mirror alone: another kind, but not a new price.
+        const partial = await runWith([unpriced, mirror('models.dev', 2), failing('litellm')]);
+        expect(partial.outcome).toBe('partial');
+        expect(partial.prices.flags).toEqual([expect.objectContaining({ kind: 'single-source-untrusted' })]);
+        expect(partial.metrics.NewPriceFlags).toBe(0);
+
+        const recovered = await runWith([unpriced, mirror('models.dev', 3), mirror('litellm', 5)]);
+        expect(recovered.metrics.NewPriceFlags).toBe(1);
+      });
+
+      it('claims nothing new when an ok run skipped one mirror as recently fetched', async () => {
+        const unpriced = listing([{ ...gpt6, pricing: undefined }]);
+        const mirrors = [mirror('models.dev', 2), mirror('litellm', 4)];
+        await runWith([unpriced, ...mirrors]);
+        await runWith([failing('openai'), failing('models.dev'), mirror('litellm', 4)]);
+
+        const skipped = await runWith([unpriced, ...mirrors], { minSourceIntervalMs: 1.5 * SIX_HOURS });
+
+        expect(skipped.outcome).toBe('ok');
+        expect(skipped.skippedSources).toEqual([{ name: 'litellm', reason: 'recently-fetched' }]);
+        expect(skipped.prices.flags).toEqual([expect.objectContaining({ kind: 'single-source-untrusted' })]);
+        expect(skipped.metrics.NewPriceFlags).toBe(0);
+      });
+
+      describe('when a provider pricing page fails', () => {
+        const noPage = (records: DiscoveredModel[] = [gpt6]) =>
+          stubSource({
+            name: 'openai',
+            result: {
+              ok: true,
+              records: records.map(record => ({ ...record, pricing: undefined })),
+              authoritativeFor: [ModelBackend.OpenAI],
+            },
+          });
+        const pricedMirror = (name: string, inputs: Record<string, number>) =>
+          stubSource({
+            name,
+            kind: 'aggregator',
+            records: Object.entries(inputs).map(([modelId, inputPerMTok]) => ({
+              modelId,
+              patch: {},
+              pricing: { inputPerMTok, outputPerMTok: 8 },
+            })),
+          });
+        const newCounts = async (runs: DiscoverySource[][]) => {
+          const counts: number[] = [];
+          for (const sources of runs) {
+            const result = await runWith(sources);
+            expect(result.outcome).toBe('ok');
+            counts.push(result.metrics.NewPriceFlags);
+          }
+          return counts;
+        };
+        // Without the page, (a) raises no flag at all and (b) raises the same model under another kind.
+        const bothDisagree = [mirror('models.dev', 8), mirror('litellm', 8)];
+        const oneDisagrees = [mirror('models.dev', 2), mirror('litellm', 4)];
+
+        it.each([
+          ['both mirrors disagree with the provider', bothDisagree],
+          ['one mirror disagrees with the provider', oneDisagrees],
+        ])('keeps standing flags known: %s', async (_label, mirrors) => {
+          const up = [listing(), ...mirrors];
+          const down = [noPage(), ...mirrors];
+          expect(await newCounts([up, down, up, up])).toEqual([1, 0, 0, 0]);
+        });
+
+        it.each([
+          ['both mirrors disagree with the provider', bothDisagree],
+          ['one mirror disagrees with the provider', oneDisagrees],
+        ])('stays quiet while the page stays down: %s', async (_label, mirrors) => {
+          const down = [noPage(), ...mirrors];
+          expect(await newCounts([[listing(), ...mirrors], down, down, down])).toEqual([1, 0, 0, 0]);
+        });
+
+        it('counts a newly flagged model once, during the outage', async () => {
+          await seedMini();
+          const both = [gpt6, gpt6mini];
+          const before = [pricedMirror('models.dev', { 'gpt-6': 2 }), pricedMirror('litellm', { 'gpt-6': 4 })];
+          const after = [
+            pricedMirror('models.dev', { 'gpt-6': 2, 'gpt-6-mini': 2 }),
+            pricedMirror('litellm', { 'gpt-6': 4, 'gpt-6-mini': 4 }),
+          ];
+          expect(
+            await newCounts([
+              [listing([gpt6]), ...before],
+              [noPage(both), ...before],
+              [noPage(both), ...after],
+              [noPage(both), ...after],
+              [listing(both), ...after],
+              [listing(both), ...after],
+            ])
+            // The provider proposes 1 where the outage's mirrors proposed 2: a different price, so new.
+          ).toEqual([1, 0, 1, 0, 1, 0]);
+        });
+
+        describe('on a model that no full run had flagged', () => {
+          const at = (inputPerMTok: number) => ({ ...gpt6, pricing: { inputPerMTok, outputPerMTok: 8 } });
+          const quiet = [listing([at(8)]), mirror('models.dev', 8), mirror('litellm', 8)];
+          const down = (devPrice: number, litellmPrice: number) => [
+            noPage(),
+            mirror('models.dev', devPrice),
+            mirror('litellm', litellmPrice),
+          ];
+          const up = (price: number) => [listing([at(price)]), mirror('models.dev', price), mirror('litellm', 8)];
+
+          it('does not count the same price again after the outage', async () => {
+            expect(await newCounts([quiet, down(2, 4), up(2), up(2)])).toEqual([0, 1, 0, 0]);
+          });
+
+          it('counts a price that moved after the outage first flagged it, during the outage', async () => {
+            expect(await newCounts([quiet, down(2, 4), down(5, 4), up(5), up(5)])).toEqual([0, 1, 1, 0, 0]);
+          });
+
+          it('counts a real move to the price that an earlier outage proposed', async () => {
+            const runs = [quiet, down(2, 4), quiet, down(2, 4), up(2), up(2)];
+            expect(await newCounts(runs)).toEqual([0, 1, 0, 0, 1, 0]);
+          });
+
+          it('counts a price that moved between two outages', async () => {
+            expect(await newCounts([quiet, down(2, 4), quiet, down(5, 4), up(5)])).toEqual([0, 1, 0, 1, 0]);
+          });
+
+          it('counts a provider move after an outage flagged only the price in force', async () => {
+            expect(await newCounts([quiet, down(8, 4), up(2), up(2)])).toEqual([0, 1, 1, 0]);
+          });
+        });
+
+        it('counts a price that changed during the outage once the page is back', async () => {
+          const repriced = { ...gpt6, pricing: { inputPerMTok: 3, outputPerMTok: 8 } };
+          const moved = [mirror('models.dev', 3), mirror('litellm', 5)];
+          expect(
+            await newCounts([
+              [listing(), ...oneDisagrees],
+              [noPage(), ...moved],
+              [listing([repriced]), ...moved],
+              [listing([repriced]), ...moved],
+            ])
+          ).toEqual([1, 0, 1, 0]);
+        });
+
+        describe('and stays unreadable', () => {
+          const mirrorsAt = (price: number) => [mirror('models.dev', price), mirror('litellm', price)];
+          const down = (price: number) => [noPage(), ...mirrorsAt(price)];
+          const up = (inputPerMTok: number) => [
+            listing([{ ...gpt6, pricing: { inputPerMTok, outputPerMTok: 8 } }]),
+            ...mirrorsAt(inputPerMTok),
+          ];
+
+          it('counts each price change once', async () => {
+            expect(await newCounts([down(2), down(2), down(5), down(5), down(2), down(2)])).toEqual([1, 0, 1, 0, 1, 0]);
+          });
+
+          it('counts a return to the price of the last full run', async () => {
+            expect(await newCounts([up(2), down(3), down(5), down(2)])).toEqual([1, 0, 1, 1]);
+          });
+
+          describe('on a model of another provider, whose page is fine', () => {
+            const modelId = 'claude-next';
+            const at = (inputPerMTok: number) => [
+              noPage(),
+              stubSource({
+                name: 'anthropic',
+                result: {
+                  ok: true,
+                  records: [{ ...gpt6, modelId, pricing: { inputPerMTok, outputPerMTok: 8 } }],
+                  authoritativeFor: [ModelBackend.Anthropic],
+                  parserRows: { pricing: 40 },
+                },
+              }),
+            ];
+            const back = (price: number) => [listing([]), at(price)[1]];
+
+            beforeEach(async () => {
+              await bench.prices.append({
+                modelId,
+                unit: 'per_token',
+                pricing: { '0': { input: 8e-6, output: 8e-6 } },
+                effectiveFrom: new Date(START.getTime() - 60_000),
+                note: 'adapter-seed',
+              });
+            });
+
+            it('counts a price change', async () => {
+              expect(await newCounts([at(2), at(2), at(5), at(5)])).toEqual([1, 0, 1, 0]);
+              // Then the page is back: the same price is known, and a move back to an earlier one is new.
+              expect(await newCounts([back(5), at(2), back(5), back(5)])).toEqual([0, 1, 1, 0]);
+            });
+
+            it('compares with the last full run, not with an outage before it', async () => {
+              expect(await newCounts([at(2), back(3), at(2)])).toEqual([1, 1, 1]);
+            });
+          });
+
+          it('does not count a change again when the page is back', async () => {
+            expect(await newCounts([up(2), down(2), down(3), up(3), up(3)])).toEqual([1, 0, 1, 0, 0]);
+          });
+
+          it('takes a price from other sources for the same flag, not for a change', async () => {
+            // Prices were read, but the source reports them incomplete: another model's page went unread.
+            const modelPageUnread = [
+              stubSource({
+                name: 'openai',
+                result: {
+                  ok: true,
+                  records: [{ ...gpt6, pricing: { inputPerMTok: 2, outputPerMTok: 8 } }],
+                  authoritativeFor: [ModelBackend.OpenAI],
+                },
+              }),
+              ...mirrorsAt(3),
+            ];
+            const runs = [down(3), modelPageUnread, down(3), modelPageUnread, down(4), modelPageUnread];
+            expect(await newCounts(runs)).toEqual([1, 0, 0, 0, 1, 0]);
+          });
+
+          it('keeps a provider price known when only the mirrors moved during the outage', async () => {
+            const up = (mirrorPrice: number) => [
+              listing([{ ...gpt6, pricing: { inputPerMTok: 2, outputPerMTok: 8 } }]),
+              ...mirrorsAt(mirrorPrice),
+            ];
+            expect(await newCounts([up(3), down(3), down(5), up(5)])).toEqual([1, 0, 1, 0]);
+          });
+
+          it('does not count a flag that clears and returns, unless its price changed', async () => {
+            expect(await newCounts([down(2), down(8), down(2), down(8), down(5)])).toEqual([1, 0, 0, 0, 1]);
+          });
+        });
+
+        it('counts a flag that only an outage raises at the first outage, not at each one', async () => {
+          // The provider agrees with the price in force and one mirror, so a full run flags nothing.
+          const settled = { ...gpt6, pricing: { inputPerMTok: 8, outputPerMTok: 8 } };
+          const mirrors = [mirror('models.dev', 8), mirror('litellm', 4)];
+          const up = [listing([settled]), ...mirrors];
+          const down = [noPage([settled]), ...mirrors];
+          expect(await newCounts([up, down, up, down, up])).toEqual([0, 1, 0, 0, 0]);
+          // The provider then moves: a real flag, not the one the outages raised.
+          expect(await newCounts([down, [listing(), ...mirrors]])).toEqual([0, 1]);
+        });
+
+        it.each(['anthropic', 'openai'] as const)('recognizes the failure from the real %s source', async name => {
+          const { modelId, listUrl, list, pricingUrl, pricing } = PRICING_PAGES[name];
+          const source = { anthropic: createAnthropicSource, openai: createOpenAiSource }[name]();
+          let pageUp = true;
+          const restore = stubFetch(url => {
+            if (url.startsWith(listUrl)) return { body: list };
+            if (url === pricingUrl && pageUp) return { raw: pricing };
+            return { status: 503, raw: 'unavailable' };
+          });
+          await bench.prices.append({
+            modelId,
+            unit: 'per_token',
+            pricing: { '0': { input: 1e-3, output: 1e-3 } },
+            effectiveFrom: new Date(START.getTime() - 60_000),
+            note: 'adapter-seed',
+          });
+          const inForce = [
+            {
+              modelId,
+              // The openai listing names nothing, and an unnamed model never enters the catalog.
+              patch: { name: modelId, contextWindow: 400_000 },
+              pricing: { inputPerMTok: 1000, outputPerMTok: 1000 },
+            },
+          ];
+          const sources = [
+            source,
+            stubSource({ name: 'models.dev', kind: 'aggregator', records: inForce }),
+            stubSource({ name: 'litellm', kind: 'aggregator', records: inForce }),
+          ];
+          try {
+            const counts: number[][] = [];
+            for (const up of [true, false, true, true]) {
+              pageUp = up;
+              const { outcome, metrics } = await runWith(sources);
+              expect(outcome).toBe('ok');
+              counts.push([metrics.PriceFlagged, metrics.NewPriceFlags]);
+            }
+            expect(counts).toEqual([
+              [1, 1],
+              [0, 0],
+              [1, 0],
+              [1, 0],
+            ]);
+          } finally {
+            restore();
+          }
+        });
+
+        describe('when only an OpenAI model page is unread', () => {
+          const RATES = {
+            'gpt-5.6-sol': { inputPerMTok: 5, outputPerMTok: 30 },
+            'gpt-5.6-terra': { inputPerMTok: 2, outputPerMTok: 12 },
+            'gpt-5.6-luna': { inputPerMTok: 0.2, outputPerMTok: 1.2 },
+          };
+          type ModelId = keyof typeof RATES;
+          const IN_FORCE = { inputPerMTok: 1000, outputPerMTok: 1000 };
+          const modelPage = readFileSync(
+            new URL('./sources/__fixtures__/openai/model-gpt-5.6-sol.md', import.meta.url),
+            'utf8'
+          );
+
+          it.each<[string, ModelId[], 'http-503' | 'budget-spent', boolean]>([
+            ['both mirrors disagree, page gives 503', ['gpt-5.6-sol'], 'http-503', false],
+            ['one mirror disagrees, page gives 503', ['gpt-5.6-sol'], 'http-503', true],
+            ['three models, docs budget spent', Object.keys(RATES) as ModelId[], 'budget-spent', false],
+          ])('keeps standing flags known: %s', async (_label, modelIds, failure, mirrorAgrees) => {
+            let pagesUp = true;
+            let docsTimeSpent = 0;
+            // The source budgets its page reads by Date.now(), the runner by the bench clock.
+            const clock = vi
+              .spyOn(Date, 'now')
+              .mockImplementation(() => bench.options.now!().getTime() + docsTimeSpent);
+            const restore = stubFetch(url => {
+              if (url === OPENAI_MODELS_URL) return { body: { data: modelIds.map(id => ({ id, object: 'model' })) } };
+              if (url === OPENAI_PRICING_URL) {
+                if (!pagesUp && failure === 'budget-spent') docsTimeSpent = OPENAI_DOCS_BUDGET_MS;
+                return { raw: PRICING_PAGES.openai.pricing };
+              }
+              const modelId = modelIds.find(id => url === openAiModelDocUrl(id));
+              if (!modelId || !pagesUp) return { status: 503, raw: 'unavailable' };
+              return { raw: modelPage.replaceAll('gpt-5.6-sol', modelId) };
+            });
+            for (const modelId of modelIds) {
+              await bench.prices.append({
+                modelId,
+                unit: 'per_token',
+                pricing: { '0': { input: 1e-3, output: 1e-3 } },
+                effectiveFrom: new Date(START.getTime() - 60_000),
+                note: 'adapter-seed',
+              });
+            }
+            const mirrorOf = (name: string, agrees: boolean) =>
+              stubSource({
+                name,
+                kind: 'aggregator',
+                records: modelIds.map(modelId => ({
+                  modelId,
+                  patch: { name: modelId, contextWindow: 1_050_000 },
+                  pricing: agrees ? RATES[modelId] : IN_FORCE,
+                })),
+              });
+            const sources = [createOpenAiSource(), mirrorOf('models.dev', mirrorAgrees), mirrorOf('litellm', false)];
+            try {
+              const counts: number[] = [];
+              for (const up of [true, false, true, true]) {
+                pagesUp = up;
+                const { outcome, metrics } = await runWith(sources);
+                docsTimeSpent = 0;
+                expect(outcome).toBe('ok');
+                counts.push(metrics.NewPriceFlags);
+              }
+              expect(counts).toEqual([modelIds.length, 0, 0, 0]);
+            } finally {
+              clock.mockRestore();
+              restore();
+            }
+          });
+        });
+      });
     });
 
     it('honors a widened band from the admin setting', async () => {

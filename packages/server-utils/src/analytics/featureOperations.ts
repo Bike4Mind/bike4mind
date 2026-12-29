@@ -1,6 +1,7 @@
 import {
   FEATURE_REGISTRY_VERSION,
   questFeatureOutcome,
+  type ClientSurface,
   type FeatureOperationClient,
   type FeatureOperationFeature,
   type FeatureOutcomeSource,
@@ -17,6 +18,8 @@ import {
 import { Quest } from '@bike4mind/database/models/content/QuestModel';
 import { generationJobRepository } from '@bike4mind/database/models/ai/GenerationJobModel';
 import type { Logger } from '@bike4mind/observability';
+import type { IChatCompletionServiceOptions } from '@bike4mind/services/llm';
+import { recordFeatureUsed } from './featureUsed';
 
 // Coverage is written once per feature per process.
 const covered = new Set<FeatureOperationFeature>();
@@ -32,6 +35,8 @@ export async function recordFeatureOperationAttempt(
     userId: string;
     client: FeatureOperationClient;
     outcomeSource: FeatureOutcomeSource;
+    /** Set when an MCP tool call dispatched the request: that call counts itself as the API request. */
+    countedByCaller?: boolean;
   },
   logger: Logger
 ): Promise<void> {
@@ -52,27 +57,80 @@ export async function recordFeatureOperationAttempt(
   }
 }
 
+/** Count a completed answer: `api_request` for the api and mcp clients, `chat` for the clients a person uses. */
+export async function recordCompletionUsed(
+  { userId, client }: { userId: string; client: ClientSurface },
+  logger: Logger
+): Promise<void> {
+  const feature = client === 'api' || client === 'mcp' ? 'api_request' : 'chat';
+  await recordFeatureUsed({ feature, userId, client }, logger);
+}
+
+/**
+ * The `onFeatureUsed` callback for one chat turn. Await `flush` once the turn has ended, whatever its outcome: the
+ * turn does not wait for the callback, and a Lambda may freeze after it returns.
+ */
+export function createTurnFeatureReporter(
+  { userId, client, impersonated }: { userId: string; client?: ClientSurface; impersonated?: boolean },
+  logger: Logger
+): { onFeatureUsed: NonNullable<IChatCompletionServiceOptions['onFeatureUsed']>; flush: () => Promise<void> } {
+  const pending: Promise<void>[] = [];
+  return {
+    onFeatureUsed: feature => {
+      if (!impersonated) pending.push(recordFeatureUsed({ feature, userId, ...(client && { client }) }, logger));
+    },
+    flush: async () => {
+      await Promise.all(pending);
+    },
+  };
+}
+
+async function recordOperationUsed(
+  operation: { operationId: string; outcomeSource: FeatureOutcomeSource; feature?: FeatureOperationFeature },
+  logger: Logger
+): Promise<void> {
+  const row = await FeatureOperation.findOne(operation, {
+    feature: 1,
+    userId: 1,
+    client: 1,
+    countedByCaller: 1,
+  }).lean();
+  if (!row) return;
+  const { feature, userId, client } = row;
+  if (feature !== 'chat') {
+    await recordFeatureUsed({ feature, userId, ...(client !== 'agent' && { client }) }, logger);
+  } else if (client !== 'agent' && !row.countedByCaller) {
+    await recordCompletionUsed({ userId, client }, logger);
+  }
+}
+
 /** Settle the operation a quest backs from the quest's terminal state; a quest still running is left unresolved. */
 export async function settleFeatureOperationFromQuest(questId: string, logger: Logger): Promise<void> {
   try {
     const quest = await Quest.findById(questId, { status: 1, type: 1, errorCode: 1 }).lean();
     const settled = quest && questFeatureOutcome(quest);
     if (!settled) return;
-    await recordFeatureOutcome({
+    const recorded = await recordFeatureOutcome({
       operationId: questId,
       outcomeSource: 'quest',
       outcome: settled.outcome,
       reason: settled.reason,
       at: new Date(),
     });
+    if (recorded && settled.outcome === 'succeeded') {
+      await recordOperationUsed({ operationId: questId, outcomeSource: 'quest' }, logger);
+    }
   } catch (error) {
     logger.warn('[feature-operations] failed to settle a quest operation', { questId, error });
   }
 }
 
-/** Settle an in-app image operation from one of its terminal jobs; a job with no recorded operation is ignored. */
+/**
+ * Settle an in-app image operation from one of its terminal jobs. A job with no recorded operation settles nothing,
+ * but a delivered image still counts as a use of the feature.
+ */
 export async function settleFeatureOperationFromJob(job: IGenerationJobDocument, logger: Logger): Promise<void> {
-  if (job.kind !== 'image' || !job.questId) return;
+  if (job.kind !== 'image') return;
   const outcome =
     job.state === 'succeeded'
       ? 'succeeded'
@@ -82,15 +140,26 @@ export async function settleFeatureOperationFromJob(job: IGenerationJobDocument,
           ? 'stopped'
           : undefined;
   if (!outcome) return;
+  const feature = job.payload.request.mode === 'edit' ? 'image_edit' : 'image_generation';
   try {
-    await recordFeatureOutcome({
-      feature: job.payload.request.mode === 'edit' ? 'image_edit' : 'image_generation',
-      operationId: job.questId,
-      outcomeSource: 'jobs',
-      outcome,
-      reason: outcome === 'failed' ? (job.error?.code ?? job.state) : undefined,
-      at: new Date(),
-    });
+    if (job.questId) {
+      const operation = { feature, operationId: job.questId, outcomeSource: 'jobs' } as const;
+      const recorded = await recordFeatureOutcome({
+        ...operation,
+        outcome,
+        reason: outcome === 'failed' ? (job.error?.code ?? job.state) : undefined,
+        at: new Date(),
+      });
+      if (recorded) {
+        if (outcome === 'succeeded' && !job.notCounted) await recordOperationUsed(operation, logger);
+        return;
+      }
+    }
+    if (outcome !== 'succeeded' || job.impersonated || job.notCounted) return;
+    // Only POST /api/image-jobs writes a jobs-backed attempt row, and it sets no idempotency key; the image tools
+    // always key a quest's job. So a keyless quest job may be ahead of its row, whose settle counts it.
+    if (job.questId && !job.client && !job.idempotencyKey) return;
+    await recordFeatureUsed({ feature, userId: job.requestedBy, ...(job.client && { client: job.client }) }, logger);
   } catch (error) {
     logger.warn('[feature-operations] failed to settle a job operation', { jobId: job.id, error });
   }

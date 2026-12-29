@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   systemFilesLoading: false,
 }));
 
+vi.mock('@client/app/components/explore/ArtifactSharePrompt', () => ({ ArtifactSharePrompt: () => null }));
 vi.mock('@client/app/contexts/SessionsContext', async () => {
   const { create } = await import('zustand');
   const emptyFiles: IFabFileDocument[] = [];

@@ -1,7 +1,7 @@
 import { type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createInstance } from 'i18next';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -24,7 +24,8 @@ const testFile = {
   createdAt: '2026-01-01T00:00:00Z',
 } as unknown as IFabFileDocument;
 
-const updateSessionMutate = vi.fn<(session: unknown, options: { onSuccess: () => void }) => void>();
+const addFiles = vi.fn<(sessionId: string, files: IFabFileDocument[]) => Promise<boolean>>();
+let finishAdd: (added: boolean) => void = () => {};
 const bulkDeleteMutate = vi.fn();
 const confirmRun = vi.fn();
 const mockToast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -62,7 +63,9 @@ vi.mock('@client/app/hooks/data/tag', () => ({
   useToggleTagToFiles: () => ({ mutateAsync: vi.fn() }),
   useCreateFileTag: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
-vi.mock('@client/app/hooks/data/sessions', () => ({ useUpdateSession: () => ({ mutate: updateSessionMutate }) }));
+vi.mock('@client/app/hooks/useNotebookContextFiles', () => ({
+  useNotebookContextFiles: () => ({ addFilesToNotebookContext: addFiles }),
+}));
 vi.mock('@client/app/hooks/data/useModelInfo', () => ({ useModelInfo: () => ({ data: [] }) }));
 vi.mock('@client/app/hooks/useConfirmation', () => ({ useConfirmation: () => confirmRun }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { id: 'u1' } }) }));
@@ -72,7 +75,6 @@ vi.mock('@client/app/contexts/LLMContext', () => ({
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSessionId: 's1', currentSession: mockSession.current }),
   useWorkBenchFiles: () => [],
-  useWorkBenchStore: { getState: () => ({ setWorkBenchFiles: vi.fn() }) },
 }));
 vi.mock('@client/app/contexts/WebsocketContext', () => ({
   useWebsocket: () => ({ subscribeToAction: () => () => {} }),
@@ -135,18 +137,15 @@ const addFile = () => {
   fireEvent.click(screen.getByTestId('file-browser-add-files-btn'));
 };
 
-function finishSessionUpdate() {
-  expect(updateSessionMutate).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ id: 's1', knowledgeIds: ['f1'] }),
-    expect.objectContaining({ onSuccess: expect.any(Function) })
-  );
-  updateSessionMutate.mock.lastCall?.[1].onSuccess();
+async function finishSessionUpdate() {
+  expect(addFiles).toHaveBeenCalledExactlyOnceWith('s1', [expect.objectContaining({ id: 'f1' })]);
+  await act(async () => finishAdd(true));
 }
 
 describe('FileBrowserContent add toast', () => {
   beforeEach(() => {
     mockToast.success.mockReset();
-    updateSessionMutate.mockClear();
+    addFiles.mockReset().mockImplementation(() => new Promise(resolve => (finishAdd = resolve)));
     mockWalk.active = false;
     mockSession.current = null;
     testFile.fileName = 'File 1';
@@ -161,12 +160,12 @@ describe('FileBrowserContent add toast', () => {
 
   // The tour always runs in a saved notebook, so this is the add that actually happens at its attach step:
   // one toast from the session update, one unconditional. Both have to clear Send.
-  it('raises both add toasts at the top when the notebook is saved, as it is during a tour', () => {
+  it('raises both add toasts at the top when the notebook is saved, as it is during a tour', async () => {
     mockWalk.active = true;
     mockSession.current = { id: 's1', name: 'Tutorial' };
     addFile();
     expect(mockToast.success).toHaveBeenCalledTimes(1);
-    finishSessionUpdate();
+    await finishSessionUpdate();
     expect(mockToast.success).toHaveBeenCalledTimes(2);
     for (const [, options] of mockToast.success.mock.calls) expect(options).toEqual({ position: 'top-center' });
   });
@@ -176,24 +175,24 @@ describe('FileBrowserContent add toast', () => {
     expect(mockToast.success).toHaveBeenCalledWith(expect.any(String), undefined);
   });
 
-  it('shows file and notebook names as typed', () => {
+  it('shows file and notebook names as typed', async () => {
     testFile.fileName = 'Q&A notes.pdf';
     mockSession.current = { id: 's1', name: 'A/B' };
     addFile();
     expect(mockToast.success).toHaveBeenCalledExactlyOnceWith('Adding file: Q&A notes.pdf', undefined);
 
-    finishSessionUpdate();
+    await finishSessionUpdate();
     expect(mockToast.success).toHaveBeenNthCalledWith(2, 'Adding file: Q&A notes.pdf to A/B', undefined);
   });
 
-  it('preserves plain file names and the empty notebook title fallback in a translated toast', () => {
+  it('preserves plain file names and the empty notebook title fallback in a translated toast', async () => {
     language = 'es';
     testFile.fileName = 'Q&A notes.pdf';
     mockSession.current = { id: 's1', name: '   ' };
     addFile();
     expect(mockToast.success).toHaveBeenCalledExactlyOnceWith('Agregando archivo: Q&A notes.pdf', undefined);
 
-    finishSessionUpdate();
+    await finishSessionUpdate();
     expect(mockToast.success).toHaveBeenNthCalledWith(
       2,
       'Agregando archivo: Q&A notes.pdf a Untitled session',

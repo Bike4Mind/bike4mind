@@ -470,7 +470,6 @@ describe('useAdminListUrlState keys', () => {
   // hold personal data, saved-view names that are not shareable yet, and query/view keys a tab never writes.
   const PRIVATE_KEYS = new Set([
     'detectionQuery',
-    'detectionView',
     'riskQuery',
     'riskView',
     'holdQuery',

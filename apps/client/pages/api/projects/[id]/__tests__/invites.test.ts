@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const recordUse = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: recordUse }));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   outboundActionGate: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   assertOutboundActionAllowed: async () => undefined,
@@ -401,5 +404,35 @@ describe('POST /api/projects/:id/invites', () => {
     (req as any).user = { id: 'u1' };
     await expect(mockRefs.postHandler!(req, res)).rejects.toThrow();
     expect(createInvite).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/projects/:id/invites - feature use', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    createInvite.mockResolvedValue({ id: 'inv-1', recipients: { pending: [] } });
+    tryAddWithinLimitFixedWindow.mockResolvedValue({ success: true, expiresAt: new Date(Date.now() + 60_000) });
+  });
+
+  const post = async () => {
+    const { req, res } = createMocks({
+      method: 'POST',
+      query: { id: '507f1f77bcf86cd799439033' },
+      body: { permissions: ['read'], recipients: ['507f1f77bcf86cd799439034'] },
+    });
+    Object.assign(req, { user: { id: 'u1' } });
+    await mockRefs.postHandler!(req, res);
+    return req;
+  };
+
+  it('records project_shared once the invite exists', async () => {
+    const req = await post();
+    expect(recordUse).toHaveBeenCalledExactlyOnceWith(req, 'project_shared');
+  });
+
+  it('records nothing when the invite fails', async () => {
+    createInvite.mockRejectedValue(new Error('boom'));
+    await expect(post()).rejects.toThrow('boom');
+    expect(recordUse).not.toHaveBeenCalled();
   });
 });

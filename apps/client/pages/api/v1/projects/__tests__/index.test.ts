@@ -6,6 +6,9 @@
  * enforcement through the real auth chain lives in scopes.integration.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const recordUse = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: recordUse }));
 import { createMocks } from 'node-mocks-http';
 import { ListProjectsResponseSchema, ProjectEvents, ProjectResourceSchema } from '@bike4mind/common';
 
@@ -268,5 +271,22 @@ describe('POST /api/v1/projects', () => {
   it.each([['  '], ['\t\n']])('rejects the whitespace-only name %j and creates nothing', async name => {
     expect((await errorOf({ method: 'POST', body: { name, description: 'y' } })).name).toBe('ZodError');
     expect(mockCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/v1/projects - feature use', () => {
+  const body = { name: 'Research', description: 'Q3 notes' };
+
+  it('records project_created once the project exists', async () => {
+    recordUse.mockClear();
+    await call({ method: 'POST', body });
+    expect(recordUse).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'project_created');
+  });
+
+  it('records nothing when the create fails', async () => {
+    recordUse.mockClear();
+    mockCreate.mockRejectedValue(new Error('boom'));
+    await errorOf({ method: 'POST', body });
+    expect(recordUse).not.toHaveBeenCalled();
   });
 });

@@ -7,14 +7,23 @@ export type AdminPageHeaderProps = {
   count?: number;
   description?: ReactNode;
   actions?: ReactNode;
+  /** Keeps the actions beside the title on a phone, for a single icon-sized one. */
+  actionsBesideTitle?: boolean;
   /** 'section' for a sub-view rendered under a page that already has its own page title. */
   level?: 'page' | 'section';
 };
-export function AdminPageHeader({ title, count, description, actions, level = 'page' }: AdminPageHeaderProps) {
+export function AdminPageHeader({
+  title,
+  count,
+  description,
+  actions,
+  actionsBesideTitle = false,
+  level = 'page',
+}: AdminPageHeaderProps) {
   return (
     <Stack
       sx={adminFocusScope}
-      direction={{ xs: 'column', sm: 'row' }}
+      direction={actionsBesideTitle ? 'row' : { xs: 'column', sm: 'row' }}
       gap={2}
       justifyContent="space-between"
       data-testid="admin-page-header"

@@ -27,7 +27,9 @@ import {
 } from '@bike4mind/database';
 import { sessionService } from '@bike4mind/services';
 import { recordKeySpendSafely } from '@bike4mind/services/billing/keyMonthlySpendCap';
+import { recordFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
+import { readVoiceCallOrigin } from '@bike4mind/server-utils/voice/voiceCallOrigin';
 import { connectionHoldsScope } from '@server/websocket/connectionScope';
 import { REALTIME_VOICE_RESERVE_USD, realtimeCreditsFloor } from '@bike4mind/server-utils/voice/voiceSessionLimits';
 import {
@@ -292,6 +294,14 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
 
   // After the commit, with what the ledger row carries; a replayed frame returned above, so it never meters twice.
   await recordKeySpendSafely(session.voiceHoldApiKeyId, actualCredits, keySpendMeterDb, logger);
+
+  // A call that failed to connect still sends a closing frame, with zero usage and no connect recorded.
+  if (responseId || session.voiceConnectedAt || totalUsd > 0) {
+    const { client, impersonated } = await readVoiceCallOrigin(session.id, logger);
+    if (!impersonated) {
+      await recordFeatureUsed({ feature: 'voice', userId: user.id, ...(client && { client }) }, logger);
+    }
+  }
 
   if (shortfall > 0) {
     // The balance is now zero, so the exhausted notice below ends the call.

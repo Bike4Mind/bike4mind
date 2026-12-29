@@ -64,6 +64,17 @@ describe('GenerationJobRepository', () => {
     expect(plain).not.toHaveProperty('runClaim');
   });
 
+  it('round-trips the creating client and usage marks, and leaves them absent when not given', async () => {
+    const job = await generationJobRepository.createJob(newJob({ client: 'desktop', impersonated: true }));
+    expect(await generationJobRepository.findById(job.id)).toMatchObject({ client: 'desktop', impersonated: true });
+    const plain = await generationJobRepository.findById((await generationJobRepository.createJob(newJob())).id);
+    expect(plain).not.toHaveProperty('client');
+    expect(plain).not.toHaveProperty('impersonated');
+    expect(plain).not.toHaveProperty('notCounted');
+    const uncounted = await generationJobRepository.createJob(newJob({ notCounted: true }));
+    expect(await generationJobRepository.findById(uncounted.id)).toMatchObject({ notCounted: true });
+  });
+
   it('rejects a supplied id that is not a lowercase 24-hex ObjectId string', async () => {
     const upper = new mongoose.Types.ObjectId().toHexString().toUpperCase();
     for (const id of ['job1', '', upper]) {

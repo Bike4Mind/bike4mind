@@ -1,5 +1,6 @@
 import { embeddingBackendForModel, resolveEmbeddingWithKeylessFallback } from '@bike4mind/utils/embeddingProviders';
 import { ToolContext, ToolDefinition } from '../../base/types';
+import { reportFeatureUsed } from '../../../reportFeatureUsed';
 import { resolveToolBillingOrganization } from '../../base/resolveToolBillingOrganization';
 import { INDEXED_TOOL_CITATION_RULE, citationNumbersById } from '../../citationNumbering';
 import { hasLakeArms } from '../../../../dataLakeService/narrowLakeAccessToSession';
@@ -1369,6 +1370,7 @@ export const knowledgeBaseSearchTool: ToolDefinition = {
           // always [] there) - it never consults lake access, and it is recorded regardless
           // (membership IS the authorization). The unscoped arm's corpus is mixed, so it is
           // skipped entirely when nothing retrieved is actually attributable to a lake.
+          if (semantic.lakeIds.length > 0) reportFeatureUsed(context, 'data_lake_queried');
           if (scope || semantic.lakeIds.length > 0) {
             recordLakeAccessEvent(
               context.db.lakeAccessEvents,

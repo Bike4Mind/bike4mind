@@ -30,9 +30,11 @@ import {
   ICompletionOptions,
   ICompletionResponseChunk,
 } from '../backend';
+import type { ThinkingPace } from '../thinkingMeter';
 import { getCachingAdapter } from '../caching/adapters';
 import { resolveSunsetIdAtBackend } from '../resolveDeprecatedModel';
 import { describePayloadShape } from './payloadShape';
+import { estimatePdfTokens, isPdfBlock } from './pdfTokenEstimate';
 import { handleToolResultStreaming, createRecursiveArtifactGuard, declaredArtifactType } from '../toolStreamingHelper';
 import { injectJsonSchemaInstruction, isBestEffortJsonSchema } from '../responseFormatHelpers';
 import { getAbortAwareRetrySignal, reportUsageOnAbort, retryAbortAware } from '../abortAwareRetry';
@@ -47,8 +49,9 @@ interface BedrockOptions {
   stream: boolean;
 }
 
-// Bedrock rewords context overflow per model family; Llama says "maximum context length".
-const CONTEXT_OVERFLOW_MESSAGES = ['Input is too long', 'maximum context length'];
+// Bedrock rewords context overflow per model family; Llama says "maximum context length",
+// and "prompt is too long" is Anthropic's own wording.
+const CONTEXT_OVERFLOW_MESSAGES = ['Input is too long', 'maximum context length', 'prompt is too long'];
 
 // Harden Bedrock retries for transient 503 (ServiceUnavailableException) and
 // throttling. The AWS SDK default is maxAttempts:3 with sub-second standard backoff -
@@ -286,6 +289,11 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
    */
   protected takeReasoningBlocks(): unknown[] {
     return [];
+  }
+
+  /** How to time this model's thinking when a call is cut off and the provider streams no count of it. */
+  protected thinkingPace(_model: string): ThinkingPace | undefined {
+    return undefined;
   }
 
   /**
@@ -595,6 +603,12 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
         let response;
         const roundStart = Date.now();
         let firstChunkAt: number | null = null;
+        const thinkingMeter = options._internal?.thinkingMeter;
+        thinkingMeter?.callStarted({
+          pace: this.thinkingPace(model),
+          // The limit in the body: thinking raises it past the caller's maxTokens.
+          maxOutputTokens: (JSON.parse(input.body) as { max_tokens?: number }).max_tokens,
+        });
         try {
           response = await this.invokeModelStream(input, options.abortSignal, requestClient);
         } catch (err: unknown) {
@@ -620,6 +634,7 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
 
         for await (const streamEvent of response.body) {
           firstChunkAt ??= Date.now();
+          thinkingMeter?.streamOpened();
           if (streamEvent.chunk?.bytes) {
             const json = new TextDecoder().decode(streamEvent.chunk.bytes);
             const { done, chunk } = this.translateStreamChunk(model, JSON.parse(json), options);
@@ -1357,17 +1372,22 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
   }
 
   /**
-   * Text is ~4 chars/token. An image is priced by its dimensions, not its encoded size, so
-   * each one counts as a flat figure: as text, its base64 would get it pruned as oversized.
+   * Text is ~4 chars/token. An image is priced by its dimensions and a PDF by its pages, not by
+   * encoded size: as text, their base64 would get them pruned as oversized.
    */
   protected estimateInputTokens(body: string): number {
     let imageCount = 0;
+    let pdfTokens = 0;
     const textOnly = JSON.stringify(JSON.parse(body), (_key, value: unknown) => {
+      if (isPdfBlock(value)) {
+        pdfTokens += estimatePdfTokens(value.source.data);
+        return { ...value, source: { ...value.source, data: '' } };
+      }
       if (!isImageBlock(value)) return value;
       imageCount += 1;
       return { type: value.type };
     });
-    return Math.ceil(textOnly.length / 4) + imageCount * IMAGE_TOKEN_ESTIMATE;
+    return Math.ceil(textOnly.length / 4) + imageCount * IMAGE_TOKEN_ESTIMATE + pdfTokens;
   }
 
   /**

@@ -29,6 +29,7 @@ import type { ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
 import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import type { ActiveSubscriptionsRequest } from '@bike4mind/server-utils/entitlements/activeSubscriptions';
 import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
+import type { RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import type { GetOrCreateSessionParams } from '@bike4mind/server-utils/managers/sessionManager';
 import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import {
@@ -192,6 +193,8 @@ export type SessionTurnInput = {
   deniedTools?: string[];
   publicLakes?: Parameters<typeof requestPublicLakeScope>[1];
   visitId?: string;
+  /** Where the request came from (requestOrigin), carried on the turn for usage analytics. */
+  requestOrigin?: RequestOrigin;
   /** Called from invoke with the quest's start params; without it they are only captured. */
   dispatch?: (params: QuestStartParams) => Promise<void>;
   completion?: {
@@ -276,6 +279,7 @@ export async function createSessionTurn(input: SessionTurnInput) {
     publicLakeScope,
     contributedToolNames: premiumLlmToolNames,
     ...(input.visitId !== undefined ? { visitId: input.visitId } : {}),
+    ...input.requestOrigin,
   });
   if (!quest) throw new NotFoundError('Failed to create quest');
 

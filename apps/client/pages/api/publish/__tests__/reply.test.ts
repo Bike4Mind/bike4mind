@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   outboundActionGate: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   assertOutboundActionAllowed: async () => undefined,
@@ -134,6 +136,18 @@ describe('POST /api/publish/reply - ownership', () => {
     const res = await run(makeReq({ id: OWNER, isAdmin: false }));
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ publicId: 'abc123', url: '/p/r/abc123' });
+  });
+
+  it('records a first publish but not a re-publish or a refusal', async () => {
+    dbMocks.findOneAndUpdate.mockResolvedValueOnce({ publicId: 'abc123', createdAt: new Date(0) });
+    await run(makeReq({}));
+    dbMocks.sessionLean.mockResolvedValueOnce({ _id: 'sess1', userId: 'someone-else' });
+    await run(makeReq({}));
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
+
+    dbMocks.findOneAndUpdate.mockImplementationOnce(async () => ({ publicId: 'abc123', createdAt: new Date() }));
+    await run(makeReq({}));
+    expect(recordRequestFeatureUsed).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'artifact_published');
   });
 
   it('returns 403 when a non-admin is not the session owner', async () => {

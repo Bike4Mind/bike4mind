@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const recordUse = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: recordUse }));
 import { createMocks } from 'node-mocks-http';
 
 type Handler = (req: unknown, res: unknown) => unknown;
@@ -257,5 +260,33 @@ describe('project routes - response schemas strip undeclared fields', () => {
     expect(entity.id).toBeDefined();
     expect(entity).not.toHaveProperty('internalNote');
     expect(JSON.stringify(json)).not.toContain(UNDECLARED);
+  });
+});
+
+describe('POST /api/projects - feature use', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.resetModules();
+    registry.handlers = {};
+  });
+
+  const post = async () => {
+    await import('@pages/api/projects/index');
+    const { req, res } = createMocks({ method: 'POST', body: { name: 'Project' } });
+    Object.assign(req, { user: { id: 'u1' }, ability: {} });
+    await registry.handlers.POST!(req, res);
+    return req;
+  };
+
+  it('records project_created once the project exists', async () => {
+    projectService.createProject.mockResolvedValue(project);
+    const req = await post();
+    expect(recordUse).toHaveBeenCalledExactlyOnceWith(req, 'project_created');
+  });
+
+  it('records nothing when the create fails', async () => {
+    projectService.createProject.mockRejectedValue(new Error('boom'));
+    await expect(post()).rejects.toThrow('boom');
+    expect(recordUse).not.toHaveBeenCalled();
   });
 });

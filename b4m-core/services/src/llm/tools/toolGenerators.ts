@@ -64,6 +64,7 @@ export const generateTools = (
     slackAssistant,
     toLedgerModel,
     getAbortSignal,
+    onFeatureUsed,
   }: {
     db: ToolContext['db'];
     getEntitlements?: ToolContext['getEntitlements'];
@@ -96,6 +97,7 @@ export const generateTools = (
     slackAssistant?: ToolContext['slackAssistant'];
     toLedgerModel?: ToolContext['toLedgerModel'];
     getAbortSignal?: ToolContext['getAbortSignal'];
+    onFeatureUsed?: ToolContext['onFeatureUsed'];
   },
   storage: BaseStorage,
   imageGenerateStorage: BaseStorage,
@@ -170,6 +172,7 @@ export const generateTools = (
     slackAssistant,
     toLedgerModel,
     getAbortSignal,
+    onFeatureUsed,
     numberCitables,
     servingModel,
   };

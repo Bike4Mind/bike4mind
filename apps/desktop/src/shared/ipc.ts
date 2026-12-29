@@ -25,7 +25,8 @@ import type { NewWebChatRequest } from './webLinkedChat';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from './attention';
 import type { AppMenuAction, RendererErrorReport } from './appShell';
 import type { AccountBilling, AccountCredits, AccountProfile, AccountSelection, SubscribePlanResult } from './account';
-import type { FeedbackSubmitResult } from './feedback';
+import type { FeedbackDiagnosticEntry } from '@bike4mind/common';
+import type { DiagnosticsRequest, FeedbackSubmission, FeedbackSubmitResult, ReportedError } from './feedback';
 import type { AccountPage, AuthState, EnvironmentSelection, SetEnvironmentResult } from './auth';
 import type {
   ChromeHostsResult,
@@ -351,6 +352,7 @@ export const IPC_CHANNELS = {
   productionExportFinish: 'productionexport:finish',
   productionsDirectState: 'productions:direct-state',
   productionsDirectStart: 'productions:direct-start',
+  productionsDirectSave: 'productions:direct-save',
   productionsUpdateBrief: 'productions:update-brief',
   productionsUpdateBrandKit: 'productions:update-brand-kit',
   productionsLibraryImages: 'productions:library-images',
@@ -387,6 +389,9 @@ export const IPC_CHANNELS = {
   accountSubscribePlan: 'account:subscribe-plan',
   accountPurchaseCredits: 'account:purchase-credits',
   accountSendFeedback: 'account:send-feedback',
+  diagnosticsCollect: 'diagnostics:collect',
+  /** An error a window showed. Its input is untrusted. */
+  diagnosticsReportShown: 'diagnostics:report-shown',
   accountGetSelection: 'account:get-selection',
   accountSelectPayer: 'account:select-payer',
   accountSelectionChanged: 'account:selection-changed',
@@ -1189,7 +1194,7 @@ export interface DesktopApi {
     subscribePlan(priceId: string): Promise<SubscribePlanResult>;
     /** Resolves when the payment window closes, not as proof of payment. */
     purchaseCredits(packageId: string, acceptedTerms?: boolean): Promise<SubscribePlanResult>;
-    sendFeedback(content: string): Promise<FeedbackSubmitResult>;
+    sendFeedback(submission: FeedbackSubmission): Promise<FeedbackSubmitResult>;
     /**
      * Who pays for credit-spending calls, and the accounts that could. `fresh` re-reads balances
      * and organizations; otherwise main answers from its last read.
@@ -1896,6 +1901,13 @@ export interface DesktopApi {
     toggle(): Promise<boolean>;
     isOpen(): Promise<boolean>;
     onOpenChanged(listener: (open: boolean) => void): () => void;
+  };
+  /** What a feedback report can say about the app; collected, redacted and sent by main. */
+  diagnostics: {
+    /** The entries a report about this request sends, held by main until this window sends it. */
+    collect(request: DiagnosticsRequest): Promise<FeedbackDiagnosticEntry[]>;
+    /** Remember an error this window showed. Fire-and-forget. */
+    reportShown(error: ReportedError): void;
   };
   /**
    * The developer log window's own surface. Used by the `#/dev-logs` route and nothing else.

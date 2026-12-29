@@ -148,6 +148,12 @@ const TRANSPORT_SUCCESS_STATUSES = [
   EmailSendStatus.COMPLAINED,
 ];
 
+const realDelivery = (jobId: string) => ({
+  jobId,
+  isTestEmail: { $ne: true },
+  status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT },
+});
+
 const publicAttempt = { isTestEmail: { $ne: true }, isStaffOnly: { $ne: true } };
 const webVersionAttempt = {
   ...publicAttempt,
@@ -189,12 +195,13 @@ export class EmailSendAttemptRepository
    * Pending, failed and cancelled attempts never left, so a run that delivered nothing does not count.
    */
   async hasDeliveredToRealRecipients(jobId: string): Promise<boolean> {
-    const delivered = await this.model.exists({
-      jobId,
-      isTestEmail: { $ne: true },
-      status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT },
-    });
-    return delivered !== null;
+    return (await this.model.exists(realDelivery(jobId))) !== null;
+  }
+
+  /** When the first email hasDeliveredToRealRecipients counts was created; null when it counts none. */
+  async firstRealDeliveryAt(jobId: string): Promise<Date | null> {
+    const first = await this.model.findOne(realDelivery(jobId), { createdAt: 1 }).sort({ createdAt: 1 }).lean();
+    return first?.createdAt ?? null;
   }
 
   /** Whether any of the jobs has a non-test attempt, whatever its status. */

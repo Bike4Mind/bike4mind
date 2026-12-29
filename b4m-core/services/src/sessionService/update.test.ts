@@ -921,6 +921,58 @@ describe("updateSession - knowledgeIdsMode 'add'", () => {
   });
 });
 
+describe("updateSession - knowledgeIdsMode 'remove'", () => {
+  const user = { id: 'user-1' } as IUserDocument;
+
+  const makeAdapters = (storedIds: string[]) => ({
+    db: {
+      sessions: {
+        shareable: { findUpdateAccessById: vi.fn().mockResolvedValue({ id: 'session-1', knowledgeIds: storedIds }) },
+        updateWithUpdateAccess: vi.fn(),
+        addKnowledgeIdsWithUpdateAccess: vi.fn(),
+        removeKnowledgeIdsWithUpdateAccess: vi.fn((_user: unknown, data: unknown) => Promise.resolve(data)),
+      },
+      projects: { findAllBySessionId: vi.fn().mockResolvedValue([{ id: 'project-1', fileIds: [] }]) },
+      fabFiles: { findAccessibleInIds: allowAllFiles, shareable: { findAllAccessibleByIds: vi.fn() } },
+      caches: {},
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- minimal adapter shape for this unit test
+    } as any,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- storage isn't exercised
+    storage: {} as any,
+  });
+
+  const removedIds = async (storedIds: string[], knowledgeIds: string[]) => {
+    const adapters = makeAdapters(storedIds);
+    await updateSession(user, { id: 'session-1', knowledgeIds, knowledgeIdsMode: 'remove' }, adapters);
+    const { updateWithUpdateAccess, removeKnowledgeIdsWithUpdateAccess } = adapters.db.sessions;
+    expect(updateWithUpdateAccess).not.toHaveBeenCalled();
+    expect(removeKnowledgeIdsWithUpdateAccess.mock.calls[0][1]).not.toHaveProperty('knowledgeIds');
+    expect(adapters.db.projects.findAllBySessionId).not.toHaveBeenCalled();
+    return removeKnowledgeIdsWithUpdateAccess.mock.calls[0][2];
+  };
+
+  it('detaches only the named ids and never writes the list back or shares a file', async () => {
+    // FILE_B is not in the stored read: an attach still in flight must not turn into an addition.
+    expect(await removedIds([KEPT_PRIVATE, FILE_A], [FILE_A, FILE_B])).toEqual([FILE_A, FILE_B]);
+  });
+
+  it('also detaches the stored spelling of an id held in the other hex case', async () => {
+    expect(await removedIds([LAKE_FILE_ID.toUpperCase()], [LAKE_FILE_ID])).toContain(LAKE_FILE_ID.toUpperCase());
+  });
+
+  it('can detach an unusable legacy id', async () => {
+    expect(await removedIds(['Legacy-UUID-2019'], ['Legacy-UUID-2019'])).toEqual(['Legacy-UUID-2019']);
+  });
+
+  it('404s when the gated write is refused', async () => {
+    const adapters = makeAdapters([FILE_A]);
+    adapters.db.sessions.removeKnowledgeIdsWithUpdateAccess.mockResolvedValue(null);
+    await expect(
+      updateSession(user, { id: 'session-1', knowledgeIds: [FILE_A], knowledgeIdsMode: 'remove' }, adapters)
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
 describe('updateSession - tutorial marker', () => {
   it('never writes a tutorial field a caller sends', async () => {
     const updateWithUpdateAccess = vi.fn((_user: unknown, data: unknown) => Promise.resolve(data));

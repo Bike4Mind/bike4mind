@@ -36,6 +36,8 @@ export type ExploreUsage = {
     openedWithin7Days: AnalyticsStat & { tooNew: number };
     /** Percent, 0 to 100. */
     emptySearches: AnalyticsStat;
+    /** "Ready to share?" suggestions. `shown` and `reviewed` are people; the others are answers. */
+    suggestions: Record<'shown' | 'reviewed' | 'published' | 'dismissed', AnalyticsStat>;
   };
   /** Sums of daily totals: visits, not people, so the Accounts filter does not apply. */
   signedOut: {

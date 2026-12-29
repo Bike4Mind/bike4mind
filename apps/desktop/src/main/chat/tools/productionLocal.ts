@@ -217,7 +217,7 @@ async function make(
       const generator = await local.pick(ask.step);
       if (!generator) {
         throw new Error(
-          `no local ${ask.step} generator is usable on this computer; set the step back to Bike4Mind credits in the Direct dialog.`
+          `no local ${ask.step} generator is usable on this computer; choose Bike4Mind in the Direct dialog to make it with credits.`
         );
       }
       generatorId = generator.id;

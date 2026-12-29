@@ -117,6 +117,17 @@ describe('requestAgentRunConfirmation', () => {
     });
   });
 
+  it('freezes the client the run was asked for from, without returning it', async () => {
+    const thrown = await request({ client: 'mcp' }).catch((e: unknown) => e);
+    expect(m.createConfirmation.mock.calls[0][0].frozen.params).toStrictEqual({
+      body: body(),
+      model: 'model-1',
+      approvedTools: ['web_fetch'],
+      client: 'mcp',
+    });
+    expect((thrown as HTTPError).additionalInfo).not.toHaveProperty('client');
+  });
+
   it('refuses a connector, whose key id is no UserApiKey', async () => {
     m.keyExists.mockResolvedValue(null);
     await expect(request()).rejects.toMatchObject({ statusCode: 403, message: CONNECTOR_AGENT_RUN_REFUSED });
@@ -188,6 +199,17 @@ describe('replayAgentRunConfirmation', () => {
     });
     expect(input.deniedTools).not.toContain('web_fetch');
     expect(input.deniedTools).toEqual(expect.arrayContaining(['web_search', 'delegate_to_agent']));
+  });
+
+  it('starts the run under the frozen client', async () => {
+    const result = await replayAgentRunConfirmation('owner-1', { ...frozen, client: 'mcp' }, apiKeyInfo, logger);
+    expect(m.start.mock.calls[0][0]).toMatchObject({ client: 'mcp' });
+    expect(result).toEqual({ execution_id: 'run-1', session_id: SESSION });
+  });
+
+  it('omits the client for a run frozen without one', async () => {
+    await replayAgentRunConfirmation('owner-1', frozen, apiKeyInfo, logger);
+    expect(m.start.mock.calls[0][0]).not.toHaveProperty('client');
   });
 
   it('maps a refused start onto its HTTP error', async () => {

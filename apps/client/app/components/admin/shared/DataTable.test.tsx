@@ -536,6 +536,67 @@ describe('DataTable', () => {
     });
   });
 
+  it('lines a group row up with the columns and activates it from anywhere but a control', () => {
+    const activate = vi.fn();
+    const action = vi.fn();
+    renderTable({
+      rows: rows.slice(0, 2),
+      rowActions: () => null,
+      groups: [
+        {
+          id: 'case',
+          rowIds: ['1'],
+          shownRows: 0,
+          groupRow: {
+            testId: 'case-row',
+            cells: { count: <span>7 in all</span> },
+            actions: <button onClick={action}>Review</button>,
+            onActivate: activate,
+          },
+        },
+      ],
+    });
+    const row = screen.getByTestId('case-row');
+    const columnCount = within(screen.getByTestId('admin-data-table')).getAllByRole('columnheader').length;
+    expect(within(row).getAllByRole('cell')).toHaveLength(columnCount);
+    fireEvent.click(within(row).getByRole('button', { name: 'Review' }));
+    expect(action).toHaveBeenCalledOnce();
+    expect(activate).not.toHaveBeenCalled();
+    fireEvent.click(within(row).getByText('7 in all'));
+    expect(activate).toHaveBeenCalledOnce();
+  });
+
+  it('names each cell for the phone layout, on rows and group rows', () => {
+    renderTable({
+      rows: rows.slice(0, 2),
+      selection: { mode: 'explicit', ids: [] },
+      onSelectionChange: vi.fn(),
+      columns: [...columns, { id: 'when', label: 'When', render: () => 'today' }],
+      rowActions: () => <button>Open</button>,
+      phoneLayout: {
+        areas: '"select count actions"',
+        columns: 'auto 1fr auto',
+        labels: { count: 'Count' },
+        hidden: ['when'],
+      },
+      groups: [{ id: 'case', rowIds: ['1'], groupRow: { testId: 'case-row', cells: { count: 7, when: 'today' } } }],
+    });
+    for (const row of [screen.getByTestId('case-row'), screen.getByTestId('admin-table-row-1')]) {
+      const cells = within(row).getAllByRole('cell');
+      expect(cells.map(cell => cell.style.gridArea.split(' ')[0])).toEqual(['select', 'count', 'when', 'actions']);
+      expect(cells.map(cell => cell.dataset.phoneLabel)).toEqual([undefined, 'Count', undefined, undefined]);
+      expect(cells.map(cell => cell.dataset.phoneHidden)).toEqual([undefined, undefined, '', undefined]);
+    }
+  });
+
+  it('shows row details in a full-width row under the rows that have them', () => {
+    renderTable({ rows: rows.slice(0, 2), rowDetails: row => (row.id === '1' ? <p>More on one</p> : null) });
+    const details = screen.getByTestId('admin-table-row-details-1');
+    expect(details).toHaveTextContent('More on one');
+    expect(details.previousElementSibling).toBe(screen.getByTestId('admin-table-row-1'));
+    expect(screen.queryByTestId('admin-table-row-details-2')).toBeNull();
+  });
+
   it('renders row actions without activating the row', () => {
     const activate = vi.fn();
     const action = vi.fn();
@@ -658,5 +719,17 @@ describe('DataTable cell overflow', () => {
 
     renderPeople({ rowActions, actionsWidth: '5.75rem' });
     expect(header().style.width).toBe('5.75rem');
+  });
+
+  it('hides row actions until hover or focus unless told to keep them visible', () => {
+    const rowActions = () => <button type="button">Open</button>;
+    const opacity = () =>
+      getComputedStyle(screen.getByTestId('admin-table-row-actions').querySelector('[data-row-actions]')!).opacity;
+    const { unmount } = renderPeople({ rowActions });
+    expect(opacity()).toBe('0');
+    unmount();
+
+    renderPeople({ rowActions, alwaysShowRowActions: true });
+    expect(opacity()).toBe('1');
   });
 });

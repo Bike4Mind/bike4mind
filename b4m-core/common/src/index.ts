@@ -231,6 +231,7 @@ export * from './freeTierDailyCreditHeaders';
 export * from './cheapLane';
 export * from './newAccountSpendCapped';
 export * from './freeTierFeatureAccess';
+export * from './freeTierApiBlockedModels';
 export * from './utils/inviteToken';
 export * from './utils/artifactPublishSlug';
 export * from './utils/anonymousSessionId';

@@ -409,6 +409,9 @@ export const infraHolders = {
       'recipientFilter.allSubscribers',
       'recipientFilter.subscriberIds',
     ],
+    unmatchedPaths: {
+      'newsletter.issue': "The campaign's own copy, not rewritten; a newsletter's sign-off may name its author.",
+    },
     // The bearer token, frozen campaign content and the winning recipient's attempt are publication-only.
     // The frozen content is not rewritten; a newsletter's sign-off may name its author.
     secretPaths: ['webVersionToken', 'webVersionSnapshot', 'webVersionDeliveredAttemptId'],

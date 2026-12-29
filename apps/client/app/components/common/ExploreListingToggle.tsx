@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Button, FormControl, FormHelperText, FormLabel, Switch, Typography } from '@mui/joy';
 import ExploreOutlinedIcon from '@mui/icons-material/ExploreOutlined';
 import { useQueryClient } from '@tanstack/react-query';
@@ -88,6 +88,12 @@ export function ExploreListingToggle({
   const [saving, setSaving] = useState(false);
   const [widening, setWidening] = useState(false);
   const { available: exploreAvailable, publicOpen } = useExploreEnabled();
+  const listingViewRevision = useRef(0);
+  useLayoutEffect(() => {
+    return () => {
+      listingViewRevision.current += 1;
+    };
+  }, [publicId]);
 
   // A held choice must not re-arm itself if the page is widened again later. A saved listing is the
   // parent's to clear, once its visibility or gate write has succeeded (the server clears it then).
@@ -128,6 +134,7 @@ export function ExploreListingToggle({
     onListedChange(next);
     if (!team) onAudienceChange(nextAudience);
     if (!publicId) return;
+    const viewRevision = listingViewRevision.current;
     setSaving(true);
     try {
       if (team) await updatePublishedListedForTeam(publicId, next);
@@ -136,8 +143,11 @@ export function ExploreListingToggle({
       toast.success(next ? listedToast : EXPLORE_LISTING_COPY.removedToast);
       refreshLists();
     } catch (err) {
-      onListedChange(!next);
-      if (!team) onAudienceChange(audience);
+      // The write was for the live page. Its rollback must only affect that page's view.
+      if (viewRevision === listingViewRevision.current) {
+        onListedChange(!next);
+        if (!team) onAudienceChange(audience);
+      }
       toast.error(failureMessage(err));
     } finally {
       setSaving(false);
@@ -150,10 +160,11 @@ export function ExploreListingToggle({
       onAudienceChange('everyone');
       return;
     }
+    const viewRevision = listingViewRevision.current;
     setWidening(true);
     try {
       await updatePublishedListedInExplore(publicId, true, 'everyone');
-      onAudienceChange('everyone');
+      if (viewRevision === listingViewRevision.current) onAudienceChange('everyone');
       toast.success(EXPLORE_LISTING_COPY.everyoneToast);
       refreshLists();
     } catch (err) {

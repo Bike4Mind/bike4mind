@@ -4,3 +4,4 @@ export * from './AnalyticsHopModel';
 export * from './ExploreDailyTotalModel';
 export * from './FeatureOperationModel';
 export * from './FeatureReleaseModel';
+export * from './FeatureUsedClaimModel';

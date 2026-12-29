@@ -1,5 +1,9 @@
 import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
-import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
+import {
+  createTurnFeatureReporter,
+  settleFeatureOperationFromQuest,
+} from '@bike4mind/server-utils/analytics/featureOperations';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import type { ChatCompletionFeature, featureNames } from '@bike4mind/services/llm';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { PipelineTimer } from '@bike4mind/llm-adapters/PipelineTimer';
@@ -286,6 +290,7 @@ async function handleChat(
       publicLakes: simplifiedRequest.public_lakes,
       // The visit the question was asked in, so the queued turn's first_value names it. A key turn names none.
       visitId: req.apiKeyInfo ? undefined : readVisitId(req.headers.cookie),
+      requestOrigin: requestOrigin(req),
       // wait=true processes the quest inline below; dispatching it too would double-process it.
       dispatch: simplifiedRequest.wait
         ? undefined
@@ -324,16 +329,19 @@ async function handleChat(
     const currentEmbeddingModel = getSettingsValue('defaultEmbeddingModel', settings);
 
     apiTimer.phase('process');
+    const origin = requestOrigin(req);
+    const turnFeatures = createTurnFeatureReporter({ userId: req.user.id, ...origin }, req.logger);
     const processService = new ChatCompletionProcess({
       // Already in completionOptions; spelled out for sessionSystemPromptWiring.repo.test.ts.
       ...getDefaultChatCompletionOptions(),
       ...completionOptions,
       // Not on the shared defaults (surfaces without a confirm card must not offer custom tools);
       // the queued path registers it in questProcessor, so the inline wait=true path must too.
-      customMcp: functionAndConnectorToolHost('chat'),
+      customMcp: functionAndConnectorToolHost('chat', origin),
       customMcpDeadline: requestStartedAt + WAIT_TURN_BUDGET_MS,
       // As questProcessor: the inline wait=true path runs audio_generation itself.
-      audioToolJobs: buildAudioToolJobs(),
+      audioToolJobs: buildAudioToolJobs(undefined, origin),
+      onFeatureUsed: turnFeatures.onFeatureUsed,
       // The gates above admitted the turn against the cheap lane; this path runs it, so it applies the limits.
       ...(cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {}),
     });
@@ -376,11 +384,13 @@ async function handleChat(
           })
         ),
       { budgetMs: WAIT_TURN_BUDGET_MS - (Date.now() - requestStartedAt), windDownMs: WAIT_TURN_WIND_DOWN_MS }
-    ).catch(async (error: unknown) => {
-      // process() marks the quest failed before most rethrows, and nothing below runs on a throw.
-      await settleFeatureOperationFromQuest(quest.id, req.logger);
-      throw error;
-    });
+    )
+      .finally(() => turnFeatures.flush())
+      .catch(async (error: unknown) => {
+        // process() marks the quest failed before most rethrows, and nothing below runs on a throw.
+        await settleFeatureOperationFromQuest(quest.id, req.logger);
+        throw error;
+      });
 
     // successStatus() yields 'stopped' once the turn is aborted, so an in-memory 'done' means the
     // full answer was produced before the abort landed (the fenced final save may have dropped it).

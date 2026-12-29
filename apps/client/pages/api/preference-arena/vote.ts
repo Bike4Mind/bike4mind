@@ -1,6 +1,7 @@
 import { arenaVoteRequestSchema } from '@bike4mind/common';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { parseOrBadRequest } from '@bike4mind/server-utils/utils/errors';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { baseApi } from '@server/middlewares/baseApi';
 import { getArenaService } from '@server/preferenceArena';
 
@@ -12,7 +13,12 @@ const handler = baseApi({ auth: 'jwtOnly' })
   .post(async (req, res) => {
     if (!req.user) return res.status(401).json({ error: 'Unauthorized' });
     const request = parseOrBadRequest(arenaVoteRequestSchema, req.body);
-    return res.status(200).json(await getArenaService(req.logger).submitVote(req.user.id, request));
+    let isNewVote = false;
+    const result = await getArenaService(req.logger).submitVote(req.user.id, request, () => {
+      isNewVote = true;
+    });
+    if (isNewVote) await recordRequestFeatureUsed(req, 'arena_comparison');
+    return res.status(200).json(result);
   });
 
 export default handler;

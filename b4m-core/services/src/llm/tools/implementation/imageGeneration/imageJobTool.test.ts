@@ -59,6 +59,21 @@ const generate = (context: ToolContext, config: unknown) =>
   imageGenerationTool.implementation(context, config).toolFn as ToolFn;
 const edit = (context: ToolContext, config: unknown) => imageEditTool.implementation(context, config).toolFn as ToolFn;
 
+describe('image jobs and the feature report', () => {
+  it('leaves a started image job to be counted when the job ends', async () => {
+    const { context } = makeContext();
+    const onFeatureUsed = vi.fn();
+    Object.assign(context, { onFeatureUsed });
+    const { config, createJobs } = jobConfig({ model: ImageModels.GPT_IMAGE_1_5 }, started(['j1']));
+
+    await generate(context, config)({ prompt: 'a kite' });
+    await edit(context, config)({ image: FILE_ID, prompt: 'make it blue' });
+
+    expect(createJobs).toHaveBeenCalledTimes(2);
+    expect(onFeatureUsed).not.toHaveBeenCalled();
+  });
+});
+
 describe('buildGenerateJobRequest', () => {
   it('lets the tool call win over the selection and maps a legacy quality alias to its billed tier', () => {
     const request = buildGenerateJobRequest(

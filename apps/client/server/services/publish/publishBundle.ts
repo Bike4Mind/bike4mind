@@ -7,6 +7,7 @@ import {
 import { assertPublicationPublicLink, type PublicationCredential } from '@server/services/publish/organizationPolicy';
 import { organizationAudience } from '@server/services/publish/organizationAudience';
 import { teamListingAfterChange } from '@server/services/publish/teamListing';
+import { assertNotOwnerOnly } from '@server/services/publish/ownerOnlyPage';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
@@ -331,9 +332,10 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     slug: body.slug,
     deletedAt: null,
   })
-    .select('ownerId publishedAs sha256Index versions manifest')
+    .select('ownerId ownerOnly publishedAs sha256Index versions manifest')
     .lean<{
       ownerId: string;
+      ownerOnly?: boolean;
       publishedAs?: PublishedAs | null;
       sha256Index?: string;
       versions?: Array<{ sha256Index: string; indexBytes?: number }>;
@@ -341,6 +343,7 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     } | null>();
   if (existing && createOnly) throw slugTaken();
   await assertMayWriteAddress(existing, body, user);
+  if (viz.visibility !== 'private' || body.gatedToGroupId) assertNotOwnerOnly(existing);
   if (viz.visibility === 'public')
     await assertPublicationPublicLink({ ...body, ownerId: existing?.ownerId ?? user.id, credential });
 
@@ -514,8 +517,13 @@ export interface FinalizeBundleInput {
   credential?: PublicationCredential;
 }
 
+export interface FinalizeBundleResult extends PublishResult {
+  /** False when an existing page was overwritten. Not part of any API response. */
+  firstPublish: boolean;
+}
+
 /** Promotes a draft to its canonical key, upserts the PublishedArtifact record, and returns the page identity. */
-export async function finalizeBundle(input: FinalizeBundleInput): Promise<PublishResult> {
+export async function finalizeBundle(input: FinalizeBundleInput): Promise<FinalizeBundleResult> {
   const { user, logger, draftId, resolveFileSource, credential } = input;
   if (!UUID_V4.test(draftId)) {
     throw new BadRequestError('Invalid draftId format', { errorCode: PUBLISH_BUNDLE_ERROR_CODES.invalidDraftId });
@@ -563,12 +571,13 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     deletedAt: null,
   })
     .select(
-      'publicId publishedAt ownerId publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission listedInExplore'
+      'publicId publishedAt ownerId ownerOnly publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission listedInExplore'
     )
     .lean<{
       publicId: string;
       publishedAt: Date;
       ownerId: string;
+      ownerOnly?: boolean;
       publishedAs?: PublishedAs | null;
       lastPublishedBy?: string;
       size: { totalBytes: number; fileCount: number };
@@ -592,6 +601,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   // Checked again here: another publish may have taken the address since the upload.
   if (previous && manifest.createOnly) throw slugTaken();
   await assertMayWriteAddress(previous, manifest, user);
+  if (manifest.visibility !== 'private' || manifest.gatedToGroupId) assertNotOwnerOnly(previous);
   // Checked against the page's owner, who keeps it when an admin republishes (ownerId below). A page
   // with live share links is publicly reachable whatever its visibility, so it is checked too.
   if (manifest.visibility === 'public' || (previous?.shareTokens?.length && liveShareTokens(previous).length > 0))
@@ -1008,5 +1018,6 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     slug: manifest.slug,
     visibility: manifest.visibility,
     publishedAt: now.toISOString(),
+    firstPublish: !previous,
   };
 }

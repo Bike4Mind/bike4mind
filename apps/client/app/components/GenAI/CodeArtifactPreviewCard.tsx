@@ -6,7 +6,8 @@ import CopyIcon from '@mui/icons-material/ContentCopyOutlined';
 import SaveIcon from '@mui/icons-material/SaveOutlined';
 import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import { useSelectedArtifactContentSync } from '@client/app/hooks/useSelectedArtifactContentSync';
-import { useSessions, useWorkBenchFiles, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
+import { useSessions } from '@client/app/contexts/SessionsContext';
+import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import { KnowledgeType } from '@bike4mind/common';
 import { createFabFileOnServerWithUpload } from '@client/app/utils/filesAPICalls';
@@ -35,11 +36,10 @@ interface CodeArtifactPreviewCardProps {
 }
 
 const CodeArtifactPreviewCard: React.FC<CodeArtifactPreviewCardProps> = ({ data, artifactId, onExpand }) => {
-  const { currentSession, setCurrentSession, currentSessionId } = useSessions();
+  const { currentSessionId } = useSessions();
   const exportActionsDisabled = useSessionExportActionsDisabled();
   const viewerAvailable = useArtifactViewerAvailable();
-  const workBenchFiles = useWorkBenchFiles(currentSessionId);
-  const { setWorkBenchFiles } = useWorkBenchActions();
+  const { addFilesToNotebookContext } = useNotebookContextFiles();
   const { outputSlot, outlet } = useCodeBlockActionOutlet();
 
   // Reveals the rest of a truncated body in place. There is no card-level fold: bounding
@@ -111,13 +111,8 @@ const CodeArtifactPreviewCard: React.FC<CodeArtifactPreviewCardProps> = ({ data,
         fileSize: file.size,
       };
       const fabFile = await createFabFileOnServerWithUpload(fileData, file);
-      const newWorkBenchFiles = [...workBenchFiles, fabFile];
-      setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles);
-      if (currentSession) {
-        const knowledgeIds = newWorkBenchFiles.map(f => f.id);
-        const updatedSession = { ...currentSession, knowledgeIds };
-        setCurrentSession(updatedSession);
-      }
+      // The save itself succeeded; the hook reports a failed attach on its own.
+      addFilesToNotebookContext(currentSessionId, [fabFile]).catch(() => {});
       toast.success(`Saved as ${data.language} file`);
     } catch (error) {
       console.error('Error saving file:', error);

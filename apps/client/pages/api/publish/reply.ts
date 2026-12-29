@@ -1,4 +1,5 @@
 import { anyTemporarySession } from '@bike4mind/server-utils/sessions/temporarySessionGuard';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { assertPublicationPublicLink } from '@server/services/publish/organizationPolicy';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -198,6 +199,8 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
     visibility: viz.visibility,
     publishedAt: publishedAt.toISOString(),
   };
+  // A re-publish rewrites the existing row, so only a row this write created is a first publish.
+  if (saved.createdAt >= publishedAt) await recordRequestFeatureUsed(req, 'artifact_published');
   return res.status(200).json(response);
 });
 

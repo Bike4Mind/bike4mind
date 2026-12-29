@@ -22,6 +22,7 @@ import {
   questRepository,
 } from '@bike4mind/database';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { HEADLESS_CONNECTION_ID } from '@bike4mind/server-utils/utils/headlessConnection';
 import { resolveDefaultChatModel } from '@bike4mind/server-utils/utils/chatCompletionDefaults';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
@@ -82,6 +83,7 @@ const route = nextRouteForContract(replyToBriefDecisionContract, {
         model,
         connectionId: HEADLESS_CONNECTION_ID,
         apiKeyInfo: undefined,
+        ...requestOrigin(req),
       },
       req.logger
     );

@@ -4,8 +4,8 @@ import { resolve } from 'path';
 
 /**
  * Wiring guard: every send tells the server which attachments are message-only (the rest are
- * pinned to the session), and mirrors the pin into the workbench once the send lands, so a later
- * full-list knowledgeIds write from this client keeps the file. Source-level, like the sibling
+ * pinned to the session), and mirrors the pin into the workbench before the send, so the file shows
+ * as attached at once. Source-level, like the sibling
  * `useSendMessage.agentAttachments.test.ts`: the hook pulls in too many providers to render.
  */
 describe('useSendMessage - message attachments pinned to the session', () => {
@@ -35,6 +35,6 @@ describe('useSendMessage - message attachments pinned to the session', () => {
     expect(source).toMatch(
       /const mirroredPins = mirrorPins\(pinnedSessionId\);\s*let data;\s*try \{\s*data = await handler/
     );
-    expect(source).toMatch(/rollbackMirroredPins\(pinnedSessionId, mirroredPins, setCurrentSessionRaw\)/);
+    expect(source).toMatch(/rollbackMirroredPins\(pinnedSessionId, mirroredPins, setCurrentSession\)/);
   });
 });

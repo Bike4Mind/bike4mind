@@ -55,6 +55,7 @@ export function buildDiscoveryMetricData(
     count('LifecycleDateChanges', result.lifecycle.dateChanges.length),
     count('PriceRowsAppended', metrics.PriceRowsAppended),
     count('PriceFlagged', metrics.PriceFlagged),
+    count('NewPriceFlags', metrics.NewPriceFlags),
     count('CatalogRowsRejected', metrics.CatalogRowsRejected),
     // A docs parser whose row count moved sharply run-over-run is the signature
     // of a page restructure, and it must alarm before the bad data is actioned.

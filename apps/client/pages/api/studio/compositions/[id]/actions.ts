@@ -17,6 +17,7 @@ import { studioCompositionService } from '@bike4mind/services';
 import { productionAddAudioTool, productionGenerateShotTool, type ToolContext } from '@bike4mind/services/llm/tools';
 import { requireStudioFeature } from '@bike4mind/server-utils/middlewares/studioFeatureFlag';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { csrfProtection } from '@server/middlewares/csrfProtection';
@@ -59,6 +60,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
           userId: req.user.id,
           runId,
           organizationId,
+          origin: requestOrigin(req),
           needs: {
             image: action.kind === 'regenerate_shot',
             video: action.kind === 'animate_shot',

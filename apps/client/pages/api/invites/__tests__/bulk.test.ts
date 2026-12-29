@@ -7,6 +7,7 @@ const mockRefs = vi.hoisted(() => ({
   postHandler: null as null | ((req: any, res: any) => unknown),
 }));
 
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
 vi.mock('@server/middlewares/baseApi', () => {
   const chain: any = {
     use: () => chain,

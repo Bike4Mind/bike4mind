@@ -1,5 +1,6 @@
 /** POST /api/v1/skills/market/listings/{id}/import - the public twin of POST /api/skills/market/[id]/import. */
 import { ConflictError, importSkillMarketListingContract, isConcurrencyConflictError } from '@bike4mind/common';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { importRateLimit } from '@bike4mind/server-utils/skillMarket/market';
 import { importListing } from '@server/skillMarket/importListing';
@@ -29,6 +30,7 @@ const handler = nextRouteForContract(importSkillMarketListingContract, { rateLim
       }
       throw error;
     }
+    if (result.created) await recordRequestFeatureUsed(req, 'skill_installed');
     return res.status(result.created ? 201 : 200).json({ skill: result.skill });
   }
 );

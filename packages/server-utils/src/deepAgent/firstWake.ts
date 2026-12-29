@@ -4,7 +4,7 @@ import { createReActRunAct, noopRunAct, runWakeCycle, type WakeDeps, type WakeOu
 import './contributedToolbelts';
 import { MongoDeepAgentStore } from './store';
 import { LlmWakeSteps } from './llmSteps';
-import { createDeepAgentToolMaterializer } from './toolMaterializer';
+import { createDeepAgentToolMaterializer, type DeepAgentToolMaterializerConfig } from './toolMaterializer';
 import { loadLinkedAgentContext } from './missions';
 import { bridgeWakeToSession } from './missionSessionBridge';
 import { DEFAULT_WAKE_MODEL_ID, resolveDeepAgentBackend } from './resolveBackend';
@@ -30,6 +30,10 @@ export interface FirstWakeOptions {
   timeoutMs?: number;
   /** Internal id of the user this mission belongs to, for provider abuse attribution. */
   userId?: string;
+  /** Told which counted features the wake's tools used. */
+  onFeatureUsed?: DeepAgentToolMaterializerConfig['onFeatureUsed'];
+  /** Who started the wake; without it the jobs its tools create are not counted as use. */
+  startedBy?: DeepAgentToolMaterializerConfig['startedBy'];
 }
 
 export async function runMissionFirstWake(missionId: string, opts: FirstWakeOptions): Promise<WakeOutcome> {
@@ -55,6 +59,8 @@ export async function runMissionFirstWake(missionId: string, opts: FirstWakeOpti
           llm: resolved.llm,
           model: resolved.modelId,
           logger: opts.logger,
+          onFeatureUsed: opts.onFeatureUsed,
+          startedBy: opts.startedBy,
         }),
         loadLinkedAgent: loadLinkedAgentContext,
         resolveThinkingVisibility: resolveThinkingVisibilityForUserId,

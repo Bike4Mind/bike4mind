@@ -9,6 +9,7 @@ import { resolveSubject } from '../permissions/resolveSubject';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
 import { permissionSubject } from '../permissions/subject';
 import type { ApprovalGate } from './ApprovalGate';
+import { scanNotFullyRead, scanShell } from './shellScan';
 import { shellApproval } from './shellTools';
 import { containsUnreadWrites, takeSandboxPlan } from './sandboxRouting';
 import type { ToolContext } from './types';
@@ -454,6 +455,81 @@ describe('a command the scan could not read at all', () => {
         expect(codes, `${profile} ${mode}`).toEqual(['unreadable']);
         expect(verdict, `${profile} ${mode}`).toBe('allow');
       }
+    }
+  });
+});
+
+describe('git aliases and file listings beside a value the scan cannot prove', () => {
+  let outside: string;
+  afterAll(() => rm(outside, { recursive: true, force: true }));
+  beforeAll(async () => {
+    // The scan lets commands reach the temp folder, so it must not contain the fixture.
+    await mkdir(join(base, 'tmp'));
+    vi.stubEnv('TMPDIR', join(base, 'tmp'));
+    execFileSync('git', ['config', 'alias.pf', 'push --force'], { cwd: project });
+    execFileSync('git', ['config', 'alias.cl', 'clean -fdx'], { cwd: project });
+    // The package folder: on Linux the fixture is under /tmp, where a delete is not outside the folders.
+    outside = await mkdtemp(join(process.cwd(), '.b4m-unread-outside-'));
+    await writeFile(join(outside, 'a'), '');
+    await mkdir(join(project, '.claude'));
+    await writeFile(join(project, '.claude', 'settings.json'), '{}');
+  });
+
+  it.each([
+    ['[ $(git branch --show-current) = main ] && git pf', 'force-push'],
+    ['v=$(jq -r .version package.json); [ $v = 1.2.3 ] && git pf', 'force-push'],
+    ['[ -d $PWD/dist ] && git cl', 'git-clean'],
+    ['n=$(cat count.txt); [ $n -gt 3 ] && find @outside -type f | xargs rm -rf', 'delete-outside-folders'],
+    ['declare -$o v=1; git pf', 'force-push'],
+    ['read -p "- [$d] " x; git cl', 'git-clean'],
+    ['export "-$o" v; find @outside -type f | xargs rm -rf', 'delete-outside-folders'],
+    ['printf "-{a,b}\\n" x; git ls-files -o | xargs rm -f', 'protected-location'],
+    ['read -r$o x < count.txt; git pf', 'force-push'],
+    ['readonly -$o v=1; echo x > ~/.claude/settings.json', 'protected-location'],
+    ['builtin -- read "$n" < f; git pf', 'force-push'],
+    ['builtin -- export "$n=1"; git pf', 'force-push'],
+    ['builtin -- export GIT_DIR=.git; git pf', 'force-push'],
+    ['getopts -- ab "$n"; git pf', 'force-push'],
+    ['printf -v a -v "$n" x; git pf', 'force-push'],
+    ['builtin declare "-"\\n r=x; git pf', 'force-push'],
+    ['v=$(jq -r .version package.json); echo $((v+1)); git ls-files -o | xargs rm -f', 'protected-location'],
+  ])('still reads what they stand for, and asks: %s', async (row, code) => {
+    const command = row.replace('@outside', `'${outside}'`);
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      const { verdict, codes } = await decided(command, 'guard', mode);
+      expect([mode, verdict]).toEqual([mode, 'ask']);
+      expect(codes).toContain(code);
+    }
+  });
+
+  it.each([
+    '[ $(uname) = Darwin ] && rm -rf node_modules',
+    '[ -d $PWD/dist ] && rm -rf dist',
+    'x=$(cat count.txt); echo $((x+1)); rm -f out.txt',
+    '(( $(cat count.txt) > 3 )) && rm -f *.log',
+    '[ $(uname) = Darwin ] && find dist -name "*.map" -delete',
+  ])('runs a delete whose place it reads where a protected place can still be created: %s', async command => {
+    host.protectedPlacesCreatable = true;
+    expect(scanNotFullyRead(await scanShell(command, project, [project]))).toBe(true);
+    for (const mode of ['auto', 'full'] as const) {
+      const { verdict, codes } = await decided(command, 'guard', mode);
+      expect(codes, mode).not.toContain('unread-write');
+      expect(verdict, mode).toBe('allow');
+    }
+  });
+
+  it.each([
+    'x=$(cat count.txt); echo $((x+1)); ln -s ../other o; rm -rf o/sub',
+    'x=$(cat count.txt); echo $((x+1)); rm -f $F',
+    'read "$n" < f; rm -rf dist',
+    'x=$(cat count.txt); echo $((x+1)); cd $D; ls; rm -f out.txt',
+    'x=$(cat count.txt); echo $((x+1)); ls a\\\nb; rm -f out.txt',
+  ])('asks for a delete whose place it cannot read, whatever else is unproven: %s', async command => {
+    host.protectedPlacesCreatable = true;
+    for (const mode of ['auto', 'full'] as const) {
+      const { verdict, codes } = await decided(command, 'guard', mode);
+      expect(codes, mode).toContain('unread-write');
+      expect(verdict, mode).toBe('ask');
     }
   });
 });

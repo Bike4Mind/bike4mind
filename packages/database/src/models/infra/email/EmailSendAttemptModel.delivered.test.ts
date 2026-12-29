@@ -131,3 +131,20 @@ describe('EmailSendAttemptRepository.countDeliveredUsers', () => {
     await expect(repo.countDeliveredUsers('job-2', ['staff.example'])).resolves.toEqual({ recipients: 0, staff: 0 });
   });
 });
+
+describe('EmailSendAttemptRepository.firstRealDeliveryAt', () => {
+  const day = (n: number) => new Date(Date.UTC(2026, 0, n));
+
+  it('is the earliest real delivery, past earlier attempts that were tests or never left', async () => {
+    await attempt(EmailSendStatus.SENT, { isTestEmail: true, createdAt: day(1) });
+    await attempt(EmailSendStatus.PENDING, { createdAt: day(2) });
+    await attempt(EmailSendStatus.FAILED, { createdAt: day(3) });
+    await attempt(EmailSendStatus.CANCELLED, { createdAt: day(4) });
+    await attempt(EmailSendStatus.SENT, { jobId: 'job-2', createdAt: day(5) });
+    await expect(repo.firstRealDeliveryAt('job-1')).resolves.toBeNull();
+
+    await attempt(EmailSendStatus.BOUNCED, { createdAt: day(8) });
+    await attempt(EmailSendStatus.OPENED, { createdAt: day(7) });
+    await expect(repo.firstRealDeliveryAt('job-1')).resolves.toEqual(day(7));
+  });
+});

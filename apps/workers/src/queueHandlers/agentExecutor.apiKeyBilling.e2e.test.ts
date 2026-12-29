@@ -14,7 +14,14 @@ import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/d
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
-const h = vi.hoisted(() => ({ deductCredits: vi.fn(), complete: vi.fn(), getLlmByModel: vi.fn() }));
+const h = vi.hoisted(() => ({
+  deductCredits: vi.fn(),
+  complete: vi.fn(),
+  getLlmByModel: vi.fn(),
+  recordFeatureUsed: vi.fn(),
+}));
+
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordFeatureUsed: h.recordFeatureUsed }));
 
 vi.mock('sst', () => ({
   Resource: new Proxy({} as Record<string, unknown>, {
@@ -126,6 +133,7 @@ beforeEach(() => {
     complete: h.complete,
   }));
   h.deductCredits.mockReset().mockResolvedValue(undefined);
+  h.recordFeatureUsed.mockReset().mockResolvedValue(undefined);
 });
 
 const lambdaContext = { getRemainingTimeInMillis: () => 600_000 } as never;
@@ -271,6 +279,10 @@ describe('agent run billing, end to end', () => {
           organization: expect.objectContaining({ id: run.organization.id }),
         }),
         expect.anything()
+      );
+      // Only the top-level run counts as a use of agents.
+      expect(h.recordFeatureUsed.mock.calls.map(call => call[0])).toEqual(
+        kind === 'main' ? [{ feature: 'agent_execution', userId: run.userId }] : []
       );
     }
   );

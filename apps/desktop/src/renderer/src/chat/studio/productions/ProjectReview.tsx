@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Checkbox from '@mui/joy/Checkbox';
@@ -9,6 +9,7 @@ import Typography from '@mui/joy/Typography';
 import { DIRECT_BRIEF_MAX_LENGTH } from '@shared/directPrompt';
 import type { ProductionDetail, ProductionProjectScan, ProductionsApi } from '@shared/productions';
 import { studioColor } from '../design/studioTokens';
+import { DisclosureButton } from './DisclosureButton';
 
 export type ProjectReviewApi = Pick<ProductionsApi, 'projectScan' | 'importProject'>;
 
@@ -56,6 +57,18 @@ export function localProjectLines(scan: ProductionProjectScan, use: LocalProject
   return lines;
 }
 
+function foundSummary(scan: ProductionProjectScan): string {
+  const colors = scan.colors.length;
+  const found = [
+    ...(scan.name ? [scan.name] : []),
+    ...(colors ? [`${colors} ${colors === 1 ? 'color' : 'colors'}`] : []),
+    ...(scan.fontFamily ? ['font'] : []),
+    ...(scan.logoName ? ['logo'] : []),
+    ...(scan.hasPage || scan.screenNames?.length ? ['screenshots'] : []),
+  ];
+  return found.join(', ') || 'No name or brand details found';
+}
+
 /**
  * What the local scan of the linked project folder found, for the user to review and edit before Direct starts:
  * the brief text, colours, font, logo and page screenshots. Nothing is saved until they apply it.
@@ -90,18 +103,21 @@ export function ProjectReview({
   const [screenshots, setScreenshots] = useState(false);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<string[]>([]);
+  const [open, setOpen] = useState(false);
+  const contentId = useId();
   const live = useRef(true);
   const readScan = api?.projectScan;
   const importProject = api?.importProject;
 
   useEffect(() => {
+    let current = true;
     live.current = true;
     setScan(null);
     setError(null);
     setOutcome([]);
     void readScan?.({ id: productionId })
       .then(result => {
-        if (!live.current) return;
+        if (!current) return;
         if (!result.ok) {
           setError(result.error.message || 'Reading the project folder failed.');
           return;
@@ -116,9 +132,10 @@ export function ProjectReview({
         setScreenshots(found.hasPage || !!found.screenNames?.length);
       })
       .catch((cause: unknown) => {
-        if (live.current) setError(cause instanceof Error ? cause.message : String(cause));
+        if (current) setError(cause instanceof Error ? cause.message : String(cause));
       });
     return () => {
+      current = false;
       live.current = false;
     };
   }, [readScan, productionId, folder]);
@@ -168,9 +185,8 @@ export function ProjectReview({
   };
 
   const off = disabled || busy;
-  return (
-    <Stack spacing={0.75} data-testid="studio-production-project-review">
-      <Typography level="title-sm">From the project folder</Typography>
+  const content = (
+    <Stack id={contentId} spacing={0.75}>
       {localUse && (
         <Stack spacing={0.25} data-testid="studio-production-project-local-use">
           {localProjectLines(scan, localUse).map(line => (
@@ -261,21 +277,41 @@ export function ProjectReview({
           slotProps={{ input: { 'data-testid': 'studio-production-project-screens-checkbox' } }}
         />
       )}
-      <Stack direction="row" spacing={1} alignItems="center">
-        <Button
-          size="sm"
-          variant="soft"
-          loading={busy}
-          disabled={disabled}
-          onClick={() => void apply()}
-          data-testid="studio-production-project-apply-btn"
-        >
-          Use in the brief
-        </Button>
-        <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-          Read on this computer. Applying it saves it to this production and uploads the chosen logo and screenshots.
-        </Typography>
-      </Stack>
+      <Button
+        size="sm"
+        variant="soft"
+        loading={busy}
+        disabled={disabled}
+        onClick={() => void apply()}
+        sx={{ alignSelf: 'flex-start', whiteSpace: 'nowrap' }}
+        data-testid="studio-production-project-apply-btn"
+      >
+        Add to brief and brand kit
+      </Button>
+      <Typography
+        level="body-xs"
+        sx={{ color: studioColor('text-muted') }}
+        data-testid="studio-production-project-upload-note"
+      >
+        {logo || screenshots
+          ? 'Read on this computer. Adding saves these details to this production and uploads the ticked logo and screenshots.'
+          : 'Read on this computer. Adding saves these details to this production; no files are uploaded.'}
+      </Typography>
+    </Stack>
+  );
+
+  return (
+    <Stack spacing={0.75} data-testid="studio-production-project-review">
+      <DisclosureButton
+        title="Project details"
+        summary={busy ? 'Adding...' : foundSummary(scan)}
+        open={open}
+        controls={contentId}
+        onToggle={() => setOpen(current => !current)}
+        testId="studio-production-project-toggle-btn"
+        summaryTestId="studio-production-project-summary"
+      />
+      {open && content}
       {outcome.map(line => (
         <Typography key={line} level="body-xs" data-testid="studio-production-project-outcome">
           {line}

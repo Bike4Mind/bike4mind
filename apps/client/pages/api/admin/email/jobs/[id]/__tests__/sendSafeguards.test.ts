@@ -341,7 +341,7 @@ describe('audience lock between schedule and send', () => {
   it('PUT changes the audience of a draft job', async () => {
     await call(jobHandler, { recipientFilter: { segment: 'internal_staff' } }, 'PUT');
 
-    expect(h.updateIfCurrent).toHaveBeenCalledWith(draftJob, { recipientFilter: { segment: 'internal_staff' } });
+    expect(h.updateIfCurrent).toHaveBeenCalledWith(draftJob, { recipientFilter: { segment: 'internal_staff' } }, []);
   });
 });
 

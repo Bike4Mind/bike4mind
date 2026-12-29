@@ -272,6 +272,11 @@ export const contentHolders = {
     ],
     secretPaths: ['shareTokens.token', 'accessGate.passphraseHash'],
   },
+  // Which of their own artifacts a person does not want suggested for Explore, keyed by the account.
+  ExploreSuggestionState: {
+    kind: 'holder',
+    references: [{ path: '_id', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   // A viewer's Explore reactions are theirs alone: they go with the account. The page's totals are
   // recomputed from the remaining rows by runExploreScores.
   PublishedArtifactReaction: {

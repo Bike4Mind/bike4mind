@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DIRECT_LOCAL_STEPS, normalizeDirectStepModes, type DirectStepModes } from '@shared/directSteps';
+import { productionContextFileSchema, type ProductionContextFile } from '@shared/productions';
 
 // Production ids are ObjectIds; anything else in the file is dropped.
 const PRODUCTION_ID = /^[a-f0-9]{24}$/;
@@ -11,7 +12,13 @@ const MAX_PRODUCTIONS = 500;
 interface Entry {
   modes: DirectStepModes;
   voice?: string;
+  files?: ProductionContextFile[];
+  /** The brief the last Direct run was started from. */
+  directedBrief?: string;
 }
+
+const isEmpty = (entry: Entry): boolean =>
+  Object.keys(entry.modes).length === 0 && !entry.voice && !entry.files?.length && entry.directedBrief === undefined;
 
 function parse(raw: unknown): Map<string, Entry> {
   const map = new Map<string, Entry>();
@@ -23,15 +30,22 @@ function parse(raw: unknown): Map<string, Entry> {
       Object.fromEntries(DIRECT_LOCAL_STEPS.map(step => [step, record[step]])) as DirectStepModes
     );
     const voice = typeof record.voice === 'string' && VOICE_ID.test(record.voice) ? record.voice : undefined;
-    if (Object.keys(modes).length > 0 || voice) map.set(id, { modes, ...(voice ? { voice } : {}) });
+    const files = productionContextFileSchema.array().safeParse(record.files).data;
+    const entry: Entry = {
+      modes,
+      ...(voice ? { voice } : {}),
+      ...(files?.length ? { files } : {}),
+      ...(typeof record.directedBrief === 'string' ? { directedBrief: record.directedBrief } : {}),
+    };
+    if (!isEmpty(entry)) map.set(id, entry);
   }
   return map;
 }
 
 /**
- * Each production's local/cloud choice per Direct step, and its Kokoro voice, kept on this computer: whether a step
- * can run locally depends on what this machine has installed, so the choice is not stored with the production on
- * the server.
+ * What Direct remembers about each production on this computer: the local/cloud choice per step and the Kokoro voice
+ * (whether a step can run locally depends on what is installed here), the product context files and the brief last
+ * directed.
  */
 export class DirectModeStore {
   private loading: Promise<Map<string, Entry>> | null = null;
@@ -64,24 +78,36 @@ export class DirectModeStore {
     return (await this.load()).get(productionId)?.voice;
   }
 
-  /** Saves the modes; the production's voice, if any, is kept. */
+  async readFiles(productionId: string): Promise<ProductionContextFile[]> {
+    return [...((await this.load()).get(productionId)?.files ?? [])];
+  }
+
+  async readDirectedBrief(productionId: string): Promise<string | undefined> {
+    return (await this.load()).get(productionId)?.directedBrief;
+  }
+
+  /** Saves the modes; the production's other entries are kept, as by every write here. */
   async write(productionId: string, modes: DirectStepModes): Promise<void> {
-    const map = await this.load();
-    const previous = map.get(productionId);
-    const normalized = normalizeDirectStepModes(modes);
-    map.delete(productionId);
-    if (Object.keys(normalized).length > 0 || previous?.voice) {
-      map.set(productionId, { modes: normalized, ...(previous?.voice ? { voice: previous.voice } : {}) });
-    }
-    await this.persist(map);
+    await this.update(productionId, { modes: normalizeDirectStepModes(modes) });
   }
 
   async writeVoice(productionId: string, voice: string): Promise<void> {
-    if (!VOICE_ID.test(voice)) return;
+    if (VOICE_ID.test(voice)) await this.update(productionId, { voice });
+  }
+
+  async writeFiles(productionId: string, files: ProductionContextFile[]): Promise<void> {
+    await this.update(productionId, { files });
+  }
+
+  async writeDirectedBrief(productionId: string, directedBrief: string): Promise<void> {
+    await this.update(productionId, { directedBrief });
+  }
+
+  private async update(productionId: string, patch: Partial<Entry>): Promise<void> {
     const map = await this.load();
-    const previous = map.get(productionId);
+    const entry: Entry = { modes: {}, ...map.get(productionId), ...patch };
     map.delete(productionId);
-    map.set(productionId, { modes: previous?.modes ?? {}, voice });
+    if (!isEmpty(entry)) map.set(productionId, entry);
     await this.persist(map);
   }
 
@@ -94,9 +120,7 @@ export class DirectModeStore {
     // Overwriting an unreadable file would lose every other production's choices; new ones last until restart.
     if (this.unreadable) return;
     const snapshot = JSON.stringify(
-      Object.fromEntries(
-        [...map].map(([id, entry]) => [id, { ...entry.modes, ...(entry.voice ? { voice: entry.voice } : {}) }])
-      )
+      Object.fromEntries([...map].map(([id, { modes, ...rest }]) => [id, { ...modes, ...rest }]))
     );
     const next = this.writing.then(async () => {
       await mkdir(dirname(this.path), { recursive: true });

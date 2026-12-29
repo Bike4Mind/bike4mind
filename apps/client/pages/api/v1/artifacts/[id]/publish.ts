@@ -8,6 +8,7 @@
  */
 
 import { publishArtifactContract, unpublishArtifactContract } from '@bike4mind/common';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
@@ -34,6 +35,7 @@ const publishRoute = nextRouteForContract(publishArtifactContract, {
     accessGate: access_gate,
   });
 
+  await recordRequestFeatureUsed(req, 'artifact_published');
   res.setHeader('Cache-Control', 'private, no-store');
   return res.status(201).json(toPublishedArtifactResource(artifact.id, page));
 });

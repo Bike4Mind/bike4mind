@@ -104,7 +104,7 @@ import { executionPublicLakeScope, executionTurnAuth } from '@bike4mind/server-u
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { ownerWithheldUsers, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import defineAbilitiesFor from '@bike4mind/server-utils/auth/ability';
-import { missionChatTools, MISSION_CHAT_TOOL_NAMES } from '@workers/deepAgent/missionChatTools';
+import { createMissionChatTools, MISSION_CHAT_TOOL_NAMES } from '@workers/deepAgent/missionChatTools';
 import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premiumLlmTools.generated';
 import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { coreTutorialTurns } from '@bike4mind/server-utils/tutorials/chatTurns';
@@ -308,7 +308,7 @@ import { markFailedWithRetry } from './agentExecutor.failureCleanup';
 import { runIterationWithDeadlineGuard } from './agentExecutor.iterationDeadline';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { createModelAdmission } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
-import { admitAgentDefinitions } from './agentExecutor.modelAdmission';
+import { admitAgentDefinitions, modelRefusalFailure } from './agentExecutor.modelAdmission';
 import {
   executedModelFields,
   recordShadowTokenUsage,
@@ -323,6 +323,8 @@ import { emitMetric } from '@bike4mind/server-utils/utils/cloudwatch';
 import { signingKey } from '@bike4mind/server-utils/security/signingKeys';
 import { createSpendFreezeDenialReader, type SpendFreezeDenialDeps } from './agentExecutor.spendFreeze';
 import { persistRunAsQuest } from '@bike4mind/server-utils/utils/persistRunAsQuest';
+import { recordAgentRunUsed } from '@bike4mind/server-utils/agentExecution/recordAgentRunUsed';
+import { createTurnFeatureReporter } from '@bike4mind/server-utils/analytics/featureOperations';
 import { publishRunPendingAction } from './agentExecutor.pendingAction';
 import { createAgentBriefTriggerDeps, withAgentBriefTrigger } from './agentExecutor.briefTrigger';
 import {
@@ -342,6 +344,7 @@ import { resolveExecutionMementoGates } from '@bike4mind/server-utils/utils/reso
 import { getFirstIterationSkillsPreamble } from '@workers/utils/getFirstIterationSkillsPreamble';
 import { getMcpClientAdapter } from '@bike4mind/server-utils/utils/getMcpClientAdapter';
 import { functionAndConnectorToolHost } from '@bike4mind/server-utils/callableFunctions/functionToolHost';
+import type { RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { loadAgentMcpTools, withAutoApprovedCustomTools, type AgentMcpTools } from '@workers/utils/loadAgentMcpTools';
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
 import { ApiGatewayManagementApiClient, PostToConnectionCommand } from '@aws-sdk/client-apigatewaymanagementapi';
@@ -821,14 +824,14 @@ export const handler = async (event: Record<string, unknown> | SQSEvent, context
  * wiring, so a transient DB error here must not take down runs that use no MCP
  * tools (mirrors the userAgents/orgAgents fallbacks in each caller).
  */
-async function loadMcpToolsSafe(userId: string, logger: Logger): Promise<AgentMcpTools> {
+async function loadMcpToolsSafe(userId: string, logger: Logger, origin: RequestOrigin): Promise<AgentMcpTools> {
   const enableMCPServer = (await adminSettingsRepository.getSettingsValue('EnableMCPServer')) ?? false;
   try {
     return await loadAgentMcpTools(
       {
         mcpServers: mcpServerRepository,
         getMcpClient: getMcpClientAdapter,
-        customMcp: functionAndConnectorToolHost('agent'),
+        customMcp: functionAndConnectorToolHost('agent', origin),
         logger,
       },
       { userId, enableMCPServer }
@@ -874,7 +877,8 @@ function withRunIsolation<TSession extends { disableUserIntegrations?: boolean |
 async function loadMcpToolsForSession(
   session: { disableUserIntegrations?: boolean | null },
   userId: string,
-  logger: Logger
+  logger: Logger,
+  origin: RequestOrigin
 ): Promise<AgentMcpTools> {
   if (session.disableUserIntegrations) {
     logger.info('[AgentExecutor][MCP] Session suppresses user integrations - skipping MCP tool load', { userId });
@@ -886,7 +890,7 @@ async function loadMcpToolsForSession(
       customToolNames: [],
     };
   }
-  return loadMcpToolsSafe(userId, logger);
+  return loadMcpToolsSafe(userId, logger, origin);
 }
 
 /**
@@ -1215,12 +1219,16 @@ async function runExecution(
     emitMetric,
   });
 
+  let runFeatures: ReturnType<typeof createTurnFeatureReporter> | undefined;
+
   try {
     // Load execution document
     const execution = await agentExecutionRepository.findById(executionId);
     if (!execution) {
       throw new Error(`AgentExecution ${executionId} not found`);
     }
+    runFeatures = createTurnFeatureReporter(execution, logger);
+    const runOrigin: RequestOrigin = { client: execution.client, impersonated: execution.impersonated };
 
     // Check abort before starting
     if (execution.abortedAt) {
@@ -1519,7 +1527,7 @@ async function runExecution(
         model: resolvedModelId,
         reason: refusal.message,
       });
-      await failExecution(logger, executionId, { message: refusal.message }, context);
+      await failExecution(logger, executionId, modelRefusalFailure(refusal), context);
       await sendWs('failed', { executionId, reason: 'model_not_admitted' });
       return;
     }
@@ -1837,7 +1845,7 @@ async function runExecution(
       autoApprovedCustomToolNames,
       approvalRequiredCustomToolNames,
       customToolNames,
-    } = await loadMcpToolsForSession(session, execution.userId, logger);
+    } = await loadMcpToolsForSession(session, execution.userId, logger, runOrigin);
     const customToolNameSet = new Set(customToolNames);
     const agentStore = new ServerAgentStore(serverAgentConfig, { userAgents, orgAgents });
     // MCP servers claimed exclusively by an agent (e.g. atlassian by
@@ -1945,6 +1953,8 @@ async function runExecution(
           ...(execution.adminRoleWithheld && { adminRoleWithheld: true }),
           ...(execution.oauthClientId && { oauthClientId: execution.oauthClientId }),
           ...(execution.publicLakeScope && { publicLakeScope: execution.publicLakeScope }),
+          ...(execution.client && { client: execution.client }),
+          ...(execution.impersonated && { impersonated: true }),
           query: info.task,
           model: visibleModelId(info.model),
           // Snapshot of the parent's lists: a Lambda-dispatched child rebuilds its tool gate
@@ -2233,6 +2243,8 @@ async function runExecution(
         adminRoleWithheld: execution.adminRoleWithheld,
         oauthClientId: execution.oauthClientId,
         publicLakeScope: execution.publicLakeScope,
+        client: execution.client,
+        impersonated: execution.impersonated,
         approvedTools: approvedToolsForDispatch,
         deniedTools,
         spawnedByExecutionId: executionId,
@@ -2332,6 +2344,7 @@ async function runExecution(
       // The `decide` tool's seam: same runner, hold and retry as the public route, attributed to
       // the agent surface, preserving the run's principal and active billing account.
       decide: params => runDecisionTool({ ...params, source: 'agent' }),
+      onFeatureUsed: runFeatures.onFeatureUsed,
       // The parent run only: buildSharedTools keeps the Slack tools from in-process subagents, and
       // processSubagentDispatch builds its deps without a backend.
       slackAssistant: slackAssistant ?? undefined,
@@ -2665,7 +2678,7 @@ async function runExecution(
           profileEnabledTools.includes('image_generation') ||
           profileEnabledTools.includes('edit_image'),
       },
-      getAgentImageToolConfigDeps(logger)
+      getAgentImageToolConfigDeps(logger, runOrigin)
     );
     const videoConfig = await buildAgentVideoToolConfig(
       {
@@ -2675,7 +2688,7 @@ async function runExecution(
         questId: runQuestId,
         toolEnabled: productionToolsEnabled || profileEnabledTools.includes('video_generation'),
       },
-      getAgentVideoToolConfigDeps(logger)
+      getAgentVideoToolConfigDeps(logger, runOrigin)
     );
     const musicConfig = await buildAgentMusicToolConfig(
       {
@@ -2685,7 +2698,7 @@ async function runExecution(
         questId: runQuestId,
         toolEnabled: productionToolsEnabled || profileEnabledTools.includes('music_generation'),
       },
-      getAgentMusicToolConfigDeps(logger)
+      getAgentMusicToolConfigDeps(logger, runOrigin)
     );
     const audioJobs = await buildAgentAudioToolJobs(
       {
@@ -2695,7 +2708,7 @@ async function runExecution(
         questId: runQuestId,
         toolEnabled: productionToolsEnabled || profileEnabledTools.includes('audio_generation'),
       },
-      getAgentAudioToolJobsDeps(logger)
+      getAgentAudioToolJobsDeps(logger, runOrigin)
     );
     const productionConfig = await buildAgentProductionToolConfig(
       {
@@ -2798,7 +2811,7 @@ async function runExecution(
         orchestrationProfile?.deniedTools,
         execution.profileDeniedTools
       ),
-      externalTools: { ...guardedPremiumTools, ...missionChatTools, ...latticeExternalTools },
+      externalTools: { ...guardedPremiumTools, ...createMissionChatTools(execution), ...latticeExternalTools },
       config: subagentToolConfig,
       mcpToolsByServer,
       agentOnlyMcpServers,
@@ -3727,7 +3740,10 @@ async function runExecution(
           skillRepository,
           logger
         );
-        if (skillsPreamble) firstIterationQuery = `${firstIterationQuery}${skillsPreamble}`;
+        if (skillsPreamble) {
+          firstIterationQuery = `${firstIterationQuery}${skillsPreamble}`;
+          void runFeatures.onFeatureUsed('skill_used');
+        }
 
         // Attachment problems ride the query as text, like every other preamble. Chat says the
         // same thing in a system message; both exist so the model cannot answer as though a
@@ -4337,6 +4353,9 @@ async function runExecution(
     // even across a mid-run flip. The publisher's own guards skip subagent/DAG children.
     await resolveAndPublishMementoCompletion(execution, { db: { adminSettings: adminSettingsRepository } }, logger);
 
+    // The re-read row, so a run aborted during its last iteration is not counted.
+    await recordAgentRunUsed(updatedExecution ?? execution, logger);
+
     logger.info('[Complete] Agent execution finished', {
       iterations: finalCheckpoint.iteration,
       totalTokens: finalCheckpoint.totalTokens,
@@ -4376,6 +4395,7 @@ async function runExecution(
     }
   } finally {
     await inflightSteps.drain();
+    await runFeatures?.flush();
   }
 }
 
@@ -4681,6 +4701,7 @@ async function processSubagentDispatch(
   // DAG completion hook on a fatal error - see `fireDagNodeTerminalOnRefusal`.
   let dagNodeId: string | undefined;
   let dagParentExecutionId: string | undefined;
+  let childFeatures: ReturnType<typeof createTurnFeatureReporter> | undefined;
 
   try {
     const child = await agentExecutionRepository.findById(childExecutionId);
@@ -4690,6 +4711,8 @@ async function processSubagentDispatch(
     }
 
     parentId = child.parentExecutionId ?? child.spawnedByExecutionId ?? childExecutionId;
+    childFeatures = createTurnFeatureReporter(child, logger);
+    const runOrigin: RequestOrigin = { client: child.client, impersonated: child.impersonated };
     agentName = child.subagentConfig.agentName;
     dagNodeId = child.dagNodeId;
     dagParentExecutionId = child.parentExecutionId;
@@ -5001,7 +5024,7 @@ async function processSubagentDispatch(
     // its own Lambda, so an unguarded load here would hand a subagent every personal MCP server
     // in a session whose whole point is not having them.
     const { mcpToolsByServer, serverAgentConfig, autoApprovedCustomToolNames, approvalRequiredCustomToolNames } =
-      await loadMcpToolsForSession(session, child.userId, logger);
+      await loadMcpToolsForSession(session, child.userId, logger, runOrigin);
     const agentStore = new ServerAgentStore(serverAgentConfig, { userAgents, orgAgents });
     const agentDef = agentStore.getAgent(agentName);
     if (!agentDef) {
@@ -5109,6 +5132,7 @@ async function processSubagentDispatch(
       ),
       // Same seam as the parent run: a subagent's decision bills through the shared runner.
       decide: params => runDecisionTool({ ...params, source: 'agent' }),
+      onFeatureUsed: childFeatures.onFeatureUsed,
       // Manage-but-not-member admission, threaded unvetted: the ownership gate above already
       // confirmed the session belongs to this run before this ToolBuilderDeps is built.
       sessionPreauthorizedLakeIds: session.preauthorizedLakeIds,
@@ -5322,7 +5346,7 @@ async function processSubagentDispatch(
       audioConfig: child.audioConfig ?? mediaRoot?.audioConfig,
       audioJobs: await buildAgentAudioToolJobs(
         { ...mediaCaller, toolEnabled: mediaToolNames.includes('audio_generation') },
-        getAgentAudioToolJobsDeps(logger)
+        getAgentAudioToolJobsDeps(logger, runOrigin)
       ),
       imageJobConfig: await buildAgentImageToolConfig(
         {
@@ -5330,15 +5354,15 @@ async function processSubagentDispatch(
           selection: child.imageConfig ?? mediaRoot?.imageConfig,
           toolEnabled: mediaToolNames.includes('image_generation') || mediaToolNames.includes('edit_image'),
         },
-        getAgentImageToolConfigDeps(logger)
+        getAgentImageToolConfigDeps(logger, runOrigin)
       ),
       videoConfig: await buildAgentVideoToolConfig(
         { ...mediaCaller, toolEnabled: mediaToolNames.includes('video_generation') },
-        getAgentVideoToolConfigDeps(logger)
+        getAgentVideoToolConfigDeps(logger, runOrigin)
       ),
       musicConfig: await buildAgentMusicToolConfig(
         { ...mediaCaller, toolEnabled: mediaToolNames.includes('music_generation') },
-        getAgentMusicToolConfigDeps(logger)
+        getAgentMusicToolConfigDeps(logger, runOrigin)
       ),
       imageUrlSigningSecret: signingKey('search-image-url'),
     });
@@ -5875,5 +5899,7 @@ async function processSubagentDispatch(
         error: cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
       });
     }
+  } finally {
+    await childFeatures?.flush();
   }
 }

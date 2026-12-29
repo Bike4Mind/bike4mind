@@ -5,6 +5,7 @@ import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AuthState } from '@shared/auth';
 import { SignInCard } from './SignInCard';
+import { useFeedbackStore } from '../feedback/feedbackStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -61,6 +62,28 @@ describe('SignInCard', () => {
     expect(byTestId('signin-server-text')?.textContent).toBe(`Server: Production (${HOSTED})`);
     expect(byTestId('environment-select-btn')).toBeNull();
     expect(byTestId('environment-url-input')).toBeNull();
+  });
+
+  it('offers to report a failed sign-in, but not a step the user still has to take', () => {
+    const { byTestId } = render({
+      ...production,
+      error: { message: 'Could not reach the server.', remedy: 'retry-sign-in' },
+    });
+    act(() => (byTestId('report-this-btn') as HTMLElement).click());
+    expect(useFeedbackStore.getState().request).toEqual({
+      type: 'Bug',
+      error: { kind: 'app_error', message: 'Could not reach the server.', source: 'sign-in' },
+    });
+    act(() => root.unmount());
+    container.remove();
+
+    const pending = render({
+      ...production,
+      status: 'policy-acceptance-required',
+      error: { message: 'Accept the new policy.', remedy: 'retry-sign-in' },
+    });
+    expect(pending.byTestId('auth-error-alert')).not.toBeNull();
+    expect(pending.byTestId('report-this-btn')).toBeNull();
   });
 
   it('opens the picker on Change server', () => {

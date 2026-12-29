@@ -900,6 +900,24 @@ describe('createModelAdmission', () => {
       else await expect(call).rejects.toMatchObject({ additionalInfo: { errorCode: 'model_requires_subscription' } });
     });
 
+    it.each([
+      ['a browser session', undefined, true],
+      ['an API key', { keyId: 'k1' }, false],
+    ])('applies the API block list to a request from %s', async (_label, apiKeyInfo, admitted) => {
+      m.loadFreeTierAllowedModels.mockResolvedValue(
+        Object.assign(new Set([model.id]), { apiBlockedModels: [model.id] })
+      );
+      m.enforceCredits = false;
+      const call = createRequestCompletionMeter(req(apiKeyInfo), 'f')(model, [], 10);
+
+      if (admitted) await expect(call).resolves.toBeDefined();
+      else {
+        await expect(call).rejects.toMatchObject({
+          additionalInfo: { reason: 'api_key_model_requires_subscription' },
+        });
+      }
+    });
+
     it('admits a platform-chosen model without consulting the free-tier loader', async () => {
       const system = await createModelAdmission(user(), [gatedModel], true);
 

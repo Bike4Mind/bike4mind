@@ -284,6 +284,7 @@ export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePagePr
         <ExploreDiscover
           team={team}
           addable={addable}
+          headingRef={addPages.headingRef}
           onSearchChange={onSearchChange}
           onQuickLook={trackQuickLook}
           onPageOpened={trackPageOpened}

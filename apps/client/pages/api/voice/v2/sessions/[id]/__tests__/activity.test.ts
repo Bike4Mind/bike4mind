@@ -10,6 +10,11 @@ const h = vi.hoisted(() => ({
   recordVoiceActivity: vi.fn(),
   verifyVoiceSessionToken: vi.fn(),
   logInfo: vi.fn(),
+  recordRequestFeatureUsed: vi.fn(),
+}));
+
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({
+  recordRequestFeatureUsed: h.recordRequestFeatureUsed,
 }));
 
 vi.mock('@server/middlewares/baseApi', () => {
@@ -61,6 +66,27 @@ describe('POST /api/voice/v2/sessions/{id}/activity', () => {
     expect(h.recordVoiceActivity).toHaveBeenCalledWith(SESSION_ID, expect.any(Date), null);
   });
 
+  it('counts voice use for the request when the beat reaches an open call', async () => {
+    h.findByIdAndUserId.mockResolvedValue({ id: SESSION_ID });
+    h.recordVoiceActivity.mockResolvedValue(true);
+
+    await post(SESSION_ID);
+
+    expect(h.recordRequestFeatureUsed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ user: { id: 'user-1' } }),
+      'voice'
+    );
+  });
+
+  it('does not count voice use when the session has no open call', async () => {
+    h.findByIdAndUserId.mockResolvedValue({ id: SESSION_ID });
+    h.recordVoiceActivity.mockResolvedValue(false);
+
+    await post(SESSION_ID);
+
+    expect(h.recordRequestFeatureUsed).not.toHaveBeenCalled();
+  });
+
   it("marks only the hold the call's session token names", async () => {
     h.findByIdAndUserId.mockResolvedValue({ id: SESSION_ID });
     h.verifyVoiceSessionToken.mockReturnValue(claims());
@@ -90,6 +116,7 @@ describe('POST /api/voice/v2/sessions/{id}/activity', () => {
 
     expect(res._getStatusCode()).toBe(204);
     expect(h.recordVoiceActivity).not.toHaveBeenCalled();
+    expect(h.recordRequestFeatureUsed).not.toHaveBeenCalled();
   });
 
   it('logs the connect step timings a first beat carries', async () => {

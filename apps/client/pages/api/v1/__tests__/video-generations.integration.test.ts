@@ -59,9 +59,14 @@ vi.mock('@bike4mind/database/connect', async () =>
 vi.mock('@bike4mind/database/models/auth/UserModel', async orig =>
   (await import('@server/generations/__test__/routeHarness')).userModelMock(orig)
 );
-vi.mock('@bike4mind/server-utils/generationJobs/wiring', async () =>
-  (await import('@server/generations/__test__/routeHarness')).wiringMock()
-);
+const { createDepsOrigin } = vi.hoisted(() => ({ createDepsOrigin: vi.fn() }));
+vi.mock('@bike4mind/server-utils/generationJobs/wiring', async () => {
+  const wiring = (await import('@server/generations/__test__/routeHarness')).wiringMock();
+  return {
+    ...wiring,
+    getCreateVideoJobDeps: (origin: unknown) => (createDepsOrigin(origin), wiring.getCreateVideoJobDeps()),
+  };
+});
 vi.mock('@bike4mind/server-utils/generations/signOutputUrl', async () =>
   (await import('@server/generations/__test__/routeHarness')).signOutputUrlMock()
 );
@@ -134,6 +139,8 @@ describe('POST /api/v1/video-generations', () => {
     await handler(req, res);
     expect(res._getStatusCode()).toBe(202);
     expect(res._getJSONData()).toMatchObject({ source: 'studio' });
+    expect(res._getJSONData()).not.toHaveProperty('client');
+    expect(createDepsOrigin).toHaveBeenLastCalledWith({ client: 'web' });
     expect(h.createVideoJob.mock.calls[0][0]).toMatchObject({
       source: 'studio',
       idempotencyKey: 'studio:jwt-user:ui-1',

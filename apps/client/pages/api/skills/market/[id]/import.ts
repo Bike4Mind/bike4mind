@@ -1,5 +1,6 @@
 // apps/client/pages/api/skills/market/[id]/import.ts
 import { z } from 'zod';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { baseApi } from '@client/server/middlewares/baseApi';
 import { importRateLimit } from '@bike4mind/server-utils/skillMarket/market';
 import { importListing } from '@server/skillMarket/importListing';
@@ -25,6 +26,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
   .post(async (req, res) => {
     const body = bodySchema.parse(req.body ?? {});
     const { skill, created } = await importListing(req.user!, String(req.query.id), body);
+    if (created) await recordRequestFeatureUsed(req, 'skill_installed');
     res.status(created ? 201 : 200).json({ skill });
   });
 

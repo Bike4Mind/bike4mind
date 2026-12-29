@@ -10,6 +10,7 @@ import { assertEvaluationAuthorized, evaluationTransport } from '@server/complet
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
+import { recordCompletionUsed } from '@bike4mind/server-utils/analytics/featureOperations';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
 import {
   admitCheapLaneTurn,
@@ -41,7 +42,6 @@ import {
   SSE_DONE_SIGNAL,
   SSE_KEEPALIVE,
   type CompletionRunAttribution,
-  type CompletionSource,
   type CompletionSseErrorCode,
   type IMessage,
   type SSEErrorEvent,
@@ -195,7 +195,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
 
     // Distinguish CLI and Desktop from 3rd-party API by the `b4m-cli/` / `b4m-desktop/` client signal.
     // Used for both the credit transaction and analytics so usage breaks down by surface.
-    const source: CompletionSource = resolveApiCompletionSource(headers);
+    const source = resolveApiCompletionSource(headers);
 
     // Write helpers guard against a closed socket (client disconnect / already-ended stream).
     const write = (chunk: string) => {
@@ -459,10 +459,17 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
       }
 
       // Close the stream and log success analytics.
+      // CLI and Desktop stop an answer by disconnecting; the provider call still runs to its end here.
+      const stopped = res.destroyed;
       write(SSE_DONE_SIGNAL);
       end();
       if (heartbeat) clearInterval(heartbeat);
       logger.info('[CLI_LLM] Completion stream finished successfully');
+      // A run's titles, workers and other supporting calls are API requests, but not answers to a person.
+      const supporting = run !== undefined && (run.role === 'worker' || (run.purpose ?? 'turn') !== 'turn');
+      if (!stopped && (!supporting || source === 'api' || source === 'mcp')) {
+        track(recordCompletionUsed({ userId, client: source }, logger));
+      }
 
       await logCompletionAnalytics({
         type: 'success',

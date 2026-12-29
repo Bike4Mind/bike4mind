@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, net, screen, session as electronSession, shell } from 'electron';
+import { findModelOption } from '@shared/chat';
 import { IPC_CHANNELS, type AppInfo } from '@shared/ipc';
 import { describeBusy, isBusy, type UpdateBusyReport } from '@shared/update';
 import appIcon from '../../build/icon.png?asset';
@@ -36,6 +37,7 @@ import { sessionScopeFor, sessionScopeForChat, sessionScopeKey } from './chat/se
 import { closeBrowsersOnScopeChange } from './chat/browser/browserScope';
 import { resolveUserPath } from './chat/tools/userPath';
 import { attachDevLogShortcut, closeDevLogWindow, registerDevLog } from './devlog';
+import { registerDiagnostics } from './diagnostics';
 import { registerFleet } from './fleet';
 import { registerLocalHost } from './localHost';
 import { registerModels } from './models';
@@ -316,6 +318,10 @@ void app.whenReady().then(async () => {
   // same way with the host in process or in the daemon.
   const localHost = registerLocalHost(hostConnections, message => host.logger.warn(message));
   const localSessions = localHost.sessions;
+  registerDiagnostics({
+    summary: sessionId => localSessions.cachedSummary(sessionId),
+    hostedEngine: async model => findModelOption((await chat.listModels()).models, model)?.backend,
+  });
   const fleet = registerFleet(localSessions);
   const sshHosts = registerSshHosts(hostConnections, {
     dataDirectory: app.getPath('userData'),

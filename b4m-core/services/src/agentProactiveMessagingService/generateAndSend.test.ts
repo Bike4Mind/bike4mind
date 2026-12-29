@@ -165,6 +165,10 @@ describe('generateAndSendProactiveMessage org model policy', () => {
       'API key calls only',
       { errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE, reason: 'api_key_requires_subscription' },
     ],
+    [
+      'the model for API key calls',
+      { errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE, reason: 'api_key_model_requires_subscription' },
+    ],
   ])('makes no provider call and posts nothing when the meter refuses %s', async (_label, additionalInfo) => {
     const refusing = vi.fn(async () => {
       throw new ForbiddenError('Model not allowed', additionalInfo);

@@ -4,6 +4,7 @@ import type { AccountSelection } from '@shared/account';
 import type { AuthState } from '@shared/auth';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { onAuthStateChanged, type AuthService } from '../auth';
+import { feedbackDiagnostics } from '../diagnostics';
 import { createMainLogger } from '../logger';
 import { PreferenceFile } from '../preferenceFile';
 import { appWindows } from '../windows';
@@ -49,9 +50,13 @@ export function registerAccount(auth: AuthService): AccountService {
   ipcMain.handle(IPC_CHANNELS.accountPurchaseCredits, (_event, packageId: unknown, acceptedTerms: unknown) =>
     billing.purchaseCredits(packageId, acceptedTerms)
   );
-  ipcMain.handle(IPC_CHANNELS.accountSendFeedback, (_event, content: unknown) =>
-    service.sendFeedback(content, auth.getState().user)
-  );
+  ipcMain.handle(IPC_CHANNELS.accountSendFeedback, async (event, input: unknown) => {
+    const result = await service.sendFeedback(input, auth.getState().user, request =>
+      feedbackDiagnostics().forReport(event.sender.id, request)
+    );
+    if (result.ok) feedbackDiagnostics().release(event.sender.id);
+    return result;
+  });
 
   return service;
 }

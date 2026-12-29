@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   auth: undefined as unknown,
 }));
 
+vi.mock('@server/dataLakes/research/assertJudgeModelAllowed', () => ({ assertJudgeModelAllowed: vi.fn() }));
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: (opts: { requiredScopes?: unknown; auth?: unknown }) => {
     h.requiredScopes = opts?.requiredScopes;

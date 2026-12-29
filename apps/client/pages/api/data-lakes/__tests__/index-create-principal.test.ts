@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+const recordUse = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: recordUse }));
+
 /**
  * POST /api/data-lakes accepts API-key auth, so the `create` History row must name the key, not the
  * key's owner as though they had created the lake by hand. The real `lakeConfigAuditPrincipal` runs
@@ -140,5 +143,20 @@ describe('POST /api/data-lakes - paid-plan gate', () => {
     h.assertLakePlanAllowed.mockRejectedValueOnce(refusal);
     await expect(post()).rejects.toBe(refusal);
     expect(h.createDataLake).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/data-lakes - feature use', () => {
+  beforeEach(() => recordUse.mockClear());
+
+  it('records data_lake_created once the lake exists', async () => {
+    await post();
+    expect(recordUse).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'data_lake_created');
+  });
+
+  it('records nothing when the create fails', async () => {
+    h.createDataLake.mockRejectedValue(new Error('boom'));
+    await expect(post()).rejects.toThrow('boom');
+    expect(recordUse).not.toHaveBeenCalled();
   });
 });

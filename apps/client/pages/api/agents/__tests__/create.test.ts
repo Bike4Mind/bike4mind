@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
 
 const h = vi.hoisted(() => ({
   handler: null as null | ((req: unknown, res: unknown) => Promise<unknown>),
@@ -94,6 +96,7 @@ describe('POST /api/agents - credit allocation', () => {
     expect(h.incrementCredits).not.toHaveBeenCalled();
     expect(status).toHaveBeenCalledWith(201);
     expect(json).toHaveBeenCalledWith(expect.objectContaining({ currentCredits: 30, userCredits: 50 }));
+    expect(recordRequestFeatureUsed).toHaveBeenCalledWith(expect.anything(), 'agent_created');
   });
 
   it('refuses an allocation above the user balance without creating the agent or moving credits', async () => {
@@ -103,6 +106,7 @@ describe('POST /api/agents - credit allocation', () => {
 
     expect(status).toHaveBeenCalledWith(400);
     expect(json).toHaveBeenCalledWith({ error: expect.stringMatching(/^Insufficient credits/) });
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
     expect(h.agentCreate).not.toHaveBeenCalled();
     expect(h.subtractCredits).not.toHaveBeenCalled();
     expect(h.addCredits).not.toHaveBeenCalled();

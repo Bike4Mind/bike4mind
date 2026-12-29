@@ -3,6 +3,7 @@ initializeSlackPackage();
 
 import { z } from 'zod';
 import { Logger } from '@bike4mind/observability';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { baseApi } from '@server/middlewares/baseApi';
 import { resolveMcpPendingAction } from '@server/mcp/resolveMcpPendingAction';
 
@@ -43,7 +44,15 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
     userId: user.id,
   });
 
-  const outcome = await resolveMcpPendingAction({ user, questId, sessionId, confirmed, pendingActionTs, logger });
+  const outcome = await resolveMcpPendingAction({
+    user,
+    questId,
+    sessionId,
+    confirmed,
+    pendingActionTs,
+    origin: requestOrigin(req),
+    logger,
+  });
   return res.status(outcome.status).json(outcome.body);
 });
 

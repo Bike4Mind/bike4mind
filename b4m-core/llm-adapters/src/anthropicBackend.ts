@@ -66,6 +66,7 @@ import { capCacheControlMarkers, getCachingAdapter, logCacheStats } from './cach
 import { systemContentToText } from './systemContent';
 import { sortToolsForStableCacheKey } from './caching/stableToolOrder';
 import { toAnthropicContent } from './anthropicContent';
+import { CLAUDE_THINKING_TEXT_PACE, streamsThinkingCount, THINKING_COUNT_BETA } from './thinkingMeter';
 import { anthropicBetaHeader, PROMPT_CACHING_BETA, TOOL_CHANGES_BETA } from './toolChanges';
 import {
   isToolChangeMessage,
@@ -82,6 +83,7 @@ import {
   applyAnthropicOutputCeiling,
   continuesToolTurnWithoutThinking,
   isAdaptiveThinkingByDefault,
+  requestsThinking,
   planReasoningEffort,
   resolveAnthropicEffort,
   resolveOutputMaxTokens,
@@ -1398,19 +1400,6 @@ export class AnthropicBackend implements ICompletionBackend {
       }
     }
 
-    // Per-request headers for the Anthropic SDK. Passed as the second
-    // arg to messages.create() - body params (`apiParams`) cannot carry
-    // headers. Prompt caching is GA so the beta header is no longer required
-    // by current models, but we still send it; it's harmless on the wire
-    // if Anthropic ignores unknown betas.
-    const betaHeader = anthropicBetaHeader([
-      anyMessageCacheControlled && PROMPT_CACHING_BETA,
-      filteredMessages.some(isToolChangeMessage) && TOOL_CHANGES_BETA,
-    ]);
-    const requestExtraHeaders: Record<string, string> | undefined = betaHeader
-      ? { 'anthropic-beta': betaHeader }
-      : undefined;
-
     // Add thinking parameters for models that support it. A catalog-only model
     // brings its own record, so a new Claude gets the right thinking shape
     // (buildThinkingParams reads thinkingStyle) instead of none at all.
@@ -1512,6 +1501,25 @@ export class AnthropicBackend implements ICompletionBackend {
     } else {
       this.isThinkingEnabled = false;
     }
+
+    // Per-request headers for the Anthropic SDK. Passed as the second
+    // arg to messages.create() - body params (`apiParams`) cannot carry
+    // headers. Prompt caching is GA so the beta header is no longer required
+    // by current models, but we still send it; it's harmless on the wire
+    // if Anthropic ignores unknown betas.
+    const thinkingMeter = options._internal?.thinkingMeter;
+    const betaHeader = anthropicBetaHeader([
+      anyMessageCacheControlled && PROMPT_CACHING_BETA,
+      filteredMessages.some(isToolChangeMessage) && TOOL_CHANGES_BETA,
+      thinkingMeter !== undefined &&
+        options.stream === true &&
+        streamsThinkingCount(model) &&
+        requestsThinking(model, currentModelInfo, apiParams.thinking) &&
+        THINKING_COUNT_BETA,
+    ]);
+    const requestExtraHeaders: Record<string, string> | undefined = betaHeader
+      ? { 'anthropic-beta': betaHeader }
+      : undefined;
 
     // Apply prompt caching if enabled
     const cacheStrategy = options.cacheStrategy;
@@ -1733,8 +1741,12 @@ export class AnthropicBackend implements ICompletionBackend {
               // by the request timeout.
               let onStreamBytes = () => {};
               const stream = await withRetry(
-                () =>
-                  openObservedMessageStream(
+                () => {
+                  thinkingMeter?.callStarted({
+                    maxOutputTokens: apiParams.max_tokens,
+                    pace: streamsThinkingCount(model) ? undefined : CLAUDE_THINKING_TEXT_PACE,
+                  });
+                  return openObservedMessageStream(
                     client,
                     { ...apiParams, stream: true },
                     {
@@ -1742,7 +1754,8 @@ export class AnthropicBackend implements ICompletionBackend {
                       ...(requestExtraHeaders ? { headers: requestExtraHeaders } : {}),
                     },
                     () => onStreamBytes()
-                  ),
+                  );
+                },
                 {
                   maxRetries: 3,
                   initialDelayMs: 500,
@@ -1907,6 +1920,7 @@ export class AnthropicBackend implements ICompletionBackend {
               try {
                 for await (const event of stream as AsyncIterable<RawMessageStreamEvent>) {
                   firstChunkAt ??= Date.now();
+                  thinkingMeter?.streamOpened();
                   // Reset idle timer on each event
                   eventCount++;
                   lastEventType = event.type;
@@ -1927,6 +1941,7 @@ export class AnthropicBackend implements ICompletionBackend {
                     } else if ('content_block' in event && event.content_block.type === 'tool_use') {
                       // Handle tool use start
                       const toolBlock = event.content_block;
+                      thinkingMeter?.answerStarted();
                       // response_format=json_schema: we synthesized this
                       // tool ourselves to get structured output. Don't track it as
                       // a tool call - its input JSON IS the response content.
@@ -1972,11 +1987,16 @@ export class AnthropicBackend implements ICompletionBackend {
                     if ('delta' in event && event.delta.type === 'thinking_delta') {
                       const thinkingText = event.delta.thinking;
                       streamedOutputChars += thinkingText.length;
+                      thinkingMeter?.thinkingText(thinkingText.length);
+                      // Sent under THINKING_COUNT_BETA; the SDK's non-beta types leave it out.
+                      if ('estimated_tokens' in event.delta) {
+                        thinkingMeter?.thinkingCounted(event.delta.estimated_tokens);
+                      }
                       // Accumulate thinking content in the collected block - kept raw
                       // (unescaped) since this is resent to the API verbatim in tool-use loops.
-                      if (collectedContent[event.index]) {
-                        collectedContent[event.index].thinking += thinkingText;
-                      }
+                      // Under the count beta a redacted_thinking block gets deltas too, and has no text.
+                      const thinkingBlock = collectedContent[event.index];
+                      if (thinkingBlock?.type === 'thinking') thinkingBlock.thinking += thinkingText;
                       // Escaped before it reaches the transcript: reasoning is
                       // provider-authored and can contain marker-shaped substrings that would
                       // otherwise be indistinguishable from the real <think>/</think> we wrap
@@ -1994,6 +2014,7 @@ export class AnthropicBackend implements ICompletionBackend {
                         await cb(streamedText, { toolsUsed: toolsUsed, channel: 'reasoning' });
                       }
                     } else if ('delta' in event && event.delta.type === 'text_delta') {
+                      thinkingMeter?.answerStarted();
                       const textBlock = collectedContent[event.index];
                       if (textBlock?.type === 'text') textBlock.text = `${textBlock.text}${event.delta.text}`;
                       streamedText[event.index] = event.delta.text;
@@ -2122,6 +2143,7 @@ export class AnthropicBackend implements ICompletionBackend {
                     // Capture usage information for cache stats and outer-scope
                     // multi-turn accounting (see streamingTurnUsage).
                     if ('usage' in event) {
+                      thinkingMeter?.callFinished();
                       // Cumulative counts, so they replace message_start's; a null field keeps
                       // the seeded value rather than erasing it.
                       const deltaUsage = Object.fromEntries(Object.entries(event.usage).filter(([, v]) => v != null));

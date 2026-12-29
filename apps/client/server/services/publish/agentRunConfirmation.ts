@@ -5,6 +5,7 @@ import {
   MEDIA_GENERATION_TOOL_NAMES,
   ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
   type AgentExecutionStartRequest,
+  type ClientSurface,
 } from '@bike4mind/common';
 import { mcpConfirmationRepository } from '@bike4mind/database/models/content/McpConfirmationModel';
 import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
@@ -158,6 +159,8 @@ interface FrozenAgentRun {
   body: AgentExecutionStartRequest;
   model: string;
   approvedTools: string[];
+  /** The client the run was asked for from. Usage analytics only; absent on runs frozen before it was stored. */
+  client?: ClientSurface;
 }
 
 /**
@@ -172,6 +175,7 @@ export async function requestAgentRunConfirmation(input: {
   body: AgentExecutionStartRequest;
   model: string;
   outboundTools: string[];
+  client?: ClientSurface;
   logger: Logger;
 }): Promise<never> {
   const credentialKeyId = input.apiKeyInfo?.keyId ?? '';
@@ -198,7 +202,12 @@ export async function requestAgentRunConfirmation(input: {
   );
   if (!org.ok) assertAgentRunStarted(org);
   await assertOutboundActionAllowed(input.user, input.request);
-  const frozen: FrozenAgentRun = { body: input.body, model: input.model, approvedTools: input.outboundTools };
+  const frozen: FrozenAgentRun = {
+    body: input.body,
+    model: input.model,
+    approvedTools: input.outboundTools,
+    ...(input.client && { client: input.client }),
+  };
   const pending = await mcpConfirmationRepository.create({
     userId,
     credentialKeyId,
@@ -217,14 +226,17 @@ export async function replayAgentRunConfirmation(
   apiKeyInfo: NonNullable<StartAgentExecutionInput['apiKeyInfo']>,
   logger: Logger
 ): Promise<Record<string, unknown>> {
-  const { body, model, approvedTools } = frozenParams as FrozenAgentRun;
+  const { body, model, approvedTools, client } = frozenParams as FrozenAgentRun;
   // Only an MCP key's run is frozen, so the replay holds it to explicit scopes as apiKeyAuth would.
   const credential = { ...apiKeyInfo, explicitScopeOnly: true };
   const keyRequest: ScopedRequest = { apiKeyInfo: credential };
   if (body.file_ids?.length || body.session_file_ids?.length) assertFilesReadScope(keyRequest);
   const policy = mcpAgentRunToolPolicy(keyRequest, body.tools, approvedTools);
   refuseNeverGrantedTools(policy.refused);
-  const result = await startAgentExecution(agentRunStartInput(userId, body, model, credential, policy), logger);
+  const result = await startAgentExecution(
+    { ...agentRunStartInput(userId, body, model, credential, policy), ...(client && { client }) },
+    logger
+  );
   assertAgentRunStarted(result);
   return { execution_id: result.executionId, session_id: body.session_id };
 }

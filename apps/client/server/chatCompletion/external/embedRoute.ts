@@ -34,6 +34,7 @@ import { assertOwnerHasCredits, assertKeySpendWithinCap, apiKeyService } from '@
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
+import { recordCompletionUsed } from '@bike4mind/server-utils/analytics/featureOperations';
 import { executeCompletion, resolveRequestedModelId } from '@bike4mind/services/cliCompletions';
 import { applyOrgToolPolicy } from '@bike4mind/services/llm/orgToolPolicy';
 import {
@@ -862,6 +863,10 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
           },
         });
         write(SSE_DONE_SIGNAL);
+        // Counted for the key's owner, whose integration made the request, even for an identified reader.
+        if (!abortController.signal.aborted) {
+          track(recordCompletionUsed({ userId: ctx.userId, client: 'api' }, logger));
+        }
         if (ctx.endUserId && replyText && !abortController.signal.aborted) {
           await persistIdentifiedTurn(ctx, latestUserTurn.content, replyText, logger);
         }

@@ -206,6 +206,10 @@ curl -sS "$APP_URL/api/admin/email/newsletter/draft" -H "Authorization: Bearer $
 - `issue.id` (required, up to 300 characters) identifies the issue. Posting the same id again updates the same
   template and campaign, so a retry never makes a second one.
 - `segment` (required) is the audience. Other recipient filters are not accepted here.
+- `sources` (optional, up to 20) on the issue itself, for its lead story, and on each item of `anchorSteps`,
+  `features`, `siblings` and `industry`, and on `longform` and `fofPick`: what the item is based on. Each is
+  `github:<owner>/<repo>#<number>`, `release:<owner>/<repo>@<tag>`, `whats-new:<id>` or an http(s) URL. They are never
+  rendered; step 9 reports them once the issue is sent.
 - `offerEndsInHours` (optional, 1 to 8760) fills `{{offerEndsAt}}` with the send start plus that many hours. An issue
   that uses the token needs it.
 
@@ -233,9 +237,49 @@ preserves past attempts. Wait for any test email already being processed to fini
     issue id; saving again does not help.
   - `campaign_changed`: the campaign or its template changed during the save. Save again.
 
+Saving also stores the issue and its sources on the campaign, and a later save replaces both. A clone of the campaign
+keeps the issue but not its id or sources, so history lists the issue once. Giving the campaign another template
+before it is sent drops its sources, so history leaves it out; save the issue again to restore both.
+
+### 9. See what past issues covered
+
+`GET /api/admin/email/newsletter/history` lists the newsletter issues that reached real recipients, newest first. It
+needs a permission that can read campaigns. Drafts, test sends and cancelled campaigns are left out.
+
+```json
+{
+  "since": "2026-12-18T16:00:00.000Z",
+  "issues": [
+    {
+      "campaignId": "...",
+      "issueId": "2026-week-51",
+      "subject": "This week at Example",
+      "sentAt": "2026-12-18T16:00:00.000Z",
+      "featuredSources": ["github:example/app#12"],
+      "otherSources": ["https://example.com/post"]
+    }
+  ]
+}
+```
+
+`subject` is the campaign's own subject if it has one, else the issue's. `since` is the latest `sentAt`, or `null` when no issue was sent. Pass it to
+`GET /api/admin/email/whats-new-content?since=<since>&limit=20` for what was published after it. `limit` defaults to
+1, so set it above the number of entries you expect: nothing in the response says the list was cut. `featuredSources` come from the lead
+story and its `anchorSteps`; every other source is in `otherSources`. A send to internal staff counts as sent.
+
+`POST /api/admin/email/newsletter/history` with `{ "campaignId": "...", "issue": {...} }` adds an issue sent before its
+sources were stored. It needs `email:manage`, and `issue.id` is required. It works once per campaign and changes neither
+the template nor what the campaign sent. The response is the new history entry.
+
+- `400`: an invalid body (`issues` lists the fields). `404`: no such campaign.
+- `409` with an `errorCode`, and nothing is changed:
+  - `campaign_not_sent`: no email of the campaign reached a real recipient, or it was cancelled.
+  - `issue_already_attached`: the campaign already has an issue with its sources, or was saved from another issue id.
+  - `issue_id_taken`: another campaign already has this issue id.
+
 ## Runbook: a weekly newsletter
 
-1. **Compose** the copy, upload its images (step 7), and create or update the template (step 1). For an
+1. **Compose** the copy (step 9 shows what past issues covered), upload its images (step 7), and create or update the template (step 1). For an
    authored newsletter issue, step 8 makes both the template and the draft campaign. Use merge values, not names. A template
    that a scheduled or sending campaign still uses is locked; create a new one for this week instead.
 2. **Draft** the campaign with no audience, or with the real one for a person to review (step 2).
@@ -244,4 +288,5 @@ preserves past attempts. Wait for any test email already being processed to fini
 5. **Audience wave**: a person with `email:send` opens the campaign in Admin > Email Marketing, picks the real
    audience, checks the preview count, clicks Send and types the count. No agent can do this step.
 6. **Results**: check the Slack summary and the campaign's analytics (step 6). A completed campaign is never
-   sent again; clone it for next week.
+   sent again; clone it for next week. For a newsletter issue, do not clone: save the next one through step 8 with a
+   new issue id. A clone that is sent is not listed in the history (step 9) and does not move `since`.

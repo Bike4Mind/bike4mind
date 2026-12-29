@@ -51,6 +51,7 @@ vi.mock('next/dynamic', () => ({ default: () => () => null }));
 vi.mock('react-syntax-highlighter', () => ({ Prism: () => null }));
 vi.mock('react-syntax-highlighter/dist/esm/styles/prism', () => ({ oneDark: {} }));
 vi.mock('@client/app/components/ProfileModal/ContentPreviewModal', () => ({ default: () => null }));
+vi.mock('@client/app/components/explore/ArtifactSharePrompt', () => ({ ArtifactSharePrompt: () => null }));
 vi.mock('../EditFileDialog', () => ({ default: () => null }));
 vi.mock('../DiffPreview', () => ({ default: () => null }));
 vi.mock('../TextViewer', () => ({ default: () => <div data-testid="text-viewer" /> }));

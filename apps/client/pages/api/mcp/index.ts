@@ -37,6 +37,7 @@ import {
 import { resolveDocOrigin } from '@bike4mind/server-utils/services/publish/viewerSecurity';
 import { resolveRequestMcpClient } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { narrowKeyToNonSpending } from '@bike4mind/server-utils/utils/apiKeyNonSpendingScopes';
 import { baseApi } from '@server/middlewares/baseApi';
 import { checkBlockedIP } from '@server/middlewares/checkBlockedIP';
@@ -285,6 +286,7 @@ async function serve(
       req.mcpOutcome = usage.outcome;
       req.mcpErrorCause = usage.cause;
       req.mcpPage = usage.page;
+      if (usage.outcome === 'ok') await recordRequestFeatureUsed(req, 'api_request');
     }
     res.status(answer.status);
     return body ? res.send(body) : res.end();

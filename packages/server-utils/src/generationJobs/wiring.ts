@@ -10,6 +10,7 @@ import {
   isStorageLimitError,
   type IGenerationJobDocument,
   type IGenerationJobUpdatedAction,
+  type GenerationJobKind,
   DEFAULT_STUDIO_RENDER_PRICING,
   StudioRenderStatusSchema,
   studioRenderStatusKey,
@@ -79,7 +80,9 @@ import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/inde
 import { imageModerationIncidents } from '../moderation/imageModerationIncidents';
 import { createFfmpegRunner } from './ffmpegRunner';
 import { usageKeySourceFields } from './providerKeySource';
+import { withJobOrigin, type RequestOrigin } from './requestOrigin';
 import { settleFeatureOperationFromJob } from '../analytics/featureOperations';
+import { recordFeatureUsed, type FeatureUsedFeature } from '../analytics/featureUsed';
 import {
   buildImageProviders,
   buildMusicProviders,
@@ -458,8 +461,10 @@ export const getVideoJobDeps = (): VideoJobDeps => {
   return videoJobDeps;
 };
 
-export const getCreateVideoJobDeps = (): CreateVideoJobDeps => ({
+/** `origin` is stored on the created job; omit it when no request is at hand. */
+export const getCreateVideoJobDeps = (origin?: RequestOrigin): CreateVideoJobDeps => ({
   ...getVideoJobDeps(),
+  ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
   assertModelAdmission: mediaModelAdmissionFor('video').assert,
   checkDailySpendCap,
   engine: getGenerationJobEngine(),
@@ -492,8 +497,10 @@ export const getMusicJobDeps = (): MusicJobDeps => {
   return musicJobDeps;
 };
 
-export const getCreateMusicJobDeps = (): CreateMusicJobDeps => ({
+/** `origin` as in getCreateVideoJobDeps. */
+export const getCreateMusicJobDeps = (origin?: RequestOrigin): CreateMusicJobDeps => ({
   ...getMusicJobDeps(),
+  ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
   assertModelAdmission: mediaModelAdmissionFor('music').assert,
   checkDailySpendCap,
   engine: getGenerationJobEngine(),
@@ -657,6 +664,19 @@ export const getCreateRenderJobsDeps = (): CreateRenderJobsDeps => ({
   checkStorageFor,
 });
 
+const FEATURE_USED_BY_KIND: Partial<Record<GenerationJobKind, FeatureUsedFeature>> = {
+  video: 'video_generation',
+  music: 'music_generation',
+  sound_effect: 'sound_effects',
+  speech: 'text_to_speech',
+};
+
+const recordJobFeatureUsed = async (job: IGenerationJobDocument): Promise<void> => {
+  const feature = FEATURE_USED_BY_KIND[job.kind];
+  if (!feature || job.state !== 'succeeded' || job.impersonated || job.notCounted) return;
+  await recordFeatureUsed({ feature, userId: job.requestedBy, ...(job.client && { client: job.client }) }, logger);
+};
+
 let generationJobEngine: GenerationJobEngine | undefined;
 export const getGenerationJobEngine = (): GenerationJobEngine => {
   generationJobEngine ??= new GenerationJobEngine({
@@ -674,6 +694,7 @@ export const getGenerationJobEngine = (): GenerationJobEngine => {
     notify,
     onTerminalHandled: async job => {
       await settleFeatureOperationFromJob(job, logger);
+      await recordJobFeatureUsed(job);
       await announceCompletion(job);
     },
     now: () => new Date(),

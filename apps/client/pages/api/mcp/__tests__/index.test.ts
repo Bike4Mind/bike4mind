@@ -62,6 +62,12 @@ vi.mock('@server/middlewares/checkBlockedIP', () => ({
     },
 }));
 
+const mockRecordFeatureUsed = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  recordRequestFeatureUsed: mockRecordFeatureUsed,
+}));
+
 const mockResolveConnector = vi.hoisted(() => vi.fn());
 vi.mock('@server/auth/mcpConnector/accessToken', async orig => ({
   ...(await orig<Record<string, unknown>>()),
@@ -1039,6 +1045,17 @@ describe('connector access token (OAuth sign-in)', () => {
       mcpTool: 'whoami',
       mcpOutcome: 'ok',
     });
+  }, 60_000);
+
+  it('counts one API request for a tool call that succeeds, and none for one that fails', async () => {
+    mockRecordFeatureUsed.mockClear();
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ARTIFACTS_PUBLISH]));
+    await post(toolCall('get_live_artifact', { page: 'aB3dE5gH7jK9' }), { headers: { authorization: CONNECTOR } });
+    expect(mockRecordFeatureUsed).not.toHaveBeenCalled();
+
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    await post(toolCall('whoami'), { headers: { authorization: CONNECTOR } });
+    expect(mockRecordFeatureUsed.mock.calls.map(([, feature]) => feature)).toEqual(['api_request']);
   }, 60_000);
 
   it('logs the page a connector live-artifact call acted on, with its cause', async () => {

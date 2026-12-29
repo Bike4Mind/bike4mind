@@ -1,6 +1,9 @@
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import '@bike4mind/server-utils/navigation/registerContributedViews';
-import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
+import {
+  createTurnFeatureReporter,
+  settleFeatureOperationFromQuest,
+} from '@bike4mind/server-utils/analytics/featureOperations';
 import {
   connectDB,
   questRepository,
@@ -36,6 +39,7 @@ import {
   Quest,
   scopedSettingsRepository,
   usageEventRepository,
+  generationJobRepository,
 } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
@@ -97,6 +101,7 @@ import {
   getMusicJobDeps,
   getVideoJobDeps,
 } from '@bike4mind/server-utils/generationJobs/wiring';
+import { withJobOrigin, type RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { createImageJobs } from '@bike4mind/services/imageJobs';
 import { resolveImageJobFiles } from '@bike4mind/server-utils/generations/resolveImageJobFiles';
 import { resolveCallableFunctionsEnabled } from '@bike4mind/server-utils/callableFunctions/access';
@@ -293,27 +298,34 @@ const autoNameSessionAdapter = async (sessionId: string, logger: Logger): Promis
 
 /**
  * API-key turns must not start billed video jobs: that would bypass the video-generations contract's
- * scope check and rate limit, so only session-authenticated turns are offered the tool.
+ * scope check and rate limit, so only session-authenticated turns are offered the tool. `origin` is stored on each job.
  */
-export const getVideoToolConfigResolver = (apiKeyId: string | undefined, userId: string) =>
+export const getVideoToolConfigResolver = (apiKeyId: string | undefined, userId: string, origin?: RequestOrigin) =>
   apiKeyId
     ? undefined
-    : () => buildVideoToolConfig(userId, { availability: getVideoJobDeps(), createDeps: getCreateVideoJobDeps() });
+    : () =>
+        buildVideoToolConfig(userId, { availability: getVideoJobDeps(), createDeps: getCreateVideoJobDeps(origin) });
 
 /** Same rule as video: the music-generations contract's scope check and rate limit must not be bypassed. */
-export const getMusicToolConfigResolver = (apiKeyId: string | undefined, userId: string) =>
+export const getMusicToolConfigResolver = (apiKeyId: string | undefined, userId: string, origin?: RequestOrigin) =>
   apiKeyId
     ? undefined
-    : () => buildMusicToolConfig(userId, { availability: getMusicJobDeps(), createDeps: getCreateMusicJobDeps() });
+    : () =>
+        buildMusicToolConfig(userId, { availability: getMusicJobDeps(), createDeps: getCreateMusicJobDeps(origin) });
 
 /**
  * Session turns start image jobs (one card per image). An API-key turn keeps the in-process render: a job it
- * started would bypass the image-generations contract's scope check and rate limit, as for video.
+ * started would bypass the image-generations contract's scope check and rate limit, as for video. `origin` is stored
+ * on each job.
  */
-export const getImageJobsResolver = (apiKeyId: string | undefined) =>
+export const getImageJobsResolver = (apiKeyId: string | undefined, origin?: RequestOrigin) =>
   apiKeyId
     ? undefined
-    : async () => (input: Parameters<typeof createImageJobs>[0]) => createImageJobs(input, getCreateImageJobsDeps());
+    : async () => (input: Parameters<typeof createImageJobs>[0]) =>
+        createImageJobs(input, {
+          ...getCreateImageJobsDeps(),
+          ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
+        });
 
 /**
  * Quest Processor - shared processing core.
@@ -389,6 +401,9 @@ export async function processQuest(
     },
     logger
   );
+
+  const origin: RequestOrigin = { client: params.client, impersonated: params.impersonated };
+  const turnFeatures = createTurnFeatureReporter({ userId: params.userId, ...origin }, logger);
 
   let user: typeof storedUser;
   // Recheck the current policy against the door's admission. Legacy and internal turns keep ordinary caps.
@@ -487,9 +502,11 @@ export async function processQuest(
       tokenizer: getSharedTokenizer(logger),
       sessionId: params.sessionId,
       user,
-      audioToolJobs: buildAudioToolJobs(),
+      customMcp: functionAndConnectorToolHost('chat', origin),
+      audioToolJobs: buildAudioToolJobs(undefined, origin),
       ...(cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {}),
       onStatusUpdate: liveActivity.onStatusUpdate,
+      onFeatureUsed: turnFeatures.onFeatureUsed,
       ...(clientMessageSender ? { clientMessageSender } : {}),
     });
     logger.debug('ChatCompletionProcess instantiation', { durationMs: Date.now() - optionsStartTime });
@@ -536,17 +553,19 @@ export async function processQuest(
       externalTools,
       desktopTools,
       contributedToolNames: premiumLlmToolNames,
-      videoToolConfigResolver: getVideoToolConfigResolver(params.apiKeyId, user.id),
-      musicToolConfigResolver: getMusicToolConfigResolver(params.apiKeyId, user.id),
-      imageJobsResolver: getImageJobsResolver(params.apiKeyId),
+      videoToolConfigResolver: getVideoToolConfigResolver(params.apiKeyId, user.id, origin),
+      musicToolConfigResolver: getMusicToolConfigResolver(params.apiKeyId, user.id, origin),
+      imageJobsResolver: getImageJobsResolver(params.apiKeyId, origin),
       imageJobFilesResolver: resolveImageJobFiles,
       callableFunctionsResolver: () => resolveCallableFunctionsEnabled(user),
     });
   } catch (error) {
     await liveActivity.end('failed');
+    await turnFeatures.flush();
     throw error;
   }
   await liveActivity.end();
+  await turnFeatures.flush();
   await settleFeatureOperationFromQuest(params.questId, logger);
 
   await recordFirstChatValue({

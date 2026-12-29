@@ -11,6 +11,7 @@ type MockRes = { status: (code: number) => { json: (body: unknown) => unknown } 
 
 const mocks = vi.hoisted(() => ({
   createImageJobs: vi.fn(),
+  createJob: vi.fn(),
   getCreateImageJobsDeps: vi.fn(),
   listOwnGenerationJobs: vi.fn(),
   findExistingIdsByIds: vi.fn(),
@@ -67,6 +68,9 @@ vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({
 vi.mock('@server/generations/listOwnGenerationJobs', () => ({ listOwnGenerationJobs: mocks.listOwnGenerationJobs }));
 vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   fabFileRepository: { findExistingIdsByIds: mocks.findExistingIdsByIds },
+}));
+vi.mock('@bike4mind/database/models/ai/GenerationJobModel', () => ({
+  generationJobRepository: { createJob: mocks.createJob },
 }));
 vi.mock('@server/billing/resolveMediaBillingOrgId', () => ({
   resolveMediaBillingOrgId: mocks.resolveMediaBillingOrgId,
@@ -156,8 +160,13 @@ describe('/api/studio/image-jobs', () => {
           source: 'studio',
           idempotencyKey: 'studio:image:user-1:k1',
         },
-        DEPS
+        expect.objectContaining(DEPS)
       );
+      const { repository } = mocks.createImageJobs.mock.calls[0][1] as {
+        repository: { createJob: (job: unknown) => unknown };
+      };
+      await repository.createJob({ kind: 'image' });
+      expect(mocks.createJob).toHaveBeenCalledWith({ kind: 'image', client: 'web' });
       expect(body.groupId).toBe('group-1');
       const [job] = body.jobs as Record<string, unknown>[];
       expect(Object.keys(job).sort()).toEqual(PUBLIC_JOB_KEYS);

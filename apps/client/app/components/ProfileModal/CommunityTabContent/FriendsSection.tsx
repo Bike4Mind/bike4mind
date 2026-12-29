@@ -20,6 +20,7 @@ import {
   TabPanel,
   Tabs,
   Typography,
+  useTheme,
 } from '@mui/joy';
 import CheckIcon from '@mui/icons-material/Check';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
@@ -28,7 +29,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import { useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import SearchBar from '@client/app/components/Session/SearchBar';
-import { brandAlpha, green } from '@client/app/utils/themes/colors';
+import { brandAlpha, statusGreenText } from '@client/app/utils/themes/colors';
 
 enum FriendsTab {
   AllFriends,
@@ -224,6 +225,8 @@ interface FriendRowProps {
 export const FriendRow = ({ id, userId, name, isOnline, photoUrl }: FriendRowProps) => {
   const unfriend = useUnfriend();
   const navigate = useNavigate();
+  const theme = useTheme();
+  const onlineTextColor = statusGreenText(theme.palette.mode);
   const avatarUrl = photoUrl ? getAppFileUrl({ key: photoUrl }) : '';
 
   const handleCheckProfile = () => {
@@ -255,7 +258,8 @@ export const FriendRow = ({ id, userId, name, isOnline, photoUrl }: FriendRowPro
           <Typography level="body-sm">{name}</Typography>
           <Typography
             level="body-sm"
-            textColor={isOnline ? green[800] : undefined}
+            data-testid="friends-row-status"
+            textColor={isOnline ? onlineTextColor : undefined}
             sx={{ opacity: isOnline ? undefined : '50%' }}
           >
             {isOnline ? 'Online' : 'Offline'}

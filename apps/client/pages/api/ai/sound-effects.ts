@@ -9,6 +9,7 @@ import {
 import { ProviderBusyError } from '@bike4mind/services';
 import { createSoundEffectJob, inlineMinStepMs } from '@bike4mind/services/audioJobs';
 import { getCreateSoundEffectJobDeps, readAudioJobOutput } from '@bike4mind/server-utils/generationJobs/audioJobWiring';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { resolveAudioBillingOrgId } from '@server/billing/resolveAudioBillingOrgId';
@@ -80,7 +81,7 @@ const handler = nextRouteForContract(generateSoundEffectContract).post(async (re
           usageSource: resolveRequestUsageSource(req),
           ...(paidRun && { run: paidRun.attribution }),
         },
-        getCreateSoundEffectJobDeps()
+        getCreateSoundEffectJobDeps(undefined, requestOrigin(req))
       ),
     shouldPersistGeneratedAudio({ userId: user.id, preview })
   );

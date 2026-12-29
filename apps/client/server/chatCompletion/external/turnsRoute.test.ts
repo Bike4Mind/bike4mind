@@ -129,6 +129,8 @@ const handleQuestProcessingFailure = vi.hoisted(() => vi.fn().mockResolvedValue(
 vi.mock('../internal/route', () => ({ handleQuestProcessingFailure }));
 const recordRequestFeatureAttempt = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@server/analytics/featureOperationAttempt', () => ({ recordRequestFeatureAttempt }));
+const recordCompletionUsed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({ recordCompletionUsed }));
 vi.mock('./apiKeyUsageLog', () => ({ logApiKeyUsageOnResponse: vi.fn().mockResolvedValue(undefined) }));
 
 import {
@@ -559,6 +561,30 @@ describe('POST /api/v1/turns', () => {
         operationId: QUEST_ID,
         outcomeSource: 'quest',
       });
+    });
+
+    it('counts a succeeded turn under its client, leaving a composer turn to its attempt', async () => {
+      await (await post({ ...VALID_BODY, composer: {} })).text();
+      expect(recordCompletionUsed).not.toHaveBeenCalled();
+
+      await (await post(VALID_BODY)).text();
+      expect(invoke.fn).toHaveBeenLastCalledWith(expect.objectContaining({ client: 'web' }));
+      db.findUser.mockResolvedValue({ ...USER });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+      await (await post(VALID_BODY)).text();
+      expect(recordCompletionUsed.mock.calls.map(([input]) => input)).toEqual([
+        { userId: USER.id, client: 'web' },
+        { userId: USER.id, client: 'api' },
+      ]);
+    });
+
+    it.each([
+      ['failed', { status: 'done', type: 'error', replies: ['no'] }],
+      ['stopped', { status: 'stopped', replies: ['par'] }],
+    ])('does not count a %s turn', async (_name, quest) => {
+      db.findQuest.mockResolvedValue(quest);
+      await (await post(VALID_BODY)).text();
+      expect(recordCompletionUsed).not.toHaveBeenCalled();
     });
 
     it('refuses an API key that sends composer options with a JSON 403 before anything runs', async () => {

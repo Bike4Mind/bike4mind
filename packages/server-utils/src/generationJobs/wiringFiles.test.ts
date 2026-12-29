@@ -25,7 +25,8 @@ vi.mock('../utils/storage/index', () => ({
   getGeneratedImageStorage: () => ({ download: mocks.generatedDownload }),
 }));
 vi.mock('../utils/sqs', () => ({ sendToQueue: vi.fn() }));
-// Both read SST config when loaded; the group completion fan-out is not under test here.
+// These read SST config when loaded; usage events and the group completion fan-out are not under test here.
+vi.mock('../analytics/featureUsed', () => ({ recordFeatureUsed: vi.fn() }));
 vi.mock('./imageGroupPush', () => ({
   imageGroupPushSubscriber: vi.fn(() => ({ name: 'push', wants: () => false, deliver: async () => {} })),
 }));
