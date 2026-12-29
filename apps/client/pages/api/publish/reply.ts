@@ -178,7 +178,7 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
   // Quest.sessionId (a plain String) exactly as the lookup above did, so a live message never misses.
   // An official post outlives its source message, so there is nothing to take back down.
   const stillLive =
-    body.publishedAs || (await Quest.findOne({ _id: quest._id, sessionId: body.sessionId }).select('_id').lean());
+    saved.publishedAs || (await Quest.findOne({ _id: quest._id, sessionId: body.sessionId }).select('_id').lean());
   if (!stillLive) {
     await unpublishUserArtifactsBySource(
       userId,
@@ -193,8 +193,9 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
   const response: PublishResult = {
     publicId: saved.publicId,
     url: `/p/r/${saved.publicId}`,
-    tier,
-    scopeId,
+    // The saved page's own scope: a page converted into an official post is updated where it is now.
+    tier: saved.tier,
+    scopeId: saved.scopeId,
     slug,
     visibility: viz.visibility,
     publishedAt: publishedAt.toISOString(),

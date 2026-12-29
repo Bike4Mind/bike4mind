@@ -486,10 +486,14 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
   // One widening PATCH is one publish action, however many of the flags above it flips.
   const action = widensExposure ? await consumePublishAction(user) : undefined;
+  // A page converted since it was loaded is an official post now, which other rules apply to.
+  const samePublisher = { publishedAs: artifact.publishedAs ?? null };
+  artifact.$where = samePublisher;
   if (widensExplore && isOpenPublicNow) {
     // Save only onto the state checked above: the page may have been narrowed, gated or handed to
     // another owner since it was loaded.
     artifact.$where = {
+      ...samePublisher,
       ownerId: artifact.ownerId,
       visibility: before.visibility,
       ...(turnsOnExplore ? {} : { listedInExplore: true }),
@@ -498,7 +502,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
   if (turnsOnTeamListing) {
     // The same for a team listing, which only the page's owner may start.
-    artifact.$where = { ownerId: artifact.ownerId, visibility: before.visibility };
+    artifact.$where = { ...samePublisher, ownerId: artifact.ownerId, visibility: before.visibility };
   }
   try {
     await artifact.save();
@@ -617,7 +621,14 @@ export async function deletePublishedPage(input: DeletePublishedPageInput): Prom
     frozen: { params: {} },
   });
   const wasPublic = artifact.visibility === 'public';
-  await artifact.softDelete(String(user.id));
+  // A page converted since it was loaded is a post now: deleting it unguarded would skip the post's audit entry.
+  artifact.$where = { publishedAs: artifact.publishedAs ?? null };
+  await artifact.softDelete(String(user.id)).catch((err: unknown) => {
+    if (err instanceof Error && err.name === 'DocumentNotFoundError') {
+      fail(ConflictError, 'page_changed', 'This page changed while it was being updated. Please try again.');
+    }
+    throw err;
+  });
   await recordOfficialPostChange('unpublished', artifact, String(user.id));
   if (artifact.listedInExplore) {
     await recordExploreListingChange({

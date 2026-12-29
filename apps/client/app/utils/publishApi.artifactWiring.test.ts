@@ -50,6 +50,6 @@ describe('buildArtifactPublishWiring - resolvePublished', () => {
     const w = wire();
     await Promise.all([w.resolveExisting(), w.resolvePublished()]);
     expect(mockGet).toHaveBeenCalledTimes(1);
-    expect(mockGet).toHaveBeenCalledWith('/api/publish/artifacts?sourceArtifactId=art-1');
+    expect(mockGet).toHaveBeenCalledWith('/api/publish/artifacts?sourceArtifactId=art-1&includeConverted=true');
   });
 });

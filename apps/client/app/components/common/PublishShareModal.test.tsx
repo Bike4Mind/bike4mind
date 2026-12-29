@@ -9,6 +9,7 @@ import { useSelectedAccount } from '@client/app/components/Credits/selectedAccou
 import type { PublishedManageState } from '@client/app/utils/publishApi';
 import { PublishShareModal } from './PublishShareModal';
 import { AccessGateEditor } from './AccessGateEditor';
+import { MakeOfficialPost } from './MakeOfficialPost';
 import { PUBLISH_ACCESS_META, type PublishAccess } from './PublishAccessBadge';
 import type { PublishResult, PublishVisibility } from '@bike4mind/common';
 import { toast } from 'sonner';
@@ -3285,7 +3286,7 @@ describe('PublishShareModal - publish as an organization', () => {
   });
 
   it.each([
-    [403, { code: 'not_org_publisher' }, 'You can no longer publish as Acme. Ask the team owner.'],
+    [403, { errorCode: 'not_org_publisher' }, 'You can no longer publish as Acme. Ask the team owner.'],
     [422, { error: 'That page has a script we do not allow.' }, 'That page has a script we do not allow.'],
     [500, { error: 'boom' }, "Couldn't publish as Acme. Try again."],
   ])('explains a %i and stays on the form', async (status, data, message) => {
@@ -3437,6 +3438,243 @@ describe('PublishShareModal - publish as an organization', () => {
       await waitFor(() => expect(screen.getByTestId('publish-share-create')).toBeEnabled());
       expect(screen.queryByTestId('publish-share-official-lookup-error')).not.toBeInTheDocument();
       expect(listing()).not.toBeChecked();
+    });
+  });
+
+  describe('making a personal page official', () => {
+    const ORG_PAGE = {
+      publicId: 'page-1',
+      url: '/p/u/me/hello',
+      tier: 'user',
+      scopeId: 'me',
+      slug: 'hello',
+      visibility: 'private',
+    } as PublishResult;
+    const POST = { ...ORG_PAGE, url: '/p/o/org-1/hello', tier: 'organization', scopeId: 'org-1', visibility: 'public' };
+    const shared = async (page: Partial<PublishResult> = {}, props: Partial<ModalProps> = {}) => {
+      publish.mockResolvedValue({ ...ORG_PAGE, ...page });
+      render(dialog(props));
+      create();
+      await screen.findByText('Shared & ready');
+    };
+    const openDialog = () => fireEvent.click(screen.getByTestId('make-official-open-btn'));
+    const confirm = () => fireEvent.click(screen.getByTestId('make-official-confirm-btn'));
+    beforeEach(() => apiPost.mockReset().mockResolvedValue({ data: POST }));
+
+    it('is offered only to a publisher, and for a Team page only in its own team', async () => {
+      await shared({ tier: 'organization', scopeId: 'org-2' });
+      expect(screen.queryByTestId('make-official-row')).not.toBeInTheDocument();
+      cleanup();
+      publisherOrg.current = null;
+      await shared();
+      expect(screen.queryByTestId('make-official-row')).not.toBeInTheDocument();
+      cleanup();
+      publisherOrg.current = { id: 'org-1', name: 'Acme' };
+      await shared({ tier: 'organization', scopeId: 'org-1' });
+      expect(screen.getByTestId('make-official-row')).toBeInTheDocument();
+    });
+
+    it('says what changes before converting, then shows the post at its new link', async () => {
+      await shared();
+      openDialog();
+      const effects = screen.getByTestId('make-official-effects');
+      expect(effects).toHaveTextContent('It becomes public.');
+      expect(effects).toHaveTextContent('The old link redirects to the new one.');
+      expect(screen.getByTestId('make-official-dialog')).toHaveTextContent("You can't undo this.");
+      expect(apiPost).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByTestId('make-official-address'), { target: { value: 'launch' } });
+      confirm();
+      await screen.findByText('Published as Acme');
+      expect(apiPost).toHaveBeenCalledExactlyOnceWith('/api/publish/page-1/make-official', {
+        organizationId: 'org-1',
+        slug: 'launch',
+      });
+      expect(screen.queryByTestId('make-official-dialog')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('make-official-row')).not.toBeInTheDocument();
+      expect(screen.getByText('Published as Acme')).toHaveFocus();
+      expect(screen.queryByTestId('publish-share-visibility')).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['passphrase', 'Its passphrase is removed.'],
+      ['domain', 'Its domain limit is removed.'],
+      [undefined, 'Any passphrase or domain limit is removed.'],
+    ] as const)('says what happens to a %s limit', (gate, sentence) => {
+      render(
+        <Wrapper>
+          <MakeOfficialPost
+            page={ORG_PAGE}
+            organization={{ id: 'org-1', name: 'Acme' }}
+            gate={gate}
+            disabled={false}
+            onConverted={vi.fn()}
+          />
+        </Wrapper>
+      );
+      openDialog();
+      expect(screen.getByTestId('make-official-effects')).toHaveTextContent(sentence);
+    });
+
+    it("titles a separate page published after converting as the user's own", async () => {
+      render(
+        dialog({
+          resolveExisting: () => Promise.resolve({ title: 'Hello', versionsCount: 1, ...ORG_PAGE }),
+          resolvePublished: () => Promise.resolve(ORG_PAGE),
+        } as Partial<ModalProps>)
+      );
+      await screen.findByTestId('make-official-row');
+      openDialog();
+      confirm();
+      await screen.findByText('Published as Acme');
+      publish.mockResolvedValue({ ...ORG_PAGE, publicId: 'page-2', slug: 'hello-2', url: '/p/u/me/hello-2' });
+      fireEvent.click(screen.getByTestId('publish-share-republish'));
+      fireEvent.click(radio('new')!);
+      create();
+      await screen.findByText('Shared & ready');
+      expect(screen.queryByText('Published as Acme')).not.toBeInTheDocument();
+    });
+
+    it('changes nothing when cancelled', async () => {
+      await shared();
+      openDialog();
+      fireEvent.click(screen.getByTestId('make-official-cancel-btn'));
+      expect(screen.queryByTestId('make-official-dialog')).not.toBeInTheDocument();
+      expect(apiPost).not.toHaveBeenCalled();
+      expect(screen.getByTestId('make-official-row')).toBeInTheDocument();
+    });
+
+    it('asks for another address when the organization uses this one', async () => {
+      await shared();
+      openDialog();
+      apiPost.mockRejectedValueOnce(httpError(409, { error: 'taken', code: 'official_address_taken' }));
+      confirm();
+      expect(await screen.findByTestId('make-official-address-error')).toHaveTextContent('Acme already has a post');
+      expect(screen.getByTestId('make-official-confirm-btn')).toBeDisabled();
+      fireEvent.change(screen.getByTestId('make-official-address'), { target: { value: 'hello-2' } });
+      expect(screen.queryByTestId('make-official-address-error')).not.toBeInTheDocument();
+      expect(screen.getByTestId('make-official-confirm-btn')).toBeEnabled();
+      fireEvent.change(screen.getByTestId('make-official-address'), { target: { value: 'Not Valid' } });
+      expect(screen.getByTestId('make-official-confirm-btn')).toBeDisabled();
+    });
+
+    it.each([
+      [500, { error: 'boom' }, "Couldn't make this official. Your page hasn't changed."],
+      [403, { errorCode: 'not_org_publisher' }, 'You can no longer publish as Acme. Ask the team owner.'],
+      [409, { error: 'The page changed.' }, 'The page changed.'],
+    ])('explains a %i and lets the user try again', async (status, data, message) => {
+      await shared();
+      openDialog();
+      apiPost.mockRejectedValueOnce(httpError(status, data));
+      confirm();
+      expect(await screen.findByTestId('make-official-error')).toHaveTextContent(message);
+      expect(screen.getByTestId('make-official-confirm-btn')).toBeEnabled();
+    });
+
+    it('does not claim the page is unchanged when no answer came back', async () => {
+      await shared();
+      openDialog();
+      apiPost.mockRejectedValueOnce(new AxiosError('Network Error'));
+      confirm();
+      expect(await screen.findByTestId('make-official-error')).toHaveTextContent("Couldn't confirm the change.");
+    });
+
+    it('keeps the link of a shared reply, so it asks for no address', async () => {
+      await shared({ url: '/p/r/page-1', slug: 'r-page-1' });
+      openDialog();
+      expect(screen.queryByTestId('make-official-address')).not.toBeInTheDocument();
+      expect(screen.getByTestId('make-official-effects')).not.toHaveTextContent('Its link changes');
+      confirm();
+      await screen.findByText('Published as Acme');
+      expect(apiPost).toHaveBeenCalledWith('/api/publish/page-1/make-official', { organizationId: 'org-1' });
+    });
+
+    it('reopens a converted page as an update of the post, never as a second one', async () => {
+      render(
+        dialog({
+          resolveExisting: () =>
+            Promise.resolve({
+              title: 'Hello',
+              versionsCount: 1,
+              slug: 'launch',
+              visibility: 'public',
+              commentPolicy: 'none',
+              discoverable: false,
+              publishedAs: 'organization',
+              scopeId: 'org-1',
+            }),
+        })
+      );
+      await screen.findByTestId('publish-share-mode-update');
+      expect(screen.queryByTestId('publish-share-visibility')).not.toBeInTheDocument();
+      create();
+      await screen.findByText('Published as Acme');
+      expect(publish).toHaveBeenCalledExactlyOnceWith('public', {
+        mode: 'update',
+        existingSlug: 'launch',
+        officialOrgId: 'org-1',
+      });
+      expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { commentPolicy: 'none' });
+      cleanup();
+      render(
+        dialog({
+          resolveExisting: () =>
+            Promise.resolve({
+              title: 'Hello',
+              versionsCount: 1,
+              slug: 'launch',
+              visibility: 'public',
+              publishedAs: 'organization',
+              scopeId: 'org-1',
+            }),
+        })
+      );
+      await screen.findByTestId('publish-share-mode-update');
+      fireEvent.click(radio('new')!);
+      expect(screen.queryByTestId('publish-share-as')).not.toBeInTheDocument();
+      publish.mockResolvedValue(ORG_PAGE);
+      create();
+      await screen.findByText('Shared & ready');
+      expect(screen.getByTestId('publish-share-visibility')).toBeInTheDocument();
+    });
+
+    it('keeps settings changed on the reopened post when a new version is published', async () => {
+      const found = { ...POST, commentPolicy: 'open', discoverable: true, publishedAs: 'organization' };
+      const apiGet = vi.mocked(api.get);
+      apiGet.mockImplementation((url: string) =>
+        url.endsWith('/artifacts/page-1')
+          ? Promise.resolve({ data: { artifact: found } })
+          : Promise.reject(new Error('404'))
+      );
+      render(
+        dialog({
+          resolveExisting: () => Promise.resolve({ title: 'Hello', versionsCount: 1, ...found }),
+          resolvePublished: () => Promise.resolve(found as PublishResult),
+        } as Partial<ModalProps>)
+      );
+      await screen.findByText('Published as Acme');
+      for (const setting of ['comments', 'discoverable']) {
+        const toggle = () => screen.getByTestId(`publish-share-${setting}-toggle`);
+        await waitFor(() => expect(toggle()).toBeEnabled());
+        expect(toggle()).toBeChecked();
+        fireEvent.click(toggle());
+        await waitFor(() => expect(toggle()).not.toBeChecked());
+        await waitFor(() => expect(toggle()).toBeEnabled());
+      }
+      apiPatch.mockClear();
+      fireEvent.click(screen.getByTestId('publish-share-republish'));
+      create();
+      await screen.findByText('Published as Acme');
+      await waitFor(() => expect(apiPatch).toHaveBeenCalledWith(expect.anything(), { commentPolicy: 'none' }));
+      expect(apiPatch).toHaveBeenCalledWith(expect.anything(), { discoverable: false });
+      apiGet.mockReset();
+    });
+
+    it('says the link changes on a Team page only once it gets another address', async () => {
+      await shared({ tier: 'organization', scopeId: 'org-1', url: '/p/o/org-1/hello' });
+      openDialog();
+      expect(screen.getByTestId('make-official-effects')).not.toHaveTextContent('Its link changes');
+      fireEvent.change(screen.getByTestId('make-official-address'), { target: { value: 'launch' } });
+      expect(screen.getByTestId('make-official-effects')).toHaveTextContent('Its link changes');
     });
   });
 

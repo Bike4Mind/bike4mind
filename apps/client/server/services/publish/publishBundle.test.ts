@@ -28,6 +28,11 @@ const m = vi.hoisted(() => ({
 }));
 
 const recordListing = vi.hoisted(() => vi.fn());
+vi.mock('@server/services/publish/formerAddress', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/formerAddress')>()),
+  findPostByFormerAddress: async () => null,
+  resolveAddressUse: async () => ({ kind: 'ordinary' }),
+}));
 vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
   recordExploreListingChange: recordListing,
 }));
@@ -47,6 +52,7 @@ vi.mock('@bike4mind/database', () => ({
     findOne: () => ({
       select: (fields: string) => ({ lean: () => Promise.resolve(m.findOne()).then(doc => projectGated(doc, fields)) }),
     }),
+    updateOne: () => Promise.resolve({ matchedCount: 1 }),
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(m.findOneAndUpdate(...a)),
   },
   liveShareTokens: (...a: unknown[]) => m.liveTokens(...a),
