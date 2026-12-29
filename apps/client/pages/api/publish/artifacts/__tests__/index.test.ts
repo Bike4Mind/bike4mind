@@ -185,6 +185,14 @@ describe('GET /api/publish/artifacts — auth', () => {
 });
 
 describe('GET /api/publish/artifacts — ?sourceArtifactId gating', () => {
+  it('includes converted posts only when asked to', async () => {
+    await run({ sourceArtifactId: 'artifact_x' });
+    expect(JSON.stringify(matchStage())).not.toContain('previousAddresses');
+    aggregate.mockClear();
+    await run({ sourceArtifactId: 'artifact_x', includeConverted: 'true' });
+    expect(JSON.stringify(matchStage())).toContain('previousAddresses.0');
+  });
+
   it('forces owner-scoping + source match and bypasses the visibility filter', async () => {
     await run({ sourceArtifactId: 'artifact_x' });
     const match = matchStage();

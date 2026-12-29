@@ -127,6 +127,11 @@ vi.mock('@server/services/publish/formerAddress', async importOriginal => ({
   findPostByFormerAddress: former.find,
 }));
 
+const mockOrgFindOne = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: { findOne: (...a: unknown[]) => ({ select: () => ({ lean: async () => mockOrgFindOne(...a) }) }) },
+}));
+
 const officialPage = vi.hoisted(() => ({ byline: null as OfficialByline | null, load: vi.fn() }));
 vi.mock('@server/services/publish/officialByline', async importOriginal => ({
   ...(await importOriginal<typeof import('@server/services/publish/officialByline')>()),
@@ -232,11 +237,19 @@ beforeEach(() => {
   mockUserFind.mockReset();
   officialPage.byline = null;
   former.find.mockReset().mockResolvedValue(null);
+  mockOrgFindOne.mockReset().mockReturnValue({ name: 'Acme' });
 });
 
 describe('GET /api/publish/serve - former address of an official post', () => {
   const ORG_ID = '65000000000000000000000a';
-  const post = { publicId: 'pub1', tier: 'organization', scopeId: ORG_ID, slug: 'launch', ownerId: 'owner1' };
+  const post = {
+    publicId: 'pub1',
+    tier: 'organization',
+    scopeId: ORG_ID,
+    slug: 'launch',
+    ownerId: 'owner1',
+    publishedAs: 'organization',
+  };
   const open = async (path: string[], query: Record<string, unknown> = {}, headers: Record<string, string> = {}) => {
     const { req, res } = createMocks({
       method: 'GET',
@@ -259,6 +272,13 @@ describe('GET /api/publish/serve - former address of an official post', () => {
     );
   });
 
+  it('never redirects on the isolated content origin', async () => {
+    former.find.mockResolvedValue(post);
+    const res = await open(['u', 'scope123', 'my-slug'], { __uc: '1' }, { host: 'pub1.usercontent.app.bike4mind.com' });
+    expect(res._getStatusCode()).toBe(404);
+    expect(res._getRedirectUrl()).toBe('');
+  });
+
   it('adds no query of its own', async () => {
     former.find.mockResolvedValue(post);
     expect((await open(['u', 'scope123', 'my-slug']))._getRedirectUrl()).toBe(`/p/o/${ORG_ID}/launch`);
@@ -273,11 +293,11 @@ describe('GET /api/publish/serve - former address of an official post', () => {
 
   it.each([
     ['is unpublished or taken down', { deletedAt: new Date() }, true],
-    ['has no live publisher', {}, false],
-  ])('answers the plain 404 when the post %s', async (_label, over, publisherLive) => {
+    ['belongs to an organization with official publishing off', {}, false],
+  ])('answers the plain 404 when the post %s', async (_label, over, orgLive) => {
     const unknown = await open(['u', 'scope123', 'my-slug']);
     former.find.mockResolvedValue({ ...post, ...over });
-    if (!publisherLive) mockUserFindById.mockResolvedValue(null);
+    if (!orgLive) mockOrgFindOne.mockReturnValue(null);
     const res = await open(['u', 'scope123', 'my-slug']);
     expect(res._getStatusCode()).toBe(404);
     expect(res._getData()).toBe(unknown._getData());
