@@ -184,6 +184,15 @@ describe('Install as app', () => {
     expect(apps.install).toHaveBeenCalledWith({ artifactId: 'art-1', artifactVersion: 2 });
   });
 
+  it('cuts a pasted name to the limit without splitting an emoji', async () => {
+    await mount(fakeApps());
+    await openMenu();
+    await click('artifacts-place-install-app-btn');
+
+    await typeName(`${'a'.repeat(79)}\u{1F680}b`);
+    expect((byTestId('install-app-name-input') as HTMLInputElement).value).toBe('a'.repeat(79));
+  });
+
   it('does not install a name changed to blank', async () => {
     await mount(fakeApps());
     await openMenu();

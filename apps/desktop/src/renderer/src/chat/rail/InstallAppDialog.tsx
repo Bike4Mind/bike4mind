@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { APP_NAME_MAX_LENGTH } from '@bike4mind/common';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -15,7 +16,16 @@ import { initialOf } from '../artifactLibrary';
 import { AppIcon } from './AppIcon';
 import { BROWSER_PERMISSIONS, installFailureText, openApp, type InstalledAppsApi } from './installedApps';
 
-const NAME_MAX_LENGTH = 80;
+/** Cuts to the limit on a code-point boundary, so neither a preset nor a paste leaves half an emoji. */
+function clampName(value: string): string {
+  if (value.length <= APP_NAME_MAX_LENGTH) return value;
+  let clamped = '';
+  for (const char of value) {
+    if (clamped.length + char.length > APP_NAME_MAX_LENGTH) break;
+    clamped += char;
+  }
+  return clamped;
+}
 
 // Escaped to keep the source ASCII.
 const ICON_CHOICES = [
@@ -51,8 +61,8 @@ export function InstallAppDialog({
   title: string;
   onClose: () => void;
 }) {
-  // The input's maxLength does not cut a preset value, so a longer title is cut here.
-  const initialName = title.slice(0, NAME_MAX_LENGTH).replace(/[\uD800-\uDBFF]$/, '');
+  // The input's maxLength cuts neither a preset value nor a paste on a code-point boundary.
+  const initialName = clampName(title);
   const [name, setName] = useState(initialName);
   const [icon, setIcon] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -110,11 +120,11 @@ export function InstallAppDialog({
             <Stack spacing={1} sx={{ mb: 1.5 }}>
               <Input
                 value={name}
-                onChange={event => setName(event.target.value)}
+                onChange={event => setName(clampName(event.target.value))}
                 disabled={pending}
                 slotProps={{
                   input: {
-                    maxLength: NAME_MAX_LENGTH,
+                    maxLength: APP_NAME_MAX_LENGTH,
                     'aria-label': 'App name',
                     'data-testid': 'install-app-name-input',
                   },
