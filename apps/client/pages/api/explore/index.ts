@@ -1,9 +1,16 @@
 import { ExploreQuerySchema } from '@bike4mind/common';
+import { Logger } from '@bike4mind/observability';
 import { baseApi } from '@server/middlewares/baseApi';
 import { requireExploreAccess } from '@server/services/publish/exploreAccess';
 import { countMembersOnlyPages } from '@server/services/publish/exploreAudience';
+import { countAddablePages } from '@server/services/publish/exploreMyPages';
 import { listExplorePages } from '@server/services/publish/listExplorePages';
 import { viewerTeamId } from '@server/services/publish/viewerTeam';
+
+// The gallery is worth showing without the offer to add pages.
+const logCountFailure = (error: unknown): undefined => {
+  Logger.error('Explore: could not count the pages a viewer could add', { error });
+};
 
 /**
  * GET /api/explore - the Explore gallery: published pages their owners listed, for signed-in
@@ -23,12 +30,18 @@ const handler = baseApi({ auth: 'jwtOnly', allowedMethods: ['GET'] })
     const viewerId = String(req.user.id);
     const onTeamTab = parsed.data.tab === 'team';
     const teamId = onTeamTab ? await viewerTeamId(req.user) : null;
-    const [result, membersOnlyCount] = await Promise.all([
+    const isFirstPage = parsed.data.skip === 0;
+    const [result, membersOnlyCount, addableCount] = await Promise.all([
       listExplorePages({ viewerId, teamId, query: parsed.data }),
-      parsed.data.skip === 0 && !onTeamTab ? countMembersOnlyPages(viewerId) : undefined,
+      isFirstPage && !onTeamTab ? countMembersOnlyPages(viewerId) : undefined,
+      isFirstPage ? countAddablePages(viewerId).catch(logCountFailure) : undefined,
     ]);
     res.setHeader('Cache-Control', 'private, no-store');
-    return res.status(200).json({ ...result, ...(membersOnlyCount === undefined ? {} : { membersOnlyCount }) });
+    return res.status(200).json({
+      ...result,
+      ...(membersOnlyCount === undefined ? {} : { membersOnlyCount }),
+      ...(addableCount === undefined ? {} : { addableCount }),
+    });
   });
 
 export default handler;

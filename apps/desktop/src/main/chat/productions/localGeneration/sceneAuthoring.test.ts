@@ -41,7 +41,8 @@ const shot = (overrides: Partial<StudioShot> = {}): StudioShot => ({
 
 const submission = (overrides: Partial<SceneSubmission> = {}): SceneSubmission => ({
   shot: shot(),
-  aspectRatio: '16:9',
+  aspectRatios: ['16:9'],
+  captions: true,
   scene: { html: '<img src="assets/hiker.png" alt="">', css: '', script: '' },
   assets: [{ path: 'art/hiker.png', name: 'hiker.png' }],
   ...overrides,
@@ -75,7 +76,7 @@ describe('submitting a scene', () => {
     const { authoring, review } = setup();
     const result = await authoring.submit(submission({ sharedCss: ':root{--a:1}' }), signal());
     expect(result).toMatchObject({ status: 'saved', errors: [], attemptsLeft: MAX_SHOT_ATTEMPTS - 1 });
-    expect(result.sheet?.toString()).toBe('sheet');
+    expect(result.sheets.map(sheet => [sheet.aspectRatio, sheet.png.toString()])).toEqual([['16:9', 'sheet']]);
     expect(review.mock.calls[0]![0]).toMatchObject({
       size: { width: 1920, height: 1080 },
       durationSeconds: 4,
@@ -164,6 +165,85 @@ describe('submitting a scene', () => {
     const result = await authoring.submit(submission({ assets: [{ path, name }] }), signal());
     expect(result.errors.join()).toMatch(message);
     expect(review).not.toHaveBeenCalled();
+  });
+});
+
+describe('a production in several shapes', () => {
+  const wideTallSquare = (overrides: Partial<SceneSubmission> = {}) =>
+    submission({ aspectRatios: ['16:9', '9:16', '1:1'], ...overrides });
+
+  it('checks one scene in every shape as one attempt and shows the frames of each', async () => {
+    const { authoring, review } = setup();
+    const heard: string[] = [];
+    const result = await authoring.submit(wideTallSquare(), signal(), ratio => heard.push(ratio));
+    expect(result).toMatchObject({ status: 'saved', attemptsLeft: MAX_SHOT_ATTEMPTS - 1 });
+    expect(
+      review.mock.calls.map(([checked]) => [checked.aspectRatio, checked.size.width, checked.size.height])
+    ).toEqual([
+      ['16:9', 1920, 1080],
+      ['9:16', 1080, 1920],
+      ['1:1', 1080, 1080],
+    ]);
+    expect(heard).toEqual(['16:9', '9:16', '1:1']);
+    expect(result.sheets.map(sheet => sheet.aspectRatio)).toEqual(['16:9', '9:16', '1:1']);
+    for (const ratio of ['16:9', '9:16', '1:1']) {
+      expect(await authoring.prepare(shot(), ratio, work)).not.toHaveProperty('reason');
+    }
+  });
+
+  it('names the shapes that failed, saves nothing, and still shows every shape', async () => {
+    const { authoring, review } = setup();
+    review.mockImplementation(async ({ aspectRatio }) =>
+      aspectRatio === '16:9' ? CLEAN : { ...CLEAN, errors: ['Logo is cut off.'] }
+    );
+    const result = await authoring.submit(wideTallSquare(), signal());
+    expect(result).toMatchObject({ status: 'rejected', errors: ['9:16, 1:1: Logo is cut off.'] });
+    expect(result.sheets).toHaveLength(3);
+    expect(saved).toBeNull();
+  });
+
+  it('goes on to the other shapes when the check of one crashes', async () => {
+    const { authoring, review } = setup();
+    review.mockRejectedValueOnce(new Error('browser crashed'));
+    const result = await authoring.submit(wideTallSquare(), signal());
+    expect(result.errors).toEqual(['16:9: browser crashed']);
+    expect(review).toHaveBeenCalledTimes(3);
+  });
+
+  it('stops between shapes when the turn is stopped', async () => {
+    const { authoring, review } = setup();
+    const stop = new AbortController();
+    review.mockImplementationOnce(async () => {
+      stop.abort();
+      return CLEAN;
+    });
+    await expect(authoring.submit(wideTallSquare(), stop.signal)).rejects.toThrow();
+    expect(review).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives each shape the caption room its line needs, and none with captions off', async () => {
+    const { authoring, review } = setup();
+    const spoken = shot({ voiceLine: 'Plan the whole trip with your friends in one place today.' });
+    await authoring.submit(wideTallSquare({ shot: spoken }), signal());
+    const [wide, tall] = review.mock.calls.map(([checked]) => checked.captionFraction!);
+    expect(tall).toBeGreaterThan(wide!);
+    await authoring.submit(wideTallSquare({ shot: spoken, captions: false }), signal());
+    expect(review.mock.calls.at(-1)![0].captionFraction).toBe(0);
+  });
+
+  it('still renders a scene saved when scenes had one shape, in that shape only', async () => {
+    const { authoring } = setup();
+    await authoring.submit(submission(), signal());
+    const file = JSON.parse(saved!) as { scenes: Record<string, Record<string, unknown>> };
+    for (const scene of Object.values(file.scenes)) {
+      delete scene.aspectRatios;
+      delete scene.captions;
+      scene.aspectRatio = '16:9';
+    }
+    saved = JSON.stringify(file);
+    expect(await authoring.has(shot(), ['9:16', '16:9'])).toBe(true);
+    expect(await authoring.has(shot(), ['9:16'])).toBe(false);
+    expect(await authoring.prepare(shot(), '16:9', work)).not.toHaveProperty('reason');
   });
 });
 

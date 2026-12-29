@@ -18,6 +18,9 @@ import {
   withTransaction,
   lockRetentionCreator,
 } from '@bike4mind/database';
+import { LiveDocumentModel } from '@bike4mind/database/models/content/LiveDocumentModel';
+import { expiredLiveDocumentFilter } from '../liveDocuments/cleanup';
+import { countExpiredOrgArtifactVersions } from '../orgArtifacts/cleanup';
 import { ConflictError, BadRequestError, ServiceUnavailableError, NotFoundError } from '../utils/errors';
 import { recordOrganizationAuditEvent } from '../utils/organizationAudit';
 
@@ -96,6 +99,12 @@ export async function estimateRetention(
       counts[kind] = await FabFile.countDocuments(
         retentionFileFilter(organizationId, cutoff, kind === 'media')
       ).maxTimeMS(queryTime());
+      if (kind === 'files') {
+        counts.files += await countExpiredOrgArtifactVersions(organizationId, cutoff, queryTime());
+        counts.files += await LiveDocumentModel.countDocuments(
+          expiredLiveDocumentFilter(organizationId, cutoff)
+        ).maxTimeMS(queryTime());
+      }
       if (kind === 'media') {
         counts.media += await OrganizationGeneratedObject.countDocuments({
           organizationId,

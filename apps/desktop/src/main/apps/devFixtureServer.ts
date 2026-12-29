@@ -10,6 +10,7 @@ import {
   type AppBundleFile,
   type AppId,
   type AppManifest,
+  type InstallAppRequest,
 } from '@bike4mind/common';
 import { contentHash } from './bundleStore';
 import { InstalledAppsServerError, type InstalledAppsServer } from './serverClient';
@@ -22,19 +23,22 @@ import { InstalledAppsServerError, type InstalledAppsServer } from './serverClie
  * `index.html` the entry. The folder is re-read on every list, so editing a file is a new bundle
  * the next refresh sees. A `.tamper` file makes the served descriptor lie about its hash, to see a
  * bundle refused; a `.disabled` file lists the app disabled. Revoking marks the app revoked in
- * memory, as the server would.
+ * memory, as the server would. Installing gives the requested artifact to a fixture that has none
+ * (or was revoked), so the install UI has something to list.
  */
 export async function createDevFixtureServer(directory: string): Promise<InstalledAppsServer> {
-  const fixtures = new Map<AppId, Fixture>();
+  let fixtures = new Map<AppId, Fixture>();
   const reload = async () => {
-    fixtures.clear();
+    const next = new Map<AppId, Fixture>();
     for (const name of await readdir(directory)) {
       if (!isAppId(name)) continue;
-      fixtures.set(name, await readFixture(join(directory, name), name));
+      next.set(name, await readFixture(join(directory, name), name));
     }
+    fixtures = next;
   };
   await reload();
   const revoked = new Set<AppId>();
+  const installed = new Map<AppId, InstallAppRequest>();
   const now = new Date().toISOString();
 
   function listPage() {
@@ -43,10 +47,11 @@ export async function createDevFixtureServer(directory: string): Promise<Install
         app_id: fixture.appId,
         owner_id: DEV_OBJECT_ID,
         organization_id: null,
-        artifact_id: DEV_OBJECT_ID,
-        artifact_version: 1,
+        artifact_id: installed.get(fixture.appId)?.artifact_id ?? DEV_OBJECT_ID,
+        artifact_version: installed.get(fixture.appId)?.artifact_version ?? 1,
         bundle_hash: fixture.descriptor.hash,
-        name: fixture.descriptor.manifest.name,
+        name: installed.get(fixture.appId)?.name ?? fixture.descriptor.manifest.name,
+        ...(installed.get(fixture.appId)?.icon ? { icon: installed.get(fixture.appId)?.icon } : {}),
         grants: [],
         declined: [],
         status: revoked.has(fixture.appId)
@@ -66,6 +71,16 @@ export async function createDevFixtureServer(directory: string): Promise<Install
       await reload();
       return listPage();
     },
+
+    installApp: async request => {
+      const appId = [...fixtures.keys()].find(id => revoked.has(id) || !installed.has(id));
+      if (!appId) throw new InstalledAppsServerError({ kind: 'http', status: 409, message: 'No free fixture' });
+      revoked.delete(appId);
+      installed.set(appId, request);
+      return listPage().data.find(record => record.app_id === appId);
+    },
+    fetchSettings: async () => [{ settingName: 'EnableInstalledApps', settingValue: true }],
+    fetchAvailability: async () => ({ available: true }),
 
     revokeInstalledApp: async appId => {
       if (!fixtures.has(appId)) throw new InstalledAppsServerError({ kind: 'http', status: 404, message: 'Not found' });

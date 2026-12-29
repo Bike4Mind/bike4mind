@@ -463,6 +463,9 @@ export const chatCompletion = new sst.aws.Service('ChatCompletion', {
     ...(searxngUrl ? { SEARXNG_BASE_URL: searxngUrl } : {}),
     ...providerFederation.environment,
     ...callableFunctionRuntimeForCallers.environment,
+    // One task runs many chats at once, unlike a Lambda, which the default of 2 (db-core utils/mongo.ts)
+    // is sized for. A write waiting on another chat's transaction keeps its connection until that commits.
+    MONGODB_MAX_POOL_SIZE: '10',
   },
   logging: {
     // Long enough to investigate a model-fallback or billing report after the fact; these

@@ -20,6 +20,7 @@ import { SESSION_PANEL_SPACE_VAR } from './layout';
 import { reloadReplyStatsPrefs } from './replyStatsPrefs';
 import { SESSION_PANEL_SPACE } from './sessionPanelState';
 import { chatBackedHostBridge, chatStubs } from '../__fixtures__/chatBackedHostBridge';
+import { useFeedbackStore } from '../feedback/feedbackStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -411,7 +412,14 @@ describe('the session panel in the shell', () => {
 
     await act(async () => resolveSend({ ok: false, error: 'Could not start the turn' }));
 
-    expect(get('chat-send-error').textContent).toBe('Could not start the turn');
+    expect(get('chat-send-error').textContent).toContain('Could not start the turn');
+    await act(async () =>
+      get('chat-send-error').querySelector<HTMLElement>('[data-testid="report-this-btn"]')?.click()
+    );
+    expect(useFeedbackStore.getState().request).toMatchObject({
+      type: 'Bug',
+      error: { message: 'Could not start the turn', source: 'send' },
+    });
     expect(get('chat-thread-empty-host').contains(get('chat-send-error'))).toBe(true);
     expect(get('chat-composer-region').contains(get('chat-send-error'))).toBe(false);
     expect(find('chat-message-user')).toBeNull();

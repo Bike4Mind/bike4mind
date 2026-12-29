@@ -7,6 +7,7 @@ import {
   useGetOwnSessions,
   getOrFetchSession,
   useSummarizeSession,
+  useUpdateSession,
   useUpdateSessionTags,
   sessionMatchesListFilters,
   updateSessionsQueryData,
@@ -36,6 +37,7 @@ vi.mock('@client/app/utils/sessionsAPICalls', async () => {
     getSessionByIdFromServer: vi.fn(),
     generateSessionSummary: vi.fn(),
     generateSessionTags: vi.fn(),
+    updateSessionToServer: vi.fn(),
   };
 });
 
@@ -67,6 +69,7 @@ import {
   getSessionByIdFromServer,
   generateSessionSummary,
   generateSessionTags,
+  updateSessionToServer,
 } from '@client/app/utils/sessionsAPICalls';
 
 /**
@@ -816,5 +819,52 @@ describe('useSubscribeToSession', () => {
     expect(onSessionEvent).toBeTypeOf('function');
     expect(idsAt(searchKey)).toEqual([]);
     expect(idsAt(listKey)).toEqual([id]);
+  });
+});
+
+describe('useUpdateSession attachment writes', () => {
+  const session = (knowledgeIds: string[]) => ({ id: 's1', name: 'n', knowledgeIds }) as unknown as ISessionDocument;
+  const add = (id: string) => ({ id: 's1', knowledgeIds: [id], knowledgeIdsMode: 'add' as const });
+
+  const setup = () => {
+    vi.mocked(updateSessionToServer).mockReset();
+    vi.mocked(getSessionByIdFromServer).mockReset();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(['sessions', 's1'], session([]));
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useUpdateSession(), { wrapper });
+    const cached = () => queryClient.getQueryData<ISessionDocument>(['sessions', 's1'])?.knowledgeIds;
+    return { result, cached };
+  };
+
+  it('caches a fresh read when overlapping writes answer out of order', async () => {
+    const { result, cached } = setup();
+    const answers: ((s: ISessionDocument) => void)[] = [];
+    vi.mocked(updateSessionToServer).mockImplementation(() => new Promise(resolve => answers.push(resolve)));
+    vi.mocked(getSessionByIdFromServer).mockResolvedValue(session(['a', 'b']));
+
+    await act(async () => {
+      const writes = [result.current.mutateAsync(add('a')), result.current.mutateAsync(add('b'))];
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
+      answers[1](session(['a', 'b']));
+      await writes[1];
+      answers[0](session(['a']));
+      await writes[0];
+    });
+
+    expect(getSessionByIdFromServer).toHaveBeenCalledOnce();
+    expect(cached()).toEqual(['a', 'b']);
+  });
+
+  it('does not re-read after a lone write', async () => {
+    const { result, cached } = setup();
+    vi.mocked(updateSessionToServer).mockResolvedValue(session(['a']));
+    await act(async () => {
+      await result.current.mutateAsync(add('a'));
+    });
+    expect(getSessionByIdFromServer).not.toHaveBeenCalled();
+    expect(cached()).toEqual(['a']);
   });
 });

@@ -7,16 +7,19 @@ export * from './artifactGating';
 export * from './forcedRetrievalAbstention';
 export * from './ImageGeneration';
 export * from './ChatCompletionFeatures';
+export { resolveChatPayer } from './chatPayer';
 export type {
   AdminAssistantBudget,
   AdminAssistantBudgetHold,
   AdminAssistantBudgetLimit,
   AdminAssistantBudgetPlan,
   AdminAssistantBudgetRefusal,
+  ChatPayerDeps,
   CheapLaneBudget,
   PlatformBudgetHold,
   AdminAssistantTurnUsage,
 } from './chatPayer';
+export type { ChatCreditHold, ChatCreditHolds } from './chatCreditHold';
 export * from './ImageEdit';
 export * from './imageModerationGate';
 export * from './refineText';

@@ -288,6 +288,12 @@ export class StatusManager {
     // Record view: a withheld field may be retired from the typed payload yet still stored on old quests.
     for (const field of CHAT_MESSAGE_WITHHELD_FIELDS) delete (publicQuestPayload as Record<string, unknown>)[field];
 
+    // promptMeta holds a second copy of the prompt once the turn has recorded its request.
+    if (publicQuestPayload.promptMeta?.prompt) {
+      const { prompt: _prompt, ...promptMeta } = publicQuestPayload.promptMeta;
+      publicQuestPayload.promptMeta = promptMeta;
+    }
+
     return {
       action: 'streamed_chat_completion',
       quest: publicQuestPayload,

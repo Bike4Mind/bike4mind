@@ -4,9 +4,9 @@ import type { ExploreItem, ExplorePeriod } from '@bike4mind/common';
 import BottomScrollObserver from '@client/app/components/BottomScrollObserver';
 import type { Account } from '@client/app/components/Credits/selectedAccountStore';
 import { isExploreClosedError, isTeamAnswer, useExplorePages } from '@client/app/hooks/data/explore';
-import { ExploreAudienceCallout } from './ExploreAudienceCallout';
 import { ExploreCard } from './ExploreCard';
 import { ExploreLensChips } from './ExploreLensChips';
+import { ExploreOwnerCallout, type AddablePages } from './ExploreOwnerCallout';
 import { ExploreQuickLook } from './ExploreQuickLook';
 import { ExploreSignUpStrip } from './ExploreSignUpStrip';
 import { ExploreEmpty, ExploreError, ExploreNoResults } from './ExploreStates';
@@ -77,13 +77,14 @@ export type ExploreListProps = {
   search: ExploreListSearch;
   /** The viewer's team while the Your team tab is open, otherwise null. */
   team: Account | null;
+  addable: AddablePages;
   onSearchChange: (next: ExploreSearch) => void;
   onQuickLook: (item: ExploreItem) => void;
   onPageOpened: TrackPageOpened;
 };
 
 /** One full list with its filters: Trending, New, Most viewed or the viewer's team. */
-export function ExploreList({ search, team, onSearchChange, onQuickLook, onPageOpened }: ExploreListProps) {
+export function ExploreList({ search, team, addable, onSearchChange, onQuickLook, onPageOpened }: ExploreListProps) {
   const visitor = useExploreVisitor();
   const {
     data: answer,
@@ -128,7 +129,7 @@ export function ExploreList({ search, team, onSearchChange, onQuickLook, onPageO
     }
     if (items.length === 0) {
       // The team's own empty state replaces its whole panel instead.
-      if (!hasFilters) return team ? null : <ExploreEmpty />;
+      if (!hasFilters) return team ? null : <ExploreEmpty addable={addable} />;
       return (
         <ExploreNoResults
           term={[search.q, search.tag && `#${search.tag}`].filter(Boolean).join(' ')}
@@ -209,7 +210,9 @@ export function ExploreList({ search, team, onSearchChange, onQuickLook, onPageO
 
   return (
     <>
-      {!visitor && membersOnlyCount > 0 && <ExploreAudienceCallout count={membersOnlyCount} />}
+      {!visitor && !team && data && (items.length > 0 || hasFilters) && (
+        <ExploreOwnerCallout membersOnlyCount={membersOnlyCount} addable={addable} />
+      )}
       {team && nothingShared && <ExploreTeamEmpty team={team} />}
       {team && !nothingShared && (
         <ExploreTeamPanel team={team} testId="explore-team-list">

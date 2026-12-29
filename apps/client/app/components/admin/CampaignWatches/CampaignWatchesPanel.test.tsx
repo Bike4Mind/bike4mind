@@ -72,9 +72,12 @@ beforeEach(() => {
 it('opens a durable link and exposes closed history and server pagination', () => {
   render(<CampaignWatchesPanel />, { wrapper: Wrapper });
   fireEvent.click(screen.getByTestId(`campaign-watch-open-${watch.id}`));
-  expect(mocks.navigate).toHaveBeenCalledWith({
-    to: '/admin',
-    search: { tab: 'shadow-detections', campaignWatch: watch.id },
+  const [{ to, search }] = mocks.navigate.mock.calls.at(-1)!;
+  expect(to).toBe('/admin');
+  expect(search({ detectionVerdict: 'confirmed_abuse' })).toEqual({
+    detectionVerdict: 'confirmed_abuse',
+    tab: 'shadow-detections',
+    campaignWatch: watch.id,
   });
   fireEvent.click(screen.getByTestId('campaign-watches-closed-btn'));
   expect(mocks.list).toHaveBeenLastCalledWith('closed', true);
@@ -105,6 +108,18 @@ it('shows exact profile/activity links, refreshes details, and records a reasone
       reason: 'Reviewed account activity',
     })
   );
+});
+
+it('stays on the Watching view when a watch opened by link is closed', () => {
+  mocks.search = { campaignWatch: watch.id };
+  render(<CampaignWatchesPanel />, { wrapper: Wrapper });
+  fireEvent.click(screen.getByTestId('campaign-watch-detail-close-btn'));
+  const { search } = mocks.navigate.mock.calls.at(-1)![0];
+  expect(search({ tab: 'shadow-detections', campaignWatch: watch.id })).toEqual({
+    tab: 'shadow-detections',
+    campaignWatch: undefined,
+    detectionView: 'watching',
+  });
 });
 
 it.each([

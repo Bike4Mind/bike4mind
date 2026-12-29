@@ -38,14 +38,14 @@ import SmartToyIcon from '@mui/icons-material/SmartToyOutlined';
 import HandymanIcon from '@mui/icons-material/HandymanOutlined';
 import { useAdvancedAISettings } from '@client/app/components/Session/AdvancedAISettings';
 import { useLLM } from '@client/app/contexts/LLMContext';
-import { useSessions, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
+import { useSessions } from '@client/app/contexts/SessionsContext';
 import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import { isToolDenied } from '@client/app/utils/toolMapping';
 import { effectiveDisabledTools } from '@client/app/utils/effectiveDisabledTools';
 import { FC, useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
-import { useCreateNewSession, useUpdateSession } from '@client/app/hooks/data/sessions';
+import { useCreateNewSession } from '@client/app/hooks/data/sessions';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { MiscEvents } from '@bike4mind/common';
@@ -199,7 +199,8 @@ const UploadScopeOptions: FC<{
 
 interface IProps {
   onUploadFromComputer: () => void;
-  onAddFromGoogleDrive: (fabFile: IFabFileDocument) => void;
+  /** Attaches the file, showing its own error on failure. Resolves false when it was not attached. */
+  onAddFromGoogleDrive: (fabFile: IFabFileDocument) => Promise<boolean>;
   onAddFromFileBrowser: () => void;
   attachScopeMode: AttachScopeMode;
   onAttachScopeModeChange: (mode: AttachScopeMode) => void;
@@ -257,7 +258,6 @@ const AttachFileButton = ({
   const isSheet = isMobile || !hasRoomForSidePanel;
   const logEvent = useLogEvent();
   const createNewSession = useCreateNewSession();
-  const updateSession = useUpdateSession();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
@@ -269,7 +269,6 @@ const AttachFileButton = ({
     setWorkBenchAgents,
     currentSessionId,
   } = useSessions();
-  const { setWorkBenchFiles } = useWorkBenchActions();
 
   const isGoogleDriveConnected = !!currentUser?.googleDrive;
 
@@ -403,34 +402,11 @@ const AttachFileButton = ({
             void invalidateFabFileQueries(queryClient);
             void invalidateFabFileQueries(queryClient, fabFileKeys.own);
 
-            // Add to workbench files first (this makes files available to LLM)
-            setWorkBenchFiles(currentSessionId ?? '', prev => [...prev, fabFile]);
-
-            // Update session if we have one
-            if (currentSession) {
-              const updatedKnowledgeIds = [...(currentSession.knowledgeIds || []), fabFile.id];
-              const updatedSession = { ...currentSession, knowledgeIds: updatedKnowledgeIds };
-
-              // Update session on server
-              updateSession.mutate(updatedSession, {
-                onSuccess: () => {
-                  setCurrentSession(updatedSession);
-                  toast.success(`Added "${fabFile.fileName}" to your session`);
-                  setIsOpen(false);
-                },
-                onError: error => {
-                  console.error('Failed to update session:', error);
-                  toast.error('File uploaded but failed to add to session. Please try again.');
-                  setIsOpen(false);
-                },
-              });
-            } else {
-              toast.success(`Added "${fabFile.fileName}" to your workbench`);
-              setIsOpen(false);
+            const attached = await onAddFromGoogleDrive(fabFile).catch(() => false);
+            if (attached) {
+              toast.success(`Added "${fabFile.fileName}" to your ${currentSession ? 'session' : 'workbench'}`);
             }
-
-            // Call the callback (this updates UI components like workbench display)
-            onAddFromGoogleDrive(fabFile);
+            setIsOpen(false);
           } catch (error) {
             console.error('Error downloading file:', error);
             toast.error('Error downloading file. Please try again later.');

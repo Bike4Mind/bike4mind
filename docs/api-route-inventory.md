@@ -184,6 +184,8 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/feedback/[id]/reporter` | GET | jwt | - | GET: `support:read` or `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
 | `/api/admin/feedback/[id]/status` | PATCH | jwt | - | PATCH: `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
 | `/api/admin/feedback/routing` | GET, POST, DELETE | jwt | - | GET: `users:moderate`; POST: `users:moderate`; DELETE: `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
+| `/api/admin/file-repair` | GET | jwt | - | GET: `support:read` or `files:repair` or `settings:manage` | no | - | 1: `hooks/data/fileRepair.ts` |
+| `/api/admin/file-repair/retry-group` | POST | jwt | `admin:*` | POST: `files:repair` or `settings:manage` | no | - | 1: `hooks/data/fileRepair.ts` |
 | `/api/admin/gear-promotions` | GET, POST | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
 | `/api/admin/gear-promotions/[id]` | PATCH, DELETE | jwt | `admin:*` | PATCH: `settings:manage` or `email:manage`; DELETE: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
 | `/api/admin/gear-promotions/[id]/activate` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
@@ -620,7 +622,7 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/artifacts` | GET, POST | jwt+key | `admin:*`, `notebooks:read`, `notebooks:write` | - | no | - | 6: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactCreator.tsx`, `components/artifacts/ArtifactGallery.tsx` +3 more |
 | `/api/artifacts/[id]` | GET, PUT, DELETE | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 6: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactGallery.tsx`, `components/artifacts/library/useArtifactActions.tsx` +3 more |
-| `/api/artifacts/[id]/versions` | GET, POST | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 1: `hooks/data/artifacts.ts` |
+| `/api/artifacts/[id]/versions` | GET, POST | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 2: `hooks/data/artifacts.ts`, `hooks/data/orgArtifacts.ts` |
 | `/api/artifacts/[id]/versions/[version]` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 3: `components/Knowledge/PythonArtifactViewer.tsx`, `components/Knowledge/ReactArtifactViewer.tsx`, `hooks/data/artifacts.ts` |
 | `/api/artifacts/by-identifier` | GET | jwt | - | - | no | - | 1: `utils/artifactPersistence.ts` |
 | `/api/artifacts/search` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 0 |
@@ -909,7 +911,9 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/explore` | GET | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 | `/api/explore/audience` | POST | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
+| `/api/explore/my-pages` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 | `/api/explore/public` | GET | handler | - | - | no | - | 1: `hooks/data/explore.ts` |
+| `/api/explore/public-event` | POST | handler | - | - | no | - | 1: `utils/explorePublicBeacon.ts` |
 
 ### external-image
 
@@ -998,6 +1002,7 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/gears/claim` | POST | jwt | - | - | no | - | 1: `hooks/useGearsStatus.ts` |
 | `/api/gears/stamp` | POST | jwt+key | - | - | no | - | 1: `hooks/useGearCta.ts` |
+| `/api/gears/start` | POST | jwt | - | - | no | - | 1: `hooks/useGearCta.ts` |
 | `/api/gears/status` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 1: `hooks/useGearsStatus.ts` |
 
 ### generated-content
@@ -1153,6 +1158,15 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/lattice/models/[id]/rules` | POST | jwt+key | - | - | no | - | 1: `hooks/useLatticeApi.ts` |
 | `/api/lattice/models/[id]/values` | PUT | jwt+key | - | - | no | - | 1: `hooks/useLatticeApi.ts` |
 
+### live-documents
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/live-documents` | GET, POST | jwt | - | - | no | - | 0 |
+| `/api/live-documents/[id]` | GET, PATCH, DELETE | jwt | - | - | no | - | 0 |
+| `/api/live-documents/[id]/access` | GET, PUT | jwt | - | - | no | - | 0 |
+| `/api/live-documents/[id]/restore` | POST | jwt | - | - | no | - | 0 |
+
 ### logout
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
@@ -1296,6 +1310,24 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/ollama/models` | GET | jwt | - | - | no | - | 0 |
+
+### org-artifact-sandbox
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/org-artifact-sandbox` | GET | handler | - | - | no | - | 1: `components/artifacts/organization/OrgArtifactFrame.tsx` |
+
+### org-artifacts
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/org-artifacts` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/orgArtifacts.ts` |
+| `/api/org-artifacts/[id]` | GET, PUT, DELETE | jwt | - | - | no | - | 1: `hooks/data/orgArtifacts.ts` |
+| `/api/org-artifacts/[id]/access` | GET, PUT | jwt | - | - | no | - | 0 |
+| `/api/org-artifacts/[id]/restore` | POST | jwt | - | - | no | - | 0 |
+| `/api/org-artifacts/[id]/undo` | POST | jwt | - | - | no | - | 0 |
+| `/api/org-artifacts/[id]/versions` | DELETE | jwt | - | - | no | - | 0 |
+| `/api/org-artifacts/preview` | POST | jwt | - | - | no | - | 1: `hooks/data/orgArtifacts.ts` |
 
 ### organization-library
 
@@ -2009,6 +2041,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/v1/installed-apps` | GET, POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/installed-apps/[appId]` | DELETE | jwt | - | - | yes | - | 0 |
 | `/api/v1/installed-apps/[appId]/bundle` | GET | jwt | - | - | yes | - | 0 |
+| `/api/v1/installed-apps/availability` | GET | jwt | - | - | yes | - | 0 |
 | `/api/v1/mcp-confirmations/[id]` | GET, DELETE | jwt+key | `ai:chat`, `ai:generate`, `artifacts:publish`, `datalake:write`, `functions:author` | - | yes | - | 1: `hooks/data/mcpConfirmations.ts` |
 | `/api/v1/mcp-confirmations/[id]/approve` | POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/mcp-confirmations/[id]/deny` | POST | jwt | - | - | yes | - | 0 |

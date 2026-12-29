@@ -166,9 +166,12 @@ const DeepResearchConfigModal: React.FC<DeepResearchConfigModalProps> = ({ open,
                   min: 1,
                   max: 10,
                   step: 1,
+                  // Room for "10" plus the native spinner; a fixed box width lets the suffix squeeze it.
+                  sx: { minWidth: '5ch' },
+                  'data-testid': 'deep-research-max-depth-input',
                 },
               }}
-              sx={{ width: 100 }}
+              sx={{ width: 'auto' }}
               endDecorator={<Typography level="body-sm">cycles</Typography>}
             />
           </Box>

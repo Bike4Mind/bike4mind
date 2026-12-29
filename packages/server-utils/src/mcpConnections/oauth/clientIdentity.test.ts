@@ -217,6 +217,33 @@ describe('loadConnectionClient', () => {
     expect(client?.tokenEndpointAuthMethod).toBe('client_secret_post');
   });
 
+  describe('for a preset connection', () => {
+    const hubspot = {
+      presetId: 'hubspot',
+      auth: {
+        kind: 'oauth',
+        oauth: { clientMode: 'preregistered', tokenEndpointAuthMethod: 'client_secret_post', issuer: 'i' },
+      },
+    } as never;
+
+    it('uses the saved client with the auth method stored at sign-in', async () => {
+      h.settings = JSON.stringify({
+        asana: { clientId: 'fake-other-id', clientSecret: 'fake-other-secret' },
+        hubspot: { clientId: 'fake-client-id', clientSecret: 'fake-client-secret' },
+      });
+      expect(await loadConnectionClient(hubspot)).toEqual({
+        clientId: 'fake-client-id',
+        clientSecret: 'fake-client-secret',
+        tokenEndpointAuthMethod: 'client_secret_post',
+      });
+    });
+
+    it('is undefined once the saved client has been removed', async () => {
+      h.settings = JSON.stringify({ asana: { clientId: 'fake-other-id' } });
+      expect(await loadConnectionClient(hubspot)).toBeUndefined();
+    });
+  });
+
   it('loads a registered client by the id the connection stored, not by issuer', async () => {
     h.rows = [{ id: 'other', clientId: 'someone-elses', tokenEndpointAuthMethod: 'none' }];
     h.byId.mockResolvedValue({ id: 'reg-7', clientId: 'mine', tokenEndpointAuthMethod: 'none' });

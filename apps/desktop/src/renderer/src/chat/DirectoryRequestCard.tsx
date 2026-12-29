@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { WarningIcon } from './icons';
+import { useRequestFocus } from './requestFocus';
 
 function KeyHint({ children }: { children: string }) {
   return (
@@ -41,12 +42,7 @@ export function DirectoryRequestCard({
   const stray = useRef(false);
   const [answered, setAnswered] = useState(false);
 
-  useEffect(() => {
-    const focused = document.activeElement;
-    const typing =
-      (focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement) && focused.value.length > 0;
-    if (!typing) card.current?.focus();
-  }, []);
+  useRequestFocus(card);
 
   const answer = (add: boolean) => {
     if (answered) return;

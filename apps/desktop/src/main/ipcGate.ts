@@ -4,7 +4,7 @@ import type { IpcMain, IpcMainEvent, IpcMainInvokeEvent } from 'electron';
  * The one sender check for every main-process IPC handler: default deny.
  *
  * A handler runs only for a renderer this app created from its own bundle and marked with
- * trustRendererWindow (the main window, the developer log, the floating windows). Everything
+ * trustRendererWindow and granted the channel. Everything
  * else that can hold an `ipcRenderer` - an installed app's window, and any other renderer added
  * later - gets nothing, unless the channel is one listed in UNTRUSTED_CHANNELS and registered
  * with handleFromUntrustedRenderer, whose handler then decides who the caller is itself.
@@ -22,20 +22,22 @@ type SenderEvent = {
 /** Channels a non-first-party renderer may call. Each must authenticate the caller itself. */
 export const UNTRUSTED_CHANNELS = new Set<string>(['installedapp:bridge-request']);
 
-const trustedWebContents = new Set<number>();
+const trustedWebContents = new Map<number, ReadonlySet<string> | null>();
 
-/** Mark a first-party window's renderer as allowed to call main. Forgotten when it is destroyed. */
-export function trustRendererWindow(window: {
-  readonly webContents: { readonly id: number; once(event: 'destroyed', listener: () => void): unknown };
-}): void {
+/** Mark a first-party renderer as trusted, optionally limiting it to its dedicated bridge channels. */
+export function trustRendererWindow(
+  window: { readonly webContents: { readonly id: number; once(event: 'destroyed', listener: () => void): unknown } },
+  channels?: readonly string[]
+): void {
   const { id } = window.webContents;
-  trustedWebContents.add(id);
+  trustedWebContents.set(id, channels ? new Set(channels) : null);
   window.webContents.once('destroyed', () => trustedWebContents.delete(id));
 }
 
 /** Whether `event` comes from the main frame of a trusted renderer. Preloads run only there. */
-export function isTrustedSender(event: SenderEvent): boolean {
-  if (!trustedWebContents.has(event.sender.id)) return false;
+function isTrustedSender(event: SenderEvent, channel: string): boolean {
+  const channels = trustedWebContents.get(event.sender.id);
+  if (channels === undefined || (channels !== null && !channels.has(channel))) return false;
   return event.senderFrame !== null && event.senderFrame.parent === null;
 }
 
@@ -82,12 +84,12 @@ export function installIpcSenderGate(ipcMain: GatedIpcMain): void {
   const gateInvoke =
     (channel: string, listener: InvokeListener): InvokeListener =>
     (event, ...args) => {
-      if (!isTrustedSender(event)) throw new UntrustedSenderError(channel);
+      if (!isTrustedSender(event, channel)) throw new UntrustedSenderError(channel);
       return listener(event, ...args);
     };
   const gateEvent = (channel: string, listener: EventListener): EventListener => {
     const gated: EventListener = (event, ...args) => {
-      if (!isTrustedSender(event)) {
+      if (!isTrustedSender(event, channel)) {
         // A sendSync from a refused sender would otherwise block that renderer forever.
         event.returnValue = null;
         console.warn(new UntrustedSenderError(channel).message);

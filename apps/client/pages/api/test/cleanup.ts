@@ -8,6 +8,7 @@ import {
   Quest,
   Favorite,
   Inbox,
+  ActivityCounterFence,
   UserActivityCounter,
   Friendship,
   EmailPreferences,
@@ -219,9 +220,10 @@ const handler = baseApi({ auth: false }).delete(
 
     // Hard-delete across collections using the native driver to bypass the soft-delete plugin.
     // The native driver does NOT cast, so each filter must carry the value type the field stores:
-    // every user reference below is a String EXCEPT Tool.userId (ObjectId) and User._id, which are
-    // the only two that take `userIds`. Passing an ObjectId to a String field matches nothing, which
-    // silently orphans the row while still deleting the user - the bug this list exists to avoid.
+    // every user reference below is a String EXCEPT Tool.userId, ActivityCounterFence._id and User._id
+    // (ObjectIds), which are the only ones that take `userIds`. Passing an ObjectId to a String field
+    // matches nothing, which silently orphans the row while still deleting the user - the bug this
+    // list exists to avoid.
     await Promise.all([
       // Leaf collections (session-dependent)
       deleteFrom('quests', Quest.collection.deleteMany({ sessionId: { $in: sessionIdStrings } })),
@@ -234,6 +236,7 @@ const handler = baseApi({ auth: false }).delete(
           $or: [{ userId: { $in: userIdStrings } }, { receiverId: { $in: userIdStrings } }],
         })
       ),
+      deleteFrom('activityCounterFences', ActivityCounterFence.collection.deleteMany({ _id: { $in: userIds } })),
       deleteFrom('activityCounters', UserActivityCounter.collection.deleteMany({ userId: { $in: userIdStrings } })),
       deleteFrom(
         'friendships',

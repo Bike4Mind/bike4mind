@@ -28,7 +28,7 @@ export type InstallAppAdapters = InstalledAppCoreAdapters &
     db: { artifactContents: Pick<IArtifactContentRepository, 'findByArtifactVersion'> };
   };
 
-const ALREADY_INSTALLED = 'This artifact is already installed; revoke the existing install first';
+const ALREADY_INSTALLED = 'This artifact is already installed; uninstall the existing one first';
 
 /** Most live (active or disabled) installs one user may hold. */
 export const MAX_LIVE_INSTALLS_PER_USER = 100;
@@ -57,7 +57,13 @@ export async function install(
   request: InstallAppRequest,
   adapters: InstallAppAdapters
 ): Promise<InstalledApp> {
-  const { artifact_id: artifactId, artifact_version: version, grants } = InstallAppRequestSchema.parse(request);
+  const {
+    artifact_id: artifactId,
+    artifact_version: version,
+    grants,
+    name,
+    icon,
+  } = InstallAppRequestSchema.parse(request);
   const memberOrgIds = await adapters.organizations.findMembershipOrgIds(userId);
   const artifact = await findReadableArtifact(userId, artifactId, adapters);
   const content = artifact && (await adapters.db.artifactContents.findByArtifactVersion(artifact.id, version));
@@ -74,13 +80,18 @@ export async function install(
   // A soft cap: concurrent installs of different artifacts can each pass the count before inserting.
   // The install rate limit keeps the overshoot to a handful.
   if ((await adapters.db.installedApps.countLiveByOwner(userId)) >= MAX_LIVE_INSTALLS_PER_USER) {
-    throw new ConflictError(`You can have at most ${MAX_LIVE_INSTALLS_PER_USER} installed apps; revoke one first`);
+    throw new ConflictError(`You can have at most ${MAX_LIVE_INSTALLS_PER_USER} installed apps; uninstall one first`);
   }
   const kind = buildableKind(artifact.type);
   if (!kind) throw new UnprocessableEntityError(`A ${artifact.type} artifact cannot be installed as an app`);
 
   const source = { ownerId: userId, artifactId: artifact.id, artifactVersion: version };
-  const buildInput = { kind, source: content.content, title: artifact.title, description: artifact.description };
+  const buildInput = {
+    kind,
+    source: content.content,
+    title: name ?? artifact.title,
+    description: artifact.description,
+  };
   const bundle = await buildAppBundle(source, buildInput, adapters);
   let inserted: InstalledApp | null = null;
   try {
@@ -103,6 +114,7 @@ export async function install(
       ...(bundle.content.manifest.description === undefined
         ? {}
         : { description: bundle.content.manifest.description }),
+      ...(icon === undefined ? {} : { icon }),
       grants: consent.grants,
       declined: consent.declined,
       status: { state: 'active' },

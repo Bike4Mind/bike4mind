@@ -295,6 +295,19 @@ describe('ArtifactPage', () => {
     expect(h.get).not.toHaveBeenCalled();
   });
 
+  it('offers the owner sharing with an organization that has it turned on', async () => {
+    h.get.mockImplementation(async (url: string) => {
+      if (url.startsWith('/api/org-artifacts'))
+        return { data: { items: [], hasMore: false, organizations: [{ id: 'org-1', name: 'Acme' }] } };
+      return { data: { artifacts: [], total: 0 } };
+    });
+    h.artifactResult = loaded({});
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('artifact-page-menu'));
+    expect(await screen.findByTestId('artifact-menu-share-with-organization')).toBeInTheDocument();
+  });
+
   it('names the notebook to a shared reader when the server sends it, and nothing when it does not', () => {
     const shared = loaded({ sessionId: 'session-1' });
     h.artifactResult = {

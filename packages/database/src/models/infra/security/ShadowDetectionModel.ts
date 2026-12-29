@@ -182,6 +182,7 @@ const ACCOUNT_LINK_DETECTORS: ShadowDetector[] = [
 
 /** Under the sidebar badge's own build timeout (packages/server-utils/src/admin/actionCounts.ts). */
 const STILL_ACTIVE_MAX_TIME_MS = 5_000;
+const MULTI_ACCOUNT_CASES_MAX_TIME_MS = 5_000;
 
 // Matches the automation grader time budget (apps/workers/src/security/shadowDetectionAutoGrade.ts).
 const FLAGGED_BY_OTHERS_MAX_TIME_MS = 20_000;
@@ -693,6 +694,41 @@ class ShadowDetectionRepository {
     }));
   }
 
+  /**
+   * Detections recorded since `since` that name two or more accounts, at least one of them in `userIds`,
+   * newest first: the cases a smaller detection about those accounts may be part of. One read however
+   * many accounts are asked about. A detection graded legitimate is left out, since an admin cleared it.
+   */
+  async findMultiAccountCases(
+    userIds: readonly string[],
+    query: { since: Date; limit: number }
+  ): Promise<
+    (Pick<ShadowDetectionItem, 'id' | 'userIds' | 'detectedAt'> & Partial<Pick<AccountCampaignGroup, 'links'>>)[]
+  > {
+    if (userIds.length === 0) return [];
+    const docs = await ShadowDetectionModel.find({
+      userIds: { $in: [...userIds] },
+      'userIds.1': { $exists: true },
+      detectedAt: { $gte: query.since },
+      verdict: { $nin: ['legitimate_human', 'legitimate_automation'] },
+    })
+      .select('userIds detectedAt group.links')
+      .sort({ detectedAt: -1, _id: -1 })
+      .limit(query.limit)
+      .maxTimeMS(MULTI_ACCOUNT_CASES_MAX_TIME_MS)
+      .lean<
+        (Pick<LeanShadowDetection, '_id' | 'userIds' | 'detectedAt'> & {
+          group?: Pick<AccountCampaignGroup, 'links'> | null;
+        })[]
+      >();
+    return docs.map(doc => ({
+      id: doc._id.toString(),
+      userIds: doc.userIds,
+      detectedAt: doc.detectedAt,
+      links: doc.group?.links,
+    }));
+  }
+
   /** Newest first; `truncated` is true when more than `limit` records match. */
   async list(query: {
     detector?: ShadowDetector;
@@ -806,6 +842,16 @@ class ShadowDetectionRepository {
       .filter(doc => detectionDirectAccounts(doc).some(userId => active.has(userId)))
       .slice(0, limit)
       .map(toItem);
+  }
+
+  /** The named accounts whose accountStatus is suspended. */
+  async findSuspended(userIds: string[]): Promise<Set<string>> {
+    const ids = [...new Set(userIds)].filter(id => Types.ObjectId.isValid(id));
+    if (ids.length === 0) return new Set();
+    const users = await User.find({ _id: { $in: ids }, isBanned: true, deletedAt: null }, { _id: 1 }).lean<
+      { _id: Types.ObjectId }[]
+    >();
+    return new Set(users.map(user => user._id.toString()));
   }
 
   /** The named accounts that are neither suspended nor deleted (accountStatus), split by "Keep active". */
@@ -1368,6 +1414,7 @@ class ShadowDetectionRepository {
         detector: _id.detector,
         policyVersion: _id.policyVersion,
         recorded: 0,
+        unreviewed: 0,
         noAction: 0,
         confirmedAbuse: 0,
         legitimateHuman: 0,
@@ -1376,6 +1423,7 @@ class ShadowDetectionRepository {
         automated: 0,
       };
       row.recorded += count;
+      if (!_id.verdict) row.unreviewed += count;
       if (_id.noAction) row.noAction += count;
       else if (_id.automated) row.automated += count;
       else if (_id.verdict) row[VERDICT_COUNT_FIELDS[_id.verdict]] += count;

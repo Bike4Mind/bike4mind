@@ -5,6 +5,7 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { GEAR_PRESENTATION } from '@client/lib/gears/presentation';
 import { evaluateGears, type GearKey, type GearKind, type GearPendingReason } from '@server/services/gears/catalog';
 import { promotionsByGear } from '@server/services/gears/promotions';
+import { reportNewUnlocks } from '@server/services/gears/unlocks';
 import { GEAR_PROMOTION_KEY_PATTERN, type GearPromotionView } from '@client/lib/gears/promotion';
 
 /**
@@ -13,9 +14,10 @@ import { GEAR_PROMOTION_KEY_PATTERN, type GearPromotionView } from '@client/lib/
  * Two kinds of gear: destination (a feature with a sidenav row of its own) and
  * skill (something done inside other features). Both pay a one-time reward.
  *
- * This endpoint only reads. The reward is paid by POST /api/gears/claim when
+ * This endpoint never pays. The reward is paid by POST /api/gears/claim when
  * the user asks for it, so the status can be polled from anywhere in the app
- * without moving anyone's balance.
+ * without moving anyone's balance. Its one write records a gear first seen
+ * unlocked, for analytics (server/services/gears/unlocks.ts).
  *
  * The catalog and the unlock checks live in server/services/gears/catalog.ts.
  *
@@ -65,10 +67,11 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.ME_READ, ApiKeyScope.ADMI
     }
 
     const query = QuerySchema.safeParse(req.query);
-    const [{ evaluations, overrides, minAccountAgeDays }, promotions] = await Promise.all([
+    const [{ evaluations, overrides, minAccountAgeDays, stamps }, promotions] = await Promise.all([
       evaluateGears(String(userId)),
       promotionsByGear(String(userId), query.success ? query.data.gear : undefined),
     ]);
+    await reportNewUnlocks(req, String(userId), evaluations, stamps);
     const gears: GearStatus[] = evaluations.map(evaluation => {
       const { def, unlocked, credits, rewardEligible, alreadyRewarded, rewardQueued, pendingReason } = evaluation;
       const o = overrides.get(def.key);

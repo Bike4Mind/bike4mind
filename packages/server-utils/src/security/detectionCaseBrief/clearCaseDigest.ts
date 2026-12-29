@@ -1,16 +1,18 @@
 import {
   adminShadowDetectionsPath,
   confirmedStillActiveText,
+  isPartOfLargerCase,
   type DetectionCaseAccount,
   type DetectionCaseConclusion,
 } from '@bike4mind/common';
-import { isLikelyAbuse, type UnreviewedCase } from './unreviewedCaseBriefs';
+import { isCaseToReview, type UnreviewedCase } from './unreviewedCaseBriefs';
 
 /**
  * The daily Slack digest of clear detection cases (apps/workers/src/cron/detectionClearCaseDigest.ts):
- * one line per ungraded likely_abuse case with its brief headline, its masked emails and a link to the
+ * one line per ungraded likely_abuse case (isCaseToReview) with its brief headline, its masked emails and a link to the
  * Detections page, then counts only for the accounts still active in confirmed cases, for the accounts on
- * unreviewed detections still being charged credits, and for the rest.
+ * unreviewed detections still being charged credits, and for the rest, which includes detections that are
+ * only part of a larger case.
  * The only per-account field it carries is the masked email; a headline may name an email domain, which
  * the masked email already shows.
  */
@@ -23,10 +25,12 @@ export type ClearCaseDigestInput = {
   accounts: ReadonlyMap<string, DetectionCaseAccount>;
   /** True when the window held more ungraded detections than were read. */
   truncated: boolean;
+  /** True when larger cases could not be read, so a detection counted as needing review may be part of one. */
+  largerCasesReadFailed: boolean;
   windowHours: number;
   /** Accounts still active in confirmed abuse cases, whenever those were detected; not bound to the window. */
   stillActiveCount: number;
-  /** Accounts on unreviewed detections charged credits since detection within the window, and those credits. */
+  /** Unsuspended accounts on unreviewed detections whose own usage was charged since detection within the window, whoever paid. */
   spendingNow: { accounts: number; credits: number; truncated: boolean };
   /** Absolute app URL for a path, or null when the app URL is unknown (lines then carry no link). */
   toAppUrl: (path: string) => string | null;
@@ -60,22 +64,26 @@ const OTHER_CONCLUSION_TEXT: Record<Exclude<DetectionCaseConclusion, 'likely_abu
   likely_legitimate: 'look legitimate',
 };
 
-function restSummary(cases: readonly UnreviewedCase[]): string | null {
+function restSummary({ cases, largerCasesReadFailed }: ClearCaseDigestInput): string | null {
   const parts = (Object.keys(OTHER_CONCLUSION_TEXT) as Array<keyof typeof OTHER_CONCLUSION_TEXT>).flatMap(
     conclusion => {
       const count = cases.filter(entry => entry.brief.conclusion === conclusion).length;
       return count > 0 ? [`${count} ${OTHER_CONCLUSION_TEXT[conclusion]}`] : [];
     }
   );
-  return parts.length > 0 ? `Other ungraded detections: ${parts.join(', ')}.` : null;
+  const inherited = cases.filter(entry => isPartOfLargerCase(entry.brief)).length;
+  if (inherited > 0) parts.push(`${inherited} part of a larger case`);
+  if (parts.length === 0) return null;
+  const caveat = largerCasesReadFailed ? ' Larger cases could not be checked, so some may be part of one.' : '';
+  return `Other ungraded detections: ${parts.join(', ')}.${caveat}`;
 }
 
 /**
- * The digest text, or null when no ungraded case concludes likely_abuse, no confirmed case has an active
- * account and no account on an unreviewed detection was charged since detection.
+ * The digest text, or null when no ungraded case is one to review, no confirmed case has an active
+ * account and no unsuspended account on an unreviewed detection was charged since detection.
  */
 export function buildClearCaseDigest(input: ClearCaseDigestInput): string | null {
-  const clear = input.cases.filter(isLikelyAbuse);
+  const clear = input.cases.filter(isCaseToReview);
   if (clear.length === 0 && input.stillActiveCount === 0 && input.spendingNow.accounts === 0) return null;
 
   const pageUrl = input.toAppUrl(adminShadowDetectionsPath());
@@ -99,7 +107,7 @@ export function buildClearCaseDigest(input: ClearCaseDigestInput): string | null
     stillActive && (pageUrl ? `<${pageUrl}|${stillActive}>` : stillActive),
     spending,
     spendingNow.truncated ? 'Spending totals cover the newest unreviewed detections only.' : null,
-    restSummary(input.cases.filter(entry => !isLikelyAbuse(entry))),
+    restSummary(input),
     input.truncated ? 'More detections were recorded than one digest reads; the page has the rest.' : null,
     pageUrl ? `<${pageUrl}|Open Detections>` : null,
   ].filter((line): line is string => line !== null);

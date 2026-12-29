@@ -1,4 +1,10 @@
-import { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
+import {
+  AxiosError,
+  CanceledError,
+  type AxiosAdapter,
+  type AxiosResponse,
+  type InternalAxiosRequestConfig,
+} from 'axios';
 import { describe, expect, it, vi } from 'vitest';
 import { Readable } from 'node:stream';
 import {
@@ -496,5 +502,114 @@ describe('AuthenticatedApiClient streamed 401 bodies', () => {
 
     expect(refreshToken).not.toHaveBeenCalled();
     expect(err.response?.data).toBe('{"errorCode":"provider_rejected"}');
+  });
+});
+
+describe('onRequestFailed', () => {
+  const failing =
+    (...outcomes: Array<number | Error>): AxiosAdapter =>
+    async config => {
+      const outcome = outcomes.length > 1 ? outcomes.shift()! : outcomes[0];
+      if (outcome === 200) {
+        return { data: {}, status: 200, statusText: 'OK', headers: {}, config } as AxiosResponse;
+      }
+      if (typeof outcome !== 'number') throw outcome;
+      const error = httpError(outcome, config);
+      error.response!.headers = { 'x-request-id': 'req-9' };
+      throw error;
+    };
+
+  function hooked(adapter: AxiosAdapter, options: Partial<AuthenticatedApiClientOptions> = {}) {
+    const onRequestFailed = vi.fn();
+    const client = new AuthenticatedApiClient({
+      baseUrl: 'https://b4m.example.com',
+      tokenStore: memoryStore(tokens()).store,
+      oauthClient: { refreshToken: vi.fn(async () => grant(1)) },
+      logger: silentLogger,
+      reauthMessages: MESSAGES,
+      onRequestFailed,
+      ...options,
+    });
+    client.getAxiosInstance().defaults.adapter = adapter;
+    return { client, onRequestFailed };
+  }
+
+  it('reports method, url without its query, status and request id, and nothing else', async () => {
+    const { client, onRequestFailed } = hooked(failing(502));
+    await expect(client.post('/api/things?q=secret#frag', { body: 'secret' })).rejects.toThrow('HTTP 502');
+    expect(onRequestFailed.mock.calls).toEqual([
+      [{ method: 'POST', url: '/api/things', status: 502, requestId: 'req-9' }],
+    ]);
+  });
+
+  it('reports a network failure without a status', async () => {
+    const { client, onRequestFailed } = hooked(async config => {
+      throw new AxiosError('Network Error', 'ERR_NETWORK', config);
+    });
+    await expect(client.get('/api/things')).rejects.toThrow('Network Error');
+    expect(onRequestFailed.mock.calls).toEqual([[{ method: 'GET', url: '/api/things' }]]);
+  });
+
+  it('stays quiet when a 401 succeeds after the refresh', async () => {
+    const { client, onRequestFailed } = hooked(failing(401, 200));
+    await client.get('/api/things');
+    expect(onRequestFailed).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the retry fails differently', [401, 500], 500],
+    ['the retry is still refused', [401, 401], 401],
+  ])('reports once when %s', async (_label, outcomes, status) => {
+    const { client, onRequestFailed } = hooked(failing(...outcomes));
+    await expect(client.get('/api/things')).rejects.toThrow();
+    expect(onRequestFailed).toHaveBeenCalledTimes(1);
+    expect(onRequestFailed).toHaveBeenCalledWith(expect.objectContaining({ status }));
+  });
+
+  it('reports each of several requests that fail on one shared refresh', async () => {
+    const { client, onRequestFailed } = hooked(failing(401), {
+      oauthClient: { refreshToken: vi.fn().mockRejectedValue(httpError(400)) },
+    });
+    await Promise.allSettled([client.get('/api/a'), client.get('/api/b')]);
+    expect(onRequestFailed.mock.calls.map(([failure]) => failure.url).sort()).toEqual(['/api/a', '/api/b']);
+  });
+
+  it('stays quiet for a request the caller cancelled', async () => {
+    const abort = new AbortController();
+    const { client, onRequestFailed } = hooked(async () => {
+      abort.abort();
+      throw new CanceledError();
+    });
+    await expect(client.get('/api/things', { signal: abort.signal })).rejects.toThrow('canceled');
+    abort.abort();
+    await expect(client.get('/api/things', { signal: abort.signal })).rejects.toThrow('canceled');
+    expect(onRequestFailed).not.toHaveBeenCalled();
+  });
+
+  it('keeps the original rejection when the hook throws', async () => {
+    const { client } = hooked(failing(500), {
+      onRequestFailed: () => {
+        throw new Error('hook broke');
+      },
+    });
+    await expect(client.get('/api/things')).rejects.toThrow('HTTP 500');
+  });
+
+  it('fires once from a session-bound client, and not once the session has changed', async () => {
+    let current = true;
+    const { client, onRequestFailed } = hooked(failing(500));
+    const bound = client.withSessionGuard(() => current);
+    bound.getAxiosInstance().defaults.adapter = failing(500);
+    await expect(bound.get('/api/things')).rejects.toThrow('HTTP 500');
+    expect(onRequestFailed).toHaveBeenCalledTimes(1);
+    current = false;
+    await expect(bound.get('/api/things')).rejects.toThrow('account or environment changed');
+    expect(onRequestFailed).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports with API key auth too', async () => {
+    const { client, onRequestFailed } = hooked(failing(401), { apiKey: 'key' });
+    await expect(client.get('/api/things')).rejects.toThrow('HTTP 401');
+    expect(onRequestFailed).toHaveBeenCalledTimes(1);
   });
 });

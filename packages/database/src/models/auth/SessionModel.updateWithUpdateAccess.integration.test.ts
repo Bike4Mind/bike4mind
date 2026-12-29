@@ -185,3 +185,38 @@ describe('SessionRepository.addKnowledgeIdsWithUpdateAccess', () => {
     ).toBeNull();
   });
 });
+
+describe('SessionRepository.removeKnowledgeIdsWithUpdateAccess', () => {
+  const knowledgeOf = async (id: string) =>
+    (await Session.collection.findOne({ _id: new mongoose.Types.ObjectId(id) }))?.knowledgeIds;
+
+  it('removes only the named ids and writes the other fields', async () => {
+    const id = await seed({ knowledgeIds: ['a', 'b'] });
+    const updated = await sessionRepository.removeKnowledgeIdsWithUpdateAccess(OWNER, { id, name: 'Renamed' }, ['b']);
+
+    expect(updated?.name).toBe('Renamed');
+    expect(updated?.knowledgeIds).toEqual(['a']);
+    expect(await knowledgeOf(id)).toEqual(['a']);
+  });
+
+  it.each([
+    ['add a, add b, remove old', ['a', 'b', 'old']],
+    ['add b, remove old, add a', ['b', 'old', 'a']],
+    ['remove old, add b, add a', ['old', 'b', 'a']],
+  ])('persists the same attachments when overlapping writes land as: %s', async (_label, order) => {
+    const id = await seed({ knowledgeIds: ['old'] });
+    for (const fileId of order) {
+      if (fileId === 'old') await sessionRepository.removeKnowledgeIdsWithUpdateAccess(OWNER, { id }, ['old']);
+      else await sessionRepository.addKnowledgeIdsWithUpdateAccess(OWNER, { id }, [fileId]);
+    }
+    expect([...(await knowledgeOf(id))].sort()).toEqual(['a', 'b']);
+  });
+
+  it('returns null and removes nothing once the sharee entry is removed', async () => {
+    const id = await seed({ knowledgeIds: ['a'] });
+    await Session.updateOne({ _id: id }, { $set: { users: [] } });
+
+    expect(await sessionRepository.removeKnowledgeIdsWithUpdateAccess(SHAREE, { id }, ['a'])).toBeNull();
+    expect(await knowledgeOf(id)).toEqual(['a']);
+  });
+});

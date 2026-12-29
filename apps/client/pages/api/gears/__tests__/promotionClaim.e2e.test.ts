@@ -31,6 +31,8 @@ vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEO
 
 type Handler = (req: unknown, res: unknown) => Promise<unknown>;
 const mockRefs = vi.hoisted(() => ({ postHandler: null as null | Handler }));
+const mockEmitGearCompleted = vi.hoisted(() => vi.fn());
+vi.mock('@server/analytics/gearEvents', () => ({ emitGearCompleted: mockEmitGearCompleted }));
 
 vi.mock('@server/middlewares/baseApi', () => {
   const chain = {
@@ -74,6 +76,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  mockEmitGearCompleted.mockReset();
   await mongoose.connection.dropDatabase();
 });
 
@@ -172,6 +175,8 @@ const claim = async (userId: string, body: Record<string, unknown> = { key: 'voi
   return { status: res._getStatusCode(), body: res._getJSONData() };
 };
 
+/** What each claim since the last reset reported as completed. */
+const completions = () => mockEmitGearCompleted.mock.calls.map(([, completion]) => completion);
 const balanceOf = async (userId: string) => (await User.findById(userId).lean())?.currentCredits;
 const granted = async (key = 'voice-dec18') => (await GearPromotion.findOne({ key }).lean())?.granted.credits;
 const bonusRows = (userId: string) =>
@@ -189,11 +194,15 @@ describe('POST /api/gears/claim with a promotion', () => {
     expect(await balanceOf(user.id)).toBe(500);
     expect(await bonusRows(user.id)).toBe(1);
     expect(await granted()).toBe(250);
+    expect(completions()).toEqual([
+      { key: 'voice', kind: 'skill', credits: 500, queued: false, promotion: 'voice-dec18' },
+    ]);
 
     expect(await claim(user.id)).toEqual({
       status: 200,
       body: { key: 'voice', promotion: 'voice-dec18', alreadyClaimed: true, promotionState: 'claimed' },
     });
+    expect(completions()).toHaveLength(1);
     expect(await balanceOf(user.id)).toBe(500);
     expect(await granted()).toBe(250);
   });
@@ -211,6 +220,27 @@ describe('POST /api/gears/claim with a promotion', () => {
     expect(await balanceOf(user.id)).toBe(250);
     expect(await bonusRows(user.id)).toBe(0);
     expect(await granted()).toBe(0);
+    // The gear alone was completed, so the event does not name the bonus.
+    expect(completions()).toEqual([{ key: 'voice', kind: 'skill', credits: 250, queued: false }]);
+  });
+
+  it('answers only the refusal when another claim pays the gear before the bonus-refused retry', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    vi.spyOn(gearPromotionRepository, 'reserve').mockResolvedValueOnce(false);
+    // The second transaction is the gear-alone retry; a gear-only claim lands just before it.
+    const transaction = mongoose.connection.transaction.bind(mongoose.connection);
+    vi.spyOn(mongoose.connection, 'transaction')
+      .mockImplementationOnce(transaction)
+      .mockImplementationOnce(async (...args) => {
+        await claim(user.id, { key: 'voice' });
+        return transaction(...args);
+      });
+
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'pool_exhausted' } });
+    expect(await balanceOf(user.id)).toBe(250);
+    // Only the claim that paid reports the completion.
+    expect(completions()).toEqual([{ key: 'voice', kind: 'skill', credits: 250 }]);
   });
 
   it('pays only the bonus when the gear was claimed before', async () => {
@@ -243,6 +273,7 @@ describe('POST /api/gears/claim with a promotion', () => {
       granted: { credits: 0, claims: 0 },
     });
     expect(await GearPromotionEarning.countDocuments({ userId: user.id })).toBe(0);
+    expect(completions()).toEqual([{ key: 'voice', kind: 'skill', credits: 0, queued: false }]);
 
     // Room again (spent below the cap): the same bonus pays in full.
     await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP - 1_000 } });
@@ -591,6 +622,7 @@ describe('POST /api/gears/claim with a promotion', () => {
     });
     expect(await balanceOf(user.id)).toBe(0);
     expect(await granted()).toBe(250);
+    expect(completions()).toEqual([{ key: 'voice', kind: 'skill', queued: true, promotion: 'voice-dec18' }]);
     expect(await claim(user.id)).toEqual({
       status: 202,
       body: { key: 'voice', promotion: 'voice-dec18', queued: true, promotionState: 'queued' },

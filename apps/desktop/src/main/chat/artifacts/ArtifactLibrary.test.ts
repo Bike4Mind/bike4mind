@@ -711,6 +711,16 @@ describe('ArtifactLibrary', () => {
       });
     });
 
+    it('takes the version from the returned content when the artifact metadata differs', async () => {
+      get.mockResolvedValue({
+        data: { artifact: row({ version: 2 }), content: { content: '<p>Version 3</p>', version: 3 } },
+      });
+
+      expect(await library.read('a')).toEqual({
+        artifact: { id: 'a', type: 'html', title: 'Hello Page', content: '<p>Version 3</p>', version: 3 },
+      });
+    });
+
     it('escapes the id into the path', async () => {
       get.mockResolvedValue({ data: {} });
 

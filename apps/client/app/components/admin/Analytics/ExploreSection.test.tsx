@@ -21,6 +21,17 @@ import { ExploreSection, ExploreWeekTooltip } from './ExploreSection';
 const theme = extendTheme({ ...getThemeConfig() });
 const Wrapper = ({ children }: { children: ReactNode }) => <CssVarsProvider theme={theme}>{children}</CssVarsProvider>;
 
+const signedOut = (patch: Partial<ExploreUsage['signedOut']> = {}): ExploreUsage['signedOut'] => ({
+  open: false,
+  hasTotals: false,
+  recordingStarted: null,
+  reachesBeforeRecording: false,
+  visits: { value: null, previous: null },
+  pageOpens: { value: null, previous: null },
+  signUpClicks: { value: null, previous: null },
+  ...patch,
+});
+
 const usage = (patch: Partial<ExploreUsage> = {}, signedIn: Partial<ExploreUsage['signedIn']> = {}): ExploreUsage => ({
   accounts: 'external',
   recordingStarted: '2027-01-04',
@@ -41,6 +52,7 @@ const usage = (patch: Partial<ExploreUsage> = {}, signedIn: Partial<ExploreUsage
     emptySearches: { value: 12, previous: 18 },
     ...signedIn,
   },
+  signedOut: signedOut(),
   ...patch,
 });
 
@@ -129,6 +141,45 @@ describe('ExploreSection', () => {
       '-',
       '-',
     ]);
+  });
+
+  it('shows the signed-out totals once visitors may browse, with the day counting started', () => {
+    renderSection({
+      data: usage({
+        signedOut: signedOut({
+          open: true,
+          hasTotals: true,
+          recordingStarted: '2027-03-10',
+          reachesBeforeRecording: true,
+          visits: { value: 412, previous: null },
+          pageOpens: { value: 167, previous: null },
+          signUpClicks: { value: 0, previous: null },
+        }),
+      }),
+    });
+    expect(cellsOf('analytics-explore-signed-out-table')).toEqual([
+      ['Measure', 'This period', 'Previous', 'Change'],
+      ['Visits', '412', '-', '-'],
+      ['Page opens', '167', '-', '-'],
+      ['Sign up clicks', '0', '-', '-'],
+    ]);
+    expect(screen.getByTestId('analytics-explore-signed-out-note')).toHaveTextContent(
+      'Visits, not people: signed-out visitors are counted but never identified. The Accounts filter does not apply here.'
+    );
+    expect(screen.getByTestId('analytics-explore-signed-out-recording-started')).toHaveTextContent(
+      'Recording started Mar 10, 2027. Earlier days are not counted.'
+    );
+    expect(screen.queryByTestId('analytics-explore-recording-started')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('analytics-explore-signed-out-off')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['open with nothing counted yet', { open: true }],
+    ['closed again after counting', { hasTotals: true }],
+  ])('shows the signed-out table while public Explore is %s', (_state, patch) => {
+    renderSection({ data: usage({ signedOut: signedOut(patch) }) });
+    expect(cellsOf('analytics-explore-signed-out-table')).toContainEqual(['Visits', '-', '-', '-']);
+    expect(screen.queryByTestId('analytics-explore-signed-out-off')).not.toBeInTheDocument();
   });
 
   it('does not ask for more weeks when the full weeks had no visitors', () => {

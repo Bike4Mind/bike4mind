@@ -8,9 +8,19 @@ import { EXPLORE_CLIENT_EVENT_METADATA, ExploreEvents, isExploreClientEvent } fr
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { ExploreSearch } from './exploreSearch';
 
-const h = vi.hoisted(() => ({ useExplorePages: vi.fn(), logEvent: vi.fn() }));
+const h = vi.hoisted(() => ({
+  useExplorePages: vi.fn(),
+  logEvent: vi.fn(),
+  countEvent: vi.fn(),
+  countVisit: vi.fn(),
+}));
+vi.mock('@client/app/utils/explorePublicBeacon', () => ({
+  countExplorePublicEvent: h.countEvent,
+  countExplorePublicVisit: h.countVisit,
+}));
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: h.logEvent }) }));
 vi.mock('@client/app/hooks/data/explore', () => ({
+  useAddablePagesCount: () => 0,
   EXPLORE_SHELF_SIZE: 4,
   EXPLORE_STAGE_SIZE: 4,
   useExplorePages: h.useExplorePages,
@@ -31,7 +41,7 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 import { ExplorePage } from './ExplorePage';
-import { ExploreVisitorProvider } from './exploreVisitor';
+import { ExploreSignUpButton, ExploreVisitorProvider } from './exploreVisitor';
 import { NEW_VISIT_AFTER_MS } from './useExploreTracking';
 
 const theme = extendTheme({ ...getThemeConfig() });
@@ -174,15 +184,37 @@ describe('Explore usage tracking', () => {
     expect(logged(ExploreEvents.EXPLORE_SEARCHED)).toHaveLength(2);
   });
 
-  it('sends nothing for a signed-out visitor', () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
+  it('counts a signed-out visit and page opens, and logs no event', () => {
     mockResults([item('a')]);
     render(<ExploreVisitorProvider>{page({ tab: 'new', q: 'plans' })}</ExploreVisitorProvider>);
+    expect(h.countVisit).toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('explore-card'));
+    expect(h.countEvent).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('explore-quicklook-open-btn'));
+    expect(h.countEvent.mock.calls).toEqual([['page_open']]);
+    expect(h.logEvent).not.toHaveBeenCalled();
+  });
+
+  it('counts a signed-out Sign up click, in this tab or a new one', () => {
+    render(
+      <CssVarsProvider theme={theme}>
+        <ExploreVisitorProvider>
+          <ExploreSignUpButton testId="sign-up" />
+        </ExploreVisitorProvider>
+      </CssVarsProvider>
+    );
+    const button = screen.getByTestId('sign-up');
+    fireEvent.click(button);
+    fireEvent(button, new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+    expect(h.countEvent.mock.calls).toEqual([['signup_click'], ['signup_click']]);
+  });
+
+  it('counts nothing as signed out for a signed-in viewer', () => {
+    mockResults([item('a')]);
+    render(page({ tab: 'new' }));
     fireEvent.click(screen.getByTestId('explore-card'));
     fireEvent.click(screen.getByTestId('explore-quicklook-open-btn'));
-    setVisibility('hidden');
-    vi.setSystemTime(Date.now() + NEW_VISIT_AFTER_MS);
-    setVisibility('visible');
-    expect(h.logEvent).not.toHaveBeenCalled();
+    expect(h.countVisit).not.toHaveBeenCalled();
+    expect(h.countEvent).not.toHaveBeenCalled();
   });
 });

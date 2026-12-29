@@ -563,12 +563,38 @@ export function useToggleFavoriteSession(sessionId: string) {
  */
 export type UpdateSessionInput = SessionUpdatePayload & { id: string; propagateToProjects?: boolean };
 
+const attachmentWrites = new Map<string, { inFlight: number; overlapped: boolean }>();
+
+/**
+ * Overlapping attachment writes can answer out of order, and the last answer is what stays cached, so
+ * the last of them to settle resolves with a fresh read instead of its own possibly older snapshot.
+ */
+async function writeSession(session: UpdateSessionInput): Promise<ISessionDocument> {
+  if (!session.knowledgeIdsMode) return updateSessionToServer(session);
+
+  const writes = attachmentWrites.get(session.id) ?? { inFlight: 0, overlapped: false };
+  attachmentWrites.set(session.id, writes);
+  writes.inFlight += 1;
+  if (writes.inFlight > 1) writes.overlapped = true;
+
+  let result: ISessionDocument;
+  try {
+    result = await updateSessionToServer(session);
+  } finally {
+    writes.inFlight -= 1;
+    if (writes.inFlight === 0) attachmentWrites.delete(session.id);
+  }
+  if (writes.inFlight > 0 || !writes.overlapped) return result;
+  // The write itself succeeded, so a failed re-read must not report it as failed.
+  return getSessionByIdFromServer(session.id).catch(() => result);
+}
+
 export function useUpdateSession(callback?: { onSuccess?: (session: ISessionDocument) => void }) {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (session: UpdateSessionInput) => {
-      const result = (await updateSessionToServer(session)) as ISessionDocument;
+      const result = await writeSession(session);
 
       updateSessionsQueryData(queryClient, 'write', result);
       return result;

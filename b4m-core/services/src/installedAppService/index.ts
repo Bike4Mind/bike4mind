@@ -1,5 +1,6 @@
 export { install, findReadableArtifact, MAX_LIVE_INSTALLS_PER_USER } from './install';
 export type { InstallAppAdapters } from './install';
+export { availability } from './availability';
 export { list } from './list';
 export type { InstalledAppListPage, ListInstalledAppsAdapters } from './list';
 export { revoke, KEPT_REVOKED_INSTALLS_PER_USER } from './revoke';

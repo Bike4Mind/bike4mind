@@ -80,6 +80,7 @@ export const EXCLUSION_REASON_TEXT: Record<DetectionCaseExclusionReason, string>
   no_own_evidence: 'On the shared device, but no farming marker of its own and its grant is not drained',
   not_on_throwaway_domain: 'Not on the throwaway domain; in this case by another link only',
   throwaway_domain_only: 'On a throwaway domain, but its accounts have nothing else in common',
+  not_in_qualifying_group: 'In this case, but not among the accounts this conclusion rests on',
 };
 
 const PREFILL_REASON_COUNT = 3;

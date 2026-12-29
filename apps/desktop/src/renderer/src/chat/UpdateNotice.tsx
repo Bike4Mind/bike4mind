@@ -6,6 +6,7 @@ import Sheet from '@mui/joy/Sheet';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { updateNoticeVersion, type UpdateState } from '@shared/update';
+import { ReportThisButton } from '../feedback/ReportThisButton';
 import { CloseIcon } from './icons';
 import { UpdateRestartConfirm } from './UpdateSettings';
 import type { AppUpdateController } from './useAppUpdate';
@@ -114,6 +115,8 @@ export function UpdateNotice({ state, onOpenRelease, onDismiss, actions, contain
   );
 }
 
+const DOWNLOAD_FAILED = 'The download did not finish.';
+
 function NoticeActions({ state, actions }: { state: UpdateState; actions: UpdateNoticeActions }) {
   if (state.status === 'downloading') {
     return (
@@ -161,9 +164,12 @@ function NoticeActions({ state, actions }: { state: UpdateState; actions: Update
   return (
     <>
       {actions.downloadFailed && (
-        <Typography level="body-xs" color="danger" data-testid="update-notice-error-text">
-          The download did not finish.
-        </Typography>
+        <Stack direction="row" spacing={1} useFlexGap alignItems="center" justifyContent="space-between">
+          <Typography level="body-xs" color="danger" data-testid="update-notice-error-text">
+            {DOWNLOAD_FAILED}
+          </Typography>
+          <ReportThisButton message={DOWNLOAD_FAILED} source="update" />
+        </Stack>
       )}
       <Button
         size="sm"

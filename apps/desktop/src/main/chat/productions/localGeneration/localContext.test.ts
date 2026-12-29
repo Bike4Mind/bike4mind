@@ -50,10 +50,11 @@ describe('localProductionContext', () => {
   const origin = { productionId: PRODUCTION, shotId: 'shot-1' };
   const keptAt = (path: string | null) => ({
     keep: vi.fn(async () => LOCAL_PNG),
+    writeVariants: vi.fn(async () => undefined),
     locate: vi.fn(async () => (path ? { path, size: 3, mimeType: 'image/png' } : null)),
     isStandIn: vi.fn(async () => true),
   });
-  const context = (store?: Pick<ProductionMediaStore, 'keep' | 'locate' | 'isStandIn'>) =>
+  const context = (store?: Pick<ProductionMediaStore, 'keep' | 'writeVariants' | 'locate' | 'isStandIn'>) =>
     localProductionContext(
       {} as never,
       {} as never,

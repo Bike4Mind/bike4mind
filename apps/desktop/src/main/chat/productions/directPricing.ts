@@ -24,6 +24,9 @@ const SERVER_DEFAULT_OUTPUT_TOKENS = 4096;
  */
 const SCENE_INPUT_TOKENS = 60_000;
 const SCENE_OUTPUT_TOKENS = 12_000;
+/** What each further aspect ratio adds to that: its own layout rules, and a sheet of frames per attempt. */
+const SCENE_RATIO_INPUT_TOKENS = 6_000;
+const SCENE_RATIO_OUTPUT_TOKENS = 2_500;
 
 const BACKENDS: ReadonlySet<string> = new Set(Object.values(ModelBackend));
 
@@ -40,6 +43,21 @@ export function directorSceneCredits(model: ChatModelOption): number | null {
   const rates = directorRates(model);
   const usd = rates ? rates.input * SCENE_INPUT_TOKENS + rates.output * SCENE_OUTPUT_TOKENS : 0;
   return usd > 0 ? usdToCredits(usd) : null;
+}
+
+/** Rough credits each aspect ratio after the first adds to one shot's scene; null when the model is unpriced. */
+export function directorSceneRatioCredits(model: ChatModelOption): number | null {
+  const rates = directorRates(model);
+  const usd = rates ? rates.input * SCENE_RATIO_INPUT_TOKENS + rates.output * SCENE_RATIO_OUTPUT_TOKENS : 0;
+  return usd > 0 ? usdToCredits(usd) : null;
+}
+
+/** The pricing with `sceneCredits` covering every aspect ratio the production is made in. */
+export function withSceneRatios(pricing: DirectPricing, ratioCount: number): DirectPricing {
+  const { director } = pricing;
+  if (!director || typeof director.sceneCredits !== 'number') return pricing;
+  const extra = (director.sceneRatioCredits ?? 0) * Math.max(0, ratioCount - 1);
+  return { ...pricing, director: { ...director, sceneCredits: director.sceneCredits + extra } };
 }
 
 /**
@@ -66,6 +84,7 @@ export function directorPricing(id: string, option: ChatModelOption | undefined)
     local,
     holdCredits: local ? 0 : option ? directorHoldCredits(option) : null,
     sceneCredits: local ? 0 : option ? directorSceneCredits(option) : null,
+    sceneRatioCredits: local ? 0 : option ? directorSceneRatioCredits(option) : null,
   };
 }
 

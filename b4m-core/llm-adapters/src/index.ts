@@ -804,6 +804,7 @@ export * from './resolveDeprecatedModel';
 export * from './deprecationHorizon';
 export * from './staleReferences';
 export * from './modelSunsetMetrics';
+export { ThinkingMeter, type ThinkingPace } from './thinkingMeter';
 export * from './thinkingParams';
 export * from './toolPairingUtils';
 export * from './openaiUsageObservation';

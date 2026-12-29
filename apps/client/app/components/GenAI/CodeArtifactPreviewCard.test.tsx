@@ -8,10 +8,12 @@ import { registerCodeBlockAction, type CodeBlockActionProps } from '@client/app/
 import { ArtifactViewerAvailableProvider } from '@client/app/components/Session/ArtifactViewerContext';
 import CodeArtifactPreviewCard from './CodeArtifactPreviewCard';
 
+vi.mock('@client/app/hooks/useNotebookContextFiles', () => ({
+  useNotebookContextFiles: () => ({ addFilesToNotebookContext: vi.fn().mockResolvedValue(true) }),
+}));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSession: null, setCurrentSession: vi.fn(), currentSessionId: null }),
   useWorkBenchFiles: () => [],
-  useWorkBenchActions: () => ({ setWorkBenchFiles: vi.fn() }),
 }));
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
   useUserSettings: () => ({ settings: { autoCollapseContent: true, maxVisibleLines: 5 } }),

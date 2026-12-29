@@ -156,6 +156,7 @@ describe('GET /api/admin/shadow-detections', () => {
         detector: 'signupNetworkBurst',
         policyVersion: 1,
         recorded: 4,
+        unreviewed: 2,
         noAction: 0,
         confirmedAbuse: 1,
         legitimateHuman: 1,
@@ -253,6 +254,8 @@ describe('GET /api/admin/shadow-detections', () => {
       usage: {
         credits: 2,
         accountsWithUsage: 1,
+        accountsUsed24h: 1,
+        atRisk: { credits: 60, activeAccounts: 1, workingKeys: 1 },
         firstUsageAt: new Date('2026-10-26T00:00:00.000Z'),
         lastUsageAt: new Date('2026-10-26T00:00:00.000Z'),
         models: [{ model: 'model-a', credits: 2, events: 1 }],
@@ -273,6 +276,7 @@ describe('GET /api/admin/shadow-detections', () => {
       burstPeers,
       accounts,
       includeUsage: true,
+      includeLargerCases: true,
       onEvidenceReadError: expect.any(Function),
     });
     const { onEvidenceReadError } = h.loadCaseBriefs.mock.calls[0][0] as {
@@ -406,13 +410,13 @@ describe('GET /api/admin/shadow-detections', () => {
         caseAccounts: [],
         briefs: [],
       }).spendingNow
-    ).toEqual([]);
+    ).toBeNull();
   });
 
   it('returns the credits charged since each unreviewed detection, for charged accounts only', async () => {
     const reviewed = item({ id: 'c'.repeat(24), userIds: ['u3'], verdict: 'confirmed_abuse' });
     h.list.mockResolvedValue({ data: [item({ userIds: ['u1', 'u2'] }), reviewed], truncated: false });
-    h.chargedInWindows.mockResolvedValue({ [`${DETECTION_ID}:u1`]: 1623 });
+    h.chargedInWindows.mockResolvedValue({ [`${DETECTION_ID}:u1`]: { credits: 1623, organizationCredits: 800 } });
     const { req, res } = request('GET');
 
     await h.handlers.list.get(req, res);
@@ -421,10 +425,12 @@ describe('GET /api/admin/shadow-detections', () => {
       { userId: 'u1', since: item().detectedAt, key: `${DETECTION_ID}:u1` },
       { userId: 'u2', since: item().detectedAt, key: `${DETECTION_ID}:u2` },
     ]);
-    expect(res._getJSONData().spendingNow).toEqual([{ detectionId: DETECTION_ID, userId: 'u1', credits: 1623 }]);
+    expect(res._getJSONData().spendingNow).toEqual([
+      { detectionId: DETECTION_ID, userId: 'u1', credits: 1623, organizationCredits: 800 },
+    ]);
   });
 
-  it('lists the detections without spend since detection when that read fails', async () => {
+  it('marks spend since detection as unknown, not empty, when that read fails', async () => {
     h.list.mockResolvedValue({ data: [item()], truncated: false });
     h.chargedInWindows.mockRejectedValue(new Error('aggregate timed out'));
     const { req, res } = request('GET');
@@ -432,7 +438,7 @@ describe('GET /api/admin/shadow-detections', () => {
     await h.handlers.list.get(req, res);
 
     expect(res._getStatusCode()).toBe(200);
-    expect(res._getJSONData()).toMatchObject({ data: [{ id: DETECTION_ID }], spendingNow: [] });
+    expect(res._getJSONData()).toMatchObject({ data: [{ id: DETECTION_ID }], spendingNow: null });
   });
 
   it('still lists the detections without account activity when that read fails', async () => {

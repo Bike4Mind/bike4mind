@@ -1,5 +1,39 @@
 # @bike4mind/sdk
 
+## 7.17.0
+
+### Minor Changes
+
+- [#11234](https://github.com/Bike4Mind/bike4mind/pull/11234) [`309fe89`](https://github.com/Bike4Mind/bike4mind/commit/309fe898d1ea91798762c6f19966843424d873de) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - edit an app's name and icon at install
+
+## 7.16.0
+
+### Minor Changes
+
+- [#10939](https://github.com/Bike4Mind/bike4mind/pull/10939) [`e9510c2`](https://github.com/Bike4Mind/bike4mind/commit/e9510c2f79b9e5c556ddd850e4781850587ba47c) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - limit free accounts to a daily number of voice minutes
+
+- [#10995](https://github.com/Bike4Mind/bike4mind/pull/10995) [`d871bcf`](https://github.com/Bike4Mind/bike4mind/commit/d871bcfc7e5270a52b133161a4c5e7ff46f0c243) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - repair files whose vectorization failed
+
+- [#11035](https://github.com/Bike4Mind/bike4mind/pull/11035) [`4179a2a`](https://github.com/Bike4Mind/bike4mind/commit/4179a2a9bf305949aa15a850bd747433c59a4301) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - add per-feature free-tier model and API key rules
+
+- [#11060](https://github.com/Bike4Mind/bike4mind/pull/11060) [`ce2f98c`](https://github.com/Bike4Mind/bike4mind/commit/ce2f98caee9f5e4753d8f79ba3b7aee65901a0ef) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - list models under the free-tier rule of the feature they serve
+
+- [#11070](https://github.com/Bike4Mind/bike4mind/pull/11070) [`ad7e69d`](https://github.com/Bike4Mind/bike4mind/commit/ad7e69d90fe866d6eaf461e986cec20f816800b7) Thanks [@onoya](https://github.com/onoya)! - let the assistant search and read Slack
+
+- [#11105](https://github.com/Bike4Mind/bike4mind/pull/11105) [`9bb3e32`](https://github.com/Bike4Mind/bike4mind/commit/9bb3e32aeb8ffb6810ee8285d9e37ac553554f22) Thanks [@erikbethke](https://github.com/erikbethke)! - cheap-model lane for new accounts (B + C of [#11104](https://github.com/Bike4Mind/bike4mind/issues/11104))
+
+- [#11123](https://github.com/Bike4Mind/bike4mind/pull/11123) [`7815f5f`](https://github.com/Bike4Mind/bike4mind/commit/7815f5f77b7e0d072de69aacc6525fa32e09034f) Thanks [@onoya](https://github.com/onoya)! - offer the Slack read tools in Desktop and CLI coding sessions
+
+- [#11195](https://github.com/Bike4Mind/bike4mind/pull/11195) [`85d5b0e`](https://github.com/Bike4Mind/bike4mind/commit/85d5b0e991c133984f7b81297542dc88856c6335) Thanks [@onoya](https://github.com/onoya)! - apply the free-tier daily limit to media jobs
+
+### Patch Changes
+
+- [#10685](https://github.com/Bike4Mind/bike4mind/pull/10685) [`e5e571e`](https://github.com/Bike4Mind/bike4mind/commit/e5e571e6a1a4103d042287f2bb11ee4f28819ba3) Thanks [@ken-b4m](https://github.com/ken-b4m)! - date research runs in the lake feed by when they finished
+
+- [#10869](https://github.com/Bike4Mind/bike4mind/pull/10869) [`99b9a44`](https://github.com/Bike4Mind/bike4mind/commit/99b9a44ba25cf5914d4ec683be96a8b13617a74e) Thanks [@juicewaa](https://github.com/juicewaa)! - admit org members to organization-visible personal pages
+
+- [#11067](https://github.com/Bike4Mind/bike4mind/pull/11067) [`1501d3d`](https://github.com/Bike4Mind/bike4mind/commit/1501d3d71f87392a9f435c798c5dc5e991ca3ebf) Thanks [@onoya](https://github.com/onoya)! - run a retired model id on its successor in API completions
+
 ## 7.15.0
 
 ### Minor Changes

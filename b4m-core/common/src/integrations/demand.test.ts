@@ -13,6 +13,12 @@ describe('describeRequestedIntegration', () => {
     expect(INTEGRATION_CATALOG.github.stage).not.toBe('planned');
   });
 
+  it('reports an OAuth preset as planned until the deployment has a client for it', () => {
+    expect(describeRequestedIntegration('hubspot')).toEqual({ name: 'HubSpot', stage: 'planned' });
+    expect(describeRequestedIntegration('hubspot', ['asana']).stage).toBe('planned');
+    expect(describeRequestedIntegration('hubspot', ['hubspot'])).toEqual({ name: 'HubSpot', stage: 'beta' });
+  });
+
   it.each(['no-longer-in-the-catalog', '__proto__', 'toString', 'constructor'])(
     'falls back to the raw id with no stage for %s',
     id => {

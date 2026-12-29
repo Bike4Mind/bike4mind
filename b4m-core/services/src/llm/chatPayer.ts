@@ -26,6 +26,7 @@ import {
 } from '../creditService';
 import { recordKeySpendSafely, type KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 import { notifyOrgEvent } from '../organizationService/orgEventObserver';
+import type { ChatCreditHold, ChatCreditHolds } from './chatCreditHold';
 import { buildMemberCreditCapMessage } from './insufficientCreditsMessage';
 
 /**
@@ -179,8 +180,25 @@ type ChatPayerOperations = {
     estimate: ChatPayerEstimate,
     onLimitRefusal: (details: ChatLimitRefusalDetails) => Promise<void>
   ): Promise<ChatPayerRefusal | null>;
-  /** Moves the stored balance by `delta` credits: negative holds or charges, positive refunds. */
-  incrementCredits(delta: number): Promise<ICreditHolder | null>;
+  /**
+   * Takes `credits` from the balance before the turn runs. A throw means the outcome is unknown: the hold has
+   * then been returned if it applied, or is left for the expired-hold sweep.
+   */
+  holdCredits(credits: number): Promise<ICreditHolder | null>;
+  /** Returns the open hold in full, at most once; a no-op with none open. */
+  returnHeldCredits(): Promise<void>;
+  /**
+   * Closes the hold for a turn that used `usedCredits` by moving the balance by `delta` (positive refunds,
+   * negative charges), and resolves to the holder, or null when nothing moved. `delta` counts the credits
+   * held; when the sweep already returned them the turn is charged for them again. With no open hold it
+   * just moves the balance. After a throw the hold can still be returned.
+   */
+  settleHeldCredits(usedCredits: number, delta: number): Promise<ICreditHolder | null>;
+  /**
+   * Leaves the held credits as the charge for a served turn whose settlement failed, so the sweep does not
+   * return them. A no-op with no hold open.
+   */
+  keepHeldCredits(): Promise<void>;
   /** The text ledger row for a turn whose balance already moved (the hold and its reconciliation). */
   recordTextUsage(entry: ChatTextUsageEntry, currentCreditHolder: ICreditHolder | null): Promise<void>;
   /** The aggregate tool ledger row for a turn whose balance already moved. */
@@ -199,6 +217,7 @@ export type ChatPayerDeps = {
   db: {
     users: ICreditHolderMethods;
     organizations: IOrganizationRepository;
+    chatCreditHolds: ChatCreditHolds;
     creditTransactions?: ICreditTransactionRepository;
     newAccountSpendCap: NewAccountSpendCapAdapters;
     /** Meters each ledger row a key's turn writes. Optional: wired only where an API key can start a turn. */
@@ -258,9 +277,18 @@ function requireCreditTransactions(deps: ChatPayerDeps): ICreditTransactionRepos
 function sharedOperations(
   deps: ChatPayerDeps,
   owner: { ownerId: string; ownerType: CreditHolderType; holderMethods: ICreditHolderMethods }
-): Pick<ChatPayerOperations, 'incrementCredits' | 'recordTextUsage' | 'recordToolUsage' | 'releaseHold'> {
+): Pick<
+  ChatPayerOperations,
+  | 'holdCredits'
+  | 'returnHeldCredits'
+  | 'settleHeldCredits'
+  | 'keepHeldCredits'
+  | 'recordTextUsage'
+  | 'recordToolUsage'
+  | 'releaseHold'
+> {
   return {
-    incrementCredits: delta => owner.holderMethods.incrementCredits(owner.ownerId, delta),
+    ...storedHoldOperations(deps, owner),
     releaseHold: async () => {},
     recordTextUsage: async (entry, currentCreditHolder) => {
       await deductCreditsWithOrgSupport(
@@ -298,6 +326,66 @@ function sharedOperations(
         }
       );
       await meterKeySpend(deps, entry.apiKeyId, entry.credits);
+    },
+  };
+}
+
+function storedHoldOperations(
+  deps: ChatPayerDeps,
+  owner: { ownerId: string; ownerType: CreditHolderType; holderMethods: ICreditHolderMethods }
+): Pick<ChatPayerOperations, 'holdCredits' | 'returnHeldCredits' | 'settleHeldCredits' | 'keepHeldCredits'> {
+  const { ownerId, ownerType, holderMethods } = owner;
+  const moveBalance = (delta: number) => holderMethods.incrementCredits(ownerId, delta);
+  let open: { hold: ChatCreditHold; credits: number } | null = null;
+
+  const returnHeldCredits = async () => {
+    if (!open) return;
+    const { hold, credits } = open;
+    // Claimed before the await: a settlement that comes later charges the turn in full.
+    open = null;
+    const returned = await hold.release(() => moveBalance(credits));
+    if (!returned) deps.logger.warn('No open credit hold to return', { holdId: hold.id, ownerId, ownerType, credits });
+  };
+
+  return {
+    holdCredits: async credits => {
+      const hold = deps.db.chatCreditHolds.open({
+        ownerId,
+        ownerType: ownerType === CreditHolderType.Organization ? ownerType : CreditHolderType.User,
+        userId: deps.user.id,
+        organizationId: ownerType === CreditHolderType.Organization ? ownerId : null,
+        reservedCredits: credits,
+      });
+      open = { hold, credits };
+      try {
+        return await hold.take(() => moveBalance(-credits));
+      } catch (holdError) {
+        await returnHeldCredits().catch((returnError: unknown) => {
+          deps.logger.error('Failed to return an unconfirmed credit hold - left for the expired-hold sweep', {
+            holdId: hold.id,
+            ownerId,
+            ownerType,
+            credits,
+            error: returnError instanceof Error ? returnError.message : String(returnError),
+          });
+        });
+        throw holdError;
+      }
+    },
+    returnHeldCredits,
+    settleHeldCredits: async (usedCredits, delta) => {
+      const move = async (amount: number) => (amount === 0 ? null : moveBalance(amount));
+      if (!open) return move(delta);
+      const { hold, credits } = open;
+      const holder = await hold.settle(usedCredits, stillHeld => move(stillHeld ? delta : delta - credits));
+      open = null;
+      return holder;
+    },
+    keepHeldCredits: async () => {
+      if (!open) return;
+      const { hold } = open;
+      open = null;
+      await hold.keep();
     },
   };
 }
@@ -390,6 +478,11 @@ function platformPayer(deps: ChatPayerDeps, budget: CheapLaneBudget): PlatformCh
   let hold: PlatformBudgetHold | null = null;
   let balance = 0;
   let toolCredits = 0;
+  let heldCredits = 0;
+  const moveBalance = (delta: number): ICreditHolder => {
+    balance += delta;
+    return { currentCredits: balance };
+  };
   // Claimed before the await, so a release racing a settlement cannot both close the hold.
   const takeHold = () => {
     const taken = hold;
@@ -417,9 +510,20 @@ function platformPayer(deps: ChatPayerDeps, budget: CheapLaneBudget): PlatformCh
       balance = Math.max(requiredCredits, usdToCredits(reserved.holdUsd));
       return null;
     },
-    incrementCredits: async delta => {
-      balance += delta;
-      return { currentCredits: balance };
+    holdCredits: async credits => {
+      heldCredits = credits;
+      return moveBalance(-credits);
+    },
+    returnHeldCredits: async () => {
+      moveBalance(heldCredits);
+      heldCredits = 0;
+    },
+    settleHeldCredits: async (_usedCredits, delta) => {
+      heldCredits = 0;
+      return moveBalance(delta);
+    },
+    keepHeldCredits: async () => {
+      heldCredits = 0;
     },
     recordToolUsage: async entry => {
       toolCredits += entry.credits;

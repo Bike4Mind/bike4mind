@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
   loadUnreviewedCaseBriefs: vi.fn(),
   listUnreviewedSince: vi.fn<() => Promise<UnreviewedCaseBriefs['cases'][number]['item'][]>>(async () => []),
   creditsChargedInWindows: vi.fn(async () => ({})),
+  findSuspended: vi.fn(async () => new Set<string>()),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -14,6 +15,7 @@ vi.mock('@bike4mind/database', () => ({
   shadowDetectionRepository: {
     findConfirmedStillActive: async () => ({ userIds: [], cases: [], kept: [] }),
     listUnreviewedSince: m.listUnreviewedSince,
+    findSuspended: m.findSuspended,
   },
   usageEventRepository: { creditsChargedInWindows: m.creditsChargedInWindows },
 }));
@@ -63,6 +65,7 @@ const brief = (conclusion: 'likely_abuse' | 'needs_review'): DetectionCaseBrief 
 
 const briefs = (...conclusions: Array<'likely_abuse' | 'needs_review'>): UnreviewedCaseBriefs => ({
   evidenceReadFailed: false,
+  largerCasesReadFailed: false,
   cases: conclusions.map((conclusion, index) => ({
     item: {
       id: String(index),
@@ -198,6 +201,20 @@ describe('runDetectionClearCaseDigest', () => {
     await expect(runDetectionClearCaseDigest(d)).rejects.toThrow('without all of their evidence');
     expect(d.postMessage).not.toHaveBeenCalled();
   });
+
+  it('still posts, with a caveat, when only the larger cases could not be read', async () => {
+    const loaded = { ...briefs('likely_abuse', 'needs_review'), largerCasesReadFailed: true };
+    const d = deps({ loadBriefs: vi.fn(async () => loaded), countStillActive: vi.fn(async () => 4) });
+
+    expect(await runDetectionClearCaseDigest(d)).toEqual({
+      status: 'posted',
+      scanned: 2,
+      clear: 1,
+      stillActive: 4,
+      spendingNow: 0,
+    });
+    expect(d.postMessage.mock.calls[0][1]).toContain('Larger cases could not be checked');
+  });
 });
 
 describe('scheduledTime', () => {
@@ -227,7 +244,7 @@ describe('live spending read', () => {
       ...listed,
       { ...item, id: 'omitted', userIds: ['omitted-user'], detectedAt: older },
     ]);
-    m.creditsChargedInWindows.mockResolvedValueOnce({ 'included-user': 0.3 });
+    m.creditsChargedInWindows.mockResolvedValueOnce({ 'included-user': { credits: 0.3, organizationCredits: 0.3 } });
 
     const spending = await liveDeps(NOW).loadSpendingNow(since, NOW);
 
@@ -239,6 +256,21 @@ describe('live spending read', () => {
       NOW
     );
     expect(spending).toEqual({ accounts: 1, credits: 0.3, truncated: true });
+  });
+
+  it('leaves suspended accounts out of the total', async () => {
+    const [{ item }] = briefs('needs_review').cases;
+    m.listUnreviewedSince.mockResolvedValueOnce([{ ...item, userIds: ['active-user', 'suspended-user'] }]);
+    m.creditsChargedInWindows.mockResolvedValueOnce({
+      'active-user': { credits: 5, organizationCredits: 0 },
+      'suspended-user': { credits: 100, organizationCredits: 0 },
+    });
+    m.findSuspended.mockResolvedValueOnce(new Set(['suspended-user']));
+
+    const spending = await liveDeps(NOW).loadSpendingNow(new Date('2026-12-01T15:00:00Z'), NOW);
+
+    expect(m.findSuspended).toHaveBeenLastCalledWith(['active-user', 'suspended-user']);
+    expect(spending).toEqual({ accounts: 1, credits: 5, truncated: false });
   });
 });
 
@@ -254,5 +286,15 @@ describe('handler', () => {
         until: new Date('2026-12-01T15:00:00.000Z'),
       })
     );
+  });
+});
+
+describe('liveDeps', () => {
+  it('looks for larger cases, so a detection inside one is not listed as needing review', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValueOnce(briefs());
+
+    await liveDeps(NOW).loadBriefs(NOW, NOW);
+
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenLastCalledWith(expect.objectContaining({ includeLargerCases: true }));
   });
 });

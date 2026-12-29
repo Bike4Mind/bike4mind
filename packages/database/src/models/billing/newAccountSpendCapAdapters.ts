@@ -7,7 +7,7 @@ import { pendingCreditHoldRepository } from './PendingCreditHoldModel';
 /**
  * The deployed adapters for @bike4mind/services' checkNewAccountSpendCap: settled AI usage from the
  * ledger plus the user's holds still outstanding, so concurrent in-flight requests count too. Holds
- * live in two places: PendingCreditHold rows (per-request and image-worker holds) and the creditHold
+ * live in two places: PendingCreditHold rows (per-request and image-worker holds, not chat turns) and the creditHold
  * on a queued generation job (image, video, music jobs), which has no PendingCreditHold row.
  * A settled hold is excluded here because its ledger row already counts it. `excludeCheapLane` filters settled
  * ledger spend only. Outstanding holds keep counting.

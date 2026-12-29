@@ -299,6 +299,7 @@ const NotionPagePicker = ({ allowedPages, excludedPageIds, onSave, saving }: Not
               variant="plain"
               value={getAccessLevel(page.id)}
               onChange={(_, val) => val && setPageAccess(page.id, val)}
+              slotProps={{ button: { 'aria-label': `Access level for ${page.title}` } }}
               sx={{
                 minWidth: 110,
                 fontSize: '12px',

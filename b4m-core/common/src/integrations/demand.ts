@@ -1,4 +1,4 @@
-import { INTEGRATIONS, type Integration } from './catalog';
+import { INTEGRATIONS, withPresetAvailability, type Integration } from './catalog';
 import type { IntegrationStage } from './types';
 
 /**
@@ -50,11 +50,17 @@ const integrationsById: ReadonlyMap<string, Integration> = new Map(INTEGRATIONS.
 /**
  * Display name and current stage for a requested id. Demand outlives the roadmap card, so an id
  * promoted to beta or GA keeps its history, and one dropped from the catalog shows its raw id.
+ * An OAuth preset missing from `configuredPresets` is still planned on this deployment.
  */
-export function describeRequestedIntegration(integrationId: string): {
+export function describeRequestedIntegration(
+  integrationId: string,
+  configuredPresets: readonly string[] = []
+): {
   name: string;
   stage: IntegrationStage | null;
 } {
   const entry = integrationsById.get(integrationId);
-  return entry ? { name: entry.name, stage: entry.stage } : { name: integrationId, stage: null };
+  return entry
+    ? { name: entry.name, stage: withPresetAvailability(entry, configuredPresets).stage }
+    : { name: integrationId, stage: null };
 }

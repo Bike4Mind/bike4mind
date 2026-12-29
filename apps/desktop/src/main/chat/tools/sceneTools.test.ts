@@ -18,7 +18,7 @@ const SAVED: SceneResult = {
   warnings: [],
   attemptsLeft: 3,
   earlierKept: false,
-  sheet: PNG,
+  sheets: [{ aspectRatio: '9:16', png: PNG }],
 };
 
 function setup(result: SceneResult = SAVED, fileText = 'Start planning') {
@@ -29,7 +29,7 @@ function setup(result: SceneResult = SAVED, fileText = 'Start planning') {
   const image = vi.fn();
   const composition = {
     shots: [{ id: 'shot-1', title: 'Hook', prompt: 'the planner', fileIds: [] }],
-    timeline: { outputs: [{ aspectRatio: '9:16' }] },
+    timeline: { outputs: [{ aspectRatio: '9:16' }, { aspectRatio: '16:9' }] },
   };
   const context = {
     roots: [],
@@ -97,13 +97,20 @@ describe('scene tools', () => {
     expect(image).toHaveBeenCalledTimes(MAX_LOOKS);
   });
 
-  it('submit a scene at the production ratio and show its frames', async () => {
-    const { context, submit, image } = setup();
-    const said = JSON.parse(await studioSceneTool.run(SCENE, context)) as { status: string };
+  it('submit a scene for every production ratio and show the frames of each', async () => {
+    const sheets = ['9:16', '16:9'].map(aspectRatio => ({ aspectRatio, png: PNG }));
+    const { context, submit, image } = setup({ ...SAVED, sheets });
+    const said = JSON.parse(await studioSceneTool.run(SCENE, context)) as { status: string; framesOf: string[] };
+    expect(said.framesOf).toEqual(['9:16', '16:9']);
     expect(said.status).toBe('saved');
-    expect(submit.mock.calls[0]![0]).toMatchObject({ aspectRatio: '9:16', shot: { id: 'shot-1' }, assets: [] });
+    expect(submit.mock.calls[0]![0]).toMatchObject({
+      aspectRatios: ['9:16', '16:9'],
+      captions: true,
+      shot: { id: 'shot-1' },
+      assets: [],
+    });
     expect(submit.mock.calls[0]![0]).not.toHaveProperty('sharedCss');
-    expect(image).toHaveBeenCalledTimes(1);
+    expect(image).toHaveBeenCalledTimes(2);
   });
 
   it('return the errors, and say plainly when the template will be used', async () => {

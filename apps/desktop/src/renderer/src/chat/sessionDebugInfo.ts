@@ -1,4 +1,5 @@
 import type { AppInfo } from '@shared/ipc';
+import { platformName } from '@shared/platformName';
 import { redact } from '@shared/redact';
 
 /** What the Agent View knows about a sub-session beyond its id and model (orchestrator/agentDebugInfo.ts). */
@@ -40,12 +41,6 @@ export type SessionDebugInfoInput = {
   subSession?: SubSessionDebugFacts;
 };
 
-const PLATFORM_NAMES: Readonly<Record<string, string>> = {
-  darwin: 'macOS',
-  win32: 'Windows',
-  linux: 'Linux',
-};
-
 const UNKNOWN = 'unknown';
 
 function modelLine(model: string, ranModel: string | undefined): string {
@@ -54,8 +49,7 @@ function modelLine(model: string, ranModel: string | undefined): string {
 }
 
 function describeOs(appInfo: NonNullable<SessionDebugInfoInput['appInfo']>): string {
-  const name = PLATFORM_NAMES[appInfo.platform] ?? appInfo.platform;
-  return `${name} ${appInfo.osVersion} (${appInfo.arch})`;
+  return `${platformName(appInfo.platform)} ${appInfo.osVersion} (${appInfo.arch})`;
 }
 
 /** `<root> (orchestrator) > ... > <id>`; a root on its own is just its id. */

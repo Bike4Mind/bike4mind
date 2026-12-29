@@ -357,6 +357,8 @@ export const SettingKeySchema = z.enum([
   'EnableCallableFunctions',
   'EnableCallableFunctionsMcp',
   'EnableInstalledApps',
+  'EnableOrgArtifacts',
+  'EnableLiveDocuments',
   'CallableFunctionTimeLimitSeconds',
   'CallableFunctionPendingCallLimit',
   'CallableFunctionDataFileMaxMb',
@@ -605,6 +607,11 @@ export const SettingKeySchema = z.enum([
   'cheapLaneDailySpendCapCredits',
   'cheapLaneOutOfCreditsDailyBudgetUsd',
   'paidCompletionOverdraftCredits',
+  'unchargedTurnPaidDailyCredits',
+  'unchargedTurnFreeDailyCredits',
+  'unchargedTurnNewAccountDailyCredits',
+  'unchargedTurnEstablishedSharedDailyCredits',
+  'unchargedTurnNewAccountsSharedDailyCredits',
   'spendMonitorEnabled',
   'spendMonitorSlackEnabled',
   'spendMonitorPlatformSpikeRatio',
@@ -2835,6 +2842,8 @@ export const API_SERVICE_GROUPS = {
       { key: 'CallableFunctionDataFileMaxMb', order: 24.7 },
       { key: 'CallableFunctionDataTotalMaxMb', order: 24.8 },
       { key: 'EnableInstalledApps', order: 24.9 },
+      { key: 'EnableOrgArtifacts', order: 24.95 },
+      { key: 'EnableLiveDocuments', order: 24.96 },
       { key: 'EnableBriefcase', order: 25 },
       { key: 'EnableBriefcaseDefault', order: 26 },
       { key: 'EnableImageTemplates', order: 27 },
@@ -2935,6 +2944,11 @@ export const API_SERVICE_GROUPS = {
       { key: 'cheapLaneDailySpendCapCredits', order: 19.315 },
       { key: 'cheapLaneOutOfCreditsDailyBudgetUsd', order: 19.316 },
       { key: 'paidCompletionOverdraftCredits', order: 19.35 },
+      { key: 'unchargedTurnPaidDailyCredits', order: 19.36 },
+      { key: 'unchargedTurnFreeDailyCredits', order: 19.37 },
+      { key: 'unchargedTurnNewAccountDailyCredits', order: 19.38 },
+      { key: 'unchargedTurnEstablishedSharedDailyCredits', order: 19.391 },
+      { key: 'unchargedTurnNewAccountsSharedDailyCredits', order: 19.392 },
       { key: 'spendMonitorEnabled', order: 19.41 },
       { key: 'spendMonitorSlackEnabled', order: 19.42 },
       { key: 'spendMonitorPlatformSpikeRatio', order: 19.43 },
@@ -3948,10 +3962,35 @@ export const settingsMap = {
     // Read through resolveCallableFunctionsMcpEnabled in packages/server-utils, never as the raw platform value.
     scope: { settableAt: [SettingScopeLevel.Organization] },
   }),
+  EnableOrgArtifacts: makeBooleanSetting({
+    key: 'EnableOrgArtifacts',
+    name: 'Enable Organization Artifacts',
+    defaultValue: false,
+    description:
+      'Lets members share a copy of an HTML artifact with their organization, which then owns the copy. Off (default): nothing can be shared or updated. Copies shared before it was turned off stay readable. Can be overridden per organization.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.95,
+    dependsOn: 'EnableArtifacts',
+    // Read through isOrgArtifactSharingOn in packages/server-utils, never as the raw platform value.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
+  EnableLiveDocuments: makeBooleanSetting({
+    key: 'EnableLiveDocuments',
+    name: 'Enable Live Documents',
+    defaultValue: false,
+    description:
+      'Lets members of an organization on a paid plan create documents the organization owns. Off (default): nothing can be created or changed. Documents created before it was turned off stay readable. Can be overridden per organization.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.96,
+    // Read through readLiveDocumentStatus in packages/server-utils, never as the raw platform value.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
   EnableInstalledApps: makeBooleanSetting({
     key: 'EnableInstalledApps',
     name: 'Enable Installed Apps',
-    // Off until the desktop install UI ships.
+    // Off by default while experimental.
     defaultValue: false,
     description:
       "Lets people install an HTML or React artifact as a standalone app from the desktop app. Off: new installs are refused and existing installs are disabled until it is turned back on. Can be overridden per organization; an organization setting applies to installs of that organization's artifacts, and personal installs follow the platform value.",
@@ -6599,6 +6638,67 @@ export const settingsMap = {
     min: 0,
     description:
       'How far past its balance one chat answer may run for a personal account on a paid plan. Each answer is capped so its worst-case cost fits the balance plus this allowance, and it stops once it reaches that limit. Accounts without a paid plan get no allowance, and organizations always stop at their balance. Applies to chat turns only; agent runs ignore it. Set to 0 to give paid accounts no allowance either.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  // Read by unchargedTurnAllowances (b4m-core/services/src/llm/emptyTurnWaiver.ts).
+  unchargedTurnPaidDailyCredits: makeNumberSetting({
+    key: 'unchargedTurnPaidDailyCredits',
+    abuseControl: 'spend',
+    name: 'Uncharged Turns: Paid Daily Allowance (credits)',
+    defaultValue: 12_000,
+    int: true,
+    min: 0,
+    description:
+      'How much model cost per user per day may go uncharged on chat turns that deliver nothing or end in an error, for an account at least 7 days old on a paid plan. What does not fit is charged and the reply says so. Each one uses at least a tenth of the allowance. Set to 0 to charge every such turn.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  unchargedTurnFreeDailyCredits: makeNumberSetting({
+    key: 'unchargedTurnFreeDailyCredits',
+    abuseControl: 'spend',
+    name: 'Uncharged Turns: Free Daily Allowance (credits)',
+    defaultValue: 2_000,
+    int: true,
+    min: 0,
+    description:
+      'The same daily allowance for an account at least 7 days old without a paid plan. Each one uses at least a tenth of the allowance. Set to 0 to charge every such turn.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  unchargedTurnNewAccountDailyCredits: makeNumberSetting({
+    key: 'unchargedTurnNewAccountDailyCredits',
+    abuseControl: 'spend',
+    name: 'Uncharged Turns: New Account Daily Allowance (credits)',
+    defaultValue: 500,
+    int: true,
+    min: 0,
+    description:
+      'The same daily allowance for an account less than 7 days old, on any plan. Each one uses at least a tenth of the allowance. Set to 0 to charge every such turn.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  unchargedTurnEstablishedSharedDailyCredits: makeNumberSetting({
+    key: 'unchargedTurnEstablishedSharedDailyCredits',
+    abuseControl: 'spend',
+    name: 'Uncharged Turns: Shared Daily Limit (credits)',
+    defaultValue: 200_000,
+    int: true,
+    min: 0,
+    description:
+      'How much model cost per day may go uncharged on chat turns that deliver nothing or end in an error, summed over all accounts at least 7 days old. It applies on top of the daily allowance of each user. What does not fit is charged and the reply says so. Set to 0 to charge every such turn.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  unchargedTurnNewAccountsSharedDailyCredits: makeNumberSetting({
+    key: 'unchargedTurnNewAccountsSharedDailyCredits',
+    abuseControl: 'spend',
+    name: 'Uncharged Turns: New Accounts Shared Daily Limit (credits)',
+    defaultValue: 40_000,
+    int: true,
+    min: 0,
+    description:
+      'How much model cost per day may go uncharged on chat turns that deliver nothing or end in an error, summed over all accounts less than 7 days old. It applies on top of the daily allowance of each user. What does not fit is charged and the reply says so. Set to 0 to charge every such turn.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
   }),

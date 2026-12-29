@@ -4,6 +4,7 @@ import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import type { ExploreItem, ExplorePublisher } from '@bike4mind/common';
 import { Sparkline } from '@client/app/components/artifacts/library/Sparkline';
 import { formatCompactCount, initialsOf, publisherImageUrl, publisherName } from './exploreFormat';
+import { followedLinkHandlers } from './followedLinkHandlers';
 import { ReactionPills } from './ReactionBar';
 import type { TrackPageOpened } from './useExploreTracking';
 
@@ -25,22 +26,9 @@ export function quickLookClick(onOpen: OpenQuickLook | undefined) {
   };
 }
 
-/** Reports a click that follows the link itself: any click Quick look did not take, or a middle click. */
-export function pageOpenHandlers(onOpened: () => void) {
-  return {
-    onClick: (event: React.MouseEvent<HTMLElement>) => {
-      // Alt-click downloads the link instead of opening it.
-      if (!event.defaultPrevented && !event.altKey) onOpened();
-    },
-    onAuxClick: (event: React.MouseEvent<HTMLElement>) => {
-      if (event.button === 1) onOpened();
-    },
-  };
-}
-
 /** A link that opens Quick look on a plain click and the page itself on any other. */
 export function quickLookLinkHandlers(onOpen: OpenQuickLook | undefined, onOpened: () => void) {
-  const openPage = pageOpenHandlers(onOpened);
+  const openPage = followedLinkHandlers(onOpened);
   const openQuickLook = quickLookClick(onOpen);
   return {
     onClick: (event: React.MouseEvent<HTMLElement>) => {
@@ -81,8 +69,11 @@ export function coverColors(publicId: string): readonly [string, string] {
   return COVER_COLORS[hash % COVER_COLORS.length];
 }
 
+/** The part of a page its art is drawn from. */
+type ExploreArt = Pick<ExploreItem, 'publicId' | 'title' | 'thumbnailUrl'>;
+
 /** The art for a page with no thumbnail. `showTitle` is off where the title already sits on or beside it. */
-function ExploreCover({ item, showTitle }: { item: ExploreItem; showTitle: boolean }) {
+function ExploreCover({ item, showTitle }: { item: ExploreArt; showTitle: boolean }) {
   const [background, circles] = coverColors(item.publicId);
   return (
     <Box
@@ -123,7 +114,7 @@ function ExploreCover({ item, showTitle }: { item: ExploreItem; showTitle: boole
   );
 }
 
-export function ExploreThumbnail({ item, showTitle = false }: { item: ExploreItem; showTitle?: boolean }) {
+export function ExploreThumbnail({ item, showTitle = false }: { item: ExploreArt; showTitle?: boolean }) {
   if (!item.thumbnailUrl) return <ExploreCover item={item} showTitle={showTitle} />;
   return (
     <Box

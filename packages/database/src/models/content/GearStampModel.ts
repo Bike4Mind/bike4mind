@@ -7,6 +7,9 @@ import BaseRepository from '@bike4mind/db-core';
  * actions leave no other queryable trace. Most gears are DERIVED (see
  * apps/client/server/services/gears/catalog.ts); a stamp exists only where derivation is impossible.
  *
+ * The collection also holds one `unlocked:<gear>` row per gear a user has been seen to unlock, which
+ * is analytics bookkeeping and never an unlock check (apps/client/server/services/gears/unlocks.ts).
+ *
  * One row per (userId, key), unique compound index; writers upsert and treat
  * E11000 as success. Rows are permanent.
  */
@@ -42,9 +45,14 @@ export class GearStampRepository extends BaseRepository<IGearStampDocument> {
     super(m);
   }
 
-  /** Idempotent stamp: upsert; duplicate = already stamped = success. */
-  async stamp(userId: string, key: string): Promise<void> {
-    await this.model.updateOne({ userId, key }, { $setOnInsert: { userId, key } }, { upsert: true });
+  /** Idempotent stamp: upsert; duplicate = already stamped = success. True when this call wrote the row. */
+  async stamp(userId: string, key: string): Promise<boolean> {
+    const { upsertedCount } = await this.model.updateOne(
+      { userId, key },
+      { $setOnInsert: { userId, key } },
+      { upsert: true }
+    );
+    return upsertedCount === 1;
   }
 
   async stampedKeys(userId: string): Promise<Set<string>> {

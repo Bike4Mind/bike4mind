@@ -1,6 +1,8 @@
 import {
+  skipToken,
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useQueryClient,
   type InfiniteData,
   type QueryClient,
@@ -8,6 +10,11 @@ import {
 import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import { api } from '@/app/contexts/ApiContext';
+import {
+  EXPLORE_AUDIENCE_CHANGED,
+  type ExploreAddablePagesResponse,
+  type ExploreAddPagesRequest,
+} from '@bike4mind/common';
 import type {
   ExploreItem,
   ExplorePublicPublisher,
@@ -28,6 +35,8 @@ export const EXPLORE_STAGE_SIZE = 4;
 const EXPLORE_POPULAR_FETCH_SIZE = 12;
 const EXPLORE_KEY = 'explore';
 const EXPLORE_PUBLIC_KEY = 'explore-public';
+const ADDABLE_COUNT_KEY = ['explore-addable-count'];
+const ADDABLE_PAGES_KEY = ['explore-addable-pages'];
 
 /** Query string for GET /api/explore. Defaults are sent explicitly so the cache key and request agree. */
 export function buildExploreParams(
@@ -67,17 +76,34 @@ export function fromPublicResponse({ items, nextSkip, rail }: ExplorePublicRespo
   };
 }
 
+function hasErrorCode(error: unknown, status: number, code: string): boolean {
+  if (!isAxiosError(error) || error.response?.status !== status) return false;
+  return (error.response.data as { code?: unknown } | undefined)?.code === code;
+}
+
 /** The server answered that Explore is switched off for this caller, as opposed to failing. */
 export function isExploreClosedError(error: unknown): boolean {
-  if (!isAxiosError(error) || error.response?.status !== 403) return false;
-  return (error.response.data as { code?: unknown } | undefined)?.code === 'FEATURE_DISABLED';
+  return hasErrorCode(error, 403, 'FEATURE_DISABLED');
+}
+
+/** An add was refused because Explore now shows pages to other people than the dialog said. */
+export function isAudienceChangedError(error: unknown): boolean {
+  return hasErrorCode(error, 409, EXPLORE_AUDIENCE_CHANGED);
 }
 
 export type ExploreList = 'signed-in' | 'public';
 
-async function fetchExplorePage(list: ExploreList, params: URLSearchParams): Promise<ExploreResponse> {
-  if (list === 'signed-in') return (await api.get<ExploreResponse>(`/api/explore?${params}`)).data;
-  return fromPublicResponse((await api.get<ExplorePublicResponse>(`/api/explore/public?${params}`)).data);
+async function fetchExplorePage(
+  client: QueryClient,
+  list: ExploreList,
+  params: URLSearchParams
+): Promise<ExploreResponse> {
+  if (list === 'public') {
+    return fromPublicResponse((await api.get<ExplorePublicResponse>(`/api/explore/public?${params}`)).data);
+  }
+  const { data } = await api.get<ExploreResponse>(`/api/explore?${params}`);
+  if (data.addableCount !== undefined) client.setQueryData<number>(ADDABLE_COUNT_KEY, data.addableCount);
+  return data;
 }
 
 /**
@@ -90,7 +116,7 @@ export function isTeamAnswer({ pages }: InfiniteData<ExploreResponse>, teamId: s
 
 /** A page of the team's list. An answer for another team is emptied, and the viewer's account is read again. */
 async function fetchTeamPage(client: QueryClient, teamId: string, params: URLSearchParams): Promise<ExploreResponse> {
-  const page = await fetchExplorePage('signed-in', params);
+  const page = await fetchExplorePage(client, 'signed-in', params);
   if (page.teamId === teamId) return page;
   void client.invalidateQueries({ queryKey: ['identify'] });
   return { items: [], nextSkip: null, teamId: page.teamId };
@@ -107,7 +133,7 @@ export function useExplorePages(search: ExploreListSearch, list: ExploreList, te
     initialPageParam: 0,
     queryFn: ({ client, pageParam }) => {
       const params = buildExploreParams(search, pageParam);
-      return teamId ? fetchTeamPage(client, teamId, params) : fetchExplorePage(list, params);
+      return teamId ? fetchTeamPage(client, teamId, params) : fetchExplorePage(client, list, params);
     },
     getNextPageParam: lastPage => lastPage.nextSkip ?? undefined,
     // The last results stay up while a filter loads, but never across teams or between a team and the public.
@@ -122,7 +148,7 @@ function useExploreSection(search: ExploreListSearch, limit: number, list: Explo
   return useInfiniteQuery({
     queryKey: [list === 'public' ? EXPLORE_PUBLIC_KEY : EXPLORE_KEY, { ...search, limit }],
     initialPageParam: 0,
-    queryFn: ({ pageParam }) => fetchExplorePage(list, buildExploreParams(search, pageParam, limit)),
+    queryFn: ({ client, pageParam }) => fetchExplorePage(client, list, buildExploreParams(search, pageParam, limit)),
     getNextPageParam: () => undefined,
     retry: false,
   });
@@ -286,6 +312,44 @@ export function useShowMyPagesToEveryone() {
     },
     onError: () => {
       toast.error(AUDIENCE_FAILED_MESSAGE);
+    },
+  });
+}
+
+/**
+ * How many of the caller's own pages they could add to Explore. Every signed-in list's first page brings the
+ * latest figure, so this never sends a request of its own. 0 until one has arrived.
+ */
+export function useAddablePagesCount(): number {
+  const { data } = useQuery<number>({ queryKey: ADDABLE_COUNT_KEY, queryFn: skipToken });
+  return data ?? 0;
+}
+
+/** The caller's pages that could be added, and who would see them. Read afresh each time the picker opens. */
+export function useAddablePages() {
+  return useQuery({
+    queryKey: ADDABLE_PAGES_KEY,
+    queryFn: async ({ signal }) =>
+      (await api.get<ExploreAddablePagesResponse>('/api/explore/my-pages', { signal })).data,
+    gcTime: 0,
+    retry: false,
+    // The list and the audience must not change under someone who is choosing.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+}
+
+/** Lists the picked pages in Explore, for the audience the owner was told. Resolves to how many were added. */
+export function useAddPagesToExplore() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: ExploreAddPagesRequest) =>
+      (await api.post<{ count: number }>('/api/explore/my-pages', input)).data.count,
+    onSuccess: added => {
+      queryClient.setQueryData<number>(ADDABLE_COUNT_KEY, count => count && Math.max(0, count - added));
+      // Even when nothing was added: the pages stopped being addable, so the count shown is out of date.
+      void queryClient.invalidateQueries({ queryKey: [EXPLORE_KEY] });
+      void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
     },
   });
 }

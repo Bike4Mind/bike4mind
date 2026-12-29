@@ -8,10 +8,12 @@ import { getThemeConfig } from '@client/app/utils/themes';
 
 const { renders } = vi.hoisted(() => ({ renders: { count: 0 } }));
 
+vi.mock('@client/app/hooks/useNotebookContextFiles', () => ({
+  useNotebookContextFiles: () => ({ addFilesToNotebookContext: vi.fn().mockResolvedValue(true) }),
+}));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSession: undefined, setCurrentSession: vi.fn(), currentSessionId: undefined }),
   useWorkBenchFiles: () => [],
-  useWorkBenchActions: () => ({ setWorkBenchFiles: vi.fn() }),
 }));
 vi.mock('@client/app/hooks/useCopyToClipboard', () => ({
   useCopyToClipboard: () => ({ copied: false, handleCopyToClipboard: vi.fn() }),

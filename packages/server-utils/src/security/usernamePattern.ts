@@ -23,6 +23,8 @@ const PRODUCT_USERNAME_FORMATS: readonly RegExp[] = [
   /^org-service-account-/,
 ];
 
+const normalizeUsername = (username: string) => username.normalize('NFC').trim().toLowerCase();
+
 /** A whole suffix that is a number, a hex counter or a random string; never a word or a name. */
 function isGeneratedSuffix(suffix: string): boolean {
   if (/^\d+$/.test(suffix)) return true;
@@ -39,7 +41,7 @@ function isGeneratedSuffix(suffix: string): boolean {
  */
 export function patternPrefixes(username: string): string[] {
   if (username.length > MAX_USERNAME_LENGTH) return [];
-  const value = username.normalize('NFC').trim().toLowerCase();
+  const value = normalizeUsername(username);
   if (PRODUCT_USERNAME_FORMATS.some(format => format.test(value))) return [];
   const letters = [...(/^\p{L}+/u.exec(value)?.[0] ?? '')];
   const prefixes: string[] = [];
@@ -70,13 +72,33 @@ function isOrdinaryEnding(prefix: string, suffix: string, value: string): boolea
 
 export type UsernamePattern = { prefix: string; suffixLength: number };
 
+const toPattern = (value: string, prefix: string) => {
+  const suffix = value.slice(prefix.length).replace(SEPARATOR, '');
+  return { prefix, suffix, suffixLength: suffix.length };
+};
+
+/** Every prefix with its generated suffix, endings two strangers could share included. */
+export function generatedSuffixes(username: string): (UsernamePattern & { suffix: string })[] {
+  const value = normalizeUsername(username);
+  return patternPrefixes(username).map(prefix => toPattern(value, prefix));
+}
+
+/** Length of what follows the letters every username starts with, separator left out; the shortest one when they differ. */
+export function suffixLengthAfterSharedPrefix(usernames: readonly string[]): number {
+  const values = usernames.map(normalizeUsername);
+  const [first = '', ...rest] = values;
+  let shared = /^\p{L}*/u.exec(first)?.[0] ?? '';
+  while (!rest.every(value => value.startsWith(shared))) shared = shared.slice(0, -1);
+  return Math.min(...values.map(value => toPattern(value, shared).suffixLength));
+}
+
 /** The prefix and suffix-length pairs a username fits, shortest prefix first; empty for ordinary names. */
 export function usernamePatterns(username: string): UsernamePattern[] {
-  const value = username.normalize('NFC').trim().toLowerCase();
+  const value = normalizeUsername(username);
   return patternPrefixes(username)
-    .map(prefix => ({ prefix, suffix: value.slice(prefix.length).replace(SEPARATOR, '') }))
+    .map(prefix => toPattern(value, prefix))
     .filter(({ prefix, suffix }) => suffix.length >= MIN_SUFFIX_LENGTH && !isOrdinaryEnding(prefix, suffix, value))
-    .map(({ prefix, suffix }) => ({ prefix, suffixLength: suffix.length }));
+    .map(({ prefix, suffixLength }) => ({ prefix, suffixLength }));
 }
 
 /** Whether `username` fits any of `patterns`: same prefix and same suffix length. */

@@ -3,6 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import {
+  ActivityCounterFence,
+  activityCounterFence,
   ActivityInsightsReport,
   activityInsightsReportRepository,
   Connection,
@@ -479,6 +481,31 @@ describe('reapplyErasure after a simulated restore', () => {
     const result = await reapplyErasure(id, { record, logger });
     expect(result.ownedOrganizationIds).toEqual([String(teamOrg)]);
   });
+
+  it.each(['self', 'admin'] as const)(
+    'retires the activity counter fence with the restored %s account',
+    async initiatedBy => {
+      const { id, insertRows } = await seedAccount();
+      await hardDeleteUser(id, { deletedBy: id, initiatedBy, logger }, users => users.delete(id));
+      const record = (await ErasureRecordModel.findOne({ idHash: erasureIdHash(id) }).lean())!;
+      await restoreAccount(id, insertRows);
+      await activityCounterFence.advance(id);
+      const retire = activityCounterFence.retire.bind(activityCounterFence);
+      const spy = vi.spyOn(activityCounterFence, 'retire').mockImplementation(async (userId, session) => {
+        expect(session.inTransaction()).toBe(true);
+        expect(await User.exists({ _id: userId }).session(session)).not.toBeNull();
+        await retire(userId, session);
+      });
+      try {
+        await reapplyErasure(id, { record, logger });
+        expect(spy).toHaveBeenCalledWith(id, expect.anything());
+        expect(await ActivityCounterFence.countDocuments({ _id: id })).toBe(0);
+        expect(await User.exists({ _id: id })).toBeNull();
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  );
 
   it.each(['self', 'admin'] as const)('ends a %s account connection opened during the purge', async initiatedBy => {
     const { id, insertRows } = await seedAccount();

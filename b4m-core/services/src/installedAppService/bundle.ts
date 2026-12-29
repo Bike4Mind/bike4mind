@@ -2,6 +2,7 @@ import {
   UnprocessableEntityError,
   APP_BRIDGE_API_VERSION,
   APP_BUNDLE_FORMAT_VERSION,
+  APP_NAME_MAX_LENGTH,
   APP_BUNDLE_MAX_FILES,
   APP_MANIFEST_VERSION,
   AppBundleDescriptorSchema,
@@ -31,7 +32,6 @@ export const APP_ENTRY_PATH = 'index.html';
 /** Largest total size of a bundle's files, and of the source it is built from, in bytes. */
 export const APP_BUNDLE_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 
-const MANIFEST_NAME_MAX = 80;
 const MANIFEST_DESCRIPTION_MAX = 500;
 const FALLBACK_APP_NAME = 'Untitled app';
 const SAFE_KEY_SEGMENT = /^[A-Za-z0-9_-]+$/;
@@ -87,7 +87,7 @@ export function buildableKind(type: string): ArtifactSourceKind | null {
  * every app is browser tier; capabilities arrive with a declaration format on the artifact side.
  */
 export function deriveAppManifest(artifact: { title: string; description?: string | null }): AppManifest {
-  const name = artifact.title.trim().slice(0, MANIFEST_NAME_MAX).trim();
+  const name = artifact.title.trim().slice(0, APP_NAME_MAX_LENGTH).trim();
   const description = artifact.description?.trim().slice(0, MANIFEST_DESCRIPTION_MAX).trim();
   return {
     manifest_version: APP_MANIFEST_VERSION,

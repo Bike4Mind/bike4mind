@@ -306,6 +306,9 @@
   "projects": {
     "title": "Project",
     "projects": "Projects",
+    "sidebar_load_error": "Could not load projects.",
+    "sidebar_load_more": "Load more projects",
+    "sidebar_retry": "Retry loading projects",
     "joined_projects": "Joined Projects",
     "no_joined_projects": "No joined projects yet",
     "card": {

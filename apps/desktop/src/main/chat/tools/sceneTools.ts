@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
+import { directorStepOn } from '@bike4mind/common';
 import { MAX_SCENE_ASSETS, type SceneAuthoring, type SceneResult } from '../productions/localGeneration/sceneAuthoring';
+import { aspectsOf } from './productionLocal';
 import type { ProductionToolContext } from './productionTools';
 import { showAndKeepImage } from './toolImages';
 import { optionalNumber, requireString, type ToolContext, type ToolDefinition } from './types';
@@ -173,7 +175,8 @@ function readAssets(value: unknown): { path: string; name: string }[] {
 function nextStep({ status, attemptsLeft, earlierKept }: SceneResult, hasTake: boolean): string {
   if (status === 'saved') {
     return (
-      'Look at the frames. If something is unreadable, overlapping, empty or off the story, submit a corrected scene' +
+      'Look at the frames of every shape. If something is cut off, unreadable, overlapping, empty, under the captions ' +
+      'or off the story in any of them, submit a corrected scene' +
       `${attemptsLeft > 0 ? '' : ' in a later turn'}. Otherwise go on to the next shot; when all are saved, call ` +
       `production_generate_shot${hasTake ? ' with retake: true for this shot, which still has its old picture' : ''}.`
     );
@@ -188,8 +191,10 @@ export const studioSceneTool: ToolDefinition = {
   schema: {
     name: 'studio_scene',
     description:
-      'Write the animated scene of one storyboarded shot as HTML, CSS and GSAP. It is checked and you are shown four ' +
-      'frames; a scene without errors is saved, and production_generate_shot renders it as the key frame and clip. ' +
+      'Write the animated scene of one storyboarded shot as HTML, CSS and GSAP. The one scene is laid out again for ' +
+      'every aspect ratio of the production, so it must adapt to each. It is checked in all of them as one attempt and ' +
+      'you are shown four frames of each, with the caption area marked; a scene without errors is saved, and ' +
+      'production_generate_shot renders it as the key frame and one clip per aspect ratio. ' +
       'Each shot has few attempts per turn, so submit complete work.',
     parameters: {
       type: 'object',
@@ -201,12 +206,17 @@ export const studioSceneTool: ToolDefinition = {
             'Markup inside a full-frame container. Images as <img src="assets/NAME">, inline SVG allowed. No script, ' +
             'style, media or frame tags, URLs, comments, or on* attributes.',
         },
-        css: { type: 'string', description: 'Styles of this shot. url() only for assets/NAME.' },
+        css: {
+          type: 'string',
+          description:
+            'Styles of this shot. url() only for assets/NAME. #scene[data-aspect="9:16"] selects one aspect ratio; ' +
+            'var(--caption-space) is the height the captions cover at the bottom.',
+        },
         script: {
           type: 'string',
           description:
             'JavaScript adding tweens to tl, an existing paused GSAP timeline, at times within the shot. No timers, ' +
-            'clocks, Math.random or loading.',
+            'clocks, Math.random or loading. shotFrame holds aspectRatio, width, height and captionSpace in px.',
         },
         sharedCss: {
           type: 'string',
@@ -237,11 +247,12 @@ export const studioSceneTool: ToolDefinition = {
         const ids = composition.shots.map(entry => entry.id).join(', ');
         return `Error: no shot with id ${shotId}; the shots are ${ids || 'none yet, so call production_storyboard first'}.`;
       }
-      context.report?.progress(`Checking the scene of ${shotId}...`);
+      const aspectRatios = aspectsOf(composition);
       const result = await scenes.submit(
         {
           shot,
-          aspectRatio: composition.timeline.outputs[0]?.aspectRatio ?? '16:9',
+          aspectRatios,
+          captions: directorStepOn(composition.directorSteps, 'captions'),
           scene: {
             html: requireString(input, 'html'),
             css: typeof input.css === 'string' ? input.css : '',
@@ -250,17 +261,21 @@ export const studioSceneTool: ToolDefinition = {
           ...(typeof input.sharedCss === 'string' ? { sharedCss: input.sharedCss } : {}),
           assets: readAssets(input.assets),
         },
-        context.signal
+        context.signal,
+        ratio => context.report?.progress(`Checking the scene of ${shotId} in ${ratio}...`)
       );
-      const shown = result.sheet
-        ? (await showAndKeepImage(context, result.sheet, 'image/png', `Scene of ${shotId}`)).shown
-        : undefined;
+      const notShown: string[] = [];
+      for (const { aspectRatio, png } of result.sheets) {
+        const { shown } = await showAndKeepImage(context, png, 'image/png', `Scene of ${shotId} in ${aspectRatio}`);
+        if (!shown.ok) notShown.push(`${aspectRatio}: ${shown.reason}`);
+      }
       return JSON.stringify({
         shotId,
         status: result.status,
         ...(result.errors.length ? { errors: result.errors } : {}),
         ...(result.warnings.length ? { warnings: result.warnings } : {}),
-        ...(shown && !shown.ok ? { framesNotShown: shown.reason } : {}),
+        framesOf: result.sheets.map(sheet => sheet.aspectRatio),
+        ...(notShown.length ? { framesNotShown: notShown } : {}),
         attemptsLeft: result.attemptsLeft,
         next: nextStep(result, !!shot.chosenFileId),
       });

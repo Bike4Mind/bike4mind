@@ -24,10 +24,10 @@ export const SHADOW_DETECTIONS_RATE_LIMIT = 60;
 /**
  * The admin Detections page: what the abuse detectors would have done (shadow detections), newest
  * first, with per-detector, per-policy verdict counts, the current state and API key and grant activity
- * of the accounts they name and whether each ever paid, the credits debited since each unreviewed
+ * of the accounts they name and whether each ever paid, the credits charged since each unreviewed
  * detection, the current non-API usage of the accounts on fast-key farming detections, and a
- * deterministic case brief per detection. A failed brief, activity, paid, spending or usage read leaves
- * that part out, not the page.
+ * deterministic case brief per detection. A failed brief, activity, paid or usage read leaves that part
+ * out, not the page; a failed spending read returns null so the page can say it is unknown.
  * Read-only; grading is POST ./verdict (one) or ./bulk-verdict (several).
  */
 const handler = adminApi({
@@ -94,13 +94,14 @@ const handler = adminApi({
         req.logger.warn('Detection spend since detection could not be read; listing without it', {
           errorName: error instanceof Error ? error.name : typeof error,
         });
-        return [];
+        return null;
       });
       const { caseAccounts, briefs } = await loadCaseBriefs({
         items: data,
         burstPeers,
         accounts,
         includeUsage: true,
+        includeLargerCases: true,
         onEvidenceReadError: (read, error) =>
           req.logger.warn('Detection case brief evidence could not be read; shown without it', {
             read,

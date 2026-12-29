@@ -189,6 +189,7 @@ export const galleryConnectionState = (connections: readonly IMcpConnectionPubli
   connected: connections.some(c => c.status === 'connected'),
   needsReconnect:
     !connections.some(c => c.status === 'connected') && connections.some(c => c.status === 'needs_reconnect'),
+  held: connections.length > 0,
 });
 
 export interface ToolDraft {
