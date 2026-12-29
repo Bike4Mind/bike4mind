@@ -751,17 +751,18 @@ describe('ShadowDetectionsTab', () => {
     const strip = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1');
     // 9 confirmed of 12 conclusive; insufficient evidence is left out.
     expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-precision').textContent).toBe('75%');
-    expect(within(strip).getByText('of 12 conclusive')).toBeTruthy();
+    expect(within(strip).getByText('of 12 clear verdicts')).toBeTruthy();
     expect(within(strip).getByText('15')).toBeTruthy();
     expect(within(strip).getByText('2 human, 1 automation')).toBeTruthy();
-    const note = screen.getByTestId('shadow-detection-precision-note').textContent;
+    fireEvent.click(screen.getByTestId('shadow-detection-precision-note'));
+    const note = screen.getByRole('tooltip').textContent;
     expect(note).toContain(
       'Automation grades a stale signup burst or fast-key farming detection as insufficient evidence unless the named account was suspended, reinstated or flagged by another detector, or the latest AI advisory says abuse, or says legitimate automation when that account has spent credits. A fast-key farming detection also stays ungraded while a link to other accounts, its spend or sustained API-only use still backs it.'
     );
     expect(note).not.toContain('corroborated');
   });
 
-  it('shows each fast-key policy version as its own card with its own precision', () => {
+  it('folds older rules versions under the newest, each with its own precision', () => {
     m.useShadowDetections.mockReturnValue(
       queryResult(
         list({
@@ -786,7 +787,20 @@ describe('ShadowDetectionsTab', () => {
     );
     renderAccuracy();
     expect(screen.getByTestId('shadow-detection-summary-fastKeyFarming-v2')).toHaveTextContent('80%');
+    expect(screen.queryByTestId('shadow-detection-summary-fastKeyFarming-v1')).toBeNull();
+
+    const toggle = screen.getByTestId('shadow-detection-older-versions-fastKeyFarming');
+    expect(toggle).toHaveTextContent('Show older versions (1)');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
     expect(screen.getByTestId('shadow-detection-summary-fastKeyFarming-v1')).toHaveTextContent('50%');
+    expect(screen.getByTestId('shadow-detection-older-versions-fastKeyFarming')).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+
+    fireEvent.click(screen.getByTestId('shadow-detection-older-versions-fastKeyFarming'));
+    expect(screen.queryByTestId('shadow-detection-summary-fastKeyFarming-v1')).toBeNull();
   });
 
   describe('current usage outside the API', () => {
@@ -842,9 +856,9 @@ describe('ShadowDetectionsTab', () => {
 
     renderAccuracy();
     const strip = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1');
-    expect(within(strip).getByText('6 would not act')).toBeTruthy();
+    expect(within(strip).getByText('6 logged only')).toBeTruthy();
     // 26 recorded - 6 no-action - 15 graded.
-    expect(within(strip).getByText('5 unreviewed')).toBeTruthy();
+    expect(within(strip).getByText('5 waiting')).toBeTruthy();
     expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-precision').textContent).toBe('75%');
   });
 
@@ -864,10 +878,10 @@ describe('ShadowDetectionsTab', () => {
     );
     renderAccuracy();
     expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-precision').textContent).toBe('-');
-    expect(screen.getByText('No conclusive verdicts yet')).toBeTruthy();
+    expect(screen.getByText('No clear verdicts yet')).toBeTruthy();
   });
 
-  it('renders a policy v3 signup burst strip beside v1', () => {
+  it('opens a version 1 signup burst row under version 3', () => {
     m.useShadowDetections.mockReturnValue(
       queryResult(
         list({
@@ -885,8 +899,9 @@ describe('ShadowDetectionsTab', () => {
       )
     );
     renderAccuracy();
-    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeTruthy();
-    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v3')).toBeTruthy();
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v3')).toHaveTextContent('Rules version 3');
+    fireEvent.click(screen.getByTestId('shadow-detection-older-versions-signupNetworkBurst'));
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toHaveTextContent('Rules version 1');
   });
 
   it('names the corroborating signal on v3 signup burst rows and leaves v2 rows unchanged', () => {
@@ -2271,6 +2286,7 @@ describe('ShadowDetectionsTab explanations', () => {
     for (const term of [
       'policy',
       'recorded',
+      'automated',
       'graded',
       'precision',
       'falsePositives',
@@ -2309,8 +2325,8 @@ describe('ShadowDetectionsTab explanations', () => {
       renderAccuracy();
       const summary = screen.getByTestId(`shadow-detection-summary-${detector}-v1`);
       expect(within(summary).getByTestId(`shadow-detection-summary-${detector}-v1-graded`)).toHaveTextContent('2');
-      expect(summary).toHaveTextContent('1 unreviewed');
-      expect(summary).not.toHaveTextContent('would not act');
+      expect(summary).toHaveTextContent('1 waiting');
+      expect(summary).not.toHaveTextContent('logged only');
       expect(within(summary).getByTestId(`shadow-detection-summary-${detector}-v1-precision`)).toHaveTextContent(
         '100%'
       );
@@ -2342,9 +2358,9 @@ describe('ShadowDetectionsTab explanations', () => {
       const status = within(summary).getByTestId(`shadow-detection-summary-${detector}-v1-enforce-bar`);
       expect(status).toHaveTextContent('Review only');
       expect(status).toHaveAttribute('data-status', 'review_only');
-      expect(summary).toHaveTextContent('No automatic containment');
+      expect(summary).toHaveTextContent('This detector can never act on its own');
       expect(within(summary).queryByRole('progressbar')).toBeNull();
-      expect(summary).not.toHaveTextContent('more conclusive to go');
+      expect(summary).not.toHaveTextContent('more verdicts needed');
       expect(within(summary).queryByTestId(`shadow-detection-summary-${detector}-v1-reversible-bar`)).toBeNull();
     }
   );
@@ -2355,7 +2371,7 @@ describe('ShadowDetectionsTab explanations', () => {
     const bar = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-enforce-bar');
     expect(bar.textContent).toBe('12 / 50');
     expect(bar.getAttribute('data-status')).toBe('collecting');
-    expect(screen.getByText('38 more conclusive to go')).toBeTruthy();
+    expect(screen.getByText('38 more verdicts needed')).toBeTruthy();
   });
 
   it('marks a detector that cleared the bar as ready', () => {
@@ -2374,7 +2390,7 @@ describe('ShadowDetectionsTab explanations', () => {
     const bar = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-reversible-bar');
     expect(bar.textContent).toBe('12 / 20');
     expect(bar.getAttribute('data-status')).toBe('collecting');
-    expect(screen.getByText('8 more conclusive to go')).toBeTruthy();
+    expect(screen.getByText('8 more verdicts needed')).toBeTruthy();
   });
 
   it('marks the reversible tiers ready while Contain is still collecting', () => {
@@ -2385,7 +2401,7 @@ describe('ShadowDetectionsTab explanations', () => {
     const reversible = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-reversible-bar');
     expect(reversible.textContent).toBe('20 / 20');
     expect(reversible.getAttribute('data-status')).toBe('ready');
-    expect(screen.getByText('Meets the 90% precision bar')).toBeTruthy();
+    expect(screen.getByText('Bar met')).toBeTruthy();
     const contain = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-enforce-bar');
     expect(contain.getAttribute('data-status')).toBe('collecting');
   });
@@ -2397,7 +2413,7 @@ describe('ShadowDetectionsTab explanations', () => {
     renderAccuracy();
     const reversible = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-reversible-bar');
     expect(reversible.getAttribute('data-status')).toBe('below_bar');
-    expect(screen.getByText('Below the 90% precision bar')).toBeTruthy();
+    expect(screen.getByText('Too many wrong flags')).toBeTruthy();
   });
 
   it('guides each verdict and points to the user page for acting on abuse', () => {
@@ -3132,7 +3148,7 @@ describe('ShadowDetectionsTab bulk selection and automation verdicts', () => {
     const strip = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1');
     expect(within(strip).getByTestId('shadow-detection-summary-signupNetworkBurst-v1-automated').textContent).toBe('4');
     // 20 recorded - 15 admin-graded - 4 automation.
-    expect(within(strip).getByText('1 unreviewed')).toBeTruthy();
+    expect(within(strip).getByText('1 waiting')).toBeTruthy();
   });
 
   it('reads the automation filter from the URL', () => {
