@@ -100,7 +100,7 @@ Both tables cover the complete days that have a nightly rollup. A day still wait
 
 ## Explore
 
-How signed-in people use the Explore gallery. The chart shows, per ISO week (Monday, UTC), how many people opened someone else's page from Explore. The current week is lighter and dashed because it is still filling up. The same person can count in several weeks, so the bars do not add up to the number in the table.
+How people use the Explore gallery, signed in and signed out. The chart covers signed-in people and shows, per ISO week (Monday, UTC), how many people opened someone else's page from Explore. The current week is lighter and dashed because it is still filling up. The same person can count in several weeks, so the bars do not add up to the number in the table.
 
 The **Signed in** table covers the complete days of the range:
 
@@ -115,6 +115,16 @@ The **Signed in** table covers the complete days of the range:
 | Searches with no results              | Share of searches in Explore that found nothing                                                                          |
 
 Opening your own page is not counted, and search text is never stored. **Pages removed** counts only the owner's own choice: a page that leaves Explore because an admin took it down, or because its notebook, message, file or account was deleted, is not counted. When the range or its comparison reaches back before recording started, a line gives the start date, and earlier days show "-" rather than zero.
+
+The **Signed out** table counts visitors without an account, once you open Explore to them with the **Open Explore to signed-out visitors** setting:
+
+| Measure        | What it counts                                                                           |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| Visits         | Times someone loaded Explore. Moving between its tabs in the same page load is one visit |
+| Page opens     | Times someone opened a page from Explore                                                 |
+| Sign up clicks | Times someone clicked **Sign up** in Explore. It does not say whether they finished it   |
+
+These are visits, not people: one visitor who comes back twice counts twice. The totals hold only the UTC day, the measure and the count: no IP address, browser, cookie, page or search text. The **Accounts** filter therefore does not apply to this table. A separate rate limit counter holds the IP address and expires after a minute. Requests from known crawlers are left out. The table has its own start date, because signed-out counting began later. While Explore is open to signed-in people only, one line replaces the table, unless the range already has totals.
 
 ## Acquisition & conversion
 

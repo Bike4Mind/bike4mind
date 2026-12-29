@@ -25,7 +25,8 @@ import { PUBLISH_ACCESS_META } from '@client/app/components/common/PublishAccess
 import { formatRelativeDate } from '@client/app/components/artifacts/library/artifactLibraryFormat';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { copyTextWithToast } from '@client/app/utils/copyToClipboard';
-import { ExplorePublisherAvatar, NEW_TAB_LINK, pageOpenHandlers } from './ExploreCard';
+import { ExplorePublisherAvatar, NEW_TAB_LINK } from './ExploreCard';
+import { followedLinkHandlers } from './followedLinkHandlers';
 import { formatCompactCount, publisherName } from './exploreFormat';
 import { useExploreVisitor } from './exploreVisitor';
 import { ReactionBar } from './ReactionBar';
@@ -146,7 +147,7 @@ function QuickLookHeader({ item, teamOnly, onPageOpened }: QuickLookHeaderProps)
         component="a"
         href={item.url}
         {...NEW_TAB_LINK}
-        {...pageOpenHandlers(() => onPageOpened?.(item, 'quick_look'))}
+        {...followedLinkHandlers(() => onPageOpened?.(item, 'quick_look'))}
         size="sm"
         aria-label="Open page"
         endDecorator={<OpenInNewIcon />}

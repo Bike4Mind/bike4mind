@@ -3,6 +3,8 @@ import { createLink, useRouter, useRouterState } from '@tanstack/react-router';
 import { Button, type ButtonProps } from '@mui/joy';
 import { usePublicConfig } from '@client/app/hooks/data/settings';
 import { buildRedirectTo } from '@client/app/utils/authRedirect';
+import { countExplorePublicEvent } from '@client/app/utils/explorePublicBeacon';
+import { followedLinkHandlers } from './followedLinkHandlers';
 
 /** What Explore needs to know about a visitor with no session. */
 export type ExploreVisitor = {
@@ -54,7 +56,10 @@ export function ExploreSignInButton({ testId, variant, color, size, sx }: AuthBu
   );
 }
 
-/** Drawn only where anyone can register, as on the login page. */
+/**
+ * Drawn only where anyone can register, as on the login page. The one Sign up control in Explore, so it
+ * counts the clicks.
+ */
 export function ExploreSignUpButton({ testId, variant, color, size, sx }: AuthButtonProps) {
   const visitor = useExploreVisitor();
   if (visitor?.signUp !== 'open') return null;
@@ -67,6 +72,7 @@ export function ExploreSignUpButton({ testId, variant, color, size, sx }: AuthBu
       size={size}
       sx={sx}
       data-testid={testId}
+      {...followedLinkHandlers(() => countExplorePublicEvent('signup_click'))}
     >
       Sign up
     </LinkButton>

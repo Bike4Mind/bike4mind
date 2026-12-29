@@ -48,6 +48,13 @@ export type ExploreClientEvent = keyof typeof EXPLORE_CLIENT_EVENT_METADATA;
 export const isExploreClientEvent = (type: string): type is ExploreClientEvent =>
   Object.hasOwn(EXPLORE_CLIENT_EVENT_METADATA, type);
 
+/** What is counted for signed-out visitors: daily totals only, never who or which page. */
+export const EXPLORE_PUBLIC_METRICS = ['visit', 'page_open', 'signup_click'] as const;
+export type ExplorePublicMetric = (typeof EXPLORE_PUBLIC_METRICS)[number];
+
+/** Strict, so a page id, search text or anything else about the visitor is refused. */
+export const ExplorePublicEventSchema = z.strictObject({ metric: z.enum(EXPLORE_PUBLIC_METRICS) });
+
 interface IExploreViewedEvent extends IBaseEvent {
   type: ExploreEvents.EXPLORE_VIEWED;
   metadata: z.infer<(typeof EXPLORE_CLIENT_EVENT_METADATA)[ExploreEvents.EXPLORE_VIEWED]>;
