@@ -4394,8 +4394,8 @@ async function runExecution(
       });
     }
   } finally {
-    await runFeatures?.flush();
     await inflightSteps.drain();
+    await runFeatures?.flush();
   }
 }
 
