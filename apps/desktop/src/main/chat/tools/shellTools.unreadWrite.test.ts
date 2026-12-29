@@ -486,6 +486,9 @@ describe('git aliases and file listings beside a value the scan cannot prove', (
     ['builtin -- read "$n" < f; git pf', 'force-push'],
     ['builtin -- export "$n=1"; git pf', 'force-push'],
     ['builtin -- export GIT_DIR=.git; git pf', 'force-push'],
+    ['getopts -- ab "$n"; git pf', 'force-push'],
+    ['printf -v a -v "$n" x; git pf', 'force-push'],
+    ['builtin declare "-"\\n r=x; git pf', 'force-push'],
     ['v=$(jq -r .version package.json); echo $((v+1)); git ls-files -o | xargs rm -f', 'protected-location'],
   ])('still reads what they stand for, and asks: %s', async (command, code) => {
     for (const mode of ['ask', 'auto', 'full'] as const) {
@@ -514,6 +517,7 @@ describe('git aliases and file listings beside a value the scan cannot prove', (
   it.each([
     'x=$(cat count.txt); echo $((x+1)); ln -s ../other o; rm -rf o/sub',
     'x=$(cat count.txt); echo $((x+1)); rm -f $F',
+    'read "$n" < f; rm -rf dist',
     'x=$(cat count.txt); echo $((x+1)); cd $D; ls; rm -f out.txt',
     'x=$(cat count.txt); echo $((x+1)); ls a\\\nb; rm -f out.txt',
   ])('asks for a delete whose place it cannot read, whatever else is unproven: %s', async command => {

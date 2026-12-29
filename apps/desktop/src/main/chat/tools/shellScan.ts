@@ -191,7 +191,10 @@ export interface ShellScan {
    * check across parts, or any part that runs after a directory change the scan lost. No part is then coverable.
    */
   unreadScript?: true;
-  /** `unreadScript` is set for a value the scan cannot prove (evaluatesUnproven) alone; every place is still read. */
+  /**
+   * `unreadScript` is set for a value the scan cannot prove (evaluatesUnproven) alone; the place of every delete is
+   * still read.
+   */
   unreadForValue?: true;
   /** A command has words written after one of its redirects (`git push > /dev/null --force`); it asks every time. */
   argumentsAfterRedirect?: true;
@@ -1889,8 +1892,8 @@ function unlistedForm(node: Node): UnlistedForm {
 
 /**
  * `evaluated` also reads words bash joins, options an expansion completes and names behind `builtin --`. Only
- * evaluatesUnproven asks for that: a name the scan cannot tell stops the walk from expanding git aliases and reading
- * listings, which leaves out what they would do.
+ * evaluatesUnproven asks for that; the walk uses the names as written, and goes on expanding git aliases and reading
+ * listings.
  */
 export function scriptVariables(root: Node, evaluated = false): ScriptVariables {
   const set: VariableSet[] = [];
@@ -4843,6 +4846,9 @@ function makesTempFile(tokens: readonly string[]): boolean {
   return true;
 }
 
+/** Whether a command has a redirect of its own, which may replace what a pipe gives it. */
+const redirected = (command: Node): boolean => command.children.some(child => child?.type.endsWith('redirect'));
+
 /** grep options that keep `grep -n PATTERN FILE` printing only `LINE:text` lines (see printsLineNumbers). */
 const LINE_GREP_FLAGS = /^-[nEFiwxvsP]+$/;
 const LINE_GREP_LONG =
@@ -4862,7 +4868,7 @@ function printsLineNumbers(substitution: Node, file: (raw: string) => boolean): 
   const [grep, ...filters] = members;
   if (grep === undefined || members.some(member => member.type !== 'command')) return false;
   if (members.some(member => member.namedChildren.some(child => child?.type === 'variable_assignment'))) return false;
-  if (filters.some(filter => pipedFrom(filter) === null)) return false;
+  if (filters.some(filter => pipedFrom(filter) === null || redirected(filter))) return false;
   let cuts = 0;
   for (const filter of filters) {
     const [program = '', ...args] = fixedWords(words(filter)) ?? [];
@@ -5493,6 +5499,16 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
     return true;
   };
 
+  /** Whether a pattern in the word may match a file, other than the subscript of a written name (`a[0]`). */
+  const mayGlobName = (word: readonly WordPiece[]): boolean =>
+    activeIn(word, '*?') || (activeIn(word, '[') && !/^[A-Za-z_]\w*\[[^[\]]*\]\+?$/.test(joined(word)));
+
+  /** Whether bash cannot make more options or names out of an option word (`-n$n`) of `read` or `mapfile`. */
+  const provenOption = (word: readonly WordPiece[], use: number): boolean =>
+    !joined(word).startsWith('-') ||
+    !splits(word) ||
+    splitValues(word, use)?.every(value => !/\s/.test(value)) === true;
+
   /**
    * Whether a declaring builtin is given no value that bash splits into more names to set. It leaves one whole only in
    * a word written as an assignment, to a builtin named directly.
@@ -5503,7 +5519,7 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
       const sign = word.find(piece => !('char' in piece) || !piece.active || piece.char === '=');
       const equals = word.findIndex(piece => 'char' in piece && piece.active && piece.char === '=');
       // A pattern may match a file named as another variable, or as an option.
-      if (activeIn(equals === -1 ? word : word.slice(0, equals), '*?')) return false;
+      if (mayGlobName(equals === -1 ? word : word.slice(0, equals))) return false;
       const assigns = direct && sign !== undefined && 'char' in sign && sign.active;
       return assigns || !splits(word) || splitValues(word, node.startIndex)?.every(value => !/\s/.test(value)) === true;
     });
@@ -5534,11 +5550,16 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
     return values?.every(value => !/^\s*-/.test(value)) === true;
   };
 
-  /** Whether `word` cannot turn out to be a `--` or vanish, either of which moves the name `getopts` sets by a word. */
-  const provenLetters = (word: readonly WordPiece[], use: number): boolean => {
-    if (word.every(piece => 'char' in piece)) return true;
-    const split = splits(word);
-    return pieceValues(word, use, split)?.every(value => (split ? /^[^\s-]\S*$/.test(value) : value !== '--')) === true;
+  /** Whether bash reads the word after the letters of `getopts` as the name to set, and no file gives that name. */
+  const provenGetopts = (args: readonly WordPiece[][], use: number): boolean => {
+    const [letters, name, ...more] = joined(args[0] ?? []) === '--' ? args.slice(1) : args;
+    if (letters === undefined) return true;
+    if (activeIn(letters, '*?[{') || (name !== undefined && mayGlobName(name))) return false;
+    const split = splits(letters);
+    const values = pieceValues(letters, use, split);
+    if (!split) return values?.every(value => value !== '--') === true;
+    // Empty and unquoted, the letters are dropped and the name is read as them, which leaves none unless more follow.
+    return values?.every(value => (value === '' && more.length === 0) || /^[^\s-]\S*$/.test(value)) === true;
   };
 
   /** Whether the builtin a command runs, if it is one that evaluates its words, evaluates only proven values. */
@@ -5588,11 +5609,13 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
       case 'printf':
         return provenFormat(args, use);
       case 'read':
+        return args.every(word => !mayGlobName(word) && provenOption(word, use));
       case 'mapfile':
       case 'readarray':
-        return !args.some(word => activeIn(word, '*?'));
+        // An option letter an expansion or a brace gives may be `-C`, whose command bash runs.
+        return args.every(word => !mayGlobName(word) && provenOption(word, use) && !/^-t*[{$`]/.test(joined(word)));
       case 'getopts':
-        return !args.some(word => activeIn(word, '*?')) && args.slice(0, 2).every(word => provenLetters(word, use));
+        return provenGetopts(args, use);
       default:
         return true;
     }
@@ -5620,14 +5643,17 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
         (cleaned[0] === 'tr' && cleaned[1] === '-d' && cleaned.length === 3)
       ) {
         const before = children.at(-2);
-        return last?.type === 'command' && before !== undefined && numberFrom(before, use);
+        return last?.type === 'command' && !redirected(last) && before !== undefined && numberFrom(before, use);
       }
       return last !== undefined && numberFrom(last, use);
     }
     if (node.type === 'redirected_statement') {
       const [inner, ...redirects] = children;
       const plain = redirects.every(
-        redirect => redirect.type === 'herestring_redirect' || /^(<(?![&<(])|2>\s*\/dev\/null$)/.test(redirect.text)
+        redirect =>
+          /^2>\s*\/dev\/null$/.test(redirect.text) ||
+          // Around a pipeline, it replaces what the last command reads.
+          (inner?.type !== 'pipeline' && (redirect.type === 'herestring_redirect' || /^<(?![&<(])/.test(redirect.text)))
       );
       return plain && inner !== undefined && numberFrom(inner, use);
     }
@@ -5698,7 +5724,8 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
       );
     for (const set of sets) {
       const use = set.node.startIndex;
-      if (set.name.includes('[') && !provenName(set.name, use)) return true;
+      // Bash evaluates only a name with a subscript, not a `read -p` prompt (`Continue [y/N]?`).
+      if (/^\s*[A-Za-z_]\w*\[/.test(set.name) && !provenName(set.name, use)) return true;
       if (set.numeric || set.value === undefined) continue;
       if (integers.has(name) && setValues(set)?.every(value => provenExpression(value, use)) !== true) return true;
       // Bash expands this text before each traced command.
