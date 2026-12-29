@@ -181,7 +181,10 @@ type AccountCardProps = {
   showCredits: boolean;
 };
 
-/** Account switcher card (Personal / Team) shown at the top of the expanded profile menu. */
+/**
+ * One choice in the account selector at the top of the profile menu: whose credits pay (personal or an
+ * organization), and which organization's models and data lakes apply. State: useSelectedAccount.
+ */
 export const AccountCard = ({ name, typeLabel, credits, selected, onSelect, bare, showCredits }: AccountCardProps) => (
   <Box
     data-testid="profile-account-option"
@@ -280,7 +283,7 @@ const MORE_CHEVRON_ROTATION = {
  * Bottom-of-sidebar profile control: an always-visible card (avatar + name + account type) that
  * expands upward into the account switcher and account menu (Profile, Teams, Invite, Billing,
  * Help Center, Theme toggle, a "More" flyout, and Log Out). Replaces the old
- * footer icon row + the top AccountSelector dropdown.
+ * footer icon row and top account dropdown.
  */
 const ProfileMenu = () => {
   const { t } = useTranslation();
