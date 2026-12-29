@@ -1095,6 +1095,18 @@ describe('ShadowDetectionsTab', () => {
     expect(screen.queryByTestId('shadow-detection-views-review-count')).toBeNull();
   });
 
+  it('keeps the waiting count while a new filter loads', () => {
+    const { rerender } = renderTab();
+    m.search = { detectionVerdict: 'confirmed_abuse' };
+    m.useShadowDetections.mockReturnValue({ ...queryResult(list()), data: undefined, isPending: true });
+    rerender(
+      <CssVarsProvider theme={appTheme}>
+        <ShadowDetectionsTab />
+      </CssVarsProvider>
+    );
+    expect(screen.getByTestId('shadow-detection-views-review-count').textContent).toBe('5');
+  });
+
   describe('views', () => {
     const isOpen = (id: string) =>
       screen.getByTestId(`shadow-detection-views-${id}-btn`).getAttribute('aria-pressed') === 'true';
@@ -1156,6 +1168,42 @@ describe('ShadowDetectionsTab', () => {
       expect(screen.getByTestId('shadow-detection-summary-paymentRisk-v1')).toBeTruthy();
       expect(screen.queryByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeNull();
       expect(within(screen.getByTestId('admin-filter-bar')).queryByText(/Verdict/)).toBeNull();
+    });
+
+    it('keeps the verdict filter when the detector changes on the accuracy view', async () => {
+      m.search = { detectionVerdict: 'confirmed_abuse' };
+      renderAccuracy();
+      fireEvent.click(screen.getByTestId('admin-filter-detector'));
+      fireEvent.click(await screen.findByTestId('admin-filter-detector-paymentRisk'));
+      const { search } = m.navigate.mock.calls.at(-1)![0];
+      expect(search(m.search)).toMatchObject({
+        detectionDetector: 'paymentRisk',
+        detectionVerdict: 'confirmed_abuse',
+        detectionView: 'accuracy',
+      });
+    });
+
+    it('shows the verdict accuracy panel on the accuracy view only', () => {
+      const { unmount } = renderTab();
+      expect(screen.queryByTestId('verdict-eval-panel')).toBeNull();
+      unmount();
+      renderAccuracy();
+      expect(screen.getByTestId('verdict-eval-panel')).toBeTruthy();
+    });
+
+    it('keeps the loaded statistics while a later load is pending or has failed', () => {
+      const { rerender } = renderAccuracy();
+      const rerenderWith = (over: object) => {
+        m.useShadowDetections.mockReturnValue({ ...queryResult(list()), data: undefined, ...over });
+        rerender(
+          <CssVarsProvider theme={appTheme}>
+            <ShadowDetectionsTab />
+          </CssVarsProvider>
+        );
+        expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeTruthy();
+      };
+      rerenderWith({ isPending: true });
+      rerenderWith({ isError: true, error: new Error('boom') });
     });
   });
 

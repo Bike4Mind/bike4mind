@@ -101,7 +101,10 @@ export function CampaignWatchesPanel({ compact = false }: { compact?: boolean })
   const rows = compact ? all.slice(0, 3) : all;
   if (!canRead) return null;
   const openWatch = (id: string) =>
-    void navigate({ to: '/admin', search: { tab: 'shadow-detections', campaignWatch: id } });
+    void navigate({
+      to: '/admin',
+      search: previous => ({ ...previous, tab: 'shadow-detections', campaignWatch: id }),
+    });
   const closeDetails = () =>
     void navigate({
       to: '/admin',
