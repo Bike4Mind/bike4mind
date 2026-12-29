@@ -5,6 +5,7 @@ import {
   ANALYTICS_PAGE_READ,
   CREDITS_ANALYTICS_READ,
   CREDITS_PAGE_READ,
+  FILE_REPAIR_READ,
   meetsAdminPermissionRequirement,
   MODEL_LOGS_READ,
   MODERATION_INCIDENTS_READ,
@@ -182,6 +183,7 @@ const NAMED_REQUIREMENTS: Record<string, AdminPermissionRequirement> = {
   MODERATION_INCIDENTS_READ,
   ANALYTICS_PAGE_READ,
   CREDITS_ANALYTICS_READ,
+  FILE_REPAIR_READ,
   STATUS_PAGE_READ,
 };
 
@@ -266,6 +268,7 @@ const TAB_ROUTES: ReadonlyArray<[AdminTab, readonly string[]]> = [
       'POST admin/system-health/test-oauth.ts',
     ],
   ],
+  [AdminTab.FileRepair, ['GET admin/file-repair/index.ts']],
   [AdminTab.IdentityProviders, ['GET admin/identity-providers/index.ts', 'GET admin/identity-providers/[id].ts']],
   [
     AdminTab.OAuthClients,
