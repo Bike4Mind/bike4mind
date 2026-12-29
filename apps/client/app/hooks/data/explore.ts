@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import {
   skipToken,
   useInfiniteQuery,
@@ -337,6 +338,12 @@ export function useAddablePages() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+}
+
+/** For a page published outside the picker: it may be in Explore now, or be one that could be added. */
+export function useInvalidateExplorePages() {
+  const queryClient = useQueryClient();
+  return useCallback(() => void queryClient.invalidateQueries({ queryKey: [EXPLORE_KEY] }), [queryClient]);
 }
 
 /** Lists the picked pages in Explore, for the audience the owner was told. Resolves to how many were added. */

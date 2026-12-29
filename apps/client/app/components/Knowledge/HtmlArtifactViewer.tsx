@@ -11,6 +11,8 @@ import WarningIcon from '@mui/icons-material/Warning';
 interface HtmlArtifactViewerProps {
   artifact: HtmlArtifact;
   onError?: (error: string) => void;
+  /** The artifact was handed to the sandbox to draw. */
+  onReady?: () => void;
   /** Drop the Preview/Code strip, for a host that has its own source toggle. */
   chromeless?: boolean;
 }
@@ -53,7 +55,7 @@ const generateSanitizedHTML = (htmlContent: string) => {
 </html>`;
 };
 
-const HtmlArtifactViewer: React.FC<HtmlArtifactViewerProps> = ({ artifact, onError, chromeless = false }) => {
+const HtmlArtifactViewer: React.FC<HtmlArtifactViewerProps> = ({ artifact, onError, onReady, chromeless = false }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // loadCount drives iframe key - incrementing it remounts the iframe so the
@@ -61,6 +63,10 @@ const HtmlArtifactViewer: React.FC<HtmlArtifactViewerProps> = ({ artifact, onErr
   const [loadCount, setLoadCount] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const sanitizedHTMLRef = useRef<string | null>(null);
+  const onReadyRef = useRef(onReady);
+  useEffect(() => {
+    onReadyRef.current = onReady;
+  }, [onReady]);
 
   const validation = useMemo(() => {
     return validateArtifactContent(artifact.type, artifact.content);
@@ -101,6 +107,7 @@ const HtmlArtifactViewer: React.FC<HtmlArtifactViewerProps> = ({ artifact, onErr
       if (!sanitizedHTMLRef.current) return;
       iframeRef.current?.contentWindow?.postMessage({ type: 'artifact-html', content: sanitizedHTMLRef.current }, '*');
       setIsLoading(false);
+      onReadyRef.current?.();
     };
 
     window.addEventListener('message', handler);

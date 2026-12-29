@@ -9,6 +9,7 @@ import {
   useExplorePopular,
   useExploreStage,
 } from '@client/app/hooks/data/explore';
+import { useExploreSuggestions } from '@client/app/hooks/data/exploreSuggestions';
 import { ExploreCard } from './ExploreCard';
 import { ExploreCreatorsRow } from './ExploreCreatorsRow';
 import { ExploreMoodTiles } from './ExploreMoodTiles';
@@ -17,6 +18,7 @@ import { ExploreQuickLook } from './ExploreQuickLook';
 import { ExploreSignUpStrip } from './ExploreSignUpStrip';
 import { ExploreStage, stageSx } from './ExploreStage';
 import { ExploreEmpty, ExploreError } from './ExploreStates';
+import { ExploreSuggestions } from './ExploreSuggestions';
 import { ExploreTeamShelf } from './ExploreTeam';
 import { gridSx, SkeletonCards } from './exploreGrid';
 import { FOUR_COLUMN_QUERY, ROW_QUERY } from './exploreLayout';
@@ -98,17 +100,27 @@ function StageSkeleton() {
 export type ExploreDiscoverProps = {
   team: Account | null;
   addable: AddablePages;
+  /** The page's own heading, for focus to go to when what had it goes away. */
+  headingRef: React.RefObject<HTMLHeadingElement | null>;
   onSearchChange: (next: ExploreSearch) => void;
   onQuickLook: (item: ExploreItem) => void;
   onPageOpened: TrackPageOpened;
 };
 
 /** Explore's landing page. Each section has its own Quick look, so stepping never crosses from one to another. */
-export function ExploreDiscover({ team, addable, onSearchChange, onQuickLook, onPageOpened }: ExploreDiscoverProps) {
+export function ExploreDiscover({
+  team,
+  addable,
+  headingRef,
+  onSearchChange,
+  onQuickLook,
+  onPageOpened,
+}: ExploreDiscoverProps) {
   const visitor = useExploreVisitor();
   const list = visitor ? 'public' : 'signed-in';
   const stage = useExploreStage(list);
   const popular = useExplorePopular(list);
+  const suggestions = useExploreSuggestions({ enabled: !visitor });
 
   const stageItems = stage.data?.pages[0]?.items ?? NO_ITEMS;
   const weekItems = popular.data?.pages[0]?.items ?? NO_ITEMS;
@@ -154,10 +166,12 @@ export function ExploreDiscover({ team, addable, onSearchChange, onQuickLook, on
           onPageOpened={onPageOpened}
         />
       )}
+      {nothingListed && <ExploreEmpty addable={addable} hasSuggestions={suggestions.length > 0} />}
+      {/* Not before the stage above has its size, so the row does not jump. */}
+      {!visitor && !stage.isPending && <ExploreSuggestions suggestions={suggestions} pageHeadingRef={headingRef} />}
       {(stageFailed || popularFailed) && (
         <ExploreError onRetry={retry} retrying={stage.isRefetching || popular.isRefetching} />
       )}
-      {nothingListed && <ExploreEmpty addable={addable} />}
       {!popularFailed && (!popularReady || popularItems.length > 0) && (
         <Section
           title="Popular this week"

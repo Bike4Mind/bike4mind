@@ -14,6 +14,10 @@ const h = vi.hoisted(() => ({
   countEvent: vi.fn(),
   countVisit: vi.fn(),
 }));
+vi.mock('@client/app/hooks/data/exploreSuggestions', () => ({
+  useExploreSuggestions: () => [],
+  useDismissSuggestion: () => vi.fn(),
+}));
 vi.mock('@client/app/utils/explorePublicBeacon', () => ({
   countExplorePublicEvent: h.countEvent,
   countExplorePublicVisit: h.countVisit,

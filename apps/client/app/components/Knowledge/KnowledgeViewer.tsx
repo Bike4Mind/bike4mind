@@ -120,6 +120,7 @@ import { serverStorageLimitMessage } from '@client/app/utils/storageQuota';
 import { getInsufficientCreditsMessage } from '@client/app/utils/error';
 import type { ReactArtifactGroupRole } from '@client/app/utils/reactArtifactGroup';
 import { reactPublishFiles } from '@client/app/utils/reactArtifactPublish';
+import { ArtifactSharePrompt } from '@client/app/components/explore/ArtifactSharePrompt';
 import { useSessionExportActionsDisabled } from '@client/app/components/Session/SessionExportActionsContext';
 
 // Dynamic imports for artifact viewers
@@ -537,6 +538,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const previewFile = useSessionLayout(s => s.previewFile);
   const { canUseAdminTools } = useAdminTools();
   const exportActionsDisabled = useSessionExportActionsDisabled();
+  const contentRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
   const { selectedTabIndex, showLineNumbers } = useKnowledgeViewer();
   const layout = useSessionLayout(s => s.layout);
@@ -1965,7 +1967,12 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
         </Box>
       </Box>
 
-      <Box className="knowledge-viewer-content" sx={{ flexGrow: 1, overflow: 'auto', p: 2, height: '100%' }}>
+      <Box
+        ref={contentRef}
+        tabIndex={-1}
+        className="knowledge-viewer-content"
+        sx={{ flexGrow: 1, overflow: 'auto', p: 2, height: '100%', outline: 'none' }}
+      >
         <Tabs value={selectedTabIndex} sx={{ height: '100%' }}>
           {knowledgeItems.map((item, index) => (
             <TabPanel
@@ -2005,6 +2012,15 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
           ))}
         </Tabs>
       </Box>
+
+      {!exportActionsDisabled && (currentItem?.type === 'html' || currentItem?.type === 'react') && (
+        <ArtifactSharePrompt
+          artifactId={currentItem.id}
+          version={currentItem.content.version}
+          title={currentItem.content.title}
+          returnFocusRef={contentRef}
+        />
+      )}
 
       {/* Edit File Dialog */}
       {knowledgeItems[selectedTabIndex]?.type === 'file' && (

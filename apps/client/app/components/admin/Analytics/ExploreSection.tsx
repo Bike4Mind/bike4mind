@@ -97,6 +97,25 @@ function measuresOf({ signedIn }: ExploreUsage): Measure[] {
         tooNew > 0 ? `${formatCount(tooNew)} ${tooNew === 1 ? 'page is' : 'pages are'} too new to judge` : undefined,
     },
     { id: 'emptySearches', label: 'Searches with no results', stat: signedIn.emptySearches, unit: 'percent' },
+    {
+      id: 'suggestionsShown',
+      label: 'People shown a "Ready to share?" suggestion',
+      stat: signedIn.suggestions.shown,
+      unit: 'count',
+    },
+    {
+      id: 'suggestionsReviewed',
+      label: 'People who opened a suggestion to review it',
+      stat: signedIn.suggestions.reviewed,
+      unit: 'count',
+    },
+    {
+      id: 'suggestionsPublished',
+      label: 'Suggested artifacts published',
+      stat: signedIn.suggestions.published,
+      unit: 'count',
+    },
+    { id: 'suggestionsDismissed', label: 'Suggestions dismissed', stat: signedIn.suggestions.dismissed, unit: 'count' },
   ];
 }
 

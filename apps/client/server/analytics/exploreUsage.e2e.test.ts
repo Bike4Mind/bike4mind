@@ -189,6 +189,29 @@ describe('getExploreUsage', () => {
     expect(signedIn.openedWithin7Days).toEqual({ value: 25, previous: null, tooNew: 1 });
   });
 
+  it('counts people shown and reviewing a suggestion, and the answers with undone dismissals taken off', async () => {
+    const { EXPLORE_SUGGESTION_SHOWN, EXPLORE_SUGGESTION_REVIEWED, EXPLORE_SUGGESTION_ANSWERED } = ExploreEvents;
+    const surface = { surface: 'explore' };
+    await seed(
+      recordedSince,
+      [EXPLORE_SUGGESTION_SHOWN, ann, '2027-03-08', surface],
+      [EXPLORE_SUGGESTION_SHOWN, ann, '2027-03-09', { surface: 'artifact' }],
+      [EXPLORE_SUGGESTION_SHOWN, ben, '2027-03-09', surface],
+      [EXPLORE_SUGGESTION_SHOWN, staff, '2027-03-09', surface],
+      [EXPLORE_SUGGESTION_REVIEWED, ben, '2027-03-09', surface],
+      [EXPLORE_SUGGESTION_ANSWERED, ben, '2027-03-09', { answer: 'published' }],
+      [EXPLORE_SUGGESTION_ANSWERED, ann, '2027-03-09', { answer: 'dismissed' }],
+      [EXPLORE_SUGGESTION_ANSWERED, ann, '2027-03-09', { answer: 'dismissed' }],
+      [EXPLORE_SUGGESTION_ANSWERED, ann, '2027-03-09', { answer: 'undone' }]
+    );
+    expect((await usage()).signedIn.suggestions).toEqual({
+      shown: { value: 2, previous: 0 },
+      reviewed: { value: 1, previous: 0 },
+      published: { value: 1, previous: 0 },
+      dismissed: { value: 1, previous: 0 },
+    });
+  });
+
   it('reports the share of searches with no results', async () => {
     await seed(
       recordedSince,
