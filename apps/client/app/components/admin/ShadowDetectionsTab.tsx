@@ -57,6 +57,8 @@ import {
   DataTable,
   EMPTY_ADMIN_REASON,
   EmptyState,
+  ErrorState,
+  LoadingState,
   FilterBar,
   SegmentedControl,
   Kbd,
@@ -1619,16 +1621,16 @@ const withCaseView = (openCases: OpenCases, entry: DetectionCaseRow, view: CaseV
 
 const EMPTY_SELECTION: AdminSelection = { mode: 'explicit', ids: [] };
 
-/**
- * Shadow detections: what an abuse detector would have done to an actor, recorded without acting.
- * Grading each one measures the detector's precision before any automated containment exists.
- */
 const DETECTOR_FILTER = {
   id: 'detector',
   label: 'Detector',
   options: SHADOW_DETECTORS.map(value => ({ value, label: DETECTOR_LABELS[value] })),
 };
 
+/**
+ * Shadow detections: what an abuse detector would have done to an actor, recorded without acting.
+ * Grading each one measures the detector's precision before any automated containment exists.
+ */
 export const ShadowDetectionsTab: React.FC = () => {
   const [view, updateView] = useAdminListUrlState(SHADOW_DETECTION_SEARCH_KEYS);
   const { detector, verdict } = readShadowDetectionFilters(view.filters);
@@ -1857,12 +1859,16 @@ export const ShadowDetectionsTab: React.FC = () => {
     });
   };
   const nextAfterGrading = grading ? nextUnreviewed(grading.row, []) : undefined;
-  const summary = (detections.data?.summary ?? [])
+  // The summary ignores the filters, so the last one still holds while a new filter loads.
+  const [lastSummary, setLastSummary] = useState(detections.data?.summary);
+  if (detections.data && detections.data.summary !== lastSummary) setLastSummary(detections.data.summary);
+  const serverSummary = detections.data?.summary ?? lastSummary;
+  const summary = (serverSummary ?? [])
     .filter(row => !detector || row.detector === detector)
     .sort((a, b) => a.detector.localeCompare(b.detector) || b.policyVersion - a.policyVersion);
 
   // From the server's summary, so neither the filters nor the list limit changes it.
-  const waitingCount = detections.data?.summary.reduce((total, row) => total + row.unreviewed, 0);
+  const waitingCount = serverSummary?.reduce((total, row) => total + row.unreviewed, 0);
 
   const columns: readonly DataColumn<ShadowDetectionRow>[] = [
     {
@@ -2185,7 +2191,31 @@ export const ShadowDetectionsTab: React.FC = () => {
             }}
             filters={[DETECTOR_FILTER]}
           />
-          {summary.length > 0 && (
+          {!serverSummary && detections.isPending ? (
+            <LoadingState label="Loading detector statistics" />
+          ) : !serverSummary && detections.error ? (
+            <ErrorState
+              message="Couldn't load detector statistics."
+              onRetry={() => void detections.refetch()}
+              retrying={detections.isFetching}
+            />
+          ) : summary.length === 0 ? (
+            <EmptyState
+              title="No detector statistics yet"
+              action={
+                <Button
+                  variant="outlined"
+                  data-testid="shadow-detection-summary-reset-btn"
+                  onClick={() => {
+                    if (detector) updateView({ filters: { ...view.filters, detector: '' }, view: 'accuracy' });
+                    else void detections.refetch();
+                  }}
+                >
+                  {detector ? 'Clear filter' : 'Refresh'}
+                </Button>
+              }
+            />
+          ) : (
             <Stack gap={2} data-testid="shadow-detection-summary">
               {summary.map(row => (
                 <SummaryStrip key={`${row.detector}-${row.policyVersion}`} row={row} />
