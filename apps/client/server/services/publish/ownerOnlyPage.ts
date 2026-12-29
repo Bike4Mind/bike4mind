@@ -4,8 +4,8 @@ export const PAGE_OWNER_ONLY_ERROR_CODE = 'page_owner_only';
 
 /**
  * Refuses a change that could let someone besides the owner open a page marked `ownerOnly`. Every service that
- * mints a share link or writes a page's visibility, gate or scope calls this; reads, deletes and link revokes do
- * not. A no-op for an unmarked page, or for an address that holds no page yet.
+ * can widen an existing page's access (a share link, or its visibility, gate or scope) calls this; reads, deletes
+ * and link revokes do not. A no-op for an unmarked page, or for an address that holds no page yet.
  */
 export function assertNotOwnerOnly(page: { ownerOnly?: boolean | null } | null | undefined): void {
   if (!page?.ownerOnly) return;

@@ -636,7 +636,9 @@ export const PublishedArtifactSchema = z.object({
   gatedToGroupId: z.string().optional(),
 
   /** The page stays private to its owner: the server refuses share links, access gates and any wider
-   *  visibility or scope (ownerOnlyPage.ts). Set only by server-side publishers; no request body accepts it. */
+   *  visibility or scope (ownerOnlyPage.ts). Set only by server-side publishers; no request body accepts it.
+   *  Publishers set it at creation, on a private user-tier page with no gate or share link: it limits later
+   *  changes and does not revoke access a page already grants. */
   ownerOnly: z.boolean().optional(),
 
   /** The share links minted for this artifact, revoked ones included up to a cap that prunes
