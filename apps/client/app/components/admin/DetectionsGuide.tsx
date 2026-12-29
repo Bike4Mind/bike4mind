@@ -39,7 +39,7 @@ export function DetectionsFirstVisitSteps({ onOpenGuide }: { onOpenGuide: () => 
       gap={1}
       alignItems={{ xs: 'flex-start', md: 'center' }}
       data-testid="shadow-detection-intro"
-      sx={{ ...adminSurface, px: 2, py: 1 }}
+      sx={{ ...adminSurface, borderWidth: 1, borderStyle: 'solid', px: 2, py: 1 }}
     >
       <Stack
         component="ol"
