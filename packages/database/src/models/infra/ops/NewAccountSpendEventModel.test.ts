@@ -44,6 +44,15 @@ describe('newAccountSpendEventRepository', () => {
     expect(stored?.event).toEqual({ ...event, page: undefined, resolvedKey: undefined });
   });
 
+  it('round-trips a page recovery that is still owed, on create and on replace', async () => {
+    await repository.save(null, { ...event, pageUnresolved: true });
+    expect((await repository.load())?.event.pageUnresolved).toBe(true);
+    await repository.save(1, { ...event, pageUnresolved: true });
+    expect((await repository.load())?.event.pageUnresolved).toBe(true);
+    await repository.save(2, { ...event, pageUnresolved: undefined });
+    expect((await repository.load())?.event.pageUnresolved).toBeUndefined();
+  });
+
   it('drops a settled claim on the next write', async () => {
     await repository.save(null, event);
     expect(await repository.save(1, { ...event, pending: {} })).toBe(true);

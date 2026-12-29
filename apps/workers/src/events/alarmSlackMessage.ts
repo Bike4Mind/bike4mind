@@ -6,8 +6,8 @@
  * colour-barred attachment (red page / amber warn / blue info on production, grey on any other
  * stage, green when resolved). Mentions only ever apply to production alarms, at page level
  * unless the setting widens them to warn (see parseMentionSetting). Stages other than production
- * post page-level alarms only; their warnings are dropped. A resolved line is posted only for an
- * alarm that was in ALARM; a new alarm settling from INSUFFICIENT_DATA to OK is not news.
+ * post page-level alarms only; their warnings are dropped. A resolved line is posted only for a
+ * page-level alarm that was in ALARM; a new alarm settling from INSUFFICIENT_DATA to OK is not news.
  *
  * Every catalog entry carries a category, shown in the footer. Cost alarms can route to their own
  * channel through SLACK_COST_ALARMS_WEBHOOK_URL (see resolveAlarmWebhookUrl). The ledger spend
@@ -547,7 +547,7 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     category: 'jobs',
     unit: 'failed runs',
     meaning:
-      'The hourly job that reads Anthropic and OpenAI usage reports failed on 2 runs in a row, after retrying each read, so the provider-side spend alarms are blind until it recovers. A Resolved line follows once a run succeeds.',
+      'The hourly job that reads Anthropic and OpenAI usage reports failed on 2 runs in a row, after retrying each read, so the provider-side spend alarms are blind until it recovers.',
     action:
       'Check the poller Lambda log for the error and the "provider request" lines, which give each retry and its reason. A 401 or 403 means a missing or rotated admin key; repeated timeouts mean the provider usage API is slow.',
   },

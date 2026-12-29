@@ -70,8 +70,8 @@ async function loadDetails(
 }
 
 /**
- * Posts a refused-request burst alarm or its recovery, unless every source behind it was already
- * posted in the last day.
+ * Posts a refused-request burst alarm, unless every source behind it was already posted in the last
+ * day. A recovery below page level only clears the alarm's quiet flag.
  */
 async function relayRefusedRequestBurst(
   alarm: CloudWatchAlarmPayload,

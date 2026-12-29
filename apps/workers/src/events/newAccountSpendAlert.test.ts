@@ -265,6 +265,69 @@ describe('one alert per new-account spending event', () => {
     expect(posts()).toEqual(['page', 'resolved', 'warn']);
   });
 
+  it('posts no recovery for a warning that follows a resolved page in the same event', async () => {
+    await breach('burst', at('10:00'), { a: 5.5 });
+    await breach('hourlyWarn', at('10:01'), { a: 5.5 });
+    await clear('burst', at('10:06'));
+    await clear('hourlyWarn', at('11:01'));
+    await breach('hourlyWarn', at('11:30'), { b: 2.1 });
+    await clear('hourlyWarn', at('12:30'));
+    expect(posts()).toEqual(['page', 'resolved', 'warn']);
+    expectClosed();
+  });
+
+  it('posts one recovery when another account warns while it is being posted', async () => {
+    await breach('burst', at('10:00'), { a: 5.5 });
+    mocks.fetch.mockImplementationOnce(async () => {
+      await breach('hourlyWarn', at('10:06'), { b: 2.1 });
+      return { ok: true, status: 200, statusText: 'OK' };
+    });
+    await clear('burst', at('10:06'));
+    await clear('hourlyWarn', at('11:06'));
+    expect(posts()).toEqual(['page', 'resolved', 'warn']);
+  });
+
+  describe('when a warning outlasts the event that paged', () => {
+    /** The page alarm clears early, and the credit check stays over its line until `last`. */
+    const pageThenCreditsUntil = async (last: number) => {
+      await breach('burst', at('10:00'), { a: 5.5 });
+      await runCreditCheck(at('10:05'), { a: 6000 });
+      await clear('burst', at('10:06'));
+      for (let hour = 11; hour <= last; hour++) await runCreditCheck(at(`${hour}:05`), { a: 6000 });
+    };
+
+    it('posts the recovery of the page once, when the warning clears', async () => {
+      await pageThenCreditsUntil(14);
+      expect(posts()).toEqual(['page', 'warn']);
+      await runCreditCheck(at('15:05'), { a: 100 });
+      expect(posts()).toEqual(['page', 'warn', 'resolved']);
+      expect(lastPost()).toContain(PAGE_RESOLVED);
+      expectClosed();
+
+      await breach('hourlyWarn', at('15:30'), { b: 2.1 });
+      await clear('hourlyWarn', at('16:20'));
+      await breach('hourlyWarn', at('20:00'), { b: 2.1 });
+      await clear('hourlyWarn', at('20:50'));
+      expect(posts()).toEqual(['page', 'warn', 'resolved', 'warn', 'warn']);
+    });
+
+    it('posts it after a second event ran out too', async () => {
+      await pageThenCreditsUntil(18);
+      expect(posts()).toEqual(['page', 'warn', 'warn']);
+      await runCreditCheck(at('19:05'), { a: 100 });
+      expect(posts()).toEqual(['page', 'warn', 'warn', 'resolved']);
+      expect(lastPost()).toContain(PAGE_RESOLVED);
+    });
+
+    it('posts it when the warning of the new event never arrived', async () => {
+      await pageThenCreditsUntil(13);
+      mocks.fetch.mockResolvedValueOnce({ ok: false, status: 500, statusText: 'Server Error' });
+      await expect(runCreditCheck(at('14:05'), { a: 6000 })).rejects.toThrow('Slack webhook failed: 500');
+      await runCreditCheck(at('15:05'), { a: 100 });
+      expect(lastPost()).toContain(PAGE_RESOLVED);
+    });
+  });
+
   it('warns again for a later event after one that closed without a post', async () => {
     await breach('hourlyWarn', at('10:00'), { a: 2.1 });
     await clear('hourlyWarn', at('10:50'));
@@ -620,6 +683,9 @@ describe('repeat page for an account an alert already reported', () => {
     await breach('hourlyWarn', at('11:05'), { a: 10.5 });
     expect(posts()).toEqual(['warn', 'page']);
     expect(lastPost()).toContain('`a` 2.10 USD then, 10.50 USD now, each over one hour');
+    await clear('hourlyWarn', at('12:05'));
+    expect(posts()).toEqual(['warn', 'page', 'resolved']);
+    expect(lastPost()).toContain(PAGE_RESOLVED);
   });
 
   it('ignores a small account until it reaches the page line by itself', async () => {

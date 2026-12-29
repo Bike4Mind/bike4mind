@@ -154,6 +154,29 @@ const recentSignals = (stored: NewAccountSpendEvent | null, at: Date): NewAccoun
     Object.entries(stored?.signals ?? {}).filter(([, mark]) => at.getTime() - mark.at.getTime() < EVENT_MAX_MS)
   );
 
+/**
+ * Whether the event paged, still owes the recovery of an earlier page, or saw a page-level signal
+ * change without a page of its own.
+ */
+const reachedPageLevel = (event: NewAccountSpendEvent): boolean =>
+  (event.page ?? event.pending.page) !== undefined ||
+  event.pageUnresolved === true ||
+  (Object.keys(event.signals) as NewAccountSpendSignal[]).some(signal => {
+    const mark = event.signals[signal];
+    return SIGNAL_LEVEL[signal] === 'page' && mark !== undefined && mark.at >= event.startedAt;
+  });
+
+/** The event a breach starts. It takes over a page recovery that `stored` never posted. */
+function newEvent(stored: NewAccountSpendEvent | null, at: Date): NewAccountSpendEvent {
+  const owesRecovery = stored !== null && !stored.resolvedKey && reachedPageLevel(stored);
+  return {
+    startedAt: at,
+    signals: recentSignals(stored, at),
+    pending: {},
+    ...(owesRecovery && { pageUnresolved: true }),
+  };
+}
+
 /** Decides one breach. `separate` means spending not reported yet is known to breach on its own. */
 export function applyBreach(
   stored: NewAccountSpendEvent | null,
@@ -174,9 +197,9 @@ export function applyBreach(
     return { kind: 'covered', event: withMark(open, change, 'red'), reported, cover };
   }
 
-  const base = open ?? { startedAt: change.at, signals: recentSignals(stored, change.at), pending: {} };
-  // The alert needs a resolved line of its own, whatever was resolved before it.
-  const event = { ...withoutPending(withMark(base, change, 'red'), 'resolved'), resolvedKey: undefined };
+  const marked = withMark(open ?? newEvent(stored, change.at), change, 'red');
+  // A page needs a resolved line of its own, whatever was resolved before it. A warning never does.
+  const event = level === 'page' ? { ...withoutPending(marked, 'resolved'), resolvedKey: undefined } : marked;
   return {
     kind: 'post',
     event: { ...event, pending: { ...event.pending, [level]: claimFor(change, now) } },
@@ -206,17 +229,6 @@ export function applyRepeat(
 }
 
 /**
- * Whether the event paged, or a page-level signal changed during it without a page of its own: past
- * EVENT_MAX_MS a warning can open a new event while the alarm that paged in the last one is still red.
- */
-const reachedPageLevel = (event: NewAccountSpendEvent): boolean =>
-  (event.page ?? event.pending.page) !== undefined ||
-  (Object.keys(event.signals) as NewAccountSpendSignal[]).some(signal => {
-    const mark = event.signals[signal];
-    return SIGNAL_LEVEL[signal] === 'page' && mark !== undefined && mark.at >= event.startedAt;
-  });
-
-/**
  * Marks a signal clear. `post` is for the change that leaves no signal red after a page, whatever the
  * level of the signal that clears last. An event that only warned closes without a post, and without a
  * resolvedKey, so a page alarm from the event before it can still post its recovery.
@@ -225,7 +237,7 @@ export function applyClear(stored: NewAccountSpendEvent, change: SpendSignalChan
   if (isLive(stored.pending.resolved, now)) return { kind: 'wait', event: stored };
   const event = withMark(stored, change, 'clear');
   const anyRed = Object.values(event.signals).some(mark => mark?.state === 'red');
-  const alerted = event.warn ?? event.page ?? event.pending.warn ?? event.pending.page;
+  const alerted = event.warn ?? event.page ?? event.pending.warn ?? event.pending.page ?? event.pageUnresolved;
   if (anyRed || !alerted || event.resolvedKey || !reachedPageLevel(event)) return { kind: 'none', event };
   return { kind: 'post', event: { ...event, pending: { ...event.pending, resolved: claimFor(change, now) } } };
 }
@@ -475,7 +487,7 @@ export async function deliverSpendPost(
     throw error;
   }
   await settleClaim(key, (event, kind, { at }) => {
-    if (kind === 'resolved') return { ...event, resolvedKey: key };
+    if (kind === 'resolved') return { ...event, resolvedKey: key, pageUnresolved: undefined };
     const reported = mergeReported(event[kind]?.reported, breakdown && reportOf(breakdown, at)).slice(
       0,
       MAX_REPORTED_ACCOUNTS

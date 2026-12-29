@@ -135,7 +135,8 @@ export const oobAlarmTopic = isMonitoredStage ? new sst.aws.SnsTopic('OobAlarmTo
 
 /**
  * Wire DLQ alarm SNS topic → Slack.
- * Only ALARM state transitions are forwarded; OK (resolved) events are suppressed.
+ * Every state change an alarm publishes is forwarded; the relay (apps/workers/src/events/dlqAlarmToSlack.ts)
+ * decides which ones post.
  */
 if (isMonitoredStage && dlqAlarmHandlerDlq) {
   const alarmHandlerDescriptor = {
