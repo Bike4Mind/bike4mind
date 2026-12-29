@@ -80,7 +80,7 @@ function restSummary({ cases, largerCasesReadFailed }: ClearCaseDigestInput): st
 
 /**
  * The digest text, or null when no ungraded case is one to review, no confirmed case has an active
- * account and no account on an unreviewed detection was charged since detection.
+ * account and no unsuspended account on an unreviewed detection was charged since detection.
  */
 export function buildClearCaseDigest(input: ClearCaseDigestInput): string | null {
   const clear = input.cases.filter(isCaseToReview);
