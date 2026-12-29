@@ -82,6 +82,14 @@ it('counts a publish and reloads what shows it', async () => {
   expect(h.invalidateExplore).toHaveBeenCalled();
 });
 
+it('counts one artifact once when it is published and then listed on a retry', async () => {
+  open();
+  await press('published');
+  await press('published');
+  expect(h.post.mock.calls).toEqual([COUNTED]);
+  expect(h.invalidateLive).toHaveBeenCalledTimes(2);
+});
+
 describe('more publishing options', () => {
   const shared = () => h.share.mock.calls[0][0] as ShareInput;
 
@@ -104,6 +112,15 @@ describe('more publishing options', () => {
 
     await act(async () => expect(await shared().publish('public')).toEqual({ publicId: 'p1' }));
     expect(h.publish.mock.calls[0][0]).toBe('public');
+    expect(h.post.mock.calls).toEqual([COUNTED]);
+  });
+
+  it('counts once when it is published again from that dialog', async () => {
+    open();
+    await press('more');
+    await act(async () => void (await shared().publish('public')));
+    await act(async () => void (await shared().publish('private')));
+    expect(h.publish).toHaveBeenCalledTimes(2);
     expect(h.post.mock.calls).toEqual([COUNTED]);
   });
 

@@ -82,8 +82,10 @@ const HtmlArtifactViewer: React.FC<HtmlArtifactViewerProps> = ({
   }, [onReady]);
 
   const validation = useMemo(() => {
+    // Publishing accepts a fragment and wraps it, so a look before publishing must draw one too.
+    if (asWritten) return { isValid: true, errors: [] };
     return validateArtifactContent(artifact.type, artifact.content);
-  }, [artifact.content, artifact.type]);
+  }, [artifact.content, artifact.type, asWritten]);
 
   const sanitizedHTML = useMemo(() => {
     if (!validation.isValid) return null;

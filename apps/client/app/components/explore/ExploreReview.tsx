@@ -42,8 +42,13 @@ export function ExploreReview({ artifactId, title, surface, onClose }: ExploreRe
     void invalidateLiveState(artifactId);
     invalidateExplorePages();
   }, [queryClient, artifactId, invalidateLiveState, invalidateExplorePages]);
+  // A retried listing and the full dialog can each report the same artifact again.
+  const counted = useRef(false);
   const published = useCallback(() => {
-    void countPublished(artifactId);
+    if (!counted.current) {
+      counted.current = true;
+      void countPublished(artifactId);
+    }
     refresh();
   }, [countPublished, artifactId, refresh]);
 

@@ -287,6 +287,18 @@ describe('readExploreSuggestion (real database)', () => {
     }
   );
 
+  it('refuses one from a temporary chat that is not marked itself', async () => {
+    await makeArtifact('x', { sessionId: await makeSession({ retentionMode: 'temporary' }) });
+    await expect(readExploreSuggestion(OWNER, 'x')).rejects.toEqual(notFound);
+  });
+
+  it('adds the libraries the code imports to the stored ones, each once', async () => {
+    const code =
+      "import { Line } from 'recharts';\nimport { Star } from 'lucide-react';\nexport default () => <Star />;";
+    await makeArtifact('app', { type: 'react', metadata: { dependencies: ['recharts'] } }, ['one', 'two', code]);
+    expect((await readExploreSuggestion(OWNER, 'app')).dependencies).toEqual(['recharts', 'lucide-react']);
+  });
+
   describe('with an app in several files', () => {
     const ENTRY = "import Chart from './chart';\nexport default function App() { return <Chart />; }";
     const makeEntry = (sessionId: string) =>

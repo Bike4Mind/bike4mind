@@ -14,9 +14,11 @@ import { exploreSuggestionStateRepository } from '@bike4mind/database/models/con
 import { Project } from '@bike4mind/database/models/content/ProjectModel';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { Session } from '@bike4mind/database/models/auth/SessionModel';
+import { anyTemporarySession } from '@bike4mind/server-utils/sessions/temporarySessionGuard';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { logEventSafe } from '@bike4mind/server-utils/utils/analyticsLog';
+import { codeImportDependencies } from '@client/app/utils/importStatements';
 import { groupReactArtifacts } from '@client/app/utils/reactArtifactGroup';
 import { reactPublishFiles } from '@client/app/utils/reactArtifactPublish';
 import { readPointedContent } from '@server/artifacts/supersededSave';
@@ -255,21 +257,32 @@ export async function readExploreSuggestion(userId: string, artifactId: string):
     currentAudience(),
   ]);
   if (!artifact) throw new NotFoundError('This artifact cannot be suggested');
-  const [kept, content] = await Promise.all([
+  const [kept, content, temporary] = await Promise.all([
     keepNeverShared(userId, [artifact]),
     readPointedContent(userId, artifact),
+    anyTemporarySession([artifact.sessionId]),
   ]);
-  if (kept.length === 0 || !content?.trim()) throw new NotFoundError('This artifact cannot be suggested');
+  if (temporary || kept.length === 0 || !content?.trim()) {
+    throw new NotFoundError('This artifact cannot be suggested');
+  }
   const multiFile = await readImportedFiles(userId, artifact, content);
   const stored = (artifact.metadata as { dependencies?: unknown } | undefined)?.dependencies;
-  const dependencies = multiFile?.dependencies ?? stored;
+  // As in the panel: a save does not always store the libraries its new imports need.
+  const dependencies =
+    artifact.type === 'react'
+      ? [
+          ...(Array.isArray(stored) ? stored.filter(name => typeof name === 'string') : []),
+          ...(multiFile?.dependencies ?? []),
+          ...codeImportDependencies(content),
+        ]
+      : [];
   return {
     artifactId: artifact.id,
     type: artifact.type,
     title: artifact.title,
     version: artifact.version,
     content,
-    dependencies: Array.isArray(dependencies) ? dependencies.filter(name => typeof name === 'string') : [],
+    dependencies: [...new Set(dependencies)],
     ...(multiFile && { files: multiFile.files }),
     audience,
   };

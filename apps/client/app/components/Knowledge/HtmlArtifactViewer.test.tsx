@@ -49,4 +49,20 @@ describe('HtmlArtifactViewer', () => {
     expect(sent.includes('onload="start()"') && sent.includes('onclick="go()"')).toBe(asWritten);
     if (asWritten) expect(sent).toBe(content);
   });
+
+  it('refuses a fragment in the panel, and draws it for a look before publishing', () => {
+    const fragment = { ...artifact, content: '<h1 onclick="go()">Hello</h1>' };
+    const onError = vi.fn();
+    const { unmount } = renderViewer({ artifact: fragment, onError });
+    expect(onError).toHaveBeenCalledOnce();
+    unmount();
+
+    onError.mockClear();
+    renderViewer({ artifact: fragment, onError, asWritten: true });
+    const sandbox = screen.getByTitle<HTMLIFrameElement>('Launch page').contentWindow!;
+    const post = vi.spyOn(sandbox, 'postMessage').mockImplementation(() => undefined);
+    window.dispatchEvent(new MessageEvent('message', { source: sandbox, data: { type: 'artifact-sandbox-ready' } }));
+    expect((post.mock.calls[0][0] as { content: string }).content).toContain(fragment.content);
+    expect(onError).not.toHaveBeenCalled();
+  });
 });
