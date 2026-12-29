@@ -9,10 +9,10 @@ import {
   useExplorePopular,
   useExploreStage,
 } from '@client/app/hooks/data/explore';
-import { ExploreAudienceCallout } from './ExploreAudienceCallout';
 import { ExploreCard } from './ExploreCard';
 import { ExploreCreatorsRow } from './ExploreCreatorsRow';
 import { ExploreMoodTiles } from './ExploreMoodTiles';
+import { ExploreOwnerCallout, type AddablePages } from './ExploreOwnerCallout';
 import { ExploreQuickLook } from './ExploreQuickLook';
 import { ExploreSignUpStrip } from './ExploreSignUpStrip';
 import { ExploreStage, stageSx } from './ExploreStage';
@@ -97,13 +97,14 @@ function StageSkeleton() {
 
 export type ExploreDiscoverProps = {
   team: Account | null;
+  addable: AddablePages;
   onSearchChange: (next: ExploreSearch) => void;
   onQuickLook: (item: ExploreItem) => void;
   onPageOpened: TrackPageOpened;
 };
 
 /** Explore's landing page. Each section has its own Quick look, so stepping never crosses from one to another. */
-export function ExploreDiscover({ team, onSearchChange, onQuickLook, onPageOpened }: ExploreDiscoverProps) {
+export function ExploreDiscover({ team, addable, onSearchChange, onQuickLook, onPageOpened }: ExploreDiscoverProps) {
   const visitor = useExploreVisitor();
   const list = visitor ? 'public' : 'signed-in';
   const stage = useExploreStage(list);
@@ -141,7 +142,8 @@ export function ExploreDiscover({ team, onSearchChange, onQuickLook, onPageOpene
       data-testid="explore-discover"
       sx={{ display: 'flex', flexDirection: 'column', gap: '2.25rem', [ROW_QUERY]: { gap: '2.75rem' } }}
     >
-      {!visitor && membersOnlyCount > 0 && <ExploreAudienceCallout count={membersOnlyCount} />}
+      {/* Not before a page is known to be here: an empty Explore makes the same offer in its own panel. */}
+      {!visitor && hasPages && <ExploreOwnerCallout membersOnlyCount={membersOnlyCount} addable={addable} />}
       {stage.isPending && <StageSkeleton />}
       {stageItems.length > 0 && <ExploreStage items={stageItems} onOpen={stageLook.open} onPageOpened={onPageOpened} />}
       {team && (
@@ -155,7 +157,7 @@ export function ExploreDiscover({ team, onSearchChange, onQuickLook, onPageOpene
       {(stageFailed || popularFailed) && (
         <ExploreError onRetry={retry} retrying={stage.isRefetching || popular.isRefetching} />
       )}
-      {nothingListed && <ExploreEmpty />}
+      {nothingListed && <ExploreEmpty addable={addable} />}
       {!popularFailed && (!popularReady || popularItems.length > 0) && (
         <Section
           title="Popular this week"

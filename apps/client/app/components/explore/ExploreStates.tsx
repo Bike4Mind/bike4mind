@@ -5,6 +5,7 @@ import ExploreOutlinedIcon from '@mui/icons-material/ExploreOutlined';
 import SearchOffIcon from '@mui/icons-material/SearchOff';
 import CloudOffIcon from '@mui/icons-material/CloudOff';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import type { AddablePages } from './ExploreOwnerCallout';
 import { ExploreSignInButton, ExploreSignUpButton, useExploreVisitor } from './exploreVisitor';
 
 type StateProps = {
@@ -63,7 +64,7 @@ function ExploreState({ testId, icon, color, title, body, action }: StateProps) 
   );
 }
 
-export function ExploreEmpty() {
+export function ExploreEmpty({ addable }: { addable: AddablePages }) {
   const visitor = useExploreVisitor();
   if (visitor) {
     const closed = visitor.signUp === 'closed';
@@ -80,6 +81,23 @@ export function ExploreEmpty() {
           ) : (
             <ExploreSignUpButton testId="explore-empty-signup-btn" />
           )
+        }
+      />
+    );
+  }
+  if (addable.count > 0) {
+    const pages = addable.count === 1 ? '1 public page' : `${addable.count.toLocaleString()} public pages`;
+    return (
+      <ExploreState
+        testId="explore-empty"
+        icon={<ExploreOutlinedIcon />}
+        color="primary"
+        title="Explore is just getting started"
+        body={`Be one of the first. You have ${pages} you can add now.`}
+        action={
+          <Button onClick={addable.onChoose} data-testid="explore-empty-choose-pages-btn">
+            Choose pages
+          </Button>
         }
       />
     );

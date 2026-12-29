@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({ useExplorePages: vi.fn(), logEvent: vi.fn() }));
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: h.logEvent }) }));
 
 vi.mock('@client/app/hooks/data/explore', () => ({
+  useAddablePagesCount: () => 0,
   useExplorePages: h.useExplorePages,
   useToggleReaction: () => ({ mutate: vi.fn() }),
   isExploreClosedError: () => false,

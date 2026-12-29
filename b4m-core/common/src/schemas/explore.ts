@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { utcDayKey, type DailyViewBucket } from './publishedArtifact';
+import { ExploreAudienceSchema, utcDayKey, type DailyViewBucket } from './publishedArtifact';
 
 /**
  * Explore: the in-app gallery of published pages their owners chose to list (`listedInExplore`), and the
@@ -176,10 +176,42 @@ export const ExploreResponseSchema = z.object({
   rail: ExploreRailSchema.optional(),
   /** First page only: the caller's own listed pages that signed-out visitors cannot see. 0 while Explore is not open to them. */
   membersOnlyCount: z.number().int().nonnegative().optional(),
+  /** First page only: the caller's own public pages they could add to Explore. */
+  addableCount: z.number().int().nonnegative().optional(),
   /** Team tab only: the organization these pages belong to. Absent when the caller has no team. */
   teamId: z.string().optional(),
 });
 export type ExploreResponse = z.infer<typeof ExploreResponseSchema>;
+
+/** Most pages `GET /api/explore/my-pages` lists, and most `POST` adds in one request. */
+export const EXPLORE_ADD_PAGES_MAX = 500;
+/** The 409 `code` for an add whose stated audience is no longer the one Explore shows pages to. */
+export const EXPLORE_AUDIENCE_CHANGED = 'explore_audience_changed';
+
+/** One of the caller's own public pages that is not in Explore yet. */
+export const ExploreAddablePageSchema = ExploreItemSchema.pick({
+  publicId: true,
+  url: true,
+  title: true,
+  publishedAt: true,
+  viewCount: true,
+  thumbnailUrl: true,
+});
+export type ExploreAddablePage = z.infer<typeof ExploreAddablePageSchema>;
+
+export const ExploreAddablePagesResponseSchema = z.object({
+  /** Newest first. */
+  pages: z.array(ExploreAddablePageSchema),
+  /** Who would see an added page. Sent back with the add, which is refused if it has changed since. */
+  audience: ExploreAudienceSchema,
+});
+export type ExploreAddablePagesResponse = z.infer<typeof ExploreAddablePagesResponseSchema>;
+
+export const ExploreAddPagesRequestSchema = z.strictObject({
+  publicIds: z.array(z.string().min(1).max(64)).min(1).max(EXPLORE_ADD_PAGES_MAX),
+  audience: ExploreAudienceSchema,
+});
+export type ExploreAddPagesRequest = z.infer<typeof ExploreAddPagesRequestSchema>;
 
 /**
  * `GET /api/explore/public`: Explore as everyone sees it. The same for every caller, so nothing about the

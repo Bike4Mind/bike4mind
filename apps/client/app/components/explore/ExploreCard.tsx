@@ -69,8 +69,11 @@ export function coverColors(publicId: string): readonly [string, string] {
   return COVER_COLORS[hash % COVER_COLORS.length];
 }
 
+/** The part of a page its art is drawn from. */
+type ExploreArt = Pick<ExploreItem, 'publicId' | 'title' | 'thumbnailUrl'>;
+
 /** The art for a page with no thumbnail. `showTitle` is off where the title already sits on or beside it. */
-function ExploreCover({ item, showTitle }: { item: ExploreItem; showTitle: boolean }) {
+function ExploreCover({ item, showTitle }: { item: ExploreArt; showTitle: boolean }) {
   const [background, circles] = coverColors(item.publicId);
   return (
     <Box
@@ -111,7 +114,7 @@ function ExploreCover({ item, showTitle }: { item: ExploreItem; showTitle: boole
   );
 }
 
-export function ExploreThumbnail({ item, showTitle = false }: { item: ExploreItem; showTitle?: boolean }) {
+export function ExploreThumbnail({ item, showTitle = false }: { item: ExploreArt; showTitle?: boolean }) {
   if (!item.thumbnailUrl) return <ExploreCover item={item} showTitle={showTitle} />;
   return (
     <Box

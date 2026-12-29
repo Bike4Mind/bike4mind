@@ -20,6 +20,7 @@ vi.mock('@client/app/utils/explorePublicBeacon', () => ({
 }));
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: h.logEvent }) }));
 vi.mock('@client/app/hooks/data/explore', () => ({
+  useAddablePagesCount: () => 0,
   EXPLORE_SHELF_SIZE: 4,
   EXPLORE_STAGE_SIZE: 4,
   useExplorePages: h.useExplorePages,
