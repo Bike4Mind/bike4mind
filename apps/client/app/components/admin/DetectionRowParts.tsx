@@ -14,13 +14,21 @@ export const WhoCell: React.FC<{
   /** Heads the case's section, where a detection's row is only a row. */
   heading?: boolean;
   flaggedBy: string;
+  /** Shown here on a phone, where the "Last seen" column is left out. */
+  lastSeen: React.ReactNode;
   open: boolean;
   onToggle: () => void;
   panelId: string;
   toggleTestId: string;
   children?: React.ReactNode;
-}> = ({ who, heading = false, flaggedBy, open, onToggle, panelId, toggleTestId, children }) => (
-  <Stack direction="row" gap={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+}> = ({ who, heading = false, flaggedBy, lastSeen, open, onToggle, panelId, toggleTestId, children }) => (
+  <Stack
+    direction={{ xs: 'row-reverse', sm: 'row' }}
+    justifyContent={{ xs: 'space-between', sm: 'flex-start' }}
+    gap={0.75}
+    alignItems="center"
+    sx={{ minWidth: 0 }}
+  >
     <IconButton
       size="sm"
       variant="plain"
@@ -33,7 +41,8 @@ export const WhoCell: React.FC<{
       sx={{
         ...adminFocus,
         flexShrink: 0,
-        ml: -0.75,
+        ml: { xs: 0, sm: -0.75 },
+        mr: { xs: -0.75, sm: 0 },
         '& svg': {
           transition: 'transform 120ms',
           transform: open ? 'rotate(90deg)' : 'none',
@@ -56,6 +65,17 @@ export const WhoCell: React.FC<{
       </Typography>
       <Typography level="body-xs" sx={{ ...muted, whiteSpace: 'normal' }}>
         {flaggedBy}
+        <Box
+          component="span"
+          sx={{
+            display: { xs: 'inline', sm: 'none' },
+            '&& time': { display: 'inline', fontSize: 'inherit', color: 'inherit' },
+          }}
+          data-testid={`${toggleTestId}-last-seen`}
+        >
+          {' \u00b7 '}
+          {lastSeen}
+        </Box>
       </Typography>
       {children}
     </Box>
@@ -68,7 +88,14 @@ export const CreditsLeftCell: React.FC<{
   spending: SpendingNow | undefined;
   testId: string;
 }> = ({ credits, spending, testId }) => (
-  <Stack gap={0.375} alignItems="flex-end" sx={{ minWidth: 0 }}>
+  <Stack
+    direction={{ xs: 'row', sm: 'column' }}
+    flexWrap="wrap"
+    gap={0.375}
+    columnGap={{ xs: 0.75, sm: 0.375 }}
+    alignItems={{ xs: 'center', sm: 'flex-end' }}
+    sx={{ minWidth: 0 }}
+  >
     <Typography level="body-sm" sx={credits === undefined ? muted : { color: 'admin.ink' }} data-testid={testId}>
       {credits === undefined ? '-' : credits === null ? 'Unknown' : credits.toLocaleString()}
     </Typography>

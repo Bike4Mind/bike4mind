@@ -39,6 +39,7 @@ import {
   type ShadowDetectionNetwork,
   type ShadowDetectionPayment,
   type ShadowDetectionSignal,
+  type DetectionCaseConclusion,
   type ShadowDetectionSignalRule,
   type ShadowDetectionVerdict,
   type ShadowDetectionVerdictSource,
@@ -72,6 +73,7 @@ import {
   type AiSuggestionData,
   type DataColumn,
   type DataTableGroup,
+  type DataTablePhoneLayout,
   type DataTableRowShortcut,
 } from './shared';
 import { SameMailboxChip, sameMailboxCount } from './SameMailboxChip';
@@ -1638,6 +1640,7 @@ const DETECTION_GROUPINGS = [
 type DetectionGrouping = (typeof DETECTION_GROUPINGS)[number]['value'];
 
 const DETECTION_SORTS = [
+  { value: 'urgent', label: 'Most urgent' },
   { value: 'newest', label: 'Newest detected' },
   { value: 'oldest', label: 'Oldest detected' },
   { value: 'detector', label: 'Detector' },
@@ -1646,7 +1649,10 @@ const DETECTION_SORTS = [
 ] as const;
 type DetectionSort = (typeof DETECTION_SORTS)[number]['value'];
 
-const compareDetections: Record<DetectionSort, (left: ShadowDetectionRow, right: ShadowDetectionRow) => number> = {
+const compareDetections: Record<
+  Exclude<DetectionSort, 'urgent'>,
+  (left: ShadowDetectionRow, right: ShadowDetectionRow) => number
+> = {
   // The server already lists newest first.
   newest: () => 0,
   oldest: (left, right) => left.detectedAt.localeCompare(right.detectedAt),
@@ -1657,6 +1663,28 @@ const compareDetections: Record<DetectionSort, (left: ShadowDetectionRow, right:
     (left.verdict ? VERDICT_DISPLAY[left.verdict].label : '').localeCompare(
       right.verdict ? VERDICT_DISPLAY[right.verdict].label : ''
     ),
+};
+
+const REVIEWED_URGENCY = 6;
+const NO_BRIEF_URGENCY = 4;
+/** The rank while spending; otherwise one is added. "Likely legitimate" comes after a detection with no brief. */
+const CONCLUSION_URGENCY: Record<DetectionCaseConclusion, number> = {
+  likely_abuse: 0,
+  needs_review: 2,
+  likely_legitimate: 5,
+};
+
+/** Lower is more urgent. Spending puts an open question ahead of others with the same conclusion. */
+const urgencyOf = (
+  row: ShadowDetectionRow,
+  briefs: DetectionContext['briefs'],
+  spending: SpendingNow | undefined
+): number => {
+  if (row.verdict) return REVIEWED_URGENCY;
+  const conclusion = briefs.get(row.id)?.conclusion;
+  if (!conclusion) return NO_BRIEF_URGENCY;
+  const urgency = CONCLUSION_URGENCY[conclusion];
+  return conclusion === 'likely_legitimate' || spending?.status === 'spending' ? urgency : urgency + 1;
 };
 
 const SortMenu: React.FC<{ value: DetectionSort; onChange: (value: DetectionSort) => void }> = ({
@@ -1711,6 +1739,13 @@ const withCaseView = (openCases: OpenCases, entry: DetectionCaseRow, view: CaseV
   return next;
 };
 
+const PHONE_LAYOUT: DataTablePhoneLayout = {
+  areas: '"select who who" "select reason reason" "select credits credits" "select verdict actions"',
+  columns: 'auto minmax(0, 1fr) auto',
+  labels: { credits: 'Credits left' },
+  hidden: ['lastSeen'],
+};
+
 const EMPTY_SELECTION: AdminSelection = { mode: 'explicit', ids: [] };
 
 const DETECTOR_FILTER = {
@@ -1736,7 +1771,7 @@ export const ShadowDetectionsTab: React.FC = () => {
   const [grouping, setGrouping] = useState<DetectionGrouping>('case');
   const [openCases, setOpenCases] = useState<OpenCases>(new Map());
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());
-  const [sort, setSort] = useState<DetectionSort>('newest');
+  const [sort, setSort] = useState<DetectionSort>('urgent');
   const [guideOpen, setGuideOpen] = useState(false);
   const [now] = useState(() => Date.now());
   const { currentUser } = useUser();
@@ -1846,18 +1881,6 @@ export const ShadowDetectionsTab: React.FC = () => {
   );
   const accountGroups = useMemo(() => (grouping === 'account' ? groupByAccount(listed ?? []) : []), [grouping, listed]);
   const cases = useMemo(() => (grouping === 'case' ? groupDetectionCases(listed ?? []) : []), [grouping, listed]);
-  // Keep this order shared with Save and next; account groups can span table pages.
-  const { rows, caseRows } = useMemo(() => {
-    const all = [...(listed ?? [])].sort(compareDetections[sort]);
-    const inTableOrder = (members: readonly ShadowDetectionRow[]) => {
-      const ids = new Set(members.map(row => row.id));
-      return all.filter(row => ids.has(row.id));
-    };
-    const caseRows = cases.map(entry => inTableOrder(entry.detections));
-    const grouped = [...accountGroups.map(group => inTableOrder(group.rows)), ...caseRows].flat();
-    const groupedIds = new Set(grouped.map(row => row.id));
-    return { rows: [...grouped, ...all.filter(row => !groupedIds.has(row.id))], caseRows };
-  }, [listed, accountGroups, cases, sort]);
   const caseFacts = useMemo<CaseAccountFacts>(
     () => ({
       accounts: context.accounts,
@@ -1871,8 +1894,61 @@ export const ShadowDetectionsTab: React.FC = () => {
     () => accountSpending(listed ?? [], spendingNow ?? null, suspended),
     [listed, spendingNow, suspended]
   );
+  // Keep this order shared with Save and next; account groups can span table pages.
+  const { rows, caseRows, caseOrder, orderedAccountGroups } = useMemo(() => {
+    const urgency = new Map(
+      (listed ?? []).map(row => [row.id, urgencyOf(row, context.briefs, detectionSpending(row, context))])
+    );
+    const byUrgency = (left: ShadowDetectionRow, right: ShadowDetectionRow) =>
+      (urgency.get(left.id) ?? 0) - (urgency.get(right.id) ?? 0);
+    const all = [...(listed ?? [])].sort(sort === 'urgent' ? byUrgency : compareDetections[sort]);
+    const inTableOrder = (members: readonly ShadowDetectionRow[]) => {
+      const ids = new Set(members.map(row => row.id));
+      return all.filter(row => ids.has(row.id));
+    };
+    const caseRows = cases.map(entry => inTableOrder(entry.detections));
+    if (grouping === 'case') {
+      const caseIndexOf = new Map(caseRows.flatMap((members, index) => members.map(row => [row.id, index] as const)));
+      // A case sits where its first detection in this order would, among the detections in no case.
+      const order = [...new Set(all.map(row => caseIndexOf.get(row.id) ?? row))];
+      if (sort === 'urgent') {
+        // A case ranks by its most urgent detection, counting spending on any of its accounts.
+        const rankOf = (item: number | ShadowDetectionRow) => {
+          if (typeof item !== 'number') return urgency.get(item.id) ?? 0;
+          const spending = caseSpending(cases[item].accounts, spendingByAccount, suspended, false);
+          return Math.min(...caseRows[item].map(row => urgencyOf(row, context.briefs, spending)));
+        };
+        const newestOf = (item: number | ShadowDetectionRow) =>
+          Math.max(...(typeof item === 'number' ? caseRows[item] : [item]).map(row => Date.parse(row.detectedAt)));
+        const keys = new Map(order.map(item => [item, { rank: rankOf(item), newest: newestOf(item) }]));
+        order.sort((left, right) => {
+          const [a, b] = [keys.get(left)!, keys.get(right)!];
+          return a.rank - b.rank || b.newest - a.newest;
+        });
+      }
+      return {
+        rows: order.flatMap(item => (typeof item === 'number' ? caseRows[item] : [item])),
+        caseRows,
+        caseOrder: order,
+        orderedAccountGroups: [],
+      };
+    }
+    const position = new Map(all.map((row, index) => [row.id, index]));
+    const firstPosition = (group: { rows: readonly ShadowDetectionRow[] }) => position.get(group.rows[0].id) ?? 0;
+    const orderedAccountGroups = accountGroups
+      .map(group => ({ ...group, rows: inTableOrder(group.rows) }))
+      .sort((left, right) => firstPosition(left) - firstPosition(right));
+    const grouped = orderedAccountGroups.flatMap(group => group.rows);
+    const groupedIds = new Set(grouped.map(row => row.id));
+    return {
+      rows: [...grouped, ...all.filter(row => !groupedIds.has(row.id))],
+      caseRows,
+      caseOrder: [],
+      orderedAccountGroups,
+    };
+  }, [listed, accountGroups, cases, grouping, sort, context, spendingByAccount, suspended]);
   const accountTableGroups = (): DataTableGroup[] =>
-    accountGroups.map(group => ({
+    orderedAccountGroups.map(group => ({
       id: group.userId,
       rowIds: group.rows.map(row => row.id),
       header: visibleCount => (
@@ -1893,22 +1969,24 @@ export const ShadowDetectionsTab: React.FC = () => {
       ),
     }));
   const caseTableGroups = (): DataTableGroup[] =>
-    cases.map((entry, index) =>
-      detectionCaseGroup({
+    caseOrder.map(item => {
+      if (typeof item !== 'number') return { id: `detection-${item.id}`, rowIds: [item.id] };
+      const entry = cases[item];
+      return detectionCaseGroup({
         entry,
-        rows: caseRows[index],
+        rows: caseRows[item],
         view: caseViewOf(openCases, entry),
         onViewChange: view => setOpenCases(current => withCaseView(current, entry, view)),
         facts: caseFacts,
         briefs: context.briefs,
         detectorLabel: row => DETECTOR_LABELS[row.detector],
         renderTime: at => <Time iso={at.toISOString()} now={now} />,
-        actions: caseActions(caseRows[index]),
+        actions: caseActions(caseRows[item]),
         spending: caseSpending(entry.accounts, spendingByAccount, suspended, mayHideDetections),
         now,
         mayHideDetections,
-      })
-    );
+      });
+    });
   const selectedRows = selection.mode === 'allMatching' ? rows : rows.filter(row => selection.ids.includes(row.id));
   const suspendPlan = bulkSuspendPlan(selectedRows);
   // The bar counts only selected rows still listed: a row graded one by one or filtered out stays in
@@ -1965,6 +2043,7 @@ export const ShadowDetectionsTab: React.FC = () => {
         <WhoCell
           who={whoLabel(row, context)}
           flaggedBy={DETECTOR_LABELS[row.detector]}
+          lastSeen={<Time iso={lastSeen([row]).toISOString()} now={now} />}
           open={openRows.has(row.id)}
           onToggle={() => toggleRowDetails(row.id)}
           panelId={rowPanelId(row)}
@@ -1973,7 +2052,7 @@ export const ShadowDetectionsTab: React.FC = () => {
           <InactiveChip row={row} context={context} />
         </WhoCell>
       ),
-      width: '13.5rem',
+      width: '12.75rem',
     },
     {
       id: 'reason',
@@ -2003,13 +2082,13 @@ export const ShadowDetectionsTab: React.FC = () => {
           />
         );
       },
-      width: '9.5rem',
+      width: '8.75rem',
     },
     {
       id: 'lastSeen',
       label: 'Last seen',
       render: row => <Time iso={lastSeen([row]).toISOString()} now={now} />,
-      width: '7.25rem',
+      width: '7rem',
     },
     {
       id: 'verdict',
@@ -2048,7 +2127,7 @@ export const ShadowDetectionsTab: React.FC = () => {
           </Stack>
         );
       },
-      width: '9.25rem',
+      width: '9rem',
       wrap: true,
     },
   ];
@@ -2109,10 +2188,20 @@ export const ShadowDetectionsTab: React.FC = () => {
   const waitingLine = (() => {
     if (!listed?.length) return null;
     if (filtered || detections.data?.truncated || grouping !== 'case') return null;
-    const inCases = new Set(cases.flatMap(entry => entry.detections.map(row => row.id)));
-    const caseCount = cases.length + listed.filter(row => !inCases.has(row.id)).length;
-    return `${countOf(caseCount, 'case')}, from ${countOf(listed.length, 'detection')} waiting for a verdict`;
+    return `${countOf(caseOrder.length, 'case')}, from ${countOf(listed.length, 'detection')} waiting for a verdict`;
   })();
+  const activeAccounts = stillActive?.userIds.length;
+  const queueDone = {
+    title: activeAccounts === 0 ? 'All caught up' : 'No cases left to review',
+    description:
+      activeAccounts === undefined
+        ? 'Every detection has a verdict.'
+        : activeAccounts === 0
+          ? 'Every detection has a verdict, and no accounts are waiting to be suspended.'
+          : `Every detection has a verdict, but ${countOf(activeAccounts, 'confirmed account')} ${
+              activeAccounts === 1 ? 'is' : 'are'
+            } still active.${canGrade ? ` Suspend ${activeAccounts === 1 ? 'it' : 'them'} above.` : ''}`,
+  };
   const emptyTitle =
     verdict === ALL_VERDICTS_FILTER
       ? 'No detections recorded'
@@ -2131,16 +2220,21 @@ export const ShadowDetectionsTab: React.FC = () => {
       <AdminPageHeader
         title="Detections"
         description="Decide which flagged accounts are abuse. A verdict does not change an account; suspending does."
+        actionsBesideTitle
         actions={
           <Button
             size="sm"
             variant="plain"
             color="neutral"
+            aria-label="How this page works"
             startDecorator={<HelpOutlineIcon />}
             onClick={() => setGuideOpen(true)}
             data-testid="shadow-detection-guide-btn"
+            sx={{ '--Button-gap': { xs: '0px', sm: '0.375rem' }, minWidth: { xs: '2.75rem', sm: 0 } }}
           >
-            How this page works
+            <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+              How this page works
+            </Box>
           </Button>
         }
       />
@@ -2219,16 +2313,18 @@ export const ShadowDetectionsTab: React.FC = () => {
             />
             <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
               <SortMenu value={sort} onChange={setSort} />
-              <Typography level="body-xs" aria-hidden sx={muted}>
-                Group by
-              </Typography>
-              <SegmentedControl
-                options={DETECTION_GROUPINGS}
-                value={grouping}
-                onChange={setGrouping}
-                aria-label="Group by"
-                data-testid="shadow-detection-group-by"
-              />
+              <Stack direction="row" gap={1} alignItems="center">
+                <Typography level="body-xs" aria-hidden sx={muted}>
+                  Group by
+                </Typography>
+                <SegmentedControl
+                  options={DETECTION_GROUPINGS}
+                  value={grouping}
+                  onChange={setGrouping}
+                  aria-label="Group by"
+                  data-testid="shadow-detection-group-by"
+                />
+              </Stack>
             </Stack>
           </Stack>
           {waitingLine && (
@@ -2259,31 +2355,54 @@ export const ShadowDetectionsTab: React.FC = () => {
             // Watch on campaign rows, then "View review" at its widest.
             actionsWidth="9.75rem"
             rowShortcuts={decisions}
-            // Fixed-width columns (incl. the 2.75rem selection and 9.75rem row-action columns) total 52rem,
-            // leaving "Why it was flagged" a 15.75rem floor; keep in sync with the column widths above and in
-            // DataTable. Narrower screens scroll sideways.
+            // Fixed-width columns (incl. the 2.75rem selection and 9.75rem row-action columns) total 50rem,
+            // leaving "Why it was flagged" a 17.75rem floor; keep in sync with the column widths above and in
+            // DataTable. Narrower screens scroll sideways; phones stack the rows (`phoneLayout`).
             minWidth="67.75rem"
+            phoneLayout={PHONE_LAYOUT}
             empty={
-              <EmptyState
-                title={emptyTitle}
-                description={
-                  verdict === 'unreviewed'
-                    ? 'Every recorded detection has a verdict. New ones appear here as detectors fire.'
-                    : undefined
-                }
-                action={
-                  <Button
-                    variant="outlined"
-                    data-testid="shadow-detection-reset-btn"
-                    onClick={() => {
-                      if (filtered) updateView({ filters: {}, view: '' });
-                      else void detections.refetch();
-                    }}
-                  >
-                    {filtered ? 'Clear filters' : 'Refresh'}
-                  </Button>
-                }
-              />
+              filtered ? (
+                <EmptyState
+                  title={emptyTitle}
+                  action={
+                    <Button
+                      variant="outlined"
+                      data-testid="shadow-detection-reset-btn"
+                      onClick={() => updateView({ filters: {}, view: '' })}
+                    >
+                      Clear filters
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  title={queueDone.title}
+                  description={queueDone.description}
+                  action={
+                    <Stack direction="row" gap={1} flexWrap="wrap" justifyContent="center">
+                      <Button
+                        variant="outlined"
+                        data-testid="shadow-detection-past-verdicts-btn"
+                        onClick={() => updateView({ filters: { verdict: ALL_VERDICTS_FILTER } })}
+                      >
+                        See past verdicts
+                      </Button>
+                      <Button
+                        variant="plain"
+                        color="neutral"
+                        loading={detections.isFetching || stillActiveRead.isFetching}
+                        data-testid="shadow-detection-refresh-btn"
+                        onClick={() => {
+                          void detections.refetch();
+                          void stillActiveRead.refetch();
+                        }}
+                      >
+                        Refresh
+                      </Button>
+                    </Stack>
+                  }
+                />
+              )
             }
           />
           <BulkActionBar
