@@ -41,6 +41,7 @@ import {
   type ControlledPublication,
 } from './publicationControl';
 import { OFFICIAL_POST_ERROR_CODES, officialMustBePublic, recordOfficialPostChange } from './officialPublication';
+import { assertNotOwnerOnly, type PAGE_OWNER_ONLY_ERROR_CODE } from './ownerOnlyPage';
 import { consumePublishAction } from './publishRateLimit';
 import { isExploreOpenTo, isExplorePublicOpen } from './exploreAccess';
 import { isTeamPage, teamListingAfterChange } from './teamListing';
@@ -70,6 +71,7 @@ export type ManagePublishedPageErrorCode =
   | 'embed_requires_open_public'
   | 'page_changed'
   | typeof OFFICIAL_POST_ERROR_CODES.mustBePublic
+  | typeof PAGE_OWNER_ONLY_ERROR_CODE
   | 'feature_disabled';
 
 const MANAGE_ERROR_CODES: ReadonlySet<string> = new Set<ManagePublishedPageErrorCode>([
@@ -225,6 +227,9 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
+  // The listing and embed flags need no check of their own: they only take effect on a public or Team page.
+  const changesGate = input.patch.accessGate !== undefined && !!(input.patch.accessGate || artifact.accessGate);
+  if ((input.patch.visibility ?? 'private') !== 'private' || changesGate) assertNotOwnerOnly(artifact);
   if (isOfficialPost(artifact) && ((input.patch.visibility ?? 'public') !== 'public' || input.patch.accessGate)) {
     throw officialMustBePublic();
   }

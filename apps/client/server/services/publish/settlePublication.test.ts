@@ -120,6 +120,27 @@ describe('settlePublication - lookup', () => {
   });
 });
 
+describe('settlePublication - owner-only page', () => {
+  it.each([
+    ['a wider visibility', { visibility: 'public' as const }],
+    ['another scope', { tier: 'organization' as const, scopeId: 'org1' }],
+  ])('refuses a re-publish into %s and writes nothing', async (_name, over) => {
+    mocks.findOneLean.mockResolvedValue(existingRow({ ownerOnly: true }));
+    await expect(settlePublication(input(over))).rejects.toMatchObject({
+      statusCode: 400,
+      additionalInfo: { errorCode: 'page_owner_only' },
+    });
+    expect(mocks.consumePublishAction).not.toHaveBeenCalled();
+    expect(mocks.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('still re-publishes privately in place, leaving the marker as it is', async () => {
+    mocks.findOneLean.mockResolvedValue(existingRow({ ownerOnly: true }));
+    expect((await settlePublication(input())).ok).toBe(true);
+    expect(writeCall()[1].$set).not.toHaveProperty('ownerOnly');
+  });
+});
+
 describe('settlePublication - first publish', () => {
   it('upserts a new record keyed by tier, scope and a fresh slug', async () => {
     const result = await settlePublication(input({ source: { kind: 'fabfile', fabFileId: 'f1' } }));

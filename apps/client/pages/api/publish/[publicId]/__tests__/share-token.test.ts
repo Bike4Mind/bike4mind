@@ -392,7 +392,7 @@ describe('POST /api/publish/[publicId]/share-token', () => {
       const [filter, pipeline] = mockFindOneAndUpdate.mock.calls[0] as [Record<string, unknown>, SharePipelineStage[]];
       // Not idempotent by intent, so the only precondition is the live-link limit.
       expect(filter).toMatchObject({ publicId: 'pub1', deletedAt: null });
-      expect(Object.keys(filter).sort()).toEqual(['$expr', 'deletedAt', 'publicId']);
+      expect(Object.keys(filter).sort()).toEqual(['$expr', 'deletedAt', 'ownerOnly', 'publicId']);
       expect((filter.$expr as { $lt: unknown[] }).$lt[1]).toBe(20);
       // Existing entries are carried over untouched - nothing is revoked by adding.
       expect(pipeline[0].$set.shareTokens.$let.vars.next.$concatArrays[0]).toEqual({ $ifNull: ['$shareTokens', []] });
@@ -428,7 +428,7 @@ describe('POST /api/publish/[publicId]/share-token', () => {
       expect(res._getStatusCode()).toBe(200);
       expect(mockFindOneAndUpdate).toHaveBeenCalledOnce();
       const [filter] = mockFindOneAndUpdate.mock.calls[0] as [Record<string, unknown>];
-      expect(Object.keys(filter).sort()).toEqual(['$expr', 'deletedAt', 'publicId']);
+      expect(Object.keys(filter).sort()).toEqual(['$expr', 'deletedAt', 'ownerOnly', 'publicId']);
     });
 
     it.each([
