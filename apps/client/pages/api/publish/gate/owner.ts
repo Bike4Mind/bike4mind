@@ -5,15 +5,21 @@ import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { z } from 'zod';
 import { PublishedArtifact, shareTokenFilter } from '@bike4mind/database';
 import { parsePublishPath, segmentsFromViewerPathname } from '@server/services/publish/parsePublishPath';
-import { setGateProofCookie } from '@bike4mind/server-utils/services/publish/publishGateToken';
+import {
+  GATE_TOKEN_TTL_SECONDS,
+  setGateProofCookie,
+  TEAM_GATE_TOKEN_TTL_SECONDS,
+} from '@bike4mind/server-utils/services/publish/publishGateToken';
+import { TEAM_SHARE_FIELDS, teamShareAdmits, teamShareFields } from '@server/services/publish/teamShare';
 import { ownerHoldsPublication } from '@server/services/publish/publicationControl';
-import type { PublishedAs, PublishScopeTier } from '@bike4mind/common';
+import type { PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 
 /**
  * POST /api/publish/gate/owner - mint the passphrase proof cookie for a viewer the gate would
- * already admit on identity alone: the artifact's owner, or an admin.
+ * already admit on identity alone: the artifact's owner, an admin, or a member of the team the owner
+ * shows the page to (teamShareAdmits), whose proof is short-lived because their access can end.
  *
- * This grants NO new authority. checkAccessGate has always let those two through ahead of any
+ * This grants NO new authority. checkVisibility already lets them through ahead of any
  * proof check ("Owner/admin never gate themselves out of their own artifact"), but that bypass
  * is guarded on `user?.id` and a top-level navigation to /p/... carries no Authorization header,
  * so it could never fire on the one path that matters - and the owner was asked for the
@@ -39,6 +45,9 @@ type GatedLean = {
   tier: PublishScopeTier;
   scopeId: string;
   publishedAs: PublishedAs | null | undefined;
+  visibility: PublishVisibility;
+  listedForTeam?: boolean;
+  teamOrganizationId?: string | null;
   accessGate?: { kind: 'passphrase' | 'domain' } | null;
 } | null;
 
@@ -81,7 +90,7 @@ const handler = baseApi({ auth: false })
     // Only the gate KIND is needed - never the hash. This route does not compare a passphrase,
     // so it has no business loading one (passphraseHash stays select:false and unread here).
     const artifact = await PublishedArtifact.findOne(query)
-      .select('publicId ownerId tier scopeId publishedAs accessGate.kind')
+      .select(`publicId ownerId tier scopeId publishedAs visibility accessGate.kind ${TEAM_SHARE_FIELDS}`)
       .lean<GatedLean>();
 
     // Terse, and identical in shape to the anonymous route: an unknown or ungated artifact is
@@ -99,11 +108,28 @@ const handler = baseApi({ auth: false })
       },
       String(principal.id)
     );
-    if (!isOwner && !principal.isAdmin) {
+    const holdsGate = isOwner || !!principal.isAdmin;
+    // Not for a share link: only the page's own address is shown to the team.
+    const admittedByTeam =
+      !holdsGate &&
+      resolved.kind !== 'share' &&
+      (await teamShareAdmits(
+        {
+          ownerId: String(artifact.ownerId),
+          tier: artifact.tier,
+          visibility: artifact.visibility,
+          ...teamShareFields(artifact),
+        },
+        {
+          id: String(principal.id),
+          organizationId: principal.organizationId ? String(principal.organizationId) : null,
+        }
+      ));
+    if (!holdsGate && !admittedByTeam) {
       return res.status(403).json({ error: 'Passphrase required' });
     }
 
-    if (!setGateProofCookie(res, artifact.publicId)) {
+    if (!setGateProofCookie(res, artifact.publicId, holdsGate ? GATE_TOKEN_TTL_SECONDS : TEAM_GATE_TOKEN_TTL_SECONDS)) {
       // publicId failed the cookie-name safety check - treat as unservable.
       return res.status(500).json({ error: 'Unable to grant access' });
     }

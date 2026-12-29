@@ -2,6 +2,7 @@ import type { ExploreReactionCounts, ExploreReactionType } from '@bike4mind/comm
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { PublishedArtifactReaction } from '@bike4mind/database/models/content/PublishedArtifactReactionModel';
 import { exploreListedFilter, teamListedFilter } from '@bike4mind/database/models/content/exploreListedFilter';
+import { organizationMemberIds } from './publicationControl';
 import { loadLiveOwner } from './loadLiveOwner';
 
 export type ExploreReactionState = { reactionCounts: ExploreReactionCounts; myReactions: ExploreReactionType[] };
@@ -37,7 +38,10 @@ export async function addExploreReaction(input: {
   teamId: string | null;
 }): Promise<ExploreReactionResult> {
   const { publicId, userId, type, teamId } = input;
-  const listed = [exploreListedFilter(), ...(teamId ? [teamListedFilter(teamId)] : [])];
+  const listed = [
+    exploreListedFilter(),
+    ...(teamId ? [teamListedFilter(teamId, await organizationMemberIds(teamId))] : []),
+  ];
   const page = await PublishedArtifact.findOne({ publicId, $or: listed })
     .select('ownerId')
     .lean<{ ownerId: string } | null>();

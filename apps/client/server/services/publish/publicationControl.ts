@@ -74,6 +74,15 @@ export async function isOrganizationMember(orgId: string, userId: string): Promi
   return !!org && organizationMemberRole(org, userId) !== null;
 }
 
+/** Everyone who is a member of the organization now, its owner included. Empty for a deleted or unknown one. */
+export async function organizationMemberIds(orgId: string): Promise<string[]> {
+  const org = await loadOrgRoster(orgId);
+  if (!org || org.deletedAt) return [];
+  return [...new Set([org.userId, ...(org.users ?? []).map(member => member.userId)])].filter(
+    (id): id is string => !!id
+  );
+}
+
 /**
  * The owner holds a publication while it is theirs to hold: always for user and project tiers, and
  * for the organization tier only while they are still a member of that org. A departure does not

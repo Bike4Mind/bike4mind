@@ -116,6 +116,69 @@ describe('ManageSharingPanel', () => {
       expect(exploreToggle().disabled).toBe(true);
     });
 
+    describe('"Show to my team in Explore" on a personal page', () => {
+      const personal = {
+        ...openPublic,
+        tier: 'user',
+        scopeId: 'u1',
+        accessGate: { kind: 'passphrase' },
+        listedForTeam: false,
+      };
+      const teamToggle = () => screen.getByTestId('manage-team-share-toggle') as HTMLInputElement;
+      const teamHelper = () => screen.getByTestId('manage-team-share-helper').textContent;
+
+      beforeEach(() => {
+        userState.currentUser = { id: 'u1', organizationId: 'org-1' };
+        useSelectedAccount.setState({ selectedAccount: { id: 'org-1', name: 'Acme', personal: false } as never });
+      });
+      afterEach(() => useSelectedAccount.setState({ selectedAccount: null }));
+
+      it('is available on a passphrase page, where the public switch is not', async () => {
+        await renderPanel(personal);
+        expect(exploreToggle().disabled).toBe(true);
+        expect(teamToggle().checked).toBe(false);
+        expect(teamHelper()).toContain(
+          'Members of Acme can find this page in Explore and open it without the passphrase'
+        );
+        fireEvent.click(teamToggle());
+        await waitFor(() =>
+          expect(api.patch).toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedForTeam: true })
+        );
+      });
+
+      it('says any email address opens an email-domain page', async () => {
+        await renderPanel({ ...personal, accessGate: { kind: 'domain', allowedDomains: ['x.test'] } });
+        expect(teamHelper()).toContain('open it with any email address');
+      });
+
+      it("does not call a page shown to another team Acme's", async () => {
+        await renderPanel({ ...personal, listedForTeam: true, teamOrganizationId: 'org-2' });
+        expect(teamToggle().checked).toBe(true);
+        expect(teamHelper()).not.toContain('Acme');
+      });
+
+      it('can be turned off, but not on, by someone else who manages the page', async () => {
+        await renderPanel({ ...personal, ownerId: 'u2' });
+        expect(teamToggle().disabled).toBe(true);
+        cleanup();
+        await renderPanel({ ...personal, ownerId: 'u2', listedForTeam: true });
+        expect(teamToggle().disabled).toBe(false);
+      });
+
+      it('is absent on a Team page, and without an organization unless it is already on', async () => {
+        await renderPanel({ ...personal, tier: 'organization', scopeId: 'org-1' }, 'organization');
+        expect(screen.queryByTestId('manage-team-share-toggle')).toBeNull();
+        cleanup();
+        useSelectedAccount.setState({ selectedAccount: null });
+        userState.currentUser = { id: 'u1' };
+        await renderPanel(personal);
+        expect(screen.queryByTestId('manage-team-share-toggle')).toBeNull();
+        cleanup();
+        await renderPanel({ ...personal, listedForTeam: true });
+        expect(teamToggle().disabled).toBe(false);
+      });
+    });
+
     describe('on a page published to a team', () => {
       const teamPage = { ...openPublic, tier: 'organization', scopeId: 'org-1', visibility: 'organization' };
       const helper = () => screen.getByTestId('manage-explore-listing-helper').textContent;

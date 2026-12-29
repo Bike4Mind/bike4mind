@@ -6,6 +6,7 @@ import { AccessGateEditor } from './AccessGateEditor';
 import { EmbedAllowlistEditor } from './EmbedAllowlistEditor';
 import { DiscoverableToggle } from './DiscoverableToggle';
 import { ExploreListingToggle } from './ExploreListingToggle';
+import { PersonalTeamShareToggle } from './PersonalTeamShareToggle';
 import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { useUser } from '@client/app/contexts/UserContext';
 import { getPublishedManageState, type PublishAccessGateRead } from '@client/app/utils/publishApi';
@@ -34,6 +35,7 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
   const [initialDiscoverable, setInitialDiscoverable] = useState(false);
   const [scope, setScope] = useState<{ tier: string | null; scopeId: string | null }>({ tier: null, scopeId: null });
   const [listedForTeam, setListedForTeam] = useState(false);
+  const [teamOrganizationId, setTeamOrganizationId] = useState<string | null>(null);
   const [listedInExplore, setListedInExplore] = useState(false);
   const [exploreAudience, setExploreAudience] = useState<ExploreAudience>('members');
   const [ownerId, setOwnerId] = useState<string | null>(null);
@@ -51,6 +53,7 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
         setInitialDiscoverable(state.discoverable);
         setListedInExplore(state.listedInExplore);
         setListedForTeam(state.listedForTeam);
+        setTeamOrganizationId(state.teamOrganizationId);
         setScope({ tier: state.tier, scopeId: state.scopeId });
         setExploreAudience(state.exploreAudience);
         setOwnerId(state.ownerId);
@@ -118,6 +121,22 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
         isOwner={isOwner}
         testIdPrefix="manage-explore-listing"
       />
+      {scope.tier === 'user' && (
+        <PersonalTeamShareToggle
+          publicId={publicId}
+          listed={listedForTeam}
+          onListedChange={next => {
+            setListedForTeam(next);
+            // The server records the team the owner is working in.
+            if (next) setTeamOrganizationId(teamOrg?.id ?? null);
+          }}
+          isPublic={visibility === 'public'}
+          gate={gate?.kind ?? null}
+          teamOrganizationId={teamOrganizationId}
+          isOwner={isOwner}
+          testIdPrefix="manage-team-share"
+        />
+      )}
       {isOpenPublic && <Divider />}
       <EmbedAllowlistEditor
         publicId={publicId}

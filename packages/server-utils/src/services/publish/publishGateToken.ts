@@ -21,6 +21,12 @@ const GATE_TOKEN_AUDIENCE = 'publish-passphrase-gate';
  *  exposure window. */
 export const GATE_TOKEN_TTL_SECONDS = 2 * 60 * 60;
 
+/**
+ * For a member of the team a page is shown to. The proof carries no identity, so it cannot be re-checked
+ * against the roster: this is how long an open page can outlast the membership or the owner's choice.
+ */
+export const TEAM_GATE_TOKEN_TTL_SECONDS = 15 * 60;
+
 const GateTokenClaimsSchema = z.object({
   publicId: z.string().min(1),
 });
@@ -35,11 +41,11 @@ export function gateCookieName(publicId: string): string | null {
   return `b4m_pg_${publicId}`;
 }
 
-export function signGateToken(claims: GateTokenClaims): string {
+export function signGateToken(claims: GateTokenClaims, ttlSeconds: number = GATE_TOKEN_TTL_SECONDS): string {
   const payload = GateTokenClaimsSchema.parse(claims);
   return jwt.sign(payload, Config.JWT_SECRET, {
     audience: GATE_TOKEN_AUDIENCE,
-    expiresIn: GATE_TOKEN_TTL_SECONDS,
+    expiresIn: ttlSeconds,
   });
 }
 
@@ -92,12 +98,16 @@ export function gateProofSecondsLeft(req: Request, publicId: string, nowMs = Dat
 /** Set the proof cookie. SameSite=Lax so it rides top-level navigations to
  *  `/p/...` after the prompt page reloads; HttpOnly so bundle JS can't read it
  *  (the sandboxed iframe is opaque-origin anyway, belt and suspenders). */
-export function setGateProofCookie(res: Response, publicId: string): boolean {
+export function setGateProofCookie(
+  res: Response,
+  publicId: string,
+  ttlSeconds: number = GATE_TOKEN_TTL_SECONDS
+): boolean {
   const name = gateCookieName(publicId);
   if (!name) return false;
-  const token = signGateToken({ publicId });
+  const token = signGateToken({ publicId }, ttlSeconds);
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  const cookie = `${name}=${token}; Path=/; Max-Age=${GATE_TOKEN_TTL_SECONDS}; HttpOnly; SameSite=Lax${secure}`;
+  const cookie = `${name}=${token}; Path=/; Max-Age=${ttlSeconds}; HttpOnly; SameSite=Lax${secure}`;
   // Append rather than overwrite: `res.setHeader('Set-Cookie', string)` replaces
   // any Set-Cookie already on the response (Node treats a string value as the
   // whole header), so coexist with other cookies by preserving prior values.

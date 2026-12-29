@@ -310,10 +310,13 @@ const PublishedArtifactSchema = new Schema(
     /** Who Explore shows a listed page to. Absent reads as `members`; cleared with `listedInExplore`
      *  (UNLISTED_FROM_EXPLORE). Query through explorePublicFilter. */
     exploreAudience: { type: String, enum: ['members', 'everyone'], default: undefined },
-    /** Shown to the owning organization's members in Explore. Independent of `listedInExplore`, and only
-     *  true while the page is a Team page (`tier` and `visibility` both `organization`). Query through
-     *  teamListedFilter. */
+    /** Shown to an organization's members in Explore. Independent of `listedInExplore`, and only true while
+     *  the page is a Team page (`tier` and `visibility` both `organization`) or a public personal page.
+     *  Query through teamListedFilter. */
     listedForTeam: { type: Boolean, default: false },
+    /** The organization a personal page is shown to. Means nothing unless `listedForTeam` is on; its members
+     *  then open the page without its access gate (teamShare.ts). A Team page uses `scopeId` instead. */
+    teamOrganizationId: { type: String, default: undefined },
     exploreStats: { type: ExploreStatsSubSchema, default: undefined },
     reactionCounts: { type: ReactionCountsSubSchema, default: undefined },
 
@@ -491,6 +494,10 @@ PublishedArtifactSchema.index(
   { scopeId: 1, publishedAt: -1, publicId: 1 },
   { partialFilterExpression: { listedForTeam: true, visibility: 'organization', deletedAt: null } }
 ); // Explore's team listing (teamListedFilter), newest first
+PublishedArtifactSchema.index(
+  { teamOrganizationId: 1, publishedAt: -1, publicId: 1 },
+  { partialFilterExpression: { listedForTeam: true, visibility: 'public', deletedAt: null } }
+); // The same for personal pages shown to a team
 PublishedArtifactSchema.index({ moderationStatus: 1, reportCount: -1 }); // admin moderation queue
 PublishedArtifactSchema.index({ tier: 1, scopeId: 1, deletedAt: 1 }); // org-scope quota aggregation
 // Personal and project pages shared with an organization, for that org's members' page list.

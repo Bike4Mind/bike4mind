@@ -1,13 +1,20 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Button, FormControl, FormHelperText, FormLabel, Switch, Typography } from '@mui/joy';
 import ExploreOutlinedIcon from '@mui/icons-material/ExploreOutlined';
+import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import type { ExploreAudience } from '@bike4mind/common';
 import { getBrandName } from '@client/config/general';
-import { updatePublishedListedForTeam, updatePublishedListedInExplore } from '@client/app/utils/publishApi';
+import {
+  updatePublishedListedForTeam,
+  updatePublishedListedInExplore,
+  type PublishAccessGateRead,
+} from '@client/app/utils/publishApi';
 import { useExploreEnabled } from '@client/app/hooks/useExploreEnabled';
+
+type GateKind = NonNullable<PublishAccessGateRead>['kind'];
 
 export const EXPLORE_LISTING_COPY = {
   label: 'Show in Explore',
@@ -27,6 +34,12 @@ export const EXPLORE_LISTING_COPY = {
   teamHelper: (team = 'your team') =>
     `Members of ${team} can find this page in Explore, shown with your name and avatar.`,
   teamIneligibleHelper: 'Share the page with your team, or make it public with no passphrase, to show it in Explore.',
+  // A personal page's gate is not asked of the team, so the helper must say so: turning it on agrees to that.
+  teamGatedHelper: (gate: GateKind, team = 'your team') =>
+    `Members of ${team} can find this page in Explore and open it ${
+      gate === 'passphrase' ? 'without the passphrase' : 'with any email address'
+    }. It shows your name and avatar.`,
+  personalIneligibleHelper: 'Make the page public, with or without a passphrase, to show it to your team.',
   teamListedToast: 'Shown to your team in Explore',
   failedToast: "Couldn't update Explore. Try again.",
 } as const;
@@ -39,13 +52,14 @@ export interface ExploreListingToggleProps {
   /** Who a listed page is shown to. A page listed before Explore opened to signed-out visitors stays at `members`. */
   audience: ExploreAudience;
   onAudienceChange: (next: ExploreAudience) => void;
-  /** Public with no access gate, or a Team page: the only states the server keeps a listing in (exploreListedFilter). */
+  /** Public with no access gate, a Team page, or for the team a public personal page: the only states the server keeps a listing in (exploreListedFilter). */
   eligible: boolean;
   /**
    * Set on a page published to a team, which has its own listing (`listedForTeam`): `listed` then means that
-   * one. `name` is absent when the viewer is not working in that team.
+   * one. `name` is absent when the viewer is not working in that team. `personalGate` is set (null for none)
+   * on a personal page its owner shows to their team, whose members skip that gate.
    */
-  team?: { name?: string };
+  team?: { name?: string; personalGate?: GateKind | null };
   /** A page that cannot be listed yet could be shared with a team instead of made public. */
   teamOffered?: boolean;
   /** The card shows the owner's name and avatar, so only the owner can turn it on; anyone managing it can turn it off. */
@@ -107,14 +121,19 @@ export function ExploreListingToggle({
   const blockedForNonOwner = !isOwner && !listed;
   const membersOnly = !team && publicOpen && eligible && listed && audience === 'members';
   const busy = saving || widening;
+  const isPersonalShare = team?.personalGate !== undefined;
   const helper = !eligible
-    ? teamOffered
-      ? EXPLORE_LISTING_COPY.teamIneligibleHelper
-      : EXPLORE_LISTING_COPY.ineligibleHelper
+    ? isPersonalShare
+      ? EXPLORE_LISTING_COPY.personalIneligibleHelper
+      : teamOffered
+        ? EXPLORE_LISTING_COPY.teamIneligibleHelper
+        : EXPLORE_LISTING_COPY.ineligibleHelper
     : blockedForNonOwner
       ? EXPLORE_LISTING_COPY.ownerOnlyHelper
       : team
-        ? EXPLORE_LISTING_COPY.teamHelper(team.name)
+        ? team.personalGate
+          ? EXPLORE_LISTING_COPY.teamGatedHelper(team.personalGate, team.name)
+          : EXPLORE_LISTING_COPY.teamHelper(team.name)
         : !publicOpen
           ? EXPLORE_LISTING_COPY.helper
           : membersOnly
@@ -191,7 +210,7 @@ export function ExploreListingToggle({
         sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}
         data-testid={`${testIdPrefix}-text`}
       >
-        <ExploreOutlinedIcon fontSize="small" />
+        {isPersonalShare ? <GroupsOutlinedIcon fontSize="small" /> : <ExploreOutlinedIcon fontSize="small" />}
         <Box>
           <FormLabel sx={{ mb: 0 }}>{team ? EXPLORE_LISTING_COPY.teamLabel : EXPLORE_LISTING_COPY.label}</FormLabel>
           {/* FormHelperText so it lands in the switch's aria-describedby. */}

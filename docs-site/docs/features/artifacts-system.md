@@ -131,6 +131,16 @@ Publish an artifact as a live link with **Publish...** in the library, or **Shar
 | **Project** | Members of the project, and anyone you send a private link to |
 | **Private** | Only you, and anyone you send a private link to |
 
+### Showing a Page to Your Team in Explore
+
+**Show to my team in Explore** lets your organization find one of your own live pages in Explore, under **Your team**. The page can be **Public**, **Passphrase** or **Domain**. It is off until you turn it on, in the publish dialog or later in **Manage access...**.
+
+- Members of your organization open the page without the passphrase or the email check. Everyone else still needs it, and the link does not change.
+- The page shows your name and avatar.
+- Access ends when a member leaves the organization, when you leave it, or when you turn the switch off. A passphrase page someone already opened can stay open for up to 15 minutes.
+
+The switch appears while your organization is selected in the profile menu and Explore is available.
+
 ### Sharing With Your Organization
 
 > **Availability:** An administrator turns organization sharing on. Until then, **Share with organization** and the **Organization** filter do not appear.
