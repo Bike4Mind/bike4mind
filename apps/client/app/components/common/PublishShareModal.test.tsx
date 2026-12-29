@@ -2845,13 +2845,17 @@ describe('PublishShareModal - Show in Explore', () => {
     expect(toast.success).toHaveBeenCalledWith('Listed in Explore');
   });
 
-  const reopen = (artifact: Record<string, unknown>) => {
+  const reopen = (
+    artifact: Record<string, unknown>,
+    props: Partial<React.ComponentProps<typeof PublishShareModal>> = {}
+  ) => {
     apiGet.mockImplementation((url: string) =>
       Promise.resolve(url.endsWith('/share-token') ? { data: { shareToken: null } } : { data: { artifact } })
     );
     renderModal({
       resolvePublished: () =>
         Promise.resolve({ publicId: 'pub-1', url: '/p/u/them/s', tier: 'user', visibility: 'public' } as PublishResult),
+      ...props,
     });
   };
   const openPublic = { visibility: 'public', accessGate: null, commentPolicy: 'none', discoverable: false };
@@ -2906,6 +2910,48 @@ describe('PublishShareModal - Show in Explore', () => {
     reopen({ ...openPublic, accessGate: { kind: 'passphrase' }, ownerId: 'me' });
     await screen.findByTestId('publish-share-url');
     await waitFor(() => expect(exploreToggle().disabled).toBe(true));
+  });
+
+  // "Publish as new" can be picked while the reopen lookup is still out; it then moves the dialog to the manage view.
+  const pickNewThenReopen = async (
+    stored: Record<string, unknown>,
+    props: Partial<React.ComponentProps<typeof PublishShareModal>> = {}
+  ) => {
+    apiGet.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith('/share-token') ? { data: { shareToken: null } } : { data: { artifact: stored } })
+    );
+    const lookup = Promise.withResolvers<PublishResult>();
+    const publish = renderModal({
+      resolveExisting: listedExisting({ ownerId: 'me' }),
+      resolvePublished: () => lookup.promise,
+      ...props,
+    });
+    await screen.findByTestId('publish-share-mode-new');
+    fireEvent.click(radio('new')!);
+    expect(radio('new')!.checked).toBe(true);
+    lookup.resolve({ publicId: 'pub-old', url: '/p/u/me/s', tier: 'user', visibility: stored.visibility } as never);
+    fireEvent.click(await screen.findByTestId('publish-share-republish'));
+    return publish;
+  };
+
+  it('keeps a new page unlisted when "Publish as new" was picked before the reopen lookup landed', async () => {
+    const publish = await pickNewThenReopen({ ...openPublic, listedInExplore: true, ownerId: 'me' });
+    expect(exploreToggle().checked).toBe(false);
+
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await screen.findByTestId('publish-share-url');
+    expect(publish).toHaveBeenCalledWith('public', { mode: 'new', existingSlug: 's' });
+    expect(apiPatch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ listedInExplore: true }));
+  });
+
+  it('keeps an Explore change made in the manage view when publishing a new version', async () => {
+    reopen({ ...openPublic, listedInExplore: true, ownerId: 'me' }, { resolveExisting: listedExisting() });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(exploreToggle());
+    await waitFor(() => listedPatch(false));
+
+    fireEvent.click(screen.getByTestId('publish-share-republish'));
+    expect(exploreToggle().checked).toBe(false);
   });
 
   describe('for a Team page', () => {
@@ -3074,6 +3120,21 @@ describe('PublishShareModal - Show in Explore', () => {
       await waitFor(() => expect(helper()).toContain('Members of Acme'));
       expect(exploreToggle().checked).toBe(false);
       expect(exploreToggle().disabled).toBe(false);
+    });
+
+    it('gives a new Team page the default listing when "Publish as new" was picked before the reopen lookup', async () => {
+      await pickNewThenReopen(
+        { tier: 'organization', scopeId: 'org-1', visibility: 'organization', listedForTeam: false, ownerId: 'me' },
+        {
+          resolveExisting: teamExisting({ listedForTeam: false }),
+          publish: vi.fn().mockResolvedValue(TEAM_RESULT),
+          orgOption: { label: 'Team', hint: 'Members of Acme' },
+        }
+      );
+      expect(exploreToggle().checked).toBe(true);
+
+      await create();
+      expect(teamPatches()).toEqual([]);
     });
   });
 });
