@@ -2052,7 +2052,7 @@ export const ShadowDetectionsTab: React.FC = () => {
           <InactiveChip row={row} context={context} />
         </WhoCell>
       ),
-      width: '13.5rem',
+      width: '12.75rem',
     },
     {
       id: 'reason',
@@ -2082,13 +2082,13 @@ export const ShadowDetectionsTab: React.FC = () => {
           />
         );
       },
-      width: '9.5rem',
+      width: '8.75rem',
     },
     {
       id: 'lastSeen',
       label: 'Last seen',
       render: row => <Time iso={lastSeen([row]).toISOString()} now={now} />,
-      width: '7.25rem',
+      width: '7rem',
     },
     {
       id: 'verdict',
@@ -2127,7 +2127,7 @@ export const ShadowDetectionsTab: React.FC = () => {
           </Stack>
         );
       },
-      width: '9.25rem',
+      width: '9rem',
       wrap: true,
     },
   ];
