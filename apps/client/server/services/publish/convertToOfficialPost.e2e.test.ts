@@ -556,6 +556,34 @@ describe('a publish that overlaps a conversion', () => {
     expect(await page(publicId)).toMatchObject({ revisingAt: null });
   });
 
+  it('refuses to replace the files while another request holds the page', async () => {
+    const { publicId } = await publish('one', team);
+    const revisingAt = new Date();
+    await PublishedArtifact.collection.updateOne({ publicId }, { $set: { revisingAt } });
+    await expect(publish('two', team)).rejects.toMatchObject({ statusCode: 409 });
+    expect(await page(publicId)).toMatchObject({ revisingAt });
+    expect(await servedHtml(publicId)).toContain('one');
+  });
+
+  it('takes over a lock left behind by an earlier request', async () => {
+    const { publicId } = await publish('one', team);
+    await PublishedArtifact.collection.updateOne(
+      { publicId },
+      { $set: { revisingAt: new Date(Date.now() - 10 * 60_000) } }
+    );
+    await publish('two', team);
+    expect(await page(publicId)).toMatchObject({ revisingAt: null });
+    expect(await servedHtml(publicId)).toContain('two');
+  });
+
+  it('releases the page when the record cannot be written', async () => {
+    const { publicId } = await publish('one', team);
+    vi.spyOn(PublishedArtifact, 'findOneAndUpdate').mockImplementationOnce((() =>
+      Promise.reject(new Error('connection lost'))) as unknown as typeof PublishedArtifact.findOneAndUpdate);
+    await expect(publish('two', team)).rejects.toThrow('connection lost');
+    expect(await page(publicId)).toMatchObject({ revisingAt: null });
+  });
+
   it('refuses a draft whose address was vacated while it was being finalized', async () => {
     const publicId = await personalPage();
     const content = html('late');
