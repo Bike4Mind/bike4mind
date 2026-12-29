@@ -189,4 +189,9 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
     label: 'Send email campaigns',
     description: 'Send email campaigns to any audience, after typing the recipient count to confirm.',
   },
+  'files:repair': {
+    label: 'Repair files',
+    description:
+      'Retry groups of files that could not be made searchable. Shows counts only, never file names or owners.',
+  },
 };
