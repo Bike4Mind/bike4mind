@@ -248,6 +248,7 @@ export interface UnlistedForm {
    * It unsets or assigns a variable, which later parts then run with, or it is a `[` that holds more than its operands:
    * a command of its own, or a redirect that may write a file or assign a variable (`{NAME}<file`). A `[` or `[[` with
    * no blank after it is part of a command's name, so it counts too.
+   * Read from the form's own text; the values bash evaluates are checked for the whole script by `evaluatesUnproven`.
    */
   changesState: boolean;
 }
