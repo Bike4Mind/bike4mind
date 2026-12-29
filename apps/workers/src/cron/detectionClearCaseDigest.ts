@@ -55,7 +55,10 @@ export type ClearCaseDigestDeps = {
   loadSpendingNow: (since: Date, until: Date) => Promise<ClearCaseDigestInput['spendingNow']>;
   /** Whether each account on these cases paid; empty when it could not be read. */
   loadAccountPaid: (cases: readonly UnreviewedCase[]) => Promise<ShadowDetectionAccountPaid[]>;
-  /** The accounts charged since each of these detections, suspended ones included. */
+  /**
+   * The accounts charged since each of these detections, suspended ones included. Only orders the
+   * lines, so it is empty when it could not be read.
+   */
   loadSpendingSince: (
     cases: readonly UnreviewedCase[],
     until: Date
@@ -165,7 +168,12 @@ export const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
     spendingSinceDetection(
       cases.map(({ item }) => item),
       windows => usageEventRepository.creditsChargedInWindows(windows, until)
-    ),
+    ).catch((error: unknown) => {
+      logger.warn('[detectionClearCaseDigest] spending unreadable; spending cases are not listed first', {
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
+      return [];
+    }),
   postMessage: postMessageToSlack,
   appUrl: process.env.APP_URL?.trim() || null,
   now: () => scheduledAt,

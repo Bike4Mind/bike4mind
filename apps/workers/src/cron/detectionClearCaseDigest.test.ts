@@ -210,6 +210,34 @@ describe('runDetectionClearCaseDigest', () => {
     expect(lines.map(line => line.endsWith(', has paid'))).toEqual([false, true]);
   });
 
+  it('lists a case first for spending by an active account, not by a suspended one', async () => {
+    const loaded = briefs('likely_abuse', 'likely_abuse');
+    const [newer, older] = loaded.cases;
+    Object.assign(newer.item, { userIds: ['suspended-user'] });
+    Object.assign(older.item, { userIds: ['active-user'], detectedAt: new Date(NOW.getTime() - 60 * 60_000) });
+    newer.brief.headline = 'newer case';
+    older.brief.headline = 'older case';
+    loaded.accounts = new Map(
+      (['suspended', 'active'] as const).map(status => [
+        `${status}-user`,
+        { userId: `${status}-user`, status, maskedEmail: null, signedUpAt: null },
+      ])
+    ) as UnreviewedCaseBriefs['accounts'];
+    const d = deps({
+      loadBriefs: vi.fn(async () => loaded),
+      loadSpendingSince: vi.fn(async () => [
+        { detectionId: newer.item.id, userId: 'suspended-user' },
+        { detectionId: older.item.id, userId: 'active-user' },
+      ]),
+    });
+
+    await runDetectionClearCaseDigest(d);
+
+    const text = d.postMessage.mock.calls[0][1];
+    expect(text).toContain('newer case');
+    expect(text.indexOf('older case')).toBeLessThan(text.indexOf('newer case'));
+  });
+
   it('throws when Slack does not take the post, so the run reaches the DLQ', async () => {
     const d = deps({ postMessage: vi.fn(async () => false) });
 
@@ -323,6 +351,14 @@ describe('liveDeps', () => {
     m.findDetectionAccountPaid.mockRejectedValueOnce(new Error('timeout'));
 
     await expect(liveDeps(NOW).loadAccountPaid(briefs('likely_abuse').cases)).resolves.toEqual([]);
+  });
+
+  it('puts no case first for spending when it cannot be read', async () => {
+    const { cases } = briefs('likely_abuse');
+    cases[0].item.userIds = ['someone'];
+    m.creditsChargedInWindows.mockRejectedValueOnce(new Error('timeout'));
+
+    await expect(liveDeps(NOW).loadSpendingSince(cases, NOW)).resolves.toEqual([]);
   });
 
   it('looks for larger cases, so a detection inside one is not listed as needing review', async () => {

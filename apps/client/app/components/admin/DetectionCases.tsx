@@ -16,6 +16,7 @@ import { ACCOUNT_STATUS_DISPLAY, UserLink, countOf } from './detectionAccountDis
 import type { SpendingNow } from './SpendingNowChip';
 import { FlagReason } from './DetectionCaseBrief';
 import { CreditsLeftCell, WhoCell } from './DetectionRowParts';
+import { paidChipOf } from './HasPaidChip';
 
 export type DetectionCaseRow = DetectionCase<ShadowDetectionRow>;
 
@@ -394,7 +395,15 @@ export const detectionCaseGroup = ({
           />
         ),
         credits: (
-          <CreditsLeftCell credits={caseCredits(entry, facts)} spending={spending} testId={`${testId}-credits`} />
+          <CreditsLeftCell
+            credits={caseCredits(entry, facts)}
+            spending={spending}
+            paid={paidChipOf(
+              entry.accounts.map(account => account.userId),
+              facts.paid
+            )}
+            testId={`${testId}-credits`}
+          />
         ),
         lastSeen: renderTime(lastSeen(entry.detections)),
         verdict: (

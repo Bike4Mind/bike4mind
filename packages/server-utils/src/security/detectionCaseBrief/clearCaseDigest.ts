@@ -12,10 +12,11 @@ import { isCaseToReview, type UnreviewedCase } from './unreviewedCaseBriefs';
 
 /**
  * The daily Slack digest of clear detection cases (apps/workers/src/cron/detectionClearCaseDigest.ts):
- * one line per ungraded likely_abuse case (isCaseToReview), in the page's "Most urgent" order
- * (detectionUrgency), with its brief headline, its masked emails and a link to the Detections page, then counts only for the accounts still active in confirmed cases, for the accounts on
- * unreviewed detections still being charged credits, and for the rest, which includes detections that are
- * only part of a larger case.
+ * one line per ungraded likely_abuse case (isCaseToReview), ranked by the rule the page's "Most urgent"
+ * order uses for a detection (detectionUrgency), with its brief headline, its masked emails and a link to
+ * the Detections page. Then counts only: the accounts still active in confirmed cases, the accounts on
+ * unreviewed detections still being charged credits, and the rest, which includes detections that are only
+ * part of a larger case.
  * The only per-account field it carries is the masked email; a headline may name an email domain, which
  * the masked email already shows.
  */

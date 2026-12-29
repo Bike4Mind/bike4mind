@@ -4273,6 +4273,24 @@ describe('detection cases', () => {
         expect(chip(row.id)?.textContent ?? null).toBe(label);
       });
 
+      it.each([
+        ['every account in it has paid', true, 'Has paid'],
+        ['one of its accounts has not', false, null],
+      ])('marks a case row only when every account has paid: %s', (_name, allPaid, label) => {
+        show(
+          caseList({
+            data: [core, a1],
+            accountPaid: [A, B, C].map(userId => ({
+              userId,
+              hasPaid: allPaid || userId !== C,
+              paymentFlagged: false,
+            })),
+          })
+        );
+        const caseChip = within(screen.getByTestId(testId)).queryByTestId(`${testId}-credits-has-paid`);
+        expect(caseChip?.textContent ?? null).toBe(label);
+      });
+
       it('marks the account header too, after its spending chip', () => {
         const row = fastKey();
         const second = { ...row, id: 'f2'.repeat(12), detectedAt: hour(22) };
