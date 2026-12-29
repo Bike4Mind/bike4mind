@@ -1,10 +1,10 @@
 import {
   useSessions,
   useWorkBenchFiles,
-  useWorkBenchActions,
   useSystemPromptFiles,
   useWorkBenchStore,
 } from '@client/app/contexts/SessionsContext';
+import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import { IFabFileDocument, MimeType, isImageAttachment } from '@bike4mind/common';
 import CodeIcon from '@mui/icons-material/Code';
 import DescriptionIcon from '@mui/icons-material/Description';
@@ -27,7 +27,6 @@ import { toast } from 'sonner';
 import { setKnowledgeViewer } from '../Knowledge/KnowledgeViewer';
 import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import { useUser } from '@client/app/contexts/UserContext';
-import { useUpdateSession } from '@client/app/hooks/data/sessions';
 import { renameDuplicateFiles } from '@client/app/utils/fabFileUtils';
 import { useModelInfo } from '../../hooks/data/useModelInfo';
 import { useTranslation } from 'react-i18next';
@@ -156,11 +155,10 @@ export const CollapsedWorkBench: React.FC<{ fileCount: number; systemFileCount: 
 };
 
 const WorkBench: React.FC<WorkBenchProps> = ({ model, collapsed = false, onToggleCollapse }) => {
-  const { setCurrentSession, currentSessionId, currentSession } = useSessions();
+  const { currentSessionId, currentSession } = useSessions();
   const workBenchFiles = useWorkBenchFiles(currentSessionId || undefined);
-  const { setWorkBenchFiles } = useWorkBenchActions();
   const { systemFiles, globalSystemFileIds, userSystemFileIds } = useSystemPromptFiles();
-  const updateSession = useUpdateSession();
+  const { removeFromNotebookContext } = useNotebookContextFiles();
   const { t } = useTranslation();
   const [loadingChip, setLoadingChip] = useState<{ [id: string]: boolean }>({});
   const { currentUser } = useUser();
@@ -240,25 +238,16 @@ const WorkBench: React.FC<WorkBenchProps> = ({ model, collapsed = false, onToggl
   const handleRemove = useCallback(
     (id: string) => {
       resetTimerRef.current();
-      const newWorkBenchFiles = workBenchFiles.filter(file => file.id !== id);
-      const knowledgeIds = newWorkBenchFiles.map(file => file.id);
-
-      setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles);
-
-      if (currentSessionId && currentSession) {
-        setLoadingChip(prev => ({ ...prev, [id]: true }));
-        updateSession
-          .mutateAsync({ ...currentSession, knowledgeIds })
-          .then(value => {
-            setCurrentSession(value);
-            toast.success(`Removed ${t('file')}`);
-          })
-          .finally(() => {
-            setLoadingChip(prev => ({ ...prev, [id]: false }));
-          });
-      }
+      if (currentSessionId) setLoadingChip(prev => ({ ...prev, [id]: true }));
+      removeFromNotebookContext(currentSessionId, id)
+        .then(removed => {
+          if (removed && currentSessionId) toast.success(`Removed ${t('file')}`);
+        })
+        // The hook already rolled back and told the user.
+        .catch(() => {})
+        .finally(() => setLoadingChip(prev => ({ ...prev, [id]: false })));
     },
-    [workBenchFiles, currentSessionId, currentSession, updateSession, setCurrentSession, t, setWorkBenchFiles] // resetTimer intentionally omitted (called via ref)
+    [currentSessionId, removeFromNotebookContext, t] // resetTimer intentionally omitted (called via ref)
   );
 
   // False if the model can't handle the file (e.g. an image on a non-vision model).

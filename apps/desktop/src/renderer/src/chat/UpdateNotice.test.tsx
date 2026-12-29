@@ -211,6 +211,7 @@ describe('UpdateNotice with in-app updates', () => {
     await mount(offered('0.2.0', { dismissedVersion: '0.2.0' }), { actions });
 
     expect(byTestId('update-notice-error-text')?.textContent).toBe('The download did not finish.');
+    expect(byTestId('report-this-btn')).not.toBeNull();
     expect(byTestId('update-notice-download-btn')?.textContent).toBe('Try again');
     act(() => byTestId('update-notice-download-btn')?.click());
     expect(actions.download).toHaveBeenCalledTimes(1);

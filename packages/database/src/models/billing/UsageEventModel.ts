@@ -325,6 +325,7 @@ const UsageEventSchema = new Schema<IUsageEventDocument>(
           cheapLane: { type: Boolean, required: false },
           reasoningEffort: { type: String, required: false },
           thinkingBudgetTokens: { type: Number, required: false },
+          estimatedThinkingTokens: { type: Number, required: false },
           toolCalls: {
             type: [
               new Schema(
@@ -519,7 +520,8 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
    * `since`, and when the oldest of those calls landed. Input plus output, plus the cache buckets
    * where they are separate: a 'chat' row's inputTokens is the estimate of the whole prompt, so its
    * cache read and write tokens are already in it; every other feature records them disjointly
-   * (see `rates` in UsageEventTypes.ts). Timeout attempts are absorbed provider cost and do not
+   * (see `rates` in UsageEventTypes.ts). outputTokens includes the estimated thinking of a cut-off call,
+   * so that counts too. Timeout attempts are absorbed provider cost and do not
    * consume the user's quota. Served by the { userId, createdAt } index.
    */
   async userTokensSince(userId: string, since: Date): Promise<{ tokens: number; oldestAt?: Date }> {
@@ -1189,6 +1191,10 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
         { $gt: [{ $ifNull: ['$providerOutputTokens', 0] }, 0] },
       ],
     };
+    // A cut-off call's estimated thinking is in no provider count.
+    const measuredOutputTokens = {
+      $subtract: ['$outputTokens', { $ifNull: ['$requestMeta.estimatedThinkingTokens', 0] }],
+    };
     return this.model.aggregate<ISettlementBreakdown>([
       { $match: { ...attributedUsageMatch, createdAt: { $gte: from }, settledBasis: { $in: ['provider', 'local'] } } },
       {
@@ -1201,7 +1207,7 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
             $sum: { $cond: [hasProviderCounts, { $subtract: ['$providerInputTokens', '$inputTokens'] }, 0] },
           },
           outputTokenDelta: {
-            $sum: { $cond: [hasProviderCounts, { $subtract: ['$providerOutputTokens', '$outputTokens'] }, 0] },
+            $sum: { $cond: [hasProviderCounts, { $subtract: ['$providerOutputTokens', measuredOutputTokens] }, 0] },
           },
           deltaSampleSize: { $sum: { $cond: [hasProviderCounts, 1, 0] } },
         },

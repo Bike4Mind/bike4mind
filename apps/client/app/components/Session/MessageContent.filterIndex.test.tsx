@@ -12,6 +12,9 @@ vi.mock('@client/app/contexts/UserContext', () => ({
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
   useUserSettings: () => ({ settings: { contextTelemetryLevel: 'basic' } }),
 }));
+vi.mock('@client/app/hooks/useNotebookContextFiles', () => ({
+  useNotebookContextFiles: () => ({ addFilesToNotebookContext: vi.fn().mockResolvedValue(true) }),
+}));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSession: null, setCurrentSession: vi.fn() }),
   useWorkBenchFiles: () => [],
@@ -58,7 +61,7 @@ vi.mock('@client/app/components/Session/PromptMetaInspector', () => {
 });
 vi.mock('@client/app/hooks/useSubscribeChatCompletion', () => ({ useSubscribeChatCompletion: vi.fn() }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
-vi.mock('@client/app/utils/fabFileUtils', () => ({ saveToFileAndWorkbench: vi.fn() }));
+vi.mock('@client/app/utils/fabFileUtils', () => ({ saveContentAsFile: vi.fn() }));
 vi.mock('@client/app/utils/publishApi', () => ({ replyPublisher: vi.fn(() => vi.fn()) }));
 vi.mock('@client/app/components/Credits/AccountSelector', () => ({
   useSelectedAccount: (selector: (s: { selectedAccount: null }) => unknown) => selector({ selectedAccount: null }),

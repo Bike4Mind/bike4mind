@@ -9,6 +9,7 @@ import { desktopTheme } from '../theme';
 import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
+import { useFeedbackStore } from '../feedback/feedbackStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('./CustomizePanel', () => ({ CustomizeScreen: () => null, useCustomizeAttention: () => undefined }));
@@ -190,6 +191,15 @@ describe('Add folder before the first send', () => {
     await mount([summary('existing')]);
     await addFolder();
     expect(el('chat-add-folder-error')?.textContent).toContain('share unavailable');
+    await act(async () =>
+      el('chat-add-folder-error')?.querySelector<HTMLElement>('[data-testid="report-this-btn"]')?.click()
+    );
+    expect(useFeedbackStore.getState().request).toMatchObject({
+      sessionId: 'existing',
+      error: { message: expect.stringContaining('share unavailable'), source: 'add folder' },
+    });
+    // A click elsewhere in this alert dismisses it.
+    expect(el('chat-add-folder-error')).not.toBeNull();
 
     await addFolder();
     expect(addContextDirectory).toHaveBeenLastCalledWith('existing', undefined);

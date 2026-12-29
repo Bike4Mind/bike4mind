@@ -36,8 +36,8 @@ import { CreditsMenuHeader } from '../credits/CreditsGlance';
 import { CreditsOrb } from '../credits/CreditsOrb';
 import { useAccountSelection } from '../credits/useAccountSelection';
 import { useCreditsGlance } from '../credits/useCreditsGlance';
+import { openFeedback } from '../feedback/feedbackStore';
 import { AccountSwitcher } from './AccountSwitcher';
-import { SendFeedbackDialog } from './SendFeedbackDialog';
 
 function RailUpdateButton({
   update,
@@ -254,7 +254,6 @@ export function SignedInRailAccount({
   update: AppUpdateController;
   context: RailAccountContext;
 }) {
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [orbOpen, setOrbOpen] = useState(false);
   // Either surface opening asks for a fresh read; refreshGate decides whether one happens.
@@ -383,7 +382,7 @@ export function SignedInRailAccount({
         <Row
           icon={<ConversationIcon />}
           label="Send Feedback"
-          onClick={() => setFeedbackOpen(true)}
+          onClick={() => openFeedback()}
           testId="account-feedback-btn"
         />
         <Row
@@ -406,7 +405,6 @@ export function SignedInRailAccount({
           onOpen={() => void navigate({ to: '/settings', search: { section: 'about' } })}
         />
       </RailAccountButton>
-      {feedbackOpen && <SendFeedbackDialog onClose={() => setFeedbackOpen(false)} />}
     </>
   );
 }

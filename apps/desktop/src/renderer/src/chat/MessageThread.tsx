@@ -43,6 +43,7 @@ import {
   type RewindWarning,
 } from '@shared/threadRewind';
 import { ArtifactList } from './ArtifactCard';
+import { ReportThisButton } from '../feedback/ReportThisButton';
 import { presentReply } from './codeStream';
 import { CopyMessageButton, revealCopyButtonSx } from './CopyMessageButton';
 import { ExportReplyButton } from './ExportReplyButton';
@@ -1581,7 +1582,14 @@ export function MessageThread({
   }, [openFind, findable, hasMessages, openWith, onFindConsumed]);
 
   const sendAlert = sendError && (
-    <Alert size="sm" color="danger" variant="soft" role="alert" data-testid="chat-send-error">
+    <Alert
+      size="sm"
+      color="danger"
+      variant="soft"
+      role="alert"
+      endDecorator={<ReportThisButton message={sendError} source="send" />}
+      data-testid="chat-send-error"
+    >
       {sendError}
     </Alert>
   );

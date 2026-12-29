@@ -13,8 +13,13 @@ export type InstalledAppsApi = DesktopApi['installedApps'];
 export interface InstalledApps {
   /** Apps still installed; a revoked record is one this device has already removed. */
   apps: InstalledAppSummary[];
-  /** Whether the server offers new installs. Existing apps are listed either way. */
+  /**
+   * The platform setting, for whether to show the Installed switch; one artifact's Install follows
+   * useInstallAvailability. Existing apps are listed either way.
+   */
   available: boolean;
+  /** Changes whenever the server's answers may have: the account, sign-in, or a reload. */
+  revision: string;
   api: InstalledAppsApi | undefined;
 }
 
@@ -76,7 +81,30 @@ export function useInstalledApps(
     };
   }, [accountKey, reload, signedIn, keep]);
 
-  return { apps, available, api };
+  return { apps, available, revision: JSON.stringify([accountKey, signedIn, reload]), api };
+}
+
+/** Whether the server offers Install for this artifact (null: none to ask about); false until it answers. */
+export function useInstallAvailability({ api, revision }: InstalledApps, artifactId: string | null): boolean {
+  const latestApi = useRef(api);
+  latestApi.current = api;
+  const [answer, setAnswer] = useState<{ key: string; available: boolean } | null>(null);
+  const key = artifactId === null ? null : JSON.stringify([revision, artifactId]);
+
+  useEffect(() => {
+    const current = latestApi.current;
+    if (!current || artifactId === null || key === null) return;
+    let live = true;
+    current.available(artifactId).then(
+      available => live && setAnswer({ key, available }),
+      () => live && setAnswer({ key, available: false })
+    );
+    return () => {
+      live = false;
+    };
+  }, [artifactId, key]);
+
+  return answer !== null && answer.key === key && answer.available;
 }
 
 /** `html` and `react` are the artifact types the server can build into an app. */

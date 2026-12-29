@@ -5,6 +5,7 @@ import { openCreditPayment, paymentHtml } from './CreditPaymentWindow';
 import { AccountService, readBalance, readExpiring, readMonthlyAllowance, readPlan, readTier } from './AccountService';
 import { BillingService, checkoutCallback, isStripeCheckoutUrl, type BillingContext } from './BillingService';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
+import { FEEDBACK_CONTENT_MAX_CHARS } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({
   created: vi.fn(),
@@ -224,6 +225,17 @@ describe('AccountService', () => {
   });
 
   describe('AccountService', () => {
+    const general = (content: string) => ({ content, type: 'Feedback', includeDiagnostics: false });
+
+    function feedbackAccount(response: unknown = {}) {
+      const post = vi.fn().mockResolvedValue(response);
+      const account = new AccountService({
+        logger: { warn: () => {} },
+        getApiClient: () => ({ post }) as unknown as AuthenticatedApiClient,
+      });
+      return { account, post };
+    }
+
     it('submits feedback with the signed-in identity to the web feedback endpoint', async () => {
       const post = vi.fn().mockResolvedValue({ delivery: { channels: { slack: { outcome: 'skipped' } } } });
       const account = new AccountService({
@@ -231,15 +243,104 @@ describe('AccountService', () => {
         getApiClient: () => ({ post }) as unknown as AuthenticatedApiClient,
       });
       const user = { id: 'u1', username: 'reporter', email: 'r@example.test' };
-      const result = await account.sendFeedback('Great app', user);
+      const result = await account.sendFeedback(general('Great app'), user);
       expect(result).toEqual({ ok: true });
       expect(post).toHaveBeenCalledWith('/api/feedback', {
         userId: 'u1',
         username: 'reporter',
         userEmail: 'r@example.test',
         tags: ['feedback', 'cs'],
+        type: 'Feedback',
         content: 'Great app',
       });
+    });
+
+    it.each([
+      [
+        'a bug with its reason and text',
+        { type: 'Bug', bugReason: 'slow', content: 'It hangs' },
+        { type: 'Bug', bugReason: 'slow', content: 'It hangs' },
+      ],
+      [
+        'a bug with only a reason',
+        { type: 'Bug', bugReason: 'slow', content: ' ' },
+        { type: 'Bug', bugReason: 'slow', content: '' },
+      ],
+      [
+        'a bug with an unknown reason',
+        { type: 'Bug', bugReason: 'nope', content: 'It hangs' },
+        { type: 'Bug', content: 'It hangs' },
+      ],
+      [
+        'general feedback carrying a reason',
+        { type: 'Feedback', bugReason: 'slow', content: 'Hi' },
+        { type: 'Feedback', content: 'Hi' },
+      ],
+    ])('posts %s', async (_label, input, sent) => {
+      // The server stores no text for a report without any, and says so.
+      const { account, post } = feedbackAccount({ contentStored: sent.content !== '' });
+      await expect(account.sendFeedback({ includeDiagnostics: false, ...input }, { id: 'u1' })).resolves.toEqual({
+        ok: true,
+      });
+      const { userId, username, userEmail, tags, ...rest } = post.mock.calls[0][1];
+      expect({ userId, username, userEmail, tags }).toEqual({
+        userId: 'u1',
+        username: 'Unknown',
+        userEmail: 'Unknown',
+        tags: ['feedback', 'cs'],
+      });
+      expect(rest).toEqual(sent);
+    });
+
+    it.each([
+      ['a missing type', { content: 'hello', includeDiagnostics: false }],
+      ['a type the menu does not offer', { content: 'hello', type: 'Thumbs Up', includeDiagnostics: false }],
+      ['a bug with neither reason nor text', { content: ' ', type: 'Bug', includeDiagnostics: false }],
+      ['an empty general report with a reason', { content: '', type: 'Feedback', bugReason: 'slow' }],
+      ['content that is not text', { content: { a: 1 }, type: 'Feedback' }],
+      ['a bare string', 'hello'],
+      ['nothing', undefined],
+    ])('refuses %s', async (_label, input) => {
+      const { account, post } = feedbackAccount();
+      expect((await account.sendFeedback(input, { id: 'u1' })).ok).toBe(false);
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('caps the text and says it was trimmed', async () => {
+      const { account, post } = feedbackAccount();
+      const result = await account.sendFeedback(general('x'.repeat(FEEDBACK_CONTENT_MAX_CHARS + 5)), { id: 'u1' });
+      expect(post.mock.calls[0][1].content).toHaveLength(FEEDBACK_CONTENT_MAX_CHARS);
+      expect(result).toMatchObject({ ok: true, warning: expect.stringContaining('trim') });
+    });
+
+    it('attaches exactly the collected diagnostics, and only when asked to', async () => {
+      const entries = [{ kind: 'context', at: 1, message: 'channel: stable' }] as const;
+      const collect = vi.fn(async () => [...entries]);
+      const { account, post } = feedbackAccount();
+      const reportedError = { kind: 'app_error', message: 'boom', source: 'spawn' };
+      await account.sendFeedback(
+        { ...general('hi'), includeDiagnostics: true, sessionId: 's1', reportedError, diagnostics: ['forged'] },
+        { id: 'u1' },
+        collect
+      );
+      expect(collect).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', reportedError }));
+      expect(post.mock.calls[0][1].diagnostics).toEqual(entries);
+      expect(post.mock.calls[0][1]).not.toHaveProperty('sessionId');
+
+      await account.sendFeedback(general('hi'), { id: 'u1' }, collect);
+      expect(post.mock.calls[1][1]).not.toHaveProperty('diagnostics');
+      expect(collect).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['fails', () => Promise.reject(new Error('broken'))],
+      ['finds nothing', async () => []],
+    ])('still sends the report when collecting diagnostics %s', async (_label, collect) => {
+      const { account, post } = feedbackAccount();
+      await expect(
+        account.sendFeedback({ ...general('hi'), includeDiagnostics: true }, { id: 'u1' }, collect)
+      ).resolves.toEqual({ ok: true });
+      expect(post.mock.calls[0][1]).not.toHaveProperty('diagnostics');
     });
 
     it('refuses empty or signed-out submissions without a network call', async () => {
@@ -248,8 +349,8 @@ describe('AccountService', () => {
         logger: { warn: () => {} },
         getApiClient: () => ({ post }) as unknown as AuthenticatedApiClient,
       });
-      expect((await account.sendFeedback(' ', { id: 'u1' })).ok).toBe(false);
-      expect((await account.sendFeedback('hello')).ok).toBe(false);
+      expect((await account.sendFeedback(general(' '), { id: 'u1' })).ok).toBe(false);
+      expect((await account.sendFeedback(general('hello'))).ok).toBe(false);
       expect(post).not.toHaveBeenCalled();
     });
 
@@ -263,11 +364,11 @@ describe('AccountService', () => {
         getApiClient: () => ({ post }) as unknown as AuthenticatedApiClient,
       });
       const user = { id: 'u1' };
-      await expect(account.sendFeedback('hello', user)).resolves.toMatchObject({
+      await expect(account.sendFeedback(general('hello'), user)).resolves.toMatchObject({
         ok: true,
         warning: expect.stringContaining('notify'),
       });
-      await expect(account.sendFeedback('hello', user)).resolves.toMatchObject({
+      await expect(account.sendFeedback(general('hello'), user)).resolves.toMatchObject({
         ok: false,
         error: expect.stringContaining('save'),
       });
@@ -279,7 +380,7 @@ describe('AccountService', () => {
         logger: { warn: () => {} },
         getApiClient: () => ({ post }) as unknown as AuthenticatedApiClient,
       });
-      await expect(account.sendFeedback('secret report text', { id: 'u1' })).resolves.toEqual({
+      await expect(account.sendFeedback(general('secret report text'), { id: 'u1' })).resolves.toEqual({
         ok: false,
         error: 'Could not submit your feedback. Please try again.',
       });

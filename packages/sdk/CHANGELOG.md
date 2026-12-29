@@ -1,5 +1,11 @@
 # @bike4mind/sdk
 
+## 7.17.0
+
+### Minor Changes
+
+- [#11234](https://github.com/Bike4Mind/bike4mind/pull/11234) [`309fe89`](https://github.com/Bike4Mind/bike4mind/commit/309fe898d1ea91798762c6f19966843424d873de) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - edit an app's name and icon at install
+
 ## 7.16.0
 
 ### Minor Changes

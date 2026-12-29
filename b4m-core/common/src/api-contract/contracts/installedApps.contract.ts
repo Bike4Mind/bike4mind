@@ -4,6 +4,8 @@ import { PaginationQuerySchema } from '../../schemas/pagination';
 import {
   AppBundleFetchResponseSchema,
   InstallAppRequestSchema,
+  InstalledAppAvailabilityQuerySchema,
+  InstalledAppAvailabilitySchema,
   InstalledAppIdParamSchema,
   InstalledAppListResponseSchema,
 } from '../../installedApps/api';
@@ -147,9 +149,33 @@ export const getInstalledAppBundleContract = defineEndpoint({
   codeSample: { authToken: '<access_token>', streaming: false },
 });
 
+export const getInstalledAppAvailabilityContract = defineEndpoint({
+  method: 'get',
+  path: '/api/v1/installed-apps/availability',
+  operationId: 'getInstalledAppAvailability',
+  summary: 'Check whether an artifact can be installed',
+  description:
+    'Answers whether the installed apps setting lets the caller install this artifact, for the ' +
+    "scope the install would belong to (the artifact's organization for a member, otherwise the " +
+    'platform). An artifact the caller cannot read answers `false`. It does not check the ' +
+    'artifact type or existing installs, so an install can still be refused. ' +
+    JWT_ONLY_NOTE,
+  tags: ['Artifacts'],
+  auth: 'jwtOnly',
+  queryParams: InstalledAppAvailabilityQuerySchema,
+  responses: {
+    200: { description: 'Whether Install should be offered.', schema: InstalledAppAvailabilitySchema },
+    401: { description: 'Missing or invalid JWT.', schema: ApiErrorSchema },
+    422: { description: '`artifact_id` is missing or invalid.', schema: ApiErrorSchema },
+    429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
+  },
+  codeSample: { authToken: '<access_token>', streaming: false },
+});
+
 export const INSTALLED_APP_CONTRACTS = [
   installAppContract,
   listInstalledAppsContract,
   revokeInstalledAppContract,
   getInstalledAppBundleContract,
+  getInstalledAppAvailabilityContract,
 ] as const;

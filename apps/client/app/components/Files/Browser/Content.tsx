@@ -7,7 +7,8 @@ import {
   KnowledgeType,
   storageLimitToBytes,
 } from '@bike4mind/common';
-import { useSessions, useWorkBenchFiles, useWorkBenchStore } from '@client/app/contexts/SessionsContext';
+import { useSessions, useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
+import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useLLM } from '@client/app/contexts/LLMContext';
 import {
@@ -19,7 +20,6 @@ import {
 } from '@client/app/hooks/data/fabFiles';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
-import { useUpdateSession } from '@client/app/hooks/data/sessions';
 import { formatSessionTitle } from '@client/app/utils/sessionTitle';
 import { useGetFileTags, useToggleTagToFiles, useCreateFileTag } from '@client/app/hooks/data/tag';
 import { useAddFilesToLake, useGetDataLakes } from '@client/app/hooks/data/dataLakes';
@@ -104,7 +104,7 @@ const FileBrowserContent = () => {
 
   const { currentSessionId, currentSession } = useSessions();
   const workBenchFiles = useWorkBenchFiles(currentSessionId);
-  const updateSession = useUpdateSession();
+  const { addFilesToNotebookContext } = useNotebookContextFiles();
   const [filter, setFilter] = useState<ISearchFabFilesParams>(() =>
     config.initialFilters ? { filters: toSearchFilters(config.initialFilters) } : {}
   );
@@ -293,8 +293,6 @@ const FileBrowserContent = () => {
       return;
     }
 
-    const { setWorkBenchFiles } = useWorkBenchStore.getState();
-
     const requestedFiles = selectedFiles.filter(f => !workBenchFiles.some(w => w.id === f.id));
 
     // Generated audio/video can be browsed and replayed but is never attachable to a chat: no model
@@ -346,30 +344,21 @@ const FileBrowserContent = () => {
     const fileNames = applicableFiles.map(f => f.fileName).join(', ');
     // A tour step after adding a file says "Press Send", and the default bottom-right toast sits on Send.
     const toastOptions = isCoreTutorialWalkActive() ? { position: 'top-center' as const } : undefined;
-    const newWorkBenchFiles = [...workBenchFiles, ...applicableFiles];
-    const knowledgeIds = newWorkBenchFiles.map(f => f.id);
 
-    // Optimistic update
-    setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles);
-
-    if (currentSession) {
-      updateSession.mutate(
-        { ...currentSession, knowledgeIds },
-        {
-          onSuccess: () => {
-            setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles);
-            toast.success(
-              t('file_browser.add_to_session_success', {
-                fileNames,
-                sessionName: formatSessionTitle(currentSession.name),
-                interpolation: { escapeValue: false },
-              }),
-              toastOptions
-            );
-          },
-        }
-      );
-    }
+    addFilesToNotebookContext(currentSessionId, applicableFiles)
+      .then(added => {
+        if (!added || !currentSession) return;
+        toast.success(
+          t('file_browser.add_to_session_success', {
+            fileNames,
+            sessionName: formatSessionTitle(currentSession.name),
+            interpolation: { escapeValue: false },
+          }),
+          toastOptions
+        );
+      })
+      // The hook already rolled back and told the user.
+      .catch(() => {});
     toast.success(
       t('file_browser.add_file_success', { fileNames, interpolation: { escapeValue: false } }),
       toastOptions

@@ -51,6 +51,13 @@ export const InstalledAppIdParamSchema = z.object({
   appId: z.string().min(1).max(APP_ID_MAX_LENGTH),
 });
 
+export const InstalledAppAvailabilityQuerySchema = z.object({
+  artifact_id: ArtifactIdStringSchema,
+});
+
+export const InstalledAppAvailabilitySchema = z.object({ available: z.boolean() });
+export type InstalledAppAvailability = z.infer<typeof InstalledAppAvailabilitySchema>;
+
 export const InstalledAppListResponseSchema = paginatedResponseSchema(InstalledAppSchema);
 export type InstalledAppListResponse = z.infer<typeof InstalledAppListResponseSchema>;
 

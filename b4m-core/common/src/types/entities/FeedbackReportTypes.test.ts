@@ -4,6 +4,7 @@ import {
   hasBugReportDetail,
   parseFeedbackDiagnostics,
   parseFeedbackTurnState,
+  toRouteTemplate,
 } from './FeedbackReportTypes';
 
 const request = (index: number) => ({ kind: 'failed_request', at: index, method: 'get', route: '/api/x', status: 500 });
@@ -13,7 +14,7 @@ describe('parseFeedbackDiagnostics', () => {
     const parsed = parseFeedbackDiagnostics(Array.from({ length: 50 }, (_, index) => request(index)));
 
     expect(parsed).toHaveLength(FEEDBACK_DIAGNOSTICS_LIMITS.maxEntries);
-    expect(parsed?.[0]?.at).toBe(30);
+    expect(parsed?.[0]?.at).toBe(20);
     expect(parsed?.at(-1)?.at).toBe(49);
   });
 
@@ -50,10 +51,40 @@ describe('parseFeedbackDiagnostics', () => {
     expect(parsed?.[0]?.at).toBe(2);
   });
 
+  it('keeps 20 errors with 10 context entries, and an API-backed app error whole', () => {
+    const errors = Array.from({ length: 20 }, (_, index) => ({
+      ...request(index),
+      kind: 'app_error',
+      message: 'boom',
+    }));
+    const context = Array.from({ length: 10 }, (_, index) => ({ kind: 'context', at: 99, message: `key: ${index}` }));
+    const parsed = parseFeedbackDiagnostics([...errors, ...context]);
+
+    expect(parsed).toHaveLength(30);
+    expect(parsed?.[0]).toEqual({
+      kind: 'app_error',
+      at: 0,
+      method: 'GET',
+      route: '/api/x',
+      status: 500,
+      message: 'boom',
+    });
+    expect(parsed?.at(-1)).toEqual({ kind: 'context', at: 99, message: 'key: 9' });
+  });
+
   it('returns undefined for a non-array or an empty result', () => {
     expect(parseFeedbackDiagnostics('x')).toBeUndefined();
     expect(parseFeedbackDiagnostics([])).toBeUndefined();
     expect(parseFeedbackDiagnostics([{ kind: 'nope' }])).toBeUndefined();
+  });
+});
+
+describe('toRouteTemplate', () => {
+  it('drops the origin, query string and hash, and replaces ids', () => {
+    expect(toRouteTemplate('https://user:pass@app.example.com/api/files/12?token=secret#frag')).toBe(
+      '/api/files/:redacted'
+    );
+    expect(toRouteTemplate('/api/sessions/65f1a2b3c4d5e6f708192a3b/quests')).toBe('/api/sessions/:redacted/quests');
   });
 });
 

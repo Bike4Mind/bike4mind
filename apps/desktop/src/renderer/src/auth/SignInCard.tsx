@@ -10,6 +10,7 @@ import type { AuthState } from '@shared/auth';
 import { EnvironmentPicker } from './EnvironmentPicker';
 import bike4mindLogo from '../../favicon.png';
 import { ArrowRightIcon } from '../chat/icons';
+import { ReportThisButton } from '../feedback/ReportThisButton';
 
 /**
  * Everything that is not a signed-in session. The three states that are NOT sign-in failures
@@ -20,6 +21,7 @@ import { ArrowRightIcon } from '../chat/icons';
  */
 export function SignInCard({ state }: { state: AuthState }) {
   const signingIn = state.busy === 'signing-in';
+  const failed = state.status === 'signed-out' || state.status === 'unconfigured';
 
   return (
     <Stack spacing={3}>
@@ -58,9 +60,10 @@ export function SignInCard({ state }: { state: AuthState }) {
           <>
             {state.error && (
               <Alert
-                color={state.status === 'signed-out' || state.status === 'unconfigured' ? 'danger' : 'warning'}
+                color={failed ? 'danger' : 'warning'}
                 variant="soft"
                 size="sm"
+                endDecorator={failed && <ReportThisButton message={state.error.message} source="sign-in" />}
                 data-testid="auth-error-alert"
               >
                 {state.error.message}

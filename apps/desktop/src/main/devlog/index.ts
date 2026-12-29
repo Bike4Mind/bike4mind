@@ -1,5 +1,6 @@
 import { clipboard, ipcMain } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
+import { feedbackDiagnostics } from '../diagnostics';
 import { devLog } from './DevLogSink';
 import { rendererErrorLog } from './rendererErrors';
 
@@ -14,7 +15,8 @@ export function registerDevLog(): void {
     if (typeof text === 'string') clipboard.writeText(text);
   });
   ipcMain.on(IPC_CHANNELS.devLogReportError, (event, input: unknown) => {
-    rendererErrorLog.report(input, event.sender.getURL());
+    const report = rendererErrorLog.report(input, event.sender.getURL());
+    if (report) feedbackDiagnostics().recordRendererError(report);
   });
 }
 
