@@ -11,12 +11,22 @@ vi.mock('@bike4mind/server-utils/cli/auth', () => ({
   checkApiKeyRateLimitOrThrow: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock('@bike4mind/server-utils/websocket/utils', () => ({
+  sendToConnection: vi.fn().mockResolvedValue(undefined),
+}));
+
 import { Connection } from '@bike4mind/database';
 import type { Logger } from '@bike4mind/observability';
-import { checkRateLimit, verifyBridgeApiKey, verifyJwtToken } from '@bike4mind/server-utils/cli/auth';
+import {
+  checkApiKeyRateLimitOrThrow,
+  checkRateLimit,
+  verifyBridgeApiKey,
+  verifyJwtToken,
+} from '@bike4mind/server-utils/cli/auth';
+import { sendToConnection } from '@bike4mind/server-utils/websocket/utils';
 import { resolveBridgeWsAuth } from './ccAgentAuth';
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
-import { UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
+import { TooManyRequestsError, UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
 
 const logger = { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } as unknown as Logger;
 
@@ -24,7 +34,9 @@ const resolve = (recordKeyUse = false) =>
   resolveBridgeWsAuth({
     accessToken: 'jwt-token',
     connectionId: 'conn-1',
-    endpoint: 'https://example.test/test',
+    managementEndpoint: 'https://example.test/test',
+    endpoint: 'ws/test',
+    instanceId: 'inst-1',
     logger,
     handlerName: 'TEST',
     recordKeyUse,
@@ -50,16 +62,16 @@ describe('resolveBridgeWsAuth JWT fallback', () => {
   });
 
   it('rate-limits the JWT path on the ws bucket, apart from the completions counter', async () => {
-    await expect(resolve()).resolves.toEqual({ userId: 'u1', apiKeyId: null });
+    await expect(resolve()).resolves.toEqual({ ok: true, userId: 'u1', apiKeyId: null });
 
     expect(verifyJwtToken).toHaveBeenCalledWith('jwt-token', { requireApiAccess: true });
     expect(checkRateLimit).toHaveBeenCalledWith('u1', undefined, { bucket: 'ws' });
   });
 
-  it('returns null when the JWT rate limit rejects', async () => {
+  it('answers 401 when the JWT rate limit rejects', async () => {
     vi.mocked(checkRateLimit).mockRejectedValueOnce(new Error('Rate limit exceeded'));
 
-    await expect(resolve()).resolves.toBeNull();
+    await expect(resolve()).resolves.toEqual({ ok: false, statusCode: 401 });
   });
 });
 
@@ -87,11 +99,57 @@ describe('resolveBridgeWsAuth API-key check outcome', () => {
     await expect(resolve()).rejects.toMatchObject({ statusCode: 503 });
   });
 
-  it('resolves null for an unknown key that the JWT check also rejects', async () => {
+  it('answers 401 for an unknown key that the JWT check also rejects', async () => {
     vi.mocked(verifyBridgeApiKey).mockRejectedValueOnce(new UnauthorizedError('Invalid or expired API key'));
     vi.mocked(verifyJwtToken).mockRejectedValueOnce(new Error('bad token'));
 
-    await expect(resolve()).resolves.toBeNull();
+    await expect(resolve()).resolves.toEqual({ ok: false, statusCode: 401 });
     expect(verifyJwtToken).toHaveBeenCalled();
+  });
+
+  it('sends a rate-limited key its own refusal and answers 429, without trying the JWT', async () => {
+    vi.mocked(verifyBridgeApiKey).mockResolvedValueOnce({ keyId: 'key-1', userId: 'u1' } as never);
+    vi.mocked(checkApiKeyRateLimitOrThrow).mockRejectedValueOnce(
+      new TooManyRequestsError('Daily limit reached', {
+        errorCode: 'api_key_daily_limit_exceeded',
+        upgradeUrl: 'https://app.example.test/billing/plans',
+        retryAfter: 60,
+        rateLimitHeaders: {},
+      })
+    );
+
+    await expect(resolve()).resolves.toEqual({ ok: false, statusCode: 429 });
+
+    expect(sendToConnection).toHaveBeenCalledExactlyOnceWith('conn-1', 'https://example.test/test', {
+      action: 'cc_agent_error',
+      instanceId: 'inst-1',
+      message: 'Daily limit reached',
+      errorCode: 'api_key_daily_limit_exceeded',
+      upgradeUrl: 'https://app.example.test/billing/plans',
+      retryAfter: 60,
+    });
+    expect(verifyJwtToken).not.toHaveBeenCalled();
+  });
+
+  it('sends a rate-limited JWT its own refusal and answers 429', async () => {
+    vi.mocked(checkRateLimit).mockRejectedValueOnce(
+      new TooManyRequestsError('Rate limit exceeded', { retryAfter: 60 })
+    );
+
+    await expect(resolve()).resolves.toEqual({ ok: false, statusCode: 429 });
+
+    expect(sendToConnection).toHaveBeenCalledExactlyOnceWith(
+      'conn-1',
+      'https://example.test/test',
+      expect.objectContaining({ action: 'cc_agent_error', message: 'Rate limit exceeded', retryAfter: 60 })
+    );
+  });
+
+  it('still answers 429 when the refusal cannot be delivered', async () => {
+    vi.mocked(verifyBridgeApiKey).mockResolvedValueOnce({ keyId: 'key-1', userId: 'u1' } as never);
+    vi.mocked(checkApiKeyRateLimitOrThrow).mockRejectedValueOnce(new TooManyRequestsError('Limit reached'));
+    vi.mocked(sendToConnection).mockRejectedValueOnce(new Error('gone'));
+
+    await expect(resolve()).resolves.toEqual({ ok: false, statusCode: 429 });
   });
 });

@@ -178,7 +178,7 @@ function expectNoBait() {
 
 /** Happy-path mock state. Re-appliable, so a case can clear and re-arm mid-test. */
 function applyMockDefaults() {
-  resolveBridgeWsAuthMock.mockResolvedValue({ userId: USER, apiKeyId: 'key-1' });
+  resolveBridgeWsAuthMock.mockResolvedValue({ ok: true, userId: USER, apiKeyId: 'key-1' });
   canAccessTavernMock.mockResolvedValue(true);
   ccBridgeDeviceModelMock.findById.mockReturnValue({
     lean: () => Promise.resolve({ _id: DEVICE, userId: USER }),
@@ -591,5 +591,37 @@ describe('EnableHearth gate', () => {
     await func(makeEvent(body), {}, makeLogger());
     expect(hearthRepositoryMock.store.appendEvent).toHaveBeenCalledTimes(1);
     expect(hearthRepositoryMock.upsertPresence).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('bridge auth refusal', () => {
+  const EVENT_BODY = {
+    action: 'cc_agent_event',
+    accessToken: 'tok',
+    instanceId: INSTANCE,
+    timestamp: '2026-01-01T00:00:00.000Z',
+    event: { type: 'status', status: 'running' },
+  };
+  const DISCONNECT_BODY = { action: 'cc_agent_disconnect', accessToken: 'tok', instanceId: INSTANCE };
+
+  it.each([
+    ['../ccAgentRegister', REGISTER_BODY, 401],
+    ['../ccAgentRegister', REGISTER_BODY, 429],
+    ['../ccAgentEvent', EVENT_BODY, 401],
+    ['../ccAgentEvent', EVENT_BODY, 429],
+    ['../ccAgentDisconnect', DISCONNECT_BODY, 401],
+    ['../ccAgentDisconnect', DISCONNECT_BODY, 429],
+  ])('%s answers with the refused status and does nothing else', async (handler, body, statusCode) => {
+    vi.clearAllMocks();
+    resolveBridgeWsAuthMock.mockResolvedValueOnce({ ok: false, statusCode });
+
+    const func = await loadHandler(handler);
+
+    await expect(func(makeEvent(body), {}, makeLogger())).resolves.toEqual({ statusCode });
+    expect(resolveBridgeWsAuthMock).toHaveBeenCalledWith(
+      expect.objectContaining({ managementEndpoint: 'https://ws.example.com/dev', instanceId: INSTANCE })
+    );
+    expect(canAccessTavernMock).not.toHaveBeenCalled();
+    expect(sendToClientMock).not.toHaveBeenCalled();
   });
 });

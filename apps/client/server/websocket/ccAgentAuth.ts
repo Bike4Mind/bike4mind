@@ -1,3 +1,4 @@
+import { TooManyRequestsError } from '@bike4mind/common';
 import { Connection } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import {
@@ -7,6 +8,8 @@ import {
   verifyJwtToken,
 } from '@bike4mind/server-utils/cli/auth';
 import { isAuthInfraFailure } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
+import { sendToConnection } from '@bike4mind/server-utils/websocket/utils';
+import { rateLimitRefusalFields } from './rateLimitRefusal';
 
 export interface ResolvedBridgeAuth {
   userId: string;
@@ -16,13 +19,20 @@ export interface ResolvedBridgeAuth {
   apiKeyId: string | null;
 }
 
+/** `statusCode` is what the handler answers with when `ok` is false. */
+export type BridgeAuthResult = ({ ok: true } & ResolvedBridgeAuth) | { ok: false; statusCode: 401 | 429 };
+
+const AUTH_FAILED: BridgeAuthResult = { ok: false, statusCode: 401 };
+
 /**
  * Resolve and authorize a cc-agent WS message.
  *
- * Returns `null` when auth fails or the body-token identity doesn't match
- * the identity that authenticated at `$connect` time. The caller is
- * expected to stop processing and return a non-2xx status back to the
- * client so the bridge can surface the failure. Throws a 5xx HTTPError when
+ * Returns a 401 refusal when auth fails or the body-token identity doesn't
+ * match the identity that authenticated at `$connect` time, and a 429 refusal
+ * when the identity is over its rate limit. The caller is expected to stop
+ * processing and return that status. The socket never delivers a handler's
+ * status or body, so a 429 also pushes a `cc_agent_error` frame saying why.
+ * Throws a 5xx HTTPError when
  * the API-key check itself failed (database unreachable), so the handler
  * answers with that status instead of reporting a bad credential.
  *
@@ -37,14 +47,37 @@ export interface ResolvedBridgeAuth {
 export async function resolveBridgeWsAuth(params: {
   accessToken: string;
   connectionId: string;
+  /** Where a frame for this socket is posted. */
+  managementEndpoint: string;
+  /** Names this action in the rate-limit log. */
   endpoint: string;
+  /** The session the message is about, so the bridge can tell which one was refused. */
+  instanceId: string;
   logger: Logger;
   handlerName: string;
   /** Whether this message is a use of the bridge key (stamps its `lastUsedAt`). Registering an agent
    *  is; the event and disconnect stream that follows is the daemon reporting, so it is not. */
   recordKeyUse: boolean;
-}): Promise<ResolvedBridgeAuth | null> {
-  const { accessToken, connectionId, endpoint, logger, handlerName, recordKeyUse } = params;
+}): Promise<BridgeAuthResult> {
+  const { accessToken, connectionId, managementEndpoint, endpoint, instanceId, logger, handlerName, recordKeyUse } =
+    params;
+
+  const refuseRateLimited = async (error: TooManyRequestsError): Promise<BridgeAuthResult> => {
+    logger.warn(`[${handlerName}] rate limited`, { error: error.message });
+    try {
+      await sendToConnection(connectionId, managementEndpoint, {
+        action: 'cc_agent_error' as const,
+        instanceId,
+        message: error.message,
+        ...rateLimitRefusalFields(error),
+      });
+    } catch (sendError) {
+      logger.warn(`[${handlerName}] could not deliver the rate-limit refusal`, {
+        error: sendError instanceof Error ? sendError.message : String(sendError),
+      });
+    }
+    return { ok: false, statusCode: 429 };
+  };
 
   let userId: string | null = null;
   let apiKeyId: string | null = null;
@@ -63,8 +96,10 @@ export async function resolveBridgeWsAuth(params: {
     apiKeyId = apiKeyInfo.keyId;
   } catch (apiKeyErr) {
     // The key check itself failed (database unreachable): throw it so the handler answers 5xx,
-    // rather than null, which callers report as a bad credential.
+    // rather than a 401, which callers report as a bad credential.
     if (isAuthInfraFailure(apiKeyErr)) throw apiKeyErr;
+    // The key is valid but over its limit: a JWT verdict would hide that behind a 401.
+    if (apiKeyErr instanceof TooManyRequestsError) return refuseRateLimited(apiKeyErr);
     try {
       const user = await verifyJwtToken(accessToken, { requireApiAccess: true });
       await checkRateLimit(user.id, undefined, { bucket: 'ws' });
@@ -75,11 +110,12 @@ export async function resolveBridgeWsAuth(params: {
       logger.warn(`[${handlerName}] bridge action authenticated via JWT fallback`, { userId });
     } catch (jwtErr) {
       if (isAuthInfraFailure(jwtErr)) throw jwtErr;
+      if (jwtErr instanceof TooManyRequestsError) return refuseRateLimited(jwtErr);
       logger.warn(`[${handlerName}] auth failed`, {
         apiKeyError: apiKeyErr instanceof Error ? apiKeyErr.message : String(apiKeyErr),
         jwtError: jwtErr instanceof Error ? jwtErr.message : String(jwtErr),
       });
-      return null;
+      return AUTH_FAILED;
     }
   }
 
@@ -97,8 +133,8 @@ export async function resolveBridgeWsAuth(params: {
     logger.warn(
       `[${handlerName}] connection/body userId mismatch (conn=${connUserId ?? 'none'}, body=${bodyUserId ?? 'none'})`
     );
-    return null;
+    return AUTH_FAILED;
   }
 
-  return { userId: bodyUserId, apiKeyId };
+  return { ok: true, userId: bodyUserId, apiKeyId };
 }

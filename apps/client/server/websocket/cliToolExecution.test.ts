@@ -22,11 +22,16 @@ vi.mock('@bike4mind/server-utils/websocket/utils', () => ({
   sendToConnection: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { checkRateLimit, verifyApiKey, verifyJwtToken } from '@bike4mind/server-utils/cli/auth';
+import {
+  checkApiKeyRateLimitOrThrow,
+  checkRateLimit,
+  verifyApiKey,
+  verifyJwtToken,
+} from '@bike4mind/server-utils/cli/auth';
 import { executeToolWithLogging } from '@bike4mind/server-utils/cli/toolsHandler.shared';
 import { sendToConnection } from '@bike4mind/server-utils/websocket/utils';
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
-import { ForbiddenError, UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
+import { ForbiddenError, TooManyRequestsError, UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
 import { buildWebToolExecutors } from '@bike4mind/server-utils/cli/webToolExecutors';
 import { func } from './cliToolExecution';
 
@@ -101,6 +106,49 @@ describe('cliToolExecution websocket handler - API-key check outcome', () => {
     );
     expectNoDriverLeak(vi.mocked(sendToConnection).mock.calls);
     expect(verifyJwtToken).not.toHaveBeenCalled();
+  });
+
+  it('relays a rate-limited key as its own refusal, without trying the JWT', async () => {
+    vi.mocked(verifyApiKey).mockResolvedValueOnce({ keyId: 'key-1', userId: 'u1' } as never);
+    vi.mocked(checkApiKeyRateLimitOrThrow).mockRejectedValueOnce(
+      new TooManyRequestsError('Daily limit reached', {
+        errorCode: 'api_key_daily_limit_exceeded',
+        upgradeUrl: 'https://app.example.test/billing/plans',
+        retryAfter: 60,
+        rateLimitHeaders: {},
+      })
+    );
+
+    await run();
+
+    expect(sendToConnection).toHaveBeenCalledExactlyOnceWith('conn-1', 'https://example.test/test', {
+      action: 'cli_tool_response',
+      requestId: '7f0c3f0e-5b1a-4c58-9a57-2f1e8f6f3a11',
+      success: false,
+      error: 'Daily limit reached',
+      errorCode: 'api_key_daily_limit_exceeded',
+      upgradeUrl: 'https://app.example.test/billing/plans',
+      retryAfter: 60,
+    });
+    expect(verifyJwtToken).not.toHaveBeenCalled();
+    expect(executeToolWithLogging).not.toHaveBeenCalled();
+  });
+
+  it('relays a rate-limited JWT with its own message', async () => {
+    vi.mocked(checkRateLimit).mockRejectedValueOnce(
+      new TooManyRequestsError('Rate limit exceeded', { retryAfter: 60 })
+    );
+
+    await run();
+
+    expect(sendToConnection).toHaveBeenCalledExactlyOnceWith('conn-1', 'https://example.test/test', {
+      action: 'cli_tool_response',
+      requestId: '7f0c3f0e-5b1a-4c58-9a57-2f1e8f6f3a11',
+      success: false,
+      error: 'Rate limit exceeded',
+      retryAfter: 60,
+    });
+    expect(executeToolWithLogging).not.toHaveBeenCalled();
   });
 
   it('keeps the auth-failed error for an unknown key that the JWT check also rejects', async () => {
