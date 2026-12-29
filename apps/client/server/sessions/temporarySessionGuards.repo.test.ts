@@ -44,6 +44,7 @@ const SITES: Record<string, Classification> = {
   'apps/workers/src/events/createMemento.ts': { guard: 'isTemporarySession' },
   // Both finalize doors (legacy /api/publish/artifact/finalize and v1 uploads/{draft_id}/finalize) run finalizeBundle.
   'apps/client/server/services/publish/publishBundle.ts': { guard: 'anyTemporarySession' },
+  'apps/client/server/services/publish/exploreSuggestions.ts': { guard: 'anyTemporarySession' },
   'apps/client/pages/api/publish/reply.ts': { guard: 'anyTemporarySession' },
   'apps/client/pages/api/publish/policy.ts': READ_ONLY_POLICY,
   'apps/client/server/services/publish/organizationPolicy.ts': READ_ONLY_POLICY,

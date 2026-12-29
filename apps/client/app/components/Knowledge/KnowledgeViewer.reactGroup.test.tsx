@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
 }));
 
+vi.mock('@client/app/components/explore/ArtifactSharePrompt', () => ({ ArtifactSharePrompt: () => null }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: h.api }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({

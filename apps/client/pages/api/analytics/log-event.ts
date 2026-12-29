@@ -14,7 +14,7 @@ import { forwardQuestFeature } from '@server/analytics/questFeature';
 import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { Request } from 'express';
 
-// Server-authoritative payment, first-answer, MFA, organization and Explore listing records cannot be written by clients.
+// Server-authoritative payment, first-answer, MFA, organization, Explore listing and Explore suggestion answer records cannot be written by clients.
 const SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   CreditPurchaseEvents.CHECKOUT_STARTED,
   CreditPurchaseEvents.CREDITS_GRANTED,
@@ -24,6 +24,7 @@ const SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   ...Object.values(MfaEnrollmentEvents),
   ...Object.values(OrganizationEvents),
   ExploreEvents.EXPLORE_LISTING_CHANGED,
+  ExploreEvents.EXPLORE_SUGGESTION_ANSWERED,
 ]);
 
 /** Explore events keep only their listed fields, so typed search text can never reach the log. */

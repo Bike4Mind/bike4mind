@@ -14,7 +14,7 @@ type StateProps = {
   color: ColorPaletteProp;
   title: string;
   body: string;
-  action: React.ReactNode;
+  action?: React.ReactNode;
 };
 
 /** The shared frame of Explore's empty, no-results and error states. */
@@ -59,12 +59,18 @@ function ExploreState({ testId, icon, color, title, body, action }: StateProps) 
       <Typography level="body-sm" textColor="text.secondary" sx={{ maxWidth: '28rem' }}>
         {body}
       </Typography>
-      <Box sx={{ mt: 1.5 }}>{action}</Box>
+      {action && <Box sx={{ mt: 1.5 }}>{action}</Box>}
     </Sheet>
   );
 }
 
-export function ExploreEmpty({ addable }: { addable: AddablePages }) {
+type ExploreEmptyProps = {
+  addable: AddablePages;
+  /** The viewer's own artifacts are suggested right below, so this needs no button of its own. */
+  hasSuggestions?: boolean;
+};
+
+export function ExploreEmpty({ addable, hasSuggestions = false }: ExploreEmptyProps) {
   const visitor = useExploreVisitor();
   if (visitor) {
     const closed = visitor.signUp === 'closed';
@@ -99,6 +105,17 @@ export function ExploreEmpty({ addable }: { addable: AddablePages }) {
             Choose pages
           </Button>
         }
+      />
+    );
+  }
+  if (hasSuggestions) {
+    return (
+      <ExploreState
+        testId="explore-empty"
+        icon={<ExploreOutlinedIcon />}
+        color="primary"
+        title="Explore is just getting started"
+        body="Be one of the first. Start with something you've already made."
       />
     );
   }

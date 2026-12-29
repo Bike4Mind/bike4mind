@@ -213,6 +213,45 @@ export const ExploreAddPagesRequestSchema = z.strictObject({
 });
 export type ExploreAddPagesRequest = z.infer<typeof ExploreAddPagesRequestSchema>;
 
+/** Most suggestions `GET /api/explore/suggestions` answers with. */
+export const EXPLORE_SUGGESTIONS_MAX = 3;
+export const EXPLORE_SUGGESTION_TYPES = ['html', 'react'] as const;
+
+/** One of the caller's own private artifacts they may want to publish. Never sent to anyone else. */
+export const ExploreSuggestionSchema = z.object({
+  artifactId: z.string(),
+  type: z.enum(EXPLORE_SUGGESTION_TYPES),
+  title: z.string(),
+  /** How many times a saved version changed the content. Not the version number, which also counts repeats. */
+  editCount: z.number().int().nonnegative(),
+});
+export type ExploreSuggestion = z.infer<typeof ExploreSuggestionSchema>;
+
+export const ExploreSuggestionsResponseSchema = z.object({
+  suggestions: z.array(ExploreSuggestionSchema).max(EXPLORE_SUGGESTIONS_MAX),
+});
+export type ExploreSuggestionsResponse = z.infer<typeof ExploreSuggestionsResponseSchema>;
+
+/** `GET /api/explore/suggestions/[artifactId]`: exactly what the owner looks over, and would publish. */
+export const ExploreSuggestionReviewSchema = ExploreSuggestionSchema.pick({
+  artifactId: true,
+  type: true,
+  title: true,
+}).extend({
+  version: z.number().int().positive(),
+  content: z.string(),
+  /** React only: the packages the sandbox loads for the preview. */
+  dependencies: z.array(z.string()),
+  /** React only: the other files of its chat the app imports, by identifier. They are published with it. */
+  files: z.record(z.string(), z.string()).optional(),
+  /** Who would find the page in Explore. */
+  audience: ExploreAudienceSchema,
+});
+export type ExploreSuggestionReview = z.infer<typeof ExploreSuggestionReviewSchema>;
+
+export const ExploreSuggestionActionSchema = z.strictObject({ action: z.enum(['dismiss', 'undo', 'published']) });
+export type ExploreSuggestionAction = z.infer<typeof ExploreSuggestionActionSchema>['action'];
+
 /**
  * `GET /api/explore/public`: Explore as everyone sees it. The same for every caller, so nothing about the
  * viewer, and no account ids.
