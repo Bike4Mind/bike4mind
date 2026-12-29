@@ -192,6 +192,32 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
     });
   });
 
+  describe('code a script brings back from git', () => {
+    it.each([
+      ['git restore .', 'bash tools/run.sh'],
+      ['git restore .', './tools/run.sh'],
+      ['git checkout -- tools', 'bash tools/run.sh'],
+      ['git checkout other -- .', 'bash tools/run.sh'],
+      ['git checkout other -- tools/run.sh', './tools/run.sh'],
+      ['git restore --source=other tools', 'bash tools/run.sh'],
+      ['git restore .', 'git commit -m m'],
+      ['git checkout other -- .husky', 'git commit -m m'],
+      ['git restore --source=other .husky', 'git commit -m m'],
+    ])('counts as written by the session: %j, then %j', async (body, command) => {
+      await mkdir(join(root, 'tools'));
+      await mkdir(join(root, '.husky'));
+      await writeFile(join(root, 'tools', 'run.sh'), 'ls\n', { mode: 0o755 });
+      await writeFile(join(root, '.husky', 'pre-commit'), 'ls\n', { mode: 0o755 });
+      git(root, 'config', 'core.hooksPath', '.husky');
+      commit();
+      git(root, 'branch', 'other');
+      expect((await decided(command)).codes).not.toContain('session-code-outside');
+      await chatWrote('setup.sh', `${body}\n`);
+      await approvedRun('bash setup.sh', false);
+      expect((await decided(command)).codes).toContain('session-code-outside');
+    });
+  });
+
   describe('the key a chat answer is kept under', () => {
     const key = async (command = 'bash old.sh'): Promise<string> =>
       (await shellApproval('bash_execute', { command }, context(false))).key;
@@ -223,6 +249,17 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
       await chatWrote('old.sh', 'ls\n');
       const before = await key();
       await writeFile(join(root, 'old.sh'), 'ls -a\n');
+      expect(await key()).not.toBe(before);
+    });
+
+    it.each(['listed', 'forgotten'])('changes when another script restores other contents, while %s', async state => {
+      commit();
+      await writeFile(join(root, 'old.sh'), 'pwd\n');
+      if (state === 'listed') await chatWrote('old.sh', 'pwd\n');
+      await chatWrote('setup.sh', 'git restore old.sh\n');
+      const before = await key();
+      await approvedRun('bash setup.sh', false);
+      git(root, 'restore', 'old.sh');
       expect(await key()).not.toBe(before);
     });
 
