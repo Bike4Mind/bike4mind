@@ -224,6 +224,25 @@ describe('POST /api/gears/claim with a promotion', () => {
     expect(completions()).toEqual([{ key: 'voice', kind: 'skill', credits: 250, queued: false }]);
   });
 
+  it('answers only the refusal when another claim pays the gear before the bonus-refused retry', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    vi.spyOn(gearPromotionRepository, 'reserve').mockResolvedValueOnce(false);
+    // The second transaction is the gear-alone retry; a gear-only claim lands just before it.
+    const transaction = mongoose.connection.transaction.bind(mongoose.connection);
+    vi.spyOn(mongoose.connection, 'transaction')
+      .mockImplementationOnce(transaction)
+      .mockImplementationOnce(async (...args) => {
+        await claim(user.id, { key: 'voice' });
+        return transaction(...args);
+      });
+
+    expect(await claim(user.id)).toEqual({ status: 409, body: { error: 'pool_exhausted' } });
+    expect(await balanceOf(user.id)).toBe(250);
+    // Only the claim that paid reports the completion.
+    expect(completions()).toEqual([{ key: 'voice', kind: 'skill', credits: 250 }]);
+  });
+
   it('pays only the bonus when the gear was claimed before', async () => {
     await seedPromotion();
     const user = await seedReadyRecipient();
