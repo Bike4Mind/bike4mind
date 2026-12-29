@@ -36,7 +36,7 @@ describe('callableFunctionSourceFetch', () => {
     expect(declaration).toMatch(/environment:\s*\{\s*\.\.\.DEFAULT_LAMBDA_ENVIRONMENT\s*\}/);
   });
 
-  it('is invocable by the web API function and the queued-call consumer only through its name and an invoke grant', () => {
+  it('is invocable by its dispatchers only through its name and an invoke grant', () => {
     expect(source).toMatch(
       /actions:\s*\['lambda:InvokeFunction'\],\s*resources:\s*\[callableFunctionSourceFetch\.arn\]/
     );

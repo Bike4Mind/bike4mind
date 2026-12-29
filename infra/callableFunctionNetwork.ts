@@ -311,11 +311,11 @@ export function callableFunctionDataEndpointPolicy(bucketArn: string) {
 export const FUNCTION_DATA_DISPATCHER_ACTIONS = ['s3:PutObject', 's3:GetObject', 's3:DeleteObject'];
 
 /**
- * What the queued-call consumer's role may do: sign links to any `data/` object, and store the live source fetches
+ * What a call runner's role may do: sign links to any `data/` object, and store the live source fetches
  * of the calls it runs, under FUNCTION_LIVE_SOURCE_KEY_PREFIX only.
  */
-export const FUNCTION_DATA_CALL_WORKER_READ_ACTIONS = ['s3:GetObject'];
-export const FUNCTION_DATA_CALL_WORKER_WRITE_ACTIONS = ['s3:PutObject'];
+export const FUNCTION_DATA_CALL_RUNNER_READ_ACTIONS = ['s3:GetObject'];
+export const FUNCTION_DATA_CALL_RUNNER_WRITE_ACTIONS = ['s3:PutObject'];
 
 /** What the account-erasure worker's and the account-deletion sweep's roles may do, beside listing the keys. */
 export const FUNCTION_DATA_ERASER_ACTIONS = ['s3:DeleteObject'];
@@ -365,8 +365,8 @@ export function callableFunctionDataBrowserReaderTrustPolicy(serverRoleArn: stri
 }
 
 /**
- * The function-data bucket's policy: HTTPS only; reads by the dispatcher's role, the queued-call consumer's, and the
- * browser-link reader's; object writes by the dispatcher's and the consumer's, whose own grant stops at the live
+ * The function-data bucket's policy: HTTPS only; reads by the dispatcher's role, the call runners', and the
+ * browser-link reader's; object writes by the dispatcher's and the runners', whose own grant stops at the live
  * source prefix; listing and deletes by the dispatcher's and the eraser roles (account erasure and the deletion
  * sweep). Signed links work only through `endpointId`, but the browser-link reader's, which work from anywhere for
  * their first minute.
@@ -375,25 +375,25 @@ export function callableFunctionDataBucketPolicy({
   bucketArn,
   dispatcherRoleArn,
   browserReaderRoleArn,
-  callWorkerRoleArn,
+  callRunnerRoleArns = [],
   eraserRoleArns = [],
   endpointId,
 }: {
   bucketArn: string;
   dispatcherRoleArn: string;
   browserReaderRoleArn: string;
-  /** Empty or unset on a stage without the queued-call consumer. */
-  callWorkerRoleArn?: string;
+  /** Roles that run calls but manage no files; an entry is empty where a stage lacks that runner. */
+  callRunnerRoleArns?: string[];
   eraserRoleArns?: string[];
   endpointId?: string;
 }) {
   const erasers = eraserRoleArns.filter(Boolean);
-  const callWorkers = callWorkerRoleArn ? [callWorkerRoleArn] : [];
-  const notDispatcherOrWorker = {
-    ArnNotEquals: { 'aws:PrincipalArn': callWorkers.length ? [dispatcherRoleArn, ...callWorkers] : dispatcherRoleArn },
+  const callRunners = callRunnerRoleArns.filter(Boolean);
+  const notDispatcherOrRunner = {
+    ArnNotEquals: { 'aws:PrincipalArn': callRunners.length ? [dispatcherRoleArn, ...callRunners] : dispatcherRoleArn },
   };
-  const notDispatcherWorkerOrReader = {
-    ArnNotEquals: { 'aws:PrincipalArn': [dispatcherRoleArn, ...callWorkers, browserReaderRoleArn] },
+  const notDispatcherRunnerOrReader = {
+    ArnNotEquals: { 'aws:PrincipalArn': [dispatcherRoleArn, ...callRunners, browserReaderRoleArn] },
   };
   // A prefix delete lists the keys first, so erasers pass the list and delete denies, never the read or write ones.
   const notDispatcherOrEraser = {
@@ -419,7 +419,7 @@ export function callableFunctionDataBucketPolicy({
         Principal: '*',
         Action: FUNCTION_DATA_READ_ACTIONS,
         Resource: `${bucketArn}/*`,
-        Condition: notDispatcherWorkerOrReader,
+        Condition: notDispatcherRunnerOrReader,
       },
       {
         Sid: 'ListByDispatcherAndErasers',
@@ -455,7 +455,7 @@ export function callableFunctionDataBucketPolicy({
         Principal: '*',
         Action: FUNCTION_DATA_WRITE_ACTIONS,
         Resource: `${bucketArn}/*`,
-        Condition: notDispatcherOrWorker,
+        Condition: notDispatcherOrRunner,
       },
       {
         Sid: 'DeletesByDispatcherAndErasers',

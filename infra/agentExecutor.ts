@@ -22,7 +22,9 @@ import { cdnUrlForLambdaEnv } from './router';
 import { agentContinuationQueue, generationJobQueue } from './queues';
 import { toolRuntimeAssets } from './toolRuntimeAssets';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
+import { callableFunctionDataForCallRunners } from './callableFunctionData';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
+import { callableFunctionSourceFetchForDispatchers } from './callableFunctionSourceFetch';
 
 // Re-export websocketApi route setup for the agent_execute route.
 // Defined here (not in websocket.ts) to avoid circular dependency:
@@ -69,6 +71,8 @@ const SHARED_AGENT_EXECUTOR_CONFIG = {
     // provider and stays exposed to the SerpAPI hangs this service exists to hedge against.
     ...(searxngUrl ? { SEARXNG_BASE_URL: searxngUrl } : {}),
     ...callableFunctionRuntimeForCallers.environment,
+    ...callableFunctionDataForCallRunners.environment,
+    ...callableFunctionSourceFetchForDispatchers.environment,
   },
   permissions: [
     mailBodyPutPermission(appFilesBucket),
@@ -104,6 +108,8 @@ const SHARED_AGENT_EXECUTOR_CONFIG = {
       resources: [agentContinuationQueue.arn],
     },
     ...callableFunctionRuntimeForCallers.permissions,
+    ...callableFunctionDataForCallRunners.permissions,
+    ...callableFunctionSourceFetchForDispatchers.permissions,
   ],
   copyFiles: toolRuntimeAssets(),
 };

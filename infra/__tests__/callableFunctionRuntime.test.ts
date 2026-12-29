@@ -5,7 +5,7 @@
  * infra/ is an SST program and does not load outside `sst`, so this is a text match like remoteMcpIsolation.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { balanced, stripComments } from './helpers/infraSource';
@@ -369,6 +369,7 @@ describe('callable function runtime callers', () => {
       file: 'infra/web.ts',
       anchor: 'export const web = new sst.aws.Nextjs(',
       permissionsAnchor: 'const webRuntimePermissions = [',
+      dataGrant: 'callableFunctionDataForWeb',
     },
     {
       caller: 'the queued-call consumer',
@@ -385,17 +386,33 @@ describe('callable function runtime callers', () => {
       file: 'infra/agentExecutor.ts',
       anchor: 'const SHARED_AGENT_EXECUTOR_CONFIG = ',
     },
-  ])('$caller holds the runtime name and the invoke grant', ({ file, anchor, permissionsAnchor }) => {
+  ])('$caller holds the runtime, function data, and source fetch grants', testCase => {
+    const { file, anchor, permissionsAnchor, dataGrant = 'callableFunctionDataForCallRunners' } = testCase;
     const text = stripComments(read(file));
     const at = text.indexOf(anchor);
     expect(at, `${anchor} not found`).toBeGreaterThan(-1);
     const args = balanced(text, at, '{', '}');
-    expect(member(args, 'environment')).toContain('...callableFunctionRuntimeForCallers.environment');
+    const environment = member(args, 'environment');
     const permissions = permissionsAnchor
       ? balanced(text, text.indexOf(permissionsAnchor), '[', ']')
       : member(args, 'permissions');
-    expect(permissions).toContain('...callableFunctionRuntimeForCallers.permissions');
-    expect(text).toMatch(/import \{ callableFunctionRuntimeForCallers \} from '\.\/callableFunctionRuntime';/);
+    for (const [grant, module] of [
+      ['callableFunctionRuntimeForCallers', 'callableFunctionRuntime'],
+      [dataGrant, 'callableFunctionData'],
+      ['callableFunctionSourceFetchForDispatchers', 'callableFunctionSourceFetch'],
+    ]) {
+      expect(environment).toContain(`...${grant}.environment`);
+      expect(permissions).toContain(`...${grant}.permissions`);
+      expect(text).toMatch(new RegExp(`import \\{[^}]*\\b${grant}\\b[^}]*\\} from '\\./${module}';`));
+    }
+  });
+
+  // A new caller missing from the table above would run functions without their data.
+  it('are only the ones checked above', () => {
+    const callers = readdirSync(path.join(REPO_ROOT, 'infra'))
+      .filter(file => file.endsWith('.ts') && file !== 'callableFunctionRuntime.ts')
+      .filter(file => stripComments(read(`infra/${file}`)).includes('callableFunctionRuntimeForCallers'));
+    expect(callers.sort()).toEqual(['agentExecutor.ts', 'chatCompletion.ts', 'queues.ts', 'web.ts']);
   });
 
   it('reach both agent executor functions through their shared config', () => {
@@ -449,23 +466,29 @@ describe('callable function data bucket', () => {
     );
     expect(data).toMatch(/export const callableFunctionDataForWeb: DataGrant = callableFunctionDataBucket\s*\?/);
     expect(data).toMatch(/export const callableFunctionDataForEraser: DataGrant = callableFunctionDataBucket\s*\?/);
-    expect(data).toMatch(/export const callableFunctionDataForCallWorker: DataGrant = callableFunctionDataBucket\s*\?/);
+    expect(data).toMatch(
+      /export const callableFunctionDataForCallRunners: DataGrant = callableFunctionDataBucket\s*\?/
+    );
     expect(data.match(/: \{ environment: \{\}, permissions: \[\] \};/g)).toHaveLength(3);
   });
 
   it('takes the policy that refuses reads outside the endpoint and writes by all but the dispatcher', () => {
     expect(policyModule.match(/new aws\.s3\.BucketPolicy\(/g)).toHaveLength(1);
     expect(policyModule).toMatch(
-      /if \(web\.nodes\.server && callableFunctionDataBucket && callableFunctionDataPublicAccessBlock\) \{\s*const browserReader = new aws\.iam\.Role\('CallableFunctionDataBrowserReader', \{[\s\S]*?\}\);\s*new aws\.iam\.RolePolicy\('CallableFunctionDataBrowserReaderPolicy', \{[\s\S]*?\}\);\s*const names = \$util\.all\(\[\s*callableFunctionDataBucket\.arn,\s*web\.nodes\.server\.nodes\.role\.arn,\s*browserReader\.arn,\s*callableFunctionCallQueueSubscription\?\.nodes\.function\.nodes\.role\.arn \?\? '',\s*\$util\.all\(\[\s*accountErasureQueueSubscription\.nodes\.function\.nodes\.role\.arn,\s*accountDeletionSweep\?\.nodes\.function\.nodes\.role\.arn \?\? '',\s*\]\),\s*callableFunctionDataEndpointId \?\? '',\s*\]\);\s*new aws\.s3\.BucketPolicy\(\s*'CallableFunctionDataPolicy',/
+      /if \(web\.nodes\.server && callableFunctionDataBucket && callableFunctionDataPublicAccessBlock\) \{\s*const browserReader = new aws\.iam\.Role\('CallableFunctionDataBrowserReader', \{[\s\S]*?\}\);\s*new aws\.iam\.RolePolicy\('CallableFunctionDataBrowserReaderPolicy', \{[\s\S]*?\}\);\s*const names = \$util\.all\(\[\s*callableFunctionDataBucket\.arn,\s*web\.nodes\.server\.nodes\.role\.arn,\s*browserReader\.arn,\s*\$util\.all\(\[\s*callableFunctionCallQueueSubscription\?\.nodes\.function\.nodes\.role\.arn \?\? '',\s*chatCompletion\.nodes\.taskRole\.arn,\s*agentExecutor\.nodes\.role\.arn,\s*agentContinuationQueueSubscription\.nodes\.function\.nodes\.role\.arn,\s*\]\),\s*\$util\.all\(\[\s*accountErasureQueueSubscription\.nodes\.function\.nodes\.role\.arn,\s*accountDeletionSweep\?\.nodes\.function\.nodes\.role\.arn \?\? '',\s*\]\),\s*callableFunctionDataEndpointId \?\? '',\s*\]\);\s*new aws\.s3\.BucketPolicy\(\s*'CallableFunctionDataPolicy',/
     );
     expect(policyModule).toMatch(/bucket: callableFunctionDataBucket\.bucket,/);
     expect(policyModule).toMatch(
-      /policy: names\.apply\(\s*\(\[bucketArn, dispatcherRoleArn, browserReaderRoleArn, callWorkerRoleArn, eraserRoleArns, endpointId\]\) =>\s*JSON\.stringify\(\s*callableFunctionDataBucketPolicy\(\{\s*bucketArn,\s*dispatcherRoleArn,\s*browserReaderRoleArn,\s*callWorkerRoleArn,\s*eraserRoleArns,\s*endpointId,\s*\}\)\s*\)\s*\),/
+      /policy: names\.apply\(\s*\(\[bucketArn, dispatcherRoleArn, browserReaderRoleArn, callRunnerRoleArns, eraserRoleArns, endpointId\]\) =>\s*JSON\.stringify\(\s*callableFunctionDataBucketPolicy\(\{\s*bucketArn,\s*dispatcherRoleArn,\s*browserReaderRoleArn,\s*callRunnerRoleArns,\s*eraserRoleArns,\s*endpointId,\s*\}\)\s*\)\s*\),/
     );
     expect(policyModule).toMatch(
       /import \{ accountErasureQueueSubscription, callableFunctionCallQueueSubscription \} from '\.\/queues';/
     );
     expect(policyModule).toMatch(/import \{ accountDeletionSweep \} from '\.\/cron';/);
+    expect(policyModule).toMatch(/import \{ chatCompletion \} from '\.\/chatCompletion';/);
+    expect(policyModule).toMatch(
+      /import \{ agentContinuationQueueSubscription, agentExecutor \} from '\.\/agentExecutor';/
+    );
     expect(policyModule).toMatch(/\{ dependsOn: \[callableFunctionDataPublicAccessBlock\] \}/);
     expect(policyModule).toMatch(/import \{ callableFunctionDataEndpointId \} from '\.\/callableFunctionRuntime';/);
     const index = stripComments(read('infra/index.ts'));
@@ -494,11 +517,11 @@ describe('callable function data bucket', () => {
     );
   });
 
-  it('gives the queued-call consumer reads under data/ and writes under the live source prefix, and no browser role', () => {
-    const start = data.indexOf('export const callableFunctionDataForCallWorker');
+  it('gives the call runners reads under data/ and writes under the live source prefix, and no browser role', () => {
+    const start = data.indexOf('export const callableFunctionDataForCallRunners');
     const grant = data.slice(start, data.indexOf('export const', start + 1));
     expect(grant).toMatch(
-      /environment: \{ CALLABLE_FUNCTION_DATA_BUCKET: callableFunctionDataBucket\.bucket \},\s*permissions: \[\s*\{\s*actions: FUNCTION_DATA_CALL_WORKER_READ_ACTIONS,\s*resources: \[\$interpolate`\$\{callableFunctionDataBucket\.arn\}\/\$\{FUNCTION_DATA_KEY_PREFIX\}\*`\],\s*\},\s*\{\s*actions: FUNCTION_DATA_CALL_WORKER_WRITE_ACTIONS,\s*resources: \[\$interpolate`\$\{callableFunctionDataBucket\.arn\}\/\$\{FUNCTION_LIVE_SOURCE_KEY_PREFIX\}\*`\],\s*\},\s*\],/
+      /environment: \{ CALLABLE_FUNCTION_DATA_BUCKET: callableFunctionDataBucket\.bucket \},\s*permissions: \[\s*\{\s*actions: FUNCTION_DATA_CALL_RUNNER_READ_ACTIONS,\s*resources: \[\$interpolate`\$\{callableFunctionDataBucket\.arn\}\/\$\{FUNCTION_DATA_KEY_PREFIX\}\*`\],\s*\},\s*\{\s*actions: FUNCTION_DATA_CALL_RUNNER_WRITE_ACTIONS,\s*resources: \[\$interpolate`\$\{callableFunctionDataBucket\.arn\}\/\$\{FUNCTION_LIVE_SOURCE_KEY_PREFIX\}\*`\],\s*\},\s*\],/
     );
     expect(grant).not.toMatch(/browser|listDataKeys/i);
   });

@@ -49,7 +49,7 @@ describe('asynchronous callable function call queue', () => {
   it('gives the consumer the runtime, the source fetch, and its own narrower data grant', () => {
     for (const grant of [
       'callableFunctionRuntimeForCallers',
-      'callableFunctionDataForCallWorker',
+      'callableFunctionDataForCallRunners',
       'callableFunctionSourceFetchForDispatchers',
     ]) {
       expect(subscription).toContain(`...${grant}.environment,`);

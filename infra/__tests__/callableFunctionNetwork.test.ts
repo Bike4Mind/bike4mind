@@ -12,8 +12,8 @@ import {
   distinctZones,
   FUNCTION_DATA_BROWSER_LINK_WINDOW_MS,
   FUNCTION_DATA_BROWSER_READER_ACTIONS,
-  FUNCTION_DATA_CALL_WORKER_READ_ACTIONS,
-  FUNCTION_DATA_CALL_WORKER_WRITE_ACTIONS,
+  FUNCTION_DATA_CALL_RUNNER_READ_ACTIONS,
+  FUNCTION_DATA_CALL_RUNNER_WRITE_ACTIONS,
   FUNCTION_DATA_DISPATCHER_ACTIONS,
   FUNCTION_DATA_ERASER_ACTIONS,
   FUNCTION_DATA_KEY_PREFIX,
@@ -613,35 +613,35 @@ describe('callableFunctionDataBucketPolicy', () => {
     }
   });
 
-  describe('with a queued-call consumer', () => {
-    const WORKER = 'call-worker-role-arn';
+  describe('with call runners', () => {
+    const RUNNERS = ['call-worker-role-arn', 'chat-task-role-arn', 'agent-role-arn', 'agent-continuation-role-arn'];
     const LIVE_OBJECT = `${BUCKET_ARN}/data/.live/fn1/${'a'.repeat(64)}`;
     const arns = { bucketArn: BUCKET_ARN, dispatcherRoleArn: DISPATCHER, browserReaderRoleArn: READER };
-    const withWorker = callableFunctionDataBucketPolicy({
+    const withRunners = callableFunctionDataBucketPolicy({
       ...arns,
-      callWorkerRoleArn: WORKER,
+      callRunnerRoleArns: RUNNERS,
       endpointId: 'vpce-0data',
     });
 
-    it("allows the consumer's links through the endpoint only, as the dispatcher's", () => {
-      expect(FUNCTION_DATA_CALL_WORKER_READ_ACTIONS).toEqual(['s3:GetObject']);
+    it.each(RUNNERS)("allows %s's links through the endpoint only, as the dispatcher's", principalArn => {
+      expect(FUNCTION_DATA_CALL_RUNNER_READ_ACTIONS).toEqual(['s3:GetObject']);
       for (const resource of [OBJECT, LIVE_OBJECT]) {
-        const link = { action: 's3:GetObject', resource, authType: 'REST-QUERY-STRING', principalArn: WORKER };
-        expect(denied(withWorker, { ...link, sourceVpce: 'vpce-0data' })).toBe(false);
-        expect(denied(withWorker, link)).toBe(true);
-        expect(denied(withWorker, { ...link, sourceVpce: 'vpce-0other', signatureAge: 1 })).toBe(true);
+        const link = { action: 's3:GetObject', resource, authType: 'REST-QUERY-STRING', principalArn };
+        expect(denied(withRunners, { ...link, sourceVpce: 'vpce-0data' })).toBe(false);
+        expect(denied(withRunners, link)).toBe(true);
+        expect(denied(withRunners, { ...link, sourceVpce: 'vpce-0other', signatureAge: 1 })).toBe(true);
         expect(denied(withEndpoint, { ...link, sourceVpce: 'vpce-0data' })).toBe(true);
       }
     });
 
-    it('lets the consumer write, and never list or delete', () => {
-      expect(FUNCTION_DATA_CALL_WORKER_WRITE_ACTIONS).toEqual(['s3:PutObject']);
+    it.each(RUNNERS)('lets %s write, and never list or delete', runner => {
+      expect(FUNCTION_DATA_CALL_RUNNER_WRITE_ACTIONS).toEqual(['s3:PutObject']);
       const by = (principalArn: string, action: string, resource: string) =>
-        denied(withWorker, { action, resource, principalArn });
-      expect(by(WORKER, 's3:PutObject', LIVE_OBJECT)).toBe(false);
-      expect(by(WORKER, 's3:DeleteObject', LIVE_OBJECT)).toBe(true);
-      expect(by(WORKER, 's3:DeleteObject', OBJECT)).toBe(true);
-      expect(by(WORKER, 's3:ListBucket', BUCKET_ARN)).toBe(true);
+        denied(withRunners, { action, resource, principalArn });
+      expect(by(runner, 's3:PutObject', LIVE_OBJECT)).toBe(false);
+      expect(by(runner, 's3:DeleteObject', LIVE_OBJECT)).toBe(true);
+      expect(by(runner, 's3:DeleteObject', OBJECT)).toBe(true);
+      expect(by(runner, 's3:ListBucket', BUCKET_ARN)).toBe(true);
       for (const resource of [OBJECT, LIVE_OBJECT]) {
         expect(by(DISPATCHER, 's3:PutObject', resource)).toBe(false);
         expect(by(OTHER, 's3:PutObject', resource)).toBe(true);
@@ -649,10 +649,12 @@ describe('callableFunctionDataBucketPolicy', () => {
       }
     });
 
-    it('exempts nobody for an empty role name, as on a stage without the consumer', () => {
-      const noWorker = callableFunctionDataBucketPolicy({ ...arns, callWorkerRoleArn: '', endpointId: 'vpce-0data' });
-      expect(noWorker).toEqual(withEndpoint);
-      expect(denied(noWorker, { action: 's3:GetObject', resource: OBJECT, principalArn: '' })).toBe(true);
+    it('exempts nobody for an empty role name, as on a stage without the queued-call consumer', () => {
+      const policyFor = (callRunnerRoleArns: string[]) =>
+        callableFunctionDataBucketPolicy({ ...arns, callRunnerRoleArns, endpointId: 'vpce-0data' });
+      expect(policyFor([''])).toEqual(withEndpoint);
+      expect(policyFor(['', ...RUNNERS])).toEqual(withRunners);
+      expect(denied(policyFor(['']), { action: 's3:GetObject', resource: OBJECT, principalArn: '' })).toBe(true);
     });
   });
 
