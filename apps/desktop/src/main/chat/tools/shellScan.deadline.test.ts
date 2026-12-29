@@ -47,6 +47,21 @@ describe('a scan past its deadline', () => {
     expect(longest).toBeLessThan(50);
   });
 
+  it('rejects even when the walk never yields to a timer', async () => {
+    const script = 'true && '.repeat(200) + 'true';
+    expect(await scanShell(script, root, [root], 60_000)).not.toBeNull();
+    // Each read of the clock moves it on a second, so the deadline passes a minute of reads in, mid-walk.
+    let clock = 0;
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 1000));
+    try {
+      await expect(scanShell(script, root, [root], 60_000)).rejects.toThrow('deadline');
+      // The walk stops there too, rather than reading the rest of the list first.
+      expect(now.mock.calls.length).toBeLessThan(400);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('reads a long brace word in one pass', async () => {
     const started = Date.now();
     await scanShell(`a{${','.repeat(16000)}`, root, [root]);

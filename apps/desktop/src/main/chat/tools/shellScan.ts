@@ -29,6 +29,7 @@ import {
   type SignatureFormat,
 } from './gitTable';
 import { own } from '@shared/ownKeys';
+import { ancestorsOf, parentOf } from './syntaxAncestry';
 import { ghFileOperands, repositoryWrite, type RepositoryWrite } from './ownRepository';
 import {
   PathAccessDenied,
@@ -618,7 +619,7 @@ const REPEATS = new Set(['while_statement', 'for_statement', 'c_style_for_statem
 
 /** Whether `node` sits in a repeated body, where a folder change from one pass moves the next pass's git. */
 function insideRepeat(node: Node): boolean {
-  for (let at = node.parent; at; at = at.parent) if (REPEATS.has(at.type)) return true;
+  for (const { type } of ancestorsOf(node)) if (REPEATS.has(type)) return true;
   return false;
 }
 
@@ -1191,8 +1192,8 @@ const isBacktickSubstitution = (node: Node): boolean =>
 
 /** Whether a backtick substitution sits somewhere above `node`. */
 function insideBackticks(node: Node): boolean {
-  for (let up = node.parent; up !== null; up = up.parent) {
-    if (isBacktickSubstitution(up)) return true;
+  for (const { node: up, type } of ancestorsOf(node)) {
+    if (type === 'command_substitution' && isBacktickSubstitution(up)) return true;
   }
   return false;
 }
@@ -1205,9 +1206,9 @@ function insideBackticks(node: Node): boolean {
  */
 function quotedText(node: Node): boolean {
   if (insideBackticks(node)) return false;
-  for (let up = node.parent; up !== null; up = up.parent) {
-    if (up.type === 'string' || up.type === 'heredoc_body') return false;
-    if (up.type === 'command_substitution' || up.type === 'process_substitution') return true;
+  for (const { type } of ancestorsOf(node)) {
+    if (type === 'string' || type === 'heredoc_body') return false;
+    if (type === 'command_substitution' || type === 'process_substitution') return true;
   }
   return true;
 }
@@ -1386,11 +1387,11 @@ function holdsUntrustedComment(root: Node, command: string): boolean {
   return root.descendantsOfType('comment').some(comment => {
     if (comment === null) return false;
     let insideSubstitution = false;
-    for (let up = comment.parent; up !== null; up = up.parent) {
-      if (!COMMENT_CONTAINERS.has(up.type)) return true;
-      if (up.type === 'command_substitution') insideSubstitution = true;
+    for (const { type } of ancestorsOf(comment)) {
+      if (!COMMENT_CONTAINERS.has(type)) return true;
+      if (type === 'command_substitution') insideSubstitution = true;
       // Bash 3.2 ends a process substitution at the first `)`, even inside a comment.
-      if (up.type === 'process_substitution') return true;
+      if (type === 'process_substitution') return true;
     }
     if (comment.startIndex === 0) return false;
     const before = command.charAt(comment.startIndex - 1);
@@ -1421,8 +1422,9 @@ function processSubstitutionGluedToAssignment(root: Node): boolean {
 function outermostProcessSubstitutions(node: Node): Node[] {
   return node.descendantsOfType('process_substitution').filter((inner): inner is Node => {
     if (inner === null) return false;
-    for (let up = inner.parent; up !== null && up.id !== node.id; up = up.parent) {
-      if (up.type === 'process_substitution' || up.type === 'command_substitution') return false;
+    for (const { node: up, type } of ancestorsOf(inner)) {
+      if (up.id === node.id) break;
+      if (type === 'process_substitution' || type === 'command_substitution') return false;
     }
     return true;
   });
@@ -1467,7 +1469,7 @@ const SUBSCRIPT_SUBSTITUTION = /\w\[[^\]]*(\$\(|`)/;
  */
 function splitAtDollar(root: Node): boolean {
   return root.descendantsOfType('$').some(dollar => {
-    const parent = dollar?.parent;
+    const parent = dollar && parentOf(dollar);
     if (!dollar || !parent) return false;
     let word: Node;
     if (parent.type === 'concatenation' && parent.lastChild?.id === dollar.id) word = parent;
@@ -1553,8 +1555,8 @@ export interface ScriptVariables {
  */
 function descendantsUnderBranch(root: Node, types: ReadonlySet<string>): { node: Node; underBranch: boolean }[] {
   let above = false;
-  for (let parent = root.parent; parent !== null; parent = parent.parent) {
-    if (BRANCHES.has(parent.type) || REPEATS.has(parent.type)) above = true;
+  for (const { type } of ancestorsOf(root)) {
+    if (BRANCHES.has(type) || REPEATS.has(type)) above = true;
   }
   const found: { node: Node; underBranch: boolean }[] = [];
   const within = [above];
@@ -1664,8 +1666,9 @@ function arithmeticText(node: Node): string | null {
 function descriptorVariable(node: Node): string | null {
   const last = node.namedChildren[node.namedChildren.length - 1];
   const name = last ? /^\{([A-Za-z_]\w*)\}$/.exec(last.text)?.[1] : undefined;
-  if (!last || name === undefined || node.parent?.type !== 'redirected_statement') return null;
-  const touching = node.parent.namedChildren.some(
+  const statement = parentOf(node);
+  if (!last || name === undefined || statement?.type !== 'redirected_statement') return null;
+  const touching = statement.namedChildren.some(
     child => child?.type === 'file_redirect' && child.startIndex === last.endIndex
   );
   return touching ? name : null;
@@ -1964,12 +1967,13 @@ export function scriptVariables(root: Node, evaluated = false): ScriptVariables 
     numeric = false;
     setter = node;
     if (node.type === 'variable_assignment') {
-      if (node.parent?.type === 'command') prefixOf = node.parent.startIndex;
+      const owner = parentOf(node);
+      if (owner?.type === 'command') prefixOf = owner.startIndex;
       const name = node.childForFieldName('name');
       const base = name?.type === 'subscript' ? name.childForFieldName('name') : name;
       const appends = node.children.some(child => child?.type === '+=');
       raw = node.childForFieldName('value')?.text ?? '';
-      numeric = node.parent?.type === 'c_style_for_statement';
+      numeric = owner?.type === 'c_style_for_statement';
       add(base?.text ?? '', wordValue(raw), false, appends);
       continue;
     }
@@ -4382,7 +4386,8 @@ function unsetsGitEnvironment(root: Node): boolean {
   for (const node of root.descendantsOfType(['command', 'declaration_command', 'unset_command'])) {
     if (node === null) continue;
     const raw = node.type === 'command' ? words(node) : rejoinedWords(node);
-    const whole = node.parent?.type === 'redirected_statement' ? node.parent : node;
+    const parent = parentOf(node);
+    const whole = parent?.type === 'redirected_statement' ? parent : node;
     if (commandDrops(raw, whole.text)) return true;
   }
   return false;
@@ -4743,13 +4748,9 @@ function xargsFeeds(tokens: readonly string[]): { file: boolean } | null {
 
 /** Whether a redirect feeds `node` input, on it or on the pipeline it ends. */
 function stdinRedirected(node: Node): boolean {
-  for (
-    let at: Node = node;
-    at.parent?.type === 'redirected_statement' || at.parent?.type === 'pipeline';
-    at = at.parent
-  ) {
-    const parent: Node = at.parent;
-    if (parent.type !== 'redirected_statement') continue;
+  for (const { node: parent, type } of ancestorsOf(node)) {
+    if (type !== 'redirected_statement' && type !== 'pipeline') break;
+    if (type !== 'redirected_statement') continue;
     const input = parent.namedChildren.some(
       child =>
         child !== null &&
@@ -4838,7 +4839,7 @@ function readVariable(condition: Node | null): string | null {
 
 /** The lister a `while read` loop reads lines from: piped into it, or redirected from `< <(lister)`. */
 function whileLister(loop: Node, script: string): ListedSource | null {
-  const statement = loop.parent;
+  const statement = parentOf(loop);
   if (statement?.type === 'redirected_statement' && statement.childForFieldName('body')?.id === loop.id) {
     const redirects = statement.namedChildren.filter(
       (child): child is Node => child !== null && child.id !== loop.id && child.type !== 'comment'
@@ -5812,9 +5813,11 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
         operands.every(arg => !arg.startsWith('-'))
       );
     }
-    return node.parent?.type === 'pipeline' && node.parent.parent?.type === 'command_substitution'
+    const pipeline = parentOf(node);
+    const substitution = pipeline?.type === 'pipeline' ? parentOf(pipeline) : null;
+    return substitution?.type === 'command_substitution'
       ? printsLineNumbers(
-          node.parent.parent,
+          substitution,
           // Of a binary file grep prints `Binary file <file> matches`, or `grep: <file>: binary file matches`.
           file =>
             fixedWords([file])?.every(name => provenArithmetic(`Binary file ${name} matches grep binary`, use)) === true
@@ -5867,7 +5870,7 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
       const { node } = set;
       // `time declare` and a declaration after a redirect parse as plain commands.
       const declares =
-        [node.type, node.parent?.type].includes('declaration_command') ||
+        [node.type, parentOf(node)?.type].includes('declaration_command') ||
         (node.type === 'command' && typeof set.value === 'string');
       if (declares && node.childForFieldName('value')?.type !== 'array') {
         const values = setValues(set);
@@ -6158,7 +6161,7 @@ function linesFilter(raw: readonly string[]): boolean {
 
 /** The plain command before `node` in its pipeline, if any. */
 function pipedFrom(node: Node): Node | null {
-  const pipeline = node.parent;
+  const pipeline = parentOf(node);
   if (pipeline?.type !== 'pipeline') return null;
   // `|&`, `2>&1` or a stdout redirect on the producer sends on more than its own output, or none of it.
   if (node.previousSibling?.type === '|&') return null;
@@ -7392,7 +7395,10 @@ const STDIN_SCRIPT_ARG = /^(\/(dev|proc\/self)\/fd\/[\d]+|\/dev\/stdin|[<>]\()/;
 /** The `!` command wrapping `node`, which its redirects and pipe sit around, or `node` itself. */
 function negatedFrom(node: Node): Node {
   let at = node;
-  while (at.parent?.type === 'negated_command') at = at.parent;
+  for (const { node: parent, type } of ancestorsOf(node)) {
+    if (type !== 'negated_command') break;
+    at = parent;
+  }
   return at;
 }
 
@@ -7416,7 +7422,7 @@ function readsStdin(node: Node): boolean {
     return true;
   }
   let self: Node = negatedFrom(node);
-  let parent = self.parent;
+  let parent = parentOf(self);
   if (parent?.type === 'redirected_statement') {
     const fed = parent.namedChildren.some(
       child =>
@@ -7429,11 +7435,11 @@ function readsStdin(node: Node): boolean {
     );
     if (fed) return true;
     self = parent;
-    parent = parent.parent;
+    parent = parentOf(parent);
   }
   return (
     parent?.type === 'pipeline' &&
-    (parent.namedChildren[0]?.id !== self.id || parent.parent?.type === 'heredoc_redirect')
+    (parent.namedChildren[0]?.id !== self.id || parentOf(parent)?.type === 'heredoc_redirect')
   );
 }
 
@@ -8480,15 +8486,24 @@ function holdsWordsAfterTarget(redirect: Node): boolean {
   return redirect.childrenForFieldName('destination').length > (closes ? 0 : 1);
 }
 
-/** The redirected statement around `node` one of whose redirects holds words after its target, if any. */
-function statementWithWordsAfterRedirect(node: Node): Node | null {
-  for (let at: Node | null = node.parent; at; at = at.parent) {
-    if (at.type !== 'redirected_statement') continue;
-    const body = at.childForFieldName('body');
-    if (at.namedChildren.some(child => child !== null && child.id !== body?.id && holdsWordsAfterTarget(child))) {
-      return at;
+/** The ids of the redirected statements in `root` one of whose redirects holds words after its target. */
+function statementsWithWordsAfterRedirect(root: Node): ReadonlySet<number> {
+  const found = new Set<number>();
+  for (const statement of root.descendantsOfType('redirected_statement')) {
+    if (statement === null) continue;
+    const body = statement.childForFieldName('body');
+    if (
+      statement.namedChildren.some(child => child !== null && child.id !== body?.id && holdsWordsAfterTarget(child))
+    ) {
+      found.add(statement.id);
     }
   }
+  return found;
+}
+
+/** The nearest node above `node` whose id is in `ids`, if any. */
+function closestIn(node: Node, ids: ReadonlySet<number>): Node | null {
+  for (const { node: at } of ancestorsOf(node)) if (ids.has(at.id)) return at;
   return null;
 }
 
@@ -8512,9 +8527,7 @@ const PLAIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * Anywhere, not only before it: in a loop a later part runs before `node` on the next pass.
  */
 function scriptSetsUnreadName(node: Node): boolean {
-  let root = node;
-  while (root.parent) root = root.parent;
-  return root
+  return node.tree.rootNode
     .descendantsOfType(['declaration_command', 'command'])
     .some(other => other !== null && setsUnreadName(other));
 }
@@ -8656,7 +8669,7 @@ const INPUT_INHERITING = new Set([
  */
 function touchingDescriptor(node: Node): { digits: string; input: boolean } | null {
   const last = node.namedChildren[node.namedChildren.length - 1];
-  const statement = negatedFrom(node).parent;
+  const statement = parentOf(negatedFrom(node));
   if (last?.type !== 'number' || statement?.type !== 'redirected_statement') return null;
   const redirect = statement.namedChildren.find(child => child?.startIndex === last.endIndex);
   if (redirect?.type !== 'file_redirect') return null;
@@ -8681,8 +8694,8 @@ function shellReadsStdinScript(program: string, args: readonly string[], node: N
   const script = descriptor !== null && operands.length === 1 && operands[0] === descriptor.digits ? [] : operands;
   if (script.length > 0 && script[0] !== '-' && !STDIN_SCRIPT_ARG.test(script[0])) return false;
   if ((descriptor?.digits === '0' && descriptor.input) || readsStdin(node)) return true;
-  for (let at = node.parent; at !== null; at = at.parent) {
-    if (INPUT_INHERITING.has(at.type)) return true;
+  for (const { type } of ancestorsOf(node)) {
+    if (INPUT_INHERITING.has(type)) return true;
   }
   return false;
 }
@@ -9527,8 +9540,10 @@ export async function scanShell(
     return null;
   }
 
-  let expired = false;
-  const stopped = (): boolean => expired;
+  // Read off the clock: a walk whose awaits never reach I/O leaves the timer below no turn to run in.
+  const expiresAt = performance.now() + deadlineMs;
+  const stopped = (): boolean => performance.now() >= expiresAt;
+  const pastDeadline = (): Error => new Error('The shell scan passed its deadline.');
   const scanning = withGrantedRoots(roots, async (): Promise<ShellScan | null> => {
     const { home, known: homeKnown, temp } = await shellHome(startDirectory);
     let homeGuessed = false;
@@ -9592,6 +9607,8 @@ export async function scanShell(
     const cdPath = anyName || /CDPATH/.test(gateText) || process.env.CDPATH !== undefined;
     // Nesting depth of conditionals, loops and function bodies: a directory change there may not happen.
     let branching = 0;
+    // Read once per script: a chain of redirected commands nests one statement per command around the first.
+    const wordsAfterRedirect = statementsWithWordsAfterRedirect(tree.rootNode);
     // Statements that are a side of an `&&`/`||` list, whose failure visitList accounts for.
     const listMembers = new Set<number>();
     // Directory changes seen so far, so a function body that changes directory loses the folder wherever it runs.
@@ -10355,8 +10372,8 @@ export async function scanShell(
 
     /** Whether `node` is in a function body, where a prefix assignment on a call to the function reaches it. */
     const inFunctionBody = (node: Node): boolean => {
-      for (let parent = node.parent; parent !== null; parent = parent.parent) {
-        if (parent.type === 'function_definition') return true;
+      for (const { type } of ancestorsOf(node)) {
+        if (type === 'function_definition') return true;
       }
       return false;
     };
@@ -10515,7 +10532,8 @@ export async function scanShell(
     const trusted = (node: Node, producer: Node | null, reader?: Node): boolean => {
       const own = new Set([node.id, ...(producer ? [producer.id] : []), ...(reader ? [reader.id] : [])]);
       if (unreadOperands > 0 || touchedBy.some(id => !own.has(id))) return false;
-      const pipeline = node.parent?.type === 'pipeline' ? node.parent.descendantsOfType('command') : [];
+      const parent = parentOf(node);
+      const pipeline = parent?.type === 'pipeline' ? parent.descendantsOfType('command') : [];
       laterChecks.push({
         own,
         anywhere: branching > 0,
@@ -10527,7 +10545,10 @@ export async function scanShell(
     /** The commands and redirects that run alongside `node`: the rest of its pipeline, and its statement's redirects. */
     const alongsideOf = (node: Node): ReadonlySet<number> => {
       let unit = node;
-      while (unit.parent?.type === 'redirected_statement' || unit.parent?.type === 'pipeline') unit = unit.parent;
+      for (const { node: parent, type } of ancestorsOf(node)) {
+        if (type !== 'redirected_statement' && type !== 'pipeline') break;
+        unit = parent;
+      }
       if (unit.id === node.id) return new Set();
       return new Set(unit.descendantsOfType(['command', 'file_redirect']).flatMap(found => (found ? [found.id] : [])));
     };
@@ -10944,7 +10965,7 @@ export async function scanShell(
       reader: OperandReader = 'program',
       reach: Reach | null = null
     ): Promise<string | null> => {
-      if (expired) return null;
+      if (stopped()) return null;
       if (reader === 'windows') {
         const [device, text] = windowsDevicePath(raw);
         if (state.lost && !isAbsolutePath(device + text)) unreadOperands++;
@@ -11724,7 +11745,8 @@ export async function scanShell(
         // Moving changes no file; the commands that run in the new folder count it as theirs.
         if (part) part.reads = true;
         // Later operands resolve against a folder the scan cannot name, so no prefix rule covers the script.
-        const statement = node.parent?.type === 'redirected_statement' ? node.parent : node;
+        const parent = parentOf(node);
+        const statement = parent?.type === 'redirected_statement' ? parent : node;
         if (await changeDirectory(program, rest, listMembers.has(statement.id), node.id)) {
           const moved: ShellCommand = { text: node.text, always: node.text, coverable: false, words: node.text };
           commands.push(moved);
@@ -11813,11 +11835,12 @@ export async function scanShell(
         !runsOpaqueScript(name, wrappedRest);
       // Exact rules must name the unsafe syntax too: dropping an assignment or output redirect
       // would let `Bash(git status)` cover `GIT_CONFIG_PARAMETERS=... git status` or a file write.
+      const parent = parentOf(node);
       const original =
-        node.parent?.type === 'redirected_statement' ? node.parent.text : (redirectedWords.get(node.id) ?? node.text);
+        parent?.type === 'redirected_statement' ? parent.text : (redirectedWords.get(node.id) ?? node.text);
       const expandedText = expanded === null ? '' : commandTokens(expanded).join(' ');
       // A statement with words after a redirect target is not coverable, and rules match its whole text.
-      const trailing = statementWithWordsAfterRedirect(node);
+      const trailing = wordsAfterRedirect.size === 0 ? null : closestIn(node, wordsAfterRedirect);
       const entry: ShellCommand = {
         text: normalised.join(' '),
         ...(expandedText !== '' && expandedText !== normalised.join(' ') ? { expanded: expandedText } : {}),
@@ -12155,7 +12178,7 @@ export async function scanShell(
       pathLike: boolean,
       modeled = true
     ): Promise<void> => {
-      if (word.text === '' || expired) return;
+      if (word.text === '' || stopped()) return;
       if (processPath(word.text, state.cwd)) unreadOperands++;
       const rules = operandRules(state.cwd);
       const operand = readOperand(word, rules.dirname);
@@ -12947,17 +12970,18 @@ export async function scanShell(
       if (backgrounded) return null;
       let at = node;
       // tree-sitter hangs a redirect at the end of `a && b > x` on the whole list, which still runs `a` first.
-      while (
-        (at.parent?.type === 'list' || at.parent?.type === 'redirected_statement') &&
-        at.parent.namedChildren.find(child => child?.type !== 'comment')?.id === at.id
-      ) {
-        at = at.parent;
+      for (const { node: parent, type } of ancestorsOf(node)) {
+        if (type === 'program' || type === 'do_group') return parent;
+        if (type !== 'list' && type !== 'redirected_statement') return null;
+        if (parent.namedChildren.find(child => child?.type !== 'comment')?.id !== at.id) return null;
+        at = parent;
       }
-      return at.parent?.type === 'program' || at.parent?.type === 'do_group' ? at.parent : null;
+      return null;
     };
 
     const encloses = (outer: Node, inner: Node): boolean => {
-      for (let at: Node | null = inner; at !== null; at = at.parent) if (at.id === outer.id) return true;
+      if (inner.id === outer.id) return true;
+      for (const { node } of ancestorsOf(inner)) if (node.id === outer.id) return true;
       return false;
     };
 
@@ -12968,16 +12992,16 @@ export async function scanShell(
     const successChain = (node: Node): Node | null => {
       let at = node;
       let chained = false;
-      while (
-        (at.parent?.type === 'list' || at.parent?.type === 'redirected_statement') &&
-        at.parent.namedChildren.find(child => child?.type !== 'comment')?.id === at.id
-      ) {
-        at = at.parent;
-        if (at.type !== 'list') continue;
+      for (const { node: parent, type } of ancestorsOf(node)) {
+        if (type === 'program') return chained ? at : null;
+        if (type !== 'list' && type !== 'redirected_statement') return null;
+        if (parent.namedChildren.find(child => child?.type !== 'comment')?.id !== at.id) return null;
+        at = parent;
+        if (type !== 'list') continue;
         if (at.children.some(child => child?.type === '||')) return null;
         chained ||= at.children.some(child => child?.type === '&&');
       }
-      return chained && at.parent?.type === 'program' ? at : null;
+      return null;
     };
 
     /** Whether `node` runs whenever the script does: a top-level statement, or the first of a top-level list. */
@@ -13015,7 +13039,7 @@ export async function scanShell(
       if (
         node.type === 'declaration_command' ||
         node.type === 'variable_assignments' ||
-        (node.type === 'variable_assignment' && !ASSIGNMENT_OWNERS.has(node.parent?.type ?? ''))
+        (node.type === 'variable_assignment' && !ASSIGNMENT_OWNERS.has(parentOf(node)?.type ?? ''))
       ) {
         commands.push({ text: node.text, always: node.text, coverable: false, words: node.text });
         if (STARTUP_FILE_ASSIGNMENT.test(node.text)) startupCode = true;
@@ -13237,7 +13261,7 @@ export async function scanShell(
     };
 
     const visit = async (node: Node): Promise<void> => {
-      if (expired) return;
+      if (stopped()) return;
       if (UNLISTED_FORMS.has(node.type)) unlistedForms.push(unlistedForm(node));
       if (braceExpandedWords(node).some(braceScanDiffers)) unreadOperands++;
       // A loop or function body may run a git call again after a later one in it moved a ref.
@@ -13279,6 +13303,7 @@ export async function scanShell(
     };
 
     await visit(tree.rootNode);
+    if (stopped()) throw pastDeadline();
     for (const { own, anywhere, alongside } of laterChecks) {
       if (touchedBy.some(id => !own.has(id) && (anywhere || alongside.has(id)))) unreadOperands++;
     }
@@ -13388,13 +13413,13 @@ export async function scanShell(
   // A scan that outlives its deadline rejects; its walks and checks stop at their next step.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      expired = true;
-      reject(new Error('The shell scan passed its deadline.'));
-    }, deadlineMs);
+    timer = setTimeout(() => reject(pastDeadline()), deadlineMs);
   });
   try {
-    return await Promise.race([scanning, deadline]);
+    const scan = await Promise.race([scanning, deadline]);
+    // A walk that ran out of time returned early, so what it lists is not the whole script.
+    if (stopped()) throw pastDeadline();
+    return scan;
   } finally {
     clearTimeout(timer);
   }
