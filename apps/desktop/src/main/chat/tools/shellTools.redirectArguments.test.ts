@@ -233,6 +233,33 @@ describe('arguments written after a redirect', () => {
     expect(result.full).toBe(true);
   });
 
+  // A split target is joined only when every part is of a kind read as one word.
+  it.each([
+    "pnpm test > $S/x$$'y'",
+    'pnpm test > [ {$$',
+    "pnpm test > $S/b$1$''",
+    'pnpm test > "&x"`echo a`"b"',
+    'pnpm test > $S/a-$1$"b"',
+    'pnpm test > $S/b$1$""',
+    'pnpm test > $S/a-$((1))-$1.log',
+    'pnpm test > $S/a-{1..2}-$1.log',
+    'pnpm test > $S/a-${x:-b c}-$1.log',
+  ])('holds split target %#', async command => {
+    expect((await scanShell(command, proj, [proj]))?.argumentsAfterRedirect).toBe(true);
+    const result = await held(command);
+    expect(result.floor).toBe('ask');
+    expect(result.stops).toContain('redirect-arguments');
+  });
+
+  it.each([
+    'pnpm test > $a-$b.log',
+    'pnpm test > $dir/$name.json',
+    'pnpm test > `echo a`/$b-$1.log',
+    'pnpm test > ${a}/$b-$1.log',
+  ])('does not ask for extra arguments for %j', async command => {
+    expect((await held(command)).stops).not.toContain('redirect-arguments');
+  });
+
   it.each(['src`echo /../../.ssh/key`$z', 'src$(echo x)-$1/../../.env'])(
     'reads the whole word as the write target, not its first node: %j',
     async target => {

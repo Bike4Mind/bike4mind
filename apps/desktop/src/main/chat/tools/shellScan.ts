@@ -608,25 +608,50 @@ function redirectOperator(node: Node): string | undefined {
   return node.children.find(child => child && !child.isNamed)?.type;
 }
 
+/** A whole `${name}`: the only brace expansion a split redirect target is joined across. */
+const PLAIN_EXPANSION = /^\$\{\w+\}$/;
+
+/** A blank or operator character, unescaped, in a plain `word` node. */
+const WORD_BREAK = /[ \t\n;&|<>()]/;
+
+/** Whether `node` is a part of a redirect target whose joined text the scan reads as bash would. */
+function joinable(node: Node): boolean {
+  switch (node.type) {
+    case 'word':
+      return !WORD_BREAK.test(node.text.replace(/\\[^]/g, ''));
+    case 'number':
+    case 'string':
+    case 'raw_string':
+    case 'simple_expansion':
+    case 'command_substitution':
+    case '$':
+      return true;
+    case 'expansion':
+      return PLAIN_EXPANSION.test(node.text);
+    case 'concatenation':
+      return node.children.every(child => child !== null && joinable(child));
+    default:
+      return false;
+  }
+}
+
 /**
  * The words bash reads among a redirect's `destination` nodes, the first being its target. The parser splits one word
- * (`a-$1.log`) into touching nodes, so only a gap in the source starts another. Two things stay as parsed: a process
- * substitution, whose path is not in the text, and what follows `>& -` or `<& -`, where bash closes the descriptor at
- * the `-` and runs the rest as an argument.
+ * (`a-$1.log`) into touching nodes. They are joined only when every part is of a kind read as one word here; otherwise
+ * each node counts as a word of its own, so the redirect is held.
  */
 function redirectWords(redirect: Node): string[] {
+  const nodes = redirect.childrenForFieldName('destination').filter((node): node is Node => node !== null);
+  const parsed = nodes.map(node => node.text);
+  if (!nodes.every(joinable) || /\$['"]/.test(parsed.join(''))) return parsed;
   const words: string[] = [];
-  const duplicates = ['>&', '<&'].includes(redirectOperator(redirect) ?? '');
-  let end = -1;
-  for (const node of redirect.childrenForFieldName('destination')) {
-    if (!node) continue;
-    const substituted = node.descendantsOfType('process_substitution').length > 0;
-    const closing = duplicates && words[0]?.startsWith('-');
-    if (node.startIndex === end && !substituted && !closing) words[words.length - 1] += node.text;
+  nodes.forEach((node, at) => {
+    if (node.startIndex === nodes[at - 1]?.endIndex) words[words.length - 1] += node.text;
     else words.push(node.text);
-    end = substituted ? -1 : node.endIndex;
-  }
-  return words;
+  });
+  const [first = ''] = words;
+  const closing = ['>&', '<&'].includes(redirectOperator(redirect) ?? '') && first.startsWith('-');
+  return closing || wordValue(first).startsWith('&') ? parsed : words;
 }
 
 /**
