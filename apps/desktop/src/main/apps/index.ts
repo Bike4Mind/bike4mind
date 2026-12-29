@@ -30,8 +30,8 @@ import {
 } from './windowHost';
 import { APP_WINDOW_MIN_SIZE, AppWindowStateStore } from './windowState';
 
-// Attach points left for later work: a deep link (`open app <appId>` only) and a macOS launcher
-// bundle both end in InstalledAppRuntime.open; an update flow replaces the record and calls it again.
+// A deep link (deepLink.ts) ends in InstalledAppRuntime.open. Attach points left for later work: a
+// macOS launcher bundle sends that link; an update flow replaces the record and calls open again.
 
 /** Dev only: serve installed apps from a folder instead of the server (devFixtureServer.ts). */
 const DEV_FIXTURES_ENV = 'B4M_DESKTOP_DEV_INSTALLED_APPS';
