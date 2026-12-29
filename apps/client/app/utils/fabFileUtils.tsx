@@ -15,7 +15,6 @@ import { Box } from '@mui/joy';
 import {
   IFabFileDocument,
   isImageServeable,
-  ISessionDocument,
   KnowledgeType,
   SettingKey,
   SupportedFabFileMimeTypes,
@@ -375,13 +374,10 @@ export const GetFileIcon: FC<GetFileIconProps> = ({ file, size = 48, previewSize
   return <Icon sx={{ fontSize: size, fill: color }} />;
 };
 
-export const saveToFileAndWorkbench = async (
+export const saveContentAsFile = async (
   contentType: string,
   fileName: string,
   content: string,
-  workBenchFiles: IFabFileDocument[],
-  currentSessionId: string | null,
-  currentSession: ISessionDocument | null,
   autoRename: boolean = true
 ) => {
   const mimeType =
@@ -432,8 +428,5 @@ export const saveToFileAndWorkbench = async (
     toast.success(`Saved as ${contentType} file`);
   }
 
-  // Add to workbench
-  const newWorkBenchFiles = [...workBenchFiles, fabFile];
-
-  return newWorkBenchFiles;
+  return fabFile;
 };

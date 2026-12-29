@@ -1314,6 +1314,13 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
     knowledgeIds: string[],
     opts?: { includeGlobalWrite?: boolean }
   ) => Promise<ISessionDocument | null>;
+  /** The detaching counterpart of addKnowledgeIdsWithUpdateAccess ($pull): every other id is left alone. */
+  removeKnowledgeIdsWithUpdateAccess: (
+    user: Pick<IUserDocument, 'id' | 'groups'>,
+    data: Partial<Omit<ISessionDocument, 'knowledgeIds'>> & { id: string },
+    knowledgeIds: string[],
+    opts?: { includeGlobalWrite?: boolean }
+  ) => Promise<ISessionDocument | null>;
   upsertByOpenaiConversationId: <Txn>(
     openaiConversationId: string,
     update: Partial<ISession>,

@@ -112,20 +112,20 @@ describe('session model lifecycle without a mounted toolbar', () => {
 
     act(() => {
       result.current.sessions.setCurrentSessionId('optimistic-session-new');
-      result.current.sessions.setCurrentSessionRaw(session('optimistic-session-new', null));
+      result.current.sessions.setCurrentSession(session('optimistic-session-new', null));
     });
     expect(useLLM.getState().model).toBe(affordable.id);
     act(() => {
       result.current.sessions.setCurrentSessionId('created-chat');
-      result.current.sessions.setCurrentSessionRaw(session('created-chat', null));
+      result.current.sessions.setCurrentSession(session('created-chat', null));
     });
     expect(useLLM.getState().model).toBe(affordable.id);
     // The first turn's eventual pin must not change the global preference.
-    act(() => result.current.sessions.setCurrentSessionRaw(session('created-chat', affordable.id)));
+    act(() => result.current.sessions.setCurrentSession(session('created-chat', affordable.id)));
     expect(useLLM.getState().model).toBe(affordable.id);
     act(() => {
       result.current.sessions.setCurrentSessionId(null);
-      result.current.sessions.setCurrentSessionRaw(null);
+      result.current.sessions.setCurrentSession(null);
     });
     expect(useLLM.getState()).toMatchObject({ model: preferred.id, max_tokens: 4096 });
   });
@@ -135,14 +135,14 @@ describe('session model lifecycle without a mounted toolbar', () => {
     act(() => result.current.offer.onSelect(affordable));
     act(() => {
       result.current.sessions.setCurrentSessionId('optimistic-session-failed');
-      result.current.sessions.setCurrentSessionRaw(session('optimistic-session-failed', null));
+      result.current.sessions.setCurrentSession(session('optimistic-session-failed', null));
     });
     expect(useLLM.getState().model).toBe(affordable.id);
 
     // Failed sends keep their optimistic chat so its error remains visible. No real id arrives.
     act(() => {
       result.current.sessions.setCurrentSessionId(null);
-      result.current.sessions.setCurrentSessionRaw(null);
+      result.current.sessions.setCurrentSession(null);
     });
     expect(useLLM.getState()).toMatchObject({ model: preferred.id, max_tokens: 4096, sessionModelOverride: null });
   });
@@ -152,7 +152,7 @@ describe('session model lifecycle without a mounted toolbar', () => {
     act(() => result.current.offer.onSelect(affordable));
     act(() => {
       result.current.sessions.setCurrentSessionId('optimistic-session-failed');
-      result.current.sessions.setCurrentSessionRaw(session('optimistic-session-failed', null));
+      result.current.sessions.setCurrentSession(session('optimistic-session-failed', null));
     });
     mockGetOrFetchSession.mockResolvedValue(session('existing-chat', 'existing-pinned-model'));
 
@@ -167,13 +167,13 @@ describe('session model lifecycle without a mounted toolbar', () => {
       if (source === 'offer') result.current.offer.onSelect(affordable);
       else useLLM.setState(buildModelSelectionPatch(affordable));
     });
-    act(() => result.current.sessions.setCurrentSessionRaw(session('loading-chat', preferred.id)));
+    act(() => result.current.sessions.setCurrentSession(session('loading-chat', preferred.id)));
     expect(useLLM.getState().model).toBe(affordable.id);
 
     // Ownership ends with the chat; it cannot suppress another chat's pin.
     act(() => {
       result.current.sessions.setCurrentSessionId('next-chat');
-      result.current.sessions.setCurrentSessionRaw(session('next-chat', 'next-pinned-model'));
+      result.current.sessions.setCurrentSession(session('next-chat', 'next-pinned-model'));
     });
     expect(useLLM.getState().model).toBe('next-pinned-model');
   });
@@ -182,12 +182,12 @@ describe('session model lifecycle without a mounted toolbar', () => {
     const { result } = setup();
     act(() => {
       result.current.sessions.setCurrentSessionId('chat-a');
-      result.current.sessions.setCurrentSessionRaw(session('chat-a', preferred.id));
+      result.current.sessions.setCurrentSession(session('chat-a', preferred.id));
     });
     act(() => result.current.offer.onSelect(affordable));
     act(() => result.current.sessions.setCurrentSessionId('chat-b'));
     expect(useLLM.getState()).toMatchObject({ model: preferred.id, max_tokens: 4096 });
-    act(() => result.current.sessions.setCurrentSessionRaw(session('chat-b', 'other-pinned-model')));
+    act(() => result.current.sessions.setCurrentSession(session('chat-b', 'other-pinned-model')));
     expect(useLLM.getState().model).toBe('other-pinned-model');
     const persisted: unknown = JSON.parse(localStorage.getItem('llm-settings') ?? '{}');
     expect(persisted).toMatchObject({ state: { model: preferred.id, lastUsedTextModel: preferred.id } });

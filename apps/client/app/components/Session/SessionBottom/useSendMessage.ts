@@ -169,7 +169,6 @@ export function useSendMessage({
     workBenchAgents,
     setWorkBenchAgents,
     setCurrentSessionId,
-    setCurrentSessionRaw,
   } = useSessions();
 
   const pendingFirstMessage = useSessionLayout(s => s.pendingFirstMessage);
@@ -604,7 +603,7 @@ export function useSendMessage({
     const messageFileIdsForRouting = sendableMessageFileIds;
     const sentMessageOnlyFileIds = messageOnlyFileIds(pendingMessageFiles);
     const mirrorPins = (sessionId: string | null | undefined) =>
-      mirrorPinnedMessageFiles(sessionId, pendingMessageFiles, sendableMessageFileIds, setCurrentSessionRaw);
+      mirrorPinnedMessageFiles(sessionId, pendingMessageFiles, sendableMessageFileIds, setCurrentSession);
     // Routing verdict ONLY - `tools`/`researchMode` are deliberately omitted.
     // Passing them trips the classifier's tool short-circuit, which is a
     // session-level setting: with any of recharts / image generation / deep
@@ -1315,7 +1314,7 @@ export function useSendMessage({
       // `shouldShowStopButton` stays true and the composer renders Stop and
       // swallows Enter for good - dead in a way releasing the mutex cannot fix.
       // A held Stop is dropped first so the placeholder reads as unreplaced again.
-      if (pinnedSessionId) rollbackMirroredPins(pinnedSessionId, mirroredPins, setCurrentSessionRaw);
+      if (pinnedSessionId) rollbackMirroredPins(pinnedSessionId, mirroredPins, setCurrentSession);
       deferredStop.cancel();
       setChatCompletion(rollbackOptimisticGenerating);
       setWorkBenchAgents([]);

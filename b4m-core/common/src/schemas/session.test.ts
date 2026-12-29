@@ -7,6 +7,19 @@ import {
 } from './session';
 
 describe('SessionUpdateRequestSchema', () => {
+  it.each(['add', 'remove'])('keeps knowledgeIdsMode %s', knowledgeIdsMode => {
+    expect(SessionUpdateRequestSchema.parse({ knowledgeIds: ['f1'], knowledgeIdsMode })).toEqual({
+      knowledgeIds: ['f1'],
+      knowledgeIdsMode,
+    });
+  });
+
+  it('rejects an unknown knowledgeIdsMode rather than falling back to replacing the list', () => {
+    expect(SessionUpdateRequestSchema.safeParse({ knowledgeIds: ['f1'], knowledgeIdsMode: 'append' }).success).toBe(
+      false
+    );
+  });
+
   it('drops a tutorial marker, so no client can set or clear it', () => {
     const parsed = SessionUpdateRequestSchema.parse({ name: 'x', tutorial: { owner: 'core', moduleId: 'm' } });
     expect(parsed).toEqual({ name: 'x' });

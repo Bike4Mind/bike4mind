@@ -9,12 +9,7 @@ import { useLLM } from '@client/app/contexts/LLMContext';
 import { ReadyState, useWebsocket } from '@client/app/contexts/WebsocketContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { isChatCompletionActiveFor } from '@client/app/hooks/chatCompletionState';
-import {
-  useSessions,
-  useSystemPromptFiles,
-  useWorkBenchActions,
-  useWorkBenchFiles,
-} from '@client/app/contexts/SessionsContext';
+import { useSessions, useSystemPromptFiles, useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
 import { useEffectiveCredits } from '@client/app/hooks/useEffectiveCredits';
 import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import type { AttachScopeMode } from '@bike4mind/common';
@@ -130,7 +125,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
   const { enableFileAttachments = true, openingSessionId, fillParent = false } = props;
   const { t } = useTranslation();
   const { mutate: logEvent } = useLogEvent();
-  const { currentSession, currentSessionId, setCurrentSession, workBenchAgents } = useSessions();
+  const { currentSession, currentSessionId, workBenchAgents } = useSessions();
   const draftSessionId = composerDraftSessionId(currentSessionId, openingSessionId);
   const isSessionOpening = draftSessionId !== currentSessionId;
   // While a new session is being confirmed by the server (optimistic pre-navigation),
@@ -140,8 +135,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
   const effectiveSessionId = pendingFirstMessage ? null : currentSessionId;
 
   const workBenchFiles = useWorkBenchFiles(currentSessionId || undefined);
-  const { setWorkBenchFiles } = useWorkBenchActions();
-  const { addToNotebookContext, removeFromNotebookContext } = useNotebookContextFiles();
+  const { addToNotebookContext, addFilesToNotebookContext, removeFromNotebookContext } = useNotebookContextFiles();
   const { systemFiles } = useSystemPromptFiles();
   const hasEmbeddingMismatches = useEmbeddingMismatchStatus(currentSessionId);
 
@@ -963,11 +957,9 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
           <SessionToolbar
             isMobile={isMobile}
             canAttachFiles={canAttachFiles}
-            workBenchFiles={workBenchFiles}
             currentSessionId={currentSessionId}
             currentSession={currentSession}
-            setWorkBenchFiles={setWorkBenchFiles}
-            setCurrentSession={setCurrentSession}
+            onAddFromGoogleDrive={fabFile => addFilesToNotebookContext(currentSessionId, [fabFile])}
             toggleFileUpload={toggleFileUpload}
             setFileBrowserOpen={setFileBrowserOpen}
             rollRandomDice={rollRandomDice}

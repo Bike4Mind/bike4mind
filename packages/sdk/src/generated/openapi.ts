@@ -4947,6 +4947,11 @@ export interface components {
     updateSessionRequest: {
       name?: string;
       knowledgeIds?: string[];
+      /**
+       * @description How knowledgeIds is applied. Omit it to replace the whole list. `add` attaches the listed ids and `remove` detaches them, each leaving every other attached file alone, so overlapping requests cannot undo one another. Ignored when knowledgeIds is absent.
+       * @enum {string}
+       */
+      knowledgeIdsMode?: 'add' | 'remove';
       artifactIds?: string[];
       tags?: {
         name: string;
