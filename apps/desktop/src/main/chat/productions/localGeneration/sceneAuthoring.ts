@@ -7,7 +7,8 @@ import { readRegularFile, sniffImageMime } from '../../media/imageFile';
 import { DEFAULT_SHOT_DURATION_MS } from '../../tools/productionLayout';
 import type { ProjectDiscovery } from '../projectDiscovery';
 import type { AuthoredScene } from './authoredScene';
-import type { AuthoredSceneRunner, AuthoredShot, SceneAsset, SceneFrame } from './authoredSceneRunner';
+import type { AuthoredSceneRunner, AuthoredShot, SceneAsset, SceneReview } from './authoredSceneRunner';
+import { captionFraction } from './captionSpace';
 import { contactSheet } from './contactSheet';
 import { frameSize } from './hyperframesClipGenerator';
 
@@ -26,6 +27,10 @@ const MAX_ASSETS_BYTES = 60 * 1024 * 1024;
 const KEY_FRAME_FRACTION = 0.68;
 
 const SHEET_COLUMNS = 6;
+/** px. Narrower sheets when there are several, so the frames of every shape together stay cheap to send. */
+const SHARED_SHEET_WIDTH = 1152;
+const MAX_ERRORS = 16;
+const MAX_WARNINGS = 8;
 
 const RASTER = /^\.(png|jpe?g|webp)$/;
 const USABLE = /^\.(png|jpe?g|webp|svg|woff2?|ttf|otf)$/;
@@ -39,7 +44,10 @@ export interface SceneAssetRequest {
 
 export interface SceneSubmission {
   shot: StudioShot;
-  aspectRatio: string;
+  /** Every shape the production is made in; the one scene must work in all of them. */
+  aspectRatios: readonly string[];
+  /** Whether the shot's line is shown as a caption. */
+  captions: boolean;
   scene: AuthoredScene;
   /** Styles for every shot from here on; omitted keeps the current ones. */
   sharedCss?: string;
@@ -54,8 +62,13 @@ export interface SceneResult {
   attemptsLeft: number;
   /** A version that passed earlier is still the one that will be rendered. */
   earlierKept: boolean;
-  /** PNG of the reviewed moments, in order. */
-  sheet?: Buffer;
+  /** Per aspect ratio, a PNG of the reviewed moments in order. */
+  sheets: SceneSheet[];
+}
+
+export interface SceneSheet {
+  aspectRatio: string;
+  png: Buffer;
 }
 
 export interface PreparedScene {
@@ -70,9 +83,14 @@ export interface SceneAuthoring {
   project(): Promise<ProjectDiscovery | null>;
   /** One PNG contact sheet of listed image files, numbered from 1 in the order given. */
   look(paths: readonly string[], signal: AbortSignal): Promise<Buffer>;
-  submit(submission: SceneSubmission, signal: AbortSignal): Promise<SceneResult>;
-  /** Whether the shot has a saved scene that still fits it. */
-  has(shot: StudioShot, aspectRatio: string): Promise<boolean>;
+  /** Checks the scene in every shape as one attempt; `onRatio` hears each as its check starts. */
+  submit(
+    submission: SceneSubmission,
+    signal: AbortSignal,
+    onRatio?: (aspectRatio: string) => void
+  ): Promise<SceneResult>;
+  /** Whether the shot has a saved scene that still fits it and was checked in one of these shapes. */
+  has(shot: StudioShot, aspectRatios: readonly string[]): Promise<boolean>;
   /** The shot's saved scene ready to render inside `workDir`, or why a template must be used instead. */
   prepare(shot: StudioShot, aspectRatio: string, workDir: string): Promise<PreparedScene | { reason: string }>;
 }
@@ -87,7 +105,11 @@ interface SavedScene extends AuthoredScene {
   /** As they were when the scene passed, so a later change to the shared styles cannot break it unseen. */
   sharedCss: string;
   assets: SceneAssetRequest[];
-  aspectRatio: string;
+  /** The shapes the scene passed in. */
+  aspectRatios?: string[];
+  /** The one shape of a scene saved before scenes were checked in several. */
+  aspectRatio?: string;
+  captions?: boolean;
   durationMs: number;
 }
 
@@ -106,11 +128,35 @@ const sceneKey = (shot: StudioShot): string =>
     .digest('hex')
     .slice(0, 32);
 
+const covers = (saved: SavedScene, aspectRatio: string): boolean =>
+  (saved.aspectRatios ?? [saved.aspectRatio]).includes(aspectRatio);
+
+/** The parts of a render that depend on its shape. */
+function shapeOf(aspectRatio: string, captions: boolean, shot: StudioShot) {
+  const size = frameSize(aspectRatio);
+  return { aspectRatio, size, captionFraction: captions ? captionFraction(shot.voiceLine, size) : 0 };
+}
+
+/** Each finding once, led by the shapes it was found in when several were checked. */
+function byRatio(
+  reviews: readonly { aspectRatio: string; review: SceneReview }[],
+  kind: 'errors' | 'warnings',
+  max: number
+): string[] {
+  const each = Math.ceil(max / reviews.length);
+  const ratios = new Map<string, string[]>();
+  for (const { aspectRatio, review } of reviews) {
+    for (const text of review[kind].slice(0, each)) ratios.set(text, [...(ratios.get(text) ?? []), aspectRatio]);
+  }
+  return [...ratios].map(([text, found]) => (reviews.length > 1 ? `${found.join(', ')}: ${text}` : text));
+}
+
 /** Why a saved scene cannot be used for the shot as it is now. */
 function misfit(saved: SavedScene | undefined, shot: StudioShot, aspectRatio: string): string | undefined {
   if (!saved) return 'no scene was written for this shot.';
   if (saved.durationMs !== durationOf(shot)) return "the shot's length changed after its scene was written.";
-  if (saved.aspectRatio !== aspectRatio) return "the production's aspect ratio changed after the scene was written.";
+  if (!covers(saved, aspectRatio))
+    return `the aspect ratio ${aspectRatio} was not selected when its scene was written.`;
   return undefined;
 }
 
@@ -185,21 +231,27 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
   }
 
   async function drawSheet(
-    frames: readonly SceneFrame[],
-    aspect: number,
+    { frames }: SceneReview,
+    { aspectRatio, size, captionFraction: captions }: ReturnType<typeof shapeOf>,
+    shared: boolean,
     workDir: string,
     signal: AbortSignal
-  ): Promise<Buffer | undefined> {
-    if (!frames.length) return undefined;
+  ): Promise<SceneSheet[]> {
+    if (!frames.length) return [];
+    const cellAspect = size.width / size.height;
     const items = await Promise.all(
       frames.map(async ({ atSeconds, png }, index) => {
         const path = join(workDir, `review-${index}.png`);
         await writeFile(path, png);
-        return { path, label: `${atSeconds}s` };
+        return { path, label: `${aspectRatio} at ${atSeconds}s` };
       })
     );
-    const columns = aspect >= 1 ? 2 : frames.length;
-    return runner.frame(contactSheet(items, columns, aspect), join(workDir, 'sheet'), 0, signal);
+    const sheet = contactSheet(items, cellAspect > 1 ? 2 : frames.length, {
+      cellAspect,
+      captions,
+      ...(shared ? { width: SHARED_SHEET_WIDTH } : {}),
+    });
+    return [{ aspectRatio, png: await runner.frame(sheet, join(workDir, 'sheet'), 0, signal) }];
   }
 
   return {
@@ -225,7 +277,7 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
       }
     },
 
-    async submit({ shot, aspectRatio, scene, sharedCss, assets }, signal) {
+    async submit({ shot, aspectRatios, captions, scene, sharedCss, assets }, signal, onRatio) {
       const key = sceneKey(shot);
       const left = attemptsLeft(shot.id);
       if (left > 0) {
@@ -235,40 +287,54 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
       }
       const stored = parseScenes(await store.read());
       const earlier = stored.scenes[key];
-      const earlierKept = earlier?.aspectRatio === aspectRatio && earlier.durationMs === durationOf(shot);
-      if (left <= 0) return { status: 'capped', errors: [], warnings: [], attemptsLeft: 0, earlierKept };
+      const earlierKept = aspectRatios.some(ratio => !misfit(earlier, shot, ratio));
+      if (left <= 0) return { status: 'capped', errors: [], warnings: [], attemptsLeft: 0, earlierKept, sheets: [] };
 
-      const rejected = (errors: string[], warnings: string[] = [], sheet?: Buffer): SceneResult => ({
+      const rejected = (errors: string[], warnings: string[] = [], sheets: SceneSheet[] = []): SceneResult => ({
         status: 'rejected',
         errors,
         warnings,
         attemptsLeft: attemptsLeft(shot.id),
         earlierKept,
-        ...(sheet ? { sheet } : {}),
+        sheets,
       });
       const workDir = await mkdtemp(join(tmpdir(), 'b4m-scene-'));
       try {
         const folder = await project();
         if (!folder) return rejected(['no project folder is linked.']);
-        const size = frameSize(aspectRatio);
-        const authored: AuthoredShot = {
+        const authored = {
           scene,
           sharedCss: sharedCss ?? stored.sharedCss,
           assets: await copyAssets(folder, assets, join(workDir, 'files')),
-          size,
           durationSeconds: durationOf(shot) / 1000,
         };
-        const { errors, warnings, frames } = await runner.review(authored, workDir, signal);
-        const sheet = await drawSheet(frames, size.width / size.height, workDir, signal);
-        signal.throwIfAborted();
-        if (errors.length) return rejected(errors, warnings, sheet);
+        const reviews: { aspectRatio: string; review: SceneReview }[] = [];
+        const sheets: SceneSheet[] = [];
+        // One at a time: each check runs a browser of its own.
+        for (const aspectRatio of aspectRatios) {
+          onRatio?.(aspectRatio);
+          const shape = shapeOf(aspectRatio, captions, shot);
+          try {
+            const review = await runner.review({ ...authored, ...shape }, workDir, signal);
+            reviews.push({ aspectRatio, review });
+            sheets.push(...(await drawSheet(review, shape, aspectRatios.length > 1, workDir, signal)));
+          } catch (error) {
+            if (signal.aborted) throw error;
+            reviews.push({ aspectRatio, review: { errors: [errorText(error)], warnings: [], frames: [] } });
+          }
+          signal.throwIfAborted();
+        }
+        const errors = byRatio(reviews, 'errors', MAX_ERRORS);
+        const warnings = byRatio(reviews, 'warnings', MAX_WARNINGS);
+        if (errors.length) return rejected(errors, warnings, sheets);
         await save(key, {
           html: scene.html,
           css: scene.css,
           script: scene.script,
           sharedCss: authored.sharedCss,
           assets: assets.map(({ path, name }) => ({ path, name })),
-          aspectRatio,
+          aspectRatios: [...aspectRatios],
+          captions,
           durationMs: durationOf(shot),
         });
         return {
@@ -277,7 +343,7 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
           warnings,
           attemptsLeft: attemptsLeft(shot.id),
           earlierKept: false,
-          ...(sheet ? { sheet } : {}),
+          sheets,
         };
       } catch (error) {
         if (signal.aborted) throw error;
@@ -287,8 +353,9 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
       }
     },
 
-    async has(shot, aspectRatio) {
-      return !misfit(parseScenes(await store.read()).scenes[sceneKey(shot)], shot, aspectRatio);
+    async has(shot, aspectRatios) {
+      const saved = parseScenes(await store.read()).scenes[sceneKey(shot)];
+      return aspectRatios.some(ratio => !misfit(saved, shot, ratio));
     },
 
     async prepare(shot, aspectRatio, workDir) {
@@ -302,7 +369,7 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
           scene: { html: saved.html, css: saved.css, script: saved.script },
           sharedCss: saved.sharedCss,
           assets: await copyAssets(folder, saved.assets, join(workDir, 'scene-files')),
-          size: frameSize(aspectRatio),
+          ...shapeOf(aspectRatio, saved.captions ?? true, shot),
           durationSeconds: saved.durationMs / 1000,
         };
         const at = Number((authored.durationSeconds * KEY_FRAME_FRACTION).toFixed(2));

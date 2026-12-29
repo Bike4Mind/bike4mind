@@ -1,9 +1,10 @@
-import type { IpcMain } from 'electron';
+import type { IpcMain, WebContents } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
 import {
   productionAssetRefSchema,
   productionCreateSchema,
   productionFileRefSchema,
+  productionLocalExportRefSchema,
   productionRefSchema,
   productionRenameSchema,
   productionRenderRequestSchema,
@@ -36,7 +37,7 @@ import type {
   ProductionsResult,
 } from '@shared/productions';
 import { ProductionsClient } from './ProductionsClient';
-import { ProductionsService, toDetail } from './ProductionsService';
+import { ProductionsService, type ProductionsDeps } from './ProductionsService';
 import { captureProjectPage } from './projectCapture';
 import { importProject, projectScanFor } from './projectImport';
 import { getProjectRefs } from './projectRefs';
@@ -80,6 +81,9 @@ export function registerProductions(deps: {
   warn?: (message: string) => void;
   auth: AuthService;
   reveal?: (path: string) => void;
+  localExports?: ProductionsDeps['localExports'];
+  /** Where to save a copy of an export, or null when the user cancelled. */
+  pickExportPath?: (sender: WebContents, fileName: string) => Promise<string | null>;
 }): ProductionsService {
   const { sessions, auth, ipc } = deps;
   const service = new ProductionsService({
@@ -92,6 +96,7 @@ export function registerProductions(deps: {
     productionMedia: deps.productionMedia,
     productionMediaScope: deps.productionMediaScope,
     warn: deps.warn,
+    localExports: deps.localExports,
     ...(deps.reveal ? { reveal: deps.reveal } : {}),
   });
   ipc.handle(IPC_CHANNELS.productionsList, (_event, raw: unknown) =>
@@ -120,6 +125,18 @@ export function registerProductions(deps: {
   );
   ipc.handle(IPC_CHANNELS.productionsReveal, (_event, raw: unknown) =>
     service.reveal(productionFileRefSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsCancelLocalExport, (_event, raw: unknown) =>
+    service.cancelLocalExport(productionLocalExportRefSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsRevealLocalExport, (_event, raw: unknown) =>
+    service.revealLocalExport(productionLocalExportRefSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsSaveLocalExport, (event, raw: unknown) =>
+    service.saveLocalExport(
+      productionLocalExportRefSchema.parse(raw),
+      async fileName => (await deps.pickExportPath?.(event.sender, fileName)) ?? null
+    )
   );
   ipc.handle(IPC_CHANNELS.productionsUpdateBrief, (_event, raw: unknown) =>
     service.updateBrief(productionBriefUpdateSchema.parse(raw))
@@ -226,7 +243,12 @@ export function registerProductions(deps: {
         service.forgetPoster(parsed.data.id);
         return {
           ok: true,
-          value: { screenFileIds: refs.screens, logoFileId: refs.logo, skipped, detail: toDetail(composition) },
+          value: {
+            screenFileIds: refs.screens,
+            logoFileId: refs.logo,
+            skipped,
+            detail: await service.describe(composition, scope),
+          },
         };
       } catch (error) {
         return failed(error);
