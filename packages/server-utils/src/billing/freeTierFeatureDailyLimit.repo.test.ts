@@ -20,7 +20,7 @@ const CHECKED: Record<string, string[]> = {
   'apps/client/pages/api/v1/image-edits.ts': ['image'],
   'apps/client/pages/api/v1/image-generations.ts': ['image'],
   'apps/client/pages/api/v1/voice/sessions/index.ts': ['chat'],
-  'apps/client/server/agents/authoring/generateAgentAvatar.ts': ['image'],
+  'apps/client/server/agents/authoring/generateAgentAvatar.ts': ['image', 'image'],
   'apps/client/server/chatCompletion/external/embedRoute.ts': ['chat'],
   'apps/client/server/chatCompletion/external/sseRoute.ts': ['chat'],
   'apps/client/server/chatCompletion/turns/sessionTurnCore.ts': ['chat'],

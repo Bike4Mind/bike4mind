@@ -6750,6 +6750,7 @@
             "type": "string",
             "enum": [
               "insufficient_credits",
+              "daily_free_limit_reached",
               "provider_not_configured",
               "provider_rejected",
               "end_user_id_not_allowed",
@@ -6790,6 +6791,7 @@
             "type": "string",
             "enum": [
               "insufficient_credits",
+              "daily_free_limit_reached",
               "provider_not_configured",
               "provider_rejected",
               "end_user_id_not_allowed",
@@ -6921,6 +6923,7 @@
             "type": "string",
             "enum": [
               "insufficient_credits",
+              "daily_free_limit_reached",
               "provider_not_configured",
               "provider_rejected",
               "end_user_id_not_allowed",
@@ -6992,6 +6995,7 @@
             "type": "string",
             "enum": [
               "insufficient_credits",
+              "daily_free_limit_reached",
               "provider_not_configured",
               "provider_rejected",
               "end_user_id_not_allowed",
@@ -7032,6 +7036,7 @@
             "type": "string",
             "enum": [
               "insufficient_credits",
+              "daily_free_limit_reached",
               "provider_not_configured",
               "provider_rejected",
               "end_user_id_not_allowed",
@@ -7072,6 +7077,7 @@
             "type": "string",
             "enum": [
               "insufficient_credits",
+              "daily_free_limit_reached",
               "provider_not_configured",
               "provider_rejected",
               "end_user_id_not_allowed",
@@ -7112,6 +7118,7 @@
             "type": "string",
             "enum": [
               "insufficient_credits",
+              "daily_free_limit_reached",
               "provider_not_configured",
               "provider_rejected",
               "end_user_id_not_allowed",
@@ -7152,6 +7159,7 @@
             "type": "string",
             "enum": [
               "insufficient_credits",
+              "daily_free_limit_reached",
               "provider_not_configured",
               "provider_rejected",
               "end_user_id_not_allowed",
@@ -63148,17 +63156,16 @@
             }
           },
           "429": {
-            "description": "The provider rate-limited the request.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/synthesizeSpeechResponse429"
-                }
-              }
-            },
+            "description": "The API key or provider rate-limited the request, or the free account reached its overall or text-to-speech daily limit (`errorCode: \"daily_free_limit_reached\"`).",
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
                 "schema": {
                   "type": "string"
                 }
@@ -63197,6 +63204,13 @@
                 "description": "Unix epoch (seconds) when the day window resets.",
                 "schema": {
                   "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/synthesizeSpeechResponse429"
                 }
               }
             }
@@ -64020,7 +64034,7 @@
             }
           },
           "429": {
-            "description": "The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. `Retry-After` says when to try again; reserved credits are refunded.",
+            "description": "The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. Provider refusals refund reserved credits. A free account at its overall or music daily limit receives `errorCode: \"daily_free_limit_reached\"` before credits are reserved.",
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
@@ -64897,7 +64911,7 @@
             }
           },
           "429": {
-            "description": "The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. `Retry-After` says when to try again; reserved credits are refunded.",
+            "description": "The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. Provider refusals refund reserved credits. A free account at its overall or sound effect daily limit receives `errorCode: \"daily_free_limit_reached\"` before credits are reserved.",
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
@@ -69993,19 +70007,25 @@
             }
           },
           "429": {
-            "description": "Per-user rate limit exceeded.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
+            "description": "Per-user rate limit exceeded, or the free account reached its chat daily limit (`errorCode: \"daily_free_limit_reached\"`). The question stays open for another reply.",
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
                 "schema": {
                   "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -136446,7 +136466,7 @@
             }
           },
           "429": {
-            "description": "Per-user rate limit exceeded, or the account used up its tokens-per-minute or concurrent-request allowance (`errorCode: \"token_rate_limit_exceeded\"`, with a `Retry-After` for when the window drains, or `\"concurrency_limit_exceeded\"`).",
+            "description": "Per-user rate limit exceeded, or the account used up its tokens-per-minute or concurrent-request allowance (`errorCode: \"token_rate_limit_exceeded\"`, with a `Retry-After` for when the window drains, or `\"concurrency_limit_exceeded\"`). A free account at its overall or image daily limit receives `errorCode: \"daily_free_limit_reached\"`.",
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",

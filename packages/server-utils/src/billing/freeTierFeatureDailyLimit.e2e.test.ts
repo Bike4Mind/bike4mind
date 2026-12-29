@@ -128,6 +128,33 @@ describe('checkFreeTierFeatureDailyLimit', () => {
     });
   });
 
+  it('reads the new UTC window if the store read crosses midnight', async () => {
+    const previousDay = '2026-12-01';
+    const currentDay = '2026-12-02';
+    store({ chat: { dailyLimit: 30 } });
+    await spend('chat', 30, { createdAt: new Date(`${previousDay}T23:30:00Z`) });
+
+    const readSpend = usageEventRepository.findDailySpendByUserForFeatures.bind(usageEventRepository);
+    vi.spyOn(usageEventRepository, 'findDailySpendByUserForFeatures').mockImplementationOnce(async (...args) => {
+      const oldSpend = await readSpend(...args);
+      vi.setSystemTime(new Date(`${currentDay}T00:00:02Z`));
+      return oldSpend;
+    });
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(`${previousDay}T23:59:59Z`));
+    try {
+      await expect(check()).resolves.toBeUndefined();
+      await spend('chat', 30, { createdAt: new Date(`${currentDay}T00:00:01Z`) });
+      await expect(check()).rejects.toMatchObject({
+        statusCode: 429,
+        additionalInfo: { retryAfter: 24 * 60 * 60 - 2 },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ['tts', 'speech', 'text_to_speech'],
     ['soundEffects', 'sound_effect', 'sound_effects'],

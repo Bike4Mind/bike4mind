@@ -6575,6 +6575,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6593,6 +6594,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6653,6 +6655,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6680,6 +6683,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6698,6 +6702,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6716,6 +6721,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6734,6 +6740,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6752,6 +6759,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -26175,11 +26183,13 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description The provider rate-limited the request. */
+      /** @description The API key or provider rate-limited the request, or the free account reached its overall or text-to-speech daily limit (`errorCode: "daily_free_limit_reached"`). */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -26525,7 +26535,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. `Retry-After` says when to try again; reserved credits are refunded. */
+      /** @description The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. Provider refusals refund reserved credits. A free account at its overall or music daily limit receives `errorCode: "daily_free_limit_reached"` before credits are reserved. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -26882,7 +26892,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. `Retry-After` says when to try again; reserved credits are refunded. */
+      /** @description The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. Provider refusals refund reserved credits. A free account at its overall or sound effect daily limit receives `errorCode: "daily_free_limit_reached"` before credits are reserved. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -29517,11 +29527,13 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. */
+      /** @description Per-user rate limit exceeded, or the free account reached its chat daily limit (`errorCode: "daily_free_limit_reached"`). The question stays open for another reply. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -57716,7 +57728,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded, or the account used up its tokens-per-minute or concurrent-request allowance (`errorCode: "token_rate_limit_exceeded"`, with a `Retry-After` for when the window drains, or `"concurrency_limit_exceeded"`). */
+      /** @description Per-user rate limit exceeded, or the account used up its tokens-per-minute or concurrent-request allowance (`errorCode: "token_rate_limit_exceeded"`, with a `Retry-After` for when the window drains, or `"concurrency_limit_exceeded"`). A free account at its overall or image daily limit receives `errorCode: "daily_free_limit_reached"`. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

@@ -33,7 +33,8 @@ export const BATCH_TRANSFORMS_LABEL = 'batch transforms';
 
 /**
  * The usage events that count toward each feature. The rest (tool, operations, embedding, transcription,
- * decision, voice) count toward none. Voice v2 turns are recorded, and so counted, as chat.
+ * decision, voice) count toward none. Voice v2 turns are recorded as chat. Billed text helpers such as
+ * prompt optimization and auto-naming are recorded as completion_api and also count toward chat.
  * `jobs` (by kind) and `holds` (by label) count at their reserved credits until they settle. Any other work,
  * chat turns and agent runs included, counts once its usage is recorded.
  */
@@ -92,22 +93,33 @@ export async function checkFreeTierFeatureDailyLimit({
     const loaded = typeof user === 'string' ? await userRepository.findById(user) : user;
     if (!loaded || !(await isFreeTierCapUser(loaded, req, { strict: true }))) return;
 
-    const now = new Date();
-    const startOfDay = utcMidnight(now);
     const { label, usage, jobs, holds } = COUNTED_USAGE[feature];
-    let spent = await usageEventRepository.findDailySpendByUserForFeatures(
-      loaded.id,
-      startOfDay,
-      usage,
-      excludeLaneSpend ? { cheapLane: 'exclude' } : undefined
-    );
-    // Read after the usage events: work that settles in between is missed once, never counted twice.
-    if (spent < limit && jobs) {
-      spent += await generationJobRepository.sumUnsettledCreditsForUser(loaded.id, jobs, startOfDay);
+    const readSpend = async (now: Date) => {
+      const startOfDay = utcMidnight(now);
+      let spent = await usageEventRepository.findDailySpendByUserForFeatures(
+        loaded.id,
+        startOfDay,
+        usage,
+        excludeLaneSpend ? { cheapLane: 'exclude' } : undefined
+      );
+      // Read after the usage events: work that settles in between is missed once, never counted twice.
+      if (spent < limit && jobs) {
+        spent += await generationJobRepository.sumUnsettledCreditsForUser(loaded.id, jobs, startOfDay);
+      }
+      if (spent < limit && holds) {
+        spent += await pendingCreditHoldRepository.sumOutstandingForUser(loaded.id, holds, startOfDay, now);
+      }
+      return { spent, resetAt: startOfDay.getTime() + DAY_MS };
+    };
+
+    let window = await readSpend(new Date());
+    let checkedAt = Date.now();
+    // A read can finish after midnight. Use the new window for the decision and Retry-After.
+    if (checkedAt >= window.resetAt) {
+      window = await readSpend(new Date(checkedAt));
+      checkedAt = Date.now();
     }
-    if (spent < limit && holds) {
-      spent += await pendingCreditHoldRepository.sumOutstandingForUser(loaded.id, holds, startOfDay, now);
-    }
+    const { spent, resetAt } = window;
     if (spent < limit) return;
 
     await recordUserLimitEvent({
@@ -118,7 +130,7 @@ export async function checkFreeTierFeatureDailyLimit({
     logger.info('[freeTierFeatureDailyLimit] daily limit reached', { userId: loaded.id, feature, spent, limit });
     throw new TooManyRequestsError(`Daily free-tier ${label} limit reached. It resets at 00:00 UTC.`, {
       errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
-      retryAfter: Math.ceil((startOfDay.getTime() + DAY_MS - now.getTime()) / 1000),
+      retryAfter: Math.ceil((resetAt - checkedAt) / 1000),
     });
   } catch (error) {
     if (error instanceof TooManyRequestsError) throw error;
