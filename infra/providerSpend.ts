@@ -209,7 +209,7 @@ if (isMonitoredStage) {
     }
 
     // Two failed hourly runs in a row: one slow provider read that outlasts the poller's retries is
-    // not an outage. okActions posts the Resolved line once a run succeeds again.
+    // not an outage. The relay posts no Resolved line for it: it is below page level.
     new aws.cloudwatch.MetricAlarm('providerUsagePollErrors', {
       name: `${prefix}-provider-usage-poll-errors`,
       alarmDescription:

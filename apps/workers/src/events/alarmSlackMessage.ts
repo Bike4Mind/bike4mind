@@ -6,8 +6,8 @@
  * colour-barred attachment (red page / amber warn / blue info on production, grey on any other
  * stage, green when resolved). Mentions only ever apply to production alarms, at page level
  * unless the setting widens them to warn (see parseMentionSetting). Stages other than production
- * post page-level alarms only; their warnings are dropped. A resolved line is posted only for an
- * alarm that was in ALARM; a new alarm settling from INSUFFICIENT_DATA to OK is not news.
+ * post page-level alarms only; their warnings are dropped. A resolved line is posted only for a
+ * page-level alarm that was in ALARM; a new alarm settling from INSUFFICIENT_DATA to OK is not news.
  *
  * Every catalog entry carries a category, shown in the footer. Cost alarms can route to their own
  * channel through SLACK_COST_ALARMS_WEBHOOK_URL (see resolveAlarmWebhookUrl). The ledger spend
@@ -82,6 +82,8 @@ export interface FormatOptions {
   mention?: string;
   /** Escaped mrkdwn sections placed between "why it matters" and "what to do". */
   details?: string[];
+  /** The spend event already paged, regardless of the signal that cleared last. */
+  spendEventRecoveredAt?: Date;
 }
 
 export interface SlackAttachment {
@@ -547,7 +549,7 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     category: 'jobs',
     unit: 'failed runs',
     meaning:
-      'The hourly job that reads Anthropic and OpenAI usage reports failed on 2 runs in a row, after retrying each read, so the provider-side spend alarms are blind until it recovers. A Resolved line follows once a run succeeds.',
+      'The hourly job that reads Anthropic and OpenAI usage reports failed on 2 runs in a row, after retrying each read, so the provider-side spend alarms are blind until it recovers.',
     action:
       'Check the poller Lambda log for the error and the "provider request" lines, which give each retry and its reason. A 401 or 403 means a missing or rotated admin key; repeated timeouts mean the provider usage API is slow.',
   },
@@ -1178,29 +1180,40 @@ export function resolvedMessage(params: {
 }
 
 /**
- * Returns null for INSUFFICIENT_DATA, and for an OK that does not follow an ALARM: a freshly
- * created alarm goes INSUFFICIENT_DATA to OK once it has data, which is not a recovery.
+ * Whether this stage acts on the state change at all, posted or not. False for INSUFFICIENT_DATA, and
+ * for an OK that does not follow an ALARM: a freshly created alarm goes INSUFFICIENT_DATA to OK once it
+ * has data, which is not a recovery.
+ */
+export function isRelayedStateChange(alarm: CloudWatchAlarmPayload, stage: string): boolean {
+  if (alarm.NewStateValue !== 'ALARM' && alarm.NewStateValue !== 'OK') return false;
+  if (alarm.NewStateValue === 'OK' && alarm.OldStateValue !== 'ALARM') return false;
+  // Other stages run the production ceilings against QA traffic, so only their pages are worth a post.
+  return isProductionStage(stage) || resolveEntry(alarm, stage).level === 'page';
+}
+
+/**
+ * Returns null for a state change this stage does not relay, and for a recovery below page level. A
+ * caller that keeps state for an alarm must gate on isRelayedStateChange, or that state stays open.
  */
 export function formatAlarmSlackMessage(
   alarm: CloudWatchAlarmPayload,
   stage: string,
   options: FormatOptions = {}
 ): SlackAlarmMessage | null {
-  if (alarm.NewStateValue !== 'ALARM' && alarm.NewStateValue !== 'OK') return null;
-  if (alarm.NewStateValue === 'OK' && alarm.OldStateValue !== 'ALARM') return null;
+  if (!isRelayedStateChange(alarm, stage)) return null;
 
   const { entry, title, level, category } = resolveEntry(alarm, stage);
-  // Other stages run the production ceilings against QA traffic, so only their pages are worth a post.
-  if (!isProductionStage(stage) && level !== 'page') return null;
   const when = parseStateChangeTime(alarm.StateChangeTime);
   const url = consoleUrl(alarm);
   const link = url ? `<${url}|Open in CloudWatch>` : undefined;
 
   if (alarm.NewStateValue === 'OK') {
+    const spendEventRecoveredAt = entry?.detail === 'young-account-spend' ? options.spendEventRecoveredAt : undefined;
+    if (level !== 'page' && !spendEventRecoveredAt) return null;
     return resolvedMessage({
       stage,
-      title,
-      when,
+      title: spendEventRecoveredAt ? NEW_ACCOUNT_SPEND_TITLES.page : title,
+      when: spendEventRecoveredAt ?? when,
       context: [`category ${category}`, escapeMrkdwn(alarm.AlarmName), link],
     });
   }

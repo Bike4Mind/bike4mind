@@ -19,6 +19,7 @@ import {
   parseMentionSetting,
   postAlarmToSlack,
   resolveAlarmWebhookUrl,
+  resolvedMessage,
   type SlackAlarmMessage,
 } from './alarmSlackMessage';
 import type { CloudWatchAlarmPayload } from './cloudwatchAlarmTypes';
@@ -375,23 +376,31 @@ describe('formatAlarmSlackMessage on production', () => {
   });
 
   it('escapes markup characters in the resolved fallback text', () => {
-    const message = formatAlarmSlackMessage(
-      { ...sample, AlarmName: 'x-a<b&c-alarm', NewStateValue: 'OK', OldStateValue: 'ALARM' },
-      'production'
-    );
-    expect(message?.text).toContain('a&lt;b&amp;c');
+    const message = resolvedMessage({ stage: 'production', title: 'a<b&c alarm', context: [] });
+    expect(message.text).toContain('a&lt;b&amp;c');
   });
 
   it('renders OK as a quiet green resolved message with no header', () => {
-    const message = formatAlarmSlackMessage({ ...sample, NewStateValue: 'OK', OldStateValue: 'ALARM' }, 'production');
-    expect(message?.text).toBe(':white_check_mark: Resolved: Sign-in code emails above the hourly ceiling');
+    const message = formatAlarmSlackMessage({ ...burst, NewStateValue: 'OK', OldStateValue: 'ALARM' }, 'production');
+    expect(message?.text).toBe(':white_check_mark: Resolved: Sign-in code emails spiking');
     expect(topBlocks(message)).toEqual([]);
     expect(attachment(message).color).toBe('#2EB67D');
     expect(bodyOf(message)[0].text?.text).toBe(
-      ':white_check_mark: *Resolved: Sign-in code emails above the hourly ceiling*\nproduction  |  back to normal at 05:00 UTC'
+      ':white_check_mark: *Resolved: Sign-in code emails spiking*\nproduction  |  back to normal at 12:39 UTC'
     );
-    expect(contextOf(message)).toContain('bike4mind-production-signup-code-send-rate  |  <https://us-east-2.console');
+    expect(contextOf(message)).toContain('bike4mind-production-signup-code-send-burst  |  <https://us-east-2.console');
   });
+
+  it.each(['signup-code-send-rate', 'provider-usage-poll-errors', 'something-new'])(
+    'returns null for the recovery of %s, which is below page level',
+    suffix => {
+      const alarm = { ...sample, AlarmName: `bike4mind-production-${suffix}` };
+      expect(formatAlarmSlackMessage(alarm, 'production')).not.toBeNull();
+      expect(
+        formatAlarmSlackMessage({ ...alarm, NewStateValue: 'OK', OldStateValue: 'ALARM' }, 'production')
+      ).toBeNull();
+    }
+  );
 
   it('returns null for INSUFFICIENT_DATA', () => {
     expect(formatAlarmSlackMessage({ ...sample, NewStateValue: 'INSUFFICIENT_DATA' }, 'production')).toBeNull();
@@ -401,11 +410,11 @@ describe('formatAlarmSlackMessage on production', () => {
     // A new alarm settles INSUFFICIENT_DATA -> OK as soon as it has data; a deploy that creates
     // many alarms would otherwise flood the channel with resolutions of nothing.
     expect(
-      formatAlarmSlackMessage({ ...sample, NewStateValue: 'OK', OldStateValue: 'INSUFFICIENT_DATA' }, 'production')
+      formatAlarmSlackMessage({ ...burst, NewStateValue: 'OK', OldStateValue: 'INSUFFICIENT_DATA' }, 'production')
     ).toBeNull();
-    expect(formatAlarmSlackMessage({ ...sample, NewStateValue: 'OK', OldStateValue: 'OK' }, 'production')).toBeNull();
+    expect(formatAlarmSlackMessage({ ...burst, NewStateValue: 'OK', OldStateValue: 'OK' }, 'production')).toBeNull();
     expect(
-      formatAlarmSlackMessage({ ...sample, NewStateValue: 'OK', OldStateValue: 'ALARM' }, 'production')
+      formatAlarmSlackMessage({ ...burst, NewStateValue: 'OK', OldStateValue: 'ALARM' }, 'production')
     ).not.toBeNull();
   });
 
@@ -711,19 +720,6 @@ describe('provider spend alarms', () => {
       'production'
     );
     expect(sectionText(jobs, 'Whose it is')).toBeUndefined();
-  });
-
-  it('posts a Resolved line when the provider usage poller recovers', () => {
-    const recovered = formatAlarmSlackMessage(
-      {
-        ...sample,
-        AlarmName: 'bike4mind-production-provider-usage-poll-errors',
-        NewStateValue: 'OK',
-        OldStateValue: 'ALARM',
-      },
-      'production'
-    );
-    expect(recovered?.text).toBe(':white_check_mark: Resolved: The provider usage poller is failing');
   });
 
   it('does not read an hourly sum as an hour-long breach', () => {
