@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
-import type { IDataLakeDocument } from '@bike4mind/common';
+import { PAID_PLAN_ENTITLEMENT_KEY, type IDataLakeDocument } from '@bike4mind/common';
 
 const h = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>,
   models: [] as Array<Record<string, unknown>>,
-  entitlements: [] as string[],
+  entitlements: {} as Record<string, string[]>,
   effectiveKeys: vi.fn(async (_userId: string | null, _adapters: unknown) => ({})),
 }));
 
@@ -26,7 +26,9 @@ vi.mock('@bike4mind/utils/settings', async importOriginal => ({
   getSettingsValue: (name: string, settings: Record<string, unknown>) => settings[name],
 }));
 vi.mock('@bike4mind/server-utils/billing/userLimitEvents', () => ({ recordPaidPlanRefusal: vi.fn() }));
-vi.mock('@bike4mind/server-utils/entitlements/index', () => ({ getUserEntitlements: async () => h.entitlements }));
+vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
+  getUserEntitlements: async (user: { id: string }) => h.entitlements[user.id] ?? [],
+}));
 vi.mock('@bike4mind/server-utils/billing/reserveRequestCredits', () => ({ resolveRequestBillingOrgId: () => null }));
 vi.mock('@bike4mind/services', () => ({
   dataLakeService: { isPlatformLake: (lake: { ownerKind?: string }) => lake.ownerKind === 'platform' },
@@ -53,7 +55,7 @@ const refusal = (model: string, req = keyReq) =>
 describe('assertJudgeModelAllowed', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    h.entitlements = [];
+    h.entitlements = {};
     h.models = [
       { id: LISTED, type: 'text' },
       { id: UNLISTED, type: 'text' },
@@ -94,6 +96,13 @@ describe('assertJudgeModelAllowed', () => {
   it('gives the block reason for a text model added to the list', async () => {
     h.settings.freeTierApiBlockedModels = ['claude-sonnet-*'];
     expect(await refusal(UNLISTED)).toMatchObject({ reason: 'api_key_model_requires_subscription' });
+  });
+
+  it("follows the caller's plan, not the lake owner's", async () => {
+    h.entitlements = { 'owner-1': [PAID_PLAN_ENTITLEMENT_KEY] };
+    expect(await refusal(BLOCKED)).toMatchObject({ reason: 'api_key_model_requires_subscription' });
+    h.entitlements = { u1: [PAID_PLAN_ENTITLEMENT_KEY] };
+    expect(await refusal(BLOCKED)).toBeNull();
   });
 
   it('leaves a disabled model to the run, which falls back to the default', async () => {

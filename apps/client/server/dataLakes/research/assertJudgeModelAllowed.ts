@@ -13,6 +13,7 @@ import { getSettingsByNames } from '@bike4mind/utils/settings';
  * Applies the model rules for API key calls to the relevance judge a caller picks. Checked when a config is
  * written as well as when a run starts, because a scheduled run has no caller to check. No model means the
  * platform default, and a session picks from a list that is already filtered.
+ * The plan checked is the caller's, not the lake owner's, although the owner pays for the run.
  */
 export async function assertJudgeModelAllowed(
   req: Request,
