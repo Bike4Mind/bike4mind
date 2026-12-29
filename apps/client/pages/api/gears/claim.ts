@@ -47,11 +47,12 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       const { status, body } = await claimGearPromotion(String(userId), key, promotion);
       const credits = typeof body.creditsAwarded === 'number' ? body.creditsAwarded : undefined;
       // A repeat of a queued claim also answers `queued`; it sends the same eventId, so it counts once.
-      if (credits !== undefined || body.queued === true) {
+      // A refused bonus still settles the gear's own reward, at 0 credits when the balance is at its cap.
+      if (credits !== undefined || body.queued === true || body.promotionRefused) {
         await emitGearCompleted(req, {
           key,
           kind,
-          credits,
+          credits: body.queued === true ? credits : (credits ?? 0),
           queued: body.queued === true,
           // The bonus was refused and the gear's own reward paid alone.
           ...(!body.promotionRefused && { promotion }),

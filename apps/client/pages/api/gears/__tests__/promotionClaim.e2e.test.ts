@@ -254,6 +254,7 @@ describe('POST /api/gears/claim with a promotion', () => {
       granted: { credits: 0, claims: 0 },
     });
     expect(await GearPromotionEarning.countDocuments({ userId: user.id })).toBe(0);
+    expect(completions()).toEqual([{ key: 'voice', kind: 'skill', credits: 0, queued: false }]);
 
     // Room again (spent below the cap): the same bonus pays in full.
     await User.updateOne({ _id: user.id }, { $set: { currentCredits: USER_CREDIT_BALANCE_CAP - 1_000 } });
@@ -602,6 +603,7 @@ describe('POST /api/gears/claim with a promotion', () => {
     });
     expect(await balanceOf(user.id)).toBe(0);
     expect(await granted()).toBe(250);
+    expect(completions()).toEqual([{ key: 'voice', kind: 'skill', queued: true, promotion: 'voice-dec18' }]);
     expect(await claim(user.id)).toEqual({
       status: 202,
       body: { key: 'voice', promotion: 'voice-dec18', queued: true, promotionState: 'queued' },
