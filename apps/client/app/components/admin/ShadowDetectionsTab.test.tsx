@@ -1076,9 +1076,7 @@ describe('ShadowDetectionsTab', () => {
       emptyState(active([]));
       expect(screen.getByText('All caught up')).toBeTruthy();
       expect(
-        screen.getByText(
-          'Every detection has a verdict, and no confirmed abuser is still active. New cases appear here on their own.'
-        )
+        screen.getByText('Every detection has a verdict, and no accounts are waiting to be suspended.')
       ).toBeTruthy();
       fireEvent.click(screen.getByTestId('shadow-detection-past-verdicts-btn'));
       await waitFor(() => expect(m.navigate).toHaveBeenCalled());
@@ -1095,6 +1093,20 @@ describe('ShadowDetectionsTab', () => {
       emptyState(active(userIds));
       expect(screen.getByText('No cases left to review')).toBeTruthy();
       expect(screen.getByText(text)).toBeTruthy();
+    });
+
+    it('does not suggest suspending to an admin who cannot', () => {
+      m.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
+      emptyState(active([NAMED]));
+      expect(screen.getByText('Every detection has a verdict, but 1 confirmed account is still active.')).toBeTruthy();
+    });
+
+    it('can be refreshed', () => {
+      const query = queryResult(list({ data: [], summary: [] }));
+      m.useShadowDetections.mockReturnValue(query);
+      renderTab();
+      fireEvent.click(screen.getByTestId('shadow-detection-refresh-btn'));
+      expect(query.refetch).toHaveBeenCalledTimes(1);
     });
 
     it.each([
@@ -4176,6 +4188,29 @@ describe('detection cases', () => {
       expect(shown().slice(0, 2)).toEqual(ids(oldCore, spendingAbuse));
       pick('newest');
       expect(shown().slice(-2)).toEqual(ids(spendingAbuse, oldCore));
+    });
+
+    it('ranks a case by its most urgent detection when another has no suggestion', () => {
+      const briefs = [
+        { detectionId: legitimate.id, brief: briefFor('likely_legitimate', 'Fine') },
+        { detectionId: CORE, brief: briefFor('likely_legitimate', 'Fine') },
+      ];
+      show(urgentList({ data: [legitimate, oldCore, oldSync], briefs, spendingNow: [] }));
+      expect(shown()).toEqual(ids(oldCore, legitimate));
+    });
+
+    it('puts the account with the most urgent detection first when grouped by account', () => {
+      const [calm, urgent] = ['7a'.repeat(12), '7b'.repeat(12)];
+      const calmRows = [one('d1', '1', 23), one('d2', '1', 22)].map(row => ({ ...row, userIds: [calm] }));
+      const urgentRows = [one('d3', '2', 5), one('d4', '2', 4)].map(row => ({ ...row, userIds: [urgent] }));
+      const briefs = [
+        ...calmRows.map(row => ({ detectionId: row.id, brief: briefFor('needs_review', 'Doubt') })),
+        { detectionId: urgentRows[0].id, brief: briefFor('needs_review', 'Doubt') },
+        { detectionId: urgentRows[1].id, brief: briefFor('likely_abuse', 'Abuse') },
+      ];
+      show(urgentList({ data: [...calmRows, ...urgentRows], briefs, spendingNow: [] }));
+      fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
+      expect(shown()).toEqual(ids(urgentRows[1], urgentRows[0], ...calmRows));
     });
 
     it('orders single detections the same way when nothing is grouped', () => {
