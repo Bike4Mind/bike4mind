@@ -909,6 +909,7 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/explore` | GET | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 | `/api/explore/audience` | POST | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
+| `/api/explore/my-pages` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 | `/api/explore/public` | GET | handler | - | - | no | - | 1: `hooks/data/explore.ts` |
 | `/api/explore/public-event` | POST | handler | - | - | no | - | 1: `utils/explorePublicBeacon.ts` |
 
