@@ -74,6 +74,16 @@
         "default": "./dist/resolveDeprecatedModel.cjs"
       }
     },
+    "./pdfTokenEstimate": {
+      "import": {
+        "types": "./dist/bedrockBackend/pdfTokenEstimate.d.mts",
+        "default": "./dist/bedrockBackend/pdfTokenEstimate.mjs"
+      },
+      "require": {
+        "types": "./dist/bedrockBackend/pdfTokenEstimate.d.cts",
+        "default": "./dist/bedrockBackend/pdfTokenEstimate.cjs"
+      }
+    },
     "./PipelineTimer": {
       "import": {
         "types": "./dist/PipelineTimer.d.mts",

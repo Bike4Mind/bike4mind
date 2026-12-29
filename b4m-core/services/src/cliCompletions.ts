@@ -136,7 +136,12 @@ import {
   roundCreditRange,
   type RoundBudget,
 } from './completionCreditBudget';
-export { IMAGE_INPUT_TOKEN_ESTIMATE, estimateInputTokens, estimateToolTokens } from './completionCreditBudget';
+export {
+  IMAGE_INPUT_TOKEN_ESTIMATE,
+  PDF_PAGE_HOLD_TOKEN_ESTIMATE,
+  estimateInputTokens,
+  estimateToolTokens,
+} from './completionCreditBudget';
 import { fallbackThinkingVisibility } from './thinkingVisibility';
 
 /**
