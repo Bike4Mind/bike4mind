@@ -48,6 +48,7 @@ import { initialMainWindowPlacement, MainWindowStateStore, trackMainWindowState 
 import { registerSkins } from './mods';
 import { trustRendererWindow } from './ipcGate';
 import { registerInstalledApps } from './apps';
+import { listenForAppLinks } from './apps/deepLink';
 import { registerPrivilegedSchemes } from './privilegedSchemes';
 import { registerRendererErrorLog } from './rendererErrors';
 import { claimSingleInstance } from './singleInstance';
@@ -197,8 +198,12 @@ function sessionScopeKeyOf(state: Parameters<typeof sessionScopeFor>[0]): string
   return scope ? sessionScopeKey(scope) : null;
 }
 
+// At import, not after ready: a link that launched the app can arrive before it.
+const openAppLinks = listenForAppLinks(app);
+
 void app.whenReady().then(async () => {
   let quitState: 'idle' | 'confirming' | 'cleaning-up' | 'ready' = 'idle';
+  const canOpenAppWindow = () => quitState === 'idle';
   // First, before anything that touches the profile. After ready rather than at import: taken
   // before ready while a previous instance is still quitting, the lock can leave macOS never
   // finishing this launch, so the app sits in the dock with no window. Here it waits for the old
@@ -229,9 +234,13 @@ void app.whenReady().then(async () => {
   const auth = registerAuth();
   registerSessionHandoff(auth, app.getPath('userData'));
   // Not awaited: its IPC waits for start-up itself, and no app window opens until asked for.
-  void registerInstalledApps({ auth, userData: app.getPath('userData'), onAuthStateChanged }).catch((error: unknown) =>
-    console.error('Installed apps failed to start', error)
-  );
+  const installedApps = registerInstalledApps({
+    auth,
+    userData: app.getPath('userData'),
+    onAuthStateChanged,
+    canOpenWindow: canOpenAppWindow,
+  });
+  void installedApps.catch((error: unknown) => console.error('Installed apps failed to start', error));
   const attention = registerAttention({
     openWindow: createWindow,
     notifyScopePath: join(app.getPath('userData'), 'attention-preferences.json'),
@@ -427,6 +436,9 @@ void app.whenReady().then(async () => {
   const updates = registerUpdates({
     busy: busyReport,
     prepareQuit,
+    installFailed: () => {
+      if (quitState === 'ready') quitState = 'idle';
+    },
   });
 
   const requestQuit = async () => {
@@ -562,6 +574,23 @@ void app.whenReady().then(async () => {
     )
   );
   void authReady.catch((error: unknown) => console.error('Auth restore failed at startup', error));
+  // Held until the session is restored, or a link that launched the app would be refused as signed out.
+  void authReady
+    .catch(() => undefined)
+    .then(() => installedApps)
+    .then(runtime =>
+      openAppLinks(appId => {
+        if (!canOpenAppWindow()) return;
+        void runtime
+          .open(appId)
+          .then(result => {
+            if (result.status === 'refused') console.warn(`INSTALLED APPS: link refused: ${result.refusal.reason}`);
+          })
+          .catch((error: unknown) => console.error('INSTALLED APPS: could not open a linked app', error));
+      })
+    )
+    // Already logged where installedApps was created.
+    .catch(() => undefined);
   // The evaluator script waits on this process, so an opted-in run must end it whatever the outcome.
   void Promise.allSettled([evaluated]).then(([settled]) => {
     if (!liveEvaluation) return;

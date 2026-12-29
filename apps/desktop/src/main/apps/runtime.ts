@@ -52,6 +52,7 @@ export type InstalledAppRuntimeDeps<S extends AppSessionPort> = {
   /** The signed-in session's scope key, or null when signed out. */
   signedInScope(): string | null;
   isOnline(): boolean;
+  canOpenWindow(): boolean;
   workAreas(): WindowBounds[];
   /** Called after anything a list would show changes. */
   onChange(snapshot: InstalledAppsSnapshot): void;
@@ -325,6 +326,9 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
       await this.deps.partitions.cancel(slot);
       const session = await this.deps.sessions.sessionFor(slot);
       if (!this.scopeIsCurrent(scope, generation)) return { result: refused({ reason: 'signed_out' }) };
+      if (!this.deps.canOpenWindow()) {
+        return { result: refused({ reason: 'unavailable', detail: 'Desktop is quitting' }) };
+      }
       const shown = running && this.deps.windows.isOpen(appId) ? running.bundle : bundle;
       return { opening: this.showWindow(slot, session, current.record, shown) };
     });
