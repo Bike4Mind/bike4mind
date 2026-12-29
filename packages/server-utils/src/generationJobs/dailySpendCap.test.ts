@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DAILY_FREE_LIMIT_REACHED_ERROR_CODE, TooManyRequestsError } from '@bike4mind/common';
+import {
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+  TooManyRequestsError,
+  type GenerationJobCreateInput,
+} from '@bike4mind/common';
+import { generationJobRepository } from '@bike4mind/database';
 
 const { checkFreeTierDailySpendCap, checkFreeTierFeatureDailyLimit } = vi.hoisted(() => ({
   checkFreeTierDailySpendCap: vi.fn(),
@@ -92,6 +97,27 @@ describe('dailySpendCapFor', () => {
   it('refuses with the feature limit when the overall cap has room', async () => {
     checkFreeTierFeatureDailyLimit.mockRejectedValue(refusal('feature'));
     expect(await dailySpendCapFor('music')(payer)).toEqual({ message: 'feature', retryAfterSeconds: 60 });
+  });
+
+  it.each([
+    ['tts', getCreateSpeechJobDeps],
+    ['soundEffects', getCreateSoundEffectJobDeps],
+  ])('applies the %s quota with client attribution enabled', async (feature, getDeps) => {
+    const deps = getDeps(undefined, { client: 'desktop' });
+    await expect(deps.checkDailySpendCap?.(payer)).resolves.toBeUndefined();
+    expect(checkFreeTierFeatureDailyLimit).toHaveBeenCalledWith(expect.objectContaining({ user: 'u1', feature }));
+
+    // Only the origin fields are under test here. The repository stub stops the insert.
+    const stopped = new Error('stop before database insert');
+    const createJob = vi.spyOn(generationJobRepository, 'createJob').mockRejectedValueOnce(stopped);
+    try {
+      await expect(deps.repository.createJob({ requestedBy: payer.userId } as GenerationJobCreateInput)).rejects.toBe(
+        stopped
+      );
+      expect(createJob).toHaveBeenCalledExactlyOnceWith({ requestedBy: payer.userId, client: 'desktop' });
+    } finally {
+      createJob.mockRestore();
+    }
   });
 
   it.each([

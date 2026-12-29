@@ -55,9 +55,9 @@ const COUNTED_USAGE: Record<
  * feature's `dailyLimit` today. Same scope as that cap: enforced credits, personal billing, free rate tier,
  * and it fails open on a read error. It runs whether or not the model gate is on.
  *
- * The chat limit follows that cap's cheap-lane rule: a turn admitted to the lane is not held to it, and recorded lane
- * spend is left out of its count, so it is not a cap on all chat. The lane's own ceiling
- * (cheapLaneDailySpendCapCredits) bounds that spend. While the lane is off, all chat counts.
+ * The chat limit follows the overall cap's cheap-lane rules. Lane turns use cheapLaneDailySpendCapCredits.
+ * Frontier turns and checks without a model can exclude recorded lane spend while the lane is active.
+ * With Web Only on, API key and CLI turns count all chat spend. All turns count it while the lane is off.
  *
  * Spend is read before the call and recorded after it, so calls running at once can end the day over the limit.
  */

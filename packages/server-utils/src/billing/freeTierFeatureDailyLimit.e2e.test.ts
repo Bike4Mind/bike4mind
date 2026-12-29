@@ -316,6 +316,13 @@ describe('checkFreeTierFeatureDailyLimit', () => {
       await expect(check({ cheapLane: turnOf(LANE_MODEL, false) })).rejects.toMatchObject({ statusCode: 429 });
     });
 
+    it('counts prior lane spend for a non-web turn while Web Only is on', async () => {
+      storeWithLane({ chat: { dailyLimit: 30 } });
+      await spend('chat', 30, laneSpend);
+      await expect(check({ cheapLane: frontierTurn })).resolves.toBeUndefined();
+      await expect(check({ cheapLane: turnOf(LANE_MODEL, false) })).rejects.toMatchObject({ statusCode: 429 });
+    });
+
     it.each([
       ['the switch is off', { cheapLaneEnabled: 'false' }],
       ['its ceiling is 0', { cheapLaneDailySpendCapCredits: '0' }],
