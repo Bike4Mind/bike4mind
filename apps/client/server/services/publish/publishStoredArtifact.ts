@@ -62,6 +62,9 @@ import type { PublishUser } from './checkScopePermission';
  * official post stays this artifact's page, so a later republish updates the post at its new address.
  */
 
+/** How long a revise, restore, finalize or conversion may hold a page; must match their lock TTLs. */
+const LOCK_TTL_MS = 180_000;
+
 type PublishLogger = NonNullable<Parameters<typeof invalidatePublishCdn>[1]>;
 
 export interface StoredArtifactToPublish {
@@ -334,9 +337,9 @@ async function writePage(
             ownerId: user.id,
             'source.artifactId': artifact.id,
             ...publishedContentSnapshotFilter(previous),
-            revisingAt: null,
+            $or: [{ revisingAt: null }, { revisingAt: { $lt: new Date(now.getTime() - LOCK_TTL_MS) } }],
           },
-          { $set: fields, ...versionsPushUpdate(versionsToPush) },
+          { $set: { ...fields, revisingAt: null }, ...versionsPushUpdate(versionsToPush) },
           { upsert: false, returnDocument: 'after', runValidators: true }
         )
       : await PublishedArtifact.create({
