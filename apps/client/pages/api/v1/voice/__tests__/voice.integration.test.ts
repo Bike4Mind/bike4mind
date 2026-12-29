@@ -131,14 +131,14 @@ vi.mock('@bike4mind/services', async orig => {
     },
   };
 });
-// Admission is stubbed above, so the catalog the route reads for it can be empty.
+// The route refuses a reasoning model outside the catalog; admission itself is stubbed above.
 vi.mock('@bike4mind/auth/apiKeyService', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   getEffectiveLLMApiKeys: async () => ({}),
 }));
 vi.mock('@bike4mind/llm-adapters', async orig => ({
   ...(await orig<Record<string, unknown>>()),
-  getAvailableModels: async () => [],
+  getAvailableModels: async () => [{ id: 'claude-sonnet-4-6', type: 'text' }],
 }));
 vi.mock('@bike4mind/services/userApiKeyService/validate', async orig => ({
   ...(await orig<Record<string, unknown>>()),

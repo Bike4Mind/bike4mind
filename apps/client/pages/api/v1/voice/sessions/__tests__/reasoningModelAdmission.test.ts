@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   configs: [] as Array<Record<string, unknown>>,
   models: [] as Array<Record<string, unknown>>,
   successors: {} as Record<string, string>,
+  orgPolicies: {} as Record<string, unknown>,
   effectiveKeys: vi.fn(async (_userId: string | null, _adapters: unknown) => ({ anthropic: 'test-key' })),
   signToken: vi.fn((_claims: Record<string, unknown>, _ttl: number) => 'signed'),
 }));
@@ -31,7 +32,9 @@ vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({
   adminSettingsRepository: { findOne: async () => ({ settingValue: h.configs }) },
 }));
-vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ organizationRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: async (id: string) => ({ modelPolicy: h.orgPolicies[id] }) },
+}));
 
 const settingsReaders = vi.hoisted(() => ({
   getSettingsMap: async () => h.settings,
@@ -86,7 +89,7 @@ vi.mock('@bike4mind/server-utils/voice/voiceCallCapacity', async importOriginal 
 }));
 vi.mock('@server/managers/sessionOrigin', () => ({ resolveSessionOrigin: () => ({ channel: 'api' }) }));
 
-import { CONVERSATIONAL_VOICE_MODEL_ID } from '@bike4mind/common';
+import { ChatModels, CONVERSATIONAL_VOICE_MODEL_ID } from '@bike4mind/common';
 import handler from '../index';
 
 const LISTED = 'listed-text-model';
@@ -96,16 +99,20 @@ const DISABLED = 'disabled-text-model';
 const UNPRICED = 'unpriced-text-model';
 const RETIRED = 'retired-text-model';
 const IMAGE = 'image-model';
+const UNKNOWN = 'unknown-model';
+const ORG = 'org-1';
 
 const PRICING = { 1_000_000: { input: 0.000001, output: 0.000002 } };
+const UNAVAILABLE = { statusCode: 400, message: expect.stringContaining('is not available') };
+const ORG_REFUSED = { statusCode: 403, additionalInfo: { errorCode: 'org_model_not_allowed' } };
 const PAID_PLAN = { statusCode: 403, additionalInfo: { errorCode: 'model_requires_subscription' } };
 
 /** The error that refuses the call, or null when it starts. */
-const refusal = (reasoningModelId: string): Promise<unknown> => {
+const refusal = (reasoningModelId?: string, user: Record<string, unknown> = {}): Promise<unknown> => {
   const req = {
     headers: {},
     validated: { reasoningModelId },
-    user: { id: 'user-1', tags: [], currentCredits: 1000 },
+    user: { id: 'user-1', tags: [], currentCredits: 1000, ...user },
     logger: { error: vi.fn(), warn: vi.fn() },
   };
   const res = { status: () => ({ json: vi.fn() }) };
@@ -119,6 +126,7 @@ describe('POST /api/v1/voice/sessions - reasoning model admission for a free acc
   beforeEach(() => {
     vi.clearAllMocks();
     h.successors = {};
+    h.orgPolicies = {};
     h.configs = [{ id: RESTRICTED, enabled: true, allowedUserTags: ['beta'] }];
     h.models = [
       { id: LISTED, type: 'text', pricing: PRICING },
@@ -165,6 +173,14 @@ describe('POST /api/v1/voice/sessions - reasoning model admission for a free acc
       expect(h.signToken).not.toHaveBeenCalled();
     });
 
+    it('refuses an id the catalog does not hold as unavailable, even when it is listed', async () => {
+      h.settings.freeTierAllowedModels = [LISTED, UNKNOWN, CONVERSATIONAL_VOICE_MODEL_ID];
+      expect(await refusal(UNKNOWN)).toMatchObject(UNAVAILABLE);
+      h.settings.freeTierAllowedModels = [LISTED, CONVERSATIONAL_VOICE_MODEL_ID];
+      expect(await refusal(UNKNOWN)).toMatchObject(UNAVAILABLE);
+      expect(h.signToken).not.toHaveBeenCalled();
+    });
+
     it('refuses an unpriced text model only while credits are enforced', async () => {
       h.settings.freeTierAllowedModels = [LISTED, UNPRICED, CONVERSATIONAL_VOICE_MODEL_ID];
       expect(await refusal(UNPRICED)).toBeNull();
@@ -202,5 +218,66 @@ describe('POST /api/v1/voice/sessions - reasoning model admission for a free acc
   it('reads the catalog with the keys the turns use', async () => {
     await refusal(LISTED);
     expect(h.effectiveKeys).toHaveBeenCalledWith('user-1', expect.anything());
+  });
+
+  describe('with the gate off', () => {
+    beforeEach(() => {
+      h.settings.freeTierModelGateEnabled = false;
+    });
+
+    it('refuses an id the catalog does not hold, which every turn would refuse', async () => {
+      expect(await refusal(UNKNOWN)).toMatchObject(UNAVAILABLE);
+      expect(h.signToken).not.toHaveBeenCalled();
+    });
+
+    it('starts on a retired id that has left the catalog while its successor is in it', async () => {
+      h.successors = { [RETIRED]: LISTED };
+      expect(await refusal(RETIRED)).toBeNull();
+    });
+
+    it('refuses a retired id whose successor is not in the catalog', async () => {
+      h.successors = { [RETIRED]: UNKNOWN };
+      expect(await refusal(RETIRED)).toMatchObject(UNAVAILABLE);
+    });
+
+    it('checks the default model when the caller names none', async () => {
+      expect(await refusal()).toMatchObject(UNAVAILABLE);
+      h.models.push({ id: ChatModels.CLAUDE_4_6_SONNET, type: 'text', pricing: PRICING });
+      expect(await refusal()).toBeNull();
+    });
+  });
+
+  describe('with an organization model policy', () => {
+    beforeEach(() => {
+      h.settings.freeTierModelGateEnabled = false;
+      h.orgPolicies = { [ORG]: { allowedModels: [LISTED] } };
+    });
+
+    it.each([false, true])('refuses a model the organization does not allow (admin: %s)', async isAdmin => {
+      expect(await refusal(UNLISTED, { organizationId: ORG, isAdmin })).toMatchObject(ORG_REFUSED);
+      expect(h.signToken).not.toHaveBeenCalled();
+    });
+
+    it('starts on an allowed model, without holding the voice transport to the policy', async () => {
+      expect(await refusal(LISTED, { organizationId: ORG })).toBeNull();
+    });
+
+    it('starts on a retired id whose successor is allowed', async () => {
+      h.successors = { [RETIRED]: LISTED };
+      expect(await refusal(RETIRED, { organizationId: ORG })).toBeNull();
+    });
+
+    it('checks the provider of the model against the allowed providers', async () => {
+      h.orgPolicies = { [ORG]: { allowedProviders: ['anthropic'] } };
+      h.models.push({ id: 'claude-text', type: 'text', pricing: PRICING, backend: 'anthropic' });
+      h.models.push({ id: 'openai-text', type: 'text', pricing: PRICING, backend: 'openai' });
+      expect(await refusal('claude-text', { organizationId: ORG })).toBeNull();
+      expect(await refusal('openai-text', { organizationId: ORG })).toMatchObject(ORG_REFUSED);
+    });
+
+    it('leaves a caller outside the organization alone', async () => {
+      expect(await refusal(UNLISTED)).toBeNull();
+      expect(await refusal(UNLISTED, { organizationId: 'org-2' })).toBeNull();
+    });
   });
 });

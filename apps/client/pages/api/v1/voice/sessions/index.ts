@@ -189,14 +189,25 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
 
   const reasoningModelId = remapVoiceModel((bodyModelId ?? DEFAULT_MODEL) as ChatModelName);
   const catalog = await loadReasoningCatalog(req.user.id);
-  const admission = await createModelAdmission(req.user!, catalog, false, {
+  const transportAdmission = await createModelAdmission(req.user!, catalog, false, {
     feature: 'voiceConversation',
     viaApiKey: Boolean(req.apiKeyInfo),
   });
-  await admission.assert(CONVERSATIONAL_VOICE_MODEL_ID);
+  await transportAdmission.assert(CONVERSATIONAL_VOICE_MODEL_ID);
   // The reasoning model answers as a chat turn, which the proxy admits under the chat rule. A retired id is
   // checked as its successor, the model that answers; the catalog read above loads the current successors.
-  await admission.assert(resolveSuccessorChain(reasoningModelId), { feature: 'chat' });
+  const answeringModelId = resolveSuccessorChain(reasoningModelId);
+  if (!catalog.some(model => model.id === answeringModelId)) {
+    throw new BadRequestError(`Invalid model: "${reasoningModelId}" is not available`);
+  }
+  // Under the policy of the organization the session token names, as on each turn. The transport is the
+  // platform's choice, so it is not held to that policy.
+  const reasoningAdmission = await createModelAdmission(req.user!, catalog, false, {
+    feature: 'chat',
+    viaApiKey: Boolean(req.apiKeyInfo),
+    organizationId: req.user.organizationId ? String(req.user.organizationId) : null,
+  });
+  await reasoningAdmission.assert(answeringModelId);
 
   // Before the notebook, the provider and the hold, so a refused call leaves nothing behind. A
   // reconnect keeps the slot its call already holds, and is never paused mid-call.
