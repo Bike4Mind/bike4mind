@@ -111,6 +111,7 @@ describe('AccessGateEditor', () => {
     renderEditor('public', { kind: 'passphrase' });
     pickGate('none');
     fireEvent.click(screen.getByTestId('manage-gate-apply'));
+    fireEvent.click(screen.getByTestId('confirmation-confirm-btn'));
     await waitFor(() => expect(apiPatch).toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { accessGate: null }));
   });
 });
@@ -219,6 +220,7 @@ describe('AccessGateEditor - passphrase show-once', () => {
     renderEditor('public', { kind: 'passphrase' });
     pickGate('none');
     fireEvent.click(screen.getByTestId('manage-gate-apply'));
+    fireEvent.click(screen.getByTestId('confirmation-confirm-btn'));
     await waitFor(() => expect(apiPatch).toHaveBeenCalled());
 
     pickGate('passphrase');
@@ -383,7 +385,7 @@ describe('AccessGateEditor - a gate stored on a non-public page', () => {
     );
     const { rerender } = render(ui('public'));
     pickGate('none');
-    expect(screen.getByTestId('manage-gate-apply').textContent).toBe('Remove gate');
+    expect(screen.getByTestId('manage-gate-apply').textContent).toBe('Remove passphrase');
 
     rerender(ui('private'));
 
@@ -436,7 +438,7 @@ describe('AccessGateEditor - a gate stored on a non-public page', () => {
     expect(screen.queryByTestId('manage-gate-apply')).toBeNull();
   });
 
-  it('leaves a public page as it was: every option, Remove gate for none, no private-link note or Clear', () => {
+  it('leaves a public page as it was: every option, Remove passphrase for none, no private-link note or Clear', () => {
     renderEditor('public', { kind: 'passphrase' });
 
     expect(screen.getByTestId('manage-gate-none')).not.toBeNull();
@@ -445,15 +447,54 @@ describe('AccessGateEditor - a gate stored on a non-public page', () => {
     expect(screen.queryByTestId('manage-gate-needs-public')).toBeNull();
 
     pickGate('none');
-    expect(screen.getByTestId('manage-gate-apply').textContent).toBe('Remove gate');
+    expect(screen.getByTestId('manage-gate-apply').textContent).toBe('Remove passphrase');
   });
 
-  it('keeps the public removal toast as it was', async () => {
+  it('says what was removed once a public page is open', async () => {
     renderEditor('public', { kind: 'passphrase' });
     pickGate('none');
     fireEvent.click(screen.getByTestId('manage-gate-apply'));
+    fireEvent.click(screen.getByTestId('confirmation-confirm-btn'));
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Gate removed - open to anyone with the link'));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('Passphrase removed - open to anyone with the link')
+    );
+  });
+});
+
+describe('AccessGateEditor - opening a public page', () => {
+  beforeEach(() => apiPatch.mockClear());
+
+  it('says the pick is not saved, without calling the API', () => {
+    renderEditor('public', { kind: 'passphrase' });
+    expect(screen.queryByTestId('manage-gate-unsaved-note')).toBeNull();
+    pickGate('none');
+    expect(screen.getByTestId('manage-gate-unsaved-note')).toHaveTextContent('Remove passphrase');
+    expect(apiPatch).not.toHaveBeenCalled();
+    pickGate('passphrase');
+    expect(screen.queryByTestId('manage-gate-unsaved-note')).toBeNull();
+  });
+
+  it('asks first, and cancelling keeps the gate and the unsaved note', () => {
+    const onGateChange = vi.fn();
+    renderEditor('public', { kind: 'domain', allowedDomains: ['acme.com'] }, onGateChange);
+    pickGate('none');
+    expect(screen.getByTestId('manage-gate-apply').textContent).toBe('Remove domain limit');
+    fireEvent.click(screen.getByTestId('manage-gate-apply'));
+    expect(screen.getByText('Open this page to anyone?')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('confirmation-cancel-btn'));
+    expect(apiPatch).not.toHaveBeenCalled();
+    expect(onGateChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId('manage-gate-unsaved-note')).toBeInTheDocument();
+  });
+
+  it('has nothing to save once the page is open', async () => {
+    renderEditor('public', { kind: 'passphrase' });
+    pickGate('none');
+    fireEvent.click(screen.getByTestId('manage-gate-apply'));
+    fireEvent.click(screen.getByTestId('confirmation-confirm-btn'));
+    await waitFor(() => expect(screen.queryByTestId('manage-gate-unsaved-note')).toBeNull());
+    expect(screen.queryByTestId('manage-gate-apply')).toBeNull();
   });
 });
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, Button, FormControl, FormHelperText, FormLabel, Switch, Typography } from '@mui/joy';
 import ExploreOutlinedIcon from '@mui/icons-material/ExploreOutlined';
+import LockIcon from '@mui/icons-material/Lock';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
@@ -13,6 +14,7 @@ import {
   type PublishAccessGateRead,
 } from '@client/app/utils/publishApi';
 import { useExploreEnabled } from '@client/app/hooks/useExploreEnabled';
+import { ExploreListingSteps, type ExploreListingBlocker } from './ExploreListingSteps';
 
 type GateKind = NonNullable<PublishAccessGateRead>['kind'];
 
@@ -26,14 +28,28 @@ export const EXPLORE_LISTING_COPY = {
   membersNote: "Visitors who aren't signed in can't find it yet.",
   showToEveryone: 'Show to everyone',
   everyoneToast: 'Now shown to everyone',
-  ineligibleHelper: 'Make the page public with no passphrase to show it in Explore.',
-  ownerOnlyHelper: "Only the page's owner can show it in Explore.",
+  blockedHelper: (blocker: ExploreListingBlocker, teamOffered = false): string => {
+    switch (blocker.kind) {
+      case 'private':
+        return teamOffered
+          ? 'This page is private. Share it with your team or make it public to show it in Explore.'
+          : "This page is private, so it can't be shown in Explore.";
+      case 'not-public':
+        return "This page isn't public, so it can't be shown in Explore.";
+      case 'passphrase':
+        return "This page has a passphrase, so it can't be shown to everyone in Explore.";
+      case 'domain':
+        return "Only certain email domains can open this page, so it can't be shown to everyone in Explore.";
+      case 'unsaved':
+        return `Not saved yet. Click ${blocker.saveLabel} above to finish.`;
+    }
+  },
+  ownerOnlyHelper: "Only the page's owner can add it, because the card shows their name.",
   listedToast: 'Listed in Explore',
   removedToast: 'Removed from Explore',
   teamLabel: 'Show to my team in Explore',
   teamHelper: (team = 'your team') =>
     `Members of ${team} can find this page in Explore, shown with your name and avatar.`,
-  teamIneligibleHelper: 'Share the page with your team, or make it public with no passphrase, to show it in Explore.',
   // A personal page's gate is not asked of the team, so the helper must say so: turning it on agrees to that.
   teamGatedHelper: (gate: GateKind, team = 'your team') =>
     `Members of ${team} can find this page in Explore and open it ${
@@ -52,8 +68,13 @@ export interface ExploreListingToggleProps {
   /** Who a listed page is shown to. A page listed before Explore opened to signed-out visitors stays at `members`. */
   audience: ExploreAudience;
   onAudienceChange: (next: ExploreAudience) => void;
-  /** Public with no access gate, a Team page, or for the team a public personal page: the only states the server keeps a listing in (exploreListedFilter). */
-  eligible: boolean;
+  /** What keeps the page out, or null in the only states the server keeps a listing in: public with no access
+   *  gate, a Team page, or for the team a public personal page (exploreListedFilter). */
+  blocker: ExploreListingBlocker | null;
+  /** Takes the owner to the setting `blocker` names. Must never change it. */
+  onGoToBlocker?: () => void;
+  /** The switch's input, for a dialog that moves focus here once the page can be listed. */
+  switchRef?: React.Ref<HTMLInputElement>;
   /**
    * Set on a page published to a team, which has its own listing (`listedForTeam`): `listed` then means that
    * one. `name` is absent when the viewer is not working in that team. `personalGate` is set (null for none)
@@ -91,13 +112,16 @@ export function ExploreListingToggle({
   onListedChange,
   audience,
   onAudienceChange,
-  eligible,
+  blocker,
+  onGoToBlocker,
+  switchRef,
   team,
   teamOffered = false,
   isOwner,
   disabled = false,
   testIdPrefix = 'explore-listing',
 }: ExploreListingToggleProps) {
+  const eligible = blocker === null;
   const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
   const [widening, setWidening] = useState(false);
@@ -122,14 +146,14 @@ export function ExploreListingToggle({
   const membersOnly = !team && publicOpen && eligible && listed && audience === 'members';
   const busy = saving || widening;
   const isPersonalShare = team?.personalGate !== undefined;
-  const helper = !eligible
-    ? isPersonalShare
-      ? EXPLORE_LISTING_COPY.personalIneligibleHelper
-      : teamOffered
-        ? EXPLORE_LISTING_COPY.teamIneligibleHelper
-        : EXPLORE_LISTING_COPY.ineligibleHelper
-    : blockedForNonOwner
-      ? EXPLORE_LISTING_COPY.ownerOnlyHelper
+  const locked = !eligible || blockedForNonOwner;
+  const goToBlocker = eligible || blockedForNonOwner ? undefined : onGoToBlocker;
+  const helper = blockedForNonOwner
+    ? EXPLORE_LISTING_COPY.ownerOnlyHelper
+    : blocker
+      ? isPersonalShare
+        ? EXPLORE_LISTING_COPY.personalIneligibleHelper
+        : EXPLORE_LISTING_COPY.blockedHelper(blocker, teamOffered)
       : team
         ? team.personalGate
           ? EXPLORE_LISTING_COPY.teamGatedHelper(team.personalGate, team.name)
@@ -200,7 +224,6 @@ export function ExploreListingToggle({
         justifyContent: 'space-between',
         alignItems: 'center',
         gap: 1,
-        ...(eligible && !blockedForNonOwner ? {} : { opacity: 0.55 }),
       }}
       data-testid={`${testIdPrefix}-control`}
     >
@@ -214,22 +237,51 @@ export function ExploreListingToggle({
         <Box>
           <FormLabel sx={{ mb: 0 }}>{team ? EXPLORE_LISTING_COPY.teamLabel : EXPLORE_LISTING_COPY.label}</FormLabel>
           {/* FormHelperText so it lands in the switch's aria-describedby. */}
-          <FormHelperText sx={{ color: 'text.tertiary' }} data-testid={`${testIdPrefix}-helper`}>
+          <FormHelperText
+            aria-live="polite"
+            sx={{ color: locked ? 'text.secondary' : 'text.tertiary' }}
+            data-testid={`${testIdPrefix}-helper`}
+          >
             {helper}
           </FormHelperText>
         </Box>
       </Box>
-      <Switch
-        checked={listed && eligible}
-        disabled={disabled || busy || !eligible || blockedForNonOwner}
-        sx={{ flexShrink: 0 }}
-        data-testid={`${testIdPrefix}-switch`}
-        onChange={e => void onToggle(e.target.checked)}
-        // On the INPUT slot, not the root, so a test can read `.checked`.
-        slotProps={{ input: { 'data-testid': `${testIdPrefix}-toggle` } }}
-      />
+      {/* A disabled switch takes no clicks, so its wrapper offers the mouse the jump the blocking step has. */}
+      <Box
+        onClick={goToBlocker}
+        data-testid={`${testIdPrefix}-switch-area`}
+        sx={{ display: 'flex', flexShrink: 0, cursor: goToBlocker ? 'pointer' : undefined }}
+      >
+        <Switch
+          checked={listed && eligible}
+          disabled={disabled || busy || locked}
+          sx={{ flexShrink: 0, ...(locked && { pointerEvents: 'none' }) }}
+          data-testid={`${testIdPrefix}-switch`}
+          onChange={e => void onToggle(e.target.checked)}
+          slotProps={{
+            // On the INPUT slot, not the root, so a test can read `.checked`.
+            input: { ref: switchRef, 'data-testid': `${testIdPrefix}-toggle` },
+            ...(locked && {
+              track: { sx: { border: '1px dashed', borderColor: 'text.tertiary', bgcolor: 'transparent' } },
+              thumb: {
+                sx: { bgcolor: 'transparent', color: 'text.secondary', display: 'grid', placeItems: 'center' },
+                children: <LockIcon sx={{ fontSize: '0.875rem' }} data-testid={`${testIdPrefix}-lock`} />,
+              },
+            }),
+          }}
+        />
+      </Box>
     </FormControl>
   );
+  // The team row names its one requirement in its helper, and sits right under this row's steps.
+  if (blocker && !blockedForNonOwner && !isPersonalShare) {
+    return (
+      <Box>
+        {control}
+        <ExploreListingSteps blocker={blocker} onGoToBlocker={goToBlocker} testIdPrefix={testIdPrefix} />
+      </Box>
+    );
+  }
   if (!membersOnly) return control;
 
   return (

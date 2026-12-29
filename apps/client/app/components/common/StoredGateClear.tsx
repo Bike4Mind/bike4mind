@@ -1,8 +1,11 @@
 import React from 'react';
 import { Box, Sheet, Typography } from '@mui/joy';
+import { useTheme } from '@mui/joy/styles';
 import KeyIcon from '@mui/icons-material/Key';
 import DomainIcon from '@mui/icons-material/Domain';
+import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import ConfirmationModal from '@client/app/components/common/ConfirmationModal';
+import { LIGHT_WARNING_TEXT } from './PublishAccessBadge';
 
 /**
  * The stored-gate display and the confirmed Clear that every non-public share surface offers.
@@ -24,6 +27,38 @@ function pageAddressNote(visibility: string): string {
   if (visibility === 'project')
     return 'Project members who open the page itself, not a private link, are not asked for it.';
   return 'The page itself, not a private link, still opens only for you.';
+}
+
+/** The button that removes a gate from a public page, also named by every message that points at it. */
+export function removeGateLabel(kind: StoredGateKind): string {
+  return kind === 'passphrase' ? 'Remove passphrase' : 'Remove domain limit';
+}
+
+export interface UnsavedAccessNoteProps {
+  /** The access a public page has now. */
+  stored: StoredGateKind | null;
+  /** The label of the button that saves the picked choice. */
+  saveLabel: string;
+  'data-testid'?: string;
+}
+
+/** Shown while the picked access choice differs from the stored one, since picking alone changes nothing. */
+export function UnsavedAccessNote({ stored, saveLabel, 'data-testid': testId }: UnsavedAccessNoteProps) {
+  const mode = useTheme().palette.mode;
+  const stillTrue =
+    stored === 'passphrase'
+      ? 'This page still asks for the passphrase'
+      : stored === 'domain'
+        ? 'This page is still limited to certain email domains'
+        : 'Anyone with the link can still open this page';
+  return (
+    <Box role="status" data-testid={testId} sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.75, my: 1 }}>
+      <WarningAmberIcon sx={{ fontSize: '1rem', color: 'warning.500', flexShrink: 0 }} />
+      <Typography level="body-xs" textColor={mode === 'light' ? LIGHT_WARNING_TEXT : 'warning.softColor'}>
+        {`Not saved yet. ${stillTrue} until you click ${saveLabel}.`}
+      </Typography>
+    </Box>
+  );
 }
 
 export interface StoredGateNoteProps {
@@ -84,6 +119,31 @@ export function ClearGateConfirmModal({ open, kind, loading, onClose, onConfirm 
           : 'Anyone with a private link to this page will open it without signing in.'
       }
       confirmText="Clear gate"
+      confirmColor="danger"
+      showWarningIcon
+    />
+  );
+}
+
+export interface OpenPageConfirmModalProps extends Omit<ClearGateConfirmModalProps, 'kind'> {
+  /** The gate being removed. Null when the stored one could not be read, so the wording names neither. */
+  kind: StoredGateKind | null;
+}
+
+const OPEN_PAGE_CONSEQUENCE: Record<StoredGateKind, string> = {
+  passphrase:
+    'Anyone with the link will be able to open this page without a passphrase. The current passphrase cannot be recovered.',
+  domain: 'Anyone with the link will be able to open this page without signing in.',
+};
+
+/** The confirmation shown before a gate is removed from a public page, which opens it to anyone. */
+export function OpenPageConfirmModal({ kind, ...modal }: OpenPageConfirmModalProps) {
+  return (
+    <ConfirmationModal
+      {...modal}
+      title="Open this page to anyone?"
+      description={kind ? OPEN_PAGE_CONSEQUENCE[kind] : 'Anyone with the link will be able to open this page.'}
+      confirmText={kind ? removeGateLabel(kind) : 'Open page'}
       confirmColor="danger"
       showWarningIcon
     />
