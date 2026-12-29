@@ -43,7 +43,7 @@ Usage is charged to whichever account you have selected in the account menu, not
 
 ## Add and manage members
 
-Open a Team with **Open** on its card. The tabs on the left are grouped: **Team** (Overview, Members, Library, Groups), **Insights** (Usage, Analysis), **Integrations**, and **Admin** (Domains, Spaces, Billing, API keys, Audit, Settings). Everyone sees Overview, Members and Library; the other tabs appear only for people with the right access (see [Roles](#roles)), and **Spaces** appears only where Spaces is enabled. The **Integrations** tab holds the Slack, GitHub, Webhooks and Connectors sections, and each section appears only for people who may manage it. The Usage tab, which shows the Team's credit usage, is for the owner, co-owners, Team managers, billing managers and platform admins. The **Settings** tab, where the Team name, description and system prompt are edited, is for the owner, co-owners, Team managers and platform admins; only the owner, co-owners and platform admins see the billing contact there. The **Billing** tab is visible to the owner, co-owners, billing managers and platform admins; a Team manager sees a locked entry with a read-only summary of credits and seats. A co-owner, Team manager or billing manager finds the Team in the Teams list marked with a badge that names their role.
+Open a Team with **Open** on its card. The tabs on the left are grouped: **Team** (Overview, Members, Roles, Library, Groups), **Insights** (Usage, Analysis), **Integrations**, and **Admin** (Domains, Spaces, Billing, API keys, Audit, Settings). Everyone sees Overview, Members and Library; the other tabs appear only for people with the right access (see [Roles](#roles)), and **Spaces** appears only where Spaces is enabled. The **Roles** tab is for the owner, co-owners, platform admins and anyone whose custom role includes **Manage roles**. The **Integrations** tab holds the Slack, GitHub, Webhooks and Connectors sections, and each section appears only for people who may manage it. The Usage tab, which shows the Team's credit usage, is for the owner, co-owners, Team managers, billing managers and platform admins. The **Settings** tab, where the Team name, description and system prompt are edited, is for the owner, co-owners, Team managers and platform admins; only the owner, co-owners and platform admins see the billing contact there. The **Billing** tab is visible to the owner, co-owners, billing managers and platform admins; a Team manager sees a locked entry with a read-only summary of credits and seats. A co-owner, Team manager or billing manager finds the Team in the Teams list marked with a badge that names their role, and so does someone with a custom role.
 
 Wherever this page says what the owner can do, a co-owner can do the same, except transferring ownership, deleting the Team and changing or removing another co-owner.
 
@@ -109,19 +109,59 @@ Each member shows a role label on the Members tab.
 - **Manager:** manages members, groups, member credit limits, connectors, Team API keys and Team data lake sources, sees the Team audit trail and the Usage tab, and edits the Settings tab. Managers get only a read-only summary on the Billing tab and do not manage the Team's Slack, GitHub and webhook integrations.
 - **Billing manager:** manages the subscription, seats and payment on the Billing tab, and sees the Usage tab.
 - **Member:** uses the Team's shared resources.
+- **Custom roles:** roles your Team defines itself, with the permissions you pick (see [Custom roles](#custom-roles)).
+
+Each person holds one role in a Team.
 
 ### Changing a member's role
 
-Open the **Members** tab and use the **Role** menu on a member's row to choose **Co-owner**, **Manager**, **Billing manager** or **Member**. The menu shows only the changes you are allowed to make:
+Open the **Members** tab and use the **Role** menu on a member's row to choose **Co-owner**, **Manager**, **Billing manager**, **Member** or one of the Team's custom roles. Giving someone a new role replaces the one they had. The menu shows only the changes you are allowed to make:
 
 - The owner and platform admins can give any member any of these roles.
 - A co-owner can also give any of these roles, but cannot change another co-owner.
 - A Team manager can make a member a Manager. A Team manager cannot change another manager or a billing manager, and cannot give the Billing manager role.
+- Anyone who may give out roles can give a custom role only if they hold every permission in it themselves, and cannot change or remove someone whose role has a permission they lack.
 - Billing managers and members do not see the menu.
+
+### Custom roles
+
+When none of the built-in roles fits, make your own. Open the **Roles** tab to see every role, what it can do and how many people hold it. Built-in roles cannot be changed, but you can **View** or **Duplicate** a Co-owner, Manager or Billing manager from the row's menu.
+
+To make a role:
+
+1. On the **Roles** tab, choose **Create role**.
+2. Under **Start from**, pick **Blank** or a built-in role to copy its permissions.
+3. Enter a **Name** and, if you like, a description.
+4. Tick the permissions the role should have. At least one is needed. A permission you do not have yourself cannot be ticked.
+5. Choose **Create role**, then give the role to people from the **Members** tab.
+
+The permissions are:
+
+| Permission          | Allows                                                               |
+| ------------------- | -------------------------------------------------------------------- |
+| Manage members      | Invite and remove members, and manage groups, domains and spaces     |
+| Manage roles        | Choose who holds each role and who can publish officially            |
+| Manage billing      | Change seats, pay invoices and open the billing portal               |
+| Manage policies     | Set credit limits, two-factor rules, model access and data retention |
+| Manage integrations | Connect Slack, GitHub and webhooks                                   |
+| Manage API keys     | Create, rotate and revoke Team API keys                              |
+| Manage content      | Manage Team data lakes, skills, work items and feedback              |
+| View usage          | See the Team's credit spending                                       |
+| View audit log      | Read and export the Team's audit log                                 |
+| Export data         | Download a copy of the Team's data                                   |
+
+Good to know:
+
+- **Edit** changes a role for everyone who holds it right away. When you change the permissions of a role someone holds, you first see what is added and removed.
+- A role that someone holds cannot be deleted. Give those people another role first.
+- A copy does not follow the role it came from; later changes to one do not reach the other.
+- A Team can have up to 20 custom roles. You cannot invite someone straight into one; give it to them once they have joined.
+- Everyone on the Team can see the names of its roles. Only people who manage members or roles see what a role allows and who holds it on the Roles tab.
+- Personal teams have no roles.
 
 ### Step down to Member
 
-If you are a co-owner, manager or billing manager, you can give up your role and stay on the Team. On the **Members** tab, open the three-dot menu on your own row, choose **Step down to Member** and confirm with **Step down**. Your access changes right away, and only the owner or someone who manages roles can give the role back. The owner cannot step down; transfer ownership first.
+If you are a co-owner, manager or billing manager, or hold a custom role, you can give up your role and stay on the Team. On the **Members** tab, open the three-dot menu on your own row, choose **Step down to Member** and confirm with **Step down**. Your access changes right away, and only the owner or someone who manages roles can give the role back. The owner cannot step down; transfer ownership first.
 
 Each role change is recorded in the Team's audit trail. Ownership is not a role you can pick here; the owner hands it over to a co-owner or manager with the ownership transfer on the Settings tab.
 

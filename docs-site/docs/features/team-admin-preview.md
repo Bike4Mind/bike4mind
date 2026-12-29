@@ -57,6 +57,8 @@ The **Ledger** subtab shows credit transactions, and **Storage** shows the Team 
 | View the Usage tab                           | Team owner, co-owners, Team managers, billing managers and platform admins                            |
 | Billing tab, seat changes and Billing Portal | Team owner, co-owners, billing managers and platform admins (a Team manager sees a read-only summary) |
 
+Someone with a [custom role](./organizations-teams.md#custom-roles) can use the controls its permissions cover.
+
 A Team manager is not a Bike4Mind platform admin. The **Admin** access level on an invite does not make someone a Team manager. See [Teams](./organizations-teams.md) for the full membership and billing workflow.
 
 ## Audit, export and security

@@ -100,6 +100,8 @@ Team administration depends on your role in the organization. The roles are Owne
 - **Billing manager** - Manage billing and view usage.
 - **Member** - No team administration permissions.
 
+A team can also define custom roles, each with its own set of permissions.
+
 Ask your organization's owner or a manager to review your role on the **Teams** page.
 
 </details>
@@ -107,7 +109,7 @@ Ask your organization's owner or a manager to review your role on the **Teams** 
 <details>
 <summary>I'm trying to invite a user but getting an error</summary>
 
-Within a team, only the Owner, Co-owner and Manager roles can invite and remove members. Check your role on the **Teams** page.
+Within a team, only the Owner, Co-owner and Manager roles, and custom roles with **Manage members**, can invite and remove members. Check your role on the **Teams** page.
 
 </details>
 

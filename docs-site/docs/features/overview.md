@@ -53,7 +53,7 @@ Some of the tools you can turn on:
 
 ## Organizations & Teams
 
-- **Roles**: Owner, Co-owner, Manager, Billing manager and Member
+- **Roles**: Owner, Co-owner, Manager, Billing manager and Member, plus custom roles your team defines
 - **Shared Credits**: Spend can be billed to the team's credit pool
 - **Usage by Member**: The team usage dashboard shows spend by member
 
