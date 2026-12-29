@@ -8,6 +8,10 @@ export enum ExploreEvents {
   EXPLORE_SEARCHED = 'Explore Searched',
   /** Written by the server only: a page entered or left Explore. */
   EXPLORE_LISTING_CHANGED = 'Explore Listing Changed',
+  EXPLORE_SUGGESTION_SHOWN = 'Explore Suggestion Shown',
+  EXPLORE_SUGGESTION_REVIEWED = 'Explore Suggestion Reviewed',
+  /** Written by the server only: a suggestion was published, dismissed or brought back. */
+  EXPLORE_SUGGESTION_ANSWERED = 'Explore Suggestion Answered',
 }
 
 /**
@@ -26,6 +30,14 @@ export type ExploreOpenSource = (typeof EXPLORE_OPEN_SOURCES)[number];
 export const EXPLORE_LISTING_REASONS = ['owner', 'manager', 'not_public', 'owner_changed'] as const;
 export type ExploreListingReason = (typeof EXPLORE_LISTING_REASONS)[number];
 
+/** Where a suggestion to publish an artifact appeared: the row on Discover or the foot of the artifact panel. */
+export const EXPLORE_SUGGESTION_SURFACES = ['explore', 'artifact'] as const;
+export type ExploreSuggestionSurface = (typeof EXPLORE_SUGGESTION_SURFACES)[number];
+/** No artifact id or title: the report counts suggestions, never which ones. */
+const suggestion = z.strictObject({ surface: z.enum(EXPLORE_SUGGESTION_SURFACES) });
+
+export type ExploreSuggestionAnswer = 'published' | 'dismissed' | 'undone';
+
 const publicId = z.string().min(1).max(64);
 
 /**
@@ -41,6 +53,8 @@ export const EXPLORE_CLIENT_EVENT_METADATA = {
     source: z.enum(EXPLORE_OPEN_SOURCES),
   }),
   [ExploreEvents.EXPLORE_SEARCHED]: z.strictObject({ resultCount: z.number().int().min(0).max(1_000_000) }),
+  [ExploreEvents.EXPLORE_SUGGESTION_SHOWN]: suggestion,
+  [ExploreEvents.EXPLORE_SUGGESTION_REVIEWED]: suggestion,
 } as const;
 
 export type ExploreClientEvent = keyof typeof EXPLORE_CLIENT_EVENT_METADATA;
@@ -80,9 +94,21 @@ interface IExploreListingChangedEvent extends IBaseEvent {
   metadata: { publicId: string; change: 'added' | 'removed'; reason: ExploreListingReason };
 }
 
+interface IExploreSuggestionSeenEvent extends IBaseEvent {
+  type: ExploreEvents.EXPLORE_SUGGESTION_SHOWN | ExploreEvents.EXPLORE_SUGGESTION_REVIEWED;
+  metadata: z.infer<typeof suggestion>;
+}
+
+interface IExploreSuggestionAnsweredEvent extends IBaseEvent {
+  type: ExploreEvents.EXPLORE_SUGGESTION_ANSWERED;
+  metadata: { answer: ExploreSuggestionAnswer };
+}
+
 export type ExploreEventPayload =
   | IExploreViewedEvent
   | IExploreQuickLookOpenedEvent
   | IExplorePageOpenedEvent
   | IExploreSearchedEvent
-  | IExploreListingChangedEvent;
+  | IExploreListingChangedEvent
+  | IExploreSuggestionSeenEvent
+  | IExploreSuggestionAnsweredEvent;

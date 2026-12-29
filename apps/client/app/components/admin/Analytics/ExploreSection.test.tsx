@@ -50,6 +50,12 @@ const usage = (patch: Partial<ExploreUsage> = {}, signedIn: Partial<ExploreUsage
     pagesRemoved: { value: 1, previous: 2, owners: 1 },
     openedWithin7Days: { value: 71.4, previous: 58, tooNew: 3 },
     emptySearches: { value: 12, previous: 18 },
+    suggestions: {
+      shown: { value: 25, previous: 20 },
+      reviewed: { value: 10, previous: 8 },
+      published: { value: 4, previous: 2 },
+      dismissed: { value: 6, previous: 6 },
+    },
     ...signedIn,
   },
   signedOut: signedOut(),
@@ -96,6 +102,10 @@ describe('ExploreSection', () => {
       ['Pages removed from ExploreBy 1 person', '1', '2', '-50%'],
       ['New pages opened within 7 days3 pages are too new to judge', '71%', '58%', '+13 pts'],
       ['Searches with no results', '12%', '18%', '-6 pts'],
+      ['People shown a "Ready to share?" suggestion', '25', '20', '+25%'],
+      ['People who opened a suggestion to review it', '10', '8', '+25%'],
+      ['Suggested artifacts published', '4', '2', '+100%'],
+      ['Suggestions dismissed', '6', '6', '0%'],
     ]);
     expect(screen.getByTestId('analytics-explore-signed-out-off')).toHaveTextContent(
       'Only signed-in people can open Explore, so there is nothing to count yet.'

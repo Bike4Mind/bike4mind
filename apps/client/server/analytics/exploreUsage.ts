@@ -1,5 +1,5 @@
 import type { PipelineStage } from 'mongoose';
-import { ExploreEvents, type ExplorePublicMetric } from '@bike4mind/common';
+import { ExploreEvents, type ExplorePublicMetric, type ExploreSuggestionAnswer } from '@bike4mind/common';
 import {
   ExploreDailyTotal,
   type IExploreDailyTotal,
@@ -26,6 +26,7 @@ type Days = { from: string; to: string };
 type UserDay = { userId: string; day: string };
 type SearchDay = UserDay & { searches: number; empty: number };
 type ListingChange = { userId: string; publicId: string; change: 'added' | 'removed'; at: Date };
+type SuggestionAnswer = UserDay & { answer: ExploreSuggestionAnswer; count: number };
 type PageOpen = { userId: string; publicId: string; at: Date };
 
 const startOfDay = (day: string) => new Date(`${day}T00:00:00.000Z`);
@@ -62,6 +63,13 @@ const loadSearchDays = (days: Days) =>
       },
     },
     { $project: { _id: 0, userId: '$_id.userId', day: '$_id.day', searches: 1, empty: 1 } },
+  ]);
+
+const loadSuggestionAnswers = (days: Days) =>
+  aggregate<SuggestionAnswer>([
+    { $match: { datetime: between(days), counterName: ExploreEvents.EXPLORE_SUGGESTION_ANSWERED } },
+    { $group: { _id: { userId: '$userId', day: DAY_OF_EVENT, answer: '$metadata.answer' }, count: { $sum: 1 } } },
+    { $project: { _id: 0, userId: '$_id.userId', day: '$_id.day', answer: '$_id.answer', count: 1 } },
   ]);
 
 const loadOwnerChanges = (days: Days) =>
@@ -244,26 +252,41 @@ async function buildExploreUsage(query: AnalyticsOverviewQuery, now: Date): Prom
   const load: Days = { from: loadFrom, to: loadTo };
   const hasDays = recordingStarted !== null && loadFrom <= loadTo;
 
-  const [allVisits, allOpenDays, allSearches, allChanges] = hasDays
+  const [allVisits, allOpenDays, allSearches, allChanges, allShown, allReviewed, allAnswers] = hasDays
     ? await Promise.all([
         loadUserDays(ExploreEvents.EXPLORE_VIEWED, load),
         loadUserDays(ExploreEvents.EXPLORE_PAGE_OPENED, load),
         loadSearchDays(load),
         loadOwnerChanges(load),
+        loadUserDays(ExploreEvents.EXPLORE_SUGGESTION_SHOWN, load),
+        loadUserDays(ExploreEvents.EXPLORE_SUGGESTION_REVIEWED, load),
+        loadSuggestionAnswers(load),
       ])
-    : [[], [], [], []];
+    : [[], [], [], [], [], [], []];
   const addedIds = [...new Set(allChanges.filter(({ change }) => change === 'added').map(({ publicId }) => publicId))];
   const allPageOpens = addedIds.length
     ? await loadPageOpens(addedIds, { from: loadFrom, to: earlier(shiftDay(loadTo, NEW_PAGE_WINDOW_DAYS), today) })
     : [];
 
-  const everyRow = [allVisits, allOpenDays, allSearches, allChanges, allPageOpens].flat();
+  const everyRow = [
+    allVisits,
+    allOpenDays,
+    allSearches,
+    allChanges,
+    allPageOpens,
+    allShown,
+    allReviewed,
+    allAnswers,
+  ].flat();
   const keeps = await loadAccountFilter([...new Set(everyRow.map(({ userId }) => userId))], query.accounts);
   const kept = <T extends { userId: string }>(rows: T[]) => rows.filter(({ userId }) => keeps(userId));
   const visits = kept(allVisits);
   const openDays = kept(allOpenDays);
   const searches = kept(allSearches);
   const changes = kept(allChanges);
+  const shown = kept(allShown);
+  const reviewed = kept(allReviewed);
+  const answers = kept(allAnswers);
   const pageOpens = new Map<string, PageOpen[]>();
   for (const open of kept(allPageOpens)) {
     pageOpens.set(open.publicId, [...(pageOpens.get(open.publicId) ?? []), open]);
@@ -285,6 +308,9 @@ async function buildExploreUsage(query: AnalyticsOverviewQuery, now: Date): Prom
     return percent(total('empty'), total('searches'));
   };
 
+  const answered = (answer: ExploreSuggestionAnswer, days: Days) =>
+    answers.reduce((sum, row) => (row.answer === answer && within(row.day, days) ? sum + row.count : sum), 0);
+
   const weeks: ExploreUsage['weeks'] = [];
   for (let start = firstWeek; start <= window.to; start = shiftDay(start, 7)) {
     const end = shiftDay(start, 6);
@@ -295,7 +321,7 @@ async function buildExploreUsage(query: AnalyticsOverviewQuery, now: Date): Prom
   const range: Days = { from: window.from, to: window.to };
   const hasActivity =
     signedOut.hasTotals ||
-    [visits, openDays, searches].some(rows => rows.some(({ day }) => within(day, range))) ||
+    [visits, openDays, searches, shown, reviewed, answers].some(rows => rows.some(({ day }) => within(day, range))) ||
     changes.some(({ at }) => within(formatDay(at), range));
 
   return {
@@ -315,6 +341,13 @@ async function buildExploreUsage(query: AnalyticsOverviewQuery, now: Date): Prom
       pagesRemoved: pagesChanged('removed'),
       openedWithin7Days: { ...stat(days => newPages(days).share), tooNew: current ? newPages(current).tooNew : 0 },
       emptySearches: stat(emptyShare),
+      suggestions: {
+        shown: stat(people(shown)),
+        reviewed: stat(people(reviewed)),
+        published: stat(days => answered('published', days)),
+        // One taken back with Undo is not a dismissal, whichever day that was.
+        dismissed: stat(days => Math.max(0, answered('dismissed', days) - answered('undone', days))),
+      },
     },
     signedOut,
   };

@@ -912,9 +912,11 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/explore` | GET | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 | `/api/explore/audience` | POST | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
-| `/api/explore/my-pages` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
+| `/api/explore/my-pages` | GET, POST | jwt | - | - | no | - | 2: `hooks/data/explore.ts`, `hooks/data/exploreSuggestions.ts` |
 | `/api/explore/public` | GET | handler | - | - | no | - | 1: `hooks/data/explore.ts` |
 | `/api/explore/public-event` | POST | handler | - | - | no | - | 1: `utils/explorePublicBeacon.ts` |
+| `/api/explore/suggestions` | GET | jwt | - | - | no | - | 1: `hooks/data/exploreSuggestions.ts` |
+| `/api/explore/suggestions/[artifactId]` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/exploreSuggestions.ts` |
 
 ### external-image
 

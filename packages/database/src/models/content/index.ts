@@ -32,6 +32,7 @@ export * from './PromptModel';
 export * from './PublishedArtifactModel';
 export * from './PublishedArtifactReportModel';
 export * from './PublishedArtifactReactionModel';
+export * from './ExploreSuggestionStateModel';
 export * from './PublishedArtifactViewAuditModel';
 export * from './QuestExternalLinkModel';
 export * from './QuestNodeModel';

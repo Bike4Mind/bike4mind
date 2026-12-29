@@ -37,7 +37,8 @@ async function addablePagesFilter(ownerId: string): Promise<Record<string, unkno
 }
 
 /** Who Explore shows a newly added page to. */
-const currentAudience = async (): Promise<ExploreAudience> => ((await isExplorePublicOpen()) ? 'everyone' : 'members');
+export const currentAudience = async (): Promise<ExploreAudience> =>
+  (await isExplorePublicOpen()) ? 'everyone' : 'members';
 
 export async function countAddablePages(ownerId: string): Promise<number> {
   // Never more than the picker lists.

@@ -536,6 +536,44 @@ describe('DataTable', () => {
     });
   });
 
+  it('lines a group row up with the columns and activates it from anywhere but a control', () => {
+    const activate = vi.fn();
+    const action = vi.fn();
+    renderTable({
+      rows: rows.slice(0, 2),
+      rowActions: () => null,
+      groups: [
+        {
+          id: 'case',
+          rowIds: ['1'],
+          shownRows: 0,
+          groupRow: {
+            testId: 'case-row',
+            cells: { count: <span>7 in all</span> },
+            actions: <button onClick={action}>Review</button>,
+            onActivate: activate,
+          },
+        },
+      ],
+    });
+    const row = screen.getByTestId('case-row');
+    const columnCount = within(screen.getByTestId('admin-data-table')).getAllByRole('columnheader').length;
+    expect(within(row).getAllByRole('cell')).toHaveLength(columnCount);
+    fireEvent.click(within(row).getByRole('button', { name: 'Review' }));
+    expect(action).toHaveBeenCalledOnce();
+    expect(activate).not.toHaveBeenCalled();
+    fireEvent.click(within(row).getByText('7 in all'));
+    expect(activate).toHaveBeenCalledOnce();
+  });
+
+  it('shows row details in a full-width row under the rows that have them', () => {
+    renderTable({ rows: rows.slice(0, 2), rowDetails: row => (row.id === '1' ? <p>More on one</p> : null) });
+    const details = screen.getByTestId('admin-table-row-details-1');
+    expect(details).toHaveTextContent('More on one');
+    expect(details.previousElementSibling).toBe(screen.getByTestId('admin-table-row-1'));
+    expect(screen.queryByTestId('admin-table-row-details-2')).toBeNull();
+  });
+
   it('renders row actions without activating the row', () => {
     const activate = vi.fn();
     const action = vi.fn();
@@ -658,5 +696,17 @@ describe('DataTable cell overflow', () => {
 
     renderPeople({ rowActions, actionsWidth: '5.75rem' });
     expect(header().style.width).toBe('5.75rem');
+  });
+
+  it('hides row actions until hover or focus unless told to keep them visible', () => {
+    const rowActions = () => <button type="button">Open</button>;
+    const opacity = () =>
+      getComputedStyle(screen.getByTestId('admin-table-row-actions').querySelector('[data-row-actions]')!).opacity;
+    const { unmount } = renderPeople({ rowActions });
+    expect(opacity()).toBe('0');
+    unmount();
+
+    renderPeople({ rowActions, alwaysShowRowActions: true });
+    expect(opacity()).toBe('1');
   });
 });
