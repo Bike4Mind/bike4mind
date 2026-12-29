@@ -57,6 +57,19 @@ describe('publishedArtifactRepository.transferOrgTierOwnership', () => {
     expect(await ownerOf(colleague._id)).toBe('stayer');
   });
 
+  it('leaves an owner-only page with its owner', async () => {
+    const page = await makeArtifact({
+      tier: 'organization',
+      scopeId: 'org1',
+      ownerId: 'leaver',
+      visibility: 'private',
+      ownerOnly: true,
+    });
+
+    expect(await publishedArtifactRepository.transferOrgTierOwnership('org1', 'leaver', 'owner')).toBe(0);
+    expect((await PublishedArtifact.findById(page._id).lean())!.ownerId).toBe('leaver');
+  });
+
   it('takes a moved page out of Explore and leaves the others listed', async () => {
     const listed = { visibility: 'public', listedInExplore: true, exploreAudience: 'everyone' };
     const moved = await makeArtifact({ tier: 'organization', scopeId: 'org1', ownerId: 'leaver', ...listed });

@@ -18,6 +18,7 @@ import { restrictDuplicatePublications } from './restrictDuplicatePublications';
 import { assertPublicationPublicLink } from './organizationPolicy';
 import { organizationAudience } from './organizationAudience';
 import { teamListingAfterChange } from './teamListing';
+import { assertNotOwnerOnly } from './ownerOnlyPage';
 
 export type SettleSource =
   { kind: 'reply'; sessionId: string; messageId: string } | { kind: 'fabfile'; fabFileId: string };
@@ -82,7 +83,10 @@ export async function settlePublication(input: SettlePublicationInput) {
       organizationId?: string | null;
       shareTokens?: PublishedArtifactShareToken[];
       listedInExplore?: boolean;
+      ownerOnly?: boolean;
     } | null>();
+
+  if (visibility !== 'private' || tier !== existing?.tier || scopeId !== existing.scopeId) assertNotOwnerOnly(existing);
 
   if (existing?.shareTokens?.length && liveShareTokens(existing).length > 0) await assertPublicationPublicLink(input);
   // A re-publish into another scope (tier/scopeId) records its org afresh rather than carrying the old one.

@@ -120,6 +120,29 @@ describe('settlePublication - lookup', () => {
   });
 });
 
+describe('settlePublication - owner-only page', () => {
+  it.each<[string, Record<string, unknown>, Partial<SettlePublicationInput>]>([
+    ['public visibility', {}, { visibility: 'public' }],
+    ['organization visibility', {}, { visibility: 'organization' }],
+    ['another tier', {}, { tier: 'project' }],
+    ['another organization', { tier: 'organization', scopeId: 'org1' }, { tier: 'organization', scopeId: 'org2' }],
+  ])('refuses a re-publish into %s and writes nothing', async (_name, row, over) => {
+    mocks.findOneLean.mockResolvedValue(existingRow({ ownerOnly: true, ...row }));
+    await expect(settlePublication(input(over))).rejects.toMatchObject({
+      statusCode: 400,
+      additionalInfo: { errorCode: 'page_owner_only' },
+    });
+    expect(mocks.consumePublishAction).not.toHaveBeenCalled();
+    expect(mocks.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('still re-publishes privately in place, leaving the marker as it is', async () => {
+    mocks.findOneLean.mockResolvedValue(existingRow({ ownerOnly: true }));
+    expect((await settlePublication(input())).ok).toBe(true);
+    expect(writeCall()[1].$set).not.toHaveProperty('ownerOnly');
+  });
+});
+
 describe('settlePublication - first publish', () => {
   it('upserts a new record keyed by tier, scope and a fresh slug', async () => {
     const result = await settlePublication(input({ source: { kind: 'fabfile', fabFileId: 'f1' } }));
