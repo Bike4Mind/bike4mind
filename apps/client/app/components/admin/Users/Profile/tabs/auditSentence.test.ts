@@ -111,7 +111,7 @@ describe('describeAuditEntry', () => {
       [{ field: 'role', before: 'member', after: 'billingManager' }],
       'Made a billing manager of Acme',
     ],
-    ['an unrecognised role', [{ field: 'role', before: 'member', after: 'owner' }], 'Changed role in Acme'],
+    ['a custom role', [{ field: 'role', before: 'member', after: 'Analyst' }], 'Gave them the Analyst role in Acme'],
     ['a missing role change', undefined, 'Changed role in Acme'],
   ])('words a role change to %s', (_label, changes, expected) => {
     const entry = makeAuditEntry({
