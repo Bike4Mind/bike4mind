@@ -290,7 +290,7 @@ describe('POST /api/publish/fabfile - re-publish updates the owner record in pla
     expect(res.statusCode).toBe(200);
     expect(mocks.publishedFindOne).toHaveBeenCalledWith(expect.objectContaining({ ownerId: OWNER }));
     const [filter, update] = mocks.findOneAndUpdate.mock.calls[0] as [unknown, { $set: Record<string, unknown> }];
-    expect(filter).toEqual({ _id: 'row1', ownerId: OWNER, deletedAt: null });
+    expect(filter).toEqual({ _id: 'row1', ownerId: OWNER, deletedAt: null, publishedAs: null });
     expect(update.$set).toMatchObject({ publicId: 'live1', visibility: 'private' });
     expect(mocks.invalidatePublishCdn).toHaveBeenCalledWith({ publicId: 'live1' }, expect.anything());
   });

@@ -353,7 +353,7 @@ describe('POST /api/publish/reply - re-publish updates the owner record in place
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ publicId: 'live123', url: '/p/r/live123', visibility: 'private' });
     const [filter, update] = upsertCall();
-    expect(filter).toEqual({ _id: 'row1', ownerId: OWNER, deletedAt: null });
+    expect(filter).toEqual({ _id: 'row1', ownerId: OWNER, deletedAt: null, publishedAs: null });
     expect(update.$set).toMatchObject({ publicId: 'live123', visibility: 'private', tier: 'user', scopeId: OWNER });
   });
 
