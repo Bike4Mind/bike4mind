@@ -93,7 +93,8 @@ export function useStreamingQueryUpdates(params: {
         // Replace the optimistic quest
         replaceQueryData(queryClient, cacheKey, replaceId, questForUpdate);
       }
-      stream.previousQuest = quest;
+      // A frame without content (contentOmitted) must not forget the text the next one is compared with.
+      stream.previousQuest = quest.replies ? quest : { ...quest, replies: stream.previousQuest?.replies };
 
       // If completed, update immediately and clear any pending updates
       if (isComplete) {
@@ -108,7 +109,14 @@ export function useStreamingQueryUpdates(params: {
         // Also update individual quest cache for SubQuestCard polling
         // so the "Completing..." spinner shows when the LLM response finishes
         if (quest.id) {
-          queryClient.setQueryData(['quests', 'individual', quest.sessionId, quest.id], questForUpdate);
+          // Merged: frames leave out fields the client already has, such as the prompt.
+          queryClient.setQueryData(
+            ['quests', 'individual', quest.sessionId, quest.id],
+            (cached: object | undefined) => ({
+              ...cached,
+              ...questForUpdate,
+            })
+          );
         }
       }
 

@@ -10,6 +10,8 @@ import { refreshSession } from '@client/app/utils/refreshCoordinator';
 import { probeIdentity } from '@client/app/utils/sessionBootstrap';
 import { WEBSOCKET_TICKET_TIMEOUT_MS } from '@client/app/utils/requestTimeouts';
 import { createReauthScheduler, type ReauthScheduler } from '@client/app/utils/wsReauthScheduler';
+import { OmittedContentLoader } from '@client/app/utils/omittedContentLoader';
+import { getChatMessage } from '@client/app/utils/sessionsAPICalls';
 import {
   ALREADY_FINISHED,
   isWsChunkEnvelope,
@@ -169,6 +171,17 @@ export const WebsocketProvider = ({ children, url }: Props) => {
 
   // Map the action being listened for to the callbacks that want to hear about it
   const listeners = useRef(new Map<string, ((message: IMessageDataToClient) => Promise<void>)[]>());
+
+  const dispatchMessage = (message: IMessageDataToClient) => {
+    const actionListeners = listeners.current.get(message.action);
+    if (actionListeners?.length) {
+      actionListeners.forEach(listener => listener(message).catch(console.error));
+    } else {
+      setLastJsonMessage(message);
+    }
+  };
+  const omittedContentLoaderRef = useRef<OmittedContentLoader | null>(null);
+  omittedContentLoaderRef.current ??= new OmittedContentLoader({ load: getChatMessage, dispatch: dispatchMessage });
 
   const [activeSubscriptions, setActiveSubscriptions] = useState<ReadonlySet<string>>(() => new Set());
   // Last subscribe_query frame per subscriptionId, replayed when the server answers a reauth with
@@ -333,13 +346,12 @@ export const WebsocketProvider = ({ children, url }: Props) => {
           data = JSON.parse(result.payload);
         }
 
-        // support subscribers
-        const actionListeners = listeners.current.get(data.action);
-        if (actionListeners?.length) {
-          actionListeners.forEach(listener => listener(data).catch(console.error));
-        } else {
-          setLastJsonMessage(data);
+        if (data.action === 'streamed_chat_completion') {
+          omittedContentLoaderRef.current?.accept(data);
+          return;
         }
+
+        dispatchMessage(data);
       } catch (error) {
         // Don't log error for known SST messages
         const errorData = event.data;

@@ -1,7 +1,8 @@
 import { GoneException } from '@aws-sdk/client-apigatewaymanagementapi';
-import { IConnection, type IMessageDataToClient, receivesUserFanout } from '@bike4mind/common';
+import { IConnection, type IMessageDataToClient, loadsOmittedContent, receivesUserFanout } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { classifyFrameFailure, frameBytes, type FrameDelivery, type FrameFailureReason } from './deliveryFailure';
+import { fitFrame } from './fitFrame';
 import { sendToConnection } from './utils';
 
 export class ClientMessageSender {
@@ -11,6 +12,8 @@ export class ClientMessageSender {
   private readonly MAX_CACHE_ENTRIES = 1000; // Bound cache size to prevent memory leaks
   // One warning per message and reason: a streaming reply that fails would otherwise warn on every frame.
   private readonly warnedFailures = new Set<string>();
+  /** The prompt each connection already took, by connection and quest, until the turn ends. */
+  private readonly deliveredPrompts = new Map<string, string>();
 
   constructor(
     private db: {
@@ -90,11 +93,27 @@ export class ClientMessageSender {
     });
   }
 
+  private async sendFitted(connection: IConnection, endpoint: string, message: IMessageDataToClient): Promise<void> {
+    const quest = message.action === 'streamed_chat_completion' ? message.quest : undefined;
+    const key = `${connection.connectionId}:${quest?.id}`;
+    const hasPrompt = !!quest?.prompt && this.deliveredPrompts.get(key) === quest.prompt;
+    const frame = fitFrame(message, { hasPrompt, loadsOmittedContent: loadsOmittedContent(connection) });
+
+    await sendToConnection(connection.connectionId, endpoint, frame);
+
+    if (quest?.status === 'done' || quest?.status === 'stopped') {
+      this.deliveredPrompts.delete(key);
+    } else if (frame.action === 'streamed_chat_completion' && frame.quest?.prompt) {
+      if (this.deliveredPrompts.size >= this.MAX_CACHE_ENTRIES) this.deliveredPrompts.clear();
+      this.deliveredPrompts.set(key, frame.quest.prompt);
+    }
+  }
+
   async sendToClient(userId: string, endpoint: string, action: IMessageDataToClient): Promise<FrameDelivery> {
     const connections = (await this.getConnections(userId)).filter(receivesUserFanout);
 
     const sendResults = await Promise.allSettled(
-      connections.map(connection => sendToConnection(connection.connectionId, endpoint, action))
+      connections.map(connection => this.sendFitted(connection, endpoint, action))
     );
 
     const failures = sendResults.flatMap(result =>
