@@ -23,15 +23,22 @@ import {
 import { AdminPermissionGate } from './shared/MissingPermission';
 import { adminSearchForTab, campaignRewardSearch, type AdminSearch } from './adminTabParams';
 import { ADMIN_EMAIL_MARKETING_TAB_SLUG } from './email/emailMarketingSearch';
-import { actionCopy, formatNumber, formatWindow, isRunning, statusOf } from './email/reward/rewardModel';
+import {
+  actionCopy,
+  formatNumber,
+  formatWindow,
+  effectiveStatus,
+  isRunning,
+  statusOf,
+} from './email/reward/rewardModel';
 
 const SEND_PERMISSION_REASON = 'Needs the email send permission.';
 
 const bonusTitle = (row: PromotionListRow) => row.title ?? `${actionCopy(row.action).name} bonus`;
 const statusOfRow = (row: PromotionListRow) =>
   statusOf({ status: row.status, endsAt: row.endsAt, claimBy: row.claimBy, stats: { fullyClaimed: row.fullyClaimed } });
-/** Pause, Resume and End apply to a running bonus with room left, as in the campaign's Reward section. */
-const canChange = (row: PromotionListRow) => isRunning(row.status) && !row.fullyClaimed;
+/** Pause, Resume and End apply to a running bonus that can still be claimed and has room left, as in the campaign's Reward section. */
+const canChange = (row: PromotionListRow) => isRunning(effectiveStatus(row)) && !row.fullyClaimed;
 
 /**
  * Every campaign bonus in one list, under the gears table in Manage Gears. A row opens its campaign's

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   VOICE_ACTION,
   createBody,
+  effectiveStatus,
   formFieldOf,
   formFromBonus,
   maxSpendOf,
@@ -188,6 +189,23 @@ describe('formFieldOf / statusOf', () => {
     });
     expect(statusOf({ status: 'paused', endsAt: past, claimBy, stats: stats(false) }, now).label).toBe('Ended');
     expect(statusOf({ status: 'active', endsAt: past, claimBy: past, stats: stats(false) }, now).label).toBe('Ended');
+  });
+});
+
+describe('effectiveStatus', () => {
+  const claimBy = '2026-12-20T12:00:00.000Z';
+  const before = new Date('2026-12-20T11:59:59.999Z');
+  const at = new Date(claimBy);
+
+  it('ends a running bonus at its claim-by, and not before', () => {
+    expect(effectiveStatus({ status: 'active', claimBy }, before)).toBe('active');
+    expect(effectiveStatus({ status: 'paused', claimBy }, before)).toBe('paused');
+    expect(effectiveStatus({ status: 'active', claimBy }, at)).toBe('ended');
+    expect(effectiveStatus({ status: 'paused', claimBy }, at)).toBe('ended');
+  });
+
+  it('leaves a draft a draft, since its dates can still be moved', () => {
+    expect(effectiveStatus({ status: 'draft', claimBy }, at)).toBe('draft');
   });
 });
 
