@@ -207,12 +207,45 @@ describe('githubLoginAllowed: token and assignment checks run on scanned words',
     expect(await allowed(command)).toBe(true);
   });
 
-  it("keeps today's rule for calls outside the words grammar", async () => {
-    // A redirect to a file is outside the grammar, but gh alone was eligible before this change and stays so.
-    expect(await allowed('gh api repos/o/r/pulls/1 > pr.json')).toBe(true);
+  it('refuses a redirect to a file, and any spelling of env in a filter', async () => {
+    expect(await allowed('gh api repos/o/r/pulls/1 > pr.json')).toBe(false);
     expect(await allowed('gh pr view 12 --json title --jq ".title"')).toBe(true);
-    // Any spelling of env in a filter refuses, even a field name.
+    // Even a field name.
     expect(await allowed("gh api repos/a/b/deployments --jq '.[].environment'")).toBe(false);
+  });
+});
+
+describe('githubLoginAllowed: the whole script fits the plain-script grammar', () => {
+  it.each([
+    'command gh pr view 12',
+    'exec gh pr view 12',
+    '{ gh pr view 12; }',
+    '( gh pr view 12 )',
+    "gh pr comment 12 --body-file - <<'EOF'\nhello\nEOF",
+    'gh pr comment 12 --body-file - <<EOF\nhello\nEOF',
+    'gh pr comment 12 --body-file - <<< "x"',
+    'gh pr comment 12 --body-file - < body.md',
+    'gh pr edit 12 --title "costs $z"',
+    'gh pr comment 12 --body "$BODY"',
+    'gh pr comment 12 --body "${BODY}"',
+    'git push origin "$B"',
+    'gh api repos/a/b "--j$1q=.x"',
+    'gh api repos/a/b "-$1q" .x',
+    'gh api repos/a/b "--templat$1e={{.x}}"',
+    'gh api repos/a/b --jq "e${x}nv"',
+  ])('keeps the route without the login: %s', async command => {
+    expect(await allowed(command)).toBe(false);
+  });
+
+  it.each([
+    'gh pr create --title "Fix it" --body "Some text"',
+    'gh pr comment 12 --body "uses \\`x\\` and \\$5"',
+    'gh pr view 12 2>&1',
+    'gh pr view 12 >/dev/null 2>&1',
+    'cd src && gh pr list',
+    'git push && gh pr create --fill',
+  ])('gets the login: %s', async command => {
+    expect(await allowed(command)).toBe(true);
   });
 });
 
