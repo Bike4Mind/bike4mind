@@ -155,7 +155,7 @@ export class ProjectRepository extends BaseRepository<IProjectDocument> implemen
         { 'users.userId': userId }, // User is a member
       ],
       ...filters.scope,
-      deletedAt: { $exists: false },
+      deletedAt: null,
     };
 
     if (search) {
