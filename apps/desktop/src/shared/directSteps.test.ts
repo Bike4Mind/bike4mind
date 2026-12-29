@@ -3,10 +3,12 @@ import {
   directBalanceWarning,
   allLocalDirectModes,
   directEstimate,
+  directShotPlan,
   estimateDirectCredits,
   localToolSteps,
   usableDirectModes,
   type DirectLocalSteps,
+  type DirectSceneWork,
 } from './directSteps';
 
 const plan = { shots: 4, seconds: 20 };
@@ -60,17 +62,17 @@ describe('estimateDirectCredits with local steps', () => {
 });
 
 describe('the director in the estimate', () => {
-  const cloud = { model: 'Claude Opus 5', local: false, holdCredits: 900 };
+  const cloud = { model: 'Claude Opus 5', local: false, holdCredits: 900, priceScale: 1 };
 
   it('adds the cloud director to a run whose every step is local, so it is not 0', () => {
     expect(estimateDirectCredits({ ...base, steps: {}, modes: ALL_LOCAL, director: cloud })).toEqual({
-      credits: 900,
+      credits: 2500,
       partial: false,
     });
   });
 
   it('prices a local director at 0', () => {
-    const local = { model: 'qwen3', local: true, holdCredits: 0 };
+    const local = { model: 'qwen3', local: true, holdCredits: 0, priceScale: 0 };
     expect(estimateDirectCredits({ ...base, steps: {}, modes: ALL_LOCAL, director: local })).toEqual({
       credits: 0,
       partial: false,
@@ -78,18 +80,18 @@ describe('the director in the estimate', () => {
   });
 
   it('calls the estimate partial when the cloud director is unpriced', () => {
-    const unpriced = { ...cloud, holdCredits: null };
+    const unpriced = { ...cloud, priceScale: null };
     expect(estimateDirectCredits({ ...base, steps: {}, modes: ALL_LOCAL, director: unpriced })?.partial).toBe(true);
   });
 
   it('carries the director from the pricing', () => {
     const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director: cloud };
-    expect(directEstimate(pricing, plan, {}, ALL_LOCAL).estimate).toEqual({ credits: 900, partial: false });
+    expect(directEstimate(pricing, plan, {}, ALL_LOCAL).estimate).toEqual({ credits: 2500, partial: false });
   });
 });
 
 describe('directBalanceWarning', () => {
-  const director = { model: 'Claude Opus 5', local: false, holdCredits: 808 };
+  const director = { model: 'Claude Opus 5', local: false, holdCredits: 808, priceScale: 1 };
 
   it('warns when the balance is below the estimated director hold', () => {
     expect(directBalanceWarning(761, { credits: 808 }, director)).toEqual({
@@ -152,22 +154,35 @@ describe('local tools', () => {
   });
 });
 
-describe('a director that writes scenes', () => {
-  const pricing = (sceneCredits: number | null, local = false) => ({
-    imageCredits: 10,
-    videoModelIds: null,
-    musicModelIds: null,
-    director: { model: 'm', local, holdCredits: local ? 0 : 100, sceneCredits },
-  });
-  const steps = { voiceover: false, music: false, soundEffects: false };
-  const modes = { images: 'local', clips: 'local' } as const;
-  const estimate = (sceneCredits: number | null, writes: boolean, local = false) =>
-    directEstimate(pricing(sceneCredits, local), { shots: 4, seconds: 16 }, steps, modes, writes).estimate;
+describe('the director run by how scenes are made', () => {
+  const run = (scenes: DirectSceneWork, ratios: number, shots = 6, priceScale = 1) =>
+    estimateDirectCredits({
+      ...base,
+      plan: { shots, seconds: 15 },
+      steps: {},
+      modes: ALL_LOCAL,
+      director: { model: 'm', local: false, holdCredits: 2279, priceScale },
+      scenes,
+      ratios,
+    })!.credits;
 
-  it('adds the scene cost per shot only when it writes them', () => {
-    expect(estimate(50, false)).toEqual({ credits: 100, partial: false });
-    expect(estimate(50, true)).toEqual({ credits: 300, partial: false });
-    expect(estimate(null, true)).toEqual({ credits: 100, partial: true });
-    expect(estimate(0, true, true)).toEqual({ credits: 0, partial: false });
+  it.each([
+    ['none', 2_500, 2_500],
+    ['written', 10_600, 13_300],
+    ['template', 4_500, 6_000],
+  ] as const)('prices %s scenes in one and three ratios', (scenes, one, three) => {
+    expect([run(scenes, 1), run(scenes, 3)]).toEqual([one, three]);
+  });
+
+  it('grows a template run only past its planned shots, and follows the model price', () => {
+    expect(run('template', 1, 4)).toBe(4_500);
+    expect(run('template', 1, 12)).toBe(9_000);
+    expect(run('template', 1, 6, 0.6)).toBe(2_700);
+  });
+
+  it('plans an ad at the shot count real runs use, and more for a long one', () => {
+    expect(directShotPlan('ad_campaign', 15_000)).toEqual({ shots: 6, seconds: 15 });
+    expect(directShotPlan('ad_campaign', 45_000).shots).toBe(9);
+    expect(directShotPlan('ad_campaign', 120_000).shots).toBe(12);
   });
 });

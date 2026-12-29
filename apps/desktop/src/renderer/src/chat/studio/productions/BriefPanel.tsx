@@ -5,6 +5,7 @@ import Typography from '@mui/joy/Typography';
 import { STUDIO_COMPOSITION_LIMITS, type DirectorSteps, type StudioCompositionBrief } from '@bike4mind/common';
 import { LOCAL_TOOLS_MODES, localToolSteps } from '@shared/directSteps';
 import { DEFAULT_KOKORO_VOICE } from '@shared/kokoroVoices';
+import type { ProductionTemplateId } from '@shared/productionTemplates';
 import type {
   ProductionContextFile,
   ProductionDetail,
@@ -90,6 +91,7 @@ export function BriefPanel({
   const [steps, setSteps] = useState<DirectorSteps>({});
   const [source, setSource] = useState<Source>('cloud');
   const [voice, setVoice] = useState(DEFAULT_KOKORO_VOICE);
+  const [look, setLook] = useState<ProductionTemplateId | null>(null);
   const [files, setFiles] = useState<ProductionContextFile[]>([]);
   const [removed, setRemoved] = useState<string[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
@@ -111,6 +113,7 @@ export function BriefPanel({
             setSteps(result.value.steps);
             setSource(initialSource(result.value));
             setVoice(result.value.voice ?? DEFAULT_KOKORO_VOICE);
+            setLook(result.value.look ?? null);
             setFiles(result.value.files ?? []);
             setState(result.value);
           })
@@ -195,6 +198,11 @@ export function BriefPanel({
         onVoice={next => {
           setVoice(next);
           void saver.save({ voice: next });
+        }}
+        look={look}
+        onLook={next => {
+          setLook(next);
+          void saver.save({ look: next });
         }}
         files={files.filter(file => !file.saved || productIds.includes(file.fileId))}
         onFiles={next => {

@@ -686,7 +686,9 @@ export function registerChat(
       directModes: {
         read: id => directModes.read(id),
         readVoice: id => directModes.readVoice(id),
+        readLook: id => directModes.readLook(id),
         rememberBrief: (scope, id, brief) => directDraftFor(scope).writeDirectedBrief(id, brief),
+        readContextFiles: (scope, id) => directDraftFor(scope).readFiles(id),
       },
       productionMedia,
       sidebarSections,
@@ -836,6 +838,11 @@ export function registerChat(
       },
       readVoice: id => directModes.readVoice(id),
       saveVoice: (id, voice) => directModes.writeVoice(id, voice),
+      readLook: id => directModes.readLook(id),
+      saveLook: (id, look) => {
+        assertCurrent();
+        return directModes.writeLook(id, look);
+      },
       probeLocal: () => probeLocalSteps(),
       warn: line => logger.warn(line),
       saveBrief: async (id, brief) => directClient().updateContent(id, { brief }, 'Saving the brief'),

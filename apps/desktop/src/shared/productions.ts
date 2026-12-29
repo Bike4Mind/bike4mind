@@ -14,6 +14,7 @@ import {
   type StudioOutputAspectRatio,
 } from '@bike4mind/common';
 import type { ByAspectRatio } from './clipVariants';
+import { PRODUCTION_TEMPLATE_IDS, type ProductionTemplateId } from './productionTemplates';
 import {
   ProductionActionSchema,
   STUDIO_COMPOSITION_LIMITS,
@@ -296,6 +297,8 @@ export const productionDirectSaveSchema = z
       .max(DIRECT_CONTEXT_IMAGE_LIMIT + DIRECT_CONTEXT_DOCUMENT_LIMIT)
       .optional(),
     removeProductId: productionIdSchema.optional(),
+    /** Null clears the saved look. */
+    look: z.enum(PRODUCTION_TEMPLATE_IDS).nullable().optional(),
   })
   .strict();
 export type ProductionDirectSave = z.infer<typeof productionDirectSaveSchema>;
@@ -315,6 +318,8 @@ export const productionDirectRequestSchema = z
       .optional(),
     productFileIds: z.array(productionIdSchema).max(DIRECT_CONTEXT_IMAGE_LIMIT).optional(),
     contextFileIds: z.array(productionIdSchema).max(DIRECT_CONTEXT_DOCUMENT_LIMIT).optional(),
+    /** The look every shot is made in, saved on this computer for the production; absent keeps the saved one. */
+    look: z.enum(PRODUCTION_TEMPLATE_IDS).optional(),
   })
   .strict();
 export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;
@@ -340,6 +345,8 @@ export interface ProductionDirectState {
   modes?: DirectStepModes;
   /** The saved Kokoro voice for a local voiceover. */
   voice?: string;
+  /** The saved look; absent when none was chosen. */
+  look?: ProductionTemplateId;
   /** Product images saved on the production, from the brand kit and the brief. */
   productFileIds?: string[];
   /** The product context files remembered on this computer. */

@@ -33,6 +33,20 @@ describe('DirectModeStore', () => {
     expect(await reread.readVoice(B)).toBeUndefined();
   });
 
+  it('keeps the look across instances and other writes, until null clears it', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'b4m-direct-modes-')), 'modes.json');
+    const store = new DirectModeStore(path);
+    await store.writeLook(A, 'cinematic');
+    await store.write(A, { clips: 'local' });
+    const reread = new DirectModeStore(path);
+    expect(await reread.readLook(A)).toBe('cinematic');
+    await reread.writeLook(A, null);
+    expect(await new DirectModeStore(path).readLook(A)).toBeUndefined();
+    expect(await new DirectModeStore(path).read(A)).toEqual({ clips: 'local' });
+    await writeFile(path, JSON.stringify({ [A]: { look: 'no-such-look' } }));
+    expect(await new DirectModeStore(path).readLook(A)).toBeUndefined();
+  });
+
   it('drops malformed entries and survives an unreadable file', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'b4m-direct-modes-'));
     const path = join(dir, 'modes.json');

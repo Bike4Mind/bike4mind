@@ -2797,8 +2797,7 @@ export interface ChatReplyRound {
   reasoning?: string;
   /**
    * Main only: what this round put on the wire, so later requests replay the turn byte for byte and
-   * read the cache entry its last round wrote (see toCompletionMessages). The exception is a round
-   * that attached tool images, whose images turn is not replayed (see sentRounds in ChatService). Absent on older rounds.
+   * read the cache entry its last round wrote (see toCompletionMessages). Absent on older rounds.
    * Persisted with the session, but stripped before the renderer sees it (sessionForRenderer).
    */
   sent?: ChatSentRound;
@@ -2829,6 +2828,16 @@ export interface ChatSentRound {
   thinking?: unknown[];
   text: string;
   resultNote?: string;
+  /** The user turn of tool images that followed the results. Absent when none did, or it is not to be replayed. */
+  images?: ChatSentImages;
+}
+
+/** A round's tool images as sent, by reference: the bytes live in the media store, never in the session. */
+export interface ChatSentImages {
+  label: string;
+  items: { callId: string; mediaType: string; url: string }[];
+  /** Dropped for good to bound the request; a placeholder stands in for them. See chat/toolImageTurns.ts. */
+  cleared?: true;
 }
 
 /**

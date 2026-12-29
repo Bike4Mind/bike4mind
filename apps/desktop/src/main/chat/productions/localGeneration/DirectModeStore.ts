@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DIRECT_LOCAL_STEPS, normalizeDirectStepModes, type DirectStepModes } from '@shared/directSteps';
+import { PRODUCTION_TEMPLATE_IDS, type ProductionTemplateId } from '@shared/productionTemplates';
 import { productionContextFileSchema, type ProductionContextFile } from '@shared/productions';
 
 // Production ids are ObjectIds; anything else in the file is dropped.
@@ -12,13 +13,18 @@ const MAX_PRODUCTIONS = 500;
 interface Entry {
   modes: DirectStepModes;
   voice?: string;
+  look?: ProductionTemplateId;
   files?: ProductionContextFile[];
   /** The brief the last Direct run was started from. */
   directedBrief?: string;
 }
 
 const isEmpty = (entry: Entry): boolean =>
-  Object.keys(entry.modes).length === 0 && !entry.voice && !entry.files?.length && entry.directedBrief === undefined;
+  Object.keys(entry.modes).length === 0 &&
+  !entry.voice &&
+  !entry.look &&
+  !entry.files?.length &&
+  entry.directedBrief === undefined;
 
 function parse(raw: unknown): Map<string, Entry> {
   const map = new Map<string, Entry>();
@@ -30,10 +36,12 @@ function parse(raw: unknown): Map<string, Entry> {
       Object.fromEntries(DIRECT_LOCAL_STEPS.map(step => [step, record[step]])) as DirectStepModes
     );
     const voice = typeof record.voice === 'string' && VOICE_ID.test(record.voice) ? record.voice : undefined;
+    const look = PRODUCTION_TEMPLATE_IDS.find(known => known === record.look);
     const files = productionContextFileSchema.array().safeParse(record.files).data;
     const entry: Entry = {
       modes,
       ...(voice ? { voice } : {}),
+      ...(look ? { look } : {}),
       ...(files?.length ? { files } : {}),
       ...(typeof record.directedBrief === 'string' ? { directedBrief: record.directedBrief } : {}),
     };
@@ -44,8 +52,8 @@ function parse(raw: unknown): Map<string, Entry> {
 
 /**
  * What Direct remembers about each production on this computer: the local/cloud choice per step and the Kokoro voice
- * (whether a step can run locally depends on what is installed here), the product context files and the brief last
- * directed.
+ * (whether a step can run locally depends on what is installed here), the look, the product context files and the
+ * brief last directed.
  */
 export class DirectModeStore {
   private loading: Promise<Map<string, Entry>> | null = null;
@@ -78,6 +86,10 @@ export class DirectModeStore {
     return (await this.load()).get(productionId)?.voice;
   }
 
+  async readLook(productionId: string): Promise<ProductionTemplateId | undefined> {
+    return (await this.load()).get(productionId)?.look;
+  }
+
   async readFiles(productionId: string): Promise<ProductionContextFile[]> {
     return [...((await this.load()).get(productionId)?.files ?? [])];
   }
@@ -93,6 +105,11 @@ export class DirectModeStore {
 
   async writeVoice(productionId: string, voice: string): Promise<void> {
     if (VOICE_ID.test(voice)) await this.update(productionId, { voice });
+  }
+
+  /** Null clears it. */
+  async writeLook(productionId: string, look: ProductionTemplateId | null): Promise<void> {
+    await this.update(productionId, { look: look ?? undefined });
   }
 
   async writeFiles(productionId: string, files: ProductionContextFile[]): Promise<void> {

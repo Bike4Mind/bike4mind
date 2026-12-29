@@ -8,6 +8,8 @@ import {
   studioLookTool,
   studioProjectTool,
   studioSceneTool,
+  studioStyleTool,
+  studioTemplateShotsTool,
 } from './sceneTools';
 import type { ToolContext } from './types';
 
@@ -55,10 +57,17 @@ const SCENE = { shotId: 'shot-1', html: '<p>x</p>', css: '', script: '' };
 
 describe('scene tools', () => {
   it('are offered only to a directed production that can write scenes', () => {
-    const names = (production: boolean, scenes: boolean) =>
-      toolsForRequest({ roots: [], media: true, host: false, production, scenes }).map(tool => tool.toolSchema.name);
+    const names = (production: boolean, scenes: boolean, look = true) =>
+      toolsForRequest({ roots: [], media: true, host: false, production, scenes, look }).map(
+        tool => tool.toolSchema.name
+      );
     const own = SCENE_TOOLS.map(tool => tool.schema.name);
     expect(names(true, true)).toEqual(expect.arrayContaining(own));
+    expect(names(true, true, false).filter(name => own.includes(name))).toEqual([
+      'studio_project',
+      'studio_look',
+      'studio_scene',
+    ]);
     for (const name of own) {
       expect(names(true, false)).not.toContain(name);
       expect(names(false, true)).not.toContain(name);
@@ -113,11 +122,110 @@ describe('scene tools', () => {
     expect(image).toHaveBeenCalledTimes(2);
   });
 
-  it('return the errors, and say plainly when the template will be used', async () => {
+  it('return the errors, and say plainly when a plain layout will be used', async () => {
     const { context } = setup({ ...SAVED, status: 'rejected', errors: ['Text overlaps.'], attemptsLeft: 0 });
     const said = await studioSceneTool.run(SCENE, context);
     expect(said).toContain('Text overlaps.');
-    expect(said).toMatch(/plain template; tell the user/);
+    expect(said).toMatch(/plain layout; tell the user/);
+  });
+
+  it('teach the look with frames once, and with words alone after that', async () => {
+    const { context, image } = setup();
+    const style = vi.fn(async (ratios: readonly string[]) => ({
+      text: 'Paper everywhere.',
+      sheets: ratios.map(aspectRatio => ({ aspectRatio, png: PNG })),
+    }));
+    Object.assign(context.production!.local!.scenes!, { style });
+    expect(await studioStyleTool.run({ custom: true }, context)).toMatch(/invented product[\s\S]*Paper everywhere/);
+    expect(style).toHaveBeenCalledWith(['9:16', '16:9'], true, context.signal);
+    expect(image).toHaveBeenCalledTimes(2);
+    expect(await studioStyleTool.run({ custom: true }, context)).toBe('Paper everywhere.');
+    expect(image).toHaveBeenCalledTimes(2);
+  });
+
+  it('list the ready-made shots without any frames by default', async () => {
+    const { context, image } = setup();
+    Object.assign(context.production!.local!.scenes!, { template: { id: 'cinematic', colors: [] } });
+    const said = await studioStyleTool.run({}, context);
+    expect(said).toContain('- in-the-room (');
+    expect(said).not.toContain('look.stand');
+    expect(image).not.toHaveBeenCalled();
+  });
+
+  describe('filling the template', () => {
+    const fillSetup = (result?: SceneResult) => {
+      const made = setup(result);
+      const { production } = made.context;
+      const overview = vi.fn(async () => PNG);
+      Object.assign(production!.local!.scenes!, { template: { id: 'app-launch', colors: [] }, overview });
+      Object.assign(production!.client, {
+        get: async () => ({
+          shots: ['shot-1', 'shot-2', 'shot-3'].map(id => ({ id, title: id, prompt: id, fileIds: [] })),
+          timeline: { outputs: [{ aspectRatio: '9:16' }] },
+        }),
+      });
+      return { ...made, overview };
+    };
+    const open = { shotId: 'shot-1', layout: 'big-reveal', headline: 'Hello', visuals: [{ image: 'docs/a.png' }] };
+    const middle = { shotId: 'shot-2', layout: 'close-up', headline: 'Look', visuals: [{ image: 'docs/b.png' }] };
+    const close = { shotId: 'shot-3', layout: 'sign-off', headline: 'Bye', logo: 'public/logo.png' };
+    const fill = async (shots: unknown[], context: ToolContext) =>
+      JSON.parse(await studioTemplateShotsTool.run({ shots }, context)) as {
+        shots: { shotId: string; status: string; errors?: string[] }[];
+        next: string;
+      };
+
+    it('saves every shot in one call and returns one image per shape', async () => {
+      const { context, submit, image, overview } = fillSetup();
+      const said = await fill([open, middle, close], context);
+      expect(said.shots.map(({ status }) => status)).toEqual(['saved', 'saved', 'saved']);
+      expect(submit.mock.calls.map(([sent]) => [sent.shot.id, sent.middle, sent.selfContained])).toEqual([
+        ['shot-1', false, true],
+        ['shot-2', true, true],
+        ['shot-3', false, true],
+      ]);
+      expect(overview).toHaveBeenCalledTimes(1);
+      expect(image).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses only the middle shot without the product, before any check', async () => {
+      const { context, submit } = fillSetup();
+      const said = await fill([open, { ...middle, visuals: [] }, close], context);
+      expect(said.shots.map(({ status }) => status)).toEqual(['saved', 'invalid', 'saved']);
+      expect(said.shots[1]!.errors!.join()).toMatch(/must show the product/);
+      expect(said.next).toMatch(/Send only shot-2 again/);
+      expect(submit).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses an unknown shot and one sent twice', async () => {
+      const { context, submit } = fillSetup();
+      const said = await fill([open, open, { ...close, shotId: 'shot-9' }], context);
+      expect(said.shots.map(({ status }) => status)).toEqual(['saved', 'invalid', 'invalid']);
+      expect(submit).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the saved shots when their frames cannot be drawn', async () => {
+      const { context, overview } = fillSetup();
+      overview.mockRejectedValue(new Error('no browser'));
+      expect((await fill([open], context)).shots[0]!.status).toBe('saved');
+    });
+  });
+
+  it('list the attached product images with no folder linked, and say which are missing', async () => {
+    const { context } = setup();
+    Object.assign(context.production!.local!.scenes!, {
+      project: async () => null,
+      images: {
+        list: async () => ({
+          items: [{ path: 'product-images/a.png', name: 'cart.png' }],
+          missing: ['b.png: blocked'],
+        }),
+      },
+    });
+    const said = await studioProjectTool.run({ action: 'art' }, context);
+    expect(said).toContain('product-images/a.png (cart.png)');
+    expect(said).toContain('Not available: b.png: blocked');
+    expect(await studioProjectTool.run({ action: 'list' }, context)).toMatch(/no project folder/);
   });
 
   it('name the real shots for an unknown one', async () => {

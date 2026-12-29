@@ -139,6 +139,8 @@ export function useTimelineAutosave(
 ) {
   const issues = useMemo(() => timelineIssues(draft, context), [draft, context]);
   const autosave = useAutosave(draft, stored, send, { ...options, blocked: issues.length > 0 });
-  const status: AutosaveStatus = issues.length > 0 ? { kind: 'invalid', issues } : autosave.status;
+  // Locked and untouched, the issues are in what someone else is writing: the user has nothing to fix.
+  const theirs = options.paused && !autosave.isDirty;
+  const status: AutosaveStatus = issues.length > 0 && !theirs ? { kind: 'invalid', issues } : autosave.status;
   return { status, issues, isDirty: autosave.isDirty, unsaveable: autosave.isDirty && issues.length > 0 };
 }

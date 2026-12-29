@@ -30,6 +30,17 @@ describe('sceneAuthoringFor', () => {
     expect(await sceneAuthoringFor('p1', ['clips'], ON, store, runner(false))).toEqual({ scenesOff: 'no CLI.' });
   });
 
+  it('needs no folder when a look has attached images, and says both are missing otherwise', async () => {
+    const images = { list: async () => ({ items: [], missing: [] }), locate: async () => null };
+    const look = { id: 'cinematic', colors: [] } as const;
+    const { scenes } = await sceneAuthoringFor('p1', ['clips'], ON, store, runner(true), { ...look, images });
+    expect(await scenes?.project()).toBeNull();
+    expect(scenes?.images).toBe(images);
+    expect(await sceneAuthoringFor('p1', ['clips'], ON, store, runner(true), look)).toEqual({
+      scenesOff: expect.stringMatching(/no project folder is linked and no product image/),
+    });
+  });
+
   it('reads nothing while animated clips are off, or the production cannot be read', async () => {
     setLinkedFolder('p1', '/work/app');
     for (const briefing of [{ steps: { clips: false } }, undefined]) {

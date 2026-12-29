@@ -11,6 +11,10 @@ import type {
 } from '@shared/productions';
 import { BriefPanel } from './BriefPanel';
 
+vi.mock('./templateSamples', () => ({
+  templateSample: (id: string) => ({ video: `${id}.mp4`, poster: `${id}.jpg` }),
+}));
+
 window.matchMedia ??= ((query: string) => ({
   matches: false,
   media: query,
@@ -152,6 +156,15 @@ describe('BriefPanel', () => {
     expect(el('production-brief-voice-select')).not.toBeNull();
     await click('production-brief-source-cloud-radio');
     expect(directApi.save).toHaveBeenLastCalledWith({ id: ID, modes: {}, steps: { music: false } });
+  });
+
+  it('shows the saved look and saves a change, with null for none', async () => {
+    const { directApi } = await render({ state: directState({ look: 'cinematic' }) });
+    expect(el('production-brief-look-cinematic')?.getAttribute('aria-pressed')).toBe('true');
+    await click('production-brief-look-bold-type');
+    expect(directApi.save).toHaveBeenLastCalledWith({ id: ID, look: 'bold-type' });
+    await click('production-brief-look-none');
+    expect(directApi.save).toHaveBeenLastCalledWith({ id: ID, look: null });
   });
 
   it('sends a pending edit when flushed', async () => {

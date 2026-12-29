@@ -87,7 +87,7 @@ describe('Direct main half', () => {
         template: 'ad_campaign',
         durationMs: 15_000,
         steps: {},
-        pricing: PRICING,
+        pricing: { ...PRICING, ratios: 1 },
       },
     });
   });
@@ -242,6 +242,28 @@ describe('Direct main half', () => {
     expect(state.ok && state.value).toMatchObject({ voice: 'bf_emma' });
     await direct.start({ id: ID, brief: 'x', voice: 'am_adam' });
     expect(saveVoice).toHaveBeenCalledWith(ID, 'am_adam');
+  });
+
+  it('saves the look on start, keeps it when a start names none, and clears it only through save', async () => {
+    const saveLook = vi.fn(async () => undefined);
+    const direct = createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+      readLook: async () => 'cinematic',
+      saveLook,
+    });
+    const state = await direct.state({ id: ID });
+    expect(state.ok && state.value).toMatchObject({ look: 'cinematic' });
+    await direct.start({ id: ID, brief: 'x' });
+    await direct.save({ id: ID, brief: 'y' });
+    expect(saveLook).not.toHaveBeenCalled();
+    await direct.start({ id: ID, brief: 'x', look: 'paper-collage' });
+    expect(saveLook).toHaveBeenLastCalledWith(ID, 'paper-collage');
+    await direct.save({ id: ID, look: null });
+    expect(saveLook).toHaveBeenLastCalledWith(ID, null);
+    expect(productionDirectRequestSchema.safeParse({ id: ID, brief: 'x', look: 'nope' }).success).toBe(false);
   });
 
   it('saves every step on the cloud and warns when the local check fails', async () => {

@@ -15,6 +15,10 @@ import type {
 import { DirectButton, useDirectLauncher, type OnDirected } from './DirectButton';
 import { withProjectBrief } from './DirectFields';
 
+vi.mock('./templateSamples', () => ({
+  templateSample: (id: string) => ({ video: `${id}.mp4`, poster: `${id}.jpg` }),
+}));
+
 window.matchMedia ??= ((query: string) => ({
   matches: false,
   media: query,
@@ -166,6 +170,65 @@ const localAvailability = (...unavailable: (keyof DirectLocalSteps)[]): DirectLo
   };
 };
 
+describe('the look on the Direct dialog', () => {
+  const look = (id: string) => byTestId(`studio-production-direct-look-${id}`);
+  const pressed = (id: string) => look(id)?.getAttribute('aria-pressed');
+
+  it('defaults to No template and starts with the one picked', async () => {
+    const directApi = api(state({ brief: 'A shoe ad' }));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    expect(pressed('none')).toBe('true');
+    await click('studio-production-direct-look-cinematic');
+    expect(pressed('cinematic')).toBe('true');
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledWith({ id: ID, brief: 'A shoe ad', steps: {}, look: 'cinematic' });
+  });
+
+  it('shows the saved look and clears it before starting without one', async () => {
+    const directApi = api(state({ brief: 'A shoe ad', look: 'cinematic' }));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    expect(pressed('cinematic')).toBe('true');
+    await click('studio-production-direct-look-none');
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.save).toHaveBeenCalledWith({ id: ID, look: null });
+    expect(directApi.save.mock.invocationCallOrder[0]).toBeLessThan(directApi.start.mock.invocationCallOrder[0]!);
+    expect(directApi.start).toHaveBeenCalledWith({ id: ID, brief: 'A shoe ad', steps: {} });
+  });
+
+  it('does not start when the look cannot be cleared', async () => {
+    const directApi = api(state({ brief: 'A shoe ad', look: 'cinematic' }));
+    directApi.save.mockRejectedValueOnce(new Error('Save refused'));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-look-none');
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).not.toHaveBeenCalled();
+    expect(byTestId('studio-production-direct-error')?.textContent).toBe('Save refused');
+  });
+
+  it('keeps the picked look when the dialog is cancelled', async () => {
+    const directApi = api(state());
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-look-bold-type');
+    await click('studio-production-direct-cancel-btn');
+    expect(directApi.save).toHaveBeenCalledWith({ id: ID, look: 'bold-type' });
+  });
+
+  it('plays a sample without choosing that look', async () => {
+    await render(api(state()));
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-look-cinematic-play-btn');
+    expect(byTestId('template-sample-video')?.getAttribute('src')).toBe('cinematic.mp4');
+    expect(pressed('none')).toBe('true');
+    await click('studio-production-direct-look-sample-close-btn');
+    expect(byTestId('template-sample-video')).toBeNull();
+    expect(byTestId('studio-production-direct-dialog')).not.toBeNull();
+  });
+});
+
 describe('DirectButton', () => {
   it('starts a directed session from the brief, steps and product photo', async () => {
     const directApi = api(state({ brief: 'Saved brief' }));
@@ -250,8 +313,18 @@ describe('DirectButton', () => {
     });
   });
 
+  it('counts scenes written for a template with a product image and no folder, in every ratio', async () => {
+    const director = { model: 'Claude Opus 5', local: false, holdCredits: 808, priceScale: 1 };
+    const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director, ratios: 3 };
+    const local = localAvailability();
+    const modes = { images: 'local', clips: 'local' } as const;
+    await render(api(state({ pricing, local, modes, look: 'cinematic', productFileIds: [PHOTO] })));
+    await click('studio-production-direct-btn');
+    expect(estimateText()).toBe('Estimated cost: about 6,000 credits');
+  });
+
   it('carries no explanatory copy', async () => {
-    const director = { model: 'Claude Opus 5', local: false, holdCredits: 808 };
+    const director = { model: 'Claude Opus 5', local: false, holdCredits: 808, priceScale: 1 };
     const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director };
     await render(api(state({ pricing, local: localAvailability(), localImageBackend: RENDERED_FRAMES_LABEL })));
     await click('studio-production-direct-btn');
@@ -355,13 +428,13 @@ describe('DirectButton', () => {
       music: available,
       soundEffects: available,
     };
-    const director = { model: 'Claude Opus 5', local: false, holdCredits: 808 };
+    const director = { model: 'Claude Opus 5', local: false, holdCredits: 808, priceScale: 1 };
     const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director };
 
     it('counts a cloud director when every step runs locally', async () => {
       await render(api(state({ pricing, local, modes: ALL_LOCAL })));
       await click('studio-production-direct-btn');
-      expect(byTestId('studio-production-direct-estimate')?.textContent).toBe('Estimated cost: about 808 credits');
+      expect(byTestId('studio-production-direct-estimate')?.textContent).toBe('Estimated cost: about 2,500 credits');
     });
 
     const personal = (credits: number | null): BillingAccount => ({ id: 'u1', name: 'Me', personal: true, credits });
@@ -438,7 +511,7 @@ describe('DirectButton', () => {
     });
 
     it('shows a local director at 0 with no warning', async () => {
-      const localDirector = { ...pricing, director: { model: 'qwen3', local: true, holdCredits: 0 } };
+      const localDirector = { ...pricing, director: { model: 'qwen3', local: true, holdCredits: 0, priceScale: 0 } };
       await render(
         api(state({ pricing: localDirector, local, modes: ALL_LOCAL })),
         vi.fn(),
@@ -599,12 +672,12 @@ describe('DirectButton', () => {
     });
 
     it('says local clips are written from the folder', async () => {
-      const director = { model: 'Claude Opus 5', local: false, holdCredits: 100, sceneCredits: 50 };
+      const director = { model: 'Claude Opus 5', local: false, holdCredits: 100, priceScale: 1 };
       const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director };
       const text = await localUse({ pricing, modes: { images: 'local', clips: 'local' } }, found);
       expect(text).toContain('writes each shot as its own scene');
-      expect(text).toContain('plain template');
-      expect(estimateText()).toBe('Estimated cost: about 300 credits');
+      expect(text).toContain('plain layout');
+      expect(estimateText()).toBe('Estimated cost: about 10,600 credits');
       expect(document.body.textContent).not.toMatch(/nothing is (sent|uploaded)/i);
     });
 
