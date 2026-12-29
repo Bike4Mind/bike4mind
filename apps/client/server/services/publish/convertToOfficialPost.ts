@@ -25,6 +25,7 @@ import { archivedVersionBytes, checkPublishQuota } from './checkPublishQuota';
 import { findPostByFormerAddress } from './formerAddress';
 import { assertMayPublishAsOrganization, officialScopeId, recordOfficialPostChange } from './officialPublication';
 import { assertPublicationPublicLink } from './organizationPolicy';
+import { assertNotOwnerOnly } from './ownerOnlyPage';
 import { isOfficialPost, ownerHoldsPublication } from './publicationControl';
 import { consumePublishAction, type PublishActor } from './publishRateLimit';
 import { PublishServiceError } from './publishServiceError';
@@ -81,6 +82,7 @@ interface ConvertiblePage extends PublishedAddress {
   size: { totalBytes: number; fileCount: number };
   publishedAt: Date;
   listedInExplore?: boolean;
+  ownerOnly?: boolean;
 }
 
 type Storage = ReturnType<typeof getPublishedArtifactsStorage>;
@@ -112,7 +114,7 @@ async function forEachLimited<T>(items: readonly T[], run: (item: T) => Promise<
 async function loadConvertiblePage(publicId: string, userId: string, organizationId: string): Promise<ConvertiblePage> {
   const page = await PublishedArtifact.findOne({ publicId, deletedAt: null })
     .select(
-      'publicId tier scopeId slug ownerId publishedAs visibility accessGate source storageKeyPrefix indexObjectPath sha256Index manifest versions size publishedAt listedInExplore'
+      'publicId tier scopeId slug ownerId publishedAs visibility accessGate source storageKeyPrefix indexObjectPath sha256Index manifest versions size publishedAt listedInExplore ownerOnly'
     )
     .lean<ConvertiblePage | null>();
   if (!page) throw new PublishServiceError(404, 'Page not found', { errorCode: CONVERT_ERROR_CODES.notFound });
@@ -132,6 +134,7 @@ async function loadConvertiblePage(publicId: string, userId: string, organizatio
       errorCode: CONVERT_ERROR_CODES.otherOrganization,
     });
   }
+  assertNotOwnerOnly(page);
   return page;
 }
 
@@ -305,6 +308,7 @@ export async function convertToOfficialPost(input: ConvertToOfficialPostInput): 
     ownerId: userId,
     deletedAt: null,
     publishedAs: { $ne: 'organization' as const },
+    ownerOnly: { $ne: true },
     ...from,
     publishedAt: page.publishedAt,
     ...publishedContentSnapshotFilter(page),

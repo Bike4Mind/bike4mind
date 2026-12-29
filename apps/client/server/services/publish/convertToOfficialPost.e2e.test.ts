@@ -297,6 +297,29 @@ describe('converting a personal page', () => {
     expect(await findPostByFormerAddress(OFFICIAL)).toBeNull();
   });
 
+  it('refuses a page marked owner-only and leaves it private', async () => {
+    const publicId = await personalPage({ ownerOnly: true, visibility: 'private' });
+    await expect(convert(publicId)).rejects.toMatchObject({
+      statusCode: 400,
+      additionalInfo: { errorCode: 'page_owner_only' },
+    });
+    const kept = await page(publicId);
+    expect(kept).toMatchObject({ tier: 'user', scopeId: AUTHOR, slug: 'hello', visibility: 'private' });
+    expect(kept.publishedAs).not.toBe('organization');
+  });
+
+  it('refuses a page that is marked owner-only while its files are copied', async () => {
+    const publicId = await personalPage();
+    h.onUpload = async () => {
+      await PublishedArtifact.collection.updateOne({ publicId }, { $set: { ownerOnly: true, visibility: 'private' } });
+    };
+    await expect(convert(publicId)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { errorCode: 'page_changed' },
+    });
+    expect(await page(publicId)).toMatchObject({ tier: 'user', scopeId: AUTHOR, visibility: 'private' });
+  });
+
   it('refuses an address that a post uses now or used before', async () => {
     const taken = { errorCode: 'official_address_taken' };
     await publish('org', { ...OFFICIAL, publishedAs: 'organization', source: { kind: 'bundle' } });

@@ -63,6 +63,7 @@ vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
     findOne: () => ({ select: () => ({ lean: () => Promise.resolve(mockFindOne()) }) }),
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(mockFindOneAndUpdate(...a)),
+    updateOne: () => Promise.resolve({ matchedCount: 1 }),
   },
 }));
 
