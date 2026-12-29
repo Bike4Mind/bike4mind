@@ -586,10 +586,10 @@ export const VIEW_REGISTRY: NavigableView[] = [
     id: 'admin.email_marketing',
     section: 'admin',
     label: 'Email marketing',
-    description: 'Build marketing email templates and send email campaigns to users',
+    description: 'Build marketing email templates, send email campaigns to users and add credit bonuses to a campaign',
     navigationType: 'tab',
     target: '36', // AdminTab.EmailMarketing
-    keywords: ['email marketing', 'campaigns', 'newsletter', 'email templates', 'marketing email'],
+    keywords: ['email marketing', 'campaigns', 'newsletter', 'email templates', 'marketing email', 'campaign bonus'],
     requiresAdmin: true,
   },
   {
@@ -690,10 +690,10 @@ export const VIEW_REGISTRY: NavigableView[] = [
     section: 'admin',
     label: 'Gears',
     description:
-      'Override the Gears progression system live: toggle gears, change credit rewards, reword cards and CTAs',
+      'Override the Gears progression system live: toggle gears, change credit rewards, reword cards and CTAs; list, pause or end email campaign bonuses under Promotions',
     navigationType: 'tab',
     target: '56', // AdminTab.ManageGears
-    keywords: ['gears', 'progression', 'rewards', 'gamification', 'achievements', 'onboarding rewards'],
+    keywords: ['gears', 'progression', 'rewards', 'gamification', 'achievements', 'onboarding rewards', 'promotions'],
     requiresAdmin: true,
   },
   {
@@ -795,6 +795,16 @@ export const VIEW_REGISTRY: NavigableView[] = [
     navigationType: 'tab',
     target: '42', // AdminTab.DlqReplay
     keywords: ['dlq', 'dead letters', 'dead-letter queue', 'failed messages', 'replay', 'retry'],
+    requiresAdmin: true,
+  },
+  {
+    id: 'admin.file_repair',
+    section: 'admin',
+    label: 'File repair',
+    description: 'Counts of files that could not be made searchable, grouped by cause, and retry them by group',
+    navigationType: 'tab',
+    target: '87', // AdminTab.FileRepair
+    keywords: ['file repair', 'vectorization', 'embedding', 'not searchable', 'failed files', 'retry files'],
     requiresAdmin: true,
   },
   {

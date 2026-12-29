@@ -32,7 +32,7 @@ const hasProducedNothing = (turn: Turn): boolean =>
 const isMediaTurn = (turn: Turn): boolean => (turn.promptMeta?.model?.type ?? 'text') !== 'text';
 
 /** The send path's placeholder counts: a first turn can miss the server's status frame and keep it throughout. */
-const namesNoOtherWork = (statusMessage: string | null | undefined): boolean =>
+export const namesNoOtherWork = (statusMessage: string | null | undefined): boolean =>
   !statusMessage || statusMessage === AWAITING_MODEL_STATUS || statusMessage === OPTIMISTIC_GENERATING_STATUS;
 
 /** The model has the request and has shown nothing yet. A status naming other work (a retry, a tool) wins. */

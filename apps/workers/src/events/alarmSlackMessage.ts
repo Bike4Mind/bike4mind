@@ -6,8 +6,8 @@
  * colour-barred attachment (red page / amber warn / blue info on production, grey on any other
  * stage, green when resolved). Mentions only ever apply to production alarms, at page level
  * unless the setting widens them to warn (see parseMentionSetting). Stages other than production
- * post page-level alarms only; their warnings are dropped. A resolved line is posted only for an
- * alarm that was in ALARM; a new alarm settling from INSUFFICIENT_DATA to OK is not news.
+ * post page-level alarms only; their warnings are dropped. A resolved line is posted only for a
+ * page-level alarm that was in ALARM; a new alarm settling from INSUFFICIENT_DATA to OK is not news.
  *
  * Every catalog entry carries a category, shown in the footer. Cost alarms can route to their own
  * channel through SLACK_COST_ALARMS_WEBHOOK_URL (see resolveAlarmWebhookUrl). The ledger spend
@@ -32,15 +32,16 @@ export type AlarmCategory = 'cost' | 'abuse' | 'jobs' | 'infra' | 'security';
 export const ALARM_CATEGORIES: readonly AlarmCategory[] = ['cost', 'abuse', 'jobs', 'infra', 'security'];
 
 /**
- * Extra data the relay loads before posting; see youngAccountSpendDetail.ts, providerSpendDetail.ts
- * and refusedRequestBurstDetail.ts.
+ * Extra data the relay loads before posting; see youngAccountSpendDetail.ts, providerSpendDetail.ts,
+ * refusedRequestBurstDetail.ts and newAccountKeysDetail.ts.
  */
-export type AlarmDetailKind = 'young-account-spend' | 'provider-spend' | 'refused-request-burst';
+export type AlarmDetailKind = 'young-account-spend' | 'provider-spend' | 'refused-request-burst' | 'new-account-keys';
 
 export type AlarmLinkKey =
   | 'ai-advisory'
   | 'campaign-evidence'
   | 'api-key-accounts'
+  | 'bulk-abuse-response'
   | 'signup-activity'
   | 'waf-block-list'
   | 'dlq-replay'
@@ -81,6 +82,8 @@ export interface FormatOptions {
   mention?: string;
   /** Escaped mrkdwn sections placed between "why it matters" and "what to do". */
   details?: string[];
+  /** The spend event already paged, regardless of the signal that cleared last. */
+  spendEventRecoveredAt?: Date;
 }
 
 export interface SlackAttachment {
@@ -99,6 +102,8 @@ export const ADMIN_LINKS: Record<AlarmLinkKey, { label: string; path: string }> 
   'ai-advisory': { label: 'AI-flagged accounts', path: '/admin?tab=users&aiVerdict=abuse' },
   'campaign-evidence': { label: 'Campaign evidence', path: '/admin?tab=shadow-detections' },
   'api-key-accounts': { label: 'Accounts with API keys', path: '/admin?tab=users&keys=yes' },
+  // The Risk review page is where the bulk abuse response dialog opens for a selection of accounts.
+  'bulk-abuse-response': { label: 'Bulk abuse response', path: '/admin?tab=signup-risk-review' },
   'signup-activity': { label: 'Signup activity', path: '/admin?tab=users&signedUp=hour' },
   'waf-block-list': { label: 'WAF block list', path: '/admin?tab=security-dashboard' },
   'dlq-replay': { label: 'DLQ replay', path: adminDlqReplayPath() },
@@ -119,6 +124,12 @@ const BLOCKER_LOG_ACTION = 'Check the blocker Lambda log and its dead-letter que
 /** One rule for the ledger spend alarms, read against the breakdown the provider-spend detail adds. */
 const LEDGER_SPEND_DECISION =
   'Read the breakdown above. If accounts under 7 days old carry little of it, the young-account spend alarm is quiet, and the spend sits with established, paying or internal accounts, it is heavy use: acknowledge in this thread and move on. Escalate to the abuse owner, and suspend suspicious accounts from their admin pages, when new accounts carry a third or more of it, the young-account spend alarm is red too, or this stays red for 2 hours or more. One account with many calls on one model is often a runaway agent: check Agent executions.';
+
+/** One alert, two levels: a spending event warns first and pages if it passes the higher line. */
+export const NEW_ACCOUNT_SPEND_TITLES = {
+  page: 'New accounts are spending a lot on AI',
+  warn: 'New accounts are spending more than usual on AI',
+} as const;
 
 export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
   'signup-code-send-rate': {
@@ -383,10 +394,11 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     coverage:
       'The census counts persisted keys in a complete UTC hour, not distinct accounts or requests. Short-lived keys minted by the federated-app AI-token exchange are not counted here; they still count toward the global ApiKeyCreations burst alarm. CloudWatch evaluation times shown above are not the census creation interval. Deleted keys/accounts can be absent. AI-flagged accounts is a live queue of unreviewed detections from the last 24h, excluding suspended accounts; it is not matched to this metric. Check assessment timestamps and truncation in the evidence view. Empty results do not establish safety. Model scores are uncalibrated.',
     action:
-      'Read-only review: start with AI-flagged accounts and Campaign evidence, then open individual profiles. Use Accounts with API keys as a broader discovery view. Read key creation times, sign-ins, available request outcomes, credits and ledger activity for the relevant UTC interval. Record coverage gaps; missing events or zero displayed spend do not establish inactivity. Do not revoke keys or block accounts on this threshold or an AI score alone.',
+      'Read-only review: start with the accounts listed above, if any, then AI-flagged accounts and Campaign evidence, and open individual profiles. Use Accounts with API keys as a broader discovery view. Read key creation times, sign-ins, available request outcomes, credits and ledger activity for the relevant UTC interval. Record coverage gaps; missing events or zero displayed spend do not establish inactivity. Do not revoke keys or block accounts on this threshold, a shared trait or an AI score alone. Once a review supports enforcement, Bulk abuse response acts on accounts selected in the Risk review queue; for accounts outside it, select them in the Users table and use its bulk actions.',
     handoff:
       'The responding operator owns triage: acknowledge in this Slack thread with an owner and next review time, or hand off to the backup responder. Escalate to the responsible abuse/security owner for attributable unauthorized activity, material spend or service impact. A metric recovery does not close the investigation.',
-    links: ['ai-advisory', 'campaign-evidence', 'api-key-accounts'],
+    links: ['ai-advisory', 'campaign-evidence', 'api-key-accounts', 'bulk-abuse-response'],
+    detail: 'new-account-keys',
   },
   'account-creation-metrics-missing': {
     title: 'The signup census did not run',
@@ -405,8 +417,10 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     action: 'Check the account creation metrics Lambda log, fix the cause, then replay the failed hour.',
     links: ['dlq-replay'],
   },
+  // The three new-account spend alarms and the hourly credit check post as one alert per spending
+  // event (newAccountSpendEvent.ts), so they share a title per level.
   'young-account-spend-rate': {
-    title: 'New accounts are spending a lot on AI',
+    title: NEW_ACCOUNT_SPEND_TITLES.page,
     level: 'page',
     category: 'abuse',
     unit: 'USD',
@@ -418,18 +432,18 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     detail: 'young-account-spend',
   },
   'young-account-spend-rate-warn': {
-    title: 'New accounts are spending more than usual on AI',
+    title: NEW_ACCOUNT_SPEND_TITLES.warn,
     level: 'warn',
     category: 'abuse',
     unit: 'USD',
     meaning:
-      'Accounts under 7 days old spent more estimated AI dollars in one hour than the warn line. This is the heads-up tier; the page tier is the young-account-spend-rate alarm.',
+      'Accounts under 7 days old spent more estimated AI dollars in one hour than the warn line. This is the heads-up; if the same spending reaches the page line, one page follows.',
     action: 'Glance at the top accounts listed above; nothing to do unless one looks like abuse.',
     links: SIGNUP_LINKS,
     detail: 'young-account-spend',
   },
   'llm-spend-young-accounts': {
-    title: 'Young-account LLM spend is spiking',
+    title: NEW_ACCOUNT_SPEND_TITLES.page,
     level: 'page',
     category: 'abuse',
     unit: 'USD',
@@ -535,7 +549,7 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     category: 'jobs',
     unit: 'failed runs',
     meaning:
-      'The hourly job that reads Anthropic and OpenAI usage reports failed on 2 runs in a row, after retrying each read, so the provider-side spend alarms are blind until it recovers. A Resolved line follows once a run succeeds.',
+      'The hourly job that reads Anthropic and OpenAI usage reports failed on 2 runs in a row, after retrying each read, so the provider-side spend alarms are blind until it recovers.',
     action:
       'Check the poller Lambda log for the error and the "provider request" lines, which give each retry and its reason. A 401 or 403 means a missing or rotated admin key; repeated timeouts mean the provider usage API is slow.',
   },
@@ -775,7 +789,7 @@ export function lookupCatalog(suffix: string): AlarmCatalogEntry | undefined {
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
-const formatClock = (d: Date) => `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+export const formatClock = (d: Date) => `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
 
 export function parseStateChangeTime(value: string): Date | undefined {
   const d = new Date((value ?? '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
@@ -1132,48 +1146,76 @@ export function composeAlarmMessage(params: ComposeParams): SlackAlarmMessage {
   };
 }
 
+/** The short green line that follows an alert once it is over. `context` is already escaped. */
+export function resolvedMessage(params: {
+  stage: string;
+  title: string;
+  when?: Date;
+  context: (string | undefined)[];
+}): SlackAlarmMessage {
+  const title = escapeMrkdwn(params.title);
+  const back = params.when ? `back to normal at ${formatClock(params.when)} UTC` : 'back to normal';
+  return {
+    text: `:white_check_mark: Resolved: ${title}`,
+    blocks: [],
+    attachments: [
+      {
+        color: COLOR.resolved,
+        blocks: [
+          {
+            type: 'section',
+            text: {
+              type: 'mrkdwn',
+              text: `:white_check_mark: *Resolved: ${title}*\n${escapeMrkdwn(stageLabel(params.stage))}${SEPARATOR}${back}`,
+            },
+          },
+          {
+            type: 'context',
+            elements: [{ type: 'mrkdwn', text: params.context.filter(Boolean).join(SEPARATOR) }],
+          },
+        ],
+      },
+    ],
+  };
+}
+
 /**
- * Returns null for INSUFFICIENT_DATA, and for an OK that does not follow an ALARM: a freshly
- * created alarm goes INSUFFICIENT_DATA to OK once it has data, which is not a recovery.
+ * Whether this stage acts on the state change at all, posted or not. False for INSUFFICIENT_DATA, and
+ * for an OK that does not follow an ALARM: a freshly created alarm goes INSUFFICIENT_DATA to OK once it
+ * has data, which is not a recovery.
+ */
+export function isRelayedStateChange(alarm: CloudWatchAlarmPayload, stage: string): boolean {
+  if (alarm.NewStateValue !== 'ALARM' && alarm.NewStateValue !== 'OK') return false;
+  if (alarm.NewStateValue === 'OK' && alarm.OldStateValue !== 'ALARM') return false;
+  // Other stages run the production ceilings against QA traffic, so only their pages are worth a post.
+  return isProductionStage(stage) || resolveEntry(alarm, stage).level === 'page';
+}
+
+/**
+ * Returns null for a state change this stage does not relay, and for a recovery below page level. A
+ * caller that keeps state for an alarm must gate on isRelayedStateChange, or that state stays open.
  */
 export function formatAlarmSlackMessage(
   alarm: CloudWatchAlarmPayload,
   stage: string,
   options: FormatOptions = {}
 ): SlackAlarmMessage | null {
-  if (alarm.NewStateValue !== 'ALARM' && alarm.NewStateValue !== 'OK') return null;
-  if (alarm.NewStateValue === 'OK' && alarm.OldStateValue !== 'ALARM') return null;
+  if (!isRelayedStateChange(alarm, stage)) return null;
 
   const { entry, title, level, category } = resolveEntry(alarm, stage);
-  // Other stages run the production ceilings against QA traffic, so only their pages are worth a post.
-  if (!isProductionStage(stage) && level !== 'page') return null;
   const when = parseStateChangeTime(alarm.StateChangeTime);
   const url = consoleUrl(alarm);
   const link = url ? `<${url}|Open in CloudWatch>` : undefined;
 
   if (alarm.NewStateValue === 'OK') {
-    const back = when ? `back to normal at ${formatClock(when)} UTC` : 'back to normal';
-    const text = `:white_check_mark: Resolved: ${escapeMrkdwn(title)}`;
-    const context = [`category ${category}`, escapeMrkdwn(alarm.AlarmName), link].filter(Boolean) as string[];
-    return {
-      text,
-      blocks: [],
-      attachments: [
-        {
-          color: COLOR.resolved,
-          blocks: [
-            {
-              type: 'section',
-              text: {
-                type: 'mrkdwn',
-                text: `:white_check_mark: *Resolved: ${escapeMrkdwn(title)}*\n${escapeMrkdwn(stageLabel(stage))}${SEPARATOR}${back}`,
-              },
-            },
-            { type: 'context', elements: [{ type: 'mrkdwn', text: context.join(SEPARATOR) }] },
-          ],
-        },
-      ],
-    };
+    const spendEventRecoveredAt = entry?.detail === 'young-account-spend' ? options.spendEventRecoveredAt : undefined;
+    if (level !== 'page' && !spendEventRecoveredAt) return null;
+    return resolvedMessage({
+      stage,
+      title: spendEventRecoveredAt ? NEW_ACCOUNT_SPEND_TITLES.page : title,
+      when: spendEventRecoveredAt ?? when,
+      context: [`category ${category}`, escapeMrkdwn(alarm.AlarmName), link],
+    });
   }
 
   const happened = describeReason(alarm, entry?.unit, entry?.measurement);

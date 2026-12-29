@@ -56,7 +56,7 @@ const presetIdSchema = z.custom<McpPresetId>(value => isMcpPresetId(value), 'Unk
 
 export const mcpConnectionCreateBodySchema = z
   .object({
-    /** A catalog preset (Linear, Airtable, GitLab): `presets_only` admits exactly that preset's host. */
+    /** A catalog preset (API key or OAuth): `presets_only` admits exactly that preset's host. */
     presetId: presetIdSchema.optional(),
     url: z.string().trim().min(1).max(2048),
     displayName: displayNameSchema,

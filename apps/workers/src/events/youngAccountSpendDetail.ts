@@ -13,12 +13,14 @@ import { rowToObject, runLogsInsightsQuery, type LogsClient } from '../utils/log
 
 import { escapeMrkdwn, parseReason, parseStateChangeTime } from './alarmSlackMessage';
 import type { CloudWatchAlarmPayload } from './cloudwatchAlarmTypes';
+import type { SpendBreakdown } from './newAccountSpendEvent';
 
 /** Set by infra/dlqAlarms.ts on the relay; comma-separated, the groups infra/llmSpend.ts filters. */
 export const LLM_SPEND_LOG_GROUPS_ENV = 'LLM_SPEND_LOG_GROUPS';
 
 export const TOP_ACCOUNT_LIMIT = 5;
 const MODELS_PER_ACCOUNT = 3;
+const HOUR_SECONDS = 3600;
 /** (account, model) pairs fetched; the top accounts are cut client-side after summing per account. */
 const RESULT_ROW_LIMIT = 500;
 /** Well inside the relay's 60-second timeout; a typical hour of lines answers in a few seconds. */
@@ -222,51 +224,92 @@ export function formatYoungAccountSpenders(
 
 const fallback = (reason: string) => `${SECTION_TITLE}\n${escapeMrkdwn(reason)}`;
 
-/**
- * The section for an alarm, or a note saying why the accounts could not be listed. Never throws:
- * a failed lookup must not stop the alarm from posting.
- */
-export async function youngAccountSpendSection(
+export type SpenderLookup =
+  | { status: 'ok'; window: SpendWindow; spend: YoungAccountSpend; measuredUsd?: number }
+  | { status: 'failed'; note: string };
+
+export interface SpenderLookupOptions {
+  logGroups?: string[];
+  fetch?: typeof fetchYoungAccountSpenders;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+export const spendLogGroups = (configured?: string[]) =>
+  (configured ?? (process.env[LLM_SPEND_LOG_GROUPS_ENV] ?? '').split(',')).map(name => name.trim()).filter(Boolean);
+
+/** The accounts behind an alarm's window, or a note saying why they could not be listed. Never throws. */
+export async function lookupAlarmSpenders(
   alarm: CloudWatchAlarmPayload,
-  options: {
-    appUrl?: string;
-    logGroups?: string[];
-    fetch?: typeof fetchYoungAccountSpenders;
-    sleep?: (ms: number) => Promise<void>;
-    now?: () => number;
-  } = {}
-): Promise<string> {
+  options: SpenderLookupOptions = {}
+): Promise<SpenderLookup> {
   const now = options.now ?? Date.now;
   const started = now();
-  const logGroups = (options.logGroups ?? (process.env[LLM_SPEND_LOG_GROUPS_ENV] ?? '').split(','))
-    .map(name => name.trim())
-    .filter(Boolean);
-  if (logGroups.length === 0) return fallback('Not available: the alarm relay has no spend log group configured.');
+  const logGroups = spendLogGroups(options.logGroups);
+  if (logGroups.length === 0) {
+    return { status: 'failed', note: 'Not available: the alarm relay has no spend log group configured.' };
+  }
   const window = alarmWindow(alarm);
-  if (!window) return fallback('Not available: the alarm did not say which window breached.');
+  if (!window) return { status: 'failed', note: 'Not available: the alarm did not say which window breached.' };
   const fetchSpenders = options.fetch ?? fetchYoungAccountSpenders;
   const measuredUsd = measuredWindowUsd(alarm);
   try {
-    let result = await fetchSpenders(window, { logGroups });
+    let spend = await fetchSpenders(window, { logGroups });
     const canReread = now() - started + CATCH_UP_DELAY_MS + QUERY_DEADLINE_MS <= SECTION_BUDGET_MS;
-    if (!result.truncated && fallsShort(result.spenders, measuredUsd) && canReread) {
+    if (!spend.truncated && fallsShort(spend.spenders, measuredUsd) && canReread) {
       await (options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms))))(CATCH_UP_DELAY_MS);
       // A failed re-read keeps the first answer: partial accounts beat none.
       try {
-        result = await fetchSpenders(window, { logGroups });
+        spend = await fetchSpenders(window, { logGroups });
       } catch {
         Logger.warn('[youngAccountSpendDetail] catch-up lookup failed; retaining the first result');
       }
     }
-    return formatYoungAccountSpenders(result.spenders, {
-      windowEnd: window.end,
-      appUrl: options.appUrl,
-      truncated: result.truncated,
-      measuredUsd,
-    });
+    return { status: 'ok', window, spend, measuredUsd };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     Logger.warn(`[youngAccountSpendDetail] could not list accounts for ${alarm.AlarmName}: ${reason}`);
-    return fallback(`Could not be loaded (${reason}). Query the LLM spend log groups for the window instead.`);
+    return {
+      status: 'failed',
+      note: `Could not be loaded (${reason}). Query the LLM spend log groups for the window instead.`,
+    };
   }
+}
+
+export function spenderLookupSection(lookup: SpenderLookup, appUrl?: string): string {
+  if (lookup.status === 'failed') return fallback(lookup.note);
+  return formatYoungAccountSpenders(lookup.spend.spenders, {
+    windowEnd: lookup.window.end,
+    appUrl,
+    truncated: lookup.spend.truncated,
+    measuredUsd: lookup.measuredUsd,
+  });
+}
+
+/** The section for an alarm, or a note: a failed lookup must not stop the alarm from posting. */
+export async function youngAccountSpendSection(
+  alarm: CloudWatchAlarmPayload,
+  { appUrl, ...options }: SpenderLookupOptions & { appUrl?: string } = {}
+): Promise<string> {
+  return spenderLookupSection(await lookupAlarmSpenders(alarm, options), appUrl);
+}
+
+/**
+ * An alarm's spending against its line. Spending the lookup did not name is `unseen`: all of it when
+ * the lookup failed. An alarm that does not say how much was spent reaches any line.
+ */
+export function alarmSpendBreakdown(lookup: SpenderLookup, alarm: CloudWatchAlarmPayload): SpendBreakdown {
+  const parsed = parseReason(alarm);
+  const line = parsed.kind === 'threshold' ? Number(parsed.threshold) : NaN;
+  const measured = measuredWindowUsd(alarm);
+  const basis = alarm.Trigger?.Period === HOUR_SECONDS ? 'usd-hour' : 'usd-5min';
+  if (!(line > 0) || measured === undefined) return { unit: 'usd', basis, line: 0, spenders: [], unseen: 0 };
+  const spenders = lookup.status === 'ok' ? lookup.spend.spenders : [];
+  return {
+    unit: 'usd',
+    basis,
+    line,
+    spenders: spenders.map(({ userId, usd }) => ({ userId, amount: usd })),
+    unseen: Math.max(0, measured - totalUsd(spenders)),
+  };
 }

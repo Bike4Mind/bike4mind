@@ -1086,6 +1086,8 @@ export interface ConversationController {
   openFailure: OpenFailure | null;
   /** One-shot message about something main changed while accepting a turn. Not a failure. */
   notice: string | null;
+  /** The notice says a credit limit moved this chat to a low-cost model, so it offers an upgrade. */
+  noticeOffersUpgrade: boolean;
   dismissNotice: () => void;
   /** False when main refused the turn; the text is already back in the composer. */
   /** `notes` reach the model with this turn and are never drawn; see SendMessageRequest.notes. */
@@ -1199,6 +1201,7 @@ export function useConversation(
   const [openFailure, setOpenFailure] = useState<OpenFailure | null>(null);
   const [notices, setNotices] = useState<ContextNotice[]>([]);
   const notice = useMemo(() => noticeText(notices), [notices]);
+  const noticeOffersUpgrade = notices.some(item => item.kind === 'model-switch');
   const setNotice = useCallback((text: string | null) => setNotices(text ? [{ message: text }] : []), []);
   const [projectBusy, setProjectBusy] = useState(false);
   const [projectError, setProjectError] = useState<ProjectBindingError | null>(null);
@@ -2551,6 +2554,7 @@ export function useConversation(
     sendError,
     openFailure,
     notice,
+    noticeOffersUpgrade,
     dismissNotice,
     send,
     stop,

@@ -11,6 +11,7 @@ import {
   EmailJobOverallStatus,
   EmailJobStatus,
   PREHEADER_MAX_LENGTH,
+  newsletterCoverage,
   type EmailAudienceSegment,
   type EmailComputedVariable,
   type IEmailJobDocument,
@@ -33,11 +34,7 @@ import { emailAssetPublicUrl } from '@bike4mind/server-utils/utils/emailAssetUrl
 import { EMAIL_ASSETS_PREFIX } from '@bike4mind/server-utils/utils/emailAssetsPrefix';
 import { BadRequestError, ConflictError } from '@bike4mind/server-utils/utils/errors';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
-import {
-  describeCampaignSender,
-  resolveMailSender,
-  resolveSendingPolicy,
-} from '@bike4mind/server-utils/utils/mailer/sender';
+import { describeCampaignSender, resolveSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
 import { preflightEmailImages, type EmailImageFetcher, type EmailImageResult } from './emailImagePreflight';
 
 /** `errorCode` values of the refusals; NEWSLETTER_NOT_READY carries `problems`. */
@@ -152,11 +149,7 @@ const imageProblem = ({ src, reason, status }: EmailImageResult): NewsletterProb
 });
 
 async function senderProblem(sender: Parameters<typeof describeCampaignSender>[0]): Promise<NewsletterProblem[]> {
-  // Self-host reads an unset MAIL_FROM as undefined, which resolveSendingPolicy cannot parse.
-  const noGlobalSender = (await resolveMailSender()).from === undefined;
-  const { from, ignoredReason } = noGlobalSender
-    ? { from: '', ignoredReason: undefined }
-    : describeCampaignSender(sender, await resolveSendingPolicy());
+  const { from, ignoredReason } = describeCampaignSender(sender, await resolveSendingPolicy());
   if (!ignoredReason && from) return [];
   return [
     {
@@ -223,6 +216,7 @@ async function writeDraft(
     recipientFilter: { segment },
     variables: {},
     computedVariables,
+    newsletter: { issueId: issue.id, issue, coverage: newsletterCoverage(issue) },
   };
   // Status and send history stay as they are after a test run: a late recount completes the job by its
   // lastSentAt, and must not land on a campaign that looks new and has since been scheduled.
@@ -239,7 +233,6 @@ async function writeDraft(
         openedCount: 0,
         clickedCount: 0,
         totalEmailsSent: 0,
-        newsletter: { issueId: issue.id },
         createdBy: admin.id,
       });
   if (!job) throw changedMeanwhile();

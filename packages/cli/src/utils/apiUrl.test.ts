@@ -12,6 +12,7 @@ import {
   resolveApiEndpoint,
   requireApiUrl,
   ApiEndpointUnconfiguredError,
+  NoDefaultServiceError,
   getDefaultApiUrl,
   getCreditsUrl,
   getEnvironmentName,
@@ -110,6 +111,18 @@ describe('requireApiUrl', () => {
     expect(() => requireApiUrl(undefined)).toThrow(ApiEndpointUnconfiguredError);
     // The message must point the developer at how to configure an endpoint.
     expect(() => requireApiUrl(undefined)).toThrow(/--api-url/);
+  });
+});
+
+describe('NoDefaultServiceError', () => {
+  it('names --api-url, and the env var only in a source run', () => {
+    expect(new NoDefaultServiceError().message).toBe(
+      'This build has no default service. Use `b4m --api-url <url>` to choose a backend.'
+    );
+    process.env.B4M_SOURCE_MODE = '1';
+    expect(new NoDefaultServiceError().message).toBe(
+      'This build has no default service. Use `b4m --api-url <url>` to choose a backend, or set `B4M_DEFAULT_API_URL`.'
+    );
   });
 });
 

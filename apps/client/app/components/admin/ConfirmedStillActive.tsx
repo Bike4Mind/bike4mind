@@ -75,7 +75,7 @@ export const ConfirmedStillActiveAlert: React.FC<{ onReview: (plan: BulkSuspendP
             {confirmedStillActiveText(data.userIds.length)}
           </Typography>
           <Typography level="body-sm" sx={{ color: 'inherit' }}>
-            Grading a case does not suspend its accounts.
+            Recording a verdict does not suspend them.
           </Typography>
         </Box>
         {hasAdminPermission(currentUser, 'users:moderate') && (

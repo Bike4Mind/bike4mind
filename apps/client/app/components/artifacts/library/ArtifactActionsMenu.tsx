@@ -17,6 +17,7 @@ import LinkIcon from '@mui/icons-material/Link';
 import PublishIcon from '@mui/icons-material/Publish';
 import DriveFileRenameOutlineIcon from '@mui/icons-material/DriveFileRenameOutline';
 import DownloadIcon from '@mui/icons-material/Download';
+import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import DeleteIcon from '@mui/icons-material/Delete';
 import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import LinkOffIcon from '@mui/icons-material/LinkOff';
@@ -47,6 +48,7 @@ export function ArtifactActionsMenu({
   const isLive = target.live !== null;
   const isRow = placement === 'row';
   const title = displayTitle(target.title);
+  const canShareType = target.type === 'html';
   const detailPath = `/artifacts/${target.id}`;
   const menu = useMenuShortcuts({
     c: isRow && isLive ? () => void actions.copyLiveLink(target) : undefined,
@@ -129,6 +131,25 @@ export function ArtifactActionsMenu({
               <PublishIcon />
             </ListItemDecorator>
             Publish...
+          </MenuItem>
+        )}
+        {actions.canShareWithOrganization && (
+          <MenuItem
+            disabled={!canShareType}
+            onClick={() => actions.requestShareWithOrganization(target)}
+            data-testid="artifact-menu-share-with-organization"
+          >
+            <ListItemDecorator>
+              <GroupsOutlinedIcon />
+            </ListItemDecorator>
+            {canShareType ? (
+              'Share with organization'
+            ) : (
+              <Tooltip title="Only HTML artifacts can be shared for now." size="sm">
+                {/* A disabled item takes no pointer events, so the tooltip needs them back. */}
+                <span style={{ pointerEvents: 'auto' }}>Share with organization</span>
+              </Tooltip>
+            )}
           </MenuItem>
         )}
         <ListDivider />

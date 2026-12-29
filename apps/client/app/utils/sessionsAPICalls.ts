@@ -85,17 +85,20 @@ export const getSessionByIdFromServer = async (sessionId: string): Promise<ISess
  * `retrievalTags: []` Mongoose hydrates onto every session as a deliberate "ground on no lake".
  */
 export type SessionUpdatePayload = Omit<Partial<ISessionDocument>, 'includeLibraryFiles'> &
-  Pick<SessionUpdateRequest, 'lakeScope'> & { includeLibraryFilesChoice?: boolean };
+  Pick<SessionUpdateRequest, 'lakeScope' | 'knowledgeIdsMode'> & { includeLibraryFilesChoice?: boolean };
 
 // `includeLibraryFiles` is stripped because a whole-session echo (a rename) would otherwise resend a
 // possibly stale cached value over a newer toggle. The client-only `includeLibraryFilesChoice` (no
 // cached session carries it) is the one way to write the flag, so it can ride in the same PUT as
 // the scope change that defaults it.
+// `knowledgeIds` is stripped for the same reason unless the caller names a delta mode: an echoed list
+// would undo an attach or detach made since. Write it through useNotebookContextFiles.
 export const updateSessionToServer = async (sessionData: SessionUpdatePayload & { id: string }) => {
   const { includeLibraryFilesChoice, ...rest } = sessionData;
   // Omit only rejects a literal key: a spread cached session still carries it at runtime.
   const body: Record<string, unknown> = { ...rest };
   delete body.includeLibraryFiles;
+  if (!body.knowledgeIdsMode) delete body.knowledgeIds;
   if (includeLibraryFilesChoice !== undefined) body.includeLibraryFiles = includeLibraryFilesChoice;
   const response = await api.put(`/api/sessions/${sessionData.id}`, body);
   return response.data;
@@ -174,6 +177,12 @@ export const stopChatMessage = async (sessionId: string) => {
     console.error('Error stopping chat message:', error);
     throw error;
   }
+};
+
+/** Retries a reply whose model stopped responding. False when the turn has already ended. */
+export const retryStalledReply = async (sessionId: string, questId: string): Promise<boolean> => {
+  const response = await api.post<{ requested: boolean }>(`/api/sessions/${sessionId}/chat/retry-stalled`, { questId });
+  return response.data.requested;
 };
 
 export const generateNewSession = async (

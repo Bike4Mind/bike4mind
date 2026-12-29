@@ -10,6 +10,10 @@ import {
 import {
   buildEarlyStopStamp,
   buildIncompleteAnswerNotice,
+  chargedEmptyTurnNotice,
+  chargedErroredTurnNotice,
+  EMPTY_REFUSAL_NOTICE,
+  EMPTY_REPLY_NOTICE,
   DEGENERATE_WARNING,
   INCOMPLETE_ANSWER_NOTICE,
   TOOL_FAILED_NOTICE_MAX_CHARS,
@@ -58,6 +62,17 @@ describe('buildEarlyStopStamp', () => {
   it.each([undefined, null, '', 'some_future_reason'])('stamps nothing for %p', reason => {
     expect(buildEarlyStopStamp(reason)).toBeNull();
   });
+});
+
+it('says what a charged error reply cost and why', () => {
+  expect(chargedErroredTurnNotice(1234)).toBe(
+    'This turn used 1,234 credits. Replies that end in an error are free only up to a daily limit.'
+  );
+});
+
+it('writes a one-credit charge in the singular', () => {
+  expect(chargedErroredTurnNotice(1)).toContain('This turn used 1 credit. ');
+  expect(chargedEmptyTurnNotice(1, false)).toContain('This turn used 1 credit. ');
 });
 
 describe('usageEventStatusForFinish', () => {
@@ -109,10 +124,23 @@ describe('buildIncompleteAnswerNotice', () => {
     expect(buildIncompleteAnswerNotice({ ...unanswered, stopReason: 'tool_use' })).toBe(INCOMPLETE_ANSWER_NOTICE);
   });
 
-  it('stays silent when an answer was written, the turn was stopped, or no tool ran', () => {
+  it('explains a turn that finished with no text and no tool call', () => {
+    expect(buildIncompleteAnswerNotice({ ...unanswered, toolCallCount: 0 })).toBe(EMPTY_REPLY_NOTICE);
+    expect(buildIncompleteAnswerNotice({ ...unanswered, toolCallCount: 0, stopReason: undefined })).toBe(
+      EMPTY_REPLY_NOTICE
+    );
+  });
+
+  it('says the model declined when a refusal carried no text', () => {
+    expect(buildIncompleteAnswerNotice({ ...unanswered, toolCallCount: 0, stopReason: 'refusal' })).toBe(
+      EMPTY_REFUSAL_NOTICE
+    );
+  });
+
+  it('stays silent when an answer was written or the turn was stopped', () => {
     expect(buildIncompleteAnswerNotice({ ...unanswered, visibleCharsAfterLastToolCall: 12 })).toBeNull();
     expect(buildIncompleteAnswerNotice({ ...unanswered, stopped: true })).toBeNull();
-    expect(buildIncompleteAnswerNotice({ ...unanswered, toolCallCount: 0 })).toBeNull();
+    expect(buildIncompleteAnswerNotice({ ...unanswered, toolCallCount: 0, stopped: true })).toBeNull();
   });
 
   it('stays silent when a tool delivered an attachment, including on max_tokens', () => {

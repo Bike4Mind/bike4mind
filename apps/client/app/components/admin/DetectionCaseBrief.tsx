@@ -12,6 +12,7 @@ import {
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
 import type { DetectionCaseAccountRow } from '@client/app/hooks/data/shadowDetections';
 import { DataTable, StatusChip, formatUtc, relativeTime, type AdminReasonDraft, type DataColumn } from './shared';
+import { DetectionCaseUsageSummary, formatCaseCredits } from './DetectionCaseUsage';
 
 /**
  * The deterministic case brief on the Detections page (built server-side by
@@ -74,11 +75,23 @@ export const recommendationText = (brief: DetectionCaseBrief): string =>
     ? 'Recommended: review the accounts below before grading'
     : `Recommended: ${VERDICT_LABELS[brief.recommendedVerdict]} -> ${actionText(brief.recommendedAction, excludedFromAction(brief).length)}`;
 
+/** The brief's next step in one line, for a row in the list. */
+export const suggestionText = (brief: DetectionCaseBrief, accountCount: number): string => {
+  if (brief.recommendedVerdict === null)
+    return `Suggested: check the ${accountCount === 1 ? 'account' : 'accounts'} before deciding`;
+  const action = actionText(brief.recommendedAction, excludedFromAction(brief).length);
+  if (brief.recommendedVerdict === 'legitimate_human') return `Suggested: mark as legitimate, ${action}`;
+  return brief.recommendedAction.kind === 'none'
+    ? `Suggested: mark as confirmed abuse, ${action}`
+    : `Suggested: ${action}`;
+};
+
 export const EXCLUSION_REASON_TEXT: Record<DetectionCaseExclusionReason, string> = {
   not_device_linked: 'Not on the shared device; in this case by signup network or timing only',
   no_own_evidence: 'On the shared device, but no farming marker of its own and its grant is not drained',
   not_on_throwaway_domain: 'Not on the throwaway domain; in this case by another link only',
   throwaway_domain_only: 'On a throwaway domain, but its accounts have nothing else in common',
+  not_in_qualifying_group: 'In this case, but not among the accounts this conclusion rests on',
 };
 
 const PREFILL_REASON_COUNT = 3;
@@ -106,33 +119,33 @@ export const CaseBriefChip: React.FC<{ brief: DetectionCaseBrief; testId: string
   />
 );
 
-/** The row's Summary cell: the brief's chip and line, with the detector's own summary under it. */
-export const CaseBriefSummary: React.FC<{ rowId: string; brief: DetectionCaseBrief | undefined; summary: string }> = ({
-  rowId,
-  brief,
-  summary,
-}) => (
-  <Stack gap={0.5} sx={{ minWidth: 0 }}>
+/**
+ * Why a row was flagged: the brief's headline (the detector's summary without a brief or for a lone account),
+ * its conclusion, and the next step until reviewed.
+ */
+export const FlagReason: React.FC<{
+  rowId: string;
+  brief: DetectionCaseBrief | undefined;
+  summary: string;
+  accountCount: number;
+  /** Nothing is left to decide, so there is no next step to suggest. */
+  reviewed: boolean;
+}> = ({ rowId, brief, summary, accountCount, reviewed }) => (
+  <Stack gap={0.375} sx={{ minWidth: 0 }} data-testid={`shadow-detection-reason-${rowId}`}>
+    <Typography level="body-sm" sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }}>
+      {/* A lone account's headline is the same on every such row; the detector's summary is what differs. */}
+      {!brief || brief.reasons.some(reason => reason.key === 'single_account') ? summary : brief.headline}
+    </Typography>
     {brief && (
-      <Stack
-        direction="row"
-        gap={1}
-        alignItems="center"
-        flexWrap="wrap"
-        data-testid={`detection-case-brief-row-${rowId}`}
-      >
+      <Stack direction="row" columnGap={1} rowGap={0.5} alignItems="center" flexWrap="wrap">
         <CaseBriefChip brief={brief} testId={`detection-case-brief-chip-${rowId}`} />
-        <Typography level="body-sm" sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }}>
-          {brief.headline}
-        </Typography>
+        {!reviewed && (
+          <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+            {suggestionText(brief, accountCount)}
+          </Typography>
+        )}
       </Stack>
     )}
-    <Typography
-      level={brief ? 'body-xs' : 'body-sm'}
-      sx={{ color: brief ? 'admin.inkMuted' : 'admin.ink', overflowWrap: 'anywhere' }}
-    >
-      {summary}
-    </Typography>
   </Stack>
 );
 
@@ -238,7 +251,7 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
     render: ({ account }) =>
       account ? (
         <Stack data-testid={`detection-case-brief-spent-${account.userId}`}>
-          <Typography level="body-sm">{credits(account.spent30d)}</Typography>
+          <Typography level="body-sm">{formatCaseCredits(account.spent30d)}</Typography>
           {account.grantCredits ? (
             <Typography level="body-xs" sx={muted}>
               of {credits(account.grantCredits)}
@@ -325,6 +338,7 @@ export const DetectionCaseBriefSection: React.FC<{
         <Typography level="title-sm">Case brief</Typography>
         <CaseBriefChip brief={brief} testId="detection-case-brief-conclusion" />
       </Stack>
+      {brief.usage && <DetectionCaseUsageSummary usage={brief.usage} memberCount={brief.members.length} now={now} />}
       <List
         marker="disc"
         size="sm"

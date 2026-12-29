@@ -150,6 +150,7 @@ const handler = baseApi().post(
       {
         publicId,
         deletedAt: null,
+        publishedAs: artifact.publishedAs ?? null,
         ...publishedContentSnapshotFilter(artifact),
         $or: [{ revisingAt: null }, { revisingAt: { $lt: new Date(lockNow.getTime() - REVISE_LOCK_TTL_MS) } }],
       },

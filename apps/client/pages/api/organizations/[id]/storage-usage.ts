@@ -2,6 +2,7 @@ import { fabFileRepository, userRepository } from '@bike4mind/database';
 import { organizationService } from '@bike4mind/services';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
+import { sumOrgArtifactBytes } from '@bike4mind/server-utils/orgArtifacts/versions';
 import { verifyOrgAdminRead } from '@bike4mind/server-utils/utils/orgAccess';
 import { recordOrganizationRead } from '@server/utils/orgReadAudit';
 
@@ -26,7 +27,13 @@ const handler = baseApi({ auth: 'jwtOnly' })
 
     const usage = await organizationService.getOrganizationStorageUsage(
       org,
-      { db: { fabFiles: fabFileRepository, users: userRepository } },
+      {
+        db: {
+          fabFiles: fabFileRepository,
+          users: userRepository,
+          orgArtifacts: { sumBytesByOrganizationId: sumOrgArtifactBytes },
+        },
+      },
       { maxTimeMS: ORG_STORAGE_USAGE_MAX_TIME_MS }
     );
     res.setHeader('Cache-Control', 'private, no-store');

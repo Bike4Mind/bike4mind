@@ -1,6 +1,10 @@
 import type { SettingKey } from '@bike4mind/common';
 import { GROWTH_PRICING_SECTIONS } from './AdminGrowthPricingTab';
-import type { InviteCenterSectionId } from './inviteCenterSearch';
+import { INVITE_CENTER_SECTION_PARAM, type InviteCenterSectionId } from './inviteCenterSearch';
+import { AdminTab } from './adminSidebarConfig';
+import { ADMIN_WAITLIST_TAB_SLUG } from './adminTabParams';
+import { adminTabLinkSearch } from './adminTabSlugs';
+import { adminHref } from './shared/AdminPointerLink';
 
 /**
  * Settings edited on a dedicated admin page instead of Admin Settings. Admin Settings renders no
@@ -83,6 +87,12 @@ export const SETTING_HOMES: readonly SettingHome[] = [
     inviteSection: 'rewards',
   },
 ];
+
+/** The URL a setting home's pointer links to; useOpenSettingHome navigates to the same place in-app. */
+export function settingHomeHref(home: Pick<SettingHome, 'inviteSection'>): string {
+  if (!home.inviteSection) return adminHref(adminTabLinkSearch(AdminTab.GrowthPricing));
+  return adminHref({ tab: ADMIN_WAITLIST_TAB_SLUG, [INVITE_CENTER_SECTION_PARAM]: home.inviteSection });
+}
 
 export const HOME_BY_KEY: ReadonlyMap<string, SettingHome> = new Map(
   SETTING_HOMES.flatMap(home => home.keys.map(key => [key, home] as const))

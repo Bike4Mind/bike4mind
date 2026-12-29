@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { NewsletterIssueSchema, NEWSLETTER_MAX_LIST_ITEMS } from './newsletterIssue';
+import {
+  NewsletterIssueSchema,
+  NEWSLETTER_MAX_LIST_ITEMS,
+  NEWSLETTER_MAX_SOURCES,
+  newsletterCoverage,
+} from './newsletterIssue';
 
 const sample = () => ({
   id: 'sample-issue',
@@ -108,5 +113,115 @@ describe('NewsletterIssueSchema', () => {
   it('accepts review-only notes as a string or a list', () => {
     expect(NewsletterIssueSchema.safeParse({ ...sample(), editorNotes: 'one note' }).success).toBe(true);
     expect(failPaths({ ...sample(), editorNotes: 3 })).toContain('editorNotes');
+  });
+});
+
+describe('newsletter sources', () => {
+  it.each([
+    'github:example/app.js#12',
+    'release:example/app@v4.2.0',
+    'release:example/app@@scope/package@1.2.3',
+    'whats-new:65a1b2c3d4e5f60718293a4b',
+    'https://example.com/post?id=1#top',
+    'http://example.com',
+  ])('accepts %s and stores it as sent', source => {
+    const parsed = NewsletterIssueSchema.parse({ ...sample(), sources: [source] });
+    expect(parsed.sources).toEqual([source]);
+  });
+
+  it.each([
+    'github:example#12',
+    'github:example/app#0',
+    'github:example/app',
+    'github:example/app#12abc',
+    'xgithub:example/app#12',
+    'release:example/app',
+    'release:example/app@v 1',
+    'whats-new:',
+    'whats-new:a b',
+    'javascript:alert(1)',
+    'ftp://example.com/a',
+    'https://user:pw@example.com/a',
+    'https://user@example.com/a',
+    'https://',
+    ' https://example.com',
+    'https://example.com/a b',
+    'example.com',
+    '',
+    `https://example.com/${'a'.repeat(2000)}`,
+  ])('rejects %j', source => {
+    expect(failPaths({ ...sample(), sources: [source] })).toEqual(['sources.0']);
+  });
+
+  it('is accepted on every item, and reported at the item it is wrong on', () => {
+    const cite = (source: string) => {
+      const issue = sample();
+      const on = <T extends object>(item: T) => ({ ...item, sources: [source] });
+      return {
+        ...issue,
+        anchorSteps: issue.anchorSteps.map(on),
+        features: issue.features.map(on),
+        siblings: issue.siblings.map(on),
+        industry: issue.industry.map(on),
+        longform: on(issue.longform),
+        fofPick: on(issue.fofPick),
+      };
+    };
+    expect(NewsletterIssueSchema.safeParse(cite('whats-new:a1')).success).toBe(true);
+    expect(failPaths(cite('nope')).sort()).toEqual([
+      'anchorSteps.0.sources.0',
+      'features.0.sources.0',
+      'fofPick.sources.0',
+      'industry.0.sources.0',
+      'longform.sources.0',
+      'siblings.0.sources.0',
+    ]);
+  });
+
+  it('caps the list', () => {
+    const sources = Array.from({ length: NEWSLETTER_MAX_SOURCES + 1 }, (_, i) => `whats-new:${i}`);
+    expect(failPaths({ ...sample(), sources })).toEqual(['sources']);
+  });
+});
+
+describe('newsletterCoverage', () => {
+  it('features the lead story and its steps, and nothing else', () => {
+    const issue = NewsletterIssueSchema.parse({
+      ...sample(),
+      sources: ['whats-new:lead'],
+      anchorSteps: [{ sources: ['whats-new:step'] }, {}],
+      features: [{ sources: ['whats-new:feature'] }],
+      siblings: [{ sources: ['whats-new:sibling'] }],
+      industry: [{ sources: ['https://example.com/news'] }],
+      longform: { sources: ['https://example.com/long'] },
+      fofPick: { sources: ['https://example.com/pick'] },
+    });
+    expect(newsletterCoverage(issue)).toEqual([
+      { source: 'whats-new:lead', featured: true },
+      { source: 'whats-new:step', featured: true },
+      { source: 'whats-new:feature', featured: false },
+      { source: 'whats-new:sibling', featured: false },
+      { source: 'https://example.com/news', featured: false },
+      { source: 'https://example.com/long', featured: false },
+      { source: 'https://example.com/pick', featured: false },
+    ]);
+  });
+
+  it('lists a repeated source once, featured when any lead item cites it', () => {
+    const issue = NewsletterIssueSchema.parse({
+      ...sample(),
+      anchorSteps: [{ sources: ['whats-new:both'] }],
+      features: [{ sources: ['whats-new:both', 'whats-new:twice'] }, { sources: ['whats-new:twice'] }],
+      longform: null,
+      fofPick: null,
+    });
+    expect(newsletterCoverage(issue)).toEqual([
+      { source: 'whats-new:both', featured: true },
+      { source: 'whats-new:twice', featured: false },
+    ]);
+  });
+
+  it('is empty when the issue cites nothing', () => {
+    expect(newsletterCoverage(NewsletterIssueSchema.parse(sample()))).toEqual([]);
   });
 });

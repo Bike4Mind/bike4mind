@@ -1,6 +1,7 @@
 import { ChatModels, DEEP_RESEARCH_MAX_DEPTH, DEEP_RESEARCH_MAX_DURATION_MIN } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { ToolContext, ToolDefinition } from '../../base/types';
+import { reportFeatureUsed } from '../../../reportFeatureUsed';
 import { recordToolOperationalUsage } from '../../base/recordToolOperationalUsage';
 import { OpenAIBackend, toProviderEndUserId, type CompletionInfo } from '@bike4mind/llm-adapters';
 import { getFirecrawlConfig } from '../../../../apiKeyService';
@@ -543,6 +544,10 @@ export async function performDeepResearch(
 
     log(`🔬 Deep Research: Completed research on "${topic}"`);
     await context.onFinish?.('deep_research', state);
+    // A stopped run, or one whose every search failed, also reaches this return.
+    if (state.findings.length > 0 && !context.getAbortSignal?.()?.aborted) {
+      reportFeatureUsed(context, 'deep_research');
+    }
     return {
       success: true,
       data: {

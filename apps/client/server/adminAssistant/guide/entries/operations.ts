@@ -146,6 +146,21 @@ export const OPERATIONS_GUIDE: readonly AdminGuideEntry[] = [
     keywords: ['dlq', 'failed messages', 'replay', 'retry queue', 'sqs', 'poison message'],
   },
   {
+    id: 'file-repair',
+    title: 'File repair',
+    summary:
+      'Counts files that could not be made searchable, grouped by cause and age, and lets an admin retry a whole group. It shows no file names or owners.',
+    views: ['admin.file_repair'],
+    settings: [],
+    howTo: [
+      'Open File repair. The tiles show Repairing automatically, Ready to retry and Waiting on the owner.',
+      'Each row is one cause. Click Retry group, pick a reason and confirm. Retrying needs the Repair files permission or Manage settings.',
+      'A group can be retried once an hour, and one click takes the oldest files first. Owners are not charged.',
+      'Rows marked Owner must act have no button: only the file owner can fix them.',
+    ],
+    keywords: ['file repair', 'not searchable', 'vectorization failed', 'embedding failed', 'retry files'],
+  },
+  {
     id: 'stuck-executions',
     title: 'Stuck executions',
     summary:

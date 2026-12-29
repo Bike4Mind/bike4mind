@@ -3,9 +3,11 @@ import { act, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { AuthState } from '@shared/auth';
+import { initialUpdateState } from '@shared/update';
 import type { LaunchRequest } from '../chat/rail/launchPlace';
 import type { RailAccountContext } from '../chat/rail/PlaceRail';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { takeUpdateCheckRequest } from '../chat/UpdateCheckStatus';
 import { Home } from './Home';
 import { setLocalChatActive } from './localChatMode';
 
@@ -34,7 +36,6 @@ vi.mock('../auth/RailAccount', async importOriginal => ({
   SignedInRailAccount: () => null,
 }));
 vi.mock('../chat/AppNotices', () => ({ AppNotices: () => null }));
-vi.mock('../chat/useAppUpdate', () => ({ useAppUpdate: () => ({}) }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -69,11 +70,18 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let push: (state: AuthState) => void = () => {};
 const signIn = vi.fn(async () => {});
+const checkForUpdates = vi.fn(async () => {});
 
 beforeEach(() => {
   navigate.mockClear();
+  checkForUpdates.mockClear();
   shellLaunches.length = 0;
   (window as unknown as { b4m: unknown }).b4m = {
+    update: {
+      getState: async () => initialUpdateState('0.2.36', true),
+      onStateChanged: () => () => {},
+      check: checkForUpdates,
+    },
     auth: {
       getState: async () => base,
       onStateChanged: (listener: (state: AuthState) => void) => {
@@ -191,6 +199,17 @@ it.each(['signed-out', 'unconfigured'] as const)('opens local chat without signi
   act(() => byTestId('local-chat-signin-btn')?.click());
   expect(byTestId('composer-input')).toBeNull();
   expect(byTestId('auth-local-chat-btn')).not.toBeNull();
+});
+
+it('opens About and requests an update check from local chat', async () => {
+  await mount();
+  act(() => push({ ...base, status: 'signed-out', user: undefined }));
+  act(() => byTestId('auth-local-chat-btn')?.click());
+  await act(async () => byTestId('rail-update-btn')?.click());
+
+  expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'about' } });
+  expect(takeUpdateCheckRequest()).toBe(true);
+  expect(checkForUpdates).not.toHaveBeenCalled();
 });
 
 it('returns to local chat after Home unmounts for Settings and mounts again', async () => {

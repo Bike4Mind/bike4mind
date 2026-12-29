@@ -2,7 +2,10 @@ import {
   NotFoundError,
   requestPublicLakeScope,
   setFreeTierDailyCreditHeaders,
+  type CheapLaneRequest,
   type IUserDocument,
+  type ModelSwitchReason,
+  type SessionTurnModelSwitch,
 } from '@bike4mind/common';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
@@ -12,12 +15,21 @@ import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { adminRoleWithheldFor, requesterScopedUsers } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { requestTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
-import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import {
+  checkFreeTierDailySpendCap,
+  isFreeTierDailyCapError,
+} from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import {
+  admitCheapLaneTurn,
+  pickCheapLaneSwitchModel,
+  type CheapLaneAdmission,
+} from '@bike4mind/server-utils/billing/cheapLane';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import type { ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
 import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import type { ActiveSubscriptionsRequest } from '@bike4mind/server-utils/entitlements/activeSubscriptions';
 import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
+import type { RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import type { GetOrCreateSessionParams } from '@bike4mind/server-utils/managers/sessionManager';
 import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import {
@@ -70,9 +82,13 @@ type CompletionOptions = ConstructorParameters<typeof ChatCompletionInvoke>[0];
 
 /**
  * The refusals every turn door runs before it writes anything, in this order: AI access,
- * spend freeze, the key's monthly cap (opt-in), the free-tier daily cap. The freeze goes first so a
- * frozen caller is not told to wait for the daily reset. With `admit`, the untrusted-key quota is
- * admitted last; the caller must release the returned grant.
+ * spend freeze, the key's monthly cap (opt-in), the cheap-lane rate limit, the free-tier daily cap. The
+ * freeze goes first so a frozen caller is not told to wait for the daily reset. With `admit`, the
+ * untrusted-key quota is admitted last; the caller must release the returned grant. With `model`, the
+ * turn is resolved against the cheap lane (packages/server-utils/src/billing/cheapLane.ts) and
+ * `onCheapLane` receives the result for a caller that runs the turn itself. With `onModelSwitch`, a turn that
+ * the daily cap refuses or the balance cannot pay for moves to a cheap-lane model when one is open to the account,
+ * and the caller must run the model it is given; a request made with an API key is never moved.
  */
 export async function runSessionTurnGates({
   caller,
@@ -81,6 +97,9 @@ export async function runSessionTurnGates({
   subscriptionsMemo,
   responseHeaders,
   admit,
+  model,
+  onCheapLane,
+  onModelSwitch,
 }: {
   caller: SessionTurnCaller;
   billingOrganizationId: string | null | undefined;
@@ -89,6 +108,10 @@ export async function runSessionTurnGates({
   /** Receives the free-tier daily credit headers before the quota is admitted, as a 429 also carries them. */
   responseHeaders: { setHeader(name: string, value: number | string): unknown };
   admit?: { holdSlot: boolean };
+  /** The model the turn bills, when the door knows it. */
+  model?: string;
+  onCheapLane?: (admission: CheapLaneAdmission) => void;
+  onModelSwitch?: (modelSwitch: SessionTurnModelSwitch) => void;
 }): Promise<CompletionQuotaGrant> {
   const { user, logger } = caller;
   assertAiAccessAllowed(user);
@@ -96,13 +119,53 @@ export async function runSessionTurnGates({
     db: { spendFreezes: spendFreezeRepository },
   });
   if (enforceKeyMonthlySpendCap) await assertKeyMonthlySpendWithinCap(caller.apiKeyInfo?.keyId, keySpendMeterDb);
-  const dailyAllowance = await checkFreeTierDailySpendCap({
-    user,
-    ...(subscriptionsMemo ? { req: subscriptionsMemo } : {}),
-    billingOrganizationId,
-    usageEventRepository,
-    logger,
+  const admitToLane = (request: CheapLaneRequest | undefined) =>
+    admitCheapLaneTurn({
+      user,
+      request,
+      billingOrganizationId,
+      ...(subscriptionsMemo ? { req: subscriptionsMemo } : {}),
+      logger,
+    });
+  const checkDailyCap = async (admission: CheapLaneAdmission) =>
+    checkFreeTierDailySpendCap({
+      user,
+      ...(subscriptionsMemo ? { req: subscriptionsMemo } : {}),
+      billingOrganizationId,
+      usageEventRepository,
+      logger,
+      ...(admission.turn ? { cheapLane: admission.turn } : {}),
+    });
+
+  const requested = await admitToLane(model ? { model, webSession: !caller.apiKeyInfo } : undefined);
+  const switchToLane = async (
+    reason: ModelSwitchReason
+  ): Promise<{ admission: CheapLaneAdmission; change: SessionTurnModelSwitch } | undefined> => {
+    const { apiKeyInfo } = caller;
+    if (!onModelSwitch || !model || apiKeyInfo || requested.inLane) return undefined;
+    const to = await pickCheapLaneSwitchModel({
+      user,
+      laneModels: requested.turn?.laneModels ?? [],
+      viaApiKey: Boolean(apiKeyInfo),
+      logger,
+    });
+    if (!to) return undefined;
+    const admission = await admitToLane({ model: to, webSession: true });
+    return admission.inLane ? { admission, change: { from: model, to, reason } } : undefined;
+  };
+  let switched = requested.outOfCredits ? await switchToLane('out_of_credits') : undefined;
+  const dailyAllowance = await checkDailyCap(switched?.admission ?? requested).catch(async (error: unknown) => {
+    if (switched || !isFreeTierDailyCapError(error)) throw error;
+    switched = await switchToLane('daily_limit');
+    if (!switched) throw error;
+    // The lane has its own ceiling, whose refusal replaces the first one.
+    return checkDailyCap(switched.admission);
   });
+  onCheapLane?.(switched?.admission ?? requested);
+  if (switched) {
+    logger.info('[CHEAP_LANE] Turn moved to a cheap-lane model', switched.change);
+    onModelSwitch?.(switched.change);
+  }
   setFreeTierDailyCreditHeaders(responseHeaders, dailyAllowance);
   if (!admit) return NO_COMPLETION_QUOTA;
   return admitRequestCompletion(caller, admit);
@@ -130,6 +193,8 @@ export type SessionTurnInput = {
   deniedTools?: string[];
   publicLakes?: Parameters<typeof requestPublicLakeScope>[1];
   visitId?: string;
+  /** Where the request came from (requestOrigin), carried on the turn for usage analytics. */
+  requestOrigin?: RequestOrigin;
   /** Called from invoke with the quest's start params; without it they are only captured. */
   dispatch?: (params: QuestStartParams) => Promise<void>;
   completion?: {
@@ -214,6 +279,7 @@ export async function createSessionTurn(input: SessionTurnInput) {
     publicLakeScope,
     contributedToolNames: premiumLlmToolNames,
     ...(input.visitId !== undefined ? { visitId: input.visitId } : {}),
+    ...input.requestOrigin,
   });
   if (!quest) throw new NotFoundError('Failed to create quest');
 

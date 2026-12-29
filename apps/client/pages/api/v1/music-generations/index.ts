@@ -20,8 +20,10 @@ import { createMusicJob, type CreateMusicJobResult } from '@bike4mind/services/m
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { getCreateMusicJobDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import { listOwnGenerationJobs } from '@server/generations/listOwnGenerationJobs';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import { readIdempotencyKey } from '@server/generations/readIdempotencyKey';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveMediaBillingOrgId } from '@server/billing/resolveMediaBillingOrgId';
@@ -48,9 +50,11 @@ const toDomainRequest = (body: CreateMusicGenerationBody): MusicGenerationReques
   };
 };
 
-// The storage refusal is a 400 like the Files routes' storage_limit_exceeded; every other refusal is a 422 (no
-// 402), matching video-generations. The errorCode type keeps every service code a published MusicGenerationApiErrorCode.
+// The storage refusal is a 400 like the Files routes' storage_limit_exceeded and the daily cap a 429; every other
+// refusal is a 422 (no 402), matching video-generations. The errorCode type keeps every other service code a
+// published MusicGenerationApiErrorCode.
 const toHttpError = (refusal: Extract<CreateMusicJobResult, { ok: false }>) => {
+  if (refusal.code === 'daily_limit_reached') return dailyLimitError(refusal);
   if (refusal.code === 'storage_quota_exceeded') return new StorageLimitError(refusal.message, refusal.storage);
   const errorCode: MusicGenerationApiErrorCode = refusal.code;
   return new UnprocessableEntityError(refusal.message, { errorCode });
@@ -80,7 +84,7 @@ const createRouter = nextRouteForContract(createMusicGenerationContract, {
       ...(paidRun && { run: paidRun.attribution }),
       ...(idempotencyKey && { idempotencyKey: `${source}:${req.user.id}:${idempotencyKey}` }),
     },
-    getCreateMusicJobDeps()
+    getCreateMusicJobDeps(requestOrigin(req))
   );
   if (!result.ok) throw toHttpError(result);
   return res.status(202).json(await toPublicGenerationJob(result.job, mapperDeps, MUSIC_GENERATION_PROJECTION));

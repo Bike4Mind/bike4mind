@@ -14,12 +14,15 @@ import {
   createSessionTurnContract,
   formatSSEError,
   formatZodError,
+  questFeatureOutcome,
   resolveApiCompletionSource,
+  resolveClientSurface,
   resolveRequestClient,
   serializeSessionTurnEvent,
   type IUserDocument,
   type ChatToolMode,
   type SessionTurnComposerOptions,
+  type SessionTurnModelSwitch,
   type SessionTurnRequest,
   type SessionTurnStreamEvent,
 } from '@bike4mind/common';
@@ -28,6 +31,7 @@ import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel'
 import { Logger } from '@bike4mind/observability';
 import { ClientMessageSender } from '@bike4mind/utils';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
+import type { CheapLaneAdmission } from '@bike4mind/server-utils/billing/cheapLane';
 import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { checkApiKeyRateLimitOrThrow, checkRateLimit, type ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
 import { resolveContractAuth } from '@bike4mind/server-utils/cli/resolveContractAuth';
@@ -41,6 +45,7 @@ import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRa
 import { NO_COMPLETION_QUOTA, type CompletionQuotaGrant } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
+import { recordCompletionUsed } from '@bike4mind/server-utils/analytics/featureOperations';
 import { isMcpKey } from '@server/mcp/hosted/credential';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import { recommendTools } from '@client/app/utils/toolRecommender';
@@ -118,6 +123,7 @@ function toInvokeBody(body: SessionTurnRequest, composer?: SessionTurnComposerOp
     fabFileIds,
     messageFileIds,
     messageOnlyFileIds: _pinned,
+    allowModelSwitch: _allowModelSwitch,
     ...composerInvokeParams
   } = composer ?? {};
   return {
@@ -269,6 +275,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       }
       const { user, apiKeyInfo } = caller;
       const mcpKey = isMcpKey(apiKeyInfo);
+      const { surface: client } = resolveClientSurface(headers, { delegatedCredential: Boolean(apiKeyInfo) });
       const rawComposer: unknown = req.body?.composer;
       if (rawComposer !== undefined && apiKeyInfo)
         throw new ForbiddenError('composer options are only available to signed-in sessions.');
@@ -288,12 +295,28 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         body.organization_id
       );
       // Held until the quest settles: this request runs the work, unlike the queued web send.
+      let cheapLane: CheapLaneAdmission | undefined;
+      let modelSwitch: SessionTurnModelSwitch | undefined;
+      // Research mode runs its own list of models, so replacing the turn's model would not lower its cost.
+      const maySwitchModel = composer?.allowModelSwitch === true && !composer.researchMode?.enabled;
       quota = await runSessionTurnGates({
         caller,
         billingOrganizationId,
         responseHeaders: res,
         admit: { holdSlot: true },
         enforceKeyMonthlySpendCap: true,
+        model: body.model,
+        onCheapLane: admission => {
+          cheapLane = admission;
+        },
+        ...(maySwitchModel
+          ? {
+              onModelSwitch: (change: SessionTurnModelSwitch) => {
+                modelSwitch = change;
+                logger.updateMetadata({ model: change.to });
+              },
+            }
+          : {}),
       });
 
       const origin = resolveSessionOrigin({ apiKeyInfo, headers: req.headers });
@@ -314,7 +337,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
           caller,
           billingOrganizationId,
           body: {
-            ...toInvokeBody(body, composer),
+            ...toInvokeBody(modelSwitch ? { ...body, model: modelSwitch.to } : body, composer),
             ...toolModeFields(toolMode, body.message),
             ...(body.skip_auto_offers !== undefined ? { skipAutoOffers: body.skip_auto_offers } : {}),
             ...(mcpKey ? MCP_KEY_TURN_FLAGS : {}),
@@ -330,6 +353,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
           injectBaseIdentity: true,
           updateLastNotebook: !createdNotebookId && !mcpKey,
           publicLakes: body.public_lakes,
+          requestOrigin: { client },
         });
       } catch (error) {
         // Best-effort: cleanup must not mask the original error.
@@ -391,6 +415,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         type: 'turn',
         quest_id: questId,
         session_id: sessionId,
+        ...(modelSwitch ? { model_switch: modelSwitch } : {}),
         ...(refusedBeforeDispatch && {
           refusal: {
             ...(refusalMessage && { message: refusalMessage }),
@@ -400,7 +425,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       });
 
       if (questStartParams) {
-        const params = questStartParams;
+        const params = { ...questStartParams, cheapLaneAdmission: cheapLane?.queuedAdmission };
         const tee = createTurnFrameTee({
           questId,
           forward: new ClientMessageSender(getStaticOptions().db, logger),
@@ -429,6 +454,11 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       }
       const settled = refusedBeforeDispatch ? refusalSnapshot : await readStoredSnapshot();
       if (settled) differ.settle(settled).forEach(event => write(event));
+      // A composer turn is counted when processQuest settles the attempt recorded above.
+      const outcome = questFeatureOutcome({ status: settled?.status ?? undefined, type: settled?.type ?? undefined });
+      if (!composer && outcome?.outcome === 'succeeded') {
+        track(recordCompletionUsed({ userId: user.id, client }, logger));
+      }
 
       if (!differ.isSettled) {
         logger.error('[TURNS] Quest still unfinished after processing returned');

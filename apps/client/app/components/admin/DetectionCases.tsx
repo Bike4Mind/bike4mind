@@ -1,13 +1,20 @@
-import React, { useRef, type MouseEvent } from 'react';
+import React, { useRef, type MouseEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { Box, Button, Stack, Typography } from '@mui/joy';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
-import ChevronRightIcon from '@mui/icons-material/ChevronRight';
-import type { DetectionCase, DetectionCaseAccountLink, ShadowDetectionAccount } from '@bike4mind/common';
+import { Box, Button, Typography } from '@mui/joy';
+import type {
+  DetectionCase,
+  DetectionCaseAccountLink,
+  DetectionCaseBrief,
+  DetectionCaseConclusion,
+  ShadowDetectionAccount,
+} from '@bike4mind/common';
 import type { DetectionCaseAccountRow, ShadowDetectionRow } from '@client/app/hooks/data/shadowDetections';
 import { StatusChip, relativeTime, type DataTableGroup } from './shared';
 import { adminFocus } from './shared/adminStyles';
 import { ACCOUNT_STATUS_DISPLAY, UserLink, countOf } from './detectionAccountDisplay';
+import type { SpendingNow } from './SpendingNowChip';
+import { FlagReason } from './DetectionCaseBrief';
+import { CreditsLeftCell, WhoCell } from './DetectionRowParts';
 
 export type DetectionCaseRow = DetectionCase<ShadowDetectionRow>;
 
@@ -38,14 +45,23 @@ const creditsLeftOf = (userId: string, facts: CaseAccountFacts): number | null =
   facts.accounts.get(userId)?.currentCredits ?? null;
 
 /** Null as soon as one account's balance is unknown: a partial total would read as the whole one. */
-const totalCredits = (accounts: readonly DetectionCaseAccountLink[], facts: CaseAccountFacts): number | null =>
-  accounts.reduce<number | null>((total, { userId }) => {
-    const credits = creditsLeftOf(userId, facts);
+export const totalCredits = (
+  userIds: readonly string[],
+  accounts: ReadonlyMap<string, ShadowDetectionAccount>
+): number | null =>
+  userIds.reduce<number | null>((total, userId) => {
+    const credits = accounts.get(userId)?.currentCredits ?? null;
     return total === null || credits === null ? null : total + credits;
   }, 0);
 
+const caseCredits = (entry: DetectionCaseRow, facts: CaseAccountFacts) =>
+  totalCredits(
+    entry.accounts.map(({ userId }) => userId),
+    facts.accounts
+  );
+
 /** The latest any of its detections saw activity: a campaign keeps being observed after it is first detected. */
-const lastSeen = (detections: readonly ShadowDetectionRow[]): Date =>
+export const lastSeen = (detections: readonly ShadowDetectionRow[]): Date =>
   new Date(
     Math.max(
       ...detections.flatMap(row => [
@@ -61,13 +77,37 @@ export const caseMetaText = (
   now: number,
   mayHideDetections: boolean
 ): string => {
-  const credits = totalCredits(entry.accounts, facts);
+  const credits = caseCredits(entry, facts);
   return [
     `${countOf(entry.detections.length, 'detection')} from ${countOf(new Set(entry.detections.map(row => row.detector)).size, 'detector')}.`,
     credits === null ? `${UNKNOWN} credits left.` : `${countOf(credits, 'credit')} left.`,
     `Last seen ${relativeTime(lastSeen(entry.detections), now)}.`,
     ...(mayHideDetections ? ['Some detections may be hidden by the filters or the list limit.'] : []),
   ].join(' ');
+};
+
+const CONCLUSION_RANK: Record<DetectionCaseConclusion, number> = {
+  likely_abuse: 0,
+  needs_review: 1,
+  likely_legitimate: 2,
+};
+
+/**
+ * The detection that speaks for a case: of those still to review (or all, once none is), the one whose brief
+ * concludes the strongest, and the newest of equals. A detection with a brief always beats one without.
+ */
+export const caseReasonDetection = (
+  detections: readonly ShadowDetectionRow[],
+  briefs: ReadonlyMap<string, DetectionCaseBrief>
+): ShadowDetectionRow => {
+  const unreviewed = detections.filter(row => !row.verdict);
+  const rank = (row: ShadowDetectionRow) => {
+    const brief = briefs.get(row.id);
+    return brief ? CONCLUSION_RANK[brief.conclusion] : Number.MAX_SAFE_INTEGER;
+  };
+  return [...(unreviewed.length > 0 ? unreviewed : detections)].sort(
+    (left, right) => rank(left) - rank(right) || Date.parse(right.detectedAt) - Date.parse(left.detectedAt)
+  )[0];
 };
 
 export const coreLinkText = (link: DetectionCaseAccountLink, detectionTotal: number): string =>
@@ -228,111 +268,59 @@ const CaseHeading: React.FC<{ children: string; note?: string }> = ({ children, 
   </Box>
 );
 
-const CaseHeader: React.FC<{
+const CasePanel: React.FC<{
   entry: DetectionCaseRow;
-  view: CaseView | undefined;
-  onViewChange: (view: CaseView | undefined) => void;
+  view: CaseView;
+  onViewChange: (view: CaseView) => void;
   facts: CaseAccountFacts;
   now: number;
   mayHideDetections: boolean;
 }> = ({ entry, view, onViewChange, facts, now, mayHideDetections }) => {
-  const toReview = entry.detections.filter(row => !row.verdict).length;
   const testId = `detection-case-${entry.id}`;
-  const panelId = `${testId}-panel`;
-  const Chevron = view ? ExpandMoreIcon : ChevronRightIcon;
   return (
-    <Box sx={pinnedToView} data-testid={testId}>
-      <Stack
-        direction="row"
-        gap={1.5}
-        alignItems="flex-start"
-        sx={{ ...ruled, px: 2, py: 1.75, bgcolor: 'admin.surfaceSubtle' }}
+    <Box id={`${testId}-panel`} sx={pinnedToView} data-testid={`${testId}-panel`}>
+      <Typography
+        level="body-xs"
+        sx={{ ...muted, ...indent, ...ruled, py: 1.25, whiteSpace: 'normal' }}
+        data-testid={`${testId}-meta`}
       >
-        <Chevron aria-hidden sx={{ ...muted, fontSize: '1.25rem', flexShrink: 0 }} />
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-            <Typography
-              component="h2"
-              level="title-sm"
-              fontWeight={600}
-              sx={{ color: 'admin.ink', fontSize: '0.9375rem' }}
-            >
-              {countOf(entry.accounts.length, 'linked account')}
-            </Typography>
-            <StatusChip
-              tone={toReview > 0 ? 'warn' : 'neutral'}
-              label={toReview > 0 ? `${toReview.toLocaleString()} to review` : 'All reviewed'}
-              data-testid={`${testId}-status`}
-            />
-          </Stack>
-          <Typography level="body-xs" sx={{ ...muted, mt: 0.5, whiteSpace: 'normal' }} data-testid={`${testId}-meta`}>
-            {caseMetaText(entry, facts, now, mayHideDetections)}
-          </Typography>
-        </Box>
-        <Button
-          size="sm"
-          variant="outlined"
-          color="neutral"
-          aria-expanded={!!view}
-          aria-controls={panelId}
-          onClick={() => onViewChange(view ? undefined : OPENED_CASE)}
-          data-testid={`${testId}-toggle-btn`}
-          sx={{
-            ...adminFocus,
-            flexShrink: 0,
-            // The admin skin strips the outline from buttons in table rows; this one heads a group, not a row.
-            '&&&': {
-              borderColor: 'admin.borderStrong',
-              bgcolor: 'admin.surface',
-              '&:hover': { bgcolor: 'admin.hover' },
-              [NARROW]: { minHeight: '2.75rem' },
-            },
-          }}
-        >
-          {view ? 'Hide accounts' : 'Show accounts'}
-        </Button>
-      </Stack>
-      <Box id={panelId} hidden={!view}>
-        {view && (
-          <>
-            <CaseHeading>{`Accounts in this case (${entry.accounts.length.toLocaleString()})`}</CaseHeading>
-            <AccountList
-              label="Accounts in this case"
-              links={entry.accounts}
-              showAll={view.allAccounts}
-              onShowAll={() => onViewChange({ ...view, allAccounts: true })}
-              whyLinked={link => coreLinkText(link, entry.detections.length)}
-              facts={facts}
-              now={now}
-              testId={`${testId}-accounts`}
-            />
-            {entry.otherAccounts.length > 0 && (
-              <>
-                <CaseHeading note="Named in a detection here, but not linked strongly enough. Don't treat as abuse without checking.">
-                  {`Not in this case (${entry.otherAccounts.length.toLocaleString()})`}
-                </CaseHeading>
-                <AccountList
-                  label="Not in this case"
-                  links={entry.otherAccounts}
-                  showAll={view.allOtherAccounts}
-                  onShowAll={() => onViewChange({ ...view, allOtherAccounts: true })}
-                  whyLinked={weakLinkText}
-                  facts={facts}
-                  now={now}
-                  testId={`${testId}-other-accounts`}
-                />
-              </>
-            )}
-            <CaseHeading>{`Detections (${entry.detections.length.toLocaleString()})`}</CaseHeading>
-          </>
-        )}
-      </Box>
+        {caseMetaText(entry, facts, now, mayHideDetections)}
+      </Typography>
+      <CaseHeading>{`Accounts in this case (${entry.accounts.length.toLocaleString()})`}</CaseHeading>
+      <AccountList
+        label="Accounts in this case"
+        links={entry.accounts}
+        showAll={view.allAccounts}
+        onShowAll={() => onViewChange({ ...view, allAccounts: true })}
+        whyLinked={link => coreLinkText(link, entry.detections.length)}
+        facts={facts}
+        now={now}
+        testId={`${testId}-accounts`}
+      />
+      {entry.otherAccounts.length > 0 && (
+        <>
+          <CaseHeading note="Named in a detection here, but not linked strongly enough. Don't treat as abuse without checking.">
+            {`Not in this case (${entry.otherAccounts.length.toLocaleString()})`}
+          </CaseHeading>
+          <AccountList
+            label="Not in this case"
+            links={entry.otherAccounts}
+            showAll={view.allOtherAccounts}
+            onShowAll={() => onViewChange({ ...view, allOtherAccounts: true })}
+            whyLinked={weakLinkText}
+            facts={facts}
+            now={now}
+            testId={`${testId}-other-accounts`}
+          />
+        </>
+      )}
+      <CaseHeading>{`Detections (${entry.detections.length.toLocaleString()})`}</CaseHeading>
     </Box>
   );
 };
 
 /**
- * One case as a table group: a header that opens to its accounts, over the case's own detection rows.
+ * One case as a table group: a row that opens to its accounts, over the case's own detection rows.
  * `rows` are those detections in table order.
  */
 export const detectionCaseGroup = ({
@@ -340,16 +328,32 @@ export const detectionCaseGroup = ({
   rows,
   view,
   onViewChange,
-  ...header
+  facts,
+  briefs,
+  spending,
+  detectorLabel,
+  renderTime,
+  actions,
+  now,
+  mayHideDetections,
 }: {
   entry: DetectionCaseRow;
   rows: readonly ShadowDetectionRow[];
   view: CaseView | undefined;
   onViewChange: (view: CaseView | undefined) => void;
   facts: CaseAccountFacts;
+  briefs: ReadonlyMap<string, DetectionCaseBrief>;
+  spending: SpendingNow | undefined;
+  detectorLabel: (row: ShadowDetectionRow) => string;
+  renderTime: (at: Date) => ReactNode;
+  actions: ReactNode;
   now: number;
   mayHideDetections: boolean;
 }): DataTableGroup => {
+  const testId = `detection-case-${entry.id}`;
+  const toReview = entry.detections.filter(row => !row.verdict).length;
+  const reason = caseReasonDetection(entry.detections, briefs);
+  const toggle = () => onViewChange(view ? undefined : OPENED_CASE);
   const shownRows = !view ? 0 : view.allDetections ? rows.length : Math.min(CASE_PREVIEW_COUNT, rows.length);
   const hiddenCount = rows.length - shownRows;
   const showAll = (event: MouseEvent<HTMLElement>) => {
@@ -362,7 +366,55 @@ export const detectionCaseGroup = ({
     id: `case-${entry.id}`,
     rowIds: rows.map(row => row.id),
     shownRows,
-    header: <CaseHeader entry={entry} view={view} onViewChange={onViewChange} {...header} />,
+    groupRow: {
+      testId,
+      onActivate: toggle,
+      actions,
+      cells: {
+        who: (
+          <WhoCell
+            who={countOf(entry.accounts.length, 'linked account')}
+            heading
+            flaggedBy={[...new Set(entry.detections.map(detectorLabel))].join(', ')}
+            lastSeen={renderTime(lastSeen(entry.detections))}
+            open={!!view}
+            onToggle={toggle}
+            panelId={`${testId}-panel`}
+            toggleTestId={`${testId}-toggle-btn`}
+          />
+        ),
+        reason: (
+          <FlagReason
+            rowId={`case-${entry.id}`}
+            brief={briefs.get(reason.id)}
+            summary={reason.summary}
+            accountCount={entry.accounts.length}
+            reviewed={toReview === 0}
+          />
+        ),
+        credits: (
+          <CreditsLeftCell credits={caseCredits(entry, facts)} spending={spending} testId={`${testId}-credits`} />
+        ),
+        lastSeen: renderTime(lastSeen(entry.detections)),
+        verdict: (
+          <StatusChip
+            tone={toReview > 0 ? 'warn' : 'neutral'}
+            label={toReview > 0 ? `${toReview.toLocaleString()} to review` : 'All reviewed'}
+            data-testid={`${testId}-status`}
+          />
+        ),
+      },
+    },
+    header: view && (
+      <CasePanel
+        entry={entry}
+        view={view}
+        onViewChange={onViewChange}
+        facts={facts}
+        now={now}
+        mayHideDetections={mayHideDetections}
+      />
+    ),
     footer:
       view && hiddenCount > 0 ? (
         <Box sx={{ ...pinnedToView, ...indent, py: 0.75 }}>

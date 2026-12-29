@@ -77,7 +77,8 @@ export async function claimGearPromotion(
   if (!promotion || promotion.status === 'draft' || promotionGearKey(promotion) !== gearKey) {
     return { status: 404, body: { error: 'Promotion not found' } };
   }
-  const state = await evaluatePromotion(promotion, await loadPromotionContext(userId));
+  const context = await loadPromotionContext(userId);
+  const state = await evaluatePromotion(promotion, context);
   if (state === 'claimed') return claimedAlready(gearKey, promotionKey);
   if (state === 'queued') return queuedAlready(gearKey, promotionKey);
   if (state === 'ended' && promotion.status === 'active' && new Date() >= promotionClaimBy(promotion)) {
@@ -96,7 +97,7 @@ export async function claimGearPromotion(
 
   try {
     const outcomes = await userService.refundBudgetOnFailure(() =>
-      withTransaction(() => payGearAndBonus(userId, gearKey, gearCredits, promotion, ceiling))
+      withTransaction(() => payGearAndBonus(userId, gearKey, gearCredits, promotion, ceiling, context.isStaff))
     );
     return respond(gearKey, promotionKey, outcomes);
   } catch (err) {
@@ -169,6 +170,8 @@ async function payGearAlone(
     throw err;
   }
   if (gear.outcome === 'blocked') return { status: 403, body: { error: 'account_blocked' } };
+  // Paid by a concurrent claim, as in the catch above: that claim reports the completion.
+  if (gear.outcome === 'duplicate') return refusal;
   const creditsAwarded = gear.outcome === 'paid' ? gear.creditsAdded : 0;
   const queued = gear.outcome === 'queued';
   return {
@@ -193,7 +196,8 @@ async function payGearAndBonus(
   gearKey: GearKey,
   gearCredits: number,
   promotion: IGearPromotionDocument,
-  ceiling: number | null
+  ceiling: number | null,
+  isStaff: boolean
 ): Promise<ClaimOutcomes> {
   // First write, so a concurrent claim from the same user conflicts here and retries after this one
   // commits. Without it a loser reads the winner's budget draw as contended and queues both rewards,
@@ -224,6 +228,8 @@ async function payGearAndBonus(
         gearKey,
         campaignChannel: promotion.campaignRef.channel,
         campaignId: promotion.campaignRef.id,
+        // Read back by claimReset.ts, which must lower the staff totals even if the email has changed since.
+        ...(isStaff && { staffAtClaim: true }),
       },
     },
     adapters
@@ -235,7 +241,8 @@ async function payGearAndBonus(
   // A queued bonus is owed, so it holds its share of the pool and the ceiling as a paid one does,
   // reserved once: by the claim that wrote its held row.
   if (bonus.outcome === 'paid' || (bonus.outcome === 'queued' && !alreadyHeld)) {
-    if (!(await gearPromotionRepository.reserve(String(promotion._id), counted))) throw new PromotionPoolExhausted();
+    if (!(await gearPromotionRepository.reserve(String(promotion._id), counted, new Date(), isStaff)))
+      throw new PromotionPoolExhausted();
     const withinCeiling = await gearPromotionEarningRepository.reserve(promotion.campaignRef, userId, counted, ceiling);
     if (!withinCeiling) throw new CampaignLimitReached();
   }

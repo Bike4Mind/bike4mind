@@ -774,6 +774,8 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       "gh pr checks 12 | awk '{print $1}'",
       'gh pr list | grep -f patterns.txt',
       'gh pr list | head > out.txt',
+      'gh api repos/o/r/pulls/1 > pr.json',
+      'gh pr edit 12 --title "costs $z"',
       // Text filters get the login only through the read grant, which these gh commands do not fit.
       'gh pr checks 12 | grep -i fail | head -3',
       'gh pr view 12; echo ---; gh pr checks 12',
@@ -791,6 +793,19 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(network.opened).not.toHaveBeenCalled();
       expect(launches()).toEqual([{ sandboxed: false, guarded: true }]);
       expect(result).toContain('token=0');
+    });
+
+    it('keeps a gh call that sends a file from a protected place off the login route', async () => {
+      const command = 'gh gist create private/notes.txt';
+      const open = await shellApproval('bash_execute', { command }, contextFor());
+      const guarded = await shellApproval(
+        'bash_execute',
+        { command },
+        contextFor({ protectedPaths: [join(root, 'private')] })
+      );
+
+      expect(open.sandboxRoute).toBe('proxy');
+      expect(guarded.sandboxRoute).toBe('network');
     });
 
     it('logs gh-credentials, not gh-call-shape, for a refused shape when no login can be read', async () => {

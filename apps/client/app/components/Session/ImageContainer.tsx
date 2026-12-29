@@ -420,6 +420,7 @@ const ImageContainer: FC<ImageContainerProps> = ({
               variant="outlined"
               color="neutral"
               sx={{ borderRadius: '50%' }}
+              aria-label={studioEditS3Key ? 'Edit in Studio' : 'Edit Image'}
               data-testid="image-edit-btn"
             >
               {editing || openingInStudio ? <CircularProgress size="sm" /> : <EditIcon fontSize="small" />}
@@ -616,6 +617,7 @@ const ImageContainer: FC<ImageContainerProps> = ({
             {currentIndex > 0 && (
               <IconButton
                 onClick={() => handleNavigate(currentIndex - 1)}
+                aria-label="Previous image"
                 data-testid="image-nav-prev-btn"
                 sx={{
                   position: 'absolute',
@@ -647,6 +649,7 @@ const ImageContainer: FC<ImageContainerProps> = ({
             {currentIndex < totalImages - 1 && (
               <IconButton
                 onClick={() => handleNavigate(currentIndex + 1)}
+                aria-label="Next image"
                 data-testid="image-nav-next-btn"
                 sx={{
                   position: 'absolute',

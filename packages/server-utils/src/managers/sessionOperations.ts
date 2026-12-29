@@ -182,6 +182,24 @@ export const stopReply = async (
   return quest;
 };
 
+/**
+ * Asks the running turn to give up on a dead stream and retry it now. Only a request: the turn's
+ * own watcher acts on it, and ignores it if the model has resumed. False when the turn is over.
+ */
+export const requestStalledRetry = async (sessionId: string, ability: Ability, questId: string): Promise<boolean> => {
+  const session = await Session.findOne({
+    _id: sessionId,
+    ...accessibleBy(ability, Permission.update).ofType(Session),
+  });
+  if (!session) throw new NotFoundError('Session not found');
+  const quest = await Quest.findOneAndUpdate(
+    { _id: questId, sessionId, status: 'running' },
+    { retryRequestedAt: new Date() },
+    { timestamps: false, runValidators: true }
+  );
+  return !!quest;
+};
+
 export const summarizeSession = async (sessionId: string, trigger: PersistedSessionSummaryTrigger, payerId: string) => {
   await publishSummarizeSession(sessionId, trigger, payerId);
 };

@@ -12,11 +12,8 @@ import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { assertPolicyAllows, audit, userOwner, type ConnectionActor } from '../connectionService';
 import type { CustomMcpContext } from '@bike4mind/server-utils/mcpConnections/customMcpAccess';
 import { cleanScope } from '@bike4mind/server-utils/mcpConnections/invokeRemoteMcp';
-import {
-  loadConnectionClient,
-  resolveOAuthClient,
-  type ManualOAuthClient,
-} from '@bike4mind/server-utils/mcpConnections/oauth/clientIdentity';
+import { loadConnectionClient, resolveOAuthClient } from '@bike4mind/server-utils/mcpConnections/oauth/clientIdentity';
+import type { ManualOAuthClient } from '@bike4mind/server-utils/mcpConnections/oauth/presetClients';
 import { withOAuthFetch } from '@bike4mind/server-utils/mcpConnections/oauth/oauthFetch';
 import { redirectUri } from '@bike4mind/server-utils/mcpConnections/oauth/redirectUri';
 import { revokeConnectionGrant } from './revoke';

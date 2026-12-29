@@ -74,10 +74,12 @@ Use git 2.26 or newer. Desktop's git commands that contact a remote can fail on 
 
 Desktop offers each update; it never downloads or installs one without you:
 
-1. When a new version is available, a notice with an **Update** button appears. You can also open **Settings > About and updates**, which shows your version and what changed, and select **Download and update** there.
+1. When a new version is available, a notice with an **Update** button appears. You can also select the blue download icon above the account controls to open **About and updates** and choose **Download and update**.
 2. When the download finishes, select **Restart to update** in the notice, or **Restart and install** in **About and updates**.
 
-Desktop checks 15 seconds after launch and every 6 hours after that; select **Check again** in **About and updates** to check now. If work is still running when you restart, such as a session that is replying, Desktop asks first. Choose **Keep working** to finish, or **Restart anyway** to interrupt that work and install now.
+Desktop checks 15 seconds after launch and every 6 hours after that. Select the download icon above the account controls to check now and see the result. If the sidebar is hidden, open **Settings > About and updates** and select **Check again**.
+
+If work is still running when you restart, such as a session that is replying, Desktop asks first. Choose **Keep working** to finish, or **Restart anyway** to interrupt that work and install now.
 
 On macOS and Linux, rerunning the install command also updates.
 

@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordFeatureUsed: vi.fn() }));
 import { ACCOUNT_TRUST_REQUIRED_ERROR_CODE, ApiKeyScope, ConflictError, HTTPError } from '@bike4mind/common';
 import { MCP_CONFIRMATION_OPERATIONS } from '@bike4mind/database/models/content/McpConfirmationModel';
 
@@ -1047,5 +1049,47 @@ describe('finalize hold refunds', () => {
     expect(m.deleteObject).not.toHaveBeenCalled();
     expect(m.refund).toHaveBeenCalledTimes(1);
     expect(m.refund).toHaveBeenCalledWith(OWNER, 'action-1');
+  });
+});
+
+describe('approveMcpConfirmation feature use', () => {
+  const approve = async (operation: string, params: Row) => {
+    const action = row({ operation, frozen: { params } });
+    rows(action, row({ status: 'approved' }));
+    m.repo.claim.mockResolvedValue({ ...action, status: 'executing' });
+    await approveMcpConfirmation(ID, OWNER, logger);
+  };
+  const stored = { artifactId: 'art-1', slug: 'notes', visibility: 'public', accessGate: null };
+
+  it.each([
+    ['finalize', { draftId: 'draft-1' }, m.finalizeBundle],
+    ['publishStored', stored, m.publishStoredArtifact],
+  ])('records an approved %s once it succeeds, with no client', async (operation, params, service) => {
+    service.mockResolvedValue({ publicId: 'pg-new', firstPublish: true });
+    await approve(operation, params);
+    expect(recordFeatureUsed).toHaveBeenCalledExactlyOnceWith({ feature: 'artifact_published', userId: OWNER }, logger);
+  });
+
+  it.each([
+    ['finalize', { draftId: 'draft-1' }, m.finalizeBundle],
+    ['publishStored', stored, m.publishStoredArtifact],
+  ])('records nothing when an approved %s fails', async (operation, params, service) => {
+    service.mockRejectedValue(new ConflictError('taken'));
+    await approve(operation, params);
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
+  });
+
+  it('does not record a finalize that overwrote a page', async () => {
+    m.finalizeBundle.mockResolvedValue({ publicId: 'pg1', firstPublish: false });
+    await approve('finalize', { draftId: 'draft-1' });
+    expect(m.finalizeBundle).toHaveBeenCalled();
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
+  });
+
+  it('does not record a republish', async () => {
+    m.republishStoredArtifact.mockResolvedValue({ publicId: 'pg1' });
+    await approve('republishStored', { artifactId: 'art-1', publicId: 'pg1' });
+    expect(m.republishStoredArtifact).toHaveBeenCalled();
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
   });
 });

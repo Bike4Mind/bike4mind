@@ -1350,3 +1350,33 @@ describe('WebsocketProvider - reauth after a token refresh', () => {
     });
   });
 });
+
+describe('WebsocketProvider - chat frames sent without their content', () => {
+  it('gives listeners the saved message instead', async () => {
+    const received: unknown[] = [];
+    const Subscriber = () => {
+      const { subscribeToAction } = useWebsocket();
+      React.useEffect(
+        () => subscribeToAction('streamed_chat_completion', async message => void received.push(message)),
+        [subscribeToAction]
+      );
+      return null;
+    };
+    h.readyState = 1;
+    h.accessTokenState.accessToken = 'tok';
+    h.apiGet.mockResolvedValue({ data: { id: 'q1', sessionId: 's1', status: 'done', replies: ['whole reply'] } });
+    render(React.createElement(WebsocketProvider, { url: 'wss://example/ws' }, React.createElement(Subscriber)));
+
+    const frame = {
+      action: 'streamed_chat_completion',
+      contentOmitted: true,
+      quest: { id: 'q1', sessionId: 's1', status: 'done' },
+    };
+    await act(async () => h.capturedOptions.current.onMessage({ data: JSON.stringify(frame) }));
+
+    expect(h.apiGet).toHaveBeenCalledWith('/api/sessions/s1/chat/q1');
+    expect(received).toEqual([
+      { action: 'streamed_chat_completion', quest: { ...frame.quest, replies: ['whole reply'] } },
+    ]);
+  });
+});

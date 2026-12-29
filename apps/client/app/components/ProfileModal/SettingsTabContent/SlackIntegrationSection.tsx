@@ -577,7 +577,11 @@ const SlackIntegrationSection = () => {
         {/* Default Project for Auto-created Notebooks */}
         {autoCreateNotebook && isLinked && (
           <Box>
-            <Typography level="h4" sx={{ fontSize: '14px', mb: 1.5, color: 'text.primary', opacity: 0.7 }}>
+            <Typography
+              id="slack-default-project-heading"
+              level="h4"
+              sx={{ fontSize: '14px', mb: 1.5, color: 'text.primary', opacity: 0.7 }}
+            >
               Default Project for Slack Notebooks (Optional)
             </Typography>
             <Typography level="body-sm" sx={{ mb: 2, color: 'text.primary', opacity: 0.6 }}>
@@ -588,6 +592,7 @@ const SlackIntegrationSection = () => {
                 disabled={updateSlackSettings.isPending}
                 placeholder="Select project (optional)"
                 data-testid="slack-default-project-select"
+                slotProps={{ button: { 'aria-labelledby': 'slack-default-project-heading' } }}
                 value={defaultProjectId || ''}
                 onChange={(event, newValue) => {
                   // Joy also emits changes with no event while asynchronous options register.
@@ -622,7 +627,11 @@ const SlackIntegrationSection = () => {
         {/* Custom Agent for @agent Command (Optional) */}
         {isLinked && (
           <Box>
-            <Typography level="h4" sx={{ fontSize: '14px', mb: 1.5, color: 'text.primary', opacity: 0.7 }}>
+            <Typography
+              id="slack-custom-agent-heading"
+              level="h4"
+              sx={{ fontSize: '14px', mb: 1.5, color: 'text.primary', opacity: 0.7 }}
+            >
               Custom Agent for @agent Command (Optional)
             </Typography>
             <Typography level="body-sm" sx={{ mb: 2, color: 'text.primary', opacity: 0.6 }}>
@@ -633,6 +642,7 @@ const SlackIntegrationSection = () => {
               <Select
                 disabled={updateSlackSettings.isPending}
                 data-testid="slack-custom-agent-select"
+                slotProps={{ button: { 'aria-labelledby': 'slack-custom-agent-heading' } }}
                 placeholder="Use default general-purpose agent"
                 value={customAgentId || ''}
                 onChange={(event, newValue) => {

@@ -11,6 +11,7 @@ type Handler = (req: unknown, res: unknown) => Promise<void>;
 const h = vi.hoisted(() => ({
   findById: vi.fn(),
   claim: vi.fn(),
+  findSendable: vi.fn(),
   sendToQueue: vi.fn(),
   resolveEligible: vi.fn(),
 }));
@@ -24,6 +25,7 @@ vi.mock('@bike4mind/database', () => ({
     claimForSending: h.claim,
     claimForStart: h.claim,
     claimForSchedule: h.claim,
+    findSendable: h.findSendable,
   },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
@@ -75,11 +77,17 @@ const agents: [string, Caller][] = [
 ];
 
 const scheduledAt = () => new Date(Date.now() + 3_600_000).toISOString();
-const routes: [string, unknown, () => Record<string, unknown>][] = [
-  ['send', sendHandler, () => ({ confirmRecipientCount: AUDIENCE })],
-  ['start', startHandler, () => ({ confirmRecipientCount: AUDIENCE })],
-  ['schedule', scheduleHandler, () => ({ confirmRecipientCount: AUDIENCE, scheduledAt: scheduledAt() })],
-  ['test-send', testSendHandler, () => ({ testRecipients: ['jane@outside.example'] })],
+// Last column: claims and checks one accepted request makes. A test send checks the job without claiming it.
+const routes: [string, unknown, () => Record<string, unknown>, { claims: number; checks: number }][] = [
+  ['send', sendHandler, () => ({ confirmRecipientCount: AUDIENCE }), { claims: 1, checks: 0 }],
+  ['start', startHandler, () => ({ confirmRecipientCount: AUDIENCE }), { claims: 1, checks: 0 }],
+  [
+    'schedule',
+    scheduleHandler,
+    () => ({ confirmRecipientCount: AUDIENCE, scheduledAt: scheduledAt() }),
+    { claims: 1, checks: 0 },
+  ],
+  ['test-send', testSendHandler, () => ({ testRecipients: ['jane@outside.example'] }), { claims: 0, checks: 1 }],
 ];
 
 const call = async (handler: unknown, body: Record<string, unknown>, { headers, mark }: Caller) => {
@@ -95,6 +103,7 @@ beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS', 'staff.example');
   h.findById.mockResolvedValue(job);
   h.claim.mockResolvedValue(job);
+  h.findSendable.mockResolvedValue(job);
   h.resolveEligible.mockResolvedValue(
     Array.from({ length: AUDIENCE }, (_, i) => ({ id: `u${i}`, type: 'user', email: `u${i}@outside.example` }))
   );
@@ -104,13 +113,14 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe.each(routes)('POST /api/admin/email/jobs/:id/%s', (_route, handler, body) => {
+describe.each(routes)('POST /api/admin/email/jobs/:id/%s', (_route, handler, body, { claims, checks }) => {
   it.each(agents)('refuses a %s send outside the staff domains', async (_agent, caller) => {
     await expect(call(handler, body(), caller)).rejects.toMatchObject({
       statusCode: 403,
       additionalInfo: { errorCode: 'internal_only_for_agents' },
     });
     expect(h.claim).not.toHaveBeenCalled();
+    expect(h.findSendable).not.toHaveBeenCalled();
     expect(h.sendToQueue).not.toHaveBeenCalled();
   });
 
@@ -118,7 +128,8 @@ describe.each(routes)('POST /api/admin/email/jobs/:id/%s', (_route, handler, bod
     const res = await call(handler, body(), { headers: { 'user-agent': BROWSER } });
 
     expect(res._getStatusCode()).toBe(200);
-    expect(h.claim).toHaveBeenCalledTimes(1);
+    expect(h.claim).toHaveBeenCalledTimes(claims);
+    expect(h.findSendable).toHaveBeenCalledTimes(checks);
   });
 });
 

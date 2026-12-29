@@ -5,6 +5,7 @@ import {
   Button,
   Typography,
   FormControl,
+  FormHelperText,
   FormLabel,
   Input,
   Textarea,
@@ -70,8 +71,12 @@ import {
   EmailJobOverallStatus,
   type EmailRecipientFilter,
   IEmailTemplateDocument,
+  browserTimeZone,
+  formatLocalEquivalent,
+  isoToZonedWallTime,
   randomUuid,
   TYPED_CONFIRM_RECIPIENT_THRESHOLD,
+  zonedWallTimeToIso,
 } from '@bike4mind/common';
 import { getErrorMessage } from '@client/app/utils/error';
 import { copyTextWithToast } from '@client/app/utils/copyToClipboard';
@@ -209,21 +214,27 @@ const recipientTypeOf = (filter: EmailRecipientFilter | undefined): RecipientTyp
   return null;
 };
 
-type ConfirmAction = {
-  kind: 'send' | 'schedule';
+type CampaignAction = { kind: 'send' } | { kind: 'schedule'; scheduledAt: Date; timeZone: string };
+
+type ConfirmAction = CampaignAction & {
   recipientCount: number;
   audience: 'test' | 'team' | 'external';
 };
 
 /** The confirm dialog's sentence: who a send or schedule reaches. */
-const confirmDescription = ({ kind, recipientCount, audience }: ConfirmAction) => {
-  const verb = kind === 'schedule' ? 'schedules an email to' : 'emails';
+const confirmDescription = (action: ConfirmAction) => {
+  const { recipientCount, audience } = action;
+  const verb = action.kind === 'schedule' ? 'schedules an email to' : 'emails';
+  const timing =
+    action.kind === 'schedule' ? ` Send time is ${formatLocalEquivalent(action.scheduledAt, action.timeZone)}.` : '';
   if (audience === 'test') {
-    return `This ${verb} ${recipientCount} test ${recipientCount === 1 ? 'address' : 'addresses'}.`;
+    return `This ${verb} ${recipientCount} test ${recipientCount === 1 ? 'address' : 'addresses'}.${timing}`;
   }
   const reach = audience === 'team' ? 'all on the team' : 'including people outside the team';
-  return `This ${verb} ${recipientsLabel(recipientCount)}, ${reach}.`;
+  return `This ${verb} ${recipientsLabel(recipientCount)}, ${reach}.${timing}`;
 };
+
+const SCHEDULE_IN_FUTURE = 'Choose a future send time.';
 
 interface EmailJobDetailProps {
   jobId?: string; // undefined for create mode
@@ -254,8 +265,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   const [rewardDirty, setRewardDirty] = useState(false);
   const [raisedMaxSpend, setRaisedMaxSpend] = useState<number | null>(null);
   const [savingReward, setSavingReward] = useState(false);
-  const [scheduleDate, setScheduleDate] = useState('');
-  const [showSchedule, setShowSchedule] = useState(false);
+  const [schedule, setSchedule] = useState<{ wallTime: string; timeZone: string } | null>(null);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [testSentTo, setTestSentTo] = useState<string[] | null>(null);
@@ -383,6 +393,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   }, [formData.templateId, formData.recipientType, debouncedSpecificEmails, templates?.data]);
 
   const selectedTemplate = templates?.data?.find((t: IEmailTemplateDocument) => t.id === formData.templateId);
+  const selectedSender = selectedTemplateData?.resolvedSender ?? selectedTemplate?.resolvedSender;
 
   // Parse emails from text - supports both commas and newlines as separators
   const parseEmailList = (text: string): string[] => {
@@ -624,16 +635,20 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     return recipients.filter(r => r.email.toLowerCase().includes(term) || r.name?.toLowerCase().includes(term));
   }, [recipientPreviewData?.recipients, viewUsersSearch]);
 
-  const handleSchedule = async (confirmRecipientCount?: number) => {
-    if (!jobId || !scheduleDate) return;
+  const handleSchedule = async (scheduledAt: Date, confirmRecipientCount?: number) => {
+    if (!jobId) return;
     clearActionErrors();
+    if (scheduledAt.getTime() <= Date.now()) {
+      setScheduleError(SCHEDULE_IN_FUTURE);
+      return;
+    }
     try {
       await scheduleMutation.mutateAsync({
         id: jobId,
-        scheduledAt: new Date(scheduleDate),
+        scheduledAt,
         confirmRecipientCount,
       });
-      setShowSchedule(false);
+      setSchedule(null);
     } catch (error) {
       setScheduleError(getErrorMessage(error));
     }
@@ -715,21 +730,49 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                   ? `Add a bonus for ${unresolvedBonusTokens.join(', ')} in Reward, or remove the token, to send.`
                   : null;
 
+  const now = new Date();
+  const scheduleIso = schedule && zonedWallTimeToIso(schedule.wallTime, schedule.timeZone);
+  const scheduledAt =
+    schedule && scheduleIso && isoToZonedWallTime(scheduleIso, schedule.timeZone) === schedule.wallTime
+      ? new Date(scheduleIso)
+      : null;
+  const scheduleDateError = schedule?.wallTime
+    ? !scheduledAt
+      ? 'This time does not exist in your time zone. Choose another time.'
+      : scheduledAt <= now
+        ? SCHEDULE_IN_FUTURE
+        : null
+    : null;
+  const localNow = schedule ? isoToZonedWallTime(now, schedule.timeZone) : undefined;
+  const localNowIso = schedule && localNow && zonedWallTimeToIso(localNow, schedule.timeZone);
+  // During the first occurrence of a repeated hour, an earlier wall time can still occur in the future.
+  const minimumScheduleDate = localNowIso && new Date(localNowIso) <= now ? localNow : undefined;
+
+  const openSchedule = () => {
+    const defaultDate = new Date();
+    defaultDate.setHours(defaultDate.getHours() + 1, 0, 0, 0);
+    // A partial-hour spring-forward gap can land on the half hour. Use the next full hour.
+    if (defaultDate.getMinutes() !== 0) defaultDate.setHours(defaultDate.getHours() + 1, 0, 0, 0);
+    const timeZone = browserTimeZone();
+    setSchedule({ wallTime: isoToZonedWallTime(defaultDate, timeZone), timeZone });
+    setScheduleError(null);
+  };
+
   // Every send and schedule, saved or not, is confirmed in a dialog. A send outside the staff domains also
   // carries the confirmed count, typed from TYPED_CONFIRM_RECIPIENT_THRESHOLD recipients up; the server
   // enforces that rule (campaignSendSafeguards). Test sends go only to the test addresses.
-  const requestConfirmed = (kind: ConfirmAction['kind']) => {
+  const requestConfirmed = (action: CampaignAction) => {
     // Both buttons wait for the preview, so the count to type is always the resolved one.
     if (!currentPreview || isSendBusy || sendInFlightRef.current) return;
     // Schedule sends the saved job, so its test mode is the stored one; Send saves the form first.
-    const testMode = kind === 'schedule' ? Boolean(job?.isTestMode) : formData.isTestMode;
+    const testMode = action.kind === 'schedule' ? Boolean(job?.isTestMode) : formData.isTestMode;
     if (testMode) {
-      const testCount = kind === 'schedule' ? (job?.testEmailAddresses?.length ?? 0) : parseTestEmails().length;
-      setConfirmAction({ kind, recipientCount: testCount, audience: 'test' });
+      const testCount = action.kind === 'schedule' ? (job?.testEmailAddresses?.length ?? 0) : parseTestEmails().length;
+      setConfirmAction({ ...action, recipientCount: testCount, audience: 'test' });
       return;
     }
     setConfirmAction({
-      kind,
+      ...action,
       recipientCount: currentPreview.eligibleCount,
       audience: currentPreview.internalOnly ? 'team' : 'external',
     });
@@ -1041,7 +1084,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
                 {/* The list already carries the sender, so the lines appear with the pick instead of after the fetch. */}
                 <EmailCampaignSenderSummary
-                  resolvedSender={selectedTemplateData?.resolvedSender ?? selectedTemplate?.resolvedSender}
+                  resolvedSender={selectedSender}
                   loading={Boolean(formData.templateId) && isTemplateLoading}
                 />
               </Stack>
@@ -1353,7 +1396,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
               ref={rewardRef}
               campaignId={jobId}
               campaignName={formData.name || job?.name || ''}
-              recipientEstimate={recipientPreviewData?.eligibleCount}
+              recipientEstimate={currentPreview?.eligibleCount}
               onDirtyChange={setRewardDirty}
               onRaisedMaxSpendChange={setRaisedMaxSpend}
               scrollIntoView={focusSection === 'reward'}
@@ -1494,7 +1537,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                       variant="solid"
                       color="success"
                       startDecorator={<SendIcon />}
-                      onClick={() => requestConfirmed('send')}
+                      onClick={() => requestConfirmed({ kind: 'send' })}
                       loading={sendMutation.isPending || createMutation.isPending || updateMutation.isPending}
                       disabled={!canSend || previewRecipientsMutation.isPending || isSendBusy}
                       data-testid="email-job-send-btn"
@@ -1523,14 +1566,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                       variant="soft"
                       color="primary"
                       startDecorator={<ScheduleIcon />}
-                      onClick={() => {
-                        const defaultDate = new Date();
-                        defaultDate.setHours(defaultDate.getHours() + 1);
-                        defaultDate.setMinutes(0, 0, 0);
-                        setScheduleDate(defaultDate.toISOString().slice(0, 16));
-                        setScheduleError(null);
-                        setShowSchedule(true);
-                      }}
+                      onClick={openSchedule}
                       disabled={!canSend}
                       data-testid="email-job-schedule-btn"
                     >
@@ -1598,23 +1634,27 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                   </Alert>
                 )}
 
-                {canSchedule && showSchedule && (
+                {canSchedule && schedule && (
                   <Sheet variant="outlined" sx={{ p: 2, borderRadius: 'md' }}>
                     <Stack spacing={2}>
-                      <FormControl>
+                      <FormControl error={Boolean(scheduleDateError)}>
                         <FormLabel>Send At</FormLabel>
                         <Input
                           type="datetime-local"
-                          value={scheduleDate}
-                          onChange={e => setScheduleDate(e.target.value)}
+                          value={schedule.wallTime}
+                          onChange={e => {
+                            setSchedule({ ...schedule, wallTime: e.target.value });
+                            setScheduleError(null);
+                          }}
                           slotProps={{
                             input: {
-                              min: new Date().toISOString().slice(0, 16),
+                              min: minimumScheduleDate,
                             },
                           }}
                         />
+                        {scheduleDateError && <FormHelperText>{scheduleDateError}</FormHelperText>}
                       </FormControl>
-                      {scheduleError && (
+                      {scheduleError && !scheduleDateError && (
                         <Alert color="danger" variant="soft" data-testid="email-job-schedule-error">
                           {scheduleError}
                         </Alert>
@@ -1624,13 +1664,20 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                           variant="solid"
                           color="primary"
                           startDecorator={<ScheduleIcon />}
-                          onClick={() => requestConfirmed('schedule')}
+                          onClick={() => {
+                            if (!scheduledAt) return;
+                            if (scheduledAt.getTime() <= Date.now()) {
+                              setScheduleError(SCHEDULE_IN_FUTURE);
+                              return;
+                            }
+                            requestConfirmed({ kind: 'schedule', scheduledAt, timeZone: schedule.timeZone });
+                          }}
                           loading={scheduleMutation.isPending}
                           disabled={
                             isSendBusy ||
                             !canSend ||
-                            !scheduleDate ||
-                            new Date(scheduleDate) <= new Date() ||
+                            !scheduledAt ||
+                            Boolean(scheduleDateError) ||
                             !currentPreview ||
                             previewRecipientsMutation.isPending
                           }
@@ -1641,7 +1688,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                           variant="plain"
                           color="neutral"
                           onClick={() => {
-                            setShowSchedule(false);
+                            setSchedule(null);
                             setScheduleError(null);
                           }}
                         >
@@ -1734,19 +1781,21 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         pending={isSendBusy}
         onConfirm={async () => {
           if (!confirmAction) return;
-          const { kind, recipientCount, audience } = confirmAction;
+          const { recipientCount, audience } = confirmAction;
           // Only a send outside the staff domains carries the confirmed count (campaignSendSafeguards).
           const confirmed = audience === 'external' ? recipientCount : undefined;
           // Both handlers report their own failures in place, so the dialog closes either way.
-          await runExclusive(() => (kind === 'schedule' ? handleSchedule(confirmed) : handleSend(confirmed)));
+          await runExclusive(() =>
+            confirmAction.kind === 'schedule'
+              ? handleSchedule(confirmAction.scheduledAt, confirmed)
+              : handleSend(confirmed)
+          );
           setConfirmAction(null);
         }}
         data-testid="email-job-send-confirm-dialog"
       >
         <EmailCampaignSenderSummary
-          resolvedSender={
-            (confirmAction?.kind === 'schedule' ? savedTemplateData : selectedTemplateData)?.resolvedSender
-          }
+          resolvedSender={confirmAction?.kind === 'schedule' ? savedSender : selectedSender}
           testIdPrefix="email-job-confirm-sender"
         />
       </ActionDialog>

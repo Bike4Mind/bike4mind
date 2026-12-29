@@ -5,6 +5,7 @@ import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultStudioTimeline } from '@bike4mind/common';
 import type {
+  ProductionContextAdded,
   ProductionDetail,
   ProductionEditorState,
   ProductionRenderJob,
@@ -20,18 +21,20 @@ import { StudioProductions } from './StudioProductions';
 vi.mock('./DirectPanel', () => ({
   DirectPanel: ({
     sessionId,
+    starting,
     onRunningChange,
     onProductionChanged,
     onNewDirection,
     onClose,
   }: {
     sessionId: string;
+    starting?: boolean;
     onRunningChange: (running: boolean) => void;
     onProductionChanged: () => void;
     onNewDirection?: () => void;
     onClose: () => void;
   }) => (
-    <div data-testid="studio-production-direct-panel" data-session={sessionId}>
+    <div data-testid="studio-production-direct-panel" data-session={sessionId} data-starting={String(!!starting)}>
       <button data-testid="fake-direct-close" onClick={() => onClose()} />
       <button data-testid="fake-direct-new" onClick={() => onNewDirection?.()} />
       <button data-testid="fake-direct-run" onClick={() => onRunningChange(true)} />
@@ -201,7 +204,7 @@ const flush = () => act(async () => {});
 
 async function typeInto(input: HTMLInputElement, value: string) {
   await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set;
     setter?.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
@@ -232,6 +235,7 @@ describe('Direct on the production page', () => {
     (window as unknown as { b4m: Record<string, unknown> }).b4m.productionDirect = {
       state: vi.fn(async () => ok({ ...directState, session })),
       start: vi.fn(async () => ok({ sessionId: 'directed', prompt: 'Direct this production: A shoe ad' })),
+      save: vi.fn(async () => ok(null)),
     };
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -261,6 +265,18 @@ describe('Direct on the production page', () => {
     expect(onDirected).toHaveBeenCalledWith('directed', 'Direct this production: A shoe ad');
     expect(find('studio-production-editor')).not.toBeNull();
     expect(el('studio-production-direct-panel').getAttribute('data-session')).toBe('directed');
+  });
+
+  it('tells the directed chat its first message is on its way until the send settles', async () => {
+    let settle: () => void = () => undefined;
+    const sent = new Promise<void>(resolve => (settle = resolve));
+    await mountDirected(fakeApi(), vi.fn().mockReturnValue(sent));
+    await act(async () => el('studio-production-direct-btn').click());
+    await act(async () => el('studio-production-direct-submit-btn').click());
+    await flush();
+    expect(el('studio-production-direct-panel').dataset.starting).toBe('true');
+    await act(async () => settle());
+    expect(el('studio-production-direct-panel').dataset.starting).toBe('false');
   });
 
   it('opens the directed session beside the editor with no dialog when one exists', async () => {
@@ -304,6 +320,44 @@ describe('Direct on the production page', () => {
     expect(find('studio-production-direct-dialog')).not.toBeNull();
     expect(onDirected).not.toHaveBeenCalled();
     expect(find('studio-production-direct-panel')).toBeNull();
+  });
+
+  it('waits for a Brief attachment before letting Direct open', async () => {
+    let finish: (result: ProductionsResult<ProductionContextAdded>) => void = () => undefined;
+    const addContext = vi.fn(() => new Promise(resolve => (finish = resolve)));
+    await mountDirected(fakeApi({ addContext }));
+    await act(async () => el('production-stage-tab-brief').click());
+    await act(async () => el('production-brief-context-add-btn').click());
+    expect(addContext).toHaveBeenCalledOnce();
+    expect((el('studio-production-direct-btn') as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () =>
+      finish(ok({ files: [{ fileId: FILE, name: 'notes.txt', image: false }], folder: null, skipped: [] }))
+    );
+    await act(async () => el('studio-production-direct-btn').click());
+    expect(find('studio-production-direct-dialog')).not.toBeNull();
+  });
+
+  it('keeps the Project details row and its results when an import reloads the editor', async () => {
+    const projectScan = vi.fn(async () =>
+      ok({ name: 'Shoe', copy: [], colors: [], logoName: 'l.png', hasPage: false })
+    );
+    (window as unknown as { b4m: Record<string, unknown> }).b4m.productions = {
+      image: vi.fn(async () => ok(null)),
+      addContext: vi.fn(async () => ok(null)),
+      linkedFolder: vi.fn(async () => ok('/work/shoe')),
+      projectScan,
+      importProject: vi.fn(async () => ok({ screenFileIds: [], logoFileId: FILE, skipped: [], detail: detail() })),
+    };
+    await mountDirected(fakeApi());
+    await act(async () => el('studio-production-direct-btn').click());
+    await flush();
+    await act(async () => el('studio-production-project-toggle-btn').click());
+    await act(async () => el('studio-production-project-apply-btn').click());
+    await flush();
+    expect(el('studio-production-project-toggle-btn').getAttribute('aria-expanded')).toBe('true');
+    expect(el('studio-production-project-outcome').textContent).toBe('Logo added to the brand kit.');
+    expect(projectScan).toHaveBeenCalledTimes(1);
   });
 
   it('starts a new direction from the panel through the Direct dialog', async () => {
@@ -359,21 +413,18 @@ describe('Direct on the production page', () => {
     await flush();
     await act(async () => el('fake-direct-run').click());
     expect(find('studio-production-locked')).not.toBeNull();
-    const input = el('production-brief-audience-input') as HTMLInputElement;
-    await typeInto(input.tagName === 'INPUT' ? input : (input.querySelector('input') as HTMLInputElement), 'Runners');
+    await typeInto(el('production-brief-summary-input') as HTMLInputElement, 'Runners');
     await act(async () => {
       vi.advanceTimersByTime(FIELD_AUTOSAVE_DELAY_MS * 3);
     });
     expect(api.updateBrief).not.toHaveBeenCalled();
     const loads = api.get.mock.calls.length;
-    api.get.mockImplementation(async () => ok(detail({ brief: { audience: 'From the director' } })));
+    api.get.mockImplementation(async () => ok(detail({ brief: { summary: 'From the director' } })));
     await act(async () => el('fake-direct-finish').click());
     await flush();
     expect(api.get.mock.calls.length).toBeGreaterThan(loads);
     expect(find('studio-production-locked')).toBeNull();
-    const after = el('production-brief-audience-input');
-    const field = after.tagName === 'INPUT' ? (after as HTMLInputElement) : after.querySelector('input');
-    expect(field?.value).toBe('From the director');
+    expect((el('production-brief-summary-input') as HTMLTextAreaElement).value).toBe('From the director');
     await act(async () => {
       vi.advanceTimersByTime(FIELD_AUTOSAVE_DELAY_MS * 3);
     });
@@ -390,7 +441,7 @@ describe('Direct on the production page', () => {
     api.get.mockImplementation(async () => ({ ok: false, error: { kind: 'failed', message: 'offline' } }));
     await act(async () => el('fake-direct-finish').click());
     await flush();
-    expect(el('production-brief-audience-input').matches(':disabled')).toBe(false);
+    expect(el('production-brief-summary-input').matches(':disabled')).toBe(false);
   });
 
   it('stays locked while main reports a directed turn running, with no panel open, and reloads after', async () => {
@@ -410,12 +461,12 @@ describe('Direct on the production page', () => {
     await act(async () => el(`studio-productions-row-${ID}`).click());
     await flush();
     expect(find('studio-production-direct-panel')).toBeNull();
-    expect(el('production-brief-audience-input').matches(':disabled')).toBe(true);
+    expect(el('production-brief-summary-input').matches(':disabled')).toBe(true);
     const loads = api.get.mock.calls.length;
     await render(false);
     await flush();
     expect(api.get.mock.calls.length).toBeGreaterThan(loads);
-    expect(el('production-brief-audience-input').matches(':disabled')).toBe(false);
+    expect(el('production-brief-summary-input').matches(':disabled')).toBe(false);
   });
 
   async function mountWatching(api: ReturnType<typeof fakeApi>) {
@@ -520,16 +571,16 @@ describe('Direct on the production page', () => {
     await act(async () => el('studio-production-direct-btn').click());
     await act(async () => el('studio-production-direct-submit-btn').click());
     await flush();
-    const audience = () => el('production-brief-audience-input');
+    const idea = () => el('production-brief-summary-input');
     const logoButton = () => el('production-brand-kit-logo-btn');
-    expect(audience().matches(':disabled')).toBe(false);
+    expect(idea().matches(':disabled')).toBe(false);
     expect(logoButton().matches(':disabled')).toBe(false);
     await act(async () => el('fake-direct-run').click());
-    expect(audience().matches(':disabled')).toBe(true);
+    expect(idea().matches(':disabled')).toBe(true);
     expect(logoButton().matches(':disabled')).toBe(true);
     await act(async () => el('fake-direct-finish').click());
     await flush();
-    expect(audience().matches(':disabled')).toBe(false);
+    expect(idea().matches(':disabled')).toBe(false);
   });
 });
 
@@ -633,7 +684,7 @@ describe('StudioProductions', () => {
     const input = el('studio-production-title-input').querySelector('input');
     if (!input) throw new Error('no input');
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')?.set;
       setter?.call(input, 'Spring launch');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
@@ -873,11 +924,11 @@ describe('StudioProductions', () => {
     vi.useFakeTimers();
     const api = fakeApi();
     await openProduction(api);
-    await typeInto(el('production-brief-audience-input') as HTMLInputElement, 'Commuters');
+    await typeInto(el('production-brief-summary-input') as HTMLInputElement, 'Commuters');
     expect(el('studio-production-save-status').textContent).toBe('Unsaved changes');
     expect(api.updateBrief).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTimeAsync(FIELD_AUTOSAVE_DELAY_MS));
-    expect(api.updateBrief).toHaveBeenCalledWith({ id: ID, brief: { audience: 'Commuters' } });
+    expect(api.updateBrief).toHaveBeenCalledWith({ id: ID, brief: { summary: 'Commuters' } });
     expect(el('studio-production-save-status').textContent).toBe('Saved');
   });
 
@@ -890,7 +941,7 @@ describe('StudioProductions', () => {
       })),
     });
     await openProduction(api);
-    await typeInto(el('production-brief-audience-input') as HTMLInputElement, 'X');
+    await typeInto(el('production-brief-summary-input') as HTMLInputElement, 'X');
     await act(async () => vi.advanceTimersByTimeAsync(FIELD_AUTOSAVE_DELAY_MS));
     expect(el('studio-production-save-status').textContent).toBe('Not saved: Saving the brief failed: no');
   });

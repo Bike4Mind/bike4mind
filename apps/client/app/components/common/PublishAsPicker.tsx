@@ -108,8 +108,11 @@ export const PublishAsPicker: FC<PublishAsPickerProps> = ({ organization, value,
         >
           <PublicIcon fontSize="small" />
           <Typography level="body-sm">
-            <strong>{`Public, under ${organization.name}'s name.`}</strong> Anyone can read it. You are credited as the
-            author.
+            <strong>{`Public, under ${organization.name}'s name.`}</strong>{' '}
+            {organization.slug
+              ? `Anyone can read it, and it appears on the ${organization.name} feed. `
+              : 'Anyone can read it. '}
+            You are credited as the author.
           </Typography>
         </Box>
       )}

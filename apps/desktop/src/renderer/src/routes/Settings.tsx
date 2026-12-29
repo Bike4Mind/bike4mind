@@ -1,6 +1,7 @@
 import Box from '@mui/joy/Box';
 import Stack from '@mui/joy/Stack';
 import { useNavigate } from '@tanstack/react-router';
+import { useState } from 'react';
 import { LocalRailAccount, SignedInRailAccount } from '../auth/RailAccount';
 import { useAuthState } from '../auth/useAuthState';
 import type { ClaudeImportKind } from '@shared/claudeImport';
@@ -31,15 +32,21 @@ export function Settings({
   const navigate = useNavigate();
   const update = useAppUpdate();
   const customizeAttention = useCustomizeAttention();
+  const [query, setQuery] = useState('');
   const goHome = (launch: LaunchRequest = {}) => void navigate({ to: '/', search: launch });
+  const openSection = (next: SettingsSection) =>
+    navigate({ to: '/settings', search: { section: next }, replace: true });
 
+  const showRail = showsShell(state, isLocalChatActive());
   const screen = (
     <SettingsScreen
+      showAboutLink={!showRail}
+      search={[query, setQuery]}
       auth={state && state.status !== 'initializing' ? state : null}
       section={section}
       setting={setting}
       importFocus={importFocus}
-      onSection={next => void navigate({ to: '/settings', search: { section: next }, replace: true })}
+      onSection={openSection}
       onOpenSetting={link => void navigate({ to: '/settings', search: link, replace: true })}
       onClose={() => goHome()}
     />
@@ -49,12 +56,16 @@ export function Settings({
     status: <TurnDot state="no-session" />,
     onOpenCustomize: () => goHome({ screen: 'customize' }),
     onOpenModels: () => goHome({ screen: 'models' }),
+    onOpenUpdates: () => {
+      setQuery('');
+      return openSection('about');
+    },
     customizeAttention,
   };
   // One tree shape whether or not the rail shows, so auth resolving does not remount the settings.
   return (
     <Stack direction="row" sx={{ height: '100vh' }} data-testid="settings-route">
-      {showsShell(state, isLocalChatActive()) && (
+      {showRail && (
         <PlaceRail
           place={null}
           onSelect={place => goHome({ place })}
@@ -63,6 +74,7 @@ export function Settings({
               <SignedInRailAccount state={state} update={update} context={context} />
             ) : (
               <LocalRailAccount
+                update={update}
                 context={context}
                 onSignIn={() => {
                   setLocalChatActive(false);

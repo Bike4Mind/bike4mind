@@ -12,7 +12,10 @@ export const newAccountSpendCapAdaptersWithAlert: creditService.NewAccountSpendC
   get adminSettings() {
     return newAccountSpendCapAdapters.adminSettings;
   },
-  personalSpendSince: (userId, since) => newAccountSpendCapAdapters.personalSpendSince(userId, since),
+  personalSpendSince: (userId, since, options) =>
+    options
+      ? newAccountSpendCapAdapters.personalSpendSince(userId, since, options)
+      : newAccountSpendCapAdapters.personalSpendSince(userId, since),
   get interventionSpendWindow() {
     return cacheRepository;
   },

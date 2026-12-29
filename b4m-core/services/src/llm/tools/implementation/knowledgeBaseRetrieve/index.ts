@@ -1,4 +1,5 @@
 import { ToolDefinition } from '../../base/types';
+import { reportFeatureUsed } from '../../../reportFeatureUsed';
 import { isObjectIdShaped } from '../../base/objectId';
 import { hasLakeArms } from '../../../../dataLakeService/narrowLakeAccessToSession';
 import {
@@ -818,7 +819,7 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
               context.logger,
               context.db.adminSettings
             );
-          } else if (context.db.lakeAccessEvents && attributionLakes) {
+          } else if (attributionLakes) {
             // This tool's corpus is always mixed (a direct id can be owned, shared, or lake;
             // Path B's search is owner+shared+org+lake too), so a retrieved file with no
             // recoverable datalake tag may just be the caller's own private file - never fall
@@ -830,6 +831,7 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
               { allowFullScopeFallback: false }
             );
             if (resolvedLakeIds.length > 0) {
+              reportFeatureUsed(context, 'data_lake_queried');
               recordLakeAccessEvent(
                 context.db.lakeAccessEvents,
                 { ...baseAuditPayload, resolvedLakeIds },

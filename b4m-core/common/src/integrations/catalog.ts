@@ -1,7 +1,7 @@
 import { AuthStrategy } from '../schemas/user';
 import { FabFileSourceType } from '../types/entities/FabFileTypes';
 import { McpServerName } from '../types/entities/McpServerTypes';
-import type { IntegrationDefinition, ModelProviderDefinition } from './types';
+import type { IntegrationDefinition, IntegrationRemoteMcp, ModelProviderDefinition } from './types';
 
 /**
  * The integrations gallery (/integrations), one entry per BRAND with its capabilities inside.
@@ -57,26 +57,30 @@ const planned = (
 ): IntegrationDefinition => ({ name, description, category, logo, stage: 'planned', capabilities: [] });
 
 /**
- * A beta entry users connect as an API-key preset of the custom MCP connectors. Gated by the
- * platform `EnableCustomMcpConnectors` switch, like the connection routes themselves.
+ * A beta entry users connect as a preset of the custom MCP connectors. Gated by the platform
+ * `EnableCustomMcpConnectors` switch, like the connection routes themselves.
  */
-const apiKeyPreset = (
-  name: string,
-  description: string,
-  category: IntegrationDefinition['category'],
-  logo: IntegrationDefinition['logo'],
-  url: string,
-  capability: { id: string; label: string }
-): IntegrationDefinition => ({
-  name,
-  description,
-  category,
-  logo,
-  stage: 'beta',
-  flag: 'EnableCustomMcpConnectors',
-  remoteMcp: { url, auth: 'api_key' },
-  capabilities: [{ ...capability, kind: 'agent-tools', stage: 'beta' }],
-});
+const mcpPreset =
+  (auth: IntegrationRemoteMcp['auth']) =>
+  (
+    name: string,
+    description: string,
+    category: IntegrationDefinition['category'],
+    logo: IntegrationDefinition['logo'],
+    url: string,
+    capability: { id: string; label: string }
+  ): IntegrationDefinition => ({
+    name,
+    description,
+    category,
+    logo,
+    stage: 'beta',
+    flag: 'EnableCustomMcpConnectors',
+    remoteMcp: { url, auth },
+    capabilities: [{ ...capability, kind: 'agent-tools', stage: 'beta' }],
+  });
+const apiKeyPreset = mcpPreset('api_key');
+const oauthPreset = mcpPreset('oauth');
 
 export const INTEGRATION_CATALOG: Record<IntegrationId, IntegrationDefinition> = {
   'google-drive': {
@@ -301,7 +305,14 @@ export const INTEGRATION_CATALOG: Record<IntegrationId, IntegrationDefinition> =
     stage: 'ga',
     capabilities: [{ id: 'oauth-provider', label: 'Bike4Mind as a sign-in provider', kind: 'sign-in', stage: 'ga' }],
   },
-  hubspot: planned('HubSpot', 'Agents read and update contacts, companies and deals.', 'crm', 'hubspot'),
+  hubspot: oauthPreset(
+    'HubSpot',
+    'Agents read and update contacts, companies and deals.',
+    'crm',
+    'hubspot',
+    'https://mcp.hubspot.com',
+    { id: 'hubspot-tools', label: 'Agent tools for HubSpot contacts, companies and deals' }
+  ),
   salesforce: planned(
     'Salesforce',
     'Agents read and update accounts, contacts and opportunities.',
@@ -337,7 +348,14 @@ export const INTEGRATION_CATALOG: Record<IntegrationId, IntegrationDefinition> =
     'https://mcp.linear.app/mcp',
     { id: 'linear-tools', label: 'Agent tools for Linear issues and projects' }
   ),
-  asana: planned('Asana', 'Agents create and update Asana tasks and projects.', 'productivity', 'asana'),
+  asana: oauthPreset(
+    'Asana',
+    'Agents create and update Asana tasks and projects.',
+    'productivity',
+    'asana',
+    'https://mcp.asana.com/v2/mcp',
+    { id: 'asana-tools', label: 'Agent tools for Asana tasks and projects' }
+  ),
   trello: planned('Trello', 'Agents create and move cards on your Trello boards.', 'productivity', 'trello'),
   'microsoft-teams': planned(
     'Microsoft Teams',
@@ -382,7 +400,7 @@ export const PLANNED_INTEGRATION_IDS: readonly IntegrationId[] = INTEGRATIONS.fi
 
 const plannedIdSet: ReadonlySet<string> = new Set(PLANNED_INTEGRATION_IDS);
 
-/** True for a roadmap entry a user may request. */
+/** True for an entry planned on every deployment; `requestableIntegrationIds` is what users may request on this one. */
 export const isPlannedIntegrationId = (id: string): id is IntegrationId => plannedIdSet.has(id);
 
 /** An entry that carries a hosted MCP server and so can back a custom connector connection. */
@@ -394,12 +412,36 @@ const mcpPresetHosts: ReadonlyMap<string, string> = new Map(
 
 export const MCP_PRESET_IDS: readonly McpPresetId[] = INTEGRATIONS.filter(i => i.remoteMcp).map(i => i.id);
 
+/** Presets that need a client saved on the deployment before anyone can sign in. */
+export const OAUTH_PRESET_IDS: readonly McpPresetId[] = INTEGRATIONS.filter(i => i.remoteMcp?.auth === 'oauth').map(
+  i => i.id
+);
+
+/**
+ * The entry as this deployment offers it: an OAuth preset whose id is not in `offered` goes back to
+ * its planned form, anything else is unchanged. Every surface that shows or accepts a stage must go
+ * through this, or an unconfigured preset reads as live there.
+ */
+export const withPresetAvailability = (integration: Integration, offered: readonly string[]): Integration => {
+  const { id, name, description, category, logo, remoteMcp } = integration;
+  if (remoteMcp?.auth !== 'oauth' || offered.includes(id)) return integration;
+  return { id, ...planned(name, description, category, logo) };
+};
+
+/** The ids users may request on a deployment whose configured OAuth presets are `configured`. */
+export const requestableIntegrationIds = (configured: readonly string[]): IntegrationId[] =>
+  INTEGRATIONS.filter(i => withPresetAvailability(i, configured).stage === 'planned').map(i => i.id);
+
 /** True for an id a connection may be created from as a preset. */
 export const isMcpPresetId = (id: unknown): id is McpPresetId => typeof id === 'string' && mcpPresetHosts.has(id);
 
 /** The preset's server address, or undefined for an id that is not a preset. */
 export const getMcpPresetUrl = (id: string | undefined): string | undefined =>
   id !== undefined && isMcpPresetId(id) ? INTEGRATION_CATALOG[id].remoteMcp?.url : undefined;
+
+/** How a user signs in to the preset, or undefined for an id that is not a preset. */
+export const getMcpPresetAuth = (id: string | undefined): IntegrationRemoteMcp['auth'] | undefined =>
+  id !== undefined && isMcpPresetId(id) ? INTEGRATION_CATALOG[id].remoteMcp?.auth : undefined;
 
 /**
  * The host policy compares a preset connection against. Resolved from the catalog, never from a

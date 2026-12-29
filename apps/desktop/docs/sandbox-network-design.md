@@ -282,35 +282,30 @@ can use. It is never set for a call that has an unread sub-command.
   or git never gets the token. A `required` call gets the same login it has on its other route,
   and inside the sandbox it reaches only the allowed hosts. An `optional` call runs inside without
   it, so it gets the token only when it is git alone (beside `cd`).
-- The login goes only to a call made of cd and of listed gh and git commands, each fully read and
-  run by bare name. gh: `api`, `pr`, `issue`, `repo`, `run`, `release`, `search`, `workflow`,
-  `label`, `status`, `gist`, on github.com, with no `--` pass-through. git: `fetch`, `pull`,
-  `push`, `clone`, `ls-remote`, `remote` and `submodule update|init|sync`, with no option that sets
-  config or names a program to run. The script also must not change program lookup (`PATH=`,
-  `GH_HOST=`, a function or an alias) or name a token variable (`GH_TOKEN`, `GITHUB_TOKEN`, jq's
-  `$ENV` or `env`). Any other call keeps today's route.
-- A second rule (`githubLoginWordsRule`) admits more, and the login goes to a call either rule
-  admits. It runs the same checks over the words bash hands each program, read with the read
-  grant's grammar (4.11, `plainScript`; inside double quotes only `$` and backtick are refused), so
-  literal text in a quoted argument (a review body that says "env", `-f query=...`) no longer keeps
-  a call off. Its programs are `cd`, `gh` and `git` alone.
-- A gh part with a character bash may expand outside quotes (a brace, `*`, `?`, `[`, `$`, a
-  backtick or a leading `~`), or with a `--jq` or `--template` option or a short cluster holding
-  `q` or `t`, gets the login under the first rule only when the whole script also fits that
-  grammar, which refuses all of them, so each gh word, option names included, reaches gh as
-  written.
+- The login goes only to a call that the scan read in full and whose whole script fits the read
+  grant's grammar (4.11, `plainScript`), so each gh and git word, option names included, reaches
+  the program as written. Its programs are `cd`, `gh` and `git` alone, each run by bare name. Inside double quotes
+  only `$` and backtick are refused, so other literal text in a quoted argument (a review body that
+  says "env", `-f query=...`) is allowed. gh: `api`, `pr`, `issue`, `repo`, `run`, `release`,
+  `search`, `workflow`, `label`, `status`, `gist`, on github.com, with no `--` pass-through. git:
+  `fetch`, `pull`, `push`, `clone`, `ls-remote`, `remote` and `submodule update|init|sync`, with no
+  option that sets config or names a program to run. A call that also has `unset`, `[ ]`, `[[ ]]`,
+  `(( ))` or `case` keeps the route it has without the login. Any other call keeps today's route.
 - Text filters beside gh (`grep`, `head`, `tail`, `sort`, `uniq`, `cut`, `tr`, `wc`, `echo` and
   `jq`) never get the login on this route: such a call gets it only through the read grant (4.11),
   where no process holds the token. A call with filters that the grant does not admit, a write
   among them, keeps today's route.
-- On both rules, and on the read grant (4.11), no gh or jq part may read the environment
+- On this route, and on the read grant (4.11), no gh or jq part may read the environment
   (`readsEnvironment`): a jq filter, gh `--jq` or `--template` value, or gh short cluster holding
   `q` or `t`, whose words as bash hands them over hold `env` or `_TOKEN` in any spelling. A part is
   gh or jq when any of its words is, so a wrapper or a quoted program name does not hide it, and a
   `$'...'` or `$"..."` word anywhere in the call is refused rather than decoded.
   `GH_TOKEN` is set for the whole call, as the launch has one environment; on this route every
   program in the call is gh, git or `cd`.
-- A `required` call that neither rule nor the read grant admits keeps today's route, logged as
+- On this route, a file a gh part reads and sends (`--input`, `--body-file`, a `key=@file` field,
+  the files of `gist create`) must resolve inside the granted roots or the temp dirs, as the scan
+  places it (`sendsFromOutside`). Any other call keeps today's route.
+- A `required` call that neither this route nor the read grant admits keeps today's route, logged as
   `gh-call-shape` unless the app's last login read, still current, found none. gh is not run to find out.
 - With no token, a `required` call keeps the `gh-credentials` deferral, so it routes as before. An
   `optional` one still runs inside without the token, as in step 4. `gh auth` always keeps the

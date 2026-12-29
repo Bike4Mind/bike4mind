@@ -36,6 +36,12 @@ vi.mock('./providerSpendAlarmThresholds', async importOriginal => ({
   ...(await importOriginal<typeof import('./providerSpendAlarmThresholds')>()),
   reconcileProviderSpendAlarmThresholds: mocks.reconcileProviderAlarmThresholds,
 }));
+// The event rules are covered end to end in ../events/newAccountSpendAlert.test.ts; here every breach posts.
+vi.mock('../events/newAccountSpendEvent', () => ({
+  claimSpendAlert: vi.fn(async () => ({ post: true, notes: [], grown: [] })),
+  claimCreditResolved: vi.fn(async () => undefined),
+  deliverSpendPost: vi.fn(async (_key: string, post: () => Promise<void>) => post()),
+}));
 vi.mock('../events/alarmSlackMention', () => ({ readAlarmMention: mocks.readAlarmMention }));
 vi.mock('@bike4mind/observability', () => ({
   Logger: class {
@@ -138,7 +144,7 @@ describe('young-account spend message', () => {
 
   it('is a production warning card with the window, counts and ranked accounts by email', () => {
     const text = build();
-    expect(text).toContain('Production warning: Young accounts are spending a lot of credits');
+    expect(text).toContain('Production warning: New accounts are spending more than usual on AI');
     expect(text).toContain('12,345 credits across 2 young accounts in the last hour');
     expect(text).toContain('2026-10-26T10:00:00.000Z to 2026-10-26T11:00:00.000Z');
     expect(text).toContain('*Credits (ceiling)*\\n12,345 (5,000)');
@@ -271,7 +277,7 @@ describe('young-account spend handler', () => {
     const [start, end, limit] = mocks.findYoungAccountSpend.mock.calls[0];
     expect(start).toEqual(new Date('2026-10-26T10:00:00Z'));
     expect(end).toEqual(new Date(event.time));
-    expect(limit).toBe(10);
+    expect(limit).toBe(Infinity);
     expect(mocks.log).toHaveBeenCalledWith(
       'young-account-spend',
       expect.objectContaining({ windowStart: '2026-10-26T10:00:00.000Z', windowEnd: '2026-10-26T11:00:00.000Z' })
@@ -292,7 +298,7 @@ describe('young-account spend handler', () => {
       expect(mocks.findYoungAccountSpend).toHaveBeenLastCalledWith(
         new Date('2026-10-26T10:00:00Z'),
         new Date(event.time),
-        10
+        Infinity
       );
     } finally {
       vi.useRealTimers();
@@ -317,7 +323,7 @@ describe('young-account spend handler', () => {
     expect(await handler(event)).toMatchObject({ status: 'alerted', totalCredits: 9000 });
     expect(mocks.fetch).toHaveBeenCalledOnce();
     expect(postedTo()).toBe('https://hooks.example.com/alarms');
-    expect(postedBody()).toContain('Production warning: Young accounts are spending a lot of credits');
+    expect(postedBody()).toContain('Production warning: New accounts are spending more than usual on AI');
     expect(postedBody()).toContain('1. a@example.com 9,000 credits');
   });
 

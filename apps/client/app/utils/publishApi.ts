@@ -3,6 +3,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import type {
   ArtifactType,
   CommentPolicy,
+  ExploreAudience,
   PublishResult,
   PublishedAs,
   PublishScopeTier,
@@ -36,6 +37,10 @@ export interface ManagedArtifact {
   discoverable?: boolean;
   /** Owner opt-in to the in-app Explore gallery; the server keeps it only while the page is public and ungated. */
   listedInExplore?: boolean;
+  /** Shown to the page's team in Explore; the server keeps it only on a page published to a team. */
+  listedForTeam?: boolean;
+  /** Who the listing is shown to; absent means signed-in people only. */
+  exploreAudience?: ExploreAudience;
   /** Present on the owner's own rows and for admins; other owners' rows omit it. */
   ownerId?: string;
   /** Set on an official post, which belongs to the organization in `scopeId`. */
@@ -182,7 +187,7 @@ export async function fetchMyTagVocabulary(): Promise<TagSuggestion[]> {
 export async function findPublishedByArtifact(artifactId: string): Promise<ManagedArtifact | null> {
   try {
     const { data } = await api.get<{ artifacts: ManagedArtifact[] }>(
-      `/api/publish/artifacts?sourceArtifactId=${encodeURIComponent(artifactId)}`
+      `/api/publish/artifacts?sourceArtifactId=${encodeURIComponent(artifactId)}&includeConverted=true`
     );
     return data.artifacts?.[0] ?? null;
   } catch {
@@ -192,7 +197,17 @@ export async function findPublishedByArtifact(artifactId: string): Promise<Manag
   }
 }
 
-function toPublishResult(a: ManagedArtifact, url: string): PublishResult {
+/** True when the server refused because the caller may not publish as the organization (any more). */
+export const isNotOrgPublisherError = (error: unknown): boolean => {
+  if (!isAxiosError<{ code?: string; errorCode?: string }>(error)) return false;
+  const body = error.response?.data;
+  return body?.errorCode === 'not_org_publisher' || body?.code === 'not_org_publisher';
+};
+
+/** A live page the share dialog opens onto; `publishedAs` is set when the page became an official post. */
+export type LivePublication = PublishResult & { publishedAs?: PublishedAs | null };
+
+function toPublishResult(a: ManagedArtifact, url: string): LivePublication {
   return {
     publicId: a.publicId,
     url,
@@ -201,6 +216,7 @@ function toPublishResult(a: ManagedArtifact, url: string): PublishResult {
     slug: a.slug,
     visibility: a.visibility,
     publishedAt: a.publishedAt ?? '',
+    ...(a.publishedAs ? { publishedAs: a.publishedAs } : {}),
   };
 }
 
@@ -209,10 +225,10 @@ function toPublishResult(a: ManagedArtifact, url: string): PublishResult {
  * so reopening Publish & Share on an answer lands on the live page. Owner-scoped server-side.
  * Returns null on no match or on failure - publishing must never block on this lookup.
  */
-export async function findPublishedByReply(messageId: string): Promise<PublishResult | null> {
+export async function findPublishedByReply(messageId: string): Promise<LivePublication | null> {
   try {
     const { data } = await api.get<{ artifacts: ManagedArtifact[] }>(
-      `/api/publish/artifacts?sourceMessageId=${encodeURIComponent(messageId)}&limit=1`
+      `/api/publish/artifacts?sourceMessageId=${encodeURIComponent(messageId)}&limit=1&includeConverted=true`
     );
     const a = data.artifacts?.[0];
     return a ? toPublishResult(a, `/p/r/${a.publicId}`) : null;
@@ -228,7 +244,7 @@ export async function findPublishedByReply(messageId: string): Promise<PublishRe
  */
 export async function findOfficialPost(
   organizationId: string,
-  source: { slug: string } | { sourceMessageId: string }
+  source: { slug: string; sourceArtifactId: string } | { sourceMessageId: string }
 ): Promise<OfficialPostSettings | null> {
   const { data } = await api.get<{ artifacts: OfficialPostSettings[] }>('/api/publish/artifacts', {
     params: { officialOrgId: organizationId, ...source },
@@ -255,6 +271,15 @@ export async function fetchPublishedExport(viewerPath: string, format: PublishEx
     responseType: 'text',
     transformResponse: [(d: unknown) => (typeof d === 'string' ? d : String(d ?? ''))],
   });
+  return data;
+}
+
+/** Turn the caller's own page into an official post of the organization. One-way; the old address redirects. */
+export async function convertToOfficialPost(
+  publicId: string,
+  input: { organizationId: string; slug?: string }
+): Promise<PublishResult> {
+  const { data } = await api.post<PublishResult>(`/api/publish/${encodeURIComponent(publicId)}/make-official`, input);
   return data;
 }
 
@@ -411,10 +436,26 @@ export async function updatePublishedDiscoverable(publicId: string, discoverable
 /**
  * Show a published item in, or remove it from, the Explore gallery. Only the signed-in owner can turn
  * it on (the card shows their name and avatar); anyone who can manage it can turn it off. The server
- * refuses to keep it on a page that is not public and ungated.
+ * refuses to keep it on a page that is not public and ungated. Without `audience` a new listing is for
+ * signed-in people only.
  */
-export async function updatePublishedListedInExplore(publicId: string, listedInExplore: boolean): Promise<void> {
-  await api.patch(`/api/publish/artifacts/${publicId}`, { listedInExplore });
+export async function updatePublishedListedInExplore(
+  publicId: string,
+  listedInExplore: boolean,
+  audience?: ExploreAudience
+): Promise<void> {
+  await api.patch(`/api/publish/artifacts/${publicId}`, {
+    listedInExplore,
+    ...(audience && { exploreAudience: audience }),
+  });
+}
+
+/**
+ * Show a page published to a team in that team's Explore tab, or take it out. The server turns it on for a
+ * new Team page; only the signed-in owner can turn it back on, and anyone who can manage it can turn it off.
+ */
+export async function updatePublishedListedForTeam(publicId: string, listedForTeam: boolean): Promise<void> {
+  await api.patch(`/api/publish/artifacts/${publicId}`, { listedForTeam });
 }
 
 /**
@@ -464,12 +505,17 @@ export type PublishAccessGateRead = { kind: 'passphrase' } | { kind: 'domain'; a
 
 /** Everything the per-artifact manage panel needs to seed its editors (owner/admin). */
 export interface PublishedManageState {
+  /** Null when the record did not say, as is `scopeId` (the team's id on an organization-tier page). */
+  tier: PublishScopeTier | null;
+  scopeId: string | null;
   visibility: PublishVisibility;
   accessGate: PublishAccessGateRead;
   embedOrigins: string[];
   commentPolicy: CommentPolicy;
   discoverable: boolean;
   listedInExplore: boolean;
+  listedForTeam: boolean;
+  exploreAudience: ExploreAudience;
   /** Who owns the page: only they can turn the Explore listing on. Null when the record did not say. */
   ownerId: string | null;
   agentUpdatePermission: { visibility: string } | null;
@@ -479,6 +525,8 @@ export async function getPublishedManageState(publicId: string): Promise<Publish
   const { data } = await api.get<{ artifact?: Partial<PublishedManageState> }>(`/api/publish/artifacts/${publicId}`);
   const a = data.artifact ?? {};
   return {
+    tier: a.tier ?? null,
+    scopeId: a.scopeId ?? null,
     visibility: a.visibility ?? 'private',
     accessGate: a.accessGate ?? null,
     embedOrigins: a.embedOrigins ?? [],
@@ -487,6 +535,8 @@ export async function getPublishedManageState(publicId: string): Promise<Publish
     // artifact is not search-discoverable until its owner says so.
     discoverable: a.discoverable ?? false,
     listedInExplore: a.listedInExplore ?? false,
+    listedForTeam: a.listedForTeam ?? false,
+    exploreAudience: a.exploreAudience ?? 'members',
     ownerId: a.ownerId ?? null,
     agentUpdatePermission: a.agentUpdatePermission ?? null,
   };
@@ -788,9 +838,9 @@ export function artifactBundlePublisher(input: {
       ...orgTierFields(visibility, orgId, opts?.officialOrgId),
       // 'update' pins the existing slug so finalize appends a version; 'new' with a prior
       // publication forces a unique slug so it can't collide back onto ANY existing one.
-      // An official post takes neither: `existingSlug` is the user's personal page, and publishing the
+      // A new official post takes neither: `existingSlug` is then the user's personal page, and publishing the
       // same artifact as the org again should add a version to the org's post.
-      ...(opts?.officialOrgId || !opts?.existingSlug
+      ...(!opts?.existingSlug || (opts.officialOrgId && opts.mode === 'new')
         ? {}
         : opts.mode === 'update'
           ? { slug: opts.existingSlug }
@@ -829,7 +879,7 @@ export function buildArtifactPublishWiring(input: {
   reactFiles?: Record<string, string> | null;
 }): {
   resolveExisting: () => Promise<ManagedArtifact | null>;
-  resolvePublished: () => Promise<PublishResult | null>;
+  resolvePublished: () => Promise<LivePublication | null>;
   resolveOfficialPost: ResolveOfficialPost;
   publish: (visibility: PublishVisibility, opts?: ArtifactPublishOpts) => Promise<PublishResult>;
   incompleteWarning?: string;
@@ -846,7 +896,10 @@ export function buildArtifactPublishWiring(input: {
       return a ? toPublishResult(a, toArtifactSharePath(a.tier, a.scopeId, a.slug)) : null;
     },
     resolveOfficialPost: async organizationId =>
-      findOfficialPost(organizationId, { slug: await deriveArtifactPublishSlug(input.title, input.artifactId) }),
+      findOfficialPost(organizationId, {
+        slug: await deriveArtifactPublishSlug(input.title, input.artifactId),
+        sourceArtifactId: input.artifactId,
+      }),
     publish: artifactBundlePublisher(input),
     // A /p/ link is the point of no return: it can be handed to a client before anyone
     // notices the artifact's buttons are inert. Computed here rather than in the dialog so

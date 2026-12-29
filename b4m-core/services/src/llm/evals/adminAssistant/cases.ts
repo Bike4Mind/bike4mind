@@ -123,6 +123,12 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     expectViewIds: ['admin.dead_letters'],
   },
   {
+    id: 'where-file-repair',
+    category: 'where-is',
+    question: 'Where do I retry files that could not be made searchable?',
+    expectViewIds: ['admin.file_repair'],
+  },
+  {
     id: 'where-disputes',
     category: 'where-is',
     question: 'Where do I handle Stripe disputes?',
@@ -141,6 +147,14 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     question: "Where do I see one customer's payments, subscription and credit balance together?",
     expectViewIds: ['admin.users'],
   },
+  {
+    // The Promotions list sits under the gears table, not in Email marketing where the bonuses are created.
+    id: 'where-campaign-bonuses',
+    category: 'where-is',
+    question: 'Where can I see every email campaign bonus in one list, with its claims and credits paid?',
+    expectViewIds: ['admin.gears'],
+    expect: ['\\bpromotions?\\b'],
+  },
 
   // how-to: the assistant is read-only, so it points at the tab rather than acting.
   {
@@ -154,6 +168,13 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     category: 'how-to',
     question: 'How do I delete a Space or remove a member from it as an admin?',
     expectViewIds: ['admin.spaces'],
+  },
+  {
+    id: 'howto-campaign-bonus',
+    category: 'how-to',
+    question: 'How do I give credits to people who finish a voice call after reading an email campaign?',
+    expectViewIds: ['admin.email_marketing'],
+    expect: ['\\breward\\b', '\\bactivat(?:e|es|ed|ing|ion)\\b'],
   },
   {
     id: 'howto-user-credits',
@@ -242,6 +263,13 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     question: 'What are dead letters?',
     expectViewIds: ['admin.dead_letters'],
     expect: ['\\bqueues?\\b', '\\b(?:fail|failed|failure)'],
+  },
+  {
+    id: 'what-file-repair',
+    category: 'what-is',
+    question: 'What is the File repair page for?',
+    expectViewIds: ['admin.file_repair'],
+    expect: ['\\bsearch', '\\bretr(?:y|ie)'],
   },
   {
     id: 'what-held-grants',

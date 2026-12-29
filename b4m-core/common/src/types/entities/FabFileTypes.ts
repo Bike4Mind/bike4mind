@@ -703,6 +703,17 @@ export const OWNER_ACTION_VECTORIZE_CAUSES: VectorizeFailureCause[] = ['credits'
 
 export const MAX_VECTORIZE_REPAIR_ATTEMPTS = 3;
 
+export type VectorRepairGroupCount = {
+  /** A stuck file with no stored cause counts as 'stopped'. */
+  cause: VectorizeFailureCause;
+  /** A repair is running right now. */
+  running: boolean;
+  /** No automatic try is left, or only the owner can act. */
+  gaveUp: boolean;
+  count: number;
+  oldestAt: Date;
+};
+
 /** Age before a file still short of vectors counts as stuck rather than in flight. */
 export const VECTOR_REPAIR_MIN_AGE_MS = 6 * 60 * 60_000;
 
@@ -1886,10 +1897,24 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
    */
   markUploaded(fabFileId: string): Promise<void>;
   markFailedIfNotAlready(fabFileId: string, errorMessage: string): Promise<boolean>;
-  /** Starts an owner Retry; null when the file needs none or one is already running. */
-  claimVectorizeRetry(fabFileId: string, attemptedAt: Date): Promise<VectorizeRetrySnapshot | null>;
+  /** Claims a retry. Group retries must still match the listed cause and owner at the time of the write. */
+  claimVectorizeRetry(
+    fabFileId: string,
+    attemptedAt: Date,
+    group?: { cause: VectorizeFailureCause; userId: string }
+  ): Promise<VectorizeRetrySnapshot | null>;
   /** Puts the failure state back when a claimed Retry could not be queued. */
   restoreVectorizeRetry(fabFileId: string, attemptedAt: Date, previous: VectorizeRetrySnapshot): Promise<void>;
+  /** Counts of files short of vectors, grouped for the admin File repair page. Carries no file identity. */
+  countVectorRepairGroups(cutoff: Date): Promise<VectorRepairGroupCount[]>;
+  /** Ids of the oldest files of one cause that an admin can retry now. */
+  findVectorRepairRetryCandidates(
+    cause: VectorizeFailureCause,
+    cutoff: Date,
+    limit: number
+  ): Promise<{ id: string; userId: string }[]>;
+  /** How many retryable files have used every automatic try; drives the sidebar badge. */
+  countGaveUpVectorRepairs(cutoff: Date, options: { limit: number }): Promise<number>;
   /** Records a failure for the current chunk set and returns whether it wrote the first error. */
   recordVectorizeFailure(
     fabFileId: string,

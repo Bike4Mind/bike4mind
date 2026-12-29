@@ -18,6 +18,7 @@ import {
   installRecord,
   REVOKED_STATUS,
   type BuiltBundle,
+  OBJECT_ID,
 } from './__tests__/support';
 import { AppWindowHost, type AppWindowPort } from './windowHost';
 
@@ -48,6 +49,16 @@ async function harness(options: {
       data: records,
       next_cursor: null,
     })),
+    installApp: vi.fn<InstalledAppsServer['installApp']>(async request => {
+      const [id, bundle] = Object.entries(options.bundles)[0];
+      const record = installRecord(id, bundle.descriptor.hash, request);
+      records = [...records, record];
+      return record;
+    }),
+    fetchSettings: vi.fn<InstalledAppsServer['fetchSettings']>(async () => [
+      { settingName: 'EnableInstalledApps', settingValue: 'true' },
+    ]),
+    fetchAvailability: vi.fn<InstalledAppsServer['fetchAvailability']>(async () => ({ available: true })),
     revokeInstalledApp: vi.fn<InstalledAppsServer['revokeInstalledApp']>(async id => {
       records = records.map(record =>
         (record as { app_id: string }).app_id === id ? { ...(record as object), status: REVOKED_STATUS } : record
@@ -71,13 +82,14 @@ async function harness(options: {
   };
 
   const sessions = new Map<string, AppSessionPort>();
+  const configureSession = vi.fn(async (): Promise<void> => undefined);
   const sessionFactory = new AppSessionFactory<AppSessionPort>({
     fromPartition: partition => {
       const session: AppSessionPort = { clearData: vi.fn(async () => undefined) };
       sessions.set(partition, session);
       return session;
     },
-    configure: async () => undefined,
+    configure: configureSession,
   });
 
   const identity = new AppIdentityRegistry();
@@ -124,7 +136,7 @@ async function harness(options: {
     sinkFor: () => ({ update: async () => undefined }),
     forget: vi.fn(async (_slot: AppSlot) => undefined),
   };
-  const state = { scope: 'scope-a' as string | null, online: true };
+  const state = { scope: 'scope-a' as string | null, online: true, canOpenWindow: true };
   const onChange = vi.fn();
   const cache = new InstallCache(memoryFile());
   const bundleStore = new AppBundleStore(await mkdtemp(join(tmpdir(), 'app-runtime-')), server);
@@ -139,11 +151,13 @@ async function harness(options: {
     partitions,
     signedInScope: () => state.scope,
     isOnline: () => state.online,
+    canOpenWindow: () => state.canOpenWindow,
     workAreas: () => [],
     onChange,
   });
 
   return {
+    configureSession,
     runtime,
     server,
     sessions,
@@ -154,6 +168,7 @@ async function harness(options: {
     state,
     onChange,
     cache,
+    bundleStore,
     setRecords: (next: unknown[]) => {
       records = next;
     },
@@ -450,6 +465,43 @@ describe('InstalledAppRuntime.open', () => {
     expect(h.windowsByApp.size).toBe(0);
   });
 
+  it('refuses an in-flight open when quit starts and allows a retry if quit is canceled', async () => {
+    const h = await oneApp();
+    const partitionReady = deferred<undefined>();
+    h.partitions.cancel.mockReturnValueOnce(partitionReady.promise);
+
+    const opening = h.runtime.open('app-one');
+    await vi.waitFor(() => expect(h.partitions.cancel).toHaveBeenCalledOnce());
+    h.state.canOpenWindow = false;
+    partitionReady.resolve(undefined);
+
+    expect(await opening).toEqual({
+      status: 'refused',
+      refusal: { reason: 'unavailable', detail: 'Desktop is quitting' },
+    });
+    expect(h.windowsByApp.size).toBe(0);
+
+    h.state.canOpenWindow = true;
+    expect(await h.runtime.open('app-one')).toEqual({ status: 'opened' });
+  });
+
+  it('refuses an open when quit starts while the app session is being set up', async () => {
+    const h = await oneApp();
+    const configured = deferred<void>();
+    h.configureSession.mockReturnValueOnce(configured.promise);
+
+    const opening = h.runtime.open('app-one');
+    await vi.waitFor(() => expect(h.configureSession).toHaveBeenCalledOnce());
+    h.state.canOpenWindow = false;
+    configured.resolve();
+
+    expect(await opening).toEqual({
+      status: 'refused',
+      refusal: { reason: 'unavailable', detail: 'Desktop is quitting' },
+    });
+    expect(h.windowsByApp.size).toBe(0);
+  });
+
   it("keeps a reopened app running when its old window's close is reported late", async () => {
     const h = await oneApp();
     await h.runtime.open('app-one');
@@ -560,6 +612,193 @@ describe('InstalledAppRuntime.uninstall', () => {
 
     h.state.scope = null;
     expect(await h.runtime.uninstall('app-one')).toEqual({ status: 'failed', reason: 'signed_out' });
+  });
+
+  it('drops a queued uninstall if the account changes before it starts', async () => {
+    const h = await oneApp();
+    const page = deferred<unknown>();
+    const listing = deferred<void>();
+    h.server.listInstalledApps.mockImplementationOnce(() => {
+      listing.resolve();
+      return page.promise;
+    });
+    const refresh = h.runtime.refresh();
+    await listing.promise;
+    const uninstall = h.runtime.uninstall('app-one');
+    h.state.scope = 'scope-b';
+    h.runtime.closeAll();
+    page.resolve({ data: [], next_cursor: null });
+
+    await refresh;
+    expect(await uninstall).toEqual({ status: 'failed', reason: 'signed_out' });
+    expect(h.server.revokeInstalledApp).not.toHaveBeenCalled();
+    expect(h.partitions.schedule).not.toHaveBeenCalled();
+  });
+});
+
+describe('InstalledAppRuntime.install', () => {
+  const request = { artifactId: OBJECT_ID, artifactVersion: 3 };
+  const empty = async () => {
+    const bundle = await buildBundle({ 'index.html': 'one' });
+    return harness({ records: [], bundles: { 'app-one': bundle } });
+  };
+
+  it('refuses an unusable name or icon without calling the server', async () => {
+    const h = await empty();
+    for (const choice of [{ name: ' ' }, { icon: 'A' }]) {
+      expect(await h.runtime.install({ ...request, ...choice })).toMatchObject({ reason: 'not_installable' });
+    }
+    expect(h.server.installApp).not.toHaveBeenCalled();
+  });
+
+  it('sends a chosen name and icon and lists them', async () => {
+    const h = await empty();
+    await h.runtime.install({ ...request, name: 'Tips', icon: '\u{1F680}' });
+    expect(h.server.installApp).toHaveBeenCalledWith(expect.objectContaining({ name: 'Tips', icon: '\u{1F680}' }));
+    expect(h.runtime.snapshot().apps).toEqual([expect.objectContaining({ icon: '\u{1F680}' })]);
+  });
+
+  it('installs with no grants and lists the new app with what it was granted', async () => {
+    const h = await empty();
+    expect(await h.runtime.install(request)).toEqual({ status: 'installed', appId: 'app-one' });
+    expect(h.server.installApp).toHaveBeenCalledWith({ artifact_id: OBJECT_ID, artifact_version: 3, grants: [] });
+    expect(h.runtime.snapshot().apps).toEqual([
+      expect.objectContaining({ artifactId: OBJECT_ID, artifactVersion: 3, grants: [], declined: [] }),
+    ]);
+  });
+
+  it.each([
+    [403, 'forbidden'],
+    [404, 'not_found'],
+    [409, 'conflict'],
+    [422, 'not_installable'],
+    [429, 'rate_limited'],
+    [500, 'unavailable'],
+  ])('names a %i refusal %s and keeps the server sentence', async (status, reason) => {
+    const h = await empty();
+    h.server.installApp.mockRejectedValueOnce(
+      new InstalledAppsServerError({ kind: 'http', status, message: 'x', serverMessage: 'Because' })
+    );
+    expect(await h.runtime.install(request)).toEqual({ status: 'failed', reason, detail: 'Because' });
+  });
+
+  it('never calls the server when signed out, offline or given no artifact', async () => {
+    const h = await empty();
+    expect(await h.runtime.install({ artifactId: '', artifactVersion: 0 })).toMatchObject({ reason: 'not_found' });
+    h.state.online = false;
+    expect(await h.runtime.install(request)).toMatchObject({ reason: 'offline' });
+    h.state.scope = null;
+    expect(await h.runtime.install(request)).toMatchObject({ reason: 'signed_out' });
+    expect(h.server.installApp).not.toHaveBeenCalled();
+  });
+});
+
+describe('InstalledAppRuntime list after a change', () => {
+  const request = { artifactId: OBJECT_ID, artifactVersion: 3 };
+  const listDown = () => new InstalledAppsServerError({ kind: 'http', status: 503, message: 'x' });
+  const ids = (h: Harness) => h.runtime.snapshot().apps.map(app => app.appId);
+
+  it('shows an install and drops an uninstall even when the re-read fails', async () => {
+    const bundle = await buildBundle({ 'index.html': 'one' });
+    const h = await harness({ records: [], bundles: { 'app-one': bundle } });
+    h.server.listInstalledApps.mockRejectedValueOnce(listDown());
+    await h.runtime.install(request);
+    expect(ids(h)).toEqual(['app-one']);
+    await h.runtime.open('app-one');
+    const prune = vi.spyOn(h.bundleStore, 'prune');
+
+    h.server.listInstalledApps.mockRejectedValueOnce(listDown());
+    await h.runtime.uninstall('app-one');
+    expect(ids(h)).toEqual([]);
+    expect(prune).toHaveBeenCalledWith(new Set());
+  });
+
+  it.each([
+    ['a 409', new InstalledAppsServerError({ kind: 'http', status: 409, message: 'x' }), 1],
+    ['a lost answer', new InstalledAppsServerError({ kind: 'network', message: 'x' }), 1],
+    ['a 403', new InstalledAppsServerError({ kind: 'http', status: 403, message: 'x' }), 0],
+  ])('re-reads after %s only when the install may exist', async (_label, error, reads) => {
+    const h = await oneApp();
+    h.server.installApp.mockRejectedValueOnce(error);
+    await h.runtime.install(request);
+    expect(h.server.listInstalledApps).toHaveBeenCalledTimes(reads);
+  });
+
+  it('drops the answer of an install whose account signed out while it ran', async () => {
+    const h = await oneApp();
+    h.server.installApp.mockImplementationOnce(async () => {
+      h.state.scope = null;
+      return {};
+    });
+    expect(await h.runtime.install(request)).toEqual({ status: 'failed', reason: 'signed_out' });
+    expect(h.server.listInstalledApps).not.toHaveBeenCalled();
+  });
+
+  it('drops the answer even if the original account signs back in before it arrives', async () => {
+    const h = await oneApp();
+    const record = await h.server.installApp({ artifact_id: OBJECT_ID, artifact_version: 3, grants: [] });
+    const response = deferred<unknown>();
+    h.server.installApp.mockReturnValueOnce(response.promise);
+    const install = h.runtime.install(request);
+    h.state.scope = null;
+    h.runtime.closeAll();
+    h.state.scope = 'scope-a';
+    h.runtime.closeAll();
+    response.resolve(record);
+
+    expect(await install).toEqual({ status: 'failed', reason: 'signed_out' });
+    expect(ids(h)).toEqual([]);
+    expect(h.server.listInstalledApps).not.toHaveBeenCalled();
+  });
+});
+
+describe('InstalledAppRuntime.available', () => {
+  it('follows the server setting and reads every failure as off', async () => {
+    const h = await oneApp();
+    expect(await h.runtime.available()).toBe(true);
+    for (const rows of [[], [{ settingName: 'EnableInstalledApps', settingValue: false }], null]) {
+      h.server.fetchSettings.mockResolvedValueOnce(rows);
+      expect(await h.runtime.available()).toBe(false);
+    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    h.server.fetchSettings.mockRejectedValueOnce(new Error('down'));
+    expect(await h.runtime.available()).toBe(false);
+    warn.mockRestore();
+    h.state.scope = null;
+    expect(await h.runtime.available()).toBe(false);
+  });
+});
+
+describe('InstalledAppRuntime.available for one artifact', () => {
+  const httpError = (status: number) => new InstalledAppsServerError({ kind: 'http', status, message: 'refused' });
+
+  it("takes the server's answer over the platform setting", async () => {
+    const h = await oneApp();
+    h.server.fetchSettings.mockResolvedValue([]);
+    expect(await h.runtime.available('art-1')).toBe(true);
+    expect(h.server.fetchAvailability).toHaveBeenCalledWith('art-1');
+    h.server.fetchAvailability.mockResolvedValueOnce({ available: false });
+    expect(await h.runtime.available('art-1')).toBe(false);
+  });
+
+  it.each([404, 405])('follows the platform setting on a server without the route (%i)', async status => {
+    const h = await oneApp();
+    h.server.fetchAvailability.mockRejectedValue(httpError(status));
+    expect(await h.runtime.available('art-1')).toBe(true);
+    h.server.fetchSettings.mockResolvedValueOnce([]);
+    expect(await h.runtime.available('art-1')).toBe(false);
+  });
+
+  it('reads any other failure or an unrecognized answer as off', async () => {
+    const h = await oneApp();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    h.server.fetchAvailability.mockRejectedValueOnce(httpError(500));
+    expect(await h.runtime.available('art-1')).toBe(false);
+    h.server.fetchAvailability.mockResolvedValueOnce({});
+    expect(await h.runtime.available('art-1')).toBe(false);
+    warn.mockRestore();
+    h.state.scope = null;
+    expect(await h.runtime.available('art-1')).toBe(false);
   });
 });
 

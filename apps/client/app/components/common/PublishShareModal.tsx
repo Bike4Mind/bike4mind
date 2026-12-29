@@ -1,25 +1,26 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Modal,
-  ModalDialog,
-  ModalClose,
-  Typography,
-  Box,
-  Input,
-  IconButton,
-  Tooltip,
-  Button,
-  RadioGroup,
-  Radio,
-  FormControl,
-  FormLabel,
-  FormHelperText,
-  Switch,
   Alert,
+  Box,
+  Button,
   Checkbox,
-  Select,
+  FormControl,
+  FormHelperText,
+  FormLabel,
+  IconButton,
+  Input,
+  Modal,
+  ModalClose,
+  ModalDialog,
   Option,
+  Radio,
+  RadioGroup,
+  Select,
+  Stack,
+  Switch,
+  Tooltip,
   type ColorPaletteProp,
+  Typography,
 } from '@mui/joy';
 import { useTheme } from '@mui/joy/styles';
 import PublicIcon from '@mui/icons-material/Public';
@@ -31,15 +32,25 @@ import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import { isAxiosError } from 'axios';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import type { CommentPolicy, PublishResult, PublishVisibility } from '@bike4mind/common';
+import type {
+  CommentPolicy,
+  ExploreAudience,
+  PublishedAs,
+  PublishResult,
+  PublishScopeTier,
+  PublishVisibility,
+} from '@bike4mind/common';
 import { ELISION_PUBLISH_TITLE } from '@bike4mind/common';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { getValidationViolationsMessage } from '@client/app/utils/error';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
+import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { useOfficialPostLookup, type ResolveOfficialPost } from '@client/app/hooks/useOfficialPostLookup';
+import { officialFeedPath } from '@client/app/utils/officialFeedPath';
 import { useOfficialPublisherOrg, type OfficialPublisherOrg } from '@client/app/hooks/useOfficialPublisherOrg';
 import { PublishAsPicker, type PublishAsChoice } from './PublishAsPicker';
+import { MakeOfficialPost } from './MakeOfficialPost';
 import { ShareActions } from './ShareActions';
 import { EmbedAllowlistEditor } from './EmbedAllowlistEditor';
 import { ExploreListingToggle, EXPLORE_LISTING_COPY } from './ExploreListingToggle';
@@ -53,8 +64,10 @@ import {
   regenerateShareToken,
   revokeShareToken,
   updatePublishedVisibility,
+  isNotOrgPublisherError,
   updatePublishedCommentPolicy,
   updatePublishedDiscoverable,
+  updatePublishedListedForTeam,
   updatePublishedListedInExplore,
   updatePublishedAccessGate,
   setAgentUpdatePermission,
@@ -63,6 +76,7 @@ import {
   isRevokeOrphanGateRefusal,
   type PublishAccessGateInput,
   type ShareLink,
+  type LivePublication,
   type PublishMode,
   type ArtifactPublishOpts,
 } from '@client/app/utils/publishApi';
@@ -95,12 +109,19 @@ export interface PublishShareModalProps {
     // Current exposure of the prior publication. Carried into an "update" so the default
     // one-click re-publish can't silently widen visibility or re-enable comments.
     visibility: PublishVisibility;
+    tier?: PublishScopeTier;
     commentPolicy?: CommentPolicy;
     /** Whether the prior publication opted into search-engine indexing. */
     discoverable?: boolean;
     /** Seeds the "Show in Explore" switch; `ownerId` decides whether this user may turn it on. */
     listedInExplore?: boolean;
+    /** Seeds the same switch on a page published to a team. */
+    listedForTeam?: boolean;
+    exploreAudience?: ExploreAudience;
     ownerId?: string;
+    /** Set when the page became an official post of the organization in `scopeId`. */
+    publishedAs?: PublishedAs | null;
+    scopeId?: string;
   } | null>;
   /**
    * Optional lookup, run on open, for a source that has at most one publication (a chat reply).
@@ -108,7 +129,7 @@ export interface PublishShareModalProps {
    * current visibility, gate and comment state - so a Private pick changes the link the owner
    * already handed out. Without it a reopened reply showed a blank "nothing is published" form.
    */
-  resolvePublished?: () => Promise<PublishResult | null>;
+  resolvePublished?: () => Promise<LivePublication | null>;
   /**
    * Finds the organization's existing post of the same source. Publishing as the organization again updates that
    * post, so its comment and search settings seed the form, and publishing waits for the answer.
@@ -324,14 +345,9 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : 'Failed to publish';
 }
 
-/** The server's code for someone who lost the right to publish as the organization while the dialog was open. */
-const NOT_ORG_PUBLISHER = 'not_org_publisher';
-
 function officialErrorMessage(err: unknown, organizationName: string): string {
-  if (isAxiosError<{ code?: string }>(err)) {
-    if (err.response?.data?.code === NOT_ORG_PUBLISHER) {
-      return `You can no longer publish as ${organizationName}. Ask the team owner.`;
-    }
+  if (isNotOrgPublisherError(err)) return `You can no longer publish as ${organizationName}. Ask the team owner.`;
+  if (isAxiosError(err)) {
     // A refusal says what to fix (content rules, limits, policy); anything else is worth another try.
     if (err.response && err.response.status < 500) return errorMessage(err);
   }
@@ -394,6 +410,11 @@ export function PublishShareModal({
   // "list this in Google" - that has to be a deliberate click.
   const [discoverableOn, setDiscoverableOn] = useState(false);
   const [exploreOn, setExploreOn] = useState(false);
+  const [exploreAudience, setExploreAudience] = useState<ExploreAudience>('members');
+  // A Team page has its own listing. Null until it is chosen or stored: the server's default then applies.
+  const [teamChoice, setTeamChoice] = useState<boolean | null>(null);
+  const [pageScopeId, setPageScopeId] = useState<string | null>(null);
+  const teamOrg = useTeamOrg();
   // Set once the owner flips the switch while it is enabled; an untouched stored listing survives a round trip through an ineligible choice.
   const exploreTouched = useRef(false);
   // Null until the record says otherwise: a page published from this dialog belongs to the caller.
@@ -406,16 +427,12 @@ export function PublishShareModal({
     publisherOrg?.id,
     resolveOfficialPost
   );
-  const storedPost = officialPost.status === 'ready' ? officialPost.post : null;
   // Only what the user changed while publishing as the organization, so it never leaks into a personal page.
   const [officialChoice, setOfficialChoice] = useState<{ comments?: boolean; listing?: boolean }>({});
-  const officialCommentsOn = officialChoice.comments ?? (storedPost ? storedPost.commentPolicy !== 'none' : commentsOn);
-  // A new official post starts listed in search, a personal page never does.
-  const officialDiscoverableOn = officialChoice.listing ?? (storedPost ? storedPost.discoverable : true);
   // Settings whose stored value could not be read after a failed save: shown as unknown, never guessed.
   const [unknownSettings, setUnknownSettings] = useState({ comments: false, listing: false });
   // The organization the page on screen was just published as.
-  const [officialPostOrg, setOfficialPostOrg] = useState<OfficialPublisherOrg | null>(null);
+  const [publishedAsOrg, setPublishedAsOrg] = useState<OfficialPublisherOrg | null>(null);
   // Standing permission for agent updates, as stored: pinned to the visibility it was granted at.
   const [agentGrant, setAgentGrant] = useState<{ visibility: string } | null>(null);
   const [result, setResult] = useState<PublishResult | null>(null);
@@ -452,9 +469,35 @@ export function PublishShareModal({
     commentPolicy?: CommentPolicy;
     discoverable?: boolean;
     listedInExplore?: boolean;
+    /** The stored team listing; undefined when the prior publication is not a Team page. */
+    teamListed?: boolean;
+    exploreAudience?: ExploreAudience;
     ownerId?: string;
   } | null>(null);
   const [mode, setMode] = useState<PublishMode>('new');
+  // The organization a found page became an official post of. It need not be the selected team.
+  const [convertedOrgId, setConvertedOrgId] = useState<string | null>(null);
+  // Converting removes the button that opened its dialog, so focus moves to the title, which names the result.
+  const titleRef = useRef<HTMLDivElement>(null);
+  const focusTitleAfterConvert = useRef(false);
+  useEffect(() => {
+    if (!focusTitleAfterConvert.current) return;
+    focusTitleAfterConvert.current = false;
+    titleRef.current?.focus();
+  }, [publishedAsOrg]);
+  const knownConvertedOrg = useOfficialPublisherOrg(open && !!convertedOrgId, convertedOrgId);
+  const convertedOrg = useMemo<OfficialPublisherOrg | null>(
+    () => (convertedOrgId ? (knownConvertedOrg ?? { id: convertedOrgId, name: 'your organization' }) : null),
+    [convertedOrgId, knownConvertedOrg]
+  );
+  const lookedUpPost = officialPost.status === 'ready' ? officialPost.post : null;
+  const storedPost =
+    convertedOrg && existing
+      ? { commentPolicy: existing.commentPolicy ?? 'none', discoverable: !!existing.discoverable }
+      : lookedUpPost;
+  const officialCommentsOn = officialChoice.comments ?? (storedPost ? storedPost.commentPolicy !== 'none' : commentsOn);
+  // A new official post starts listed in search, a personal page never does.
+  const officialDiscoverableOn = officialChoice.listing ?? (storedPost ? storedPost.discoverable : true);
   // The opt-in no-sign-in (`/a/<token>`) share link, minted lazily only when the owner asks.
   const [shareToken, setShareToken] = useState<string | null>(null);
   const [shareExpiresAt, setShareExpiresAt] = useState<string | null>(null);
@@ -506,6 +549,8 @@ export function PublishShareModal({
       setCommentsOn(true);
       setDiscoverableOn(false);
       setExploreOn(false);
+      setTeamChoice(null);
+      setPageScopeId(null);
       exploreTouched.current = false;
       setPageOwnerId(null);
       setAgentGrant(null);
@@ -529,7 +574,8 @@ export function PublishShareModal({
       setPublishAs('user');
       setOfficialChoice({});
       setUnknownSettings({ comments: false, listing: false });
-      setOfficialPostOrg(null);
+      setPublishedAsOrg(null);
+      setConvertedOrgId(null);
     }
   }, [open, defaultVisibility]);
 
@@ -593,9 +639,13 @@ export function PublishShareModal({
           commentPolicy: found.commentPolicy,
           discoverable: found.discoverable,
           listedInExplore: found.listedInExplore,
+          teamListed:
+            found.tier === 'organization' && found.visibility === 'organization' ? !!found.listedForTeam : undefined,
+          exploreAudience: found.exploreAudience,
           ownerId: found.ownerId,
         });
         if (found.ownerId) setPageOwnerId(found.ownerId);
+        if (found.publishedAs === 'organization' && found.scopeId) setConvertedOrgId(found.scopeId);
         setMode('update');
         // Carry the existing publication's exposure into the (now default) "update" action.
         // finalize $sets visibility/commentPolicy unconditionally from what we publish, so NOT
@@ -609,6 +659,7 @@ export function PublishShareModal({
         setDiscoverableOn(!!found.discoverable);
         // Same as discoverable: a re-publish keeps the stored listing, so show it.
         setExploreOn(!!found.listedInExplore);
+        setExploreAudience(found.exploreAudience ?? 'members');
       })
       .catch(() => {
         /* lookup failure -> no choice shown; publishes as new */
@@ -635,11 +686,15 @@ export function PublishShareModal({
         const live = state?.visibility ?? found.visibility;
         setResult({ ...found, visibility: live });
         setVisibility(live);
+        if (found.publishedAs === 'organization') setConvertedOrgId(found.scopeId);
         setReopened(true);
         if (state) {
           setCommentsOn(state.commentPolicy === 'open' || state.commentPolicy === 'restricted');
           setDiscoverableOn(state.discoverable);
           setExploreOn(state.listedInExplore);
+          setTeamChoice(state.listedForTeam);
+          setPageScopeId(state.scopeId);
+          setExploreAudience(state.exploreAudience);
           setPageOwnerId(state.ownerId);
           setAgentGrant(state.agentUpdatePermission);
           setGateKind(state.accessGate?.kind ?? 'none');
@@ -668,12 +723,26 @@ export function PublishShareModal({
   const phase: 'choose' | 'shared' = result ? 'shared' : 'choose';
   // A new page only: an existing one keeps its publisher. An official post is always public, so a policy that
   // blocks public links rules it out.
-  const offeredOrg = phase === 'choose' && mode === 'new' && !publicLinkBlockedReason ? publisherOrg : null;
-  const publishingAsOrg = publishAs === 'organization' ? offeredOrg : null;
+  // Not offered next to a page that became an official post either: a second post would split its updates.
+  const offeredOrg =
+    phase === 'choose' && mode === 'new' && !publicLinkBlockedReason && !convertedOrg ? publisherOrg : null;
+  const updatingPostOf = phase === 'choose' && mode === 'update' ? convertedOrg : null;
+  const publishingAsOrg = updatingPostOf ?? (publishAs === 'organization' ? offeredOrg : null);
+  const officialPostOrg = phase === 'shared' ? (publishedAsOrg ?? convertedOrg) : null;
   const isOfficial = !!publishingAsOrg || !!officialPostOrg;
   // Publishing before the stored settings are known would overwrite them.
-  const officialPostPending = !!publishingAsOrg && officialPost.status !== 'ready';
+  const officialPostPending = !!publishingAsOrg && !updatingPostOf && officialPost.status !== 'ready';
   const exploreIsOwner = pageOwnerId === null || (!!currentUserId && pageOwnerId === String(currentUserId));
+
+  // A Team page can only become a post of its own organization, and a post is always public.
+  const convertTo =
+    result &&
+    !officialPostOrg &&
+    exploreIsOwner &&
+    !publicLinkBlockedReason &&
+    (result.tier !== 'organization' || result.scopeId === publisherOrg?.id)
+      ? publisherOrg
+      : null;
 
   // Explore listing is a per-page opt-in: a new page starts unlisted and is owned by whoever
   // publishes it, while updating shows the existing page's stored listing and owner.
@@ -681,6 +750,8 @@ export function PublishShareModal({
     setMode(next);
     setPolicyError(null);
     setExploreOn(next === 'update' && !!existing?.listedInExplore);
+    setTeamChoice(null);
+    setExploreAudience((next === 'update' && existing?.exploreAudience) || 'members');
     exploreTouched.current = false;
     setPageOwnerId(next === 'update' ? (existing?.ownerId ?? null) : null);
   };
@@ -688,14 +759,21 @@ export function PublishShareModal({
   const isPublic = visibility === 'public';
   const exploreEligible =
     isPublic && (phase === 'shared' && storedGate !== undefined ? storedGate === null : gateKind === 'none');
+  const isTeamPage = visibility === 'organization' && (result ? result.tier === 'organization' : !!orgOption);
+  // What publishing as a Team page stores unless told otherwise (teamListingAfterChange on the server).
+  const teamDefault = (mode === 'update' ? existing?.teamListed : undefined) ?? exploreIsOwner;
+  const teamOn = teamChoice ?? teamDefault;
+  const teamName = !pageScopeId || pageScopeId === teamOrg?.id ? teamOrg?.name : undefined;
   const storedListed = !!existing?.listedInExplore;
+  const storedAudience = existing?.exploreAudience ?? 'members';
   // Layout, not passive: a pending passive effect would run after a quick switch to "publish as new"
   // has queued its reset, and turn the listing back on.
   useLayoutEffect(() => {
     if (phase === 'choose' && mode === 'update' && exploreEligible && !exploreTouched.current) {
       setExploreOn(storedListed);
+      setExploreAudience(storedAudience);
     }
-  }, [phase, mode, exploreEligible, storedListed]);
+  }, [phase, mode, exploreEligible, storedListed, storedAudience]);
   const onExploreChange = useCallback(
     (next: boolean) => {
       if (exploreEligible) exploreTouched.current = true;
@@ -703,6 +781,10 @@ export function PublishShareModal({
     },
     [exploreEligible]
   );
+  const onExploreAudienceChange = useCallback((next: ExploreAudience) => {
+    exploreTouched.current = true;
+    setExploreAudience(next);
+  }, []);
 
   // Visibility choices, ordered by openness. The Team (org) entry appears only when the caller
   // supplied `orgOption` (an org account context).
@@ -812,7 +894,10 @@ export function PublishShareModal({
     setBusy(true);
     setPolicyError(null);
     try {
-      const published = await publish('public', { mode: 'new', officialOrgId: organization.id });
+      const published = await publish('public', {
+        ...(updatingPostOf ? { mode: 'update', existingSlug: existing?.slug } : { mode: 'new' }),
+        officialOrgId: organization.id,
+      });
       // Written both ways: publishing the same source again updates a post with its own settings.
       const failed: { comments?: boolean; listing?: boolean } = {};
       await updatePublishedCommentPolicy(published.publicId, nextPolicy).catch(() => {
@@ -836,7 +921,7 @@ export function PublishShareModal({
       setVisibility('public');
       setGateKind('none');
       setGateTouched(false);
-      setOfficialPostOrg(organization);
+      setPublishedAsOrg(organization);
       setResult(published);
     } catch (err) {
       const message = officialErrorMessage(err, organization.name);
@@ -844,6 +929,31 @@ export function PublishShareModal({
       toast.error(message);
     } finally {
       if (viewIsCurrent()) setBusy(false);
+    }
+  };
+
+  const showConverted = (organization: OfficialPublisherOrg, post: PublishResult) => {
+    setVisibility('public');
+    setStoredGate(null);
+    setGateKind('none');
+    setGatePassphrase('');
+    setGateDomainsText('');
+    setGateTouched(false);
+    setAgentGrant(null);
+    setPolicyError(null);
+    setPublishedAsOrg(organization);
+    setConvertedOrgId(organization.id);
+    setExisting(current => (current ? { ...current, slug: post.slug } : current));
+    setResult(post);
+    focusTitleAfterConvert.current = true;
+    for (const queryKey of [
+      ['artifact-library'],
+      ['artifact-live-pages'],
+      ['published-artifacts', 'mine'],
+      ['explore'],
+      ['official-post-count', organization.id],
+    ]) {
+      void queryClient.invalidateQueries({ queryKey });
     }
   };
 
@@ -919,20 +1029,49 @@ export function PublishShareModal({
       const storedExplore = mode === 'update' && !!existing?.listedInExplore;
       // Turning it on is the owner's alone; anyone managing the page may still turn it off.
       const wantExplore = exploreOn && visibility === 'public' && gateKind === 'none' && exploreIsOwner;
-      if (wantExplore !== storedExplore) {
+      const widensExplore =
+        wantExplore && exploreAudience === 'everyone' && !(storedExplore && storedAudience === 'everyone');
+      if (wantExplore !== storedExplore || widensExplore) {
         try {
-          await updatePublishedListedInExplore(r.publicId, wantExplore);
-          if (wantExplore) toast.success(EXPLORE_LISTING_COPY.listedToast);
+          await updatePublishedListedInExplore(r.publicId, wantExplore, widensExplore ? 'everyone' : undefined);
+          if (wantExplore) {
+            toast.success(storedExplore ? EXPLORE_LISTING_COPY.everyoneToast : EXPLORE_LISTING_COPY.listedToast);
+          }
           void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
         } catch {
           setExploreOn(storedExplore);
+          setExploreAudience(storedExplore ? storedAudience : 'members');
           toast.warning(
-            wantExplore
-              ? 'Published, but showing it in Explore failed - you can turn it on below.'
-              : 'Published, but removing it from Explore failed - you can turn it off below.'
+            wantExplore && storedExplore
+              ? 'Published, but showing it to everyone in Explore failed - you can try again below.'
+              : wantExplore
+                ? 'Published, but showing it in Explore failed - you can turn it on below.'
+                : 'Published, but removing it from Explore failed - you can turn it off below.'
           );
         }
       }
+      if (isTeamPage) {
+        let stored = teamDefault;
+        if (teamOn !== teamDefault) {
+          try {
+            await updatePublishedListedForTeam(r.publicId, teamOn);
+            stored = teamOn;
+            if (teamOn) toast.success(EXPLORE_LISTING_COPY.teamListedToast);
+            void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
+          } catch {
+            toast.warning(
+              teamOn
+                ? 'Published, but showing it in Explore failed - you can turn it on below.'
+                : 'Published, but removing it from Explore failed - you can turn it off below.'
+            );
+          }
+        }
+        setTeamChoice(stored);
+        void queryClient.invalidateQueries({ queryKey: ['explore'] });
+      }
+      // This is a page of the user's own, even when made next to one that became an official post.
+      setConvertedOrgId(null);
+      setPublishedAsOrg(null);
       setResult(r);
     } catch (err) {
       const message = errorMessage(err);
@@ -952,10 +1091,13 @@ export function PublishShareModal({
       return;
     }
     const prev = commentsOn;
+    const commentPolicy: CommentPolicy = next ? 'open' : 'none';
     setCommentsOn(next);
     setBusy(true);
     try {
-      await updatePublishedCommentPolicy(result.publicId, next ? 'open' : 'none');
+      await updatePublishedCommentPolicy(result.publicId, commentPolicy);
+      // "Publish new version" writes the stored settings back, so they must follow a change made here.
+      setExisting(current => (current ? { ...current, commentPolicy } : current));
       toast.success(next ? 'Comments enabled' : 'Comments turned off');
     } catch {
       setCommentsOn(prev);
@@ -978,6 +1120,7 @@ export function PublishShareModal({
     setBusy(true);
     try {
       await updatePublishedDiscoverable(result.publicId, next);
+      setExisting(current => (current ? { ...current, discoverable: next } : current));
       toast.success(
         next
           ? 'Search engines may now list this page'
@@ -1029,6 +1172,9 @@ export function PublishShareModal({
       await updatePublishedVisibility(result.publicId, next);
       // Leaving public cleared the Explore listing on the server.
       if (next !== 'public') setExploreOn(false);
+      // The server shows a page its owner just shared with the team, and takes it out on the way back.
+      setTeamChoice(result.tier === 'organization' && next === 'organization' && exploreIsOwner);
+      void queryClient.invalidateQueries({ queryKey: ['explore'] });
       toast.success(next === 'public' ? 'Now public - anyone with the link can view' : `Visibility set to ${next}`);
     } catch (err) {
       setVisibility(prev);
@@ -1047,8 +1193,13 @@ export function PublishShareModal({
     // hidden control. Re-picking Public starts from off, so listing is always a choice
     // made against the exposure the artifact actually has.
     if (next !== 'public') setDiscoverableOn(false);
-    if (phase === 'shared') void changeVisibilityLive(next);
-    else setVisibility(next);
+    if (phase === 'shared') {
+      void changeVisibilityLive(next);
+      return;
+    }
+    // On a Team page the switch shows the team listing, so it no longer drops a held public choice itself.
+    if (next === 'organization') setExploreOn(false);
+    setVisibility(next);
   };
 
   const readStoredGate = async () => {
@@ -1221,7 +1372,7 @@ export function PublishShareModal({
         data-testid="publish-share-modal"
       >
         <ModalClose />
-        <Typography level="title-lg" sx={{ mb: 0.5 }}>
+        <Typography ref={titleRef} tabIndex={-1} level="title-lg" sx={{ mb: 0.5, outline: 'none' }}>
           {officialPostOrg
             ? `Published as ${officialPostOrg.name}`
             : phase === 'shared'
@@ -1232,7 +1383,9 @@ export function PublishShareModal({
         </Typography>
         <Typography level="body-sm" textColor="text.secondary" sx={{ mb: 2 }} data-testid="publish-share-intro">
           {officialPostOrg
-            ? 'This post is live. Anyone with the link can read it.'
+            ? officialPostOrg.slug
+              ? `This post is live on the ${officialPostOrg.name} feed.`
+              : 'This post is live. Anyone with the link can read it.'
             : phase === 'shared'
               ? reopened
                 ? 'This is already published. Change who can see it below - choosing Private stops this link from working for anyone else.'
@@ -1295,7 +1448,7 @@ export function PublishShareModal({
             {policyError}
           </Alert>
         )}
-        {publishingAsOrg && officialPost.status === 'failed' && (
+        {publishingAsOrg && !updatingPostOf && officialPost.status === 'failed' && (
           <Alert
             color="warning"
             data-testid="publish-share-official-lookup-error"
@@ -1559,10 +1712,17 @@ export function PublishShareModal({
         {!isOfficial && (
           <Box sx={{ mb: 2 }}>
             <ExploreListingToggle
+              key={result?.publicId}
               publicId={result?.publicId}
-              listed={exploreOn}
-              onListedChange={onExploreChange}
-              eligible={exploreEligible}
+              listed={isTeamPage ? teamOn : exploreOn}
+              onListedChange={isTeamPage ? setTeamChoice : onExploreChange}
+              audience={exploreAudience}
+              onAudienceChange={onExploreAudienceChange}
+              eligible={exploreEligible || isTeamPage}
+              team={isTeamPage ? { name: teamName } : undefined}
+              teamOffered={
+                visibility === 'private' && visibilityOptions.some(option => option.value === 'organization')
+              }
               isOwner={exploreIsOwner}
               disabled={busy}
               testIdPrefix="publish-share-explore-listing"
@@ -1676,6 +1836,16 @@ export function PublishShareModal({
             </Box>
             <ShareActions title={title} url={url} markdown={markdown} />
 
+            {result && convertTo && (
+              <MakeOfficialPost
+                page={result}
+                organization={convertTo}
+                gate={storedGate}
+                disabled={busy || shareBusy}
+                onConverted={post => showConverted(convertTo, post)}
+              />
+            )}
+
             {reopened && existing && (
               <Button
                 size="sm"
@@ -1685,6 +1855,9 @@ export function PublishShareModal({
                 onClick={() => {
                   setResult(null);
                   setReopened(false);
+                  // "Publish as new" picked before the reopen lookup landed: that lookup has since seeded
+                  // the earlier page's Explore listing and owner, which a new page must not inherit.
+                  if (mode === 'new') changeMode('new');
                   // "Publish as new" mints a different page; the seed effect re-reads the link on the next result.
                   setShareToken(null);
                   setShareExpiresAt(null);
@@ -1858,17 +2031,32 @@ export function PublishShareModal({
             )}
 
             {officialPostOrg && (
-              <Button
-                size="sm"
-                variant="outlined"
-                color="danger"
-                loading={busy}
-                onClick={() => void unpublishOfficial()}
-                sx={{ mt: 2 }}
-                data-testid="publish-share-official-unpublish"
-              >
-                Unpublish
-              </Button>
+              <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
+                <Button
+                  size="sm"
+                  variant="outlined"
+                  color="danger"
+                  loading={busy}
+                  onClick={() => void unpublishOfficial()}
+                  data-testid="publish-share-official-unpublish"
+                >
+                  Unpublish
+                </Button>
+                {officialPostOrg.slug && (
+                  <Button
+                    component="a"
+                    href={officialFeedPath(officialPostOrg.slug)}
+                    target="_blank"
+                    rel="noopener"
+                    size="sm"
+                    variant="outlined"
+                    color="neutral"
+                    data-testid="publish-share-official-view-feed"
+                  >
+                    View feed
+                  </Button>
+                )}
+              </Stack>
             )}
           </>
         )}

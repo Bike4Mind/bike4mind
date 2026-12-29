@@ -10,6 +10,7 @@ import { getThemeConfig } from '@client/app/utils/themes';
 const appTheme = extendTheme({ ...getThemeConfig() });
 
 const h = vi.hoisted(() => ({
+  sessionId: null as string | null,
   post: vi.fn(),
   refetch: vi.fn(),
   noFiles: [] as IFabFileDocument[],
@@ -22,7 +23,10 @@ vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: vi.fn(), post: h
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useWorkBenchStore: (selector: (state: { sessionStates: Record<string, { hydrated: boolean }> }) => unknown) =>
     selector({ sessionStates: {} }),
-  useSessions: () => ({ currentSession: null, currentSessionId: null }),
+  useSessions: () => ({
+    currentSession: h.sessionId ? { id: h.sessionId } : null,
+    currentSessionId: h.sessionId,
+  }),
   useWorkBenchFiles: () => h.noFiles,
   useSystemPromptFiles: () => ({ systemFiles: h.systemFiles }),
   useWorkBenchActions: () => ({ setWorkBenchFiles: vi.fn() }),
@@ -94,21 +98,25 @@ import useSessionLayout from '@client/app/hooks/useSessionLayout';
 const OLD_TEXT = 'The sky is green today.';
 const NEW_TEXT = 'The sky is blue today.';
 
+const pendingFile = (id: string, fileName: string, mimeType: string) => ({
+  fabFile: { id, fileName, mimeType, fileSize: 24 } as IFabFileDocument,
+  uploadProgress: 100,
+  status: 'complete' as const,
+  scope: 'message' as const,
+  localFile: new File([OLD_TEXT], fileName),
+});
+
 const attach = (fileName: string, mimeType: string) => {
-  const localFile = new File([OLD_TEXT], fileName);
-  useSessionLayout.setState({
-    pendingMessageFiles: [
-      {
-        fabFile: { id: 'file-1', fileName, mimeType, fileSize: 24 } as IFabFileDocument,
-        uploadProgress: 100,
-        status: 'complete',
-        scope: 'message',
-        localFile,
-      },
-    ],
-  });
-  return localFile;
+  const file = pendingFile('file-1', fileName, mimeType);
+  useSessionLayout.setState({ pendingMessageFiles: [file] });
+  return file.localFile;
 };
+
+const localText = (fileId: string) =>
+  useSessionLayout
+    .getState()
+    .pendingMessageFiles.find(item => item.fabFile.id === fileId)!
+    .localFile!.text();
 
 const AttachedTiles = () => (
   <MessageFileThumbnails files={useSessionLayout(s => s.pendingMessageFiles)} onRemove={vi.fn()} />
@@ -116,7 +124,7 @@ const AttachedTiles = () => (
 
 const renderViewer = async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const tree = () => (
     <CssVarsProvider theme={appTheme}>
       <QueryClientProvider client={client}>
         <KnowledgeViewer />
@@ -124,7 +132,9 @@ const renderViewer = async () => {
       </QueryClientProvider>
     </CssVarsProvider>
   );
+  const { rerender } = render(tree());
   await act(async () => {});
+  return () => rerender(tree());
 };
 
 const click = async (testId: string) => {
@@ -152,6 +162,7 @@ describe('KnowledgeViewer: the attached file tile after an AI edit', () => {
       previewFile: null,
     });
     h.systemFiles = [];
+    h.sessionId = null;
     attach('edit-test.md', SupportedFabFileMimeTypes.TXT_MARKDOWN);
   });
 
@@ -228,5 +239,73 @@ describe('KnowledgeViewer: the attached file tile after an AI edit', () => {
 
     expect(h.refetch).toHaveBeenCalled();
     expect(useSessionLayout.getState().pendingMessageFiles[0].localFile).toBe(localFile);
+  });
+
+  it('applies a previewed edit to the file it was generated for after the selection moves', async () => {
+    useSessionLayout.setState({
+      pendingMessageFiles: [
+        pendingFile('file-1', 'first.md', SupportedFabFileMimeTypes.TXT_MARKDOWN),
+        pendingFile('file-2', 'second.md', SupportedFabFileMimeTypes.TXT_MARKDOWN),
+      ],
+    });
+    await renderViewer();
+    await click('edit-dialog-preview-btn');
+    const editedId = h.post.mock.calls[0][0] === '/api/fabfiles/file-1/edit' ? 'file-1' : 'file-2';
+    const otherId = editedId === 'file-1' ? 'file-2' : 'file-1';
+    await act(async () => {
+      setKnowledgeViewer({ selectedTabIndex: 1 });
+    });
+
+    await click('diff-preview-apply-btn');
+
+    expect(h.post).toHaveBeenLastCalledWith(`/api/fabfiles/${editedId}/apply-edit`, { newContent: NEW_TEXT });
+    expect(h.refetch).toHaveBeenCalledWith(editedId);
+    expect(await localText(editedId)).toBe(NEW_TEXT);
+    expect(await localText(otherId)).toBe(OLD_TEXT);
+  });
+
+  it('drops a preview that arrives after the viewer moved to another session', async () => {
+    h.sessionId = 'session-A';
+    let respond: (value: unknown) => void = () => {};
+    h.post.mockReturnValueOnce(new Promise(resolve => (respond = resolve)));
+    const rerender = await renderViewer();
+    await click('edit-dialog-preview-btn');
+
+    h.sessionId = 'session-B';
+    await act(async () => rerender());
+    await act(async () => respond({ data: { original: OLD_TEXT, modified: NEW_TEXT } }));
+
+    expect(screen.queryByTestId('diff-preview-apply-btn')).toBeNull();
+  });
+
+  it('keeps the tile text when an immediate edit response has no modified content', async () => {
+    h.post.mockResolvedValue({ data: { original: OLD_TEXT } });
+    await renderViewer();
+
+    await click('edit-dialog-apply-now-btn');
+
+    expect(h.refetch).toHaveBeenCalled();
+    expect(await localText('file-1')).toBe(OLD_TEXT);
+  });
+
+  it('opens no preview when the response has no modified content', async () => {
+    h.post.mockResolvedValue({ data: { original: OLD_TEXT } });
+    await renderViewer();
+
+    await click('edit-dialog-preview-btn');
+
+    expect(screen.queryByTestId('diff-preview-apply-btn')).toBeNull();
+    expect(await localText('file-1')).toBe(OLD_TEXT);
+  });
+
+  it('applies an intentionally empty edit', async () => {
+    h.post.mockResolvedValue({ data: { original: OLD_TEXT, modified: '' } });
+    await renderViewer();
+    await click('edit-dialog-preview-btn');
+
+    await click('diff-preview-apply-btn');
+
+    expect(h.post).toHaveBeenLastCalledWith('/api/fabfiles/file-1/apply-edit', { newContent: '' });
+    expect(await localText('file-1')).toBe('');
   });
 });

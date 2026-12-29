@@ -9,12 +9,7 @@ import { useLLM } from '@client/app/contexts/LLMContext';
 import { ReadyState, useWebsocket } from '@client/app/contexts/WebsocketContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { isChatCompletionActiveFor } from '@client/app/hooks/chatCompletionState';
-import {
-  useSessions,
-  useSystemPromptFiles,
-  useWorkBenchActions,
-  useWorkBenchFiles,
-} from '@client/app/contexts/SessionsContext';
+import { useSessions, useSystemPromptFiles, useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
 import { useEffectiveCredits } from '@client/app/hooks/useEffectiveCredits';
 import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import type { AttachScopeMode } from '@bike4mind/common';
@@ -106,6 +101,8 @@ import { SlashCommandSuggestions } from '@client/app/components/common/CommandSu
 import { useContentTransformDetector } from '@client/app/hooks/useContentTransformDetector';
 import { AffordableModelOffer } from '../AffordableModelOffer';
 import { useAffordableModelOffer } from '../useAffordableModelOffer';
+import { useContinuesWithoutCredits } from '@client/app/hooks/useContinuesWithoutCredits';
+import { DailyLimitSwitchNotice } from '../DailyLimitSwitchNotice';
 import { isModelLocked, isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 import { estimateNextInputTokens } from '@client/app/utils/creditEstimate';
 import { FirstRunEvents } from '@bike4mind/common';
@@ -128,7 +125,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
   const { enableFileAttachments = true, openingSessionId, fillParent = false } = props;
   const { t } = useTranslation();
   const { mutate: logEvent } = useLogEvent();
-  const { currentSession, currentSessionId, setCurrentSession, workBenchAgents } = useSessions();
+  const { currentSession, currentSessionId, workBenchAgents } = useSessions();
   const draftSessionId = composerDraftSessionId(currentSessionId, openingSessionId);
   const isSessionOpening = draftSessionId !== currentSessionId;
   // While a new session is being confirmed by the server (optimistic pre-navigation),
@@ -138,8 +135,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
   const effectiveSessionId = pendingFirstMessage ? null : currentSessionId;
 
   const workBenchFiles = useWorkBenchFiles(currentSessionId || undefined);
-  const { setWorkBenchFiles } = useWorkBenchActions();
-  const { addToNotebookContext, removeFromNotebookContext } = useNotebookContextFiles();
+  const { addToNotebookContext, addFilesToNotebookContext, removeFromNotebookContext } = useNotebookContextFiles();
   const { systemFiles } = useSystemPromptFiles();
   const hasEmbeddingMismatches = useEmbeddingMismatchStatus(currentSessionId);
 
@@ -256,6 +252,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
   // notice sits above it without blocking typing.
   const lowCreditsThreshold = useLowCreditsThreshold();
   const tutorialWalk = useTutorialPicker(s => s.walkOnScreen);
+  const continuesWithoutCredits = useContinuesWithoutCredits();
   const creditUi = getComposerCreditUi({
     enforceCredits,
     effectiveCredits,
@@ -264,6 +261,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
     lowWarningDismissed: lowCreditsWarningDismissed,
     lowThreshold: lowCreditsThreshold,
     tutorialWalk,
+    continuesWithoutCredits,
   });
 
   // FilePond expects the max file size as an MB string, e.g. '100MB'
@@ -682,6 +680,9 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
               onDismiss={affordableOffer.onDismiss}
             />
           )}
+          {!creditUi.replaceComposer && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
+            <DailyLimitSwitchNotice sessionId={currentSessionId} selectedModelId={model} models={modelInfo} />
+          )}
           <LowCreditsWarning
             show={creditUi.lowCreditsNotice}
             currentCredits={effectiveCredits}
@@ -956,11 +957,9 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
           <SessionToolbar
             isMobile={isMobile}
             canAttachFiles={canAttachFiles}
-            workBenchFiles={workBenchFiles}
             currentSessionId={currentSessionId}
             currentSession={currentSession}
-            setWorkBenchFiles={setWorkBenchFiles}
-            setCurrentSession={setCurrentSession}
+            onAddFromGoogleDrive={fabFile => addFilesToNotebookContext(currentSessionId, [fabFile])}
             toggleFileUpload={toggleFileUpload}
             setFileBrowserOpen={setFileBrowserOpen}
             rollRandomDice={rollRandomDice}

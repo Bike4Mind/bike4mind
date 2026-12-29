@@ -58,6 +58,8 @@ export const ClientConfigLimitsSchema = z.object({
   credits_enforced: z.boolean(),
   /** Balance (in credits) under which a client should warn the user they are running low. */
   low_credits_threshold: z.number().nonnegative(),
+  /** Whether a signed-in, personally billed chat continues on a low-cost model once credits run out. */
+  continues_without_credits: z.boolean(),
 });
 
 export const ClientConfigModelsSchema = z.object({

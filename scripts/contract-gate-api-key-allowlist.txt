@@ -69,6 +69,7 @@ apps/client/pages/api/admin/email/jobs/[id]/test-send.ts # Admin campaign test s
 apps/client/pages/api/admin/email/jobs/index.ts
 apps/client/pages/api/admin/email/jobs/preview-recipients.ts
 apps/client/pages/api/admin/email/newsletter/draft.ts # Saves a newsletter issue as a draft campaign for email-campaigns:write keys, like the other admin email routes; that scope is confined and not on the contract system
+apps/client/pages/api/admin/email/newsletter/history.ts # Lists sent newsletter issues and attaches a past one for email-campaigns:write keys, like the other admin email routes; that scope is confined and not on the contract system
 apps/client/pages/api/admin/email/templates/[id].ts
 apps/client/pages/api/admin/email/templates/[id]/clone.ts
 apps/client/pages/api/admin/email/templates/[id]/test.ts
@@ -251,6 +252,7 @@ apps/client/pages/api/ai/tts.ts
 apps/client/pages/api/ai/v1/tools.ts
 apps/client/pages/api/ai/voice-sessions/index.ts
 apps/client/pages/api/analytics/aggregate.ts
+apps/client/pages/api/analytics/desktop-download.ts  # deliberately unauthenticated (auth: false): the public desktop page's download beacon; optionalJwtAuth reads a Bearer JWT only, never an API key; rate limited, records only with consent
 apps/client/pages/api/analytics/log-event.ts
 apps/client/pages/api/analytics/page.ts  # deliberately unauthenticated (auth: false): the app's page beacon, sent signed in or out like analytics/visit; rate limited, records only on a visit already recorded
 apps/client/pages/api/analytics/visit.ts
@@ -402,6 +404,8 @@ apps/client/pages/api/embed/serve.ts
 apps/client/pages/api/embed/session.ts
 apps/client/pages/api/embed/widget.ts
 apps/client/pages/api/entitlements/index.ts
+apps/client/pages/api/explore/public.ts  # deliberately unauthenticated (auth: false): the Explore list for signed-out visitors; reads only public, ungated pages whose owner chose to show them to everyone
+apps/client/pages/api/explore/public-event.ts  # deliberately unauthenticated (auth: false): counts signed-out Explore visits, page opens and Sign up clicks; adds one to a daily total and returns no data
 apps/client/pages/api/external-image.ts
 apps/client/pages/api/fabfiles/[id]/apply-auto-rename.ts
 apps/client/pages/api/fabfiles/[id]/apply-edit.ts
@@ -553,6 +557,7 @@ apps/client/pages/api/oauth/refresh.ts
 apps/client/pages/api/oauth/register.ts  # RFC 7591 dynamic client registration (auth: false): MCP clients register before any sign-in exists; rate limited per IP and globally
 apps/client/pages/api/oauth/token.ts
 apps/client/pages/api/oauth/userinfo.ts
+apps/client/pages/api/org-artifact-sandbox.ts # Static frame page like artifact-sandbox: no user data or DB, the document arrives by postMessage
 apps/client/pages/api/organizations/[id]/addUser.ts
 apps/client/pages/api/organizations/[id]/admins.ts
 apps/client/pages/api/organizations/[id]/feedback-report.ts
@@ -624,6 +629,7 @@ apps/client/pages/api/publish/artifacts/[id]/report.ts
 apps/client/pages/api/publish/artifacts/index.ts
 apps/client/pages/api/publish/event.ts  # deliberately auth: false for anonymous page visitors; optionalJwtAuth reads a Bearer JWT only, never an API key
 apps/client/pages/api/publish/fabfile.ts
+apps/client/pages/api/publish/feed/[...path].ts  # deliberately unauthenticated (auth: false): an organization's public feed page and RSS; reads only public, ungated official posts
 apps/client/pages/api/publish/gate/owner.ts
 apps/client/pages/api/publish/gate/passphrase.ts
 apps/client/pages/api/publish/reply.ts

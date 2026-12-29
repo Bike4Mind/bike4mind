@@ -25,12 +25,21 @@ export const SessionUpdateRequestSchema = z.object({
   // .min(1): the service writes this with `name || session.name`, so an empty string
   // would silently no-op instead of erroring - reject it explicitly at the boundary.
   name: z.string().min(1).optional(),
-  // Full replacement list of attached knowledge (fabFile) ids. Setting this together
+  // Attached knowledge (fabFile) ids: the full replacement list unless knowledgeIdsMode says
+  // otherwise. Setting this together
   // with forceKnowledgeRetrieval: true is what turns on grounded retrieval for the session.
   // Not shape-checked on purpose: callers echo the stored list back (a rename PUTs the whole
   // session), so a legacy entry must not block an unrelated write. updateSession drops unusable
   // ids instead - see services/src/utils/objectIds.ts for why dropping beats rejecting.
   knowledgeIds: z.array(z.string()).optional(),
+  knowledgeIdsMode: z
+    .enum(['add', 'remove'])
+    .optional()
+    .describe(
+      'How knowledgeIds is applied. Omit it to replace the whole list. `add` attaches the listed ids and ' +
+        '`remove` detaches them, each leaving every other attached file alone, so overlapping requests ' +
+        'cannot undo one another. Ignored when knowledgeIds is absent.'
+    ),
   artifactIds: z.array(z.string()).optional(),
   tags: z.array(SessionTagSchema).optional(),
   lastUsedModel: z

@@ -1,3 +1,4 @@
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import {
   downloadPublishedIndex,
   deleteRetiredPublishedIndex,
@@ -5,8 +6,11 @@ import {
 } from '@bike4mind/server-utils/services/publish/currentIndex';
 import { assertPublicationPublicLink, type PublicationCredential } from '@server/services/publish/organizationPolicy';
 import { organizationAudience } from '@server/services/publish/organizationAudience';
+import { teamListingAfterChange } from '@server/services/publish/teamListing';
+import { assertNotOwnerOnly } from '@server/services/publish/ownerOnlyPage';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { findConvertedPostOfArtifact, findPostByFormerAddress, resolveAddressUse } from './formerAddress';
 import {
   assertMayPublishAsOrganization,
   assertOfficialShape,
@@ -28,6 +32,7 @@ import {
   UnprocessableEntityError,
 } from '@bike4mind/server-utils/utils/errors';
 import { PublishedArtifact, liveShareTokens, type PublishedArtifactShareToken } from '@bike4mind/database';
+import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
 import {
   PUBLISH_LIMITS,
   ALLOWED_MIME_PREFIXES,
@@ -276,6 +281,44 @@ async function assertMayWriteAddress(
   assertSamePublisher(existing, target);
 }
 
+/**
+ * Where a publish must land. A page converted into an official post left its address behind: an update from the same
+ * source goes to the post, as the organization, and nothing else may take the address. The ordinary checks for an
+ * official post (its shape, and the right to publish it) then apply to the result.
+ *
+ * Publishing the source as the organization at an unused address also goes to its converted post, which need not be at
+ * the address the caller derived. Must match findOfficialPost.
+ */
+async function resolveBundleTarget<
+  T extends {
+    tier: PublishScopeTier;
+    scopeId: string;
+    slug: string;
+    publishedAs?: PublishedAs;
+    source?: { artifactId?: string };
+  },
+>(request: T, userId: string, createOnly: boolean | undefined): Promise<T> {
+  const use = await resolveAddressUse(
+    { tier: request.tier, scopeId: request.scopeId, slug: request.slug },
+    request.source
+  );
+  if (use.kind === 'ordinary') {
+    const artifactId = request.source?.artifactId;
+    if (createOnly || request.publishedAs !== 'organization' || !artifactId) return request;
+    const { tier, scopeId, slug } = request;
+    if (await PublishedArtifact.exists({ tier, scopeId, slug, deletedAt: null })) return request;
+    const post = await findConvertedPostOfArtifact({ organizationId: scopeId, ownerId: userId, artifactId });
+    return post ? { ...request, slug: post.slug } : request;
+  }
+  if (createOnly) throw slugTaken();
+  if (use.kind === 'reserved') throw addressReserved();
+  const { tier, scopeId, slug } = use.post;
+  return { ...request, tier, scopeId, slug, publishedAs: 'organization' };
+}
+
+const addressReserved = () =>
+  slugOwnedByOther('This address belongs to an official post. Choose a different address.', ConflictError);
+
 export interface CreateBundleUploadInput extends UploadUrlRequest {
   user: BundlePublisher;
   logger: PublishLogger;
@@ -296,9 +339,9 @@ export interface CreateBundleUploadInput extends UploadUrlRequest {
  */
 export async function createBundleUpload(input: CreateBundleUploadInput): Promise<UploadUrlResponse> {
   const { user, logger, credential, keep = [], baseSha256Index, createOnly, fileSources, ...request } = input;
-  const body = { ...request, scopeId: officialScopeId(request) };
+  const requested = { ...request, scopeId: officialScopeId(request) };
   const sources = fileSources?.entries ?? [];
-  const allPaths = [...body.files, ...sources, ...keep].map(f => f.path);
+  const allPaths = [...requested.files, ...sources, ...keep].map(f => f.path);
 
   if (allPaths.length > PUBLISH_LIMITS.maxFiles) {
     throw new BadRequestError(`Too many files (max ${PUBLISH_LIMITS.maxFiles})`, {
@@ -307,7 +350,7 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
   }
   allPaths.forEach(assertBundlePath);
   let totalBytes = 0;
-  for (const f of body.files) {
+  for (const f of requested.files) {
     assertFileFits(f.path, f.size, f.mimeType);
     totalBytes += f.size;
   }
@@ -317,10 +360,10 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     });
   }
 
-  const official = body.publishedAs === 'organization';
-  if (!official) await assertScope(user, body.tier, body.scopeId);
+  const official = requested.publishedAs === 'organization';
+  if (!official) await assertScope(user, requested.tier, requested.scopeId);
+  const body = await resolveBundleTarget(requested, user.id, createOnly);
   const viz = assertVisibility(body.tier, body.visibility);
-  assertOfficialShape({ ...body, visibility: viz.visibility });
 
   const existing = await PublishedArtifact.findOne({
     tier: body.tier,
@@ -328,16 +371,23 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     slug: body.slug,
     deletedAt: null,
   })
-    .select('ownerId publishedAs sha256Index versions manifest')
+    .select('ownerId ownerOnly publishedAs sha256Index versions manifest')
     .lean<{
       ownerId: string;
+      ownerOnly?: boolean;
       publishedAs?: PublishedAs | null;
       sha256Index?: string;
       versions?: Array<{ sha256Index: string; indexBytes?: number }>;
       manifest?: ArtifactFile[];
     } | null>();
   if (existing && createOnly) throw slugTaken();
+  // For an existing page the right to manage it is asked first, so an author who lost it is refused for that
+  // rather than for the shape of the request.
+  const assertShape = () => assertOfficialShape({ ...body, visibility: viz.visibility });
+  if (!existing) assertShape();
   await assertMayWriteAddress(existing, body, user);
+  if (viz.visibility !== 'private' || body.gatedToGroupId) assertNotOwnerOnly(existing);
+  if (existing) assertShape();
   if (viz.visibility === 'public')
     await assertPublicationPublicLink({ ...body, ownerId: existing?.ownerId ?? user.id, credential });
 
@@ -499,6 +549,9 @@ const DraftManifestSchema = z.object({
 });
 type DraftManifest = z.infer<typeof DraftManifestSchema>;
 
+/** Must match the lock revise and restore share, see restorePublishedVersion.ts. */
+const LOCK_TTL_MS = 180_000;
+
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export interface FinalizeBundleInput {
@@ -511,8 +564,13 @@ export interface FinalizeBundleInput {
   credential?: PublicationCredential;
 }
 
+export interface FinalizeBundleResult extends PublishResult {
+  /** False when an existing page was overwritten. Not part of any API response. */
+  firstPublish: boolean;
+}
+
 /** Promotes a draft to its canonical key, upserts the PublishedArtifact record, and returns the page identity. */
-export async function finalizeBundle(input: FinalizeBundleInput): Promise<PublishResult> {
+export async function finalizeBundle(input: FinalizeBundleInput): Promise<FinalizeBundleResult> {
   const { user, logger, draftId, resolveFileSource, credential } = input;
   if (!UUID_V4.test(draftId)) {
     throw new BadRequestError('Invalid draftId format', { errorCode: PUBLISH_BUNDLE_ERROR_CODES.invalidDraftId });
@@ -544,6 +602,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     });
   }
   if (manifest.publishedAs !== 'organization') await assertScope(user, manifest.tier, manifest.scopeId);
+  // Again here: the page may have been converted since the upload.
+  manifest = await resolveBundleTarget(manifest, user.id, manifest.createOnly);
   assertOfficialShape(manifest);
   const viz = resolveVisibility(manifest.tier, manifest.visibility);
   if (!viz.ok || viz.visibility !== manifest.visibility) {
@@ -560,12 +620,13 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     deletedAt: null,
   })
     .select(
-      'publicId publishedAt ownerId publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission'
+      'publicId publishedAt ownerId ownerOnly publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission listedInExplore'
     )
     .lean<{
       publicId: string;
       publishedAt: Date;
       ownerId: string;
+      ownerOnly?: boolean;
       publishedAs?: PublishedAs | null;
       lastPublishedBy?: string;
       size: { totalBytes: number; fileCount: number };
@@ -583,11 +644,16 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       embedOrigins?: string[];
       gatedToGroupId?: string;
       agentUpdatePermission?: { visibility: string } | null;
+      listedInExplore?: boolean;
     } | null>();
 
+  // Asked after the lookup too, so a conversion that finished between the two cannot leave its old address looking
+  // free.
+  if (!previous && (await findPostByFormerAddress(manifest))) throw addressReserved();
   // Checked again here: another publish may have taken the address since the upload.
   if (previous && manifest.createOnly) throw slugTaken();
   await assertMayWriteAddress(previous, manifest, user);
+  if (manifest.visibility !== 'private' || manifest.gatedToGroupId) assertNotOwnerOnly(previous);
   // Checked against the page's owner, who keeps it when an admin republishes (ownerId below). A page
   // with live share links is publicly reachable whatever its visibility, so it is checked too.
   if (manifest.visibility === 'public' || (previous?.shareTokens?.length && liveShareTokens(previous).length > 0))
@@ -600,6 +666,13 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     current: previousOrganization,
   });
   if (!audience.ok) throw new BadRequestError(audience.error, { errorCode: audience.code });
+
+  const teamListing = await teamListingAfterChange({
+    before: previous && { tier: manifest.tier, visibility: previous.visibility },
+    after: manifest,
+    ownerId: previous?.ownerId ?? user.id,
+    actor: user,
+  });
 
   // 3a. The prior canonical index.html, archived at step 6 before this overwrite so its bytes
   // survive in version history (served later via ?v={sha}). Read here because what it archives
@@ -857,6 +930,37 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     throw new BadRequestError(embed.error, { errorCode: embed.code });
   }
 
+  // A based republish that loses the race lost to a newer version, not to another owner.
+  const lostRace = () =>
+    previous && (manifest.baseSha256Index !== undefined || manifest.keep?.length)
+      ? baseVersionMismatch()
+      : slugOwnedByOther('This slug was published by another request', ConflictError);
+
+  // The uploads below replace the served files, so hold the lock that conversion, revise and restore share.
+  const lockedAt = new Date();
+  if (previous) {
+    const locked = await PublishedArtifact.updateOne(
+      {
+        publicId: previous.publicId,
+        deletedAt: null,
+        publishedAs: previous.publishedAs ?? null,
+        ...publishedContentSnapshotFilter(previous),
+        $or: [{ revisingAt: null }, { revisingAt: { $lt: new Date(lockedAt.getTime() - LOCK_TTL_MS) } }],
+      },
+      { $set: { revisingAt: lockedAt } },
+      { runValidators: true }
+    );
+    if (locked.matchedCount === 0) throw lostRace();
+  }
+  const releaseLock = async () => {
+    if (!previous) return;
+    await PublishedArtifact.updateOne(
+      { publicId: previous.publicId, revisingAt: lockedAt },
+      { $set: { revisingAt: null } },
+      { runValidators: true }
+    ).catch(() => undefined);
+  };
+
   // 6. Promote draft -> canonical prefix, archiving the prior index.html read at 3a first. Best-effort.
   let archivedPrevious = false;
   if (previous?.sha256Index && priorIndex) {
@@ -869,10 +973,15 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       logger.warn('[PUBLISH] Could not archive the prior page; retaining its payload', { error });
     }
   }
-  for (const file of filesWithMeta) {
-    await storage.upload(bufferCache.get(file.path)!, `${canonicalPrefix}${file.path}`, {
-      ContentType: file.mimeType,
-    });
+  try {
+    for (const file of filesWithMeta) {
+      await storage.upload(bufferCache.get(file.path)!, `${canonicalPrefix}${file.path}`, {
+        ContentType: file.mimeType,
+      });
+    }
+  } catch (error) {
+    await releaseLock();
+    throw error;
   }
   bufferCache.clear();
 
@@ -895,7 +1004,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       visibility: manifest.visibility,
       organizationId: audience.organizationId,
       // Same de-arm as PATCH: a later public re-publish must not re-list the page on its own.
-      ...(manifest.visibility !== 'public' && { listedInExplore: false }),
+      ...(manifest.visibility !== 'public' && UNLISTED_FROM_EXPLORE),
+      ...teamListing,
       gatedToGroupId: manifest.gatedToGroupId,
       // An omitted policy keeps the current one on a republish.
       ...(manifest.commentPolicy || !previous ? { commentPolicy: manifest.commentPolicy ?? 'none' } : {}),
@@ -934,20 +1044,38 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   // match a competing publisher's row. The unique live-slug index rejects that insert instead.
   // update-validators-off: moved verbatim from the finalize handler; publish-time validation is done above
   const saved = await PublishedArtifact.findOneAndUpdate(
-    { ...scope, publicId, ...(previous ? { ...publishedContentSnapshotFilter(previous), revisingAt: null } : {}) },
-    { ...update, ...(previous ? { $unset: { indexObjectPath: 1, ...v1MarkerUnset } } : {}) },
+    {
+      ...scope,
+      publicId,
+      ...(previous
+        ? {
+            ...publishedContentSnapshotFilter(previous),
+            publishedAs: previous.publishedAs ?? null,
+            revisingAt: lockedAt,
+          }
+        : {}),
+    },
+    {
+      ...update,
+      ...(previous
+        ? { $set: { ...update.$set, revisingAt: null }, $unset: { indexObjectPath: 1, ...v1MarkerUnset } }
+        : {}),
+    },
     { upsert: !previous, returnDocument: 'after' }
-  ).catch((err: unknown) => {
+  ).catch(async (err: unknown) => {
     if (isDuplicateKeyError(err)) return null;
+    await releaseLock();
     throw err;
   });
   if (!saved) {
-    // A based republish that loses the snapshot race lost to a newer version, not to another owner.
-    if (previous && (manifest.baseSha256Index !== undefined || manifest.keep?.length)) throw baseVersionMismatch();
-    throw slugOwnedByOther('This slug was published by another request', ConflictError);
+    await releaseLock();
+    throw lostRace();
   }
 
   await recordOfficialPostChange(previous ? 'updated' : 'published', saved, user.id);
+  if (previous?.listedInExplore && manifest.visibility !== 'public') {
+    await recordExploreListingChange({ publicId, change: 'removed', reason: 'not_public', userId: user.id });
+  }
 
   if (previous && archivedPrevious) {
     await deleteRetiredPublishedIndex({ ...previous, storageKeyPrefix: canonicalPrefix }, storage, error =>
@@ -993,5 +1121,6 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     slug: manifest.slug,
     visibility: manifest.visibility,
     publishedAt: now.toISOString(),
+    firstPublish: !previous,
   };
 }

@@ -245,7 +245,7 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       expect(updated).toEqual(expect.objectContaining({ id: 'quest-1', status: 'running' }));
       expect(updated).not.toHaveProperty('signupActivity');
       expect(options).toEqual({
-        unset: ['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'questMasterPlanId'],
+        unset: ['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'retryRequestedAt', 'questMasterPlanId'],
       });
     }
   );
@@ -282,7 +282,15 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
     const [updated, options] = await retryQuestWithLakeSaves(`${body.message} (before edit)`);
     expect(updated).not.toHaveProperty('lakeSaveCount');
     expect(options).toEqual({
-      unset: ['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'questMasterPlanId', 'lakeSaveCount'],
+      unset: [
+        'errorCode',
+        'turnTiming',
+        'turnStop',
+        'turnDiagnostics',
+        'retryRequestedAt',
+        'questMasterPlanId',
+        'lakeSaveCount',
+      ],
     });
   });
 
@@ -310,7 +318,14 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
     expect(quest?.questMasterPlanId).toBeUndefined();
     const [updated, options] = mockDb.quests.update.mock.calls[0];
     expect(updated).toHaveProperty('questMasterReply', null);
-    expect(options.unset).toEqual(['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'questMasterPlanId']);
+    expect(options.unset).toEqual([
+      'errorCode',
+      'turnTiming',
+      'turnStop',
+      'turnDiagnostics',
+      'retryRequestedAt',
+      'questMasterPlanId',
+    ]);
   });
 
   // Same boundary: a workflow-style caller's integration isolation would silently lapse on the
@@ -417,6 +432,28 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       authOrigin: 'session',
     });
     expect((forged as any).questStartParams).not.toHaveProperty('visitId');
+  });
+  it('carries the server-set client onto questStartParams, and never one from the body', async () => {
+    mockedGetAvailableModels.mockResolvedValue([
+      { id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} },
+    ] as never);
+    mockDb.quests.create.mockResolvedValue({ id: 'quest-1', promptMeta: {} });
+    mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
+    const queued = (invoke: unknown) => (invoke as { questStartParams: unknown }).questStartParams;
+
+    const invoke = makeInvoke();
+    await invoke.invoke({ body, userId: OWNER_ID, authOrigin: 'session', client: 'desktop', impersonated: true });
+    const parsed = QuestStartBodySchema.parse(JSON.parse(JSON.stringify(queued(invoke))));
+    expect(parsed).toMatchObject({ client: 'desktop', impersonated: true });
+
+    const forged = makeInvoke();
+    await forged.invoke({
+      body: { ...body, client: 'cli', impersonated: true } as never,
+      userId: OWNER_ID,
+      authOrigin: 'session',
+    });
+    expect(queued(forged)).not.toHaveProperty('client');
+    expect(queued(forged)).not.toHaveProperty('impersonated');
   });
   // questStartParams is what invokeLambda hands dispatchQuest, so a field dropped here never reaches the worker.
   it('carries the server-set publicLakeScope onto questStartParams, and never one from the body', async () => {
@@ -730,6 +767,22 @@ describe('ChatCompletionInvoke.invoke - deprecated model redirect', () => {
 
     if (admitted) expect((invoke as unknown as { questStartParams: unknown }).questStartParams).not.toBeNull();
     else expectErrorWithoutPin('with an API key requires a paid plan');
+  });
+
+  it.each([
+    ['session', undefined, true],
+    ['apiKey', 'key-1', false],
+  ] as const)('applies the API block list to a %s turn', async (authOrigin, apiKeyId, admitted) => {
+    mockedGetAvailableModels.mockResolvedValue([successor] as never);
+    gate.loadFreeTierAllowedModels.mockResolvedValue(
+      Object.assign(new Set([SUCCESSOR_ID]), { apiBlockedModels: [SUCCESSOR_ID] })
+    );
+
+    const invoke = makeInvoke({ getEntitlements: vi.fn().mockResolvedValue(['base']) });
+    await invoke.invoke({ body: bodyFor(SUCCESSOR_ID), userId: OWNER_ID, authOrigin, apiKeyId });
+
+    if (admitted) expect((invoke as unknown as { questStartParams: unknown }).questStartParams).not.toBeNull();
+    else expectErrorWithoutPin('is not available to free accounts through the API');
   });
 
   it('admits the same model once the caller holds the paid-plan entitlement', async () => {

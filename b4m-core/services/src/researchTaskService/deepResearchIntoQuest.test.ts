@@ -129,6 +129,23 @@ describe('deepResearchIntoQuest', () => {
     expect(quests.settleIfUnfinished).toHaveBeenCalledWith('q1', expect.objectContaining({ type: 'error' }));
   });
 
+  it('resolves true only when it settled the quest with a report', async () => {
+    const params = { questId: 'q1', topic: 't' };
+    await expect(deepResearchIntoQuest(params, setup().adapters)).resolves.toBe(true);
+
+    const lostRace = setup();
+    lostRace.quests.settleIfUnfinished.mockResolvedValue(false);
+    await expect(deepResearchIntoQuest(params, lostRace.adapters)).resolves.toBe(false);
+
+    const failed = setup();
+    failed.complete.mockRejectedValue(new Error('provider 503'));
+    await expect(deepResearchIntoQuest(params, failed.adapters)).resolves.toBe(false);
+
+    const alreadyDone = setup();
+    alreadyDone.quests.findById.mockResolvedValue({ id: 'q1', sessionId: 's1', status: 'done' });
+    await expect(deepResearchIntoQuest(params, alreadyDone.adapters)).resolves.toBe(false);
+  });
+
   it('leaves a settled quest alone', async () => {
     const { adapters, quests, research } = setup();
     quests.findById.mockResolvedValue({ id: 'q1', sessionId: 's1', status: 'done' });

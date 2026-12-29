@@ -35,6 +35,7 @@ const bucket = (start: string) => ({
   total: 3,
   suspected: 1,
   likelyLegit: 2,
+  tooNew: 0,
   unclassified: 0,
   bySignal: emptySignalCounts(),
   baseline: null,
@@ -46,7 +47,7 @@ const series: SignupTimeseries = {
   since: '2026-03-10T10:00:00.000Z',
   until: '2026-03-10T13:00:00.000Z',
   buckets: [bucket('2026-03-10T10:00:00.000Z'), bucket('2026-03-10T11:00:00.000Z'), bucket('2026-03-10T12:00:00.000Z')],
-  totals: { total: 9, suspected: 3, likelyLegit: 6, unclassified: 0, bySignal: emptySignalCounts() },
+  totals: { total: 9, suspected: 3, likelyLegit: 6, tooNew: 0, unclassified: 0, bySignal: emptySignalCounts() },
   truncated: false,
   keysTruncated: false,
 };
@@ -81,11 +82,15 @@ describe('SignupChart bucket click', () => {
 });
 
 describe('signupStatusColors', () => {
-  it.each(['light', 'dark'] as const)('maps likely legit to accent and suspected to warn in %s', scheme => {
-    const admin = adminPalette[scheme];
-    expect(signupStatusColors(admin)).toEqual({
-      likelyLegit: admin.accent,
-      suspected: admin.status.warn.foreground,
-    });
-  });
+  it.each(['light', 'dark'] as const)(
+    'maps likely legit to accent, suspected to warn and too new to grey in %s',
+    scheme => {
+      const admin = adminPalette[scheme];
+      expect(signupStatusColors(admin)).toEqual({
+        likelyLegit: admin.accent,
+        suspected: admin.status.warn.foreground,
+        tooNew: admin.inkMuted,
+      });
+    }
+  );
 });

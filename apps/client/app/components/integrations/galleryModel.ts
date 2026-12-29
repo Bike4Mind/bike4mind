@@ -5,6 +5,7 @@ import {
   MODEL_PROVIDERS,
   MODEL_PROVIDER_KIND_LABELS,
   deriveIntegrationStatus,
+  withPresetAvailability,
   type DerivedIntegration,
   type Integration,
   type IntegrationCategory,
@@ -24,6 +25,8 @@ export interface ConnectionState {
   connected: boolean;
   /** The grant expired or was revoked: offer Reconnect rather than Connect. */
   needsReconnect?: boolean;
+  /** A connection exists, whatever its status. */
+  held?: boolean;
 }
 
 export type Connections = Partial<Record<IntegrationId, ConnectionState>>;
@@ -42,10 +45,25 @@ export const STATUS_LABELS: Record<IntegrationStatus, string> = {
 export const isVisibleTo = (integration: Integration, viewer: GalleryViewer): boolean =>
   integration.audience === 'admin' ? viewer.isAdmin : integration.audience === 'tavern' ? viewer.canAccessTavern : true;
 
-export const deriveGallery = (viewer: GalleryViewer, connections: Connections): DerivedIntegration[] =>
-  INTEGRATIONS.filter(integration => isVisibleTo(integration, viewer)).map(integration =>
-    deriveIntegrationStatus(integration, viewer, connections[integration.id]?.connected ?? false)
-  );
+/**
+ * An OAuth preset is offered where a client is saved for it (`configuredPresets`), and stays
+ * manageable for a viewer who already holds a connection from it, so losing the client never
+ * leaves them a stored connection they cannot open or remove.
+ */
+export const deriveGallery = (
+  viewer: GalleryViewer,
+  connections: Connections,
+  configuredPresets: readonly IntegrationId[] = []
+): DerivedIntegration[] =>
+  INTEGRATIONS.filter(integration => isVisibleTo(integration, viewer)).map(integration => {
+    const connection = connections[integration.id];
+    const offered = connection?.held ? [integration.id] : configuredPresets;
+    return deriveIntegrationStatus(
+      withPresetAvailability(integration, offered),
+      viewer,
+      connection?.connected ?? false
+    );
+  });
 
 export interface GalleryCounts {
   integrations: number;

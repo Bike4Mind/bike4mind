@@ -2,6 +2,7 @@ import {
   CONCURRENCY_LIMIT_EXCEEDED_ERROR_CODE,
   TooManyRequestsError,
   type CallableFunctionCallOutcome,
+  type ClientSurface,
   type ICallableFunctionResultDocument,
 } from '@bike4mind/common';
 import { callableFunctionCallRepository, callableFunctionResultRepository } from '@bike4mind/database';
@@ -52,7 +53,13 @@ const pendingSince = (now = Date.now()) => ({
  */
 export async function queueFunctionCall(
   request: DispatchFunctionCallRequest & { args: Record<string, unknown> },
-  options: { send: (job: CallableFunctionCallJob) => Promise<unknown>; runner?: CallableFunctionRunner | null }
+  options: {
+    send: (job: CallableFunctionCallJob) => Promise<unknown>;
+    runner?: CallableFunctionRunner | null;
+    /** Kept with the call so the worker can credit its run. */
+    client?: ClientSurface;
+    impersonated?: boolean;
+  }
 ): Promise<DispatchFunctionCallResult> {
   const limit = await resolveCallableFunctionPendingCallLimit(request.caller);
   if ((await callableFunctionResultRepository.countPending(request.caller.id, pendingSince())) >= limit) {
@@ -71,6 +78,8 @@ export async function queueFunctionCall(
         ...(request.apiKeyId ? { apiKeyId: request.apiKeyId } : {}),
         ...(request.caller.organizationId ? { organizationId: request.caller.organizationId } : {}),
         input: request.args,
+        ...(options.client ? { client: options.client } : {}),
+        ...(options.impersonated ? { impersonated: true } : {}),
       });
       try {
         await options.send({ callId });
@@ -118,6 +127,7 @@ export async function runQueuedFunctionCall(
         ...(options.runner !== undefined ? { runner: options.runner } : {}),
         timeoutMs: Math.min(limitMs, CALLABLE_FUNCTION_QUEUED_MAX_TIMEOUT_MS),
         callId: job.callId,
+        usage: { client: claimed.client, impersonated: claimed.impersonated },
       }
     );
     const stored = await callableFunctionResultRepository.finish(job.callId, {

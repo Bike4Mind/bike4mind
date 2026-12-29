@@ -9,6 +9,9 @@ import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import { getArtifactHandler, type ParsedArtifact } from '../registry';
 
 // useReactArtifactSandbox reads the inert-render flag through react-query; flag off here.
+vi.mock('@client/app/hooks/useNotebookContextFiles', () => ({
+  useNotebookContextFiles: () => ({ addFilesToNotebookContext: vi.fn().mockResolvedValue(true) }),
+}));
 vi.mock('@client/app/hooks/data/settings', () => ({
   useExperimentalFeatureSettings: () => ({ data: [] }),
 }));

@@ -14,7 +14,8 @@ import UserPrompt from '@client/app/components/Session/UserPrompt';
 import PromptAuthor from './PromptAuthor';
 import ResearchModeResponseDisplay from '@client/app/components/Session/ResearchModeResponseDisplay';
 import { parametersForResult } from '@client/app/components/Session/researchModeResults';
-import { useSessions, useWorkBenchFiles, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
+import { useSessions } from '@client/app/contexts/SessionsContext';
+import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import { useUser } from '@client/app/contexts/UserContext';
 import {
   IChatHistoryItem,
@@ -90,7 +91,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
 import { findOfficialPost, findPublishedByReply, replyPublisher } from '@client/app/utils/publishApi';
-import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
+import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import PushPinIcon from '@mui/icons-material/PushPin';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import { useGetQuest, useUpdateQuest } from '@client/app/hooks/data/quests';
@@ -99,7 +100,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { extractReplies } from '@bike4mind/server-utils/shared/replyUtils';
 import { detectChatContentType } from '@client/app/utils/contentTypes';
-import { saveToFileAndWorkbench } from '@client/app/utils/fabFileUtils';
+import { saveContentAsFile } from '@client/app/utils/fabFileUtils';
 import ToolsUsed from '@client/app/components/Session/ToolsUsed';
 import { useMessageEditMode } from '@client/app/hooks/useMessageEditMode';
 import { answeringModelLabel } from '@client/app/utils/answeringModel';
@@ -215,9 +216,8 @@ const MessageContent: React.FC<ContentProps> = memo(
     const [forkTarget, setForkTarget] = useState<WorkspaceSurface | null>(null);
     const snipSession = useSnipSession();
     const updateQuest = useUpdateQuest(queryClient);
-    const { currentSession, setCurrentSession } = useSessions();
-    const workBenchFiles = useWorkBenchFiles(sessionId);
-    const { setWorkBenchFiles } = useWorkBenchActions();
+    const { currentSession } = useSessions();
+    const { addFilesToNotebookContext } = useNotebookContextFiles();
     const [fetchQuestEnabled, setFetchQuestEnabled] = useState(false);
     const { data: fetchedQuest, isLoading: isFetchingQuest } = useGetQuest(
       sessionId,
@@ -261,30 +261,17 @@ const MessageContent: React.FC<ContentProps> = memo(
 
         try {
           const fileName = `saved_reply_${Date.now()}.${contentType === 'Markdown' ? 'md' : 'txt'}`;
-          const newWorkBenchFiles = await saveToFileAndWorkbench(
-            contentType,
-            fileName,
-            content,
-            workBenchFiles,
-            sessionId,
-            currentSession
-          );
+          const fabFile = await saveContentAsFile(contentType, fileName, content);
+          // The save itself succeeded; the hook reports a failed attach on its own.
+          addFilesToNotebookContext(sessionId, [fabFile]).catch(() => {});
 
-          setWorkBenchFiles(sessionId, newWorkBenchFiles);
-
-          if (currentSession) {
-            const knowledgeIds = newWorkBenchFiles.map(f => f.id);
-            const updatedSession = { ...currentSession, knowledgeIds };
-            setCurrentSession(updatedSession);
-          }
-
-          // Toast is shown by saveToFileAndWorkbench with the renamed filename
+          // Toast is shown by saveContentAsFile with the renamed filename
         } catch (error) {
           console.error('Error saving file:', error);
           toast.error('Failed to save file');
         }
       },
-      [workBenchFiles, setWorkBenchFiles, currentSession, setCurrentSession, sessionId]
+      [addFilesToNotebookContext, sessionId]
     );
 
     // Opens the app-level Send-to-Data-Lake modal (singleton in ProviderBundle) for one reply.
@@ -622,15 +609,7 @@ const MessageContent: React.FC<ContentProps> = memo(
 
     // Publish-and-share: snapshot this reply to a public /p/r URL + social bar.
     const { publishAndShare: publishAndShareReply, modal: shareModal } = usePublishShare();
-    // Active account-switcher org (null in personal context). Enables the dialog's Team option
-    // and org-scoped publishing; the server re-validates membership before trusting it.
-    const selectedAccount = useSelectedAccount(s => s.selectedAccount);
-    const activeOrg = selectedAccount && !selectedAccount.personal ? selectedAccount : null;
-    // Only offer Team for the org the server will accept: checkScopePermission gates org
-    // publishing on user.organizationId, so a multi-org member who selected a different (still
-    // valid) org would be offered Team but 403 on publish. Gate the option on the match so the
-    // UI never invites a rejected action (fails closed either way).
-    const teamOrg = activeOrg && String(activeOrg.id) === String(currentUser?.organizationId) ? activeOrg : null;
+    const teamOrg = useTeamOrg();
     const hasShareableReply = !!(extractedReplies[0] || messageData.reply);
 
     // Correct-and-retry. Deliberately NOT the existing `isRetry` path: that re-runs this same quest

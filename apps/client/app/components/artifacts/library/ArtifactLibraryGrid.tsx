@@ -4,6 +4,7 @@ import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import ExploreOutlinedIcon from '@mui/icons-material/ExploreOutlined';
+import GroupIcon from '@mui/icons-material/Group';
 import type { ArtifactListItem, ArtifactLiveState } from '@bike4mind/common';
 import { RowMenu, RowQuickActions } from './ArtifactRowActions';
 import { RowSourceLine, rowTitleLinkProps } from './ArtifactRowTitle';
@@ -119,6 +120,12 @@ function ArtifactCard({ item, actions }: { item: ArtifactListItem; actions: Arti
             <PreviewBadge live data-testid={`artifact-library-explore-chip-${item.id}`}>
               <ExploreOutlinedIcon sx={{ fontSize: 12 }} />
               In Explore
+            </PreviewBadge>
+          )}
+          {exploreAvailable && live?.listedForTeam && (
+            <PreviewBadge live data-testid={`artifact-library-explore-chip-${item.id}`}>
+              <GroupIcon sx={{ fontSize: 12 }} />
+              In team Explore
             </PreviewBadge>
           )}
         </Box>

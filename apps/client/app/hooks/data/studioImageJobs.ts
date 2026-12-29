@@ -10,7 +10,7 @@ import type { GenerationJobState, ImageJobRequest, PublicImageModel } from '@bik
 import { api } from '@client/app/contexts/ApiContext';
 import { invalidateGenerationCreditBalances } from './generationCreditBalances';
 import { MODEL_CATALOG_QUERY_KEY } from './useModelInfo';
-import { GENERATION_RATE_LIMITED_MESSAGE } from './generationErrors';
+import { describeDailyLimit, GENERATION_RATE_LIMITED_MESSAGE } from './generationErrors';
 import { isTerminalGenerationState, movesLiveStateBackwards } from './generationJobPolling';
 
 const STUDIO_IMAGE_JOBS_URL = '/api/studio/image-jobs';
@@ -128,7 +128,7 @@ const readFailureReasons = (failures: unknown): string[] =>
 export function describeStudioImageJobError(error: unknown): string {
   const fallback = 'Could not start the images. Try again.';
   if (!isAxiosError<CreateErrorBody>(error) || !error.response) return fallback;
-  if (error.response.status === 429) return GENERATION_RATE_LIMITED_MESSAGE;
+  if (error.response.status === 429) return describeDailyLimit(error) ?? GENERATION_RATE_LIMITED_MESSAGE;
   const { error: code, failures } = error.response.data ?? {};
   if (code === 'unsupported_by_model') {
     const reasons = readFailureReasons(failures);

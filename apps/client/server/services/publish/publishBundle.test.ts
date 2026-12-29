@@ -27,6 +27,15 @@ const m = vi.hoisted(() => ({
   audience: vi.fn(),
 }));
 
+const recordListing = vi.hoisted(() => vi.fn());
+vi.mock('@server/services/publish/formerAddress', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/formerAddress')>()),
+  findPostByFormerAddress: async () => null,
+  resolveAddressUse: async () => ({ kind: 'ordinary' }),
+}));
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  recordExploreListingChange: recordListing,
+}));
 vi.mock('@bike4mind/server-utils/sessions/temporarySessionGuard', () => ({
   anyTemporarySession: m.anyTemporarySession,
 }));
@@ -43,6 +52,7 @@ vi.mock('@bike4mind/database', () => ({
     findOne: () => ({
       select: (fields: string) => ({ lean: () => Promise.resolve(m.findOne()).then(doc => projectGated(doc, fields)) }),
     }),
+    updateOne: () => Promise.resolve({ matchedCount: 1 }),
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(m.findOneAndUpdate(...a)),
   },
   liveShareTokens: (...a: unknown[]) => m.liveTokens(...a),
@@ -53,6 +63,7 @@ vi.mock('@bike4mind/database', () => ({
 }));
 const GATED_FIELDS = [
   'ownerId',
+  'ownerOnly',
   'visibility',
   'organizationId',
   'commentPolicy',
@@ -68,6 +79,7 @@ function projectGated(doc: unknown, fields: string): unknown {
 vi.mock('@server/services/publish/organizationPolicy', () => ({
   assertPublicationPublicLink: (...a: unknown[]) => m.policy(...a),
 }));
+vi.mock('@server/services/publish/exploreAccess', () => ({ isExploreOpenTo: async () => true }));
 vi.mock('@server/services/publish/organizationAudience', () => ({ organizationAudience: m.audience }));
 vi.mock('@server/services/publish/checkPublishQuota', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, unknown>;
@@ -212,6 +224,24 @@ describe('createBundleUpload', () => {
     m.findOne.mockReturnValue({ ownerId: 'page-owner' });
     await createBundleUpload({ ...baseUpload, user: { ...user, isAdmin: true }, visibility: 'public', credential });
     expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', credential }));
+  });
+
+  describe('over an owner-only page', () => {
+    beforeEach(() => m.findOne.mockReturnValue({ ownerId: 'owner1', ownerOnly: true }));
+
+    it.each([{ visibility: 'public' as const }, { visibility: 'organization' as const }, { gatedToGroupId: 'g1' }])(
+      'refuses %o before issuing a draft',
+      async over => {
+        const err = await failure(createBundleUpload({ ...baseUpload, ...over }));
+        expect(err?.statusCode).toBe(400);
+        expect(toLegacyPublishErrorResponse(err)?.body).toMatchObject({ code: 'page_owner_only' });
+        expect(m.upload).not.toHaveBeenCalled();
+      }
+    );
+
+    it('accepts a private republish', async () => {
+      expect((await createBundleUpload(baseUpload)).uploadUrls).toHaveLength(1);
+    });
   });
 
   describe('create only', () => {
@@ -360,6 +390,17 @@ describe('finalizeBundle', () => {
     expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
   });
 
+  it('reports a first publish when no page holds the address', async () => {
+    setDraft(manifest());
+    expect((await run()).firstPublish).toBe(true);
+  });
+
+  it('reports an overwrite of an existing page', async () => {
+    setDraft(manifest());
+    m.findOne.mockReturnValue({ publicId: 'p', ownerId: 'owner1', publishedAt: new Date(), size: {} });
+    expect((await run()).firstPublish).toBe(false);
+  });
+
   it.each([
     ['user-bound', { tier: 'user', scopeId: 'owner1' }],
     ['tier-bound', { tier: 'organization', scopeId: 'org1' }],
@@ -440,6 +481,38 @@ describe('finalizeBundle', () => {
     release();
     await done;
     expect(settled).toBe(true);
+  });
+
+  describe('over an owner-only page', () => {
+    beforeEach(() =>
+      m.findOne.mockReturnValue({
+        publicId: 'pub1',
+        ownerId: 'owner1',
+        ownerOnly: true,
+        visibility: 'private',
+        publishedAt: new Date(),
+        size: { totalBytes: 1, fileCount: 1 },
+      })
+    );
+
+    it.each([{ visibility: 'public' }, { visibility: 'organization' }, { gatedToGroupId: 'g1' }])(
+      'refuses a draft with %o and promotes nothing',
+      async over => {
+        setDraft(manifest(over));
+        const err = await failure(run());
+        expect(err?.statusCode).toBe(400);
+        expect(codeOf(err)).toBe('page_owner_only');
+        expect(m.upload).not.toHaveBeenCalled();
+        expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      }
+    );
+
+    it('republishes privately and leaves the marker as it is', async () => {
+      setDraft(manifest());
+      await run();
+      const [, update] = m.findOneAndUpdate.mock.calls[0] as [unknown, { $set: Record<string, unknown> }];
+      expect(update.$set).not.toHaveProperty('ownerOnly');
+    });
   });
 
   describe('a page with live share links', () => {
@@ -1052,12 +1125,49 @@ describe('finalizeBundle', () => {
       m.findOne.mockReturnValue(prev());
       setDraft(manifest({ visibility: 'private' }));
       await run();
-      expect(savedSet()).toMatchObject({ visibility: 'private', listedInExplore: false });
+      expect(savedSet()).toMatchObject({ visibility: 'private', listedInExplore: false, exploreAudience: 'members' });
 
       m.findOneAndUpdate.mockClear();
       setDraft(manifest({ visibility: 'public' }));
       await run();
       expect(savedSet()).not.toHaveProperty('listedInExplore');
+      expect(savedSet()).not.toHaveProperty('exploreAudience');
+    });
+
+    it('lists a Team page for the team on its first publish, and only its owner lists one by moving it there', async () => {
+      const asTeam = manifest({ tier: 'organization', scopeId: 'org1', visibility: 'organization' });
+      const publish = async (previous: unknown, man = asTeam) => {
+        m.findOneAndUpdate.mockClear();
+        m.findOne.mockReturnValue(previous);
+        setDraft(man);
+        await run({ user: { ...user, isAdmin: true } });
+        return savedSet();
+      };
+
+      expect(await publish(null)).toMatchObject({ listedForTeam: true });
+      expect(await publish(prev({ visibility: 'private' }))).toMatchObject({ listedForTeam: true });
+      expect(await publish(prev({ visibility: 'private', ownerId: 'owner2' }))).toMatchObject({ listedForTeam: false });
+      expect(await publish(prev({ visibility: 'organization' }))).not.toHaveProperty('listedForTeam');
+      expect(
+        await publish(prev({ visibility: 'organization' }), manifest({ ...asTeam, visibility: 'public' }))
+      ).toMatchObject({ listedForTeam: false });
+    });
+
+    it('logs a listing change only when a republish takes a listed page out of Explore', async () => {
+      recordListing.mockClear();
+      m.findOne.mockReturnValue(prev({ listedInExplore: true }));
+      setDraft(manifest({ visibility: 'public' }));
+      await run();
+      m.findOne.mockReturnValue(prev());
+      setDraft(manifest({ visibility: 'private' }));
+      await run();
+      expect(recordListing).not.toHaveBeenCalled();
+
+      m.findOne.mockReturnValue(prev({ listedInExplore: true }));
+      await run();
+      expect(recordListing.mock.calls).toEqual([
+        [expect.objectContaining({ change: 'removed', reason: 'not_public' })],
+      ]);
     });
 
     it('maps a ConflictError from the resolver straight through', async () => {

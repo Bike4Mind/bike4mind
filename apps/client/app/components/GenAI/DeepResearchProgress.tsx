@@ -1,5 +1,17 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Box, Card, Chip, CircularProgress, IconButton, Tab, TabList, TabPanel, Tabs, Typography } from '@mui/joy';
+import {
+  Box,
+  Card,
+  Chip,
+  CircularProgress,
+  IconButton,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+  Typography,
+  useTheme,
+} from '@mui/joy';
 import { tabClasses } from '@mui/joy/Tab';
 import type { SvgIconComponent } from '@mui/icons-material';
 import SearchIcon from '@mui/icons-material/Search';
@@ -327,6 +339,8 @@ const DeepResearchProgress: React.FC<DeepResearchProgressProps> = ({
   const [collapsed, setCollapsed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [mountedAt] = useState(() => Date.now());
+  const theme = useTheme();
+  const doneColor = theme.palette.mode === 'dark' ? green[800] : green[950];
   const listRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
 
@@ -410,7 +424,7 @@ const DeepResearchProgress: React.FC<DeepResearchProgressProps> = ({
               borderRadius: '50%',
               // The composer's CountBadge green, so a finished run reads like its other done marks.
               bgcolor: status === 'complete' ? `${green[800]}26` : 'danger.softBg',
-              color: status === 'complete' ? green[800] : 'danger.plainColor',
+              color: status === 'complete' ? doneColor : 'danger.plainColor',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',

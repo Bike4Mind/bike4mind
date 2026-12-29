@@ -309,7 +309,8 @@ const ProjectCard: FC<{ project: IProjectDocument }> = ({ project: initialProjec
           }}
           spacing={0.5}
         >
-          <Box data-testid="project-card-owner" sx={{ color: brand[800] }}>
+          {/* brand[800] is under 4.5:1 on the dark card fill. */}
+          <Box data-testid="project-card-owner" sx={{ color: theme.palette.mode === 'dark' ? brand[500] : brand[800] }}>
             {data && data.name}
           </Box>
           <Box data-testid="project-card-updated" sx={{ fontSize: '12px', color: 'text.tertiary' }}>

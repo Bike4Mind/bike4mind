@@ -164,7 +164,12 @@ describe('UsageEventRepository', () => {
     );
 
     it('persists how a cut-off turn ended, a zero included', async () => {
-      const requestMeta = { stopCause: 'user_stop', endedInPhase: 'thinking', charsShown: 0 } as const;
+      const requestMeta = {
+        stopCause: 'user_stop',
+        endedInPhase: 'thinking',
+        charsShown: 0,
+        estimatedThinkingTokens: 1_200,
+      } as const;
       const doc = await record({ requestMeta });
       const stored = await UsageEvent.findById(doc!.id).lean();
       expect(stored!.requestMeta).toEqual(requestMeta);
@@ -338,26 +343,27 @@ describe('UsageEventRepository', () => {
     const backdate = (requestId: string, createdAt: Date) =>
       UsageEvent.collection.updateOne({ requestId }, { $set: { createdAt } });
 
-    it('sums spend per model, counts written-off credits, and finds the first spend', async () => {
+    it('counts the full cost once and finds the first and last spend across models', async () => {
       await record({ requestId: 'a1', userId: 'u1', model: 'm-big', creditsCharged: 40 });
       await record({ requestId: 'a2', userId: 'u1', model: 'm-big', creditsCharged: 10, writtenOffCredits: 5 });
       await record({ requestId: 'a3', userId: 'u1', model: 'm-small', creditsCharged: 3 });
       await record({ requestId: 'a4', userId: 'u1', model: 'm-small', creditsCharged: 0 });
       await record({ requestId: 'a5', userId: 'u1', model: 'm-old', creditsCharged: 99 });
       await record({ requestId: 'a6', userId: 'other', creditsCharged: 7 });
-      await backdate('a1', new Date('2026-10-05T00:00:00Z'));
-      await backdate('a2', new Date('2026-10-03T00:00:00Z'));
-      await backdate('a3', new Date('2026-10-04T00:00:00Z'));
+      await backdate('a1', new Date('2026-10-04T00:00:00Z'));
+      await backdate('a2', since);
+      await backdate('a3', new Date('2026-10-05T00:00:00Z'));
       await backdate('a4', new Date('2026-10-02T00:00:00Z'));
       await backdate('a5', new Date('2026-09-30T00:00:00Z'));
 
       const profiles = await usageEventRepository.spendProfileByUsers(['u1', 'nobody'], since);
 
       expect(Object.keys(profiles)).toEqual(['u1']);
-      expect(profiles.u1.firstSpendAt).toEqual(new Date('2026-10-03T00:00:00Z'));
-      expect(profiles.u1.totalCredits).toBe(58);
+      expect(profiles.u1.firstSpendAt).toEqual(since);
+      expect(profiles.u1.lastSpendAt).toEqual(new Date('2026-10-05T00:00:00Z'));
+      expect(profiles.u1.totalCredits).toBe(53);
       expect(profiles.u1.byModel).toEqual([
-        { model: 'm-big', credits: 55, events: 2 },
+        { model: 'm-big', credits: 50, events: 2 },
         { model: 'm-small', credits: 3, events: 1 },
       ]);
     });
@@ -370,12 +376,41 @@ describe('UsageEventRepository', () => {
       expect(profiles.u1.byModel.map(m => m.model)).toEqual(['m3', 'm2']);
     });
 
+    it('returns all model buckets when requested, merging legacy empty models and bounding the window', async () => {
+      const until = new Date('2026-10-07T00:00:00Z');
+      await record({ requestId: 'unrecorded', userId: 'u1', creditsCharged: 1.5 });
+      await record({ requestId: 'empty', userId: 'u1', creditsCharged: 0.25 });
+      await UsageEvent.collection.updateOne({ requestId: 'unrecorded' }, { $unset: { model: '' } });
+      await UsageEvent.collection.updateOne({ requestId: 'empty' }, { $set: { model: '' } });
+      await backdate('unrecorded', since);
+      await backdate('empty', since);
+      await record({ requestId: 'at-boundary', userId: 'u1', model: 'm-edge', creditsCharged: 2 });
+      await backdate('at-boundary', until);
+      await record({ requestId: 'future', userId: 'u1', model: 'm-future', creditsCharged: 100 });
+      await backdate('future', new Date(until.getTime() + 1));
+
+      const capped = await usageEventRepository.spendProfileByUsers(['u1'], since, 1, until);
+      const full = await usageEventRepository.spendProfileByUsers(['u1'], since, 'all', until);
+
+      expect(full.u1).toEqual({
+        firstSpendAt: since,
+        lastSpendAt: until,
+        totalCredits: 3.75,
+        byModel: [
+          { model: 'm-edge', credits: 2, events: 1 },
+          { model: null, credits: 1.75, events: 2 },
+        ],
+      });
+      expect(capped.u1).toEqual({ ...full.u1, byModel: full.u1.byModel.slice(0, 1) });
+    });
+
     it('keeps the same top models when equally funded aggregate rows arrive in a different order', async () => {
       const rows = ['m6', 'm2', 'm4', 'm1', 'm5', 'm3'].map(model => ({
         _id: { userId: 'u1', model },
         credits: 10,
         events: 1,
         firstAt: since,
+        lastAt: since,
       }));
       const query = UsageEvent.aggregate<(typeof rows)[number]>([]);
       const execute = vi
@@ -397,6 +432,60 @@ describe('UsageEventRepository', () => {
 
     it('reads nothing for an empty id list', async () => {
       expect(await usageEventRepository.spendProfileByUsers([], since)).toEqual({});
+    });
+  });
+
+  describe('creditsChargedInWindows', () => {
+    const backdate = (requestId: string, createdAt: Date) =>
+      UsageEvent.collection.updateOne({ requestId }, { $set: { createdAt } });
+
+    it('sums the own usage of an account across overlapping windows, whoever paid, within both time bounds', async () => {
+      const first = new Date('2026-10-01T00:00:00Z');
+      const second = new Date('2026-10-04T00:00:00Z');
+      const until = new Date('2026-10-07T00:00:00Z');
+      const personal = { userId: 'u1', ownerId: 'u1' };
+      await record({ ...personal, requestId: 'early', creditsCharged: 10, writtenOffCredits: 5 });
+      await record({ ...personal, requestId: 'boundary', creditsCharged: 40 });
+      await record({ ...personal, requestId: 'before', creditsCharged: 99 });
+      await record({ ...personal, requestId: 'after', creditsCharged: 99 });
+      await record({ ...personal, requestId: 'at-end', creditsCharged: 99 });
+      const organization = { ownerId: 'org-1', ownerType: CreditHolderType.Organization };
+      await record({ userId: 'u1', ...organization, requestId: 'org', creditsCharged: 12 });
+      await record({ userId: 'member', ...organization, requestId: 'org-member', creditsCharged: 99 });
+      await record({ ...personal, requestId: 'other-owner', ownerId: 'other', creditsCharged: 3 });
+      await record({ ...personal, requestId: 'other-actor', userId: 'other', creditsCharged: 99 });
+      await record({ requestId: 'write-off', userId: 'u2', ownerId: 'u2', creditsCharged: 7, writtenOffCredits: 7 });
+      await backdate('early', first);
+      await backdate('boundary', second);
+      await backdate('before', new Date('2026-09-30T00:00:00Z'));
+      await backdate('after', new Date('2026-10-08T00:00:00Z'));
+      await backdate('at-end', until);
+      for (const requestId of ['org', 'org-member', 'other-owner', 'other-actor', 'write-off']) {
+        await backdate(requestId, new Date('2026-10-05T00:00:00Z'));
+      }
+
+      const charged = await usageEventRepository.creditsChargedInWindows(
+        [
+          { key: 'late', userId: 'u1', since: second },
+          { key: 'early', userId: 'u1', since: first },
+          { key: 'same-start', userId: 'u1', since: second },
+          { key: 'written-off', userId: 'u2', since: first },
+          { key: 'quiet', userId: 'u3', since: first },
+          { key: 'empty', userId: 'u1', since: until },
+        ],
+        until
+      );
+
+      // 'org' and 'other-owner' are u1's own usage; 'org-member' and 'other-actor' are someone else's.
+      expect(charged).toEqual({
+        early: { credits: 60, organizationCredits: 12 },
+        late: { credits: 55, organizationCredits: 12 },
+        'same-start': { credits: 55, organizationCredits: 12 },
+      });
+    });
+
+    it('reads nothing for no windows', async () => {
+      expect(await usageEventRepository.creditsChargedInWindows([])).toEqual({});
     });
   });
 
@@ -604,6 +693,16 @@ describe('UsageEventRepository', () => {
         creditsCharged: 15,
         writtenOffCredits: 2,
       });
+      // A turn cut off in a later call: its estimated thinking is not tokenizer drift.
+      await record({
+        settledBasis: 'provider',
+        inputTokens: 100,
+        outputTokens: 1_240,
+        providerInputTokens: 100,
+        providerOutputTokens: 40,
+        creditsCharged: 0,
+        requestMeta: { estimatedThinkingTokens: 1_200 },
+      });
       // Provider reported input but not output (e.g. a stream that dropped before
       // completion): settledBasis stays 'local' since hasProviderUsage requires both.
       // The literal 0 is a partial report, not a real comparison point, so this row
@@ -622,10 +721,10 @@ describe('UsageEventRepository', () => {
       expect(rows).toHaveLength(2);
       const provider = rows.find(r => r.settledBasis === 'provider');
       expect(provider).toMatchObject({
-        requests: 2,
+        requests: 3,
         creditsCharged: 90,
         writtenOffCredits: 5,
-        deltaSampleSize: 2,
+        deltaSampleSize: 3,
       });
       // provider counts vs local estimate: (950-1000)+(820-800) = -30, (480-500)+(410-400) = -10
       expect(provider!.inputTokenDelta).toBe(-30);

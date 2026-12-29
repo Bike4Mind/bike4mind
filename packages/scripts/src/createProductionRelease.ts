@@ -179,7 +179,11 @@ async function main(): Promise<void> {
     console.log(`   Title: ${changelog.title}\n`);
 
     if (process.env.GITHUB_OUTPUT) {
-      appendFileSync(process.env.GITHUB_OUTPUT, `ai_changelog=${changelog.aiFallback ? 'fallback' : 'ok'}\n`);
+      appendFileSync(
+        process.env.GITHUB_OUTPUT,
+        `ai_changelog=${changelog.aiFallbackReason !== null ? 'fallback' : 'ok'}\n`
+      );
+      appendFileSync(process.env.GITHUB_OUTPUT, `ai_changelog_reason=${changelog.aiFallbackReason ?? ''}\n`);
     }
 
     // Step 4: Create GitHub Release

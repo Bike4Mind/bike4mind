@@ -8,6 +8,7 @@ import { getThemeConfig } from '@client/app/utils/themes';
 
 const h = vi.hoisted(() => ({
   get: vi.fn(),
+  getOrgArtifacts: async (_url: string): Promise<{ data: unknown }> => ({ data: null }),
   delete: vi.fn(),
   put: vi.fn(),
   publishAndShare: vi.fn(),
@@ -17,8 +18,24 @@ const h = vi.hoisted(() => ({
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
   useExploreEnabled: () => ({ ready: true, enabled: true, available: true }),
 }));
-vi.mock('@/app/contexts/ApiContext', () => ({ api: { get: h.get, delete: h.delete, put: h.put } }));
-vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: h.get, delete: h.delete, put: h.put } }));
+vi.mock('@/app/contexts/ApiContext', () => ({
+  api: {
+    // The library also asks which organizations it can share with; that answer stays out of h.get's queue.
+    get: (url: string, ...rest: unknown[]) =>
+      url.startsWith('/api/org-artifacts') ? h.getOrgArtifacts(url) : h.get(url, ...rest),
+    delete: h.delete,
+    put: h.put,
+  },
+}));
+vi.mock('@client/app/contexts/ApiContext', () => ({
+  api: {
+    // The library also asks which organizations it can share with; that answer stays out of h.get's queue.
+    get: (url: string, ...rest: unknown[]) =>
+      url.startsWith('/api/org-artifacts') ? h.getOrgArtifacts(url) : h.get(url, ...rest),
+    delete: h.delete,
+    put: h.put,
+  },
+}));
 vi.mock('@tanstack/react-router', async () => {
   const ReactModule = await import('react');
   return {

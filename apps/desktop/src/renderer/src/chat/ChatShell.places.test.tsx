@@ -747,6 +747,8 @@ describe('the Town place', () => {
           summary(`n${index}`, `Newer ${index}`, 'chat', 10)
         );
         listed = [...newer, summary('old', 'Oldest chat', 'chat', 1)];
+        // Tall enough for the sidebar to draw the whole page, since nothing scrolls it here.
+        vi.stubGlobal('innerHeight', 30 * SESSION_PAGE_SIZE);
         await start('chat');
         const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="chat-session-item"]')];
         await act(async () => rows.find(row => row.textContent?.includes('Oldest chat'))!.click());

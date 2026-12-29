@@ -200,7 +200,7 @@ Check the nodes first: MongoDB 8.0 recommends transparent huge pages enabled (th
 
 Take a new backup afterwards.
 
-**Rolling back** means restoring the step 2 backup into a fresh release installed with `images.mongo` set to the 7.0 image, using the restore steps in [Backup and restore](#backup-and-restore). Data written since that backup is lost; keep the old PVCs until the restored release checks out. `restore` refuses a backup from a newer MongoDB major than the target (`--allow-newer-backup` overrides it, unsupported); a 7.0 backup restores into 8.0 normally, and a backup from before version tracking is assumed to be 7.0 and restores with a warning.
+**Rolling back** means restoring the step 2 backup into a fresh release installed with `images.mongo` set to the 7.0 image, using the restore steps in [Backup and restore](#backup-and-restore). Data written since that backup is lost; keep the old PVCs until the restored release checks out. `restore` refuses a backup from a newer MongoDB major than the target (`--allow-newer-backup` overrides it, unsupported). It also refuses a backup from an older major when the target's `featureCompatibilityVersion` differs too, so a 7.0 backup restores into an 8.0 target only while that target is still at `featureCompatibilityVersion` 7.0; `--allow-version-mismatch` overrides this, unsupported. A backup from before version tracking is treated as 7.0 and follows the same rule.
 
 ## Backup and restore
 

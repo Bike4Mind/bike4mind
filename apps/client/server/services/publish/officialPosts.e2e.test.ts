@@ -326,9 +326,9 @@ describe('serving an official post', () => {
 
     const author = { _id: new Types.ObjectId(AUTHOR) };
     await User.collection.updateOne(author, { $set: { 'moderation.status': 'suspended' } });
-    expect(await loadOfficialByline(post)).toEqual({ organizationName: 'Acme' });
+    expect(await loadOfficialByline(post)).toEqual({ organizationName: 'Acme', feedPath: '/o/acme' });
     await User.collection.deleteOne(author);
-    expect(await loadOfficialByline(post)).toEqual({ organizationName: 'Acme' });
+    expect(await loadOfficialByline(post)).toEqual({ organizationName: 'Acme', feedPath: '/o/acme' });
   });
 
   it('never credits a login handle or an email address', async () => {

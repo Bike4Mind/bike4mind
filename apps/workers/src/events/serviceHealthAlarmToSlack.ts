@@ -13,7 +13,7 @@
  * The two are deliberately complementary: the event fires within seconds but only
  * when ECS actually attempts a start, while the alarm catches a service sitting at
  * zero tasks for any reason at all. Alarm ALARM transitions get the full explanation and an OK
- * that follows an ALARM a short resolved line; INSUFFICIENT_DATA, and an OK that follows it,
+ * that follows a page-level ALARM a short resolved line; any other OK, and INSUFFICIENT_DATA,
  * are skipped.
  */
 

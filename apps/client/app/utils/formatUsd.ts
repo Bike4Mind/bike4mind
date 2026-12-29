@@ -20,3 +20,7 @@ export const formatCredits = (n: number): string => {
   if (n < 1) return '<1';
   return Math.round(n).toLocaleString();
 };
+
+/** An already formatted credit amount with its unit: "1 credit", "<1 credit", "1,200 credits". */
+export const withCreditUnit = (amount: string): string =>
+  `${amount} ${amount === '1' || amount === '<1' ? 'credit' : 'credits'}`;

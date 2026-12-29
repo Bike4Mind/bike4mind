@@ -15,13 +15,14 @@ import {
 } from '@bike4mind/common';
 import { createSpeechJob, inlineMinStepMs } from '@bike4mind/services/audioJobs';
 import { getCreateSpeechJobDeps, readAudioJobOutput } from '@bike4mind/server-utils/generationJobs/audioJobWiring';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveAudioBillingOrgId } from '@server/billing/resolveAudioBillingOrgId';
 import { resolvePaidCallRun } from '@server/completionRuns/paidCallRun';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import {
   awaitInlineAudioJob,
   createAudioJobKeepingAudioOnFullQuota,
-  dailyLimitError,
   GENERATION_JOB_ID_HEADER,
   failureLogLevelOf,
   isQuotaExhaustedFailure,
@@ -105,7 +106,7 @@ const handler = nextRouteForContract(synthesizeSpeechContract).post(async (req, 
           preferredVoice: user.preferredVoice,
           ...(paidRun && { run: paidRun.attribution }),
         },
-        getCreateSpeechJobDeps()
+        getCreateSpeechJobDeps(undefined, requestOrigin(req))
       ),
     shouldPersistGeneratedAudio({ userId: user.id, preview })
   );

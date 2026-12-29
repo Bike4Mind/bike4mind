@@ -44,11 +44,8 @@ const handler = adminApi({
 
     const settings = await getSettingsMap(
       { adminSettings: adminSettingsRepository },
-      { names: ['voiceV2Enabled', 'elevenLabsServerApiKey'] }
+      { names: ['elevenLabsServerApiKey'] }
     );
-    if (!getSettingsValue('voiceV2Enabled', settings)) {
-      throw new BadRequestError('Voice v2 must be enabled before creating voice agents.');
-    }
     const apiKey = getSettingsValue('elevenLabsServerApiKey', settings);
     if (!apiKey) {
       throw new BadRequestError('ElevenLabs server API key must be configured before creating voice agents.');

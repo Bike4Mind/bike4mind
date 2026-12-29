@@ -341,6 +341,7 @@ const HOT_ROUTES: Array<[string, string[], FirstUseAllowance[]?]> = [
   ['apps/client/pages/api/analytics/log-event.ts', []],
   ['apps/client/pages/api/analytics/visit.ts', []],
   ['apps/client/pages/api/analytics/page.ts', []],
+  ['apps/client/pages/api/analytics/desktop-download.ts', []],
   ['apps/client/pages/api/v1/sessions/index.ts', []],
   ['apps/client/pages/api/sessions/[id]/agents.ts', []],
   ['apps/client/pages/api/sessions/[id]/files.ts', []],

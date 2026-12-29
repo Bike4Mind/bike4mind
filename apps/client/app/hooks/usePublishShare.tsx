@@ -1,6 +1,13 @@
 import React, { useCallback, useRef, useState } from 'react';
-import type { CommentPolicy, PublishResult, PublishVisibility } from '@bike4mind/common';
-import type { ArtifactPublishOpts } from '@client/app/utils/publishApi';
+import type {
+  CommentPolicy,
+  ExploreAudience,
+  PublishedAs,
+  PublishResult,
+  PublishScopeTier,
+  PublishVisibility,
+} from '@bike4mind/common';
+import type { ArtifactPublishOpts, LivePublication } from '@client/app/utils/publishApi';
 import type { ResolveOfficialPost } from '@client/app/hooks/useOfficialPostLookup';
 import { PublishShareModal } from '@client/app/components/common/PublishShareModal';
 
@@ -13,14 +20,22 @@ export interface ExistingPublication {
   /** Current exposure of the prior publication, carried into an "update" so the default
    *  one-click re-publish can't silently widen visibility or re-enable comments. */
   visibility: PublishVisibility;
+  tier?: PublishScopeTier;
   commentPolicy?: CommentPolicy;
   /** Whether the prior publication opted into search-engine listing. Seeds the dialog's
    *  switch, so it must stay in the list endpoint's $project to be non-null in practice. */
   discoverable?: boolean;
   /** Seeds the "Show in Explore" switch. */
   listedInExplore?: boolean;
+  /** The same switch on a page published to a team. */
+  listedForTeam?: boolean;
+  /** Who the listing is shown to; absent means signed-in people only. */
+  exploreAudience?: ExploreAudience;
   /** Only the owner can turn the Explore listing on. */
   ownerId?: string;
+  /** Set when the page became an official post of the organization in `scopeId`. */
+  publishedAs?: PublishedAs | null;
+  scopeId?: string;
 }
 
 interface ShareState {
@@ -34,7 +49,7 @@ interface ShareState {
   markdown?: string;
   defaultVisibility: PublishVisibility;
   resolveExisting?: () => Promise<ExistingPublication | null>;
-  resolvePublished?: () => Promise<PublishResult | null>;
+  resolvePublished?: () => Promise<LivePublication | null>;
   resolveOfficialPost?: ResolveOfficialPost;
   orgOption?: { label: string; hint: string };
   incompleteWarning?: string;
@@ -64,7 +79,7 @@ interface PublishAndShareOpts {
    * Optional lookup for a source with at most one publication (a chat reply). When it finds one,
    * the dialog opens onto that live page so visibility changes act on it.
    */
-  resolvePublished?: () => Promise<PublishResult | null>;
+  resolvePublished?: () => Promise<LivePublication | null>;
   /** Finds the organization's existing post of the same source, so publishing as it again keeps its settings. */
   resolveOfficialPost?: ResolveOfficialPost;
   /**

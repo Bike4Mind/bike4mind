@@ -24,7 +24,7 @@ import {
 } from './productionLayout';
 import type { ProductionRead } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
-import { aspectOf, localAudio, localClip, localStep, localTake, runsHere, takesHere } from './productionLocal';
+import { aspectsOf, localAudio, localClip, localStep, localTake, runsHere, takesHere } from './productionLocal';
 import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
 
 /**
@@ -58,6 +58,8 @@ export interface ProductionToolContext {
   waitMs?: number;
   /** ms between calls while an action answers pending. */
   pollMs?: number;
+  /** The director saved a brief with its shots, so they belong to it and the next Direct run must not replace them. */
+  briefSaved?(summary: string): Promise<void>;
   /** Set when some step of this production runs on this computer; those steps skip runAction and the card. */
   local?: LocalProductionContext;
 }
@@ -341,6 +343,8 @@ async function storyboard(input: Record<string, unknown>, production: Production
     },
     'Saving the storyboard'
   );
+  const storyboardBrief = brief?.slice(0, limits.briefSummaryMaxLength) ?? current.brief.summary ?? '';
+  await production.briefSaved?.(storyboardBrief);
   forgetProductionCalls(compositionId);
   const linesChanged = resolved.flatMap(({ shot, source }) =>
     source?.voiceLine && source.voiceLine !== shot.voiceLine
@@ -561,7 +565,7 @@ async function planShots(input: Record<string, unknown>, production: ProductionT
   if (selected.length === 0) throw new ProductionToolError('the production has no shots; storyboard it first.');
   const authored = new Set<string>();
   for (const shot of production.local?.scenes ? selected : []) {
-    if (await production.local?.scenes?.has(shot, aspectOf(composition))) authored.add(shot.id);
+    if (await production.local?.scenes?.has(shot, aspectsOf(composition))) authored.add(shot.id);
   }
   return {
     composition,
@@ -580,7 +584,7 @@ const needsTakes = (shot: StudioShot, plan: Pick<ShotPlan, 'retake'>) =>
 // Credits animation runs on the server, which cannot read a take kept on this computer.
 const LOCAL_TAKE_ON_CREDITS =
   'clip not started: the chosen take is only on this computer, so it cannot be animated with credits. ' +
-  'Set Animated clips to Generate locally, or make the take with credits.';
+  'Use Direct with Local tools selected, or make the take with credits.';
 
 // A local retake can fail and leave the shot's current take in place, so only a take already known to be local
 // is left out of the credit count.
@@ -783,9 +787,14 @@ export const productionGenerateShotTool: ToolDefinition = {
               clipStepKey,
               context.signal,
               async () => {
-                fallback = await localClip(local, fresh, shot, context.signal, standIns.has(shot.id), template =>
-                  note(shot.id, { template })
-                );
+                fallback = await localClip(local, fresh, shot, context.signal, standIns.has(shot.id), {
+                  template: template => note(shot.id, { template }),
+                  missing: problem => note(shot.id, { problem }),
+                  ratio: (ratio, position, count) => {
+                    const of = count > 1 ? ` (${position} of ${count})` : '';
+                    context.report?.progress(`Animating ${shot.id} in ${ratio}${of}...`);
+                  },
+                });
               },
               message => note(shot.id, { problem: `clip failed: ${message}` })
             );

@@ -982,7 +982,7 @@ export interface paths {
     put?: never;
     /**
      * Install an artifact as an app
-     * @description Installs one version of an HTML or React artifact as an app for the caller and builds its bundle. The install pins `artifact_version`; later versions never replace it without a new consent. `grants` lists the capabilities the user approved, and each must be one the bundle's manifest requests, and every request left out is recorded as declined. An install belongs to the caller's organization when the artifact does, and is personal otherwise. Building the bundle happens inside this call: a version that cannot be built is a `422`, and a build that fails for a server-side reason is a `500`. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     * @description Installs one version of an HTML or React artifact as an app for the caller and builds its bundle. The install pins `artifact_version`; later versions never replace it without a new consent. `name` and `icon` (a single emoji) override the artifact title and the default initial. `grants` lists the capabilities the user approved, and each must be one the bundle's manifest requests, and every request left out is recorded as declined. An install belongs to the caller's organization when the artifact does, and is personal otherwise. Building the bundle happens inside this call: a version that cannot be built is a `422`, and a build that fails for a server-side reason is a `500`. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
      */
     post: operations['installApp'];
     delete?: never;
@@ -1023,6 +1023,26 @@ export interface paths {
      * @description Returns the immutable bundle the install pins: its descriptor (manifest, per-file hashes) and short-lived download URLs for its files. The URLs serve bytes as attachments, not pages; verify each file against its hash and serve it with its descriptor content type. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
      */
     get: operations['getInstalledAppBundle'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/installed-apps/availability': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Check whether an artifact can be installed
+     * @description Answers whether the installed apps setting lets the caller install this artifact, for the scope the install would belong to (the artifact's organization for a member, otherwise the platform). An artifact the caller cannot read answers `false`. It does not check the artifact type or existing installs, so an install can still be refused. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     */
+    get: operations['getInstalledAppAvailability'];
     put?: never;
     post?: never;
     delete?: never;
@@ -4522,7 +4542,7 @@ export interface components {
       frozenScope?: 'user' | 'organization' | 'api_key';
       /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
       frozenAt?: string;
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
     };
     sendChatMessageResponse422: {
@@ -4927,6 +4947,11 @@ export interface components {
     updateSessionRequest: {
       name?: string;
       knowledgeIds?: string[];
+      /**
+       * @description How knowledgeIds is applied. Omit it to replace the whole list. `add` attaches the listed ids and `remove` detaches them, each leaving every other attached file alone, so overlapping requests cannot undo one another. Ignored when knowledgeIds is absent.
+       * @enum {string}
+       */
+      knowledgeIdsMode?: 'add' | 'remove';
       artifactIds?: string[];
       tags?: {
         name: string;
@@ -5388,7 +5413,7 @@ export interface components {
       frozenScope?: 'user' | 'organization' | 'api_key';
       /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
       frozenAt?: string;
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
     };
     createCompletionResponse404: {
@@ -5408,6 +5433,24 @@ export interface components {
         | 'free_quest_limit_reached'
         | 'run_budget_exhausted'
         | 'admin_ai_budget_exhausted';
+      /** @description Sent only to a signed-in Bike4Mind Desktop session: the low-cost model that can serve this request instead. Never sent for an API key. */
+      model_switch?: {
+        from: string;
+        to: string;
+        /** @enum {string} */
+        reason: 'daily_limit' | 'out_of_credits';
+      };
+    };
+    createCompletionResponse429: {
+      error: string;
+      request_id?: string;
+      /** @description Sent only to a signed-in Bike4Mind Desktop session: the low-cost model that can serve this request instead. Never sent for an API key. */
+      model_switch?: {
+        from: string;
+        to: string;
+        /** @enum {string} */
+        reason: 'daily_limit' | 'out_of_credits';
+      };
     };
     createCompletionResponse503: {
       error: string;
@@ -5741,6 +5784,13 @@ export interface components {
           type: 'turn';
           quest_id: string;
           session_id: string;
+          /** @description Set only for a signed-in web composer that asked for it. A request made with an API key always runs on the model it names. */
+          model_switch?: {
+            from: string;
+            to: string;
+            /** @enum {string} */
+            reason: 'daily_limit' | 'out_of_credits';
+          };
           refusal?: {
             message?: string;
             /** @enum {string} */
@@ -5882,7 +5932,7 @@ export interface components {
       frozenScope?: 'user' | 'organization' | 'api_key';
       /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
       frozenAt?: string;
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
     };
     createSessionTurnResponse404: {
@@ -6583,7 +6633,7 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
       /**
        * @description With `errorCode: spend_frozen`: whether the account, its organization or the API key is paused.
@@ -6825,7 +6875,7 @@ export interface components {
       frozenScope?: 'user' | 'organization' | 'api_key';
       /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
       frozenAt?: string;
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
     };
     generateMusicResponse413: {
@@ -6994,7 +7044,7 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
       /**
        * @description With `errorCode: spend_frozen`: whether the account, its organization or the API key is paused.
@@ -7161,7 +7211,8 @@ export interface components {
      *       "limits": {
      *         "max_upload_size_mb": 30,
      *         "credits_enforced": true,
-     *         "low_credits_threshold": 1000
+     *         "low_credits_threshold": 1000,
+     *         "continues_without_credits": false
      *       },
      *       "models": {
      *         "default_id": "claude-sonnet-5",
@@ -7236,6 +7287,7 @@ export interface components {
         max_upload_size_mb: number;
         credits_enforced: boolean;
         low_credits_threshold: number;
+        continues_without_credits: boolean;
       };
       models: {
         default_id: string;
@@ -9186,6 +9238,7 @@ export interface components {
       bundle_hash: string;
       name: string;
       description?: string;
+      icon?: string;
       grants: {
         capability:
           | {
@@ -9401,6 +9454,8 @@ export interface components {
             }[];
           }
       )[];
+      name?: string;
+      icon?: string;
     };
     listInstalledAppsResponse200: {
       data: {
@@ -9412,6 +9467,7 @@ export interface components {
         bundle_hash: string;
         name: string;
         description?: string;
+        icon?: string;
         grants: {
           capability:
             | {
@@ -9583,6 +9639,7 @@ export interface components {
       bundle_hash: string;
       name: string;
       description?: string;
+      icon?: string;
       grants: {
         capability:
           | {
@@ -9809,6 +9866,9 @@ export interface components {
       }[];
       /** Format: date-time */
       expires_at: string;
+    };
+    getInstalledAppAvailabilityResponse200: {
+      available: boolean;
     };
     registerRemoteHostResponse403: {
       error: string;
@@ -10309,7 +10369,7 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
     };
     /**
@@ -10544,7 +10604,7 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
     };
     /**
@@ -10788,7 +10848,7 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
     };
     createImageJobResponse404: {
@@ -13360,6 +13420,37 @@ export interface components {
         updated_at: string | null;
       };
     };
+    createDataLakeResearchConfigResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'model_requires_subscription' | 'spend_frozen';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `errorCode: spend_frozen`: whether the account, its organization or the API key is paused.
+       * @enum {string}
+       */
+      frozenScope?: 'user' | 'organization' | 'api_key';
+      /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
+      frozenAt?: string;
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
+      reason?: string;
+    };
     /**
      * @example {
      *       "name": "Weekly regulatory watch",
@@ -13593,6 +13684,37 @@ export interface components {
         created_at: string | null;
         updated_at: string | null;
       };
+    };
+    updateDataLakeResearchConfigResponse403: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'account_suspended' | 'model_requires_subscription' | 'spend_frozen';
+      suspension?: {
+        /**
+         * @description Which Terms of Service rule the account was suspended under. New categories may be added.
+         * @enum {string}
+         */
+        reason_category:
+          'multiple_accounts' | 'automated_misuse' | 'payment_fraud' | 'prohibited_content' | 'terms_violation';
+        /** @description The policy page for this category. Absent on self-hosted deployments. */
+        terms_url?: string;
+        /** @description Where to appeal the suspension. Absent on self-hosted deployments. */
+        appeal_url?: string;
+      };
+      /** @description API key scopes this route accepts. Holding any one of them satisfies it. */
+      required_scopes?: string[];
+      /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
+      also_required_scopes?: string[];
+      /**
+       * @description With `errorCode: spend_frozen`: whether the account, its organization or the API key is paused.
+       * @enum {string}
+       */
+      frozenScope?: 'user' | 'organization' | 'api_key';
+      /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
+      frozenAt?: string;
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
+      reason?: string;
     };
     /**
      * @example {
@@ -13836,7 +13958,7 @@ export interface components {
       error: string;
       request_id?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'spend_frozen';
+      errorCode?: 'account_suspended' | 'model_requires_subscription' | 'spend_frozen';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -13860,6 +13982,8 @@ export interface components {
       frozenScope?: 'user' | 'organization' | 'api_key';
       /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
       frozenAt?: string;
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
+      reason?: string;
     };
     startDataLakeResearchRunResponse422: {
       error: string;
@@ -14746,7 +14870,7 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
       /**
        * @description With `errorCode: spend_frozen`: whether the account, its organization or the API key is paused.
@@ -15277,7 +15401,7 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
       /**
        * @description With `errorCode: spend_frozen`: whether the account, its organization or the API key is paused.
@@ -16002,7 +16126,7 @@ export interface components {
       frozenScope?: 'user' | 'organization' | 'api_key';
       /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
       frozenAt?: string;
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
     };
     createVoiceSessionResponse422: {
@@ -18524,7 +18648,7 @@ export interface components {
       frozenScope?: 'user' | 'organization' | 'api_key';
       /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
       frozenAt?: string;
-      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted. */
       reason?: string;
     };
     generateAgentAvatarResponse422: {
@@ -24946,7 +25070,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorResponse'];
+          'application/json': components['schemas']['createCompletionResponse429'];
         };
       };
       /** @description Internal error before the stream opened. */
@@ -31432,6 +31556,98 @@ export interface operations {
       };
     };
   };
+  getInstalledAppAvailability: {
+    parameters: {
+      query: {
+        artifact_id: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Whether Install should be offered. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['getInstalledAppAvailabilityResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `artifact_id` is missing or invalid. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
   registerRemoteHost: {
     parameters: {
       query?: never;
@@ -32697,6 +32913,35 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
+      /** @description Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 17 Feb 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/image-jobs>; rel="successor-version"` on this endpoint. */
+          Link?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
     };
   };
   editImage: {
@@ -32902,6 +33147,35 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint. */
+          Deprecation?: string;
+          /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 17 Feb 2027 00:00:00 GMT` on this endpoint. */
+          Sunset?: string;
+          /** @description RFC 8288: the replacement endpoint (`rel="successor-version"`). Always `</api/v1/image-jobs>; rel="successor-version"` on this endpoint. */
+          Link?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
         };
       };
     };
@@ -33236,7 +33510,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. */
+      /** @description Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -41294,7 +41568,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `datalake:write`, the caller can read this lake but may not manage it, or Data Lakes are disabled on this deployment. */
+      /** @description The API key lacks `datalake:write`, the caller can read this lake but may not manage it, or Data Lakes are disabled on this deployment. Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: "api_key_requires_subscription"` only a paid plan helps. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -41314,7 +41588,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['createDataLakeResearchConfigResponse403'];
         };
       };
       /** @description No lake with that id is visible to the caller. A lake that exists but is not yours to read is reported as 404 too, so lake ids cannot be probed through this endpoint. */
@@ -41847,7 +42121,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `datalake:write`, the caller can read this lake but may not manage it, or Data Lakes are disabled on this deployment. */
+      /** @description The API key lacks `datalake:write`, the caller can read this lake but may not manage it, or Data Lakes are disabled on this deployment. Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: "api_key_requires_subscription"` only a paid plan helps. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -41867,7 +42141,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ScopeForbiddenResponse'];
+          'application/json': components['schemas']['updateDataLakeResearchConfigResponse403'];
         };
       };
       /** @description No lake with that id is visible to the caller. A lake that exists but is not yours to read is reported as 404 too, so lake ids cannot be probed through this endpoint. The same 404 answers a config that does not exist in this lake. */
@@ -42430,7 +42704,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `datalake:write`, the caller can read this lake but may not manage it, or Data Lakes are disabled on this deployment. The same status also answers a run refused because the lake owner's account cannot run research. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      /** @description The API key lacks `datalake:write`, the caller can read this lake but may not manage it, or Data Lakes are disabled on this deployment. The same status also answers a run refused because the lake owner's account cannot run research. Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: "api_key_requires_subscription"` only a paid plan helps. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -44201,7 +44475,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. */
+      /** @description Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -45056,7 +45330,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. */
+      /** @description Per-user rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`, with a `Retry-After` header until the next UTC midnight). The allowance is checked once per request: one that starts within it runs in full. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -49526,7 +49800,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The artifact already has a page (use republish or unpublish it first), `slug` is used by another of your pages, or a concurrent request published this artifact first. */
+      /** @description The artifact already has a page (use republish or unpublish it first), `slug` is used by another of your pages or reserved by an official post, or a concurrent request published this artifact first. A page converted into an official post still counts as the page of its artifact; changing it needs the right to publish for that organization. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -49739,6 +50013,29 @@ export interface operations {
           'X-Request-ID'?: string;
           /** @description The methods this path serves. GET implies HEAD. */
           Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The page changed while it was being taken down. Retry. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
           [name: string]: unknown;
         };
         content: {
@@ -50983,6 +51280,29 @@ export interface operations {
           'X-Request-ID'?: string;
           /** @description The methods this path serves. GET implies HEAD. */
           Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The page changed while it was being deleted. Retry. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
           [name: string]: unknown;
         };
         content: {

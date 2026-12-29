@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QueryClient } from '@tanstack/react-query';
+import i18n from 'i18next';
 
 const mockPost = vi.fn();
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: (...a: unknown[]) => mockPost(...a) } }));
@@ -112,6 +113,17 @@ describe('sendChatImageGeneration', () => {
     mockPost.mockRejectedValue(error);
     await expect(sendChatImageGeneration(baseArgs())).rejects.toBe(error);
     expect(toast.error).toHaveBeenCalledWith('Invalid request: Bad size');
+  });
+
+  it('toasts the daily limit rather than a short wait', async () => {
+    vi.spyOn(i18n, 't').mockReturnValueOnce('daily limit text');
+    const error = Object.assign(new Error('Request failed'), {
+      isAxiosError: true,
+      response: { status: 429, data: { error: 'limit', errorCode: 'daily_free_limit_reached' } },
+    });
+    mockPost.mockRejectedValue(error);
+    await expect(sendChatImageGeneration(baseArgs())).rejects.toBe(error);
+    expect(toast.error).toHaveBeenCalledWith('daily limit text');
   });
 });
 

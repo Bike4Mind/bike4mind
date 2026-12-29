@@ -2,6 +2,7 @@ import type { PublishScopeTier, PublishSourceKind, PublishVisibility } from '@bi
 import { Types, type QueryFilter } from 'mongoose';
 import { User } from '../auth/UserModel';
 import { Annotation } from './AnnotationModel';
+import { UNLISTED_FROM_EXPLORE } from './exploreListedFilter';
 import {
   PERSONAL_PUBLICATION_FILTER,
   PublishedArtifact,
@@ -24,6 +25,8 @@ export interface PurgedPublishedArtifact {
 /** An org-tier artifact handed to `ownerId`, its last publisher, instead of being removed. */
 export interface TransferredPublishedArtifact extends PurgedPublishedArtifact {
   ownerId: string;
+  /** The handover took it out of Explore. */
+  wasListedInExplore: boolean;
 }
 
 export interface PurgeOwnerPublishedArtifactsResult {
@@ -64,10 +67,11 @@ export async function findTransferableOrgArtifacts(ownerId: string): Promise<Tra
     ...PERSONAL_PUBLICATION_FILTER,
     tier: 'organization',
     deletedAt: null,
+    ownerOnly: { $ne: true },
     lastPublishedBy: { $nin: [null, ownerId] },
   })
-    .select('publicId tier scopeId slug visibility source.kind lastPublishedBy')
-    .lean<(PurgedPublishedArtifact & { lastPublishedBy: string })[]>();
+    .select('publicId tier scopeId slug visibility source.kind lastPublishedBy listedInExplore')
+    .lean<(PurgedPublishedArtifact & { lastPublishedBy: string; listedInExplore?: boolean })[]>();
   if (candidates.length === 0) return [];
 
   const publisherIds = [...new Set(candidates.map(a => a.lastPublishedBy))].filter(id => OBJECT_ID_HEX.test(id));
@@ -80,7 +84,7 @@ export async function findTransferableOrgArtifacts(ownerId: string): Promise<Tra
   const orgOf = new Map(publishers.map(u => [String(u._id), u.organizationId ? String(u.organizationId) : null]));
   return candidates
     .filter(a => orgOf.get(a.lastPublishedBy) === String(a.scopeId))
-    .map(({ publicId, tier, scopeId, slug, visibility, source, lastPublishedBy }) => ({
+    .map(({ publicId, tier, scopeId, slug, visibility, source, lastPublishedBy, listedInExplore }) => ({
       publicId,
       tier,
       scopeId,
@@ -88,6 +92,7 @@ export async function findTransferableOrgArtifacts(ownerId: string): Promise<Tra
       visibility,
       source: { kind: source.kind },
       ownerId: lastPublishedBy,
+      wasListedInExplore: !!listedInExplore,
     }));
 }
 
@@ -117,9 +122,9 @@ export async function purgeOwnerPublishedArtifacts(
   const transferred = await findTransferableOrgArtifacts(ownerId);
   for (const artifact of transferred) {
     await PublishedArtifact.updateOne(
-      { publicId: artifact.publicId, ownerId, deletedAt: null },
+      { publicId: artifact.publicId, ownerId, deletedAt: null, ownerOnly: { $ne: true } },
       // The new owner has not agreed to be shown in Explore.
-      { $set: { ownerId: artifact.ownerId, listedInExplore: false } }
+      { $set: { ownerId: artifact.ownerId, ...UNLISTED_FROM_EXPLORE } }
     );
   }
 

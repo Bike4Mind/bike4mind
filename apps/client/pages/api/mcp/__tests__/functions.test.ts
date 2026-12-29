@@ -5,6 +5,11 @@
  * runtime are stubbed; the registry, the dispatcher, and the input and output checks run for real.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({
+  recordFeatureUsed: vi.fn(),
+  recordRequestFeatureUsed: vi.fn(),
+}));
 import { createMocks } from 'node-mocks-http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -919,5 +924,24 @@ describe('statelessness', () => {
     expect((await first.listTools()).tools.map(t => t.name)).toEqual(['beam_midspan_deflection']);
     await first.close();
     await second.close();
+  });
+});
+
+describe('function_run feature use', () => {
+  it('records a successful tool call as the mcp client', async () => {
+    const client = await connect();
+    await client.callTool({ name: 'beam_midspan_deflection', arguments: { load: 2, span: 4 } });
+    expect(recordFeatureUsed).toHaveBeenCalledExactlyOnceWith(
+      { feature: 'function_run', userId: 'u1', client: 'mcp' },
+      expect.anything()
+    );
+    await client.close();
+  });
+
+  it('records nothing for a tool call that does not run', async () => {
+    const client = await connect();
+    await client.callTool({ name: 'beam_midspan_deflection', arguments: { load: 2, span: 'four' } });
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
+    await client.close();
   });
 });

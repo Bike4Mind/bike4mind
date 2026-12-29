@@ -1,14 +1,12 @@
 import { CloudWatchClient, PutMetricDataCommand } from '@aws-sdk/client-cloudwatch';
 import { adminSettingsRepository, connectDB, signupGrantBudgetRepository, User, UserApiKey } from '@bike4mind/database';
 import { userService } from '@bike4mind/services';
-import type { IUserApiKeyMetadata } from '@bike4mind/common';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import type { PipelineStage } from 'mongoose';
 import type { ScheduledEvent } from 'aws-lambda';
 import { Resource } from 'sst';
+import { HOUR_MS, newAccountKeyStages } from './newAccountKeyStages';
 
-const HOUR_MS = 60 * 60 * 1000;
-const OAUTH_EXCHANGE_SOURCE = 'oauth-exchange' satisfies IUserApiKeyMetadata['createdFrom'];
 const GRANT_POOLS = ['signup', 'trickle'] as const;
 
 export type GrantPoolUsage = { pool: (typeof GRANT_POOLS)[number]; spent: number; budget: number; missing: boolean };
@@ -23,39 +21,7 @@ export function accountCreationWindow(time: string) {
 export function accountCreationQueries(since: Date, until: Date) {
   // Test personas are synthetic but anyone holding the mint key can create them, so they still count.
   const externalAccount = { $or: [{ isSynthetic: { $ne: true } }, { isPersona: true }], isSystem: { $ne: true } };
-  const newAccountKeys = [
-    {
-      $match: {
-        createdAt: { $gte: since, $lt: until },
-        // Each AI-token exchange revokes the previous key and mints a short-lived one, so a single federated-app
-        // session would count several times an hour. Same pool split as UserApiKeyRepository's exchange filters.
-        'metadata.createdFrom': { $ne: OAUTH_EXCHANGE_SOURCE },
-      },
-    },
-    { $addFields: { ownerId: { $convert: { input: '$userId', to: 'objectId', onError: null, onNull: null } } } },
-    {
-      $lookup: {
-        from: User.collection.name,
-        localField: 'ownerId',
-        foreignField: '_id',
-        as: 'owner',
-      },
-    },
-    { $unwind: '$owner' },
-    {
-      $match: {
-        $or: [{ 'owner.isSynthetic': { $ne: true } }, { 'owner.isPersona': true }],
-        'owner.isSystem': { $ne: true },
-        'owner.createdAt': { $type: 'date' },
-        $expr: {
-          $and: [
-            { $gte: ['$createdAt', '$owner.createdAt'] },
-            { $lt: [{ $subtract: ['$createdAt', '$owner.createdAt'] }, 24 * HOUR_MS] },
-          ],
-        },
-      },
-    },
-  ] satisfies PipelineStage[];
+  const newAccountKeys = newAccountKeyStages(since, until);
   return {
     signups: { ...externalAccount, createdAt: { $gte: since, $lt: until } },
     // Point-in-time snapshot of accounts in debt, not a window count. Banned and suspended accounts stay counted.

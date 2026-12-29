@@ -7,6 +7,9 @@
  * Same harness shape as projectContent.scopes.integration.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const recordUse = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: recordUse }));
 import { EventEmitter } from 'events';
 import type { NextFunction } from 'express';
 import { createMocks } from 'node-mocks-http';
@@ -529,5 +532,20 @@ describe('project permissions through the real mutation and service gates', () =
     expect((await calls.updatePrompt({ enabled: false }))._getStatusCode()).toBe(404);
     expect(mockFindUpdateAccessById).toHaveBeenCalledWith(expect.objectContaining({ id: ME }), PROJECT_ID);
     expect(mockUpdateProject).not.toHaveBeenCalled();
+  });
+});
+
+describe('/api/v1/projects/{id}/invites - feature use', () => {
+  beforeEach(() => withScopes([ApiKeyScope.WRITE_PROJECTS]));
+
+  it('records project_shared once the invite exists', async () => {
+    await calls.createInvite();
+    expect(recordUse).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'project_shared');
+  });
+
+  it('records nothing when the invite fails', async () => {
+    mockCreateInvite.mockRejectedValue(new NotFoundError('Project not found'));
+    expect((await calls.createInvite())._getStatusCode()).toBe(404);
+    expect(recordUse).not.toHaveBeenCalled();
   });
 });

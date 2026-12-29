@@ -2,6 +2,7 @@ import { ApiKeyScope, describeRequestedIntegration, type IntegrationDemandRespon
 import { integrationRequestRepository } from '@bike4mind/database';
 import { adminApi } from '@server/middlewares/adminApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
+import { configuredOAuthPresetIds } from '@bike4mind/server-utils/mcpConnections/oauth/presetClients';
 
 /**
  * GET /api/admin/integrations/demand - roadmap requests per integration, most requested first,
@@ -25,11 +26,14 @@ const handler = adminApi({
 })
   .use(rateLimit({ limit: INTEGRATION_DEMAND_RATE_LIMIT, windowMs: ONE_MINUTE_MS, bucket: 'admin-integration-demand' }))
   .get(async (req, res) => {
-    const rows = await integrationRequestRepository.demandSummary();
+    const [rows, configuredPresets] = await Promise.all([
+      integrationRequestRepository.demandSummary(),
+      configuredOAuthPresetIds(),
+    ]);
     const body: IntegrationDemandResponse = {
       integrations: rows.map(row => ({
         integrationId: row.integrationId,
-        ...describeRequestedIntegration(row.integrationId),
+        ...describeRequestedIntegration(row.integrationId, configuredPresets),
         total: row.total,
         organizations: row.organizations,
         firstRequestedAt: row.firstRequestedAt.toISOString(),

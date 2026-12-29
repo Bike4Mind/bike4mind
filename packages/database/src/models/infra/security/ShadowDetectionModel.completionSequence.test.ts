@@ -136,6 +136,7 @@ describe('completion sequence persistence', () => {
         detector: 'completionSequence',
         policyVersion: 1,
         recorded: 3,
+        unreviewed: 1,
         noAction: 0,
         confirmedAbuse: 2,
         legitimateHuman: 0,

@@ -582,3 +582,35 @@ describe('createRenderJobs', () => {
     );
   });
 });
+
+describe('createRenderJobs and the free-tier daily cap', () => {
+  const refusal = { message: 'Daily free-tier credit limit reached. Try again tomorrow.', retryAfterSeconds: 3_600 };
+  const input = { user, getEntitlements: paid, compositionId: COMPOSITION_ID, outputIds: ALL_OUTPUT_IDS };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(holdCredits).mockImplementation(async params => fakeHold(params));
+  });
+
+  it('refuses a capped user with a 429, holding nothing and creating no job', async () => {
+    const checkDailySpendCap = vi.fn(async () => refusal);
+    const { deps, repository } = setup({ checkDailySpendCap });
+    expect(await createRenderJobs(input, deps)).toEqual({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      ...refusal,
+    });
+    expect(checkDailySpendCap).toHaveBeenCalledWith({ userId: 'u1', billingOrganizationId: null });
+    expect(holdCredits).not.toHaveBeenCalled();
+    expect(repository.jobs.size).toBe(0);
+  });
+
+  it('checks once for every output of an export', async () => {
+    const checkDailySpendCap = vi.fn(async () => undefined);
+    const { deps } = setup({ checkDailySpendCap });
+    const result = await createRenderJobs({ ...input, user: { id: 'u1', organizationId: 'org1' } }, deps);
+    expect(result.ok && result.jobs).toHaveLength(ALL_OUTPUT_IDS.length);
+    expect(checkDailySpendCap).toHaveBeenCalledExactlyOnceWith({ userId: 'u1', billingOrganizationId: 'org1' });
+  });
+});

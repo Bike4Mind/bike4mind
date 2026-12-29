@@ -37,7 +37,10 @@ export const toStudioImageJob = (job: ImageJob) => ({
   createdAt: job.createdAt,
 });
 
-export const imageJobRefusalBody = (refusal: Extract<CreateImageJobsResult, { ok: false }>) => ({
+/** The daily cap is not here: the routes throw it (dailyLimitError), so it carries Retry-After. */
+export const imageJobRefusalBody = (
+  refusal: Exclude<Extract<CreateImageJobsResult, { ok: false }>, { code: 'daily_limit_reached' }>
+) => ({
   error: refusal.code,
   message: refusal.message,
   ...(refusal.code === 'unsupported_by_model' && { failures: refusal.failures }),

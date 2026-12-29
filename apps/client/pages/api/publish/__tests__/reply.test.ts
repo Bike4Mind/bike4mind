@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   outboundActionGate: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   assertOutboundActionAllowed: async () => undefined,
@@ -45,7 +47,8 @@ vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
     findOne: (filter: unknown) => {
       dbMocks.publishedFindOne(filter);
-      return { sort: () => ({ lean: dbMocks.publishedFindOneLean }) };
+      // `select` is the lookup for a page converted into an official post.
+      return { sort: () => ({ lean: dbMocks.publishedFindOneLean, select: () => ({ lean: async () => null }) }) };
     },
     findOneAndUpdate: dbMocks.findOneAndUpdate,
   },
@@ -127,13 +130,31 @@ describe('POST /api/publish/reply - ownership', () => {
     dbMocks.questLean.mockResolvedValue({ _id: 'msg1', reply: 'Hello world' });
     dbMocks.sessionLean.mockResolvedValue({ _id: 'sess1', userId: OWNER });
     dbMocks.publishedFindOneLean.mockResolvedValue(null);
-    dbMocks.findOneAndUpdate.mockResolvedValue({ publicId: 'abc123', slug: 'r-abc123' });
+    dbMocks.findOneAndUpdate.mockImplementation(
+      async (_filter: unknown, update: { $set: Record<string, unknown> }) => ({
+        ...update.$set,
+        publicId: 'abc123',
+        slug: 'r-abc123',
+      })
+    );
   });
 
   it('lets a non-admin publish their OWN reply (session owner)', async () => {
     const res = await run(makeReq({ id: OWNER, isAdmin: false }));
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ publicId: 'abc123', url: '/p/r/abc123' });
+  });
+
+  it('records a first publish but not a re-publish or a refusal', async () => {
+    dbMocks.findOneAndUpdate.mockResolvedValueOnce({ publicId: 'abc123', createdAt: new Date(0) });
+    await run(makeReq({}));
+    dbMocks.sessionLean.mockResolvedValueOnce({ _id: 'sess1', userId: 'someone-else' });
+    await run(makeReq({}));
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
+
+    dbMocks.findOneAndUpdate.mockImplementationOnce(async () => ({ publicId: 'abc123', createdAt: new Date() }));
+    await run(makeReq({}));
+    expect(recordRequestFeatureUsed).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'artifact_published');
   });
 
   it('returns 403 when a non-admin is not the session owner', async () => {
@@ -332,7 +353,7 @@ describe('POST /api/publish/reply - re-publish updates the owner record in place
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ publicId: 'live123', url: '/p/r/live123', visibility: 'private' });
     const [filter, update] = upsertCall();
-    expect(filter).toEqual({ _id: 'row1', ownerId: OWNER, deletedAt: null });
+    expect(filter).toEqual({ _id: 'row1', ownerId: OWNER, deletedAt: null, publishedAs: null });
     expect(update.$set).toMatchObject({ publicId: 'live123', visibility: 'private', tier: 'user', scopeId: OWNER });
   });
 

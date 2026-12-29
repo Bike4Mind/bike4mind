@@ -149,7 +149,7 @@ import { withEnteredSpecs } from '../models/enteredHardware';
 import { machineView } from '../models/fit';
 import { LOCAL_SERVER_ID } from '@shared/modelServers';
 import { MODEL_SETTINGS_FILE_NAME } from '@shared/modelSettings';
-import { sessionScopeFor, sessionScopeKey, sessionScopeKeyForChat } from './sessionScope';
+import { assertScopeKey, sessionScopeFor, sessionScopeKey, sessionScopeKeyForChat } from './sessionScope';
 import { readWorkspaceChanges } from './project/workspaceChanges';
 import { registerApprovalLogExportIpc } from './permissions/approvalLogExportIpc';
 import { formatApprovalSummary, readApprovalLog, summarizeApprovals } from './permissions/approvalSummary';
@@ -167,6 +167,8 @@ import { XcodeSimulatorDriver } from './simulator/XcodeSimulatorDriver';
 import { registerPullRequests } from '../pr';
 import type { PrMonitor } from '../pr/PrMonitor';
 import { appWindows, focusedAppWindow } from '../windows';
+import { createExportRenderer } from './productions/localExport/exportWindow';
+import { LocalExports } from './productions/localExport/LocalExports';
 import { registerClaudeImport, registerWebParts } from '../claudeImport';
 import { fetchSignedBytes } from '../claudeImport/webParts';
 import type { ClaudeImportService } from '../claudeImport/ClaudeImportService';
@@ -426,6 +428,18 @@ export function registerChat(
   const localContext = new LocalContextPreference(join(userData, 'local-context.json'));
   const spawnLocation = new SpawnLocationPreference(join(userData, SPAWN_LOCATION_FILE_NAME));
   const directModes = new DirectModeStore(join(userData, 'direct-step-modes.json'), line => logger.warn(line));
+  // Context file IDs and storyboard briefs refer to a production on one account and server.
+  const directDrafts = new Map<string, DirectModeStore>();
+  const directDraftFor = (scope: string) => {
+    const existing = directDrafts.get(scope);
+    if (existing) return existing;
+    const drafts = new DirectModeStore(
+      join(userData, 'production-direct', assertScopeKey(scope), 'drafts.json'),
+      line => logger.warn(line)
+    );
+    directDrafts.set(scope, drafts);
+    return drafts;
+  };
   const localSizing = localContextSizing({
     setting: () => localContext.read(),
     pinnedProjectors: () => hooks.pinnedProjectors?.() ?? new Map(),
@@ -669,7 +683,11 @@ export function registerChat(
       media,
       bob: hooks.bob,
       videoJobs,
-      directModes,
+      directModes: {
+        read: id => directModes.read(id),
+        readVoice: id => directModes.readVoice(id),
+        rememberBrief: (scope, id, brief) => directDraftFor(scope).writeDirectedBrief(id, brief),
+      },
       productionMedia,
       sidebarSections,
       mcp,
@@ -771,39 +789,81 @@ export function registerChat(
     warn: message => logger.warn(message),
     auth,
     reveal: path => shell.showItemInFolder(path),
+    localExports: new LocalExports({
+      store: productionMedia,
+      currentScope: accountScopeKey,
+      render: createExportRenderer({ warn: message => logger.warn(message) }),
+      onChanged: event => send(IPC_CHANNELS.productionsLocalExportChanged, event),
+      warn: message => logger.warn(message),
+    }),
+    pickExportPath: async (sender, fileName) => {
+      const options = {
+        title: 'Save a copy of the export',
+        defaultPath: join(app.getPath('downloads'), fileName),
+        filters: [{ name: 'MP4 video', extensions: ['mp4'] }],
+      };
+      const window = BrowserWindow.fromWebContents(sender);
+      const picked = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));
+      return picked.canceled || !picked.filePath ? null : picked.filePath;
+    },
   });
-  const directClient = () => {
+  registerDirect(ipcMain, () => {
     const api = auth.getSessionBoundApiClient();
-    if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
-    return new ProductionsClient(api);
-  };
-  registerDirect(ipcMain, {
-    getProduction: async id => directClient().get(id),
-    listSessions: () => store.list(),
-    createDirectedSession: (productionId, title) => service.createDirectedSession(productionId, title),
-    saveSteps: async (id, directorSteps) =>
-      directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
-    readModes: id => directModes.read(id),
-    saveModes: (id, modes) => directModes.write(id, modes),
-    readVoice: id => directModes.readVoice(id),
-    saveVoice: (id, voice) => directModes.writeVoice(id, voice),
-    probeLocal: () => probeLocalSteps(),
-    warn: line => logger.warn(line),
-    saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),
-    pricing: () =>
-      readDirectPricing(
-        {
-          imageModels: () => models.listImageModels(),
-          videoModels: () => models.listVideoModels(),
-          musicModels: async () => {
-            const api = auth.getApiClient();
-            return api ? new MediaApiClient(api).listMusicModels() : [];
-          },
-          directorModel: () => service.directorModel(),
+    const scope = accountScopeKey();
+    const drafts = scope ? directDraftFor(scope) : undefined;
+    const assertCurrent = () => {
+      if (!api || !scope) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
+      if (api !== auth.getSessionBoundApiClient() || scope !== accountScopeKey()) {
+        throw new ProductionsError('signed-out', 'The selected account or server changed. Reopen the production.');
+      }
+    };
+    const directClient = () => {
+      assertCurrent();
+      if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
+      return new ProductionsClient(api);
+    };
+    return {
+      assertCurrent,
+      getProduction: async id => directClient().get(id),
+      listSessions: () => store.list(),
+      createDirectedSession: (productionId, title) => service.createDirectedSession(productionId, title, assertCurrent),
+      saveSteps: async (id, directorSteps) =>
+        directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
+      readModes: id => directModes.read(id),
+      saveModes: (id, modes) => {
+        assertCurrent();
+        return directModes.write(id, modes);
+      },
+      readVoice: id => directModes.readVoice(id),
+      saveVoice: (id, voice) => directModes.writeVoice(id, voice),
+      probeLocal: () => probeLocalSteps(),
+      warn: line => logger.warn(line),
+      saveBrief: async (id, brief) => directClient().updateContent(id, { brief }, 'Saving the brief'),
+      ...(drafts && {
+        readFiles: (id: string) => drafts.readFiles(id),
+        saveFiles: (id: string, files: Parameters<DirectModeStore['writeFiles']>[1]) => {
+          assertCurrent();
+          return drafts.writeFiles(id, files);
         },
-        line => logger.warn(line)
-      ),
-    localImageBackend: () => localImageBackendLabel(),
+        readDirectedBrief: (id: string) => drafts.readDirectedBrief(id),
+        saveDirectedBrief: (id: string, brief: string) => {
+          assertCurrent();
+          return drafts.writeDirectedBrief(id, brief);
+        },
+      }),
+      saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),
+      pricing: () =>
+        readDirectPricing(
+          {
+            imageModels: () => models.listImageModels(),
+            videoModels: () => models.listVideoModels(),
+            musicModels: async () => (api ? new MediaApiClient(api).listMusicModels() : []),
+            directorModel: () => service.directorModel(),
+          },
+          line => logger.warn(line)
+        ),
+      localImageBackend: () => localImageBackendLabel(),
+    };
   });
   localImageEndpoint.useFile(join(userData, 'local-image-endpoint.json'));
   registerLocalImageEndpointIpc(ipcMain, localImageEndpoint);
@@ -846,6 +906,7 @@ export function registerChat(
       models.forgetLocal();
     },
     fit: () => local.contextFit(),
+    broadcast: setting => send(IPC_CHANNELS.chatLocalContextChanged, setting),
   });
   registerSpawnLocationIpc(ipcMain, {
     preference: spawnLocation,

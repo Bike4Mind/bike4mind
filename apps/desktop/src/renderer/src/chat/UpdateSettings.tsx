@@ -5,8 +5,9 @@ import LinearProgress from '@mui/joy/LinearProgress';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { describeBusy, type UpdateBusyReport } from '@shared/update';
+import { useEffect } from 'react';
 import { CopyMessageButton } from './CopyMessageButton';
-import { UpdateCheckStatus, useCheckRun } from './UpdateCheckStatus';
+import { takeUpdateCheckRequest, UpdateCheckStatus, useCheckRun, useUpdateCheckRequest } from './UpdateCheckStatus';
 import type { AppUpdateController } from './useAppUpdate';
 import { WhatsNewSection } from './WhatsNewSection';
 
@@ -23,9 +24,37 @@ import { WhatsNewSection } from './WhatsNewSection';
  * the user did not ask about a feed they cannot reach (see updateAttention).
  */
 export function UpdateSettings({ controller }: { controller: AppUpdateController }) {
-  const { state, blockedBy, check, download, install, dismissBlock } = controller;
+  const { state, initialization, blockedBy, check, download, install, dismissBlock } = controller;
   const { run, start } = useCheckRun(state, check);
   const scanning = run.phase === 'scanning';
+  const checkRequested = useUpdateCheckRequest(request => request.pending);
+  // Main skips a check once an update is downloading or staged.
+  const canCheck = state.status !== 'unsupported' && state.status !== 'ready' && !blockedBy;
+  const downloading = state.status === 'downloading';
+
+  useEffect(() => {
+    if (initialization?.status === 'loading' || !checkRequested || !takeUpdateCheckRequest()) return;
+    if (initialization?.status === 'failed') {
+      initialization.retry();
+      return;
+    }
+    if (canCheck && !downloading) start();
+  }, [initialization, checkRequested, canCheck, downloading, start]);
+
+  if (initialization) {
+    return (
+      <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
+        <Typography level="body-sm" data-testid="update-body" role="status">
+          {initialization.status === 'loading' ? 'Loading update status...' : "Couldn't load update status."}
+        </Typography>
+        {initialization.status === 'failed' && (
+          <Button size="sm" variant="outlined" onClick={initialization.retry} data-testid="update-retry-status-btn">
+            Reload update status
+          </Button>
+        )}
+      </Stack>
+    );
+  }
 
   const body = (() => {
     switch (state.status) {
@@ -59,9 +88,6 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
     }
   })();
 
-  // A staged download is past anything a check can change (main skips the check outright), so
-  // the button would be a no-op that looks broken; restarting is the only next step there.
-  const canCheck = state.status !== 'unsupported' && state.status !== 'ready' && !blockedBy;
   const releaseUrl = state.releaseUrl;
 
   return (
@@ -101,7 +127,7 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
             size="sm"
             variant="outlined"
             color="neutral"
-            disabled={scanning || state.status === 'downloading'}
+            disabled={scanning || downloading}
             onClick={start}
             data-testid="update-check-btn"
           >
@@ -110,7 +136,7 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
         )}
 
         {state.status === 'available' && (
-          <Button size="sm" variant="solid" onClick={download} data-testid="update-download-btn">
+          <Button size="sm" variant="solid" disabled={scanning} onClick={download} data-testid="update-download-btn">
             Download and update
           </Button>
         )}

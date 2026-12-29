@@ -2,7 +2,7 @@
 title: Analytics
 description: Track active users, stickiness, real versus suspected signups, AI usage and the heaviest accounts over time in the Bike4Mind admin panel
 sidebar_position: 6
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-28
 tags: [admin, analytics]
 ---
 
@@ -27,19 +27,19 @@ All days are UTC days. By default, counts exclude internal accounts: admin accou
 
 The toolbar is kept in the page URL (`range`, `start`, `end`, `compare`, `signups`, `accounts`), so a copied link opens the same view.
 
-**Accounts** chooses whose activity the active-user tiles and the Active users section count. **Internal only** counts just the internal accounts the default view leaves out, and **All** counts everyone. A user whose account changed between internal and external during a week or month is counted once in **All**'s weekly and monthly numbers. Signups, the Usage cards and the Top organizations and users tables always exclude internal accounts, whichever option is selected.
+**Accounts** chooses whose activity the active-user tiles, the Active users section and the Explore section count. **Internal only** counts just the internal accounts the default view leaves out, and **All** counts everyone. A user whose account changed between internal and external during a week or month is counted once in **All**'s weekly and monthly numbers. Signups, the Usage cards and the Top organizations and users tables always exclude internal accounts, whichever option is selected.
 
 **Last updated** shows when the newest nightly rollup for the range (and, with **Compare** on, the previous period) was computed, or "No rollup yet". When the range reaches yesterday or today, a **Stale** chip appears if that rollup is more than 30 hours old or there is none.
 
 ## Key numbers
 
-| Tile                   | What it shows                                                                                                                                                                                                                                   |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Active users (MAU)** | Users active in the 28 days ending on the last complete day of the range that has a rollup                                                                                                                                                       |
-| **Daily active (avg)** | The average number of users active per day                                                                                                                                                                                                      |
-| **Stickiness (DAU / MAU)** | Average daily active users as a share of MAU                                                                                                                                                                                                |
-| **New signups (real)** or **New signups (all)** | Signups in the range, per the Signups toggle, with the number of suspected signups underneath                                                                                                                          |
-| **Activation rate**    | The share of judged signups that came back, per the [activation funnel](#activation-funnel), with a points comparison against the previous period. Shows a dash when the range is longer than 93 days or every signup in it is too new to judge |
+| Tile                                            | What it shows                                                                                                                                                                                                                                   |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Active users (MAU)**                          | Users active in the 28 days ending on the last complete day of the range that has a rollup                                                                                                                                                      |
+| **Daily active (avg)**                          | The average number of users active per day                                                                                                                                                                                                      |
+| **Stickiness (DAU / MAU)**                      | Average daily active users as a share of MAU                                                                                                                                                                                                    |
+| **New signups (real)** or **New signups (all)** | Signups in the range, per the Signups toggle, with the number of suspected signups underneath                                                                                                                                                   |
+| **Activation rate**                             | The share of judged signups that came back, per the [activation funnel](#activation-funnel), with a points comparison against the previous period. Shows a dash when the range is longer than 93 days or every signup in it is too new to judge |
 
 A user is active on a day when they make at least one successful AI request that UTC day from the web app, the CLI, Desktop, an MCP host or an agent run. Third-party API requests (source `api`) and internal system traffic do not make a user active, so a user active only through a third-party API integration is not counted in daily, weekly or monthly active users.
 
@@ -97,6 +97,34 @@ Suspected signups and suspended (banned) users are left out of both tables, and 
 An organization's numbers add up only the usage its members billed to it. A member's personal usage, or usage in another organization on the same day, is not counted toward it. Days rolled up before per-organization usage was recorded still credit a member's whole day to their most-used organization until those days are rolled up again with the `backfill:analytics-rollup` script of `@bike4mind/scripts`, run with `--execute --force`. Re-running also fills the per-organization active-day flags on older rows.
 
 Both tables cover the complete days that have a nightly rollup. A day still waiting for its rollup is left out, and the line under each table says how many. The **Usage** cards say the same in their captions.
+
+## Explore
+
+How people use the Explore gallery, signed in and signed out. The chart covers signed-in people and shows, per ISO week (Monday, UTC), how many people opened someone else's page from Explore. The current week is lighter and dashed because it is still filling up. The same person can count in several weeks, so the bars do not add up to the number in the table.
+
+The **Signed in** table covers the complete days of the range:
+
+| Measure                               | What it counts                                                                                                           |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| People who visited Explore            | Different people who opened the gallery                                                                                  |
+| People who opened someone else's page | Different people who opened a page they do not own from Explore                                                          |
+| Came back the next week               | Of the people who visited in a week, the share who visited again the week after. Needs two full weeks in the range       |
+| Pages added to Explore                | Different pages whose owner listed them                                                                                  |
+| Pages removed from Explore            | Different pages whose owner took them out or unpublished them                                                            |
+| New pages opened within 7 days        | Of the pages added at least 7 days ago, the share someone other than the owner opened from Explore in their first 7 days |
+| Searches with no results              | Share of searches in Explore that found nothing                                                                          |
+
+Opening your own page is not counted, and search text is never stored. **Pages removed** counts only the owner's own choice: a page that leaves Explore because an admin took it down, or because its notebook, message, file or account was deleted, is not counted. When the range or its comparison reaches back before recording started, a line gives the start date, and earlier days show "-" rather than zero.
+
+The **Signed out** table counts visitors without an account, once you open Explore to them with the **Open Explore to signed-out visitors** setting:
+
+| Measure        | What it counts                                                                           |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| Visits         | Times someone loaded Explore. Moving between its tabs in the same page load is one visit |
+| Page opens     | Times someone opened a page from Explore                                                 |
+| Sign up clicks | Times someone clicked **Sign up** in Explore. It does not say whether they finished it   |
+
+These are visits, not people: one visitor who comes back twice counts twice. The totals hold only the UTC day, the measure and the count: no IP address, browser, cookie, page or search text. The **Accounts** filter therefore does not apply to this table. A separate rate limit counter holds the IP address and expires after a minute. Requests from known crawlers are left out. The table has its own start date, because signed-out counting began later. While Explore is open to signed-in people only, one line replaces the table, unless the range already has totals.
 
 ## Acquisition & conversion
 

@@ -47,6 +47,7 @@ import { moderateImageOrThrow } from '../../../imageModerationGate';
 import { PRICEABLE_IMAGE_SIZES } from '../../../imageCostCalculator/OpenAIImageCostCalculator';
 import { resolveImageArgs } from './resolveImageArgs';
 import { recordGeneratedImages } from '../../../recordGeneratedImages';
+import { reportFeatureUsed } from '../../../reportFeatureUsed';
 import { IMAGE_JOB_BATCH_MAX } from '../../../../imageJobs/types';
 import {
   buildGenerateJobRequest,
@@ -182,6 +183,7 @@ async function updateQuestAndReturnMarkdown(
 
   // Update the quest's images array AND return markdown for compatibility
   await context.statusUpdate({ images: storedImageUrls });
+  if (storedImageUrls.length > 0) reportFeatureUsed(context, 'image_generation');
   await recordGeneratedImages(context.db.sessions, context.sessionId, storedImageUrls.length, context.logger);
   const instructions = 'Successfully generated images';
   return instructions;

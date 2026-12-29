@@ -34,6 +34,7 @@ import {
 } from '@server/services/publish/agentRunConfirmation';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { assertFilesReadScope } from '@bike4mind/server-utils/files/fileScopes';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 
 const handler = nextRouteForContract(startAgentExecutionContract, {
   rateLimit: rateLimit({
@@ -91,6 +92,7 @@ const handler = nextRouteForContract(startAgentExecutionContract, {
         body,
         model,
         outboundTools: mcpPolicy.needsApproval,
+        client: requestOrigin(req).client,
         logger: req.logger,
       });
     }
@@ -101,7 +103,7 @@ const handler = nextRouteForContract(startAgentExecutionContract, {
   // own org. Both rules live in `startAgentExecution` - one gate, shared with the
   // WebSocket transport, rather than a second one here that would disagree with it.
   const result = await startAgentExecution(
-    agentRunStartInput(req.user.id, body, model, req.apiKeyInfo, mcpPolicy),
+    { ...agentRunStartInput(req.user.id, body, model, req.apiKeyInfo, mcpPolicy), ...requestOrigin(req) },
     req.logger
   );
   assertAgentRunStarted(result);

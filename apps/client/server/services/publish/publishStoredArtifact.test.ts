@@ -17,7 +17,8 @@ const m = vi.hoisted(() => ({
   invalidatePublishCdn: vi.fn(),
   enqueuePublishThumbnail: vi.fn(),
   deletePublishThumbnails: vi.fn(),
-  softDelete: vi.fn(),
+  softDelete: vi.fn().mockResolvedValue(undefined),
+  recordListing: vi.fn(),
   buildReactArtifactBundle: vi.fn(),
   createConfirmation: vi.fn(),
   organizationAudience: vi.fn(),
@@ -31,6 +32,11 @@ const query = (value: unknown) => ({
     Promise.resolve(value).then(resolve, reject),
 });
 
+vi.mock('@server/services/publish/formerAddress', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/formerAddress')>()),
+  findPostByFormerAddress: async () => null,
+  resolveAddressUse: async () => ({ kind: 'ordinary' }),
+}));
 vi.mock('@bike4mind/database', () => ({
   liveShareTokens: (page: { shareTokens?: unknown[] }) => page.shareTokens ?? [],
   mcpConfirmationRepository: { create: (...a: unknown[]) => m.createConfirmation(...a) },
@@ -52,6 +58,9 @@ vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({
 vi.mock('@bike4mind/server-utils/services/publish/invalidatePublishCdn', () => ({
   invalidatePublishCdn: (...a: unknown[]) => m.invalidatePublishCdn(...a),
   toCacheTarget: (doc: unknown) => doc,
+}));
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  recordExploreListingChange: (...a: unknown[]) => m.recordListing(...a),
 }));
 vi.mock('./organizationPolicy', () => ({
   assertPublicationPublicLink: (...a: unknown[]) => m.assertPublicationPublicLink(...a),
@@ -82,6 +91,8 @@ const artifact = { id: 'art-1', type: 'code' as const, title: 'Signup flow', ver
 const oldSha = createHash('sha256').update('old').digest('hex');
 const previousPage = {
   publicId: 'abc123def456',
+  tier: 'user',
+  scopeId: 'user-1',
   slug: 'signup-flow',
   publishedAt: new Date('2026-10-01'),
   ownerId: 'user-1',
@@ -308,7 +319,7 @@ describe('republishStoredArtifact', () => {
     await republishStoredArtifact({ ...base, publicId: previousPage.publicId });
     expect(m.findOne.mock.calls[0][0]).toMatchObject({
       'source.artifactId': artifact.id,
-      tier: 'user',
+      ownerId: user.id,
       publicId: previousPage.publicId,
     });
   });
@@ -378,6 +389,22 @@ describe('unpublishStoredArtifact', () => {
     expect(m.softDelete).toHaveBeenCalledWith('user-1');
     expect(m.invalidatePublishCdn).toHaveBeenCalledTimes(1);
     expect(m.deletePublishThumbnails).toHaveBeenCalledWith(['abc123def456'], logger);
+  });
+
+  it.each([
+    [
+      'logs that a listed page left Explore',
+      true,
+      [[{ publicId: 'p1', change: 'removed', reason: 'owner', userId: 'user-1' }]],
+    ],
+    ['logs no listing change for a page that was not listed', false, []],
+  ])('%s', async (_label, listedInExplore, calls) => {
+    m.recordListing.mockClear();
+    m.findOne.mockReturnValue(
+      query({ publicId: 'p1', visibility: 'public', listedInExplore, softDelete: m.softDelete })
+    );
+    await unpublishStoredArtifact({ user, artifactId: 'art-1', logger });
+    expect(m.recordListing.mock.calls).toEqual(calls);
   });
 
   it('does not purge the CDN for a page that was never public', async () => {

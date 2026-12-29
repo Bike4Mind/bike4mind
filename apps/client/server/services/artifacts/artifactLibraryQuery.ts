@@ -58,6 +58,7 @@ type LivePageRow = {
   publishedAt?: Date | null;
   thumbnailKey?: string | null;
   listedInExplore?: boolean;
+  listedForTeam?: boolean;
 };
 
 const LIVE_PAGE_PROJECTION = {
@@ -75,6 +76,7 @@ const LIVE_PAGE_PROJECTION = {
   thumbnailKey: '$thumbnail.key',
   access: ACCESS_LEVEL_EXPR,
   listedInExplore: 1,
+  listedForTeam: 1,
 };
 
 const PAGE_ROW_TYPE_EXPR = {

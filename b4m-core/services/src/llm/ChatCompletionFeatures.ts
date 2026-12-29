@@ -1,6 +1,6 @@
 import type { AudioToolJobs } from './tools/implementation/audioGeneration';
 import type { ClientFrameSender } from './StatusManager';
-import type { AdminAssistantBudget } from './chatPayer';
+import type { AdminAssistantBudget, CheapLaneBudget } from './chatPayer';
 import {
   type EmbeddingRuntime,
   bindEmbeddingModel,
@@ -8,7 +8,13 @@ import {
   embeddingBackendForModel,
 } from '@bike4mind/utils/embeddingProviders';
 import type { NewAccountSpendCapAdapters } from '../creditService/newAccountSpendCap';
-import type { ISpendFreezeRepository, IUserApiKeyRepository, UserLimitEventKind } from '@bike4mind/common';
+import type { ChatCreditHolds } from './chatCreditHold';
+import type {
+  CheapLaneExecutionOptions,
+  ISpendFreezeRepository,
+  IUserApiKeyRepository,
+  UserLimitEventKind,
+} from '@bike4mind/common';
 import type { ModerationEscalationAlert } from '../userService/moderationPolicy';
 import type { LakeSpaceMembership } from '../dataLakeService/resolveLakeReadAccess';
 
@@ -116,6 +122,7 @@ import {
 } from '../dataLakeService/narrowLakeAccessToSession';
 import type { ILatticeModelRepository } from '../latticeService/latticeModelService';
 import type { DecideToolFn, ResolveSlackAssistantFn } from './tools/base/types';
+import { reportFeatureUsed, type OnFeatureUsed } from './reportFeatureUsed';
 import { nonNegativeIntOr, positiveIntOr } from '../dataLakeService/resolveSearchBudgets';
 import { resolveScopedSettingEntries, scopeForCaller } from '../settings/resolveScopedSetting';
 import {
@@ -252,6 +259,8 @@ interface DatabaseAdapters {
   mcpServers: IMcpServerRepository;
   /** Read at the personal credit reservation; see creditService/newAccountSpendCap.ts. */
   newAccountSpendCap: NewAccountSpendCapAdapters;
+  /** Stores each turn's credit hold, so one whose reply or process was lost is still returned. */
+  chatCreditHolds: ChatCreditHolds;
   /** Required so every construction site wires the freeze check; the turn is refused before any reservation. */
   spendFreezes: Pick<ISpendFreezeRepository, 'findActiveForSubject'>;
   /**
@@ -529,6 +538,18 @@ export interface IChatCompletionServiceOptions {
    */
   adminAssistantBudget?: AdminAssistantBudget;
   /**
+   * Set by a host that applies the cheap-lane limits to this turn (admitCheapLaneTurn,
+   * packages/server-utils/src/billing/cheapLane.ts). Absent, the turn's reservation counts against the new-account
+   * spend cap exactly as before the lane existed. `turn` is what the new-account cap checks; `maxPromptTokens`, set
+   * for a capped account taking the lane, lowers the input budget the turn's context is fitted to.
+   */
+  cheapLane?: CheapLaneExecutionOptions & {
+    /** Told when the prompt budget was lowered to `maxPromptTokens`; for the host's metric. */
+    onPromptClamped?: (detail: { maxPromptTokens: number; modelInputWindow: number }) => void;
+    /** Set when the account is out of credits: the platform pays for the turn out of this budget. */
+    budget?: CheapLaneBudget;
+  };
+  /**
    * Resolve a session-activatable registry prompt's CURRENT content by id (e.g. 'triage_router').
    * Injected so the core takes no dependency on the app-layer prompt registry; the injector also
    * enforces the session-activatable allowlist. Returns null for an unknown/disabled/not-allowed id.
@@ -608,6 +629,8 @@ export interface IChatCompletionServiceOptions {
    * The app tier supplies it from the shared decision runner; absent, the tool refuses.
    */
   decide?: DecideToolFn;
+  /** Told when the turn used a counted feature successfully. Best effort: a throw never reaches the turn. */
+  onFeatureUsed?: OnFeatureUsed;
   /**
    * Resolves the turn's Slack backend for the Slack read tools (see ToolContext.slackAssistant).
    * Absent, or resolving to null, the tools are not offered.
@@ -681,6 +704,7 @@ export type ChatCompletionContext = Pick<
   | 'embeddingBinding'
   | 'priorUserPrompts'
   | 'fabFilesToMessages'
+  | 'onFeatureUsed'
 > & {
   sendStatusUpdate: (
     q: IChatHistoryItemDocument,
@@ -3788,6 +3812,7 @@ export class KnowledgeRetrievalFeature implements ChatCompletionFeature {
         { allowFullScopeFallback: false }
       );
       if (forcedRetrievalLakeIds.length > 0) {
+        reportFeatureUsed(this.chatCompletion, 'data_lake_queried');
         recordLakeAccessEvent(
           this.chatCompletion.db.lakeAccessEvents,
           {

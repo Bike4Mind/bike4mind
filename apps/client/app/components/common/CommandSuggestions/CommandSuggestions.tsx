@@ -1,9 +1,9 @@
 import React from 'react';
-import { Box, Chip, Typography } from '@mui/joy';
+import { Box, Chip, Typography, useTheme } from '@mui/joy';
 import { useCommandSuggestions } from '@client/app/hooks/useCommandSuggestions';
 import { CommandSuggestionsProps } from './types';
 import { brandAlpha } from '@client/app/utils/themes';
-import { greenAlpha, green } from '@client/app/utils/themes/colors';
+import { greenAlpha, statusGreenText } from '@client/app/utils/themes/colors';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
 
 const COMMON_STYLES = {
@@ -62,6 +62,9 @@ export const CommandSuggestions: React.FC<CommandSuggestionsProps> = ({
 
   // Refs for each suggestion item to enable auto-scroll
   const itemRefs = React.useRef<(HTMLElement | null)[]>([]);
+
+  const theme = useTheme();
+  const isDark = theme.palette.mode === 'dark';
 
   // Notify parent of visibility state
   React.useEffect(() => {
@@ -136,10 +139,12 @@ export const CommandSuggestions: React.FC<CommandSuggestionsProps> = ({
               }}
             >
               <Box
+                data-testid="command-suggestion-number"
                 sx={{
                   ...COMMON_STYLES.numberIndicator,
-                  backgroundColor: isSelected ? greenAlpha[800][20] : brandAlpha[400][5],
-                  color: isSelected ? green[800] : 'text.primary',
+                  // green[950] on a 20% fill is only 4.4:1 in light, hence the 10% there.
+                  backgroundColor: isSelected ? greenAlpha[800][isDark ? 20 : 10] : brandAlpha[400][5],
+                  color: isSelected ? statusGreenText(theme.palette.mode) : 'text.primary',
                 }}
               >
                 {index < 9 ? index + 1 : ''}

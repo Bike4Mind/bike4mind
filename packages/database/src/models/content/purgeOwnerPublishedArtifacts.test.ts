@@ -169,22 +169,42 @@ describe('purgeOwnerPublishedArtifacts - org pages', () => {
   it('hands an org page to a still-existing last publisher and leaves it and its children live', async () => {
     const teammate = await liveUser();
     const a = await orgArtifact('owner1', teammate);
-    await PublishedArtifact.updateOne({ publicId: a.publicId }, { $set: { listedInExplore: true } });
+    await PublishedArtifact.updateOne(
+      { publicId: a.publicId },
+      { $set: { listedInExplore: true, exploreAudience: 'everyone' } }
+    );
     await seedChildren(a.publicId);
 
     const result = await purgeOwnerPublishedArtifacts('owner1', { deletedBy: 'admin1' });
 
     expect(result.artifacts).toEqual([]);
-    expect(result.transferred).toEqual([expect.objectContaining({ publicId: a.publicId, ownerId: teammate })]);
+    expect(result.transferred).toEqual([
+      expect.objectContaining({ publicId: a.publicId, ownerId: teammate, wasListedInExplore: true }),
+    ]);
     expect(result).toMatchObject({ annotations: 0, reports: 0, viewAudits: 0 });
     const row = await PublishedArtifact.findOne({ publicId: a.publicId }).lean();
-    expect(row).toMatchObject({ ownerId: teammate, deletedAt: null, listedInExplore: false });
+    expect(row).toMatchObject({
+      ownerId: teammate,
+      deletedAt: null,
+      listedInExplore: false,
+      exploreAudience: 'members',
+    });
     expect(await Annotation.countDocuments({ publicId: a.publicId, deletedAt: null })).toBe(1);
     expect(await PublishedArtifactViewAuditModel.countDocuments({ publicId: a.publicId })).toBe(1);
 
     const again = await purgeOwnerPublishedArtifacts('owner1', { deletedBy: 'admin1' });
     expect(again.transferred).toEqual([]);
     expect(await PublishedArtifact.countDocuments({ publicId: a.publicId, deletedAt: null })).toBe(1);
+  });
+
+  it('purges an owner-only org page instead of handing it over', async () => {
+    const a = await orgArtifact('owner1', await liveUser());
+    await PublishedArtifact.updateOne({ publicId: a.publicId }, { $set: { ownerOnly: true } });
+
+    const result = await purgeOwnerPublishedArtifacts('owner1', { deletedBy: 'admin1' });
+
+    expect(result.transferred).toEqual([]);
+    expect(result.artifacts.map(x => x.publicId)).toEqual([a.publicId]);
   });
 
   it('purges an org page nobody else published, or whose last publisher is gone', async () => {

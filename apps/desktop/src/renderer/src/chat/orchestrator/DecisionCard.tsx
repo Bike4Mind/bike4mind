@@ -29,6 +29,8 @@ export interface DecisionCardProps {
 }
 
 export interface DecisionCardOwnProps {
+  /** False where the surface already names the session above its cards and opens it from there. */
+  showAsker?: boolean;
   /** Answered somewhere else: the body gives way to one muted line until the surface drops the card. */
   answeredElsewhere?: boolean;
   /** The user clicked one of the card's buttons, so the decision going next is their own answer. */
@@ -51,6 +53,7 @@ export function DecisionCard({
   asker,
   onOpenDetails,
   onSettled,
+  showAsker = true,
   answeredElsewhere = false,
   onActed,
   onStale,
@@ -71,23 +74,25 @@ export function DecisionCard({
       data-session-id={sessionId}
       data-decision-id={decision.decisionId}
     >
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-        <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography level="title-sm" noWrap data-testid="decision-card-asker">
-            {asker.name}
-          </Typography>
-          <AskerPath path={asker.path} />
+      {showAsker && (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography level="title-sm" noWrap data-testid="decision-card-asker">
+              {asker.name}
+            </Typography>
+            <AskerPath path={asker.path} />
+          </Box>
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            onClick={() => onOpenDetails(sessionId)}
+            data-testid="decision-card-open-btn"
+          >
+            Details
+          </Button>
         </Box>
-        <Button
-          size="sm"
-          variant="plain"
-          color="neutral"
-          onClick={() => onOpenDetails(sessionId)}
-          data-testid="decision-card-open-btn"
-        >
-          Details
-        </Button>
-      </Box>
+      )}
       {answeredElsewhere ? (
         <Sheet
           variant="soft"
@@ -159,9 +164,7 @@ export function DecisionBody({
         return (
           <Sheet variant="outlined" color="warning" sx={{ borderRadius: 'md', p: 1.25 }}>
             <Stack spacing={0.75}>
-              <Typography level="body-sm">
-                Wants to set up an MCP server. Its secrets are entered in the agent&apos;s details.
-              </Typography>
+              <Typography level="body-sm">Wants to set up an MCP server. Review it to enter its secrets.</Typography>
               <Box>
                 <Button
                   size="sm"

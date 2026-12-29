@@ -9,6 +9,7 @@ import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import {
   ApiErrorSchema,
   FREE_TIER_FORBIDDEN_NOTE,
+  GENERATION_CREATE_RATE_LIMITED_DESCRIPTION,
   MeteredBillingOrganizationForbiddenErrorSchema,
   ScopeForbiddenErrorSchema,
   SPEND_FROZEN_FORBIDDEN_NOTE,
@@ -130,7 +131,7 @@ export const createVideoGenerationContract = defineEndpoint({
         'Idempotency-Key problem (`invalid_idempotency_key`, `idempotency_key_reused`).',
       schema: VideoGenerationErrorResponseSchema,
     },
-    429: rateLimited,
+    429: { description: GENERATION_CREATE_RATE_LIMITED_DESCRIPTION, schema: ApiErrorSchema },
   },
   emitsRateLimitHeaders: true,
   codeSample: {

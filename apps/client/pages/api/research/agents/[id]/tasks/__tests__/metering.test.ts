@@ -12,6 +12,7 @@ const m = vi.hoisted(() => ({
   create: vi.fn(),
   retry: vi.fn(),
   admit: vi.fn(),
+  startedFrom: vi.fn(),
   posts: [] as ((req: unknown, res: unknown) => unknown)[],
 }));
 
@@ -29,7 +30,7 @@ vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown)
 vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
   assertOwnerCanAfford: m.assertOwnerCanAfford,
 }));
-vi.mock('@bike4mind/server-utils/utils/researchTasks', () => ({ researchTaskJobs: {} }));
+vi.mock('@bike4mind/server-utils/utils/researchTasks', () => ({ researchTaskJobsStartedFrom: m.startedFrom }));
 vi.mock('@bike4mind/services', () => ({ researchTaskService: { create: m.create, retry: m.retry } }));
 vi.mock('@bike4mind/database', () => ({
   researchTaskRepository: {},
@@ -44,9 +45,14 @@ const [createHandler, retryHandler] = m.posts;
 
 const AGENT = 'a'.repeat(24);
 
-async function call(handler: (req: unknown, res: unknown) => unknown, query: Record<string, string>, body = {}) {
+async function call(
+  handler: (req: unknown, res: unknown) => unknown,
+  query: Record<string, string>,
+  body = {},
+  auth: Record<string, unknown> = {}
+) {
   const { req, res } = createMocks({ method: 'POST', query, body });
-  Object.assign(req, { user: { id: 'u1' } });
+  Object.assign(req, { user: { id: 'u1' }, ...auth });
   await handler(req, res);
   return res;
 }
@@ -106,6 +112,20 @@ describe('research task create/retry metering', () => {
 
     await expect(call(retryHandler, { id: AGENT, taskId: 't1' })).rejects.toMatchObject({ statusCode: 422 });
     expect(m.retry).not.toHaveBeenCalled();
+  });
+
+  it('queues a created or retried task with the client it was started from', async () => {
+    const jobs = { marker: 'jobs' };
+    m.startedFrom.mockReturnValue(jobs);
+    const body = { title: 'T', description: 'd', type: 'deepResearch', prompt: 'p' };
+
+    await call(createHandler, { id: AGENT }, body);
+    expect(m.startedFrom).toHaveBeenLastCalledWith({ client: 'web' });
+    expect(m.create.mock.calls[0][2].jobs.researchTasks).toBe(jobs);
+
+    await call(retryHandler, { id: AGENT, taskId: 't1' }, {}, { apiKeyInfo: { keyId: 'k1' } });
+    expect(m.startedFrom).toHaveBeenLastCalledWith({ client: 'api' });
+    expect(m.retry.mock.calls[0][1].jobs.researchTasks).toBe(jobs);
   });
 
   it('retries a task for a funded caller', async () => {

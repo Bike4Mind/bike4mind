@@ -2,10 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '@client/app/contexts/ApiContext';
 
 /**
- * A single voice in the configured ElevenLabs workspace (NOT a B4M voice
- * agent: voice agents are full IAgent docs that link to one of these voices
- * via `elevenLabsAgentId`). Used by the admin Voice Settings create-form to
- * populate the voice picker.
+ * A voice in the configured ElevenLabs workspace. Both voice pickers use
+ * this catalog. A B4M voice agent stores the selected voice in `elevenLabsVoiceId`.
  */
 export interface ElevenLabsVoice {
   id: string;
@@ -18,17 +16,15 @@ interface VoicesResponse {
   voices: ElevenLabsVoice[];
 }
 
-const QUERY_KEY = ['voice-v2/voices'] as const;
-
-export function useElevenLabsVoices() {
+export function useElevenLabsVoices({ admin = false }: { admin?: boolean } = {}) {
+  const url = admin ? '/api/admin/voice-agents/voices' : '/api/voice/v2/voices';
   return useQuery({
-    queryKey: QUERY_KEY,
+    queryKey: [admin ? 'admin/voice-agents/voices' : 'voice-v2/voices'],
     queryFn: async (): Promise<ElevenLabsVoice[]> => {
-      const res = await api.get<VoicesResponse>('/api/voice/v2/voices');
+      const res = await api.get<VoicesResponse>(url);
       return res.data.voices;
     },
-    // The server caches for 15 min; matching here keeps tab switches snappy
-    // without rehammering ElevenLabs.
+    // Cache tab switches briefly. The server keeps its own 15-minute catalog cache.
     staleTime: 5 * 60 * 1000,
   });
 }

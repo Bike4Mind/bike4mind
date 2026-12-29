@@ -184,6 +184,7 @@ export function TurnStatus({ turn, activity }: { turn: TurnProgress | null; acti
           aria-hidden
           sx={{
             animation: waiting ? 'none' : `${pulse} 1.4s ease-in-out infinite`,
+            '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
             lineHeight: 1,
             flex: '0 0 auto',
           }}

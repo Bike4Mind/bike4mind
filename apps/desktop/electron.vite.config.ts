@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, mkdirSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
@@ -6,6 +6,7 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
 import type { Plugin } from 'vite';
 import { ARTIFACT_LIB_DIR, SHARED_LIB_PATHS, TAILWIND_SCRIPT_PATH } from './src/main/chat/artifacts/artifactLibs';
 import { baked, bakedBuildChannel, copyTreeSitterWasm, devVersionInfo, PRODUCTION_API_URL } from './buildShared';
+import { devDependencies } from './package.json';
 
 const sharedDir = resolve(__dirname, 'src/shared');
 // Imported from source: the published CLI is bin-only and ships no skills entry point.
@@ -74,6 +75,23 @@ function curatedBuildInfo(info: { devKeys: boolean; manifestUrl: string }): Plug
     name: 'curated-build-info',
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'curated-build.json', source: `${JSON.stringify(info)}\n` });
+    },
+  };
+}
+
+/** The dependency is bundled into the renderer, so its notice and source link ship with that bundle. */
+function exportLicense(): Plugin {
+  return {
+    name: 'production-export-license',
+    generateBundle() {
+      const version = devDependencies.mediabunny;
+      const sourceUrl = `https://github.com/Vanilagy/mediabunny/tree/v${version}`;
+      const license = readFileSync(resolve(__dirname, 'node_modules/mediabunny/LICENSE'), 'utf8');
+      this.emitFile({
+        type: 'asset',
+        fileName: 'licenses/mediabunny.txt',
+        source: `Mediabunny ${version} (MPL-2.0)\nSource: ${sourceUrl}\n\n${license}`,
+      });
     },
   };
 }
@@ -148,6 +166,8 @@ export default defineConfig(({ mode }) => {
             index: resolve(__dirname, 'src/preload/index.ts'),
             mini: resolve(__dirname, 'src/preload/mini.ts'),
             orchestrateMini: resolve(__dirname, 'src/preload/orchestrateMini.ts'),
+            // The hidden local export window (main/chat/productions/localExport); the same rule applies.
+            productionExport: resolve(__dirname, 'src/preload/productionExport.ts'),
             // Every installed app's window (main/apps); the same import-nothing rule applies.
             installedApp: resolve(__dirname, 'src/preload/installedApp.ts'),
           },
@@ -156,6 +176,14 @@ export default defineConfig(({ mode }) => {
     },
     renderer: {
       root: resolve(__dirname, 'src/renderer'),
+      build: {
+        rollupOptions: {
+          input: {
+            index: resolve(__dirname, 'src/renderer/index.html'),
+            productionExport: resolve(__dirname, 'src/renderer/production-export.html'),
+          },
+        },
+      },
       resolve: {
         alias: {
           '@shared': sharedDir,
@@ -174,7 +202,7 @@ export default defineConfig(({ mode }) => {
         'process.env.NODE_ENV': JSON.stringify(nodeEnv),
         'process.env': JSON.stringify({ NODE_ENV: nodeEnv }),
       },
-      plugins: [react()],
+      plugins: [react(), exportLicense()],
     },
   };
 });

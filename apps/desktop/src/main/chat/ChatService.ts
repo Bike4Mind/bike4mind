@@ -280,7 +280,7 @@ import { sceneAuthoringFor } from './productions/localGeneration/sceneContext';
 import type { ProductionMediaForScope } from './productions/ProductionMediaStore';
 import { rendersLocalScenes } from './productions/localGeneration/keyFrameBackend';
 import { usableLocalModes } from './productions/localGeneration/registry';
-import { localDirectSteps } from '@shared/directSteps';
+import { localDirectSteps, usesLocalTools } from '@shared/directSteps';
 import { normalizeProductionId } from './SessionStore';
 import { currentTurnTypedText, userTypedText } from './typedUserText';
 import { RUN_HERE_PREAMBLE } from '@shared/runHere';
@@ -290,6 +290,7 @@ import { devLog } from '../devlog/DevLogSink';
 import { CHAT_STREAM_TAG } from './devLogTag';
 import {
   DEFAULT_COMPLETIONS_PATH,
+  ModelSwitchOfferedError,
   payerOption,
   streamCompletion,
   supportsPromptCache,
@@ -861,7 +862,10 @@ export interface ChatServiceDeps {
    */
   videoJobs?: VideoJobScheduler;
   /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
-  directModes?: Pick<DirectModeStore, 'read'> & Partial<Pick<DirectModeStore, 'readVoice'>>;
+  directModes?: Pick<DirectModeStore, 'read'> &
+    Partial<Pick<DirectModeStore, 'readVoice'>> & {
+      rememberBrief?(scope: string, productionId: string, brief: string): Promise<void>;
+    };
   /** Where local Direct steps keep their results. Absent in tests, which then cannot keep local media. */
   productionMedia?: ProductionMediaForScope;
   /**
@@ -1027,6 +1031,34 @@ interface ResumedReply {
   /** The model the reply started on, which a resumed run keeps stamping it with. */
   model?: string;
   stats?: ChatReplyStats;
+}
+
+/** What a run carrying on a stored reply starts from. */
+function resumedReplyOf(message: ChatMessage): ResumedReply {
+  // A reply stored before it was stamped still says what it started on in its context snapshot.
+  const startedOn = message.model ?? message.contextSnapshot?.model;
+  const earlierStats = readReplyStats(message.stats);
+  return {
+    content: message.content,
+    // A message stored before rounds were recorded resumes as one round holding everything it
+    // said and everything it ran, which is the most the flat shape supports: the turn carries
+    // on correctly, and only the ordering of what came BEFORE stays unrecoverable.
+    rounds: message.rounds ?? [
+      {
+        text: message.content,
+        toolCallIds: (message.toolCalls ?? []).map(call => call.id),
+        ...(startedOn ? { model: startedOn } : {}),
+        ...(message.requestId ? { requestId: message.requestId } : {}),
+        ...(message.settled ? { settled: message.settled } : {}),
+      },
+    ],
+    toolCalls: message.toolCalls ?? [],
+    artifacts: message.artifacts ?? [],
+    ...(startedOn ? { model: startedOn } : {}),
+    ...(message.usage ? { usage: message.usage } : {}),
+    ...(message.contextSnapshot ? { contextSnapshot: message.contextSnapshot } : {}),
+    ...(earlierStats ? { stats: earlierStats } : {}),
+  };
 }
 
 /** One round as it is produced, before its artifact markup is parsed out of the text. */
@@ -1920,9 +1952,15 @@ export class ChatService {
   }
 
   /** A Chat session that directs a Studio production; see ChatSession.productionId. */
-  async createDirectedSession(productionId: string, title: string): Promise<ChatSessionSummary> {
+  async createDirectedSession(
+    productionId: string,
+    title: string,
+    assertCurrent: () => void
+  ): Promise<ChatSessionSummary> {
     const catalog = await this.listModels();
-    return this.deps.store.create(await this.startModel(catalog.models), { productionId, title });
+    const model = await this.startModel(catalog.models);
+    assertCurrent();
+    return this.deps.store.create(model, { productionId, title });
   }
 
   /** The model createDirectedSession would start on now, with its catalog entry, for the Direct estimate. */
@@ -4599,11 +4637,13 @@ export class ChatService {
           ...(localToolsAvailable ? { desktop_shell: true as const, desktop_directory: true as const } : {}),
           client_submitted_at: Date.parse(promptAt),
           ...(projectId ? { project_id: projectId } : {}),
+          composer: { allowModelSwitch: true },
         },
         event => {
           applying = applying.then(async () => {
             if (event.type === 'turn' && questId === null) {
               questId = event.quest_id;
+              if (event.model_switch) session = await this.followModelSwitch(session, event.model_switch);
               await this.deps.store.putLinkedMessage(sessionId, {
                 id: webQuestMessageId(questId, 'p'),
                 role: 'user',
@@ -5286,32 +5326,35 @@ export class ChatService {
     // Reached only from the Continue button, so whoever clicked it is there to answer a card.
     this.attendedTurns.add(sessionId);
     this.trackAttendedChildTurn(session, session.workerTask?.state.status === 'canceled');
-    // A reply stored before it was stamped still says what it started on in its context snapshot.
-    const startedOn = last.model ?? last.contextSnapshot?.model;
-    const earlierStats = readReplyStats(last.stats);
-    const replyId = this.startReply(session, api, {
-      id: last.id,
-      content: last.content,
-      // A message stored before rounds were recorded resumes as one round holding everything it
-      // said and everything it ran, which is the most the flat shape supports: the turn carries
-      // on correctly, and only the ordering of what came BEFORE stays unrecoverable.
-      rounds: last.rounds ?? [
-        {
-          text: last.content,
-          toolCallIds: (last.toolCalls ?? []).map(call => call.id),
-          ...(startedOn ? { model: startedOn } : {}),
-          ...(last.requestId ? { requestId: last.requestId } : {}),
-          ...(last.settled ? { settled: last.settled } : {}),
-        },
-      ],
-      toolCalls: last.toolCalls ?? [],
-      artifacts: last.artifacts ?? [],
-      ...(startedOn ? { model: startedOn } : {}),
-      ...(last.usage ? { usage: last.usage } : {}),
-      ...(last.contextSnapshot ? { contextSnapshot: last.contextSnapshot } : {}),
-      ...(earlierStats ? { stats: earlierStats } : {}),
-    });
+    const replyId = this.startReply(session, api, { id: last.id, ...resumedReplyOf(last) });
     return { ok: true, messageId: replyId };
+  }
+
+  /**
+   * Move a conversation to the low-cost model the server named when a credit limit ruled out its own, and say so.
+   * It stays there until the user picks another. Not remembered as a pick, so new chats keep the user's own model.
+   */
+  private async followModelSwitch(
+    session: ChatSession,
+    { to, reason }: ModelSwitchOfferedError['modelSwitch']
+  ): Promise<ChatSession> {
+    const current = await this.deps.store.get(session.id);
+    // A model picked while the request was out is kept for the next turn; this one still runs on `to`.
+    if (current?.model === session.model) {
+      const summary = await this.deps.store.setModel(session.id, to);
+      if (summary) this.emitSummary(summary);
+    }
+    const models = this.deps.models?.cached() ?? [];
+    const nameOf = (id: string) => findModelOption(models, id)?.name ?? id;
+    this.deps.logger.warn(`CHAT: ${session.model} refused (${reason}); continuing on ${to}`);
+    this.contextNotices.show(
+      session.id,
+      reason === 'out_of_credits'
+        ? `You are out of credits, so this chat continues on ${nameOf(to)}. Add credits to use ${nameOf(session.model)} again.`
+        : `You reached today's free limit for ${nameOf(session.model)}, so this chat continues on ${nameOf(to)}. The limit resets at midnight UTC.`,
+      'model-switch'
+    );
+    return { ...(current ?? session), model: to };
   }
 
   /**
@@ -6107,20 +6150,23 @@ export class ChatService {
         : undefined;
       const media = api ? this.buildMediaContext(api, sessionId, mediaRun) : undefined;
       const productionId = normalizeProductionId(session.productionId);
-      const directModes =
+      const savedDirectModes =
         api && productionId && this.deps.directModes
-          ? await this.deps.directModes
-              .read(productionId)
-              .then(modes => usableLocalModes(modes))
-              .catch((error: unknown) => {
-                this.deps.logger.warn(`DIRECT: could not read the step choices for ${productionId}: ${String(error)}`);
-                return {};
-              })
+          ? await this.deps.directModes.read(productionId).catch((error: unknown) => {
+              this.deps.logger.warn(`DIRECT: could not read the step choices for ${productionId}: ${String(error)}`);
+              return {};
+            })
           : {};
-      const localSteps = localDirectSteps(directModes);
+      const availableModes = await usableLocalModes(savedDirectModes).catch((error: unknown) => {
+        this.deps.logger.warn(`DIRECT: could not check the local generators: ${String(error)}`);
+        return {};
+      });
+      // Explicit Local tools never routes an unavailable generator to a paid cloud tool.
+      const directModes = usesLocalTools(savedDirectModes) ? savedDirectModes : availableModes;
+      const localSteps = localDirectSteps(availableModes);
       const localScenes = await rendersLocalScenes(localSteps);
       const directVoice =
-        productionId && localSteps.includes('voiceover') && this.deps.directModes?.readVoice
+        productionId && localDirectSteps(directModes).includes('voiceover') && this.deps.directModes?.readVoice
           ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
           : undefined;
       const mediaStore = turnScope ? this.deps.productionMedia?.(turnScope) : undefined;
@@ -6142,7 +6188,14 @@ export class ChatService {
           ? {
               compositionId: productionId,
               client: productionClient,
-              ...(localSteps.length > 0
+              briefSaved: async summary => {
+                try {
+                  if (turnScope) await this.deps.directModes?.rememberBrief?.(turnScope, productionId, summary);
+                } catch (error) {
+                  this.deps.logger.warn(`DIRECT: could not remember the storyboard brief: ${String(error)}`);
+                }
+              },
+              ...(localDirectSteps(directModes).length > 0
                 ? {
                     local: localProductionContext(
                       api,
@@ -6843,6 +6896,33 @@ export class ChatService {
         // conversation and fail identically.
         if (failure) {
           if (failure instanceof LocalModelRemovedError) this.deps.models?.forgetLocal?.();
+          // A worker's model is its parent's decision, so its refusal is reported instead.
+          if (
+            failure instanceof ModelSwitchOfferedError &&
+            !session.workerSelection &&
+            failure.modelSwitch.to !== session.model
+          ) {
+            // The refused round holds nothing; the ones before it are kept and carried on from.
+            produced.pop();
+            const keepsWork = produced.length > 0;
+            if (keepsWork) {
+              await settleSegment();
+              segmentSettled = true;
+            }
+            if (carried) this.pendingPlanReminder.set(sessionId, carried);
+            const moved = await this.followModelSwitch(session, failure.modelSwitch);
+            const stored = keepsWork ? moved.messages.find(message => message.id === replyId) : undefined;
+            // Run again rather than resent: thinking, caching and tool format are all built for one model.
+            return await this.runReply(
+              moved,
+              replyId,
+              api,
+              controller,
+              stored ? resumedReplyOf(stored) : resume,
+              completed,
+              isLoopTurn
+            );
+          }
           if (!isContextOverflow(failure)) throw failure;
           this.deps.logger.warn(`CHAT: turn stopped, context exhausted: ${failure.message}`);
           stopReason = 'context_limit';
@@ -12505,6 +12585,8 @@ function isContextOverflow(error: Error): boolean {
     message.includes('context length') ||
     message.includes('context_length_exceeded') ||
     message.includes('too many tokens') ||
+    // The server's cheap-lane prompt limit (cheap_lane_prompt_too_large, b4m-core/services/src/cliCompletions.ts).
+    message.includes('low-cost models take up to') ||
     (message.includes('maximum') && message.includes('tokens')) ||
     (message.includes('prompt') && message.includes('too long'))
   );

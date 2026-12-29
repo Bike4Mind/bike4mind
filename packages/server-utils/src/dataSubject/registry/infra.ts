@@ -11,6 +11,14 @@ export const infraHolders = {
     kind: 'noUserData',
     note: 'Exact server-generated UUID Files paths awaiting cleanup; no account or session identifier.',
   },
+  // One rolling document: the open new-account spending event and the accounts already named for it.
+  NewAccountSpendEvent: {
+    kind: 'holder',
+    references: [
+      { path: 'warn.reported.userId', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'page.reported.userId', matchBy: 'userId', action: 'pullFromArray' },
+    ],
+  },
   OrganizationGeneratedObject: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'anonymize' }],
@@ -401,6 +409,9 @@ export const infraHolders = {
       'recipientFilter.allSubscribers',
       'recipientFilter.subscriberIds',
     ],
+    unmatchedPaths: {
+      'newsletter.issue': "The campaign's own copy, not rewritten; a newsletter's sign-off may name its author.",
+    },
     // The bearer token, frozen campaign content and the winning recipient's attempt are publication-only.
     // The frozen content is not rewritten; a newsletter's sign-off may name its author.
     secretPaths: ['webVersionToken', 'webVersionSnapshot', 'webVersionDeliveredAttemptId'],

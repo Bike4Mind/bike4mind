@@ -51,12 +51,16 @@ const handler = adminApi({
   const subject = `[TEST] ${rendered.subject}`;
 
   try {
+    // The same From and Reply-To a campaign from this template sends with (emailBatch.ts).
+    const policy = await resolveSendingPolicy();
+    const sender = resolveCampaignSender(template, policy);
+    if (!sender.from && !policy.sendingFrom) throw new Error('No global sender is configured');
+
     const result = await queuedMailer.sendEmail(email, {
       subject,
       html: rendered.html,
       text: rendered.text,
-      // The same From and Reply-To a campaign from this template sends with (emailBatch.ts).
-      ...resolveCampaignSender(template, await resolveSendingPolicy()),
+      ...sender,
     });
 
     if (result === false) {

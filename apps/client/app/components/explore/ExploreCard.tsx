@@ -1,14 +1,12 @@
-import React from 'react';
-import { Avatar, Box, Sheet, Tooltip, Typography } from '@mui/joy';
-import type { Theme } from '@mui/joy/styles';
+import React, { useState } from 'react';
+import { Avatar, Box, Tooltip, Typography } from '@mui/joy';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
-import type { ExploreItem, ExplorePeriod, ExplorePublisher, ExploreTab } from '@bike4mind/common';
+import type { ExploreItem, ExplorePublisher } from '@bike4mind/common';
 import { Sparkline } from '@client/app/components/artifacts/library/Sparkline';
-import { formatRelativeDate } from '@client/app/components/artifacts/library/artifactLibraryFormat';
-import { formatCompactCount, initialsOf, periodLabel, publisherImageUrl, publisherName } from './exploreFormat';
+import { formatCompactCount, initialsOf, publisherImageUrl, publisherName } from './exploreFormat';
+import { followedLinkHandlers } from './followedLinkHandlers';
 import { ReactionPills } from './ReactionBar';
-
-const KIND_LABELS: Record<ExploreItem['kind'], string> = { page: 'Page', reply: 'Reply', file: 'File' };
+import type { TrackPageOpened } from './useExploreTracking';
 
 /** Opening a listed page in full always leaves Explore in place. */
 export const NEW_TAB_LINK = { target: '_blank', rel: 'noopener noreferrer' } as const;
@@ -28,6 +26,19 @@ export function quickLookClick(onOpen: OpenQuickLook | undefined) {
   };
 }
 
+/** A link that opens Quick look on a plain click and the page itself on any other. */
+export function quickLookLinkHandlers(onOpen: OpenQuickLook | undefined, onOpened: () => void) {
+  const openPage = followedLinkHandlers(onOpened);
+  const openQuickLook = quickLookClick(onOpen);
+  return {
+    onClick: (event: React.MouseEvent<HTMLElement>) => {
+      openQuickLook(event);
+      openPage.onClick(event);
+    },
+    onAuxClick: openPage.onAuxClick,
+  };
+}
+
 export function ExplorePublisherAvatar({ publisher, size }: { publisher: ExplorePublisher; size: string }) {
   const name = publisherName(publisher);
   return (
@@ -41,42 +52,70 @@ export function ExplorePublisherAvatar({ publisher, size }: { publisher: Explore
   );
 }
 
-/** The art for a page with no thumbnail: the title set large on a tile with a soft primary glow. */
-export function ExploreCover({ title, size = 'card' }: { title: string; size?: 'card' | 'spotlight' }) {
+/** `[background, circles]`. Fixed in both themes, each at 4.5:1 or better under white text. */
+const COVER_COLORS: ReadonlyArray<readonly [string, string]> = [
+  ['#0b3d6e', '#1f6fb8'],
+  ['#5a1a46', '#a13a7e'],
+  ['#0d4a40', '#1f8a76'],
+  ['#4a2a0c', '#a05f1c'],
+  ['#33246b', '#6b52c8'],
+  ['#5c1f1f', '#b04a3c'],
+];
+
+/** From the id, not the position, so a page keeps its colours everywhere it appears. */
+export function coverColors(publicId: string): readonly [string, string] {
+  let hash = 0;
+  for (const char of publicId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return COVER_COLORS[hash % COVER_COLORS.length];
+}
+
+/** The part of a page its art is drawn from. */
+type ExploreArt = Pick<ExploreItem, 'publicId' | 'title' | 'thumbnailUrl'>;
+
+/** The art for a page with no thumbnail. `showTitle` is off where the title already sits on or beside it. */
+function ExploreCover({ item, showTitle }: { item: ExploreArt; showTitle: boolean }) {
+  const [background, circles] = coverColors(item.publicId);
   return (
     <Box
       aria-hidden
-      sx={(theme: Theme) => ({
-        position: 'absolute',
-        inset: 0,
-        display: 'flex',
-        alignItems: 'flex-end',
-        p: size === 'spotlight' ? 3 : 2,
-        bgcolor: 'background.level1',
-        backgroundImage: `radial-gradient(circle at 80% 15%, rgba(${theme.vars.palette.primary.mainChannel} / 0.22), transparent 60%)`,
-      })}
+      data-testid="explore-cover"
+      sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'flex-end', p: 2 }}
+      style={{ backgroundColor: background }}
     >
-      <Typography
-        level={size === 'spotlight' ? 'h2' : 'h4'}
-        component="span"
-        sx={{
-          fontWeight: 'xl',
-          color: 'text.primary',
-          display: '-webkit-box',
-          WebkitLineClamp: 3,
-          WebkitBoxOrient: 'vertical',
-          overflow: 'hidden',
-          wordBreak: 'break-word',
-        }}
+      <Box
+        component="svg"
+        viewBox="0 0 320 200"
+        preserveAspectRatio="xMaxYMin slice"
+        sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
       >
-        {title}
-      </Typography>
+        <circle cx="270" cy="30" r="110" fill={circles} opacity="0.55" />
+        <circle cx="270" cy="30" r="62" fill={circles} />
+      </Box>
+      {showTitle && (
+        <Typography
+          component="span"
+          textColor="common.white"
+          sx={{
+            position: 'relative',
+            fontSize: 'xl',
+            fontWeight: 800,
+            lineHeight: 1.2,
+            display: '-webkit-box',
+            WebkitLineClamp: 3,
+            WebkitBoxOrient: 'vertical',
+            overflow: 'hidden',
+            overflowWrap: 'anywhere',
+          }}
+        >
+          {item.title}
+        </Typography>
+      )}
     </Box>
   );
 }
 
-export function ExploreThumbnail({ item, size = 'card' }: { item: ExploreItem; size?: 'card' | 'spotlight' }) {
-  if (!item.thumbnailUrl) return <ExploreCover title={item.title} size={size} />;
+export function ExploreThumbnail({ item, showTitle = false }: { item: ExploreArt; showTitle?: boolean }) {
+  if (!item.thumbnailUrl) return <ExploreCover item={item} showTitle={showTitle} />;
   return (
     <Box
       component="img"
@@ -91,163 +130,177 @@ export function ExploreThumbnail({ item, size = 'card' }: { item: ExploreItem; s
 const badgeSx = {
   position: 'absolute',
   top: '0.625rem',
-  px: 0.75,
+  left: '0.625rem',
+  px: 1,
   py: 0.25,
   borderRadius: 'xl',
   fontSize: 'xs',
-  fontWeight: 'lg',
+  fontWeight: 'xl',
   lineHeight: 1.4,
 } as const;
 
 function RankBadge({ rank }: { rank: number }) {
-  const podium = rank <= 3;
   return (
     <Box
       data-testid="explore-card-rank"
-      sx={(theme: Theme) => ({
-        ...badgeSx,
-        left: '0.625rem',
-        color: theme.vars.palette.common.white,
-        background: podium
-          ? `linear-gradient(135deg, ${theme.vars.palette.warning[400]}, ${theme.vars.palette.warning[600]})`
-          : 'rgba(0 0 0 / 0.6)',
-        boxShadow: podium ? 'sm' : undefined,
-      })}
+      sx={{ ...badgeSx, color: 'common.white', bgcolor: 'rgba(0 0 0 / 0.72)', fontVariantNumeric: 'tabular-nums' }}
     >
       #{rank}
     </Box>
   );
 }
 
-/** Period gains where the tab ranks by views, total views on New, then the 7-day trend. */
-export function ExploreCardStats({ item, tab, period }: { item: ExploreItem; tab: ExploreTab; period: ExplorePeriod }) {
+const NEW_FOR_MS = 24 * 60 * 60 * 1000;
+
+/** Marks a teammate's page from the last day. */
+function NewBadge() {
   return (
-    <Tooltip title={`${item.viewCount.toLocaleString()} views`} size="sm">
+    <Box
+      data-testid="explore-card-new"
+      // On top of the page's own picture, so it stays white in both themes.
+      sx={{ ...badgeSx, bgcolor: 'common.white', color: 'primary.700' }}
+    >
+      New
+    </Box>
+  );
+}
+
+/** Says what a click does. Shown with the lifted preview; the link's own name is the page's title. */
+function QuickLookPill() {
+  return (
+    <Box
+      aria-hidden
+      className="explore-card-pill"
+      sx={{
+        position: 'absolute',
+        right: '0.625rem',
+        bottom: '0.625rem',
+        px: 1.25,
+        py: 0.5,
+        borderRadius: 'xl',
+        bgcolor: 'common.white',
+        color: 'common.black',
+        fontSize: 'xs',
+        fontWeight: 'lg',
+        opacity: 0,
+        transition: 'opacity 150ms ease-out',
+      }}
+    >
+      Quick look
+    </Box>
+  );
+}
+
+export type ExploreCardProps = {
+  item: ExploreItem;
+  /** Shown as a `#n` badge; null where the list is not a ranking. */
+  rank?: number | null;
+  /** A page from the viewer's team: marked New for its first day. */
+  fromTeam?: boolean;
+  /** Draws the last 7 days of views. */
+  showTrend?: boolean;
+  onOpen?: OpenQuickLook;
+  onPageOpened?: TrackPageOpened;
+};
+
+/** One listed page. The whole card is a single link: Quick look on click, the live page in a new tab otherwise. */
+export function ExploreCard({
+  item,
+  rank = null,
+  fromTeam = false,
+  showTrend = false,
+  onOpen,
+  onPageOpened,
+}: ExploreCardProps) {
+  const [now] = useState(() => Date.now());
+  const isNew = fromTeam && now - new Date(item.publishedAt).getTime() < NEW_FOR_MS;
+  return (
+    <Box
+      component="a"
+      href={item.url}
+      {...NEW_TAB_LINK}
+      {...quickLookLinkHandlers(onOpen, () => onPageOpened?.(item, 'card'))}
+      data-explore-id={item.publicId}
+      aria-label={item.title}
+      data-testid="explore-card"
+      sx={{
+        display: 'block',
+        minWidth: 0,
+        borderRadius: '1rem',
+        color: 'inherit',
+        textDecoration: 'none',
+        '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.500', outlineOffset: '2px' },
+        '&:hover .explore-card-pill, &:focus-visible .explore-card-pill': { opacity: 1 },
+        '&:hover .explore-card-preview, &:focus-visible .explore-card-preview': {
+          transform: 'translateY(-0.25rem)',
+          boxShadow: 'lg',
+        },
+        '@media (prefers-reduced-motion: reduce)': {
+          '& .explore-card-preview, & .explore-card-pill': { transition: 'none' },
+          '&:hover .explore-card-preview, &:focus-visible .explore-card-preview': { transform: 'none' },
+        },
+      }}
+    >
+      <Box
+        className="explore-card-preview"
+        sx={{
+          position: 'relative',
+          aspectRatio: '16 / 10',
+          mb: 1.5,
+          borderRadius: '1rem',
+          overflow: 'hidden',
+          bgcolor: 'background.level1',
+          transition: 'transform 150ms ease-out, box-shadow 150ms ease-out',
+        }}
+      >
+        <ExploreThumbnail item={item} showTitle />
+        {rank !== null && <RankBadge rank={rank} />}
+        {isNew && <NewBadge />}
+        <QuickLookPill />
+      </Box>
+      <Typography
+        component="span"
+        noWrap
+        textColor="text.primary"
+        sx={{ display: 'block', fontSize: '0.9375rem', fontWeight: 'xl' }}
+      >
+        {item.title}
+      </Typography>
       <Box
         data-testid="explore-card-stats"
         sx={{
           display: 'flex',
           alignItems: 'center',
           gap: 1,
+          mt: 0.75,
+          minWidth: 0,
           whiteSpace: 'nowrap',
-          mt: 'auto',
-          pt: 1,
-          borderTop: '1px solid',
-          borderColor: 'divider',
+          fontSize: 'xs',
+          color: 'text.secondary',
         }}
       >
-        {tab === 'new' ? (
+        <ExplorePublisherAvatar publisher={item.publisher} size="1.375rem" />
+        <Typography level="body-xs" textColor="text.secondary" noWrap sx={{ flex: '1 1 auto', minWidth: 0 }}>
+          {publisherName(item.publisher)}
+        </Typography>
+        {showTrend && (
+          <Box sx={{ flex: 'none', width: '2.75rem', height: '1rem', '& svg': { width: '100%', height: '100%' } }}>
+            <Sparkline values={item.dailyViews} width={44} height={16} />
+          </Box>
+        )}
+        <Tooltip title={`${item.viewCount.toLocaleString()} views`} size="sm">
           <Typography
             level="body-xs"
             textColor="text.secondary"
             startDecorator={<VisibilityOutlinedIcon sx={{ fontSize: '0.875rem' }} />}
+            sx={{ flex: 'none' }}
           >
             {formatCompactCount(item.viewCount)}
           </Typography>
-        ) : (
-          <Typography level="body-xs" textColor="success.plainColor" fontWeight="lg">
-            +{formatCompactCount(item.periodViews)} {periodLabel(period)}
-          </Typography>
-        )}
-        <Box sx={{ ml: 'auto', width: '2.75rem', height: '1rem', '& svg': { width: '100%', height: '100%' } }}>
-          <Sparkline values={item.dailyViews} width={44} height={16} />
-        </Box>
+        </Tooltip>
         <ReactionPills item={item} limit={1} />
       </Box>
-    </Tooltip>
-  );
-}
-
-export type ExploreCardProps = {
-  item: ExploreItem;
-  /** Shown as a `#n` badge; null on New, which ranks by date. */
-  rank: number | null;
-  tab: ExploreTab;
-  period: ExplorePeriod;
-  onOpen?: OpenQuickLook;
-};
-
-/** One listed page. The whole card is a single link: Quick look on click, the live page in a new tab otherwise. */
-export function ExploreCard({ item, rank, tab, period, onOpen }: ExploreCardProps) {
-  return (
-    <Sheet
-      component="a"
-      href={item.url}
-      {...NEW_TAB_LINK}
-      onClick={quickLookClick(onOpen)}
-      data-explore-id={item.publicId}
-      aria-label={item.title}
-      variant="outlined"
-      data-testid="explore-card"
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        minWidth: 0,
-        overflow: 'hidden',
-        borderRadius: '0.75rem',
-        bgcolor: 'background.surface',
-        color: 'inherit',
-        textDecoration: 'none',
-        transition: 'transform 150ms ease-out, box-shadow 150ms ease-out, border-color 150ms ease-out',
-        '&:hover': { transform: 'translateY(-3px)', boxShadow: 'md', borderColor: 'primary.outlinedBorder' },
-        '&:focus-visible': {
-          outline: '2px solid',
-          outlineColor: 'primary.500',
-          outlineOffset: '2px',
-          transform: 'none',
-        },
-        '@media (prefers-reduced-motion: reduce)': { transition: 'none', '&:hover': { transform: 'none' } },
-      }}
-    >
-      <Box
-        sx={{
-          position: 'relative',
-          aspectRatio: '16 / 10',
-          overflow: 'hidden',
-          borderBottom: '1px solid',
-          borderColor: 'divider',
-        }}
-      >
-        <ExploreThumbnail item={item} />
-        {rank !== null && <RankBadge rank={rank} />}
-        <Box
-          data-testid="explore-card-kind"
-          sx={{
-            ...badgeSx,
-            right: '0.625rem',
-            bgcolor: 'background.surface',
-            color: 'text.secondary',
-            boxShadow: 'xs',
-          }}
-        >
-          {KIND_LABELS[item.kind]}
-        </Box>
-      </Box>
-      <Box sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 0.75, flex: 1, minWidth: 0 }}>
-        <Typography level="title-md" fontWeight="lg" noWrap>
-          {item.title}
-        </Typography>
-        {item.description && (
-          <Typography
-            level="body-sm"
-            textColor="text.secondary"
-            sx={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
-          >
-            {item.description}
-          </Typography>
-        )}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
-          <ExplorePublisherAvatar publisher={item.publisher} size="1.375rem" />
-          <Typography level="body-xs" textColor="text.secondary" noWrap>
-            {publisherName(item.publisher)}
-            {' \u00b7 '}
-            {formatRelativeDate(item.publishedAt)}
-          </Typography>
-        </Box>
-        <ExploreCardStats item={item} tab={tab} period={period} />
-      </Box>
-    </Sheet>
+    </Box>
   );
 }
 

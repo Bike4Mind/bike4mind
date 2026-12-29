@@ -86,4 +86,10 @@ describe('searchAdminGuide over ADMIN_GUIDE', () => {
     expect(topFor('Explain AI advisories')?.id).toBe('ai-advisory');
     expect(topFor('tell me about Gears')?.id).toBe('gears');
   });
+
+  it('finds campaign bonuses by either name, without taking over Gears or campaign sends', () => {
+    expect(topFor('Where can I see every email campaign bonus?')?.id).toBe('campaign-bonuses');
+    expect(topFor('What is the Promotions list?')?.id).toBe('campaign-bonuses');
+    expect(topFor('send campaign')?.id).toBe('email-marketing-campaigns');
+  });
 });

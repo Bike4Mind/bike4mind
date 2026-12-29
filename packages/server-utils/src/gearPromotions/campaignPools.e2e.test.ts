@@ -12,6 +12,10 @@ import { MONGO_TEST_TIMEOUT_MS, createMongoServer } from '../../../../packages/d
 import { reconcileEmailJob } from '../email/reconcileEmailJob';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
+vi.mock('../email/emailRecipients', async importOriginal => ({
+  ...(await importOriginal<typeof import('../email/emailRecipients')>()),
+  configuredInternalStaffDomains: () => ['staff.example'],
+}));
 vi.mock('../email/campaignSlackSummary', () => ({ postCampaignRunSummary: vi.fn() }));
 
 // Same as EMAILS_PER_BATCH in apps/workers/src/queueHandlers/emailJobOrchestrator.ts.
@@ -36,6 +40,9 @@ beforeEach(async () => {
 });
 
 const userIds = Array.from({ length: AUDIENCE }, () => new mongoose.Types.ObjectId().toHexString());
+/** The first STAFF of userIds are sent to a staff address. */
+const STAFF = 4;
+const emailOf = (userId: string) => `${userId}@${userIds.indexOf(userId) < STAFF ? 'staff.example' : 'example.org'}`;
 
 async function createJob(): Promise<string> {
   const job = await EmailJob.create({
@@ -78,7 +85,7 @@ async function sendRun(jobId: string, recipients: string[], options: { test: boo
       jobId,
       recipientId,
       recipientType: 'user',
-      recipientEmail: `${recipientId}@example.org`,
+      recipientEmail: emailOf(recipientId),
       status: EmailSendStatus.PENDING,
       trackingToken: `tok-${new mongoose.Types.ObjectId().toHexString()}`,
       retryCount: 0,
@@ -116,13 +123,17 @@ describe('campaign bonus caps across a send', () => {
 
     // A test send claims and completes the same job; it reaches no one who can claim.
     expect(await sendRun(jobId, [userIds[0]], { test: true })).toEqual([true]);
-    expect(await emailSendAttemptRepository.countDeliveredUsers(jobId)).toBe(0);
+    expect((await emailSendAttemptRepository.countDeliveredUsers(jobId, [])).recipients).toBe(0);
     expect((await poolOf(bonusId)).maxCredits).toBe(confirmed);
 
     // Every attempt exists (PENDING) before the first batch runs, so no batch but the last completes the run.
     expect(await sendRun(jobId, userIds, { test: false })).toEqual([false, false, true]);
-    expect(await emailSendAttemptRepository.countDeliveredUsers(jobId)).toBe(AUDIENCE);
-    expect(await poolOf(bonusId)).toMatchObject({ recipients: AUDIENCE, maxCredits: confirmed });
+    expect((await emailSendAttemptRepository.countDeliveredUsers(jobId, [])).recipients).toBe(AUDIENCE);
+    expect(await poolOf(bonusId)).toMatchObject({
+      recipients: AUDIENCE,
+      recipientsStaff: STAFF,
+      maxCredits: confirmed,
+    });
   });
 
   it('counts a complaint as reached and a bounce as not, and a late outcome does not re-cap', async () => {
@@ -147,7 +158,7 @@ describe('campaign bonus caps across a send', () => {
     );
     await reconcileEmailJob(jobId); // as sesFeedback.ts does
 
-    expect(await emailSendAttemptRepository.countDeliveredUsers(jobId)).toBe(AUDIENCE - 1);
+    expect((await emailSendAttemptRepository.countDeliveredUsers(jobId, [])).recipients).toBe(AUDIENCE - 1);
     // The run was already complete, so the feedback's recount leaves the bonus as the completion set it.
     expect((await poolOf(bonusId)).maxCredits).toBe(AUDIENCE * BONUS);
   });

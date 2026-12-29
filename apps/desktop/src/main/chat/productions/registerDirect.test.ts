@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { STUDIO_COMPOSITION_LIMITS } from '@bike4mind/common';
 import type { ChatSessionSummary } from '@shared/chat';
+import { productionDirectRequestSchema } from '@shared/productions';
 import { createDirect, directedSessionFor } from './registerDirect';
 import { ProductionsError, type ProductionRead } from './ProductionsClient';
 
@@ -269,5 +271,131 @@ describe('Direct main half', () => {
       ok: false,
       error: { kind: 'signed-out', message: 'Sign in.' },
     });
+  });
+});
+
+describe('the Direct fields shared with the Brief tab', () => {
+  const PHOTO = 'e'.repeat(24);
+  const DOC = 'd'.repeat(24);
+
+  function setup(overrides: Partial<ProductionRead> = {}) {
+    let current = { ...composition, ...overrides } as ProductionRead;
+    let directed: string | undefined;
+    const deps = {
+      ...extras(),
+      getProduction: vi.fn(async () => current),
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      saveBrief: vi.fn(async (_id: string, brief: ProductionRead['brief']) => {
+        current = { ...current, brief };
+      }),
+      saveBrandKit: vi.fn(async (_id: string, brandKit: ProductionRead['brandKit']) => {
+        current = { ...current, brandKit };
+      }),
+      saveModes: vi.fn(async () => undefined),
+      saveVoice: vi.fn(async () => undefined),
+      saveFiles: vi.fn(async () => undefined),
+      readDirectedBrief: async () => directed,
+      saveDirectedBrief: async (_id: string, brief: string) => {
+        directed = brief;
+      },
+    };
+    const direct = createDirect(deps);
+    const prompt = async (brief: string) => {
+      const result = await direct.start({ id: ID, brief });
+      return result.ok ? result.value.prompt : result.error.message;
+    };
+    return { deps, direct, prompt };
+  }
+
+  it('saves the typed brief as the summary and keeps the other brief fields', async () => {
+    const { deps, prompt } = setup({ brief: { summary: 'Old', audience: 'Runners', productFileId: PHOTO } });
+    await prompt('  New idea  ');
+    const saved = { summary: 'New idea', audience: 'Runners', productFileId: PHOTO };
+    expect(deps.saveBrief).toHaveBeenCalledWith(ID, saved);
+  });
+
+  it('fails the start with the reason when the brief cannot be saved', async () => {
+    const { deps, prompt } = setup();
+    deps.saveBrief.mockRejectedValueOnce(new Error('Saving the brief failed'));
+    await expect(prompt('New idea')).resolves.toBe('Saving the brief failed');
+    expect(deps.createDirectedSession).not.toHaveBeenCalled();
+  });
+
+  it('compares a brief edited in the tab with the one last directed', async () => {
+    const redirect = 'from an earlier brief';
+    const { deps, prompt } = setup({ brief: { summary: 'First idea' } });
+    expect(await prompt('First idea')).not.toContain(redirect);
+    await deps.saveBrief(ID, { summary: 'Edited in the tab' });
+    expect(await prompt('Edited in the tab')).toContain(redirect);
+    expect(await prompt('Edited in the tab')).toContain(redirect);
+    await deps.saveDirectedBrief(ID, 'Edited in the tab');
+    expect(await prompt('Edited in the tab')).not.toContain(redirect);
+  });
+
+  it('redirects shots this computer never directed, once their brief is edited', async () => {
+    const { direct, prompt } = setup({ brief: { summary: 'Made on the web' } });
+    await direct.save({ id: ID, brief: 'Edited here' });
+    expect(await prompt('Edited here')).toContain('from an earlier brief');
+  });
+
+  it('leaves local-only metadata alone when the production cannot be opened', async () => {
+    const { direct, deps } = setup();
+    deps.getProduction.mockRejectedValueOnce(new ProductionsError('not-found', 'Production not found.'));
+    await expect(direct.save({ id: ID, voice: 'bf_emma', files: [] })).resolves.toMatchObject({
+      ok: false,
+      error: { kind: 'not-found' },
+    });
+    expect(deps.saveVoice).not.toHaveBeenCalled();
+    expect(deps.saveFiles).not.toHaveBeenCalled();
+  });
+
+  it('keeps Local tools selected even when its generators become unavailable', async () => {
+    const { deps } = setup();
+    const probeLocal = vi.fn(async () => {
+      throw new Error('Generator check failed.');
+    });
+    const direct = createDirect({ ...deps, probeLocal });
+    const modes = {
+      images: 'local',
+      clips: 'local',
+      voiceover: 'local',
+      music: 'local',
+      soundEffects: 'local',
+    } as const;
+    await expect(direct.start({ id: ID, brief: 'Idea', modes })).resolves.toMatchObject({ ok: true });
+    expect(deps.saveModes).toHaveBeenCalledExactlyOnceWith(ID, modes);
+    expect(probeLocal).not.toHaveBeenCalled();
+  });
+
+  it('accepts a brief as long as the saved summary may be', () => {
+    const request = { id: ID, brief: 'a'.repeat(STUDIO_COMPOSITION_LIMITS.briefSummaryMaxLength) };
+    expect(productionDirectRequestSchema.safeParse(request).success).toBe(true);
+  });
+
+  it('offers saved product images and drops a context image since removed from the production', async () => {
+    const { deps } = setup({ brief: { productFileId: PHOTO } });
+    const files = [
+      { fileId: DOC, name: 'spec.pdf', image: false },
+      { fileId: 'c'.repeat(24), name: 'old.png', image: true, saved: true },
+    ];
+    const result = await createDirect({ ...deps, readFiles: async () => files }).state({ id: ID });
+    expect(result.ok && result.value.productFileIds).toEqual([PHOTO]);
+    expect(result.ok && result.value.files).toEqual([files[0]]);
+  });
+
+  it('saves only what changed, and removes a product image from the brief and the brand kit', async () => {
+    const brandKit = { ...composition.brandKit, productFileIds: [PHOTO] };
+    const { deps, direct } = setup({ brief: { summary: 'Idea', productFileId: PHOTO }, brandKit });
+    await direct.save({ id: ID, voice: 'bf_emma', files: [] });
+    expect(deps.getProduction).toHaveBeenCalledWith(ID);
+    expect(deps.saveVoice).toHaveBeenCalledWith(ID, 'bf_emma');
+    expect(deps.saveFiles).toHaveBeenCalledWith(ID, []);
+
+    await direct.save({ id: ID, steps: { music: false }, modes: { images: 'local' }, removeProductId: PHOTO });
+    expect(deps.saveSteps).toHaveBeenCalled();
+    expect(deps.saveModes).toHaveBeenCalledWith(ID, { images: 'local' });
+    expect(deps.saveBrandKit).toHaveBeenCalledWith(ID, { ...brandKit, productFileIds: [] });
+    expect(deps.saveBrief).toHaveBeenCalledWith(ID, { summary: 'Idea' });
   });
 });

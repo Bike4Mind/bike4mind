@@ -249,6 +249,7 @@ describe('openai source pricing', () => {
       const result = await createOpenAiSource().fetch(makeContext());
       expect(result.ok).toBe(true);
       expect(pricedBy(result, 'gpt-5.6-luna')).toBeUndefined();
+      expect(result.ok && result.parserRows).toBeUndefined();
     } finally {
       restore();
     }
@@ -267,6 +268,7 @@ describe('openai source pricing', () => {
       const result = await createOpenAiSource().fetch(makeContext());
       expect(result.ok).toBe(true);
       expect(pricedBy(result, 'gpt-5.6-luna')).toBeUndefined();
+      expect(result.ok && result.parserRows).toBeUndefined();
     } finally {
       restore();
     }
@@ -288,16 +290,45 @@ describe('openai source pricing', () => {
       '',
     ].join('\n');
 
+    const pageOf = (id: string) => read('model-gpt-5.6-luna.md').replaceAll('gpt-5.6-luna', id);
     const { seen, route } = routes({
       list: listing(many),
       pricing: { raw: table },
-      modelPages: Object.fromEntries(many.map(id => [id, { raw: read('model-gpt-5.6-luna.md') }])),
+      modelPages: Object.fromEntries(many.map(id => [id, { raw: pageOf(id) }])),
     });
     const restore = stubFetch(route);
     try {
-      await createOpenAiSource().fetch(makeContext());
+      const result = await createOpenAiSource().fetch(makeContext());
       const modelPages = seen.filter(url => url !== OPENAI_MODELS_URL && url !== OPENAI_PRICING_URL);
       expect(modelPages).toHaveLength(OPENAI_MAX_MODEL_DOC_FETCHES);
+      expect(many.filter(id => pricedBy(result, id))).toHaveLength(OPENAI_MAX_MODEL_DOC_FETCHES);
+      expect(result.ok && result.parserRows).toBeUndefined();
+    } finally {
+      restore();
+    }
+  });
+
+  it('reports incomplete prices when one model page fails and a later one loads', async () => {
+    const pages: Record<string, StubResponse> = {
+      'gpt-5.6-sol': { raw: read('model-gpt-5.6-sol.md') },
+      'gpt-5.6-luna': { raw: read('model-gpt-5.6-luna.md') },
+    };
+    // Whichever page is read second is the one that loads.
+    let failed: string | undefined;
+    const { route } = routes({ list: listing(Object.keys(pages)) });
+    const restore = stubFetch(url => {
+      const modelId = Object.keys(pages).find(id => url === openAiModelDocUrl(id));
+      if (!modelId) return route(url);
+      failed ??= modelId;
+      return modelId === failed ? { status: 503, raw: 'unavailable' } : pages[modelId];
+    });
+    try {
+      const result = await createOpenAiSource().fetch(makeContext());
+      expect(Object.keys(pages).filter(id => pricedBy(result, id))).toEqual(
+        Object.keys(pages).filter(id => id !== failed)
+      );
+      expect(failed).toBeDefined();
+      expect(result.ok && result.parserRows).toBeUndefined();
     } finally {
       restore();
     }
@@ -310,6 +341,7 @@ describe('openai source pricing', () => {
       const result = await createOpenAiSource().fetch(makeContext({ deadlineAt: new Date(Date.now() - 1) }));
       expect(seen).toEqual([OPENAI_MODELS_URL, OPENAI_PRICING_URL]);
       expect(pricedBy(result, 'gpt-5.6-luna')).toBeUndefined();
+      expect(result.ok && result.parserRows).toBeUndefined();
     } finally {
       restore();
     }
@@ -320,6 +352,21 @@ describe('openai source pricing', () => {
     const restore = stubFetch(route);
     try {
       const result = await createOpenAiSource().fetch(makeContext());
+      expect(result.ok && result.parserRows).toEqual({ pricing: expect.any(Number) });
+    } finally {
+      restore();
+    }
+  });
+
+  it('still reports the row count when a model page loads but states no breakpoint', async () => {
+    const { route } = routes({
+      list: listing(['gpt-5.6-luna']),
+      modelPages: { 'gpt-5.6-luna': { raw: 'Model ID: `gpt-5.6-luna`' } },
+    });
+    const restore = stubFetch(route);
+    try {
+      const result = await createOpenAiSource().fetch(makeContext());
+      expect(pricedBy(result, 'gpt-5.6-luna')).toBeUndefined();
       expect(result.ok && result.parserRows).toEqual({ pricing: expect.any(Number) });
     } finally {
       restore();

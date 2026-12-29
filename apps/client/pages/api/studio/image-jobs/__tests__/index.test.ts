@@ -11,6 +11,7 @@ type MockRes = { status: (code: number) => { json: (body: unknown) => unknown } 
 
 const mocks = vi.hoisted(() => ({
   createImageJobs: vi.fn(),
+  createJob: vi.fn(),
   getCreateImageJobsDeps: vi.fn(),
   listOwnGenerationJobs: vi.fn(),
   findExistingIdsByIds: vi.fn(),
@@ -67,6 +68,9 @@ vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({
 vi.mock('@server/generations/listOwnGenerationJobs', () => ({ listOwnGenerationJobs: mocks.listOwnGenerationJobs }));
 vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({
   fabFileRepository: { findExistingIdsByIds: mocks.findExistingIdsByIds },
+}));
+vi.mock('@bike4mind/database/models/ai/GenerationJobModel', () => ({
+  generationJobRepository: { createJob: mocks.createJob },
 }));
 vi.mock('@server/billing/resolveMediaBillingOrgId', () => ({
   resolveMediaBillingOrgId: mocks.resolveMediaBillingOrgId,
@@ -156,8 +160,13 @@ describe('/api/studio/image-jobs', () => {
           source: 'studio',
           idempotencyKey: 'studio:image:user-1:k1',
         },
-        DEPS
+        expect.objectContaining(DEPS)
       );
+      const { repository } = mocks.createImageJobs.mock.calls[0][1] as {
+        repository: { createJob: (job: unknown) => unknown };
+      };
+      await repository.createJob({ kind: 'image' });
+      expect(mocks.createJob).toHaveBeenCalledWith({ kind: 'image', client: 'web' });
       expect(body.groupId).toBe('group-1');
       const [job] = body.jobs as Record<string, unknown>[];
       expect(Object.keys(job).sort()).toEqual(PUBLIC_JOB_KEYS);
@@ -246,6 +255,20 @@ describe('/api/studio/image-jobs', () => {
       const { status, body } = await call({ method: 'POST', body: { count: 1, request: REQUEST } });
       expect(status).toBe(400);
       expect(body).toEqual({ error: 'storage_quota_exceeded', message: 'Storage full', storage });
+    });
+
+    it('throws the free-tier daily cap as a 429 that carries Retry-After', async () => {
+      mocks.createImageJobs.mockResolvedValue({
+        ok: false,
+        status: 429,
+        code: 'daily_limit_reached',
+        message: 'limit',
+        retryAfterSeconds: 60,
+      });
+      await expect(call({ method: 'POST', body: { count: 1, request: REQUEST } })).rejects.toMatchObject({
+        statusCode: 429,
+        additionalInfo: { errorCode: 'daily_free_limit_reached', retryAfter: 60 },
+      });
     });
 
     it('answers 402 when credits are insufficient, without failures or storage', async () => {

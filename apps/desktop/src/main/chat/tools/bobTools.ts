@@ -64,6 +64,7 @@ function runSummary(run: BobRun, baseUrl: string) {
     appUrl: link(baseUrl, run.appPath),
     publishedUrl: link(baseUrl, run.publishedPath),
     visibility: run.visibility ?? null,
+    signedIn: run.signedIn ?? false,
   };
 }
 
@@ -168,7 +169,7 @@ export const bobReadSiteTool: ToolDefinition = {
   schema: {
     name: 'bob_read_site',
     description:
-      "Have Bob read a website: a panel of synthetic personas reads it and reports where visitors get lost. Spends the user's credits and publishes the report as them. Waits for the report, reporting progress, and returns it as Markdown with links to the in-app and published reports; fails with Bob's reason when the read fails. If Bob is still reading when waitSeconds runs out, returns the runId to pass to get_bob_report later.",
+      "Have Bob read the public pages of a website: a panel of synthetic personas reports where visitors get lost. Spends the user's credits and saves the report to their account. Waits for the report, reporting progress, and returns it as Markdown with the in-app link and any web copy link; fails with Bob's reason when the read fails. If Bob is still reading when waitSeconds runs out, returns the runId to pass to get_bob_report later.",
     parameters: {
       type: 'object',
       properties: {
@@ -182,7 +183,7 @@ export const bobReadSiteTool: ToolDefinition = {
   approval(input) {
     const url = requireString(input, 'url');
     return {
-      detail: `Have Bob read ${url}.\nThis reaches that site and spends credits on your Bike4Mind account, and the report is published as you.`,
+      detail: `Have Bob read ${url}.\nBob reads the public pages, spends credits from your Bike4Mind account, and saves the report to your account.`,
       key: `bob_read_site:${url}`,
       irreversible: true,
       effects: ['irreversible'],
@@ -226,7 +227,7 @@ export const bobCompareSitesTool: ToolDefinition = {
   schema: {
     name: 'bob_compare_sites',
     description:
-      "Have Bob read your site and another one side by side. Spends the user's credits for both reads and publishes each report as them. Waits for both, reporting progress, and returns the comparison summary as Markdown with each side's status and links, plus each side's full report when includeReports is true. If Bob is still reading when waitSeconds runs out, returns the comparisonId to pass to get_bob_comparison later.",
+      "Have Bob read the public pages of your site and another one side by side. Spends the user's credits for both reads and saves both reports to their account. Waits for both, reporting progress, and returns the comparison summary as Markdown with each side's status and links, plus each side's full report when includeReports is true. If Bob is still reading when waitSeconds runs out, returns the comparisonId to pass to get_bob_comparison later.",
     parameters: {
       type: 'object',
       properties: {
@@ -243,7 +244,7 @@ export const bobCompareSitesTool: ToolDefinition = {
     const yourUrl = requireString(input, 'yourUrl');
     const theirUrl = requireString(input, 'theirUrl');
     return {
-      detail: `Have Bob read ${yourUrl} and ${theirUrl} side by side.\nThis reaches both sites and spends credits on your Bike4Mind account for both reads, and each report is published as you.`,
+      detail: `Have Bob read ${yourUrl} and ${theirUrl} side by side.\nBob reads the public pages of both sites, spends credits from your Bike4Mind account, and saves both reports to your account.`,
       key: `bob_compare_sites:${yourUrl}:${theirUrl}`,
       irreversible: true,
       effects: ['irreversible'],
@@ -315,7 +316,7 @@ export const bobRecheckTool: ToolDefinition = {
   schema: {
     name: 'bob_recheck',
     description:
-      'Re-scan one check from a Bob report against the live site, e.g. after a fix, and return the new reading. Costs no credits and adds the reading to the existing report beside the original; no new report is published. checkId is the id the report shows in backticks beside the check. Re-checks are rate-limited, and a refusal says how long to wait.',
+      'Re-scan one check from a Bob report against the live site, e.g. after a fix, and return the new reading. Reports read signed in cannot be re-checked. Costs no credits and adds the reading to the existing report beside the original; no new report is published. checkId is the id the report shows in backticks beside the check. Re-checks are rate-limited, and a refusal says how long to wait.',
     parameters: {
       type: 'object',
       properties: {
@@ -329,7 +330,11 @@ export const bobRecheckTool: ToolDefinition = {
   async run(input, context) {
     const bob = requireBob(context);
     const runId = requireRunId(input, 'runId');
-    const recheck = await bob.client.recheck({ runId, checkId: requireString(input, 'checkId') });
+    const checkId = requireString(input, 'checkId');
+    const run = await bob.client.getRun(runId, context.signal);
+    if (run.signedIn === true) throw new Error("This report was run signed in, so it can't be re-checked.");
+    context.signal.throwIfAborted();
+    const recheck = await bob.client.recheck({ runId, checkId });
     return render({ runId, recheck }, []);
   },
 };

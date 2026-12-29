@@ -30,6 +30,7 @@ import {
   PREFILL_REASON_MAX_LENGTH,
   caseBriefReason,
   recommendationText,
+  suggestionText,
 } from './DetectionCaseBrief';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -87,6 +88,23 @@ const accounts = new Map([
 ]);
 
 describe('DetectionCaseBriefSection', () => {
+  it('shows a case that is only part of a larger one, and who it leaves out', () => {
+    const part: DetectionCaseBrief = {
+      ...brief,
+      headline: 'Part of a 20-account case',
+      reasons: [
+        { key: 'part_of_larger_case', text: 'This account is in a 20-account case that reads as likely abuse' },
+      ],
+      recommendedAction: { kind: 'suspend', userIds: [NAMED] },
+      excludedFromAction: [{ userId: PEER, reason: 'not_in_qualifying_group' }],
+    };
+    render(<DetectionCaseBriefSection brief={part} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('detection-case-brief-reason-part_of_larger_case').textContent).toBe(
+      'This account is in a 20-account case that reads as likely abuse'
+    );
+    expect(screen.getByText(/not among the accounts this conclusion rests on/)).toBeTruthy();
+  });
+
   it('shows the throwaway-domain lines, the suspension of the whole group and who is left out', () => {
     const campaign: DetectionCaseBrief = {
       ...brief,
@@ -216,6 +234,34 @@ describe('DetectionCaseBriefSection', () => {
     render(<DetectionCaseBriefSection brief={brief} accounts={new Map()} now={NOW} />, { wrapper: TestWrapper });
     expect(screen.getByTestId(`detection-case-brief-account-${NAMED}`).textContent).toContain(NAMED);
   });
+
+  it("shows the case's usage above the reasons only when the brief carries it", () => {
+    const { unmount } = render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, {
+      wrapper: TestWrapper,
+    });
+    expect(screen.queryByTestId('detection-case-usage')).not.toBeInTheDocument();
+    unmount();
+
+    const usage = {
+      credits: 40,
+      accountsWithUsage: 1,
+      accountsUsed24h: 1,
+      atRisk: { credits: 60, activeAccounts: 1, workingKeys: 1 },
+      firstUsageAt: new Date(NOW - HOUR),
+      lastUsageAt: new Date(NOW - HOUR),
+      models: [{ model: 'model-a', credits: 40, events: 2 }],
+      otherCredits: 0,
+      partial: false,
+    };
+    render(<DetectionCaseBriefSection brief={{ ...brief, usage }} accounts={accounts} now={NOW} />, {
+      wrapper: TestWrapper,
+    });
+    const section = screen.getByTestId('detection-case-usage');
+    expect(section.compareDocumentPosition(screen.getByTestId('detection-case-brief-reasons'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(screen.getByTestId('detection-case-usage-model-model-a')).toHaveTextContent('40 credits, 2 events, 100%');
+  });
 });
 
 describe('DetectionCaseBriefSection: active accounts left out of the action', () => {
@@ -303,6 +349,29 @@ describe('recommendationText', () => {
         recommendedAction: { kind: 'none' },
       })
     ).toBe('Recommended: Legitimate human -> no account action');
+  });
+});
+
+describe('suggestionText', () => {
+  const undecided = { ...brief, conclusion: 'needs_review' as const, recommendedVerdict: null };
+
+  it.each([
+    [1, 'Suggested: check the account before deciding'],
+    [3, 'Suggested: check the accounts before deciding'],
+  ])('asks for a check when the brief gives no verdict (%d account(s))', (accountCount, text) => {
+    expect(suggestionText(undecided, accountCount)).toBe(text);
+  });
+
+  it('names the recommended action', () => {
+    expect(suggestionText(brief, 2)).toMatch(/^Suggested: block mailinator\.com and suspend/);
+  });
+
+  it('gives the verdict when there is no account action', () => {
+    const none = { ...brief, recommendedAction: { kind: 'none' as const } };
+    expect(suggestionText(none, 2)).toMatch(/^Suggested: mark as confirmed abuse, no account action/);
+    expect(suggestionText({ ...none, recommendedVerdict: 'legitimate_human' }, 1)).toMatch(
+      /^Suggested: mark as legitimate, no account action/
+    );
   });
 });
 

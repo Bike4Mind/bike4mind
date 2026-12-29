@@ -42,14 +42,9 @@ interface SessionToolbarProps {
 
   // File attach
   canAttachFiles: boolean;
-  workBenchFiles: IFabFileDocument[];
   currentSessionId: string | null;
   currentSession: ISessionDocument | null;
-  setWorkBenchFiles: (
-    sessionId: string,
-    files: IFabFileDocument[] | ((prev: IFabFileDocument[]) => IFabFileDocument[])
-  ) => void;
-  setCurrentSession: (session: ISessionDocument) => void;
+  onAddFromGoogleDrive: (fabFile: IFabFileDocument) => Promise<boolean>;
   toggleFileUpload: () => void;
   setFileBrowserOpen: (open: boolean) => void;
   rollRandomDice: () => Promise<void>;
@@ -101,11 +96,9 @@ export function SessionToolbar(props: SessionToolbarProps) {
   const {
     isMobile,
     canAttachFiles,
-    workBenchFiles,
     currentSessionId,
     currentSession,
-    setWorkBenchFiles,
-    setCurrentSession,
+    onAddFromGoogleDrive,
     toggleFileUpload,
     setFileBrowserOpen,
     rollRandomDice,
@@ -218,14 +211,7 @@ export function SessionToolbar(props: SessionToolbarProps) {
               {canAttachFiles && (
                 <AttachFileButton
                   onUploadFromComputer={toggleFileUpload}
-                  onAddFromGoogleDrive={fabFile => {
-                    const newWorkBenchFiles = [...workBenchFiles, fabFile];
-                    setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles);
-                    if (currentSession) {
-                      const knowledgeIds = newWorkBenchFiles.map(f => f.id);
-                      setCurrentSession({ ...currentSession, knowledgeIds });
-                    }
-                  }}
+                  onAddFromGoogleDrive={onAddFromGoogleDrive}
                   onAddFromFileBrowser={() => setFileBrowserOpen(true)}
                   attachScopeMode={attachScopeMode}
                   onAttachScopeModeChange={setAttachScopeMode}

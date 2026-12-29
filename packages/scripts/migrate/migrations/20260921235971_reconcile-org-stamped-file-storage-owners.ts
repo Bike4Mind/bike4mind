@@ -83,7 +83,14 @@ const migration: MigrationFile = {
       settleCounter(() =>
         organizationService.reconcileOrganizationStorage(
           { organizationId, repair: true },
-          { db: { organizations: organizationRepository, fabFiles: fabFileRepository } }
+          {
+            db: {
+              organizations: organizationRepository,
+              fabFiles: fabFileRepository,
+              // Organization artifacts did not exist yet when this migration was written.
+              orgArtifacts: { sumBytesByOrganizationId: async () => 0 },
+            },
+          }
         )
       )
     );

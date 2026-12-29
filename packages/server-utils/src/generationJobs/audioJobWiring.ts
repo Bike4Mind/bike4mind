@@ -41,11 +41,12 @@ import {
   testSpeechProvider,
 } from '@bike4mind/utils/audioProviders';
 import { mediaModelAdmissionFor } from '../billing/assertMediaModelAdmission';
-import { checkFreeTierDailySpendCap, isFreeTierDailyCapError } from '../billing/freeTierDailyCapGate';
 import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendCapWithAlert';
 import { recordInsufficientCredits } from '../billing/userLimitEvents';
 import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/index';
 import { resolveApiKeyOrTest, withTestAudioFallback } from './audioTestFallback';
+import { checkDailySpendCap } from './dailySpendCap';
+import { withJobOrigin, type RequestOrigin } from './requestOrigin';
 import {
   checkStorageFor,
   enqueueGenerationJob,
@@ -188,24 +189,6 @@ const runSoundEffectWithCapacity: SoundEffectJobDeps['runWithCapacity'] = (apiKe
     attempt
   );
 
-// The free-tier daily cap the credit reservation applied before these routes ran as jobs (reserveRequestCredits).
-const checkDailySpendCap: CreateSpeechJobDeps['checkDailySpendCap'] = async ({ userId, billingOrganizationId }) => {
-  try {
-    await checkFreeTierDailySpendCap({
-      userId,
-      userRepository,
-      billingOrganizationId,
-      usageEventRepository,
-      logger,
-    });
-    return undefined;
-  } catch (error) {
-    if (!isFreeTierDailyCapError(error)) throw error;
-    const retryAfter = error.additionalInfo?.retryAfter;
-    return { message: error.message, retryAfterSeconds: typeof retryAfter === 'number' ? retryAfter : 0 };
-  }
-};
-
 const baseDeps = (): AudioJobDeps => ({
   repository: generationJobRepository,
   getSettings: getAudioSettings,
@@ -264,10 +247,15 @@ export const getSoundEffectJobDeps = (): SoundEffectJobDeps => {
   return soundEffectJobDeps;
 };
 
-export function getCreateSpeechJobDeps(featureAdminRoleWithheld?: boolean): CreateSpeechJobDeps {
+/** `origin` is stored on the created job; omit it when no request is at hand. */
+export function getCreateSpeechJobDeps(
+  featureAdminRoleWithheld?: boolean,
+  origin?: RequestOrigin
+): CreateSpeechJobDeps {
   const admission = mediaModelAdmissionFor('tts', featureAdminRoleWithheld);
   return {
     ...getSpeechJobDeps(),
+    ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
     assertModelAdmission: admission.assert,
     isModelAdmitted: admission.isAdmitted,
     checkDailySpendCap,
@@ -276,9 +264,14 @@ export function getCreateSpeechJobDeps(featureAdminRoleWithheld?: boolean): Crea
   };
 }
 
-export function getCreateSoundEffectJobDeps(featureAdminRoleWithheld?: boolean): CreateSoundEffectJobDeps {
+/** `origin` as in getCreateSpeechJobDeps. */
+export function getCreateSoundEffectJobDeps(
+  featureAdminRoleWithheld?: boolean,
+  origin?: RequestOrigin
+): CreateSoundEffectJobDeps {
   return {
     ...getSoundEffectJobDeps(),
+    ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
     assertModelAdmission: mediaModelAdmissionFor('soundEffects', featureAdminRoleWithheld).assert,
     checkDailySpendCap,
     engine: getGenerationJobEngine(),
@@ -315,10 +308,14 @@ export const readAudioJobOutput = (output: AudioJobOutput): Promise<Buffer> =>
     ? getFilesStorage().download(output.s3Key)
     : getGeneratedImageStorage().download(output.s3Key);
 
-/** The audio_generation tool's job functions (ChatCompletionProcess `audioToolJobs`, agent tool config). */
-export const buildAudioToolJobs = (featureAdminRoleWithheld?: boolean): AudioToolJobs => ({
-  createSpeechJob: input => createSpeechJob(input, getCreateSpeechJobDeps(featureAdminRoleWithheld)),
-  createSoundEffectJob: input => createSoundEffectJob(input, getCreateSoundEffectJobDeps(featureAdminRoleWithheld)),
+/**
+ * The audio_generation tool's job functions (ChatCompletionProcess `audioToolJobs`, agent tool config). `origin` as in
+ * getCreateSpeechJobDeps.
+ */
+export const buildAudioToolJobs = (featureAdminRoleWithheld?: boolean, origin?: RequestOrigin): AudioToolJobs => ({
+  createSpeechJob: input => createSpeechJob(input, getCreateSpeechJobDeps(featureAdminRoleWithheld, origin)),
+  createSoundEffectJob: input =>
+    createSoundEffectJob(input, getCreateSoundEffectJobDeps(featureAdminRoleWithheld, origin)),
   runInline: runAudioJobInline,
   readOutput: readAudioJobOutput,
   cancel: cancelAudioJobById,

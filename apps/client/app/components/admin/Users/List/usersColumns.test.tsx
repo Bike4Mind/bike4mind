@@ -11,7 +11,9 @@ const Wrapper = ({ children }: { children: ReactNode }) => <CssVarsProvider them
 
 describe('signupVerdictDisplay', () => {
   it('warns on a suspected account and names every signal', () => {
-    expect(signupVerdictDisplay({ suspected: true, signals: ['signupSpike', 'aliasedEmail'] }, '7d')).toEqual({
+    expect(
+      signupVerdictDisplay({ suspected: true, tooNew: false, signals: ['signupSpike', 'aliasedEmail'] }, '7d')
+    ).toEqual({
       label: 'Suspected',
       tone: 'warn',
       title: 'Signup chart, last 7 days: Signup spike, Aliased address.',
@@ -19,13 +21,26 @@ describe('signupVerdictDisplay', () => {
   });
 
   it('keeps a likely-legit account neutral and still shows a lone weak signal', () => {
-    expect(signupVerdictDisplay({ suspected: false, signals: ['datacenterNetwork'] }, '24h')).toMatchObject({
+    expect(
+      signupVerdictDisplay({ suspected: false, tooNew: false, signals: ['datacenterNetwork'] }, '24h')
+    ).toMatchObject({
       label: 'Likely legit',
       tone: 'neutral',
       title: 'Signup chart, last 24 hours: one weak signal, Datacenter network.',
     });
-    expect(signupVerdictDisplay({ suspected: false, signals: [] }, '24h')?.title).toBe(
+    expect(signupVerdictDisplay({ suspected: false, tooNew: false, signals: [] }, '24h')?.title).toBe(
       'Signup chart, last 24 hours: no suspected-signup signals.'
+    );
+  });
+
+  it('does not call an account under 24 hours old likely legit', () => {
+    expect(signupVerdictDisplay({ suspected: false, tooNew: true, signals: ['earlyApiKey'] }, '7d')).toEqual({
+      label: 'Too new to tell',
+      tone: 'neutral',
+      title: 'Signup chart, last 7 days: under 24 hours old. So far: one weak signal, API key within 24h.',
+    });
+    expect(signupVerdictDisplay({ suspected: false, tooNew: true, signals: [] }, '7d')?.title).toBe(
+      'Signup chart, last 7 days: under 24 hours old. So far: no suspected-signup signals.'
     );
   });
 
@@ -45,7 +60,7 @@ describe('Verdict column', () => {
   };
 
   it('renders the verdict chip with its reasons on hover', () => {
-    renderVerdict({ u1: { suspected: true, signals: ['wafBotSignal'] } });
+    renderVerdict({ u1: { suspected: true, tooNew: false, signals: ['wafBotSignal'] } });
     const chip = screen.getByTestId('admin-users-verdict-u1');
     expect(chip.textContent).toBe('Suspected');
     const reachable = chip.closest('[tabindex="0"]');

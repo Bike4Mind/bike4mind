@@ -18,7 +18,7 @@ vi.mock('sst', () => ({
   },
 }));
 
-const { researchTaskJobs } = await import('./researchTasks');
+const { researchTaskJobs, researchTaskJobsStartedFrom } = await import('./researchTasks');
 
 const QUEUE = 'http://sqs:9324/000000000000/researchEngineQueue';
 
@@ -32,6 +32,18 @@ describe('researchTaskJobs enqueue', () => {
     await expect(researchTaskJobs.process('r1', 'u1')).resolves.toBeUndefined();
     expect(getSourceQueueUrlMock).not.toHaveBeenCalled();
     expect(sendToQueueMock).toHaveBeenCalledWith(QUEUE, { action: 'process', payload: { id: 'r1', userId: 'u1' } });
+  });
+
+  it.each([
+    ['the client it was started from', { client: 'desktop' }, { startedBy: { client: 'desktop' } }],
+    ['an unknown client', {}, { startedBy: {} }],
+    ['no starter for an impersonated session', { client: 'web', impersonated: true }, {}],
+  ] as const)('process() for a started task carries %s', async (_label, origin, extra) => {
+    await researchTaskJobsStartedFrom(origin).process('r1', 'u1');
+    expect(sendToQueueMock.mock.calls[0][1]).toStrictEqual({
+      action: 'process',
+      payload: { id: 'r1', userId: 'u1', ...extra },
+    });
   });
 
   it('processDiscoveredLinks() enqueues to the research queue', async () => {

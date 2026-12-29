@@ -48,6 +48,7 @@ import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
 import { admitFreeVoiceCall } from '@bike4mind/server-utils/voice/voiceDailyLimit';
 import { refuseFreeVoiceWhenPlanLow } from '@bike4mind/server-utils/voice/voicePlanUsage';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { signVoiceSessionToken } from '@server/voice/voiceSessionToken';
 import { assertVoiceAgentCallLengthCapped } from '@server/voice/realtimeVoiceAgent';
 import {
@@ -269,6 +270,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
         ...(req.apiKeyInfo?.billingOwnerType ? { apiKeyBillingOwnerType: req.apiKeyInfo.billingOwnerType } : {}),
         ...(adminRoleWithheldFor(req.apiKeyInfo) ? { adminRoleWithheld: true } : {}),
         voiceHoldStartedAt: holdStartedAt.toISOString(),
+        ...requestOrigin(req),
       },
       // Expires with the hold's window, not a fresh window per token: ElevenLabs replays it on every
       // turn, and a reconnect onto the same hold must not extend the call the reserve covers.

@@ -4,6 +4,11 @@
  * runtime are stubbed; the contract prelude, the registry, the dispatcher, and the input and output checks run for real.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordFeatureUsed, recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({
+  recordFeatureUsed: vi.fn(),
+  recordRequestFeatureUsed: vi.fn(),
+}));
 import { createMocks } from 'node-mocks-http';
 import {
   ApiKeyScope,
@@ -1546,5 +1551,25 @@ describe('async invoke and poll', () => {
       expect((await cancel(callId)).status).toBe(403);
       expect(h.results.get(callId)).toMatchObject({ state: 'queued' });
     });
+  });
+});
+
+describe('function_run feature use', () => {
+  it('records a successful synchronous run from the request', async () => {
+    expect((await invoke(LIVE_ID, { input: { load: 1, span: 2 } })).status).toBe(200);
+    expect(recordRequestFeatureUsed).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'function_run');
+  });
+
+  it('records nothing for a run that does not succeed', async () => {
+    await invoke(LIVE_ID, { input: { load: 1, span: 'four' } });
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
+  });
+
+  it('keeps the client with a queued call and records nothing until it runs', async () => {
+    const res = await invoke(LIVE_ID, { input: { load: 1, span: 2 }, mode: 'async' });
+    expect(h.results.get(res.body.call_id as string)).toMatchObject({ client: 'api' });
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
   });
 });

@@ -109,18 +109,25 @@ vi.mock('./reward/RewardSection', () => ({
   RewardSection: ({
     ref,
     campaignId,
+    recipientEstimate,
     onDirtyChange,
     onRaisedMaxSpendChange,
   }: {
     ref?: Ref<{ save: () => Promise<boolean> }>;
     campaignId?: string;
+    recipientEstimate?: number;
     onDirtyChange?: (dirty: boolean) => void;
     onRaisedMaxSpendChange?: (maxSpend: number | null) => void;
   }) => {
     useImperativeHandle(ref, () => ({ save: reward.save }));
     return (
       <>
-        <button data-testid="reward-section-stub" data-campaign-id={campaignId} onClick={() => onDirtyChange?.(true)}>
+        <button
+          data-testid="reward-section-stub"
+          data-campaign-id={campaignId}
+          data-recipient-estimate={recipientEstimate}
+          onClick={() => onDirtyChange?.(true)}
+        >
           edit reward
         </button>
         <button data-testid="reward-section-raise-stub" onClick={() => onRaisedMaxSpendChange?.(12345678)}>
@@ -563,6 +570,24 @@ describe('EmailJobDetail', () => {
     const confirmAction = async () =>
       fireEvent.click(await screen.findByTestId('email-job-send-confirm-dialog-confirm-btn'));
 
+    const withScheduleClock = async (zone: string, now: string, check: () => Promise<void>) => {
+      const originalTz = process.env.TZ;
+      process.env.TZ = zone;
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(now));
+      try {
+        m.schedule.mockResolvedValue({});
+        renderDetail('job1');
+        await screen.findByRole('button', { name: 'View All 30 Recipients' });
+        fireEvent.click(scheduleButton()!);
+        await check();
+      } finally {
+        vi.useRealTimers();
+        if (originalTz === undefined) delete process.env.TZ;
+        else process.env.TZ = originalTz;
+      }
+    };
+
     // An internal-only audience, so these cover the actions without the typed-count step.
     beforeEach(() => {
       m.preview.mockResolvedValue(previewResult({ internalOnly: true }));
@@ -584,6 +609,65 @@ describe('EmailJobDetail', () => {
       renderDetail('job1');
 
       expect(scheduleButton()).toBeInTheDocument();
+    });
+
+    // TZ is pinned ahead of and behind UTC: in UTC (the CI default) local time and toISOString() agree.
+    it.each([
+      ['Asia/Singapore', '2026-11-06T09:20', '2026-11-06T10:00', '2026-11-06T02:00:00.000Z'],
+      ['America/New_York', '2026-11-06T09:20', '2026-11-06T10:00', '2026-11-06T15:00:00.000Z'],
+      ['America/New_York', '2026-03-08T01:50', '2026-03-08T03:00', '2026-03-08T07:00:00.000Z'],
+      ['Australia/Lord_Howe', '2026-10-04T01:50', '2026-10-04T03:00', '2026-10-03T16:00:00.000Z'],
+    ])('defaults Send At to the next full local hour in %s at %s', async (zone, now, wallTime, instant) => {
+      await withScheduleClock(zone, now, async () => {
+        expect(screen.getByLabelText('Send At')).toHaveValue(wallTime);
+        expect(screen.getByLabelText('Send At')).toHaveAttribute('min', now);
+        const [, submit] = screen.getAllByRole('button', { name: 'Schedule' });
+        expect(submit).toBeEnabled();
+        fireEvent.click(submit);
+        await confirmAction();
+
+        expect(m.schedule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scheduledAt: new Date(instant) }));
+        await waitFor(() => expect(screen.queryByLabelText('Send At')).toBeNull());
+      });
+    });
+
+    it('rejects a nonexistent spring-forward time instead of scheduling it an hour later', async () => {
+      await withScheduleClock('America/New_York', '2026-03-08T01:50', async () => {
+        fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2026-03-08T02:30' } });
+
+        expect(screen.getByText('This time does not exist in your time zone. Choose another time.')).toBeVisible();
+        expect(screen.getAllByRole('button', { name: 'Schedule' })[1]).toBeDisabled();
+        expect(m.schedule).not.toHaveBeenCalled();
+      });
+    });
+
+    it('confirms the later occurrence of a repeated time that is still in the future', async () => {
+      await withScheduleClock('America/New_York', '2026-11-01T05:50:00Z', async () => {
+        const input = screen.getByLabelText('Send At');
+        expect(input).not.toHaveAttribute('min');
+        fireEvent.change(input, { target: { value: '2026-11-01T01:30' } });
+
+        const [, submit] = screen.getAllByRole('button', { name: 'Schedule' });
+        expect(submit).toBeEnabled();
+        fireEvent.click(submit);
+        expect(await screen.findByText(/1:30 AM your time \(GMT-5\)/)).toBeVisible();
+        await confirmAction();
+
+        expect(m.schedule).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ scheduledAt: new Date('2026-11-01T06:30:00Z') })
+        );
+      });
+    });
+
+    it('refuses a time that expires while its confirmation is open', async () => {
+      await withScheduleClock('Asia/Singapore', '2026-11-06T09:20', async () => {
+        fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
+        vi.setSystemTime(new Date('2026-11-06T10:01'));
+        await confirmAction();
+
+        expect(await screen.findByText('Choose a future send time.')).toBeVisible();
+        expect(m.schedule).not.toHaveBeenCalled();
+      });
     });
 
     it('shows a rejected schedule inline, keeps the form open, and clears the error on cancel', async () => {
@@ -882,6 +966,23 @@ describe('EmailJobDetail', () => {
       m.loggedInCount = { data: { eligibleCount: 812 }, isError: false };
     });
 
+    it.each(['send', 'schedule'])('names the sender in the %s dialog when only the list has it', async kind => {
+      m.templateDetail = 'error';
+      m.templates.data[0].resolvedSender = { from: 'list@example.org', source: 'template' };
+      renderDetail('job1');
+      await screen.findByRole('button', { name: 'View All 30 Recipients' });
+
+      if (kind === 'send') {
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+      } else {
+        fireEvent.click(screen.getByTestId('email-job-schedule-btn'));
+        fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
+        fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
+      }
+
+      expect(await screen.findByTestId('email-job-confirm-sender-from')).toHaveTextContent('list@example.org');
+    });
+
     it('preselects no audience on a new campaign and says why Send is disabled', () => {
       m.job = undefined;
       renderDetail();
@@ -1168,6 +1269,19 @@ describe('EmailJobDetail', () => {
         expect(screen.queryByText('Will send to 30 recipients')).toBeNull();
         expect(sendButton()).toBeDisabled();
         expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Counting the audience.');
+      });
+
+      it("never estimates the reward from the previous audience's count", async () => {
+        const calls = deferredPreviews();
+        const rewardSection = () => screen.getByTestId('reward-section-stub');
+        renderDetail('job1');
+        await settle(() => calls[0].resolve(previewResult()));
+        expect(rewardSection()).toHaveAttribute('data-recipient-estimate', '30');
+
+        pickAudience('both');
+        expect(rewardSection()).not.toHaveAttribute('data-recipient-estimate');
+        await settle(() => calls[1].resolve(previewResult({ eligibleCount: 7 })));
+        expect(rewardSection()).toHaveAttribute('data-recipient-estimate', '7');
       });
 
       it.each(['resolves', 'rejects'])('ignores an earlier audience that %s last', async outcome => {

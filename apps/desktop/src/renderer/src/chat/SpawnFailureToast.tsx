@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import Snackbar from '@mui/joy/Snackbar';
 import Typography from '@mui/joy/Typography';
+import { useFeedbackDialogHold } from '../feedback/feedbackStore';
+import { ReportThisButton } from '../feedback/ReportThisButton';
 import { hostClient } from '../host/HostClient';
 
 interface SpawnFailure {
@@ -14,6 +16,7 @@ interface SpawnFailure {
  */
 export function SpawnFailureToast() {
   const [failure, setFailure] = useState<SpawnFailure | null>(null);
+  const reporting = useFeedbackDialogHold();
 
   // Host-wide, since nothing is subscribed to a session that never started. A failure while
   // disconnected is not replayed; the session list, re-read on reconnect, shows the outcome.
@@ -25,11 +28,14 @@ export function SpawnFailureToast() {
   return (
     <Snackbar
       open={failure !== null}
-      onClose={() => setFailure(null)}
-      autoHideDuration={8000}
+      onClose={() => {
+        if (!reporting) setFailure(null);
+      }}
+      autoHideDuration={reporting ? null : 8000}
       color="danger"
       variant="soft"
       anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+      endDecorator={failure && <ReportThisButton message={failure.message} source="spawn" />}
       data-testid="spawn-failure-toast"
     >
       {failure && (

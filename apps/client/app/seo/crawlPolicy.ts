@@ -63,6 +63,8 @@ export const CORE_DISALLOWED_PATHS: readonly string[] = [
   '/r/',
   // Public, but not for search results: the live status page.
   '/status',
+  // Open to anyone, but search listing is a separate choice each page's owner makes.
+  '/explore',
   // Authenticated product surfaces.
   '/admin',
   '/agent',
@@ -192,7 +194,7 @@ export function buildSitemapUrls(canonicalOrigin: string, sitemapPaths: readonly
 
 const XML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 
-function escapeXml(value: string): string {
+export function escapeXml(value: string): string {
   return value.replace(/[&<>"']/g, ch => XML_ESCAPES[ch]);
 }
 

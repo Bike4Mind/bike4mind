@@ -11,6 +11,14 @@ const base = {
 };
 
 describe('getComposerCreditUi', () => {
+  it('keeps the message box at zero credits when the server continues the chat, but still blocks voice', () => {
+    expect(getComposerCreditUi({ ...base, effectiveCredits: 0, continuesWithoutCredits: true })).toEqual({
+      replaceComposer: false,
+      lowCreditsNotice: false,
+      toolbarBlocked: true,
+    });
+  });
+
   it('shows nothing with a healthy balance', () => {
     expect(getComposerCreditUi(base)).toEqual({
       replaceComposer: false,

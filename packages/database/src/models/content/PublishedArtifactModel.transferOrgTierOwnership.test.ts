@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import mongoose from 'mongoose';
 import { createMongoServer } from '../../__test__/createMongoServer';
 import { PublishedArtifact, publishedArtifactRepository } from './PublishedArtifactModel';
+import { teamListedFilter, UNLISTED_FROM_EXPLORE } from './exploreListedFilter';
 
 let server: Awaited<ReturnType<typeof createMongoServer>>;
 
@@ -56,14 +57,36 @@ describe('publishedArtifactRepository.transferOrgTierOwnership', () => {
     expect(await ownerOf(colleague._id)).toBe('stayer');
   });
 
+  it('leaves an owner-only page with its owner', async () => {
+    const page = await makeArtifact({
+      tier: 'organization',
+      scopeId: 'org1',
+      ownerId: 'leaver',
+      visibility: 'private',
+      ownerOnly: true,
+    });
+
+    expect(await publishedArtifactRepository.transferOrgTierOwnership('org1', 'leaver', 'owner')).toBe(0);
+    expect((await PublishedArtifact.findById(page._id).lean())!.ownerId).toBe('leaver');
+  });
+
   it('takes a moved page out of Explore and leaves the others listed', async () => {
-    const listed = { visibility: 'public', listedInExplore: true };
+    const listed = { visibility: 'public', listedInExplore: true, exploreAudience: 'everyone' };
     const moved = await makeArtifact({ tier: 'organization', scopeId: 'org1', ownerId: 'leaver', ...listed });
     const personal = await makeArtifact({ tier: 'user', scopeId: 'leaver', ownerId: 'leaver', ...listed });
 
     await publishedArtifactRepository.transferOrgTierOwnership('org1', 'leaver', 'owner');
 
-    expect((await PublishedArtifact.findById(moved._id).lean())!.listedInExplore).toBe(false);
-    expect((await PublishedArtifact.findById(personal._id).lean())!.listedInExplore).toBe(true);
+    expect(await PublishedArtifact.findById(moved._id).lean()).toMatchObject(UNLISTED_FROM_EXPLORE);
+    expect(await PublishedArtifact.findById(personal._id).lean()).toMatchObject(listed);
+  });
+
+  it("keeps a moved page in the team's Explore listing, credited to its new owner", async () => {
+    const page = await makeArtifact({ tier: 'organization', scopeId: 'org1', ownerId: 'leaver', listedForTeam: true });
+
+    await publishedArtifactRepository.transferOrgTierOwnership('org1', 'leaver', 'owner');
+
+    const [listed] = await PublishedArtifact.find(teamListedFilter('org1')).lean();
+    expect(listed).toMatchObject({ publicId: page.publicId, ownerId: 'owner' });
   });
 });

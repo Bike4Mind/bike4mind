@@ -101,6 +101,17 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'Hosted CloudWatch account census on monitored stages; no local notification destination is configured.',
     ['cloudwatch:PutMetricData', 'cloudwatch:namespace', 'import:@aws-sdk/client-cloudwatch']
   ),
+  hostedOnly(
+    'eventRule:infra/dlqAlarms.ts:RefusedRequestRecheckSchedule',
+    'c21780621710d7a9d5b7e8820f171a8b54742ec80d9029cd1410fa5cc24791c7',
+    'Rechecks CloudWatch alarms that exist only on hosted monitored stages.',
+    [
+      'cloudwatch:DescribeAlarms',
+      'cloudwatch:GetInsightRuleReport',
+      'lambda:ListEventSourceMappings',
+      'ssm:GetParameter',
+    ]
+  ),
   broker(
     'queue:infra/lakeDigestDeadLetter.ts:lakeDigestDlq',
     '46f4fac913862c8bd273c2dd057a0be87ce43ffaa7b65fe3d03bac411b998e56'
@@ -153,7 +164,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   broker('queue:infra/statusPage.ts:statusTickDLQ', 'c74a0dcd0be7dfe4a366a2e86e577b0b9befb3f32abbb673372252414f5fd379'),
   wired(
     'schedule:infra/statusPage.ts:statusTick',
-    '7fd468daaa215b471b9040675754032544ebc0dd81a0956015374267a3260353',
+    '75358f24b436e8b169aa5b1fc0776ff9e53561be3756d0a9b6fe1566797116c8',
     {
       source: 'apps/workers/src/selfhost/statusTick.ts',
       symbol: 'registerStatusTick',
@@ -1446,7 +1457,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'service:infra/chatCompletion.ts:ChatCompletion',
-    'd961cfb7445fbbf4833cca32ce628ae5d8a74f81b6b5f8440fb07b9b452bf3f0',
+    'e31d11991849503a9c65b68d85c4c855c0d252f22ac586a5b86a546e3f3466f2',
     [
       'bedrock:*',
       'cloudwatch:PutMetricData',
@@ -1471,7 +1482,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'snsSubscription:infra/dlqAlarms.ts:DlqAlarmTopic',
-    '49b3ed0ad40c1ed6c5207c65be19903caf550b866872648be5459a20208a41c3',
+    '1b68fc3adaac5d85e5bf5d99df2dead8f1d78c5191e8bf90a0889273dab730df',
     [
       'cloudwatch:DescribeAlarms',
       'cloudwatch:GetInsightRuleReport',

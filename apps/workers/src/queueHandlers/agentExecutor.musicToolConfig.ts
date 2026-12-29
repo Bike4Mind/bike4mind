@@ -8,6 +8,7 @@
  */
 import type { MusicToolConfig } from '@bike4mind/services/llm/tools';
 import type { Logger } from '@bike4mind/observability';
+import type { RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { getCreateMusicJobDeps, getMusicJobDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import { buildMusicToolConfig } from '@bike4mind/server-utils/musicGenerations/buildMusicToolConfig';
 import {
@@ -105,10 +106,11 @@ export async function buildAgentMusicToolConfig(
   }
 }
 
-export function getAgentMusicToolConfigDeps(logger: Logger): AgentMusicToolConfigDeps {
+/** `origin` is where the run was started from, stored on each job it creates. */
+export function getAgentMusicToolConfigDeps(logger: Logger, origin?: RequestOrigin): AgentMusicToolConfigDeps {
   return {
     buildBaseConfig: userId =>
-      buildMusicToolConfig(userId, { availability: getMusicJobDeps(), createDeps: getCreateMusicJobDeps() }),
+      buildMusicToolConfig(userId, { availability: getMusicJobDeps(), createDeps: getCreateMusicJobDeps(origin) }),
     resolveTrackLimit: resolveAgentRunLimit(AGENT_MUSIC_TRACKS_SETTING_KEY, logger),
     slots: questGenerationSlots('music'),
     logger,

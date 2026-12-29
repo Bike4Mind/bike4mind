@@ -251,6 +251,28 @@ describe('CustomMcpConnectorPanel', () => {
       );
     });
 
+    it('starts an OAuth preset with sign-in and asks for no key', async () => {
+      listReturns([]);
+      vi.mocked(api.post).mockResolvedValueOnce({
+        data: connection({ presetId: 'hubspot', status: 'pending_auth', auth: { kind: 'oauth' } }),
+      });
+      renderPanel({ presetId: 'hubspot', presetName: 'HubSpot' });
+
+      expect(await screen.findByTestId('custom-mcp-add-oauth-note')).toHaveTextContent(
+        'You sign in with HubSpot in the next step.'
+      );
+      expect(screen.getByTestId('custom-mcp-add-url-input')).toHaveValue('https://mcp.hubspot.com');
+      expect(screen.queryByTestId('custom-mcp-add-api-key-input')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('custom-mcp-add-auth')).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByTestId('custom-mcp-add-submit-btn'));
+
+      expect(api.post).toHaveBeenCalledWith(
+        '/api/mcp-connections',
+        expect.objectContaining({ presetId: 'hubspot', url: 'https://mcp.hubspot.com', auth: { kind: 'oauth' } })
+      );
+    });
+
     it('lists only the preset connection in a preset drawer and offers no second one', async () => {
       listReturns([connection({ id: 'p1', presetId: 'linear' }), connection({ id: 'c2' })]);
       renderPanel({ presetId: 'linear', presetName: 'Linear' });
@@ -522,6 +544,27 @@ describe('CustomMcpConnectorPanel', () => {
       await userEvent.click(screen.getByTestId('custom-mcp-connection-c1-client-sign-in-btn'));
 
       expect(api.post).toHaveBeenLastCalledWith('/api/mcp-connections/c1/oauth/start', { clientId: 'my-client' });
+    });
+
+    it('says a preset is not set up, instead of asking for a client id, when its client is missing', async () => {
+      listReturns([connection({ presetId: 'hubspot', status: 'needs_reconnect', auth: { kind: 'oauth' } })]);
+      vi.mocked(api.post).mockRejectedValueOnce(
+        Object.assign(new Error('400'), {
+          isAxiosError: true,
+          response: { status: 400, data: { error: 'needs client', code: 'client_required' } },
+        })
+      );
+      renderPanel({ presetId: 'hubspot', presetName: 'HubSpot' });
+
+      await userEvent.click(await screen.findByTestId('custom-mcp-connection-c1-sign-in-btn'));
+
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(
+          'This integration is not set up yet. Ask an admin to finish setting it up.'
+        )
+      );
+      expect(screen.queryByTestId('custom-mcp-connection-c1-client-id-input')).not.toBeInTheDocument();
+      expect(screen.getByTestId('custom-mcp-connection-c1-delete-btn')).toBeEnabled();
     });
 
     it('offers only removal for a connection the org policy blocks', async () => {

@@ -180,6 +180,33 @@ async function holdOnly(
   }
 }
 
+/** Throws an `insufficient_credits` error when the turn that starts the jobs may not spend `credits` more. */
+export type PaidSpendCheck = (credits: number) => Promise<void>;
+
+/**
+ * Runs the caller's own spend check, if it set one, over everything a create is about to hold. Call it after the
+ * replay lookup, so a replayed job is not counted again. Refuses with holdJobCredits' shape.
+ */
+export async function checkCallerSpend(params: {
+  enforceCredits: boolean;
+  user: { id: string; organizationId: string | null };
+  totalCredits: number;
+  checkPaidSpend: PaidSpendCheck | undefined;
+}): Promise<InsufficientCredits | null> {
+  if (!params.enforceCredits || !params.checkPaidSpend) return null;
+  // The check covers the user's personal credits, which an organization's job does not spend.
+  if (resolveJobOwner(params.user).ownerType === CreditHolderType.Organization) return null;
+  try {
+    await params.checkPaidSpend(params.totalCredits);
+    return null;
+  } catch (error) {
+    if (getQuestErrorCode(error) === 'insufficient_credits' && error instanceof Error) {
+      return insufficientCredits(error.message);
+    }
+    throw error;
+  }
+}
+
 /**
  * Checks a multi-job batch's total against the new-account spend cap before its per-job holds. Refuses with
  * holdJobCredits' shape.

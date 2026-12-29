@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Chip from '@mui/joy/Chip';
@@ -18,6 +18,7 @@ import {
   typeOther,
   type QuestionPick,
 } from './questionCardModel';
+import { useRequestFocus } from './requestFocus';
 
 function OptionRow({
   testId,
@@ -140,14 +141,7 @@ export function QuestionCard({
   const otherInputs = useRef<(HTMLInputElement | null)[]>([]);
   const complete = isComplete(picks);
 
-  // Without focus the number keys have nowhere to land, but a card that arrives while the user
-  // is mid-sentence in the composer must not take the rest of that sentence.
-  useEffect(() => {
-    const focused = document.activeElement;
-    const typing =
-      (focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement) && focused.value.length > 0;
-    if (!typing) card.current?.focus();
-  }, []);
+  useRequestFocus(card);
 
   const pick = (index: number, label: string) => {
     const next = toggleOption(picks, index, questions[index], label);

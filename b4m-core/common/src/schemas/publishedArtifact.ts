@@ -601,6 +601,18 @@ export function viewsForLastDays(
   return series;
 }
 
+/** Who Explore shows a listed page to: signed-in users only, or signed-out visitors too. Absent reads as `members`. */
+export const ExploreAudienceSchema = z.enum(['members', 'everyone']);
+export type ExploreAudience = z.infer<typeof ExploreAudienceSchema>;
+
+/** Where a page lives: the key behind `/p/u/...`, `/p/pj/...` and `/p/o/...`. */
+export const PublishedAddressSchema = z.object({
+  tier: PublishScopeTierSchema,
+  scopeId: z.string(),
+  slug: z.string(),
+});
+export type PublishedAddress = z.infer<typeof PublishedAddressSchema>;
+
 export const PublishedArtifactSchema = z.object({
   /** Short opaque id for short URLs (`/p/r/{publicId}`, `/p/f/{publicId}`) and lookups. */
   publicId: z.string(),
@@ -610,6 +622,8 @@ export const PublishedArtifactSchema = z.object({
   scopeId: z.string(),
   slug: SlugSchema,
   publishedAs: PublishedAsSchema.nullish(),
+  /** Addresses this page had before it became an official post. They redirect here and are never reused. */
+  previousAddresses: z.array(PublishedAddressSchema).optional(),
 
   title: z.string().min(1).max(200),
   description: z.string().max(1000).optional(),
@@ -630,6 +644,12 @@ export const PublishedArtifactSchema = z.object({
   organizationId: z.string().nullable().optional(),
   /** Group id a viewer must belong to when gated cross-scope. */
   gatedToGroupId: z.string().optional(),
+
+  /** The page stays private to its owner: the server refuses share links, access gates and any wider
+   *  visibility or scope (ownerOnlyPage.ts). Set only by server-side publishers; no request body accepts it.
+   *  Publishers set it at creation, on a private user-tier page with no gate or share link: it limits later
+   *  changes and does not revoke access a page already grants. */
+  ownerOnly: z.boolean().optional(),
 
   /** The share links minted for this artifact, revoked ones included up to a cap that prunes
    *  the oldest revoked/expired entries (live ones are never pruned). THE single representation of a
@@ -656,6 +676,13 @@ export const PublishedArtifactSchema = z.object({
   /** Owner's opt-in to the in-app Explore gallery. Separate from `discoverable` because a gallery card
    *  shows the owner's name and avatar. Only honored while the page is public with no access gate. */
   listedInExplore: z.boolean().prefault(false),
+
+  /** Who Explore shows a listed page to. Absent reads as `members`. Cleared whenever the listing is. */
+  exploreAudience: ExploreAudienceSchema.optional(),
+
+  /** Shown to the owning organization's members in Explore. Independent of `listedInExplore`; only true
+   *  while the page is a Team page. */
+  listedForTeam: z.boolean().prefault(false),
 
   /** The owner's standing permission for their own API keys to republish, restore and comment on this page
    *  without a browser confirmation. Honored only while the page is at the visibility it was granted at

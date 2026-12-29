@@ -15,6 +15,7 @@ const m = vi.hoisted(() => ({
   countPendingSuggestions: vi.fn(),
   countFailed: vi.fn(),
   countNewFeedback: vi.fn(),
+  countGaveUpVectorRepairs: vi.fn(),
   getQueueAttributes: vi.fn(),
   getDlqRegistry: vi.fn(),
   loggerError: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock('@bike4mind/database', () => ({
   modelDiscoveryStateRepository: { countPendingSuggestions: m.countPendingSuggestions },
   sreErrorTrackingRepository: { countFailed: m.countFailed },
   countNewFeedback: m.countNewFeedback,
+  fabFileRepository: { countGaveUpVectorRepairs: m.countGaveUpVectorRepairs },
   oldestNewFeedbackAt: vi.fn(),
   shadowDetectionRepository: { findConfirmedStillActive: m.findConfirmedStillActive },
 }));
@@ -48,9 +50,10 @@ vi.mock('../utils/dlqRegistry', () => ({
   getDlqUrl: (label: string) => `https://sqs.test/${label}`,
 }));
 vi.mock('../utils/sqs', () => ({ getQueueAttributes: m.getQueueAttributes }));
-vi.mock('../security/detectionCaseBrief/unreviewedCaseBriefs', () => ({
+vi.mock('../security/detectionCaseBrief/loadCaseBriefs', () => ({ loadCaseBriefs: vi.fn() }));
+vi.mock('../security/detectionCaseBrief/unreviewedCaseBriefs', async importOriginal => ({
+  ...(await importOriginal<object>()),
   loadUnreviewedCaseBriefs: m.loadUnreviewedCaseBriefs,
-  isLikelyAbuse: ({ brief }: { brief: { conclusion: string } }) => brief.conclusion === 'likely_abuse',
 }));
 
 import {
@@ -82,6 +85,7 @@ beforeEach(() => {
     m.countPendingSuggestions,
     m.countFailed,
     m.countNewFeedback,
+    m.countGaveUpVectorRepairs,
   ]) {
     fn.mockResolvedValue(1);
   }
@@ -138,6 +142,7 @@ describe('computeAdminActionCounts access gating', () => {
 
     expect(Object.keys(counts).sort()).toEqual(
       [
+        'fileRepair',
         'heldSignupGrants',
         'likelyAbuseDetections',
         'modelLifecycle',
@@ -225,6 +230,7 @@ describe('computeAdminActionCounts failures and caps', () => {
     expect(m.countPendingSuggestions).toHaveBeenCalledWith(limit);
     expect(m.countFailed).toHaveBeenCalledWith(limit);
     expect(m.countNewFeedback).toHaveBeenCalledWith(limit);
+    expect(m.countGaveUpVectorRepairs).toHaveBeenCalledWith(new Date('2026-11-09T06:00:00.000Z'), limit);
   });
 
   it('uses the capped unreviewed audit count', async () => {
@@ -312,7 +318,7 @@ describe('dead letters count', () => {
 
 describe('likelyAbuseDetections count', () => {
   const moderator = { id: 'r', isAdmin: false, adminPermissions: ['users:moderate'] };
-  const brief = (conclusion: string) => ({ brief: { conclusion } });
+  const brief = (conclusion: string, reasons: { key: string }[] = []) => ({ brief: { conclusion, reasons } });
   const briefs = (cases: unknown[], evidenceReadFailed = false) => ({
     cases,
     accounts: new Map(),
@@ -329,6 +335,14 @@ describe('likelyAbuseDetections count', () => {
 
     expect(counts.likelyAbuseDetections).toBe(2);
     expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledWith(expect.not.objectContaining({ since: expect.anything() }));
+  });
+
+  it('leaves out a detection that is only part of a larger case', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(
+      briefs([brief('likely_abuse'), brief('likely_abuse', [{ key: 'part_of_larger_case' }])])
+    );
+
+    expect((await computeAdminActionCounts(moderator, 'r', NOW)).likelyAbuseDetections).toBe(1);
   });
 
   it('adds the accounts still active in confirmed cases, each once', async () => {

@@ -7,6 +7,7 @@ import { premiumWorkspaceSessionSettings } from '@bike4mind/server-utils/premium
 const mockProcess = vi.hoisted(() => vi.fn());
 const processOptions = vi.hoisted(() => vi.fn());
 const mockCapCheck = vi.hoisted(() => vi.fn());
+const mockAdmitCheapLaneTurn = vi.hoisted(() => vi.fn());
 const mockFindActiveFreeze = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
 const mockRecordFirstChatValue = vi.hoisted(() => vi.fn(async () => false));
 const mockLiveActivityEnd = vi.hoisted(() => vi.fn(async () => undefined));
@@ -25,8 +26,13 @@ const benignStub: ProxyHandler<object> = {
   },
 };
 
+const turnFeatures = vi.hoisted(() => {
+  const reporter = { onFeatureUsed: vi.fn(), flush: vi.fn(async () => undefined) };
+  return { ...reporter, create: vi.fn((_turn: unknown, _logger: unknown) => reporter) };
+});
 vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
   settleFeatureOperationFromQuest: mockSettleFeatureOperation,
+  createTurnFeatureReporter: turnFeatures.create,
 }));
 vi.mock('sst', () => ({
   Resource: new Proxy({} as Record<string, unknown>, {
@@ -98,6 +104,11 @@ vi.mock('@bike4mind/server-utils/callableFunctions/access', () => ({
   resolveCallableFunctionsEnabled: mockResolveCallableFunctions,
 }));
 
+vi.mock('@bike4mind/server-utils/billing/cheapLane', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/billing/cheapLane')>()),
+  admitCheapLaneTurn: mockAdmitCheapLaneTurn,
+}));
+
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/billing/freeTierDailyCapGate')>()),
   checkFreeTierDailySpendCap: mockCapCheck,
@@ -106,6 +117,15 @@ vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', async importOrig
 vi.mock('@bike4mind/server-utils/videoGenerations/buildVideoToolConfig', () => ({
   buildVideoToolConfig: vi.fn(async () => ({ usableModels: ['test-video'], createJob: vi.fn() })),
 }));
+
+vi.mock('@bike4mind/server-utils/callableFunctions/functionToolHost', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/server-utils/callableFunctions/functionToolHost')>();
+  return { ...actual, functionAndConnectorToolHost: vi.fn(actual.functionAndConnectorToolHost) };
+});
+vi.mock('@bike4mind/server-utils/generationJobs/audioJobWiring', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/server-utils/generationJobs/audioJobWiring')>();
+  return { ...actual, buildAudioToolJobs: vi.fn(actual.buildAudioToolJobs) };
+});
 
 describe('questProcessor getVideoToolConfigResolver', () => {
   it('offers no video resolver on an API-key turn', async () => {
@@ -167,6 +187,43 @@ describe('questProcessor getImageJobsResolver', () => {
     await createJobs?.(input);
     expect(createImageJobs).toHaveBeenCalledWith(input, { marker: 'image-deps' });
   }, 120_000);
+});
+
+describe('questProcessor job origin', () => {
+  it.each(['video', 'music', 'image'] as const)(
+    'stores the turn origin on a %s job',
+    async kind => {
+      const quest = await import('./questProcessor');
+      const { generationJobRepository } = await import('@bike4mind/database');
+      const { createImageJobs } = await import('@bike4mind/services/imageJobs');
+      const { buildVideoToolConfig } = await import('@bike4mind/server-utils/videoGenerations/buildVideoToolConfig');
+      const { buildMusicToolConfig } = await import('@bike4mind/server-utils/musicGenerations/buildMusicToolConfig');
+      const origin = { client: 'desktop' as const, impersonated: true };
+      const repositoryFor = {
+        video: async () => {
+          await quest.getVideoToolConfigResolver(undefined, 'u1', origin)?.();
+          return vi.mocked(buildVideoToolConfig).mock.lastCall![1].createDeps.repository;
+        },
+        music: async () => {
+          await quest.getMusicToolConfigResolver(undefined, 'u1', origin)?.();
+          return vi.mocked(buildMusicToolConfig).mock.lastCall![1].createDeps.repository;
+        },
+        image: async () => {
+          const createJobs = await quest.getImageJobsResolver(undefined, origin)?.();
+          await createJobs?.({} as never);
+          return vi.mocked(createImageJobs).mock.lastCall![1].repository;
+        },
+      };
+      const createJob = vi.spyOn(generationJobRepository, 'createJob').mockResolvedValue({} as never);
+      try {
+        await (await repositoryFor[kind]()).createJob({ kind } as never);
+        expect(createJob).toHaveBeenCalledExactlyOnceWith({ kind, ...origin });
+      } finally {
+        createJob.mockRestore();
+      }
+    },
+    120_000
+  );
 });
 
 describe('questProcessor getStaticOptions', () => {
@@ -237,6 +294,53 @@ describe('processQuest', () => {
       expect.objectContaining({ body: expect.objectContaining({ authOrigin: 'apiKey', apiKeyId: 'k1' }) })
     );
   }, 120_000);
+
+  describe('cheap-lane admission', () => {
+    const model = 'fixture-cheap';
+    const params = {
+      userId: 'user-1',
+      sessionId: 'session-1',
+      questId: 'quest-1',
+      params: { model },
+      authOrigin: 'session',
+    };
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), updateMetadata: vi.fn() };
+
+    beforeEach(() => {
+      mockAdmitCheapLaneTurn.mockReset();
+      mockCapCheck.mockClear();
+      processOptions.mockClear();
+    });
+
+    it.each([undefined, { model: 'different-model', requestsPerMinute: 10 }])(
+      'keeps ordinary caps without matching admission %j',
+      async cheapLaneAdmission => {
+        const { processQuest } = await import('./questProcessor');
+        await processQuest({ ...params, cheapLaneAdmission } as never, logger as never);
+
+        expect(mockAdmitCheapLaneTurn).not.toHaveBeenCalled();
+        expect(mockCapCheck.mock.lastCall?.[0]).not.toHaveProperty('cheapLane');
+        expect(processOptions.mock.lastCall?.[0]).not.toHaveProperty('cheapLane');
+      }
+    );
+
+    it('rechecks the matching door admission and passes its limits to the completion', async () => {
+      const { processQuest } = await import('./questProcessor');
+      const previousAdmission = { model, requestsPerMinute: 10 };
+      const turn = { model, webSession: true, laneModels: [model] };
+      mockAdmitCheapLaneTurn.mockResolvedValue({ turn, capped: true, inLane: true, maxPromptTokens: 100_000 });
+
+      await processQuest({ ...params, cheapLaneAdmission: previousAdmission } as never, logger as never);
+
+      expect(mockAdmitCheapLaneTurn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ previousAdmission, request: { model, webSession: true } })
+      );
+      expect(mockCapCheck).toHaveBeenLastCalledWith(expect.objectContaining({ cheapLane: turn }));
+      expect(processOptions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cheapLane: expect.objectContaining({ turn, maxPromptTokens: 100_000 }) })
+      );
+    });
+  });
 
   it('passes an injected frame sender to the process', async () => {
     const { processQuest } = await import('./questProcessor');
@@ -491,6 +595,41 @@ describe('processQuest', () => {
       mockRecordFirstChatValue.mockClear();
       await run({});
       expect(recordedVisits()).toEqual([undefined]);
+    }, 120_000);
+  });
+
+  describe('features used by the turn', () => {
+    const run = async () => {
+      const { processQuest } = await import('./questProcessor');
+      const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), updateMetadata: vi.fn() };
+      return processQuest(
+        { userId: 'user-1', sessionId: 'session-1', questId: 'quest-1', params: {}, client: 'desktop' } as never,
+        logger as never
+      );
+    };
+
+    it('reports them under the client the queued turn carries', async () => {
+      turnFeatures.create.mockClear();
+      turnFeatures.flush.mockClear();
+      processOptions.mockClear();
+      await run();
+      expect(turnFeatures.create.mock.calls[0][0]).toMatchObject({ userId: 'user-1', client: 'desktop' });
+      expect(processOptions).toHaveBeenCalledWith(
+        expect.objectContaining({ onFeatureUsed: turnFeatures.onFeatureUsed })
+      );
+      expect(turnFeatures.flush).toHaveBeenCalledTimes(1);
+      const { functionAndConnectorToolHost } =
+        await import('@bike4mind/server-utils/callableFunctions/functionToolHost');
+      const { buildAudioToolJobs } = await import('@bike4mind/server-utils/generationJobs/audioJobWiring');
+      expect(functionAndConnectorToolHost).toHaveBeenLastCalledWith('chat', { client: 'desktop' });
+      expect(buildAudioToolJobs).toHaveBeenLastCalledWith(undefined, { client: 'desktop' });
+    }, 120_000);
+
+    it('waits for pending reports when the turn fails', async () => {
+      turnFeatures.flush.mockClear();
+      mockProcess.mockRejectedValueOnce(new Error('model down'));
+      await expect(run()).rejects.toThrow('model down');
+      expect(turnFeatures.flush).toHaveBeenCalledTimes(1);
     }, 120_000);
   });
 

@@ -33,7 +33,7 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-describe('b4m mcp enable/disable', () => {
+describe('b4m mcp enable/disable/remove', () => {
   it.each([
     ['enable', true],
     ['disable', false],
@@ -58,6 +58,9 @@ describe('b4m mcp enable/disable', () => {
     ['approved', 'disable', true],
     ['disabled', 'enable', false],
     ['disabled', 'disable', false],
+    ['pending', 'remove', true],
+    ['approved', 'remove', true],
+    ['disabled', 'remove', false],
   ] as const)('names the project source for a %s server on %s', async (approval, action, enabled) => {
     const project = await realpath(home);
     await mkdir(path.join(project, '.git'));
@@ -75,11 +78,11 @@ describe('b4m mcp enable/disable', () => {
     await expect(handleMcpCommand(action, { _: [], name: 'host' })).rejects.toThrow('exit 1');
 
     expect(output.some(line => line.includes("comes from this project's config"))).toBe(true);
-    expect(output.some(line => line.includes('not found') || line.includes('already'))).toBe(false);
+    expect(output.some(line => /not found|already|Removed/.test(line))).toBe(false);
     expect(await readFile(configPath, 'utf-8')).toBe(contents);
   });
 
-  it.each(['enable', 'disable'] as const)('reports an unknown name on %s', async action => {
+  it.each(['enable', 'disable', 'remove'] as const)('reports an unknown name on %s', async action => {
     await new ConfigStore(configPath).save();
     const contents = await readFile(configPath, 'utf-8');
 
@@ -175,11 +178,11 @@ describe('b4m mcp enable/disable', () => {
       await new ConfigStore(configPath).trustProject();
       const before = await readFile(configPath, 'utf-8');
 
-      for (const subcommand of ['enable', 'disable']) {
+      for (const subcommand of ['enable', 'disable', 'remove']) {
         output = [];
         await expect(handleMcpCommand(subcommand, { _: [], name: 'repo' })).rejects.toThrow('exit 1');
         expect(output).toEqual([
-          `\u274C MCP server "repo" comes from this project's config, not ${configPath}; enable or disable it there.`,
+          `\u274C MCP server "repo" comes from this project's config, not ${configPath}; change it there.`,
         ]);
       }
       expect(await readFile(configPath, 'utf-8')).toBe(before);
@@ -224,15 +227,104 @@ describe('b4m mcp enable/disable', () => {
     ]);
   });
 
-  it('prints a source refusal without the save-failure prefix', async () => {
+  it.each(['disable', 'remove'])('prints a source refusal without the save-failure prefix on %s', async action => {
     const injected = path.join(home, 'mcp.json');
     await writeFile(injected, JSON.stringify({ mcpServers: { host: { command: 'h' } } }));
     vi.stubEnv('B4M_MCP_CONFIG_FILE', injected);
 
-    await expect(handleMcpCommand('disable', { _: [], name: 'host' })).rejects.toThrow('exit 1');
+    await expect(handleMcpCommand(action, { _: [], name: 'host' })).rejects.toThrow('exit 1');
 
     expect(output).toEqual([
-      `\u274C MCP server "host" comes from --mcp-config, not ${configPath}; enable or disable it in that file.`,
+      `\u274C MCP server "host" comes from --mcp-config, not ${configPath}; change it in that file.`,
     ]);
+  });
+});
+
+describe('b4m mcp remove', () => {
+  it('removes a saved server', async () => {
+    await new ConfigStore(configPath).addMcpServer({ name: 'local', command: 'c', env: {}, enabled: true });
+
+    await handleMcpCommand('remove', { _: [], name: 'local' });
+
+    expect((await new ConfigStore(configPath).load()).mcpServers).toEqual([]);
+    expect(output.some(line => line.includes('Removed MCP server "local"'))).toBe(true);
+    expect(output.some(line => line.includes('Another definition remains'))).toBe(false);
+  });
+
+  it('notes an --mcp-config definition that remains', async () => {
+    await new ConfigStore(configPath).addMcpServer({ name: 'local', command: 'c', env: {}, enabled: true });
+    const injected = path.join(home, 'mcp.json');
+    await writeFile(injected, JSON.stringify({ mcpServers: { local: { command: 'other' } } }));
+    vi.stubEnv('B4M_MCP_CONFIG_FILE', injected);
+
+    await handleMcpCommand('remove', { _: [], name: 'local' });
+
+    expect(JSON.parse(await readFile(configPath, 'utf-8')).mcpServers).toEqual([]);
+    expect(output).toContain(
+      `Another definition remains: MCP server "local" comes from --mcp-config, not ${configPath}; change it in that file.`
+    );
+  });
+
+  it('notes a project definition the saved server was hiding', async () => {
+    const project = await realpath(home);
+    await mkdir(path.join(project, '.git'));
+    await writeFile(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { local: { command: 'r' } } }));
+    vi.stubEnv('B4M_NO_PROJECT_CONFIG', '');
+    vi.spyOn(process, 'cwd').mockReturnValue(project);
+    const store = new ConfigStore(configPath);
+    await store.trustProject(project);
+    await store.addMcpServer({ name: 'local', command: 'c', env: {}, enabled: true });
+
+    await handleMcpCommand('remove', { _: [], name: 'local' });
+
+    expect(JSON.parse(await readFile(configPath, 'utf-8')).mcpServers).toEqual([]);
+    expect(output).toContain(
+      `Another definition remains: MCP server "local" comes from this project's config, not ${configPath}; change it there.`
+    );
+  });
+});
+
+describe('b4m mcp list', () => {
+  it('shows the URL of an HTTP server and the command of a stdio server', async () => {
+    const store = new ConfigStore(configPath);
+    await store.addMcpServer({ name: 'web', url: 'https://mcp.example.com/mcp', env: {}, enabled: true });
+    await store.addMcpServer({ name: 'local', command: 'node', args: ['db.js'], env: {}, enabled: true });
+
+    await handleMcpCommand('list', { _: [] });
+
+    expect(output).toContain('  URL: https://mcp.example.com/mcp');
+    expect(output).toContain('  Command: node db.js');
+    expect(output.join('\n')).not.toContain('(internal)');
+  });
+
+  it('strips terminal control sequences from the target', async () => {
+    const clearLine = `${String.fromCharCode(27)}[2K`;
+    const url = `https://mcp.example.com/${clearLine}mcp`;
+    const store = new ConfigStore(configPath);
+    await store.addMcpServer({ name: 'web', url, env: {}, enabled: true });
+    await store.addMcpServer({ name: 'local', command: 'node', args: [`${clearLine}db.js`], env: {}, enabled: true });
+
+    await handleMcpCommand('list', { _: [] });
+
+    expect(output).toContain('  URL: https://mcp.example.com/mcp');
+    expect(output).toContain('  Command: node db.js');
+  });
+
+  it.each(['', ' '])('shows the command of a stdio server whose url is blank (%j)', async url => {
+    const server = { name: 'local', command: 'node', args: ['db.js'], url, env: {}, enabled: true };
+    await new ConfigStore(configPath).addMcpServer(server);
+
+    await handleMcpCommand('list', { _: [] });
+
+    expect(output).toContain('  Command: node db.js');
+  });
+
+  it('shows the URL of an HTTP server whose command is blank', async () => {
+    const server = { name: 'web', command: '', url: 'https://mcp.example.com/mcp', env: {}, enabled: true };
+    await new ConfigStore(configPath).addMcpServer(server);
+
+    await handleMcpCommand('list', { _: [] });
+
+    expect(output).toContain('  URL: https://mcp.example.com/mcp');
   });
 });

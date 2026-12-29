@@ -107,6 +107,17 @@ describe('sendComposerTurn', () => {
     });
   });
 
+  it('opts in to a model switch and returns the one the server reports', async () => {
+    fetchMock.mockResolvedValue(
+      sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-1","model_switch":{"from":"gpt-x","to":"cheap"}}\n\n')
+    );
+
+    const result = await sendComposerTurn(payload, { id: 's-1' } as never, 1000);
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).composer.allowModelSwitch).toBe(true);
+    expect(result.modelSwitch).toEqual({ from: 'gpt-x', to: 'cheap' });
+  });
+
   it('falls back to a running quest stub when the quest read fails', async () => {
     get.mockRejectedValue(new Error('read failed'));
     fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-1"}\n\n'));

@@ -754,6 +754,17 @@ describe('POST /api/mcp/confirm - function actions', () => {
     expect(customMcpToolHost.callTool).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [{ id: 'user-1' }, { client: 'web' }],
+    [
+      { id: 'user-1', impersonatedBy: 'admin-1' },
+      { client: 'web', impersonated: true },
+    ],
+  ])('credits the run to the confirming request of %o', async (user, origin) => {
+    await post({ questId: QUEST_ID, sessionId: SESSION_ID, confirmed: true, pendingActionTs: ts }, user);
+    expect(createFunctionToolHost).toHaveBeenCalledExactlyOnceWith('chat', {}, origin);
+  });
+
   const STAMP = { function_id: 'f1', trust_label: 'unverified', surface: 'chat' };
   const structured = (output: Record<string, unknown>) => ({
     result: { content: [], structuredContent: output, meta: STAMP, label: 'unverified' },

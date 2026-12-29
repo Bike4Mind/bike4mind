@@ -6,6 +6,7 @@ import {
   EmailDeliveryOutcome,
   EmailSendFeedback,
   EmailSendStatus,
+  internalStaffEmailRegex,
 } from '@bike4mind/common';
 import BaseRepository, { withTransaction } from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
@@ -48,6 +49,7 @@ const EmailSendAttemptSchema = new Schema<IEmailSendAttemptDocument, IEmailSendA
     clickedLinks: [{ type: String }],
     // Test mode fields
     isTestEmail: { type: Boolean, default: false },
+    testRequestedAt: { type: Date },
     originalRecipient: { type: String },
     testSubjectIndicator: { type: Boolean },
     isStaffOnly: { type: Boolean, default: false },
@@ -146,6 +148,12 @@ const TRANSPORT_SUCCESS_STATUSES = [
   EmailSendStatus.COMPLAINED,
 ];
 
+const realDelivery = (jobId: string) => ({
+  jobId,
+  isTestEmail: { $ne: true },
+  status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT },
+});
+
 const publicAttempt = { isTestEmail: { $ne: true }, isStaffOnly: { $ne: true } };
 const webVersionAttempt = {
   ...publicAttempt,
@@ -160,17 +168,40 @@ export class EmailSendAttemptRepository
     super(model);
   }
 
+  /** Reuses the original attempt on queue redelivery, including its tracking token and send lease. */
+  async findOrCreateTestAttempt(
+    id: string,
+    attempt: Omit<IEmailSendAttemptDocument, 'id' | 'createdAt' | 'updatedAt'> & { testRequestedAt: Date }
+  ): Promise<{ id: string }> {
+    const now = new Date();
+    const doc = await this.model.findOneAndUpdate(
+      { _id: id },
+      { $setOnInsert: { ...attempt, createdAt: now, updatedAt: now } },
+      { upsert: true, returnDocument: 'after', runValidators: true, timestamps: false }
+    );
+    return { id: doc.id };
+  }
+
+  async cancelStaleManualTestBatch(jobId: string, attemptIds: string[]): Promise<void> {
+    await this.model.updateMany(
+      { _id: { $in: attemptIds }, jobId, testRequestedAt: { $type: 'date' }, status: EmailSendStatus.PENDING },
+      { $set: { status: EmailSendStatus.CANCELLED, errorMessage: 'Campaign changed before the test was sent' } },
+      { runValidators: true }
+    );
+  }
+
   /**
    * Whether any non-test email of the job reached the transport (queued or later, bounces included).
    * Pending, failed and cancelled attempts never left, so a run that delivered nothing does not count.
    */
   async hasDeliveredToRealRecipients(jobId: string): Promise<boolean> {
-    const delivered = await this.model.exists({
-      jobId,
-      isTestEmail: { $ne: true },
-      status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT },
-    });
-    return delivered !== null;
+    return (await this.model.exists(realDelivery(jobId))) !== null;
+  }
+
+  /** When the first email hasDeliveredToRealRecipients counts was created; null when it counts none. */
+  async firstRealDeliveryAt(jobId: string): Promise<Date | null> {
+    const first = await this.model.findOne(realDelivery(jobId), { createdAt: 1 }).sort({ createdAt: 1 }).lean();
+    return first?.createdAt ?? null;
   }
 
   /** Whether any of the jobs has a non-test attempt, whatever its status. */
@@ -219,10 +250,18 @@ export class EmailSendAttemptRepository
     return sent !== null;
   }
 
-  /** Signed-in users the job's real email reached (wasSentToUser's rule): who can earn its gear promotions. */
-  /** Distinct users, since a re-run of a job can write a second attempt for the same person. */
-  async countDeliveredUsers(jobId: string): Promise<number> {
-    const [result] = await this.model.aggregate<{ users: number }>([
+  /**
+   * Signed-in users the job's real email reached (wasSentToUser's rule): who can earn its gear promotions.
+   * Distinct users, since a re-run of a job can write a second attempt for the same person. `staff` is how
+   * many of them were sent to an address on one of `staffDomains`.
+   */
+  async countDeliveredUsers(
+    jobId: string,
+    staffDomains: readonly string[]
+  ): Promise<{ recipients: number; staff: number }> {
+    const staffRegex = internalStaffEmailRegex([...staffDomains]);
+    const isStaff = staffRegex ? { $regexMatch: { input: '$recipientEmail', regex: staffRegex } } : false;
+    const [result] = await this.model.aggregate<{ recipients: number; staff: number }>([
       {
         $match: {
           jobId,
@@ -231,10 +270,10 @@ export class EmailSendAttemptRepository
           status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT.filter(status => status !== EmailSendStatus.BOUNCED) },
         },
       },
-      { $group: { _id: '$recipientId' } },
-      { $count: 'users' },
+      { $group: { _id: '$recipientId', isStaff: { $max: isStaff } } },
+      { $group: { _id: null, recipients: { $sum: 1 }, staff: { $sum: { $cond: ['$isStaff', 1, 0] } } } },
     ]);
-    return result?.users ?? 0;
+    return { recipients: result?.recipients ?? 0, staff: result?.staff ?? 0 };
   }
 
   /** Real recipients of the job who clicked a link matching `linkPattern` at least once. */

@@ -13,12 +13,14 @@ const h = vi.hoisted(() => ({
   claimForSchedule: vi.fn(),
   create: vi.fn(),
   claimForSending: vi.fn(),
+  findSendable: vi.fn(),
   claimForStart: vi.fn(),
   transitionStatus: vi.fn(),
   cancelPendingAttempts: vi.fn(),
   sendToQueue: vi.fn(),
   reconcile: vi.fn(),
   findTemplate: vi.fn(),
+  findNewsletterIssue: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -43,8 +45,10 @@ vi.mock('@bike4mind/database', () => ({
     claimForSchedule: h.claimForSchedule,
     create: h.create,
     claimForSending: h.claimForSending,
+    findSendable: h.findSendable,
     claimForStart: h.claimForStart,
     transitionStatus: h.transitionStatus,
+    findNewsletterIssue: h.findNewsletterIssue,
   },
   emailSendAttemptRepository: { cancelPendingAttempts: h.cancelPendingAttempts },
   emailTemplateRepository: { findById: h.findTemplate },
@@ -89,12 +93,14 @@ const draftJob = {
   subject: 'Hi',
   isTestMode: false,
   status: 'draft',
+  updatedAt: new Date('2026-01-01T00:00:00Z'),
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   h.audit.mockResolvedValue(null);
   h.findById.mockResolvedValue(draftJob);
+  h.findNewsletterIssue.mockResolvedValue(null);
   h.update.mockImplementation(async (input: Record<string, unknown>) => ({ ...draftJob, ...input }));
   h.updateIfCurrent.mockImplementation(async (existing: typeof draftJob, input: Record<string, unknown>) => ({
     ...existing,
@@ -107,6 +113,7 @@ beforeEach(() => {
   }));
   h.create.mockImplementation(async (input: Record<string, unknown>) => ({ id: 'job-2', ...input }));
   h.claimForSending.mockResolvedValue(draftJob);
+  h.findSendable.mockResolvedValue(draftJob);
   h.claimForStart.mockResolvedValue(draftJob);
   h.transitionStatus.mockResolvedValue(true);
   h.cancelPendingAttempts.mockResolvedValue(3);
@@ -195,6 +202,8 @@ describe('POST /api/admin/email/jobs/:id/send', () => {
       action: 'email.job.test_sent',
       details: { testMode: true, testRecipientCount: 1 },
     });
+    expect(h.findSendable).toHaveBeenCalledWith('job-1', draftJob.updatedAt);
+    expect(h.claimForSending).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -209,7 +218,7 @@ describe('POST /api/admin/email/jobs/:id/send', () => {
       expectedRecipients: ['requested@example.com', 'stored@example.com', 'other-stored@example.com'],
     },
   ])('audits and enqueues the merged test recipients for $scenario', async ({ testRecipients, expectedRecipients }) => {
-    h.claimForSending.mockResolvedValue({
+    h.findSendable.mockResolvedValue({
       ...draftJob,
       testEmailAddresses: ['stored@example.com', 'other-stored@example.com'],
     });
@@ -220,7 +229,15 @@ describe('POST /api/admin/email/jobs/:id/send', () => {
       action: 'email.job.test_sent',
       details: { testMode: true, testRecipientCount: expectedRecipients.length },
     });
-    expect(h.sendToQueue.mock.calls[0][1]).toMatchObject({ testMode: true, testRecipients: expectedRecipients });
+    expect(h.sendToQueue.mock.calls[0][1]).toMatchObject({
+      testMode: true,
+      testRecipients: expectedRecipients,
+      testRun: {
+        id: expect.any(String),
+        requestedAt: expect.any(String),
+        jobUpdatedAt: draftJob.updatedAt.toISOString(),
+      },
+    });
   });
 
   it('rejects test mode with no recipients without auditing or enqueuing', async () => {
@@ -306,7 +323,18 @@ describe('POST /api/admin/email/jobs/:id/clone', () => {
     expect(h.create.mock.calls[0][0]).not.toHaveProperty('webVersionToken');
   });
 
-  it('leaves the newsletter issue behind, so the issue keeps saving into the source campaign', async () => {
+  it('copies the newsletter issue without its id or coverage, so history lists the issue once', async () => {
+    const issue = { subject: 'Hi', title: 'A title' };
+    h.findById.mockResolvedValue({ ...draftJob, newsletter: { issueId: 'issue-1', coverage: [] } });
+    h.findNewsletterIssue.mockResolvedValue(issue);
+
+    await call(cloneHandler, 'POST');
+
+    expect(h.findNewsletterIssue).toHaveBeenCalledWith('job-1');
+    expect(h.create.mock.calls[0][0].newsletter).toEqual({ issue });
+  });
+
+  it('gives the copy no newsletter when the source campaign stored no issue', async () => {
     h.findById.mockResolvedValue({ ...draftJob, newsletter: { issueId: 'issue-1' } });
 
     await call(cloneHandler, 'POST');
@@ -466,7 +494,7 @@ describe('PUT /api/admin/email/jobs/:id', () => {
     h.updateIfCurrent.mockResolvedValueOnce(null);
 
     await expect(call(updateHandler, 'PUT', { subject: 'New subject' })).rejects.toMatchObject({ statusCode: 409 });
-    expect(h.updateIfCurrent).toHaveBeenCalledExactlyOnceWith(draftJob, { subject: 'New subject' });
+    expect(h.updateIfCurrent).toHaveBeenCalledExactlyOnceWith(draftJob, { subject: 'New subject' }, []);
     expect(h.update).not.toHaveBeenCalled();
     expect(h.audit).not.toHaveBeenCalled();
   });

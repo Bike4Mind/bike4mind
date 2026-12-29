@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   outboundActionGate: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   assertOutboundActionAllowed: async () => undefined,
@@ -36,7 +38,8 @@ vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
     findOne: (filter: unknown) => {
       mocks.publishedFindOne(filter);
-      return { sort: () => ({ lean: mocks.publishedFindOneLean }) };
+      // `select` is the lookup for a page converted into an official post.
+      return { sort: () => ({ lean: mocks.publishedFindOneLean, select: () => ({ lean: async () => null }) }) };
     },
     findOneAndUpdate: mocks.findOneAndUpdate,
   },
@@ -101,7 +104,11 @@ describe('POST /api/publish/fabfile - body sourcing (#722)', () => {
     vi.clearAllMocks();
     mocks.checkPublishQuota.mockResolvedValue({ ok: true });
     mocks.publishedFindOneLean.mockResolvedValue(null);
-    mocks.findOneAndUpdate.mockResolvedValue({ publicId: 'f-abc', slug: 'f-abc' });
+    mocks.findOneAndUpdate.mockImplementation(async (_filter: unknown, update: { $set: Record<string, unknown> }) => ({
+      ...update.$set,
+      publicId: 'f-abc',
+      slug: 'f-abc',
+    }));
   });
 
   it('sources a text file body from S3 (filePath), not the empty file.text', async () => {
@@ -283,7 +290,7 @@ describe('POST /api/publish/fabfile - re-publish updates the owner record in pla
     expect(res.statusCode).toBe(200);
     expect(mocks.publishedFindOne).toHaveBeenCalledWith(expect.objectContaining({ ownerId: OWNER }));
     const [filter, update] = mocks.findOneAndUpdate.mock.calls[0] as [unknown, { $set: Record<string, unknown> }];
-    expect(filter).toEqual({ _id: 'row1', ownerId: OWNER, deletedAt: null });
+    expect(filter).toEqual({ _id: 'row1', ownerId: OWNER, deletedAt: null, publishedAs: null });
     expect(update.$set).toMatchObject({ publicId: 'live1', visibility: 'private' });
     expect(mocks.invalidatePublishCdn).toHaveBeenCalledWith({ publicId: 'live1' }, expect.anything());
   });
@@ -298,6 +305,19 @@ describe('POST /api/publish/fabfile - re-publish updates the owner record in pla
     expect(mocks.invalidatePublishCdn).not.toHaveBeenCalled();
     // Nothing was published, so the counted action is handed back.
     expect(mocks.refund).toHaveBeenCalledTimes(1);
+  });
+
+  it('records a first publish but not a re-publish or a refused write', async () => {
+    mocks.findOneAndUpdate.mockResolvedValueOnce({ publicId: 'live1', createdAt: new Date(0) });
+    await run(makeReq());
+    mocks.findOneAndUpdate.mockResolvedValueOnce(null);
+    await run(makeReq());
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
+
+    mocks.publishedFindOneLean.mockResolvedValue(null);
+    mocks.findOneAndUpdate.mockImplementationOnce(async () => ({ publicId: 'new1', createdAt: new Date() }));
+    await run(makeReq());
+    expect(recordRequestFeatureUsed).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'artifact_published');
   });
 
   it('narrows any older duplicate of the same file to the saved record', async () => {

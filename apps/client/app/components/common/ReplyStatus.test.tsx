@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 import ReplyStatus from './ReplyStatus';
@@ -32,12 +32,12 @@ describe('ReplyStatus', () => {
       </Wrapper>
     );
 
-    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe('(12s)');
+    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe(' \u00b7 12s');
 
     act(() => {
       vi.advanceTimersByTime(3000);
     });
-    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe('(15s)');
+    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe(' \u00b7 15s');
 
     // Status text flips - counter must continue monotonically, not blink to 0
     rerender(
@@ -45,12 +45,12 @@ describe('ReplyStatus', () => {
         <ReplyStatus status="Now painting..." createdAt={createdAt} />
       </Wrapper>
     );
-    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe('(15s)');
+    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe(' \u00b7 15s');
 
     act(() => {
       vi.advanceTimersByTime(2000);
     });
-    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe('(17s)');
+    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe(' \u00b7 17s');
   });
 
   it('elapsed counter resets when createdAt changes (new quest)', () => {
@@ -61,7 +61,7 @@ describe('ReplyStatus', () => {
         <ReplyStatus status="Running..." createdAt={firstQuestStart} />
       </Wrapper>
     );
-    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe('(20s)');
+    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe(' \u00b7 20s');
 
     const secondQuestStart = new Date(Date.now() - 1_000);
     rerender(
@@ -69,7 +69,7 @@ describe('ReplyStatus', () => {
         <ReplyStatus status="Running..." createdAt={secondQuestStart} />
       </Wrapper>
     );
-    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe('(1s)');
+    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe(' \u00b7 1s');
   });
 
   it('explains a long silent wait once it passes the threshold', () => {
@@ -78,14 +78,14 @@ describe('ReplyStatus', () => {
         <ReplyStatus status="Generating insights..." createdAt={new Date(Date.now() - 29_000)} thinkingSilently />
       </Wrapper>
     );
-    expect(screen.getByTestId('reply-status-text')).toHaveTextContent('Generating insights...(29s)');
+    expect(screen.getByTestId('reply-status-text')).toHaveTextContent('Generating insights... \u00b7 29s');
+    expect(screen.queryByTestId('reply-status-hint')).toBeNull();
 
     act(() => {
       vi.advanceTimersByTime(1000);
     });
-    expect(screen.getByTestId('reply-status-text')).toHaveTextContent(
-      'Still thinking. Hard requests can take several minutes.(30s)'
-    );
+    expect(screen.getByTestId('reply-status-text')).toHaveTextContent('Generating insights... \u00b7 30s');
+    expect(screen.getByTestId('reply-status-hint')).toHaveTextContent('Hard requests can take several minutes.');
   });
 
   it('keeps the given status on a long wait that is not silent thinking', () => {
@@ -94,7 +94,58 @@ describe('ReplyStatus', () => {
         <ReplyStatus status="Searching the web..." createdAt={new Date(Date.now() - 90_000)} />
       </Wrapper>
     );
-    expect(screen.getByTestId('reply-status-text')).toHaveTextContent('Searching the web...(1m 30s)');
+    expect(screen.getByTestId('reply-status-text')).toHaveTextContent('Searching the web... \u00b7 1m 30s');
+  });
+
+  it('announces the label but not the ticking time', () => {
+    render(
+      <Wrapper>
+        <ReplyStatus status="Thinking" createdAt={new Date(Date.now() - 100_000)} />
+      </Wrapper>
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(/^Thinking$/);
+    expect(screen.getByTestId('reply-status-elapsed')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  describe('when the model stopped responding', () => {
+    const renderStalled = (stalled: { autoRetry: boolean; freeRetry: boolean }, isRetrying = false) => {
+      const onRetry = vi.fn();
+      render(
+        <Wrapper>
+          <ReplyStatus
+            status="The model stopped responding"
+            stalled={stalled}
+            onRetry={onRetry}
+            isRetrying={isRetrying}
+          />
+        </Wrapper>
+      );
+      return onRetry;
+    };
+
+    it('swaps the wheel for a warning and offers a retry', () => {
+      const onRetry = renderStalled({ autoRetry: true, freeRetry: true });
+      expect(screen.getByTestId('reply-status-stalled-icon')).toBeInTheDocument();
+      expect(screen.queryByTestId('spinner')).toBeNull();
+      expect(screen.getByTestId('reply-status-hint')).toHaveTextContent(
+        'We will try again automatically. Retrying now starts this reply over at no extra charge.'
+      );
+      fireEvent.click(screen.getByTestId('reply-status-retry-btn'));
+      expect(onRetry).toHaveBeenCalledTimes(1);
+    });
+
+    it('promises neither an automatic retry nor a free one when the server does not', () => {
+      renderStalled({ autoRetry: false, freeRetry: false });
+      expect(screen.getByTestId('reply-status-hint')).toHaveTextContent(
+        /^Retrying now starts this reply over, and may use another model\.$/
+      );
+    });
+
+    it('cannot be pressed twice', () => {
+      renderStalled({ autoRetry: true, freeRetry: true }, true);
+      expect(screen.getByTestId('reply-status-retry-btn')).toBeDisabled();
+      expect(screen.getByTestId('reply-status-retry-btn')).toHaveTextContent('Retrying...');
+    });
   });
 
   it('does not render elapsed text when createdAt is absent', () => {
@@ -114,7 +165,7 @@ describe('ReplyStatus', () => {
         <ReplyStatus status="Running..." createdAt={createdAt} />
       </Wrapper>
     );
-    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe('(5s)');
+    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe(' \u00b7 5s');
 
     rerender(
       <Wrapper>
@@ -137,7 +188,7 @@ describe('ReplyStatus', () => {
     );
     // Reseed on re-mount of status reads current Date.now(), so 5s + 10s = 15s.
     // The point is no runaway state in between; this confirms re-attach is fresh.
-    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe('(15s)');
+    expect(screen.getByTestId('reply-status-elapsed').textContent).toBe(' \u00b7 15s');
   });
 
   it('clamps negative elapsed to 0 when createdAt is in the future (clock skew)', () => {

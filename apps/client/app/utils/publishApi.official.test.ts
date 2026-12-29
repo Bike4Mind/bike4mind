@@ -12,6 +12,7 @@ import {
   buildArtifactPublishWiring,
   fabFilePublisher,
   findOfficialPost,
+  isNotOrgPublisherError,
   replyPublisher,
 } from './publishApi';
 
@@ -48,6 +49,19 @@ describe('publishing as an organization', () => {
     expect((uploads[0] as { slug: string }).slug).toBe((uploads[1] as { slug: string }).slug);
   });
 
+  it('updates a converted post at the address it has now', async () => {
+    const publish = artifactBundlePublisher({
+      artifactId: 'a1',
+      type: 'html',
+      title: 'My post',
+      content: '<p>Hi</p>',
+      userId: 'me',
+    });
+    await publish('public', { mode: 'update', existingSlug: 'launch', officialOrgId: 'org-1' }).catch(() => {});
+    const upload = post.mock.calls.find(([url]) => String(url).endsWith('/upload-url'))![1];
+    expect(upload).toMatchObject({ ...OFFICIAL, slug: 'launch' });
+  });
+
   it('looks up the existing post at the same address the publish uses', async () => {
     const get = vi.mocked(api.get).mockResolvedValue({ data: { artifacts: [] } });
     const input = { artifactId: 'a1', type: 'html', title: 'My post', content: '<p>Hi</p>', userId: 'me' } as const;
@@ -56,7 +70,7 @@ describe('publishing as an organization', () => {
     await wiring.publish('public', { mode: 'new', officialOrgId: 'org-1' }).catch(() => {});
     const upload = post.mock.calls.find(([url]) => String(url).endsWith('/upload-url'))![1] as { slug: string };
     expect(get).toHaveBeenCalledWith('/api/publish/artifacts', {
-      params: { officialOrgId: 'org-1', slug: upload.slug },
+      params: { officialOrgId: 'org-1', slug: upload.slug, sourceArtifactId: 'a1' },
     });
   });
 
@@ -68,5 +82,14 @@ describe('publishing as an organization', () => {
   it('sends no publisher for an ordinary page', async () => {
     await replyPublisher({ reply: { sessionId: 's', messageId: 'm' } })('public', { mode: 'new' });
     expect(post.mock.calls[0][1]).not.toHaveProperty('publishedAs');
+  });
+});
+
+describe('isNotOrgPublisherError', () => {
+  const refusal = (data: object) => Object.assign(new Error('refused'), { isAxiosError: true, response: { data } });
+
+  it.each(['code', 'errorCode'])('reads the refusal from `%s`', field => {
+    expect(isNotOrgPublisherError(refusal({ [field]: 'not_org_publisher' }))).toBe(true);
+    expect(isNotOrgPublisherError(refusal({ [field]: 'forbidden' }))).toBe(false);
   });
 });

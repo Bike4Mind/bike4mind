@@ -193,4 +193,11 @@ describe('GeneralSettingsTab switch names', () => {
       delete userSettings.maxVisibleLines;
     }
   });
+
+  it('gives the scrollbar width text a 12rem basis so the box can wrap below it', () => {
+    renderTab();
+    const text = screen.getByTestId('settings-scrollbar-width-text');
+    expect(getComputedStyle(text).flexBasis).toBe('12rem');
+    expect(getComputedStyle(text.parentElement!).flexWrap).toBe('wrap');
+  });
 });

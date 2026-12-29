@@ -81,8 +81,10 @@ const input = (cases: UnreviewedCase[], overrides: Partial<ClearCaseDigestInput>
     cases.flatMap(({ item }) => item.userIds.map(id => [id, account(id, `${id.slice(-2)}***@example.test`)] as const))
   ),
   truncated: false,
+  largerCasesReadFailed: false,
   windowHours: 24,
   stillActiveCount: 0,
+  spendingNow: { accounts: 0, credits: 0, truncated: false },
   toAppUrl: path => `${APP}${path}`,
   ...overrides,
 });
@@ -114,6 +116,31 @@ describe('buildClearCaseDigest', () => {
     );
   });
 
+  it('counts a detection that is only part of a larger case, without listing it', () => {
+    const part: DetectionCaseBrief = {
+      ...abuse('Part of a 20-account case'),
+      reasons: [
+        { key: 'part_of_larger_case', text: 'This account is in a 20-account case that reads as likely abuse' },
+      ],
+    };
+
+    expect(buildClearCaseDigest(input([entry('a', part)]))).toBeNull();
+    const text = buildClearCaseDigest(input([entry('a', part), entry('b', abuse('linked'))]))!;
+    expect(text).toContain('1 likely-abuse case to review');
+    expect(text).not.toContain('Part of a');
+    expect(text).toContain('Other ungraded detections: 1 part of a larger case.');
+  });
+
+  it('says when larger cases could not be checked, only beside the counts it affects', () => {
+    const caveat = 'Larger cases could not be checked';
+    const failed = { largerCasesReadFailed: true };
+
+    expect(buildClearCaseDigest(input([entry('a', abuse('linked')), entry('b', needsReview)], failed))).toContain(
+      `Other ungraded detections: 1 need review. ${caveat}, so some may be part of one.`
+    );
+    expect(buildClearCaseDigest(input([entry('a', abuse('linked'))], failed))).not.toContain(caveat);
+  });
+
   it('adds a linked count of the accounts still active in confirmed cases', () => {
     const text = buildClearCaseDigest(input([entry('a', abuse('linked'))], { stillActiveCount: 3 }))!;
 
@@ -127,6 +154,24 @@ describe('buildClearCaseDigest', () => {
 
     expect(text).toContain('1 account in a confirmed abuse case is still active');
     expect(text).not.toContain('to review*');
+  });
+
+  it('adds a line for accounts on unreviewed detections still being charged, and posts for it alone', () => {
+    const text = buildClearCaseDigest(
+      input([entry('b', needsReview)], { spendingNow: { accounts: 2, credits: 1623.4, truncated: false } })
+    )!;
+
+    expect(text.split('\n')).toContain(
+      'Still spending: 2 accounts on unreviewed detections spent 1,623 credits since detection (last 24h).'
+    );
+    expect(text).not.toContain('to review*');
+  });
+
+  it('describes fractional spend and discloses a partial detection list', () => {
+    const text = buildClearCaseDigest(input([], { spendingNow: { accounts: 1, credits: 0.25, truncated: true } }));
+
+    expect(text).toContain('spent less than 1 credit since detection');
+    expect(text).toContain('Spending totals cover the newest unreviewed detections only.');
   });
 
   it('never carries an unmasked address or account detail beyond the masked email', () => {

@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/utils",
-  "version": "13.4.19",
+  "version": "13.5.1",
   "publishConfig": {
     "access": "restricted"
   },
@@ -487,6 +487,7 @@
     "mammoth": "^1.12.3",
     "omggif": "^1.0.10",
     "openai": "^6.46.0",
+    "sharp": "^0.35.5",
     "tiktoken": "^1.0.22",
     "tldts": "^7.4.13",
     "unpdf": "^1.6.2",

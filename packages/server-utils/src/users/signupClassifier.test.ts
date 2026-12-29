@@ -254,6 +254,62 @@ describe('network and inbox clusters', () => {
   });
 });
 
+describe('username patterns', () => {
+  const hexSuffix = (i: number) => ((0x3c6ef372 + i * 0x9e3779b9) >>> 0).toString(16).padStart(8, '0');
+  const named = (id: string, username: string, offsetMs: number, extra: Partial<SignupCandidate> = {}) =>
+    user(id, `${letters(Number(id.replace(/\D/g, '')) + 1)}mail@gmail.com`, offsetMs, { username, ...extra });
+
+  it('flags accounts whose usernames share a prefix and a generated suffix', () => {
+    const group = Array.from({ length: 12 }, (_, i) => named(`p${i}`, `quill${hexSuffix(i)}`, i * 6 * MIN));
+    const signals = classifySignupClusters(group);
+    expect(group.every(u => signals.get(u.id)?.has('patternedUsername'))).toBe(true);
+  });
+
+  it('makes a patterned account suspected together with one other weak signal', () => {
+    const group = Array.from({ length: 12 }, (_, i) =>
+      named(`p${i}`, `quill${hexSuffix(i)}`, i * 6 * MIN, { firstApiKeyAt: at(i * 6 * MIN + MIN) })
+    );
+    const result = classifySignups(group, NOW);
+    expect(group.every(u => result.get(u.id)?.includes('patternedUsername'))).toBe(true);
+    expect(group.every(u => isSuspectedSignup(result.get(u.id) ?? []))).toBe(true);
+  });
+
+  it('calls a paced group suspected within hours, before any of it is old enough to look dormant', () => {
+    // About ten an hour. Webmail addresses, so no domain signal can decide it instead.
+    const group = Array.from({ length: 35 }, (_, i) =>
+      named(
+        `p${i}`,
+        `quill${hexSuffix(i)}`,
+        i * 6 * MIN,
+        i % 2 === 0 ? { firstApiKeyAt: at(i * 6 * MIN + MIN) } : { signupMeta: { ip: '198.51.100.7' } }
+      )
+    );
+    const now = at(4 * HOUR);
+    const result = classifySignups(group, now);
+    expect(group.map(u => signupVerdictOf(result.get(u.id) ?? [], u.createdAt, now))).toEqual(
+      group.map(() => 'suspected')
+    );
+  });
+
+  it('leaves numbered usernames likely legit on the pattern alone', () => {
+    const team = Array.from({ length: 8 }, (_, i) => named(`t${i}`, `studygroup${i + 1}`, i * 10 * MIN));
+    const result = classifySignups(team, NOW);
+    expect(team.every(u => result.get(u.id)?.includes('patternedUsername'))).toBe(true);
+    expect(team.some(u => isSuspectedSignup(result.get(u.id) ?? []))).toBe(false);
+  });
+
+  it('does not flag ordinary, product-generated, too few or spread-out usernames', () => {
+    const ordinary = ['marigold', 'river_stone', 'jo.anne', 'pinecone', 'sam'].map((name, i) =>
+      named(`o${i}`, name, i * MIN)
+    );
+    const generated = Array.from({ length: 6 }, (_, i) => named(`g${i}`, `user-${hexSuffix(i)}`, i * MIN));
+    const few = Array.from({ length: 4 }, (_, i) => named(`f${i}`, `lantern${hexSuffix(i)}`, i * MIN));
+    const spread = Array.from({ length: 5 }, (_, i) => named(`s${i}`, `harbor${hexSuffix(i)}`, i * 7 * HOUR));
+    const signals = classifySignupClusters([...ordinary, ...generated, ...few, ...spread]);
+    expect([...signals.values()].some(set => set.has('patternedUsername'))).toBe(false);
+  });
+});
+
 describe('signup spike', () => {
   const HOUR0 = Math.floor(T0 / HOUR) * HOUR + 30 * DAY;
 

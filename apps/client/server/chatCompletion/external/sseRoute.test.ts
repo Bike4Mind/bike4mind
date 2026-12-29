@@ -35,6 +35,13 @@ const mockCheckFreeTierDailySpendCap = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
   checkFreeTierDailySpendCap: mockCheckFreeTierDailySpendCap,
 }));
+const mockAdmitCheapLaneTurn = vi.hoisted(() => vi.fn());
+const mockOfferCheapLaneSwitch = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/billing/cheapLane', () => ({
+  admitCheapLaneTurn: mockAdmitCheapLaneTurn,
+  offerCheapLaneSwitch: mockOfferCheapLaneSwitch,
+  cheapLaneProcessOption: (admission: unknown) => admission,
+}));
 // Real entitlements pull in mongoose models at import time, which the @bike4mind/database mock lacks.
 const isApiKeyAccessAllowedMock = vi.hoisted(() => vi.fn(async (_user: unknown, _billing?: unknown) => true));
 vi.mock('@bike4mind/server-utils/utils/apiKeyAccessGate', async () => {
@@ -184,6 +191,10 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
   Config: { MONGODB_URI: 'mongodb://x/%STAGE%', STAGE: 'test' },
 }));
 
+const mockRecordCompletionUsed = vi.hoisted(() => vi.fn(async (_input: unknown, _logger: unknown) => undefined));
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
+  recordCompletionUsed: mockRecordCompletionUsed,
+}));
 const mockEmitProcessingFailed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('../processingFailedMetric', () => ({ emitProcessingFailed: mockEmitProcessingFailed }));
 
@@ -233,6 +244,8 @@ afterAll(() => server?.close());
 
 beforeEach(() => {
   mockFindActiveFreeze.mockResolvedValue(null);
+  mockAdmitCheapLaneTurn.mockResolvedValue({ turn: undefined, inLane: false, capped: false });
+  mockOfferCheapLaneSwitch.mockResolvedValue(undefined);
   mockAdmitApiKeyCompletion.mockResolvedValue({ release: quotaRelease });
   mockResolveContractAuth.mockResolvedValue({
     method: 'apiKey',
@@ -338,7 +351,7 @@ function expectMatchesContract(status: number, body: unknown) {
  * is an api key, so without this stub the branch never runs and the wiring below is unasserted.
  */
 describe('JWT rate limiting', () => {
-  beforeEach(() => mockResolveContractAuth.mockResolvedValue({ method: 'jwt', userId: 'u1' }));
+  beforeEach(() => mockResolveContractAuth.mockResolvedValue({ method: 'jwt', userId: 'u1', user: {} }));
 
   it('hands the calling client to the rate limiter, so its own cap applies', async () => {
     expect((await postAs({ 'user-agent': 'b4m-desktop/0.1.0' })).status).toBe(200);
@@ -421,6 +434,48 @@ describe('JWT rate limiting', () => {
     expect(res.headers.get('retry-after')).toBe('3600');
     expect(body.errorCode).toBe(DAILY_FREE_LIMIT_REACHED_ERROR_CODE);
     expect(mockExecuteCompletion).not.toHaveBeenCalled();
+  });
+});
+
+describe('model switch offer at a credit limit', () => {
+  const OFFER = { from: COMPLETION.model, to: 'fixture-cheap', reason: 'daily_limit' };
+  const session = (sessionClientId?: string) => ({
+    method: 'jwt',
+    userId: 'u1',
+    user: { user: { id: 'u1' }, ...(sessionClientId ? { sessionClientId } : {}) },
+  });
+
+  beforeEach(() => {
+    mockOfferCheapLaneSwitch.mockResolvedValue(OFFER);
+    mockCheckFreeTierDailySpendCap.mockRejectedValueOnce(
+      new TooManyRequestsError('Daily free usage limit reached.', { errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE })
+    );
+  });
+
+  it('names the low-cost model to a Desktop session, which takes the lane as a signed-in session', async () => {
+    mockResolveContractAuth.mockResolvedValue(session('b4m-desktop'));
+    const body = await expectJsonError(await postAs({}), 429);
+    expect(body.model_switch).toEqual(OFFER);
+    expect(mockAdmitCheapLaneTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ request: { model: COMPLETION.model, webSession: true }, skipRateLimit: true })
+    );
+    expect(mockOfferCheapLaneSwitch).toHaveBeenCalledWith(
+      expect.objectContaining({ from: COMPLETION.model, errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE })
+    );
+  });
+
+  it.each([
+    ['an API key', { method: 'apiKey', userId: 'user-1', apiKeyInfo: { keyId: 'key-1', userId: 'user-1' } }],
+    ['the CLI', session('b4m-cli')],
+    ['a session that only claims to be Desktop in its header', session()],
+  ])('offers nothing to %s', async (_label, auth) => {
+    mockResolveContractAuth.mockResolvedValue(auth);
+    const body = await expectJsonError(await postAs({ 'user-agent': 'b4m-desktop/0.1.0' }), 429);
+    expect(body).not.toHaveProperty('model_switch');
+    expect(mockOfferCheapLaneSwitch).not.toHaveBeenCalled();
+    expect(mockAdmitCheapLaneTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ request: { model: COMPLETION.model, webSession: false } })
+    );
   });
 });
 
@@ -1138,7 +1193,7 @@ describe('POST /api/ai/v1/completions - rate limits from the real limiters', () 
 
   it('turns a JWT limiter throw into a 429 with Retry-After', async () => {
     const actual = await loadActualAuth();
-    mockResolveContractAuth.mockResolvedValue({ method: 'jwt', userId: 'u1' });
+    mockResolveContractAuth.mockResolvedValue({ method: 'jwt', userId: 'u1', user: {} });
     vi.mocked(checkRateLimit).mockImplementationOnce(actual.checkRateLimit);
     mockCacheGet.mockResolvedValue(1_000_000);
     mockCacheTtl.mockResolvedValue(900_000);
@@ -1416,7 +1471,7 @@ describe('POST /api/ai/v1/completions - admin role on the reloaded owner', () =>
   });
 
   it('keeps the role for a JWT session', async () => {
-    mockResolveContractAuth.mockResolvedValue({ method: 'jwt', userId: 'u1' });
+    mockResolveContractAuth.mockResolvedValue({ method: 'jwt', userId: 'u1', user: {} });
     expect((await postAs({})).status).toBe(200);
     expect(scopeActorOfCall()).toBeUndefined();
   });
@@ -1439,7 +1494,7 @@ describe('POST /api/ai/v1/completions - untrusted owner quotas', () => {
   });
 
   it('does not apply them to a JWT session', async () => {
-    mockResolveContractAuth.mockResolvedValue({ method: 'jwt', userId: 'u1' });
+    mockResolveContractAuth.mockResolvedValue({ method: 'jwt', userId: 'u1', user: {} });
     expect((await postAs({})).status).toBe(200);
     expect(mockAdmitApiKeyCompletion).not.toHaveBeenCalled();
   });
@@ -1518,7 +1573,7 @@ describe('daily cap billing target', () => {
 describe('POST /api/ai/v1/completions - billing organization choice', () => {
   const jwtUser = { id: 'user-1', isAdmin: false };
   const asJwt = () => {
-    mockResolveContractAuth.mockResolvedValueOnce({ method: 'jwt', userId: 'user-1' });
+    mockResolveContractAuth.mockResolvedValueOnce({ method: 'jwt', userId: 'user-1', user: {} });
     vi.mocked(userRepository.findById).mockResolvedValueOnce(jwtUser as never);
   };
   const orgBilledKey = () =>
@@ -1725,7 +1780,7 @@ describe('POST /api/ai/v1/completions - run attribution', () => {
   });
 
   it('honours a run minted for an organization when the completion names that organization', async () => {
-    mockResolveContractAuth.mockResolvedValueOnce({ method: 'jwt', userId: 'user-1' });
+    mockResolveContractAuth.mockResolvedValueOnce({ method: 'jwt', userId: 'user-1', user: {} });
     vi.mocked(userRepository.findById).mockResolvedValueOnce({ id: 'user-1', isAdmin: false } as never);
     mockResolveActiveOrg.mockResolvedValueOnce('org-2');
     mockFindCompletionRun.mockResolvedValueOnce(storedRun({ ownerType: 'Organization', ownerId: 'org-2' }));
@@ -1740,7 +1795,7 @@ describe('POST /api/ai/v1/completions - run attribution', () => {
   });
 
   it('refuses a personal run on a completion that names an organization, since the payers differ', async () => {
-    mockResolveContractAuth.mockResolvedValueOnce({ method: 'jwt', userId: 'user-1' });
+    mockResolveContractAuth.mockResolvedValueOnce({ method: 'jwt', userId: 'user-1', user: {} });
     vi.mocked(userRepository.findById).mockResolvedValueOnce({ id: 'user-1', isAdmin: false } as never);
     mockResolveActiveOrg.mockResolvedValueOnce('org-2');
     mockFindCompletionRun.mockResolvedValueOnce(storedRun());
@@ -1873,7 +1928,7 @@ describe('end_user_id', () => {
       'a key without ai:end-user-id',
       { method: 'apiKey', userId: 'user-1', apiKeyInfo: { ...platformKey, scopes: [ApiKeyScope.AI_CHAT] } },
     ],
-    ['a JWT session', { method: 'jwt', userId: 'user-1' }],
+    ['a JWT session', { method: 'jwt', userId: 'user-1', user: {} }],
   ])('refuses end_user_id from %s with a 400 end_user_id_not_allowed', async (_name, auth) => {
     mockResolveContractAuth.mockResolvedValue(auth);
 
@@ -1898,7 +1953,7 @@ describe('end_user_id', () => {
   });
 
   it('checks the format before the credential, so a malformed value on a session is invalid_end_user_id', async () => {
-    mockResolveContractAuth.mockResolvedValue({ method: 'jwt', userId: 'user-1' });
+    mockResolveContractAuth.mockResolvedValue({ method: 'jwt', userId: 'user-1', user: {} });
 
     const body = await expectJsonError(await post({ ...COMPLETION, end_user_id: 'jane@example.com' }), 400);
     expect(body.errorCode).toBe('invalid_end_user_id');
@@ -2011,4 +2066,74 @@ describe('actual route to SDK and CLI accounting failure retry boundary', () => 
     expect(callback).not.toHaveBeenCalled();
     expect(cliLogs.warn.mock.calls.filter(([message]) => String(message).includes('retrying in'))).toHaveLength(3);
   }, 25000);
+});
+
+describe('POST /api/ai/v1/completions - counted uses', () => {
+  const runId = '3f0c1f5e-6c1b-4c58-9d55-0b8f6f1f2a10';
+  const counted = () => mockRecordCompletionUsed.mock.calls.map(([input]) => input);
+  const complete = async (client: string | undefined, body: Record<string, unknown> = {}) => {
+    const res = await postAs(
+      { 'x-api-key': 'b4m_live_test', ...(client ? { 'user-agent': client } : {}) },
+      { ...COMPLETION, ...body }
+    );
+    expect(res.status).toBe(200);
+    await res.text();
+    await vi.waitFor(() => expect(logCompletionAnalytics).toHaveBeenCalled());
+  };
+
+  it.each([
+    ['b4m-cli/99.0.0', 'cli'],
+    ['b4m-desktop/99.0.0', 'desktop'],
+    [undefined, 'api'],
+  ])('counts a completed answer from %s once, as %s', async (header, client) => {
+    await complete(header);
+    expect(counted()).toEqual([{ userId: 'user-1', client }]);
+  });
+
+  it.each([
+    ['b4m-cli/99.0.0', { role: 'worker' }, 0],
+    ['b4m-cli/99.0.0', { role: 'root', purpose: 'title' }, 0],
+    ['b4m-cli/99.0.0', { role: 'root', purpose: 'turn' }, 1],
+    [undefined, { role: 'worker' }, 1],
+  ])('for client %s and run %j counts %i', async (header, run, times) => {
+    mockFindCompletionRun.mockResolvedValueOnce({
+      runId,
+      userId: 'user-1',
+      ownerType: 'User',
+      ownerId: 'user-1',
+      createdAt: new Date(),
+    });
+    await complete(header, { run: { runId, ...run } });
+    expect(counted()).toHaveLength(times);
+  });
+
+  it('does not count a failed completion', async () => {
+    mockExecuteCompletion.mockImplementation(async (params: ExecuteParams) => {
+      await params.onReady?.();
+      throw new Error('provider down');
+    });
+    await complete(undefined);
+    expect(counted()).toEqual([]);
+  });
+
+  it('does not count an answer the client stopped by disconnecting', async () => {
+    let finish: () => void = () => {};
+    const running = new Promise<void>(resolve => (finish = resolve));
+    mockExecuteCompletion.mockImplementation(async (params: ExecuteParams) => {
+      await params.onReady?.();
+      await running;
+    });
+    const controller = new AbortController();
+    await fetch(COMPLETIONS_URL(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': 'b4m_live_test' },
+      body: JSON.stringify(COMPLETION),
+      signal: controller.signal,
+    });
+    controller.abort();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    finish();
+    await vi.waitFor(() => expect(logCompletionAnalytics).toHaveBeenCalled());
+    expect(counted()).toEqual([]);
+  });
 });

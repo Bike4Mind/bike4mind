@@ -72,6 +72,7 @@ const KEY = '64b7f0c2a1b2c3d4e5f60718';
 const SESSION = '74b7f0c2a1b2c3d4e5f60719';
 const request = (apiKeyInfo: Record<string, unknown> | null, tools?: string[]) => ({
   user: { id: 'u1' },
+  headers: {},
   ...(apiKeyInfo && { apiKeyInfo }),
   validated: { session_id: SESSION, message: 'hi', model: 'test-model', ...(tools && { tools }) },
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -102,7 +103,11 @@ describe('POST /api/v1/agent-executions - an MCP key', () => {
       additionalInfo: { status: 'needs_confirmation', confirmation_id: 'conf-1' },
     });
     expect(db.create).toHaveBeenCalledWith(
-      expect.objectContaining({ operation: 'startAgentExecution', credentialKeyId: KEY })
+      expect.objectContaining({
+        operation: 'startAgentExecution',
+        credentialKeyId: KEY,
+        frozen: { params: expect.objectContaining({ client: 'api' }) },
+      })
     );
     expect(mockStartAgentExecution).not.toHaveBeenCalled();
   });

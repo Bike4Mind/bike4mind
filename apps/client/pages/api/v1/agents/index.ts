@@ -7,6 +7,7 @@
  */
 import { createAgentContract, listAgentsContract } from '@bike4mind/common';
 import { agentRepository } from '@bike4mind/database';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
@@ -70,6 +71,7 @@ const createRoute = nextRouteForContract(createAgentContract, {
     throw toV1AgentError(error);
   }
 
+  await recordRequestFeatureUsed(req, 'agent_created');
   return res.status(201).json(toPublicAgent(agent, req.user.id));
 });
 

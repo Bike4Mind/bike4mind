@@ -1,13 +1,19 @@
 import {
   APP_BRIDGE_SUPPORTED_API_VERSIONS,
+  InstallAppRequestSchema,
+  InstalledAppAvailabilitySchema,
   isAppId,
   isInstalledAppRunnable,
+  readInstalledAppForClient,
   readInstalledAppListForClient,
   type AppId,
   type InstalledApp,
   type InstalledAppForClient,
 } from '@bike4mind/common';
 import type {
+  InstalledAppInstallFailureReason,
+  InstalledAppInstallRequest,
+  InstalledAppInstallResult,
   InstalledAppLaunchRefusal,
   InstalledAppOpenResult,
   InstalledAppsSnapshot,
@@ -27,12 +33,16 @@ import type { AppWindowHost } from './windowHost';
 import type { AppWindowStateStore } from './windowState';
 
 const RawPageSchema = z.object({ data: z.array(z.unknown()) });
+const SettingRowsSchema = z.array(z.object({ settingName: z.string(), settingValue: z.unknown() }));
 
 /** A guard against a server that never ends its cursor chain. 100 per page. */
 const MAX_LIST_PAGES = 50;
 
 export type InstalledAppRuntimeDeps<S extends AppSessionPort> = {
-  server: Pick<InstalledAppsServer, 'listInstalledApps' | 'revokeInstalledApp'>;
+  server: Pick<
+    InstalledAppsServer,
+    'listInstalledApps' | 'installApp' | 'fetchSettings' | 'fetchAvailability' | 'revokeInstalledApp'
+  >;
   cache: InstallCache;
   bundles: Pick<AppBundleStore, 'load' | 'prune'>;
   sessions: Pick<AppSessionFactory<S>, 'sessionFor' | 'clearData'>;
@@ -42,6 +52,7 @@ export type InstalledAppRuntimeDeps<S extends AppSessionPort> = {
   /** The signed-in session's scope key, or null when signed out. */
   signedInScope(): string | null;
   isOnline(): boolean;
+  canOpenWindow(): boolean;
   workAreas(): WindowBounds[];
   /** Called after anything a list would show changes. */
   onChange(snapshot: InstalledAppsSnapshot): void;
@@ -52,7 +63,7 @@ type RunningApp = { slot: AppSlot; record: InstalledApp; bundle: VerifiedAppBund
 type RefreshOutcome = { status: 'ok' } | { status: 'failed'; refusal: InstalledAppLaunchRefusal };
 
 /**
- * The installed-app lifecycle: list, open, uninstall, and acting on what the server's records say.
+ * The installed-app lifecycle: list, install, open, uninstall, and acting on what the server's records say.
  * Online and signed-in only: every launch re-reads the records first, so a revoke or an
  * organization switch-off takes effect at the next launch on every device, and every refresh
  * applies to running apps too (closeUnrunnable).
@@ -94,13 +105,19 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     for (const entry of this.deps.cache.list(scope)) {
       const appId = appIdOfEntry(entry);
       if (appId === null) continue;
+      const record = entry.compatibility === 'supported' ? entry.record : null;
       apps.push({
         appId,
         name: entry.compatibility === 'supported' ? entry.record.name : entry.name,
+        icon: record?.icon ?? null,
         state: stateOfEntry(entry),
         supported: entry.compatibility === 'supported',
         runnable: isInstalledAppRunnable(entry),
         running: this.deps.windows.isOpen(appId),
+        artifactId: record?.artifact_id ?? null,
+        artifactVersion: record?.artifact_version ?? null,
+        grants: record?.grants.map(grant => grant.capability.kind) ?? [],
+        declined: record?.declined.map(decline => decline.capability.kind) ?? [],
       });
     }
     return { apps };
@@ -112,12 +129,107 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     return this.snapshot();
   }
 
+  /**
+   * Whether to offer Install: for one artifact the server's own answer, without one the platform
+   * setting. False on any failure; the install endpoint is what enforces the rule.
+   */
+  async available(artifactId?: string): Promise<boolean> {
+    const scope = this.deps.signedInScope();
+    const generation = this.generation;
+    if (scope === null || !this.deps.isOnline()) return false;
+    try {
+      const answer =
+        artifactId === undefined ? await this.platformSettingOn() : await this.artifactAvailable(artifactId);
+      return this.scopeIsCurrent(scope, generation) && answer;
+    } catch (error) {
+      console.warn(`INSTALLED APPS: could not read whether installs are offered: ${String(error)}`);
+      return false;
+    }
+  }
+
+  private async artifactAvailable(artifactId: string): Promise<boolean> {
+    let response: unknown;
+    try {
+      response = await this.deps.server.fetchAvailability(artifactId);
+    } catch (error) {
+      const failure = serverFailureOf(error);
+      // A server without the route answers 404, or 405 when its `[appId]` route catches the path.
+      if (failure.kind === 'http' && (failure.status === 404 || failure.status === 405)) {
+        return this.platformSettingOn();
+      }
+      throw error;
+    }
+    return InstalledAppAvailabilitySchema.safeParse(response).data?.available === true;
+  }
+
+  private async platformSettingOn(): Promise<boolean> {
+    const rows = SettingRowsSchema.safeParse(await this.deps.server.fetchSettings());
+    const row = rows.data?.find(candidate => candidate.settingName === 'EnableInstalledApps');
+    return String(row?.settingValue).toLowerCase() === 'true';
+  }
+
+  async install({
+    artifactId,
+    artifactVersion,
+    name,
+    icon,
+  }: InstalledAppInstallRequest): Promise<InstalledAppInstallResult> {
+    // Browser tier only: there is no consent UI for capabilities, so none is ever granted here.
+    const request = InstallAppRequestSchema.safeParse({
+      artifact_id: artifactId,
+      artifact_version: artifactVersion,
+      grants: [],
+      ...(name === undefined ? {} : { name }),
+      ...(icon === undefined ? {} : { icon }),
+    });
+    if (!request.success) {
+      const badChoice = request.error.issues.some(issue => issue.path[0] === 'name' || issue.path[0] === 'icon');
+      return badChoice
+        ? { status: 'failed', reason: 'not_installable', detail: 'That name or icon cannot be used.' }
+        : { status: 'failed', reason: 'not_found' };
+    }
+    const scope = this.deps.signedInScope();
+    const generation = this.generation;
+    if (scope === null) return { status: 'failed', reason: 'signed_out' };
+    if (!this.deps.isOnline()) return { status: 'failed', reason: 'offline' };
+
+    let response: unknown;
+    try {
+      response = await this.deps.server.installApp(request.data);
+    } catch (error) {
+      if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
+      const failure = serverFailureOf(error);
+      // A 409, a lost answer or a server fault can all mean the install exists.
+      if (
+        failure.kind === 'network' ||
+        (failure.kind === 'http' && (failure.status === 409 || failure.status >= 500))
+      ) {
+        await this.refreshRecords();
+      }
+      if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
+      return installFailure(failure);
+    }
+    const appId = appIdOfEntry(readInstalledAppForClient(response));
+    await this.exclusive(async () => {
+      if (!this.scopeIsCurrent(scope, generation)) return;
+      // From the server's own answer, so the list is right even if the re-read below fails.
+      if (appId !== null) await this.deps.cache.add(scope, appId, response);
+      this.emit();
+    });
+    if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
+    await this.refreshRecords();
+    if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
+    return { status: 'installed', appId };
+  }
+
   open(rawAppId: string): Promise<InstalledAppOpenResult> {
     if (!isAppId(rawAppId)) return Promise.resolve(refused({ reason: 'not_installed' }));
     const appId = rawAppId;
     const inFlight = this.opening.get(appId);
     if (inFlight) return inFlight;
-    const opening = this.openChecked(appId).finally(() => this.opening.delete(appId));
+    const opening = this.openChecked(appId).finally(() => {
+      if (this.opening.get(appId) === opening) this.opening.delete(appId);
+    });
     this.opening.set(appId, opening);
     return opening;
   }
@@ -125,23 +237,30 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
   async uninstall(rawAppId: string): Promise<InstalledAppUninstallResult> {
     if (!isAppId(rawAppId)) return { status: 'failed', reason: 'not_installed' };
     const appId = rawAppId;
+    const scope = this.deps.signedInScope();
+    const generation = this.generation;
+    if (scope === null) return { status: 'failed', reason: 'signed_out' };
     const outcome = await this.exclusive(async (): Promise<InstalledAppUninstallResult> => {
-      const scope = this.deps.signedInScope();
-      if (scope === null) return { status: 'failed', reason: 'signed_out' };
+      if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
       if (!this.deps.isOnline()) return { status: 'failed', reason: 'offline' };
       try {
         await this.deps.server.revokeInstalledApp(appId);
       } catch (error) {
+        if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
         const failure = serverFailureOf(error);
         // Already gone on the server: there is nothing left to revoke, only local data to remove.
         if (!(failure.kind === 'http' && failure.status === 404)) return uninstallFailure(failure);
       }
-      if (this.deps.signedInScope() !== scope) return { status: 'failed', reason: 'signed_out' };
+      if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
       await this.removeLocally(scope, appId);
+      // Dropped now, so the list is right even if the re-read below fails.
+      await this.deps.cache.drop(scope, appId);
+      this.emit();
+      await this.pruneBundles();
       return { status: 'uninstalled' };
     });
     // Best effort: the record now reads revoked, and removeLocally has already run for it.
-    if (outcome.status === 'uninstalled') await this.refreshRecords();
+    if (outcome.status === 'uninstalled' && this.scopeIsCurrent(scope, generation)) await this.refreshRecords();
     return outcome;
   }
 
@@ -151,6 +270,7 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
    */
   closeAll(): void {
     this.generation++;
+    this.opening.clear();
     this.deps.windows.destroyAll();
     this.running.clear();
     this.emit();
@@ -166,13 +286,13 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
 
   private async openChecked(appId: AppId): Promise<InstalledAppOpenResult> {
     const generation = this.generation;
-    if (this.deps.signedInScope() === null) return refused({ reason: 'signed_out' });
+    const scope = this.deps.signedInScope();
+    if (scope === null) return refused({ reason: 'signed_out' });
     if (!this.deps.isOnline()) return refused({ reason: 'offline' });
 
     const refreshed = await this.refreshRecords();
     if (refreshed.status === 'failed') return refused(refreshed.refusal);
-    const scope = this.deps.signedInScope();
-    if (scope === null) return refused({ reason: 'signed_out' });
+    if (!this.scopeIsCurrent(scope, generation)) return refused({ reason: 'signed_out' });
 
     const entry = this.deps.cache.find(scope, appId);
     if (!entry) return refused({ reason: 'not_installed' });
@@ -192,7 +312,7 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     // the bundle downloaded. The window is created and mapped inside; its page loads outside.
     type Commit = { result: InstalledAppOpenResult } | { opening: Promise<InstalledAppOpenResult> };
     const commit = await this.exclusive(async (): Promise<Commit> => {
-      if (this.generation !== generation || this.deps.signedInScope() !== scope) {
+      if (!this.scopeIsCurrent(scope, generation)) {
         return { result: refused({ reason: 'signed_out' }) };
       }
       const current = this.deps.cache.find(scope, appId);
@@ -205,11 +325,15 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
       const running = this.running.get(appId);
       await this.deps.partitions.cancel(slot);
       const session = await this.deps.sessions.sessionFor(slot);
-      if (this.generation !== generation) return { result: refused({ reason: 'signed_out' }) };
+      if (!this.scopeIsCurrent(scope, generation)) return { result: refused({ reason: 'signed_out' }) };
+      if (!this.deps.canOpenWindow()) {
+        return { result: refused({ reason: 'unavailable', detail: 'Desktop is quitting' }) };
+      }
       const shown = running && this.deps.windows.isOpen(appId) ? running.bundle : bundle;
       return { opening: this.showWindow(slot, session, current.record, shown) };
     });
-    return 'result' in commit ? commit.result : commit.opening;
+    const result = 'result' in commit ? commit.result : await commit.opening;
+    return this.scopeIsCurrent(scope, generation) ? result : refused({ reason: 'signed_out' });
   }
 
   /** Synchronously creates (or focuses) the window; the returned promise settles when it loaded. */
@@ -250,7 +374,9 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
   }
 
   private refreshRecords(): Promise<RefreshOutcome> {
-    return this.exclusive(() => this.refreshRecordsNow());
+    const scope = this.deps.signedInScope();
+    const generation = this.generation;
+    return this.exclusive(() => this.refreshRecordsNow(scope, generation));
   }
 
   /** Run `task` after every earlier exclusive task has settled, and before any later one starts. */
@@ -260,16 +386,20 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     return run;
   }
 
-  private async refreshRecordsNow(): Promise<RefreshOutcome> {
-    const scope = this.deps.signedInScope();
-    if (scope === null) return { status: 'failed', refusal: { reason: 'signed_out' } };
+  private scopeIsCurrent(scope: string, generation: number): boolean {
+    return this.generation === generation && this.deps.signedInScope() === scope;
+  }
 
+  private async refreshRecordsNow(scope: string | null, generation: number): Promise<RefreshOutcome> {
+    const signedOut = { status: 'failed', refusal: { reason: 'signed_out' } } as const;
+    if (scope === null || !this.scopeIsCurrent(scope, generation)) return signedOut;
     const records: unknown[] = [];
     let cursor: string | null = null;
     let listEnded = false;
     try {
       for (let pageIndex = 0; pageIndex < MAX_LIST_PAGES && !listEnded; pageIndex++) {
         const page = await this.deps.server.listInstalledApps(cursor);
+        if (!this.scopeIsCurrent(scope, generation)) return signedOut;
         // The contract's reader checks the envelope; the cache keeps the records raw and reads
         // each one itself (installCache.ts).
         cursor = readInstalledAppListForClient(page).next_cursor;
@@ -283,7 +413,6 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     // the page cap as uninstalled and wipe its local data.
     if (!listEnded) return { status: 'failed', refusal: { reason: 'unavailable', detail: 'List did not end' } };
 
-    if (this.deps.signedInScope() !== scope) return { status: 'failed', refusal: { reason: 'signed_out' } };
     const toRemove = await this.deps.cache.replace(scope, records);
     for (const appId of toRemove) await this.removeLocally(scope, appId);
     this.closeUnrunnable(scope);
@@ -395,6 +524,21 @@ function uninstallFailure(failure: InstalledAppsServerFailure): InstalledAppUnin
       return { status: 'failed', reason: 'unavailable', detail: `Server answered ${failure.status}` };
   }
 }
+
+function installFailure(failure: InstalledAppsServerFailure): InstalledAppInstallResult {
+  if (failure.kind === 'signed_out') return { status: 'failed', reason: 'signed_out' };
+  if (failure.kind === 'network') return { status: 'failed', reason: 'offline', detail: failure.message };
+  const reason = INSTALL_FAILURE_BY_STATUS[failure.status] ?? 'unavailable';
+  return { status: 'failed', reason, ...(failure.serverMessage ? { detail: failure.serverMessage } : {}) };
+}
+
+const INSTALL_FAILURE_BY_STATUS: Partial<Record<number, InstalledAppInstallFailureReason>> = {
+  403: 'forbidden',
+  404: 'not_found',
+  409: 'conflict',
+  422: 'not_installable',
+  429: 'rate_limited',
+};
 
 function refused(refusal: InstalledAppLaunchRefusal): InstalledAppOpenResult {
   return { status: 'refused', refusal };

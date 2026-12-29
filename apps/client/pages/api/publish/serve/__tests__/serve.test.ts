@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { JSDOM } from 'jsdom';
 import { ANNOTATION_ANCHOR_TEXT_MAX } from '@bike4mind/common';
+import { ANY_URL_CONNECTION_ALLOWLIST } from '@server/artifacts/connectionAllowlist';
 import { VIEWER_SANDBOX } from '@bike4mind/server-utils/services/publish/viewerSecurity';
 
 const {
@@ -120,6 +121,17 @@ vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   },
 }));
 
+const former = vi.hoisted(() => ({ find: vi.fn() }));
+vi.mock('@server/services/publish/formerAddress', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/formerAddress')>()),
+  findPostByFormerAddress: former.find,
+}));
+
+const mockOrgFindOne = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: { findOne: (...a: unknown[]) => ({ select: () => ({ lean: async () => mockOrgFindOne(...a) }) }) },
+}));
+
 const officialPage = vi.hoisted(() => ({ byline: null as OfficialByline | null, load: vi.fn() }));
 vi.mock('@server/services/publish/officialByline', async importOriginal => ({
   ...(await importOriginal<typeof import('@server/services/publish/officialByline')>()),
@@ -224,6 +236,73 @@ beforeEach(() => {
   mockUserExists.mockReset().mockResolvedValue(null);
   mockUserFind.mockReset();
   officialPage.byline = null;
+  former.find.mockReset().mockResolvedValue(null);
+  mockOrgFindOne.mockReset().mockReturnValue({ name: 'Acme' });
+});
+
+describe('GET /api/publish/serve - former address of an official post', () => {
+  const ORG_ID = '65000000000000000000000a';
+  const post = {
+    publicId: 'pub1',
+    tier: 'organization',
+    scopeId: ORG_ID,
+    slug: 'launch',
+    ownerId: 'owner1',
+    publishedAs: 'organization',
+  };
+  const open = async (path: string[], query: Record<string, unknown> = {}, headers: Record<string, string> = {}) => {
+    const { req, res } = createMocks({
+      method: 'GET',
+      query: { path, ...query },
+      headers: { host: 'app.bike4mind.com', ...headers },
+    });
+    (req as Record<string, unknown>).logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() };
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(req, res);
+    return res;
+  };
+
+  it('redirects for good, keeping the asset path and every query value', async () => {
+    former.find.mockResolvedValue(post);
+    const res = await open(['u', 'scope123', 'my-slug', 'css', 'a b.css'], { v: 'x&y', tag: ['1', '2'] });
+    expect(res._getStatusCode()).toBe(301);
+    expect(res._getRedirectUrl()).toBe(`/p/o/${ORG_ID}/launch/css/a%20b.css?v=x%26y&tag=1&tag=2`);
+    expect(res.getHeader('Cache-Control')).toBe('no-store');
+    expect(former.find).toHaveBeenCalledWith(
+      expect.objectContaining({ tier: 'user', scopeId: 'scope123', slug: 'my-slug' })
+    );
+  });
+
+  it('never redirects on the isolated content origin', async () => {
+    former.find.mockResolvedValue(post);
+    const res = await open(['u', 'scope123', 'my-slug'], { __uc: '1' }, { host: 'pub1.usercontent.app.bike4mind.com' });
+    expect(res._getStatusCode()).toBe(404);
+    expect(res._getRedirectUrl()).toBe('');
+  });
+
+  it('adds no query of its own', async () => {
+    former.find.mockResolvedValue(post);
+    expect((await open(['u', 'scope123', 'my-slug']))._getRedirectUrl()).toBe(`/p/o/${ORG_ID}/launch`);
+  });
+
+  it('serves a live page at the address before looking for a former one', async () => {
+    mockArtifactFindOne.mockReturnValue(bundle());
+    mockDownload.mockResolvedValue(Buffer.from('<html></html>'));
+    expect((await open(['u', 'scope123', 'my-slug']))._getStatusCode()).toBe(200);
+    expect(former.find).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['is unpublished or taken down', { deletedAt: new Date() }, true],
+    ['belongs to an organization with official publishing off', {}, false],
+  ])('answers the plain 404 when the post %s', async (_label, over, orgLive) => {
+    const unknown = await open(['u', 'scope123', 'my-slug']);
+    former.find.mockResolvedValue({ ...post, ...over });
+    if (!orgLive) mockOrgFindOne.mockReturnValue(null);
+    const res = await open(['u', 'scope123', 'my-slug']);
+    expect(res._getStatusCode()).toBe(404);
+    expect(res._getData()).toBe(unknown._getData());
+    expect(res._getRedirectUrl()).toBe('');
+  });
 });
 
 describe('GET /api/publish/serve - owner check', () => {
@@ -309,6 +388,7 @@ describe('GET /api/publish/serve - sandboxed bundle', () => {
     expect(data).toContain(`sandbox="${VIEWER_SANDBOX} allow-same-origin"`);
     expect(data).not.toContain('allow-forms');
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     expect(csp).toContain("frame-src 'self' https://pub1.usercontent.app.bike4mind.com"); // can embed it
     // Wrapper has no inline scripts / bundle libs in Approach B -> tightened script-src.
     expect(csp).not.toContain("script-src 'unsafe-inline'");
@@ -333,6 +413,7 @@ describe('GET /api/publish/serve - sandboxed bundle', () => {
     expect(data).toContain('console.log(42)'); // bundle inlined into the srcdoc
     expect(data).not.toContain('usercontent.app.bike4mind.com'); // no cross-origin embed attempted
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     expect(csp).toContain("script-src 'unsafe-inline'"); // srcdoc inherits -> must permit bundle inline JS
     expect(data).toContain("b4m:'hash'"); // srcdoc mode carries the wrapper hash bridge
     expect(data).toContain("b4m:'fragment'"); // and the srcdoc carries the fragment-nav helper
@@ -373,6 +454,7 @@ describe('GET /api/publish/serve - sandboxed bundle', () => {
     // Fragment-nav helper knows BOTH the /uc alias it is served at and the canonical /p path.
     expect(data).toContain('"paths":["/uc/u/scope123/my-slug","/p/u/scope123/my-slug"]');
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     expect(csp).toContain("script-src 'unsafe-inline'"); // inline allowed - isolation is the origin, not stripping
     // frame-ancestors is the EXACT app wrapper host, no wildcard. Since usercontent
     // origins are nested under `.app.<domain>`, a `*.app.<domain>` source would suffix-match
@@ -535,6 +617,7 @@ describe('GET /api/publish/serve - gated-bundle loader shell', () => {
     expect(data).toContain("'raw=1'");
     // CSP permits the shell's inline bootstrap + the same-origin refresh/?raw=1 fetches.
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     expect(csp).toContain("script-src 'unsafe-inline'");
     expect(csp).toContain('connect-src https://app.bike4mind.com');
     expect(data).toContain("b4m:'hash'"); // hash bridge feeds deep links into the injected srcdoc
@@ -858,6 +941,7 @@ describe('GET /api/publish/serve - reply embedded HTML artifact (#708)', () => {
     expect(data).toContain('window.ok=1'); // author script preserved (runs in the sandbox)
     expect(data).toContain('Bill');
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     // Opaque origin even on direct nav; author inline JS allowed only inside the sandbox.
     expect(csp).toContain(`sandbox ${VIEWER_SANDBOX}`);
     expect(csp).toContain("script-src 'unsafe-inline'");
@@ -5000,6 +5084,15 @@ describe('GET /api/publish/serve - official byline', () => {
     const { html } = await serveBundle();
     expect(html).toContain('data-testid="official-byline"');
     expect(html).not.toContain('<span class="b4m-by-author">');
+  });
+
+  it('links the name and "More posts" to the feed, when the organization has one', async () => {
+    officialPage.byline = { ...ACME, feedPath: '/o/acme' };
+    const { html } = await serveBundle();
+    expect(html).toContain('<a class="b4m-by-name" href="/o/acme" target="_top">');
+    expect(html).toContain('<a class="b4m-obar-more" href="/o/acme" target="_top">More posts</a>');
+    officialPage.byline = ACME;
+    expect((await serveBundle()).html).not.toContain('More posts');
   });
 
   it('allows the logo origin, and only when there is a logo', async () => {

@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Box, Button, Tooltip } from '@mui/joy';
 import type { ExploreItem, ExploreReactionType } from '@bike4mind/common';
 import { useToggleReaction } from '@client/app/hooks/data/explore';
 import { formatCompactCount } from './exploreFormat';
+import { useExploreVisitor } from './exploreVisitor';
+import { ReactSignInDialog } from './ReactSignInDialog';
 import { OWN_PAGE_REACTION_TOOLTIP, REACTION_ORDER, REACTIONS, reactionAriaLabel, topReactions } from './reactions';
 
 type ReactionButtonProps = {
@@ -46,9 +48,11 @@ function ReactionButton({ type, count, pressed, disabled, onToggle }: ReactionBu
   );
 }
 
-/** All four reactions as toggles, in lens order. Disabled on the viewer's own page. */
+/** All four reactions as toggles, in lens order. Disabled on the viewer's own page; signed out they ask to sign in. */
 export function ReactionBar({ item }: { item: ExploreItem }) {
   const { mutate } = useToggleReaction(item.publicId);
+  const visitor = useExploreVisitor();
+  const [askingToSignIn, setAskingToSignIn] = useState(false);
   return (
     <Box role="group" aria-label="Reactions" sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
       {REACTION_ORDER.map(type => {
@@ -60,15 +64,18 @@ export function ReactionBar({ item }: { item: ExploreItem }) {
             count={item.reactionCounts[type]}
             pressed={pressed}
             disabled={item.isOwn}
-            onToggle={() => mutate({ type, on: !pressed })}
+            onToggle={() => (visitor ? setAskingToSignIn(true) : mutate({ type, on: !pressed }))}
           />
         );
       })}
+      {visitor && <ReactSignInDialog open={askingToSignIn} onClose={() => setAskingToSignIn(false)} />}
     </Box>
   );
 }
 
-/** The most-given reactions as read-only pills, for cards and the spotlight. Nothing when none were given. */
+/**
+ * The most-given reactions, read-only, for cards and the stage, in the text style around them. Nothing when none were given.
+ */
 export function ReactionPills({ item, limit }: { item: ExploreItem; limit: number }) {
   const types = topReactions(item.reactionCounts, limit);
   if (types.length === 0) return null;
@@ -85,13 +92,6 @@ export function ReactionPills({ item, limit }: { item: ExploreItem; limit: numbe
             display: 'inline-flex',
             alignItems: 'center',
             gap: 0.25,
-            px: 0.75,
-            borderRadius: 'xl',
-            border: '1px solid',
-            borderColor: item.myReactions.includes(type) ? 'primary.outlinedBorder' : 'divider',
-            fontSize: 'xs',
-            lineHeight: 1.6,
-            color: 'text.secondary',
             fontVariantNumeric: 'tabular-nums',
           }}
         >

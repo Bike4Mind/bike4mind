@@ -122,6 +122,7 @@ When you are signed in, the startup banner shows the server as `API Environment:
 
 A bare `b4m` reopens the server you last chose.
 
+- `--prod` needs a package that has a built-in default service. Without one, it stops with an error and changes nothing.
 - `--dev` and `--prod` keep a saved sign-in for each server, so switching back does not ask you to sign in again. When the saved sign-in for that server is missing or past its expiry time, the CLI prints `Not logged in here yet`. An expired sign-in that the server still accepts is refreshed at the next startup without asking (see [Tokens](#tokens)); run `/login` when the CLI asks you to sign in.
 - `--api-url` and `--reset-api` clear the current sign-in, print what they did, and exit. Run `b4m` again and sign in.
 - `/set-api` and `/reset-api` also clear the current sign-in. Restart the CLI, then run `/login`.

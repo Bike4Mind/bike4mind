@@ -35,7 +35,7 @@ import { listGearClaims, resetGearClaim, type GearClaimItem, type GearClaimReset
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
 // Claims are made through the real claim handler, so a reset is tested against the rows it really writes.
-// Only baseApi is mocked, to reach that handler.
+// Only baseApi, to reach that handler, and the staff domain list are mocked.
 
 type Handler = (req: unknown, res: unknown) => Promise<unknown>;
 const mockRefs = vi.hoisted(() => ({ postHandler: null as null | Handler }));
@@ -49,6 +49,12 @@ vi.mock('@server/middlewares/baseApi', () => {
   };
   return { baseApi: () => chain };
 });
+
+// Vitest compiles process.env in source to {}, so the staff domains are set here.
+vi.mock('@bike4mind/common', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/common')>()),
+  parseInternalStaffDomains: () => ['staff.example'],
+}));
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const JOB_ID = 'job-newsletter-1';
@@ -238,6 +244,34 @@ describe('resetGearClaim', () => {
     expect((await claim(user.id, BONUS)).body).toMatchObject({ creditsAwarded: 250, promotionState: 'claimed' });
     expect(await balanceOf(user.id)).toBe(500);
     expect(await totals(user.id)).toEqual({ credits: 250, claims: 1, earned: 250 });
+  });
+
+  it.each(['paid', 'queued'])('un-counts a %s staff bonus from the staff totals after an email change', async was => {
+    if (was === 'queued') await setDailyPool('0');
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    await User.updateOne({ _id: user.id }, { $set: { email: `ann-${randomUUID()}@staff.example` } });
+    await claim(user.id, BONUS);
+    const grantedNow = async () => (await GearPromotion.findOne({ key: PROMO }).lean())?.granted;
+    expect(await grantedNow()).toEqual({ credits: 250, claims: 1, staffCredits: 250, staffClaims: 1 });
+
+    await User.updateOne({ _id: user.id }, { $set: { email: `ann-${randomUUID()}@example.com` } });
+    expect(await reset(user.id, BONUS)).toMatchObject({ was });
+    expect(await grantedNow()).toEqual({ credits: 0, claims: 0, staffCredits: 0, staffClaims: 0 });
+  });
+
+  it("leaves another person's staff totals alone when a customer's bonus is reset", async () => {
+    await seedPromotion();
+    const staff = await seedReadyRecipient();
+    await User.updateOne({ _id: staff.id }, { $set: { email: `ann-${randomUUID()}@staff.example` } });
+    const customer = await seedReadyRecipient();
+    await claim(staff.id, BONUS);
+    await claim(customer.id, BONUS);
+    const grantedNow = async () => (await GearPromotion.findOne({ key: PROMO }).lean())?.granted;
+    expect(await grantedNow()).toEqual({ credits: 500, claims: 2, staffCredits: 250, staffClaims: 1 });
+
+    expect(await reset(customer.id, BONUS)).toMatchObject({ was: 'paid' });
+    expect(await grantedNow()).toEqual({ credits: 250, claims: 1, staffCredits: 250, staffClaims: 1 });
   });
 
   it.each(['held', 'paused'])('cancels a queued bonus whose row is %s, taking nothing back', async status => {

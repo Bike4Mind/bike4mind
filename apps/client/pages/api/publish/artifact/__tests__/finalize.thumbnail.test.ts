@@ -1,4 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
+vi.mock('@server/services/publish/formerAddress', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/formerAddress')>()),
+  findPostByFormerAddress: async () => null,
+  resolveAddressUse: async () => ({ kind: 'ordinary' }),
+}));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   outboundActionGate: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   assertOutboundActionAllowed: async () => undefined,
@@ -56,6 +63,7 @@ vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
     findOne: () => ({ select: () => ({ lean: () => Promise.resolve(mockFindOne()) }) }),
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(mockFindOneAndUpdate(...a)),
+    updateOne: () => Promise.resolve({ matchedCount: 1 }),
   },
 }));
 
@@ -128,6 +136,28 @@ beforeEach(() => {
 });
 
 describe('finalize - owner-only thumbnail enqueue', () => {
+  it('records a publish only when finalize succeeds', async () => {
+    vi.mocked(recordRequestFeatureUsed).mockClear();
+    mockDownload.mockRejectedValue(new Error('missing'));
+    expect((await run()).res._getStatusCode()).toBe(404);
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
+
+    setDraft({ kind: 'bundle', artifactId: 'a1' });
+    await run();
+    expect(recordRequestFeatureUsed).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'artifact_published');
+  });
+
+  it('records nothing when finalize overwrites a page, and keeps the flag out of the response', async () => {
+    vi.mocked(recordRequestFeatureUsed).mockClear();
+    mockFindOne.mockResolvedValue({ publicId: 'pub1', ownerId: 'owner1', publishedAt: new Date(), size: {} });
+    setDraft({ kind: 'bundle', artifactId: 'a1' });
+    const { res } = await run();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).not.toHaveProperty('firstPublish');
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
+  });
+
   it('queues a render of the promoted version', async () => {
     setDraft({ kind: 'bundle', artifactId: 'a1' });
     const { res } = await run();

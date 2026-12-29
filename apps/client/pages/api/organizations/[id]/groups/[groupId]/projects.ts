@@ -2,6 +2,7 @@ import { organizationRepository, projectRepository, withTransaction } from '@bik
 import { groupRepository } from '@bike4mind/database/social';
 import { organizationService } from '@bike4mind/services';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { baseApi } from '@server/middlewares/baseApi';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
@@ -35,6 +36,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).put(
         targetId: body.projectId,
       });
     });
+    if (body.enabled) await recordRequestFeatureUsed(req, 'project_shared');
     res.status(200).json({ success: true });
   })
 );

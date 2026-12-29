@@ -89,6 +89,8 @@ export interface DeductToolUsageCreditsParams extends DeductCreditsWithOrgSuppor
  */
 export interface DeductTextGenerationCreditsParams extends DeductCreditsWithOrgSupportParams {
   type: 'text_generation_usage';
+  /** The completion applied the cheap lane to this personally billed charge. */
+  cheapLane?: true;
   /** Input tokens used */
   inputTokens: number;
   /** Output tokens used */
@@ -277,6 +279,9 @@ export async function deductCreditsWithOrgSupport(
     transactionParams = {
       ...baseParams,
       type: 'text_generation_usage',
+      ...(params.cheapLane && ownerType === CreditHolderType.User
+        ? { metadata: { ...baseParams.metadata, cheapLane: true } }
+        : {}),
       questId: params.questId,
       inputTokens: params.inputTokens,
       outputTokens: params.outputTokens,

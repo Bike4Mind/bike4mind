@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { ChatModels } from '@bike4mind/common';
 import { isAuthTokenValid, normalizeEnvKey, swapActiveEnvAuth } from '@bike4mind/client-auth';
 import type { AuthTokens, CliConfig, GlobalConfigPatch, ProjectConfig, ProjectLocalConfig } from './types';
-import { getDefaultApiUrl, LOCAL_DEV_URL, getEnvironmentName } from '../utils/apiUrl';
+import { getDefaultApiUrl, LOCAL_DEV_URL, getEnvironmentName, NoDefaultServiceError } from '../utils/apiUrl';
 import {
   DEFAULT_SANDBOX_CONFIG,
   type PartialSandboxConfig,
@@ -2187,7 +2187,7 @@ export class ConfigStore {
   }
 
   /**
-   * The MCP server `name` as enable/disable sees it: the user config's own entry when it saves one, read from the
+   * The MCP server `name` as enable/disable/remove sees it: the user config's own entry when it saves one, read from the
    * file itself when that fails validation. A non-boolean `enabled` is undefined so a toggle repairs it.
    * Rejects servers from another source before the command decides whether the saved state already matches.
    */
@@ -2215,12 +2215,12 @@ export class ConfigStore {
   private mcpServerNotSavedError(name: string): McpToggleRefusedError {
     if (this.injectedMcpNames.has(name)) {
       return new McpToggleRefusedError(
-        `MCP server "${name}" comes from --mcp-config, not ${this.configPath}; enable or disable it in that file.`
+        `MCP server "${name}" comes from --mcp-config, not ${this.configPath}; change it in that file.`
       );
     }
     if (this.projectMcpNames.has(name)) {
       return new McpToggleRefusedError(
-        `MCP server "${name}" comes from this project's config, not ${this.configPath}; enable or disable it there.`
+        `MCP server "${name}" comes from this project's config, not ${this.configPath}; change it there.`
       );
     }
     return new McpToggleRefusedError(`MCP server "${name}" was not found in ${this.configPath}.`);
@@ -2643,7 +2643,8 @@ export class ConfigStore {
    * return to an environment you've already authenticated.
    *
    * Targets:
-   *  - 'prod'              -> the build-time default service (clears customUrl)
+   *  - 'prod'              -> the build-time default service (clears customUrl);
+   *                           rejects, saving nothing, when the build has none
    *  - 'dev'               -> local dev server (http://localhost:3000)
    *  - { customUrl: '...' }  -> arbitrary self-hosted URL
    *
@@ -2659,6 +2660,7 @@ export class ConfigStore {
     let newApiConfig: CliConfig['apiConfig'];
     if (target === 'prod') {
       newUrl = getDefaultApiUrl();
+      if (!newUrl) throw new NoDefaultServiceError();
       newApiConfig = { endpointChosen: true };
     } else if (target === 'dev') {
       newUrl = LOCAL_DEV_URL;

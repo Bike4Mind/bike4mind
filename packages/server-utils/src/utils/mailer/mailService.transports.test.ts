@@ -209,6 +209,28 @@ describe.each(cases)('MailService over $kind', ({ kind, make, resolveSend, rejec
     expect(sentRecipients()).toEqual(['user@test.com']);
   });
 
+  it('fails the send when a requested From is refused and there is no global sender', async () => {
+    resolveSend('<msg-g>');
+    Object.assign(configValues, { MAIL_FROM: undefined });
+    const mailer = await createMailService();
+
+    const result = await mailer.sendEmail('user@test.com', { subject: 'News', html: '<p>Hi</p>', from: 'a@b.test' });
+
+    expect(result).toBe(false);
+    expect(sentRecipients()).toEqual([]);
+  });
+
+  it('refuses a queued send without a requested From if the global sender is now unset', async () => {
+    resolveSend('<msg-g>');
+    configValues.MAIL_FROM = 'not-configured';
+    const mailer = await createMailService();
+
+    const result = await mailer.trySendEmail('user@test.com', { subject: 'News', html: '<p>Hi</p>' });
+
+    expect(result).toMatchObject({ ok: false, error: new Error('No global sender is configured') });
+    expect(sentRecipients()).toEqual([]);
+  });
+
   it('keeps a requested From on a configured sending domain and drops one on a blocked domain', async () => {
     resolveSend('<msg-e>');
     const lists: Record<string, string[]> = {
@@ -300,6 +322,17 @@ describe.each(cases)('MailService over $kind', ({ kind, make, resolveSend, rejec
 
     expect(result).toEqual({ success: true, messageId: '<test-1>' });
     expect(sentRecipients()).toEqual(['recipient@example.com']);
+  });
+
+  it('reports an unset sender before submitting a health-check test email to the transport', async () => {
+    resolveSend('<test-1>');
+    configValues.MAIL_FROM = '';
+    const mailer = await createMailService();
+
+    const result = await mailer.sendTestEmail('recipient@example.com');
+
+    expect(result).toEqual({ success: false, error: 'No global sender is configured' });
+    expect(sentRecipients()).toEqual([]);
   });
 
   it('reports a failed test email without throwing', async () => {

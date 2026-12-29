@@ -1,7 +1,15 @@
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import { ownerBoundAgentUpdatePermission } from './ownerBoundAgentUpdatePermission';
 import bcrypt from 'bcryptjs';
-import { VISIBILITY_ORDER, normalizePublishTags, parseShareImageUrl, type PublishVisibility } from '@bike4mind/common';
+import {
+  VISIBILITY_ORDER,
+  normalizePublishTags,
+  parseShareImageUrl,
+  type ExploreAudience,
+  type PublishVisibility,
+} from '@bike4mind/common';
 import { PublishedArtifact, liveShareTokenMatch, liveShareTokens } from '@bike4mind/database';
+import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { deletePublishThumbnails } from '@bike4mind/server-utils/utils/publishThumbnails';
 import {
@@ -33,8 +41,10 @@ import {
   type ControlledPublication,
 } from './publicationControl';
 import { OFFICIAL_POST_ERROR_CODES, officialMustBePublic, recordOfficialPostChange } from './officialPublication';
+import { assertNotOwnerOnly, PAGE_OWNER_ONLY_ERROR_CODE } from './ownerOnlyPage';
 import { consumePublishAction } from './publishRateLimit';
-import { isExploreOpenTo } from './exploreAccess';
+import { isExploreOpenTo, isExplorePublicOpen } from './exploreAccess';
+import { isTeamPage, teamListingAfterChange } from './teamListing';
 import { enforceExposureCeiling, opensComments, pageAudience } from './exposureCeiling';
 import type { PublishedPageRecord } from './listPublishedPages';
 
@@ -61,6 +71,7 @@ export type ManagePublishedPageErrorCode =
   | 'embed_requires_open_public'
   | 'page_changed'
   | typeof OFFICIAL_POST_ERROR_CODES.mustBePublic
+  | typeof PAGE_OWNER_ONLY_ERROR_CODE
   | 'feature_disabled';
 
 const MANAGE_ERROR_CODES: ReadonlySet<string> = new Set<ManagePublishedPageErrorCode>([
@@ -76,6 +87,7 @@ const MANAGE_ERROR_CODES: ReadonlySet<string> = new Set<ManagePublishedPageError
   'embed_requires_open_public',
   'page_changed',
   OFFICIAL_POST_ERROR_CODES.mustBePublic,
+  PAGE_OWNER_ONLY_ERROR_CODE,
   'feature_disabled',
 ]);
 
@@ -191,6 +203,10 @@ export interface PublishedPagePatch {
   discoverable?: boolean;
   /** Only the owner may turn it on; cleared whenever the page is not public and ungated. */
   listedInExplore?: boolean;
+  /** Who Explore shows the listed page to. Only the owner may choose `everyone`; listing without it means `members`. */
+  exploreAudience?: ExploreAudience;
+  /** Shown to the page's team in Explore. Only the owner may turn it on; cleared whenever the page is not a Team page. */
+  listedForTeam?: boolean;
   /** `null` clears the gate. */
   accessGate?: PublishedPageAccessGatePatch;
   /** Raw strings, normalized and validated here. `[]` clears the allowlist. */
@@ -212,21 +228,41 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
+  // The listing and embed flags need no check of their own: they only take effect on a public or Team page.
+  const changesGate = input.patch.accessGate !== undefined && !!(input.patch.accessGate || artifact.accessGate);
+  if ((input.patch.visibility ?? 'private') !== 'private' || changesGate) assertNotOwnerOnly(artifact);
   if (isOfficialPost(artifact) && ((input.patch.visibility ?? 'public') !== 'public' || input.patch.accessGate)) {
     throw officialMustBePublic();
   }
   // An Explore card carries the owner's name and avatar, so only the signed-in owner can list a page;
   // a manager, an admin or the owner's API key can only unlist it.
+  const wasListed = !!artifact.listedInExplore;
   const turnsOnExplore = !!input.patch.listedInExplore && !artifact.listedInExplore;
-  if (turnsOnExplore && isOfficialPost(artifact)) {
+  const showsToEveryone = input.patch.exploreAudience === 'everyone' && artifact.exploreAudience !== 'everyone';
+  const widensExplore = turnsOnExplore || showsToEveryone;
+  if (widensExplore && isOfficialPost(artifact)) {
     fail(ForbiddenError, 'forbidden', 'An official post cannot be listed under its author in Explore');
   }
-  if (turnsOnExplore && (artifact.ownerId !== String(user.id) || credential)) {
+  if (widensExplore && (artifact.ownerId !== String(user.id) || credential)) {
     fail(ForbiddenError, 'forbidden', 'Only the signed-in page owner can show it in Explore');
   }
   // Unlisting stays open while Explore is switched off, so an owner can still take a page out.
   if (turnsOnExplore && !(await isExploreOpenTo(user))) {
     fail(ForbiddenError, 'feature_disabled', 'Explore is turned off on this server');
+  }
+  if (showsToEveryone && !(await isExplorePublicOpen())) {
+    fail(ForbiddenError, 'feature_disabled', 'Explore is not open to signed-out visitors on this server');
+  }
+  if (showsToEveryone && !(input.patch.listedInExplore ?? artifact.listedInExplore)) {
+    fail(ConflictError, 'page_changed', 'This page is not shown in Explore');
+  }
+  if (input.patch.listedForTeam && !artifact.listedForTeam) {
+    if (artifact.ownerId !== String(user.id) || credential) {
+      fail(ForbiddenError, 'forbidden', 'Only the signed-in page owner can show it to the team in Explore');
+    }
+    if (!(await isExploreOpenTo(user))) {
+      fail(ForbiddenError, 'feature_disabled', 'Explore is turned off on this server');
+    }
   }
   // Hashed first, so a patch frozen for confirmation never stores the passphrase itself.
   const gatePatch = input.patch.accessGate;
@@ -359,9 +395,32 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   // a choice nobody made in that context, so leaving open-public clears them.
   if (!isOpenPublicNow && artifact.discoverable) artifact.discoverable = false;
   if (!isOpenPublicNow || patch.listedInExplore === false) {
-    artifact.listedInExplore = false;
-    // Written even when it was already false, so it also undoes a listing saved since this page was loaded.
+    Object.assign(artifact, UNLISTED_FROM_EXPLORE);
+    // Written even when already unlisted, so it also undoes a listing saved since this page was loaded.
     artifact.markModified('listedInExplore');
+    artifact.markModified('exploreAudience');
+  } else if (patch.exploreAudience) {
+    if (artifact.listedInExplore) artifact.exploreAudience = patch.exploreAudience;
+  } else if (turnsOnExplore) {
+    // A client that does not say who it is for, such as a tab opened before the choice existed.
+    artifact.exploreAudience = 'members';
+  }
+
+  const teamListing = await teamListingAfterChange({
+    before: { tier: artifact.tier, visibility: before.visibility },
+    after: artifact,
+    ownerId: artifact.ownerId,
+    actor: user,
+  });
+  if (patch.listedForTeam && !isTeamPage(artifact)) {
+    fail(BadRequestError, 'invalid_override', 'Share the page with your team to show it to them in Explore');
+  }
+  const listsForTeam = patch.listedForTeam ?? teamListing.listedForTeam;
+  const turnsOnTeamListing = !!listsForTeam && !artifact.listedForTeam;
+  if (listsForTeam !== undefined) {
+    artifact.listedForTeam = listsForTeam;
+    // As above: also undoes a listing saved since this page was loaded.
+    if (!listsForTeam) artifact.markModified('listedForTeam');
   }
 
   // Compared against the pre-PATCH value so an implicit de-arm counts: the flag changes the cached
@@ -393,7 +452,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     (artifact.visibility === 'public' && !wasPublic) ||
     gateLoosened ||
     (!!artifact.discoverable && !discoverableBefore) ||
-    (turnsOnExplore && isOpenPublicNow) ||
+    (widensExplore && isOpenPublicNow) ||
     (artifact.embedOrigins ?? []).some(origin => !embedOriginsBefore.includes(origin));
   // Moving an organization-visible page to another organization changes who sees it under the same label.
   const organizationChanged =
@@ -427,14 +486,23 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
   // One widening PATCH is one publish action, however many of the flags above it flips.
   const action = widensExposure ? await consumePublishAction(user) : undefined;
-  if (turnsOnExplore && isOpenPublicNow) {
+  // A page converted since it was loaded is an official post now, which other rules apply to.
+  const samePublisher = { publishedAs: artifact.publishedAs ?? null };
+  artifact.$where = samePublisher;
+  if (widensExplore && isOpenPublicNow) {
     // Save only onto the state checked above: the page may have been narrowed, gated or handed to
     // another owner since it was loaded.
     artifact.$where = {
+      ...samePublisher,
       ownerId: artifact.ownerId,
       visibility: before.visibility,
+      ...(turnsOnExplore ? {} : { listedInExplore: true }),
       ...(gateKindBefore ? { 'accessGate.kind': gateKindBefore } : { accessGate: null }),
     };
+  }
+  if (turnsOnTeamListing) {
+    // The same for a team listing, which only the page's owner may start.
+    artifact.$where = { ...samePublisher, ownerId: artifact.ownerId, visibility: before.visibility };
   }
   try {
     await artifact.save();
@@ -447,6 +515,15 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
 
   await recordOfficialPostChange('updated', artifact, String(user.id));
+  if (wasListed !== !!artifact.listedInExplore) {
+    const chosenBy = artifact.ownerId === String(user.id) ? 'owner' : 'manager';
+    await recordExploreListingChange({
+      publicId,
+      change: wasListed ? 'removed' : 'added',
+      reason: isOpenPublicNow ? chosenBy : 'not_public',
+      userId: String(user.id),
+    });
+  }
 
   // Any change to the CACHED public response must purge the CDN or the stale copy serves until its
   // TTL: (a) leaving open-public, (b) the embed allowlist (frame-ancestors CSP) while open-public,
@@ -544,8 +621,23 @@ export async function deletePublishedPage(input: DeletePublishedPageInput): Prom
     frozen: { params: {} },
   });
   const wasPublic = artifact.visibility === 'public';
-  await artifact.softDelete(String(user.id));
+  // A page converted since it was loaded is a post now: deleting it unguarded would skip the post's audit entry.
+  artifact.$where = { publishedAs: artifact.publishedAs ?? null };
+  await artifact.softDelete(String(user.id)).catch((err: unknown) => {
+    if (err instanceof Error && err.name === 'DocumentNotFoundError') {
+      fail(ConflictError, 'page_changed', 'This page changed while it was being updated. Please try again.');
+    }
+    throw err;
+  });
   await recordOfficialPostChange('unpublished', artifact, String(user.id));
+  if (artifact.listedInExplore) {
+    await recordExploreListingChange({
+      publicId,
+      change: 'removed',
+      reason: artifact.ownerId === String(user.id) ? 'owner' : 'manager',
+      userId: String(user.id),
+    });
+  }
   // Best-effort and never blocks the delete: a deleted public page must stop serving from cache.
   if (wasPublic) void invalidatePublishCdn(toCacheTarget(artifact), logger);
   // softDelete dropped the owner-only thumbnail record; drop its objects too. Never throws.

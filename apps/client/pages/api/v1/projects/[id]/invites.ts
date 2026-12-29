@@ -15,6 +15,7 @@ import {
 import { inviteRepository, projectRepository } from '@bike4mind/database';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
 import { toSharerInviteViews } from '@server/managers/inviteManager';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
@@ -80,6 +81,7 @@ const createRoute = nextRouteForContract(createProjectInviteContract, {
     }
   );
 
+  await recordRequestFeatureUsed(req, 'project_shared');
   return res.json({ ...toPublicProjectInvite(view), link });
 });
 

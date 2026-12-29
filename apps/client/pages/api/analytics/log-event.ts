@@ -1,4 +1,12 @@
-import { CreditPurchaseEvents, FirstRunEvents, MfaEnrollmentEvents, OrganizationEvents } from '@bike4mind/common';
+import {
+  CreditPurchaseEvents,
+  EXPLORE_CLIENT_EVENT_METADATA,
+  ExploreEvents,
+  FirstRunEvents,
+  MfaEnrollmentEvents,
+  OrganizationEvents,
+  isExploreClientEvent,
+} from '@bike4mind/common';
 import { AnalyticsEventPayloads, isAnalyticsEvent } from '@bike4mind/server-utils/types/analytics/index';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -6,7 +14,7 @@ import { forwardQuestFeature } from '@server/analytics/questFeature';
 import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { Request } from 'express';
 
-// Server-authoritative payment, first-answer, MFA and organization records cannot be written by clients.
+// Server-authoritative payment, first-answer, MFA, organization, Explore listing and Explore suggestion answer records cannot be written by clients.
 const SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   CreditPurchaseEvents.CHECKOUT_STARTED,
   CreditPurchaseEvents.CREDITS_GRANTED,
@@ -15,7 +23,17 @@ const SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   FirstRunEvents.POLICIES_SHOWN,
   ...Object.values(MfaEnrollmentEvents),
   ...Object.values(OrganizationEvents),
+  ExploreEvents.EXPLORE_LISTING_CHANGED,
+  ExploreEvents.EXPLORE_SUGGESTION_ANSWERED,
 ]);
+
+/** Explore events keep only their listed fields, so typed search text can never reach the log. */
+function clientEventFields(body: Record<string, unknown>, type: string): Record<string, unknown> {
+  if (!isExploreClientEvent(type)) return body;
+  const metadata = EXPLORE_CLIENT_EVENT_METADATA[type].safeParse(body.metadata);
+  if (!metadata.success) throw new BadRequestError('Invalid Explore event metadata');
+  return { type, metadata: metadata.data };
+}
 
 // Every tracked UI action posts here unbatched, so it would dominate the shared default write budget.
 const handler = baseApi({ defaultWriteRateLimit: false, recordsActivity: false }).post(
@@ -29,7 +47,7 @@ const handler = baseApi({ defaultWriteRateLimit: false, recordsActivity: false }
       throw new ForbiddenError('This event can only be recorded by the server');
     }
 
-    const body = { ...req.body, userId: req.user?.id } as AnalyticsEventPayloads;
+    const body = { ...clientEventFields(req.body, req.body.type), userId: req.user?.id } as AnalyticsEventPayloads;
 
     await logEvent(body, { ability: req.ability });
     // Only once the event is recorded, so a type the log refuses is never forwarded. Rounds players

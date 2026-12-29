@@ -1,4 +1,5 @@
 import { anyTemporarySession } from '@bike4mind/server-utils/sessions/temporarySessionGuard';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { assertPublicationPublicLink } from '@server/services/publish/organizationPolicy';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -177,7 +178,7 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
   // Quest.sessionId (a plain String) exactly as the lookup above did, so a live message never misses.
   // An official post outlives its source message, so there is nothing to take back down.
   const stillLive =
-    body.publishedAs || (await Quest.findOne({ _id: quest._id, sessionId: body.sessionId }).select('_id').lean());
+    saved.publishedAs || (await Quest.findOne({ _id: quest._id, sessionId: body.sessionId }).select('_id').lean());
   if (!stillLive) {
     await unpublishUserArtifactsBySource(
       userId,
@@ -192,12 +193,15 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
   const response: PublishResult = {
     publicId: saved.publicId,
     url: `/p/r/${saved.publicId}`,
-    tier,
-    scopeId,
+    // The saved page's own scope: a page converted into an official post is updated where it is now.
+    tier: saved.tier,
+    scopeId: saved.scopeId,
     slug,
     visibility: viz.visibility,
     publishedAt: publishedAt.toISOString(),
   };
+  // A re-publish rewrites the existing row, so only a row this write created is a first publish.
+  if (saved.createdAt >= publishedAt) await recordRequestFeatureUsed(req, 'artifact_published');
   return res.status(200).json(response);
 });
 

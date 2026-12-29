@@ -6,10 +6,12 @@ import { parseLocalContextSetting, type LocalContextSetting } from '@shared/loca
 /** The Settings choice of local model context size; app-wide, like approval-mode.json. */
 export class LocalContextPreference {
   private setting: LocalContextSetting | null = null;
+  private writes: Promise<LocalContextSetting | undefined> = Promise.resolve(undefined);
 
   constructor(private readonly filePath: string) {}
 
   async read(): Promise<LocalContextSetting> {
+    await this.writes;
     if (this.setting) return this.setting;
     let stored: unknown;
     try {
@@ -17,12 +19,19 @@ export class LocalContextPreference {
     } catch {
       stored = undefined;
     }
-    this.setting = parseLocalContextSetting(stored);
+    this.setting ??= parseLocalContextSetting(stored);
     return this.setting;
   }
 
-  async record(next: unknown): Promise<LocalContextSetting> {
+  record(next: unknown): Promise<LocalContextSetting> {
     const setting = parseLocalContextSetting(next);
+    const saved = this.writes.then(() => this.write(setting));
+    // The caller gets the failure. Later saves can still run.
+    this.writes = saved.catch(() => undefined);
+    return saved;
+  }
+
+  private async write(setting: LocalContextSetting): Promise<LocalContextSetting> {
     await mkdir(dirname(this.filePath), { recursive: true });
     const temporary = `${this.filePath}.${randomUUID()}.tmp`;
     await writeFile(temporary, JSON.stringify(setting, null, 2), { encoding: 'utf8', mode: 0o600 });

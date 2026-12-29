@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/client",
-  "version": "0.1.143",
+  "version": "0.1.145",
   "private": true,
   "scripts": {
     "postinstall": "node scripts/copy-tavern-assets.mjs && node scripts/copy-pdf-worker.mjs && node scripts/copy-premium-runtime-assets.mjs && node scripts/generate-premium-glue.mjs",
@@ -98,8 +98,8 @@
     "@lexical/markdown": "^0.47.0",
     "@lexical/react": "^0.47.0",
     "@lexical/utils": "^0.47.0",
-    "@modelcontextprotocol/sdk": "1.32.1",
-    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@modelcontextprotocol/server": "2.6.0",
     "@mui/icons-material": "^5.14.9",
     "@mui/joy": "^5.0.0-beta.52",
     "@mui/material-nextjs": "^7.3.9",

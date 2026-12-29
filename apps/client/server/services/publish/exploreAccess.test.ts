@@ -7,7 +7,12 @@ vi.mock('@bike4mind/server-utils/middlewares/featureFlag', async importOriginal 
   isFeatureEnabled: flag.isFeatureEnabled,
 }));
 
-import { isExploreOpenTo, requireExploreAccess } from './exploreAccess';
+import {
+  isExploreOpenTo,
+  isExplorePublicOpen,
+  requireExploreAccess,
+  requireExplorePublicAccess,
+} from './exploreAccess';
 
 describe('isExploreOpenTo', () => {
   beforeEach(() => flag.isFeatureEnabled.mockReset().mockResolvedValue(false));
@@ -49,5 +54,32 @@ describe('requireExploreAccess', () => {
   it('lets an admin through while Explore is off', async () => {
     const { next } = await run({ isAdmin: true });
     expect(next).toHaveBeenCalled();
+  });
+});
+
+describe('isExplorePublicOpen', () => {
+  const turnOn = (...keys: string[]) =>
+    flag.isFeatureEnabled.mockReset().mockImplementation(async key => keys.includes(key));
+
+  it.each([
+    [[], false],
+    [['EnableExplore'], false],
+    [['EnableExplorePublic'], false],
+    [['EnableExplore', 'EnableExplorePublic'], true],
+  ])('with %j on is %s', async (keys, open) => {
+    turnOn(...keys);
+    expect(await isExplorePublicOpen()).toBe(open);
+  });
+
+  it('answers 403 FEATURE_DISABLED while closed, even to an admin', async () => {
+    turnOn('EnableExplore');
+    const { req, res } = createMocks();
+    Object.assign(req, { user: { isAdmin: true } });
+    const next = vi.fn();
+    const gate = requireExplorePublicAccess() as unknown as (...args: unknown[]) => Promise<void>;
+    await gate(req, res, next);
+    expect(res._getStatusCode()).toBe(403);
+    expect(res._getJSONData()).toMatchObject({ code: 'FEATURE_DISABLED' });
+    expect(next).not.toHaveBeenCalled();
   });
 });

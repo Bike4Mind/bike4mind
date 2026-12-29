@@ -185,6 +185,14 @@ describe('GET /api/publish/artifacts — auth', () => {
 });
 
 describe('GET /api/publish/artifacts — ?sourceArtifactId gating', () => {
+  it('includes converted posts only when asked to', async () => {
+    await run({ sourceArtifactId: 'artifact_x' });
+    expect(JSON.stringify(matchStage())).not.toContain('previousAddresses');
+    aggregate.mockClear();
+    await run({ sourceArtifactId: 'artifact_x', includeConverted: 'true' });
+    expect(JSON.stringify(matchStage())).toContain('previousAddresses.0');
+  });
+
   it('forces owner-scoping + source match and bypasses the visibility filter', async () => {
     await run({ sourceArtifactId: 'artifact_x' });
     const match = matchStage();
@@ -781,9 +789,13 @@ describe('GET /api/publish/artifacts?officialOrgId', () => {
   it('answers with the official post alone, looked up as the caller', async () => {
     const post = { publicId: 'p1', commentPolicy: 'restricted', discoverable: false };
     findOfficialPost.mockResolvedValue(post);
-    const res = await run({ officialOrgId: 'org-1', slug: 'hello' });
+    const res = await run({ officialOrgId: 'org-1', slug: 'hello', sourceArtifactId: 'a1' });
     expect(res._getJSONData()).toEqual({ artifacts: [post] });
-    expect(findOfficialPost).toHaveBeenCalledWith({ organizationId: 'org-1', userId: USER, source: { slug: 'hello' } });
+    expect(findOfficialPost).toHaveBeenCalledWith({
+      organizationId: 'org-1',
+      userId: USER,
+      source: { slug: 'hello', artifactId: 'a1' },
+    });
     expect(aggregate).not.toHaveBeenCalled();
   });
 

@@ -7,6 +7,18 @@ const mocks = vi.hoisted(() => ({
   enroll: vi.fn(),
   resolveBackend: vi.fn(),
   runWakeCycle: vi.fn(),
+  recordRequestFeatureUsed: vi.fn(),
+  createTurnFeatureReporter: vi.fn(),
+  onFeatureUsed: vi.fn(),
+  flush: vi.fn(),
+  materializer: vi.fn(),
+}));
+
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({
+  recordRequestFeatureUsed: mocks.recordRequestFeatureUsed,
+}));
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
+  createTurnFeatureReporter: mocks.createTurnFeatureReporter,
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -32,7 +44,9 @@ vi.mock('@bike4mind/server-utils/deepAgent/store', () => ({
   },
 }));
 vi.mock('@bike4mind/server-utils/deepAgent/llmSteps', () => ({ LlmWakeSteps: class {} }));
-vi.mock('@bike4mind/server-utils/deepAgent/toolMaterializer', () => ({ createDeepAgentToolMaterializer: vi.fn() }));
+vi.mock('@bike4mind/server-utils/deepAgent/toolMaterializer', () => ({
+  createDeepAgentToolMaterializer: mocks.materializer,
+}));
 vi.mock('@bike4mind/server-utils/deepAgent/resolveBackend', () => ({
   DEFAULT_WAKE_MODEL_ID: 'wake-model',
   resolveDeepAgentBackend: mocks.resolveBackend,
@@ -59,6 +73,7 @@ const call = async (user: unknown, body: Record<string, unknown>) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.createTurnFeatureReporter.mockReturnValue({ onFeatureUsed: mocks.onFeatureUsed, flush: mocks.flush });
   mocks.denial.mockResolvedValue(SUSPENDED);
   mocks.loadCharter.mockResolvedValue({ identity: { ownerUserId: 'owner-1' } });
 });
@@ -91,5 +106,52 @@ describe('POST /api/deep-agent/spin account standing', () => {
 
     expect(mocks.resolveBackend).toHaveBeenCalledTimes(1);
     expect(res._getStatusCode()).toBe(500);
+  });
+});
+
+describe('POST /api/deep-agent/spin feature use', () => {
+  const caller = { id: 'admin-1', isAdmin: true };
+
+  beforeEach(() => {
+    mocks.denial.mockResolvedValue(null);
+    mocks.resolveBackend.mockResolvedValue({ llm: {}, modelId: 'wake-model' });
+  });
+
+  it('counts a completed wake, and its tools, for the caller rather than the owner', async () => {
+    mocks.runWakeCycle.mockResolvedValue({
+      episode: { id: 'e1' },
+      handoff: { wakeCount: 1 },
+      charter: { semanticMemory: [], openQuestions: [] },
+      groomed: false,
+    });
+
+    const res = await call(caller, { agentId: 'agent-1', enableTools: true });
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(mocks.recordRequestFeatureUsed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ user: caller }),
+      'deep_agent_run'
+    );
+    expect(mocks.createTurnFeatureReporter).toHaveBeenCalledWith(
+      { userId: 'admin-1', client: 'web' },
+      expect.anything()
+    );
+    expect(mocks.materializer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        onFeatureUsed: mocks.onFeatureUsed,
+        startedBy: { userId: 'admin-1', client: 'web' },
+      })
+    );
+    expect(mocks.flush).toHaveBeenCalledOnce();
+  });
+
+  it('counts no run when the wake fails', async () => {
+    mocks.runWakeCycle.mockRejectedValue(new Error('model exploded'));
+
+    const res = await call(caller, { agentId: 'agent-1' });
+
+    expect(res._getStatusCode()).toBe(500);
+    expect(mocks.recordRequestFeatureUsed).not.toHaveBeenCalled();
+    expect(mocks.flush).toHaveBeenCalledOnce();
   });
 });

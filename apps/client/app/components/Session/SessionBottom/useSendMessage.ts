@@ -102,6 +102,7 @@ import { LexicalChatInputRef } from '../LexicalChatInput';
 import { shouldBlurComposerAfterSend } from './composerFocus';
 import { isRecordedTutorialTurn } from '../../tutorial/core/walkActive';
 import { isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
+import { useContinuesWithoutCredits } from '@client/app/hooks/useContinuesWithoutCredits';
 
 interface UseSendMessageParams {
   lexicalInputRef: React.RefObject<LexicalChatInputRef | null>;
@@ -168,7 +169,6 @@ export function useSendMessage({
     workBenchAgents,
     setWorkBenchAgents,
     setCurrentSessionId,
-    setCurrentSessionRaw,
   } = useSessions();
 
   const pendingFirstMessage = useSessionLayout(s => s.pendingFirstMessage);
@@ -195,6 +195,7 @@ export function useSendMessage({
   // A platform-paid admin assistant turn never spends this user's credits; the server still refuses one it won't fund.
   const enforceCredits =
     !!useGetSettingsValue('enforceCredits') && !isOwnCreditGateWaived(currentSession, adminAssistantPlatformPays);
+  const continuesWithoutCredits = useContinuesWithoutCredits();
   // Layer-1 admin gate via `useFeatureEnabled('agentMode')`. Mirrors the check in
   // `SessionToolbar`, and must go through the same gate so the EnableAgentMode
   // org-wide kill switch and EnableAgentModeDefault admin default actually reach
@@ -437,7 +438,7 @@ export function useSendMessage({
       effectiveMaxOutputTokens,
       currentUser,
       effectiveCredits,
-      enforceCredits,
+      enforceCredits: enforceCredits && !continuesWithoutCredits,
       selectedModel: model,
       recordedTutorialTurn: isRecordedTutorialTurn(prompt),
     });
@@ -602,7 +603,7 @@ export function useSendMessage({
     const messageFileIdsForRouting = sendableMessageFileIds;
     const sentMessageOnlyFileIds = messageOnlyFileIds(pendingMessageFiles);
     const mirrorPins = (sessionId: string | null | undefined) =>
-      mirrorPinnedMessageFiles(sessionId, pendingMessageFiles, sendableMessageFileIds, setCurrentSessionRaw);
+      mirrorPinnedMessageFiles(sessionId, pendingMessageFiles, sendableMessageFileIds, setCurrentSession);
     // Routing verdict ONLY - `tools`/`researchMode` are deliberately omitted.
     // Passing them trips the classifier's tool short-circuit, which is a
     // session-level setting: with any of recharts / image generation / deep
@@ -1277,6 +1278,8 @@ export function useSendMessage({
         completed: false,
         stopped: false,
         statusMessage: OPTIMISTIC_GENERATING_STATUS,
+        turnProgress: undefined,
+        passedStatus: undefined,
         // The previous turn's acknowledgement must not survive into this one. It is
         // rendered against whichever quest holds the streaming slot, and a stopped
         // quest is never handed off, so a leftover would be drawn under it.
@@ -1311,7 +1314,7 @@ export function useSendMessage({
       // `shouldShowStopButton` stays true and the composer renders Stop and
       // swallows Enter for good - dead in a way releasing the mutex cannot fix.
       // A held Stop is dropped first so the placeholder reads as unreplaced again.
-      if (pinnedSessionId) rollbackMirroredPins(pinnedSessionId, mirroredPins, setCurrentSessionRaw);
+      if (pinnedSessionId) rollbackMirroredPins(pinnedSessionId, mirroredPins, setCurrentSession);
       deferredStop.cancel();
       setChatCompletion(rollbackOptimisticGenerating);
       setWorkBenchAgents([]);

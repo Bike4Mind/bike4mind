@@ -8,6 +8,7 @@ import {
 } from '@bike4mind/common';
 import { resolveMcpPendingAction, type PendingActionOutcome } from '@server/mcp/resolveMcpPendingAction';
 import type { Logger } from '@bike4mind/observability';
+import type { RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 
 type ActingUser = Parameters<typeof resolveMcpPendingAction>[0]['user'];
 
@@ -28,12 +29,14 @@ export async function decidePendingAction({
   questId,
   pendingActionTs,
   confirmed,
+  origin,
   logger,
 }: {
   user: ActingUser;
   questId: string;
   pendingActionTs: number;
   confirmed: boolean;
+  origin?: RequestOrigin;
   logger: Logger;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
   const quest = isValidObjectId(questId) ? await Quest.findById(questId) : null;
@@ -45,6 +48,7 @@ export async function decidePendingAction({
     sessionId: quest.sessionId,
     confirmed,
     pendingActionTs,
+    origin,
     logger,
   });
   if (outcome.reason === 'not_found') throw new NotFoundError('Pending action not found');

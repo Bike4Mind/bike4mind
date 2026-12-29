@@ -88,7 +88,12 @@ async function callTool(caller: Caller, name: string, args: unknown): Promise<Ca
 
   const call = await dispatchFunctionCall(
     { ...request, functionId: lookup.found.fn.id, args: args ?? {} },
-    { timeoutMs: FUNCTION_INVOKE_RUN_TIMEOUT_MS, deadline: caller.deadline, minWaitMs: FUNCTION_MIN_WAIT_MS }
+    {
+      timeoutMs: FUNCTION_INVOKE_RUN_TIMEOUT_MS,
+      deadline: caller.deadline,
+      minWaitMs: FUNCTION_MIN_WAIT_MS,
+      usage: { client: 'mcp' },
+    }
   );
   const answer = invokeAnswer(call);
   if (answer.status !== 200) {

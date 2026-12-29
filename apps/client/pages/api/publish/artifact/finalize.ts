@@ -1,3 +1,4 @@
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { outboundActionGate } from '@server/auth/assertOutboundActionAllowed';
 import { baseApi } from '@server/middlewares/baseApi';
 import { FinalizeRequestSchema, ApiKeyScope } from '@bike4mind/common';
@@ -28,7 +29,7 @@ const handler = baseApi({
   }
 
   try {
-    const response = await finalizeBundle({
+    const { firstPublish, ...response } = await finalizeBundle({
       draftId: parsed.data.draftId,
       logger: req.logger,
       credential: publicationCredential(req),
@@ -40,6 +41,7 @@ const handler = baseApi({
         createdAt: (req.user as { createdAt?: Date | string | null }).createdAt,
       },
     });
+    if (firstPublish) await recordRequestFeatureUsed(req, 'artifact_published');
     return res.status(200).json(response);
   } catch (err) {
     const legacy = toLegacyPublishErrorResponse(err);

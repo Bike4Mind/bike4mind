@@ -49,12 +49,13 @@ vi.mock('@server/middlewares/defineNextRoute', () => ({
 }));
 
 const createSpeechJobDeps = { sentinel: 'createSpeechJobDeps' };
+const depsArgs = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/services/audioJobs', () => ({
   createSpeechJob: (...a: unknown[]) => mocks.createSpeechJob(...a),
   inlineMinStepMs: (kind: string) => (kind === 'speech' ? 40_000 : 39_000),
 }));
 vi.mock('@bike4mind/server-utils/generationJobs/audioJobWiring', () => ({
-  getCreateSpeechJobDeps: () => createSpeechJobDeps,
+  getCreateSpeechJobDeps: (...a: unknown[]) => (depsArgs(...a), createSpeechJobDeps),
   runAudioJobInline: (...a: unknown[]) => mocks.runAudioJobInline(...a),
   requestAudioJobCancel: (...a: unknown[]) => mocks.requestAudioJobCancel(...a),
   readAudioJobOutput: (...a: unknown[]) => mocks.readAudioJobOutput(...a),
@@ -169,6 +170,7 @@ describe('POST /api/ai/tts', () => {
       },
       createSpeechJobDeps
     );
+    expect(depsArgs).toHaveBeenLastCalledWith(undefined, { client: 'web' });
     expect(mocks.runAudioJobInline).toHaveBeenCalledWith('job-1', {
       timeoutMs: expect.any(Number),
       minStepMs: 40_000,

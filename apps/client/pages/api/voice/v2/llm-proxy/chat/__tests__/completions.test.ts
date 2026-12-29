@@ -38,7 +38,11 @@ const {
   mockInvokeOptions: vi.fn(),
   mockOptionsFindUser: vi.fn(),
   mockSseChunk: vi.fn(),
-  processState: { terminalError: undefined as Error | undefined, options: undefined as unknown },
+  processState: {
+    terminalError: undefined as Error | undefined,
+    errorChargeNotice: undefined as string | undefined,
+    options: undefined as unknown,
+  },
   invokeState: { resolvedProjectId: undefined as string | undefined },
 }));
 
@@ -65,17 +69,30 @@ vi.mock('@bike4mind/server-utils/premium-generated/premiumLlmTools.generated', (
 
 // The wiring module reads infra Resources at load; the resolver is the unit under test, not the job engine.
 const mockBuildVideoToolConfig = vi.fn();
+const mockVideoJobOrigin = vi.fn();
 vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({
   getVideoJobDeps: () => ({ deps: 'availability' }),
-  getCreateVideoJobDeps: () => ({ deps: 'create' }),
+  getCreateVideoJobDeps: (origin: unknown) => {
+    mockVideoJobOrigin(origin);
+    return { deps: 'create' };
+  },
 }));
 vi.mock('@bike4mind/server-utils/videoGenerations/buildVideoToolConfig', () => ({
   buildVideoToolConfig: (...args: unknown[]) => mockBuildVideoToolConfig(...args),
 }));
 
 const mockAudioToolJobs = { createSpeechJob: vi.fn() };
+const mockAudioJobOrigin = vi.fn();
 vi.mock('@bike4mind/server-utils/generationJobs/audioJobWiring', () => ({
-  buildAudioToolJobs: () => mockAudioToolJobs,
+  buildAudioToolJobs: (_withheld: unknown, origin: unknown) => {
+    mockAudioJobOrigin(origin);
+    return mockAudioToolJobs;
+  },
+}));
+
+const mockRecordFeatureUsed = vi.fn(async (_input: unknown, _logger: unknown) => undefined);
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({
+  recordFeatureUsed: (input: unknown, logger: unknown) => mockRecordFeatureUsed(input, logger),
 }));
 
 vi.mock('@bike4mind/server-utils/utils/chatCompletionDefaults', () => ({
@@ -122,6 +139,7 @@ vi.mock('@bike4mind/services/llm', () => ({
       processState.options = options;
     }
     terminalError = processState.terminalError;
+    errorChargeNotice = processState.errorChargeNotice;
     process = (...args: unknown[]) => mockProcess(...args);
   },
 }));
@@ -190,6 +208,7 @@ function primeSuccessfulTurn() {
   mockInvoke.mockResolvedValue({ id: 'quest-1', replies: [], reply: '' });
   mockProcess.mockResolvedValue(undefined);
   processState.terminalError = undefined;
+  processState.errorChargeNotice = undefined;
   invokeState.resolvedProjectId = undefined;
 }
 
@@ -228,6 +247,41 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - deniedTools', () => {
       // Narrow on purpose: skipAutoOffers would also drop the knowledge and MCP offers voice uses.
       expect(call.body.skipAutoOffers).toBeUndefined();
     }
+  });
+});
+
+describe('POST /api/voice/v2/llm-proxy/chat/completions - features used', () => {
+  beforeEach(primeSuccessfulTurn);
+
+  const runTurn = async (claims: Record<string, unknown>) => {
+    mockVerifyVoiceSessionToken.mockReturnValue({ ...mockVerifyVoiceSessionToken(), ...claims });
+    mockProcess.mockImplementation(async () => {
+      (processState.options as { onFeatureUsed: (feature: string) => void }).onFeatureUsed('data_lake_queried');
+    });
+    await handler(makeReq() as never, makeRes() as never);
+    const { videoToolConfigResolver } = mockProcess.mock.calls[0][0] as {
+      videoToolConfigResolver: () => Promise<unknown>;
+    };
+    await videoToolConfigResolver();
+    return mockRecordFeatureUsed.mock.calls.map(([input]) => input);
+  };
+
+  it('counts what the turn used, but not the turn, under the client the call was started from', async () => {
+    expect(await runTurn({ client: 'desktop' })).toStrictEqual([
+      { feature: 'data_lake_queried', userId: 'user-1', client: 'desktop' },
+    ]);
+    expect(mockAudioJobOrigin).toHaveBeenCalledWith({ client: 'desktop' });
+    expect(mockVideoJobOrigin).toHaveBeenCalledWith({ client: 'desktop' });
+  });
+
+  it('omits the client for a token that names none', async () => {
+    expect(await runTurn({})).toStrictEqual([{ feature: 'data_lake_queried', userId: 'user-1' }]);
+  });
+
+  it('sends nothing for an impersonated session, and marks its jobs', async () => {
+    expect(await runTurn({ client: 'web', impersonated: true })).toEqual([]);
+    expect(mockAudioJobOrigin).toHaveBeenCalledWith({ client: 'web', impersonated: true });
+    expect(mockVideoJobOrigin).toHaveBeenCalledWith({ client: 'web', impersonated: true });
   });
 });
 
@@ -680,6 +734,20 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - settled budget error',
     await handler(makeReq() as never, makeRes() as never);
 
     expect(mockSseChunk).toHaveBeenCalledWith(expect.objectContaining({ contentDelta: 'Out of room.' }));
+  });
+});
+
+describe('POST /api/voice/v2/llm-proxy/chat/completions - charged error', () => {
+  beforeEach(primeSuccessfulTurn);
+
+  it('speaks the settled reply, which says the turn was charged', async () => {
+    processState.errorChargeNotice = 'This turn used 40 credits.';
+    const reply = 'Something went wrong.\n\nThis turn used 40 credits.';
+    mockInvoke.mockResolvedValue({ id: 'quest-1', replies: [reply], reply });
+
+    await handler(makeReq() as never, makeRes() as never);
+
+    expect(mockSseChunk).toHaveBeenCalledWith(expect.objectContaining({ contentDelta: reply }));
   });
 });
 

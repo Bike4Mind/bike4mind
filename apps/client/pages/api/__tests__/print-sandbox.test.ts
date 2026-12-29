@@ -61,6 +61,7 @@ describe('GET /api/print-sandbox', () => {
     expect(csp.get('script-src')).toContain("'unsafe-inline'");
     expect(csp.get('script-src')).not.toContain("'unsafe-eval'");
     expect(headers['X-Frame-Options']).toBe('SAMEORIGIN');
+    expect(headers['Connection-Allowlist']).toBe('(response-origin "*://*:*/*"); redirects=allow');
   });
 
   it('answers HEAD with headers and no body', () => {

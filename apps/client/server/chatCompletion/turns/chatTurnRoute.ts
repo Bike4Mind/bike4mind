@@ -1,5 +1,9 @@
 import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
-import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
+import {
+  createTurnFeatureReporter,
+  settleFeatureOperationFromQuest,
+} from '@bike4mind/server-utils/analytics/featureOperations';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import type { ChatCompletionFeature, featureNames } from '@bike4mind/services/llm';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { PipelineTimer } from '@bike4mind/llm-adapters/PipelineTimer';
@@ -58,6 +62,7 @@ import '@bike4mind/server-utils/navigation/registerContributedViews';
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import { recommendTools, mergeTools } from '@client/app/utils/toolRecommender';
 import { recordAdminNonMemberBilling } from '@bike4mind/server-utils/utils/orgBillingAudit';
+import { cheapLaneProcessOption, type CheapLaneAdmission } from '@bike4mind/server-utils/billing/cheapLane';
 import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
 import { apiKeyBillingOrgId, resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -218,12 +223,17 @@ async function handleChat(
 
   const caller = { user: req.user, apiKeyInfo: req.apiKeyInfo, logger: req.logger };
   // Refuse frozen and capped turns before creating a notebook or quest; process() re-checks the freeze for queued turns.
+  let cheapLane: CheapLaneAdmission | undefined;
   await runSessionTurnGates({
     caller,
     billingOrganizationId: organizationId,
     enforceKeyMonthlySpendCap: true,
     subscriptionsMemo: req,
     responseHeaders: res,
+    model,
+    onCheapLane: admission => {
+      cheapLane = admission;
+    },
   });
 
   // Before any write, so a failed load leaves no notebook, quest or feature attempt behind.
@@ -280,8 +290,11 @@ async function handleChat(
       publicLakes: simplifiedRequest.public_lakes,
       // The visit the question was asked in, so the queued turn's first_value names it. A key turn names none.
       visitId: req.apiKeyInfo ? undefined : readVisitId(req.headers.cookie),
+      requestOrigin: requestOrigin(req),
       // wait=true processes the quest inline below; dispatching it too would double-process it.
-      dispatch: simplifiedRequest.wait ? undefined : params => dispatchQuest(params, req.logger),
+      dispatch: simplifiedRequest.wait
+        ? undefined
+        : params => dispatchQuest({ ...params, cheapLaneAdmission: cheapLane?.queuedAdmission }, req.logger),
       completion: {
         gpcSignalDetected: req.headers['sec-gpc'] === '1',
         features: new Map<featureNames, ChatCompletionFeature>(),
@@ -316,16 +329,21 @@ async function handleChat(
     const currentEmbeddingModel = getSettingsValue('defaultEmbeddingModel', settings);
 
     apiTimer.phase('process');
+    const origin = requestOrigin(req);
+    const turnFeatures = createTurnFeatureReporter({ userId: req.user.id, ...origin }, req.logger);
     const processService = new ChatCompletionProcess({
       // Already in completionOptions; spelled out for sessionSystemPromptWiring.repo.test.ts.
       ...getDefaultChatCompletionOptions(),
       ...completionOptions,
       // Not on the shared defaults (surfaces without a confirm card must not offer custom tools);
       // the queued path registers it in questProcessor, so the inline wait=true path must too.
-      customMcp: functionAndConnectorToolHost('chat'),
+      customMcp: functionAndConnectorToolHost('chat', origin),
       customMcpDeadline: requestStartedAt + WAIT_TURN_BUDGET_MS,
       // As questProcessor: the inline wait=true path runs audio_generation itself.
-      audioToolJobs: buildAudioToolJobs(),
+      audioToolJobs: buildAudioToolJobs(undefined, origin),
+      onFeatureUsed: turnFeatures.onFeatureUsed,
+      // The gates above admitted the turn against the cheap lane; this path runs it, so it applies the limits.
+      ...(cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {}),
     });
     const turn = await runWithDeadline(
       abortSignal =>
@@ -366,11 +384,13 @@ async function handleChat(
           })
         ),
       { budgetMs: WAIT_TURN_BUDGET_MS - (Date.now() - requestStartedAt), windDownMs: WAIT_TURN_WIND_DOWN_MS }
-    ).catch(async (error: unknown) => {
-      // process() marks the quest failed before most rethrows, and nothing below runs on a throw.
-      await settleFeatureOperationFromQuest(quest.id, req.logger);
-      throw error;
-    });
+    )
+      .finally(() => turnFeatures.flush())
+      .catch(async (error: unknown) => {
+        // process() marks the quest failed before most rethrows, and nothing below runs on a throw.
+        await settleFeatureOperationFromQuest(quest.id, req.logger);
+        throw error;
+      });
 
     // successStatus() yields 'stopped' once the turn is aborted, so an in-memory 'done' means the
     // full answer was produced before the abort landed (the fenced final save may have dropped it).
@@ -441,13 +461,17 @@ async function handleChat(
     // without rethrowing. Who chose the budget decides the status - the caller (422) or us (502).
     if (processService.terminalError) {
       const details = { quest_id: quest.id, sessionId };
+      const charge = processService.errorChargeNotice ? ` ${processService.errorChargeNotice}` : '';
       const budgetError =
         internalRequest.params.max_tokens !== undefined
           ? new UnprocessableEntityError(
-              'The model used its whole max_tokens budget reasoning before it could answer. Raise max_tokens, or omit it to use the model default.',
+              `The model used its whole max_tokens budget reasoning before it could answer. Raise max_tokens, or omit it to use the model default.${charge}`,
               { errorCode: OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE, ...details }
             )
-          : new BadGatewayError('The model used its whole output budget reasoning before it could answer.', details);
+          : new BadGatewayError(
+              `The model used its whole output budget reasoning before it could answer.${charge}`,
+              details
+            );
       // An expected, classified failure rather than a server fault: errorHandler logs it at warn.
       budgetError.expected = true;
       throw budgetError;

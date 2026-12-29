@@ -9,6 +9,7 @@ import {
   Organization,
   User,
   accountDeletionNoticeRepository,
+  activityCounterFence,
   adminAuditLogRepository,
   realtimeConnectionRepository,
   type mongoose,
@@ -165,6 +166,8 @@ export async function completeAccountDeletion(
 
   let deleteCommitted = false;
   try {
+    // On every claim: an earlier attempt may have stopped between storing its marker and this write.
+    await activityCounterFence.advance(userId);
     // Snapshot once: a retry after a partial purge would count less, and the record must describe it all.
     let scope = user.deletion?.erasureScope;
     if (erasure && !scope) {

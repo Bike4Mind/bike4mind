@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   directBalanceWarning,
+  allLocalDirectModes,
   directEstimate,
   estimateDirectCredits,
+  localToolSteps,
   usableDirectModes,
   type DirectLocalSteps,
 } from './directSteps';
@@ -123,6 +125,29 @@ describe('usableDirectModes', () => {
     };
     expect(usableDirectModes({ images: 'local', clips: 'local', voiceover: 'cloud' }, local)).toEqual({
       clips: 'local',
+    });
+  });
+});
+
+describe('local tools', () => {
+  const local: DirectLocalSteps = {
+    images: { available: true },
+    clips: { available: false },
+    voiceover: { available: true },
+    music: { available: false },
+    soundEffects: { available: true },
+  };
+
+  it('sets every step this computer can run to local', () => {
+    expect(allLocalDirectModes(local)).toEqual({ images: 'local', voiceover: 'local', soundEffects: 'local' });
+  });
+
+  it('turns off the optional steps it cannot run and keeps the other choices', () => {
+    expect(localToolSteps({ captions: false, voiceover: false }, local)).toEqual({
+      captions: false,
+      voiceover: false,
+      clips: false,
+      music: false,
     });
   });
 });

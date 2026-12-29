@@ -6,7 +6,7 @@
  * is shared with the other alarm relays.
  *
  * ALARM transitions get the full explanation; an OK that follows an ALARM is posted as a short
- * resolved line. INSUFFICIENT_DATA, and an OK that follows it, are skipped.
+ * resolved line for page-level alarms only. INSUFFICIENT_DATA, and an OK that follows it, are skipped.
  * Routing is by category, the same as the general relay (see resolveAlarmWebhookUrl).
  * Production page-level alarms carry the mention token from the per-stage SSM parameter.
  */

@@ -22,6 +22,7 @@ import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminSc
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { admitCheapLaneTurn } from '@bike4mind/server-utils/billing/cheapLane';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
@@ -37,6 +38,7 @@ import { sessionWillInjectAuthoredPrompt } from '@bike4mind/server-utils/utils/s
 import { dispatchQuest } from '@server/utils/dispatchQuest';
 import { loadBaseIdentitySystemPromptMessages } from '@bike4mind/server-utils/utils/systemPrompts/loader';
 import { requestTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { readVisitId } from '@server/analytics/visitSession';
 import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { Request } from 'express';
@@ -123,12 +125,22 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
     await assertSpendNotFrozen(spendFreezeSubjectForRequest(req, effectiveOrgId ?? null), {
       db: { spendFreezes: spendFreezeRepository },
     });
+    // The quest worker re-resolves the lane and applies the prompt ceiling; the rate limit is counted here, once.
+    const requestedModel = invokeParams.researchMode?.enabled ? undefined : invokeParams.params.model;
+    const cheapLane = await admitCheapLaneTurn({
+      user: req.user,
+      request: requestedModel ? { model: requestedModel, webSession: !req.apiKeyInfo } : undefined,
+      billingOrganizationId: effectiveOrgId,
+      req,
+      logger: req.logger,
+    });
     const dailyAllowance = await checkFreeTierDailySpendCap({
       user: req.user,
       req,
       billingOrganizationId: effectiveOrgId,
       usageEventRepository,
       logger: req.logger,
+      ...(cheapLane.turn ? { cheapLane: cheapLane.turn } : {}),
     });
     setFreeTierDailyCreditHeaders(res, dailyAllowance);
     // The turn is queued and finishes elsewhere, so only the token quota applies here.
@@ -175,7 +187,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
       invokeLambda: async params => {
         // Hand the quest to the always-on ChatCompletion (HTTP, 202 ACK).
         // Replaces the EventBridge -> Lambda path to eliminate cold starts.
-        await dispatchQuest(params, req.logger);
+        await dispatchQuest({ ...params, cheapLaneAdmission: cheapLane.queuedAdmission }, req.logger);
       },
     });
 
@@ -205,6 +217,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
       fileInputsAllowed,
       // The visit the question was asked in, so the turn's first_value names it. A key turn names none.
       visitId: turnAuth.authOrigin === 'session' ? readVisitId(req.headers.cookie) : undefined,
+      ...requestOrigin(req),
     });
 
     if (!quest) throw new NotFoundError('Failed to create quest');

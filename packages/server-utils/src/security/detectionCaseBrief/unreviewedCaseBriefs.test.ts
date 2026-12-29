@@ -122,7 +122,13 @@ describe('loadUnreviewedCaseBriefs', () => {
 
     const result = await loadUnreviewedCaseBriefs({ onEvidenceReadError: vi.fn() }, d);
 
-    expect(result).toEqual({ cases: [], accounts: new Map(), truncated: false, evidenceReadFailed: false });
+    expect(result).toEqual({
+      cases: [],
+      accounts: new Map(),
+      truncated: false,
+      evidenceReadFailed: false,
+      largerCasesReadFailed: false,
+    });
     expect(d.listContext).not.toHaveBeenCalled();
     expect(d.loadBriefs).not.toHaveBeenCalled();
   });
@@ -158,6 +164,29 @@ describe('loadUnreviewedCaseBriefs', () => {
 
     expect(onEvidenceReadError).toHaveBeenCalledWith('domainHolds', error);
     expect(result.evidenceReadFailed).toBe(true);
+  });
+
+  it('reports unread larger cases apart from the evidence a case to review rests on', async () => {
+    const onEvidenceReadError = vi.fn();
+    const error = new Error('timed out');
+    const d = deps([item('a')], {});
+    d.loadBriefs.mockImplementationOnce(async input => {
+      input.onEvidenceReadError('largerCases', error);
+      return { caseAccounts: [], briefs: [{ detectionId: 'a', brief: brief('needs_review') }] };
+    });
+
+    const result = await loadUnreviewedCaseBriefs({ includeLargerCases: true, onEvidenceReadError }, d);
+
+    expect(onEvidenceReadError).toHaveBeenCalledWith('largerCases', error);
+    expect(result).toMatchObject({ evidenceReadFailed: false, largerCasesReadFailed: true });
+  });
+
+  it.each([true, undefined])('passes on whether to look for larger cases (%s)', async includeLargerCases => {
+    const d = deps([item('a')], {});
+
+    await loadUnreviewedCaseBriefs({ includeLargerCases, onEvidenceReadError: vi.fn() }, d);
+
+    expect(d.loadBriefs).toHaveBeenCalledWith(expect.objectContaining({ includeLargerCases }));
   });
 
   it('is not degraded when the device baseline was read', async () => {

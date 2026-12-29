@@ -1,5 +1,6 @@
 // packages/client/pages/api/agents/index.ts
 import { Request } from 'express';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { baseApi } from '@client/server/middlewares/baseApi';
 import { assertAgentsReadScope, assertAgentsWriteScope, AGENTS_READ_OR_WRITE_SCOPES } from '@server/agents/agentScopes';
 import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
@@ -43,6 +44,8 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
     assertAgentsWriteScope(req);
     try {
       const { agent, userCredits } = await createAgent(req.body as Partial<IAgent>, req.user!, undefined, req.logger);
+
+      await recordRequestFeatureUsed(req, 'agent_created');
 
       // Return agent and updated user credits
       return res.status(201).json({

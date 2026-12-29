@@ -430,6 +430,7 @@ export const PromptMetaSchema: Schema<PromptMeta> = new Schema<PromptMeta>(
       cacheCreationInputTokens: { type: Number, required: false },
       cacheWrite1hInputTokens: { type: Number, required: false },
       promptCacheTtl: { type: String, enum: ['5m', '1h'], required: false },
+      estimatedThinkingTokens: { type: Number, required: false },
       estimatedCost: { type: Number, required: false },
       creditsUsed: { type: Number, required: false },
       settledBasis: { type: String, enum: ['provider', 'local'], required: false },
@@ -940,6 +941,7 @@ export const ChatHistoryItemSchema: Schema<IChatHistoryItemDocument> = new Schem
     turnTiming: { type: TurnTimingSchema, required: false },
     turnStop: { type: TurnStopSchema, required: false },
     turnDiagnostics: { type: TurnDiagnosticsSchema, required: false },
+    retryRequestedAt: { type: Date, required: false },
     // Generalized UI side-effects extracted from tool __uiSideEffect sentinels
     uiSideEffects: {
       type: [
@@ -1255,11 +1257,11 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
   }
 
   async findByIdWithStatus(id: string) {
-    const result = await this.model.findById(id).select('_id status turnStop');
+    const result = await this.model.findById(id).select('_id status turnStop retryRequestedAt');
     if (!result) return null;
     return { ...result.toObject(), id: result._id.toString() } as Pick<
       IChatHistoryItemDocument,
-      'id' | 'status' | 'turnStop'
+      'id' | 'status' | 'turnStop' | 'retryRequestedAt'
     >;
   }
 

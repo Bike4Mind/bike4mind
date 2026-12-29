@@ -27,7 +27,11 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
-const SEED: IntegrationRequestSummary = { counts: { hubspot: 4, gmail: 2 }, mine: ['gmail'] };
+const SEED: IntegrationRequestSummary = {
+  counts: { hubspot: 4, gmail: 2 },
+  mine: ['gmail'],
+  configuredPresets: ['asana'],
+};
 
 const setup = () => {
   const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
@@ -56,7 +60,13 @@ describe('useToggleIntegrationRequest', () => {
 
     act(() => result.current.hubspot.toggle({ requested: false }));
 
-    await waitFor(() => expect(summary()).toEqual({ counts: { hubspot: 5, gmail: 2 }, mine: ['gmail', 'hubspot'] }));
+    await waitFor(() =>
+      expect(summary()).toEqual({
+        counts: { hubspot: 5, gmail: 2 },
+        mine: ['gmail', 'hubspot'],
+        configuredPresets: ['asana'],
+      })
+    );
     expect(result.current.hubspot.isPending).toBe(true);
     expect(result.current.gmail.isPending).toBe(false);
     expect(invalidate).not.toHaveBeenCalled();
@@ -81,14 +91,14 @@ describe('useToggleIntegrationRequest', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     // The second click is queued behind the first, not racing it.
     expect(del).not.toHaveBeenCalled();
-    expect(summary()).toEqual({ counts: { hubspot: 4, gmail: 2 }, mine: ['gmail'] });
+    expect(summary()).toEqual({ counts: { hubspot: 4, gmail: 2 }, mine: ['gmail'], configuredPresets: ['asana'] });
 
     await act(async () => first.resolve());
     await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
     expect(del).toHaveBeenCalledWith('/api/integrations/requests', { params: { integrationId: 'hubspot' } });
     await waitFor(() => expect(result.current.hubspot.isPending).toBe(false));
     expect(invalidate).toHaveBeenCalledTimes(1);
-    expect(summary()).toEqual({ counts: { hubspot: 4, gmail: 2 }, mine: ['gmail'] });
+    expect(summary()).toEqual({ counts: { hubspot: 4, gmail: 2 }, mine: ['gmail'], configuredPresets: ['asana'] });
   });
 
   it('does not queue toggles of different entries behind each other', async () => {
@@ -118,7 +128,7 @@ describe('useToggleIntegrationRequest', () => {
     act(() => result.current.hubspot.toggle({ requested: false }));
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't send your request. Try again."));
-    expect(summary()).toEqual({ counts: { hubspot: 4, gmail: 2 }, mine: ['gmail'] });
+    expect(summary()).toEqual({ counts: { hubspot: 4, gmail: 2 }, mine: ['gmail'], configuredPresets: ['asana'] });
     await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
   });
 
@@ -129,7 +139,7 @@ describe('useToggleIntegrationRequest', () => {
     act(() => result.current.gmail.toggle({ requested: true }));
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Couldn't withdraw your request. Try again."));
-    expect(summary()).toEqual({ counts: { hubspot: 4, gmail: 2 }, mine: ['gmail'] });
+    expect(summary()).toEqual({ counts: { hubspot: 4, gmail: 2 }, mine: ['gmail'], configuredPresets: ['asana'] });
   });
 
   it("undoes only its own change, leaving another entry's optimistic update alone", async () => {
@@ -143,12 +153,14 @@ describe('useToggleIntegrationRequest', () => {
       result.current.gmail.toggle({ requested: true });
       result.current.hubspot.toggle({ requested: false });
     });
-    await waitFor(() => expect(summary()).toEqual({ counts: { hubspot: 5, gmail: 1 }, mine: ['hubspot'] }));
+    await waitFor(() =>
+      expect(summary()).toEqual({ counts: { hubspot: 5, gmail: 1 }, mine: ['hubspot'], configuredPresets: ['asana'] })
+    );
 
     await act(async () => hubspot.reject(new Error('boom')));
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
     // hubspot is back to the server's number; gmail's withdraw, still in flight, is untouched.
-    expect(summary()).toEqual({ counts: { hubspot: 4, gmail: 1 }, mine: [] });
+    expect(summary()).toEqual({ counts: { hubspot: 4, gmail: 1 }, mine: [], configuredPresets: ['asana'] });
 
     await act(async () => gmail.resolve());
   });

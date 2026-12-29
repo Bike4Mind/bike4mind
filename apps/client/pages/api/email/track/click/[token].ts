@@ -31,7 +31,7 @@ const handler = baseApi({ auth: false }).get(async (req, res) => {
   const attempt = await emailSendAttemptRepository.recordClick(token, url);
   if (!attempt) return res.status(404).end();
   try {
-    await emailJobRepository.incrementCounts(attempt.jobId, 'clickedCount');
+    if (!attempt.testRequestedAt) await emailJobRepository.incrementCounts(attempt.jobId, 'clickedCount');
   } catch (error) {
     req.logger.error('Failed to count verified email click', { error });
   }

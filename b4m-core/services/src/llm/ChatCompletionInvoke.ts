@@ -48,7 +48,14 @@ import { orgDisallowedTools } from './orgToolPolicy';
 import { filterBuiltInTools } from './tools/toolManager';
 
 /** What one attempt left on the quest; a retry reuses the document and must not inherit any of it. */
-const PER_ATTEMPT_FIELDS = ['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'questMasterPlanId'] as const;
+const PER_ATTEMPT_FIELDS = [
+  'errorCode',
+  'turnTiming',
+  'turnStop',
+  'turnDiagnostics',
+  'retryRequestedAt',
+  'questMasterPlanId',
+] as const;
 
 export class ChatCompletionInvoke {
   public db: IChatCompletionServiceOptions['db'];
@@ -120,6 +127,8 @@ export class ChatCompletionInvoke {
     adminRoleWithheld,
     fileInputsAllowed,
     visitId,
+    client,
+    impersonated,
     publicLakeScope,
     contributedToolNames,
   }: {
@@ -139,6 +148,10 @@ export class ChatCompletionInvoke {
     fileInputsAllowed?: boolean;
     /** Read by the door from the request's visit cookie - never from `body` (see QuestStartBodySchema.visitId). */
     visitId?: string;
+    /** Resolved by the door from the request - never from `body` (see QuestStartBodySchema.client). */
+    client?: z.infer<typeof QuestStartBodySchema>['client'];
+    /** See QuestStartBodySchema.impersonated. */
+    impersonated?: boolean;
     /** Server-set from the caller's credential and `public_lakes` (see QuestStartBodySchema.publicLakeScope). */
     publicLakeScope?: PublicLakeScope;
     /** Premium tool map keys, governed by the org tool policy beyond the built-in enum. */
@@ -487,6 +500,7 @@ export class ChatCompletionInvoke {
             q.turnTiming = undefined;
             q.turnStop = undefined;
             q.turnDiagnostics = undefined;
+            q.retryRequestedAt = undefined;
             // A turn written by the retired in-chat plan feature keeps its plan id, and the client
             // shows a legacy-plan note in place of any reply that has one. A retry is an ordinary turn.
             q.questMasterPlanId = undefined;
@@ -635,6 +649,8 @@ export class ChatCompletionInvoke {
         ...(apiKeyBillingOwnerType ? { apiKeyBillingOwnerType } : {}),
         ...(adminRoleWithheld ? { adminRoleWithheld } : {}),
         ...(visitId ? { visitId } : {}),
+        ...(client ? { client } : {}),
+        ...(impersonated ? { impersonated } : {}),
         ...(publicLakeScope ? { publicLakeScope } : {}),
         systemPrompt,
         promptMeta: PromptMetaZodSchema.parse(quest.promptMeta),

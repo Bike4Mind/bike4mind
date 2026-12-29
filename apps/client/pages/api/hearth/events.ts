@@ -9,6 +9,7 @@ import {
   knownMachinePayloadSchemas,
 } from '@bike4mind/hearth';
 import { ApiKeyScope, ForbiddenError, NotFoundError, UnauthorizedError } from '@bike4mind/common';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { csrfProtection } from '@server/middlewares/csrfProtection';
@@ -187,6 +188,8 @@ const handler = baseApi({
     } catch (err) {
       req.logger?.warn(`hearth_event fanout failed: ${err instanceof Error ? err.message : String(err)}`);
     }
+
+    if (body.kind === 'message' && actor.kind === 'human') await recordRequestFeatureUsed(req, 'hearth_message');
 
     res.status(201).json({ event: wireEvent });
   });

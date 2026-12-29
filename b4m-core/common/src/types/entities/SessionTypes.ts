@@ -297,6 +297,7 @@ export interface ITurnDelivery {
   noConnectionFrames: number;
   /** Frames at least one live socket did not receive (a closed socket is not counted). */
   failedFrames: number;
+  /** As built, before the sender left anything out to fit the socket limit. */
   maxFrameBytes: number;
   /** Last frame a socket accepted, in ms from processing start. */
   lastDeliveredMs?: number;
@@ -641,6 +642,9 @@ export interface IChatHistoryItem {
 
   /** What this turn was doing and when - see {@link ITurnDiagnostics}. Server-only. */
   turnDiagnostics?: ITurnDiagnostics;
+
+  /** When the user last asked to retry a dead stream; read by the running turn's watcher. Server-only. */
+  retryRequestedAt?: Date;
 
   /**
    * Navigation intents from the navigate_view tool.
@@ -1305,6 +1309,13 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * so a concurrent detach is not undone by a caller's stale read.
    */
   addKnowledgeIdsWithUpdateAccess: (
+    user: Pick<IUserDocument, 'id' | 'groups'>,
+    data: Partial<Omit<ISessionDocument, 'knowledgeIds'>> & { id: string },
+    knowledgeIds: string[],
+    opts?: { includeGlobalWrite?: boolean }
+  ) => Promise<ISessionDocument | null>;
+  /** The detaching counterpart of addKnowledgeIdsWithUpdateAccess ($pull): every other id is left alone. */
+  removeKnowledgeIdsWithUpdateAccess: (
     user: Pick<IUserDocument, 'id' | 'groups'>,
     data: Partial<Omit<ISessionDocument, 'knowledgeIds'>> & { id: string },
     knowledgeIds: string[],

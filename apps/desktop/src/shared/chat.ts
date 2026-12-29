@@ -642,6 +642,8 @@ export interface ChatArtifactView {
   title: string;
   /** The body, verbatim. Never rendered as markup except through an isolated frame. */
   content: string;
+  /** The server version `content` is, when read back from the library. */
+  version?: number;
   /**
    * How the copy on the server went. Only a reply's artifact carries one - a row read back out
    * of the library is on the server by definition, so saying so there would be noise.
@@ -2102,7 +2104,7 @@ export type ModelPhase =
   { kind: 'waiting' } | { kind: 'thinking' } | { kind: 'responding' } | { kind: 'writing-tool'; name: string };
 
 /** A newer context notice of the same kind replaces the older one for a conversation. */
-export const CONTEXT_NOTICE_KINDS = ['context-size', 'no-tools', 'run-budget'] as const;
+export const CONTEXT_NOTICE_KINDS = ['context-size', 'no-tools', 'run-budget', 'model-switch'] as const;
 export type ContextNoticeKind = (typeof CONTEXT_NOTICE_KINDS)[number];
 
 /**

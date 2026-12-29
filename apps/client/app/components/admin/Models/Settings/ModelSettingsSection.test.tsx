@@ -49,8 +49,13 @@ vi.mock('../../AdminOperationsModelSetting', () => ({
 vi.mock('../../AdminRecommendedModelsSetting', () => ({
   AdminRecommendedModelsSetting: () => <div data-testid="admin-recommended-models-card" />,
 }));
+vi.mock('../Discovery/useModelIndex', () => ({ useModelIndex: () => ({ isLoading: true }) }));
 vi.mock('../../AdminGenerationModelsSetting', () => ({
   AdminGenerationModelsSetting: () => <div data-testid="admin-generation-models-card" />,
+}));
+// Tested on its own (CheapLaneFreeTierNote.test.tsx); it reads the model catalog through React Query.
+vi.mock('./CheapLaneFreeTierNote', () => ({
+  CheapLaneFreeTierNote: () => <div data-testid="models-settings-cheap-lane-note" />,
 }));
 
 import { ModelSettingsSection } from './ModelSettingsSection';
@@ -99,6 +104,11 @@ describe('ModelSettingsSection', () => {
     for (const card of ['recommended-models', 'operations-model', 'generation-models']) {
       expect(screen.getByTestId(`admin-${card}-card`), card).toBeTruthy();
     }
+    expect(
+      screen
+        .getByTestId('models-settings-group-free-tier')
+        .querySelector('[data-testid="models-settings-cheap-lane-note"]')
+    ).toBeTruthy();
     expect(screen.queryByTestId('admin-save-bar')).toBeNull();
   });
 
@@ -227,6 +237,21 @@ describe('ModelSettingsSection', () => {
     renderSection();
     expect(screen.getByTestId('models-settings-freeTierModelGateScope')).toBeTruthy();
     expect(screen.getByTestId('admin-setting-freeTierAllowedModels-input')).toBeTruthy();
+  });
+
+  it('keeps the API block list visible but disabled while the gate is off', () => {
+    const input = () => screen.getByTestId('admin-setting-freeTierApiBlockedModels-input');
+    state.rows = [{ settingName: 'freeTierModelGateEnabled', settingValue: false }];
+    const { unmount } = renderSection();
+    expect(input()).toBeDisabled();
+    expect(screen.getByTestId('free-tier-api-blocked-gate-off')).toBeTruthy();
+    unmount();
+
+    state.rows = [];
+    renderSection();
+    expect(input()).toBeEnabled();
+    expect(input()).toHaveValue('claude-fable-*\nclaude-mythos-*\ngpt-*-astra*');
+    expect(screen.queryByTestId('free-tier-api-blocked-gate-off')).toBeNull();
   });
 
   it('blocks a switch to another Models section only while a draft is staged', () => {

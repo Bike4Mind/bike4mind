@@ -2,6 +2,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { Readable } from 'node:stream';
 import { createParser } from 'eventsource-parser';
 import { isAxiosError, type AxiosResponse } from 'axios';
+import { SessionTurnModelSwitchSchema, type SessionTurnModelSwitch } from '@bike4mind/common';
 
 /**
  * Reading a streamed (`responseType: 'stream'`) SSE response and a refused request's body. Shared
@@ -147,6 +148,8 @@ export interface ErrorBody {
   message?: string;
   /** The envelope's machine-readable classifier, when it carries one. */
   errorCode?: string;
+  /** The low-cost model the server can continue on, when a credit limit refused the request. */
+  modelSwitch?: SessionTurnModelSwitch;
 }
 
 /**
@@ -159,7 +162,8 @@ export interface ErrorBody {
 export async function readErrorBody(error: unknown): Promise<ErrorBody | undefined> {
   const text = await readErrorText(error);
   if (!text) return undefined;
-  return { message: messageOf(text), errorCode: errorCodeOf(text) };
+  const modelSwitch = modelSwitchOf(text);
+  return { message: messageOf(text), errorCode: errorCodeOf(text), ...(modelSwitch ? { modelSwitch } : {}) };
 }
 
 async function readErrorText(error: unknown): Promise<string | undefined> {
@@ -187,6 +191,15 @@ function errorCodeOf(text: string): string | undefined {
     const parsed: unknown = JSON.parse(text);
     if (!parsed || typeof parsed !== 'object' || !('errorCode' in parsed)) return undefined;
     return typeof parsed.errorCode === 'string' ? parsed.errorCode : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function modelSwitchOf(text: string): SessionTurnModelSwitch | undefined {
+  try {
+    const parsed = JSON.parse(text) as { model_switch?: unknown } | null;
+    return SessionTurnModelSwitchSchema.safeParse(parsed?.model_switch).data;
   } catch {
     return undefined;
   }

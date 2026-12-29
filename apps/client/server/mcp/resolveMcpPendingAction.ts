@@ -29,6 +29,7 @@ import {
   createFunctionToolHost,
   isFunctionToolStillOffered,
 } from '@bike4mind/server-utils/callableFunctions/functionToolHost';
+import type { RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { describeCustomCallFailure } from '@bike4mind/server-utils/mcpConnections/describeRemoteMcpError';
 import { downloadAttachmentUrl } from '@bike4mind/server-utils/utils/downloadAttachmentUrl';
 import { getSelectedRepositoriesForMcp } from '@bike4mind/server-utils/integrations/github/github-repo-helper';
@@ -114,6 +115,7 @@ export async function resolveMcpPendingAction({
   sessionId,
   confirmed,
   pendingActionTs,
+  origin,
   logger,
 }: {
   user: ActingUser;
@@ -121,6 +123,8 @@ export async function resolveMcpPendingAction({
   sessionId: string;
   confirmed: boolean;
   pendingActionTs: number;
+  /** Where the confirming click came from; a confirmed function run is credited to it. */
+  origin?: RequestOrigin;
   logger: Logger;
 }): Promise<PendingActionOutcome> {
   // Both routes run in the web function, so a confirmed call gets the same budget as an inline turn.
@@ -233,7 +237,7 @@ export async function resolveMcpPendingAction({
     const { connectionId, displayName } = pendingAction.customConnector;
     // A function card answers to the callable functions setting and host, never to custom MCP's.
     const isFunction = connectionId === FUNCTION_CONNECTION_ID;
-    const host = isFunction ? createFunctionToolHost('chat') : customMcpToolHost;
+    const host = isFunction ? createFunctionToolHost('chat', {}, origin) : customMcpToolHost;
     // Before the claim, so a disabled feature leaves the action in place.
     await (isFunction ? assertCallableFunctionsEnabled(user) : assertCustomMcpEnabled(user));
     // Also before the claim: a connection or tool that is no longer usable would fail after the

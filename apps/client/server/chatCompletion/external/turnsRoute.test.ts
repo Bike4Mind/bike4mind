@@ -82,7 +82,15 @@ vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({}) }));
 vi.mock('@bike4mind/server-utils/auth/adminRoles', () => ({ resolveRoleAdminPermissions: vi.fn() }));
 vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({ assertAiAccessAllowed: vi.fn() }));
-vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({ checkFreeTierDailySpendCap: vi.fn() }));
+vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
+  checkFreeTierDailySpendCap: vi.fn(),
+  isFreeTierDailyCapError: () => true,
+}));
+const admitCheapLaneTurn = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/billing/cheapLane', () => ({
+  admitCheapLaneTurn,
+  pickCheapLaneSwitchModel: async () => 'fixture-cheap',
+}));
 vi.mock('@bike4mind/server-utils/cli/auth', () => ({
   checkRateLimit: vi.fn().mockResolvedValue(undefined),
   checkApiKeyRateLimitOrThrow: vi.fn().mockResolvedValue(undefined),
@@ -121,6 +129,8 @@ const handleQuestProcessingFailure = vi.hoisted(() => vi.fn().mockResolvedValue(
 vi.mock('../internal/route', () => ({ handleQuestProcessingFailure }));
 const recordRequestFeatureAttempt = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@server/analytics/featureOperationAttempt', () => ({ recordRequestFeatureAttempt }));
+const recordCompletionUsed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({ recordCompletionUsed }));
 vi.mock('./apiKeyUsageLog', () => ({ logApiKeyUsageOnResponse: vi.fn().mockResolvedValue(undefined) }));
 
 import {
@@ -218,6 +228,8 @@ function parseEvents(text: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   tracked = [];
+  admitCheapLaneTurn.mockReset();
+  admitCheapLaneTurn.mockResolvedValue({ turn: undefined, inLane: false, capped: false });
   resolveUserRateLimitPerMin.mockResolvedValue(Infinity);
   resolveContractAuth.mockResolvedValue({ method: 'jwt', userId: USER.id, user: { user: USER } });
   getOrCreateSession.mockResolvedValue({ session: { id: SESSION_ID }, sessionId: SESSION_ID, asyncPromises: [] });
@@ -333,6 +345,65 @@ describe('POST /api/v1/turns', () => {
       })
     );
     expect(quotaRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards the door admission to the process running the stream', async () => {
+    const model = 'fixture-cheap';
+    const queuedAdmission = { model, requestsPerMinute: 10 };
+    const turn = { model, webSession: true, laneModels: [model] };
+    admitCheapLaneTurn.mockResolvedValue({ turn, queuedAdmission, inLane: true, capped: true });
+    processQuest.mockResolvedValueOnce(undefined);
+
+    const res = await post({ ...VALID_BODY, model });
+    await res.text();
+
+    expect(res.status).toBe(200);
+    expect(processQuest).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ questId: QUEST_ID, cheapLaneAdmission: queuedAdmission }),
+      expect.anything(),
+      expect.anything()
+    );
+  });
+
+  describe('at the daily cap', () => {
+    const queuedAdmission = { model: 'fixture-cheap', requestsPerMinute: 10 };
+    const postAtCap = (composer?: Record<string, unknown>) => {
+      admitCheapLaneTurn.mockImplementation(async ({ request }: { request: { model: string } }) =>
+        request.model === 'fixture-cheap'
+          ? { turn: { ...request, laneModels: ['fixture-cheap'] }, queuedAdmission, inLane: true, capped: true }
+          : { turn: { ...request, laneModels: ['fixture-cheap'] }, inLane: false, capped: false }
+      );
+      vi.mocked(checkFreeTierDailySpendCap).mockRejectedValueOnce(
+        new TooManyRequestsError('cap', { errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE })
+      );
+      return post({ ...VALID_BODY, ...(composer ? { composer } : {}) });
+    };
+
+    it('runs an opted-in composer turn on the lane model and reports the switch', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+      const res = await postAtCap({ allowModelSwitch: true });
+      const events = parseEvents(await res.text());
+
+      expect(res.status).toBe(200);
+      expect(SessionTurnStreamEventSchema.parse(JSON.parse(events[1]!))).toMatchObject({
+        type: 'turn',
+        model_switch: { from: VALID_BODY.model, to: 'fixture-cheap' },
+      });
+      const invoked = invoke.fn.mock.calls[0]![0] as { body: Record<string, unknown> };
+      expect(invoked.body.params).toEqual({ model: 'fixture-cheap' });
+      expect(invoked.body).not.toHaveProperty('allowModelSwitch');
+      expect(processQuest).toHaveBeenCalledWith(
+        expect.objectContaining({ cheapLaneAdmission: queuedAdmission }),
+        expect.anything(),
+        expect.anything()
+      );
+    });
+
+    it('answers 429 without the opt-in', async () => {
+      const res = await postAtCap();
+      expect(res.status).toBe(429);
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
   });
 
   it('settles from the stored quest when invoke refused the turn without dispatching it', async () => {
@@ -490,6 +561,30 @@ describe('POST /api/v1/turns', () => {
         operationId: QUEST_ID,
         outcomeSource: 'quest',
       });
+    });
+
+    it('counts a succeeded turn under its client, leaving a composer turn to its attempt', async () => {
+      await (await post({ ...VALID_BODY, composer: {} })).text();
+      expect(recordCompletionUsed).not.toHaveBeenCalled();
+
+      await (await post(VALID_BODY)).text();
+      expect(invoke.fn).toHaveBeenLastCalledWith(expect.objectContaining({ client: 'web' }));
+      db.findUser.mockResolvedValue({ ...USER });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+      await (await post(VALID_BODY)).text();
+      expect(recordCompletionUsed.mock.calls.map(([input]) => input)).toEqual([
+        { userId: USER.id, client: 'web' },
+        { userId: USER.id, client: 'api' },
+      ]);
+    });
+
+    it.each([
+      ['failed', { status: 'done', type: 'error', replies: ['no'] }],
+      ['stopped', { status: 'stopped', replies: ['par'] }],
+    ])('does not count a %s turn', async (_name, quest) => {
+      db.findQuest.mockResolvedValue(quest);
+      await (await post(VALID_BODY)).text();
+      expect(recordCompletionUsed).not.toHaveBeenCalled();
     });
 
     it('refuses an API key that sends composer options with a JSON 403 before anything runs', async () => {

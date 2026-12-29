@@ -264,6 +264,7 @@ const runTurn = async (input: TurnInput): Promise<{ primary?: Call; hop?: Call }
     deliverySnapshot: vi.fn(),
     sendStatusUpdate: vi.fn(),
     setLiveToolSteps: vi.fn(),
+    setTurnProgress: vi.fn(),
   };
   vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
   const internals = service as unknown as {

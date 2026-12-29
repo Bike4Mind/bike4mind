@@ -1,8 +1,6 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import {
-  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   TERMINAL_GENERATION_JOB_STATES,
-  TooManyRequestsError,
   isGenerationJobOfKind,
   type AudioJobOutput,
   type GeneratedAssetSaveSkippedReason,
@@ -189,10 +187,3 @@ const DEFAULT_RETRY_AFTER_SECONDS = 30;
 /** The Retry-After, in seconds, to send with a rate-limited failure. */
 export const retryAfterSecondsOf = (job: IGenerationJobDocument): number =>
   job.error?.retryAfterSeconds ?? DEFAULT_RETRY_AFTER_SECONDS;
-
-/** The free-tier daily cap refusal, exactly as the credit reservation threw it before these routes ran as jobs. */
-export const dailyLimitError = (refusal: { message: string; retryAfterSeconds: number }) =>
-  new TooManyRequestsError(refusal.message, {
-    errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
-    retryAfter: refusal.retryAfterSeconds,
-  });

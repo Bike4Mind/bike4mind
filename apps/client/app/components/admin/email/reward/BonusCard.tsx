@@ -24,6 +24,7 @@ import {
   actionCopy,
   bonusLink,
   claimByOf,
+  effectiveStatus,
   formatCredits,
   formatNumber,
   formatWindow,
@@ -32,6 +33,7 @@ import {
   isRunning,
   maxSpendOf,
   maxSpendWorking,
+  overSpendLimitText,
   statusOf,
   timeZoneOptions,
   type BonusForm,
@@ -71,7 +73,18 @@ function Optional() {
   );
 }
 
-function Fact({ label, children, testId }: { label: string; children: ReactNode; testId: string }) {
+function Fact({
+  label,
+  children,
+  testId,
+  staff = 0,
+}: {
+  label: string;
+  children: ReactNode;
+  testId: string;
+  /** How many of the figure are staff; shown only when there are any. */
+  staff?: number;
+}) {
   return (
     <Stack gap={0.25} sx={{ minWidth: 0 }}>
       <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
@@ -80,6 +93,15 @@ function Fact({ label, children, testId }: { label: string; children: ReactNode;
       <Typography level="title-sm" data-testid={testId} sx={{ fontVariantNumeric: 'tabular-nums', color: 'admin.ink' }}>
         {children}
       </Typography>
+      {staff > 0 && (
+        <Typography
+          level="body-xs"
+          data-testid={`${testId}-staff`}
+          sx={{ fontVariantNumeric: 'tabular-nums', color: 'admin.inkMuted' }}
+        >
+          {`${formatNumber(staff)} staff`}
+        </Typography>
+      )}
     </Stack>
   );
 }
@@ -119,6 +141,10 @@ export type BonusCardProps = {
   /** People the bonus is offered to when nothing narrows it (the campaign's recipients). */
   recipients: number;
   actions: string[];
+  /** The platform's most credits per person; null when this admin cannot read it. */
+  maxAmount: number | null;
+  /** The most one bonus may spend in all; null when unknown or off. */
+  maxPool: number | null;
   /** Missing email:manage: every field and Remove are read-only. */
   readOnly: boolean;
   /** Missing email:send: why status buttons are off, else null. */
@@ -143,6 +169,8 @@ export function BonusCard({
   error,
   recipients,
   actions,
+  maxAmount,
+  maxPool,
   readOnly,
   sendBlockedReason,
   pending,
@@ -153,17 +181,30 @@ export function BonusCard({
   onEnd,
   onRemove,
 }: BonusCardProps) {
-  const status = bonus?.status ?? 'draft';
+  const status = bonus ? effectiveStatus(bonus) : 'draft';
   const testId = bonus ? `email-job-reward-bonus-${bonus.id}` : 'email-job-reward-bonus-new';
   const copy = actionCopy(form.action);
   // A saved bonus shows the server's cap until its inputs change; then the form's live figure.
   const live = maxSpendOf(form, bonus?.stats.recipients ?? recipients, bonus?.stats.paidCredits ?? 0);
   const maxSpend = bonus && !dirty ? bonus.stats.maxSpend : live.maxSpend;
+  // The server checks its limit when a bonus starts, and when a new first N raises a running one's max spend.
+  const firstNChanged = form.firstN.trim() !== String(bonus?.firstN ?? '');
+  const limitApplies =
+    status === 'draft' || (isRunning(status) && firstNChanged && maxSpend > (bonus?.stats.maxSpend ?? 0));
+  const maxSpendError =
+    errors.maxSpend ??
+    (limitApplies && live.amount > 0 && maxPool !== null && maxSpend > maxPool
+      ? overSpendLimitText(maxSpend, maxPool)
+      : null);
   const chip = bonus ? statusOf(bonus) : { tone: 'neutral' as const, label: 'Draft' };
   const fullyClaimed = Boolean(bonus?.stats.fullyClaimed && isRunning(status));
   const editable = (field: keyof BonusForm) => !readOnly && isEditable(status, field);
   const lockedHelper = (field: keyof BonusForm) =>
     isRunning(status) && !isEditable(status, field) ? `Locked while the bonus is ${status}.` : null;
+  const amountHelper =
+    errors.amount ??
+    lockedHelper('amount') ??
+    (status === 'draft' && maxAmount !== null ? `Up to ${formatCredits(maxAmount)}.` : null);
   const set = (field: keyof BonusForm) => (value: string) => onChange({ ...form, [field]: value });
 
   const meta = [
@@ -294,8 +335,8 @@ export function BonusCard({
                   },
                 }}
               />
-              {(errors.amount ?? lockedHelper('amount')) && (
-                <FormHelperText>{errors.amount ?? lockedHelper('amount')}</FormHelperText>
+              {amountHelper && (
+                <FormHelperText data-testid="email-job-reward-amount-helper">{amountHelper}</FormHelperText>
               )}
             </FormControl>
             <FormControl error={Boolean(errors.firstN)}>
@@ -364,9 +405,9 @@ export function BonusCard({
               )}
             </Typography>
           </Stack>
-          {errors.maxSpend && (
+          {maxSpendError && (
             <Typography level="body-sm" color="danger" data-testid={`${testId}-max-spend-error`}>
-              {errors.maxSpend}
+              {maxSpendError}
             </Typography>
           )}
 
@@ -486,13 +527,13 @@ export function BonusCard({
                 )}
               </FormControl>
             )}
-            <FormControl error={Boolean(errors.blurb)}>
+            {/* On the control: inside one, Joy's Textarea ignores its own `disabled`. */}
+            <FormControl error={Boolean(errors.blurb)} disabled={!editable('blurb')}>
               <FormLabel>Card text</FormLabel>
               <Textarea
                 minRows={1}
                 maxRows={4}
                 value={form.blurb}
-                disabled={!editable('blurb')}
                 onChange={event => set('blurb')(event.target.value)}
                 slotProps={{
                   textarea: {
@@ -536,13 +577,13 @@ export function BonusCard({
               data-testid={`${testId}-stats`}
               sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(5, 1fr)' } }}
             >
-              <Fact label="Recipients" testId="email-job-reward-stat-recipients">
+              <Fact label="Recipients" testId="email-job-reward-stat-recipients" staff={bonus.stats.recipientsStaff}>
                 {formatNumber(bonus.stats.recipients)}
               </Fact>
               <Fact label="Clicks" testId="email-job-reward-stat-clicks">
                 {formatNumber(bonus.stats.clicks)}
               </Fact>
-              <Fact label="Claims" testId="email-job-reward-stat-claims">
+              <Fact label="Claims" testId="email-job-reward-stat-claims" staff={bonus.stats.claimsStaff}>
                 {formatNumber(bonus.stats.claims)}
               </Fact>
               <Fact label="Queued" testId="email-job-reward-stat-queued">

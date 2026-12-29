@@ -16,6 +16,9 @@ import { BadRequestError, ForbiddenError, getLlmWithFallback } from '@bike4mind/
 import { Logger } from '@bike4mind/observability';
 import {
   createModelAdmission,
+  isApiKeyModelRequiresSubscriptionError,
+  isApiKeyRequiresSubscriptionError,
+  isFreeTierListedModel,
   isFreeTierModel,
   isOrgModelNotAllowedError,
   isUnpricedTextModel,
@@ -732,5 +735,156 @@ describe('free-tier rules per feature', () => {
     expect((await load({ freeTierFeatureAccess: '{}' }))?.featureRules).toBeUndefined();
     expect((await load({}))?.featureRules).toBeUndefined();
     expect(await load({ freeTierFeatureAccess: stored, freeTierModelGateEnabled: 'false' })).toBeUndefined();
+  });
+});
+
+describe('models blocked for free API use', () => {
+  const text = (id: string, overrides: Partial<ModelInfo> = {}) =>
+    ({ ...priced, id, name: id, backend: ModelBackend.Anthropic, ...overrides }) as ModelInfo;
+  const blocked = 'claude-fable-5-2';
+  const catalog = [text(blocked), text('claude-haiku-5-5'), text('claude-opus-5')];
+  const viaKey: FreeTierCall = { feature: 'chat', viaApiKey: true };
+  const openings = {
+    'the allowlist': { listed: [blocked, 'claude-haiku-5-5'] },
+    'open text models': { listed: ['claude-haiku-5-5'], textModelsOpen: true },
+    'a custom chat list': { listed: [], featureRules: { chat: { models: [blocked, 'claude-haiku-5-5'] } } },
+  };
+  type Opening = { listed: string[]; textModelsOpen?: boolean; featureRules?: FreeTierFeatureAccess };
+  const admissionFor = (
+    { listed, ...rest }: Opening,
+    {
+      call = viaKey,
+      user = {},
+      keys = ['base'],
+      ...input
+    }: Partial<Parameters<typeof createModelAdmission>[0]> & { keys?: string[] } = {}
+  ) =>
+    createModelAdmission({
+      user,
+      configs: [],
+      models: catalog,
+      freeTierAllowedModels: Object.assign(new Set(listed), { ...rest, apiBlockedModels: ['claude-fable-*'] }),
+      call,
+      getEntitlements: async () => keys,
+      ...input,
+    });
+
+  describe.each(Object.entries<Opening>(openings))('with the model opened by %s', (_label, opening) => {
+    it('refuses it to an API key call and leaves the other models open', async () => {
+      const admission = admissionFor(opening);
+      const error = await admission.assert(blocked).catch(e => e);
+      expect(error).toBeInstanceOf(ForbiddenError);
+      expect(error.message).toBe(
+        `Model "${blocked}" is not available to free accounts through the API. Buy any credits or upgrade your plan to use it, or choose another model.`
+      );
+      expect(error.additionalInfo).toEqual({
+        errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+        reason: 'api_key_model_requires_subscription',
+      });
+      expect(isApiKeyModelRequiresSubscriptionError(error)).toBe(true);
+      expect(isApiKeyRequiresSubscriptionError(error)).toBe(false);
+      await expect(admission.admits('claude-haiku-5-5')).resolves.toBe(true);
+    });
+
+    it('admits it in web chat', async () => {
+      await expect(
+        admissionFor(opening, { call: { feature: 'chat', viaApiKey: false } }).admits(blocked)
+      ).resolves.toBe(true);
+      await expect(admissionFor(opening, { call: { feature: 'chat' } }).admits(blocked)).resolves.toBe(true);
+    });
+
+    it.each([
+      ['a paid account', { keys: [PAID_PLAN_ENTITLEMENT_KEY] }],
+      ['an admin', { user: { isAdmin: true } }],
+      ['a developer', { user: { tags: ['Developer'] } }],
+    ])('admits it for %s with an API key', async (_who, input) => {
+      await expect(admissionFor(opening, input).admits(blocked)).resolves.toBe(true);
+    });
+  });
+
+  it('gives the same reason when the model is not on the allowlist either', async () => {
+    await expect(admissionFor({ listed: ['claude-haiku-5-5'] }).assert(blocked)).rejects.toMatchObject({
+      additionalInfo: { reason: 'api_key_model_requires_subscription' },
+    });
+  });
+
+  it('keeps the feature refusal when the feature takes no API key calls at all', async () => {
+    const admission = admissionFor({ listed: [blocked], featureRules: { chat: { allowApiKey: false } } });
+    await expect(admission.assert(blocked)).rejects.toMatchObject({
+      additionalInfo: { reason: 'api_key_requires_subscription' },
+    });
+  });
+
+  it('holds queued work of a key without the admin scope to the list', async () => {
+    const user = { isAdmin: true };
+    const queued = (input: object) => admissionFor(openings['the allowlist'], { user, ...input }).admits(blocked);
+    await expect(queued({ featureAdminRoleWithheld: true })).resolves.toBe(false);
+    await expect(queued({ featureAdminRoleWithheld: false })).resolves.toBe(true);
+    await expect(queued({ featureAdminRoleWithheld: true, keys: [PAID_PLAN_ENTITLEMENT_KEY] })).resolves.toBe(true);
+  });
+
+  it('answers a failed entitlement read with a retryable 503', async () => {
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    const admission = admissionFor(openings['the allowlist'], {
+      getEntitlements: () => Promise.reject(new Error('db down')),
+    });
+    await expect(admission.assert(blocked)).rejects.toBeInstanceOf(ServiceUnavailableError);
+    warn.mockRestore();
+  });
+
+  it('is skipped by fallback selection in favour of a model that is not blocked', async () => {
+    const primary = text('primary');
+    const candidates = [primary, text(blocked), text('claude-haiku-5-5')];
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger;
+    const fallbackWith = async (call: FreeTierCall) => {
+      const admission = admissionFor({ listed: [], textModelsOpen: true }, { call, models: candidates });
+      const result = await getLlmWithFallback(
+        primary,
+        blocked,
+        candidates,
+        { anthropic: 'valid-key' } as Record<string, string>,
+        logger,
+        { forceSwitch: true, isAdmitted: admission.admits }
+      );
+      return result?.model.id;
+    };
+    await expect(fallbackWith({ feature: 'chat', viaApiKey: false })).resolves.toBe(blocked);
+    await expect(fallbackWith(viaKey)).resolves.toBe('claude-haiku-5-5');
+  });
+
+  it('locks the model in lists for API callers only', () => {
+    const allowed = Object.assign(new Set<string>(), { textModelsOpen: true, apiBlockedModels: ['claude-fable-*'] });
+    expect(isFreeTierListedModel(text(blocked), allowed, true)).toBe(false);
+    expect(isFreeTierListedModel(text(blocked), allowed, false)).toBe(true);
+    expect(isFreeTierListedModel(text(blocked), allowed)).toBe(true);
+  });
+
+  describe('loading', () => {
+    const adminSettings = {} as Parameters<typeof loadFreeTierAllowedModels>[0];
+    const load = async (stored?: string) => {
+      getSettingsMap.mockResolvedValueOnce({
+        freeTierModelGateEnabled: 'true',
+        ...(stored !== undefined && { freeTierApiBlockedModels: stored }),
+      });
+      return (await loadFreeTierAllowedModels(adminSettings))?.apiBlockedModels;
+    };
+    const defaults = ['claude-fable-*', 'claude-mythos-*', 'gpt-*-astra*'];
+
+    it('reads the stored list, and an empty one as no block', async () => {
+      await expect(load('["claude-opus-*"]')).resolves.toEqual(['claude-opus-*']);
+      await expect(load('[]')).resolves.toBeUndefined();
+    });
+
+    it.each([undefined, '', 'not json', '{}', 'null', '["*"]', '[1]'])(
+      'uses the default list for a stored %j',
+      async stored => {
+        await expect(load(stored)).resolves.toEqual(defaults);
+      }
+    );
+
+    it('asks for the setting by name', async () => {
+      await load();
+      expect(getSettingsMap.mock.lastCall?.[1].names).toContain('freeTierApiBlockedModels');
+    });
   });
 });

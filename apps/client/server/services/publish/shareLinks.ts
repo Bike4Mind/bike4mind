@@ -13,6 +13,7 @@ import {
   type PublicationCredential,
   type PublicationPolicyContext,
 } from './organizationPolicy';
+import { assertNotOwnerOnly } from './ownerOnlyPage';
 import { PublishServiceError } from './publishServiceError';
 import { mayManagePublication } from './publicationControl';
 import { consumePublishAction, type PublishActor } from './publishRateLimit';
@@ -96,6 +97,7 @@ interface ShareTokenArtifactLean extends PublicationPolicyContext {
   shareTokens?: PublishedArtifactShareToken[];
   visibility?: string;
   accessGate?: unknown;
+  ownerOnly?: boolean;
   title?: string;
 }
 
@@ -297,11 +299,12 @@ export interface CreateShareLinkInput {
 /**
  * Mints a link if none is live (idempotent: returns the newest live one), rotates with `regenerate`,
  * or adds with `additional`. Throws a PublishServiceError for 400 (INVALID_SHARE_LINK_EXPIRY,
- * CONFLICTING_MINT_MODE, SHARE_LINK_LIMIT), 409 (SHARE_LINK_RACED), 403 and 404.
+ * CONFLICTING_MINT_MODE, SHARE_LINK_LIMIT, page_owner_only), 409 (SHARE_LINK_RACED), 403 and 404.
  */
 export async function createShareLink(input: CreateShareLinkInput): Promise<CreateShareLinkResult> {
   const { user, logger, publicId, credential } = input;
   const artifact = await loadOwnedArtifact(user, publicId);
+  assertNotOwnerOnly(artifact);
   const { tier, scopeId, source, ownerId } = artifact;
   await assertPublicationPublicLink({ tier, scopeId, source, ownerId, credential });
 
@@ -364,7 +367,7 @@ export async function createShareLink(input: CreateShareLinkInput): Promise<Crea
   // Counted only on an actual mint attempt; handed back below unless this request's link lands.
   const action = await consumePublishAction(user);
   const won = await PublishedArtifact.findOneAndUpdate(
-    { publicId: artifact.publicId, deletedAt: null, ...precondition },
+    { publicId: artifact.publicId, deletedAt: null, ownerOnly: { $ne: true }, ...precondition },
     // An aggregation pipeline rather than $push + $set: revoking the outgoing entries and
     // appending the new one both touch `shareTokens`, which a plain update rejects as a
     // conflicting path. Splitting them into two writes is not an option either - a crash

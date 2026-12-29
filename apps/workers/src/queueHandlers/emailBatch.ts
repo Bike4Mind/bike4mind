@@ -29,6 +29,7 @@ import { z } from 'zod';
 const BatchPayload = z.object({
   jobId: z.string(),
   newsletterRevision: z.uuid().optional(),
+  testJobUpdatedAt: z.iso.datetime().optional(),
   attemptIds: z.array(z.string()),
   templateId: z.string(),
   batchIndex: z.number().optional(),
@@ -64,7 +65,8 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
   for (const record of event.Records) {
     try {
       const body = JSON.parse(record.body);
-      const { jobId, newsletterRevision, attemptIds, templateId, batchIndex, totalBatches } = BatchPayload.parse(body);
+      const { jobId, newsletterRevision, testJobUpdatedAt, attemptIds, templateId, batchIndex, totalBatches } =
+        BatchPayload.parse(body);
 
       logger.updateMetadata({
         jobId,
@@ -81,6 +83,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       }
 
       if (job.newsletterRevision !== newsletterRevision || job.status === EmailJobStatus.CANCELLED) {
+        if (testJobUpdatedAt) await emailSendAttemptRepository.cancelStaleManualTestBatch(jobId, attemptIds);
         logger.info('Campaign changed or was cancelled, skipping batch');
         continue;
       }
@@ -91,20 +94,24 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         continue;
       }
       // The template can be rewritten between the two reads. Confirm they belong to the same revision.
-      if (template.newsletterIssueId || newsletterRevision) {
+      if (testJobUpdatedAt || template.newsletterIssueId || newsletterRevision) {
         const current = await emailJobRepository.findById(jobId);
         if (
           !current ||
           current.newsletterRevision !== newsletterRevision ||
-          current.status === EmailJobStatus.CANCELLED
+          current.status === EmailJobStatus.CANCELLED ||
+          (testJobUpdatedAt !== undefined && current.updatedAt.toISOString() !== testJobUpdatedAt)
         ) {
+          if (testJobUpdatedAt) await emailSendAttemptRepository.cancelStaleManualTestBatch(jobId, attemptIds);
           logger.info('Campaign changed or was cancelled while loading the template, skipping batch');
           continue;
         }
       }
 
       // Read once per record: the global sender and the campaign domain lists are admin settings.
-      const sender = resolveCampaignSender(template, await resolveSendingPolicy());
+      const policy = await resolveSendingPolicy();
+      const resolvedSender = resolveCampaignSender(template, policy);
+      const sender = resolvedSender.from || policy.sendingFrom ? resolvedSender : undefined;
 
       // Once per batch: the campaign's bonus links and deadlines ({{gearLink}}, {{bonusEndsAt}}, ...).
       // Without APP_URL nothing renders anyway (renderCampaignForRecipient requires it per attempt).
@@ -171,7 +178,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         `Batch ${(batchIndex ?? 0) + 1} complete: ${sentCount} queued, ${failedCount} failed, ${unresolvedCount} unresolved`
       );
 
-      await reconcileEmailJob(jobId);
+      if (openAttempts.some(attempt => !attempt.testRequestedAt)) await reconcileEmailJob(jobId);
 
       if (unresolvedCount > 0) {
         // Redeliver the original record. Attempts that already published are skipped on the next
@@ -197,7 +204,7 @@ async function processAttempt(
   attempt: IEmailSendAttemptDocument,
   job: Parameters<typeof renderCampaignForRecipient>[0]['job'] & { startedAt?: Date | null },
   template: IEmailTemplateDocument,
-  sender: { from?: string; replyTo?: string },
+  sender: { from?: string; replyTo?: string } | undefined,
   logger: { error: (msg: string) => void; info: (msg: string) => void },
   publishMaxWaitMs: number,
   bonusContent: Awaited<ReturnType<typeof campaignBonusVariables>> & { unresolvedTokens: readonly string[] }
@@ -209,6 +216,8 @@ async function processAttempt(
     await recordAccepted(attempt.id, attempt.sendAccepted, startRetryCount);
     return 'sent';
   }
+
+  if (!sender) throw new Error('No global sender is configured');
 
   if (bonusContent.unresolvedTokens.length) {
     return failForUnresolvedBonus(attempt.id, bonusContent.unresolvedTokens);
@@ -227,7 +236,7 @@ async function processAttempt(
     email: emailForPersonalization,
     trackingToken: attempt.trackingToken,
     baseUrl: requireEnv('APP_URL', process.env.APP_URL),
-    sendStartedAt: job.startedAt,
+    sendStartedAt: attempt.testRequestedAt ?? job.startedAt,
     gearLinks: bonusContent.gearLinks,
     bonusDeadlines: bonusContent.deadlines,
   });
