@@ -5,7 +5,7 @@
 import {
   InviteType,
   isOrgMember,
-  isOrgOwnerOrPlatformAdmin,
+  hasOrgPermission,
   MAX_ORG_BULK_INVITE_ROWS,
   Permission,
   roleForPermissions,
@@ -54,9 +54,9 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
     if (!organization || !isOrgMember(user, organization)) throw new NotFoundError('Organization not found');
     organizationService.assertCanManageOrgGroups(user, organization);
     // Repeats createInvite's admin gate before classification, so a batch with nothing invitable
-    // still refuses a non-owner rather than returning 200.
-    if (role === 'admin' && !isOrgOwnerOrPlatformAdmin(user, organization)) {
-      throw new ForbiddenError('Only the organization owner can invite an admin');
+    // still refuses a caller without `manageRoles` rather than returning 200.
+    if (role === 'admin' && !hasOrgPermission(user, organization, 'manageRoles')) {
+      throw new ForbiddenError('You do not have permission to invite an admin');
     }
 
     const [members, owner, invites] = await Promise.all([

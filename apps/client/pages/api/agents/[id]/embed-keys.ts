@@ -37,7 +37,7 @@ const handler = baseApi({ requiredScopes: AGENTS_WRITE_SCOPES }).get(async (req,
   const callerId = req.user!.id;
   const [agent, administeredOrgIds] = await Promise.all([
     agentRepository.findById(id),
-    organizationRepository.findIdsAdministeredBy(callerId),
+    organizationRepository.findIdsAdministeredBy(callerId, 'manageKeys'),
   ]);
   if (!agent) {
     throw new NotFoundError('Agent not found');

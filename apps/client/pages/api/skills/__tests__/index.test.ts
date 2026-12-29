@@ -194,7 +194,7 @@ describe('/api/skills GET — scope visibility', () => {
   it('passes isAdmin + administered org ids as the scope to searchAccessible', async () => {
     const { req, res } = makeGetReqRes(true);
     await handler(req, res);
-    expect(mockFindIdsAdministeredBy).toHaveBeenCalledWith(USER);
+    expect(mockFindIdsAdministeredBy).toHaveBeenCalledWith(USER, 'manageContent');
     const scope = mockSearchAccessible.mock.calls[0][5];
     expect(scope).toEqual({ isAdmin: true, adminOrganizationIds: [ORG] });
   });

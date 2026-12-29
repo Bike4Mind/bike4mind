@@ -3,7 +3,7 @@ import { Permission } from './ShareableDocumentTypes';
 /**
  * The roles an organization invite may grant, as the exact permission set the accepted member's
  * `users[]` row receives. These grant labels are separate from team ownership and manager status.
- * `admin` may only be granted by the billing owner or a platform admin (`isOrgOwnerOrPlatformAdmin`).
+ * `admin` may only be granted by someone who holds `manageRoles` (`hasOrgPermission`).
  */
 export const ORG_INVITE_ROLES = {
   viewer: [Permission.read],

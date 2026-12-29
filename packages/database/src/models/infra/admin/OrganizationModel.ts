@@ -9,6 +9,9 @@ import {
   IUserShare,
   ORGANIZATION_SUBSCRIPTION_MAX_SEATS,
   ORG_MEMBERSHIP_ACL_PERMISSIONS,
+  ORG_ROLE_LIST_FIELDS,
+  type OrgPermission,
+  orgRoleHasPermission,
   OrgMemberPopulation,
   orgAclRowConfersMembership,
   DEFAULT_ORGANIZATION_STORAGE_LIMIT_MB,
@@ -39,6 +42,11 @@ interface IOrganizationModel extends Model<IOrganizationDocument, {}> {
 // shared with the engine's derived member counts (assembleLakeAccessView's org holderCount), which
 // must count exactly the members this gate admits.
 const MEMBER_PERMISSIONS = ORG_MEMBERSHIP_ACL_PERMISSIONS;
+
+const ORG_ROLE_LISTS = Object.entries(ORG_ROLE_LIST_FIELDS) as [
+  keyof typeof ORG_ROLE_LIST_FIELDS,
+  (typeof ORG_ROLE_LIST_FIELDS)[keyof typeof ORG_ROLE_LIST_FIELDS],
+][];
 
 type StorageSnapshot = Pick<IOrganizationDocument, 'storageLimit' | 'storageLimitOverride' | 'planStorageLimit'> & {
   __v?: number;
@@ -89,6 +97,21 @@ const orgMembershipFilter = (userId: string): Record<string, unknown> => ({
   $or: [{ userId }, { users: { $elemMatch: { userId, permissions: { $in: MEMBER_PERMISSIONS } } } }],
 });
 
+/**
+ * The orgs where `userId`'s own role grants `permission`: the Mongo twin of `orgMemberHasPermission`
+ * (constants/orgRoles.ts). Relies on the role lists being disjoint (setMemberRole), so an arm need not
+ * rule out a higher role. Every arm is indexed, which is what lets Mongo index-union the `$or`.
+ */
+const orgPermissionFilter = (userId: string, permission: OrgPermission): Record<string, unknown> => ({
+  $or: [
+    { userId },
+    ...ORG_ROLE_LISTS.filter(([role]) => orgRoleHasPermission(role, permission)).map(([, field]) => ({
+      [field]: userId,
+      'users.userId': userId,
+    })),
+  ],
+});
+
 const OrganizationSchema = new Schema<IOrganizationDocument>(
   {
     ...ShareableDocumentSchema,
@@ -123,7 +146,8 @@ const OrganizationSchema = new Schema<IOrganizationDocument>(
     // Org managers appointed by the billing owner / platform admin (not a Permission verb). Each also
     // holds a users[] row, which the authority checks require (hasOrgPermission, orgRoles.ts).
     adminUserIds: { type: [String], default: [] },
-    // Billing managers (orgRoles.ts). Same users[]-row requirement; adminUserIds wins on overlap.
+    // Co-owners and billing managers (orgRoles.ts). Same users[]-row requirement.
+    coOwnerUserIds: { type: [String], default: [] },
     billingManagerUserIds: { type: [String], default: [] },
     // See IOrganization.slug. No default: orgs without one are left out of the partial unique index.
     slug: { type: String, required: false },
@@ -303,10 +327,9 @@ OrganizationSchema.plugin(softDeletePlugin);
 
 // Per CLAUDE.md MongoDB guideline: performance indexes declared together here,
 // never as `index: true` on field definitions. `userId` (billing owner) and
-// `adminUserIds` back the two arms of `findIdsAdministeredBy`'s and `findIdsWithAdminRights`'s
-// `$or` (#1668), which are on the hot path of every `/api/skills` list call and every non-admin
+// the role lists back the arms of `orgPermissionFilter`'s `$or` (#1668), which are on the hot path of every `/api/skills` list call and every non-admin
 // data-lake request - Mongo index-unions an `$or` only when EVERY branch is index-supported, so
-// without both the org-admin resolution would plan a full `organizations` collscan.
+// without all of them the org-admin resolution would plan a full `organizations` collscan.
 OrganizationSchema.index({ userId: 1 });
 OrganizationSchema.index({ name: 1 }, { collation: { locale: 'en', strength: 2 }, name: 'organization_name_ci' });
 OrganizationSchema.index({ stripeCustomerId: 1 }, { name: 'organization_stripeCustomerId' });
@@ -314,6 +337,7 @@ OrganizationSchema.index({ stripeCustomerId: 1 }, { name: 'organization_stripeCu
 // membership question collscanned. The owner arm rides the existing { userId: 1 } index.
 OrganizationSchema.index({ 'users.userId': 1 });
 OrganizationSchema.index({ adminUserIds: 1 });
+OrganizationSchema.index({ coOwnerUserIds: 1 });
 // Keeps the account-erasure `$or` (purgeAccountContent) index-unioned now that it has a billing-manager arm.
 OrganizationSchema.index({ billingManagerUserIds: 1 });
 // One feed address per org. Partial on string type so the many orgs without a slug do not collide on null.
@@ -684,17 +708,13 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
   }
 
   /**
-   * IDs of every organization the user administers (billing owner or current
-   * manager, the `canAdministerOrganization` set). Used to surface org-scoped
-   * resources - e.g. org-scoped skills - to the people who can manage them,
+   * IDs of every organization where the user's own role grants `permission`. Used to surface
+   * org-scoped resources - e.g. org-scoped skills - to the people who can manage them,
    * without widening visibility to all members. Returns a bare id list
    * (projection-only) so callers can feed it straight into an `$in` filter.
    */
-  async findIdsAdministeredBy(userId: string): Promise<string[]> {
-    const orgs = await this.organizationModel
-      .find({ $or: [{ userId }, { adminUserIds: userId, 'users.userId': userId }] })
-      .select('_id')
-      .lean();
+  async findIdsAdministeredBy(userId: string, permission: OrgPermission): Promise<string[]> {
+    const orgs = await this.organizationModel.find(orgPermissionFilter(userId, permission)).select('_id').lean();
     return orgs.map(org => org._id.toString());
   }
 
@@ -766,17 +786,12 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
   }
 
   async findIdsWithAdminRights(userId: string): Promise<string[]> {
-    // Same set as findIdsAdministeredBy; kept as a separate name for its data-lake callers.
-    const orgs = await this.organizationModel
-      .find({ $or: [{ userId }, { adminUserIds: userId, 'users.userId': userId }] })
-      .select('_id')
-      .lean();
-    return orgs.map(org => org._id.toString());
+    return this.findIdsAdministeredBy(userId, 'manageContent');
   }
 
   /**
-   * Atomically drop a member from `users`, `userDetails` and both role lists in one pipeline update, so a concurrent add or credit `$inc` on
-   * another member survives. A pipeline rather than `$pull` because `$pull` rejects the whole
+   * Atomically drop a member from `users`, `userDetails` and every role list in one pipeline update, so a concurrent add
+   * or credit `$inc` on another member survives. A pipeline rather than `$pull` because `$pull` rejects the whole
    * update when a field is stored as `null`; `$ifNull` heals that like the old whole-doc write did.
    * Ids compare via `$toString` (pipelines skip Mongoose casting) so a legacy ObjectId entry still
    * matches. Idempotent (safe under a withTransaction retry).
@@ -795,8 +810,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
           $set: {
             users: without('users', '$$this.userId'),
             userDetails: without('userDetails', '$$this.id'),
-            adminUserIds: without('adminUserIds', '$$this'),
-            billingManagerUserIds: without('billingManagerUserIds', '$$this'),
+            ...Object.fromEntries(ORG_ROLE_LISTS.map(([, field]) => [field, without(field, '$$this')])),
             publisherUserIds: without('publisherUserIds', '$$this'),
             ...(options.block && {
               removedUserIds: { $setUnion: [{ $ifNull: ['$removedUserIds', []] }, [userId]] },
@@ -817,16 +831,16 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
   }
 
   /**
-   * Give one member one assignable role: drop them from both role lists, then add them to the list the
+   * Give one member one assignable role: drop them from every role list, then add them to the list the
    * role is stored in, in a single pipeline update, so the lists stay disjoint and two concurrent edits
    * of different members both survive. Pipelines for the same reasons as `removeMember`: a stored `null`
    * breaks `$addToSet`/`$pull`, and ids compare via `$toString` so a legacy ObjectId entry still matches.
-   * For Manager and Billing manager the filter re-checks that the member's row confers membership
+   * For any role above Member the filter re-checks that the member's row confers membership
    * (MEMBER_PERMISSIONS, as `orgMembershipFilter`), so a row downgraded after the caller's read refuses
    * the appointment. Returns false when nothing matched.
    */
   async setMemberRole(organizationId: string, userId: string, role: AssignableOrgRole): Promise<boolean> {
-    const listWithRole = (field: 'adminUserIds' | 'billingManagerUserIds', holds: boolean) => {
+    const listWithRole = (field: string, holds: boolean) => {
       const without = {
         $filter: { input: { $ifNull: [`$${field}`, []] }, cond: { $ne: [{ $toString: '$$this' }, userId] } },
       };
@@ -840,10 +854,9 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
       filter,
       [
         {
-          $set: {
-            adminUserIds: listWithRole('adminUserIds', role === 'manager'),
-            billingManagerUserIds: listWithRole('billingManagerUserIds', role === 'billingManager'),
-          },
+          $set: Object.fromEntries(
+            ORG_ROLE_LISTS.map(([listed, field]) => [field, listWithRole(field, role === listed)])
+          ),
         },
       ],
       { updatePipeline: true }

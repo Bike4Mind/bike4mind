@@ -7,7 +7,7 @@ import {
   ICreditHolderMethods,
 } from './CreditHolderTypes';
 import { IModelConfig } from './ModelConfigTypes';
-import type { AssignableOrgRole } from '../../constants/orgRoles';
+import type { AssignableOrgRole, OrgPermission } from '../../constants/orgRoles';
 import type { OrganizationRetentionPolicy } from './OrganizationRetention';
 import type { OrganizationSharingPolicy } from '../../organizationSharingPolicy';
 import type { IOrgBudgetAlerts } from './OrgAlertTypes';
@@ -44,6 +44,11 @@ export interface IOrganization extends ICreditHolder, IModelConfig {
    * and need not appear here.
    */
   adminUserIds: string[];
+  /**
+   * User ids holding the Co-owner role (constants/orgRoles.ts): every permission, but not the owner's own
+   * acts. Like `adminUserIds`, an entry counts only with a `users[]` row; the role lists are disjoint.
+   */
+  coOwnerUserIds?: string[];
   /**
    * User ids holding the Billing manager role (constants/orgRoles.ts): billing and usage, no roster
    * control. Like `adminUserIds`, an entry counts only with a `users[]` row; Manager wins on overlap.
@@ -245,13 +250,14 @@ export interface IOrganizationRepository
   ): Promise<IOrganizationDocument | null>;
 
   /**
-   * IDs of every organization the user administers: billing owner, or a current manager (an
-   * `adminUserIds` entry with a `users[]` row) - the set `canAdministerOrganization` admits.
+   * IDs of every organization where the user's own role grants `permission` - the set
+   * `orgMemberHasPermission` admits. Name the permission of the resource being listed.
    *
    * @param userId - The user ID
+   * @param permission - What the caller needs to be allowed to manage
    * @returns Bare list of organization IDs, suitable for an `$in` filter
    */
-  findIdsAdministeredBy(userId: string): Promise<string[]>;
+  findIdsAdministeredBy(userId: string, permission: OrgPermission): Promise<string[]>;
 
   /**
    * IDs of every organization the user is a MEMBER of: the org's owner (`userId`) or a
@@ -277,9 +283,8 @@ export interface IOrganizationRepository
   findMemberUserIds(organizationId: string): Promise<OrgMemberPopulation>;
 
   /**
-   * IDs of every organization where the user holds admin RIGHTS: billing owner (`userId`) OR a
-   * manager (`adminUserIds` entry that also has a `users[]` row). Same set as `findIdsAdministeredBy`,
-   * kept as a separate name for its data-lake callers. This is the org-admin set data-lake management
+   * IDs of every organization where the user holds admin RIGHTS over content:
+   * `findIdsAdministeredBy(userId, 'manageContent')`, kept as a separate name for its data-lake callers. This is the org-admin set data-lake management
    * consults: an org admin may manage any lake scoped to that org (see `canManageLake`). Returns a
    * bare id list, suitable for an `$in` filter or membership test.
    */
@@ -319,8 +324,8 @@ export interface IOrganizationRepository
   clearRemovedMember(organizationId: string, userId: string): Promise<void>;
 
   /**
-   * Give one member one assignable role, keeping `adminUserIds` and `billingManagerUserIds` disjoint
-   * (one atomic update; idempotent). Manager and Billing manager match only while the user holds a
+   * Give one member one assignable role, keeping the role lists (ORG_ROLE_LIST_FIELDS) disjoint
+   * (one atomic update; idempotent). Roles above Member match only while the user holds a
    * `users[]` row that confers membership. Returns false when nothing matched.
    */
   setMemberRole(organizationId: string, userId: string, role: AssignableOrgRole): Promise<boolean>;

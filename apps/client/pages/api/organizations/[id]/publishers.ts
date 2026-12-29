@@ -1,13 +1,13 @@
 // PUT /api/organizations/:id/publishers
-// Set who may publish as the org besides its owner (stored as publisherUserIds). Billing owner or
-// platform admin only - a manager cannot grant it.
+// Set who may publish as the org besides its owner (stored as publisherUserIds). Needs
+// `manageRoles`.
 
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { organizationRepository } from '@bike4mind/database/infra';
 import { withTransaction } from '@bike4mind/database';
-import { isOrgOwnerOrPlatformAdmin, orgAclRowConfersMembership } from '@bike4mind/common';
+import { hasOrgPermission, orgAclRowConfersMembership } from '@bike4mind/common';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { z } from 'zod';
 
@@ -26,8 +26,8 @@ const handler = baseApi({ auth: 'jwtOnly' }).put(
       const organization = await organizationRepository.findById(organizationId);
       if (!organization) throw new NotFoundError('Organization not found');
 
-      if (!isOrgOwnerOrPlatformAdmin(req.user!, organization)) {
-        throw new ForbiddenError('Only the billing owner or a platform admin can set official publishers');
+      if (!hasOrgPermission(req.user!, organization, 'manageRoles')) {
+        throw new ForbiddenError('You do not have permission to set official publishers');
       }
       if (organization.officialPublishing?.enabled !== true) {
         throw new BadRequestError('Official publishing is off for this team.');

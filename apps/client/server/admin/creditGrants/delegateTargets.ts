@@ -13,6 +13,7 @@ import { isSelfOrImpersonator } from '@bike4mind/server-utils/utils/adminAudit';
 export type CreditActor = Parameters<typeof isFullAdmin>[0] & { id: string; impersonatedBy?: string };
 type CreditedOrganization = {
   userId?: string | null;
+  coOwnerUserIds?: readonly string[] | null;
   adminUserIds?: readonly string[] | null;
   billingManagerUserIds?: readonly string[] | null;
   users?: readonly { userId?: string | null }[] | null;
@@ -45,6 +46,7 @@ export async function assertDelegateCanCreditUsers(actor: CreditActor, userIds: 
 export const organizationMemberIds = (organization: CreditedOrganization): string[] =>
   [
     organization.userId,
+    ...(organization.coOwnerUserIds ?? []),
     ...(organization.adminUserIds ?? []),
     ...(organization.billingManagerUserIds ?? []),
     ...(organization.users ?? []).map(member => member.userId),

@@ -931,7 +931,7 @@ describe('adminUpdateUser - org move membership row', () => {
     });
   });
 
-  it('drops the target from the old org users, manager, billing manager and publisher lists', async () => {
+  it('drops the target from the old org users, co-owner, manager, billing manager and publisher lists', async () => {
     const { adapters, target } = makeAdapters(100);
     target.organizationId = 'org-old';
     adapters.db.organizations.findById.mockImplementation(async (id: string) =>
@@ -943,6 +943,7 @@ describe('adminUpdateUser - org move membership row', () => {
               { userId: 'other-1', permissions: ['read'] },
               { userId: TARGET_ID, permissions: ['read'] },
             ],
+            coOwnerUserIds: ['other-4', TARGET_ID],
             adminUserIds: ['other-1', TARGET_ID],
             billingManagerUserIds: [TARGET_ID, 'other-2'],
             publisherUserIds: ['other-3', TARGET_ID],
@@ -955,6 +956,7 @@ describe('adminUpdateUser - org move membership row', () => {
     expect(adapters.db.organizations.update).toHaveBeenCalledWith({
       id: 'org-old',
       users: [{ userId: 'other-1', permissions: ['read'] }],
+      coOwnerUserIds: ['other-4'],
       adminUserIds: ['other-1'],
       billingManagerUserIds: ['other-2'],
       publisherUserIds: ['other-3'],

@@ -55,7 +55,7 @@ describe('deleteUserApiKey', () => {
     const result = await deleteUserApiKey('admin-user', { keyId: 'key-1' }, adapters);
 
     expect(result.name).toBe('Org key');
-    expect(orgs.findIdsAdministeredBy).toHaveBeenCalledWith('admin-user');
+    expect(orgs.findIdsAdministeredBy).toHaveBeenCalledWith('admin-user', 'manageKeys');
     expect(repo.findByOrganizationIdsAndId).toHaveBeenCalledWith(['org-1'], 'key-1');
     expect(repo.delete).toHaveBeenCalledWith('key-1');
   });

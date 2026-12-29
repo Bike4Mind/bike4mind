@@ -1,5 +1,6 @@
 import {
   organizationMemberRole,
+  orgMemberHasPermission,
   type IOrganizationDocument,
   type OrgArtifactAccessResponse,
   type OrgArtifactPerson,
@@ -24,14 +25,13 @@ export async function listMembersWithAccess(
   const memberIds = [...new Set([organization.userId, ...organization.users.map(member => member.userId)])];
   const people = await loadPeople(memberIds);
   return memberIds.flatMap(memberId => {
-    const teamRole = organizationMemberRole(organization, memberId);
-    if (!teamRole) return [];
+    if (!organizationMemberRole(organization, memberId)) return [];
     return [
       {
         id: memberId,
         name: people.get(memberId)?.name ?? UNKNOWN_PERSON,
         role: roleByUser.get(memberId) ?? null,
-        alwaysManages: teamRole === 'owner' || teamRole === 'manager',
+        alwaysManages: orgMemberHasPermission(organization, memberId, 'manageContent'),
       },
     ];
   });

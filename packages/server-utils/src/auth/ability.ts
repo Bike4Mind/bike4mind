@@ -17,6 +17,7 @@ import { ModalModel } from '@bike4mind/database/models/social/ModalModel';
 import {
   InvitePermission,
   IUserDocument,
+  ORG_ROLE_LIST_FIELDS,
   Permission,
   hasAdminPermission,
   hasDeveloperUserTag,
@@ -88,14 +89,17 @@ function defineAbilitiesFor(user: IUserDocument | undefined) {
     applySharedShareableRules(allow, user, [Session, FabFile, Project]);
     applyOrganizationShareableRules(allow, user, Organization);
 
-    // Org manager permissions: read and update the orgs they manage (but not billing-related fields).
-    // Needs a roster row too, like canAdministerOrganization: a bare `adminUserIds` entry is not a member.
-    // Must stay in sync with ORG_ROLE_PERMISSIONS.manager (b4m-core/common orgRoles.ts).
-    const managerPermission: MongoQuery = { adminUserIds: user.id, users: { $elemMatch: { userId: user.id } } };
-    allow(Permission.read, Organization, managerPermission);
-    allow(Permission.update, Organization, managerPermission);
-    allow('addUser', Organization, managerPermission);
-    allow('removeUser', Organization, managerPermission);
+    // Read and update the orgs the user administers as co-owner or manager (but not billing-related fields).
+    // Needs a roster row too, like canAdministerOrganization: a bare role-list entry is not a member.
+    // Must stay in sync with ORG_ROLE_PERMISSIONS (b4m-core/common orgRoles.ts).
+    // One rule per list: CASL's in-memory matcher does not evaluate `$or`.
+    for (const field of [ORG_ROLE_LIST_FIELDS.coOwner, ORG_ROLE_LIST_FIELDS.manager]) {
+      const administers: MongoQuery = { [field]: user.id, users: { $elemMatch: { userId: user.id } } };
+      allow(Permission.read, Organization, administers);
+      allow(Permission.update, Organization, administers);
+      allow('addUser', Organization, administers);
+      allow('removeUser', Organization, administers);
+    }
     allow('export', Session, ownDocumentPermission);
     // Own documents only: the knowledge-files export route zips exactly what this scopes, and
     // widening it to the share arm would bundle other people's files into the caller's archive.

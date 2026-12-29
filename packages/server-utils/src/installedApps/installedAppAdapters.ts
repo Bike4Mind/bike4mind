@@ -1,4 +1,4 @@
-import { canAdministerOrganization } from '@bike4mind/common';
+import { orgMemberHasPermission } from '@bike4mind/common';
 import {
   adminSettingsRepository,
   artifactContentRepository,
@@ -21,7 +21,7 @@ type InstalledAppCoreAdapters = installedAppService.InstalledAppCoreAdapters;
 
 async function canAdminister(userId: string, organizationId: string): Promise<boolean> {
   const organization = await organizationRepository.findById(organizationId);
-  return organization ? canAdministerOrganization({ id: userId }, organization) : false;
+  return organization ? orgMemberHasPermission(organization, userId, 'manageContent') : false;
 }
 
 function coreAdapters(): InstalledAppCoreAdapters {

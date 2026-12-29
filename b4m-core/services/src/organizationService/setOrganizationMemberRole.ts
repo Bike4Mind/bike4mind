@@ -1,6 +1,7 @@
 import {
   ASSIGNABLE_ORG_ROLES,
   canAssignOrgRole,
+  canStepDownOrgRole,
   hasOrgPermission,
   IOrganizationDocument,
   IOrganizationRepository,
@@ -38,12 +39,13 @@ export type OrganizationMemberRoleChange = {
 const NOT_A_MEMBER = 'Only a member of the organization can be given a role';
 
 /**
- * Give one member of an organization one assignable role (Manager, Billing manager or Member). Who
- * may assign what is `canAssignOrgRole`; Owner moves only through `transferOwnership`.
+ * Give one member of an organization one assignable role. Who may assign what is `canAssignOrgRole`,
+ * plus every role holder may step down to Member themselves (`canStepDownOrgRole`); Owner moves only
+ * through `transferOwnership`.
  *
- * A caller without `manageMembers` gets the same NotFoundError as a missing org (matches the org
+ * A caller with neither `manageMembers` nor `manageRoles`, who is not stepping down, gets the same NotFoundError as a missing org (matches the org
  * routes' `verifyOrgPermission`); one who holds it but may not make this particular change gets a
- * ForbiddenError. Manager and Billing manager need a roster row that confers membership.
+ * ForbiddenError. Every role above Member needs a roster row that confers membership.
  */
 export async function setOrganizationMemberRole(
   user: IUserDocument,
@@ -54,7 +56,13 @@ export async function setOrganizationMemberRole(
   const { organizations } = adapters.db;
 
   const organization = await organizations.findById(organizationId);
-  if (!organization || !hasOrgPermission(user, organization, 'manageMembers')) {
+  if (!organization) throw new NotFoundError('Organization not found');
+  const steppingDown = userId === user.id && role === 'member' && canStepDownOrgRole(organization, user.id);
+  if (
+    !steppingDown &&
+    !hasOrgPermission(user, organization, 'manageMembers') &&
+    !hasOrgPermission(user, organization, 'manageRoles')
+  ) {
     throw new NotFoundError('Organization not found');
   }
   if (organization.personal) throw new BadRequestError('A personal organization has no roles to assign');
@@ -64,7 +72,7 @@ export async function setOrganizationMemberRole(
 
   const previousRole = organizationMemberRole(organization, userId);
   if (previousRole === null) throw new BadRequestError(NOT_A_MEMBER);
-  if (!canAssignOrgRole(user, organization, userId, role)) {
+  if (!steppingDown && !canAssignOrgRole(user, organization, userId, role)) {
     throw new ForbiddenError('You cannot give this member that role');
   }
   if (previousRole === role) return { organization, previousRole, role, changed: false };

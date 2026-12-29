@@ -379,6 +379,7 @@ export async function adminUpdateUser(
     await db.organizations.update({
       id: currentOrg.id,
       users: remainingUsers,
+      coOwnerUserIds: without(currentOrg.coOwnerUserIds),
       adminUserIds: without(currentOrg.adminUserIds),
       billingManagerUserIds: without(currentOrg.billingManagerUserIds),
       publisherUserIds: without(currentOrg.publisherUserIds),

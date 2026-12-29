@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ForbiddenError, NotFoundError } from '@bike4mind/common';
+import { ForbiddenError, NotFoundError, orgMemberHasPermission } from '@bike4mind/common';
 import { OrganizationAuditEventModel, organizationRepository } from '@bike4mind/database/infra';
 import { getFilesStorage } from './storage/index';
 import { isMissingObjectError, MAX_ACCOUNT_EXPORT_LEASE_WAITS } from './accountDataExport';
@@ -83,11 +83,12 @@ export async function findOrganizationExportObject(
   return null;
 }
 
-export async function requireOrganizationExportOwner(user: { id: string; impersonatedBy?: string }, id: string) {
+/** `exportData` from the user's own role: no platform-admin arm, and never while impersonating. */
+export async function requireOrganizationExportAccess(user: { id: string; impersonatedBy?: string }, id: string) {
   const org = await organizationRepository.findById(id);
   if (!org) throw new NotFoundError('Organization not found');
-  if (user.impersonatedBy || org.userId !== user.id)
-    throw new ForbiddenError('Only the owner can export organization data');
+  if (user.impersonatedBy || !orgMemberHasPermission(org, user.id, 'exportData'))
+    throw new ForbiddenError('You do not have permission to export organization data');
   return org;
 }
 

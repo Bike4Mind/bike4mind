@@ -192,7 +192,7 @@ describe('rotateUserApiKey — round-trip regression guard', () => {
         adapters
       );
 
-      expect(orgs.findIdsAdministeredBy).toHaveBeenCalledWith('admin-user');
+      expect(orgs.findIdsAdministeredBy).toHaveBeenCalledWith('admin-user', 'manageKeys');
       expect(repo.findByOrganizationIdsAndId).toHaveBeenCalledWith(['org-1'], 'key-1');
       expect(key).toMatch(/^b4m_live_/);
       expect(repo.update).toHaveBeenCalledWith(

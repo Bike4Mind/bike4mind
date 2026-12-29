@@ -1,6 +1,6 @@
 // apps/client/server/utils/skillAccess.ts
 import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
-import { ISkill, IUserShare, IGroupShare, Permission, canAdministerOrganization } from '@bike4mind/common';
+import { ISkill, IUserShare, IGroupShare, Permission, orgMemberHasPermission } from '@bike4mind/common';
 import { skillContentHash } from '@bike4mind/server-utils/skillMarket/contentHash';
 
 /**
@@ -13,7 +13,7 @@ import { skillContentHash } from '@bike4mind/server-utils/skillMarket/contentHas
  *      orphaned the moment it's created: `userId` is undefined so the creator
  *      fails the owner check and can never GET/edit/delete/share it).
  *   2. owner (`userId === actor.id`) - user-scoped skills.
- *   3. org admin (org owner or manager) - org-scoped skills, so the team that
+ *   3. org admin (`manageContent` in the org) - org-scoped skills, so the team that
  *      owns a skill can manage it. Resolved lazily and only for org-scoped
  *      skills, so user-scoped reads never hit the org store.
  *   4. direct user-shares (`users[].permissions`) and the global flags.
@@ -30,12 +30,12 @@ export type SkillActor = { id: string; isAdmin?: boolean };
 const hasSharePermission = (skill: ShareableSkill, actorId: string, permission: Permission): boolean =>
   skill.users?.some(u => u.userId === actorId && u.permissions?.includes(permission)) ?? false;
 
-/** Is the actor the owner or manager of the org that owns an org-scoped skill? */
+/** Is the actor's org role enough to manage content in the org that owns an org-scoped skill? */
 const isOrgAdminFor = async (skill: ShareableSkill, actor: SkillActor): Promise<boolean> => {
   if (!skill.organizationId) return false;
   const org = await organizationRepository.findById(skill.organizationId);
   if (!org) return false;
-  return canAdministerOrganization({ id: actor.id }, org);
+  return orgMemberHasPermission(org, actor.id, 'manageContent');
 };
 
 /** View access - owner, admin, org-admin, any direct share, or global-read. */

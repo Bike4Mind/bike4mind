@@ -18,7 +18,7 @@ const handler = baseApi({
   const userId = req.user?.id;
   assertNotOrgServiceAccount(req.user);
 
-  const administeredOrgIds = await organizationRepository.findIdsAdministeredBy(userId);
+  const administeredOrgIds = await organizationRepository.findIdsAdministeredBy(userId, 'manageKeys');
   const organizations = await Promise.all(administeredOrgIds.map(id => organizationRepository.findById(id)));
 
   return res.json(

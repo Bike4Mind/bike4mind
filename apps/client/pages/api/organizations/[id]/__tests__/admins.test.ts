@@ -239,6 +239,32 @@ describe('PUT /api/organizations/[id]/admins - appointee eligibility', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  describe('from a co-owner', () => {
+    const rows = ['co', 'co2', 'mgr', 'a'].map(userId => ({ userId, permissions: ['read'] }));
+    const actor = { id: 'co', isAdmin: false };
+    beforeEach(() => {
+      findById.mockResolvedValue({ ...org(rows), coOwnerUserIds: ['co', 'co2'], adminUserIds: ['mgr'] });
+    });
+
+    it('appoints and removes managers', async () => {
+      await put(['a'], actor).run();
+      expect(update).toHaveBeenCalledWith({ id: 'org1', adminUserIds: ['a'], billingManagerUserIds: [] });
+    });
+
+    it.each([
+      ['a co-owner', actor],
+      ['the owner', { id: 'owner1', isAdmin: false }],
+    ])('refuses to list a co-owner as a manager, even for %s', async (_label, user) => {
+      await expect(put(['mgr', 'co2'], user).run()).rejects.toThrow(BadRequestError);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a manager, who lacks manageRoles', async () => {
+      await expect(put(['mgr', 'a'], { id: 'mgr', isAdmin: false }).run()).rejects.toThrow(ForbiddenError);
+      expect(update).not.toHaveBeenCalled();
+    });
+  });
+
   it('lets a platform admin appoint an eligible member', async () => {
     findById.mockResolvedValue(org([{ userId: 'member1', permissions: ['read'] }]));
 

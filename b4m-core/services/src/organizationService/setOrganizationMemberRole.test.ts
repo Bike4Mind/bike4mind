@@ -5,6 +5,7 @@ import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/utils
 
 describe('organizationService - setOrganizationMemberRole', () => {
   const owner = { id: 'owner1', isAdmin: false } as IUserDocument;
+  const coOwner = { id: 'co1', isAdmin: false } as IUserDocument;
   const manager = { id: 'admin1', isAdmin: false } as IUserDocument;
   const billingManager = { id: 'billing1', isAdmin: false } as IUserDocument;
   const plainMember = { id: 'user2', isAdmin: false } as IUserDocument;
@@ -17,12 +18,15 @@ describe('organizationService - setOrganizationMemberRole', () => {
       userId: 'owner1',
       personal: false,
       users: [
+        { userId: 'co1', permissions: [Permission.read] },
+        { userId: 'co2', permissions: [Permission.read] },
         { userId: 'admin1', permissions: [Permission.read] },
         { userId: 'billing1', permissions: [Permission.read] },
         { userId: 'user2', permissions: [Permission.read] },
         { userId: 'user3', permissions: [Permission.read] },
         { userId: 'norights', permissions: [] },
       ],
+      coOwnerUserIds: ['co1', 'co2'],
       adminUserIds: ['admin1'],
       billingManagerUserIds: ['billing1'],
       ...over,
@@ -38,6 +42,7 @@ describe('organizationService - setOrganizationMemberRole', () => {
           const without = (ids: string[] = []) => ids.filter(id => id !== userId);
           org = {
             ...org,
+            coOwnerUserIds: role === 'coOwner' ? [...without(org.coOwnerUserIds), userId] : without(org.coOwnerUserIds),
             adminUserIds: role === 'manager' ? [...without(org.adminUserIds), userId] : without(org.adminUserIds),
             billingManagerUserIds:
               role === 'billingManager'
@@ -95,6 +100,61 @@ describe('organizationService - setOrganizationMemberRole', () => {
     ['a plain member', plainMember],
   ])('answers %s like a missing org', async (_label, actor) => {
     await expect(run(actor, 'user3', 'manager')).rejects.toThrow(NotFoundError);
+    expect(adapters.db.organizations.setMemberRole).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['user2', 'coOwner'],
+    ['user2', 'manager'],
+    ['user2', 'billingManager'],
+    ['admin1', 'coOwner'],
+    ['admin1', 'member'],
+    ['billing1', 'manager'],
+  ] as const)('lets a co-owner give %s the role %s', async (target, role) => {
+    await expect(run(coOwner, target, role)).resolves.toMatchObject({ role, changed: true });
+  });
+
+  it.each(['manager', 'member', 'coOwner'] as const)(
+    'refuses a co-owner changing another co-owner to %s',
+    async role => {
+      await expect(run(coOwner, 'co2', role)).rejects.toThrow(ForbiddenError);
+      expect(adapters.db.organizations.setMemberRole).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['the owner', owner],
+    ['a platform admin', platformAdmin],
+  ])('lets %s remove the co-owner role', async (_label, actor) => {
+    await expect(run(actor, 'co2', 'member')).resolves.toMatchObject({ previousRole: 'coOwner', changed: true });
+  });
+
+  it('refuses a manager making anyone a co-owner', async () => {
+    await expect(run(manager, 'user2', 'coOwner')).rejects.toThrow(ForbiddenError);
+  });
+
+  it('gives a former co-owner who is off the roster nothing', async () => {
+    org = freshOrg({ users: freshOrg().users.filter(row => row.userId !== 'co1') });
+    await expect(run(coOwner, 'user2', 'manager')).rejects.toThrow(NotFoundError);
+    await expect(run(coOwner, 'co1', 'member')).rejects.toThrow(NotFoundError);
+  });
+
+  it.each([
+    ['co-owner', coOwner, 'coOwner'],
+    ['manager', manager, 'manager'],
+    ['billing manager', billingManager, 'billingManager'],
+  ] as const)('lets a %s step down to member, and nothing more', async (_label, actor, previousRole) => {
+    await expect(run(actor, actor.id, 'member')).resolves.toMatchObject({
+      previousRole,
+      role: 'member',
+      changed: true,
+    });
+    // Now a plain member, so the way back needs someone who manages roles.
+    await expect(run(actor, actor.id, previousRole)).rejects.toThrow(NotFoundError);
+  });
+
+  it('does not let the owner step down', async () => {
+    await expect(run(owner, owner.id, 'member')).rejects.toThrow(BadRequestError);
     expect(adapters.db.organizations.setMemberRole).not.toHaveBeenCalled();
   });
 

@@ -5,6 +5,7 @@ import { Readable, Transform } from 'stream';
 import archiver from 'archiver';
 import {
   CreditHolderType,
+  organizationMemberRole,
   orgAclRowConfersMembership,
   SettingScopeLevel,
   settingsMap,
@@ -29,7 +30,7 @@ import {
   findOrganizationExportRequest,
   findOrganizationExportObject,
   organizationExportPayload,
-  requireOrganizationExportOwner,
+  requireOrganizationExportAccess,
 } from '@bike4mind/server-utils/utils/organizationDataExport';
 import {
   accountExportDeletionDue,
@@ -132,7 +133,7 @@ export async function buildOrganizationDataExport(
     const assertAuthority = async () => {
       try {
         await lease.assertActive();
-        const currentOrg = await requireOrganizationExportOwner({ id: userId }, requestedId);
+        const currentOrg = await requireOrganizationExportAccess({ id: userId }, requestedId);
         if (request.occurredAt.getTime() + ORGANIZATION_EXPORT_TTL_MS <= Date.now())
           throw new Error('Organization export request expired');
         return currentOrg;
@@ -240,12 +241,12 @@ export async function buildOrganizationDataExport(
         { name: 'settings.json' }
       );
       const memberIds = new Set([
-        userId,
+        org.userId,
         ...(org.users ?? []).filter(orgAclRowConfersMembership).map(row => row.userId),
       ]);
       const members = [...memberIds].map(memberId => ({
         userId: memberId,
-        role: memberId === userId ? 'owner' : (org.adminUserIds ?? []).includes(memberId) ? 'manager' : 'member',
+        role: organizationMemberRole(org, memberId),
         maxCredits: org.userDetails?.find(row => row.id === memberId)?.maxCredits,
       }));
       appendCsv(Readable.from(members), ['userId', 'role', 'maxCredits'], 'members.csv');

@@ -143,11 +143,15 @@ async function findTargetUsers(
 
 async function orgOwnerIds(userIds: string[], { db }: BulkAbuseCohortAdapters): Promise<Set<string>> {
   if (userIds.length === 0) return new Set();
-  const orgs = await db.organizations.find({ $or: [{ userId: { $in: userIds } }, { adminUserIds: { $in: userIds } }] });
+  const orgs = await db.organizations.find({
+    $or: [{ userId: { $in: userIds } }, { coOwnerUserIds: { $in: userIds } }, { adminUserIds: { $in: userIds } }],
+  });
   const candidates = new Set(userIds);
   const owners = new Set<string>();
   for (const org of orgs) {
-    for (const id of [org.userId, ...(org.adminUserIds ?? [])]) if (id && candidates.has(id)) owners.add(id);
+    for (const id of [org.userId, ...(org.coOwnerUserIds ?? []), ...(org.adminUserIds ?? [])]) {
+      if (id && candidates.has(id)) owners.add(id);
+    }
   }
   return owners;
 }

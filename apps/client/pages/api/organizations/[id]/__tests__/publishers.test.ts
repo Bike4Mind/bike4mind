@@ -79,6 +79,12 @@ describe('PUT /api/organizations/[id]/publishers', () => {
     expect(update).toHaveBeenCalled();
   });
 
+  it('lets a co-owner set the list, including themselves', async () => {
+    findById.mockResolvedValue(org({ coOwnerUserIds: ['writer1'] }));
+    await put(['writer1'], { id: 'writer1', isAdmin: false }).run();
+    expect(update).toHaveBeenCalledWith({ id: 'org1', publisherUserIds: ['writer1'] });
+  });
+
   it('refuses a manager, and does not write', async () => {
     const { run } = put(['writer1'], { id: 'manager1', isAdmin: false });
     await expect(run()).rejects.toMatchObject({ statusCode: 403 });

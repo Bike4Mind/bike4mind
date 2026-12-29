@@ -2,7 +2,7 @@ import { organizationMemberRole, type OrgRoleSubject } from '@bike4mind/common';
 import { resolveSubscriptionSource, type ISubscription } from '@bike4mind/server-utils/lib/subscriptions/types';
 import { SUBSCRIPTION_PLANS, TEAM_PLAN } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 
-export type OrgRole = 'owner' | 'admin' | 'billingManager' | 'member';
+export type OrgRole = 'owner' | 'coOwner' | 'admin' | 'billingManager' | 'member';
 
 export const orgRoleOf = (org: OrgRoleSubject, userId: string): OrgRole => {
   const role = organizationMemberRole(org, userId);

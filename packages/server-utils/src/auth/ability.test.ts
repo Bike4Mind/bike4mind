@@ -42,8 +42,13 @@ describe('Organization read scope', () => {
     expect(defineDbCoreAbilitiesFor(user).can('read', doc)).toBe(expected);
   });
 
-  it('lets a current manager with a roster row read', () => {
-    const managed = org({ adminUserIds: ['u1'], users: [{ userId: 'u1', permissions: [] }] } as never);
+  it.each(['coOwnerUserIds', 'adminUserIds'])('lets a %s entry with a roster row read and update', field => {
+    const managed = org({ [field]: ['u1'], users: [{ userId: 'u1', permissions: [] }] } as never);
     expect(defineAbilitiesFor(user).can('read', managed)).toBe(true);
+    expect(defineAbilitiesFor(user).can('update', managed)).toBe(true);
+  });
+
+  it.each(['coOwnerUserIds', 'adminUserIds'])('refuses a bare %s entry', field => {
+    expect(defineAbilitiesFor(user).can('read', org({ [field]: ['u1'] } as never))).toBe(false);
   });
 });

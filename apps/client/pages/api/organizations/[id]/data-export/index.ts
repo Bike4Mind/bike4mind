@@ -10,14 +10,14 @@ import { recordOrganizationAuditEvent } from '@bike4mind/server-utils/utils/orga
 import {
   organizationExportQuery,
   organizationExportScope,
-  requireOrganizationExportOwner,
+  requireOrganizationExportAccess,
 } from '@bike4mind/server-utils/utils/organizationDataExport';
 
 const handler = baseApi({ auth: 'jwtOnly' })
   .use(csrfProtection())
   .get(async (req, res) => {
     const { id: requestedId } = organizationExportQuery.parse(req.query);
-    const { id } = await requireOrganizationExportOwner(req.user, requestedId);
+    const { id } = await requireOrganizationExportAccess(req.user, requestedId);
     const latest = await OrganizationAuditEventModel.findOne({
       ...organizationExportScope(id, req.user.id),
       action: 'export.requested',
@@ -29,7 +29,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
   })
   .post(async (req, res) => {
     const { id: requestedId } = organizationExportQuery.parse(req.query);
-    const { id } = await requireOrganizationExportOwner(req.user, requestedId);
+    const { id } = await requireOrganizationExportAccess(req.user, requestedId);
     const key = `rate-limit:organization-export:${id}`;
     const quota = await cacheRepository.tryIncrementWithinLimitFixedWindow(key, 1, 3600000);
     if (!quota.success) {

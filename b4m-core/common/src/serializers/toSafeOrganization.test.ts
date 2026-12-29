@@ -58,6 +58,15 @@ const fullOrg = {
 } as unknown as IOrganization;
 
 describe('toSafeOrganization', () => {
+  it('lets a co-owner read what the owner can, and members see who the co-owners are', () => {
+    const org = { ...fullOrg, coOwnerUserIds: ['member2'] } as unknown as IOrganization;
+    const owner = toSafeOrganization(org, { userId: 'owner1' })!;
+    const coOwner = toSafeOrganization(org, { userId: 'member2' })!;
+    expect(Object.keys(coOwner).sort()).toEqual(Object.keys(owner).sort());
+    expect(coOwner.billingContact).toBe('billing@acme.com');
+    expect(toSafeOrganization(org, { userId: 'stranger' })!.coOwnerUserIds).toEqual(['member2']);
+  });
+
   it('drops stripeCustomerId for every caller (owner included)', () => {
     for (const viewer of [
       { userId: 'owner1', isAdmin: false },

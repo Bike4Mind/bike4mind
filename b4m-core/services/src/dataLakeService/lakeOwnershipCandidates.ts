@@ -7,11 +7,13 @@ import type {
   IUserRepository,
   LakeOwnershipCandidateList,
 } from '@bike4mind/common';
-import { isOrgOwnerOrCurrentAdmin } from '@bike4mind/common';
+import { orgMemberHasPermission } from '@bike4mind/common';
 import { normalizeId } from '@bike4mind/utils';
 import { isEffectiveOwner, resolveEffectiveOwnerIds, type LakeGrant, type ManageActor } from './manageRule';
 import { loadActiveLakeGrants } from './authorizeLakeManage';
 import { isFallbackLake } from './assertLakeAccess';
+
+type RoleFields = 'userId' | 'coOwnerUserIds' | 'adminUserIds' | 'users';
 
 /**
  * Every user id the owning organization makes eligible to RECEIVE ownership: the billing owner, the
@@ -28,25 +30,20 @@ import { isFallbackLake } from './assertLakeAccess';
  * written as a parallel predicate, so the picker can never offer a user the transfer would reject
  * (or hide one it would accept) - the drift that a second, hand-kept copy invites.
  */
-export function listOrgOwnershipCandidateIds(
-  org: Pick<IOrganizationDocument, 'userId' | 'adminUserIds' | 'users'>
-): string[] {
+export function listOrgOwnershipCandidateIds(org: Pick<IOrganizationDocument, RoleFields>): string[] {
   const ids = [org.userId, ...(org.adminUserIds ?? []), ...(org.users ?? []).map(member => member.userId)];
   return Array.from(new Set(ids.filter(Boolean)));
 }
 
 /** Whether `userId` may receive ownership of a lake owned by `org`. See the enumeration above. */
-export function isOrgOwnershipCandidate(
-  org: Pick<IOrganizationDocument, 'userId' | 'adminUserIds' | 'users'>,
-  userId: string
-): boolean {
+export function isOrgOwnershipCandidate(org: Pick<IOrganizationDocument, RoleFields>, userId: string): boolean {
   return !!userId && listOrgOwnershipCandidateIds(org).includes(userId);
 }
 
 /**
  * Whether `userId` currently holds ADMIN rights in `org` - the app-side `administeredOrgIds`
- * derivation (`organizationRepository.findIdsWithAdminRights`): the billing owner or a manager
- * (an `adminUserIds` entry that also has a `users[]` row).
+ * derivation (`organizationRepository.findIdsWithAdminRights`): anyone whose own role
+ * grants `manageContent`.
  *
  * Deliberately NARROWER than `isOrgOwnershipCandidate`, which answers "may RECEIVE the lake" and
  * admits anyone on the roster. This answers "may HAND IT AWAY", which `resolveLakeTransferAuthority`
@@ -54,12 +51,9 @@ export function isOrgOwnershipCandidate(
  * checking roster membership would let an admin demoted to plain member still authorize the transfer
  * their offer opened.
  */
-export function isOrgAdminOf(
-  org: Pick<IOrganizationDocument, 'userId' | 'adminUserIds' | 'users'>,
-  userId: string
-): boolean {
+export function isOrgAdminOf(org: Pick<IOrganizationDocument, RoleFields>, userId: string): boolean {
   if (!userId) return false;
-  return isOrgOwnerOrCurrentAdmin({ id: userId }, org);
+  return orgMemberHasPermission(org, userId, 'manageContent');
 }
 
 /**

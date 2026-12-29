@@ -37,7 +37,7 @@ export interface TransferOwnershipResult {
 }
 
 /**
- * Hands the organization's billing ownership (`userId`) to one of its existing admins.
+ * Hands the organization's billing ownership (`userId`) to one of its co-owners or managers.
  *
  * The subscription and the Stripe customer belong to the organization, not to the owner, so nothing
  * is re-parented; billing access follows `userId`. The owner is not a `users[]` row but still holds a
@@ -65,12 +65,14 @@ export async function transferOwnership(
   if (organization.personal) throw new BadRequestError('A personal organization cannot be transferred');
   if (newOwnerId === organization.userId) throw new BadRequestError('That user already owns this organization');
 
-  const isAdmin = (organization.adminUserIds ?? []).some(id => String(id) === newOwnerId);
+  const isEligible = [...(organization.coOwnerUserIds ?? []), ...(organization.adminUserIds ?? [])].some(
+    id => String(id) === newOwnerId
+  );
   const holdsMemberRow = (organization.users ?? []).some(
     member => String(member.userId) === newOwnerId && orgAclRowConfersMembership(member)
   );
-  if (!isAdmin || !holdsMemberRow) {
-    throw new BadRequestError('Ownership can only be transferred to an existing organization admin');
+  if (!isEligible || !holdsMemberRow) {
+    throw new BadRequestError('Ownership can only be transferred to an existing co-owner or manager');
   }
 
   const newOwner = await db.users.findById(newOwnerId);
@@ -87,6 +89,7 @@ export async function transferOwnership(
   if (previousOwner && !users.some(member => String(member.userId) === previousOwner.id)) {
     users.push({ userId: previousOwner.id, permissions: [Permission.read] });
   }
+  const coOwnerUserIds = (organization.coOwnerUserIds ?? []).filter(id => String(id) !== newOwnerId);
   const adminUserIds = (organization.adminUserIds ?? []).filter(id => String(id) !== newOwnerId);
   // The owner holds every permission; a leftover role entry would only outlive a later transfer away.
   const billingManagerUserIds = (organization.billingManagerUserIds ?? []).filter(id => String(id) !== newOwnerId);
@@ -103,6 +106,7 @@ export async function transferOwnership(
     id: organization.id,
     userId: newOwnerId,
     users,
+    coOwnerUserIds,
     adminUserIds,
     billingManagerUserIds,
     publisherUserIds,

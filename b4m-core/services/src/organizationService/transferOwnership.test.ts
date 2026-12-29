@@ -132,6 +132,24 @@ describe('organizationService - transferOwnership', () => {
     ]);
   });
 
+  it('hands ownership to a co-owner and removes only them from coOwnerUserIds', async () => {
+    org = freshOrg({ adminUserIds: [], coOwnerUserIds: ['admin1', 'co2'] });
+    await run(owner);
+    expect(adapters.db.organizations.update.mock.calls[0][0]).toMatchObject({
+      userId: 'admin1',
+      coOwnerUserIds: ['co2'],
+    });
+  });
+
+  it('refuses a co-owner transferring ownership', async () => {
+    org = freshOrg({
+      coOwnerUserIds: ['user9'],
+      users: [...freshOrg().users, { userId: 'user9', permissions: [Permission.read] }],
+    });
+    await expect(run(stranger)).rejects.toThrow(NotFoundError);
+    expect(adapters.db.organizations.update).not.toHaveBeenCalled();
+  });
+
   it('removes only the new owner from billingManagerUserIds', async () => {
     org = freshOrg({ billingManagerUserIds: ['admin1', 'biller1'] });
     await run(owner);

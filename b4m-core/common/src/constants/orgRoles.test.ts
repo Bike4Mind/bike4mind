@@ -5,7 +5,9 @@ import {
   hasOrgPermission,
   hasTeamOrgPermission,
   isPlatformRosterAdmin,
+  listedOrgRole,
   orgMemberHasPermission,
+  orgMemberIdsWithPermission,
   organizationMemberRole,
   type OrgPermission,
   type OrgRoleSubject,
@@ -13,15 +15,18 @@ import {
 
 const org: OrgRoleSubject = {
   userId: 'owner',
+  coOwnerUserIds: ['co-owner', 'stale-co-owner'],
   adminUserIds: ['manager', 'stale-manager'],
   billingManagerUserIds: ['billing'],
-  users: [{ userId: 'manager' }, { userId: 'billing' }, { userId: 'member' }],
+  users: [{ userId: 'co-owner' }, { userId: 'manager' }, { userId: 'billing' }, { userId: 'member' }],
 };
 
 type Actor = { id: string; isAdmin?: boolean };
 
 const actors: Record<string, Actor> = {
   owner: { id: 'owner' },
+  coOwner: { id: 'co-owner' },
+  staleCoOwner: { id: 'stale-co-owner' },
   manager: { id: 'manager' },
   staleManager: { id: 'stale-manager' },
   billingManager: { id: 'billing' },
@@ -52,11 +57,15 @@ const LEGACY_TIER: Record<OrgPermission, (actor: Actor) => boolean> = {
   // Usage and ledger reads moved from verifyOrgOwner to verifyOrgAccess just before roles landed.
   viewUsage: legacyManagerTier,
   manageIntegrations: legacyOwnerTier,
+  manageRoles: legacyOwnerTier,
+  exportData: legacyOwnerTier,
 };
 
 describe('organizationMemberRole', () => {
   it.each([
     ['owner', 'owner'],
+    ['co-owner', 'coOwner'],
+    ['stale-co-owner', null],
     ['manager', 'manager'],
     ['billing', 'billingManager'],
     ['member', 'member'],
@@ -68,6 +77,10 @@ describe('organizationMemberRole', () => {
 
   it('resolves the owner first even when listed in a role list', () => {
     expect(organizationMemberRole({ ...org, adminUserIds: ['owner'], users: [] }, 'owner')).toBe('owner');
+  });
+
+  it('resolves Co-owner first if the lists ever overlap', () => {
+    expect(organizationMemberRole({ ...org, adminUserIds: ['co-owner'] }, 'co-owner')).toBe('coOwner');
   });
 
   it('resolves Manager before Billing manager if the lists ever overlap', () => {
@@ -92,6 +105,11 @@ describe('hasOrgPermission', () => {
     );
   });
 
+  it.each(ORG_PERMISSIONS)('co-owner holds %s only with a roster row', permission => {
+    expect(hasOrgPermission(actors.coOwner, org, permission)).toBe(true);
+    expect(hasOrgPermission(actors.staleCoOwner, org, permission)).toBe(false);
+  });
+
   it('gives a billing manager without a roster row nothing', () => {
     expect(hasOrgPermission(actors.billingManager, { ...org, users: [] }, 'manageBilling')).toBe(false);
   });
@@ -99,6 +117,7 @@ describe('hasOrgPermission', () => {
   it('pins the built-in role table', () => {
     expect(ORG_ROLE_PERMISSIONS).toEqual({
       owner: ORG_PERMISSIONS,
+      coOwner: ORG_PERMISSIONS,
       manager: ['manageMembers', 'viewUsage', 'managePolicies', 'manageKeys', 'manageContent', 'viewAudit'],
       billingManager: ['manageBilling', 'viewUsage'],
       member: [],
@@ -155,5 +174,18 @@ describe('orgMemberHasPermission', () => {
     expect(orgMemberHasPermission(org, 'owner', 'manageBilling')).toBe(true);
     expect(orgMemberHasPermission(org, 'billing', 'manageBilling')).toBe(true);
     expect(orgMemberHasPermission(org, 'manager', 'manageBilling')).toBe(false);
+  });
+});
+
+describe('role list readers', () => {
+  it('names the listed role even without a roster row, which confers nothing', () => {
+    expect(listedOrgRole(org, 'stale-co-owner')).toBe('coOwner');
+    expect(listedOrgRole(org, 'stale-manager')).toBe('manager');
+    expect(listedOrgRole(org, 'member')).toBeNull();
+  });
+
+  it('lists only current holders of a permission, owner first', () => {
+    expect(orgMemberIdsWithPermission(org, 'manageContent')).toEqual(['owner', 'co-owner', 'manager']);
+    expect(orgMemberIdsWithPermission(org, 'manageBilling')).toEqual(['owner', 'co-owner', 'billing']);
   });
 });

@@ -1,5 +1,5 @@
-// PUT /api/organizations/:id/members/:userId/role - give this member a role ({ role }: manager,
-// billingManager or member). Who may assign what is canAssignOrgRole, enforced by
+// PUT /api/organizations/:id/members/:userId/role - give this member a role ({ role }: coOwner,
+// manager, billingManager or member), or step down yourself. Who may assign what is canAssignOrgRole, enforced by
 // organizationService.setOrganizationMemberRole. Owner moves only through transfer-ownership.
 
 import { ASSIGNABLE_ORG_ROLES, orgViewerOf, toSafeOrganization } from '@bike4mind/common';
@@ -20,7 +20,7 @@ const setRole = asyncHandler<{}, unknown, unknown, { id?: string; userId?: strin
     throw new BadRequestError('Invalid organization or member id');
   }
   const body = bodySchema.safeParse(req.body);
-  if (!body.success) throw new BadRequestError('Role must be manager, billingManager or member');
+  if (!body.success) throw new BadRequestError('Role must be coOwner, manager, billingManager or member');
 
   // The audit write is strict, so it joins the transaction: a failed audit rolls the change back. The
   // transaction also retries on a concurrent write to the org, so `canAssignOrgRole` and the audit's

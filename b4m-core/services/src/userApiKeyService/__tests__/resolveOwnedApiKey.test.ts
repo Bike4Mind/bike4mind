@@ -32,7 +32,7 @@ describe('resolveOwnedApiKey', () => {
     const result = await resolveOwnedApiKey('admin-user', 'key-1', adapters);
 
     expect(result).toBe(orgKey);
-    expect(adapters.db.organizations.findIdsAdministeredBy).toHaveBeenCalledWith('admin-user');
+    expect(adapters.db.organizations.findIdsAdministeredBy).toHaveBeenCalledWith('admin-user', 'manageKeys');
     expect(adapters.db.userApiKeys.findByOrganizationIdsAndId).toHaveBeenCalledWith(['org-1'], 'key-1');
   });
 

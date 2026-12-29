@@ -25,7 +25,7 @@ import { ORGANIZATION_ROLE_LABELS, displayName, type AdminUserProfile } from '..
 /** The slice of an organization the membership dialogs read. */
 export type MembershipOrg = Pick<
   IOrganizationDocument,
-  'id' | 'name' | 'userId' | 'users' | 'adminUserIds' | 'billingManagerUserIds' | 'seats'
+  'id' | 'name' | 'userId' | 'users' | 'coOwnerUserIds' | 'adminUserIds' | 'billingManagerUserIds' | 'seats'
 >;
 
 type DialogProps = { user: AdminUserProfile; onClose: () => void; onAudit?: () => void };
@@ -118,11 +118,9 @@ export const AddToOrganizationDialog: React.FC<DialogProps & { memberOrgIds: rea
   );
 };
 
-const ROLE_CHOICES: readonly { value: OrgMemberRoleChoice; label: string }[] = [
-  { value: 'member', label: ORGANIZATION_ROLE_LABELS.member },
-  { value: 'manager', label: ORGANIZATION_ROLE_LABELS.manager },
-  { value: 'billingManager', label: ORGANIZATION_ROLE_LABELS.billingManager },
-];
+const ROLE_CHOICES: readonly { value: OrgMemberRoleChoice; label: string }[] = (
+  ['member', 'manager', 'billingManager', 'coOwner'] as const
+).map(value => ({ value, label: ORGANIZATION_ROLE_LABELS[value] }));
 
 /** Managers administer the org's roster and groups, billing managers its billing; the owner's role is fixed. */
 export const ChangeOrgRoleDialog: React.FC<DialogProps & { org: MembershipOrg }> = ({
@@ -134,9 +132,7 @@ export const ChangeOrgRoleDialog: React.FC<DialogProps & { org: MembershipOrg }>
   const membership = useAdminUserOrgMembership(user.id);
   const showUndo = useUndoToast();
   const current: OrganizationMemberRole | null = organizationMemberRole(org, user.id);
-  const [next, setNext] = useState<OrgMemberRoleChoice>(
-    current === 'manager' || current === 'billingManager' ? current : 'member'
-  );
+  const [next, setNext] = useState<OrgMemberRoleChoice>(current === null || current === 'owner' ? 'member' : current);
 
   const handleConfirm = async (reason: string) => {
     if (current === null || current === 'owner') return;
@@ -163,7 +159,7 @@ export const ChangeOrgRoleDialog: React.FC<DialogProps & { org: MembershipOrg }>
       open
       onClose={onClose}
       title="Change organization role"
-      description={`Managers of ${org.name} can add and remove its members and manage its groups. Billing managers handle its billing and usage.`}
+      description={`Managers of ${org.name} can add and remove its members and manage its groups. Billing managers handle its billing and usage. Co-owners can do everything except transfer or delete it.`}
       reasonPresets={ADMIN_REASON_PRESETS.orgRoleChange}
       confirmLabel={`Make ${ORGANIZATION_ROLE_LABELS[next]}`}
       blockedReason={blockedReason}
@@ -213,6 +209,7 @@ export const RemoveFromOrganizationDialog: React.FC<DialogProps & { org: Members
       title="Remove from organization"
       description={[
         `${name} loses access to the data lakes and groups of ${org.name}.`,
+        role === 'coOwner' && 'Their co-owner rights are removed.',
         role === 'manager' && 'Their manager rights are removed.',
         role === 'billingManager' && 'Their billing manager rights are removed.',
         isActive && 'It is their home org, so that is cleared too.',

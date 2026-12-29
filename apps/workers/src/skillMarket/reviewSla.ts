@@ -1,4 +1,4 @@
-import { canAdministerOrganization } from '@bike4mind/common';
+import { orgMemberIdsWithPermission } from '@bike4mind/common';
 import {
   SkillListing,
   SkillListingVersion,
@@ -91,10 +91,8 @@ async function remindOne(
   let reviewers: string[];
   if (listing.visibility === 'organization' && listing.organizationId) {
     const org = await organizationRepository.findById(listing.organizationId);
-    // The org's reviewers are whoever `findIdsAdministeredBy` admits: the owner and current managers.
-    reviewers = org
-      ? [org.userId, ...(org.adminUserIds ?? [])].filter(id => Boolean(id) && canAdministerOrganization({ id }, org))
-      : [];
+    // The org's reviewers are whoever `findIdsAdministeredBy` admits: `manageContent` holders.
+    reviewers = org ? orgMemberIdsWithPermission(org, 'manageContent') : [];
   } else if (listing.visibility === 'space' && listing.spaceId) {
     const space = await spaceRepository.findLiveById(listing.spaceId);
     // The Space's reviewers are its owner and admin members; super-admins cover a Space that is gone.

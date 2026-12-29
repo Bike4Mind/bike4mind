@@ -82,6 +82,24 @@ describe('OrganizationModel.setMemberRole', () => {
     expect(await roleLists(created.id)).toEqual({ managers: ['a'], billingManagers: [] });
   });
 
+  it('makes a manager a co-owner, and back, keeping them on one list', async () => {
+    const created = await Organization.create({
+      name: 'Org',
+      userId: 'owner',
+      users: [member('a'), member('b')],
+      coOwnerUserIds: ['b'],
+      adminUserIds: ['a'],
+    });
+
+    expect(await organizationRepository.setMemberRole(created.id, 'a', 'coOwner')).toBe(true);
+    expect(await roleLists(created.id)).toEqual({ managers: [], billingManagers: [] });
+    expect((await Organization.findById(created.id).lean())!.coOwnerUserIds).toEqual(['b', 'a']);
+
+    expect(await organizationRepository.setMemberRole(created.id, 'a', 'manager')).toBe(true);
+    expect(await roleLists(created.id)).toEqual({ managers: ['a'], billingManagers: [] });
+    expect((await Organization.findById(created.id).lean())!.coOwnerUserIds).toEqual(['b']);
+  });
+
   it('refuses a role for a user with no roster row', async () => {
     const created = await Organization.create({ name: 'Org', userId: 'owner', users: [member('a')] });
 

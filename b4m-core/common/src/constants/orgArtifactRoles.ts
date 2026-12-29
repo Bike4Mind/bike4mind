@@ -1,5 +1,5 @@
 import { isOrgMember } from './organization';
-import { organizationMemberRole, type OrgRoleSubject } from './orgRoles';
+import { orgMemberHasPermission, type OrgRoleSubject } from './orgRoles';
 
 /** Roles on an artifact an organization owns, lowest first. */
 export const ORG_ARTIFACT_ROLES = ['view', 'edit', 'manage'] as const;
@@ -52,9 +52,9 @@ export function resolveOrgArtifactRole({
 
   if (!isOrgMember({ id: user.id }, organization)) return null;
 
-  const teamRole = organizationMemberRole(organization, user.id);
-  const role =
-    teamRole === 'owner' || teamRole === 'manager' ? 'manage' : highestRole([memberRole, artifact.everyoneRole]);
+  const role = orgMemberHasPermission(organization, user.id, 'manageContent')
+    ? 'manage'
+    : highestRole([memberRole, artifact.everyoneRole]);
   if (artifact.deletedAt && role !== 'manage') return null;
   return role;
 }

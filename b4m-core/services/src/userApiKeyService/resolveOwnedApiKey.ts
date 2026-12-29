@@ -39,6 +39,6 @@ export const resolveOwnedApiKey = async (
   const minted = await db.userApiKeys.findByUserIdAndId(userId, keyId);
   if (minted) return visible(minted);
 
-  const administeredOrgIds = await db.organizations.findIdsAdministeredBy(userId);
+  const administeredOrgIds = await db.organizations.findIdsAdministeredBy(userId, 'manageKeys');
   return visible(await db.userApiKeys.findByOrganizationIdsAndId(administeredOrgIds, keyId));
 };

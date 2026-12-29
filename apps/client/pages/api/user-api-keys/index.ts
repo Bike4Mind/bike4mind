@@ -117,7 +117,7 @@ const handler = baseApi({
     // user administers - so any org admin sees the org's keys, not just the minter.
     const [personalKeys, administeredOrgIds] = await Promise.all([
       userApiKeyService.listUserApiKeys(userId, { db: { userApiKeys: userApiKeyRepository } }, listOptions),
-      organizationRepository.findIdsAdministeredBy(userId),
+      organizationRepository.findIdsAdministeredBy(userId, 'manageKeys'),
     ]);
 
     const orgKeyLists = await Promise.all(
@@ -196,7 +196,7 @@ const handler = baseApi({
     // Authorize org-billed minting: caller must administer the org (owner or
     // manager) or be a platform admin. Fail closed on anything else.
     if (organizationId) {
-      const administeredOrgIds = await organizationRepository.findIdsAdministeredBy(userId);
+      const administeredOrgIds = await organizationRepository.findIdsAdministeredBy(userId, 'manageKeys');
       const mayBillOrg = req.user?.isAdmin || administeredOrgIds.includes(organizationId);
       if (!mayBillOrg) {
         throw new ForbiddenError('You do not have permission to mint API keys billed to this organization');

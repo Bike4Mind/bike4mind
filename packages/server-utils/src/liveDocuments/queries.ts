@@ -1,6 +1,6 @@
 import {
   LIVE_DOCUMENT_PAGE_SIZE,
-  organizationMemberRole,
+  orgMemberHasPermission,
   resolveOrgArtifactRole,
   type IOrganizationDocument,
   type IUserDocument,
@@ -50,10 +50,7 @@ export async function listLiveDocuments(
   const organizationById = new Map(organizations.map(organization => [organization.id, organization]));
 
   const managedIds = organizations
-    .filter(organization => {
-      const teamRole = organizationMemberRole(organization, user.id);
-      return teamRole === 'owner' || teamRole === 'manager';
-    })
+    .filter(organization => orgMemberHasPermission(organization, user.id, 'manageContent'))
     .map(organization => organization.id);
   const memberRoles = await LiveDocumentRoleModel.find({
     userId: user.id,

@@ -42,7 +42,7 @@ vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: h.send }));
 vi.mock('@bike4mind/server-utils/utils/organizationAudit', () => ({ recordOrganizationAuditEvent: h.audit }));
 vi.mock('@bike4mind/server-utils/utils/organizationDataExport', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/organizationDataExport')>()),
-  requireOrganizationExportOwner: h.owner,
+  requireOrganizationExportAccess: h.owner,
   organizationExportStatus: h.status,
 }));
 import '../index';

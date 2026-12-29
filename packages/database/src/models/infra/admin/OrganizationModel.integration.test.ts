@@ -78,7 +78,7 @@ describe('OrganizationModel - findIdsWithAdminRights (#1668 org-manageable data 
 });
 
 describe('OrganizationModel - findIdsAdministeredBy', () => {
-  it('returns orgs the user owns or manages with a roster row, never a bare admin entry or a plain member', async () => {
+  it('returns orgs where the user holds the permission with a roster row, never a bare admin entry or a plain member', async () => {
     const owned = await Organization.create({ name: 'Owned', userId: 'u1', personal: false });
     const managed = await Organization.create({
       name: 'Managed',
@@ -95,8 +95,31 @@ describe('OrganizationModel - findIdsAdministeredBy', () => {
       personal: false,
     });
 
-    const ids = (await organizationRepository.findIdsAdministeredBy('u1')).sort();
+    const ids = (await organizationRepository.findIdsAdministeredBy('u1', 'manageContent')).sort();
     expect(ids).toEqual([owned.id, managed.id].sort());
+    expect((await organizationRepository.findIdsWithAdminRights('u1')).sort()).toEqual(ids);
+  });
+
+  it('answers per permission for each role list', async () => {
+    const withRole = async (field: string) =>
+      (
+        await Organization.create({
+          name: field,
+          userId: 'other',
+          [field]: ['u1'],
+          users: [{ userId: 'u1', permissions: ['read'] }],
+          personal: false,
+        })
+      ).id;
+    const coOwned = await withRole('coOwnerUserIds');
+    const managed = await withRole('adminUserIds');
+    const billed = await withRole('billingManagerUserIds');
+
+    const idsFor = async (permission: Parameters<typeof organizationRepository.findIdsAdministeredBy>[1]) =>
+      (await organizationRepository.findIdsAdministeredBy('u1', permission)).sort();
+    expect(await idsFor('manageKeys')).toEqual([coOwned, managed].sort());
+    expect(await idsFor('manageBilling')).toEqual([coOwned, billed].sort());
+    expect(await idsFor('manageRoles')).toEqual([coOwned]);
   });
 });
 

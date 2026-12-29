@@ -13,7 +13,7 @@ import { Permission } from '../types/entities/ShareableDocumentTypes';
  *
  * Shape by viewer:
  * - Everyone loses ORGANIZATION_SECRET_FIELDS.
- * - Owners, current managers (`canAdministerOrganization`) and site admins get every other field,
+ * - Whoever holds `manageMembers` (`canAdministerOrganization`) and site admins get every other field,
  *   minus what the two rules below withhold.
  * - A member whose `users[]` row holds `update` may edit the team profile (canEditOrgProfile in
  *   the client's orgTabAccess.ts), so they also get the settings fields.
@@ -58,7 +58,7 @@ type OrganizationField = keyof IOrganizationDocument;
 
 /**
  * What a plain member receives. The client computes role and membership checks from `userId`,
- * `adminUserIds`, `billingManagerUserIds` and `users`, so those stay; the rest backs the Overview,
+ * the role lists and `users`, so those stay; the rest backs the Overview,
  * Members tab, account switcher, the member's own budget notice and the model-catalog refresh in
  * OrgModelCatalogSync.
  */
@@ -73,6 +73,7 @@ export const ORGANIZATION_MEMBER_VISIBLE_FIELDS = [
   'logoFileId',
   'userId',
   'users',
+  'coOwnerUserIds',
   'adminUserIds',
   'billingManagerUserIds',
   'slug',
@@ -171,6 +172,7 @@ export function toSafeOrganization(org: OrgLike, viewer: OrgViewer): Record<stri
     plain.userId != null
       ? {
           userId: plain.userId,
+          coOwnerUserIds: plain.coOwnerUserIds,
           adminUserIds: plain.adminUserIds,
           billingManagerUserIds: plain.billingManagerUserIds,
           users: plain.users,

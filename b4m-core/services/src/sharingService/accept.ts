@@ -20,7 +20,7 @@ import {
   ConflictError,
   isOrgMember,
   isOrgOwnerOrCurrentAdmin,
-  isOrgOwnerOrPlatformAdmin,
+  hasOrgPermission,
   isSpaceManager,
   isSpaceMember,
   roleForPermissions,
@@ -345,7 +345,7 @@ const acceptOrganization = async (
   }
   // A named invite to an existing member is still consumed (by the caller's acceptRecipient), so its
   // address leaves recipients.pending and stops reserving a seat; only a link join reports the 409.
-  // The member keeps their current role: an invite never changes it, only an org owner does.
+  // The member keeps their current role: an invite never changes it.
   if (isMemberOf(organization, user.id)) {
     if (isLink) throw new ConflictError('You are already a member of this organization');
     if (organization.users.some(member => member.userId === user.id)) {
@@ -367,7 +367,7 @@ const acceptOrganization = async (
       !minter ||
       !isOrgMember(minter, organization) ||
       !isOrgOwnerOrCurrentAdmin(minter, organization) ||
-      (roleForPermissions(permissions) !== 'viewer' && !isOrgOwnerOrPlatformAdmin(minter, organization))
+      (roleForPermissions(permissions) !== 'viewer' && !hasOrgPermission(minter, organization, 'manageRoles'))
     ) {
       throw new ForbiddenError('The inviter can no longer grant access to this organization');
     }

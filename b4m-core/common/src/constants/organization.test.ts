@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   canAdministerOrganization,
   canAssignOrgRole,
+  canStepDownOrgRole,
   canManageMemberCreditBudgets,
   canRevokeOrgMember,
   isOrgOwnerOrCurrentAdmin,
@@ -155,6 +156,22 @@ describe('canRevokeOrgMember', () => {
     );
   });
 
+  it('leaves a co-owner for the owner or a full platform admin to remove', () => {
+    const withCoOwners = {
+      ...org,
+      coOwnerUserIds: ['co-id', 'co-2'],
+      users: [...org.users, { userId: 'co-id' }, { userId: 'co-2' }],
+    };
+    expect(canRevokeOrgMember({ id: 'owner-id' }, withCoOwners, 'co-2')).toBe(true);
+    expect(canRevokeOrgMember({ id: 'root', isAdmin: true }, withCoOwners, 'co-2')).toBe(true);
+    expect(canRevokeOrgMember({ id: 'co-id' }, withCoOwners, 'co-2')).toBe(false);
+    expect(canRevokeOrgMember({ id: 'mgr-id' }, withCoOwners, 'co-2')).toBe(false);
+    expect(canRevokeOrgMember({ id: 'support-id', adminPermissions: ['orgs:manage'] }, withCoOwners, 'co-2')).toBe(
+      false
+    );
+    expect(canRevokeOrgMember({ id: 'co-id' }, withCoOwners, 'mgr-id')).toBe(true);
+  });
+
   it('lets a manager revoke a pending invitee, who has no users[] row yet', () => {
     expect(canRevokeOrgMember({ id: 'mgr-id' }, org, 'invitee-id')).toBe(true);
   });
@@ -163,11 +180,20 @@ describe('canRevokeOrgMember', () => {
 describe('canAssignOrgRole', () => {
   const roles = {
     userId: 'owner',
+    coOwnerUserIds: ['co-owner', 'co-owner-2'],
     adminUserIds: ['manager', 'manager-2'],
     billingManagerUserIds: ['billing'],
-    users: [{ userId: 'manager' }, { userId: 'manager-2' }, { userId: 'billing' }, { userId: 'member' }],
+    users: [
+      { userId: 'co-owner' },
+      { userId: 'co-owner-2' },
+      { userId: 'manager' },
+      { userId: 'manager-2' },
+      { userId: 'billing' },
+      { userId: 'member' },
+    ],
   };
   const owner = { id: 'owner' };
+  const coOwner = { id: 'co-owner' };
   const manager = { id: 'manager' };
   const billing = { id: 'billing' };
   const member = { id: 'member' };
@@ -178,6 +204,17 @@ describe('canAssignOrgRole', () => {
     ['the owner', owner, 'manager-2', 'member', true],
     ['the owner', owner, 'billing', 'manager', true],
     ['a platform admin', platformAdmin, 'member', 'billingManager', true],
+    ['the owner', owner, 'member', 'coOwner', true],
+    ['the owner', owner, 'co-owner', 'member', true],
+    ['a platform admin', platformAdmin, 'co-owner', 'manager', true],
+    ['a co-owner', coOwner, 'member', 'coOwner', true],
+    ['a co-owner', coOwner, 'manager', 'coOwner', true],
+    ['a co-owner', coOwner, 'manager', 'member', true],
+    ['a co-owner', coOwner, 'billing', 'member', true],
+    ['a co-owner', coOwner, 'co-owner-2', 'member', false],
+    ['a co-owner', coOwner, 'co-owner-2', 'manager', false],
+    ['a manager', manager, 'member', 'coOwner', false],
+    ['a manager', manager, 'co-owner', 'member', false],
     ['a manager', manager, 'member', 'manager', true],
     ['a manager', manager, 'member', 'billingManager', false],
     ['a manager', manager, 'manager-2', 'member', false],
@@ -204,6 +241,28 @@ describe('canAssignOrgRole', () => {
 
   it('refuses a manager whose own roster row is gone', () => {
     expect(canAssignOrgRole(manager, { ...roles, users: [{ userId: 'member' }] }, 'member', 'manager')).toBe(false);
+  });
+});
+
+describe('canStepDownOrgRole', () => {
+  const org = {
+    userId: 'owner',
+    coOwnerUserIds: ['co-owner'],
+    adminUserIds: ['manager', 'stale'],
+    billingManagerUserIds: ['billing'],
+    users: [{ userId: 'co-owner' }, { userId: 'manager' }, { userId: 'billing' }, { userId: 'member' }],
+  };
+
+  it.each([
+    ['owner', false],
+    ['co-owner', true],
+    ['manager', true],
+    ['billing', true],
+    ['member', false],
+    ['stale', false],
+    ['outsider', false],
+  ])('%s -> %s', (userId, expected) => {
+    expect(canStepDownOrgRole(org, userId)).toBe(expected);
   });
 });
 

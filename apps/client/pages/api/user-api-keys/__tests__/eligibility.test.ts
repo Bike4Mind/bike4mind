@@ -84,7 +84,7 @@ describe('GET /api/user-api-keys/eligibility', () => {
     });
     const result = await callEligibility({ status: 'trusted' });
     expect(result).toMatchObject({ canCreate: false, refusedOrgIds: ['org-free'] });
-    expect(findIdsAdministeredBy).toHaveBeenCalledWith('u1');
+    expect(findIdsAdministeredBy).toHaveBeenCalledWith('u1', 'manageKeys');
     expect(isApiKeyAccessAllowed).toHaveBeenCalledWith(
       { id: 'u1' },
       { billingOwnerType: CreditHolderType.Organization, organizationId: 'org-free' },

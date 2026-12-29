@@ -607,6 +607,7 @@ export const infraHolders = {
         afterSubjectDeleted: true,
       },
       { path: 'users.userId', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'coOwnerUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'adminUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'billingManagerUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'publisherUserIds', matchBy: 'userId', action: 'pullFromArray' },
