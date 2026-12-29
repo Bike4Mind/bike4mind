@@ -46,6 +46,21 @@ describe('BillingEventRepository', () => {
     expect(row).toMatchObject({ ownerType: null, ownerId: null, subscriptionId: null, amount: null });
   });
 
+  it('finds the users whose payment drew an early fraud warning', async () => {
+    const type = 'radar.early_fraud_warning.created';
+    await billingEventRepository.record(event({ stripeEventId: 'evt_a', type, ownerId: 'warned' }));
+    await billingEventRepository.record(event({ stripeEventId: 'evt_b', type, ownerId: 'unasked' }));
+    await billingEventRepository.record(
+      event({ stripeEventId: 'evt_c', type, ownerType: 'organization', ownerId: 'org' })
+    );
+    await billingEventRepository.record(
+      event({ stripeEventId: 'evt_d', type: 'charge.refunded', ownerId: 'refunded' })
+    );
+
+    const found = await billingEventRepository.findUsersWithFraudWarning(['warned', 'org', 'refunded']);
+    expect(found).toEqual(new Set(['warned']));
+  });
+
   it('lists one subscription newest first and pages on (occurredAt, id)', async () => {
     const at = (day: number) => new Date(Date.UTC(2026, 9, day));
     await billingEventRepository.record(event({ stripeEventId: 'evt_a', occurredAt: at(1) }));

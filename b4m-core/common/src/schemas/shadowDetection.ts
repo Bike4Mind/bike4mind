@@ -300,6 +300,11 @@ export type ShadowDetectionNonApiUsage = z.infer<typeof shadowDetectionNonApiUsa
 export const shadowDetectionAccountPaidSchema = z.object({
   userId: z.string(),
   hasPaid: z.boolean(),
+  /**
+   * Whether a payment of a paying account was flagged: Radar risk elevated or higher, or an early fraud
+   * warning. Null when the account has not paid or this could not be read, so unknown never reads as clean.
+   */
+  paymentFlagged: z.boolean().nullable().default(null),
 });
 export type ShadowDetectionAccountPaid = z.infer<typeof shadowDetectionAccountPaidSchema>;
 

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SHADOW_DETECTION_LIST_LIMIT, type DetectionCaseBrief } from '@bike4mind/common';
+import {
+  SHADOW_DETECTION_LIST_LIMIT,
+  type DetectionCaseBrief,
+  type ShadowDetectionAccountPaid,
+} from '@bike4mind/common';
 import type { UnreviewedCaseBriefs } from '@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs';
 
 const m = vi.hoisted(() => ({
@@ -7,6 +11,7 @@ const m = vi.hoisted(() => ({
   listUnreviewedSince: vi.fn<() => Promise<UnreviewedCaseBriefs['cases'][number]['item'][]>>(async () => []),
   creditsChargedInWindows: vi.fn(async () => ({})),
   findSuspended: vi.fn(async () => new Set<string>()),
+  findDetectionAccountPaid: vi.fn<() => Promise<ShadowDetectionAccountPaid[]>>(async () => []),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -22,6 +27,9 @@ vi.mock('@bike4mind/database', () => ({
 vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs', async importOriginal => ({
   ...(await importOriginal<object>()),
   loadUnreviewedCaseBriefs: m.loadUnreviewedCaseBriefs,
+}));
+vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/detectionAccountPaid', () => ({
+  findDetectionAccountPaid: m.findDetectionAccountPaid,
 }));
 vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/loadCaseBriefs', () => ({ loadCaseBriefs: vi.fn() }));
 vi.mock('@bike4mind/utils', () => ({
@@ -96,7 +104,9 @@ function deps(overrides: Partial<ClearCaseDigestDeps> = {}) {
     loadBriefs: vi.fn(async () => briefs('likely_abuse', 'needs_review')),
     countStillActive: vi.fn(async () => 0),
     loadSpendingNow: vi.fn(async () => ({ accounts: 0, credits: 0, truncated: false })),
-    postMessage: vi.fn(async () => true),
+    loadAccountPaid: vi.fn(async () => []),
+    loadSpendingSince: vi.fn(async () => []),
+    postMessage: vi.fn(async (_webhookUrl: string, _text: string) => true),
     appUrl: 'https://app.example.test',
     now: () => NOW,
     ...overrides,
@@ -179,6 +189,25 @@ describe('runDetectionClearCaseDigest', () => {
 
     await expect(runDetectionClearCaseDigest(d)).rejects.toThrow('db down');
     expect(d.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('lists a paid fast-key case last, and reads payment and spending for the listed cases only', async () => {
+    const loaded = briefs('likely_abuse', 'likely_abuse', 'needs_review');
+    const [paid, unpaid] = loaded.cases;
+    Object.assign(paid.item, { detector: 'fastKeyFarming', userIds: ['payer'] });
+    Object.assign(unpaid.item, { detector: 'fastKeyFarming', userIds: ['free'] });
+    const d = deps({
+      loadBriefs: vi.fn(async () => loaded),
+      loadAccountPaid: vi.fn(async () => [{ userId: 'payer', hasPaid: true, paymentFlagged: false }]),
+      loadSpendingSince: vi.fn(async () => [{ detectionId: paid.item.id, userId: 'payer' }]),
+    });
+
+    await runDetectionClearCaseDigest(d);
+
+    expect(d.loadAccountPaid).toHaveBeenCalledExactlyOnceWith([paid, unpaid]);
+    expect(d.loadSpendingSince).toHaveBeenCalledExactlyOnceWith([paid, unpaid], NOW);
+    const lines = d.postMessage.mock.calls[0][1].split('\n').filter(line => line.startsWith('- '));
+    expect(lines.map(line => line.endsWith(', has paid'))).toEqual([false, true]);
   });
 
   it('throws when Slack does not take the post, so the run reaches the DLQ', async () => {
@@ -290,6 +319,12 @@ describe('handler', () => {
 });
 
 describe('liveDeps', () => {
+  it('lowers nothing when the payments cannot be read', async () => {
+    m.findDetectionAccountPaid.mockRejectedValueOnce(new Error('timeout'));
+
+    await expect(liveDeps(NOW).loadAccountPaid(briefs('likely_abuse').cases)).resolves.toEqual([]);
+  });
+
   it('looks for larger cases, so a detection inside one is not listed as needing review', async () => {
     m.loadUnreviewedCaseBriefs.mockResolvedValueOnce(briefs());
 

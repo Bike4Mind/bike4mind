@@ -103,6 +103,19 @@ export class BillingEventRepository extends BaseRepository<IBillingEventDocument
     return result.upsertedCount > 0;
   }
 
+  /** Which of `userIds` had a payment that drew a Stripe early fraud warning. */
+  async findUsersWithFraudWarning(userIds: readonly string[]): Promise<Set<string>> {
+    if (userIds.length === 0) return new Set();
+    const found = await this.billingEventModel
+      .distinct('ownerId', {
+        ownerType: 'user',
+        ownerId: { $in: [...userIds] },
+        type: 'radar.early_fraud_warning.created',
+      })
+      .maxTimeMS(2000);
+    return new Set(found.map(String));
+  }
+
   /**
    * One subscription's events, plus its owner's events that name no subscription (refunds, disputes) when
    * `ownerLevelTypes` is given. Newest first on (occurredAt, _id), strictly after `cursor`.

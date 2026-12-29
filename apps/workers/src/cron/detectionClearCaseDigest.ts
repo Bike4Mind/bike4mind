@@ -10,7 +10,7 @@
  * Schedule: daily (infra/cron.ts detectionClearCaseDigest); the window ends at the scheduled time, so
  * consecutive runs tile. APP_URL builds the links.
  */
-import { SHADOW_DETECTION_LIST_LIMIT, toAbsoluteUrl } from '@bike4mind/common';
+import { SHADOW_DETECTION_LIST_LIMIT, toAbsoluteUrl, type ShadowDetectionAccountPaid } from '@bike4mind/common';
 import {
   adminSettingsRepository,
   connectDB,
@@ -22,10 +22,15 @@ import {
   buildClearCaseDigest,
   type ClearCaseDigestInput,
 } from '@bike4mind/server-utils/security/detectionCaseBrief/clearCaseDigest';
-import { spendingNowSince } from '@bike4mind/server-utils/security/detectionCaseBrief/spendingSinceDetection';
+import { findDetectionAccountPaid } from '@bike4mind/server-utils/security/detectionCaseBrief/detectionAccountPaid';
+import {
+  spendingNowSince,
+  spendingSinceDetection,
+} from '@bike4mind/server-utils/security/detectionCaseBrief/spendingSinceDetection';
 import {
   isCaseToReview,
   loadUnreviewedCaseBriefs,
+  type UnreviewedCase,
   type UnreviewedCaseBriefs,
 } from '@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs';
 import { Config } from '@bike4mind/server-utils/utils/config';
@@ -48,6 +53,13 @@ export type ClearCaseDigestDeps = {
   loadBriefs: (since: Date, until: Date) => Promise<UnreviewedCaseBriefs>;
   countStillActive: () => Promise<number>;
   loadSpendingNow: (since: Date, until: Date) => Promise<ClearCaseDigestInput['spendingNow']>;
+  /** Whether each account on these cases paid; empty when it could not be read. */
+  loadAccountPaid: (cases: readonly UnreviewedCase[]) => Promise<ShadowDetectionAccountPaid[]>;
+  /** The accounts charged since each of these detections, suspended ones included. */
+  loadSpendingSince: (
+    cases: readonly UnreviewedCase[],
+    until: Date
+  ) => Promise<{ detectionId: string; userId: string }[]>;
   postMessage: (webhookUrl: string, text: string) => Promise<boolean>;
   appUrl: string | null;
   now: () => Date;
@@ -63,10 +75,21 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
   if (evidenceReadFailed) throw new Error('Detection briefs were built without all of their evidence');
   const stillActive = await deps.countStillActive();
   const spendingNow = await deps.loadSpendingNow(since, until);
+  const toReview = cases.filter(isCaseToReview);
+  const [accountPaid, spendingSince] = await Promise.all([
+    deps.loadAccountPaid(toReview),
+    deps.loadSpendingSince(toReview, until),
+  ]);
   const { appUrl } = deps;
   const text = buildClearCaseDigest({
     cases,
     accounts,
+    accountPaid: new Map(accountPaid.map(entry => [entry.userId, entry])),
+    spendingDetectionIds: new Set(
+      spendingSince.flatMap(({ detectionId, userId }) =>
+        accounts.get(userId)?.status === 'suspended' ? [] : [detectionId]
+      )
+    ),
     truncated,
     largerCasesReadFailed,
     windowHours: DIGEST_WINDOW_HOURS,
@@ -80,7 +103,7 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
   return {
     status: 'posted',
     scanned: cases.length,
-    clear: cases.filter(isCaseToReview).length,
+    clear: toReview.length,
     stillActive,
     spendingNow: spendingNow.accounts,
   };
@@ -125,6 +148,24 @@ export const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
     );
     return { ...spending, truncated: listed.length > SHADOW_DETECTION_LIST_LIMIT };
   },
+  loadAccountPaid: cases => {
+    const warn = (error: unknown) =>
+      logger.warn('[detectionClearCaseDigest] account payments unreadable; paid accounts are not ranked lower', {
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
+    return findDetectionAccountPaid(
+      cases.flatMap(({ item }) => item.userIds),
+      warn
+    ).catch((error: unknown) => {
+      warn(error);
+      return [];
+    });
+  },
+  loadSpendingSince: (cases, until) =>
+    spendingSinceDetection(
+      cases.map(({ item }) => item),
+      windows => usageEventRepository.creditsChargedInWindows(windows, until)
+    ),
   postMessage: postMessageToSlack,
   appUrl: process.env.APP_URL?.trim() || null,
   now: () => scheduledAt,

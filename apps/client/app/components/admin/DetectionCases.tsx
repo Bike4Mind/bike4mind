@@ -2,6 +2,7 @@ import React, { useRef, type MouseEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Box, Button, Typography } from '@mui/joy';
 import type {
+  AccountPaidByUserId,
   DetectionCase,
   DetectionCaseAccountLink,
   DetectionCaseBrief,
@@ -29,7 +30,7 @@ export const OPENED_CASE: CaseView = { allAccounts: false, allOtherAccounts: fal
 export type CaseAccountFacts = {
   accounts: ReadonlyMap<string, ShadowDetectionAccount>;
   caseAccounts: ReadonlyMap<string, DetectionCaseAccountRow>;
-  paid: ReadonlyMap<string, boolean>;
+  paid: AccountPaidByUserId;
 };
 
 const UNKNOWN = 'Unknown';
@@ -209,7 +210,7 @@ const AccountList: React.FC<{
         </Box>
         {shown.map(link => {
           const credits = creditsLeftOf(link.userId, facts);
-          const paid = facts.paid.get(link.userId);
+          const paid = facts.paid.get(link.userId)?.hasPaid;
           return (
             <Box
               key={link.userId}

@@ -1,7 +1,10 @@
 import {
   adminShadowDetectionsPath,
   confirmedStillActiveText,
+  detectionUrgency,
+  isPaidFastKeyDetection,
   isPartOfLargerCase,
+  type AccountPaidByUserId,
   type DetectionCaseAccount,
   type DetectionCaseConclusion,
 } from '@bike4mind/common';
@@ -9,8 +12,8 @@ import { isCaseToReview, type UnreviewedCase } from './unreviewedCaseBriefs';
 
 /**
  * The daily Slack digest of clear detection cases (apps/workers/src/cron/detectionClearCaseDigest.ts):
- * one line per ungraded likely_abuse case (isCaseToReview) with its brief headline, its masked emails and a link to the
- * Detections page, then counts only for the accounts still active in confirmed cases, for the accounts on
+ * one line per ungraded likely_abuse case (isCaseToReview), in the page's "Most urgent" order
+ * (detectionUrgency), with its brief headline, its masked emails and a link to the Detections page, then counts only for the accounts still active in confirmed cases, for the accounts on
  * unreviewed detections still being charged credits, and for the rest, which includes detections that are
  * only part of a larger case.
  * The only per-account field it carries is the masked email; a headline may name an email domain, which
@@ -23,6 +26,10 @@ const MAX_EMAILS_PER_LINE = 3;
 export type ClearCaseDigestInput = {
   cases: readonly UnreviewedCase[];
   accounts: ReadonlyMap<string, DetectionCaseAccount>;
+  /** Whether each account paid; one that is missing could not be read and never lowers a case. */
+  accountPaid: AccountPaidByUserId;
+  /** Detections with an unsuspended account charged for its own usage since. */
+  spendingDetectionIds: ReadonlySet<string>;
   /** True when the window held more ungraded detections than were read. */
   truncated: boolean;
   /** True when larger cases could not be read, so a detection counted as needing review may be part of one. */
@@ -53,10 +60,22 @@ function maskedEmailsOf(entry: UnreviewedCase, accounts: ClearCaseDigestInput['a
   return more > 0 ? ` (${shown} +${more})` : ` (${shown})`;
 }
 
+/** Most urgent first; equals keep the order they were listed in, newest first. */
+function byUrgency(cases: readonly UnreviewedCase[], input: ClearCaseDigestInput): UnreviewedCase[] {
+  const urgency = ({ item, brief }: UnreviewedCase) =>
+    detectionUrgency(item, {
+      conclusion: brief.conclusion,
+      spending: input.spendingDetectionIds.has(item.id),
+      paid: input.accountPaid,
+    });
+  return [...cases].sort((left, right) => urgency(left) - urgency(right));
+}
+
 function caseLine(entry: UnreviewedCase, input: ClearCaseDigestInput): string {
   const url = input.toAppUrl(adminShadowDetectionsPath(entry.item.detector));
   const label = url ? `<${url}|${entry.item.detector}>` : entry.item.detector;
-  return `- ${label}: ${escapeSlack(entry.brief.headline)}${maskedEmailsOf(entry, input.accounts)}`;
+  const hasPaid = isPaidFastKeyDetection(entry.item, input.accountPaid) ? ', has paid' : '';
+  return `- ${label}: ${escapeSlack(entry.brief.headline)}${maskedEmailsOf(entry, input.accounts)}${hasPaid}`;
 }
 
 const OTHER_CONCLUSION_TEXT: Record<Exclude<DetectionCaseConclusion, 'likely_abuse'>, string> = {
@@ -83,7 +102,7 @@ function restSummary({ cases, largerCasesReadFailed }: ClearCaseDigestInput): st
  * account and no unsuspended account on an unreviewed detection was charged since detection.
  */
 export function buildClearCaseDigest(input: ClearCaseDigestInput): string | null {
-  const clear = input.cases.filter(isCaseToReview);
+  const clear = byUrgency(input.cases.filter(isCaseToReview), input);
   if (clear.length === 0 && input.stillActiveCount === 0 && input.spendingNow.accounts === 0) return null;
 
   const pageUrl = input.toAppUrl(adminShadowDetectionsPath());
