@@ -2,7 +2,7 @@
 title: Features Overview
 description: Overview of Bike4Mind's features and capabilities
 sidebar_position: 1
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-30
 tags: [overview, features, getting-started]
 ---
 
@@ -13,17 +13,21 @@ Bike4Mind is an AI-powered knowledge management platform that combines language 
 ## AI & Language Models
 
 ### Multi-Model Support
+
 - **Text Models**: GPT, Claude, Gemini, Grok, DeepSeek, Kimi and Llama models. See [AI Models](./ai-models.md).
 - **Image Models**: for example GPT Image, FLUX, Gemini image (Nano Banana) and Grok Imagine models
 - **Local models**: Ollama
 
 ### Chat Controls
+
 - **Streaming Responses**: Responses stream into the chat as they are generated
 - **Temperature Control**: Range 0 to 2, for models that accept a temperature
 - **Research Mode**: Compare responses from up to 4 different AI models or configurations simultaneously (enable it under **Beta Features**, see [Profile & Settings](./profile-settings.md))
 
 ### AI Tools & Functions
+
 Some of the tools you can turn on:
+
 - **Web Search**: Search the web for current information
 - **Image Generation**: Create images from text descriptions
 - **Mermaid Chart**: Generate flowcharts and diagrams
@@ -49,7 +53,7 @@ Some of the tools you can turn on:
 
 ## Organizations & Teams
 
-- **Roles**: Owner, Manager, Billing manager and Member
+- **Roles**: Owner, Co-owner, Manager, Billing manager and Member
 - **Shared Credits**: Spend can be billed to the team's credit pool
 - **Usage by Member**: The team usage dashboard shows spend by member
 

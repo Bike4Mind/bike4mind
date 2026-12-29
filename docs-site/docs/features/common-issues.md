@@ -2,7 +2,7 @@
 title: Common Issues & Solutions
 description: Troubleshooting guide for common problems with Bike4Mind - login, credits, AI models, organization permissions, and Slack integration.
 sidebar_position: 90
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-30
 tags: [troubleshooting, faq, help, common-issues]
 ---
 
@@ -92,9 +92,10 @@ Admins control which models are available under **Admin > AI > Models**, where a
 <details>
 <summary>I can't access a feature that others on my team can use</summary>
 
-Team administration depends on your role in the organization. The roles are Owner, Manager, Billing manager and Member:
+Team administration depends on your role in the organization. The roles are Owner, Co-owner, Manager, Billing manager and Member:
 
 - **Owner** - All team administration, including billing, integrations and API keys.
+- **Co-owner** - Everything the owner can do, except transferring or deleting the team and changing another co-owner.
 - **Manager** - Invite and remove members, view usage, manage policies and API keys, manage team content and view the audit trail.
 - **Billing manager** - Manage billing and view usage.
 - **Member** - No team administration permissions.
@@ -106,7 +107,7 @@ Ask your organization's owner or a manager to review your role on the **Teams** 
 <details>
 <summary>I'm trying to invite a user but getting an error</summary>
 
-Within a team, only the Owner and Manager roles can invite and remove members. Check your role on the **Teams** page.
+Within a team, only the Owner, Co-owner and Manager roles can invite and remove members. Check your role on the **Teams** page.
 
 </details>
 

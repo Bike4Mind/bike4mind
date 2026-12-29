@@ -255,7 +255,7 @@ Yes. Subscribe to each organization separately in the Webhook Subscriptions sect
 
 **Q: Who can see the webhook secret?**
 
-Only the organization owner (the billing owner) and platform admins can manage the webhook. The secret is encrypted at rest and shown in full only when created or rotated.
+Only the organization owner, co-owners and platform admins can manage the webhook. The secret is encrypted at rest and shown in full only when created or rotated.
 
 **Q: Why don't I get notified when I open my own PR?**
 
