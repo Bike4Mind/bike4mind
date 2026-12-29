@@ -1115,12 +1115,14 @@ describe('ShadowDetectionsTab', () => {
       expect(screen.getByText('Every detection has a verdict, but 1 confirmed account is still active.')).toBeTruthy();
     });
 
-    it('can be refreshed', () => {
+    it('can be refreshed, along with the check for accounts still active', () => {
+      m.refetchStillActive.mockClear();
       const query = queryResult(list({ data: [], summary: [] }));
       m.useShadowDetections.mockReturnValue(query);
       renderTab();
       fireEvent.click(screen.getByTestId('shadow-detection-refresh-btn'));
       expect(query.refetch).toHaveBeenCalledTimes(1);
+      expect(m.refetchStillActive).toHaveBeenCalledTimes(1);
     });
 
     it.each([

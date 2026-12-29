@@ -2390,9 +2390,12 @@ export const ShadowDetectionsTab: React.FC = () => {
                       <Button
                         variant="plain"
                         color="neutral"
-                        loading={detections.isFetching}
+                        loading={detections.isFetching || stillActiveRead.isFetching}
                         data-testid="shadow-detection-refresh-btn"
-                        onClick={() => void detections.refetch()}
+                        onClick={() => {
+                          void detections.refetch();
+                          void stillActiveRead.refetch();
+                        }}
                       >
                         Refresh
                       </Button>
