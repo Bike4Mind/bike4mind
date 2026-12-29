@@ -517,8 +517,13 @@ export interface FinalizeBundleInput {
   credential?: PublicationCredential;
 }
 
+export interface FinalizeBundleResult extends PublishResult {
+  /** False when an existing page was overwritten. Not part of any API response. */
+  firstPublish: boolean;
+}
+
 /** Promotes a draft to its canonical key, upserts the PublishedArtifact record, and returns the page identity. */
-export async function finalizeBundle(input: FinalizeBundleInput): Promise<PublishResult> {
+export async function finalizeBundle(input: FinalizeBundleInput): Promise<FinalizeBundleResult> {
   const { user, logger, draftId, resolveFileSource, credential } = input;
   if (!UUID_V4.test(draftId)) {
     throw new BadRequestError('Invalid draftId format', { errorCode: PUBLISH_BUNDLE_ERROR_CODES.invalidDraftId });
@@ -1013,5 +1018,6 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     slug: manifest.slug,
     visibility: manifest.visibility,
     publishedAt: now.toISOString(),
+    firstPublish: !previous,
   };
 }

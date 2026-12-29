@@ -19,6 +19,7 @@ const mockDenyPendingPermission = vi.fn();
 const mockRememberDecision = vi.fn();
 const mockFindActiveBySessionId = vi.fn();
 const mockUpdateConnectionId = vi.fn();
+const mockFindConnection = vi.fn();
 
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
@@ -43,6 +44,7 @@ vi.mock('@bike4mind/database', () => ({
   sessionToolApprovalRepository: {
     rememberDecision: (...args: unknown[]) => mockRememberDecision(...args),
   },
+  Connection: { findOne: (filter: unknown) => ({ lean: async () => mockFindConnection(filter) }) },
 }));
 // The shared abort util imports the repository from its model subpath; hand it the mock above.
 vi.mock('@bike4mind/database/models/billing/AgentExecutionModel', async () => ({
@@ -775,6 +777,57 @@ describe('start command credential threading', () => {
 
     const input = vi.mocked(startAgentExecution).mock.calls[0][0];
     expect(input.apiKeyInfo).toBeUndefined();
+  });
+});
+
+describe('start command client', () => {
+  const start = async () => {
+    const invoke = func as unknown as (...arguments_: unknown[]) => Promise<unknown>;
+    await invoke(
+      {
+        requestContext: { connectionId: 'conn-1', domainName: 'example.com', stage: 'dev' },
+        body: JSON.stringify({
+          accessToken: 'jwt',
+          action: 'agent_execute',
+          command: 'start',
+          sessionId: 's1',
+          questId: 'q1',
+          query: 'go',
+          model: 'm',
+        }),
+      },
+      {},
+      noopLogger
+    );
+    return vi.mocked(startAgentExecution).mock.calls[0][0];
+  };
+
+  beforeEach(() => {
+    vi.mocked(startAgentExecution)
+      .mockReset()
+      .mockResolvedValue({ ok: true } as never);
+    vi.mocked(verifyApiKey).mockRejectedValue(new Error('not a key'));
+    vi.mocked(verifyJwtToken).mockResolvedValue({ id: 'user-1' } as never);
+    mockFindConnection.mockReset();
+  });
+
+  it.each(['web', 'desktop'])('passes the %s client the connection registered', async handoffPlatform => {
+    mockFindConnection.mockResolvedValue({ handoffPlatform });
+    expect((await start()).client).toBe(handoffPlatform);
+    expect(mockFindConnection).toHaveBeenCalledWith({ connectionId: 'conn-1' });
+  });
+
+  it.each([
+    ['has a source but no registered client', { source: 'cli' }],
+    ['is missing', null],
+  ])('leaves the client unknown when the connection %s', async (_name, connection) => {
+    mockFindConnection.mockResolvedValue(connection);
+    expect((await start()).client).toBeUndefined();
+  });
+
+  it('still starts the run when the connection cannot be read', async () => {
+    mockFindConnection.mockRejectedValue(new Error('db down'));
+    expect((await start()).client).toBeUndefined();
   });
 });
 

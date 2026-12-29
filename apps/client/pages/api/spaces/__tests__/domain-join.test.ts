@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const recordUse = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: recordUse }));
 import { createMocks } from 'node-mocks-http';
 import { NotFoundError } from '@bike4mind/common';
 
@@ -112,5 +115,24 @@ describe('Space domain join routes', () => {
     expect(res.getHeader('Cache-Control')).toBe('private, no-store');
     mocks.findUser.mockResolvedValue(null);
     expect((await call('suggestions', 'get'))._getJSONData()).toEqual({ suggestions: [] });
+  });
+});
+
+describe('Space domain join - feature use', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.findUser.mockResolvedValue({ id: 'u1', email: 'a@acme.com', emailVerified: true });
+  });
+
+  it('records space_joined once the person joined', async () => {
+    mocks.joinViaDomain.mockResolvedValue(undefined);
+    await call('join', 'post');
+    expect(recordUse).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'space_joined');
+  });
+
+  it('records nothing when the join is refused', async () => {
+    mocks.joinViaDomain.mockRejectedValue(new NotFoundError('Space not found'));
+    await expect(call('join', 'post')).rejects.toBeInstanceOf(NotFoundError);
+    expect(recordUse).not.toHaveBeenCalled();
   });
 });

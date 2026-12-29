@@ -106,6 +106,8 @@ describe('processExecution in-flight step wiring', () => {
   });
 
   it('drains the persister in a finally, so every return path waits for pending writes', () => {
-    expect(processExecution).toMatch(/\} finally \{\n\s+await inflightSteps\.drain\(\);\n\s+\}\n\}\n*$/);
+    expect(processExecution).toMatch(
+      /\} finally \{\n\s+await inflightSteps\.drain\(\);\n\s+await runFeatures\?\.flush\(\);\n\s+\}\n\}\n*$/
+    );
   });
 });

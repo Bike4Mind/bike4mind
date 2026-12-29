@@ -71,6 +71,7 @@ vi.mock('@bike4mind/services/imageJobs', async orig => ({
   createImageJobs: (...a: unknown[]) => createImageJobs(...a),
 }));
 
+import { generationJobRepository } from '@bike4mind/database/models/ai/GenerationJobModel';
 import handler from '../image-jobs/index';
 
 const GROUP_ID = 'g'.repeat(24);
@@ -148,6 +149,21 @@ describe('POST /api/v1/image-jobs', () => {
       },
       expect.anything()
     );
+  });
+
+  it('stores the client of the request on the jobs it creates', async () => {
+    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    createImageJobs.mockResolvedValue(okResult());
+    const createJob = vi.spyOn(generationJobRepository, 'createJob').mockResolvedValue(imageJob());
+    try {
+      const { req, res } = post(base);
+      await handler(req, res);
+      const { repository } = createImageJobs.mock.calls[0][1] as { repository: typeof generationJobRepository };
+      await repository.createJob(imageJob());
+      expect(createJob).toHaveBeenCalledExactlyOnceWith({ ...imageJob(), client: 'api' });
+    } finally {
+      createJob.mockRestore();
+    }
   });
 
   it('maps snake_case body fields onto the camelCase domain request and passes an explicit count', async () => {

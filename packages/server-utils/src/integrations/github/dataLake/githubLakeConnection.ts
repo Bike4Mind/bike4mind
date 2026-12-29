@@ -191,7 +191,7 @@ export async function resolveConnectableLake(
     );
   }
   await assertLakeConnectorFree(lake.id, { includeClaim: true });
-  return { lakeId: lake.id, owner, curated };
+  return { lakeId: lake.id, owner, curated, pendingGitHub: lake.pendingConnector === 'github' };
 }
 
 /**
@@ -428,10 +428,12 @@ export async function completeGitHubLakeConnection(params: {
   logger: Pick<Logger, 'warn'>;
   /** Runs once the caller is authorized on the lake, before any GitHub call or write (plan gate). */
   assertAllowed: (owner: Awaited<ReturnType<typeof resolveConnectableLake>>['owner']) => Promise<void>;
+  /** Called once the binding exists, only for a lake created by the connector-first flow. */
+  onPendingLakeBound?: () => void;
 }): Promise<IOrgGitHubLakeConnectionDocument> {
   const { config, user, installationId, repositoryId, logger } = params;
   const nonceHash = requireGitHubLakeFlowNonce(params.nonceHash);
-  const { lakeId, owner } = await resolveConnectableLake(user, params.dataLakeId);
+  const { lakeId, owner, pendingGitHub } = await resolveConnectableLake(user, params.dataLakeId);
   await params.assertAllowed(owner);
   const userToken = await readGitHubLakeUserToken(nonceHash, user, lakeId);
 
@@ -475,6 +477,7 @@ export async function completeGitHubLakeConnection(params: {
     }
     throw error;
   }
+  if (pendingGitHub) params.onPendingLakeBound?.();
 
   // The binding stands without it: a stale intent only feeds the finish-connect banner, which also
   // hides once a connection exists, and a lake left on the placeholder name can be renamed by hand.

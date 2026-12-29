@@ -28,6 +28,9 @@ import {
 import { canCreateMissions } from '@bike4mind/server-utils/deepAgent/missionAccess';
 import { MongoDeepAgentStore } from '@bike4mind/server-utils/deepAgent/store';
 import { runMissionFirstWake } from '@bike4mind/server-utils/deepAgent/firstWake';
+import { createTurnFeatureReporter } from '@bike4mind/server-utils/analytics/featureOperations';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 
 /**
  * /api/agents/[id]/missions - Missions of an existing B4M Agent.
@@ -142,18 +145,25 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
 
       // First wake inline so the mission is born alive (cron is the steady
       // state). Shared with the chat `create_mission` tool via runMissionFirstWake.
+      const startedBy = { userId, ...requestOrigin(req) };
+      const toolFeatures = createTurnFeatureReporter(startedBy, logger);
       const outcome = await runMissionFirstWake(missionId, {
         logger,
         modelId: input.modelId,
         enableTools: input.enableTools,
         userId,
-      }).catch(async (error: unknown) => {
-        // The charter exists but the mission never went live (e.g. 422 credits or a refusal).
-        await discardEnrolledMission(missionId).catch((cleanupError: unknown) =>
-          logger.error('create_mission: failed to discard mission after first-wake failure', cleanupError as Error)
-        );
-        throw error;
-      });
+        onFeatureUsed: toolFeatures.onFeatureUsed,
+        startedBy,
+      })
+        .catch(async (error: unknown) => {
+          // The charter exists but the mission never went live (e.g. 422 credits or a refusal).
+          await discardEnrolledMission(missionId).catch((cleanupError: unknown) =>
+            logger.error('create_mission: failed to discard mission after first-wake failure', cleanupError as Error)
+          );
+          throw error;
+        })
+        .finally(toolFeatures.flush);
+      await recordRequestFeatureUsed(req, 'deep_agent_run');
 
       return res.json({
         missionId,

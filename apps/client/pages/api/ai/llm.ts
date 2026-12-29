@@ -38,6 +38,7 @@ import { sessionWillInjectAuthoredPrompt } from '@bike4mind/server-utils/utils/s
 import { dispatchQuest } from '@server/utils/dispatchQuest';
 import { loadBaseIdentitySystemPromptMessages } from '@bike4mind/server-utils/utils/systemPrompts/loader';
 import { requestTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { readVisitId } from '@server/analytics/visitSession';
 import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { Request } from 'express';
@@ -216,6 +217,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
       fileInputsAllowed,
       // The visit the question was asked in, so the turn's first_value names it. A key turn names none.
       visitId: turnAuth.authOrigin === 'session' ? readVisitId(req.headers.cookie) : undefined,
+      ...requestOrigin(req),
     });
 
     if (!quest) throw new NotFoundError('Failed to create quest');

@@ -20,6 +20,8 @@ import { createImageJobs, type CreateImageJobsResult } from '@bike4mind/services
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
+import { generationJobRepository } from '@bike4mind/database/models/ai/GenerationJobModel';
+import { requestOrigin, withJobOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { getCreateImageJobsDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import { limitInputFilesForKey } from '@bike4mind/server-utils/files/generateKeyInputs';
 import { listOwnGenerationJobs } from '@server/generations/listOwnGenerationJobs';
@@ -94,7 +96,11 @@ const createRouter = nextRouteForContract(createImageJobContract, {
     ? paidRun.billingOrganizationId
     : await resolveMediaBillingOrgId(req, req.validated.organization_id);
   const deps = getCreateImageJobsDeps();
-  const imageDeps = { ...deps, loadInputFile: limitInputFilesForKey(req, deps.loadInputFile) };
+  const imageDeps = {
+    ...deps,
+    repository: withJobOrigin(generationJobRepository, requestOrigin(req)),
+    loadInputFile: limitInputFilesForKey(req, deps.loadInputFile),
+  };
   const result = await createImageJobs(
     {
       user: { id: req.user.id, organizationId, adminRoleWithheld: adminRoleWithheldFor(req.apiKeyInfo) },

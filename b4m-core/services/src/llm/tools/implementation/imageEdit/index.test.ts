@@ -549,6 +549,7 @@ describe('imageEditTool - billing follows delivery', () => {
     mockBflEditSpy.mockResolvedValue({ type: 'success', dataUrl: PNG_DATA_URL });
     const context = createFakeContext();
     context.onFinish = vi.fn();
+    context.onFeatureUsed = vi.fn();
 
     const { toolFn } = imageEditTool.implementation(context, {
       model: ImageModels.FLUX_PRO_1_1,
@@ -556,6 +557,7 @@ describe('imageEditTool - billing follows delivery', () => {
 
     await toolFn({ image: PNG_DATA_URL, mask: PNG_DATA_URL, prompt: 'make it warmer' });
 
+    expect(vi.mocked(context.onFeatureUsed!).mock.calls).toEqual([['image_edit']]);
     expect(context.onFinish).toHaveBeenCalledWith('edit_image', {
       model: ImageModels.FLUX_PRO_FILL,
       n: IMAGES_PER_EDIT_REQUEST,
@@ -571,6 +573,7 @@ describe('imageEditTool - billing follows delivery', () => {
   ])('never reaches onFinish when the provider %s', async (_label, arrange) => {
     arrange();
     const context = createFakeContext();
+    context.onFeatureUsed = vi.fn();
     context.onStart = vi.fn();
     context.onFinish = vi.fn();
 
@@ -583,6 +586,7 @@ describe('imageEditTool - billing follows delivery', () => {
     );
     expect(context.onStart).toHaveBeenCalledTimes(1);
     expect(context.onFinish).not.toHaveBeenCalled();
+    expect(context.onFeatureUsed).not.toHaveBeenCalled();
   });
 });
 

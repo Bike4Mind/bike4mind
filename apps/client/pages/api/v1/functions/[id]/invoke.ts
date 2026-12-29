@@ -4,7 +4,7 @@
  * The key's `functions:invoke` scope is the approval: the owner's own key always runs their live function, and a
  * recipient's key runs a function shared with them once they have reviewed it.
  */
-import { invokeFunctionContract } from '@bike4mind/common';
+import { invokeFunctionContract, resolveClientSurface } from '@bike4mind/common';
 import { dispatchFunctionCall } from '@bike4mind/server-utils/callableFunctions/dispatch';
 import { queueFunctionCall } from '@bike4mind/server-utils/callableFunctions/asyncCalls';
 import { resolveCallableFunctionTimeLimitMs } from '@bike4mind/server-utils/callableFunctions/timeLimit';
@@ -46,7 +46,12 @@ const handler = nextRouteForContract(invokeFunctionContract, {
     if (process.env.B4M_SELF_HOST === 'true') {
       return res.status(503).json({ error: FUNCTION_ASYNC_UNAVAILABLE_MESSAGE });
     }
+    const { surface } = resolveClientSurface(req.headers as Record<string, string | undefined>, {
+      delegatedCredential: !!req.apiKeyInfo || !!req.user.oauthGrant,
+    });
     const queued = await queueFunctionCall(request, {
+      client: surface,
+      impersonated: !!req.user.impersonatedBy,
       send: job => sendToQueue(getSourceQueueUrl('callableFunctionCallQueue'), { ...job }),
     });
     const answer = invokeAnswer(queued);
@@ -57,6 +62,7 @@ const handler = nextRouteForContract(invokeFunctionContract, {
   const call = await dispatchFunctionCall(request, {
     timeoutMs: limitMs,
     deadline: startedAt + FUNCTION_INVOKE_BUDGET_MS,
+    usage: { request: req },
   });
   const answer = invokeAnswer(call);
   if (answer.status === 504) answer.body.error = syncTimeoutError(limitMs);

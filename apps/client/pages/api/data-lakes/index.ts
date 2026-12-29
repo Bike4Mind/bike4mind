@@ -1,4 +1,5 @@
 import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { baseApi } from '@server/middlewares/baseApi';
 import {
   DATA_LAKE_READ_SCOPES,
@@ -175,6 +176,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     // Personal and org creates keep the best-effort owner-grant seed.
     const dataLake = params.ownerKind === 'platform' ? await withTransaction(create) : await create();
 
+    await recordRequestFeatureUsed(req, 'data_lake_created');
     return respond(res, dataLakeResponseSchema, dataLake, 201);
   });
 

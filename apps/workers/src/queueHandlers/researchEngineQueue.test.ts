@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   questRepositoryMock: {} as Record<string, unknown>,
   deepResearchIntoQuest: vi.fn(),
   resolveFollowedLakeIds: vi.fn(),
+  recordFeatureUsed: vi.fn(),
   userRepository: { findById: vi.fn(), incrementCurrentStorage: vi.fn() },
   fabFileRepository: { commitContentRewrite: vi.fn(), findChargeState: vi.fn() },
 }));
@@ -76,6 +77,7 @@ vi.mock('@bike4mind/auth/apiKeyService', async importOriginal => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getFilesStorage: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/researchTasks', () => ({ researchTaskJobs: {} }));
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordFeatureUsed: h.recordFeatureUsed }));
 vi.mock('@bike4mind/server-utils/services/operationsModelService', () => ({
   OperationsModelService: { getOperationsTextModel: h.getOperationsTextModel },
 }));
@@ -91,8 +93,8 @@ const logger = {
   updateMetadata: vi.fn(),
 };
 
-const makeEvent = (action: string) =>
-  ({ Records: [{ body: JSON.stringify({ action, payload: { id: 'rt1', userId: 'u1' } }) }] }) as never;
+const makeEvent = (action: string, extra: Record<string, unknown> = {}) =>
+  ({ Records: [{ body: JSON.stringify({ action, payload: { id: 'rt1', userId: 'u1', ...extra } }) }] }) as never;
 
 describe('researchEngineQueue process - failure reset', () => {
   beforeEach(() => {
@@ -128,6 +130,7 @@ describe('researchEngineQueue process - failure reset', () => {
 describe('researchEngineQueue metering', () => {
   const runLlm = async (_a: unknown, _b: unknown, deps: { llm: { complete: (...a: unknown[]) => unknown } }) => {
     await deps.llm.complete('m', [{ role: 'user', content: 'q' }], {}, async () => {});
+    return { completedDeepResearch: false };
   };
 
   beforeEach(() => {
@@ -257,6 +260,59 @@ const researchEvent = (payload: Record<string, unknown>, receiveCount = '1') =>
     ],
   }) as never;
 const job = { questId: 'q1', sessionId: 's1', userId: 'u1', topic: 'Solar panel recycling' };
+
+describe('deep research feature use', () => {
+  const runProcess = (extra?: Record<string, unknown>) =>
+    dispatch(makeEvent('process', extra), {} as never, logger as never);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.userFindById.mockResolvedValue({ id: 'u1' });
+    h.taskFindById.mockResolvedValue({ id: 'rt1', status: ResearchTaskStatus.PROCESSING });
+    h.getOperationsTextModel.mockResolvedValue({ modelId: 'ops', llm: { complete: h.complete }, modelInfo: {} });
+    h.process.mockReset().mockResolvedValue({ completedDeepResearch: true });
+    h.deepResearchIntoQuest.mockReset().mockResolvedValue(true);
+  });
+
+  it('counts a completed task a person started, under the client it was started from', async () => {
+    await runProcess({ startedBy: { client: 'desktop' } });
+    expect(h.recordFeatureUsed).toHaveBeenCalledExactlyOnceWith(
+      { feature: 'deep_research', userId: 'u1', client: 'desktop' },
+      logger
+    );
+  });
+
+  it('does not count a scheduled run', async () => {
+    await runProcess();
+    expect(h.process).toHaveBeenCalledTimes(1);
+    expect(h.recordFeatureUsed).not.toHaveBeenCalled();
+  });
+
+  it('does not count a run that completed no deep research', async () => {
+    h.process.mockResolvedValue({ completedDeepResearch: false });
+    await runProcess({ startedBy: { client: 'web' } });
+    expect(h.recordFeatureUsed).not.toHaveBeenCalled();
+  });
+
+  it('does not count a failed run', async () => {
+    h.process.mockRejectedValue(new Error('boom'));
+    await runProcess({ startedBy: { client: 'web' } });
+    expect(h.recordFeatureUsed).not.toHaveBeenCalled();
+  });
+
+  it('counts research reported into a quest only when it finished', async () => {
+    await dispatch(researchEvent({ ...job, client: 'web' }), {} as never, logger as never);
+    expect(h.recordFeatureUsed).toHaveBeenCalledExactlyOnceWith(
+      { feature: 'deep_research', userId: 'u1', client: 'web' },
+      logger
+    );
+
+    h.recordFeatureUsed.mockClear();
+    h.deepResearchIntoQuest.mockResolvedValue(false);
+    await dispatch(researchEvent(job), {} as never, logger as never);
+    expect(h.recordFeatureUsed).not.toHaveBeenCalled();
+  });
+});
 
 describe('deepResearchIntoQuest action', () => {
   const refusal = () =>

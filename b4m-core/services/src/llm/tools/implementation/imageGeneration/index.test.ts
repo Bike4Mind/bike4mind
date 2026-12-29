@@ -265,10 +265,13 @@ describe('image_generation effective-arg precedence (tool call vs client imageCo
     const context = createFakeContext();
     const onFinish = vi.fn().mockResolvedValue(undefined);
     context.onFinish = onFinish;
+    context.onFeatureUsed = vi.fn();
 
     const { toolFn } = imageGenerationTool.implementation(context, { model: ImageModels.GPT_IMAGE_2 });
 
     await toolFn({ prompt: 'a red bike', n: 1, quality: 'high', size: '1024x1536' });
+
+    expect(vi.mocked(context.onFeatureUsed).mock.calls).toEqual([['image_generation']]);
 
     expect(onFinish).toHaveBeenCalledWith('image_generation', {
       model: ImageModels.GPT_IMAGE_2,
@@ -288,10 +291,12 @@ describe('image_generation effective-arg precedence (tool call vs client imageCo
     const onFinish = vi.fn().mockResolvedValue(undefined);
     context.onStart = onStart;
     context.onFinish = onFinish;
+    context.onFeatureUsed = vi.fn();
 
     const { toolFn } = imageGenerationTool.implementation(context, { model: ImageModels.GPT_IMAGE_2 });
 
     await expect(toolFn({ prompt: 'a red bike' })).resolves.toBe('Error: Invalid API key');
+    expect(context.onFeatureUsed).not.toHaveBeenCalled();
     expect(onStart).toHaveBeenCalledTimes(1);
     expect(onFinish).not.toHaveBeenCalled();
   });

@@ -40,6 +40,7 @@ vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({
 vi.mock('@bike4mind/server-utils/musicGenerations/buildMusicToolConfig', () => ({ buildMusicToolConfig: vi.fn() }));
 vi.mock('@bike4mind/server-utils/videoGenerations/buildVideoToolConfig', () => ({ buildVideoToolConfig: vi.fn() }));
 vi.mock('@bike4mind/server-utils/generationJobs/audioJobWiring', () => ({ buildAudioToolJobs: vi.fn() }));
+vi.mock('@bike4mind/services/imageJobs', () => ({ createImageJobs: vi.fn() }));
 
 const { getAgentMusicToolConfigDeps } = await import('./agentExecutor.musicToolConfig');
 const { getAgentVideoToolConfigDeps } = await import('./agentExecutor.videoToolConfig');
@@ -137,6 +138,30 @@ describe('production generation deps factories', () => {
       'agentSpeechClipsPerRun',
       'agentSoundEffectsPerRun',
     ]);
+  });
+});
+
+describe('run origin on created jobs', () => {
+  it.each([
+    ['a known client', { client: 'desktop' }],
+    ['an impersonated session', { client: 'web', impersonated: true }],
+  ] as const)('hands %s to every job kind', async (_case, origin) => {
+    const wiring = await import('@bike4mind/server-utils/generationJobs/wiring');
+    const { buildAudioToolJobs } = await import('@bike4mind/server-utils/generationJobs/audioJobWiring');
+    const { createImageJobs } = await import('@bike4mind/services/imageJobs');
+    const createJob = vi.fn();
+    vi.mocked(wiring.getCreateImageJobsDeps).mockReturnValue({ repository: { createJob } } as never);
+
+    await getAgentVideoToolConfigDeps(logger, origin).buildBaseConfig('u-1');
+    await getAgentMusicToolConfigDeps(logger, origin).buildBaseConfig('u-1');
+    getAgentAudioToolJobsDeps(logger, origin).buildBaseJobs();
+    await getAgentImageToolConfigDeps(logger, origin).createJobs({} as never);
+
+    expect(wiring.getCreateVideoJobDeps).toHaveBeenCalledWith(origin);
+    expect(wiring.getCreateMusicJobDeps).toHaveBeenCalledWith(origin);
+    expect(buildAudioToolJobs).toHaveBeenCalledWith(undefined, origin);
+    await vi.mocked(createImageJobs).mock.calls[0][1].repository.createJob({ kind: 'image' } as never);
+    expect(createJob).toHaveBeenCalledWith({ kind: 'image', ...origin });
   });
 });
 

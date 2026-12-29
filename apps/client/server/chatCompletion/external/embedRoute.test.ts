@@ -157,6 +157,10 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
 
 const mockEmitProcessingFailed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('../processingFailedMetric', () => ({ emitProcessingFailed: mockEmitProcessingFailed }));
+const mockRecordCompletionUsed = vi.hoisted(() => vi.fn(async (_input: unknown, _logger: unknown) => undefined));
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
+  recordCompletionUsed: mockRecordCompletionUsed,
+}));
 const mockRecordUserLimitEvent = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@bike4mind/server-utils/billing/userLimitEvents', () => ({ recordUserLimitEvent: mockRecordUserLimitEvent }));
 
@@ -244,6 +248,41 @@ function post(body: unknown, headers: Record<string, string> = {}, signal?: Abor
 }
 
 const CHAT = { messages: [{ role: 'user', content: 'hi' }] };
+
+describe('POST /api/embed/chat - counted uses', () => {
+  it('counts a completed answer as an api use of the key owner', async () => {
+    await (await post(CHAT)).text();
+    expect(mockRecordCompletionUsed.mock.calls.map(([input]) => input)).toEqual([{ userId: 'user-1', client: 'api' }]);
+  });
+
+  it('counts nothing for a failed answer', async () => {
+    mockExecuteCompletion.mockRejectedValue(new Error('provider down'));
+    await (await post(CHAT)).text();
+    expect(mockRecordCompletionUsed).not.toHaveBeenCalled();
+  });
+
+  it('counts nothing when the visitor stops the answer, even if the completion then resolves', async () => {
+    let resolved = false;
+    mockExecuteCompletion.mockImplementation(
+      ({ abortSignal }: { abortSignal: AbortSignal }) =>
+        new Promise<void>(resolve =>
+          abortSignal.addEventListener('abort', () => {
+            resolved = true;
+            resolve();
+          })
+        )
+    );
+    const client = new AbortController();
+    const res = await post(CHAT, {}, client.signal);
+    await res.body?.getReader().read();
+    client.abort();
+
+    await vi.waitFor(() => expect(resolved).toBe(true));
+    // The route's continuation after the completion runs before the next macrotask.
+    await new Promise(resolve => setImmediate(resolve));
+    expect(mockRecordCompletionUsed).not.toHaveBeenCalled();
+  });
+});
 
 describe('POST /api/embed/chat', () => {
   it('streams a persona-hydrated completion and bills the org, statelessly', async () => {

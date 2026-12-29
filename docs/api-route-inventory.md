@@ -584,6 +584,7 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/analytics/aggregate` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 0 |
+| `/api/analytics/desktop-download` | POST | optional | - | - | no | - | 1: `utils/desktopDownloadBeacon.ts` |
 | `/api/analytics/log-event` | POST | jwt+key | - | - | no | - | 1: `hooks/data/analytics.ts` |
 | `/api/analytics/page` | POST | handler | - | - | no | - | 1: `utils/pageBeacon.ts` |
 | `/api/analytics/quest-page` | POST | jwt | - | - | no | - | 1: `hooks/useQuestPageVisits.ts` |

@@ -191,6 +191,10 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
   Config: { MONGODB_URI: 'mongodb://x/%STAGE%', STAGE: 'test' },
 }));
 
+const mockRecordCompletionUsed = vi.hoisted(() => vi.fn(async (_input: unknown, _logger: unknown) => undefined));
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
+  recordCompletionUsed: mockRecordCompletionUsed,
+}));
 const mockEmitProcessingFailed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('../processingFailedMetric', () => ({ emitProcessingFailed: mockEmitProcessingFailed }));
 
@@ -2062,4 +2066,74 @@ describe('actual route to SDK and CLI accounting failure retry boundary', () => 
     expect(callback).not.toHaveBeenCalled();
     expect(cliLogs.warn.mock.calls.filter(([message]) => String(message).includes('retrying in'))).toHaveLength(3);
   }, 25000);
+});
+
+describe('POST /api/ai/v1/completions - counted uses', () => {
+  const runId = '3f0c1f5e-6c1b-4c58-9d55-0b8f6f1f2a10';
+  const counted = () => mockRecordCompletionUsed.mock.calls.map(([input]) => input);
+  const complete = async (client: string | undefined, body: Record<string, unknown> = {}) => {
+    const res = await postAs(
+      { 'x-api-key': 'b4m_live_test', ...(client ? { 'user-agent': client } : {}) },
+      { ...COMPLETION, ...body }
+    );
+    expect(res.status).toBe(200);
+    await res.text();
+    await vi.waitFor(() => expect(logCompletionAnalytics).toHaveBeenCalled());
+  };
+
+  it.each([
+    ['b4m-cli/99.0.0', 'cli'],
+    ['b4m-desktop/99.0.0', 'desktop'],
+    [undefined, 'api'],
+  ])('counts a completed answer from %s once, as %s', async (header, client) => {
+    await complete(header);
+    expect(counted()).toEqual([{ userId: 'user-1', client }]);
+  });
+
+  it.each([
+    ['b4m-cli/99.0.0', { role: 'worker' }, 0],
+    ['b4m-cli/99.0.0', { role: 'root', purpose: 'title' }, 0],
+    ['b4m-cli/99.0.0', { role: 'root', purpose: 'turn' }, 1],
+    [undefined, { role: 'worker' }, 1],
+  ])('for client %s and run %j counts %i', async (header, run, times) => {
+    mockFindCompletionRun.mockResolvedValueOnce({
+      runId,
+      userId: 'user-1',
+      ownerType: 'User',
+      ownerId: 'user-1',
+      createdAt: new Date(),
+    });
+    await complete(header, { run: { runId, ...run } });
+    expect(counted()).toHaveLength(times);
+  });
+
+  it('does not count a failed completion', async () => {
+    mockExecuteCompletion.mockImplementation(async (params: ExecuteParams) => {
+      await params.onReady?.();
+      throw new Error('provider down');
+    });
+    await complete(undefined);
+    expect(counted()).toEqual([]);
+  });
+
+  it('does not count an answer the client stopped by disconnecting', async () => {
+    let finish: () => void = () => {};
+    const running = new Promise<void>(resolve => (finish = resolve));
+    mockExecuteCompletion.mockImplementation(async (params: ExecuteParams) => {
+      await params.onReady?.();
+      await running;
+    });
+    const controller = new AbortController();
+    await fetch(COMPLETIONS_URL(), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': 'b4m_live_test' },
+      body: JSON.stringify(COMPLETION),
+      signal: controller.signal,
+    });
+    controller.abort();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    finish();
+    await vi.waitFor(() => expect(logCompletionAnalytics).toHaveBeenCalled());
+    expect(counted()).toEqual([]);
+  });
 });

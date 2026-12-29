@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const recordUse = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: recordUse }));
 import type { Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { ConflictError, ForbiddenError, NotFoundError } from '@bike4mind/common';
@@ -825,5 +828,32 @@ describe('hearth route scope declarations', () => {
       expect(router._config?.requiredScopes).toBeDefined();
       expect(router._config?.requiredScopes?.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('POST /api/hearth/events - feature use', () => {
+  const post = (body: Record<string, unknown> = {}) =>
+    eventsRouter._routes.post(makeReq({ channelId: 'ch-1', human: { text: 'hi' }, ...body }), makeRes());
+
+  it('records hearth_message for a message from a person', async () => {
+    await post();
+    expect(recordUse).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'hearth_message');
+  });
+
+  it('records nothing for an automated post', async () => {
+    ensureActorMock.mockResolvedValueOnce({ _id: { toString: () => 'a-2' }, displayName: 'hook', kind: 'agent' });
+    await post({ actor: { displayName: 'hook' } });
+    expect(recordUse).not.toHaveBeenCalled();
+  });
+
+  it('records nothing for an event that is not a message', async () => {
+    await post({ kind: 'presence' });
+    expect(recordUse).not.toHaveBeenCalled();
+  });
+
+  it('records nothing when the append fails', async () => {
+    hearthLogAppendMock.mockRejectedValueOnce(new Error('boom'));
+    await expect(post()).rejects.toThrow('boom');
+    expect(recordUse).not.toHaveBeenCalled();
   });
 });

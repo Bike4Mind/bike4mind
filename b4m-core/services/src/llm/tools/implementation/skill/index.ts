@@ -5,6 +5,7 @@ import {
   intersectAllowedTools,
 } from '@bike4mind/common';
 import { ToolDefinition } from '../../base/types';
+import { reportFeatureUsed } from '../../../reportFeatureUsed';
 
 interface SkillToolParams {
   name?: string;
@@ -68,6 +69,7 @@ export const skillTool: ToolDefinition = {
 
       const argArray = typeof params.args === 'string' ? parseSkillArguments(params.args) : [];
       const expandedBody = substituteArguments(skill.body, argArray);
+      reportFeatureUsed(context, 'skill_used');
 
       // Owner-authored skills are trusted prompt content. Anything else
       // (shared / org / system) is authored by someone other than the invoker,

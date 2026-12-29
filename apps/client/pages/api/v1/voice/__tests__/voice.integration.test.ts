@@ -539,7 +539,7 @@ describe('POST /api/v1/voice/sessions', () => {
     await run();
     expect(res._getStatusCode()).toBe(200);
     expect(mocks.signVoiceSessionToken).toHaveBeenCalledWith(
-      expect.objectContaining({ authOrigin: 'apiKey', apiKeyId: 'k1' }),
+      expect.objectContaining({ authOrigin: 'apiKey', apiKeyId: 'k1', client: 'api' }),
       expect.any(Number)
     );
   });
@@ -552,7 +552,12 @@ describe('POST /api/v1/voice/sessions', () => {
     await run();
     expect(res._getStatusCode()).toBe(200);
     expect(mocks.validate).not.toHaveBeenCalled();
-    const claims = mocks.signVoiceSessionToken.mock.calls[0][0] as { authOrigin?: string; apiKeyId?: string };
+    const claims = mocks.signVoiceSessionToken.mock.calls[0][0] as {
+      authOrigin?: string;
+      apiKeyId?: string;
+      client?: string;
+    };
+    expect(claims.client).toBe('web');
     expect(claims.authOrigin).toBe('session');
     expect(claims.apiKeyId).toBeUndefined();
   });

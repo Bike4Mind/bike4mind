@@ -29,17 +29,18 @@ type ResearchState = { findings: unknown[]; completed: boolean } & Record<string
  * Deep research run outside a chat turn, reported into an existing running quest.
  * The quest must keep moving: the stuck-quest sweep settles a running quest whose updatedAt
  * is older than QUEST_TIMEOUT_THRESHOLD_MS (server-utils questTimeoutRecovery).
+ * Resolves true only when this call settled the quest with a finished report.
  */
 export async function deepResearchIntoQuest(
   params: { questId: string; topic: string },
   adapters: DeepResearchIntoQuestAdapters
-): Promise<void> {
+): Promise<boolean> {
   const { questId, topic } = params;
   const { quests, logger } = adapters;
   const quest = await quests.findById(questId);
   if (!quest || quest.status !== 'running') {
     logger.info('deepResearchIntoQuest: quest not running, skipping', { questId, status: quest?.status });
-    return;
+    return false;
   }
 
   const controller = new AbortController();
@@ -69,8 +70,8 @@ export async function deepResearchIntoQuest(
   };
 
   const settle = async (patch: { status: 'done'; type?: 'error'; reply: string; replies: string[] }) => {
-    if (settledElsewhere) return;
-    await quests.settleIfUnfinished(questId, patch);
+    if (settledElsewhere) return false;
+    return quests.settleIfUnfinished(questId, patch);
   };
 
   const settleFailed = (reply = DEEP_RESEARCH_FAILED_REPLY) =>
@@ -98,7 +99,7 @@ export async function deepResearchIntoQuest(
     if (!result.success || controller.signal.aborted) {
       logger.warn('deepResearchIntoQuest: research failed', { questId, error: result.error });
       await settleFailed();
-      return;
+      return false;
     }
 
     let report = '';
@@ -113,17 +114,18 @@ export async function deepResearchIntoQuest(
     if (!report.trim()) {
       logger.warn('deepResearchIntoQuest: empty report', { questId });
       await settleFailed();
-      return;
+      return false;
     }
     if (lastState) {
       await writeProgress({ ...lastState, completed: true }, true).catch(err =>
         logger.warn('deepResearchIntoQuest: final progress write failed', err)
       );
     }
-    await settle({ status: 'done', reply: report, replies: [report] });
+    return await settle({ status: 'done', reply: report, replies: [report] });
   } catch (err) {
     logger.error('deepResearchIntoQuest: failed', { questId, err });
     await settleFailed(isTerminalCreditRefusal(err) && err instanceof Error ? err.message : undefined);
+    return false;
   } finally {
     clearInterval(heartbeat);
     clearTimeout(deadline);

@@ -6,6 +6,8 @@
  * Same harness shape as pages/api/v1/files/__tests__/scopes.integration.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
 import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 
@@ -372,6 +374,7 @@ describe('/api/v1/artifacts publish, republish and unpublish scope enforcement (
       expect(mockPublish).not.toHaveBeenCalled();
       expect(mockRepublish).not.toHaveBeenCalled();
       expect(mockUnpublish).not.toHaveBeenCalled();
+      expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
     }
   );
 
@@ -389,6 +392,8 @@ describe('/api/v1/artifacts publish, republish and unpublish scope enforcement (
     expect(mockPublish).toHaveBeenCalledTimes(1);
     expect(mockRepublish).toHaveBeenCalledTimes(1);
     expect(mockUnpublish).toHaveBeenCalledTimes(1);
+    // Once, for the publish: republish and unpublish are not counted.
+    expect(recordRequestFeatureUsed).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'artifact_published');
   });
 
   it('passes the API key to publish and republish as a publication credential', async () => {

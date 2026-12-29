@@ -137,6 +137,7 @@ describe('/api/studio/compositions/[id]/actions', () => {
       userId: USER.id,
       runId: RUN,
       organizationId: ORG,
+      origin: { client: 'web' },
       needs: { image: false, video: true, music: false, audio: false },
     });
     const [[tool, context, config]] = mocks.implementation.mock.calls;

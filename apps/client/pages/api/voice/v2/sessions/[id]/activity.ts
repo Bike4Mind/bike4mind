@@ -5,6 +5,7 @@
  */
 import { sessionRepository } from '@bike4mind/database';
 import { ApiKeyScope } from '@bike4mind/common';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { baseApi } from '@server/middlewares/baseApi';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
@@ -53,7 +54,8 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_GENERATE] }).post<
   // sent) still counts against the open hold; a token that fails to verify counts for nothing.
   const holdStartedAt = holdFromToken(req.body?.sessionToken, session.id, req.user!.id);
   if (holdStartedAt !== undefined) {
-    await sessionRepository.recordVoiceActivity(session.id, new Date(), holdStartedAt);
+    const callIsOpen = await sessionRepository.recordVoiceActivity(session.id, new Date(), holdStartedAt);
+    if (callIsOpen) await recordRequestFeatureUsed(req, 'voice');
   }
 
   // The first beat of a realtime call says how long each step of connecting took in the browser.

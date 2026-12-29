@@ -51,6 +51,37 @@ describe('voice session token apiKeyBillingOwnerType claim', () => {
   });
 });
 
+describe('voice session token usage origin', () => {
+  const verifyRaw = (extra: Record<string, unknown>) =>
+    verifyVoiceSessionToken(
+      jwt.sign({ ...claims, authOrigin: 'session', ...extra }, 'test-secret', {
+        audience: 'voice-v2-llm-proxy',
+        expiresIn: 60,
+      })
+    );
+
+  it('round-trips the client and impersonation of the minting request', () => {
+    const token = signVoiceSessionToken(
+      { ...claims, authOrigin: 'session', client: 'desktop', impersonated: true },
+      60
+    );
+    expect(verifyVoiceSessionToken(token)).toMatchObject({ client: 'desktop', impersonated: true });
+  });
+
+  it('verifies a token without the claims, leaving the client unknown', () => {
+    const ctx = verifyRaw({});
+    expect(ctx).toMatchObject({ userId: 'u1', authOrigin: 'session' });
+    expect(ctx.client).toBeUndefined();
+    expect(ctx.impersonated).toBeUndefined();
+  });
+
+  it('reads an unrecognized client as unknown without rejecting the token', () => {
+    const ctx = verifyRaw({ client: 'toaster' });
+    expect(ctx.userId).toBe('u1');
+    expect(ctx.client).toBeUndefined();
+  });
+});
+
 describe('voice session token trusted file-input admission', () => {
   it.each([false, true])('preserves signed admission %s through verification', allowed => {
     const token = signVoiceSessionToken(

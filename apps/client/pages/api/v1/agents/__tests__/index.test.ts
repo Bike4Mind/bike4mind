@@ -6,6 +6,8 @@
  * enforcement through the real auth chain lives in scopes.integration.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
 import { createMocks } from 'node-mocks-http';
 import { AgentResourceSchema, ListAgentsResponseSchema, TRIGGER_WORD_ERROR_MESSAGE } from '@bike4mind/common';
 
@@ -246,6 +248,7 @@ describe('POST /api/v1/agents', () => {
     const error = await errorOf({ method: 'POST', body: { name: 'Researcher', preferred_model: 'gpt-9-nope' } });
 
     expect(error.statusCode ?? 500).toBe(expected);
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
@@ -263,6 +266,7 @@ describe('POST /api/v1/agents', () => {
     const res = await call({ method: 'POST', body });
 
     expect(res._getStatusCode()).toBe(201);
+    expect(recordRequestFeatureUsed).toHaveBeenCalledWith(expect.anything(), 'agent_created');
     const created = res._getJSONData();
     expect(AgentResourceSchema.safeParse(created).success).toBe(true);
     expect(Object.keys(created).sort()).toEqual(PUBLIC_KEYS);

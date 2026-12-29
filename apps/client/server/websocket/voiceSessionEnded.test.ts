@@ -161,7 +161,13 @@ vi.mock('@bike4mind/database/models/billing/UsageEventModel', async importOrigin
   ...(await importOriginal<Record<string, unknown>>()),
   usageEventRepository: (await import('@bike4mind/database')).usageEventRepository,
 }));
-const { recordVoiceCall } = vi.hoisted(() => ({ recordVoiceCall: vi.fn() }));
+const { recordVoiceCall, recordFeatureUsed, readVoiceCallOrigin } = vi.hoisted(() => ({
+  recordVoiceCall: vi.fn(),
+  recordFeatureUsed: vi.fn(),
+  readVoiceCallOrigin: vi.fn(),
+}));
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordFeatureUsed }));
+vi.mock('@bike4mind/server-utils/voice/voiceCallOrigin', () => ({ readVoiceCallOrigin }));
 vi.mock('@bike4mind/database/models/billing/VoiceCallModel', () => ({
   voiceCallRepository: { recordEnded: recordVoiceCall },
 }));
@@ -227,6 +233,8 @@ describe('voiceSessionEnded realtime billing', () => {
     keySpend.findSpendState.mockReset().mockResolvedValue(null);
     keySpend.incrementSpend.mockReset().mockResolvedValue(undefined);
     recordVoiceCall.mockReset().mockResolvedValue(undefined);
+    recordFeatureUsed.mockReset().mockResolvedValue(undefined);
+    readVoiceCallOrigin.mockReset().mockResolvedValue({});
   });
 
   it('records the call as finished only when it closes, from its first response, with everything it paid', async () => {
@@ -252,6 +260,40 @@ describe('voiceSessionEnded realtime billing', () => {
     const { endedAt } = recordVoiceCall.mock.calls[0][0] as { endedAt: Date };
     expect(endedAt.getTime()).toBeGreaterThanOrEqual(startedAt.getTime() + 60_000);
     expect(endedAt.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('counts a call with a billed response as voice use, under the client that started it', async () => {
+    readVoiceCallOrigin.mockResolvedValue({ client: 'desktop' });
+    await send(30, 'resp-1');
+
+    expect(readVoiceCallOrigin).toHaveBeenCalledWith('s1', logger);
+    expect(recordFeatureUsed).toHaveBeenCalledExactlyOnceWith(
+      { feature: 'voice', userId: 'u1', client: 'desktop' },
+      logger
+    );
+  });
+
+  it('counts a call as voice use when its only frame is a close that carries usage', async () => {
+    await send(30);
+    expect(recordFeatureUsed).toHaveBeenCalledExactlyOnceWith({ feature: 'voice', userId: 'u1' }, logger);
+  });
+
+  it('counts voice use when credits are not enforced and nothing was reserved', async () => {
+    state.enforceCredits = false;
+    state.session.voiceReservedCredits = null;
+    await send(30, 'resp-1');
+    expect(recordFeatureUsed).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not count a call that never connected', async () => {
+    await send(0);
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
+  });
+
+  it('does not count a call started from an impersonated session', async () => {
+    readVoiceCallOrigin.mockResolvedValue({ client: 'web', impersonated: true });
+    await send(30, 'resp-1');
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
   });
 
   it('records no finished call for a hold closed without a conversation, though it pays its floor', async () => {

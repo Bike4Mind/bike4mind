@@ -1922,6 +1922,67 @@ describe('search_knowledge_base access-event audit', () => {
     );
   });
 
+  it('reports a data lake query only when a semantic result came from a lake', async () => {
+    getDynamicDataLakeAccessMock.mockResolvedValue({
+      dataLakeTags: ['datalake:x'],
+      dataLakeTagPrefixes: [],
+      scopedTagPrefixes: [],
+      lakes: [{ id: 'lake-x', datalakeTag: 'datalake:x' }],
+    });
+    const onFeatureUsed = vi.fn();
+    const search = async (resultTags: string[][]) => {
+      semanticDataLakeSearchMock.mockResolvedValue({
+        results: resultTags.map((fileTags, i) => ({
+          chunkId: `c${i}`,
+          fileId: `f${i}`,
+          fileName: 'Handbook.pdf',
+          fileTags,
+          chunkText: 'pto accrues monthly',
+          score: 0.81,
+        })),
+        totalChunksSearched: 9,
+        filesInScope: 3,
+        chunksScored: 9,
+        embeddingModel: ADA,
+        embeddingMismatch: emptyEmbeddingMismatchReport(),
+        alternateModelsEmbedded: [],
+        scan: {
+          truncated: false,
+          fileBudgetHit: false,
+          chunkBudgetHit: false,
+          filesMatching: 3,
+          filesScoped: 3,
+          filesScanned: 3,
+          chunksScanned: 9,
+          chunksSkippedDimensionMismatch: 0,
+          annFilesQueried: 0,
+          annHits: 0,
+          budgets: { maxFiles: 20000, maxChunks: 100000 },
+        },
+      });
+      await run(
+        makeContext({
+          onFeatureUsed,
+          retrievalFilter: undefined,
+          db: {
+            fabfiles: { search: vi.fn().mockResolvedValue({ data: [], total: 0 }), getAccessibleFiles: vi.fn() },
+            fabfilechunks: { findVectorsByFabFileIds: vi.fn() },
+            adminSettings: { getSettingsValue: vi.fn().mockResolvedValue(ADA) },
+            apiKeys: {},
+            usageEvents: { record: vi.fn() },
+          } as never,
+        })
+      );
+    };
+
+    await search([]);
+    await search([[]]);
+    expect(onFeatureUsed).not.toHaveBeenCalled();
+
+    await search([['datalake:x']]);
+    expect(onFeatureUsed.mock.calls).toEqual([['data_lake_queried']]);
+  });
+
   // semanticDataLakeSearch's `results` are chunk-level (one entry per ranked passage) - two
   // chunks from the same file must count as one file read, not two, in the audit's fileIds.
   it('dedupes fileIds when multiple ranked chunks come from the same file', async () => {

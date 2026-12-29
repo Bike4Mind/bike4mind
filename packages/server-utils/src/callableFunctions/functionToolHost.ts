@@ -13,6 +13,7 @@ import {
   type CustomMcpToolCallResult,
   type CustomMcpToolHost,
 } from '@bike4mind/services/llm';
+import type { RequestOrigin } from '../generationJobs/requestOrigin';
 import { customMcpToolHost } from '../mcpConnections/customMcpToolHost';
 import { resolveCallableFunctionsEnabled } from './access';
 import { composeToolHosts } from './composeToolHosts';
@@ -41,7 +42,7 @@ export const FUNCTION_MIN_WAIT_MS = 2_000;
 /** The host only runs a call synchronously; it never queues one. */
 export type FunctionToolDispatch = (
   request: DispatchFunctionCallRequest,
-  options?: Pick<CallableFunctionDispatchOptions, 'deadline' | 'minWaitMs'>
+  options?: Pick<CallableFunctionDispatchOptions, 'deadline' | 'minWaitMs' | 'usage'>
 ) => Promise<DispatchFunctionCallResult>;
 
 export interface FunctionToolHostDeps {
@@ -104,11 +105,12 @@ function toCallResult(call: DispatchFunctionCallResult): CustomMcpToolCallResult
  * Offers the functions the caller can call (`listCallerFunctions`: their own live ones, then those shared with them
  * and reviewed) under an internal namespace beside custom connectors. Gated by the callable functions setting alone,
  * whatever custom MCP's setting is; every call goes through the dispatcher, which checks the setting, access,
- * review, and status again.
+ * review, and status again. `origin` is who a successful run is credited to; omit it when no request is at hand.
  */
 export function createFunctionToolHost(
   surface: FunctionToolSurface,
-  deps: Partial<FunctionToolHostDeps> = {}
+  deps: Partial<FunctionToolHostDeps> = {},
+  origin?: RequestOrigin
 ): CustomMcpToolHost {
   const { dispatch = dispatchFunctionCall, recordRefusal = recordCallableFunctionRefusal } = deps;
   return {
@@ -155,11 +157,14 @@ export function createFunctionToolHost(
         }
         const request = { caller, functionId: fn.id, args, surface, approved };
         const call =
-          deadline === undefined
+          deadline === undefined && !origin
             ? await dispatch(request)
             : await dispatch(request, {
-                deadline: deadline - FUNCTION_ANSWER_RESERVE_MS,
-                minWaitMs: FUNCTION_MIN_WAIT_MS,
+                ...(deadline !== undefined && {
+                  deadline: deadline - FUNCTION_ANSWER_RESERVE_MS,
+                  minWaitMs: FUNCTION_MIN_WAIT_MS,
+                }),
+                ...(origin && { usage: origin }),
               });
         return { result: toCallResult(call) };
       } catch (error) {
@@ -173,9 +178,12 @@ export function createFunctionToolHost(
   };
 }
 
-/** What chat and agent runs inject as `customMcp`: functions first, then the person's connectors. */
-export const functionAndConnectorToolHost = (surface: FunctionToolSurface): CustomMcpToolHost =>
-  composeToolHosts(createFunctionToolHost(surface), customMcpToolHost);
+/**
+ * What chat and agent runs inject as `customMcp`: functions first, then the person's connectors. `origin` as in
+ * createFunctionToolHost.
+ */
+export const functionAndConnectorToolHost = (surface: FunctionToolSurface, origin?: RequestOrigin): CustomMcpToolHost =>
+  composeToolHosts(createFunctionToolHost(surface, {}, origin), customMcpToolHost);
 
 /** Whether the confirm route may still run this function's card: offered now, as listing would offer it. */
 export async function isFunctionToolStillOffered(userId: string, toolName: string): Promise<boolean> {

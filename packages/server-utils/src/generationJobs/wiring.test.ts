@@ -38,6 +38,10 @@ const { moderateImageOrThrow, usageEventRecord } = vi.hoisted(() => ({
 }));
 vi.mock('@bike4mind/services/llm/imageModerationGate', () => ({ moderateImageOrThrow }));
 
+const { recordFeatureUsed } = vi.hoisted(() => ({ recordFeatureUsed: vi.fn() }));
+vi.mock('../analytics/featureUsed', () => ({ recordFeatureUsed }));
+vi.mock('../analytics/featureOperations', () => ({ settleFeatureOperationFromJob: vi.fn() }));
+
 vi.mock('@bike4mind/services/generationJobs', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/services/generationJobs')>()),
   announceGroupCompletion: notifications.announceGroupCompletion,
@@ -117,7 +121,7 @@ vi.mock('@bike4mind/utils/settings', async importOriginal => ({
   getSettingsMap,
 }));
 
-import { adminSettingsRepository } from '@bike4mind/database';
+import { adminSettingsRepository, generationJobRepository } from '@bike4mind/database';
 import { ImageModerationBlockedError } from '@bike4mind/utils/imageModeration';
 import { createImageProviderRegistry } from '@bike4mind/utils/imageProviders';
 import { createMusicProviderRegistry } from '@bike4mind/utils/musicProviders';
@@ -128,6 +132,8 @@ import {
   buildProviders,
   checkStorageFor,
   enqueueGenerationJob,
+  getCreateMusicJobDeps,
+  getCreateVideoJobDeps,
   getGenerationJobEngine,
   getMusicJobDeps,
   getVideoJobDeps,
@@ -169,6 +175,82 @@ describe('group completion wiring', () => {
   });
 });
 
+describe('feature use of finished jobs', () => {
+  const finish = async (over: Record<string, unknown>) => {
+    getGenerationJobEngine();
+    if (!notifications.onTerminalHandled) throw new Error('onTerminalHandled was not wired');
+    await notifications.onTerminalHandled({ ...baseJob, state: 'succeeded', ...over } as IGenerationJobDocument);
+  };
+
+  beforeEach(() => {
+    recordFeatureUsed.mockReset().mockResolvedValue(undefined);
+    notifications.announceGroupCompletion.mockReset().mockResolvedValue('announced');
+  });
+
+  it.each([
+    ['video', 'video_generation'],
+    ['music', 'music_generation'],
+    ['sound_effect', 'sound_effects'],
+    ['speech', 'text_to_speech'],
+  ])('counts a succeeded %s job as %s under its stored client', async (kind, feature) => {
+    await finish({ kind, client: 'desktop' });
+    expect(recordFeatureUsed).toHaveBeenCalledExactlyOnceWith(
+      { feature, userId: 'user1', client: 'desktop' },
+      expect.anything()
+    );
+  });
+
+  it('leaves the client out when the job has none', async () => {
+    await finish({});
+    expect(recordFeatureUsed.mock.calls[0][0]).toStrictEqual({ feature: 'video_generation', userId: 'user1' });
+  });
+
+  it.each(['image', 'compose', 'render'])('does not count a %s job', async kind => {
+    await finish({ kind });
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
+  });
+
+  it.each([{ state: 'failed' }, { state: 'cancelled' }, { impersonated: true }, { notCounted: true }])(
+    'does not count a job with %o',
+    async over => {
+      await finish(over);
+      expect(recordFeatureUsed).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['nothing for a job created as not counted', { client: 'web', notCounted: true }, []],
+    [
+      'one event with its client for any other job',
+      { client: 'web' },
+      [{ feature: 'video_generation', userId: 'user1', client: 'web' }],
+    ],
+  ] as const)('sends %s once it succeeds', async (_case, origin, events) => {
+    const createJob = vi
+      .spyOn(generationJobRepository, 'createJob')
+      .mockImplementation(async input => input as IGenerationJobDocument);
+    try {
+      await finish({ ...(await getCreateVideoJobDeps(origin).repository.createJob(baseJob)), state: 'succeeded' });
+    } finally {
+      createJob.mockRestore();
+    }
+    expect(recordFeatureUsed.mock.calls.map(([event]) => event)).toEqual(events);
+  });
+
+  it.each([
+    ['video', getCreateVideoJobDeps],
+    ['music', getCreateMusicJobDeps],
+  ] as const)('stores the request origin on a created %s job', async (_kind, getDeps) => {
+    const createJob = vi.spyOn(generationJobRepository, 'createJob').mockResolvedValue(baseJob);
+    try {
+      await getDeps({ client: 'cli' }).repository.createJob(baseJob);
+      expect(createJob).toHaveBeenCalledExactlyOnceWith({ ...baseJob, client: 'cli' });
+    } finally {
+      createJob.mockRestore();
+    }
+  });
+});
+
 describe('generation job notification wiring', () => {
   beforeEach(() => {
     notifications.sendToClient.mockReset().mockResolvedValue(undefined);
@@ -180,6 +262,11 @@ describe('generation job notification wiring', () => {
     if (!notifications.notify) throw new Error('GenerationJobEngine notification callback was not wired');
     return notifications.notify(job);
   };
+
+  it('leaves the usage fields out of the job update', () => {
+    const marked = { ...baseJob, client: 'web', notCounted: true } as IGenerationJobDocument;
+    expect(toJobUpdate(marked)).toStrictEqual(toJobUpdate(baseJob));
+  });
 
   it('sends the job update and the original job to their respective channels', async () => {
     await expect(notify(baseJob)).resolves.toBeUndefined();

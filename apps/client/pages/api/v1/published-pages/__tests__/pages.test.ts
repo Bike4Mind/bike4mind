@@ -4,6 +4,8 @@
  * against the contract schemas, the camelCase service mapping and the 404-for-not-yours rule.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
 import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 
@@ -275,6 +277,21 @@ describe('published-pages routes', () => {
     expect((await createUpload())._getStatusCode()).toBe(422);
     mockFinalize.mockRejectedValueOnce(new HTTPError(403, 'Not yours', { errorCode: 'draft_not_owned' }));
     expect((await finalize())._getStatusCode()).toBe(404);
+  });
+
+  it('records a publish only when finalize succeeds', async () => {
+    mockFinalize.mockRejectedValueOnce(new HTTPError(409, 'Taken', { errorCode: 'slug_owned_by_other' }));
+    await finalize();
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
+
+    // An update keeps the original createdAt.
+    mockGetPage.mockResolvedValueOnce({ artifact: { ...PAGE_DOC, createdAt: new Date(0) }, isManager: true });
+    expect((await finalize())._getStatusCode()).toBe(200);
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
+
+    mockGetPage.mockResolvedValueOnce({ artifact: { ...PAGE_DOC, createdAt: PAGE_DOC.publishedAt }, isManager: true });
+    expect((await finalize())._getStatusCode()).toBe(200);
+    expect(recordRequestFeatureUsed).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'artifact_published');
   });
 
   it('maps keep, base_sha256_index and file_id entries to the service input', async () => {

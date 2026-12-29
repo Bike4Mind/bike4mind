@@ -575,3 +575,38 @@ describe('getArenaStats', () => {
     ]);
   });
 });
+
+describe('submitVote - new vote signal', () => {
+  it('fires once for a newly recorded vote', async () => {
+    const { service } = build();
+    const onNewVote = vi.fn();
+    await service.submitVote('u1', vote, onNewVote);
+    expect(onNewVote).toHaveBeenCalledOnce();
+  });
+
+  it('fires when a retry records a vote whose reward was already paid', async () => {
+    const { service, findOwedCredits } = build();
+    findOwedCredits.mockResolvedValue({ credits: 2, queued: false });
+    const onNewVote = vi.fn();
+    await service.submitVote('u1', vote, onNewVote);
+    expect(onNewVote).toHaveBeenCalledOnce();
+  });
+
+  it('stays quiet for a pair already voted, a held claim or a taken-over claim', async () => {
+    const onNewVote = vi.fn();
+
+    const repeat = build();
+    repeat.votes.findForPair.mockResolvedValue(servedRow({ status: 'voted', creditsAwarded: 2 }));
+    await repeat.service.submitVote('u1', vote, onNewVote);
+
+    const held = build();
+    held.votes.claim.mockResolvedValue(null);
+    await held.service.submitVote('u1', vote, onNewVote);
+
+    const takenOver = build();
+    takenOver.votes.recordVote.mockResolvedValue(null);
+    await takenOver.service.submitVote('u1', vote, onNewVote);
+
+    expect(onNewVote).not.toHaveBeenCalled();
+  });
+});

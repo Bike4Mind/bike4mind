@@ -152,6 +152,8 @@ vi.mock('@bike4mind/utils', async importOriginal => {
 });
 
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn() }));
+const { rememberVoiceCallOrigin } = vi.hoisted(() => ({ rememberVoiceCallOrigin: vi.fn() }));
+vi.mock('@bike4mind/server-utils/voice/voiceCallOrigin', () => ({ rememberVoiceCallOrigin }));
 vi.mock('@server/managers/sessionOrigin', () => ({ resolveSessionOrigin: () => 'web' }));
 
 import voiceSessionsHandler from '@pages/api/ai/voice-sessions';
@@ -247,6 +249,13 @@ describe('POST /api/ai/voice-sessions upstream failures', () => {
     const { res } = await callRoute();
 
     expect(res._getData()).not.toContain('leak-me');
+  });
+
+  it('keeps the client a provisioned call was started from', async () => {
+    const { res, logger } = await callRoute();
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(rememberVoiceCallOrigin).toHaveBeenCalledExactlyOnceWith('session-1', { client: 'web' }, logger);
   });
 
   it('a failed upstream call takes no reserve and opens no hold', async () => {
