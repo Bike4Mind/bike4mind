@@ -1,21 +1,13 @@
-import type { ReactNode } from 'react';
-import { Box, LinearProgress } from '@mui/joy';
 import {
   REVERSIBLE_TIER_ENFORCE_BAR,
   SHADOW_DETECTION_ENFORCE_BAR,
-  isReviewOnlyCompletionDetector,
-  shadowDetectionReadiness,
-  type ShadowDetectionBar,
-  type ShadowDetectionSummaryRow,
   type ShadowDetectionVerdict,
 } from '@bike4mind/common';
 import { AnalyticsTermHelp } from './EventMetrics/components/AnalyticsTermHelp';
-import { StatTile } from './shared';
 
 /**
- * The Detections page's term help: what each term and verdict means, and how far each detector
- * version is from the enforce bars (SHADOW_DETECTION_ENFORCE_BAR and REVERSIBLE_TIER_ENFORCE_BAR in
- * common). How the page works is in DetectionsGuide.
+ * The Detections page's term help: what each term and verdict means. The figures are in
+ * DetectorAccuracyTable; how the page works is in DetectionsGuide.
  */
 
 const percent = (ratio: number) => `${Math.round(ratio * 100)}%`;
@@ -27,42 +19,51 @@ const TERM_HELP = {
       'What the detector would have done on its own. Contain suspends the account, cancels subscriptions, removes credits and revokes keys and sessions. In shadow mode nothing is applied; None means it only logged the pattern.',
   },
   policy: {
-    term: 'Policy version',
+    term: 'Rules version',
     description:
-      "The version of the detector's rules. Precision is counted per version, so a rule change starts a fresh count.",
+      "The version of the detector's rules. Accuracy is counted per version, so a rule change starts a fresh count.",
   },
   recorded: {
-    term: 'Recorded',
-    description: 'Every detection this detector version logged, including the ones where it would not act.',
+    term: 'Flagged',
+    description: 'Every detection these rules logged, including the ones where the detector would not act.',
   },
   graded: {
-    term: 'Graded',
+    term: 'Reviewed',
     description:
-      'Detections with a verdict that would have acted, or that come from a review-only detector. Unreviewed ones still need one.',
+      'Detections with a verdict that would have acted, or that come from a review-only detector. The ones waiting still need one.',
+  },
+  automated: {
+    term: 'Closed automatically',
+    description:
+      'Old detections closed as insufficient evidence without a reviewer. They are counted apart from admin verdicts.',
   },
   precision: {
-    term: 'Precision',
+    term: 'Right when it flags',
     description:
-      'Confirmed abuse divided by conclusive verdicts. Conclusive means confirmed abuse or either legitimate verdict; insufficient evidence is left out because it says the reviewer could not tell.',
+      'Precision: confirmed abuse divided by clear verdicts. Clear means confirmed abuse or either legitimate verdict; insufficient evidence is left out because it says the reviewer could not tell.',
   },
   falsePositives: {
-    term: 'False positives',
+    term: 'Wrong flags',
     description:
-      'Detections graded legitimate: a real person (human) or sanctioned scripts and integrations (automation). Each is a case the detector would have acted on wrongly.',
+      'Detections marked legitimate: a real person (human) or sanctioned scripts and integrations (automation). Each is a case the detector would have acted on wrongly.',
   },
   enforceBar: {
-    term: 'Enforce bar',
-    description: `Guidance, not a switch: ${SHADOW_DETECTION_ENFORCE_BAR.minConclusive} conclusive verdicts at ${percent(
+    term: 'Ready for automatic suspension?',
+    description: `Guidance, not a switch: ${SHADOW_DETECTION_ENFORCE_BAR.minConclusive} clear verdicts, at least ${percent(
       SHADOW_DETECTION_ENFORCE_BAR.minPrecision
-    )} precision or better. Automatic containment moves from shadow to enforce only when an admin changes its mode in admin settings, and that mode covers eligible detectors. Review-only coordination detectors remain excluded.`,
+    )} right. Automatic containment moves from shadow to enforce only when an admin changes its mode in admin settings, and that mode covers eligible detectors. Review-only coordination detectors remain excluded.`,
   },
   reversibleTierBar: {
-    term: 'Reversible bar',
-    description: `Guidance, not a switch: ${REVERSIBLE_TIER_ENFORCE_BAR.minConclusive} conclusive verdicts at ${percent(
+    term: 'Ready for temporary limits?',
+    description: `Guidance, not a switch: ${REVERSIBLE_TIER_ENFORCE_BAR.minConclusive} clear verdicts, at least ${percent(
       REVERSIBLE_TIER_ENFORCE_BAR.minPrecision
-    )} precision or better before a reversible response (such as limiting spend or holding the signup grant) moves from shadow to enforce. These responses expire on their own and an admin can release them, so the bar is lower than for full containment. Each one has its own mode in the automatic containment settings.`,
+    )} right, before a reversible response (such as limiting spend or holding the signup grant) moves from shadow to enforce. These responses expire on their own and an admin can release them, so the bar is lower than for full containment. Each one has its own mode in the automatic containment settings.`,
   },
 } as const;
+
+/** Help for the whole statistics table. */
+export const PRECISION_NOTE =
+  'Precision is confirmed abuse over conclusive verdicts; insufficient evidence is left out. Automation verdicts are counted apart from admin verdicts. Automation grades a stale signup burst or fast-key farming detection as insufficient evidence unless the named account was suspended, reinstated or flagged by another detector, or the latest AI advisory says abuse, or says legitimate automation when that account has spent credits. A fast-key farming detection also stays ungraded while a link to other accounts, its spend or sustained API-only use still backs it. Recall is estimated from the evaluation sets below, which label a sample of the accounts the detectors did not flag.';
 
 export type DetectionTerm = keyof typeof TERM_HELP;
 
@@ -81,93 +82,3 @@ export const VERDICT_GUIDES: Record<ShadowDetectionVerdict, string> = {
   insufficient_evidence:
     'You cannot tell either way; it does not count toward precision. For example, two signups from one home IP with no spend yet.',
 };
-
-const READINESS_COPY = {
-  collecting: (remaining: number) => `${remaining.toLocaleString()} more conclusive to go`,
-  below_bar: (_remaining: number, bar: ShadowDetectionBar) => `Below the ${percent(bar.minPrecision)} precision bar`,
-  ready: (_remaining: number, bar: ShadowDetectionBar) => `Meets the ${percent(bar.minPrecision)} precision bar`,
-} as const;
-
-type BarTileProps = {
-  row: ShadowDetectionSummaryRow;
-  bar: ShadowDetectionBar;
-  label: string;
-  term: DetectionTerm;
-  testId: string;
-  progressLabel: string;
-};
-
-function BarTile({ row, bar, label, term, testId, progressLabel }: BarTileProps) {
-  const readiness = shadowDetectionReadiness(row, bar);
-  const { minConclusive } = bar;
-  const comparison: ReactNode = READINESS_COPY[readiness.status](
-    Math.max(0, minConclusive - readiness.conclusive),
-    bar
-  );
-  return (
-    <StatTile
-      label={label}
-      help={<TermHelp term={term} />}
-      value={
-        <Box component="span" data-testid={testId} data-status={readiness.status}>
-          {Math.min(readiness.conclusive, minConclusive).toLocaleString()} / {minConclusive.toLocaleString()}
-        </Box>
-      }
-      comparison={comparison}
-      sparkline={
-        <LinearProgress
-          determinate
-          value={Math.min(100, (readiness.conclusive / minConclusive) * 100)}
-          color="neutral"
-          aria-label={progressLabel}
-          sx={{ '--LinearProgress-thickness': '4px' }}
-        />
-      }
-    />
-  );
-}
-
-/** Conclusive verdicts toward the enforce bar, and whether precision clears it once there are enough. */
-export function EnforceBarTile({ row, testId }: { row: ShadowDetectionSummaryRow; testId: string }) {
-  if (isReviewOnlyCompletionDetector(row.detector)) {
-    return (
-      <StatTile
-        label="Enforcement"
-        value={
-          <Box component="span" data-testid={`${testId}-enforce-bar`} data-status="review_only">
-            Review only
-          </Box>
-        }
-        comparison="No automatic containment"
-      />
-    );
-  }
-  return (
-    <BarTile
-      row={row}
-      bar={SHADOW_DETECTION_ENFORCE_BAR}
-      label="Enforce bar"
-      term="enforceBar"
-      testId={`${testId}-enforce-bar`}
-      progressLabel="Conclusive verdicts toward the enforce bar"
-    />
-  );
-}
-
-/**
- * Conclusive verdicts toward the reversible-tier bar. Nothing for review-only detectors: the tiers skip
- * them as they skip Contain, and EnforceBarTile already says so.
- */
-export function ReversibleTierBarTile({ row, testId }: { row: ShadowDetectionSummaryRow; testId: string }) {
-  if (isReviewOnlyCompletionDetector(row.detector)) return null;
-  return (
-    <BarTile
-      row={row}
-      bar={REVERSIBLE_TIER_ENFORCE_BAR}
-      label="Reversible bar"
-      term="reversibleTierBar"
-      testId={`${testId}-reversible-bar`}
-      progressLabel="Conclusive verdicts toward the reversible-tier bar"
-    />
-  );
-}

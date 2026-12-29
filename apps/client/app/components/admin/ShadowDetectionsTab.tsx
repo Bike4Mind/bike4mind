@@ -26,7 +26,6 @@ import {
   SELF_ASSESSED_SHADOW_DETECTORS,
   SHADOW_DETECTORS,
   hasAdminPermission,
-  shadowDetectionPrecision,
   shadowDetectionSignalTrip,
   type AccountCampaignIgnoredReason,
   type AccountCampaignRelationship,
@@ -38,7 +37,6 @@ import {
   type ShadowDetectionPayment,
   type ShadowDetectionSignal,
   type ShadowDetectionSignalRule,
-  type ShadowDetectionSummaryRow,
   type ShadowDetectionVerdict,
   type ShadowDetectionVerdictSource,
 } from '@bike4mind/common';
@@ -57,13 +55,9 @@ import {
   DataTable,
   EMPTY_ADMIN_REASON,
   EmptyState,
-  ErrorState,
-  LoadingState,
   FilterBar,
   SegmentedControl,
   Kbd,
-  StatStrip,
-  StatTile,
   StatusChip,
   ViewTabs,
   formatUtc,
@@ -141,7 +135,8 @@ import { InterventionDecisionsPanel } from './InterventionHolds';
 import { WatchAccountsButton } from './CampaignWatches/WatchAccountsButton';
 import { CampaignWatchesPanel } from './CampaignWatches/CampaignWatchesPanel';
 import { DetectionsFirstVisitSteps, DetectionsGuideDialog } from './DetectionsGuide';
-import { EnforceBarTile, ReversibleTierBarTile, TermHelp, VERDICT_GUIDES } from './shadowDetectionExplainer';
+import { DetectorAccuracyTable } from './DetectorAccuracyTable';
+import { TermHelp, VERDICT_GUIDES } from './shadowDetectionExplainer';
 import { VerdictEvalPanel } from './VerdictEvalPanel';
 import { DETECTOR_LABELS } from './shadowDetectorLabels';
 import { getErrorMessage } from '@client/app/utils/error';
@@ -763,83 +758,6 @@ const VerdictHistory: React.FC<{ row: ShadowDetectionRow; now: number; reviewers
           </Stack>
         ))
       )}
-    </Stack>
-  );
-};
-
-/** Precision as a whole percentage, or null when there is no conclusive verdict to divide by. */
-export const formatPrecision = (row: ShadowDetectionSummaryRow): { value: string; comparison: string } => {
-  const precision = shadowDetectionPrecision(row);
-  const conclusive = row.confirmedAbuse + row.legitimateHuman + row.legitimateAutomation;
-  if (precision === null) return { value: '-', comparison: 'No conclusive verdicts yet' };
-  return { value: `${Math.round(precision * 100)}%`, comparison: `of ${conclusive.toLocaleString()} conclusive` };
-};
-
-/**
- * Graded and precision count only admin verdicts on records that would have acted, with every record
- * of a review-only detector, or of one measured with no action (MEASURED_NO_ACTION_SHADOW_DETECTORS),
- * counted as if it would have (see shadowDetectionRepository.summarize);
- * `noAction` rows are listed only, and automation verdicts are counted apart.
- */
-const SummaryStrip: React.FC<{ row: ShadowDetectionSummaryRow }> = ({ row }) => {
-  const graded = row.confirmedAbuse + row.legitimateHuman + row.legitimateAutomation + row.insufficientEvidence;
-  const precision = formatPrecision(row);
-  const testId = `shadow-detection-summary-${row.detector}-v${row.policyVersion}`;
-  return (
-    <Stack gap={1} data-testid={testId}>
-      <Stack direction="row" alignItems="center" gap={0.25}>
-        <Typography level="title-sm" sx={{ color: 'admin.ink' }}>
-          {DETECTOR_LABELS[row.detector]}, policy v{row.policyVersion}
-        </Typography>
-        <Box sx={{ display: 'flex', my: -1, '& svg': { fontSize: 16 } }}>
-          <TermHelp term="policy" />
-        </Box>
-      </Stack>
-      <StatStrip aria-label={`${DETECTOR_LABELS[row.detector]} policy v${row.policyVersion}`}>
-        <StatTile
-          label="Recorded"
-          help={<TermHelp term="recorded" />}
-          value={row.recorded}
-          comparison={row.noAction > 0 ? `${row.noAction.toLocaleString()} would not act` : undefined}
-        />
-        <StatTile
-          label="Graded"
-          help={<TermHelp term="graded" />}
-          value={
-            <Box component="span" data-testid={`${testId}-graded`}>
-              {graded.toLocaleString()}
-            </Box>
-          }
-          comparison={`${(row.recorded - row.noAction - graded - row.automated).toLocaleString()} unreviewed`}
-        />
-        <StatTile
-          label="Automation"
-          value={
-            <Box component="span" data-testid={`${testId}-automated`}>
-              {row.automated.toLocaleString()}
-            </Box>
-          }
-          comparison="stale, insufficient evidence"
-        />
-        <StatTile
-          label="Precision"
-          help={<TermHelp term="precision" />}
-          value={
-            <Box component="span" data-testid={`${testId}-precision`}>
-              {precision.value}
-            </Box>
-          }
-          comparison={precision.comparison}
-        />
-        <StatTile
-          label="False positives"
-          help={<TermHelp term="falsePositives" />}
-          value={row.legitimateHuman + row.legitimateAutomation}
-          comparison={`${row.legitimateHuman.toLocaleString()} human, ${row.legitimateAutomation.toLocaleString()} automation`}
-        />
-        <EnforceBarTile row={row} testId={testId} />
-        <ReversibleTierBarTile row={row} testId={testId} />
-      </StatStrip>
     </Stack>
   );
 };
@@ -1887,7 +1805,7 @@ export const ShadowDetectionsTab: React.FC = () => {
             {DETECTOR_LABELS[row.detector]}
           </Typography>
           <Typography level="body-xs" sx={muted}>
-            Policy v{row.policyVersion}
+            Rules version {row.policyVersion}
           </Typography>
         </Stack>
       ),
@@ -2191,46 +2109,29 @@ export const ShadowDetectionsTab: React.FC = () => {
             }}
             filters={[DETECTOR_FILTER]}
           />
-          {!serverSummary && detections.isPending ? (
-            <LoadingState label="Loading detector statistics" />
-          ) : !serverSummary && detections.error ? (
-            <ErrorState
-              message="Couldn't load detector statistics."
-              onRetry={() => void detections.refetch()}
-              retrying={detections.isFetching}
-            />
-          ) : summary.length === 0 ? (
-            <EmptyState
-              title={detector ? 'No statistics for this detector' : 'No detector statistics yet'}
-              action={
-                <Button
-                  variant="outlined"
-                  data-testid="shadow-detection-summary-reset-btn"
-                  onClick={() => {
-                    if (detector) updateView({ filters: { ...view.filters, detector: '' }, view: 'accuracy' });
-                    else void detections.refetch();
-                  }}
-                >
-                  {detector ? 'Clear filter' : 'Refresh'}
-                </Button>
-              }
-            />
-          ) : (
-            <Stack gap={2} data-testid="shadow-detection-summary">
-              {summary.map(row => (
-                <SummaryStrip key={`${row.detector}-${row.policyVersion}`} row={row} />
-              ))}
-              <Typography level="body-xs" sx={muted} data-testid="shadow-detection-precision-note">
-                Precision is confirmed abuse over conclusive verdicts; insufficient evidence is left out. Automation
-                verdicts are counted apart from admin verdicts. Automation grades a stale signup burst or fast-key
-                farming detection as insufficient evidence unless the named account was suspended, reinstated or flagged
-                by another detector, or the latest AI advisory says abuse, or says legitimate automation when that
-                account has spent credits. A fast-key farming detection also stays ungraded while a link to other
-                accounts, its spend or sustained API-only use still backs it. Recall is estimated from the evaluation
-                sets below, which label a sample of the accounts the detectors did not flag.
-              </Typography>
-            </Stack>
-          )}
+          <DetectorAccuracyTable
+            summary={summary}
+            loading={!serverSummary && detections.isPending}
+            error={detections.isError && summary.length === 0 ? "Couldn't load detector accuracy." : undefined}
+            onRetry={() => void detections.refetch()}
+            empty={
+              <EmptyState
+                title={detector ? 'No detections recorded for this detector' : 'No detections recorded yet'}
+                action={
+                  <Button
+                    variant="outlined"
+                    data-testid="shadow-detection-accuracy-reset-btn"
+                    onClick={() => {
+                      if (detector) updateView({ filters: { ...view.filters, detector: '' }, view: 'accuracy' });
+                      else void detections.refetch();
+                    }}
+                  >
+                    {detector ? 'Clear filters' : 'Refresh'}
+                  </Button>
+                }
+              />
+            }
+          />
           <VerdictEvalPanel />
         </>
       )}

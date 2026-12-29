@@ -235,6 +235,12 @@ describe('ShadowDetectionsTab', () => {
     m.useShadowDetections.mockReturnValue(queryResult(list()));
   });
 
+  // The URL patch the last navigate wrote, applied to an empty search.
+  const lastSearchPatch = (): Record<string, unknown> => {
+    const { search } = m.navigate.mock.lastCall?.[0] as { search: (previous: object) => Record<string, unknown> };
+    return search({});
+  };
+
   describe('accounts still active in confirmed cases', () => {
     const [FIRST, SECOND] = ['bbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccc'];
     const TRANSITIVE = 'eeeeeeeeeeeeeeeeeeeeeeee';
@@ -751,17 +757,119 @@ describe('ShadowDetectionsTab', () => {
     const strip = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1');
     // 9 confirmed of 12 conclusive; insufficient evidence is left out.
     expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-precision').textContent).toBe('75%');
-    expect(within(strip).getByText('of 12 conclusive')).toBeTruthy();
+    expect(within(strip).getByText('of 12 clear verdicts')).toBeTruthy();
     expect(within(strip).getByText('15')).toBeTruthy();
     expect(within(strip).getByText('2 human, 1 automation')).toBeTruthy();
-    const note = screen.getByTestId('shadow-detection-precision-note').textContent;
+    fireEvent.click(screen.getByTestId('shadow-detection-precision-note'));
+    const note = screen.getByRole('tooltip').textContent;
     expect(note).toContain(
       'Automation grades a stale signup burst or fast-key farming detection as insufficient evidence unless the named account was suspended, reinstated or flagged by another detector, or the latest AI advisory says abuse, or says legitimate automation when that account has spent credits. A fast-key farming detection also stays ungraded while a link to other accounts, its spend or sustained API-only use still backs it.'
     );
     expect(note).not.toContain('corroborated');
   });
 
-  it('shows each fast-key policy version as its own card with its own precision', () => {
+  it('labels the accuracy columns in order', () => {
+    renderAccuracy();
+    const table = screen.getByRole('table', { name: 'Detector accuracy' });
+    const headers = within(table).getAllByRole('columnheader');
+    const labels = [
+      'Detector',
+      'Flagged',
+      'Reviewed',
+      'Closed automatically',
+      'Right when it flags',
+      'Wrong flags',
+      'Ready for temporary limits?',
+      'Ready for automatic suspension?',
+    ];
+    expect(headers).toHaveLength(labels.length);
+    labels.forEach((label, index) => expect(headers[index]).toHaveTextContent(label));
+  });
+
+  it('names the rules version on a review row', () => {
+    renderTab();
+    showCaseDetections();
+    expect(screen.getByTestId(`shadow-detection-row-${DETECTION_ID}`)).toHaveTextContent('Rules version 1');
+  });
+
+  it('gives each detector its own row and older-versions toggle', () => {
+    m.useShadowDetections.mockReturnValue(
+      queryResult(
+        list({
+          summary: [
+            summaryRow({ detector: 'paymentRisk', policyVersion: 1 }),
+            summaryRow({ detector: 'fastKeyFarming', policyVersion: 1 }),
+            summaryRow({ detector: 'paymentRisk', policyVersion: 2 }),
+            summaryRow({ detector: 'fastKeyFarming', policyVersion: 2 }),
+          ],
+        })
+      )
+    );
+    renderAccuracy();
+    const row = (id: string) => screen.queryByTestId(`shadow-detection-summary-${id}`);
+    expect(row('paymentRisk-v2')).toBeTruthy();
+    expect(row('fastKeyFarming-v2')).toBeTruthy();
+    expect(row('paymentRisk-v1')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('shadow-detection-older-versions-paymentRisk'));
+    expect(row('paymentRisk-v1')).toBeTruthy();
+    expect(row('fastKeyFarming-v1')).toBeNull();
+  });
+
+  it('shows a failed first load on the accuracy view with a retry', () => {
+    const query = { ...queryResult(list()), data: undefined, isError: true, error: new Error('boom') };
+    m.useShadowDetections.mockReturnValue(query);
+    renderAccuracy();
+    expect(screen.getByText("Couldn't load detector accuracy.")).toBeTruthy();
+    fireEvent.click(screen.getByTestId('admin-error-retry-btn'));
+    expect(query.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the loaded figures when a refetch fails', () => {
+    m.useShadowDetections.mockReturnValue({ ...queryResult(list()), isError: true, error: new Error('boom') });
+    renderAccuracy();
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeTruthy();
+    expect(screen.queryByText("Couldn't load detector accuracy.")).toBeNull();
+  });
+
+  it('shows the skeleton, not the empty state, until the figures load', () => {
+    m.useShadowDetections.mockReturnValue({ ...queryResult(list()), data: undefined, isPending: true });
+    renderAccuracy();
+    expect(screen.getAllByTestId('admin-table-skeleton-row').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('admin-empty-state')).toBeNull();
+  });
+
+  it('clears the detector filter from an empty accuracy view', async () => {
+    m.search = { detectionDetector: 'paymentRisk', detectionVerdict: 'confirmed_abuse' };
+    renderAccuracy();
+    expect(screen.getByText('No detections recorded for this detector')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('shadow-detection-accuracy-reset-btn'));
+    await waitFor(() => expect(m.navigate).toHaveBeenCalled());
+    // Applied to the current search, so a handler that clears nothing or too much fails.
+    const next = m.navigate.mock.lastCall![0].search(m.search);
+    expect(next.detectionDetector).toBeUndefined();
+    expect(next.detectionVerdict).toBe('confirmed_abuse');
+    expect(next.detectionView).toBe('accuracy');
+  });
+
+  it('shows the error when a refresh of an empty list fails', () => {
+    const query = { ...queryResult(list({ data: [], summary: [] })), isError: true, error: new Error('boom') };
+    m.useShadowDetections.mockReturnValue(query);
+    renderAccuracy();
+    expect(screen.getByText("Couldn't load detector accuracy.")).toBeTruthy();
+    expect(screen.queryByText('No detections recorded yet')).toBeNull();
+  });
+
+  it('refreshes from an empty accuracy view with no filter', () => {
+    const query = queryResult(list({ data: [], summary: [] }));
+    m.useShadowDetections.mockReturnValue(query);
+    renderAccuracy();
+    expect(screen.getByText('No detections recorded yet')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('shadow-detection-accuracy-reset-btn'));
+    expect(query.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('folds older rules versions under the newest, each with its own precision', () => {
     m.useShadowDetections.mockReturnValue(
       queryResult(
         list({
@@ -786,7 +894,20 @@ describe('ShadowDetectionsTab', () => {
     );
     renderAccuracy();
     expect(screen.getByTestId('shadow-detection-summary-fastKeyFarming-v2')).toHaveTextContent('80%');
+    expect(screen.queryByTestId('shadow-detection-summary-fastKeyFarming-v1')).toBeNull();
+
+    const toggle = screen.getByTestId('shadow-detection-older-versions-fastKeyFarming');
+    expect(toggle).toHaveTextContent('Show older versions (1)');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
     expect(screen.getByTestId('shadow-detection-summary-fastKeyFarming-v1')).toHaveTextContent('50%');
+    expect(screen.getByTestId('shadow-detection-older-versions-fastKeyFarming')).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+
+    fireEvent.click(screen.getByTestId('shadow-detection-older-versions-fastKeyFarming'));
+    expect(screen.queryByTestId('shadow-detection-summary-fastKeyFarming-v1')).toBeNull();
   });
 
   describe('current usage outside the API', () => {
@@ -842,9 +963,9 @@ describe('ShadowDetectionsTab', () => {
 
     renderAccuracy();
     const strip = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1');
-    expect(within(strip).getByText('6 would not act')).toBeTruthy();
+    expect(within(strip).getByText('6 logged only')).toBeTruthy();
     // 26 recorded - 6 no-action - 15 graded.
-    expect(within(strip).getByText('5 unreviewed')).toBeTruthy();
+    expect(within(strip).getByText('5 waiting')).toBeTruthy();
     expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-precision').textContent).toBe('75%');
   });
 
@@ -863,11 +984,11 @@ describe('ShadowDetectionsTab', () => {
       )
     );
     renderAccuracy();
-    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-precision').textContent).toBe('-');
-    expect(screen.getByText('No conclusive verdicts yet')).toBeTruthy();
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-precision').textContent).toBe('\u2014');
+    expect(screen.getByText('No clear verdicts yet')).toBeTruthy();
   });
 
-  it('renders a policy v3 signup burst strip beside v1', () => {
+  it('opens a version 1 signup burst row under version 3', () => {
     m.useShadowDetections.mockReturnValue(
       queryResult(
         list({
@@ -885,8 +1006,9 @@ describe('ShadowDetectionsTab', () => {
       )
     );
     renderAccuracy();
-    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeTruthy();
-    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v3')).toBeTruthy();
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v3')).toHaveTextContent('Rules version 3');
+    fireEvent.click(screen.getByTestId('shadow-detection-older-versions-signupNetworkBurst'));
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toHaveTextContent('Rules version 1');
   });
 
   it('names the corroborating signal on v3 signup burst rows and leaves v2 rows unchanged', () => {
@@ -1054,44 +1176,6 @@ describe('ShadowDetectionsTab', () => {
       expect(screen.getByTestId('verdict-eval-panel')).toBeTruthy();
     });
 
-    it('shows that the accuracy statistics are loading', () => {
-      m.useShadowDetections.mockReturnValue({ ...queryResult(list()), data: undefined, isPending: true });
-      renderAccuracy();
-      expect(screen.getByTestId('admin-loading-state')).toHaveTextContent('Loading detector statistics');
-    });
-
-    it('shows that the accuracy statistics failed to load, with a retry', () => {
-      const query = { ...queryResult(list()), data: undefined, error: new Error('boom') };
-      m.useShadowDetections.mockReturnValue(query);
-      renderAccuracy();
-      expect(screen.getByTestId('admin-error-state')).toHaveTextContent("Couldn't load detector statistics.");
-      fireEvent.click(screen.getByTestId('admin-error-retry-btn'));
-      expect(query.refetch).toHaveBeenCalledTimes(1);
-    });
-
-    it('says when there are no statistics', () => {
-      const query = queryResult(list({ summary: [] }));
-      m.useShadowDetections.mockReturnValue(query);
-      renderAccuracy();
-      expect(screen.getByText('No detector statistics yet')).toBeTruthy();
-      fireEvent.click(screen.getByTestId('shadow-detection-summary-reset-btn'));
-      expect(query.refetch).toHaveBeenCalledTimes(1);
-    });
-
-    it('clears only the detector when it is what emptied the statistics', () => {
-      m.search = { detectionDetector: 'paymentRisk', detectionVerdict: 'confirmed_abuse' };
-      const query = queryResult(list({ summary: [summaryRow()] }));
-      m.useShadowDetections.mockReturnValue(query);
-      renderAccuracy();
-      expect(screen.getByText('No statistics for this detector')).toBeTruthy();
-      fireEvent.click(screen.getByTestId('shadow-detection-summary-reset-btn'));
-      const { search } = m.navigate.mock.calls.at(-1)![0];
-      const next = search(m.search);
-      expect(next).toMatchObject({ detectionVerdict: 'confirmed_abuse', detectionView: 'accuracy' });
-      expect(next.detectionDetector).toBeUndefined();
-      expect(query.refetch).not.toHaveBeenCalled();
-    });
-
     it('keeps the loaded statistics while a later load is pending or has failed', () => {
       const { rerender } = renderAccuracy();
       const rerenderWith = (over: object) => {
@@ -1101,18 +1185,12 @@ describe('ShadowDetectionsTab', () => {
             <ShadowDetectionsTab />
           </CssVarsProvider>
         );
-        expect(screen.getByTestId('shadow-detection-summary')).toBeTruthy();
+        expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeTruthy();
       };
       rerenderWith({ isPending: true });
-      rerenderWith({ error: new Error('boom') });
+      rerenderWith({ isError: true, error: new Error('boom') });
     });
   });
-
-  // The URL patch the last navigate wrote, applied to an empty search.
-  const lastSearchPatch = (): Record<string, unknown> => {
-    const { search } = m.navigate.mock.lastCall?.[0] as { search: (previous: object) => Record<string, unknown> };
-    return search({});
-  };
 
   it('lists every verdict once the Verdict chip is cleared, not the Unreviewed default', async () => {
     renderTab();
@@ -2357,6 +2435,7 @@ describe('ShadowDetectionsTab explanations', () => {
     for (const term of [
       'policy',
       'recorded',
+      'automated',
       'graded',
       'precision',
       'falsePositives',
@@ -2395,8 +2474,8 @@ describe('ShadowDetectionsTab explanations', () => {
       renderAccuracy();
       const summary = screen.getByTestId(`shadow-detection-summary-${detector}-v1`);
       expect(within(summary).getByTestId(`shadow-detection-summary-${detector}-v1-graded`)).toHaveTextContent('2');
-      expect(summary).toHaveTextContent('1 unreviewed');
-      expect(summary).not.toHaveTextContent('would not act');
+      expect(summary).toHaveTextContent('1 waiting');
+      expect(summary).not.toHaveTextContent('logged only');
       expect(within(summary).getByTestId(`shadow-detection-summary-${detector}-v1-precision`)).toHaveTextContent(
         '100%'
       );
@@ -2428,9 +2507,9 @@ describe('ShadowDetectionsTab explanations', () => {
       const status = within(summary).getByTestId(`shadow-detection-summary-${detector}-v1-enforce-bar`);
       expect(status).toHaveTextContent('Review only');
       expect(status).toHaveAttribute('data-status', 'review_only');
-      expect(summary).toHaveTextContent('No automatic containment');
+      expect(summary).toHaveTextContent('This detector can never act on its own');
       expect(within(summary).queryByRole('progressbar')).toBeNull();
-      expect(summary).not.toHaveTextContent('more conclusive to go');
+      expect(summary).not.toHaveTextContent('more verdicts needed');
       expect(within(summary).queryByTestId(`shadow-detection-summary-${detector}-v1-reversible-bar`)).toBeNull();
     }
   );
@@ -2441,7 +2520,7 @@ describe('ShadowDetectionsTab explanations', () => {
     const bar = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-enforce-bar');
     expect(bar.textContent).toBe('12 / 50');
     expect(bar.getAttribute('data-status')).toBe('collecting');
-    expect(screen.getByText('38 more conclusive to go')).toBeTruthy();
+    expect(screen.getByText('38 more verdicts needed')).toBeTruthy();
   });
 
   it('marks a detector that cleared the bar as ready', () => {
@@ -2460,7 +2539,7 @@ describe('ShadowDetectionsTab explanations', () => {
     const bar = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-reversible-bar');
     expect(bar.textContent).toBe('12 / 20');
     expect(bar.getAttribute('data-status')).toBe('collecting');
-    expect(screen.getByText('8 more conclusive to go')).toBeTruthy();
+    expect(screen.getByText('8 more verdicts needed')).toBeTruthy();
   });
 
   it('marks the reversible tiers ready while Contain is still collecting', () => {
@@ -2471,7 +2550,7 @@ describe('ShadowDetectionsTab explanations', () => {
     const reversible = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-reversible-bar');
     expect(reversible.textContent).toBe('20 / 20');
     expect(reversible.getAttribute('data-status')).toBe('ready');
-    expect(screen.getByText('Meets the 90% precision bar')).toBeTruthy();
+    expect(screen.getByText('Bar met')).toBeTruthy();
     const contain = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-enforce-bar');
     expect(contain.getAttribute('data-status')).toBe('collecting');
   });
@@ -2483,7 +2562,7 @@ describe('ShadowDetectionsTab explanations', () => {
     renderAccuracy();
     const reversible = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-reversible-bar');
     expect(reversible.getAttribute('data-status')).toBe('below_bar');
-    expect(screen.getByText('Below the 90% precision bar')).toBeTruthy();
+    expect(screen.getByText('Too many wrong flags')).toBeTruthy();
   });
 
   it('guides each verdict and points to the user page for acting on abuse', () => {
@@ -3218,7 +3297,7 @@ describe('ShadowDetectionsTab bulk selection and automation verdicts', () => {
     const strip = screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1');
     expect(within(strip).getByTestId('shadow-detection-summary-signupNetworkBurst-v1-automated').textContent).toBe('4');
     // 20 recorded - 15 admin-graded - 4 automation.
-    expect(within(strip).getByText('1 unreviewed')).toBeTruthy();
+    expect(within(strip).getByText('1 waiting')).toBeTruthy();
   });
 
   it('reads the automation filter from the URL', () => {
