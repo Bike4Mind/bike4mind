@@ -104,22 +104,24 @@ class CannedBedrockBackend extends AnthropicBedrockBackend {
   }
 }
 
-type Sent = { betas: string[]; maxTokens?: number };
+type Sent = { betas: string[]; maxTokens?: number; messages: Array<{ role: string; content: unknown }> };
 const claudeRoutes = [
   {
     route: 'Anthropic',
     models: { counts: ChatModels.CLAUDE_5_OPUS, textOnly: ChatModels.CLAUDE_4_6_OPUS },
     run: async (rounds: Step[][], options: ReturnType<typeof turnOptions>, model: string): Promise<Sent[]> => {
       const backend = new AnthropicBackend('test-key');
-      const create = vi.fn(async (_params: unknown, _request?: { headers?: Record<string, string> }) => ({
-        [Symbol.asyncIterator]: () => play(rounds.shift() ?? []),
-        controller: { abort: () => {} },
-      }));
+      const bodies: Array<{ max_tokens?: number; messages: Sent['messages'] }> = [];
+      const create = vi.fn(async (params: unknown, _request?: { headers?: Record<string, string> }) => {
+        bodies.push(JSON.parse(JSON.stringify(params)));
+        return { [Symbol.asyncIterator]: () => play(rounds.shift() ?? []), controller: { abort: () => {} } };
+      });
       (backend as unknown as { _api: unknown })._api = { messages: { create } };
       await backend.complete(model, [{ role: 'user', content: 'hi' }], options, async () => {}).catch(swallow);
-      return create.mock.calls.map(([params, request]) => ({
+      return create.mock.calls.map(([, request], call) => ({
         betas: (request?.headers?.['anthropic-beta'] ?? '').split(',').filter(Boolean),
-        maxTokens: (params as { max_tokens?: number }).max_tokens,
+        maxTokens: bodies[call].max_tokens,
+        messages: bodies[call].messages,
       }));
     },
   },
@@ -132,6 +134,7 @@ const claudeRoutes = [
       return backend.bodies.map(body => ({
         betas: (body.anthropic_beta as string[] | undefined) ?? [],
         maxTokens: body.max_tokens as number | undefined,
+        messages: body.messages as Sent['messages'],
       }));
     },
   },
@@ -179,6 +182,31 @@ describe.each(claudeRoutes)('$route', ({ models, run }) => {
     expect(sent).toHaveLength(2);
     expect(sent[1].betas).toContain(THINKING_COUNT_BETA);
     expect(meter.unreportedTokens()).toBe(70);
+  });
+
+  it('replays a redacted block unchanged when its count arrives as deltas', async () => {
+    const redacted = { type: 'redacted_thinking', data: 'opaque' };
+    const redactedStart = { type: 'content_block_start', index: 0, content_block: redacted };
+    const first = [messageStart, redactedStart, thinkingDelta('', 150), ...toolRound.slice(3)];
+    const second = [messageStart, stopAt(9_000)];
+    const sent = await run([first, second], turnOptions({ ...thinkingOn, tools: [tool] }), models.counts);
+    expect(sent).toHaveLength(2);
+    const blocks = sent[1].messages.flatMap(({ content }) => (Array.isArray(content) ? content : []));
+    expect(blocks.filter(block => block.type === 'redacted_thinking')).toEqual([redacted]);
+  });
+
+  it('counts the deltas of a redacted block', async () => {
+    const redactedStart = {
+      type: 'content_block_start',
+      index: 0,
+      content_block: { type: 'redacted_thinking', data: 'opaque' },
+    };
+    await run(
+      [[messageStart, redactedStart, thinkingDelta('', 150), stopAt(9_000)]],
+      turnOptions(thinkingOn),
+      models.counts
+    );
+    expect(meter.unreportedTokens()).toBe(150);
   });
 
   it('times the thinking text of a model that sends no count, and does not ask for one', async () => {

@@ -1994,9 +1994,9 @@ export class AnthropicBackend implements ICompletionBackend {
                       }
                       // Accumulate thinking content in the collected block - kept raw
                       // (unescaped) since this is resent to the API verbatim in tool-use loops.
-                      if (collectedContent[event.index]) {
-                        collectedContent[event.index].thinking += thinkingText;
-                      }
+                      // Under the count beta a redacted_thinking block gets deltas too, and has no text.
+                      const thinkingBlock = collectedContent[event.index];
+                      if (thinkingBlock?.type === 'thinking') thinkingBlock.thinking += thinkingText;
                       // Escaped before it reaches the transcript: reasoning is
                       // provider-authored and can contain marker-shaped substrings that would
                       // otherwise be indistinguishable from the real <think>/</think> we wrap

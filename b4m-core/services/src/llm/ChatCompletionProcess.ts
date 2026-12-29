@@ -6713,6 +6713,7 @@ export class ChatCompletionProcess {
             }
             // Completion succeeded
             completionSuccess = true;
+            // Also a reply the degenerate-stream guard cut off: its thinking is deliberately left uncharged.
             if (!abortController.signal.aborted) this.thinkingMeter?.callFinished();
             markModelDone();
             liveProgress?.update();
