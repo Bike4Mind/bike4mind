@@ -10,8 +10,8 @@ type SingleInstanceHost = {
  * hands over to the first. Returns false when another process already holds it; that process is
  * told (onSecondLaunch) and this one should exit without opening anything.
  *
- * There is no deep-link scheme yet, so the second launch's argv is not acted on; a handler for
- * one would read it here.
+ * The second launch's argv is not acted on: the deep-link scheme is registered on macOS only,
+ * where links arrive as `open-url` (apps/deepLink.ts).
  */
 export function claimSingleInstance(host: SingleInstanceHost, onSecondLaunch: () => void): boolean {
   if (!host.requestSingleInstanceLock()) return false;
