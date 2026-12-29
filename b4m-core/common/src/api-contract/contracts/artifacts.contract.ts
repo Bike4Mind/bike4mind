@@ -550,6 +550,7 @@ export const unpublishArtifactContract = defineEndpoint({
       description: 'You have no published page for that artifact id. The artifact itself does not need to exist.',
       schema: ApiErrorSchema,
     },
+    409: { description: 'The page changed while it was being taken down. Retry.', schema: ApiErrorSchema },
     429: RATE_LIMITED,
   },
   codeSample: { authToken: 'b4m_live_<key>', streaming: false },
