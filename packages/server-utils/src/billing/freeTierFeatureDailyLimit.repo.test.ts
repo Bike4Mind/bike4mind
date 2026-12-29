@@ -14,6 +14,7 @@ const CHECKED: Record<string, string[]> = {
   'apps/client/pages/api/data-lakes/rlm-answer.ts': ['chat'],
   'apps/client/pages/api/fabfiles/[id]/edit.ts': ['chat'],
   'apps/client/pages/api/help/chat.ts': ['chat'],
+  'apps/client/pages/api/image-jobs/index.ts': ['image'],
   'apps/client/pages/api/lattice/chat.ts': ['chat'],
   'apps/client/pages/api/transforms/batch.ts': ['chat'],
   'apps/client/pages/api/v1/image-edits.ts': ['image'],

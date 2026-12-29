@@ -22978,7 +22978,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. */
+      /** @description Rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`). */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
