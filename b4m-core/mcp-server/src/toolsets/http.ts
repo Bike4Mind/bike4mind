@@ -1,3 +1,4 @@
+import { rateLimitMessage } from '../rateLimit';
 import type { TransportResponse } from '../transport/types';
 
 export const str = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -32,6 +33,6 @@ export function httpFailure(res: TransportResponse, action: string, scope: strin
     return `${action} was refused: the credential is not valid or has expired. Reconnect, or use a new API key.`;
   if (res.status === 413)
     return `${action} was refused: the request is too large (the limit is about 1 MB). Send a smaller request.`;
-  if (res.status === 429) return 'Rate limited. Wait a minute, then try again.';
+  if (res.status === 429) return rateLimitMessage(res);
   return `${action} failed with HTTP ${res.status}. Try again shortly.`;
 }
