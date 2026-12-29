@@ -245,6 +245,55 @@ describe('refusals before anything is queued', () => {
   });
 });
 
+describe('a function with data files', () => {
+  const PIN = { name: 'loads.csv', sha256: 'b'.repeat(64), bytes: 12, sourceFileId: 'file-1', pinnedAt: new Date(0) };
+  const BUCKET_ENV = 'CALLABLE_FUNCTION_DATA_BUCKET';
+
+  beforeEach(async () => {
+    vi.stubEnv('B4M_SELF_HOST', '');
+    vi.stubEnv(BUCKET_ENV, 'function-data-test');
+    vi.stubEnv('AWS_REGION', 'us-east-1');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', 'test');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'test');
+    await CallableFunction.updateOne({ _id: functionId }, { $set: { 'pin.dataPins': [PIN] } });
+  });
+
+  it('runs a queued call with a signed link to its pinned file', async () => {
+    const { call, sent } = await queue();
+    expect(call.outcome).toBe('queued');
+    expect(sent).toHaveLength(1);
+
+    const runner = okRunner();
+    expect((await runQueuedFunctionCall({ callId: call.callId }, { runner }))?.outcome).toBe('ok');
+
+    const { data } = runner.mock.calls[0][0] as { data: { name: string; sha256: string; url: string }[] };
+    expect(data).toEqual([expect.objectContaining({ name: PIN.name, sha256: PIN.sha256 })]);
+    expect(data[0].url).toContain(`/data/${functionId}/${PIN.sha256}?`);
+    expect((await readFunctionCall(OWNER, call.callId))?.stamp?.data).toEqual([
+      expect.objectContaining({ name: PIN.name, sha256: PIN.sha256 }),
+    ]);
+  });
+
+  it.each([
+    ['pinned files', {}],
+    [
+      'sources',
+      {
+        'pin.dataPins': [],
+        sources: [{ name: 'rates.json', url: 'https://data.example.com/rates.json', mode: 'live' }],
+      },
+    ],
+  ])('queues nothing for one with %s where there is no data bucket', async (_name, set) => {
+    if (Object.keys(set).length > 0) await CallableFunction.updateOne({ _id: functionId }, { $set: set });
+    vi.stubEnv(BUCKET_ENV, '');
+    const { call, sent } = await queue();
+    expect(call).toMatchObject({ outcome: 'error', reason: 'data_unavailable' });
+    expect(sent).toEqual([]);
+    expect(await CallableFunctionResult.countDocuments({})).toBe(0);
+    expect((await rows()).map(r => [r.outcome, r.reason])).toEqual([['error', 'data_unavailable']]);
+  });
+});
+
 describe('sharing checks before anything is queued', () => {
   const RECIPIENT = { id: 'recipient-1' };
   const shareWithRecipient = () =>

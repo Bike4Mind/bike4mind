@@ -1176,6 +1176,13 @@ describe('invoke', () => {
     });
   });
 
+  it('answers 503 naming the data files when they cannot be reached', () => {
+    expect(invokeAnswer({ outcome: 'error', reason: 'data_unavailable', durationMs: 5, callId: 'c' })).toEqual({
+      status: 503,
+      body: { error: "The function's data files are not available. Try again later." },
+    });
+  });
+
   it('answers 503 when the runtime was slow to start', () => {
     expect(invokeAnswer({ outcome: 'error', reason: 'start_timeout', durationMs: 60_000, callId: 'c' })).toEqual({
       status: 503,

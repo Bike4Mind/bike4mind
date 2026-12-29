@@ -449,19 +449,22 @@ describe('callable function data bucket', () => {
     );
     expect(data).toMatch(/export const callableFunctionDataForWeb: DataGrant = callableFunctionDataBucket\s*\?/);
     expect(data).toMatch(/export const callableFunctionDataForEraser: DataGrant = callableFunctionDataBucket\s*\?/);
-    expect(data.match(/: \{ environment: \{\}, permissions: \[\] \};/g)).toHaveLength(2);
+    expect(data).toMatch(/export const callableFunctionDataForCallWorker: DataGrant = callableFunctionDataBucket\s*\?/);
+    expect(data.match(/: \{ environment: \{\}, permissions: \[\] \};/g)).toHaveLength(3);
   });
 
   it('takes the policy that refuses reads outside the endpoint and writes by all but the dispatcher', () => {
     expect(policyModule.match(/new aws\.s3\.BucketPolicy\(/g)).toHaveLength(1);
     expect(policyModule).toMatch(
-      /if \(web\.nodes\.server && callableFunctionDataBucket && callableFunctionDataPublicAccessBlock\) \{\s*const browserReader = new aws\.iam\.Role\('CallableFunctionDataBrowserReader', \{[\s\S]*?\}\);\s*new aws\.iam\.RolePolicy\('CallableFunctionDataBrowserReaderPolicy', \{[\s\S]*?\}\);\s*const names = \$util\.all\(\[\s*callableFunctionDataBucket\.arn,\s*web\.nodes\.server\.nodes\.role\.arn,\s*browserReader\.arn,\s*\$util\.all\(\[\s*accountErasureQueueSubscription\.nodes\.function\.nodes\.role\.arn,\s*accountDeletionSweep\?\.nodes\.function\.nodes\.role\.arn \?\? '',\s*\]\),\s*callableFunctionDataEndpointId \?\? '',\s*\]\);\s*new aws\.s3\.BucketPolicy\(\s*'CallableFunctionDataPolicy',/
+      /if \(web\.nodes\.server && callableFunctionDataBucket && callableFunctionDataPublicAccessBlock\) \{\s*const browserReader = new aws\.iam\.Role\('CallableFunctionDataBrowserReader', \{[\s\S]*?\}\);\s*new aws\.iam\.RolePolicy\('CallableFunctionDataBrowserReaderPolicy', \{[\s\S]*?\}\);\s*const names = \$util\.all\(\[\s*callableFunctionDataBucket\.arn,\s*web\.nodes\.server\.nodes\.role\.arn,\s*browserReader\.arn,\s*callableFunctionCallQueueSubscription\?\.nodes\.function\.nodes\.role\.arn \?\? '',\s*\$util\.all\(\[\s*accountErasureQueueSubscription\.nodes\.function\.nodes\.role\.arn,\s*accountDeletionSweep\?\.nodes\.function\.nodes\.role\.arn \?\? '',\s*\]\),\s*callableFunctionDataEndpointId \?\? '',\s*\]\);\s*new aws\.s3\.BucketPolicy\(\s*'CallableFunctionDataPolicy',/
     );
     expect(policyModule).toMatch(/bucket: callableFunctionDataBucket\.bucket,/);
     expect(policyModule).toMatch(
-      /policy: names\.apply\(\(\[bucketArn, dispatcherRoleArn, browserReaderRoleArn, eraserRoleArns, endpointId\]\) =>\s*JSON\.stringify\(\s*callableFunctionDataBucketPolicy\(\{\s*bucketArn,\s*dispatcherRoleArn,\s*browserReaderRoleArn,\s*eraserRoleArns,\s*endpointId,\s*\}\)\s*\)\s*\),/
+      /policy: names\.apply\(\s*\(\[bucketArn, dispatcherRoleArn, browserReaderRoleArn, callWorkerRoleArn, eraserRoleArns, endpointId\]\) =>\s*JSON\.stringify\(\s*callableFunctionDataBucketPolicy\(\{\s*bucketArn,\s*dispatcherRoleArn,\s*browserReaderRoleArn,\s*callWorkerRoleArn,\s*eraserRoleArns,\s*endpointId,\s*\}\)\s*\)\s*\),/
     );
-    expect(policyModule).toMatch(/import \{ accountErasureQueueSubscription \} from '\.\/queues';/);
+    expect(policyModule).toMatch(
+      /import \{ accountErasureQueueSubscription, callableFunctionCallQueueSubscription \} from '\.\/queues';/
+    );
     expect(policyModule).toMatch(/import \{ accountDeletionSweep \} from '\.\/cron';/);
     expect(policyModule).toMatch(/\{ dependsOn: \[callableFunctionDataPublicAccessBlock\] \}/);
     expect(policyModule).toMatch(/import \{ callableFunctionDataEndpointId \} from '\.\/callableFunctionRuntime';/);
@@ -489,6 +492,15 @@ describe('callable function data bucket', () => {
     expect(data).toMatch(
       /const browserReaderForWeb: DataGrant = \$dev\s*\? \{ environment: \{\}, permissions: \[\] \}\s*: \{\s*environment: \{ CALLABLE_FUNCTION_DATA_BROWSER_ROLE_ARN: browserReaderRoleArn \},\s*permissions: \[\{ actions: \['sts:AssumeRole'\], resources: \[browserReaderRoleArn\] \}\],\s*\};/
     );
+  });
+
+  it('gives the queued-call consumer reads under data/ and writes under the live source prefix, and no browser role', () => {
+    const start = data.indexOf('export const callableFunctionDataForCallWorker');
+    const grant = data.slice(start, data.indexOf('export const', start + 1));
+    expect(grant).toMatch(
+      /environment: \{ CALLABLE_FUNCTION_DATA_BUCKET: callableFunctionDataBucket\.bucket \},\s*permissions: \[\s*\{\s*actions: FUNCTION_DATA_CALL_WORKER_READ_ACTIONS,\s*resources: \[\$interpolate`\$\{callableFunctionDataBucket\.arn\}\/\$\{FUNCTION_DATA_KEY_PREFIX\}\*`\],\s*\},\s*\{\s*actions: FUNCTION_DATA_CALL_WORKER_WRITE_ACTIONS,\s*resources: \[\$interpolate`\$\{callableFunctionDataBucket\.arn\}\/\$\{FUNCTION_LIVE_SOURCE_KEY_PREFIX\}\*`\],\s*\},\s*\],/
+    );
+    expect(grant).not.toMatch(/browser|listDataKeys/i);
   });
 
   it("gives the web API function the bucket's name and its data/ object permissions by statement, not by link", () => {

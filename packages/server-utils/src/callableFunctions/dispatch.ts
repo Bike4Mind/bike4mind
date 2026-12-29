@@ -547,6 +547,15 @@ export async function dispatchFunctionCall(
     const runner = options.runner === undefined ? selectCallableFunctionRunner() : options.runner;
     if (!runner) return finish({ outcome: 'refused', reason: 'runtime_unavailable' });
 
+    const pins = fn.pin.dataPins ?? [];
+    row.dataHashes = pins.map(pin => pin.sha256);
+    // Elsewhere the files bucket would be signed for keys that live in the data bucket: refuse loudly instead,
+    // and before queueing, since the queued-call consumer is given the bucket exactly where the web API function is.
+    if ((pins.length > 0 || fn.sources?.length) && !(options.dataReachable ?? callableFunctionDataReachable())) {
+      Logger.error('[CALLABLE_FUNCTION_DATA_NOT_WIRED]', { functionId: fn.id });
+      return finish({ outcome: 'error', reason: 'data_unavailable' });
+    }
+
     if (options.enqueue) {
       const queued = await finish({ outcome: 'queued' });
       try {
@@ -571,13 +580,6 @@ export async function dispatchFunctionCall(
       return finish({ outcome: 'refused', reason: 'budget_exhausted' });
     }
     const outputBytesCap = Math.min(caps.outputBytes, CALLABLE_FUNCTION_LIMITS.outputBytes);
-    const pins = fn.pin.dataPins ?? [];
-    row.dataHashes = pins.map(pin => pin.sha256);
-    // Elsewhere the files bucket would be signed for keys that live in the data bucket: refuse loudly instead.
-    if ((pins.length > 0 || fn.sources?.length) && !(options.dataReachable ?? callableFunctionDataReachable())) {
-      Logger.error('[CALLABLE_FUNCTION_DATA_NOT_WIRED]', { functionId: fn.id });
-      return finish({ outcome: 'error', reason: 'data_unavailable' });
-    }
     // Fetched outside the sandbox before the run, so the runtime keeps its closed network and reads them as files.
     let sources: CallableFunctionStampData[] = [];
     let sourceKeys: string[] = [];

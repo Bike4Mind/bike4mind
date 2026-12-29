@@ -12,6 +12,8 @@ import {
   distinctZones,
   FUNCTION_DATA_BROWSER_LINK_WINDOW_MS,
   FUNCTION_DATA_BROWSER_READER_ACTIONS,
+  FUNCTION_DATA_CALL_WORKER_READ_ACTIONS,
+  FUNCTION_DATA_CALL_WORKER_WRITE_ACTIONS,
   FUNCTION_DATA_DISPATCHER_ACTIONS,
   FUNCTION_DATA_ERASER_ACTIONS,
   FUNCTION_DATA_KEY_PREFIX,
@@ -609,6 +611,49 @@ describe('callableFunctionDataBucketPolicy', () => {
         expect(denied(policy, { action, resource: OBJECT, principalArn: OTHER })).toBe(true);
       }
     }
+  });
+
+  describe('with a queued-call consumer', () => {
+    const WORKER = 'call-worker-role-arn';
+    const LIVE_OBJECT = `${BUCKET_ARN}/data/.live/fn1/${'a'.repeat(64)}`;
+    const arns = { bucketArn: BUCKET_ARN, dispatcherRoleArn: DISPATCHER, browserReaderRoleArn: READER };
+    const withWorker = callableFunctionDataBucketPolicy({
+      ...arns,
+      callWorkerRoleArn: WORKER,
+      endpointId: 'vpce-0data',
+    });
+
+    it("allows the consumer's links through the endpoint only, as the dispatcher's", () => {
+      expect(FUNCTION_DATA_CALL_WORKER_READ_ACTIONS).toEqual(['s3:GetObject']);
+      for (const resource of [OBJECT, LIVE_OBJECT]) {
+        const link = { action: 's3:GetObject', resource, authType: 'REST-QUERY-STRING', principalArn: WORKER };
+        expect(denied(withWorker, { ...link, sourceVpce: 'vpce-0data' })).toBe(false);
+        expect(denied(withWorker, link)).toBe(true);
+        expect(denied(withWorker, { ...link, sourceVpce: 'vpce-0other', signatureAge: 1 })).toBe(true);
+        expect(denied(withEndpoint, { ...link, sourceVpce: 'vpce-0data' })).toBe(true);
+      }
+    });
+
+    it('lets the consumer write, and never list or delete', () => {
+      expect(FUNCTION_DATA_CALL_WORKER_WRITE_ACTIONS).toEqual(['s3:PutObject']);
+      const by = (principalArn: string, action: string, resource: string) =>
+        denied(withWorker, { action, resource, principalArn });
+      expect(by(WORKER, 's3:PutObject', LIVE_OBJECT)).toBe(false);
+      expect(by(WORKER, 's3:DeleteObject', LIVE_OBJECT)).toBe(true);
+      expect(by(WORKER, 's3:DeleteObject', OBJECT)).toBe(true);
+      expect(by(WORKER, 's3:ListBucket', BUCKET_ARN)).toBe(true);
+      for (const resource of [OBJECT, LIVE_OBJECT]) {
+        expect(by(DISPATCHER, 's3:PutObject', resource)).toBe(false);
+        expect(by(OTHER, 's3:PutObject', resource)).toBe(true);
+        expect(by(READER, 's3:PutObject', resource)).toBe(true);
+      }
+    });
+
+    it('exempts nobody for an empty role name, as on a stage without the consumer', () => {
+      const noWorker = callableFunctionDataBucketPolicy({ ...arns, callWorkerRoleArn: '', endpointId: 'vpce-0data' });
+      expect(noWorker).toEqual(withEndpoint);
+      expect(denied(noWorker, { action: 's3:GetObject', resource: OBJECT, principalArn: '' })).toBe(true);
+    });
   });
 
   it("exempts the account-erasure worker's and the deletion sweep's roles from the list and delete refusals only, and no one else", () => {

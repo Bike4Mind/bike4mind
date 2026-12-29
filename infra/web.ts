@@ -209,7 +209,7 @@ import { callableFunctionDataForWeb } from './callableFunctionData';
 import { previewSleepForWeb, previewSleepTargetsLink } from './previewSleep';
 import { statusEcsServicesLink, statusOpsSignalsForWeb } from './statusOpsSignals';
 import { checkLambdaEnvironmentSize, withoutEmptyValues } from './lambdaEnvironmentSize';
-import { callableFunctionSourceFetchForWeb } from './callableFunctionSourceFetch';
+import { callableFunctionSourceFetchForDispatchers } from './callableFunctionSourceFetch';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
 import { openNextBuildCommand } from '../scripts/opennext-build-command.mjs';
 import { LOAD_SERVER_BUNDLE_IN_INIT } from './nextServerInit';
@@ -508,11 +508,11 @@ const webRuntimePermissions = [
   },
   ...providerFederation.permissions,
   // The dispatcher for callable functions: it stores data files and signs the runtime's read links. The bucket
-  // policy refuses these to every other principal (infra/callableFunctionDataPolicy.ts), so the async call consumer
-  // (callableFunctionCallQueue in infra/queues.ts), which runs the same dispatcher, cannot read them.
+  // policy names the roles it accepts (infra/callableFunctionDataPolicy.ts): this one, and with a narrower grant the
+  // async call consumer (callableFunctionCallQueue in infra/queues.ts), which runs the same dispatcher.
   ...callableFunctionDataForWeb.permissions,
   ...previewSleepForWeb.permissions,
-  ...callableFunctionSourceFetchForWeb.permissions,
+  ...callableFunctionSourceFetchForDispatchers.permissions,
   ...callableFunctionRuntimeForCallers.permissions,
 ];
 
@@ -636,7 +636,7 @@ export const web = new sst.aws.Nextjs(
       ...mailBodyEnvironment(appFilesBucket),
       ...callableFunctionDataForWeb.environment,
       ...previewSleepForWeb.environment,
-      ...callableFunctionSourceFetchForWeb.environment,
+      ...callableFunctionSourceFetchForDispatchers.environment,
       ...callableFunctionRuntimeForCallers.environment,
       ...DEFAULT_LAMBDA_ENVIRONMENT,
       B4M_DEPLOYED_REVISION: process.env.B4M_DEPLOYED_REVISION || '',

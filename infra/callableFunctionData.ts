@@ -1,6 +1,8 @@
 import { getAllowedOrigins } from './allowedOrigins';
 import { BLOCK_ALL_PUBLIC_ACCESS } from './bucketSecurity';
 import {
+  FUNCTION_DATA_CALL_WORKER_READ_ACTIONS,
+  FUNCTION_DATA_CALL_WORKER_WRITE_ACTIONS,
   FUNCTION_DATA_DISPATCHER_ACTIONS,
   FUNCTION_DATA_ERASER_ACTIONS,
   FUNCTION_DATA_KEY_PREFIX,
@@ -105,6 +107,26 @@ export const callableFunctionDataForWeb: DataGrant = callableFunctionDataBucket
         },
         listDataKeys(callableFunctionDataBucket),
         ...browserReaderForWeb.permissions,
+      ],
+    }
+  : { environment: {}, permissions: [] };
+
+/**
+ * The queued-call consumer's (callableFunctionCallQueue in infra/queues.ts): it signs the runtime's links and stores
+ * live source fetches, but never pins, lists, or deletes a file, and serves no browser, so no browser-link role.
+ */
+export const callableFunctionDataForCallWorker: DataGrant = callableFunctionDataBucket
+  ? {
+      environment: { CALLABLE_FUNCTION_DATA_BUCKET: callableFunctionDataBucket.bucket },
+      permissions: [
+        {
+          actions: FUNCTION_DATA_CALL_WORKER_READ_ACTIONS,
+          resources: [$interpolate`${callableFunctionDataBucket.arn}/${FUNCTION_DATA_KEY_PREFIX}*`],
+        },
+        {
+          actions: FUNCTION_DATA_CALL_WORKER_WRITE_ACTIONS,
+          resources: [$interpolate`${callableFunctionDataBucket.arn}/${FUNCTION_LIVE_SOURCE_KEY_PREFIX}*`],
+        },
       ],
     }
   : { environment: {}, permissions: [] };

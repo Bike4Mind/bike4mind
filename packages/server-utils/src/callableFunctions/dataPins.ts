@@ -78,7 +78,7 @@ let dataStorage: CallableFunctionDataStorage | undefined;
 
 /**
  * Whether this process can sign links to pinned data: it was given the function-data bucket (infra grants it to the
- * web API function only), or it is self-host, where pins live in the files bucket.
+ * web API function and the queued-call consumer), or it is self-host, where pins live in the files bucket.
  */
 export function callableFunctionDataReachable(env: NodeJS.ProcessEnv = process.env): boolean {
   return Boolean(env[CALLABLE_FUNCTION_DATA_BUCKET_ENV]) || env.B4M_SELF_HOST === 'true';

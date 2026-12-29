@@ -45,6 +45,19 @@ describe('asynchronous callable function call queue', () => {
     expect(subscription).toMatch(/\.\.\.SINGLE_RECORD_BATCH,/);
   });
 
+  // The queued call runs the web function's dispatcher, so a missing grant only shows once the worker runs it.
+  it('gives the consumer the runtime, the source fetch, and its own narrower data grant', () => {
+    for (const grant of [
+      'callableFunctionRuntimeForCallers',
+      'callableFunctionDataForCallWorker',
+      'callableFunctionSourceFetchForDispatchers',
+    ]) {
+      expect(subscription).toContain(`...${grant}.environment,`);
+      expect(subscription).toContain(`...${grant}.permissions,`);
+    }
+    expect(subscription).not.toMatch(/callableFunctionDataFor(Web|Eraser)/);
+  });
+
   it("caps the consumer's pollers below the runtime's reserved concurrency, without reserving its own", () => {
     expect(subscription).toMatch(
       /scalingConfig:\s*\{\s*maximumConcurrency:\s*CALLABLE_FUNCTION_CALL_CONSUMER_MAX_CONCURRENCY\s*\}/

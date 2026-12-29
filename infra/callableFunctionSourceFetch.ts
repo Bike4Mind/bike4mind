@@ -11,8 +11,8 @@ export const callableFunctionSourceFetch = new sst.aws.Function('callableFunctio
   environment: { ...DEFAULT_LAMBDA_ENVIRONMENT },
 });
 
-/** The web API function's handle on it: the name to invoke and the grant to invoke it. */
-export const callableFunctionSourceFetchForWeb = {
+/** A dispatcher's handle on it (the web API function and the queued-call consumer): its name and the grant to invoke it. */
+export const callableFunctionSourceFetchForDispatchers = {
   environment: { CALLABLE_FUNCTION_SOURCE_FETCH_FUNCTION_NAME: callableFunctionSourceFetch.name },
   permissions: [{ actions: ['lambda:InvokeFunction'], resources: [callableFunctionSourceFetch.arn] }],
 };
