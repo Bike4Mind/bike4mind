@@ -14,6 +14,9 @@ import {
 // Strict shapes: what the server writes and validates. A client reads them through
 // readInstalledAppForClient (clientRead.ts), which tolerates values a newer server adds.
 
+/** Longest icon accepted, in UTF-16 units; enough for a joined emoji sequence. */
+export const APP_ICON_MAX_LENGTH = 16;
+
 /** Who made a change to an install. */
 export const AppActorSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('user'), user_id: ObjectIdStringSchema }),
@@ -104,6 +107,11 @@ export const InstalledAppSchema = z
     name: AppManifestSchema.shape.name,
     /** The pinned manifest's description, so a rebuild of the pinned version reproduces its hash. */
     description: AppManifestSchema.shape.description,
+    /**
+     * The emoji the user chose at install; absent means the host draws a default. Not part of the
+     * bundle. Looser than the request rule so a client still reads an icon a newer server allows.
+     */
+    icon: z.string().min(1).max(APP_ICON_MAX_LENGTH).optional(),
     grants: z
       .array(AppCapabilityGrantSchema)
       .refine(grants => hasUniqueKeys(grants, grant => grant.capability.kind), ONE_PER_KIND),
