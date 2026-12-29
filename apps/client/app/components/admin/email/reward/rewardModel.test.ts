@@ -51,6 +51,9 @@ describe('maxSpendOf', () => {
     expect(live.maxSpend).toBe(5_000);
     expect(maxSpendWorking(live)).toBe('= already paid out');
     expect(maxSpendWorking(maxSpendOf(form({ amount: '100', firstN: '500' }), 2400))).toBe('= first 500 people x 100');
+    expect(maxSpendWorking(maxSpendOf(form({ amount: '100', firstN: '500' }), 0))).toBe(
+      '= 1 person x 100, no recipients counted yet'
+    );
   });
 });
 

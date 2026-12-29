@@ -179,6 +179,8 @@ export function maxSpendOf(form: BonusForm, recipients: number, alreadyPaid = 0)
   return {
     amount,
     people,
+    /** Priced as one person, as the server does, until the campaign has recipients. */
+    noRecipients: recipients === 0,
     limitedByFirstN: firstN !== null && firstN < recipients,
     /** A running bonus never caps below what it already paid (updateGearPromotion keeps that floor). */
     flooredAtPaid: alreadyPaid > offered,
@@ -189,10 +191,15 @@ export function maxSpendOf(form: BonusForm, recipients: number, alreadyPaid = 0)
 /** The "= ..." working shown after a max spend. */
 export function maxSpendWorking(live: ReturnType<typeof maxSpendOf>): string {
   if (live.flooredAtPaid) return '= already paid out';
+  if (live.noRecipients) return `= 1 person x ${formatNumber(live.amount)}, no recipients counted yet`;
   return live.limitedByFirstN
     ? `= first ${formatNumber(live.people)} people x ${formatNumber(live.amount)}`
     : `= ${formatNumber(live.people)} recipients x ${formatNumber(live.amount)}`;
 }
+
+/** Why a bonus may not start or grow to this max spend; the same words as the server's refusal. */
+export const overSpendLimitText = (maxSpend: number, limit: number) =>
+  `This bonus could spend ${formatNumber(maxSpend)}; the platform limit is ${formatNumber(limit)}.`;
 
 function triggerOf(form: BonusForm) {
   const params: Record<string, unknown> = {};
