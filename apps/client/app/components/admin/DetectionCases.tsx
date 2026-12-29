@@ -388,6 +388,7 @@ export const detectionCaseGroup = ({
             brief={briefs.get(reason.id)}
             summary={reason.summary}
             accountCount={entry.accounts.length}
+            reviewed={toReview === 0}
           />
         ),
         credits: (

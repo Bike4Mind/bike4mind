@@ -272,7 +272,7 @@ Select several rows to use **Approve accounts** or **Suspend accounts** on all o
 
 ## Detections and watches
 
-In **Detections**, open a row with **Review evidence** (it reads **View review** once the row has a verdict), and check the linked accounts and their Activity before you record a verdict. Recording a verdict needs `users:moderate`. **Group detections by account** puts a single account's rows together, and **Save and next** moves through the rows in the order shown. The **How this page works** guide explains the page; hide it with its close button and bring it back with the **How this page works** link. The choice is kept in your browser.
+In **Detections**, open a row with **Review** (it reads **View review** once the row has a verdict), and check the linked accounts and their Activity before you record a verdict. Recording a verdict needs `users:moderate`. **Group detections by account** puts a single account's rows together, and **Save and next** moves through the rows in the order shown. The page has three views: **Review** (the queue, shown first), **Watching** and **Detector accuracy**. The **How this page works** button in the header opens a guide. A short three-step summary also shows above the queue until you close it; that choice is kept in your browser.
 
 ### Accounts still active in confirmed cases
 
@@ -284,7 +284,7 @@ If an account is fine, open the case's evidence and choose **Keep active** next 
 
 When you need more time, create a watch: choose **Watch** on a detection row or **Watch campaign** in its review, or **Watch these accounts** on the dashboard's AI advisory. In the **Watch accounts** dialog, give the watch a name (up to 80 characters) and a reason, then click **Create watch**. The watch saves the exact group of accounts you selected, up to 500. A group with omitted accounts cannot be watched. If those exact accounts already have an open watch, it opens instead.
 
-Open watches are listed under **Watched campaigns** in Detections, and the admin dashboard shows how many are open. Open a watch to see each account's status and current credits, with links to the profile and **View activity**, and when it was last checked. Choose **Refresh account data** to reload the details, **Mark checked** after reviewing activity, or **Assign to me** to take ownership. **Close watch** when monitoring is done; the Closed list lets you **Reopen watch** later.
+Open watches are listed under **Watched campaigns** in the **Watching** view of Detections, and the admin dashboard shows how many are open. Open a watch to see each account's status and current credits, with links to the profile and **View activity**, and when it was last checked. Choose **Refresh account data** to reload the details, **Mark checked** after reviewing activity, or **Assign to me** to take ownership. **Close watch** when monitoring is done; the Closed list lets you **Reopen watch** later.
 
 Watches are manual: they do not send alerts, run an AI assessment, change a verdict, or suspend an account. Membership does not grow when new detections arrive. Deleted accounts are removed from watches, and a deleted owner's assignment is cleared. Watches stay until you close them.
 

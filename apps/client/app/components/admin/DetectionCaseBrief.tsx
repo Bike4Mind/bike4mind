@@ -119,23 +119,31 @@ export const CaseBriefChip: React.FC<{ brief: DetectionCaseBrief; testId: string
   />
 );
 
-/** Why a row was flagged: the brief's line, conclusion and next step, or the detector's own summary without a brief. */
+/**
+ * Why a row was flagged: the brief's headline (the detector's summary without a brief or for a lone account),
+ * its conclusion, and the next step until reviewed.
+ */
 export const FlagReason: React.FC<{
   rowId: string;
   brief: DetectionCaseBrief | undefined;
   summary: string;
   accountCount: number;
-}> = ({ rowId, brief, summary, accountCount }) => (
+  /** Nothing is left to decide, so there is no next step to suggest. */
+  reviewed: boolean;
+}> = ({ rowId, brief, summary, accountCount, reviewed }) => (
   <Stack gap={0.375} sx={{ minWidth: 0 }} data-testid={`shadow-detection-reason-${rowId}`}>
     <Typography level="body-sm" sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }}>
-      {brief?.headline ?? summary}
+      {/* A lone account's headline is the same on every such row; the detector's summary is what differs. */}
+      {!brief || brief.reasons.some(reason => reason.key === 'single_account') ? summary : brief.headline}
     </Typography>
     {brief && (
       <Stack direction="row" columnGap={1} rowGap={0.5} alignItems="center" flexWrap="wrap">
         <CaseBriefChip brief={brief} testId={`detection-case-brief-chip-${rowId}`} />
-        <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
-          {suggestionText(brief, accountCount)}
-        </Typography>
+        {!reviewed && (
+          <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+            {suggestionText(brief, accountCount)}
+          </Typography>
+        )}
       </Stack>
     )}
   </Stack>

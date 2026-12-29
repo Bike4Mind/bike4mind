@@ -43,6 +43,11 @@ Selection belongs to the caller. Reset it when the filtered dataset changes, bef
 using it for an action. `allMatching` refers to the entire filtered result, not the
 current page. The bar only renders supplied actions; it does not execute writes.
 
+`rowDetails` returns full-width content under a row, or nothing while it is closed;
+the caller holds which rows are open. A `groups` entry can pass `groupRow`, a row for
+the group with cells under the same columns and no checkbox. `alwaysShowRowActions`
+keeps row actions visible without hover, for a row whose main step is one of them.
+
 Use `FilterBar` and `SavedViews` with `useAdminListUrlState(keys)`. Register every
 key in `adminTabParams.ts` so router validation and tab switching handle it. Only
 persist searches over non-personal data. `SavedViews` receives named presets;

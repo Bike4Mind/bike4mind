@@ -242,6 +242,12 @@ describe('ShadowDetectionsTab', () => {
     m.useShadowDetections.mockReturnValue(queryResult(list()));
   });
 
+  // The URL patch the last navigate wrote, applied to an empty search.
+  const lastSearchPatch = (): Record<string, unknown> => {
+    const { search } = m.navigate.mock.lastCall?.[0] as { search: (previous: object) => Record<string, unknown> };
+    return search({});
+  };
+
   describe('accounts still active in confirmed cases', () => {
     const [FIRST, SECOND] = ['bbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccc'];
     const TRANSITIVE = 'eeeeeeeeeeeeeeeeeeeeeeee';
@@ -773,6 +779,108 @@ describe('ShadowDetectionsTab', () => {
     expect(note).not.toContain('corroborated');
   });
 
+  it('labels the accuracy columns in order', () => {
+    renderAccuracy();
+    const table = screen.getByRole('table', { name: 'Detector accuracy' });
+    const headers = within(table).getAllByRole('columnheader');
+    const labels = [
+      'Detector',
+      'Flagged',
+      'Reviewed',
+      'Closed automatically',
+      'Right when it flags',
+      'Wrong flags',
+      'Ready for temporary limits?',
+      'Ready for automatic suspension?',
+    ];
+    expect(headers).toHaveLength(labels.length);
+    labels.forEach((label, index) => expect(headers[index]).toHaveTextContent(label));
+  });
+
+  it('names the rules version in the row details', () => {
+    renderTab();
+    showCaseDetections();
+    fireEvent.click(screen.getByTestId(`shadow-detection-details-btn-${DETECTION_ID}`));
+    expect(screen.getByTestId(`shadow-detection-details-${DETECTION_ID}`)).toHaveTextContent('rules version 1');
+  });
+
+  it('gives each detector its own row and older-versions toggle', () => {
+    m.useShadowDetections.mockReturnValue(
+      queryResult(
+        list({
+          summary: [
+            summaryRow({ detector: 'paymentRisk', policyVersion: 1 }),
+            summaryRow({ detector: 'fastKeyFarming', policyVersion: 1 }),
+            summaryRow({ detector: 'paymentRisk', policyVersion: 2 }),
+            summaryRow({ detector: 'fastKeyFarming', policyVersion: 2 }),
+          ],
+        })
+      )
+    );
+    renderAccuracy();
+    const row = (id: string) => screen.queryByTestId(`shadow-detection-summary-${id}`);
+    expect(row('paymentRisk-v2')).toBeTruthy();
+    expect(row('fastKeyFarming-v2')).toBeTruthy();
+    expect(row('paymentRisk-v1')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('shadow-detection-older-versions-paymentRisk'));
+    expect(row('paymentRisk-v1')).toBeTruthy();
+    expect(row('fastKeyFarming-v1')).toBeNull();
+  });
+
+  it('shows a failed first load on the accuracy view with a retry', () => {
+    const query = { ...queryResult(list()), data: undefined, isError: true, error: new Error('boom') };
+    m.useShadowDetections.mockReturnValue(query);
+    renderAccuracy();
+    expect(screen.getByText("Couldn't load detector accuracy.")).toBeTruthy();
+    fireEvent.click(screen.getByTestId('admin-error-retry-btn'));
+    expect(query.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the loaded figures when a refetch fails', () => {
+    m.useShadowDetections.mockReturnValue({ ...queryResult(list()), isError: true, error: new Error('boom') });
+    renderAccuracy();
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeTruthy();
+    expect(screen.queryByText("Couldn't load detector accuracy.")).toBeNull();
+  });
+
+  it('shows the skeleton, not the empty state, until the figures load', () => {
+    m.useShadowDetections.mockReturnValue({ ...queryResult(list()), data: undefined, isPending: true });
+    renderAccuracy();
+    expect(screen.getAllByTestId('admin-table-skeleton-row').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('admin-empty-state')).toBeNull();
+  });
+
+  it('clears the detector filter from an empty accuracy view', async () => {
+    m.search = { detectionDetector: 'paymentRisk', detectionVerdict: 'confirmed_abuse' };
+    renderAccuracy();
+    expect(screen.getByText('No detections recorded for this detector')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('shadow-detection-accuracy-reset-btn'));
+    await waitFor(() => expect(m.navigate).toHaveBeenCalled());
+    // Applied to the current search, so a handler that clears nothing or too much fails.
+    const next = m.navigate.mock.lastCall![0].search(m.search);
+    expect(next.detectionDetector).toBeUndefined();
+    expect(next.detectionVerdict).toBe('confirmed_abuse');
+    expect(next.detectionView).toBe('accuracy');
+  });
+
+  it('shows the error when a refresh of an empty list fails', () => {
+    const query = { ...queryResult(list({ data: [], summary: [] })), isError: true, error: new Error('boom') };
+    m.useShadowDetections.mockReturnValue(query);
+    renderAccuracy();
+    expect(screen.getByText("Couldn't load detector accuracy.")).toBeTruthy();
+    expect(screen.queryByText('No detections recorded yet')).toBeNull();
+  });
+
+  it('refreshes from an empty accuracy view with no filter', () => {
+    const query = queryResult(list({ data: [], summary: [] }));
+    m.useShadowDetections.mockReturnValue(query);
+    renderAccuracy();
+    expect(screen.getByText('No detections recorded yet')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('shadow-detection-accuracy-reset-btn'));
+    expect(query.refetch).toHaveBeenCalledTimes(1);
+  });
+
   it('folds older rules versions under the newest, each with its own precision', () => {
     m.useShadowDetections.mockReturnValue(
       queryResult(
@@ -890,7 +998,7 @@ describe('ShadowDetectionsTab', () => {
       )
     );
     renderAccuracy();
-    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-precision').textContent).toBe('-');
+    expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1-precision').textContent).toBe('\u2014');
     expect(screen.getByText('No clear verdicts yet')).toBeTruthy();
   });
 
@@ -1025,6 +1133,18 @@ describe('ShadowDetectionsTab', () => {
     expect(screen.queryByTestId('shadow-detection-views-review-count')).toBeNull();
   });
 
+  it('keeps the waiting count while a new filter loads', () => {
+    const { rerender } = renderTab();
+    m.search = { detectionVerdict: 'confirmed_abuse' };
+    m.useShadowDetections.mockReturnValue({ ...queryResult(list()), data: undefined, isPending: true });
+    rerender(
+      <CssVarsProvider theme={appTheme}>
+        <ShadowDetectionsTab />
+      </CssVarsProvider>
+    );
+    expect(screen.getByTestId('shadow-detection-views-review-count').textContent).toBe('5');
+  });
+
   describe('views', () => {
     const isOpen = (id: string) =>
       screen.getByTestId(`shadow-detection-views-${id}-btn`).getAttribute('aria-pressed') === 'true';
@@ -1087,13 +1207,43 @@ describe('ShadowDetectionsTab', () => {
       expect(screen.queryByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeNull();
       expect(within(screen.getByTestId('admin-filter-bar')).queryByText(/Verdict/)).toBeNull();
     });
-  });
 
-  // The URL patch the last navigate wrote, applied to an empty search.
-  const lastSearchPatch = (): Record<string, unknown> => {
-    const { search } = m.navigate.mock.lastCall?.[0] as { search: (previous: object) => Record<string, unknown> };
-    return search({});
-  };
+    it('keeps the verdict filter when the detector changes on the accuracy view', async () => {
+      m.search = { detectionVerdict: 'confirmed_abuse' };
+      renderAccuracy();
+      fireEvent.click(screen.getByTestId('admin-filter-detector'));
+      fireEvent.click(await screen.findByTestId('admin-filter-detector-paymentRisk'));
+      const { search } = m.navigate.mock.calls.at(-1)![0];
+      expect(search(m.search)).toMatchObject({
+        detectionDetector: 'paymentRisk',
+        detectionVerdict: 'confirmed_abuse',
+        detectionView: 'accuracy',
+      });
+    });
+
+    it('shows the verdict accuracy panel on the accuracy view only', () => {
+      const { unmount } = renderTab();
+      expect(screen.queryByTestId('verdict-eval-panel')).toBeNull();
+      unmount();
+      renderAccuracy();
+      expect(screen.getByTestId('verdict-eval-panel')).toBeTruthy();
+    });
+
+    it('keeps the loaded statistics while a later load is pending or has failed', () => {
+      const { rerender } = renderAccuracy();
+      const rerenderWith = (over: object) => {
+        m.useShadowDetections.mockReturnValue({ ...queryResult(list()), data: undefined, ...over });
+        rerender(
+          <CssVarsProvider theme={appTheme}>
+            <ShadowDetectionsTab />
+          </CssVarsProvider>
+        );
+        expect(screen.getByTestId('shadow-detection-summary-signupNetworkBurst-v1')).toBeTruthy();
+      };
+      rerenderWith({ isPending: true });
+      rerenderWith({ isError: true, error: new Error('boom') });
+    });
+  });
 
   it('lists every verdict once the Verdict chip is cleared, not the Unreviewed default', async () => {
     renderTab();
@@ -2218,7 +2368,7 @@ describe('ShadowDetectionsTab', () => {
       renderTab();
       fireEvent.click(screen.getByTestId('shadow-detection-sort'));
       fireEvent.click(screen.getByTestId('shadow-detection-sort-oldest'));
-      expect(screen.getByTestId('shadow-detection-sort')).toHaveTextContent('Sort: Oldest');
+      expect(screen.getByTestId('shadow-detection-sort')).toHaveTextContent('Sort: Oldest detected');
       expect(screen.getAllByTestId(/^shadow-detection-row-/).map(row => row.dataset.testid)).toEqual([
         `shadow-detection-row-${OTHER_ID}`,
         `shadow-detection-row-${SPEND_ID}`,
@@ -2564,6 +2714,30 @@ describe('ShadowDetectionsTab case brief', () => {
       '2 accounts on one device; random plus-tag on 2 accounts'
     );
     expect(screen.getByTestId(`shadow-detection-reason-${DETECTION_ID}`)).toHaveTextContent('Suggested: suspend');
+  });
+
+  it('keeps the detector summary on the row of a lone account, whose headline says nothing about it', () => {
+    const lone = {
+      ...abuseBrief,
+      headline: 'One account; needs a look',
+      reasons: [{ key: 'single_account' as const, text: 'Only one account in this case' }],
+      members: [abuseBrief.members[0]],
+    };
+    m.useShadowDetections.mockReturnValue(queryResult(withBrief(lone)));
+    renderTab();
+    const reason = screen.getByTestId(`shadow-detection-reason-${DETECTION_ID}`);
+    expect(reason).toHaveTextContent('3 signups from one IP in 180 minutes');
+    expect(reason).not.toHaveTextContent('One account; needs a look');
+  });
+
+  it('suggests no next step on a row that already has a verdict', () => {
+    m.search = { detectionVerdict: 'all' };
+    m.useShadowDetections.mockReturnValue(
+      queryResult({ ...withBrief(abuseBrief), data: [detection({ verdict: 'legitimate_human' })] })
+    );
+    renderTab();
+    expect(screen.getByTestId(`detection-case-brief-chip-${DETECTION_ID}`)).toBeTruthy();
+    expect(screen.getByTestId(`shadow-detection-reason-${DETECTION_ID}`)).not.toHaveTextContent('Suggested:');
   });
 
   it('opens the dialog with the brief on top, no verdict picked and an empty reason', async () => {
@@ -3003,7 +3177,7 @@ describe('ShadowDetectionsTab case brief', () => {
   it('falls back to the detector summary alone when the list has no briefs', () => {
     m.useShadowDetections.mockReturnValue(queryResult(list()));
     renderTab();
-    expect(screen.queryByTestId(`detection-case-brief-row-${DETECTION_ID}`)).toBeNull();
+    expect(screen.queryByTestId(`detection-case-brief-chip-${DETECTION_ID}`)).toBeNull();
     expect(screen.getByText('3 signups from one IP in 180 minutes')).toBeTruthy();
   });
 });
@@ -3836,6 +4010,90 @@ describe('detection cases', () => {
     expect(reason()).toHaveTextContent('Newer doubt');
     expect(reason()).toHaveTextContent('Needs review');
     expect(reason()).toHaveTextContent('Suggested: check the accounts before deciding');
+  });
+
+  it('suggests no next step on a case with nothing left to review', () => {
+    m.search = { detectionVerdict: 'all' };
+    show(
+      list({
+        data: [core, a1].map(row => ({ ...row, verdict: 'confirmed_abuse' as const })),
+        briefs: [{ detectionId: CORE, brief: briefFor('needs_review', 'Settled doubt') }],
+      })
+    );
+    expect(reason()).toHaveTextContent('Settled doubt');
+    expect(reason()).not.toHaveTextContent('Suggested:');
+  });
+
+  const singles = (rows: ShadowDetectionRow[]) => {
+    show(list({ data: rows }));
+    fireEvent.click(screen.getByTestId('shadow-detection-group-by-none'));
+  };
+
+  it.each([
+    ['detector', { detector: 'completionSynchrony' }, { detector: 'accountCampaign' }],
+    ['wouldAction', { wouldAction: 'limit' }, { wouldAction: 'contain' }],
+    ['verdict', { verdict: 'legitimate_human' }, { verdict: 'confirmed_abuse' }],
+  ] as const)('sorts by %s', (sort, first, second) => {
+    m.search = { detectionVerdict: 'all' };
+    singles([single('a1', A, first), single('b1', B, second)]);
+    expect(rowOrder()).toEqual([a1.id, b1.id]);
+    fireEvent.click(screen.getByTestId('shadow-detection-sort'));
+    fireEvent.click(screen.getByTestId(`shadow-detection-sort-${sort}`));
+    expect(rowOrder()).toEqual([b1.id, a1.id]);
+  });
+
+  it.each([
+    ['one account by its masked address', [A], true, 'fi***@example.test'],
+    ['one account with no address by its id', [A], false, A],
+    ['several accounts by their number', [A, B], false, '2 accounts'],
+    ['no account by its IP', [], false, '203.0.113.7'],
+  ])('names %s', (_label, userIds, masked, who) => {
+    const caseAccounts = masked
+      ? [{ userId: A, maskedEmail: who } as ShadowDetectionListResponse['caseAccounts'][number]]
+      : [];
+    show(list({ data: [detection({ userIds })], caseAccounts }));
+    expect(screen.getByTestId(`shadow-detection-details-btn-${DETECTION_ID}`)).toHaveAccessibleName(
+      `Show details for ${who}`
+    );
+  });
+
+  it('says when a row names no account and no address', () => {
+    show(list({ data: [detection({ userIds: [], network: null })] }));
+    expect(screen.getByTestId(`shadow-detection-details-btn-${DETECTION_ID}`)).toHaveAccessibleName(
+      'Show details for No account'
+    );
+  });
+
+  it('shows when a campaign was last observed, and when it was detected in the details', () => {
+    const lastObservedAt = '2026-10-31T12:00:00.000Z';
+    show(list({ data: [{ ...core, group: { ...campaignGroupOf([A, B, C]), lastObservedAt } }] }));
+    const row = screen.getByTestId(`shadow-detection-row-${CORE}`);
+    const times = () => Array.from(row.querySelectorAll('time'), time => time.getAttribute('datetime'));
+    expect(times()).toEqual([lastObservedAt]);
+    fireEvent.click(screen.getByTestId(`shadow-detection-details-btn-${CORE}`));
+    const details = screen.getByTestId(`shadow-detection-details-${CORE}`);
+    expect(details.querySelector('time')?.getAttribute('datetime')).toBe(core.detectedAt);
+  });
+
+  it('marks spending as unknown on a row naming several accounts when a read failed', () => {
+    show(list({ data: [core], spendingNow: null }));
+    expect(screen.getByTestId(`shadow-detection-credits-${CORE}-spending-now`)).toHaveTextContent('Spending unknown');
+  });
+
+  it.each([
+    ['several accounts', [A, B], true],
+    ['one account', [A], false],
+  ])('chips a spending account in the details only for %s', (_label, userIds, chipped) => {
+    show(
+      list({
+        data: [detection({ userIds })],
+        accounts: userIds.map(userId => account(userId, 5)),
+        spendingNow: [{ detectionId: DETECTION_ID, userId: A, credits: 40, organizationCredits: 0 }],
+      })
+    );
+    openDetails();
+    const line = `shadow-detection-account-${DETECTION_ID}-${A}`;
+    expect(screen.queryByTestId(`${line}-spend-spending-now`) !== null).toBe(chipped);
   });
 
   it('falls back to a detector summary, with no conclusion, when no detection has a brief', () => {

@@ -697,4 +697,16 @@ describe('DataTable cell overflow', () => {
     renderPeople({ rowActions, actionsWidth: '5.75rem' });
     expect(header().style.width).toBe('5.75rem');
   });
+
+  it('hides row actions until hover or focus unless told to keep them visible', () => {
+    const rowActions = () => <button type="button">Open</button>;
+    const opacity = () =>
+      getComputedStyle(screen.getByTestId('admin-table-row-actions').querySelector('[data-row-actions]')!).opacity;
+    const { unmount } = renderPeople({ rowActions });
+    expect(opacity()).toBe('0');
+    unmount();
+
+    renderPeople({ rowActions, alwaysShowRowActions: true });
+    expect(opacity()).toBe('1');
+  });
 });
