@@ -352,6 +352,7 @@ export const IPC_CHANNELS = {
   productionExportFinish: 'productionexport:finish',
   productionsDirectState: 'productions:direct-state',
   productionsDirectStart: 'productions:direct-start',
+  productionsDirectSave: 'productions:direct-save',
   productionsUpdateBrief: 'productions:update-brief',
   productionsUpdateBrandKit: 'productions:update-brand-kit',
   productionsLibraryImages: 'productions:library-images',

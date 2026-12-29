@@ -58,6 +58,8 @@ export interface ProductionToolContext {
   waitMs?: number;
   /** ms between calls while an action answers pending. */
   pollMs?: number;
+  /** The director saved a brief with its shots, so they belong to it and the next Direct run must not replace them. */
+  briefSaved?(summary: string): Promise<void>;
   /** Set when some step of this production runs on this computer; those steps skip runAction and the card. */
   local?: LocalProductionContext;
 }
@@ -341,6 +343,8 @@ async function storyboard(input: Record<string, unknown>, production: Production
     },
     'Saving the storyboard'
   );
+  const storyboardBrief = brief?.slice(0, limits.briefSummaryMaxLength) ?? current.brief.summary ?? '';
+  await production.briefSaved?.(storyboardBrief);
   forgetProductionCalls(compositionId);
   const linesChanged = resolved.flatMap(({ shot, source }) =>
     source?.voiceLine && source.voiceLine !== shot.voiceLine
@@ -580,7 +584,7 @@ const needsTakes = (shot: StudioShot, plan: Pick<ShotPlan, 'retake'>) =>
 // Credits animation runs on the server, which cannot read a take kept on this computer.
 const LOCAL_TAKE_ON_CREDITS =
   'clip not started: the chosen take is only on this computer, so it cannot be animated with credits. ' +
-  'Set Animated clips to Generate locally, or make the take with credits.';
+  'Use Direct with Local tools selected, or make the take with credits.';
 
 // A local retake can fail and leave the shot's current take in place, so only a take already known to be local
 // is left out of the credit count.

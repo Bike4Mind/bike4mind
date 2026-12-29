@@ -337,7 +337,7 @@ const ShotRow = memo(function ShotRow({
               !shot.chosenFileId
                 ? 'Choose a take first'
                 : localTake
-                  ? 'This take is only on this computer, so Animate (credits) cannot read it. Use Direct with Animated clips set to Generate locally.'
+                  ? 'This take is only on this computer, so Animate (credits) cannot read it. Use Direct with Local tools selected.'
                   : actionsBlocked
             }
             onClick={() => onAction({ kind: 'animate_shot', shotId: shot.id })}

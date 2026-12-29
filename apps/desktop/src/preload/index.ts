@@ -296,6 +296,7 @@ const api: DesktopApi = {
   productionDirect: {
     state: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectState, ref),
     start: request => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectStart, request),
+    save: request => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectSave, request),
   },
   studio: {
     get: sessionId => ipcRenderer.invoke(IPC_CHANNELS.studioGet, sessionId),

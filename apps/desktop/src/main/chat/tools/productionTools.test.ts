@@ -155,6 +155,28 @@ describe('production tools', () => {
     expect(result.totalSeconds).toBe(7);
   });
 
+  it('records a brief the director saves as the one its shots belong to', async () => {
+    const { context } = harness(composition({ shots: [] }));
+    const briefSaved = vi.fn(async () => undefined);
+    context.production!.briefSaved = briefSaved;
+    await productionStoryboardTool.run(
+      { compositionId: ID, brief: 'Trail shoe', shots: [{ title: 'Hook', prompt: 'a runner', durationSeconds: 4 }] },
+      context
+    );
+    expect(briefSaved).toHaveBeenCalledWith('Trail shoe');
+  });
+
+  it('associates a storyboard without a brief override with the saved summary', async () => {
+    const { context } = harness(composition({ brief: { summary: 'Trail shoe' }, shots: [] }));
+    const briefSaved = vi.fn(async () => undefined);
+    context.production!.briefSaved = briefSaved;
+    await productionStoryboardTool.run(
+      { compositionId: ID, shots: [{ title: 'Hook', prompt: 'a runner', durationSeconds: 4 }] },
+      context
+    );
+    expect(briefSaved).toHaveBeenCalledWith('Trail shoe');
+  });
+
   it('refuses to drop a voice line without rewriteLines', async () => {
     const { client, context } = harness(composition({ shots: [shot({ voiceLine: 'Run free' })] }));
     const result = await productionStoryboardTool.run(
