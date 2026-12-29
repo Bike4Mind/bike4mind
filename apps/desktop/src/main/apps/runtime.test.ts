@@ -58,6 +58,7 @@ async function harness(options: {
     fetchSettings: vi.fn<InstalledAppsServer['fetchSettings']>(async () => [
       { settingName: 'EnableInstalledApps', settingValue: 'true' },
     ]),
+    fetchAvailability: vi.fn<InstalledAppsServer['fetchAvailability']>(async () => ({ available: true })),
     revokeInstalledApp: vi.fn<InstalledAppsServer['revokeInstalledApp']>(async id => {
       records = records.map(record =>
         (record as { app_id: string }).app_id === id ? { ...(record as object), status: REVOKED_STATUS } : record
@@ -725,6 +726,39 @@ describe('InstalledAppRuntime.available', () => {
     warn.mockRestore();
     h.state.scope = null;
     expect(await h.runtime.available()).toBe(false);
+  });
+});
+
+describe('InstalledAppRuntime.available for one artifact', () => {
+  const httpError = (status: number) => new InstalledAppsServerError({ kind: 'http', status, message: 'refused' });
+
+  it("takes the server's answer over the platform setting", async () => {
+    const h = await oneApp();
+    h.server.fetchSettings.mockResolvedValue([]);
+    expect(await h.runtime.available('art-1')).toBe(true);
+    expect(h.server.fetchAvailability).toHaveBeenCalledWith('art-1');
+    h.server.fetchAvailability.mockResolvedValueOnce({ available: false });
+    expect(await h.runtime.available('art-1')).toBe(false);
+  });
+
+  it.each([404, 405])('follows the platform setting on a server without the route (%i)', async status => {
+    const h = await oneApp();
+    h.server.fetchAvailability.mockRejectedValue(httpError(status));
+    expect(await h.runtime.available('art-1')).toBe(true);
+    h.server.fetchSettings.mockResolvedValueOnce([]);
+    expect(await h.runtime.available('art-1')).toBe(false);
+  });
+
+  it('reads any other failure or an unrecognized answer as off', async () => {
+    const h = await oneApp();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    h.server.fetchAvailability.mockRejectedValueOnce(httpError(500));
+    expect(await h.runtime.available('art-1')).toBe(false);
+    h.server.fetchAvailability.mockResolvedValueOnce({});
+    expect(await h.runtime.available('art-1')).toBe(false);
+    warn.mockRestore();
+    h.state.scope = null;
+    expect(await h.runtime.available('art-1')).toBe(false);
   });
 });
 
