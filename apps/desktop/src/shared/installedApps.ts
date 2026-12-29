@@ -34,8 +34,8 @@ export type InstalledAppUninstallResult =
   | { status: 'uninstalled' }
   | { status: 'failed'; reason: 'signed_out' | 'offline' | 'not_installed' | 'unavailable'; detail?: string };
 
-/** The artifact version the user reviewed; the install pins it. */
-export type InstalledAppInstallRequest = { artifactId: string; artifactVersion: number };
+/** The artifact version the user reviewed; the install pins it. `name` and `icon` only when changed. */
+export type InstalledAppInstallRequest = { artifactId: string; artifactVersion: number; name?: string; icon?: string };
 
 /**
  * `forbidden` and `conflict` each cover several server rules (turned off or machine tier; already
@@ -61,6 +61,8 @@ export type InstalledAppSummary = {
   appId: string;
   /** Null when the server sent a record this client cannot read a name from. */
   name: string | null;
+  /** The chosen emoji; null draws the default. */
+  icon: string | null;
   /** `unknown`: a state this client does not know, which it never launches. */
   state: 'active' | 'disabled' | 'revoked' | 'unknown';
   /** False when this client cannot read the record; such an app never launches here. */

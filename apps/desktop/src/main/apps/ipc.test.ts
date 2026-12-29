@@ -60,10 +60,15 @@ describe('registerInstalledAppsIpc', () => {
     expect(runtime.uninstall).toHaveBeenCalledWith('');
   });
 
-  it('passes only a typed artifact id and version to install', async () => {
+  it('passes only typed install fields to install', async () => {
     const { gated, runtime } = setUp();
     await gated.get(IPC_CHANNELS.installedAppsInstall)?.({}, { artifactId: 'a', artifactVersion: 2, grants: ['llm'] });
     expect(runtime.install).toHaveBeenLastCalledWith({ artifactId: 'a', artifactVersion: 2 });
+    await gated.get(IPC_CHANNELS.installedAppsInstall)?.(
+      {},
+      { artifactId: 'a', artifactVersion: 2, name: 'Tips', icon: 7 }
+    );
+    expect(runtime.install).toHaveBeenLastCalledWith({ artifactId: 'a', artifactVersion: 2, name: 'Tips' });
     await gated.get(IPC_CHANNELS.installedAppsInstall)?.({}, null);
     expect(runtime.install).toHaveBeenLastCalledWith({ artifactId: '', artifactVersion: 0 });
   });

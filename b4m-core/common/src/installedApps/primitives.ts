@@ -6,7 +6,7 @@ import { ArtifactIdParamSchema } from '../schemas/artifactPublic';
 export const ObjectIdStringSchema = z.string().regex(/^[a-f0-9]{24}$/, 'Not a valid id');
 
 /** C0 controls and DEL. */
-function hasControlCharacter(text: string): boolean {
+export function hasControlCharacter(text: string): boolean {
   return Array.from(text).some(char => {
     const code = char.charCodeAt(0);
     return code < 0x20 || code === 0x7f;
