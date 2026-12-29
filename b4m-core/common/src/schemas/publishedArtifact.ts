@@ -635,6 +635,12 @@ export const PublishedArtifactSchema = z.object({
   /** Group id a viewer must belong to when gated cross-scope. */
   gatedToGroupId: z.string().optional(),
 
+  /** The page stays private to its owner: the server refuses share links, access gates and any wider
+   *  visibility or scope (ownerOnlyPage.ts). Set only by server-side publishers; no request body accepts it.
+   *  Publishers set it at creation, on a private user-tier page with no gate or share link: it limits later
+   *  changes and does not revoke access a page already grants. */
+  ownerOnly: z.boolean().optional(),
+
   /** The share links minted for this artifact, revoked ones included up to a cap that prunes
    *  the oldest revoked/expired entries (live ones are never pruned). THE single representation of a
    *  share link as of #3523, which dropped the `shareToken` / `shareTokenUpdatedAt` scalars

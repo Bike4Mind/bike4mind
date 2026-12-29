@@ -57,6 +57,7 @@ vi.mock('@bike4mind/database', () => ({
 }));
 const GATED_FIELDS = [
   'ownerId',
+  'ownerOnly',
   'visibility',
   'organizationId',
   'commentPolicy',
@@ -217,6 +218,24 @@ describe('createBundleUpload', () => {
     m.findOne.mockReturnValue({ ownerId: 'page-owner' });
     await createBundleUpload({ ...baseUpload, user: { ...user, isAdmin: true }, visibility: 'public', credential });
     expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', credential }));
+  });
+
+  describe('over an owner-only page', () => {
+    beforeEach(() => m.findOne.mockReturnValue({ ownerId: 'owner1', ownerOnly: true }));
+
+    it.each([{ visibility: 'public' as const }, { visibility: 'organization' as const }, { gatedToGroupId: 'g1' }])(
+      'refuses %o before issuing a draft',
+      async over => {
+        const err = await failure(createBundleUpload({ ...baseUpload, ...over }));
+        expect(err?.statusCode).toBe(400);
+        expect(toLegacyPublishErrorResponse(err)?.body).toMatchObject({ code: 'page_owner_only' });
+        expect(m.upload).not.toHaveBeenCalled();
+      }
+    );
+
+    it('accepts a private republish', async () => {
+      expect((await createBundleUpload(baseUpload)).uploadUrls).toHaveLength(1);
+    });
   });
 
   describe('create only', () => {
@@ -456,6 +475,38 @@ describe('finalizeBundle', () => {
     release();
     await done;
     expect(settled).toBe(true);
+  });
+
+  describe('over an owner-only page', () => {
+    beforeEach(() =>
+      m.findOne.mockReturnValue({
+        publicId: 'pub1',
+        ownerId: 'owner1',
+        ownerOnly: true,
+        visibility: 'private',
+        publishedAt: new Date(),
+        size: { totalBytes: 1, fileCount: 1 },
+      })
+    );
+
+    it.each([{ visibility: 'public' }, { visibility: 'organization' }, { gatedToGroupId: 'g1' }])(
+      'refuses a draft with %o and promotes nothing',
+      async over => {
+        setDraft(manifest(over));
+        const err = await failure(run());
+        expect(err?.statusCode).toBe(400);
+        expect(codeOf(err)).toBe('page_owner_only');
+        expect(m.upload).not.toHaveBeenCalled();
+        expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      }
+    );
+
+    it('republishes privately and leaves the marker as it is', async () => {
+      setDraft(manifest());
+      await run();
+      const [, update] = m.findOneAndUpdate.mock.calls[0] as [unknown, { $set: Record<string, unknown> }];
+      expect(update.$set).not.toHaveProperty('ownerOnly');
+    });
   });
 
   describe('a page with live share links', () => {

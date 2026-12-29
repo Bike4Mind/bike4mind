@@ -245,6 +245,8 @@ const PublishedArtifactSchema = new Schema(
     // The organization an organization-visible user or project page is shared with (organizationAudience.ts).
     organizationId: { type: String, default: null },
     gatedToGroupId: { type: String },
+    // See PublishedArtifactSchema in @bike4mind/common. No default, so an ordinary page does not carry the field.
+    ownerOnly: { type: Boolean },
 
     /** The share links minted for this artifact, revoked ones included (a revoked entry is
      *  retained so its token stays claimed and its view count survives). The share-token route
@@ -609,11 +611,18 @@ export class PublishedArtifactRepository extends BaseRepository<IPublishedArtifa
   /**
    * Hand every page `fromUserId` owns in an organization's namespace, soft-deleted ones included,
    * to `toUserId`. Returns how many moved. Clears the Explore listing: the new owner has not agreed to it.
-   * Official posts stay put: they belong to the org, and `ownerId` is their author.
+   * Official posts stay put: they belong to the org, and `ownerId` is their author. So do owner-only pages,
+   * which no one but their owner may open.
    */
   async transferOrgTierOwnership(organizationId: string, fromUserId: string, toUserId: string): Promise<number> {
     const result = await this.model.updateMany(
-      { tier: 'organization', scopeId: organizationId, ownerId: fromUserId, ...PERSONAL_PUBLICATION_FILTER },
+      {
+        tier: 'organization',
+        scopeId: organizationId,
+        ownerId: fromUserId,
+        ownerOnly: { $ne: true },
+        ...PERSONAL_PUBLICATION_FILTER,
+      },
       { $set: { ownerId: toUserId, ...UNLISTED_FROM_EXPLORE } },
       { runValidators: true }
     );

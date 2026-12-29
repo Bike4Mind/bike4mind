@@ -67,6 +67,7 @@ export async function findTransferableOrgArtifacts(ownerId: string): Promise<Tra
     ...PERSONAL_PUBLICATION_FILTER,
     tier: 'organization',
     deletedAt: null,
+    ownerOnly: { $ne: true },
     lastPublishedBy: { $nin: [null, ownerId] },
   })
     .select('publicId tier scopeId slug visibility source.kind lastPublishedBy listedInExplore')
@@ -121,7 +122,7 @@ export async function purgeOwnerPublishedArtifacts(
   const transferred = await findTransferableOrgArtifacts(ownerId);
   for (const artifact of transferred) {
     await PublishedArtifact.updateOne(
-      { publicId: artifact.publicId, ownerId, deletedAt: null },
+      { publicId: artifact.publicId, ownerId, deletedAt: null, ownerOnly: { $ne: true } },
       // The new owner has not agreed to be shown in Explore.
       { $set: { ownerId: artifact.ownerId, ...UNLISTED_FROM_EXPLORE } }
     );
