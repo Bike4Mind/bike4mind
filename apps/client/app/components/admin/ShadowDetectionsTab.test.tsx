@@ -840,13 +840,24 @@ describe('ShadowDetectionsTab', () => {
   });
 
   it('clears the detector filter from an empty accuracy view', async () => {
-    m.search = { detectionDetector: 'paymentRisk' };
+    m.search = { detectionDetector: 'paymentRisk', detectionVerdict: 'confirmed_abuse' };
     renderAccuracy();
     expect(screen.getByText('No detections recorded for this detector')).toBeTruthy();
     fireEvent.click(screen.getByTestId('shadow-detection-accuracy-reset-btn'));
     await waitFor(() => expect(m.navigate).toHaveBeenCalled());
-    expect(lastSearchPatch().detectionDetector).toBeUndefined();
-    expect(lastSearchPatch().detectionView).toBe('accuracy');
+    // Applied to the current search, so a handler that clears nothing or too much fails.
+    const next = m.navigate.mock.lastCall![0].search(m.search);
+    expect(next.detectionDetector).toBeUndefined();
+    expect(next.detectionVerdict).toBe('confirmed_abuse');
+    expect(next.detectionView).toBe('accuracy');
+  });
+
+  it('shows the error when a refresh of an empty list fails', () => {
+    const query = { ...queryResult(list({ data: [], summary: [] })), isError: true, error: new Error('boom') };
+    m.useShadowDetections.mockReturnValue(query);
+    renderAccuracy();
+    expect(screen.getByText("Couldn't load detector accuracy.")).toBeTruthy();
+    expect(screen.queryByText('No detections recorded yet')).toBeNull();
   });
 
   it('refreshes from an empty accuracy view with no filter', () => {

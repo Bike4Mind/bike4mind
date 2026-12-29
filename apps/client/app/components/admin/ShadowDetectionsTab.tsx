@@ -2105,7 +2105,7 @@ export const ShadowDetectionsTab: React.FC = () => {
           <DetectorAccuracyTable
             summary={summary}
             loading={detections.isPending}
-            error={detections.isError && !detections.data ? "Couldn't load detector accuracy." : undefined}
+            error={detections.isError && summary.length === 0 ? "Couldn't load detector accuracy." : undefined}
             onRetry={() => void detections.refetch()}
             empty={
               <EmptyState
