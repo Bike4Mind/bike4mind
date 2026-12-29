@@ -196,6 +196,13 @@ describe('scanShell', () => {
       // Bash does not split a word at a non-breaking space.
       '[[ N=1,\u00a0y -eq 0 ]]',
       '[[ N=1,y\u3000z -eq 0 ]]',
+      '[[ N+$u+ -eq 0 ]]',
+      '[[ N+"${u}"+ -eq 0 ]]',
+      '[[ N-$!- -eq 0 ]]',
+      '[[ +$u+N -eq 1 ]]',
+      '[[ N+$(true)+ -eq 0 ]]',
+      '[[ -n ${b[N+$u+]} ]]',
+      '((N+$u+))',
     ])('counts what the form assigns: %s', async form => {
       expect((await scan(`${form}; ls`)).unlistedForms).toEqual([{ text: form, changesState: true }]);
     });
@@ -270,6 +277,11 @@ describe('scanShell', () => {
       '[[ -v a&&$n -eq 1 ]]',
       '[[\n  -n "$a" &&\n  -n "$b"\n]]',
       `[[ ${Array(120).fill('"$P" == "x"').join(' && ')} ]]`,
+      '[[ $a+$b -gt 3 ]]',
+      '[[ $((a + $b + 1)) -gt 3 ]]',
+      '[[ 1+$((2))+N -eq 3 ]]',
+      '[[ 1+$[2]+N -eq 3 ]]',
+      '[[ N+$#+1 -eq 3 ]]',
     ])('counts no assignment in text the form only compares: %s', async form => {
       const result = await scan(form);
       expect(result.unlistedForms).toEqual([{ text: form, changesState: false }]);

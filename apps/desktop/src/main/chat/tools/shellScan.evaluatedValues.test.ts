@@ -792,6 +792,20 @@ describe('shell scan: values bash evaluates', () => {
     'x=$(cat g); for v in ok \'w[x]\'; do sleep 0 & wait -np"$v" $!; done',
     "x=$(cat g); export x; time A+=1 /bin/bash -c 'let x'",
     "x=$(cat g); export x; time A+=1 bash --norc -ec 'let x'",
+    // A quoted `$` and the text after an expansion that gives nothing meet.
+    "[[ 'a[$'$!'(cat g)]' -eq 0 ]]",
+    "[[ 'a[$'$1'(cat g)]' -eq 0 ]]",
+    "[[ 'a[$'\"\"$@'(cat g)]' -eq 0 ]]",
+    '[[ "a[\\$"$!"(cat g)]" -eq 0 ]]',
+    "[[ -v 'a[$'$!'(cat g)]' ]]",
+    "[ -v 'a[$'$!'(cat g)]' ]",
+    "let 'a[$'$!'(cat g)]'",
+    "unset 'a[$'$!'(cat g)]'",
+    "x='a[$'$!'(cat g)]'; echo $((x))",
+    "[[ 'a[<(cat g)]' -eq 0 ]]",
+    "[[ 'a[>(cat g)]' -eq 0 ]]",
+    "[[ 'a[<'$!'(cat g)]' -eq 0 ]]",
+    "x='a[<(cat g)]'; echo $((x))",
   ])('does not call a script fully read that evaluates a value the scan cannot prove: %j', async command => {
     expect(await notFullyRead(command)).toBe(true);
   });
@@ -981,6 +995,10 @@ describe('shell scan: values bash evaluates', () => {
     'time CXXFLAGS+=-O2 clang++ a.cc',
     'time A+=1 unalias ls',
     'x=$(cat g); nohup A=1 declare -i y=x',
+    '[[ $! -eq 0 ]]',
+    "[[ '$'$x == '$5' ]]",
+    'x=5; echo "\\$$x"',
+    'echo $((1 < 2))',
   ])('still reads a command whose words hold only known values: %j', async command => {
     expect(await notFullyRead(command)).toBe(false);
   });

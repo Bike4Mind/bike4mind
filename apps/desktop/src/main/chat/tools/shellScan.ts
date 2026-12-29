@@ -1680,6 +1680,9 @@ const ASSIGNS_ANY = new RegExp(
   String.raw`(?:\b[A-Za-z_]\w*|\$(?:\w+|[@*])|[\])}])\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*[$(A-Za-z_]`
 );
 
+/** An expansion, or the `$v` readFormText leaves for one, that may give nothing. */
+const MAY_BE_EMPTY = /\$(?:[A-Za-z_]\w*|[\d@*!])/g;
+
 /** The parameter a `${ }` names, with the `#` or `!` before it. */
 const EXPANDED_PARAMETER = /(?:[#!](?=[\w@*#?$!-]))?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])/y;
 
@@ -1764,7 +1767,7 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
     if (next === '[') {
       at++;
       evaluate(read(']', false, '['));
-      return '$v';
+      return '0';
     }
     if (next === '(') {
       const from = ++at;
@@ -1777,8 +1780,11 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
         at = from + 1;
         const expression = read(')', false, '(');
         // Otherwise `$( (a); (b))`, a substitution.
-        if (at === end - 1) evaluate(expression);
+        const arithmetic = at === end - 1;
+        if (arithmetic) evaluate(expression);
         at = end;
+        // Arithmetic always gives a number.
+        if (arithmetic) return '0';
       }
       return '$v';
     }
@@ -1841,7 +1847,9 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
 function arithmeticAssigns(expression: string): boolean {
   if (expression.includes("$'") || ASSIGNS_ANY.test(expression)) return true;
   // A default or replacement word joins the text around it: `N${u:-=1}`.
-  if (ASSIGNS_ANY.test(expression.replace(/[{}]/g, ''))) return true;
+  const unbraced = expression.replace(/[{}]/g, '');
+  // An expansion may also give nothing, which joins the operators around it: `N+$u+`.
+  if (ASSIGNS_ANY.test(unbraced) || ASSIGNS_ANY.test(unbraced.replace(MAY_BE_EMPTY, ''))) return true;
   return /["'\\]|\$(?:\{|\[|\(\()/.test(expression) && readFormText(expression, true).assigns;
 }
 
@@ -4960,10 +4968,17 @@ const MAX_VALUE_READS = 20000;
 /** Sets, parse-tree parents and characters read to tell what surely ran before a use. */
 const MAX_ORDER_WORK = 100_000;
 
-/** Each piece's text, a bare `$name` braced where a quote ended it and the next character would extend it (`"$x"y`). */
+/**
+ * Each piece's text, a bare `$name` braced where a quote ended it and the next character would extend it (`"$x"y`). A
+ * plain `$` before an expansion keeps a backslash, so the two are not read as one expansion (`'$'$x` as `$$` and `x`).
+ */
 const pieceTexts = (pieces: readonly WordPiece[]): string[] =>
   pieces.map((piece, index) => {
-    if ('char' in piece) return piece.char;
+    if ('char' in piece) {
+      if (piece.char !== '$') return piece.char;
+      const after = pieces.slice(index + 1).find(each => 'expansion' in each || each.char !== '');
+      return after && 'expansion' in after ? '\\$' : '$';
+    }
     const next = pieces[index + 1];
     return next && 'char' in next && /^\w?$/.test(next.char)
       ? piece.expansion.replace(/^\$(\w+)$/, '${$1}')
@@ -5431,6 +5446,8 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
   const provenExpression = (text: string, use: number): boolean => {
     // A number may turn out empty, so a letter touching one makes a name the text does not show.
     if (/[$`\\"'{}]|\b[A-Za-z_]\w*\uE000|\uE000[A-Za-z_]/.test(text)) return false;
+    // Bash 3.2 runs a `<(cmd)` in a subscript it evaluates.
+    if (/[<>]\uE000*\(/.test(text)) return false;
     // Names an earlier part of the same text surely set to a number.
     const known = new Set<string>();
     const parts = text.split(';').flatMap(part => (/[?&|()[\]]/.test(part) ? [part] : part.split(',')));
