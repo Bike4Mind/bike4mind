@@ -196,6 +196,10 @@ describe('scanShell', () => {
       // Bash does not split a word at a non-breaking space.
       '[[ N=1,\u00a0y -eq 0 ]]',
       '[[ N=1,y\u3000z -eq 0 ]]',
+      // An expansion ends before the name that follows it.
+      '[[ ${u}N+${w}+ -eq 0 ]]',
+      '[[ $u"N"+${w}+ -eq 0 ]]',
+      '[[ "${u}"N-$w- -eq 0 ]]',
       '[[ N+$u+ -eq 0 ]]',
       '[[ N+"${u}"+ -eq 0 ]]',
       '[[ N-$!- -eq 0 ]]',

@@ -1680,8 +1680,11 @@ const ASSIGNS_ANY = new RegExp(
   String.raw`(?:\b[A-Za-z_]\w*|\$(?:\w+|[@*])|[\])}])\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*[$(A-Za-z_]`
 );
 
-/** An expansion, or the `$v` readFormText leaves for one, that may give nothing. */
+/** An expansion, or the `$@` readFormText leaves for one, that may give nothing. */
 const MAY_BE_EMPTY = /\$(?:[A-Za-z_]\w*|[\d@*!])/g;
+
+/** The parameter a bare `$` names. */
+const BARE_PARAMETER = /[A-Za-z_]\w*|[\d@*]/y;
 
 /** The parameter a `${ }` names, with the `#` or `!` before it. */
 const EXPANDED_PARAMETER = /(?:[#!](?=[\w@*#?$!-]))?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])/y;
@@ -1738,7 +1741,7 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
       } else if (char === '`') {
         for (at++; at < text.length && text[at] !== '`'; at++) if (text[at] === '\\') at++;
         count(at++ >= text.length);
-        out += '$v';
+        out += '$@';
       } else if (char === '$') {
         out += expansion(quoted);
       } else {
@@ -1786,7 +1789,7 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
         // Arithmetic always gives a number.
         if (arithmetic) return '0';
       }
-      return '$v';
+      return '$@';
     }
     // `$"..."` is a translated string, read as a plain quoted one.
     if (next === '"' && !quoted) return '';
@@ -1795,7 +1798,11 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
       count(at++ >= text.length);
       return "$'";
     }
-    return '$';
+    BARE_PARAMETER.lastIndex = at;
+    const bare = BARE_PARAMETER.exec(text)?.[0];
+    if (bare === undefined) return '$';
+    at += bare.length;
+    return '$@';
   };
 
   const parameter = (quoted: boolean): string => {
@@ -1803,7 +1810,7 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
     // `arithmeticSource` writes a substitution so.
     if (text[at] === '}') {
       at++;
-      return '$v';
+      return '$@';
     }
     EXPANDED_PARAMETER.lastIndex = at;
     const name = EXPANDED_PARAMETER.exec(text)?.[0];
@@ -1817,11 +1824,11 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
     const operator = /^(?::?[-+?=]|[:}@*]|[#%^,]|\/[/#%]?)/.exec(text.slice(at, at + 2))?.[0];
     count(operator === undefined || operator.endsWith('='));
     at += operator?.length ?? 0;
-    if (operator === '}') return '$v';
+    if (operator === '}') return name?.startsWith('#') ? '0' : '$@';
     if (operator === ':') evaluate(read('}', false));
     else if (operator?.startsWith('/')) {
       read('/}', false);
-      return text[at - 1] === '/' ? `{${read('}', quoted)}}` : '$v';
+      return text[at - 1] === '/' ? `{${read('}', quoted)}}` : '$@';
     } else if (operator && /[-+]$/.test(operator)) return `{${read('}', quoted)}}`;
     // What is left is a trim's pattern, which is compared, or the message of a `?`, which never becomes the value.
     else {
@@ -1829,7 +1836,7 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
       // Bash 3.2 has no `^` or `,` operator and takes a later `=` after a subscript as "assign default".
       count(subscripted && /^[\^,]$/.test(operator ?? '') && rest.includes('='));
     }
-    return '$v';
+    return '$@';
   };
 
   const words = read('', false)
