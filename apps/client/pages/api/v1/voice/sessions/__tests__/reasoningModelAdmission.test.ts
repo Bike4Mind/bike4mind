@@ -103,6 +103,7 @@ const PAID_PLAN = { statusCode: 403, additionalInfo: { errorCode: 'model_require
 /** The error that refuses the call, or null when it starts. */
 const refusal = (reasoningModelId: string): Promise<unknown> => {
   const req = {
+    headers: {},
     validated: { reasoningModelId },
     user: { id: 'user-1', tags: [], currentCredits: 1000 },
     logger: { error: vi.fn(), warn: vi.fn() },
