@@ -659,6 +659,50 @@ describe('staff counts', () => {
     expect(await poolOf(id)).toMatchObject({ maxClaims: 20, recipients: 200, recipientsStaff: 9 });
   });
 
+  it('refuses a first-N edit based on an older audience even when the cap stayed the same', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign, { firstN: 1 });
+    expect((await activate(id, 500)).status).toBe(200);
+    const before = await gearPromotionRepository.findById(id);
+    await reach(campaign.id, 'u0', 'staff.example');
+    await recomputeCampaignPools(campaign);
+    const read = vi.spyOn(gearPromotionRepository, 'findById').mockResolvedValueOnce(before);
+    try {
+      expect((await edit(id, { firstN: 2 })).status).toBe(409);
+    } finally {
+      read.mockRestore();
+    }
+
+    expect(await poolOf(id)).toMatchObject({ maxClaims: 1, maxCredits: 500, recipients: 1, recipientsStaff: 1 });
+    expect((await edit(id, { firstN: 2 })).status).toBe(200);
+    expect(await poolOf(id)).toMatchObject({ maxClaims: 2, maxCredits: 500, recipients: 1, recipientsStaff: 1 });
+  });
+
+  it('re-caps against the amount and first-N limit committed after the recount listed the bonuses', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign, { firstN: 1 });
+    const before = await gearPromotionRepository.listByCampaign(campaign);
+    expect((await edit(id, { firstN: 3, reward: { kind: 'credits', amount: 900 } })).status).toBe(200);
+    expect((await activate(id, 2_700)).status).toBe(200);
+    await reach(campaign.id, 'u0', 'staff.example');
+    await reach(campaign.id, 'u1', 'example.org');
+    await reach(campaign.id, 'u2', 'example.org');
+    const list = vi.spyOn(gearPromotionRepository, 'listByCampaign').mockResolvedValueOnce(before);
+    try {
+      await recomputeCampaignPools(campaign);
+    } finally {
+      list.mockRestore();
+    }
+
+    expect(await poolOf(id)).toMatchObject({
+      maxClaims: 3,
+      maxCredits: 2_700,
+      confirmedMaxCredits: 2_700,
+      recipients: 3,
+      recipientsStaff: 1,
+    });
+  });
+
   it('stores the new staff count on a recount', async () => {
     mocks.staff = 9;
     const { id } = await createDraft(await seedCampaign());

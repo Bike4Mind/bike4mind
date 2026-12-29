@@ -53,13 +53,7 @@ export async function recomputeCampaignPools(campaignRef: CampaignRef): Promise<
     configuredInternalStaffDomains()
   );
   for (const promotion of promotions) {
-    if (promotionCredits(promotion) === 0) continue;
-    // setPoolCap applies the draft/running rule against the row at write time, not this snapshot.
-    await gearPromotionRepository.setPoolCap(
-      String(promotion._id),
-      delivered,
-      poolMaxCreditsFor(promotion, delivered.recipients)
-    );
+    await gearPromotionRepository.setPoolCap(String(promotion._id), delivered);
   }
 }
 

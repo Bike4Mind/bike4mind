@@ -255,6 +255,8 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
     const poolAndGrants = unchanged && {
       'pool.maxCredits': unchanged.pool.maxCredits ?? null,
       'pool.maxClaims': unchanged.pool.maxClaims ?? null,
+      'pool.recipients': unchanged.pool.recipients ?? null,
+      'pool.recipientsStaff': unchanged.pool.recipientsStaff ?? null,
       'granted.credits': unchanged.granted.credits,
       'granted.claims': unchanged.granted.claims,
     };
@@ -274,26 +276,24 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
   }
 
   /**
-   * Re-caps a promotion on a new recipient count. `deliveredMaxCredits` is the cap the caller computed
-   * from the same `recipients`; `staff` is how many of them are staff. Decided against the row as it is
-   * at write time, so a recount that read the promotion before an activation committed cannot undo it:
+   * Re-caps a promotion from the delivered recipient counts and the bonus terms at write time.
+   * A recount can overlap an edit, an activation, or a claim:
    * - a draft takes `deliveredMaxCredits`;
    * - an active or paused promotion takes it up to the cap a person confirmed (`pool.confirmedMaxCredits`),
    *   never above it, so a later recount can restore a cap an earlier one lowered;
    * - an ended promotion is left alone;
    * - the cap never drops below what has already been granted.
    */
-  async setPoolCap(
-    id: string,
-    { recipients, staff }: { recipients: number; staff: number },
-    deliveredMaxCredits: number
-  ): Promise<void> {
+  async setPoolCap(id: string, { recipients, staff }: { recipients: number; staff: number }): Promise<void> {
     const current = { $ifNull: ['$pool.maxCredits', null] };
     // Rows activated before confirmedMaxCredits existed fall back to the current cap: lower-only, as before.
     const confirmed = { $ifNull: ['$pool.confirmedMaxCredits', current] };
-    // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; all values are computed numbers
+    // Matches computePoolMaxCredits using the amount and first-N limit committed when this write runs.
+    const people = { $min: [recipients, { $ifNull: ['$pool.maxClaims', recipients] }] };
+    const deliveredMaxCredits = { $multiply: ['$reward.amount', { $max: [people, 1] }] };
+    // update-validators-off: aggregation-pipeline update; counts are nonnegative and the cap uses a positive bonus amount
     await this.model.updateOne(
-      { _id: id, status: { $ne: 'ended' } },
+      { _id: id, status: { $ne: 'ended' }, 'reward.kind': 'credits', 'reward.amount': { $gt: 0 } },
       [
         {
           $set: {

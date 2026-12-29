@@ -397,8 +397,10 @@ export async function updateGearPromotion(
       assertWithinSafetyCeiling(maxCredits, limits.maxPool);
       raisedMaxSpend = true;
     }
-    set['pool.recipients'] = recipients;
-    if (counted) set['pool.recipientsStaff'] = counted.staff;
+    if (counted) {
+      set['pool.recipients'] = counted.recipients;
+      set['pool.recipientsStaff'] = counted.staff;
+    }
     set['pool.maxCredits'] = maxCredits;
     // A person set this running cap, so the completion recount may not take it above it (setPoolCap).
     if (running) set['pool.confirmedMaxCredits'] = maxCredits;
@@ -406,8 +408,8 @@ export async function updateGearPromotion(
 
   if (Object.keys(set).length === 0) return { before, after: before, raisedMaxSpend: false };
   // The status filter keeps an edit from landing on a bonus that changed status since it was read. An
-  // edit that re-validated the cap also needs the pool and grants it checked to be unchanged: a claim
-  // committing in between would otherwise leave first N or the cap below what was already granted.
+  // edit that re-validated the cap needs the same audience and grants: a recount can change the
+  // audience without changing the cap, and a concurrent claim can make the new cap too low.
   const validatedPool = patch.reward || patch.firstN !== undefined ? before : undefined;
   const write = async (): Promise<UpdateResult> => {
     const after = await gearPromotionRepository.transition(id, [before.status], before.status, set, validatedPool);
