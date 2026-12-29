@@ -112,8 +112,8 @@ async function relayRefusedRequestBurst(
 
 const spendAlarmPoster =
   (stage: string, options: FormatOptions): PostSpendAlarm =>
-  async (alarm, details) => {
-    const message = formatAlarmSlackMessage(alarm, stage, { ...options, details });
+  async (alarm, details, spendOptions) => {
+    const message = formatAlarmSlackMessage(alarm, stage, { ...options, details, ...spendOptions });
     if (!message) throw new Error(`no Slack message for ${alarm.AlarmName}`);
     await postAlarmToSlack(resolveAlarmWebhookUrl(Resource, alarmCategory(alarm, stage)), message);
   };

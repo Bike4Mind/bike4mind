@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { SNSEvent } from 'aws-lambda';
+import type { SpendSignalChange } from './newAccountSpendEvent';
 
 const resource = vi.hoisted(() => ({
   SLACK_ERROR_REPORTING_WEBHOOK_URL: { value: 'https://hooks.slack.example/webhook' },
@@ -13,7 +14,7 @@ vi.mock('sst', () => ({ Resource: resource }));
 // The event rules are covered end to end in newAccountSpendAlert.test.ts; here every signal posts.
 vi.mock('./newAccountSpendEvent', () => ({
   claimSpendAlert: vi.fn(async () => ({ post: true, notes: [], grown: [] })),
-  claimSpendResolved: vi.fn(async () => true),
+  claimSpendResolved: vi.fn(async ({ at }: SpendSignalChange) => at),
   deliverSpendPost: vi.fn(async (_key: string, post: () => Promise<void>) => post()),
 }));
 const detail = vi.hoisted(() => ({

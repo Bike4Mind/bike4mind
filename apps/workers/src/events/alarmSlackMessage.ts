@@ -82,6 +82,8 @@ export interface FormatOptions {
   mention?: string;
   /** Escaped mrkdwn sections placed between "why it matters" and "what to do". */
   details?: string[];
+  /** The spend event already paged, regardless of the signal that cleared last. */
+  spendEventRecoveredAt?: Date;
 }
 
 export interface SlackAttachment {
@@ -1201,16 +1203,17 @@ export function formatAlarmSlackMessage(
   if (!isRelayedStateChange(alarm, stage)) return null;
 
   const { entry, title, level, category } = resolveEntry(alarm, stage);
-  if (alarm.NewStateValue === 'OK' && level !== 'page') return null;
   const when = parseStateChangeTime(alarm.StateChangeTime);
   const url = consoleUrl(alarm);
   const link = url ? `<${url}|Open in CloudWatch>` : undefined;
 
   if (alarm.NewStateValue === 'OK') {
+    const spendEventRecoveredAt = entry?.detail === 'young-account-spend' ? options.spendEventRecoveredAt : undefined;
+    if (level !== 'page' && !spendEventRecoveredAt) return null;
     return resolvedMessage({
       stage,
-      title,
-      when,
+      title: spendEventRecoveredAt ? NEW_ACCOUNT_SPEND_TITLES.page : title,
+      when: spendEventRecoveredAt ?? when,
       context: [`category ${category}`, escapeMrkdwn(alarm.AlarmName), link],
     });
   }

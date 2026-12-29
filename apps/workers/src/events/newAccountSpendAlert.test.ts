@@ -92,6 +92,7 @@ function change(alarm: Alarm, state: 'ALARM' | 'OK', when: Date, usd: number) {
   vi.setSystemTime(when);
   const message = JSON.stringify({
     AlarmName: `bike4mind-production-${name}`,
+    Region: 'us-east-1',
     NewStateValue: state,
     OldStateValue: state === 'ALARM' ? 'OK' : 'ALARM',
     NewStateReason: `Threshold Crossed: 1 datapoint [${usd} (${stamp})] was greater than or equal to the threshold (${line}.0).`,
@@ -232,6 +233,7 @@ describe('one alert per new-account spending event', () => {
     await clear('hourlyWarn', at('11:01'));
     expect(posts()).toEqual(['page', 'resolved']);
     expect(lastPost()).toContain(PAGE_RESOLVED);
+    expect(lastPost()).toContain('alarmsV2:alarm/bike4mind-production-young-account-spend-rate-warn|');
     expectClosed();
   });
 
@@ -270,6 +272,28 @@ describe('one alert per new-account spending event', () => {
     expect(lastPost()).toContain(PAGE_RESOLVED);
   });
 
+  it('resolves a carried page once when its OK predates the warning rollover', async () => {
+    await breach('hourlyPage', at('10:00'), { a: 5.5 });
+    await breach('hourlyWarn', at('14:02'), { b: 2.1 });
+    await clear('hourlyWarn', at('14:50'));
+    expect(posts()).toEqual(['page', 'warn']);
+    await clear('hourlyPage', at('14:01'));
+    await clear('hourlyPage', at('14:01'));
+    expect(posts()).toEqual(['page', 'warn', 'resolved']);
+    expect(lastPost()).toContain('back to normal at 14:50 UTC');
+    expectClosed();
+  });
+
+  it('keeps a newer page open on redelivery of an old OK for the same alarm', async () => {
+    await breach('burst', at('10:00'), { a: 3.5 });
+    await clear('burst', at('10:05'));
+    await breach('burst', at('10:10'), { b: 3.5 });
+    await clear('burst', at('10:05'));
+    expect(posts()).toEqual(['page', 'resolved', 'page']);
+    await clear('burst', at('10:15'));
+    expect(posts()).toEqual(['page', 'resolved', 'page', 'resolved']);
+  });
+
   it('posts no recovery for a warning-only event that follows a resolved page', async () => {
     await breach('burst', at('10:00'), { a: 3.5 });
     await clear('burst', at('10:06'));
@@ -298,6 +322,18 @@ describe('one alert per new-account spending event', () => {
     await clear('burst', at('10:06'));
     await clear('hourlyWarn', at('11:06'));
     expect(posts()).toEqual(['page', 'resolved', 'warn']);
+  });
+
+  it('settles an in-flight recovery when a warning opens the next event', async () => {
+    await breach('burst', at('10:00'), { a: 5.5 });
+    mocks.fetch.mockImplementationOnce(async () => {
+      await breach('hourlyWarn', at('14:01'), { b: 2.1 });
+      return { ok: true, status: 200, statusText: 'OK' };
+    });
+    await clear('burst', at('14:00'));
+    await clear('hourlyWarn', at('14:50'));
+    expect(posts()).toEqual(['page', 'resolved', 'warn']);
+    expectClosed();
   });
 
   it('resolves a second page in an event whose first page was resolved', async () => {
@@ -505,10 +541,55 @@ describe('when something cannot be read or delivered', () => {
     for (const [, init] of mocks.fetch.mock.calls) expect(init.body).toContain('*Event check failed*');
   });
 
-  it('posts a warning recovery when the event state is unavailable', async () => {
-    mocks.store.down = true;
+  it('does not promote a warning recovery without a persisted event', async () => {
     await clear('hourlyWarn', at('10:00'));
+    expect(posts()).toEqual([]);
+  });
+
+  it('still posts a page alarm recovery without a persisted event', async () => {
+    await clear('hourlyPage', at('10:00'));
     expect(posts()).toEqual(['resolved']);
+  });
+
+  it('retries a warning recovery when its event cannot be read', async () => {
+    await breach('burst', at('10:00'), { a: 5.5 });
+    await breach('hourlyWarn', at('10:01'), { a: 5.5 });
+    await clear('burst', at('10:06'));
+    mocks.store.down = true;
+    await expect(clear('hourlyWarn', at('11:01'))).rejects.toThrow('database unavailable');
+    expect(posts()).toEqual(['page']);
+    mocks.store.down = false;
+    await clear('hourlyWarn', at('11:01'));
+    await clear('hourlyWarn', at('11:01'));
+    expect(posts()).toEqual(['page', 'resolved']);
+  });
+
+  it('does not resolve while its page is still being delivered', async () => {
+    let finishPage: () => void = () => undefined;
+    mocks.fetch.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finishPage = () => resolve({ ok: true, status: 200, statusText: 'OK' });
+        })
+    );
+    const page = breach('burst', at('10:00'), { a: 3.5 });
+    await vi.waitFor(() => expect(posts()).toEqual(['page']));
+    await expect(clear('burst', new Date('2026-03-10T10:00:30.000Z'))).rejects.toThrow('still being posted');
+    expect(posts()).toEqual(['page']);
+    finishPage();
+    await page;
+    await clear('burst', new Date('2026-03-10T10:00:30.000Z'));
+    expect(posts()).toEqual(['page', 'resolved']);
+  });
+
+  it('does not resolve a failed page when a warning also posted', async () => {
+    await breach('hourlyWarn', at('10:00'), { a: 2.1 });
+    mocks.fetch.mockResolvedValueOnce({ ok: false, status: 500, statusText: 'Server Error' });
+    await expect(breach('burst', at('10:01'), { a: 3.5 })).rejects.toThrow('Slack webhook failed: 500');
+    await clear('burst', at('10:06'));
+    await clear('hourlyWarn', at('11:00'));
+    expect(posts()).toEqual(['warn', 'page']);
+    expectClosed();
   });
 
   it('pages when the accounts behind a covered burst cannot be listed', async () => {

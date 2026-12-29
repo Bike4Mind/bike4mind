@@ -103,7 +103,9 @@ export type RepeatDecision =
   /** `none`: nothing grew enough, or this change posted already. `wait`: a page is being posted. */
   | { kind: 'none' | 'wait'; event: NewAccountSpendEvent };
 
-export type ClearDecision = { kind: 'post' | 'none' | 'wait'; event: NewAccountSpendEvent };
+export type ClearDecision =
+  | { kind: 'post'; event: NewAccountSpendEvent; recoveredAt: Date }
+  | { kind: 'none' | 'wait'; event: NewAccountSpendEvent };
 
 /** Another signal's alert is still being posted. Thrown so Lambda retries this signal later. */
 export class SpendAlertInFlightError extends Error {
@@ -120,10 +122,16 @@ function isOpen(event: NewAccountSpendEvent, level: SpendAlertLevel, at: Date): 
   const pageOnly = level === 'page' && event.page !== undefined;
   // A repeat page can come from the recheck or a warning, which leave no page-level mark.
   if (event.page && at.getTime() - event.page.at.getTime() <= EVENT_QUIET_MS) return true;
-  const marks = (Object.keys(event.signals) as NewAccountSpendSignal[])
-    .filter(signal => !pageOnly || SIGNAL_LEVEL[signal] === 'page')
-    .flatMap(signal => event.signals[signal] ?? []);
-  return marks.some(mark => mark.state === 'red' || at.getTime() - mark.at.getTime() <= EVENT_QUIET_MS);
+  return (Object.keys(event.signals) as NewAccountSpendSignal[]).some(signal => {
+    const mark = event.signals[signal];
+    const pageSignal = SIGNAL_LEVEL[signal] === 'page';
+    if (!mark || (pageOnly && !pageSignal)) return false;
+    // A stale page mark carried solely for recovery does not hold the new event open.
+    if (event.pageUnresolved && pageSignal && event.startedAt.getTime() - mark.at.getTime() >= EVENT_MAX_MS) {
+      return false;
+    }
+    return mark.state === 'red' || at.getTime() - mark.at.getTime() <= EVENT_QUIET_MS;
+  });
 }
 
 function withMark(
@@ -148,41 +156,29 @@ function withoutPending(event: NewAccountSpendEvent, post: NewAccountSpendPost):
   return { ...event, pending };
 }
 
-/** Signals still red belong to a new event too, but one red past the cap may have lost its OK. */
-const recentSignals = (stored: NewAccountSpendEvent | null, at: Date): NewAccountSpendEvent['signals'] =>
-  Object.fromEntries(
-    Object.entries(stored?.signals ?? {}).filter(([, mark]) => at.getTime() - mark.at.getTime() < EVENT_MAX_MS)
+/** A recorded claim can also represent a delivered page whose final database write failed. */
+const owesPageRecovery = (event: NewAccountSpendEvent): boolean =>
+  !event.resolvedKey && (event.page !== undefined || event.pending.page !== undefined || event.pageUnresolved === true);
+
+/** A warning rollover preserves the old page's recovery and any page signal it is still waiting on. */
+function newEvent(stored: NewAccountSpendEvent | null, at: Date, level: SpendAlertLevel): NewAccountSpendEvent {
+  const owesRecovery = stored !== null && owesPageRecovery(stored);
+  const keepPageSignals = owesRecovery && level === 'warn';
+  const signals = Object.fromEntries(
+    (Object.keys(stored?.signals ?? {}) as NewAccountSpendSignal[]).flatMap(signal => {
+      const mark = stored?.signals[signal];
+      if (!mark) return [];
+      const recent = at.getTime() - mark.at.getTime() < EVENT_MAX_MS;
+      return recent || (keepPageSignals && SIGNAL_LEVEL[signal] === 'page' && mark.state === 'red')
+        ? [[signal, mark]]
+        : [];
+    })
   );
-
-const pageLevelMarks = ({ signals }: NewAccountSpendEvent) =>
-  (Object.keys(signals) as NewAccountSpendSignal[]).flatMap(signal =>
-    SIGNAL_LEVEL[signal] === 'page' ? (signals[signal] ?? []) : []
-  );
-
-/**
- * Whether the event paged, still owes the recovery of an earlier page, or saw a page-level signal
- * change without a page of its own.
- */
-const reachedPageLevel = (event: NewAccountSpendEvent): boolean =>
-  (event.page ?? event.pending.page) !== undefined ||
-  event.pageUnresolved === true ||
-  pageLevelMarks(event).some(mark => mark.at >= event.startedAt);
-
-/**
- * The event a breach starts. It takes over a page recovery that `stored` never posted, unless a page
- * alarm is still red: recentSignals may drop that mark, and then a warning that clears would post the
- * recovery too early. The OK of the red alarm posts it instead.
- */
-function newEvent(stored: NewAccountSpendEvent | null, at: Date): NewAccountSpendEvent {
-  const owesRecovery =
-    stored !== null &&
-    !stored.resolvedKey &&
-    reachedPageLevel(stored) &&
-    !pageLevelMarks(stored).some(mark => mark.state === 'red');
+  const pendingRecovery = level === 'warn' ? stored?.pending.resolved : undefined;
   return {
     startedAt: at,
-    signals: recentSignals(stored, at),
-    pending: {},
+    signals,
+    pending: pendingRecovery ? { resolved: pendingRecovery } : {},
     ...(owesRecovery && { pageUnresolved: true }),
   };
 }
@@ -207,7 +203,7 @@ export function applyBreach(
     return { kind: 'covered', event: withMark(open, change, 'red'), reported, cover };
   }
 
-  const marked = withMark(open ?? newEvent(stored, change.at), change, 'red');
+  const marked = withMark(open ?? newEvent(stored, change.at, level), change, 'red');
   // A page needs a resolved line of its own, whatever was resolved before it. A warning never does.
   const event = level === 'page' ? { ...withoutPending(marked, 'resolved'), resolvedKey: undefined } : marked;
   return {
@@ -238,18 +234,26 @@ export function applyRepeat(
   return { kind: 'post', event: { ...event, pending: { ...event.pending, page: claim } }, grown: spenders };
 }
 
-/**
- * Marks a signal clear. `post` is for the change that leaves no signal red after a page, whatever the
- * level of the signal that clears last. An event that only warned closes without a post, and without a
- * resolvedKey, so a page alarm from the event before it can still post its recovery.
- */
+/** Posts once when the last active signal clears and a page recovery is still owed. */
 export function applyClear(stored: NewAccountSpendEvent, change: SpendSignalChange, now: Date): ClearDecision {
+  // A delayed OK can clear a signal carried from a prior event, but cannot open a new mark for it.
+  const lastChangedAt = stored.signals[change.signal]?.at ?? stored.startedAt;
+  if (lastChangedAt > change.at) return { kind: 'none', event: stored };
   if (isLive(stored.pending.resolved, now)) return { kind: 'wait', event: stored };
   const event = withMark(stored, change, 'clear');
   const anyRed = Object.values(event.signals).some(mark => mark?.state === 'red');
-  const alerted = event.warn ?? event.page ?? event.pending.warn ?? event.pending.page ?? event.pageUnresolved;
-  if (anyRed || !alerted || event.resolvedKey || !reachedPageLevel(event)) return { kind: 'none', event };
-  return { kind: 'post', event: { ...event, pending: { ...event.pending, resolved: claimFor(change, now) } } };
+  if (anyRed || !owesPageRecovery(event)) return { kind: 'none', event };
+  if (isLive(stored.pending.page, now)) return { kind: 'wait', event: stored };
+  // Delivery order can differ from state-change order.
+  const recoveredAt = Object.values(event.signals).reduce(
+    (latest, mark) => (mark && mark.at > latest ? mark.at : latest),
+    change.at
+  );
+  return {
+    kind: 'post',
+    recoveredAt,
+    event: { ...event, pending: { ...event.pending, resolved: claimFor(change, now) } },
+  };
 }
 
 /**
@@ -512,16 +516,16 @@ export async function deliverSpendPost(
   });
 }
 
-/** Whether a relayed OK posts the resolved line: once per event that paged, when the last signal clears. */
+/** The time to report when a relayed OK claims the recovery. */
 export async function claimSpendResolved(
   change: SpendSignalChange,
   connect?: () => Promise<unknown>
-): Promise<boolean> {
-  return claimResolved(change, () => true, true, connect);
+): Promise<Date | undefined> {
+  return claimResolved(change, () => true, SIGNAL_LEVEL[change.signal] === 'page', connect);
 }
 
 /** The credit check reports every quiet hour, so it only counts as a change when credits were red. */
-export async function claimCreditResolved(change: SpendSignalChange): Promise<boolean> {
+export async function claimCreditResolved(change: SpendSignalChange): Promise<Date | undefined> {
   return claimResolved(
     change,
     ({ signals: { credits } }) =>
@@ -531,23 +535,24 @@ export async function claimCreditResolved(change: SpendSignalChange): Promise<bo
   );
 }
 
-/** `fallback` answers when there is no event to go by. */
+/** An OK from a page alarm can still report recovery if there is no stored event. */
 async function claimResolved(
   change: SpendSignalChange,
   isChange: (event: NewAccountSpendEvent) => boolean,
-  fallback: boolean,
+  postWithoutEvent: boolean,
   connect?: () => Promise<unknown>
-): Promise<boolean> {
+): Promise<Date | undefined> {
   try {
     const decision = await updateEvent<{ event: null; kind: 'unknown' } | ClearDecision>(stored => {
       if (!stored) return { event: null, kind: 'unknown' };
       return isChange(stored) ? applyClear(stored, change, new Date()) : { event: stored, kind: 'none' };
     }, connect);
     if (decision.kind === 'wait') throw new SpendAlertInFlightError(change.key);
-    return decision.kind === 'unknown' ? fallback : decision.kind === 'post';
+    if (decision.kind === 'unknown') return postWithoutEvent ? change.at : undefined;
+    return decision.kind === 'post' ? decision.recoveredAt : undefined;
   } catch (error) {
     if (error instanceof SpendAlertInFlightError) throw error;
     Logger.warn(`[newAccountSpendEvent] event state unavailable for ${change.key}: ${reason(error)}`);
-    return fallback;
+    throw error;
   }
 }
