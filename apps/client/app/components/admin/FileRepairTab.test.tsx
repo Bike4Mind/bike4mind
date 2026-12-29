@@ -158,6 +158,17 @@ describe('FileRepairTab', () => {
     expect(screen.getByLabelText('Missing permission: files:repair or settings:manage')).toBeInTheDocument();
   });
 
+  it('blocks an open confirmation once the retry permission is gone', () => {
+    const { rerender } = renderTab();
+    openDialog();
+    h.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
+    rerender(<FileRepairTab />);
+    confirm();
+
+    expect(within(screen.getByTestId('file-repair-retry-dialog')).getByText(/Missing permission/)).toBeInTheDocument();
+    expect(h.retry).not.toHaveBeenCalled();
+  });
+
   it.each([
     [0, 'No files need repair'],
     [3, 'Repairs are running'],
