@@ -23,6 +23,7 @@ const row = (counts: Partial<ShadowDetectionSummaryRow>): ShadowDetectionSummary
   detector: 'signupNetworkBurst',
   policyVersion: 1,
   recorded: 0,
+  unreviewed: 0,
   noAction: 0,
   confirmedAbuse: 0,
   legitimateHuman: 0,
