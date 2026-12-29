@@ -66,6 +66,18 @@ export const contentHolders = {
     kind: 'holder',
     references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
   },
+  // The organization's document stays when its creator goes, as with its other content.
+  LiveDocument: {
+    kind: 'holder',
+    references: [
+      { path: 'createdBy', matchBy: 'userId', action: 'anonymize' },
+      { path: 'deletedBy', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
+  LiveDocumentRole: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   AssistantBrief: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],

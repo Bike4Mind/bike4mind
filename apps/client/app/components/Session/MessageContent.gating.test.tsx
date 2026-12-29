@@ -26,10 +26,18 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@client/app/contexts/UserContext', () => ({
   // organizationId is the org the server (checkScopePermission) will accept a Team publish for;
   // the Team option is gated on the selected org matching it.
-  useUser: () => ({ currentUser: { id: 'user-1', organizationId: 'org_42', showCreditsUsed: mocks.showCreditsUsed } }),
+  useUser: (select?: (state: unknown) => unknown) => {
+    const state = {
+      currentUser: { id: 'user-1', organizationId: 'org_42', showCreditsUsed: mocks.showCreditsUsed },
+    };
+    return select ? select(state) : state;
+  },
 }));
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
   useUserSettings: () => ({ settings: { contextTelemetryLevel: 'basic' } }),
+}));
+vi.mock('@client/app/hooks/useNotebookContextFiles', () => ({
+  useNotebookContextFiles: () => ({ addFilesToNotebookContext: vi.fn().mockResolvedValue(true) }),
 }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSession: null, setCurrentSession: vi.fn() }),
@@ -107,7 +115,7 @@ vi.mock('@tanstack/react-router', () => ({
 
 // --- utils with API/server dependencies ------------------------------------
 vi.mock('@client/app/utils/fabFileUtils', () => ({
-  saveToFileAndWorkbench: vi.fn(),
+  saveContentAsFile: vi.fn(),
 }));
 vi.mock('@client/app/utils/publishApi', () => ({
   replyPublisher: vi.fn(() => vi.fn()),
@@ -115,7 +123,7 @@ vi.mock('@client/app/utils/publishApi', () => ({
 }));
 // Mutable so a test can flip between personal (null) and an active org account.
 let selectedAccountValue: { id: string; name: string; personal: boolean } | null = null;
-vi.mock('@client/app/components/Credits/AccountSelector', () => ({
+vi.mock('@client/app/components/Credits/selectedAccountStore', () => ({
   useSelectedAccount: (selector: (s: { selectedAccount: typeof selectedAccountValue }) => unknown) =>
     selector({ selectedAccount: selectedAccountValue }),
 }));

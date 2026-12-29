@@ -1,3 +1,4 @@
+export * from './ActivityCounterFenceModel';
 export * from './ApiKeyAlertModel';
 export * from './AdminUserNoteModel';
 export * from './ApiKeyModel';
@@ -22,6 +23,8 @@ export * from './campaignScanAccounts';
 export * from './deviceLinkAccounts';
 export * from './caseBriefAccounts';
 export * from './SignupTraceModel';
+export * from './signupUsernames';
+export * from './TorExitListModel';
 export * from './OAuthAuthorizationCodeModel';
 export * from './OAuthClientModel';
 export * from './OAuthClientSignInModel';

@@ -1,18 +1,30 @@
 /**
- * Posts the daily digest of ungraded likely_abuse detections, and the count of accounts still active in
- * confirmed abuse cases, to the security Slack webhook
+ * Posts the daily digest of ungraded likely_abuse detections, the count of accounts still active in
+ * confirmed abuse cases, and the unsuspended accounts on unreviewed detections whose usage was charged since
+ * detection in the window, to the security Slack webhook
  * (AdminSettings SlackSecurityAlertsWebhookUrl; unset turns it off). The message is built by
  * packages/server-utils/src/security/detectionCaseBrief/clearCaseDigest.ts from the same case briefs
  * the Detections page shows. A failed post, or briefs built without all of their evidence (which can
- * miss likely_abuse), throws, so the run lands in the DLQ instead of reading as a quiet day.
+ * miss likely_abuse), throws, so the run lands in the DLQ instead of reading as a quiet day. Unread
+ * larger cases do not: they never change which cases are listed, so the digest says so and still posts.
  * Schedule: daily (infra/cron.ts detectionClearCaseDigest); the window ends at the scheduled time, so
  * consecutive runs tile. APP_URL builds the links.
  */
-import { toAbsoluteUrl } from '@bike4mind/common';
-import { adminSettingsRepository, connectDB, shadowDetectionRepository } from '@bike4mind/database';
-import { Logger } from '@bike4mind/observability';
-import { buildClearCaseDigest } from '@bike4mind/server-utils/security/detectionCaseBrief/clearCaseDigest';
+import { SHADOW_DETECTION_LIST_LIMIT, toAbsoluteUrl } from '@bike4mind/common';
 import {
+  adminSettingsRepository,
+  connectDB,
+  shadowDetectionRepository,
+  usageEventRepository,
+} from '@bike4mind/database';
+import { Logger } from '@bike4mind/observability';
+import {
+  buildClearCaseDigest,
+  type ClearCaseDigestInput,
+} from '@bike4mind/server-utils/security/detectionCaseBrief/clearCaseDigest';
+import { spendingNowSince } from '@bike4mind/server-utils/security/detectionCaseBrief/spendingSinceDetection';
+import {
+  isCaseToReview,
   loadUnreviewedCaseBriefs,
   type UnreviewedCaseBriefs,
 } from '@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs';
@@ -29,12 +41,13 @@ const HOUR_MS = 60 * 60_000;
 export type ClearCaseDigestResult =
   | { status: 'disabled' }
   | { status: 'nothing_to_report'; scanned: number }
-  | { status: 'posted'; scanned: number; clear: number; stillActive: number };
+  | { status: 'posted'; scanned: number; clear: number; stillActive: number; spendingNow: number };
 
 export type ClearCaseDigestDeps = {
   readWebhookUrl: () => Promise<string>;
   loadBriefs: (since: Date, until: Date) => Promise<UnreviewedCaseBriefs>;
   countStillActive: () => Promise<number>;
+  loadSpendingNow: (since: Date, until: Date) => Promise<ClearCaseDigestInput['spendingNow']>;
   postMessage: (webhookUrl: string, text: string) => Promise<boolean>;
   appUrl: string | null;
   now: () => Date;
@@ -46,16 +59,19 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
 
   const until = deps.now();
   const since = new Date(until.getTime() - DIGEST_WINDOW_HOURS * HOUR_MS);
-  const { cases, accounts, truncated, evidenceReadFailed } = await deps.loadBriefs(since, until);
+  const { cases, accounts, truncated, evidenceReadFailed, largerCasesReadFailed } = await deps.loadBriefs(since, until);
   if (evidenceReadFailed) throw new Error('Detection briefs were built without all of their evidence');
   const stillActive = await deps.countStillActive();
+  const spendingNow = await deps.loadSpendingNow(since, until);
   const { appUrl } = deps;
   const text = buildClearCaseDigest({
     cases,
     accounts,
     truncated,
+    largerCasesReadFailed,
     windowHours: DIGEST_WINDOW_HOURS,
     stillActiveCount: stillActive,
+    spendingNow,
     toAppUrl: path => (appUrl ? toAbsoluteUrl(appUrl, path) : null),
   });
   if (!text) return { status: 'nothing_to_report', scanned: cases.length };
@@ -64,8 +80,9 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
   return {
     status: 'posted',
     scanned: cases.length,
-    clear: cases.filter(entry => entry.brief.conclusion === 'likely_abuse').length,
+    clear: cases.filter(isCaseToReview).length,
     stillActive,
+    spendingNow: spendingNow.accounts,
   };
 }
 
@@ -87,6 +104,8 @@ export const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
     loadUnreviewedCaseBriefs({
       since,
       until,
+      // So the rest line never says one of these still needs review.
+      includeLargerCases: true,
       onEvidenceReadError: (read, error) =>
         logger.warn('[detectionClearCaseDigest] case evidence unreadable; briefs are incomplete', {
           read,
@@ -94,6 +113,18 @@ export const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
         }),
     }),
   countStillActive: async () => (await shadowDetectionRepository.findConfirmedStillActive()).userIds.length,
+  loadSpendingNow: async (since, until) => {
+    const listed = await shadowDetectionRepository.listUnreviewedSince(new Date(0), SHADOW_DETECTION_LIST_LIMIT + 1, {
+      until,
+    });
+    const spending = await spendingNowSince(
+      listed.slice(0, SHADOW_DETECTION_LIST_LIMIT),
+      since,
+      windows => usageEventRepository.creditsChargedInWindows(windows, until),
+      userIds => shadowDetectionRepository.findSuspended(userIds)
+    );
+    return { ...spending, truncated: listed.length > SHADOW_DETECTION_LIST_LIMIT };
+  },
   postMessage: postMessageToSlack,
   appUrl: process.env.APP_URL?.trim() || null,
   now: () => scheduledAt,

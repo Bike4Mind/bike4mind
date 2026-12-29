@@ -36,6 +36,25 @@ describe('deriveGallery', () => {
   });
 });
 
+describe('OAuth presets in deriveGallery', () => {
+  const on = viewer({ flags: ['EnableMCPServer', 'EnableCustomMcpConnectors'] });
+  const hubspot = (...args: Parameters<typeof deriveGallery>) =>
+    deriveGallery(...args).find(r => r.integration.id === 'hubspot')!;
+
+  it('is on the roadmap until the deployment has a client for it', () => {
+    expect(hubspot(on, {}).integration.stage).toBe('planned');
+    expect(hubspot(on, {}, ['asana']).integration.stage).toBe('planned');
+    expect(hubspot(on, {}, ['hubspot'])).toMatchObject({ status: 'beta', integration: { stage: 'beta' } });
+  });
+
+  it('stays manageable for a viewer who holds a connection after the client is gone', () => {
+    const held = { connected: false, needsReconnect: true, held: true };
+    expect(hubspot(on, { hubspot: held })).toMatchObject({ status: 'beta', integration: { stage: 'beta' } });
+    expect(hubspot(on, { hubspot: { ...held, connected: true } }).status).toBe('connected');
+    expect(hubspot(on, { asana: held }).integration.stage).toBe('planned');
+  });
+});
+
 describe('groupIntegrations', () => {
   it('pins Connected first, groups live entries by category, and puts the roadmap last', () => {
     const groups = groupIntegrations(deriveGallery(viewer(), { 'google-drive': { connected: true } }));

@@ -37,6 +37,18 @@ export const TERMINAL_SUBSCRIPTION_STATUSES: ReadonlySet<Stripe.Subscription.Sta
  */
 export const PLAN_STORAGE_GRANTING_STATUSES: ReadonlySet<Stripe.Subscription.Status> = new Set(['active', 'trialing']);
 
+/**
+ * Statuses a subscription can only reach after it started, so Stripe has billed it unless it was still on
+ * trial. `incomplete` and `incomplete_expired` never had a first payment.
+ */
+export const BILLED_SUBSCRIPTION_STATUSES: ReadonlySet<Stripe.Subscription.Status> = new Set([
+  'active',
+  'past_due',
+  'unpaid',
+  'paused',
+  'canceled',
+]);
+
 export const isCancellableSubscriptionStatus = (status: Stripe.Subscription.Status): boolean =>
   !TERMINAL_SUBSCRIPTION_STATUSES.has(status);
 
@@ -270,6 +282,8 @@ export interface ISubscriptionRepository extends BaseRepository<ISubscription & 
     ownerType: SubscriptionOwnerType,
     ownerIds: readonly string[]
   ): Promise<ISubscription[]>;
+
+  findOwnersWithBilledSubscription(ownerType: SubscriptionOwnerType, ownerIds: readonly string[]): Promise<Set<string>>;
 
   hasLapsedSubscriptionsByOwners(ownerType: SubscriptionOwnerType, ownerIds: readonly string[]): Promise<boolean>;
 

@@ -50,6 +50,15 @@ export type DataTableGroup = {
   id: string;
   header: ReactNode | ((visibleCount: number) => ReactNode);
   rowIds: readonly string[];
+  /**
+   * How many of its rows to show, 0 for the header alone; the rest are left out of the table until this
+   * grows. When any group sets it, every group stays whole on one page and counts as one entry of the page
+   * size, so folding a group never moves the others. A full-width header then follows the visible width,
+   * not the scrolled table's: size it with `100cqw`.
+   */
+  shownRows?: number;
+  /** A full-width row after the group's shown rows, such as a control that shows the rest. */
+  footer?: ReactNode;
 };
 export type DataTableProps<Row> = {
   rows: readonly Row[];
@@ -179,15 +188,21 @@ export function DataTable<Row>({
   const pagination = paginationProp || undefined;
   const pageSize = pagination?.pageSize ?? localPageSize;
   const total = pagination?.total ?? rows.length;
-  const lastPage = Math.max(0, Math.ceil(total / pageSize) - 1);
+  const foldable = groups?.some(group => group.shownRows !== undefined) ?? false;
+  const wholeGroups = foldable && paginationProp === undefined ? groupSections(sorted, getRowId, groups) : undefined;
+  const lastPage = Math.max(0, Math.ceil((wholeGroups ? countEntries(wholeGroups) : total) / pageSize) - 1);
   const currentPage = pagination ? Math.min(pagination.page - 1, lastPage) : Math.min(localPage, lastPage);
+  const groupPage = wholeGroups && pageOfGroups(wholeGroups, currentPage * pageSize, (currentPage + 1) * pageSize);
   const pageRows =
-    pagination || paginationProp === false
+    pagination || paginationProp === false || groupPage
       ? sorted
       : sorted.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   const goToPage = (page: number) => (pagination ? pagination.onPageChange(page + 1) : setLocalPage(page));
 
-  const sections = groupSections(pageRows, getRowId, groups);
+  const sections = (groupPage?.sections ?? groupSections(pageRows, getRowId, groups)).map(section => ({
+    ...section,
+    rows: section.rows.slice(0, section.shownRows),
+  }));
   const visibleRows = sections.flatMap(section => section.rows);
   const visibleIds = visibleRows.map(getRowId);
   const selectableVisibleIds = isRowSelectable
@@ -309,12 +324,14 @@ export function DataTable<Row>({
     );
   }
 
-  const firstShown = total === 0 ? 0 : currentPage * pageSize + 1;
+  const firstShown = total === 0 ? 0 : (groupPage?.rowsBefore ?? currentPage * pageSize) + 1;
   // Server-paged tables keep the previous page's rows on screen while the next one loads, so the
   // row count alone would read past the total ("26 to 50 of 38") for a moment.
   const lastShown = pagination
     ? Math.min(currentPage * pageSize + pageRows.length, total)
-    : Math.min((currentPage + 1) * pageSize, total);
+    : groupPage
+      ? groupPage.rowsBefore + countRows(groupPage.sections)
+      : Math.min((currentPage + 1) * pageSize, total);
   return (
     <Box
       sx={{
@@ -342,6 +359,7 @@ export function DataTable<Row>({
         sx={{
           ...adminFocus,
           overflowX: 'auto',
+          ...(foldable ? { containerType: 'inline-size' } : {}),
           maxHeight: maxHeight === 'none' ? undefined : maxHeight,
           ...adminScrollGutter,
           ...(alwaysShowScrollbar ? adminScrollbarVisible : {}),
@@ -543,6 +561,13 @@ export function DataTable<Row>({
                         </tr>
                       );
                     })}
+                    {section.footer !== undefined && (
+                      <tr data-testid={`admin-table-group-footer-${section.id}`}>
+                        <td colSpan={columnCount} style={{ padding: 0 }}>
+                          {section.footer}
+                        </td>
+                      </tr>
+                    )}
                   </Fragment>
                 ))}
           </tbody>
@@ -632,7 +657,32 @@ function titleClippedText(event: MouseEvent<HTMLTableCellElement>) {
   else cell.removeAttribute('title');
 }
 
-type Section<Row> = { id: string; header?: ReactNode; rows: Row[] };
+type Section<Row> = Pick<DataTableGroup, 'shownRows' | 'footer'> & { id: string; header?: ReactNode; rows: Row[] };
+
+const UNGROUPED = 'ungrouped';
+
+const countRows = (sections: readonly Section<unknown>[]) =>
+  sections.reduce((count, section) => count + section.rows.length, 0);
+
+/** Page entries when groups stay whole: one per group, one per row in no group. */
+const countEntries = (sections: readonly Section<unknown>[]) =>
+  sections.reduce((count, section) => count + (section.id === UNGROUPED ? section.rows.length : 1), 0);
+
+/** The entries from `start` up to `end`, and how many rows come before them. */
+function pageOfGroups<Row>(
+  sections: readonly Section<Row>[],
+  start: number,
+  end: number
+): { sections: Section<Row>[]; rowsBefore: number } {
+  const groups = sections.filter(section => section.id !== UNGROUPED);
+  const rest = sections.find(section => section.id === UNGROUPED);
+  const restStart = Math.max(0, start - groups.length);
+  const restRows = rest?.rows.slice(restStart, Math.max(0, end - groups.length)) ?? [];
+  return {
+    sections: [...groups.slice(start, end), ...(rest && restRows.length > 0 ? [{ ...rest, rows: restRows }] : [])],
+    rowsBefore: countRows(groups.slice(0, start)) + restStart,
+  };
+}
 
 /**
  * Splits the page into the given groups, in their order, then a headerless section for the rest.
@@ -659,10 +709,12 @@ function groupSections<Row>(
         id: group.id,
         header: typeof group.header === 'function' ? group.header(groupRows.length) : group.header,
         rows: groupRows,
+        shownRows: group.shownRows,
+        footer: group.footer,
       });
     }
   }
   const rest = rows.filter(row => !placed.has(getRowId(row)));
-  if (rest.length > 0) sections.push({ id: 'ungrouped', rows: rest });
+  if (rest.length > 0) sections.push({ id: UNGROUPED, rows: rest });
   return sections;
 }

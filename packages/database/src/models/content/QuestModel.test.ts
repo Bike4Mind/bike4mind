@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import mongoose from 'mongoose';
-import type { IAttachmentDelivery, ITurnTiming } from '@bike4mind/common';
+import type { IAttachmentDelivery, ITurnDiagnostics, ITurnStop, ITurnTiming } from '@bike4mind/common';
 import { createMongoServer } from '../../__test__/createMongoServer';
 import { Quest, questRepository } from './QuestModel';
 
@@ -218,5 +218,54 @@ describe('pendingAction.customConnector', () => {
         pendingAction: { tool: 'create', params: {}, ts: 1, customConnector: { connectionId: 'c1' } },
       })
     ).rejects.toThrow(/slug|displayName|urlHost/);
+  });
+});
+
+describe('Quest turn stop and diagnostics persistence', () => {
+  const turnDiagnostics: ITurnDiagnostics = {
+    observedMs: 300_000,
+    phase: 'thinking',
+    phaseMs: { preparing: 1, waiting_for_model: 2, thinking: 3, writing: 4, tool_call: 5, finishing: 6 },
+    attempts: 2,
+    firstEventMs: 10,
+    lastEventMs: 20,
+    lastSignalMs: 30,
+    quietMs: 40,
+    reportsKeepalive: true,
+    firstThinkingMs: 50,
+    longestSignalGapMs: 60,
+    longestSilenceMs: 70,
+    charsShown: 0,
+    delivery: { frames: 5, noConnectionFrames: 1, failedFrames: 2, maxFrameBytes: 900, lastDeliveredMs: 80 },
+  };
+
+  it('round-trips every sub-field through a real write', async () => {
+    const turnStop: ITurnStop = { cause: 'credit_cap', at: new Date('2026-01-02T03:04:05Z') };
+    const quest = await makeQuest({ turnStop, turnDiagnostics });
+
+    const raw = await readRaw(quest._id.toString());
+
+    expect(raw?.turnStop).toEqual(turnStop);
+    expect(raw?.turnDiagnostics).toEqual(turnDiagnostics);
+  });
+
+  it('keeps the estimated share of the output it was charged for', async () => {
+    const tokenUsage = { outputTokens: 1_300, estimatedThinkingTokens: 1_200 };
+    const quest = await makeQuest({ promptMeta: { session: { id: 's1', userId: 'u1' }, tokenUsage } });
+
+    const raw = await readRaw(quest._id.toString());
+
+    expect(raw?.promptMeta?.tokenUsage).toMatchObject(tokenUsage);
+  });
+
+  it('records a voice cancel, readable by the running turn', async () => {
+    const quest = await makeQuest({ status: 'running' });
+
+    await questRepository.markStopped(quest._id.toString());
+
+    expect(await questRepository.findByIdWithStatus(quest._id.toString())).toMatchObject({
+      status: 'stopped',
+      turnStop: { cause: 'voice_cancel', at: expect.any(Date) },
+    });
   });
 });

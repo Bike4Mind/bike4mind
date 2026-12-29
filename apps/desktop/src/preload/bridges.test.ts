@@ -53,6 +53,27 @@ describe('the Orchestrate mini window preload', () => {
   });
 });
 
+describe('the local export window preload', () => {
+  it('spells each channel exactly as IPC_CHANNELS does', async () => {
+    const { PRODUCTION_EXPORT_CHANNELS } = await import('./productionExport');
+    for (const [name, channel] of Object.entries(PRODUCTION_EXPORT_CHANNELS)) {
+      expect(IPC_CHANNELS[name as keyof typeof IPC_CHANNELS]).toBe(channel);
+    }
+  });
+
+  it('exposes only the narrow b4mProductionExport bridge', async () => {
+    await import('./productionExport');
+    expect([...exposed.keys()]).toEqual(['b4mProductionExport']);
+    expect(Object.keys(exposed.get('b4mProductionExport') as object).sort()).toEqual([
+      'finish',
+      'job',
+      'progress',
+      'read',
+      'write',
+    ]);
+  });
+});
+
 describe('the main preload Town bridge', () => {
   it('exposes only the channels the page needs and unsubscribes its pushes', async () => {
     await import('./index');
@@ -275,5 +296,34 @@ describe('the installed-app preload', () => {
     const api = exposed.get('b4m') as object;
     expect(Object.keys(api)).toEqual(['request']);
     expect(Object.isFrozen(api)).toBe(true);
+  });
+});
+
+describe('the main preload connectors bridge', () => {
+  it('passes no argument on, and unsubscribes its pushes', async () => {
+    await import('./index');
+    const { ipcRenderer } = await import('electron');
+    vi.mocked(ipcRenderer.invoke).mockClear();
+    vi.mocked(ipcRenderer.on).mockClear();
+    const { slack } = (exposed.get('b4m') as { connectors: { slack: Record<string, (...args: unknown[]) => unknown> } })
+      .connectors;
+    for (const name of ['getState', 'refresh', 'connect', 'reopen', 'cancel', 'disconnect', 'removeLink'])
+      await slack[name]('https://example.com/');
+    expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
+      [IPC_CHANNELS.slackConnectorGetState],
+      [IPC_CHANNELS.slackConnectorRefresh],
+      [IPC_CHANNELS.slackConnectorConnect],
+      [IPC_CHANNELS.slackConnectorReopen],
+      [IPC_CHANNELS.slackConnectorCancel],
+      [IPC_CHANNELS.slackConnectorDisconnect],
+      [IPC_CHANNELS.slackConnectorRemoveLink],
+    ]);
+    const listener = vi.fn();
+    const unsubscribe = slack.onChanged(listener) as () => void;
+    const [channel, handler] = vi.mocked(ipcRenderer.on).mock.calls[0];
+    handler({} as never, { status: 'connected' });
+    expect(listener).toHaveBeenCalledWith({ status: 'connected' });
+    unsubscribe();
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, handler);
   });
 });

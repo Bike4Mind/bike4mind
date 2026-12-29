@@ -38,6 +38,7 @@ vi.mock('@bike4mind/common', async () => {
     NotFoundError: class NotFoundError extends Error {},
     // Real implementation: the redaction test below verifies the actual behavior, not a stub.
     redactChatMessageForViewer: actual.redactChatMessageForViewer,
+    turnStopNow: actual.turnStopNow,
   };
 });
 
@@ -52,6 +53,7 @@ vi.mock('@casl/mongoose', () => ({
 import {
   addMessageToSession,
   deleteMessageFromSession,
+  requestStalledRetry,
   stopReply,
   summarizeSession,
   contextSummarizeSession,
@@ -221,6 +223,32 @@ describe('sessionOperations', () => {
     });
   });
 
+  describe('requestStalledRetry', () => {
+    it('flags only a running quest of that session', async () => {
+      SessionMock.findOne.mockResolvedValueOnce({ id: 's1' });
+      QuestMock.findOneAndUpdate.mockResolvedValueOnce({ id: 'q9' });
+
+      expect(await requestStalledRetry('s1', ability, 'q9')).toBe(true);
+      expect(QuestMock.findOneAndUpdate).toHaveBeenCalledWith(
+        { _id: 'q9', sessionId: 's1', status: 'running' },
+        { retryRequestedAt: expect.any(Date) },
+        { timestamps: false, runValidators: true }
+      );
+    });
+
+    it('reports a turn that is already over', async () => {
+      SessionMock.findOne.mockResolvedValueOnce({ id: 's1' });
+      QuestMock.findOneAndUpdate.mockResolvedValueOnce(null);
+      expect(await requestStalledRetry('s1', ability, 'q9')).toBe(false);
+    });
+
+    it('writes nothing for a caller who cannot update the session', async () => {
+      SessionMock.findOne.mockResolvedValueOnce(null);
+      await expect(requestStalledRetry('s1', ability, 'q9')).rejects.toThrow('Session not found');
+      expect(QuestMock.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+  });
+
   describe('stopReply', () => {
     it('marks the latest quest as stopped', async () => {
       QuestMock.findOne.mockReturnValueOnce({ sort: vi.fn().mockResolvedValue({ id: 'q9', status: 'running' }) });
@@ -231,7 +259,7 @@ describe('sessionOperations', () => {
 
       expect(QuestMock.findOneAndUpdate).toHaveBeenCalledWith(
         { _id: 'q9', status: { $nin: ['done', 'stopped'] } },
-        { status: 'stopped', statusMessage: 'Generation cancelled by user' },
+        { status: 'stopped', turnStop: { cause: 'user_stop', at: expect.any(Date) } },
         { returnDocument: 'after' }
       );
       expect(result).toMatchObject({ status: 'stopped' });
@@ -283,10 +311,20 @@ describe('sessionOperations', () => {
       expect(QuestMock.findOne).toHaveBeenCalledWith({ _id: 'q5', sessionId: 's1' });
       expect(QuestMock.findOneAndUpdate).toHaveBeenCalledWith(
         { _id: 'q5', status: { $nin: ['done', 'stopped'] } },
-        { status: 'stopped', statusMessage: 'Generation cancelled by user' },
+        { status: 'stopped', turnStop: { cause: 'user_stop', at: expect.any(Date) } },
         { returnDocument: 'after' }
       );
       expect(result).toMatchObject({ id: 'q5', status: 'stopped' });
+    });
+
+    it('records an API stop as such', async () => {
+      QuestMock.findOne.mockResolvedValueOnce({ id: 'q5', status: 'running' });
+      SessionMock.findOne.mockResolvedValueOnce({ id: 's1' });
+      QuestMock.findOneAndUpdate.mockResolvedValueOnce({ id: 'q5', status: 'stopped' });
+
+      await stopReply('s1', ability, 'q5', 'api_stop');
+
+      expect(QuestMock.findOneAndUpdate.mock.lastCall?.[1]).toMatchObject({ turnStop: { cause: 'api_stop' } });
     });
 
     it('leaves a targeted quest that already finished untouched', async () => {

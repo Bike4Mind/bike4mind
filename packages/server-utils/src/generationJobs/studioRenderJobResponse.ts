@@ -38,7 +38,10 @@ export const toStudioRenderJob = (job: RenderJob): StudioRenderJob => {
   };
 };
 
-export const renderJobRefusalBody = (refusal: Extract<CreateRenderJobsResult, { ok: false }>) => ({
+/** The daily cap is not here: the routes throw it (dailyLimitError), so it carries Retry-After. */
+export const renderJobRefusalBody = (
+  refusal: Exclude<Extract<CreateRenderJobsResult, { ok: false }>, { code: 'daily_limit_reached' }>
+) => ({
   error: refusal.code,
   message: refusal.message,
   ...(refusal.storage && { storage: refusal.storage }),

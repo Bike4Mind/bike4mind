@@ -63,7 +63,7 @@ vi.mock('@server/middlewares/asyncHandler', () => ({
 }));
 const configValues = vi.hoisted((): Record<string, string | undefined> => ({ SECRET_ENCRYPTION_KEY: 'a'.repeat(64) }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: configValues }));
-vi.mock('@server/utils/publicSettingsArtifact', () => ({
+vi.mock('@bike4mind/server-utils/utils/publicSettingsArtifact', () => ({
   materializePublicSettingsArtifactSafe: vi.fn(() => Promise.resolve()),
 }));
 vi.mock('@server/utils/resolveDefaultEmbeddingModel', () => ({
@@ -229,7 +229,7 @@ describe('settings/update sensitive value handling', () => {
 
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'anthropicDemoKey' },
-      { $set: { settingValue: 'enc:sk-ant-api03-brandnew' } },
+      { $set: { settingValue: 'enc:sk-ant-api03-brandnew' }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
     // The plaintext must never be the value handed to the store.
@@ -276,7 +276,7 @@ describe('settings/update sensitive value handling', () => {
 
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'anthropicDemoKey' },
-      { $set: { settingValue: '' } },
+      { $set: { settingValue: '' }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
   });
@@ -300,7 +300,7 @@ describe('settings/update sensitive value handling', () => {
     await runHandler('tagLineMain', 'Welcome aboard');
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'tagLineMain' },
-      { $set: { settingValue: 'Welcome aboard' } },
+      { $set: { settingValue: 'Welcome aboard' }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
   });
@@ -337,7 +337,7 @@ describe('settings/update sensitive value handling', () => {
       // Stored verbatim (plaintext), and crucially the write was NOT rejected.
       expect(findOneAndUpdate).toHaveBeenCalledWith(
         { settingName: 'ollamaBackend' },
-        { $set: { settingValue: 'http://localhost:11434' } },
+        { $set: { settingValue: 'http://localhost:11434' }, $unset: { temporaryChange: 1 } },
         expect.anything()
       );
     } finally {
@@ -381,7 +381,7 @@ describe('settings/update cleared forced-retrieval absolute floor', () => {
     expect(deleteOne).not.toHaveBeenCalled();
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'forcedRetrievalMinSimilarityPct' },
-      { $set: { settingValue: 75 } },
+      { $set: { settingValue: 75 }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
   });
@@ -399,7 +399,7 @@ describe('settings/update cleared forced-retrieval absolute floor', () => {
     await runHandler('forcedRetrievalMinSimilarityPct', '58');
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'forcedRetrievalMinSimilarityPct' },
-      { $set: { settingValue: 58 } },
+      { $set: { settingValue: 58 }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
   });
@@ -412,7 +412,7 @@ describe('settings/update cleared forced-retrieval absolute floor', () => {
     expect(deleteOne).not.toHaveBeenCalled();
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'forcedRetrievalRelativeFloorPct' },
-      { $set: { settingValue: 85 } },
+      { $set: { settingValue: 85 }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
   });
@@ -438,7 +438,7 @@ describe('settings/update per-credit price floor', () => {
     await runHandler('pricePerCredit', String(MIN_PRICE_PER_CREDIT_USD));
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'pricePerCredit' },
-      { $set: { settingValue: MIN_PRICE_PER_CREDIT_USD } },
+      { $set: { settingValue: MIN_PRICE_PER_CREDIT_USD }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
   });
@@ -483,7 +483,7 @@ describe('settings/update enforceCredits hosted lock', () => {
       await runHandler('enforceCredits', true);
       expect(findOneAndUpdate).toHaveBeenCalledWith(
         { settingName: 'enforceCredits' },
-        { $set: { settingValue: true } },
+        { $set: { settingValue: true }, $unset: { temporaryChange: 1 } },
         expect.anything()
       );
     });
@@ -495,7 +495,7 @@ describe('settings/update enforceCredits hosted lock', () => {
     await runHandler('enforceCredits', false);
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'enforceCredits' },
-      { $set: { settingValue: false } },
+      { $set: { settingValue: false }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
     expect(recordAdminActionFromRequest).not.toHaveBeenCalledWith(
@@ -527,7 +527,7 @@ describe.each(['ImageModerationReviewerEmails', 'ImageModerationEscalationEmails
       await runHandler(key, [' Reviewer@Example.com', 'reviewer@example.com']);
       expect(findOneAndUpdate).toHaveBeenCalledWith(
         { settingName: key },
-        { $set: { settingValue: ['reviewer@example.com'] } },
+        { $set: { settingValue: ['reviewer@example.com'] }, $unset: { temporaryChange: 1 } },
         expect.anything()
       );
     });
@@ -542,7 +542,7 @@ describe.each(['ImageModerationReviewerEmails', 'ImageModerationEscalationEmails
       await runHandler(key, []);
       expect(findOneAndUpdate).toHaveBeenCalledWith(
         { settingName: key },
-        { $set: { settingValue: [] } },
+        { $set: { settingValue: [] }, $unset: { temporaryChange: 1 } },
         expect.anything()
       );
     });
@@ -577,7 +577,7 @@ describe('settings/update blocked email domain list', () => {
     await runHandler('blockedEmailDomains', ['burner.co.uk', 'np.kashre.com']);
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'blockedEmailDomains' },
-      { $set: { settingValue: ['burner.co.uk', 'np.kashre.com'] } },
+      { $set: { settingValue: ['burner.co.uk', 'np.kashre.com'] }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
   });
@@ -587,7 +587,7 @@ describe('settings/update blocked email domain list', () => {
     await runHandler('blockedEmailDomains', [' Kashre.com', '@kashre.com', '*.xzcoot.com']);
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'blockedEmailDomains' },
-      { $set: { settingValue: ['kashre.com', 'xzcoot.com'] } },
+      { $set: { settingValue: ['kashre.com', 'xzcoot.com'] }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
   });
@@ -612,7 +612,7 @@ describe.each([['campaignSenderDomains'], ['campaignBlockedSenderDomains']])('se
     expect(findOneAndUpdate).toHaveBeenCalledOnce();
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: key },
-      { $set: { settingValue: ['example.org', 'example.net'] } },
+      { $set: { settingValue: ['example.org', 'example.net'] }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
   });
@@ -638,7 +638,7 @@ describe('settings/update system email sender', () => {
     await runHandler('mailFrom', '  Support <support@example.com> ');
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'mailFrom' },
-      { $set: { settingValue: 'Support <support@example.com>' } },
+      { $set: { settingValue: 'Support <support@example.com>' }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
   });
@@ -648,7 +648,7 @@ describe('settings/update system email sender', () => {
     await runHandler('mailFrom', '');
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'mailFrom' },
-      { $set: { settingValue: '' } },
+      { $set: { settingValue: '' }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
   });
@@ -729,7 +729,10 @@ describe('settings/update Python artifact data origins', () => {
     ]);
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'pythonArtifactDataOrigins' },
-      { $set: { settingValue: ['https://data.example.org', 'https://stats.example.net:8443'] } },
+      {
+        $set: { settingValue: ['https://data.example.org', 'https://stats.example.net:8443'] },
+        $unset: { temporaryChange: 1 },
+      },
       expect.anything()
     );
     expect(recordAdminActionFromRequest).toHaveBeenCalledWith(
@@ -746,7 +749,7 @@ describe('settings/update Python artifact data origins', () => {
     await runHandler('pythonArtifactDataOrigins', []);
     expect(findOneAndUpdate).toHaveBeenCalledWith(
       { settingName: 'pythonArtifactDataOrigins' },
-      { $set: { settingValue: [] } },
+      { $set: { settingValue: [] }, $unset: { temporaryChange: 1 } },
       expect.anything()
     );
   });

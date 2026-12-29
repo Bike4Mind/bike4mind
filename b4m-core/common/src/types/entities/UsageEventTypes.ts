@@ -5,6 +5,7 @@ import { PlatformAttribution, platformAccountingPayload } from './PlatformAccoun
 import { IBaseRepository } from './BaseTypes';
 import { IMongoDocument } from './common';
 import { CreditHolderType } from './CreditHolderTypes';
+import { TURN_PHASES, TURN_STOP_CAUSES } from './SessionTypes';
 import { NamedApiKeyUsage, ISourceUsage, ILedgerUsageTotal } from './CreditTransactionTypes';
 import { ApiKeyCompletionSource, COMPLETION_SOURCES, CompletionSource, IPlatformEndpointUsage } from '../analytics';
 import { COMPLETION_RUN_PURPOSES, COMPLETION_RUN_ROLES } from '../../constants/completionRuns';
@@ -146,6 +147,8 @@ export type UsageEventOperation = (typeof USAGE_EVENT_OPERATIONS)[number];
  * reply text, file names or titles. Absent on rows written before it existed.
  */
 export const UsageEventRequestMeta = z.object({
+  /** True when this usage took the cheap lane. An absent marker counts as ordinary spend. */
+  cheapLane: z.boolean().optional(),
   /** The provider's finish reason, e.g. end_turn, max_tokens, tool_use. */
   stopReason: z.string().max(64).optional(),
   /** The output ceiling the request was sent with, before any credit cap. */
@@ -158,12 +161,20 @@ export const UsageEventRequestMeta = z.object({
   reasoningEffort: z.string().max(32).optional(),
   /** The extended-thinking budget sent, when thinking was on. */
   thinkingBudgetTokens: z.number().optional(),
+  /** The part of outputTokens that is our estimate of thinking in a call cut off before its usage was reported. */
+  estimatedThinkingTokens: z.number().optional(),
   /** Tool calls by tool name. */
   toolCalls: z.array(z.object({ name: z.string().max(128), count: z.number() })).optional(),
   attachmentCount: z.number().optional(),
   /** Total size of the attachments, in bytes. */
   attachmentBytes: z.number().optional(),
   operation: z.enum(USAGE_EVENT_OPERATIONS).optional(),
+  /** What ended the turn early. Kept here too because retrying a turn overwrites its quest. */
+  stopCause: z.enum(TURN_STOP_CAUSES).optional(),
+  /** What the model was doing when it was cut off; `thinking` explains a charge with no output. */
+  endedInPhase: z.enum(TURN_PHASES).optional(),
+  /** Reply characters the user was shown; 0 is meaningful. */
+  charsShown: z.number().optional(),
 });
 
 export type IUsageEventRequestMeta = z.infer<typeof UsageEventRequestMeta>;
@@ -228,6 +239,8 @@ export const AttributedUsageEvent = z.object({
   // estimate and providerInputTokens/providerOutputTokens ALWAYS the provider's
   // counts, so the delta stays a comparable estimate-quality metric across all
   // rows. settledBasis says which of the two priced costUsd/creditsCharged.
+  // The exception: outputTokens also includes requestMeta.estimatedThinkingTokens,
+  // which providerOutputTokens does not and the delta leaves out.
   inputTokens: z.number().default(0),
   outputTokens: z.number().default(0),
   cachedInputTokens: z.number().default(0),
@@ -291,7 +304,8 @@ export const AttributedUsageEvent = z.object({
    * row whose turns hit different tiers or sides of an off-peak boundary carries the rates of its
    * largest turn; turnUsage has each turn's own tierKey and timestamps, but not that turn's rates,
    * so only a single-tier, single-period text charge is recomputable from its own fields. Provider-basis chat
-   * rows use providerInputTokens/providerOutputTokens plus the cache buckets. Local-estimate chat
+   * rows use providerInputTokens/providerOutputTokens plus the cache buckets, with output being
+   * providerOutputTokens + requestMeta.estimatedThinkingTokens. Local-estimate chat
    * rows use input * (inputTokens - cachedInputTokens) + cacheRead * cachedInputTokens
    * + output * outputTokens. Operational and CLI rows use disjoint input/cache buckets instead:
    * input * inputTokens + cacheRead * cachedInputTokens + cacheWrite * cacheWriteTokens
@@ -485,7 +499,10 @@ export interface ISettlementBreakdown {
   writtenOffCredits: number;
   /** Total (providerInputTokens - inputTokens) across bucketed rows; only rows with both counts > 0 contribute. */
   inputTokenDelta: number;
-  /** Total (providerOutputTokens - outputTokens) across bucketed rows; only rows with both counts > 0 contribute. */
+  /**
+   * Total (providerOutputTokens - outputTokens) across bucketed rows, with estimatedThinkingTokens taken
+   * off outputTokens first; only rows with both counts > 0 contribute.
+   */
   outputTokenDelta: number;
   /** Count of rows contributing to the token deltas above (providerInputTokens/providerOutputTokens both > 0). */
   deltaSampleSize: number;

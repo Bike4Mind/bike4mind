@@ -26,8 +26,7 @@ export interface CustomMcpPolicyInput {
   urlHost: string;
   /**
    * Host of the catalog preset's `remoteMcp` URL when the connection came from one, resolved by the
-   * caller from the catalog (never from the request). No preset carries `remoteMcp` until the preset
-   * PRs, so this is undefined for every connection today.
+   * caller from the catalog (never from the request). Undefined for a custom URL.
    */
   presetRemoteHost?: string;
   authKind: McpConnectionAuthKind;

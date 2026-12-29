@@ -1,4 +1,3 @@
-import { CloudWatchClient, PutMetricDataCommand, StandardUnit } from '@aws-sdk/client-cloudwatch';
 import type { ITurnRetry, ITurnTiming, TurnRetryReason } from '@bike4mind/common';
 import { MAX_RECORDED_TURN_RETRIES } from '@bike4mind/common';
 import type { TurnTelemetrySink } from '@bike4mind/llm-adapters';
@@ -10,9 +9,10 @@ import {
   isToolPairingError,
   isTruncatedStreamError,
 } from './llmErrorPredicates';
+import { CHAT_STREAMING_NAMESPACE, emitStreamingCount } from './streamingMetrics';
 
 /** Same namespace as the backends' StreamIdleTimeoutTriggered, so the two read side by side. */
-export const CHAT_RETRY_NAMESPACE = 'Lumina5/LLMStreaming';
+export const CHAT_RETRY_NAMESPACE = CHAT_STREAMING_NAMESPACE;
 export const CHAT_RETRY_METRIC = 'ChatRetry';
 
 /**
@@ -97,40 +97,9 @@ export function describeTurnRetry(error: Error, delayMs: number, model: string):
   };
 }
 
-/**
- * Fire-and-forget `ChatRetry` datapoint, by Reason and Model. No-ops outside deployed stages
- * (`SEED_STAGE_NAME` comes from DEFAULT_LAMBDA_ENVIRONMENT in infra/constants.ts).
- */
+/** Fire-and-forget `ChatRetry` datapoint, by Reason and Model. */
 export function emitChatRetryMetric(retry: ITurnRetry, logger?: Logger): void {
-  const stage = process.env.SEED_STAGE_NAME;
-  if (!stage) return;
-
-  // Fresh client per call: warm Lambda containers outlive their credentials.
-  const client = new CloudWatchClient({ region: process.env.AWS_REGION || 'us-east-2' });
-  client
-    .send(
-      new PutMetricDataCommand({
-        Namespace: CHAT_RETRY_NAMESPACE,
-        MetricData: [
-          {
-            MetricName: CHAT_RETRY_METRIC,
-            Value: 1,
-            Unit: StandardUnit.Count,
-            Timestamp: retry.at,
-            Dimensions: [
-              { Name: 'Stage', Value: stage },
-              { Name: 'Reason', Value: retry.reason },
-              { Name: 'Model', Value: retry.model },
-            ],
-          },
-        ],
-      })
-    )
-    .catch((error: unknown) => {
-      logger?.warn(`Failed to emit ${CHAT_RETRY_METRIC} metric`, {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    });
+  emitStreamingCount(CHAT_RETRY_METRIC, { Reason: retry.reason, Model: retry.model }, logger, retry.at);
 }
 
 /**

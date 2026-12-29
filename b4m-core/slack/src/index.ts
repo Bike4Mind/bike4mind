@@ -110,6 +110,10 @@ export {
   getOAuthWorkspaceWithCredentials,
   buildUserLinkRedirectUri,
   buildSlackOAuthUrl,
+  generateDesktopUserLinkStateToken,
+  isDesktopUserLinkState,
+  verifyDesktopUserLinkStateToken,
+  desktopVerifierMatches,
 } from './user-link-helpers';
 
 // ─── Markdown Processing ─────────────────────────────────────────────────────

@@ -24,6 +24,7 @@ import type { AnthropicEffort } from './thinkingParams';
 import type { DegenerateStreamGuardOptions } from './degenerateStreamGuard';
 import type { RecordableToolUse } from './recordToolResult';
 import type { DowngradedToolChoice } from './forcedToolChoice';
+import type { ThinkingMeter } from './thinkingMeter';
 
 /**
  * Maximum number of recursive tool calls to prevent infinite loops. A session may raise it up to
@@ -158,7 +159,13 @@ export interface ICompletionOptionTools {
 }
 
 /**
- * Receives the timing a backend observes inside one chat turn. Both calls are synchronous
+ * What just arrived from the provider. `bytes` is raw traffic with no parsed event, such as the
+ * keepalives a silently thinking model sends.
+ */
+export type TurnStreamEventKind = 'bytes' | 'event' | 'thinking' | 'tool_call';
+
+/**
+ * Receives the timing a backend observes inside one chat turn. Every call is synchronous
  * and must not throw - a telemetry fault must never fail the completion.
  */
 export interface TurnTelemetrySink {
@@ -166,6 +173,11 @@ export interface TurnTelemetrySink {
   onSemaphoreWait: (waitMs: number) => void;
   /** A retry the backend scheduled for a failed API request, before its backoff sleep. */
   onRetry: (event: { error: Error; delayMs: number; model: string }) => void;
+  /**
+   * Stream activity that never reaches the text callback, so a quiet turn can be told from a dead
+   * one. Called per event: it must stay in memory. Never carries content.
+   */
+  onStreamEvent?: (kind: TurnStreamEventKind) => void;
 }
 
 export interface ICompletionOptions {
@@ -388,6 +400,13 @@ export interface ICompletionOptions {
      * Anthropic and OpenAI only so far. Internal - do not set manually.
      */
     turnTelemetry?: TurnTelemetrySink;
+    /** Per-turn, set by ChatCompletionProcess and threaded like turnTelemetry. Claude, OpenAI and Gemini only. */
+    thinkingMeter?: ThinkingMeter;
+    /**
+     * Aborting it ends the open stream as an idle timeout would, before the timer is due, so the
+     * caller's own retry follows. Not a cancel: see `abortSignal`. Anthropic only.
+     */
+    giveUpOnStreamSignal?: AbortSignal;
   };
   /** Provider-agnostic caching strategy configuration */
   cacheStrategy?: ICacheStrategy;

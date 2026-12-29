@@ -1,5 +1,5 @@
 import React from 'react';
-import { Stack } from '@mui/joy';
+import { Box, Stack } from '@mui/joy';
 import type { AdminSignupGrantPending } from '@bike4mind/common';
 import { RelativeTime } from './EntityHeader';
 import { Fact } from './SectionCard';
@@ -55,6 +55,14 @@ export const PendingCreditsChips: React.FC<{ pending: AdminSignupGrantPending }>
   <Stack direction="row" flexWrap="wrap" gap={0.75} data-testid="pending-credits-chips">
     {pending.blocked && <StatusChip tone="bad" dot label="Blocked" data-testid="pending-credits-chip-blocked" />}
     {pending.held && <StatusChip tone="warn" dot label="Held" data-testid="pending-credits-chip-held" />}
+    {pending.reviewHold && !pending.held && (
+      <StatusChip
+        tone="warn"
+        dot
+        label={pending.reviewHold.queued ? 'Held for review' : 'Held'}
+        data-testid="pending-credits-chip-review"
+      />
+    )}
     {pending.forfeited && (
       <StatusChip tone="bad" label="Payment unlock forfeited" data-testid="pending-credits-chip-forfeited" />
     )}
@@ -68,17 +76,40 @@ export const PendingCreditsChips: React.FC<{ pending: AdminSignupGrantPending }>
   </Stack>
 );
 
+const ReasonList: React.FC<{ reasons: string[] }> = ({ reasons }) => (
+  <Stack gap={0.5}>
+    {reasons.map(reason => (
+      <span key={reason}>{reason}</span>
+    ))}
+  </Stack>
+);
+
 /**
  * The facts of an account's pending signup credits, as rows of a SectionCard. Shared by the profile Credits tab
  * and any other surface that shows an account's pending state from the same payload.
  */
 export const PendingCreditsFacts: React.FC<{ pending: AdminSignupGrantPending }> = ({ pending }) => {
-  const { schedule, held, heldUnlock, forfeited, blocked, rewards } = pending;
+  const { schedule, held, reviewHold, reducedReasons, heldUnlock, forfeited, blocked, rewards } = pending;
   return (
     <>
       <Fact label="Stage" data-testid="pending-credits-stage">
-        {pending.stage ? STAGE_LABEL[pending.stage] : undefined}
+        {reviewHold ? 'Signup tranche held' : pending.stage ? STAGE_LABEL[pending.stage] : undefined}
       </Fact>
+      {reviewHold && (
+        <Fact label="Held because" data-testid="pending-credits-held-because">
+          <ReasonList reasons={reviewHold.reasons} />
+          {reviewHold.queued && reviewHold.unlocksAfterPayment && (
+            <Box sx={{ mt: 0.5, color: 'text.tertiary' }} data-testid="pending-credits-unlocks-after-payment">
+              May unlock automatically after a payment is verified.
+            </Box>
+          )}
+        </Fact>
+      )}
+      {reducedReasons && (
+        <Fact label="Reduced because" data-testid="pending-credits-reduced-because">
+          <ReasonList reasons={reducedReasons} />
+        </Fact>
+      )}
       {schedule && (
         <>
           <Fact label="Schedule" data-testid="pending-credits-schedule">
@@ -107,7 +138,8 @@ export const PendingCreditsFacts: React.FC<{ pending: AdminSignupGrantPending }>
           )}
         </Fact>
       )}
-      {heldUnlock && (
+      {/* While the tranche is held for review the date is only the next recheck, not a payout. */}
+      {heldUnlock && !reviewHold && (
         <Fact label="Payment unlock" data-testid="pending-credits-held-unlock">
           Pays <RelativeTime at={new Date(heldUnlock.releaseAt)} />
         </Fact>

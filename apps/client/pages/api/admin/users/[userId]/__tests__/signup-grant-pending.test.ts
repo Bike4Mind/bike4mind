@@ -7,6 +7,11 @@ const h = vi.hoisted(() => ({
   findById: vi.fn(),
   totals: vi.fn(),
   schedule: vi.fn(),
+  unlocks: vi.fn(),
+}));
+vi.mock('@bike4mind/server-utils/security/riskReviewAutoApproval', () => ({
+  loadRiskReviewAutoApprovalRules: async () => 'rules',
+  heldGrantUnlocksAfterPayment: h.unlocks,
 }));
 vi.mock('@server/middlewares/adminApi', () => ({
   adminApi: (config: unknown) => {
@@ -45,6 +50,7 @@ const run = (
 describe('admin signup grant pending', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    h.unlocks.mockReturnValue(false);
     h.schedule.mockResolvedValue({ dripCap: 900, dailyCredits: 50 });
     h.totals.mockResolvedValue({ held: { count: 1, credits: 25 }, paused: { count: 0, credits: 0 } });
     h.findById.mockResolvedValue({
@@ -73,6 +79,21 @@ describe('admin signup grant pending', () => {
     expect(body.rewards).toMatchObject({ queuedCount: 1, queuedCredits: 25 });
     expect(body.actions.unblock.available).toBe(true);
     expect(h.totals).toHaveBeenCalledExactlyOnceWith('user-1');
+  });
+
+  it('says whether a settled payment unlocks a held tranche', async () => {
+    const held = {
+      id: 'user-1',
+      tags: [],
+      signupGrant: { stage: 'signup', signupCredits: 100, unlockCredits: 900, creditsReleased: 0 },
+      signupGrantAssessment: { band: 'review', status: 'evaluated', reasons: [], missing: [] },
+    };
+    h.findById.mockResolvedValue(held);
+    h.unlocks.mockReturnValue(true);
+    const { res, promise } = run();
+    await promise;
+    expect(res._getJSONData().reviewHold).toMatchObject({ queued: true, unlocksAfterPayment: true });
+    expect(h.unlocks).toHaveBeenCalledExactlyOnceWith(held, 'rules');
   });
 
   it('returns the invite and its bonus through the response schema', async () => {

@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import { utcDayKey, type DailyViewBucket } from './publishedArtifact';
+import { ExploreAudienceSchema, utcDayKey, type DailyViewBucket } from './publishedArtifact';
 
 /**
- * Explore: the in-app gallery of published pages their owners chose to list (`listedInExplore`).
+ * Explore: the in-app gallery of published pages their owners chose to list (`listedInExplore`), and the
+ * viewer's team's own pages in it (`listedForTeam`), which only that team sees.
  * The contract `GET /api/explore` answers with, and the stats the ranking job stores on each listed
  * page (packages/database/src/models/content/runExploreScores.ts).
  */
@@ -14,7 +15,10 @@ export const EXPLORE_REACTION_TYPES = ExploreReactionTypeSchema.options;
 export const ExplorePeriodSchema = z.enum(['day', 'week', 'month']);
 export type ExplorePeriod = z.infer<typeof ExplorePeriodSchema>;
 
-export const ExploreTabSchema = z.enum(['trending', 'new', 'views']);
+/** The tabs every visitor can open. None of them ever holds a team's pages. */
+export const ExplorePublicTabSchema = z.enum(['trending', 'new', 'views']);
+/** `team` lists the pages of the viewer's own team. */
+export const ExploreTabSchema = z.enum(['trending', 'team', 'new', 'views']);
 export type ExploreTab = z.infer<typeof ExploreTabSchema>;
 
 /** UTC days each period covers, today included. "Today" also counts yesterday, so it is not empty after midnight. */
@@ -95,6 +99,13 @@ export const ExploreQuerySchema = z.object({
 });
 export type ExploreQuery = z.infer<typeof ExploreQuerySchema>;
 
+/** How deep the signed-out listing pages. */
+export const EXPLORE_PUBLIC_SKIP_MAX = 960;
+export const ExplorePublicQuerySchema = ExploreQuerySchema.extend({
+  tab: ExplorePublicTabSchema.default('trending'),
+  skip: z.coerce.number().int().min(0).max(EXPLORE_PUBLIC_SKIP_MAX).default(0),
+});
+
 /** Who a card credits. An organization byline is reserved for official org publishing. */
 export const ExplorePublisherSchema = z.discriminatedUnion('type', [
   z.object({
@@ -135,7 +146,7 @@ export const ExploreItemSchema = z.object({
   periodViews: z.number().int().nonnegative(),
   /** Views per day for the last 7 UTC days, oldest first. */
   dailyViews: z.array(z.number().int().nonnegative()),
-  /** All-time totals, not the requested period's: the lens on New ranks by these. */
+  /** All-time totals, not the requested period's: the lens on New and on the team tab ranks by these. */
   reactionCounts: ReactionCountsSchema,
   myReactions: z.array(ExploreReactionTypeSchema),
   isOwn: z.boolean(),
@@ -161,7 +172,69 @@ export const ExploreResponseSchema = z.object({
   items: z.array(ExploreItemSchema),
   /** Skip value of the next page, or null on the last one. */
   nextSkip: z.number().int().nullable(),
-  /** First page only. */
+  /** First page only, and never on the team tab. */
   rail: ExploreRailSchema.optional(),
+  /** First page only: the caller's own listed pages that signed-out visitors cannot see. 0 while Explore is not open to them. */
+  membersOnlyCount: z.number().int().nonnegative().optional(),
+  /** First page only: the caller's own public pages they could add to Explore. */
+  addableCount: z.number().int().nonnegative().optional(),
+  /** Team tab only: the organization these pages belong to. Absent when the caller has no team. */
+  teamId: z.string().optional(),
 });
 export type ExploreResponse = z.infer<typeof ExploreResponseSchema>;
+
+/** Most pages `GET /api/explore/my-pages` lists, and most `POST` adds in one request. */
+export const EXPLORE_ADD_PAGES_MAX = 500;
+/** The 409 `code` for an add whose stated audience is no longer the one Explore shows pages to. */
+export const EXPLORE_AUDIENCE_CHANGED = 'explore_audience_changed';
+
+/** One of the caller's own public pages that is not in Explore yet. */
+export const ExploreAddablePageSchema = ExploreItemSchema.pick({
+  publicId: true,
+  url: true,
+  title: true,
+  publishedAt: true,
+  viewCount: true,
+  thumbnailUrl: true,
+});
+export type ExploreAddablePage = z.infer<typeof ExploreAddablePageSchema>;
+
+export const ExploreAddablePagesResponseSchema = z.object({
+  /** Newest first. */
+  pages: z.array(ExploreAddablePageSchema),
+  /** Who would see an added page. Sent back with the add, which is refused if it has changed since. */
+  audience: ExploreAudienceSchema,
+});
+export type ExploreAddablePagesResponse = z.infer<typeof ExploreAddablePagesResponseSchema>;
+
+export const ExploreAddPagesRequestSchema = z.strictObject({
+  publicIds: z.array(z.string().min(1).max(64)).min(1).max(EXPLORE_ADD_PAGES_MAX),
+  audience: ExploreAudienceSchema,
+});
+export type ExploreAddPagesRequest = z.infer<typeof ExploreAddPagesRequestSchema>;
+
+/**
+ * `GET /api/explore/public`: Explore as everyone sees it. The same for every caller, so nothing about the
+ * viewer, and no account ids.
+ */
+export const ExplorePublicPublisherSchema = z.object({
+  type: z.literal('user'),
+  displayName: z.string(),
+  avatarUrl: z.string().nullable(),
+});
+export type ExplorePublicPublisher = z.infer<typeof ExplorePublicPublisherSchema>;
+
+export const ExplorePublicItemSchema = ExploreItemSchema.omit({ myReactions: true, isOwn: true }).extend({
+  publisher: ExplorePublicPublisherSchema,
+});
+export type ExplorePublicItem = z.infer<typeof ExplorePublicItemSchema>;
+
+export const ExplorePublicResponseSchema = z.object({
+  items: z.array(ExplorePublicItemSchema),
+  nextSkip: z.number().int().nullable(),
+  /** First page only. */
+  rail: ExploreRailSchema.extend({
+    creators: z.array(ExploreRailSchema.shape.creators.element.extend({ publisher: ExplorePublicPublisherSchema })),
+  }).optional(),
+});
+export type ExplorePublicResponse = z.infer<typeof ExplorePublicResponseSchema>;

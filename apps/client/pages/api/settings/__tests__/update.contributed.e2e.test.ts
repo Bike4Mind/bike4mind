@@ -48,7 +48,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: vi.fn().mockResolvedValue(null),
 }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { SECRET_ENCRYPTION_KEY: 'a'.repeat(64) } }));
-vi.mock('@server/utils/publicSettingsArtifact', () => ({
+vi.mock('@bike4mind/server-utils/utils/publicSettingsArtifact', () => ({
   materializePublicSettingsArtifactSafe: vi.fn(() => Promise.resolve()),
   ensurePublicSettingsArtifactOncePerInstance: vi.fn(() => Promise.resolve()),
 }));

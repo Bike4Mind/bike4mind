@@ -379,15 +379,15 @@ describe('ArtifactsMain', () => {
     expect(byTestId('chat-artifact-source-text')?.textContent).toBe('current body of a');
   });
 
-  it('opens the artifact on the web app and keeps Install as app disabled', async () => {
+  it('opens the artifact on the web app and offers no install without installed apps', async () => {
     const api = fakeApi();
     await mount(main(api));
     await clickCard(0);
 
-    // Open on web and Install as app live in the pane's More menu.
+    // Open on web lives in the pane's More menu.
     await act(async () => byTestId('artifacts-place-detail-more-btn')?.click());
     await flush();
-    expect(byTestId('artifacts-place-install-app-btn')?.getAttribute('aria-disabled')).toBe('true');
+    expect(byTestId('artifacts-place-install-app-btn')).toBeNull();
     await act(async () => byTestId('artifacts-place-open-on-web-btn')?.click());
     expect(openExternal).toHaveBeenCalledWith('https://app.example.test/artifacts/a');
   });

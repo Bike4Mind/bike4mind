@@ -4,6 +4,7 @@ import {
   DataSubscribeRequestAction,
   Permission,
   canViewOrgMemberCredits,
+  hasAdminPermission,
   type IDataSubscriptionUpdateAction,
 } from '@bike4mind/common';
 import { z } from 'zod';
@@ -230,9 +231,11 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     sessionCollectionName: SessionModel.collection.collectionName,
     organizationCollectionName: Organization.collection.collectionName,
     inviteCollectionName: Invite.collection.collectionName,
+    adminSettingsCollectionName: AdminSettings.collection.collectionName,
     isQuestOwner: isOwnQuestSession,
     isPlatformAdmin: !!user.isAdmin,
     isPrivilegedOrgSubscriber,
+    canManageSettings: hasAdminPermission(user, 'settings:manage'),
   });
   const withheldFilterPaths = findWithheldFilterPaths(query, fieldLimits);
   if (withheldFilterPaths.length) {

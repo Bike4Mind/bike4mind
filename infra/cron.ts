@@ -37,6 +37,8 @@ import { websocketApi } from './websocket';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { alarmSlackMentionFunctionArgs } from './alarmSlackMention';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
+import { torExitRefreshDeadLetter } from './torExitRefreshDeadLetter';
+import { temporarySettingsSweepDeadLetter } from './temporarySettingsSweepDeadLetter';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
@@ -234,6 +236,48 @@ const disposableDomainRefreshCron = runsScheduledJobs
     })
   : undefined;
 
+// Refreshes the Tor exit list the signup checks read (isTorExit), which stops answering once the list is
+// 24 hours old. Its RefreshFailures metric feeds torExitRefreshFailures in alarms.ts.
+const torExitRefresh =
+  runsScheduledJobs && torExitRefreshDeadLetter
+    ? new sst.aws.Cron('torExitRefresh', {
+        schedule: 'rate(1 hour)',
+        function: {
+          vpc: lambdaVpc,
+          handler: 'apps/workers/src/cron/torExitRefresh.handler',
+          runtime: 'nodejs24.x',
+          timeout: '2 minutes',
+          // Lambda's own two retries absorb a brief upstream outage before the run is dead-lettered.
+          retries: 2,
+          link: [...allSecrets],
+          environment: {
+            ...DEFAULT_LAMBDA_ENVIRONMENT,
+          },
+          permissions: [
+            torExitRefreshDeadLetter.sendPermission,
+            {
+              actions: ['cloudwatch:PutMetricData'],
+              resources: ['*'],
+            },
+          ],
+          transform: torExitRefreshDeadLetter.functionTarget,
+          logging: {
+            retention: '1 month',
+          },
+        },
+        transform: {
+          target: {
+            ...torExitRefreshDeadLetter.ruleTarget.target,
+            input: undefined,
+          },
+        },
+      })
+    : undefined;
+
+if (torExitRefresh && torExitRefreshDeadLetter) {
+  torExitRefreshDeadLetter.allowRules([$util.output(torExitRefresh)]);
+}
+
 // Signup Grant Held Release - pays grants held by the daily budget, oldest first, once a new UTC day's
 // budget is available. Idempotent per account, so the next hourly run is the retry.
 // Self-host twin: apps/workers/src/selfhost/signupGrantHeldRelease.ts.
@@ -268,6 +312,43 @@ const signupGrantHeldRelease =
 
 if (signupGrantHeldRelease && signupGrantHeldReleaseDeadLetter) {
   signupGrantHeldReleaseDeadLetter.allowRules([$util.output(signupGrantHeldRelease)]);
+}
+
+// Temporary Settings Sweep - puts an admin setting back once its temporary value's end time has passed.
+// Idempotent per setting, so the next run is the retry; a run with failures throws into the DLQ.
+// Self-host twin: apps/workers/src/selfhost/temporarySettingsSweep.ts.
+const temporarySettingsSweep =
+  runsScheduledJobs && temporarySettingsSweepDeadLetter
+    ? new sst.aws.Cron('temporarySettingsSweep', {
+        schedule: 'rate(5 minutes)',
+        function: {
+          vpc: lambdaVpc,
+          handler: 'apps/workers/src/cron/temporarySettingsSweep.handler',
+          runtime: 'nodejs24.x',
+          timeout: '2 minutes',
+          retries: 0,
+          // appFilesBucket: a publicSafe setting that goes back rewrites the public settings artifact.
+          link: [...allSecrets, appFilesBucket],
+          environment: {
+            ...DEFAULT_LAMBDA_ENVIRONMENT,
+          },
+          permissions: [temporarySettingsSweepDeadLetter.sendPermission],
+          transform: temporarySettingsSweepDeadLetter.functionTarget,
+          logging: {
+            retention: '1 month',
+          },
+        },
+        transform: {
+          target: {
+            ...temporarySettingsSweepDeadLetter.ruleTarget.target,
+            input: undefined,
+          },
+        },
+      })
+    : undefined;
+
+if (temporarySettingsSweep && temporarySettingsSweepDeadLetter) {
+  temporarySettingsSweepDeadLetter.allowRules([$util.output(temporarySettingsSweep)]);
 }
 
 // Account Deletion Sweep - hard-deletes accounts whose self-serve deletion grace period has passed.
@@ -1804,6 +1885,8 @@ export {
   adminAuditAlertsCron,
   oauthAbuseAutoBlockCron,
   signupGrantHeldRelease,
+  torExitRefresh,
+  temporarySettingsSweep,
   disposableDomainRefreshCron,
   signupDomainHoldTriageCron,
   dataLakeVectorIndexKeepWarmCron,

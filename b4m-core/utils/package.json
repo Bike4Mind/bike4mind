@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/utils",
-  "version": "13.4.19",
+  "version": "13.5.1",
   "publishConfig": {
     "access": "restricted"
   },
@@ -380,6 +380,16 @@
         "default": "./dist/ws/ClientMessageSender.cjs"
       }
     },
+    "./ws/deliveryFailure": {
+      "import": {
+        "types": "./dist/ws/deliveryFailure.d.mts",
+        "default": "./dist/ws/deliveryFailure.mjs"
+      },
+      "require": {
+        "types": "./dist/ws/deliveryFailure.d.cts",
+        "default": "./dist/ws/deliveryFailure.cjs"
+      }
+    },
     "./user": {
       "import": {
         "types": "./dist/user.d.mts",
@@ -468,7 +478,7 @@
     "@google/genai": "^1.46.0",
     "@jsquash/webp": "1.5.0",
     "@types/aws-lambda": "^8.10.162",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "csv-parse": "^7.0.2",
     "file-type": "^22.1.0",
     "image-size": "^2.0.3",
@@ -477,6 +487,7 @@
     "mammoth": "^1.12.3",
     "omggif": "^1.0.10",
     "openai": "^6.46.0",
+    "sharp": "^0.35.5",
     "tiktoken": "^1.0.22",
     "tldts": "^7.4.13",
     "unpdf": "^1.6.2",

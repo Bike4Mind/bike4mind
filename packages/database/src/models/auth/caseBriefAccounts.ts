@@ -1,3 +1,4 @@
+import type { UserModerationStatus } from '@bike4mind/common';
 import { Types } from 'mongoose';
 import { User } from './UserModel';
 
@@ -20,6 +21,9 @@ export type CaseBriefAccountRow = {
   grantCredits: number | null;
   /** Set while the account is suspended; `category` is null when the suspension recorded none. */
   suspension: { category: string | null } | null;
+  /** The block states other than a suspension by an admin; accountBlockReasons decides on them. */
+  disputePending: boolean;
+  moderation: { status: UserModerationStatus } | null;
   devices: { screenResolution: string | null; devicePixelRatio: number | null; userAgent: string | null }[];
 };
 
@@ -39,6 +43,8 @@ type LeanCaseBriefUser = {
   } | null;
   isBanned?: boolean | null;
   suspensionReasonCategory?: string | null;
+  disputePending?: boolean | null;
+  moderation?: { status?: UserModerationStatus | null } | null;
   signupGrant?: { signupCredits?: number | null; unlockCredits?: number | null } | null;
   loginRecords?: { screenResolution?: string | null; devicePixelRatio?: number | null; userAgent?: string | null }[];
 };
@@ -50,6 +56,8 @@ const PROJECTION = {
   createdAt: 1,
   isBanned: 1,
   suspensionReasonCategory: 1,
+  disputePending: 1,
+  'moderation.status': 1,
   'signupMeta.ip': 1,
   'signupMeta.asn': 1,
   'signupMeta.isDatacenter': 1,
@@ -85,6 +93,8 @@ function toRow(user: LeanCaseBriefUser): CaseBriefAccountRow {
     hostingNetwork: hostingOf(user.signupMeta),
     grantCredits: grantOf(user.signupGrant),
     suspension: user.isBanned ? { category: user.suspensionReasonCategory ?? null } : null,
+    disputePending: user.disputePending ?? false,
+    moderation: user.moderation?.status ? { status: user.moderation.status } : null,
     devices: (user.loginRecords ?? []).map(record => ({
       screenResolution: record.screenResolution ?? null,
       devicePixelRatio: record.devicePixelRatio ?? null,

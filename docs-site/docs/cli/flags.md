@@ -30,7 +30,7 @@ These flags choose which Bike4Mind server the CLI talks to. `--dev` and `--prod`
 | Flag | Effect |
 |------|--------|
 | `--dev` | Point the CLI at the local dev server (`http://localhost:3000`) and remember it. `-dev`, `--local` and `-local` do the same. |
-| `--prod` | Point the CLI at the default service built into the package and remember it. `-prod`, `--production` and `-production` do the same. |
+| `--prod` | Point the CLI at the default service built into the package and remember it. `-prod`, `--production` and `-production` do the same. If the package has no default service, it stops with an error and changes nothing. |
 | `--api-url <url>` | Set a custom server URL, clear the current sign-in, then exit. Only `http://` and `https://` URLs are accepted. |
 | `--reset-api` | Clear the custom server URL and the current sign-in, then exit. |
 

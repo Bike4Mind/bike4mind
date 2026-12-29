@@ -117,6 +117,41 @@ async function compose(overrides: Partial<ComposeHostOptions> & { platform?: Nod
   return { host, logger };
 }
 
+describe('composeHost and the Slack connection', () => {
+  it('asks for the Slack status once sign-in finishes after launch, so the first turn has it', async () => {
+    const get = vi.fn().mockResolvedValue({ status: 'connected', workspaceName: 'Acme', toolCount: 4 });
+    const environment = { url: 'https://b4m.example.com' };
+    let state: unknown = { status: 'initializing', environment, user: null };
+    let authChanged: () => void = () => undefined;
+    const { host } = await compose({
+      auth: { ...auth, getApiClient: () => ({ get }), getState: () => state } as unknown as HostAuth,
+      control: {
+        hostId: async () => 'host-1',
+        version: '1.2.3',
+        homeDirectory: '/home/test',
+        capabilities: KNOWN_HOST_CAPABILITIES,
+        account: () => null,
+        onAuthStateChanged: listener => {
+          // The host server listens too; keep every listener.
+          const previous = authChanged;
+          authChanged = () => {
+            previous();
+            listener(state as never);
+          };
+          return () => undefined;
+        },
+      },
+    });
+    const slackCalls = () => get.mock.calls.filter(([url]) => url === '/api/slack/connection-status');
+    expect(slackCalls()).toHaveLength(0);
+
+    state = { status: 'signed-in', environment, user: { id: 'u1' } };
+    authChanged();
+    expect(slackCalls()).toHaveLength(1);
+    await vi.waitFor(() => expect(host.runtime.slackConnection.connected()).toBe(true));
+  });
+});
+
 describe('composeHost with headless dependencies', () => {
   it('advertises, serves and composes what the headless host did before composeHost', async () => {
     const directory = await root();

@@ -2,9 +2,13 @@ import {
   isActiveInterventionHold,
   type InterventionHold,
   type ISignupRiskScore,
+  type HeldGrantPaidCredits,
   type IUserDeletion,
+  type SignupGrant,
+  type SignupGrantAssessment,
   type UserModerationStatus,
 } from '@bike4mind/common';
+import { isSignupGrantHeldForReview } from './signupRisk';
 
 /** The conditions that make an account unusable. The order below is precedence. */
 export type AccountBlockReason = 'banned' | 'disputePending' | 'suspended';
@@ -110,7 +114,14 @@ export function accountBlockedMessage(user: AccountStateFields): string | null {
 
 export type AiAccessStateFields = AccountStateFields & {
   isModerated?: boolean | null;
-  riskScore?: Pick<ISignupRiskScore, 'reviewState'> | null;
+  riskScore?: Pick<ISignupRiskScore, 'reviewState' | 'reviewCause'> | null;
+  /** The rest decide whether a paid account may use AI during a grant hold; a read that omits them stays refused. */
+  signupGrant?: SignupGrant | null;
+  signupGrantAssessment?: SignupGrantAssessment | null;
+  signupGrantHeldReason?: string | null;
+  lastCreditsPurchasedAt?: Date | string | null;
+  riskReviewReopenedAt?: Date | string | null;
+  paymentRiskEventAt?: Date | string | null;
   deletion?: Pick<IUserDeletion, 'scheduledFor'> | null;
   interventionHolds?: InterventionHold[] | null;
 };
@@ -139,19 +150,57 @@ export const AI_ACCESS_DELETION_PENDING_MESSAGE =
   'AI features are unavailable while your account is scheduled for deletion. Cancel the deletion to use them again.';
 
 /**
+ * The account has paid: a credit pack (the stamp is cleared by a full refund or lost dispute), or a paid plan
+ * invoice, recorded as the held unlock that payment earned (stagedSignupGrant.ts). A verified card is not a payment.
+ */
+function hasPaid(user: AiAccessStateFields): boolean {
+  const unlock = user.signupGrant?.heldUnlock?.reason;
+  return !!user.lastCreditsPurchasedAt || unlock === 'subscription' || unlock === 'credit_purchase';
+}
+
+/** The signup grant policy's hold is the only thing keeping this review pending; any doubt is a no. */
+function isReviewOnlyForGrantHold(user: AiAccessStateFields): boolean {
+  return (
+    user.riskScore?.reviewCause === 'grant_hold' &&
+    isSignupGrantHeldForReview({
+      signupGrant: user.signupGrant ?? undefined,
+      signupGrantAssessment: user.signupGrantAssessment ?? undefined,
+    }) &&
+    !user.signupGrantHeldReason &&
+    !user.signupGrant?.blocked &&
+    !user.signupGrant?.unlockForfeited &&
+    !user.riskReviewReopenedAt &&
+    !user.paymentRiskEventAt &&
+    user.moderation?.status !== 'suspend_pending'
+  );
+}
+
+/**
  * The AI and credit-spend gate, behind createModelAdmission, assertAiAccessAllowed, reserveRequestCredits and
  * the worker handlers. A blocked account is refused here too, not only at sign-in: a queued job, a continuation
  * or an agent run outlives the request that authenticated it, and its user is reloaded rather than re-authed.
  * Review holds are separate from manual restrictions, so approval cannot undo an admin restriction.
+ * A paid account whose review is only a signup grant hold may spend what it paid for; the grant stays unreleased.
  */
 export function aiAccessDeniedMessage(user: AiAccessStateFields, now: Date = new Date()): string | null {
+  return aiAccessDenial(user, hasPaid(user), now);
+}
+
+function aiAccessDenial(user: AiAccessStateFields, paid: boolean, now: Date): string | null {
   const blocked = accountBlockedMessage(user);
   if (blocked) return blocked;
   // A queued job or agent run outlives the request that froze the account, so it is refused here too.
   if (user.deletion?.scheduledFor) return AI_ACCESS_DELETION_PENDING_MESSAGE;
   if (isAiAccessRevoked(user)) return AI_ACCESS_REVOKED_MESSAGE;
-  if (user.riskScore?.reviewState === 'pending') return AI_ACCESS_PENDING_REVIEW_MESSAGE;
+  if (user.riskScore?.reviewState === 'pending' && !(paid && isReviewOnlyForGrantHold(user)))
+    return AI_ACCESS_PENDING_REVIEW_MESSAGE;
   return interventionHoldMessage(user, now);
+}
+
+/** What paying does for an account whose signup grant is held (SignupGrantHoldResponse). */
+export function heldGrantPaidCreditsState(user: AiAccessStateFields, now: Date = new Date()): HeldGrantPaidCredits {
+  if (aiAccessDenial(user, true, now)) return 'blocked';
+  return hasPaid(user) ? 'usable' : 'after_purchase';
 }
 
 /** Every refusal `aiAccessDeniedMessage` can return; must stay in sync with its branches. */

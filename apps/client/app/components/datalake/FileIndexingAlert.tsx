@@ -1,16 +1,28 @@
 import { Tooltip } from '@mui/joy';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import type { IFabFileDocument } from '@bike4mind/common';
+import { VectorRepairIcon } from '@client/app/components/Files/VectorRepairStatus';
+import { useUser } from '@client/app/contexts/UserContext';
+import { getVectorRepairState, type VectorRepairFile } from '@client/app/utils/vectorRepairState';
 
 /**
- * Red alert glyph on a lake file row when the file failed processing (chunking, embedding,
- * or a cost-governance denial). The stored per-file error is otherwise invisible in the
- * explorer - a file that cannot be found by search looks identical to one that can - so this
- * is the minimal honest surface until the lake-health work lands. Tooltip carries the stored
- * reason verbatim (it is written user-safe at the point of failure).
+ * Status glyph on a lake file row when the file failed processing. A file short of vectors shows its
+ * repair state; any other failure (chunking, a refusal) shows the stored reason, which is written
+ * user-safe at the point of failure.
  */
-export default function FileIndexingAlert({ file }: { file: Pick<IFabFileDocument, 'id' | 'error'> }) {
-  if (!file.error) return null;
+export default function FileIndexingAlert({
+  file,
+}: {
+  file: Pick<IFabFileDocument, 'id' | 'userId'> & VectorRepairFile;
+}) {
+  const { currentUser } = useUser();
+  const repairState = getVectorRepairState(file);
+  if (repairState) {
+    const isSharedToMe = currentUser != null && file.userId !== currentUser.id;
+    return <VectorRepairIcon fileId={file.id} state={repairState} isSharedToMe={isSharedToMe} />;
+  }
+  // A fully searchable file can still hold an old error; it is not a failure to report.
+  if (!file.error || file.vectorized) return null;
   return (
     <Tooltip title={file.error} size="sm" sx={{ maxWidth: 360 }}>
       <ErrorOutlineIcon

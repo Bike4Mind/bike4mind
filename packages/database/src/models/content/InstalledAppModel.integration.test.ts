@@ -72,6 +72,12 @@ const revokedStatus: InstalledAppStatus = {
 };
 
 describe('installedAppRepository', () => {
+  it('persists the chosen icon', async () => {
+    const withIcon = record({ icon: '\u{1F680}' });
+    await installedAppRepository.insert(withIcon);
+    expect(await installedAppRepository.findByAppId(withIcon.app_id)).toEqual(withIcon);
+  });
+
   it('round-trips a record exactly in its contract shape', async () => {
     const app = record({ organization_id: '64a00000000000000000a0a0' });
     expect(await installedAppRepository.insert(app)).toBe('created');

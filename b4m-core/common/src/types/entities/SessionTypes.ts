@@ -250,6 +250,92 @@ export interface ITurnTiming {
   fallbackHops: number;
 }
 
+/**
+ * What ended a turn before it completed normally. Absent on a turn that ran to its own end.
+ * - `user_stop` / `api_stop`: a stop request from the app / the public API.
+ * - `voice_cancel`: the voice client disconnected mid-turn.
+ * - `caller_deadline`: the synchronous caller's time budget ran out.
+ * - `credit_cap`: the reply reached what the balance can pay for.
+ * - `timeout` / `interrupted` / `failed`: the model call timed out / was cut off / errored.
+ * - `refused`: declined before or during the turn (credits, account standing, moderation).
+ * - `session_missing`: the session no longer existed when the turn was picked up.
+ * - `worker_lost`: the process running the turn died; another process settled it.
+ */
+export const TURN_STOP_CAUSES = [
+  'user_stop',
+  'api_stop',
+  'voice_cancel',
+  'caller_deadline',
+  'credit_cap',
+  'timeout',
+  'interrupted',
+  'failed',
+  'refused',
+  'session_missing',
+  'worker_lost',
+] as const;
+export type TurnStopCause = (typeof TURN_STOP_CAUSES)[number];
+
+export interface ITurnStop {
+  cause: TurnStopCause;
+  at: Date;
+}
+
+export const turnStopNow = (cause: TurnStopCause): ITurnStop => ({ cause, at: new Date() });
+
+/**
+ * What a turn was doing. `tool_call` spans the arguments streaming, the tool running and the wait
+ * for the follow-up request's first output; `finishing` is everything after the model was done.
+ */
+export const TURN_PHASES = ['preparing', 'waiting_for_model', 'thinking', 'writing', 'tool_call', 'finishing'] as const;
+export type TurnPhase = (typeof TURN_PHASES)[number];
+
+/** Frames pushed to the user's open sockets during one turn. Counts and sizes only. */
+export interface ITurnDelivery {
+  frames: number;
+  /** Frames sent while the user had no open socket. Expected for API callers. */
+  noConnectionFrames: number;
+  /** Frames at least one live socket did not receive (a closed socket is not counted). */
+  failedFrames: number;
+  /** As built, before the sender left anything out to fit the socket limit. */
+  maxFrameBytes: number;
+  /** Last frame a socket accepted, in ms from processing start. */
+  lastDeliveredMs?: number;
+}
+
+/**
+ * Why a turn was silent, slow or empty, readable from the quest alone. Numbers and fixed labels
+ * only: never prompt, reply, reasoning or tool text. All `...Ms` fields count from the start of
+ * processing. Saved with the running turn's heartbeat, so a turn whose process died keeps the last
+ * picture (`observedMs` says how old it is). Server-only: see CHAT_MESSAGE_WITHHELD_FIELDS.
+ */
+export interface ITurnDiagnostics {
+  /** When this snapshot was taken; on a finished turn, its end. */
+  observedMs: number;
+  phase: TurnPhase;
+  /** Time spent in each phase so far, summed over retries and tool rounds. */
+  phaseMs: Partial<Record<TurnPhase, number>>;
+  /** Model attempts, counting fallbacks and turn-level retries. */
+  attempts: number;
+  firstEventMs?: number;
+  /** Last parsed provider event. */
+  lastEventMs?: number;
+  /** Last sign of life, keepalive bytes included. Recent while `lastEventMs` is old = alive but quiet. */
+  lastSignalMs?: number;
+  /** Time since the last sign of life, or since the current attempt started if it gave none. */
+  quietMs: number;
+  /** Whether the provider adapter reports keepalive bytes; without it a quiet model looks dead. */
+  reportsKeepalive: boolean;
+  firstThinkingMs?: number;
+  /** Longest wait between two signs of life, the trailing wait included. */
+  longestSignalGapMs: number;
+  /** Longest stretch in which no reply text appeared, the trailing stretch included. */
+  longestSilenceMs: number;
+  /** Reply characters streamed to the user, over every attempt. */
+  charsShown: number;
+  delivery?: ITurnDelivery;
+}
+
 export interface IChatHistoryItem {
   id?: string;
   sessionId: string;
@@ -550,6 +636,15 @@ export interface IChatHistoryItem {
 
   /** Where this turn's time went - see {@link ITurnTiming}. Absent on turns that predate it. */
   turnTiming?: ITurnTiming;
+
+  /** What ended this turn early - see {@link TURN_STOP_CAUSES}. Server-only. */
+  turnStop?: ITurnStop;
+
+  /** What this turn was doing and when - see {@link ITurnDiagnostics}. Server-only. */
+  turnDiagnostics?: ITurnDiagnostics;
+
+  /** When the user last asked to retry a dead stream; read by the running turn's watcher. Server-only. */
+  retryRequestedAt?: Date;
 
   /**
    * Navigation intents from the navigate_view tool.
@@ -1214,6 +1309,13 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * so a concurrent detach is not undone by a caller's stale read.
    */
   addKnowledgeIdsWithUpdateAccess: (
+    user: Pick<IUserDocument, 'id' | 'groups'>,
+    data: Partial<Omit<ISessionDocument, 'knowledgeIds'>> & { id: string },
+    knowledgeIds: string[],
+    opts?: { includeGlobalWrite?: boolean }
+  ) => Promise<ISessionDocument | null>;
+  /** The detaching counterpart of addKnowledgeIdsWithUpdateAccess ($pull): every other id is left alone. */
+  removeKnowledgeIdsWithUpdateAccess: (
     user: Pick<IUserDocument, 'id' | 'groups'>,
     data: Partial<Omit<ISessionDocument, 'knowledgeIds'>> & { id: string },
     knowledgeIds: string[],

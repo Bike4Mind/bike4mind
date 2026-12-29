@@ -19,10 +19,12 @@ import type { Logger } from '@bike4mind/observability';
 import type { ImageProviderRegistry } from '@bike4mind/utils/imageProviders';
 import type { CreditHoldAdapters } from '../creditService/creditHold';
 import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
+import type { DailyLimitReached, DailySpendCapDeps } from '../generationJobs/dailySpendCap';
 import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { RunBudgetAdapters } from '../generationJobs/types';
 import type { OutputModerationVerdict } from '../generationJobs/storeOutput';
 import type { SaveGeneratedAssetResult } from '../generatedAssets';
+import type { PaidSpendCheck } from '../generationJobs/createJob';
 
 // Stamped on the job as deadlineAt at create; covers the queue wait plus one provider call, or an async provider's
 // task from submit through its last poll.
@@ -98,20 +100,21 @@ export type ImageJobDeps = {
   logger: Logger;
 };
 
-export type CreateImageJobsDeps = ImageJobDeps & {
-  /** organizationId is the org the job bills (input.user.organizationId), so its model policy applies. */
-  assertModelAdmission(
-    userId: string,
-    modelId: string,
-    adminRoleWithheld?: boolean,
-    organizationId?: string | null,
-    orgModelBackend?: ModelBackend | null,
-    viaApiKey?: boolean
-  ): Promise<void>;
-  engine: Pick<GenerationJobEngine, 'failBeforeStart'>;
-  /** The refusal detail when the user's Files quota lacks room for `bytes` more; undefined when there is room. */
-  checkStorageFor(userId: string, bytes: number): Promise<StorageLimitErrorInfo | undefined>;
-};
+export type CreateImageJobsDeps = ImageJobDeps &
+  DailySpendCapDeps & {
+    /** organizationId is the org the job bills (input.user.organizationId), so its model policy applies. */
+    assertModelAdmission(
+      userId: string,
+      modelId: string,
+      adminRoleWithheld?: boolean,
+      organizationId?: string | null,
+      orgModelBackend?: ModelBackend | null,
+      viaApiKey?: boolean
+    ): Promise<void>;
+    engine: Pick<GenerationJobEngine, 'failBeforeStart'>;
+    /** The refusal detail when the user's Files quota lacks room for `bytes` more; undefined when there is room. */
+    checkStorageFor(userId: string, bytes: number): Promise<StorageLimitErrorInfo | undefined>;
+  };
 
 export type CreateImageJobsInput = {
   user: { id: string; organizationId: string | null; adminRoleWithheld?: boolean };
@@ -138,6 +141,8 @@ export type CreateImageJobsInput = {
   run?: CompletionRunAttribution;
   /** Server-chosen only: inputs this request made for the batch, deleted when it ends (ImageJobPayload). */
   discardInputFileIds?: string[];
+  /** Set by a chat turn whose paid tools have their own limit: checked before the hold (checkCallerSpend). */
+  checkPaidSpend?: PaidSpendCheck;
 };
 
 export type CreateImageJobsErrorCode =
@@ -174,4 +179,5 @@ export type CreateImageJobsResult =
       message: string;
       failures: readonly ImageValidationFailure[];
     }
-  | { ok: false; status: 400; code: 'storage_quota_exceeded'; message: string; storage: StorageLimitErrorInfo };
+  | { ok: false; status: 400; code: 'storage_quota_exceeded'; message: string; storage: StorageLimitErrorInfo }
+  | DailyLimitReached;

@@ -48,6 +48,9 @@ describe('prod-release.yml changelog role and fallback gate', () => {
       "if: always() && steps.create.outputs.ai_changelog == 'fallback'"
     );
     expect(block).toMatch(/^\s+exit 1$/m);
+    // Through env, never inlined into the script: the reason can carry provider error text.
+    expect(block).toContain('FALLBACK_REASON: ${{ steps.create.outputs.ai_changelog_reason }}');
+    expect(block).toMatch(/echo "::error::.*\$FALLBACK_REASON/);
     expect(yaml.indexOf(`- name: ${FAIL_STEP}\n`)).toBeGreaterThan(yaml.indexOf('- name: Request release video\n'));
     expect(yaml.indexOf(`- name: ${FAIL_STEP}\n`)).toBeGreaterThan(yaml.indexOf('- name: Summary\n'));
   });

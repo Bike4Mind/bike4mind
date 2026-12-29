@@ -27,6 +27,10 @@ const m = vi.hoisted(() => ({
   audience: vi.fn(),
 }));
 
+const recordListing = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  recordExploreListingChange: recordListing,
+}));
 vi.mock('@bike4mind/server-utils/sessions/temporarySessionGuard', () => ({
   anyTemporarySession: m.anyTemporarySession,
 }));
@@ -68,6 +72,7 @@ function projectGated(doc: unknown, fields: string): unknown {
 vi.mock('@server/services/publish/organizationPolicy', () => ({
   assertPublicationPublicLink: (...a: unknown[]) => m.policy(...a),
 }));
+vi.mock('@server/services/publish/exploreAccess', () => ({ isExploreOpenTo: async () => true }));
 vi.mock('@server/services/publish/organizationAudience', () => ({ organizationAudience: m.audience }));
 vi.mock('@server/services/publish/checkPublishQuota', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, unknown>;
@@ -1052,12 +1057,49 @@ describe('finalizeBundle', () => {
       m.findOne.mockReturnValue(prev());
       setDraft(manifest({ visibility: 'private' }));
       await run();
-      expect(savedSet()).toMatchObject({ visibility: 'private', listedInExplore: false });
+      expect(savedSet()).toMatchObject({ visibility: 'private', listedInExplore: false, exploreAudience: 'members' });
 
       m.findOneAndUpdate.mockClear();
       setDraft(manifest({ visibility: 'public' }));
       await run();
       expect(savedSet()).not.toHaveProperty('listedInExplore');
+      expect(savedSet()).not.toHaveProperty('exploreAudience');
+    });
+
+    it('lists a Team page for the team on its first publish, and only its owner lists one by moving it there', async () => {
+      const asTeam = manifest({ tier: 'organization', scopeId: 'org1', visibility: 'organization' });
+      const publish = async (previous: unknown, man = asTeam) => {
+        m.findOneAndUpdate.mockClear();
+        m.findOne.mockReturnValue(previous);
+        setDraft(man);
+        await run({ user: { ...user, isAdmin: true } });
+        return savedSet();
+      };
+
+      expect(await publish(null)).toMatchObject({ listedForTeam: true });
+      expect(await publish(prev({ visibility: 'private' }))).toMatchObject({ listedForTeam: true });
+      expect(await publish(prev({ visibility: 'private', ownerId: 'owner2' }))).toMatchObject({ listedForTeam: false });
+      expect(await publish(prev({ visibility: 'organization' }))).not.toHaveProperty('listedForTeam');
+      expect(
+        await publish(prev({ visibility: 'organization' }), manifest({ ...asTeam, visibility: 'public' }))
+      ).toMatchObject({ listedForTeam: false });
+    });
+
+    it('logs a listing change only when a republish takes a listed page out of Explore', async () => {
+      recordListing.mockClear();
+      m.findOne.mockReturnValue(prev({ listedInExplore: true }));
+      setDraft(manifest({ visibility: 'public' }));
+      await run();
+      m.findOne.mockReturnValue(prev());
+      setDraft(manifest({ visibility: 'private' }));
+      await run();
+      expect(recordListing).not.toHaveBeenCalled();
+
+      m.findOne.mockReturnValue(prev({ listedInExplore: true }));
+      await run();
+      expect(recordListing.mock.calls).toEqual([
+        [expect.objectContaining({ change: 'removed', reason: 'not_public' })],
+      ]);
     });
 
     it('maps a ConflictError from the resolver straight through', async () => {

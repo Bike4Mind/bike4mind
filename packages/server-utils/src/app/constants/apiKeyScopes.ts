@@ -22,6 +22,8 @@ export interface ApiKeyScopeOption {
 // The hosted MCP route admits these scopes on MCP keys only (screenKey in
 // apps/client/server/mcp/hosted/credential.ts); the qualifier replaces the generated bare entry.
 const MCP_ENDPOINT = 'POST /api/mcp (MCP keys only)';
+// For MCP_ROUTE_CONFINED_SCOPE_FAMILIES, which an MCP key cannot hold.
+const MCP_CONFINED_ENDPOINT = 'POST /api/mcp (a personal key with only this scope)';
 
 /**
  * Single source of truth for the API key scopes a user can self-select when
@@ -571,7 +573,7 @@ const HAND_WRITTEN_ADMIN_ONLY_API_KEY_SCOPES: ApiKeyScopeOption[] = [
     label: 'Email Campaigns: Write',
     description:
       "Can draft, preview and test Email Marketing campaigns and send them to internal staff only. Acts with the key user's Manage email campaigns admin permission, which the user must hold",
-    endpoints: [],
+    endpoints: [MCP_CONFINED_ENDPOINT],
   },
   {
     value: ApiKeyScope.RELEASE_NOTES_WRITE,

@@ -20,6 +20,7 @@ export const networkMetaSchema = z.object({
 export const signupMetaSchema = networkMetaSchema.extend({
   capturedAt: z.date(),
   challengeVerified: z.literal(true).nullable().optional(),
+  isTorExit: z.boolean().nullable().optional(),
 }) satisfies z.ZodType<ISignupMeta>;
 
 /** Server/admin-only observation; a shared fingerprint is not an access decision. */

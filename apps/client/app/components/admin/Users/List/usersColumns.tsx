@@ -10,6 +10,7 @@ import {
 import {
   SIGNUP_SIGNAL_LABELS,
   SIGNUP_TIMESERIES_RANGE_LABELS as RANGE_LABELS,
+  SIGNUP_TOO_NEW_LABEL,
   type SignupTimeseriesRange,
   type SignupVerdict,
   type SignupVerdicts,
@@ -77,11 +78,11 @@ export function signupVerdictDisplay(
   const reasons = verdict.signals.map(signal => SIGNUP_SIGNAL_LABELS[signal].label).join(', ');
   const scope = `Signup chart, ${RANGE_LABELS[range].toLowerCase()}`;
   if (verdict.suspected) return { label: 'Suspected', tone: 'warn', title: `${scope}: ${reasons}.` };
-  return {
-    label: 'Likely legit',
-    tone: 'neutral',
-    title: reasons ? `${scope}: one weak signal, ${reasons}.` : `${scope}: no suspected-signup signals.`,
-  };
+  const found = reasons ? `one weak signal, ${reasons}` : 'no suspected-signup signals';
+  if (verdict.tooNew) {
+    return { label: SIGNUP_TOO_NEW_LABEL, tone: 'neutral', title: `${scope}: under 24 hours old. So far: ${found}.` };
+  }
+  return { label: 'Likely legit', tone: 'neutral', title: `${scope}: ${found}.` };
 }
 
 export type UsersVerdictColumn = {

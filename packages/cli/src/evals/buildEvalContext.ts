@@ -22,6 +22,7 @@ import type { ICompletionBackend, ICompletionOptionTools } from '@bike4mind/llm-
 import type { EvalContext } from './types.js';
 import { generateCliTools } from '../utils/toolsAdapter.js';
 import { PermissionManager } from '../utils/PermissionManager.js';
+import { SLACK_ASSISTANT_READ_TOOL_NAMES } from '@bike4mind/common/slack/assistantTools';
 import { ToolCatalog } from '../tools/gateway/toolCatalog.js';
 import { ConfigStore } from '../storage/ConfigStore.js';
 import { ApiClient } from '../auth/ApiClient.js';
@@ -39,6 +40,7 @@ export const EVAL_MODE_DENIED_TOOLS: readonly string[] = [
   'web_search',
   'web_fetch',
   'decide',
+  ...SLACK_ASSISTANT_READ_TOOL_NAMES,
   'ask_user_question',
 ];
 

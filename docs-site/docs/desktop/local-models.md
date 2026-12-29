@@ -52,7 +52,9 @@ For a private repo, add Ollama's public key (usually `~/.ollama/id_ed25519.pub`)
 
 **Settings > Models > Memory for local models** sets how much context local models get. **Auto (fits this computer)** starts each model at the largest size that stays in memory, which is your GPU, or RAM when there is no GPU (up to 32K tokens then). When no size fits, or Desktop cannot measure the model or the GPU, the model starts at 16K tokens. A conversation that outgrows its size gets more room before Desktop summarises it. No model goes past the context it was trained on. You can also choose a fixed size.
 
-In a chat using this computer's Ollama, select **Change context size** from the context ring's tooltip or from a reply that stops at the context limit. You can also focus the ring and press Enter. If the model has its own context size, the ring and stop row point to the Models screen where that override is set.
+In a chat using this computer's Ollama, open **Model settings** below the message field and select **Context** to change the same default. A fixed size stays visible when the tray is closed. Use **Reset context to Auto** to restore automatic sizing. If the tray says the context is set on the Models screen, change it in that model's settings. If a save fails, the current size stays in place and you can try again.
+
+You can also select **Change context size** from the context ring's tooltip or from a reply that stops at the context limit. You can also focus the ring and press Enter. If the model has its own context size, the ring and stop row point to the Models screen where that override is set.
 
 ## Per-model settings
 

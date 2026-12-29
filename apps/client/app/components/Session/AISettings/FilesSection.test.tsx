@@ -4,6 +4,7 @@ import React from 'react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { IFabFileDocument } from '@bike4mind/common';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 
 const mockAdd = vi.fn().mockResolvedValue(undefined);
 const mockRemove = vi.fn().mockResolvedValue(undefined);
@@ -73,6 +74,14 @@ vi.mock('@client/app/hooks/data/fabFiles', () => ({
   useChunkFile: () => ({ mutate: mockChunkMutate }),
   useReprocessFile: () => ({ mutate: mockReprocessMutate }),
 }));
+const mockRetryMutate = vi.fn();
+vi.mock('@client/app/hooks/data/useRetryVectorize', async () => {
+  const { getVectorRepairState } = await import('@client/app/utils/vectorRepairState');
+  return {
+    useCurrentRepairState: getVectorRepairState,
+    useRetryVectorize: () => ({ mutate: mockRetryMutate, isPending: false }),
+  };
+});
 vi.mock('@client/app/hooks/useEmbeddingMismatchStatus', () => ({
   useEmbeddingMismatchStatus: () => ({ hasEmbeddingMismatch: () => false }),
 }));
@@ -118,6 +127,33 @@ describe('FilesSection message-scoped files', () => {
     settingsValues = {};
     effectiveEmbeddingModel = undefined;
     mockGetFabFileByIdFromServer.mockReset();
+  });
+
+  const shortFile = (id: string) =>
+    ({ ...fab(id, 'notes.pdf'), chunkCount: 4, error: 'boom', vectorizeRepairAttempts: 3 }) as IFabFileDocument;
+
+  it('offers Retry on a message file that gave up', () => {
+    messageFiles = [shortFile('m1')];
+    renderPanel();
+
+    fireEvent.click(screen.getByTestId('files-section-retry-btn-message-m1'));
+
+    expect(mockRetryMutate).toHaveBeenCalledWith('m1');
+  });
+
+  it('refreshes the message-file status on failure without a toast', async () => {
+    messageFiles = [shortFile('m1')];
+    renderPanel();
+
+    await getSubscribedHandler()({
+      action: 'update_file_chunk_vector_status',
+      fabFileId: 'm1',
+      vectorizeStatus: 'failed',
+    });
+
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: fabFileKeys.doc('m1'), exact: true });
+    expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: fabFileKeys.ownBySession('s1'), exact: true });
+    expect(mockToastError).not.toHaveBeenCalled();
   });
 
   it('renders when the notebook has ONLY message-scoped files', () => {

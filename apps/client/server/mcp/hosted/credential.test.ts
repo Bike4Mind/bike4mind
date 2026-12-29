@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ApiKeyScope, CreditHolderType } from '@bike4mind/common';
 import {
   chainRefusalMessage,
   CREDENTIAL_MESSAGES,
@@ -7,6 +8,7 @@ import {
   KEYLESS_INITIALIZE_REFUSED_CLIENTS,
   refusesKeylessInitialize,
   screenCredential,
+  screenKey,
 } from './credential';
 
 const rpc = (method: string, extra: Record<string, unknown> = { id: 1 }) => ({ jsonrpc: '2.0', method, ...extra });
@@ -107,6 +109,29 @@ describe('keyless tool-call guidance', () => {
     expect(text).toContain(
       "claude mcp add --transport http bike4mind https://app.example.com/mcp --scope user --header 'Authorization: Bearer ${B4M_API_KEY}'"
     );
+  });
+});
+
+describe('screenKey', () => {
+  const email = { scopes: [ApiKeyScope.EMAIL_CAMPAIGNS_WRITE] };
+
+  it('takes a personal MCP key and a personal key confined to the email campaign scope', () => {
+    expect(screenKey({ explicitScopeOnly: true, scopes: [ApiKeyScope.ME_READ] })).toBeNull();
+    expect(screenKey(email)).toBeNull();
+    expect(screenKey({ ...email, billingOwnerType: CreditHolderType.User })).toBeNull();
+  });
+
+  it.each([
+    ['no key', undefined],
+    ['an ordinary key', { scopes: [ApiKeyScope.ME_READ] }],
+    ['a key with no scopes', { scopes: [] }],
+    ['another confined scope', { scopes: [ApiKeyScope.QA_INGEST] }],
+    ['the email scope beside another', { scopes: [ApiKeyScope.EMAIL_CAMPAIGNS_WRITE, ApiKeyScope.ME_READ] }],
+    ['an org-billed email key', { ...email, billingOwnerType: CreditHolderType.Organization }],
+    ['an org-owned email key', { ...email, organizationId: 'org-1' }],
+    ['an exchange email key', { ...email, oauthExchangeClientId: 'client-1' }],
+  ])('refuses %s', (_label, info) => {
+    expect(screenKey(info)).toBe(CREDENTIAL_MESSAGES.notMcpKey);
   });
 });
 

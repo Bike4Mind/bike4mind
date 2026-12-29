@@ -1,8 +1,16 @@
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
-import { feedbackDeliveryFailed } from '@bike4mind/common';
+import {
+  FEEDBACK_CONTENT_MAX_CHARS,
+  FeedbackBugReasonSchema,
+  feedbackDeliveryFailed,
+  FeedbackType,
+  hasBugReportDetail,
+  type FeedbackBugReason,
+  type FeedbackDiagnosticEntry,
+} from '@bike4mind/common';
 import type { AccountCredits, AccountPlan, AccountProfile, AccountTier, CreditExpiry } from '@shared/account';
 import type { DesktopUser } from '@shared/auth';
-import type { FeedbackSubmitResult } from '@shared/feedback';
+import type { DesktopFeedbackType, FeedbackSubmitResult } from '@shared/feedback';
 
 /**
  * Built for exactly this: the route exempts its reads from the daily rate limit so a client
@@ -11,6 +19,31 @@ import type { FeedbackSubmitResult } from '@shared/feedback';
 const ME_PATH = '/api/v1/me';
 
 const TIERS: readonly AccountTier[] = ['free', 'basic', 'pro', 'other'];
+
+type FeedbackReport = {
+  content: string;
+  type: DesktopFeedbackType;
+  bugReason?: FeedbackBugReason;
+  includeDiagnostics: boolean;
+  clipped: boolean;
+};
+
+/** Narrow the renderer's submission, or null when there is nothing in it to send. */
+function parseSubmission(input: unknown): FeedbackReport | null {
+  if (!input || typeof input !== 'object') return null;
+  const { content, type, bugReason, includeDiagnostics } = input as Record<string, unknown>;
+  if (typeof content !== 'string' || (type !== FeedbackType.BUG && type !== FeedbackType.FEEDBACK)) return null;
+  const isBug = type === FeedbackType.BUG;
+  const reason = isBug ? FeedbackBugReasonSchema.safeParse(bugReason).data : undefined;
+  if (isBug ? !hasBugReportDetail({ reason, content }) : !content.trim()) return null;
+  return {
+    content: content.trim() ? content.slice(0, FEEDBACK_CONTENT_MAX_CHARS) : '',
+    type,
+    ...(reason ? { bugReason: reason } : {}),
+    includeDiagnostics: includeDiagnostics === true,
+    clipped: content.length > FEEDBACK_CONTENT_MAX_CHARS,
+  };
+}
 
 /** The fields of `MeResponse` this client reads. Everything else on the wire is ignored. */
 interface WireMe {
@@ -61,12 +94,21 @@ export class AccountService {
     return this.profile().then(profile => profile.credits);
   }
 
-  async sendFeedback(content: unknown, user?: DesktopUser): Promise<FeedbackSubmitResult> {
+  /**
+   * `input` is the renderer's FeedbackSubmission, untrusted. `collectDiagnostics` gets it to find the
+   * entries it asked to include; without them the report still goes out.
+   */
+  async sendFeedback(
+    input: unknown,
+    user?: DesktopUser,
+    collectDiagnostics?: (request: unknown) => Promise<readonly FeedbackDiagnosticEntry[]>
+  ): Promise<FeedbackSubmitResult> {
     const api = this.deps.getApiClient();
     if (!api || !user) return { ok: false, error: 'Sign in to send feedback.' };
-    if (typeof content !== 'string' || !content.trim()) {
-      return { ok: false, error: 'Write a message before sending feedback.' };
-    }
+    const report = parseSubmission(input);
+    if (!report) return { ok: false, error: 'Write a message before sending feedback.' };
+    const { content, type, bugReason, includeDiagnostics, clipped } = report;
+    const diagnostics = includeDiagnostics ? await collectDiagnostics?.(input).catch(() => undefined) : undefined;
 
     try {
       const response = await api.post<{
@@ -78,23 +120,28 @@ export class AccountService {
         username: user.username ?? 'Unknown',
         userEmail: user.email ?? 'Unknown',
         tags: ['feedback', 'cs'],
+        type,
+        ...(bugReason ? { bugReason } : {}),
         content,
+        ...(diagnostics?.length ? { diagnostics } : {}),
       });
       const deliveryFailed = feedbackDeliveryFailed(response.delivery);
-      if (response.contentStored === false) {
+      const trimmed = clipped || response.contentTruncated;
+      // A report with only a reason has no text to store, which the server also answers with false.
+      if (content && response.contentStored === false) {
         return {
           ok: false,
           error: 'Your feedback was received, but we could not save the message text - please try again.',
         };
       }
-      if (response.contentTruncated && deliveryFailed) {
+      if (trimmed && deliveryFailed) {
         return {
           ok: true,
           warning:
             'Your feedback was saved (trimmed a bit), but we could not notify the team - please contact support if it is urgent.',
         };
       }
-      if (response.contentTruncated) {
+      if (trimmed) {
         return {
           ok: true,
           warning: 'Your feedback was saved, but it was long enough that we had to trim it a bit.',

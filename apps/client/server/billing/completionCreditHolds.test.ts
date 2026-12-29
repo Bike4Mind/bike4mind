@@ -102,6 +102,20 @@ describe('new-account spend cap at reservation', () => {
     );
   });
 
+  it('passes the completion admission to the cap while storing the ordinary hold shape', async () => {
+    const cheapLane = { model: 'fixture-cheap', webSession: true, laneModels: ['fixture-cheap'] };
+    await createCompletionCreditHolds(logger).reserve({ ...hold, cheapLane }, async () => ({
+      id: 'user',
+      currentCredits: 70,
+    }));
+
+    expect(assertSpendCap).toHaveBeenCalledWith(
+      expect.objectContaining({ cheapLane }),
+      newAccountSpendCapAdaptersWithAlert
+    );
+    expect(record.mock.calls[0]?.[0]).not.toHaveProperty('cheapLane');
+  });
+
   it('refuses with nothing debited or recorded when the cap is reached', async () => {
     assertSpendCap.mockRejectedValue(new Error('New accounts can spend up to 10,000 credits per hour'));
     const debit = vi.fn();

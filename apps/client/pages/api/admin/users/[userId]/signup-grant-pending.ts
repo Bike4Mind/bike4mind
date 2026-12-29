@@ -6,6 +6,10 @@ import {
   resolveSignupGrantSchedule,
 } from '@bike4mind/common';
 import { adminSettingsRepository, heldCreditRewardRepository, userRepository } from '@bike4mind/database';
+import {
+  heldGrantUnlocksAfterPayment,
+  loadRiskReviewAutoApprovalRules,
+} from '@bike4mind/server-utils/security/riskReviewAutoApproval';
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { buildSignupGrantPending } from '@server/credits/signupGrantPending';
@@ -26,9 +30,10 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { GET: 'credits:ad
     const user = await userRepository.findById(userId.toLowerCase());
     if (!user) throw new NotFoundError('User not found');
 
-    const [schedule, rewards] = await Promise.all([
+    const [schedule, rewards, autoApprovalRules] = await Promise.all([
       resolveSignupGrantSchedule(adminSettingsRepository),
       heldCreditRewardRepository.totalsForUser(user.id),
+      loadRiskReviewAutoApprovalRules(),
     ]);
 
     return respond(
@@ -38,6 +43,7 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { GET: 'credits:ad
         user,
         schedule,
         rewards,
+        unlocksAfterPayment: heldGrantUnlocksAfterPayment(user, autoApprovalRules),
         viewerCanRelease: hasAdminPermission(req.user, 'credits:adjust'),
       })
     );

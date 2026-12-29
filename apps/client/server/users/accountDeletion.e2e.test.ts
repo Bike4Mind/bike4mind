@@ -1,3 +1,4 @@
+import { SLACK_USER_LINK_PATHS } from '@bike4mind/common/slack/userLink';
 import { beforeAll, afterAll, beforeEach, describe, it, expect, vi } from 'vitest';
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
@@ -103,6 +104,9 @@ async function seedAccount() {
       slackTeamId: 'T123',
       slackUserToken: 'xoxp-test',
       slackUserScopes: ['reminders:write'],
+      slackTeamDomain: 'acme',
+      slackDisplayName: 'Alex',
+      slackLinkedAt: new Date(),
       notebookNamePrefix: 'Kept Prefix',
     },
   });
@@ -254,10 +258,9 @@ describe('requestAccountDeletion', () => {
       .select('+slackSettings.slackUserToken')
       .lean<{ blogIntegration: unknown; slackSettings: Record<string, unknown> }>();
     expect(user!.blogIntegration).toBeNull();
-    expect(user!.slackSettings.slackUserId).toBeUndefined();
-    expect(user!.slackSettings.slackTeamId).toBeUndefined();
-    expect(user!.slackSettings.slackUserToken).toBeUndefined();
-    expect(user!.slackSettings.slackUserScopes).toBeUndefined();
+    const kept = Object.keys(user!.slackSettings).map(key => `slackSettings.${key}`);
+    expect(kept.filter(path => (SLACK_USER_LINK_PATHS as readonly string[]).includes(path))).toEqual([]);
+    expect(user!.slackSettings.slackDisplayName).toBeUndefined();
     expect(user!.slackSettings.notebookNamePrefix).toBe('Kept Prefix');
   });
 

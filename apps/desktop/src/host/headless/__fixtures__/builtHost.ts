@@ -71,6 +71,10 @@ export function startFakeApi(): FakeApi {
     if (path === '/api/settings/fetch') return json(response, {});
     if (path === '/api/settings/serverConfig') return json(response, {});
     if (path === '/api/skills') return json(response, { data: [] });
+    // The host runs Code sessions as the signed-in user, so it asks this before offering the Slack tools.
+    if (path === '/api/slack/connection-status') {
+      return json(response, { status: 'not_connected', workspaceName: null, toolCount: 0 });
+    }
     if (path === '/api/models' || path === '/api/v1/models' || path === '/api/v1/video-models') {
       return json(response, { data: [], models: [] });
     }

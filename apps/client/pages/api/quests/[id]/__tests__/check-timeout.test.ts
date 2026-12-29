@@ -107,6 +107,7 @@ describe('POST /api/quests/[id]/check-timeout', () => {
     expect(questRepository.settleIfUnfinished).toHaveBeenCalledWith('quest-1', {
       status: 'done',
       finishReason: 'run_timed_out',
+      turnStop: { cause: 'worker_lost', at: expect.any(Date) },
     });
     expect(dispatchQuestCallback).toHaveBeenCalledTimes(1);
     expect(dispatchQuestCallback).toHaveBeenCalledWith('quest-1', req.logger);

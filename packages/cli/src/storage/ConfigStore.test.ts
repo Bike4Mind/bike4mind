@@ -13,7 +13,7 @@ import path from 'path';
 import { tmpdir } from 'os';
 import { ConfigStore } from './ConfigStore';
 import type { AuthTokens } from './types';
-import { getDefaultApiUrl, LOCAL_DEV_URL } from '../utils/apiUrl';
+import { getDefaultApiUrl, LOCAL_DEV_URL, NoDefaultServiceError } from '../utils/apiUrl';
 
 const FUTURE = new Date(Date.now() + 60 * 60 * 1000).toISOString();
 const PAST = new Date(Date.now() - 60 * 60 * 1000).toISOString();
@@ -61,6 +61,20 @@ describe('ConfigStore.switchApiEnvironment', () => {
     await cleanup(configPath);
     delete process.env.B4M_NO_PROJECT_CONFIG;
     delete process.env.B4M_DEFAULT_API_URL;
+  });
+
+  it('rejects a switch to prod with no default service and saves nothing', async () => {
+    delete process.env.B4M_DEFAULT_API_URL;
+    await store.setCustomApiUrl('https://self.example.com');
+    await store.setAuthTokens(makeTokens('self-user'));
+    const before = await fs.readFile(configPath, 'utf-8');
+
+    await expect(store.switchApiEnvironment('prod')).rejects.toThrow(NoDefaultServiceError);
+
+    expect(await fs.readFile(configPath, 'utf-8')).toBe(before);
+    const config = await store.get();
+    expect(config.apiConfig?.customUrl).toBe('https://self.example.com');
+    expect(config.auth).toEqual(makeTokens('self-user'));
   });
 
   describe('no-op same-env switch', () => {

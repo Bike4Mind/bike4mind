@@ -202,6 +202,33 @@ describe('ChatService hard floor', () => {
     expect(bashExecute.run).not.toHaveBeenCalled();
   });
 
+  it.each(['ask', 'auto', 'full'] as const)(
+    'sends a protected file change its own scope, so the card can say what "Allow in this chat" covers (%s)',
+    async mode => {
+      const created = await service.createSession();
+      await service.setApprovalMode(created.id, mode);
+      await service.send(created.id, 'go');
+      await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+      const target = join(root, '.claude', 'skills', 's', 'SKILL.md');
+      streams[0].write(
+        frame({
+          type: 'tool_use',
+          tools: [
+            {
+              id: 'c1',
+              name: 'file_edit',
+              arguments: JSON.stringify({ path: target, oldText: '', newText: 'x\n' }),
+            },
+          ],
+        })
+      );
+      streams[0].write(frame('[DONE]'));
+      const asked = await awaitCall('c1', 'awaiting-approval');
+      expect(asked.approvalWhy?.by).toBe('floor');
+      expect(asked.approvalAlways).toBe(`changes to ${target}`);
+    }
+  );
+
   it('offers no command pattern on a floor card, and its allowance covers only that exact call', async () => {
     const sessionId = await run('full', 'npm publish');
     const first = await awaitCall('c1', 'awaiting-approval');

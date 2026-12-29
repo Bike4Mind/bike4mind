@@ -5,6 +5,8 @@ import ExploreOutlinedIcon from '@mui/icons-material/ExploreOutlined';
 import SearchOffIcon from '@mui/icons-material/SearchOff';
 import CloudOffIcon from '@mui/icons-material/CloudOff';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import type { AddablePages } from './ExploreOwnerCallout';
+import { ExploreSignInButton, ExploreSignUpButton, useExploreVisitor } from './exploreVisitor';
 
 type StateProps = {
   testId: string;
@@ -62,7 +64,44 @@ function ExploreState({ testId, icon, color, title, body, action }: StateProps) 
   );
 }
 
-export function ExploreEmpty() {
+export function ExploreEmpty({ addable }: { addable: AddablePages }) {
+  const visitor = useExploreVisitor();
+  if (visitor) {
+    const closed = visitor.signUp === 'closed';
+    return (
+      <ExploreState
+        testId="explore-empty"
+        icon={<ExploreOutlinedIcon />}
+        color="primary"
+        title="Explore is just getting started"
+        body={`Pages people share here will show up soon.${closed ? '' : ' Sign up to add one of yours.'}`}
+        action={
+          closed ? (
+            <ExploreSignInButton testId="explore-empty-signin-btn" />
+          ) : (
+            <ExploreSignUpButton testId="explore-empty-signup-btn" />
+          )
+        }
+      />
+    );
+  }
+  if (addable.count > 0) {
+    const pages = addable.count === 1 ? '1 public page' : `${addable.count.toLocaleString()} public pages`;
+    return (
+      <ExploreState
+        testId="explore-empty"
+        icon={<ExploreOutlinedIcon />}
+        color="primary"
+        title="Explore is just getting started"
+        body={`Be one of the first. You have ${pages} you can add now.`}
+        action={
+          <Button onClick={addable.onChoose} data-testid="explore-empty-choose-pages-btn">
+            Choose pages
+          </Button>
+        }
+      />
+    );
+  }
   return (
     <ExploreState
       testId="explore-empty"
@@ -114,65 +153,15 @@ export function ExploreError({ onRetry, retrying }: { onRetry: () => void; retry
   );
 }
 
-export function ExploreSpotlightSkeleton() {
-  return (
-    <Sheet
-      variant="outlined"
-      sx={{
-        display: 'grid',
-        gridTemplateColumns: { xs: '1fr', sm: '1.25fr 1fr' },
-        borderRadius: '1rem',
-        overflow: 'hidden',
-      }}
-    >
-      <Box sx={{ position: 'relative', minHeight: { xs: '11rem', sm: '16rem' } }}>
-        <Skeleton variant="overlay" />
-      </Box>
-      <Box sx={{ p: { xs: 2, sm: 3 }, display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <Skeleton variant="text" level="body-xs" width="30%" />
-        <Skeleton variant="text" level="h3" width="80%" />
-        <Skeleton variant="text" level="body-md" width="95%" />
-        <Skeleton variant="text" level="body-md" width="70%" />
-        <Skeleton variant="text" level="body-sm" width="50%" />
-      </Box>
-    </Sheet>
-  );
-}
-
 export function ExploreCardSkeleton() {
   return (
-    <Sheet
-      variant="outlined"
-      data-testid="explore-card-skeleton"
-      sx={{ borderRadius: '0.75rem', overflow: 'hidden', height: '100%' }}
-    >
-      <Skeleton variant="rectangular" sx={{ aspectRatio: '16 / 10', width: '100%', height: 'auto' }} />
-      <Box sx={{ p: 1.5 }}>
-        <Skeleton variant="text" level="title-md" width="70%" />
-        <Skeleton variant="text" level="body-sm" width="95%" />
-        <Skeleton variant="text" level="body-sm" width="60%" />
-        <Skeleton variant="text" level="body-xs" width="45%" sx={{ mt: 1 }} />
-      </Box>
-    </Sheet>
-  );
-}
-
-export function ExploreRailSkeleton() {
-  return (
-    <Sheet
-      variant="outlined"
-      sx={{ borderRadius: '0.75rem', p: '1rem', display: 'flex', flexDirection: 'column', gap: 1.25 }}
-    >
+    <Box data-testid="explore-card-skeleton" sx={{ minWidth: 0 }}>
+      <Skeleton
+        variant="rectangular"
+        sx={{ aspectRatio: '16 / 10', width: '100%', height: 'auto', borderRadius: '1rem', mb: 1.5 }}
+      />
+      <Skeleton variant="text" level="title-md" width="70%" />
       <Skeleton variant="text" level="body-xs" width="45%" />
-      {Array.from({ length: 4 }, (_, index) => (
-        <Box key={index} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <Skeleton variant="circular" width="1.875rem" height="1.875rem" />
-          <Box sx={{ flex: 1 }}>
-            <Skeleton variant="text" level="body-sm" width="60%" />
-            <Skeleton variant="text" level="body-xs" width="35%" />
-          </Box>
-        </Box>
-      ))}
-    </Sheet>
+    </Box>
   );
 }

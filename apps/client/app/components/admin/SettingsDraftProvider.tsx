@@ -61,7 +61,8 @@ export function SettingsDraftProvider({
           await draft.save(draft.value);
         } catch (failure) {
           const savedSummary = savedNames.length ? ` Saved: ${savedNames.join(', ')}.` : '';
-          setError(`${draft.name} was not saved: ${getErrorMessage(failure)}.${savedSummary}`);
+          const reason = getErrorMessage(failure).replace(/\.$/, '');
+          setError(`${draft.name} was not saved: ${reason}.${savedSummary}`);
           return;
         }
         savedNames.push(draft.name);

@@ -241,6 +241,12 @@ describe('Explore platform switch', () => {
   it('is readable by signed-in users, who need it to show or hide Explore', () => {
     expect(userReadableSettingKeys()).toContain('EnableExplore');
   });
+
+  it('keeps Explore closed to signed-out visitors until an admin opens it', () => {
+    expect(settingsMap.EnableExplorePublic.defaultValue).toBe(false);
+    expect(settingsMap.EnableExplorePublic.schema.parse(undefined)).toBe(false);
+    expect(userReadableSettingKeys()).toContain('EnableExplorePublic');
+  });
 });
 
 describe('public settings projection (M2.5 security boundary)', () => {

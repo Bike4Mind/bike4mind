@@ -66,6 +66,26 @@ export const INCOMPLETE_ANSWER_NOTICE = 'The response ended before an answer was
 export const TRUNCATED_ANSWER_NOTICE =
   'The response hit the output length limit before an answer was written. Please try again, or ask for a shorter answer.';
 
+/** A turn that called no tool and ended with no text, for any reason not covered by the other notices. */
+export const EMPTY_REPLY_NOTICE = 'The model finished without writing a reply. Please try again.';
+
+/** A provider refusal that came with no text of its own. */
+export const EMPTY_REFUSAL_NOTICE = 'The model declined to answer this request. Try rephrasing it.';
+
+const turnUsedCredits = (credits: number) =>
+  `This turn used ${credits.toLocaleString('en-US')} ${credits === 1 ? 'credit' : 'credits'}.`;
+
+/** Appended to an empty turn that was charged. A stopped turn has no other server notice, so it says that too. */
+export function chargedEmptyTurnNotice(credits: number, stopped: boolean): string {
+  const charge = `${turnUsedCredits(credits)} Empty replies are free only up to a daily limit.`;
+  return stopped ? `Stopped before the reply started. ${charge}` : charge;
+}
+
+/** Appended to the error reply of a turn that was charged. */
+export function chargedErroredTurnNotice(credits: number): string {
+  return `${turnUsedCredits(credits)} Replies that end in an error are free only up to a daily limit.`;
+}
+
 /** Cap on the tool error text shown in the failed-tool notice. */
 export const TOOL_FAILED_NOTICE_MAX_CHARS = 500;
 
@@ -99,9 +119,8 @@ export interface AnswerCompletenessInput {
 }
 
 /**
- * The notice for a turn that ended on the success path without an answer, or null. A plain
- * turn with no tool calls is only flagged when it was truncated; an empty clean finish there
- * is left alone, since nothing distinguishes it from an intentionally empty reply.
+ * The notice for a turn that ended on the success path without an answer, or null. A stopped turn
+ * gets none: the client says it was stopped before the reply started.
  */
 export function buildIncompleteAnswerNotice(input: AnswerCompletenessInput): string | null {
   // Also suppresses the max_tokens variant: the truncation banner (TRUNCATION_WARNING) still
@@ -109,8 +128,9 @@ export function buildIncompleteAnswerNotice(input: AnswerCompletenessInput): str
   if (input.stopped || input.producedNonTextDeliverable || input.visibleCharsAfterLastToolCall > 0) return null;
   if (input.endedOnAnswerTool) return null;
   if (input.stopReason === TRUNCATED_FINISH_REASON) return TRUNCATED_ANSWER_NOTICE;
+  if (isProviderRefusalStopReason(input.stopReason)) return EMPTY_REFUSAL_NOTICE;
   if (input.toolCallCount > 0) {
     return input.lastToolError ? toolFailedNotice(input.lastToolError) : INCOMPLETE_ANSWER_NOTICE;
   }
-  return null;
+  return EMPTY_REPLY_NOTICE;
 }

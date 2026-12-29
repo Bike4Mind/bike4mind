@@ -534,6 +534,20 @@ describe('BobApiClient', () => {
     expect((await failureOf(clientWith({ put: shapeless }).publishReport(RUN_ID))).kind).toBe('failed');
   });
 
+  it("keeps the server's signed-in refusals for publish and re-check", async () => {
+    const publishMessage = 'Reports read signed in cannot be published again.';
+    const recheckMessage = 'Reports read signed in cannot be re-checked.';
+    const put = vi.fn().mockRejectedValue(httpError(403, { ok: false, code: 'signed_in', error: publishMessage }));
+    const post = vi.fn().mockRejectedValue(httpError(403, { ok: false, code: 'signed_in', error: recheckMessage }));
+    const client = clientWith({ put, post });
+
+    expect(await failureOf(client.publishReport(RUN_ID))).toMatchObject({ status: 403, message: publishMessage });
+    expect(await failureOf(client.recheck({ runId: RUN_ID, checkId: 'example' }))).toMatchObject({
+      status: 403,
+      message: recheckMessage,
+    });
+  });
+
   it('publishes a comparison with a PUT to bob-compare, and refuses one that has not finished', async () => {
     const put = vi.fn().mockResolvedValue({ ok: true, publicId: 'p1', path: '/p/u/u1/bob-compare-x' });
     expect(await clientWith({ put }).publishComparison(RUN_ID)).toEqual({

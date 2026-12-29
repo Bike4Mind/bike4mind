@@ -55,6 +55,8 @@ import {
   SESSION_TITLE_MAX_LENGTH,
 } from '@shared/chat';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
+import { useFeedbackStore } from '../feedback/feedbackStore';
+import { ReportThisButton } from '../feedback/ReportThisButton';
 import { hostChat } from '../host/hostChat';
 import { WebUploadsContext } from './Attachments';
 import { markWebUploadNoticeSeen, NO_WEB_UPLOADS } from './webUploadState';
@@ -93,7 +95,7 @@ import {
 import { ApprovalModePill } from './ApprovalModePill';
 import { Composer } from './Composer';
 import { LoopHeaderControls, useLoop } from './LoopBar';
-import { CustomizeScreen, useCustomizeAttention } from './CustomizePanel';
+import { CustomizeScreen, useCustomizeAttention, type CustomizeTab } from './CustomizePanel';
 import { agentsBoard } from './rail/agentsBoard';
 import { PlaceRail, type RailAccountContext } from './rail/PlaceRail';
 import {
@@ -148,6 +150,7 @@ import { modelSwitchCredits } from './modelSwitchCost';
 import { ReasoningEffortPicker } from './ReasoningEffortPicker';
 import { GenerationSettingsPicker } from './GenerationSettingsPicker';
 import { PromptCacheTtlPicker } from './PromptCacheTtlPicker';
+import { LocalContextPicker } from './LocalContextPicker';
 import { TuneTray } from './TuneTray';
 import { CacheExpiryNote } from './CacheExpiryNote';
 import { ContextRing } from './ContextRing';
@@ -182,6 +185,7 @@ import { pendingDecisionOf } from '@shared/orchestration';
 import { useSpawnSuggestions } from './useSpawnSuggestions';
 import { TurnDot, turnState } from './TurnDot';
 import { TurnStatus } from './TurnStatus';
+import { UpgradeNoticeButton } from './UpgradeNoticeButton';
 import { workspacePhrase } from './workspaceProgress';
 import { CompactPill, type CompactPillAction } from './CompactPill';
 import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
@@ -556,6 +560,15 @@ export function ChatShell({
   // The header follows the sidebar's copy of the title, so a rename from any row - including
   // its optimistic title and any rollback - shows above the thread too.
   const activeSummary = useMemo(() => sessions.find(session => session.id === activeId), [sessions, activeId]);
+  // The conversation still holds the previous chat while the next one opens.
+  const loadedModel =
+    persistedConversation.session?.id === persistedId ? persistedConversation.session?.model : undefined;
+  const openModel = loadedModel ?? activeSummary?.model;
+  const setFeedbackChat = useFeedbackStore(state => state.setOpenChat);
+  useEffect(() => {
+    setFeedbackChat(persistedId ? { sessionId: persistedId, model: openModel } : null);
+    return () => setFeedbackChat(null);
+  }, [persistedId, openModel, setFeedbackChat]);
   // A conversation picked before its transcript has been read would otherwise show the empty
   // thread's "send a message" line for a frame - or, on a switch, the PREVIOUS conversation's
   // transcript under this one's id until the read lands.
@@ -1607,6 +1620,14 @@ export function ChatShell({
     if (!summary) return;
     setArtifactRequest({ account: studioAccountKey, summary });
     selectPlace('artifacts');
+  };
+  const [customizeTab, setCustomizeTab] = useState<CustomizeTab>('skills');
+  /** The Town asked for this visit to Customize, so connecting there leads back to it. */
+  const [customizeForTown, setCustomizeForTown] = useState(false);
+  const openCustomize = (tab: CustomizeTab = 'skills', forTown = false) => {
+    setCustomizeTab(tab);
+    setCustomizeForTown(forTown);
+    setScreen('customize');
   };
   const townAccount = useMemo(() => townUser(auth?.user), [auth?.user]);
   const selectionHost = viewerVisible ? activeId : null;
@@ -2808,6 +2829,7 @@ export function ChatShell({
           data-testid="delete-session-failure"
           endDecorator={
             <Stack direction="row" spacing={0.5}>
+              <ReportThisButton message={deleteFailure.message} source="delete chat" />
               {sessions.some(session => session.id === deleteFailure.id) && (
                 <Button
                   size="sm"
@@ -2881,7 +2903,7 @@ export function ChatShell({
             ),
             spentAt: conversation.settledTurns,
             customizeAttention,
-            onOpenCustomize: () => setScreen('customize'),
+            onOpenCustomize: () => openCustomize(),
             onOpenModels: () => setScreen('models'),
           })}
         />
@@ -2980,6 +3002,7 @@ export function ChatShell({
               active={townOnScreen}
               onOpenSession={selectSessionInSurface}
               onOpenArtifact={openTownArtifact}
+              onOpenConnectors={() => openCustomize('connectors', true)}
               focus={shownInTown && !shownInTown.answered ? shownInTown : null}
               onFocused={onTownFocused}
             />
@@ -3016,11 +3039,13 @@ export function ChatShell({
         </Suspense>
       ) : screen === 'skill-market' ? (
         <Suspense fallback={placeFallback}>
-          <SkillMarketPanel initial={marketListing} onClose={() => setScreen('customize')} />
+          <SkillMarketPanel initial={marketListing} onClose={() => openCustomize()} />
         </Suspense>
       ) : screen === 'customize' ? (
         <CustomizeScreen
           sessionId={activeId}
+          initialTab={customizeTab}
+          onConnected={customizeForTown && inTown ? () => setScreen('conversation') : undefined}
           onClose={() => setScreen('conversation')}
           onOpenSkillMarket={openSkillMarket}
         />
@@ -3060,6 +3085,7 @@ export function ChatShell({
       ) : inArtifacts ? (
         <Suspense fallback={placeFallback}>
           <ArtifactsMain
+            key={studioAccountKey}
             auth={auth}
             accountKey={studioAccountKey}
             reload={artifactsReload}
@@ -3562,7 +3588,13 @@ export function ChatShell({
 
               {openError && (
                 <Box sx={contentColumnSx}>
-                  <Alert size="sm" color="danger" variant="soft" data-testid="chat-open-error">
+                  <Alert
+                    size="sm"
+                    color="danger"
+                    variant="soft"
+                    endDecorator={<ReportThisButton message={openError} source="open chat" />}
+                    data-testid="chat-open-error"
+                  >
                     {openError}
                   </Alert>
                 </Box>
@@ -3576,6 +3608,7 @@ export function ChatShell({
                     variant="soft"
                     sx={{ cursor: 'pointer', whiteSpace: 'pre-line' }}
                     onClick={conversation.dismissNotice}
+                    endDecorator={conversation.noticeOffersUpgrade ? <UpgradeNoticeButton /> : undefined}
                     data-testid="chat-notice"
                   >
                     {conversation.notice}
@@ -3591,6 +3624,11 @@ export function ChatShell({
                     variant="soft"
                     sx={{ cursor: 'pointer' }}
                     onClick={() => clearAddFolderAlert(activeId ?? NO_CHAT)}
+                    endDecorator={
+                      addFolderAlert.color === 'danger' && (
+                        <ReportThisButton message={addFolderAlert.text} source="add folder" />
+                      )
+                    }
                     data-testid={addFolderAlert.color === 'danger' ? 'chat-add-folder-error' : 'chat-add-folder-notice'}
                   >
                     {addFolderAlert.text}
@@ -3621,6 +3659,7 @@ export function ChatShell({
                     variant="soft"
                     sx={{ cursor: 'pointer' }}
                     onClick={clearCodeError}
+                    endDecorator={<ReportThisButton message={codeError} source="new session" />}
                     data-testid="chat-code-create-error"
                   >
                     {codeError}
@@ -3636,6 +3675,7 @@ export function ChatShell({
                     variant="soft"
                     sx={{ cursor: 'pointer' }}
                     onClick={() => setSideChatError(null)}
+                    endDecorator={<ReportThisButton message={sideChatError.error} source="side chat" />}
                     data-testid="chat-side-chat-error"
                   >
                     {sideChatError.error}
@@ -3863,6 +3903,9 @@ export function ChatShell({
                             compact={compact}
                             onSelect={ttl => void conversation.setPromptCacheTtl(ttl)}
                           />
+                          {capabilities.models && !linkedWebChat && !chatSettingsLocked && (
+                            <LocalContextPicker modelId={conversation.session?.model ?? null} compact={compact} />
+                          )}
                         </>
                       )}
                     </TuneTray>

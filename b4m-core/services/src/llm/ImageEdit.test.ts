@@ -1917,7 +1917,7 @@ describe('ImageEditService quest partial writes', () => {
     type: 'message',
     promptMeta: {
       // invoke() sends the retired 'gpt-image-1'; the request schema remaps it to its successor.
-      model: { name: ImageModels.GPT_IMAGE_2, parameters: {} },
+      model: { name: ImageModels.GPT_IMAGE_2, parameters: {}, type: 'image' },
       session: { id: 'session1', userId: 'user1' },
     },
   };

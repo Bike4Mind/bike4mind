@@ -45,6 +45,8 @@ import { thinScrollbarSx } from '../layout';
 import { useElementWidth } from '../sessionPanelState';
 import { AccessStatus, accessHelp, StatusDot } from './artifactLive';
 import { relativeAge, shortLiveUrl, viewsLabel } from './artifactFormat';
+import { InstallAppDialog } from './InstallAppDialog';
+import { isInstallableType, useInstallAvailability, openApp, type InstalledApps } from './installedApps';
 import { toTarget, type ArtifactActions, type ArtifactTarget } from './useArtifactActions';
 import type { ArtifactsApi, CardBody } from './useArtifactsFeed';
 import { useMenuDismiss } from './useMenuDismiss';
@@ -54,7 +56,8 @@ export const DETAIL_PANE_WIDTH = 420;
 type VersionList =
   { state: 'loading' } | { state: 'ready'; versions: ChatArtifactVersionSummary[] } | { state: 'error' };
 
-type VersionBody = { state: 'loading' } | { state: 'ready'; content: string } | { state: 'error'; error: string };
+type VersionBody =
+  { state: 'loading' } | { state: 'ready'; content: string; version: number } | { state: 'error'; error: string };
 
 function useVersionList(api: Pick<ArtifactsApi, 'listArtifactVersions'>, id: string): VersionList {
   const [list, setList] = useState<VersionList>({ state: 'loading' });
@@ -91,7 +94,7 @@ function useVersionBody(
         live &&
         setBody(
           result.version
-            ? { state: 'ready', content: result.version.content }
+            ? { state: 'ready', content: result.version.content, version: result.version.version }
             : { state: 'error', error: result.error ?? 'Could not load this version.' }
         ),
       () => live && setBody({ state: 'error', error: 'Could not load this version.' })
@@ -479,6 +482,7 @@ export function ArtifactDetailPane({
   focusRequest,
   onPublished,
   onAccessChanged,
+  installed,
 }: {
   summary: ChatArtifactSummary;
   /** The current body, from the shared card-body cache. */
@@ -506,6 +510,7 @@ export function ArtifactDetailPane({
   focusRequest: { id: string } | null;
   onPublished: (result: ChatArtifactPublish) => void;
   onAccessChanged: (visibility: ChatArtifactPublishVisibility) => void;
+  installed: InstalledApps;
 }) {
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
@@ -516,9 +521,16 @@ export function ArtifactDetailPane({
   const [previewWidth, setPreviewWidth] = useState<PreviewWidth>('desktop');
   const [previewRef, previewBoxWidth] = useElementWidth<HTMLDivElement>();
   const [showSource, setShowSource] = useState(false);
+  // Held from the click: the version the dialog shows is the version that gets installed.
+  const [installVersion, setInstallVersion] = useState<number | null>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const moreMenuList = useRef<HTMLDivElement>(null);
   useMenuDismiss(menuOpen, () => setMenuOpen(false), moreButton, moreMenuList);
+  const installedApp = installed.apps.find(app => app.artifactId === summary.id);
+  const installOffered = useInstallAvailability(
+    installed,
+    !installedApp && isInstallableType(summary.type) ? summary.id : null
+  );
   const versions = useVersionList(api, summary.id);
   const versionBody = useVersionBody(api, summary.id, selectedVersion);
 
@@ -539,8 +551,14 @@ export function ArtifactDetailPane({
   const shown: ChatArtifactView | null =
     selectedVersion === null
       ? current
-      : versionBody?.state === 'ready'
-        ? { id: summary.id, type: summary.type, title: summary.title, content: versionBody.content }
+      : versionBody?.state === 'ready' && versionBody.version === selectedVersion
+        ? {
+            id: summary.id,
+            type: summary.type,
+            title: summary.title,
+            content: versionBody.content,
+            version: versionBody.version,
+          }
         : null;
   const shownError =
     selectedVersion === null
@@ -572,6 +590,38 @@ export function ArtifactDetailPane({
     setManageForm(live !== null);
     setPublishOpen(open => !open);
   };
+
+  const shownVersion = shown?.version;
+  const openInstalled = async (appId: string) => {
+    const failure = installed.api ? await openApp(installed.api, appId) : null;
+    if (failure !== null) actions.notify('danger', failure);
+  };
+  let appItem: ReactNode = null;
+  if (installedApp) {
+    appItem = (
+      <MenuItem
+        disabled={!installedApp.runnable}
+        onClick={run(() => void openInstalled(installedApp.appId))}
+        data-testid="artifacts-place-open-app-btn"
+      >
+        <ListItemDecorator />
+        Open app
+      </MenuItem>
+    );
+  } else if (installOffered) {
+    appItem = (
+      <MenuItem
+        disabled={shownVersion === undefined || settling}
+        onClick={run(() => {
+          if (shownVersion !== undefined) setInstallVersion(shownVersion);
+        })}
+        data-testid="artifacts-place-install-app-btn"
+      >
+        <ListItemDecorator />
+        {'Install as app\u2026'}
+      </MenuItem>
+    );
+  }
 
   const moreMenu = (
     <>
@@ -627,18 +677,7 @@ export function ArtifactDetailPane({
           </ListItemDecorator>
           Rename
         </MenuItem>
-        <Tooltip title="Coming soon" size="sm" placement="left">
-          {/* A disabled item fires no pointer events, so the tooltip hangs off this wrapper. */}
-          <span>
-            <MenuItem disabled data-testid="artifacts-place-install-app-btn">
-              <ListItemDecorator />
-              Install as app
-              <Typography level="body-xs" textColor="text.tertiary" sx={{ ml: 'auto', pl: 2 }}>
-                Soon
-              </Typography>
-            </MenuItem>
-          </span>
-        </Tooltip>
+        {appItem}
         <MenuItem onClick={run(() => actions.download(target))} data-testid="artifacts-place-menu-download">
           <ListItemDecorator>
             <DownloadIcon />
@@ -879,6 +918,15 @@ export function ArtifactDetailPane({
       onClose={() => setPublishOpen(false)}
     />
   );
+  const installDialog = installVersion !== null && installed.api && (
+    <InstallAppDialog
+      api={installed.api}
+      artifactId={summary.id}
+      version={installVersion}
+      title={summary.title}
+      onClose={() => setInstallVersion(null)}
+    />
+  );
   const sidePanel = (
     <>
       {publish}
@@ -939,6 +987,7 @@ export function ArtifactDetailPane({
             {sidePanel}
           </Stack>
         </Stack>
+        {installDialog}
       </Stack>
     );
   }
@@ -961,6 +1010,7 @@ export function ArtifactDetailPane({
         <Box sx={{ height: 240, flexShrink: 0, display: 'flex', flexDirection: 'column' }}>{preview}</Box>
         {sidePanel}
       </Stack>
+      {installDialog}
     </Stack>
   );
 }

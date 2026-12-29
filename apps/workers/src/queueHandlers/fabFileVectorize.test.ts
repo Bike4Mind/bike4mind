@@ -1904,6 +1904,43 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
     );
   });
 
+  it('counts a free Retry of a refused file against the window, once it has reset', async () => {
+    await dispatch(makeEvent({ ...payload, repair: true, enforceSpendWindow: true }), {} as never, mockLogger);
+
+    expect(h.enforceFileEmbeddingSpendWindow).toHaveBeenCalledOnce();
+    expect(h.getVector).toHaveBeenCalled();
+    expect(h.reserveRequestCredits).toHaveBeenCalledWith(
+      expect.objectContaining({ requiredCredits: 0, enforceCredits: false })
+    );
+    expect(h.reservationSettle).not.toHaveBeenCalled();
+    expect(h.recordOperationalUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ bypassCreditBilling: true }),
+      expect.anything()
+    );
+  });
+
+  it('still respects the free-tier daily cap on an owner Retry', async () => {
+    h.reserveRequestCredits.mockRejectedValueOnce(
+      Object.assign(new Error('daily cap reached'), { additionalInfo: { errorCode: 'daily_free_limit_reached' } })
+    );
+
+    await dispatch(makeEvent({ ...payload, repair: true, enforceSpendWindow: true }), {} as never, mockLogger);
+
+    expect(h.getVector).not.toHaveBeenCalled();
+    expect(h.fileWindowRelease).toHaveBeenCalledOnce();
+    expect(h.recordVectorizeFailure).toHaveBeenCalledWith('ff1', 'access');
+  });
+
+  it('does not embed a free Retry while the window still refuses the owner', async () => {
+    h.enforceFileEmbeddingSpendWindow.mockRejectedValueOnce(new h.FileEmbeddingSpendDeniedError('window is full'));
+    h.writeFirstFailure.mockResolvedValue(true);
+
+    await dispatch(makeEvent({ ...payload, repair: true, enforceSpendWindow: true }), {} as never, mockLogger);
+
+    expect(h.getVector).not.toHaveBeenCalled();
+    expect(h.recordVectorizeFailure).toHaveBeenCalledWith('ff1', 'access');
+  });
+
   it.each([
     ['insufficient_credits', 'credits'],
     ['spend_frozen', 'access'],

@@ -19,8 +19,8 @@ export function projectBriefText(scan: ProductionProjectScan): string {
   return [head, about].filter(Boolean).join('. ').replace(/\.\.+/g, '.').slice(0, DIRECT_BRIEF_MAX_LENGTH);
 }
 
-/** What local clips take from the folder: `scenes` also show its screens, `brand` only its colours, font and logo. */
-export type LocalProjectUse = 'scenes' | 'brand';
+/** `authored`: the director writes the shots from the folder's files. `scenes`: templates show its brand and screens. */
+export type LocalProjectUse = 'authored' | 'scenes';
 
 /** What local clips will take from the linked folder, one line each, as localGeneration/keyFrameBrand.ts reads it. */
 export function localProjectLines(scan: ProductionProjectScan, use: LocalProjectUse): string[] {
@@ -34,10 +34,20 @@ export function localProjectLines(scan: ProductionProjectScan, use: LocalProject
       ? [`product screens (${scan.screenNames.join(', ')})`]
       : []),
   ];
+  if (use === 'authored') {
+    return [
+      "The director reads this folder and writes each shot as its own scene, from the project's real art, interface and wording.",
+      parts.length
+        ? `A shot it cannot write is drawn from a plain template with this project's ${parts.join(', ')}.`
+        : 'A shot it cannot write is drawn from a plain template with only the brand kit.',
+    ];
+  }
   const lines = parts.length
-    ? [`Local clips will use this project's ${parts.join(', ')} where the brand kit has none. Nothing is uploaded.`]
+    ? [
+        `Local clips will use this project's ${parts.join(', ')} where the brand kit has none. The image files are not uploaded.`,
+      ]
     : ['Nothing usable for local clips was found in this folder. They will use only the brand kit.'];
-  if (use === 'scenes' && !screens) {
+  if (!screens) {
     lines.push(
       'No app screenshots were found, so local clips cannot show the product UI from this folder. ' +
         'Add some to docs/screenshots, or add them here as product images.'
@@ -263,7 +273,7 @@ export function ProjectReview({
           Use in the brief
         </Button>
         <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-          Read on this computer; nothing is sent until you apply it.
+          Read on this computer. Applying it saves it to this production and uploads the chosen logo and screenshots.
         </Typography>
       </Stack>
       {outcome.map(line => (

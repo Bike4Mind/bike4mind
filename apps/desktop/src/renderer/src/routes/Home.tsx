@@ -77,7 +77,7 @@ export function Home({ launch = {} }: { launch?: LaunchRequest } = {}) {
             state?.status === 'signed-in' || state?.reauthRequired ? (
               <SignedInRailAccount state={state} update={update} context={context} />
             ) : (
-              <LocalRailAccount context={context} onSignIn={() => setLocalChat(false)} />
+              <LocalRailAccount update={update} context={context} onSignIn={() => setLocalChat(false)} />
             )
           }
         />

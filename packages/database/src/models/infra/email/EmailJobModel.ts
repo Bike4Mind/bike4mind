@@ -377,15 +377,19 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     expectedUpdatedAt?: Date
   ): Promise<IEmailJobDocument | null> {
     return this.model.findOneAndUpdate(
-      {
-        _id: id,
-        overallStatus: { $ne: EmailJobOverallStatus.SENDING },
-        status: { $nin: [EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING] },
-        ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }),
-      },
+      sendableFilter(id, expectedUpdatedAt),
       { $set: { overallStatus: EmailJobOverallStatus.SENDING, ...updates } },
       { returnDocument: 'after' }
     );
+  }
+
+  /**
+   * The job when `claimForSending` would match it, without claiming it. A test send checks with this
+   * instead, so it leaves the job's status as it was.
+   */
+  async findSendable(id: string, expectedUpdatedAt?: Date): Promise<IEmailJobDocument | null> {
+    const doc = await this.model.findOne(sendableFilter(id, expectedUpdatedAt));
+    return doc ? doc.toJSON() : null;
   }
 
   /**
@@ -560,6 +564,15 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     });
     return results.map(doc => doc.toJSON());
   }
+}
+
+function sendableFilter(id: string, expectedUpdatedAt?: Date) {
+  return {
+    _id: id,
+    overallStatus: { $ne: EmailJobOverallStatus.SENDING },
+    status: { $nin: [EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING] },
+    ...(expectedUpdatedAt && { updatedAt: expectedUpdatedAt }),
+  };
 }
 
 export const EmailJob =

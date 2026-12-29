@@ -8,6 +8,7 @@ import {
   setOrganizationOfficialPublishing,
   type OfficialPublishingState,
 } from '@client/app/utils/organizationAPICalls';
+import { officialFeedPath } from '@client/app/utils/officialFeedPath';
 import { getErrorMessage } from '@client/app/utils/error';
 import { ActionDialog, ADMIN_REASON_PRESETS, SectionCard, StatusChip } from './shared';
 import { AdminPermissionAction } from './shared/MissingPermission';
@@ -155,6 +156,20 @@ const OrganizationOfficialPublishingCard: FC<{ org: WithId<IOrganizationDocument
               )
             }
           </AdminPermissionAction>
+          {enabled && saved.slug && (
+            <Button
+              component="a"
+              href={officialFeedPath(saved.slug)}
+              target="_blank"
+              rel="noopener"
+              size="sm"
+              variant="outlined"
+              color="neutral"
+              data-testid="org-official-publishing-view-feed"
+            >
+              View feed
+            </Button>
+          )}
         </Stack>
       </Stack>
       <ActionDialog

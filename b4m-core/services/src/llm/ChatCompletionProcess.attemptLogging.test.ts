@@ -235,8 +235,10 @@ describe('ChatCompletionProcess failed attempt logging', () => {
       workspaceSessionSettings: {},
     } as unknown as ConstructorParameters<typeof ChatCompletionProcess>[0]);
     (service as unknown as { statusManager: unknown }).statusManager = {
+      deliverySnapshot: vi.fn(),
       sendStatusUpdate: vi.fn(),
       setLiveToolSteps: vi.fn(),
+      setTurnProgress: vi.fn(),
     };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as never, 'loadAdminSettingsAsync').mockResolvedValue({} as never);

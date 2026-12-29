@@ -51,9 +51,9 @@ export class ApiClient extends AuthenticatedApiClient {
         'X-B4M-Client': USER_AGENT,
       },
       reauthMessages: {
-        refreshFailed: 'Authentication expired. Please run `b4m login` again.',
-        stillUnauthorized: 'Authentication failed. Please run /login to authenticate.',
-        notLoggedIn: 'Authentication failed: not logged in. Please run `b4m login` to authenticate.',
+        refreshFailed: 'Authentication expired. Please run `/login` in a `b4m` session.',
+        stillUnauthorized: 'Authentication failed. Please run `/login` in a `b4m` session.',
+        notLoggedIn: 'Authentication failed: not logged in. Please run `/login` in a `b4m` session.',
       },
       isPassThrough401: isProviderKeyFailure,
     });

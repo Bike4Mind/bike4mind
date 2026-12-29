@@ -3,6 +3,7 @@ import { resolveSettingsLink, type SettingsLink } from './chat/settingsNavigatio
 import { AppMenuBridge } from './appMenu/AppMenuBridge';
 import { ExportApprovalLogHost } from './chat/ExportApprovalLogHost';
 import { DevLogsWindow } from './devlog/DevLogsWindow';
+import { FeedbackHost } from './feedback/FeedbackHost';
 import { AppErrorFallback } from './errors/AppErrorFallback';
 import { reportRenderError } from './errors/renderError';
 import { Home } from './routes/Home';
@@ -20,6 +21,7 @@ const rootRoute = createRootRoute({
       <>
         <AppMenuBridge />
         <ExportApprovalLogHost />
+        <FeedbackHost />
         <Outlet />
       </>
     );

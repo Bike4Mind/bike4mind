@@ -1,6 +1,6 @@
 import type { AudioToolJobs } from './tools/implementation/audioGeneration';
 import type { ClientFrameSender } from './StatusManager';
-import type { AdminAssistantBudget } from './chatPayer';
+import type { AdminAssistantBudget, CheapLaneBudget } from './chatPayer';
 import {
   type EmbeddingRuntime,
   bindEmbeddingModel,
@@ -8,7 +8,13 @@ import {
   embeddingBackendForModel,
 } from '@bike4mind/utils/embeddingProviders';
 import type { NewAccountSpendCapAdapters } from '../creditService/newAccountSpendCap';
-import type { ISpendFreezeRepository, IUserApiKeyRepository, UserLimitEventKind } from '@bike4mind/common';
+import type { ChatCreditHolds } from './chatCreditHold';
+import type {
+  CheapLaneExecutionOptions,
+  ISpendFreezeRepository,
+  IUserApiKeyRepository,
+  UserLimitEventKind,
+} from '@bike4mind/common';
 import type { ModerationEscalationAlert } from '../userService/moderationPolicy';
 import type { LakeSpaceMembership } from '../dataLakeService/resolveLakeReadAccess';
 
@@ -252,6 +258,8 @@ interface DatabaseAdapters {
   mcpServers: IMcpServerRepository;
   /** Read at the personal credit reservation; see creditService/newAccountSpendCap.ts. */
   newAccountSpendCap: NewAccountSpendCapAdapters;
+  /** Stores each turn's credit hold, so one whose reply or process was lost is still returned. */
+  chatCreditHolds: ChatCreditHolds;
   /** Required so every construction site wires the freeze check; the turn is refused before any reservation. */
   spendFreezes: Pick<ISpendFreezeRepository, 'findActiveForSubject'>;
   /**
@@ -528,6 +536,18 @@ export interface IChatCompletionServiceOptions {
    * host without it bills those turns to the admin like any other chat.
    */
   adminAssistantBudget?: AdminAssistantBudget;
+  /**
+   * Set by a host that applies the cheap-lane limits to this turn (admitCheapLaneTurn,
+   * packages/server-utils/src/billing/cheapLane.ts). Absent, the turn's reservation counts against the new-account
+   * spend cap exactly as before the lane existed. `turn` is what the new-account cap checks; `maxPromptTokens`, set
+   * for a capped account taking the lane, lowers the input budget the turn's context is fitted to.
+   */
+  cheapLane?: CheapLaneExecutionOptions & {
+    /** Told when the prompt budget was lowered to `maxPromptTokens`; for the host's metric. */
+    onPromptClamped?: (detail: { maxPromptTokens: number; modelInputWindow: number }) => void;
+    /** Set when the account is out of credits: the platform pays for the turn out of this budget. */
+    budget?: CheapLaneBudget;
+  };
   /**
    * Resolve a session-activatable registry prompt's CURRENT content by id (e.g. 'triage_router').
    * Injected so the core takes no dependency on the app-layer prompt registry; the injector also

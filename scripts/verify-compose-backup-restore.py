@@ -217,8 +217,10 @@ def main(argv=None):
 
             sh([*compose(projects['src']), 'down', '--volumes', '--remove-orphans'])
 
+            older_backup = ['--allow-version-mismatch'] if args.source_mongo_image else []
+
             def check_restored(label, restore_args):
-                restored = tool([*cli(projects['dst']), 'restore', '--from', str(backup_dir), *restore_args])
+                restored = tool([*cli(projects['dst']), 'restore', '--from', str(backup_dir), *older_backup, *restore_args])
                 require(oplog_entries(restored, 'applied') >= 1, f'{label}: no oplog entries were replayed')
                 found = mongosh(projects['dst'],
                                 f'JSON.stringify(db.getSiblingDB("bike4mind").users.find({{email: {json.dumps(email)}}}).toArray().map(u => u._id.toString()))')
@@ -241,7 +243,7 @@ def main(argv=None):
             mongosh(projects['dst'],
                     f'db.getSiblingDB("bike4mind").users.updateOne({{_id: ObjectId({json.dumps(user_id)})}}, {{$set: {{email: "changed@example.invalid"}}}})')
             mc(projects['dst'], f'mc pipe local/{shlex.quote(bucket)}/{shlex.quote(stray_key)}', input=b'stray')
-            refused = subprocess.run([*cli(projects['dst']), 'restore', '--from', str(backup_dir)],
+            refused = subprocess.run([*cli(projects['dst']), 'restore', '--from', str(backup_dir), *older_backup],
                                      cwd=ROOT, stderr=subprocess.PIPE, text=True)
             print(refused.stderr, end='', file=sys.stderr)
             require(refused.returncode != 0, 'Restore without --yes overwrote a populated target')

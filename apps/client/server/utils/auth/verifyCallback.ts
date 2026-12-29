@@ -25,6 +25,7 @@ import { requireNonSystemUser } from '@server/auth/requireNonSystemUser';
 import { type NetworkRequest, readNetworkMeta } from '@server/auth/networkMeta';
 import { isSignupNetworkOverLimit } from '@bike4mind/server-utils/auth/signupNetworkLimits';
 import { signupProtection } from '@bike4mind/server-utils/auth/signupProtection';
+import { isTorExit } from '@bike4mind/server-utils/security/torExit';
 import { applyEmailVerifiedGrants, releaseVerifiedPendingFreeCredits } from '@server/auth/emailVerifiedGrants';
 import { wasTurnstileVerified } from '@server/auth/signupChallenge';
 import { readOAuthInviteCode, readOAuthRedirectTo } from '@server/auth/passportOAuthStateStore';
@@ -489,7 +490,16 @@ const authenticateUser = async (
           email: emailForNewAccount,
           oauthCredentials,
           pendingFreeCredits,
-          ...(signupNetwork ? { signupMeta: { ...signupNetwork, capturedAt: new Date(), challengeVerified } } : {}),
+          ...(signupNetwork
+            ? {
+                signupMeta: {
+                  ...signupNetwork,
+                  capturedAt: new Date(),
+                  challengeVerified,
+                  isTorExit: await isTorExit(signupNetwork.ip),
+                },
+              }
+            : {}),
           ...(referralInvite ? { referralInvite } : {}),
           ...(inviteGrant ? { inviteGrant } : {}),
           signupClientId,

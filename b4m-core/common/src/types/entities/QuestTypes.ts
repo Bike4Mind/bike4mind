@@ -53,7 +53,9 @@ export interface IChatHistoryItemRepository extends IBaseRepository<IChatHistory
     data: Partial<IChatHistoryItemDocument> & { id: string }
   ) => Promise<IChatHistoryItemDocument | null>;
   // Lightweight method for status checks
-  findByIdWithStatus: (id: string) => Promise<Pick<IChatHistoryItemDocument, 'id' | 'status'> | null>;
+  findByIdWithStatus: (
+    id: string
+  ) => Promise<Pick<IChatHistoryItemDocument, 'id' | 'status' | 'turnStop' | 'retryRequestedAt'> | null>;
   // Flag a quest as stopped so an in-flight pipeline's cancellation watcher aborts it.
   markStopped: (id: string) => Promise<void>;
   // Cheap existence check - used by the voice proxy to decide whether to emit

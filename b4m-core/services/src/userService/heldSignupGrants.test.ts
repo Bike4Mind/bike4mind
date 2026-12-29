@@ -200,6 +200,19 @@ describe('revokeHeldGrantRelease', () => {
       );
     });
 
+    it('drops the grant hold cause, since an admin took the release back', async () => {
+      const riskScore = { score: 1, signals: [], reviewState: 'pending', reviewCause: 'grant_hold' };
+      const { adapters } = buildRevokeAdapters(100, { restore: { ...RESTORE, riskScore } });
+
+      await revoke(adapters);
+
+      expect(adapters.users.restoreReleasedGrantState.mock.calls[0][1].set.riskScore).toEqual({
+        score: 1,
+        signals: [],
+        reviewState: 'pending',
+      });
+    });
+
     it('reverts only the review state for a batch saved with the old snapshot', async () => {
       const { riskScore: _r, signupGrantAssessment: _a, ...base } = RESTORE;
       const { adapters } = buildRevokeAdapters(100, { restore: { ...base, riskReviewState: 'pending' } });

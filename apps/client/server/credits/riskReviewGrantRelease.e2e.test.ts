@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userService } from '@bike4mind/services';
-import { newSignupGrant } from '@bike4mind/common';
+import { newSignupGrant, PAYMENT_UNLOCK_REASONS, type PaymentUnlockReason } from '@bike4mind/common';
 import {
   AdminSettings,
   CreditLot,
@@ -8,6 +8,7 @@ import {
   User,
   creditTransactionRepository,
   mongoose,
+  signupGrantReleaseRepository,
   userRepository,
 } from '@bike4mind/database';
 import {
@@ -62,6 +63,7 @@ afterAll(async () => {
 beforeEach(async () => {
   protection.current = undefined;
   delete config.signupUnlockPaymentHoldHours;
+  delete config.signupGrantDailyCredits;
   await User.collection.deleteMany({});
   await CreditTransaction.collection.deleteMany({});
   await CreditLot.collection.deleteMany({});
@@ -167,32 +169,82 @@ describe('releaseRiskReviewedSignupGrant', () => {
   });
 });
 
-describe('a payment unlock that pays the held tranche', () => {
-  const pay = (userId: string) => {
-    config.signupUnlockPaymentHoldHours = '0';
-    return userService.unlockSignupGrant(userId, 'card_verified', {
-      db: { users: userRepository, creditTransactions: creditTransactionRepository, adminSettings },
-      reason: 'synthetic card',
-      validators: { card_verified: async () => true },
+describe('a payment unlock on a held tranche', () => {
+  const HOUR_MS = 60 * 60_000;
+  const db = { users: userRepository, creditTransactions: creditTransactionRepository, adminSettings };
+  const pay = (userId: string, reason: PaymentUnlockReason) =>
+    userService.unlockSignupGrant(userId, reason, {
+      db,
+      reason: 'synthetic payment',
+      validators: { [reason]: async () => true },
     });
-  };
+  const runDueUnlocks = (now: Date) =>
+    userService.releaseDueHeldUnlocks(
+      {
+        db,
+        reason: 'synthetic held unlock',
+        logger: { error: vi.fn() },
+        listDueIds: input => signupGrantReleaseRepository.listDueHeldUnlocks(input),
+      },
+      { now, maxUsers: 10 }
+    );
 
-  it('takes an account whose score is below the review threshold out of the queue', async () => {
-    const userId = await heldAccount('none', 5);
-    expect((await User.findById(userId).lean())?.riskScore?.reviewState).toBe('pending');
+  it.each(PAYMENT_UNLOCK_REASONS.flatMap(reason => [0, 72].map(holdHours => ({ reason, holdHours }))))(
+    'waits for the review ($reason, $holdHours hour hold), then pays the remainder once',
+    async ({ reason, holdHours }) => {
+      config.signupUnlockPaymentHoldHours = String(holdHours);
+      const userId = await heldAccount();
 
-    expect((await pay(userId)).creditsGranted).toBe(40);
+      expect(await pay(userId, reason)).toMatchObject({ creditsGranted: 0, withheld: true });
+      const due = new Date(Date.now() + (holdHours + 1) * HOUR_MS);
+      expect(await runDueUnlocks(due)).toMatchObject({ scanned: 1, released: 0, failed: 0 });
+
+      const waiting = await User.findById(userId).lean();
+      expect(waiting?.currentCredits ?? 0).toBe(0);
+      expect(waiting?.riskScore?.reviewState).toBe('pending');
+      expect(waiting?.signupGrant).toMatchObject({ stage: 'signup', creditsReleased: 0, heldUnlock: { reason } });
+      expect(waiting?.signupGrant?.heldUnlock?.releaseAt.getTime()).toBeGreaterThan(due.getTime());
+
+      expect(await release(userId)).toBe(12);
+      const recheck = new Date(due.getTime() + 7 * HOUR_MS);
+      expect(await runDueUnlocks(recheck)).toMatchObject({ released: 1, creditsPaid: 28 });
+      expect(await runDueUnlocks(new Date(recheck.getTime() + 24 * HOUR_MS))).toMatchObject({ scanned: 0 });
+
+      const paid = await User.findById(userId).lean();
+      expect(paid?.currentCredits).toBe(40);
+      expect(paid?.signupGrant).toMatchObject({ stage: 'unlocked', unlockedBy: reason });
+    }
+  );
+
+  it('still forfeits the waiting unlock after a refund', async () => {
+    const userId = await heldAccount();
+    await pay(userId, 'credit_purchase');
+
+    await userService.forfeitPaymentUnlock(userId, 'refund', { db });
 
     const after = await User.findById(userId).lean();
-    expect(after?.riskScore).toMatchObject({ score: 5, reviewState: 'none' });
-    expect(await userRepository.findPendingRiskReviews(10)).toEqual([]);
+    expect(after?.signupGrant?.heldUnlock).toBeUndefined();
+    expect(await runDueUnlocks(new Date(Date.now() + 100 * HOUR_MS))).toMatchObject({ scanned: 0 });
+    expect(after?.currentCredits ?? 0).toBe(0);
   });
+});
 
-  it('keeps an account whose score is at or above the review threshold pending', async () => {
-    const userId = await heldAccount('none', 60);
+describe('the activity drip on a held tranche', () => {
+  const drip = (userId: string) =>
+    userService.dripSignupGrant(userId, '2026-11-03', {
+      db: { users: userRepository, creditTransactions: creditTransactionRepository, adminSettings },
+      reason: 'synthetic activity',
+    });
 
-    expect((await pay(userId)).creditsGranted).toBe(40);
+  it('pays nothing while the tranche is held, then pays that same day once an admin has released it', async () => {
+    config.signupGrantDailyCredits = '7';
+    const userId = await heldAccount();
 
-    expect((await User.findById(userId).lean())?.riskScore).toMatchObject({ score: 60, reviewState: 'pending' });
+    expect(await drip(userId)).toMatchObject({ creditsGranted: 0, withheld: true });
+    expect((await User.findById(userId).lean())?.signupGrant).toMatchObject({ stage: 'signup', creditsReleased: 0 });
+
+    expect(await release(userId)).toBe(12);
+    expect((await drip(userId)).creditsGranted).toBe(7);
+    expect((await User.findById(userId).lean())?.currentCredits).toBe(19);
   });
 });

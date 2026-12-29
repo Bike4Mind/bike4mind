@@ -9,11 +9,13 @@ import {
   videoRequestInputs,
 } from '@bike4mind/common';
 import {
+  checkCallerSpend,
   findIdempotentReplay,
   holdJobCredits,
   persistAndEnqueueJob,
   resolveJobOwner,
 } from '../generationJobs/createJob';
+import { dailyLimitRefusal } from '../generationJobs/dailySpendCap';
 import {
   isUsableApiKey,
   VIDEO_JOB_MAX_WALL_CLOCK_MS,
@@ -97,11 +99,21 @@ export async function createVideoJob(
     };
   }
 
+  const capped = await dailyLimitRefusal(input.user, settings.enforceCredits, deps);
+  if (capped) return capped;
+  const requiredCredits = estimateVideoCostCredits(caps, request);
+  const refusedSpend = await checkCallerSpend({
+    enforceCredits: settings.enforceCredits,
+    user: input.user,
+    totalCredits: requiredCredits,
+    checkPaidSpend: input.checkPaidSpend,
+  });
+  if (refusedSpend) return refusedSpend;
   const held = await holdJobCredits(
     {
       enforceCredits: settings.enforceCredits,
       user: input.user,
-      requiredCredits: estimateVideoCostCredits(caps, request),
+      requiredCredits,
       featureLabel: 'video generation',
       apiKeyId: input.apiKeyId,
       apiKeyBillingOwnerType: input.apiKeyBillingOwnerType,

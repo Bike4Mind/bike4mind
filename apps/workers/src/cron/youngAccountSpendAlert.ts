@@ -3,17 +3,30 @@ import { Logger } from '@bike4mind/observability';
 import { getSettingsMap } from '@bike4mind/utils';
 import { escapeSlackLine, escapeSlackText, toAbsoluteUrl } from '@bike4mind/common';
 import { connectDB, counterLogRepository, adminSettingsRepository } from '@bike4mind/database';
-import type { YoungAccountSpendSummary, YoungAccountSpender } from '@bike4mind/database';
+import type { ReportedSpender, YoungAccountSpendSummary, YoungAccountSpender } from '@bike4mind/database';
 import { stripeCustomerSlackLink } from '@bike4mind/server-utils/integrations/slack/accountLinks';
 import {
   ADMIN_LINKS,
   appUrlFromEnv,
   composeAlarmMessage,
+  NEW_ACCOUNT_SPEND_TITLES,
   postAlarmToSlack,
   resolveAlarmWebhookUrl,
+  resolvedMessage,
   type SlackAlarmMessage,
 } from '../events/alarmSlackMessage';
 import { readAlarmMention } from '../events/alarmSlackMention';
+import {
+  claimCreditResolved,
+  claimSpendAlert,
+  deliverSpendPost,
+  repeatPageSection,
+  type EarlierAmount,
+  type GrownSpender,
+  type SpendAlertLevel,
+  type SpendBreakdown,
+  type SpendSignalChange,
+} from '../events/newAccountSpendEvent';
 import {
   desiredYoungAccountAlarmThresholds,
   reconcileYoungAccountAlarmThresholds,
@@ -80,14 +93,28 @@ function formatSpenderLine(
   appUrl: string | undefined
 ): string {
   const links = [adminUserLink(spender.userId, appUrl), stripeCustomerSlackLink(spender.stripeCustomerId, stage)];
-  const who = spender.email
-    ? escapeSlackLine(spender.email.slice(0, EMAIL_MAX))
-    : `\`${escapeSlackText(spender.userId)}\``;
   return (
-    `${rank}. ${who} ${spender.creditsSpent.toLocaleString('en-US')} credits ` +
+    `${rank}. ${spenderName(spender)} ${spender.creditsSpent.toLocaleString('en-US')} credits ` +
     `(created ${new Date(spender.accountCreatedAt).toISOString()}) - ` +
     links.filter((link): link is string => link !== null).join(' | ')
   );
+}
+
+/** Who a line is about: the email when known, else the account id. */
+const spenderName = ({ userId, email }: Pick<YoungAccountSpender, 'userId' | 'email'>): string =>
+  email ? escapeSlackLine(email.slice(0, EMAIL_MAX)) : `\`${escapeSlackText(userId)}\``;
+
+function creditsRepeatSection(
+  grown: readonly GrownSpender[],
+  spenders: readonly YoungAccountSpender[],
+  appUrl: string | undefined
+): string {
+  const byId = new Map(spenders.map(spender => [spender.userId, spender]));
+  return repeatPageSection(grown, ({ userId, before, now }) => {
+    const link = adminUserLink(userId, appUrl);
+    const name = spenderName(byId.get(userId) ?? { userId, email: null });
+    return `${name} ${formatCount(before)} credits then, ${formatCount(now)} credits now, each over one hour${link ? ` ${link}` : ''}`;
+  });
 }
 
 const formatCount = (value: number) => value.toLocaleString('en-US');
@@ -99,8 +126,11 @@ export function buildYoungAccountSpendMessage(
   window: { start: Date; end: Date },
   stage: string,
   appUrl: string | undefined,
-  mention?: string
+  mention?: string,
+  notes: string[] = [],
+  level: SpendAlertLevel = 'warn'
 ): SlackAlarmMessage {
+  const topSpenders = summary.topSpenders.slice(0, TOP_SPENDER_LIMIT);
   const fields = [
     `*Window*\n${window.start.toISOString()} to ${window.end.toISOString()}`,
     `*Credits (ceiling)*\n${formatCount(summary.totalCredits)} (${formatCount(thresholds.credits)})`,
@@ -109,14 +139,15 @@ export function buildYoungAccountSpendMessage(
   const sections = [
     'Accounts under 7 days old spent more credits in the last hour than the ceiling, or more of them ' +
       'spent than the account ceiling. Credit farms spend their free credits fast.',
+    ...notes,
   ];
-  if (summary.topSpenders.length > 0) {
-    const lines = summary.topSpenders.map((spender, index) => formatSpenderLine(spender, index + 1, stage, appUrl));
-    const title = `*Top ${summary.topSpenders.length} by credits*`;
+  if (topSpenders.length > 0) {
+    const lines = topSpenders.map((spender, index) => formatSpenderLine(spender, index + 1, stage, appUrl));
+    const title = `*Top ${topSpenders.length} by credits*`;
     let text = `${title}\n${lines.join('\n')}`;
     while (text.length > SECTION_TEXT_MAX && lines.length > 1) {
       lines.pop();
-      text = `${title}\n${lines.join('\n')}\nand ${summary.topSpenders.length - lines.length} more`;
+      text = `${title}\n${lines.join('\n')}\nand ${topSpenders.length - lines.length} more`;
     }
     sections.push(text);
   }
@@ -127,13 +158,17 @@ export function buildYoungAccountSpendMessage(
 
   return composeAlarmMessage({
     stage,
-    level: 'warn',
-    title: 'Young accounts are spending a lot of credits',
+    level,
+    title: NEW_ACCOUNT_SPEND_TITLES[level],
     mention,
     fields,
     sections,
     buttons,
-    context: [escapeSlackText(stage), 'warning', 'credit ledger, accounts under 7 days old'],
+    context: [
+      escapeSlackText(stage),
+      level === 'page' ? 'page' : 'warning',
+      'credit ledger, accounts under 7 days old',
+    ],
     summary: `${formatCount(summary.totalCredits)} credits across ${formatCount(summary.accountCount)} young accounts in the last hour`,
   });
 }
@@ -210,13 +245,30 @@ export async function handler(event: unknown) {
   }
 }
 
+/** For accounts last reported in USD, the credits they spent in the hour before that report. */
+async function creditsWhenReported(reported: readonly ReportedSpender[]): Promise<EarlierAmount> {
+  const hours = new Map<number, Map<string, number>>();
+  for (const { last } of reported) {
+    if (!last || last.basis === 'credits-hour' || hours.has(last.at.getTime())) continue;
+    const { topSpenders } = await counterLogRepository.findYoungAccountSpend(
+      new Date(last.at.getTime() - HOUR_MS),
+      last.at,
+      Infinity
+    );
+    hours.set(last.at.getTime(), new Map(topSpenders.map(({ userId, creditsSpent }) => [userId, creditsSpent])));
+  }
+  return ({ userId, last }) =>
+    last?.basis === 'credits-hour' ? last.amount : last && hours.get(last.at.getTime())?.get(userId);
+}
+
 async function alertOnYoungAccountSpend(
   start: Date,
   end: Date,
   thresholds: YoungAccountSpendThresholds,
   logger: Logger
 ) {
-  const summary = await counterLogRepository.findYoungAccountSpend(start, end, TOP_SPENDER_LIMIT);
+  // Every spender, not only the ones listed: the event compares and records more than those.
+  const summary = await counterLogRepository.findYoungAccountSpend(start, end, Infinity);
   logger.log('young-account-spend', {
     windowStart: start.toISOString(),
     windowEnd: end.toISOString(),
@@ -225,24 +277,55 @@ async function alertOnYoungAccountSpend(
     thresholds,
   });
 
+  const { totalCredits, accountCount } = summary;
+  const change: SpendSignalChange = { signal: 'credits', at: end, key: `credits:${end.toISOString()}` };
+  const webhookUrl = resolveAlarmWebhookUrl(Resource, 'abuse');
+
   if (!shouldAlertYoungAccountSpend(summary, thresholds)) {
-    return { status: 'ok', totalCredits: summary.totalCredits, accountCount: summary.accountCount };
+    if (await claimCreditResolved(change)) {
+      const context = ['category abuse', 'credit ledger, accounts under 7 days old'];
+      const title = NEW_ACCOUNT_SPEND_TITLES.warn;
+      await deliverSpendPost(change.key, () =>
+        postAlarmToSlack(webhookUrl, resolvedMessage({ stage: Resource.App.stage, title, when: end, context }))
+      );
+    }
+    return { status: 'ok', totalCredits, accountCount };
   }
 
-  const webhookUrl = resolveAlarmWebhookUrl(Resource, 'abuse');
+  const breakdown: SpendBreakdown = {
+    unit: 'credits',
+    basis: 'credits-hour',
+    line: thresholds.credits,
+    spenders: summary.topSpenders.map(({ userId, creditsSpent }) => ({ userId, amount: creditsSpent })),
+    unseen: 0,
+    accountCeiling: thresholds.accounts,
+  };
+  const claim = await claimSpendAlert(change, async () => breakdown, undefined, creditsWhenReported);
+  if (!claim.post) return { status: 'covered', totalCredits, accountCount };
+
   const appUrl = appUrlFromEnv();
   if (!appUrl) {
     // Still post: a spend alert without admin links beats no alert at all.
     logger.error('young-account spend alert has no SERVER_DOMAIN; admin links omitted');
   }
-  const message = buildYoungAccountSpendMessage(
-    summary,
-    thresholds,
-    { start, end },
-    Resource.App.stage,
-    appUrl,
-    await readAlarmMention()
-  );
-  await postAlarmToSlack(webhookUrl, message);
-  return { status: 'alerted', totalCredits: summary.totalCredits, accountCount: summary.accountCount };
+  const isRepeat = claim.grown.length > 0;
+  const notes = isRepeat
+    ? [creditsRepeatSection(claim.grown, summary.topSpenders, appUrl), ...claim.notes]
+    : claim.notes;
+  const post = async () =>
+    postAlarmToSlack(
+      webhookUrl,
+      buildYoungAccountSpendMessage(
+        summary,
+        thresholds,
+        { start, end },
+        Resource.App.stage,
+        appUrl,
+        await readAlarmMention(),
+        notes,
+        isRepeat ? 'page' : 'warn'
+      )
+    );
+  await deliverSpendPost(change.key, post, breakdown);
+  return { status: 'alerted', totalCredits, accountCount };
 }

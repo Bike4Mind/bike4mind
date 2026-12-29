@@ -264,6 +264,8 @@ if (isMonitoredStage) {
     );
   }
 
+  // These two, the 5-minute llmSpendYoungAccounts below and the hourly credit check post as one alert
+  // per spending event, warning first: apps/workers/src/events/newAccountSpendEvent.ts.
   youngAccountSpendAlarms.push(
     new aws.cloudwatch.MetricAlarm('youngAccountSpendRate', {
       name: `${prefix}-young-account-spend-rate`,

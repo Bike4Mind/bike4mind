@@ -258,17 +258,19 @@ describe('PaymentAttemptModel', () => {
       distinctCards: 0,
     });
   });
-  it('finds settled payments of a risk level created at or before the cutoff, newest first, past newer other rows', async () => {
+  it('finds settled payments of a risk level that succeeded at or before the cutoff, newest first, past newer other rows', async () => {
     const cutoff = new Date('2026-11-01T00:00:00Z');
     const at = (offsetMs: number) => new Date(cutoff.getTime() + offsetMs);
-    const row = (paymentIntentId: string, createdAt: Date, overrides: Record<string, unknown> = {}) => ({
+    const row = (paymentIntentId: string, succeededAt: Date, overrides: Record<string, unknown> = {}) => ({
       paymentIntentId,
       userId: 'u1',
       kind: 'credits',
       outcome: 'succeeded',
       riskLevel: 'normal',
       cardFingerprints: ['fp_1'],
-      createdAt,
+      createdAt: succeededAt,
+      updatedAt: at(60_000),
+      succeededAt,
       ...overrides,
     });
     await PaymentAttemptModel.collection.insertMany([
@@ -278,16 +280,56 @@ describe('PaymentAttemptModel', () => {
       row('pi_failed', at(-60_000), { outcome: 'failed' }),
       row('pi_other_user', at(-60_000), { userId: 'u2' }),
       row('pi_too_new', at(60_000)),
+      row('pi_started_early', at(60_000), { createdAt: at(-60 * 60_000) }),
       ...Array.from({ length: 60 }, (_, i) => row(`pi_started_${i}`, at(-30_000), { outcome: 'started' })),
     ]);
 
     const settled = await paymentAttemptRepository.findSettledByUser('u1', {
       riskLevel: 'normal',
-      createdBefore: cutoff,
+      succeededBefore: cutoff,
       limit: 50,
     });
 
     expect(settled.map(attempt => attempt.paymentIntentId)).toEqual(['pi_edge', 'pi_old']);
+  });
+  it('counts a row without a success time from its last write', async () => {
+    const cutoff = new Date('2026-11-01T00:00:00Z');
+    const row = (paymentIntentId: string, updatedAt: Date) => ({
+      paymentIntentId,
+      userId: 'u1',
+      kind: 'credits',
+      outcome: 'succeeded',
+      riskLevel: 'normal',
+      createdAt: new Date(cutoff.getTime() - 60 * 60_000),
+      updatedAt,
+    });
+    await PaymentAttemptModel.collection.insertMany([
+      row('pi_written_before', new Date(cutoff.getTime() - 60_000)),
+      row('pi_written_after', new Date(cutoff.getTime() + 60_000)),
+    ]);
+
+    const settled = await paymentAttemptRepository.findSettledByUser('u1', {
+      riskLevel: 'normal',
+      succeededBefore: cutoff,
+      limit: 50,
+    });
+
+    expect(settled.map(attempt => attempt.paymentIntentId)).toEqual(['pi_written_before']);
+  });
+  it('stamps the first success once, whatever is redelivered', async () => {
+    const stored = async () => (await PaymentAttemptModel.findOne({ paymentIntentId: 'pi_1' }).lean())?.succeededAt;
+    await paymentAttemptRepository.recordStart({ paymentIntentId: 'pi_1', ...start });
+    await paymentAttemptRepository.recordOutcome({ ...outcome('pi_1', 'u1', 'fp_1'), outcome: 'failed' });
+    expect(await stored()).toBeUndefined();
+
+    await paymentAttemptRepository.recordOutcome(outcome('pi_1', 'u1', 'fp_1'));
+    const first = await stored();
+    expect(first).toBeInstanceOf(Date);
+
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await paymentAttemptRepository.recordOutcome(outcome('pi_1', 'u1', 'fp_1'));
+    await paymentAttemptRepository.recordOutcome(outcome('pi_1', 'u1', 'fp_2'));
+    expect(await stored()).toEqual(first);
   });
   it('finds the account that started a payment intent', async () => {
     await paymentAttemptRepository.recordStart({ paymentIntentId: 'pi_1', ...start });

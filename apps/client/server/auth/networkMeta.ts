@@ -6,6 +6,7 @@ import { isDeployedStage } from '@bike4mind/server-utils/utils/config';
 import { getClientIp, getClientNetwork, type ClientIpRequest } from '@bike4mind/server-utils/utils/ip';
 import { CLOUDFRONT_VIEWER_JA4_HEADER } from '@bike4mind/server-utils/utils/trustedClientIpHeaders';
 import { DATACENTER_ASNS } from '@bike4mind/server-utils/auth/datacenterAsns';
+import { isTorExit } from '@bike4mind/server-utils/security/torExit';
 import { requestRiskEvidenceRefresh } from '@bike4mind/server-utils/auth/riskEvidence';
 import { alertSignupNetworkBurst } from './signupNetworkAlerts';
 import { withAccountNotPurging } from './withAccountNotPurging';
@@ -81,7 +82,7 @@ export async function recordSignupNetwork(opts: {
   try {
     await User.updateOne(
       { _id: opts.userId, signupMeta: null },
-      { $set: { signupMeta: { ...meta, capturedAt: new Date() } } }
+      { $set: { signupMeta: { ...meta, capturedAt: new Date(), isTorExit: await isTorExit(meta.ip) } } }
     );
   } catch (err) {
     warnNotRecorded('signup network metadata', err);

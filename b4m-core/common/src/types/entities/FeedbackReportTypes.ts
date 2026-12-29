@@ -25,7 +25,7 @@ export const FeedbackBugReasonSchema = z.enum(FEEDBACK_BUG_REASONS);
 
 /** Ceilings for the client diagnostics buffer. It rides on a permanent row, so every part is capped. */
 export const FEEDBACK_DIAGNOSTICS_LIMITS = {
-  maxEntries: 20,
+  maxEntries: 30,
   method: 10,
   route: 200,
   requestId: 100,
@@ -33,13 +33,39 @@ export const FEEDBACK_DIAGNOSTICS_LIMITS = {
   timestampMs: 8_640_000_000_000_000,
 } as const;
 
-export const FEEDBACK_DIAGNOSTIC_KINDS = ['console_error', 'unhandled_rejection', 'failed_request'] as const;
+export const FEEDBACK_DIAGNOSTIC_KINDS = [
+  'console_error',
+  'unhandled_rejection',
+  'failed_request',
+  /** An error the desktop app showed; carries the request fields too when an API call caused it. */
+  'app_error',
+  /** A labelled fact, not a problem: `message` is `key: value`. */
+  'context',
+] as const;
 export type FeedbackDiagnosticKind = (typeof FEEDBACK_DIAGNOSTIC_KINDS)[number];
+
+const ID_PATH_SEGMENT =
+  /^(?:[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+|(?=.*\d)[A-Za-z0-9_-]{20,})$/i;
+
+/** `/api/sessions/65f...c1/quests?x=1` -> `/api/sessions/:redacted/quests`. Same placeholder as sanitizeFeedbackPagePath. */
+export function toRouteTemplate(url: string): string {
+  let pathname: string;
+  try {
+    pathname = new URL(url, 'http://placeholder.invalid').pathname;
+  } catch {
+    pathname = url.split(/[?#]/, 1)[0] ?? '';
+  }
+  return pathname
+    .split('/')
+    .map(segment => (ID_PATH_SEGMENT.test(segment) ? ':redacted' : segment))
+    .join('/')
+    .slice(0, FEEDBACK_DIAGNOSTICS_LIMITS.route);
+}
 
 /**
  * One captured client problem. Deliberately has no body or query-string fields: a failed request is
  * identified by method, route template, status and request id alone, so nothing a user typed or a
- * server returned can ride along. `message` is only for console errors and rejections.
+ * server returned can ride along. `message` is for every other kind.
  */
 export const FeedbackDiagnosticEntrySchema = z.object({
   kind: z.enum(FEEDBACK_DIAGNOSTIC_KINDS),

@@ -81,3 +81,25 @@ describe.each([
     expect(result.errorCode).toBeUndefined();
   });
 });
+
+describe.each(['search_messages', 'read_message', 'read_thread', 'find_user'] as const)(
+  'executeServerTool: %s',
+  toolName => {
+    const slackRequest = { toolName, input: { query: 'q' }, userId: 'u1' };
+
+    it('dispatches to the host-injected executor of that name', async () => {
+      const executor = vi.fn(async () => 'result text');
+
+      const result = await executeServerTool(slackRequest, adapters, { [toolName]: executor });
+
+      expect(executor).toHaveBeenCalledWith(slackRequest);
+      expect(result).toMatchObject({ success: true, content: 'result text' });
+    });
+
+    it('fails when the deployment wires no executor', async () => {
+      const result = await executeServerTool(slackRequest, adapters);
+
+      expect(result).toMatchObject({ success: false, error: expect.stringContaining('not configured') });
+    });
+  }
+);

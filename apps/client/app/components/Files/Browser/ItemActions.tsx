@@ -57,6 +57,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { ProjectAddToModal } from '../../Project/ProjectAddToModal';
 import { useFileBrowserInstance } from './instanceContext';
 import { useUser } from '@client/app/contexts/UserContext';
+import { useRetryVectorize } from '@client/app/hooks/data/useRetryVectorize';
+import { getVectorRepairState } from '@client/app/utils/vectorRepairState';
 
 const FileBrowserItemActions: FC<{
   file: IFabFileDocument;
@@ -77,6 +79,8 @@ const FileBrowserItemActions: FC<{
   const applyAutoRename = useApplyAutoRenameFabFile();
   const { currentUser } = useUser();
   const isSharedToMe = currentUser != null && file.userId !== currentUser.id;
+  const repairState = getVectorRepairState(file);
+  const retryVectorize = useRetryVectorize(file.id);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
   const [openProjectModal, setOpenProjectModal] = useState(false);
   const [showChunkModal, setShowChunkModal] = useState(false);
@@ -279,16 +283,27 @@ const FileBrowserItemActions: FC<{
             <CreateNewFolderOutlinedIcon />
             Add to project
           </MenuItem>
-          {!isSharedToMe && !file.error && (
+          {!isSharedToMe && !repairState && (!file.error || file.vectorized) && (
             <MenuItem onClick={() => setShowChunkModal(true)} sx={{ py: 1, mb: 0.125 }}>
               <SegmentIcon sx={{ fontSize: '18px' }} />
               Vectorize
             </MenuItem>
           )}
-          {!isSharedToMe && file.error && (
+          {!isSharedToMe && !repairState && file.error && !file.vectorized && (
             <MenuItem onClick={() => setShowChunkModal(true)} sx={{ py: 1, mb: 0.125 }}>
               <SegmentIcon sx={{ fontSize: '18px' }} />
               Retry Vectorize
+            </MenuItem>
+          )}
+          {!isSharedToMe && repairState && (
+            <MenuItem
+              data-testid="file-browser-retry-vectorize-item"
+              disabled={repairState === 'repairing' || retryVectorize.isPending}
+              onClick={() => retryVectorize.mutate(file.id)}
+              sx={{ py: 1, mb: 0.125 }}
+            >
+              <SegmentIcon sx={{ fontSize: '18px' }} />
+              Retry
             </MenuItem>
           )}
           {!isSharedToMe && (

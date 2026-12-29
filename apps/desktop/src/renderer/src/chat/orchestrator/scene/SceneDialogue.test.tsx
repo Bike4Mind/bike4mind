@@ -209,6 +209,23 @@ describe('SceneDialogue', () => {
     expect(query('scene-dialogue-scope')?.textContent).toContain('covers only this exact command');
   });
 
+  it('says a protected file change covers later changes to that file', async () => {
+    decisions.byId = new Map([
+      [
+        'a',
+        [
+          approval('a', 'p1', {
+            name: 'file_edit',
+            approvalWhy: { by: 'floor', reason: 'It changes a skill.' },
+            approvalAlways: 'changes to /p/.claude/skills/s/SKILL.md',
+          }),
+        ],
+      ],
+    ]);
+    await render();
+    expect(query('scene-dialogue-scope')?.textContent).toContain('covers changes to /p/.claude/skills/s/SKILL.md');
+  });
+
   it('hides Allow in this chat for a once-only approval', async () => {
     decisions.byId = new Map([['a', [approval('a', 'p1', { approvalOnceOnly: true })]]]);
     await render();

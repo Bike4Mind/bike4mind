@@ -306,6 +306,7 @@ export class ImageEditService {
         // PromptMetaModelParametersSchema already supports image/video fields
         // (size/width/height/quality/n), so this is a "not populated here" gap, not a schema limit.
         parameters: {},
+        type: 'image',
       },
       session: {
         id: sessionId,

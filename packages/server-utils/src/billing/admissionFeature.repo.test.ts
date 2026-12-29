@@ -39,6 +39,8 @@ const FEATURES: Record<string, string[]> = {
   'b4m-core/services/src/cliCompletions.ts': ['chat'],
   'b4m-core/services/src/llm/ChatCompletionInvoke.ts': ['chat'],
   'b4m-core/services/src/llm/ChatCompletionProcess.ts': ['chat'],
+  // The chat model a web turn moves to when the daily cap refuses its own.
+  'packages/server-utils/src/billing/cheapLane.ts': ['chat'],
   'packages/server-utils/src/billing/meterPlatformCompletion.ts': ['chat', 'chat'],
   // Passes on what its callers name.
   'packages/server-utils/src/billing/modelAdmission.ts': ['opts.feature'],

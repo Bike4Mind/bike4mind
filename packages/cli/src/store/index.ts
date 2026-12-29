@@ -60,6 +60,7 @@ interface PermissionPromptState {
   preview?: string;
   canBeTrusted: boolean;
   sessionScope?: string[] | null;
+  isDenied?: boolean;
   kind?: PermissionPromptKind;
   resolve: (response: { action: PermissionResponse }) => void;
 }

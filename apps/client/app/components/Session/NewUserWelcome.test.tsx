@@ -53,6 +53,9 @@ vi.mock('@client/app/hooks/data/sessions', () => ({
     isError: state.sessionsFailed,
   }),
 }));
+vi.mock('@client/app/hooks/data/signupGrantHold', () => ({
+  useSignupGrantHold: () => ({ hold: null, isChecking: false, isError: false }),
+}));
 vi.mock('@client/app/hooks/data/settings', () => ({
   useGetSettingsValue: (key: string) => {
     if (key === 'enforceCredits') return state.enforceCredits;

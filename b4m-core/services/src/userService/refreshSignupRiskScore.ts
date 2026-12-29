@@ -95,12 +95,14 @@ export async function refreshSignupRiskScore(
       },
       scoring
     );
+    const grantHeld = isSignupGrantHeldForReview(user);
     await db.users.setRiskScore(user.id, {
       score,
       signals,
       computedAt: now,
       // A grant held by the signup grant policy is released by approving it here, whatever this score says.
-      reviewState: needsReview || isSignupGrantHeldForReview(user) ? 'pending' : 'none',
+      reviewState: needsReview || grantHeld ? 'pending' : 'none',
+      ...(grantHeld && !needsReview ? { reviewCause: 'grant_hold' as const } : {}),
     });
   } catch (error) {
     logger.warn('Signup risk score refresh failed', {

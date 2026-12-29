@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   assertBonusTokens: vi.fn(),
   findById: vi.fn(),
   claimForSending: vi.fn(),
+  findSendable: vi.fn(),
   claimForStart: vi.fn(),
   releaseSendingClaim: vi.fn(),
   transitionStatus: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('@bike4mind/database', () => ({
   emailJobRepository: {
     findById: h.findById,
     claimForSending: h.claimForSending,
+    findSendable: h.findSendable,
     claimForStart: h.claimForStart,
     releaseSendingClaim: h.releaseSendingClaim,
     transitionStatus: h.transitionStatus,
@@ -81,6 +83,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.findById.mockResolvedValue(draftJob);
   h.claimForSending.mockResolvedValue({ ...draftJob, overallStatus: 'sending' });
+  h.findSendable.mockResolvedValue(draftJob);
   h.claimForStart.mockResolvedValue({ ...draftJob, status: 'queued', updatedAt: new Date('2026-03-01T00:00:00Z') });
   h.releaseSendingClaim.mockResolvedValue(true);
   h.transitionStatus.mockResolvedValue(true);
@@ -101,18 +104,22 @@ const expectSendingClaimReleased = () => {
 
 describe('a failed enqueue hands the claim back', () => {
   it('send releases its sending claim and rethrows', async () => {
-    await expect(call(sendHandler, { testMode: true })).rejects.toBe(queueDown);
+    await expect(call(sendHandler)).rejects.toBe(queueDown);
     expectSendingClaimReleased();
   });
 
-  it('test-send releases its sending claim and rethrows', async () => {
-    await expect(call(testSendHandler)).rejects.toBe(queueDown);
-    expectSendingClaimReleased();
+  it.each([
+    ['a test-mode send', () => call(sendHandler, { testMode: true })],
+    ['test-send', () => call(testSendHandler)],
+  ])('%s claims nothing, so it rethrows without a release', async (_label, run) => {
+    await expect(run()).rejects.toBe(queueDown);
+    expect(h.claimForSending).not.toHaveBeenCalled();
+    expect(h.releaseSendingClaim).not.toHaveBeenCalled();
   });
 
   it('send still surfaces the enqueue error when the release itself fails', async () => {
     h.releaseSendingClaim.mockRejectedValue(new Error('db down'));
-    await expect(call(sendHandler, { testMode: true })).rejects.toBe(queueDown);
+    await expect(call(sendHandler)).rejects.toBe(queueDown);
   });
 
   it('start returns its QUEUED claim to DRAFT, keyed on the claim write, and rethrows', async () => {
@@ -128,8 +135,7 @@ describe('a failed enqueue hands the claim back', () => {
 
   it('a successful enqueue releases nothing', async () => {
     h.sendToQueue.mockResolvedValue(undefined);
-    await call(sendHandler, { testMode: true });
-    await call(testSendHandler);
+    await call(sendHandler);
     expect(h.releaseSendingClaim).not.toHaveBeenCalled();
   });
 });

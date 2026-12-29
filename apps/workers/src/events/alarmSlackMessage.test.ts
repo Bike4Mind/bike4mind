@@ -495,6 +495,7 @@ describe('ALARM_CATALOG', () => {
         .map(([key, entry]) => [key, entry.detail])
     );
     expect(withDetail).toEqual({
+      NewAccountApiKeys: 'new-account-keys',
       'llm-spend-young-accounts': 'young-account-spend',
       'young-account-spend-rate': 'young-account-spend',
       'young-account-spend-rate-warn': 'young-account-spend',
@@ -1086,6 +1087,7 @@ describe('new-account API key triage', () => {
       { label: 'AI-flagged accounts', url: 'https://app.example.com/admin?tab=users&aiVerdict=abuse' },
       { label: 'Campaign evidence', url: 'https://app.example.com/admin?tab=shadow-detections' },
       { label: 'Accounts with API keys', url: 'https://app.example.com/admin?tab=users&keys=yes' },
+      { label: 'Bulk abuse response', url: 'https://app.example.com/admin?tab=signup-risk-review' },
     ]);
     expect(JSON.stringify(message)).not.toContain('signedUp=hour');
     expect(topBlocks(message)[0].text?.text).toContain('<!subteam^S012345>');

@@ -10,6 +10,8 @@ const { officialPostsMock, purgeMock, purgeBySourceMock, invalidateManyMock, del
   })
 );
 
+const recordListing = vi.hoisted(() => vi.fn());
+vi.mock('./exploreListingLog', () => ({ recordExploreListingChange: recordListing }));
 vi.mock('../../utils/publishThumbnails', () => ({
   deletePublishThumbnails: deleteThumbnailsMock,
 }));
@@ -58,6 +60,26 @@ describe('purgeUserPublishedArtifacts', () => {
     expect(officialPostsMock).toHaveBeenCalledWith({ ownerId: 'u1', publishedAs: 'organization', deletedAt: null });
     expect(invalidatedIds()).toEqual(['official']);
     expect(deleteThumbnailsMock).toHaveBeenCalledWith([], expect.anything());
+  });
+
+  it('logs the listed org pages that left Explore against their new owner', async () => {
+    recordListing.mockClear();
+    purgeMock.mockResolvedValue({
+      artifacts: [],
+      transferred: [
+        { ...purged('listed', 'public'), ownerId: 'u2', wasListedInExplore: true },
+        { ...purged('unlisted', 'public'), ownerId: 'u2', wasListedInExplore: false },
+      ],
+      annotations: 0,
+      reports: 0,
+      viewAudits: 0,
+    });
+
+    await purgeUserPublishedArtifacts('u1', { deletedBy: 'admin1' });
+
+    expect(recordListing.mock.calls).toEqual([
+      [{ publicId: 'listed', change: 'removed', reason: 'owner_changed', userId: 'u2' }],
+    ]);
   });
 
   it('deletes the owner-only thumbnails of the removed bundles, not of replies or transferred org pages', async () => {

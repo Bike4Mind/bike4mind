@@ -35,6 +35,7 @@ import { loopTool } from './loopTool';
 import { memoryDelete, memoryRead, memoryWrite } from './memoryTools';
 import { orchestratorLabelTool } from './orchestratorLabelTool';
 import { PRODUCTION_TOOLS } from './productionTools';
+import { SCENE_TOOLS } from './sceneTools';
 import { setSessionPullRequest } from './pullRequestTool';
 import { requestDirectory } from './requestDirectoryTool';
 import { APP_TOOLS } from './appTools';
@@ -44,6 +45,7 @@ import { MODEL_TOOLS } from './modelTools';
 import { SIMULATOR_TOOLS } from './simulatorTools';
 import { skillTool } from './skillTool';
 import { todoWrite } from './todoTool';
+import { SLACK_TOOLS } from './slackTools';
 import { WEB_TOOLS } from './webTools';
 import { fileEdit, fileWrite } from './writeTools';
 import type { ToolDefinition, ToolSchema } from './types';
@@ -177,8 +179,10 @@ const BY_NAME = new Map(
     setSessionPullRequest,
     ...MCP_TOOLS,
     ...WEB_TOOLS,
+    ...SLACK_TOOLS,
     ...BOB_TOOLS,
     ...PRODUCTION_TOOLS,
+    ...SCENE_TOOLS,
   ].map(tool => [tool.schema.name, tool])
 );
 
@@ -277,6 +281,8 @@ export function toolsForRequest(options: {
    * tools, the work happens on the server and touches no file the user owns.
    */
   web?: boolean;
+  /** The signed-in user's Slack is connected; see SlackConnectionStatus. */
+  slack?: boolean;
   /** Bob is served and available on the signed-in server; see BobContext. */
   bob?: boolean;
   /**
@@ -317,6 +323,8 @@ export function toolsForRequest(options: {
    * agent executor re-adds them. Needs a signed-in session, like the generation tools.
    */
   production?: boolean;
+  /** The directed production has local clips and a linked project folder; see LocalProductionContext.scenes. */
+  scenes?: boolean;
 }): { toolSchema: ToolSchema }[] {
   if (options.studio) return studioTools(options);
   // Shared families first and per-session ones last, so a spawned worker's list is a prefix of
@@ -339,6 +347,7 @@ export function toolsForRequest(options: {
     ...(options.memory ? MEMORY_TOOLS : []),
     ...(options.skills ? SKILL_TOOLS : []),
     ...(options.web ? WEB_TOOLS : []),
+    ...(options.slack ? SLACK_TOOLS : []),
     ...(options.bob ? BOB_TOOLS : []),
     ...(options.mcpServers ? MCP_READ_TOOLS : []),
     ...(options.host ? SHARED_HOST_TOOLS : []),
@@ -357,6 +366,7 @@ export function toolsForRequest(options: {
     ...(options.pullRequest ? [setSessionPullRequest] : []),
     ...(options.mcpServers && options.ask ? MCP_MANAGE_TOOLS : []),
     ...(options.production ? PRODUCTION_TOOLS : []),
+    ...(options.production && options.scenes ? SCENE_TOOLS : []),
   ];
   const schemaOf = (tool: ToolDefinition): ToolSchema =>
     tool === sessionSpawn && options.delegates

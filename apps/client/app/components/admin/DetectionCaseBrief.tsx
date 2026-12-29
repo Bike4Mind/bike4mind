@@ -12,6 +12,7 @@ import {
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
 import type { DetectionCaseAccountRow } from '@client/app/hooks/data/shadowDetections';
 import { DataTable, StatusChip, formatUtc, relativeTime, type AdminReasonDraft, type DataColumn } from './shared';
+import { DetectionCaseUsageSummary, formatCaseCredits } from './DetectionCaseUsage';
 
 /**
  * The deterministic case brief on the Detections page (built server-side by
@@ -79,6 +80,7 @@ export const EXCLUSION_REASON_TEXT: Record<DetectionCaseExclusionReason, string>
   no_own_evidence: 'On the shared device, but no farming marker of its own and its grant is not drained',
   not_on_throwaway_domain: 'Not on the throwaway domain; in this case by another link only',
   throwaway_domain_only: 'On a throwaway domain, but its accounts have nothing else in common',
+  not_in_qualifying_group: 'In this case, but not among the accounts this conclusion rests on',
 };
 
 const PREFILL_REASON_COUNT = 3;
@@ -238,7 +240,7 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
     render: ({ account }) =>
       account ? (
         <Stack data-testid={`detection-case-brief-spent-${account.userId}`}>
-          <Typography level="body-sm">{credits(account.spent30d)}</Typography>
+          <Typography level="body-sm">{formatCaseCredits(account.spent30d)}</Typography>
           {account.grantCredits ? (
             <Typography level="body-xs" sx={muted}>
               of {credits(account.grantCredits)}
@@ -325,6 +327,7 @@ export const DetectionCaseBriefSection: React.FC<{
         <Typography level="title-sm">Case brief</Typography>
         <CaseBriefChip brief={brief} testId="detection-case-brief-conclusion" />
       </Stack>
+      {brief.usage && <DetectionCaseUsageSummary usage={brief.usage} memberCount={brief.members.length} now={now} />}
       <List
         marker="disc"
         size="sm"

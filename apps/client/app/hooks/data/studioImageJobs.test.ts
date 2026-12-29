@@ -1,5 +1,6 @@
 import { AxiosError, AxiosHeaders } from 'axios';
 import { QueryClient } from '@tanstack/react-query';
+import i18n from 'i18next';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: {} }));
@@ -53,6 +54,13 @@ describe('describeStudioImageJobError', () => {
       'Could not start the images. Try again.'
     );
     expect(describeStudioImageJobError(new Error('offline'))).toBe('Could not start the images. Try again.');
+  });
+
+  it('names the daily limit rather than a short wait', () => {
+    vi.spyOn(i18n, 't').mockReturnValueOnce('daily limit text');
+    expect(describeStudioImageJobError(refusal(429, { errorCode: 'daily_free_limit_reached' }))).toBe(
+      'daily limit text'
+    );
   });
 
   it('uses the shared rate-limit text', () => {

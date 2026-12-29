@@ -57,6 +57,7 @@ const candidate = (overrides: Partial<UserSignupLinkCandidate>): UserSignupLinkC
 
 const spend = {
   firstSpendAt: new Date(SIGNUP.getTime() + 12 * MINUTE_MS),
+  lastSpendAt: new Date(SIGNUP.getTime() + 40 * MINUTE_MS),
   totalCredits: 1000,
   byModel: [
     { model: 'claude-opus-4-5', credits: 970, events: 11 },
@@ -256,6 +257,7 @@ describe('spend model ids', () => {
       account: farmAccount(),
       spend: {
         firstSpendAt: spend.firstSpendAt,
+        lastSpendAt: spend.lastSpendAt,
         totalCredits: 100,
         byModel: [{ model: 'bad model id', credits: 100, events: 2 }],
       },

@@ -24,7 +24,7 @@ import {
 } from './productionLayout';
 import type { ProductionRead } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
-import { localAudio, localClip, localStep, localTake, runsHere } from './productionLocal';
+import { aspectsOf, localAudio, localClip, localStep, localTake, runsHere, takesHere } from './productionLocal';
 import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
 
 /**
@@ -536,6 +536,8 @@ interface ShotPlan {
   retake: boolean;
   animate: boolean;
   reanimate: boolean;
+  /** Selected shots with a usable scene the director wrote. */
+  authored: ReadonlySet<string>;
 }
 
 function readChosen(value: unknown): { shotId: string; fileId: string }[] {
@@ -557,9 +559,14 @@ async function planShots(input: Record<string, unknown>, production: ProductionT
   if (unknown.length > 0) throw new ProductionToolError(`no shot with id ${unknown.join(', ')}.`);
   const selected = shotIds ? composition.shots.filter(shot => shotIds.includes(shot.id)) : composition.shots;
   if (selected.length === 0) throw new ProductionToolError('the production has no shots; storyboard it first.');
+  const authored = new Set<string>();
+  for (const shot of production.local?.scenes ? selected : []) {
+    if (await production.local?.scenes?.has(shot, aspectsOf(composition))) authored.add(shot.id);
+  }
   return {
     composition,
     selected,
+    authored,
     chosen: readChosen(input.chosenTakes),
     retake: optionalBoolean(input, 'retake') === true,
     animate: optionalBoolean(input, 'animate') !== false && stepOn(composition, 'clips'),
@@ -584,7 +591,9 @@ const localStillOnly = (shot: StudioShot, plan: ShotPlan, production: Production
 };
 
 function cloudShotWork(plan: ShotPlan, production: ProductionToolContext): { takes: number; clips: number } {
-  const takes = runsHere(production, 'images') ? 0 : plan.selected.filter(shot => needsTakes(shot, plan)).length;
+  const takes = plan.selected.filter(
+    shot => needsTakes(shot, plan) && !takesHere(production, shot.id, plan.authored)
+  ).length;
   // A new pick or a retake drops the shot's clip before the animation pass, so that shot is animated again.
   const willAnimate = (shot: StudioShot) =>
     plan.reanimate || !shot.clipFileId || plan.chosen.some(entry => entry.shotId === shot.id) || needsTakes(shot, plan);
@@ -672,13 +681,14 @@ export const productionGenerateShotTool: ToolDefinition = {
       const deadline = Date.now() + (production.waitMs ?? DEFAULT_WAIT_MS);
       const sessionId = context.sessionId ?? '';
       const memo = callMemo('production_generate_shot', sessionId, compositionId, input);
-      const reports = new Map<string, { pending?: string[]; problem?: string }>();
-      const note = (id: string, patch: { pending?: string; problem?: string }) => {
+      const reports = new Map<string, { pending?: string[]; problem?: string; template?: string }>();
+      const note = (id: string, patch: { pending?: string; problem?: string; template?: string }) => {
         const entry = reports.get(id) ?? {};
         reports.set(id, {
           ...entry,
           ...(patch.pending ? { pending: [...(entry.pending ?? []), patch.pending] } : {}),
           ...(patch.problem ? { problem: patch.problem } : {}),
+          ...(patch.template ? { template: `drawn from a plain template: ${patch.template}` } : {}),
         });
       };
 
@@ -703,13 +713,13 @@ export const productionGenerateShotTool: ToolDefinition = {
           note(shot.id, { problem: 'no prompt; storyboard it first' });
         if (!needsTakes(shot, plan)) continue;
         context.report?.progress(`Making takes for ${shot.id}...`);
-        if (runsHere(production, 'images')) {
+        if (takesHere(production, shot.id, plan.authored)) {
           const local = production;
           await localStep(
             memo.steps,
             `local-take:${shot.id}:${shot.prompt ?? ''}`,
             context.signal,
-            () => localTake(local, plan.composition, shot, context.signal),
+            () => localTake(local, plan.composition, shot, context.signal, template => note(shot.id, { template })),
             message => note(shot.id, { problem: `take failed: ${message}` })
           );
           continue;
@@ -773,7 +783,14 @@ export const productionGenerateShotTool: ToolDefinition = {
               clipStepKey,
               context.signal,
               async () => {
-                fallback = await localClip(local, fresh, shot, context.signal, standIns.has(shot.id));
+                fallback = await localClip(local, fresh, shot, context.signal, standIns.has(shot.id), {
+                  template: template => note(shot.id, { template }),
+                  missing: problem => note(shot.id, { problem }),
+                  ratio: (ratio, position, count) => {
+                    const of = count > 1 ? ` (${position} of ${count})` : '';
+                    context.report?.progress(`Animating ${shot.id} in ${ratio}${of}...`);
+                  },
+                });
               },
               message => note(shot.id, { problem: `clip failed: ${message}` })
             );
@@ -827,7 +844,10 @@ export const productionGenerateShotTool: ToolDefinition = {
         next: stillRunning
           ? 'Some jobs are still running: in this same turn, call production_generate_shot again with the same ' +
             'arguments to wait for them. Do not end the turn or ask the user.'
-          : 'Call production_add_audio, then production_assemble, in this same turn.',
+          : 'Call production_add_audio, then production_assemble, in this same turn.' +
+            (summary.some(shot => shot.template)
+              ? ' Tell the user at the end which shots were drawn from a plain template, and why.'
+              : ''),
       });
     }),
 };

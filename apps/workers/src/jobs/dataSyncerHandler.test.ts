@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
   failRollbackBulkWrite: false,
   markerWrites: [] as unknown[][],
   findFilters: [] as { name: string; filter: unknown }[],
+  insertedDocs: {} as Record<string, unknown[]>,
 }));
 
 vi.mock('mongodb', () => {
@@ -32,7 +33,7 @@ vi.mock('mongodb', () => {
     const docs =
       (isTarget && state.emptyTarget) || (!isTarget && state.emptySources.includes(name))
         ? []
-        : [{ _id: `${name}-doc` }];
+        : [{ _id: `${name}-doc`, temporaryChange: { value: 5 } }];
     // countDocuments and the copy cursor are separate reads: a source can report rows and then
     // yield none (rows deleted in between).
     const cursorEmpty = !isTarget && state.cursorEmptySources.includes(name);
@@ -60,6 +61,7 @@ vi.mock('mongodb', () => {
       insertMany: vi.fn(async (docs: unknown[]) => {
         if (name === state.failInsertInto) throw state.failInsertWith ?? new Error(`insert into ${name} failed`);
         inserted.set(name, (inserted.get(name) ?? 0) + docs.length);
+        state.insertedDocs[name] = docs;
         return { insertedCount: docs.length };
       }),
       deleteMany: vi.fn(async () => {
@@ -130,6 +132,7 @@ beforeEach(() => {
   state.markerWrites = [];
   state.failMarker = false;
   state.findFilters = [];
+  state.insertedDocs = {};
   vi.stubEnv('STAGING_MONGODB_URI', 'mongodb://staging/db');
 });
 
@@ -160,6 +163,15 @@ describe('dataSyncerHandler', () => {
     expect(inserted.get('adminsettings')).toBe(1);
     expect(inserted.get('rapidreplymappings')).toBe(1);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('copies a setting without its temporary change', async () => {
+    process.env.SEED_STAGE_NAME = 'pr123';
+    await invoke();
+    expect(state.insertedDocs.adminsettings).toEqual([{ _id: 'adminsettings-doc' }]);
+    expect(state.insertedDocs.rapidreplymappings).toEqual([
+      { _id: 'rapidreplymappings-doc', temporaryChange: { value: 5 } },
+    ]);
   });
 
   it('treats a tagged preview stage as a preview environment', async () => {

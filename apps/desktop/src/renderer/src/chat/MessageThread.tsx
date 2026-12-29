@@ -43,6 +43,7 @@ import {
   type RewindWarning,
 } from '@shared/threadRewind';
 import { ArtifactList } from './ArtifactCard';
+import { ReportThisButton } from '../feedback/ReportThisButton';
 import { presentReply } from './codeStream';
 import { CopyMessageButton, revealCopyButtonSx } from './CopyMessageButton';
 import { ExportReplyButton } from './ExportReplyButton';
@@ -72,7 +73,7 @@ import { ChangeContextSizeLink } from './localContextLink';
 import { callsIn, roundsOf } from './replyRounds';
 import { skillChipColor, skillSourceLabel } from './skillMenu';
 import { useShowDollarCosts } from './costDisplay';
-import { describeReplyCost, formatCreditsSpent, type TurnProgress } from './statusLine';
+import { COMPACTING_LABEL, describeReplyCost, formatCreditsSpent, type TurnProgress } from './statusLine';
 import { describeReplyStats, FOOTER_STATS, footerSeparator, messageStats, statLabel } from './replyStats';
 import { useReplyStatsPrefs } from './replyStatsPrefs';
 import { railGroupId, ReplyStatsRail, turnGridSx, useRailDrawn } from './ReplyStatsRail';
@@ -921,8 +922,6 @@ function CollapsedTurn({
   );
 }
 
-const COMPACTING_LABEL = 'Compacting conversation - context limit reached';
-
 /**
  * Where the turn line will appear once the reply starts, so the wait before it has a clock too.
  * Reports whether it is in view: the composer offers a way back to it when it is not.
@@ -1583,7 +1582,14 @@ export function MessageThread({
   }, [openFind, findable, hasMessages, openWith, onFindConsumed]);
 
   const sendAlert = sendError && (
-    <Alert size="sm" color="danger" variant="soft" role="alert" data-testid="chat-send-error">
+    <Alert
+      size="sm"
+      color="danger"
+      variant="soft"
+      role="alert"
+      endDecorator={<ReportThisButton message={sendError} source="send" />}
+      data-testid="chat-send-error"
+    >
       {sendError}
     </Alert>
   );

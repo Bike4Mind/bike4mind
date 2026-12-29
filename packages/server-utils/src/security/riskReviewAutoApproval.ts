@@ -1,4 +1,5 @@
 import {
+  isSignupGrantBlocked,
   SignupRiskAutoApprovalSchema,
   type IUserDocument,
   type SignupRiskAutoApproval,
@@ -8,6 +9,8 @@ import {
 import {
   adminAuditLogRepository,
   adminSettingsRepository,
+  creditLotRepository,
+  creditTransactionRepository,
   paymentAttemptRepository,
   shadowDetectionRepository,
   userRepository,
@@ -16,14 +19,16 @@ import {
 import type { Logger } from '@bike4mind/observability';
 import { adminAuditService, userService } from '@bike4mind/services';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
-import { systemAuditActor } from '../utils/adminAudit';
+import { signupProtection } from '../auth/signupProtection';
+import { loadCreditGrantPolicy, systemAuditActor } from '../utils/adminAudit';
 
 /**
  * Approves a pending signup risk review on evidence an abuser cannot cheaply produce, so a
  * legitimate account is not held from AI access until an admin gets to it. Only ever moves pending
  * to approved (which an admin can reopen from the Risk review tab, after which these rules leave the
  * account to admins); never moves anything into pending, and no model verdict is evidence here. Rules and defaults: SignupRiskAutoApprovalSchema.
- * Triggers: the Stripe webhook after a payment succeeds, and an hourly sweep for windows and the
+ * A settled payment also releases the signup tranche the grant policy held for review, before the approval;
+ * the quiet-account rule never does. Triggers: the Stripe webhook after a payment succeeds, and an hourly sweep for windows and the
  * quiet-account rule (apps/workers/src/cron/signupGrantHeldRelease.ts). A refund, dispute or early
  * fraud warning reopens a settled-payment approval (paymentUnlockForfeit.ts).
  */
@@ -49,6 +54,8 @@ export type RiskReviewAutoApprovalTrigger = 'stripe/webhook' | 'cron/signupGrant
 
 export type RiskReviewAutoApprovalOutcome =
   | { outcome: 'approved'; policy: SignupRiskAutoApprovalPolicy }
+  /** The held tranche was paid and there was no pending review to approve. */
+  | { outcome: 'grant_released' }
   | { outcome: 'skipped'; reason: 'not_pending' | 'reopened' | 'blocked' | 'grant_held' | 'no_evidence' };
 
 const RULES_OFF: SignupRiskAutoApproval = SignupRiskAutoApprovalSchema.parse({
@@ -70,6 +77,68 @@ const anyRuleEnabled = (rules: SignupRiskAutoApproval) => rules.settledPayment.e
 const isDisqualified = (user: IUserDocument) =>
   userService.accountBlockReasons(user).length > 0 || !!user.signupGrant?.unlockForfeited || !!user.paymentRiskEventAt;
 
+/** Accounts these rules leave to admins, whatever the evidence. */
+const isLeftToAdmins = (user: IUserDocument) => !!user.riskReviewReopenedAt || isDisqualified(user);
+
+/**
+ * Whether a payment can still release the signup tranche the grant policy holds on this account. The payment
+ * itself is checked only once it settles (hasSettledPayment, and any other hold in releaseHeldGrant), so the
+ * account and admin copy say it may unlock, never that it will.
+ */
+export const heldGrantUnlocksAfterPayment = (user: IUserDocument, rules: SignupRiskAutoApproval): boolean =>
+  rules.settledPayment.enabled &&
+  userService.isSignupGrantHeldForReview(user) &&
+  !isSignupGrantBlocked(user) &&
+  !isLeftToAdmins(user);
+
+/**
+ * Pays the tranche the grant policy held, the counterpart of the admin approve path
+ * (apps/client/server/credits/riskReviewGrantRelease.ts): up to the full tranche, once, outside the daily
+ * budget. Returns false when another hold (signup domain, campaign, intervention) still withholds it.
+ */
+async function releaseHeldGrant(
+  user: IUserDocument,
+  trigger: RiskReviewAutoApprovalTrigger,
+  now: Date
+): Promise<boolean> {
+  const creditGrantPolicy = await loadCreditGrantPolicy();
+  await userService.unlockSignupGrant(user.id, 'settled_payment', {
+    db: {
+      users: userRepository,
+      signupProtection,
+      adminSettings: adminSettingsRepository,
+      creditTransactions: creditTransactionRepository,
+      creditLots: creditLotRepository,
+    },
+    reason: POLICY_REASONS.settled_payment,
+    validators: {
+      // Runs inside the payout transaction, so a refund or a concurrent release landing meanwhile wins.
+      settled_payment: async current =>
+        !isLeftToAdmins(current) &&
+        userService.isSignupGrantHeldForReview(current) && { cumulativeCredits: current.signupGrant.signupCredits },
+    },
+    audit: async ({ credits, creditTransactionId }) => {
+      await adminAuditService.recordAdminAction(
+        {
+          action: 'user.credits.adjusted',
+          actor: systemAuditActor(AUDIT_ACTOR),
+          target: { kind: 'user', id: user.id, displayName: user.email ?? user.username ?? user.id },
+          summary: 'released a signup grant held for risk review',
+          reason: POLICY_REASONS.settled_payment,
+          context: { source: 'worker', route: trigger },
+          details: { credits, source: 'signup_unlock', policy: 'settled_payment' },
+          related: creditTransactionId ? { creditTransactionId } : undefined,
+          occurredAt: now,
+        },
+        { db: { adminAuditLog: adminAuditLogRepository }, creditGrantPolicy }
+      );
+    },
+  });
+  // Read back rather than trusting the paid amount: a concurrent release also ends the hold.
+  const after = await userRepository.findById(user.id);
+  return !!after && !userService.isSignupGrantHeldForReview(after);
+}
+
 async function hasSettledPayment(
   userId: string,
   rule: SignupRiskAutoApproval['settledPayment'],
@@ -80,7 +149,7 @@ async function hasSettledPayment(
   if (blocked.account > 0) return false;
   const attempts = await paymentAttemptRepository.findSettledByUser(userId, {
     riskLevel: RADAR_NORMAL_RISK,
-    createdBefore: new Date(now.getTime() - rule.minPaymentAgeHours * HOUR_MS),
+    succeededBefore: new Date(now.getTime() - rule.minPaymentAgeHours * HOUR_MS),
     limit: PAYMENT_LOOKBACK,
   });
   for (const attempt of attempts) {
@@ -120,7 +189,9 @@ async function findQualifyingPolicy(
 
 /**
  * Approves the user's pending review when a rule's evidence holds, with a strict system-attributed
- * audit entry in the same transaction. Throws on a database or audit failure.
+ * audit entry in the same transaction. A signup tranche held for review is paid first, on settled-payment
+ * evidence only, so a failed approval leaves a pending account with nothing held, which the next run approves.
+ * Throws on a database or audit failure.
  */
 export async function autoApproveRiskReview(
   userId: string,
@@ -131,14 +202,19 @@ export async function autoApproveRiskReview(
   }: { rules: SignupRiskAutoApproval; trigger: RiskReviewAutoApprovalTrigger; now?: Date }
 ): Promise<RiskReviewAutoApprovalOutcome> {
   const user = await userRepository.findById(userId);
-  if (user?.riskScore?.reviewState !== 'pending') return { outcome: 'skipped', reason: 'not_pending' };
+  const reviewState = user?.riskScore?.reviewState;
+  const grantHeld = !!user && userService.isSignupGrantHeldForReview(user);
+  // A held tranche can outlive its review (an approval that predates the hold), so it counts on its own.
+  if (!user || (reviewState !== 'pending' && !grantHeld)) return { outcome: 'skipped', reason: 'not_pending' };
   if (user.riskReviewReopenedAt) return { outcome: 'skipped', reason: 'reopened' };
   if (isDisqualified(user)) return { outcome: 'skipped', reason: 'blocked' };
-  // Approving drops the account from the queue, and only the admin approve path pays a held tranche
-  // (riskReviewGrantRelease.ts), so an account with one stays for an admin.
-  if (userService.isSignupGrantHeldForReview(user)) return { outcome: 'skipped', reason: 'grant_held' };
   const policy = await findQualifyingPolicy(user, rules, now);
+  if (grantHeld && policy !== 'settled_payment') return { outcome: 'skipped', reason: 'grant_held' };
   if (!policy) return { outcome: 'skipped', reason: 'no_evidence' };
+  if (grantHeld) {
+    if (!(await releaseHeldGrant(user, trigger, now))) return { outcome: 'skipped', reason: 'grant_held' };
+    if (reviewState !== 'pending') return { outcome: 'grant_released' };
+  }
 
   const approved = await withTransaction(async () => {
     if (!(await userRepository.autoApproveRiskReview(userId, { policy, decidedAt: now }))) return false;
@@ -162,11 +238,12 @@ export async function autoApproveRiskReview(
   return approved ? { outcome: 'approved', policy } : { outcome: 'skipped', reason: 'not_pending' };
 }
 
-/** The payment-event trigger: a no-op unless the user is pending. Never throws; the sweep retries a miss. */
+/** The payment-event trigger: a no-op unless the user is pending or has a held tranche. Never throws; the sweep retries a miss. */
 export async function autoApproveRiskReviewAfterPayment(userId: string, logger: Logger): Promise<void> {
   try {
     const user = await userRepository.findById(userId);
-    if (user?.riskScore?.reviewState !== 'pending') return;
+    if (!user) return;
+    if (user.riskScore?.reviewState !== 'pending' && !userService.isSignupGrantHeldForReview(user)) return;
     const rules = await loadRiskReviewAutoApprovalRules();
     if (!rules.settledPayment.enabled) return;
     const result = await autoApproveRiskReview(userId, { rules, trigger: 'stripe/webhook' });
@@ -179,23 +256,30 @@ export async function autoApproveRiskReviewAfterPayment(userId: string, logger: 
   }
 }
 
-export type RiskReviewAutoApprovalSweepResult = { scanned: number; approved: number; failed: number };
+export type RiskReviewAutoApprovalSweepResult = {
+  scanned: number;
+  approved: number;
+  /** Held tranches paid on accounts with no pending review; one paid with an approval counts there. */
+  grantsReleased: number;
+  failed: number;
+};
 
 /**
- * Evaluates at most `maxUsers` pending reviews per run, least recently evaluated first, so a run cap
+ * Evaluates at most `maxUsers` pending reviews and held signup grants per run, least recently evaluated first, so a run cap
  * rotates through a queue larger than it. A per-user failure is counted, not thrown.
  */
 export async function sweepRiskReviewAutoApprovals(
   logger: Pick<Logger, 'error'>,
   { maxUsers, pageSize = 100, now = new Date() }: { maxUsers: number; pageSize?: number; now?: Date }
 ): Promise<RiskReviewAutoApprovalSweepResult> {
-  const result: RiskReviewAutoApprovalSweepResult = { scanned: 0, approved: 0, failed: 0 };
+  const result: RiskReviewAutoApprovalSweepResult = { scanned: 0, approved: 0, grantsReleased: 0, failed: 0 };
   const rules = await loadRiskReviewAutoApprovalRules();
   if (!anyRuleEnabled(rules)) return result;
   while (result.scanned < maxUsers) {
     const ids = await userRepository.findPendingRiskReviewIds({
       checkedBefore: now,
       limit: Math.min(pageSize, maxUsers - result.scanned),
+      heldGrants: rules.settledPayment.enabled,
     });
     if (!ids.length) break;
     for (const userId of ids) {
@@ -203,6 +287,7 @@ export async function sweepRiskReviewAutoApprovals(
       try {
         const outcome = await autoApproveRiskReview(userId, { rules, trigger: 'cron/signupGrantHeldRelease', now });
         if (outcome.outcome === 'approved') result.approved++;
+        if (outcome.outcome === 'grant_released') result.grantsReleased++;
       } catch (error) {
         result.failed++;
         logger.error('[RiskReviewAutoApproval] sweep failed for user', {

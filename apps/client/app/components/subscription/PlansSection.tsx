@@ -3,6 +3,7 @@ import { useConfig } from '@client/app/hooks/data/settings';
 import { useSignupGrantCredits } from '@client/app/hooks/useSignupGrantCredits';
 import { useGetSubscriptionPlans } from '@client/app/hooks/data/stripe';
 import { useGetSubscriptions } from '@client/app/hooks/data/subscriptions';
+import { hasFailedWithoutData } from '@client/app/hooks/data/queryState';
 import { useTeamPlanAvailable } from '@client/app/hooks/data/teamPlanSettings';
 import {
   isCancellableSubscriptionStatus,
@@ -21,8 +22,8 @@ import {
   SUBSCRIPTION_PLANS_MAP,
 } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import type { IUserSubscription, SubscriptionPlanDetail } from '@bike4mind/server-utils/lib/userSubscriptions/types';
-import { Box, Button, Skeleton, Stack, Tab, tabClasses, TabList, Tabs, Tooltip, Typography } from '@mui/joy';
-import { useId, useMemo, useState } from 'react';
+import { Alert, Box, Button, Skeleton, Stack, Tab, tabClasses, TabList, Tabs, Tooltip, Typography } from '@mui/joy';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import SubscribeButton from '../Credits/SubscribeButton';
 import ManageSubscriptionButton from './ManageSubscriptionButton';
@@ -65,7 +66,14 @@ export const PlansSectionSkeleton = () => (
 );
 
 /** Plan cards for the Billing modal: Professional for individuals, Team for businesses. */
-export const PlansSection = ({ onSubscriptionChanged }: { onSubscriptionChanged?: () => void }) => {
+export const PlansSection = ({
+  onSubscriptionChanged,
+  onPlansRetrySucceeded,
+}: {
+  onSubscriptionChanged?: () => void;
+  /** Called when a Retry from the failed state loads the plans; the Retry button is gone by then. */
+  onPlansRetrySucceeded?: () => void;
+}) => {
   const { t } = useTranslation();
   const [audience, setAudience] = useState<PlanAudience>(PlanAudience.Personal);
   // The starter-credits line is only true while sign-ups are actually granted something.
@@ -74,8 +82,22 @@ export const PlansSection = ({ onSubscriptionChanged }: { onSubscriptionChanged?
   const seedStageName = config?.seedStageName || process.env.NEXT_PUBLIC_SEED_STAGE_NAME || '';
   const isTestMode = seedStageName !== 'production';
 
-  const subscriptions = useGetSubscriptions({ enabled: true });
-  const plans = useGetSubscriptionPlans();
+  // BillingModal mounts this section once both queries have settled. Mounting on a failed query with no
+  // data would otherwise refetch it, which pends the query, unmounts this section, and repeats.
+  const subscriptions = useGetSubscriptions({ enabled: true, retryOnMount: false });
+  const plans = useGetSubscriptionPlans({ retryOnMount: false });
+  const plansFailed = hasFailedWithoutData(plans);
+  const subscriptionsFailed = hasFailedWithoutData(subscriptions);
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
+  const retryStartedRef = useRef(false);
+  // Runs on the commit after the retry settles, when the button is enabled again (a loading Joy Button is
+  // disabled, which drops its focus) or already replaced by the cards.
+  useEffect(() => {
+    if (!retryStartedRef.current || plans.isFetching) return;
+    retryStartedRef.current = false;
+    if (plans.data === undefined) retryButtonRef.current?.focus();
+    else onPlansRetrySucceeded?.();
+  }, [plans.isFetching, plans.data, onPlansRetrySucceeded]);
   const activePlans = useMemo(() => (plans.data ?? []).filter(plan => plan.active), [plans.data]);
   // Non-terminal, not just active: a past_due subscription is still the user's
   // current plan, and its card has to offer Cancel rather than a second checkout.
@@ -140,7 +162,61 @@ export const PlansSection = ({ onSubscriptionChanged }: { onSubscriptionChanged?
     isStripeManagedRow(pickSubscriptionByPrice(cancellableSubscriptions, plan.priceId))
   );
 
-  if (subscriptions.isPending || plans.isPending) {
+  if (plansFailed) {
+    // Without the plan cards, a Stripe subscriber still needs a way to the portal.
+    const stripeRows = cancellableSubscriptions.filter(isStripeManagedRow);
+    return (
+      <Stack gap={2}>
+        <Alert
+          color="danger"
+          data-testid="billing-plans-error"
+          endDecorator={
+            <Button
+              ref={retryButtonRef}
+              size="sm"
+              variant="soft"
+              color="danger"
+              loading={plans.isFetching}
+              data-testid="billing-plans-retry-btn"
+              onClick={() => {
+                retryStartedRef.current = true;
+                void plans.refetch();
+              }}
+            >
+              {t('billing.retry', 'Retry')}
+            </Button>
+          }
+        >
+          {t('billing.plans_unavailable_detail', 'We could not load the plans.')}
+        </Alert>
+        {stripeRows.length > 0 && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            gap={1.5}
+            data-testid="billing-plans-error-manage-row"
+          >
+            <Typography level="title-sm">
+              {[
+                ...new Set(
+                  stripeRows.map(
+                    sub => SUBSCRIPTION_PLANS_MAP[sub.priceId]?.name ?? t('billing.plan_fallback', 'Subscription')
+                  )
+                ),
+              ].join(', ')}
+            </Typography>
+            <ManageSubscriptionButton
+              isPrimaryAction={stripeRows.some(sub => isDelinquentSubscriptionStatus(sub.status))}
+            />
+          </Stack>
+        )}
+      </Stack>
+    );
+  }
+
+  // A retry of a failed subscriptions read pends that query again; the cards stay as they were meanwhile.
+  if ((subscriptions.isPending && !subscriptionsFailed) || plans.isPending) {
     return <PlansSectionSkeleton />;
   }
 

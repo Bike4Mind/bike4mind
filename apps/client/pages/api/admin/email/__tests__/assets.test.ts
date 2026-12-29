@@ -145,6 +145,16 @@ describe('POST /api/admin/email/assets', () => {
     expect(res.body).toMatchObject({ bytes: PNG.length, sizeWarning: false });
   });
 
+  it('records who uploaded: a person in the console, or Desktop', async () => {
+    await post('image/png', [PNG]);
+    expect(h.create).toHaveBeenLastCalledWith(expect.objectContaining({ actor: 'session' }));
+
+    const req = makeReq('image/png', [PNG]);
+    req.headers['user-agent'] = 'b4m-desktop/1.0.0';
+    await run(req, makeRes());
+    expect(h.create).toHaveBeenLastCalledWith(expect.objectContaining({ actor: 'desktop' }));
+  });
+
   it('accepts a declared type with parameters and returns an absolute URL for a relative CDN base', async () => {
     process.env.NEXT_PUBLIC_CDN_URL = '/api/app-files/serve';
     process.env.APP_URL = 'https://app.example.com';

@@ -124,4 +124,41 @@ describe('runExploreScores', () => {
       mindblown: 0,
     });
   });
+
+  const teamPage = {
+    tier: 'organization',
+    scopeId: 'org1',
+    visibility: 'organization',
+    listedInExplore: false,
+    listedForTeam: true,
+  };
+  const react = (publicId: string, userId: string, type: string) =>
+    PublishedArtifactReaction.collection.insertOne({ publicId, userId, type, createdAt: NOW });
+
+  it('corrects only the reaction totals of pages listed for a team', async () => {
+    const page = await make({ ...teamPage, reactionCounts: { hot: 9, useful: 9, beautiful: 9, mindblown: 9 } });
+    const updatedAt = (await PublishedArtifact.findById(page._id).lean())!.updatedAt;
+    await react(page.publicId, 'u1', 'hot');
+
+    expect(await runExploreScores({ now: NOW })).toEqual({ updated: 1 });
+
+    const stored = (await PublishedArtifact.findById(page._id).lean())!;
+    expect(stored.reactionCounts).toEqual({ hot: 1, useful: 0, beautiful: 0, mindblown: 0 });
+    expect(stored.exploreStats).toBeUndefined();
+    expect(stored.updatedAt).toEqual(updatedAt);
+  });
+
+  it('skips team pages that are not listed, and honors the page filter', async () => {
+    const unlisted = await make({ ...teamPage, listedForTeam: false });
+    const other = await make(teamPage);
+    const wanted = await make(teamPage);
+
+    expect(await runExploreScores({ now: NOW, publicIds: [wanted.publicId, unlisted.publicId] })).toEqual({
+      updated: 1,
+    });
+    const countsOf = async (publicId: string) => (await PublishedArtifact.findOne({ publicId }).lean())!.reactionCounts;
+    expect(await countsOf(wanted.publicId)).toBeDefined();
+    expect(await countsOf(unlisted.publicId)).toBeUndefined();
+    expect(await countsOf(other.publicId)).toBeUndefined();
+  });
 });

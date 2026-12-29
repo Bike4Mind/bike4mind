@@ -9,6 +9,7 @@ import {
   OWNER_ONLY_PROMPT_META_PROJECTION_PATHS,
   SERVER_OWNED_SESSION_FIELDS,
   SERVER_OWNED_SESSION_ORIGIN_FIELDS,
+  TEMPORARY_SETTING_FIELD,
   USER_SECRET_FIELDS,
   USER_SECRET_SUBFIELD_PATHS,
   USER_SUBFIELD_REDACTED_FIELDS,
@@ -61,6 +62,10 @@ import {
  * only their secret sub-paths, because the client reads their status from live pushes (the Atlassian
  * reconnect toast). The dotted `signupGrant.blocked` withholds an admin's grant block without hiding the
  * rest of signupGrant, which the credits UI reads.
+ *
+ * adminsettings: every signed-in user may subscribe to a few settings (server-utils auth/ability.ts), and a
+ * row can carry the temporary-change marker, which names the admin who set it. Only a subscriber who can
+ * manage settings receives it, matching GET /api/settings/fetch.
  */
 /** Quest fields no session viewer should see, the owner included; see the quests note above. */
 const QUEST_SERVER_ONLY_FIELDS = CHAT_MESSAGE_WITHHELD_FIELDS;
@@ -82,12 +87,15 @@ export type FieldLimitOptions = {
   sessionCollectionName: string;
   organizationCollectionName: string;
   inviteCollectionName: string;
+  adminSettingsCollectionName: string;
   /** The subscribed session belongs to the caller (see the quests note above). */
   isQuestOwner?: boolean;
   /** Caller is a platform admin. */
   isPlatformAdmin?: boolean;
   /** The query is pinned to a verified org owned or managed by the caller. */
   isPrivilegedOrgSubscriber?: boolean;
+  /** Caller holds the settings:manage admin permission. */
+  canManageSettings?: boolean;
 };
 
 export function resolveFieldLimits(
@@ -97,9 +105,11 @@ export function resolveFieldLimits(
     sessionCollectionName,
     organizationCollectionName,
     inviteCollectionName,
+    adminSettingsCollectionName,
     isQuestOwner = false,
     isPlatformAdmin = false,
     isPrivilegedOrgSubscriber = false,
+    canManageSettings = false,
   }: FieldLimitOptions
 ): Record<string, boolean> | undefined {
   if (collectionName === 'users') {
@@ -140,6 +150,9 @@ export function resolveFieldLimits(
   if (collectionName === inviteCollectionName) {
     const excluded = [...INVITE_SECRET_FIELDS, ...(isPlatformAdmin ? [] : INVITE_ADMIN_ONLY_FIELDS)];
     return Object.fromEntries(excluded.map(field => [field, false]));
+  }
+  if (collectionName === adminSettingsCollectionName && !canManageSettings) {
+    return { [TEMPORARY_SETTING_FIELD]: false };
   }
   return undefined;
 }

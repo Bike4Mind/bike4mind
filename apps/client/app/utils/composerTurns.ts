@@ -6,6 +6,7 @@ import type {
   ISessionDocument,
   LLMApiRequestBody,
   SessionTurnComposerOptions,
+  SessionTurnModelSwitch,
   SessionTurnRequest,
 } from '@bike4mind/common';
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -39,7 +40,7 @@ export function buildComposerTurnBody(payload: LLMApiRequestBody, sessionId: str
     model,
     ...(organizationId !== undefined ? { organization_id: organizationId } : {}),
     ...(clientSubmittedAt !== undefined ? { client_submitted_at: clientSubmittedAt } : {}),
-    composer: { ...composerFields, params: llmParams } as SessionTurnComposerOptions,
+    composer: { ...composerFields, params: llmParams, allowModelSwitch: true } as SessionTurnComposerOptions,
   };
 }
 
@@ -54,7 +55,7 @@ const toAxiosError = (message: string, code: string, status?: number, data?: unk
   );
 };
 
-type TurnStarted = { questId: string; sessionId: string };
+type TurnStarted = { questId: string; sessionId: string; modelSwitch?: SessionTurnModelSwitch };
 
 /**
  * POSTs the turn and reads the SSE only up to its `turn` event, then closes the stream: the turn keeps
@@ -121,14 +122,20 @@ async function postTurn(body: ComposerTurnBody, timeoutMs: number): Promise<Turn
           if (!dataLine) continue;
           const text = dataLine.slice(5).trim();
           if (text === '[DONE]') continue;
-          let event: { type?: string; quest_id?: string; session_id?: string; error?: unknown };
+          let event: {
+            type?: string;
+            quest_id?: string;
+            session_id?: string;
+            model_switch?: SessionTurnModelSwitch;
+            error?: unknown;
+          };
           try {
             event = JSON.parse(text);
           } catch {
             continue;
           }
           if (event.type === 'turn' && event.quest_id && event.session_id) {
-            return { questId: event.quest_id, sessionId: event.session_id };
+            return { questId: event.quest_id, sessionId: event.session_id, modelSwitch: event.model_switch };
           }
           if (event.type === 'error') {
             throw toAxiosError('The turn failed before it started', AxiosError.ERR_BAD_RESPONSE, 500, event);
@@ -155,6 +162,8 @@ export type ComposerTurnResult = {
   session: ISessionDocument;
   quest: IChatHistoryItemDocument;
   streamingStarted: true;
+  /** Set when the daily free limit moved this turn to a cheap-lane model. */
+  modelSwitch?: SessionTurnModelSwitch;
 };
 
 /**
@@ -217,5 +226,10 @@ export async function sendComposerTurn(
   const { data: quest } = await api
     .get<IChatHistoryItemDocument>(`/api/quests/${started.questId}`, { timeout: remainingMs() })
     .catch(() => ({ data: stub }));
-  return { session, quest, streamingStarted: true };
+  return {
+    session,
+    quest,
+    streamingStarted: true,
+    ...(started.modelSwitch ? { modelSwitch: started.modelSwitch } : {}),
+  };
 }

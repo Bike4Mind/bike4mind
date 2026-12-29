@@ -3,6 +3,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import type {
   ArtifactType,
   CommentPolicy,
+  ExploreAudience,
   PublishResult,
   PublishedAs,
   PublishScopeTier,
@@ -36,6 +37,10 @@ export interface ManagedArtifact {
   discoverable?: boolean;
   /** Owner opt-in to the in-app Explore gallery; the server keeps it only while the page is public and ungated. */
   listedInExplore?: boolean;
+  /** Shown to the page's team in Explore; the server keeps it only on a page published to a team. */
+  listedForTeam?: boolean;
+  /** Who the listing is shown to; absent means signed-in people only. */
+  exploreAudience?: ExploreAudience;
   /** Present on the owner's own rows and for admins; other owners' rows omit it. */
   ownerId?: string;
   /** Set on an official post, which belongs to the organization in `scopeId`. */
@@ -411,10 +416,26 @@ export async function updatePublishedDiscoverable(publicId: string, discoverable
 /**
  * Show a published item in, or remove it from, the Explore gallery. Only the signed-in owner can turn
  * it on (the card shows their name and avatar); anyone who can manage it can turn it off. The server
- * refuses to keep it on a page that is not public and ungated.
+ * refuses to keep it on a page that is not public and ungated. Without `audience` a new listing is for
+ * signed-in people only.
  */
-export async function updatePublishedListedInExplore(publicId: string, listedInExplore: boolean): Promise<void> {
-  await api.patch(`/api/publish/artifacts/${publicId}`, { listedInExplore });
+export async function updatePublishedListedInExplore(
+  publicId: string,
+  listedInExplore: boolean,
+  audience?: ExploreAudience
+): Promise<void> {
+  await api.patch(`/api/publish/artifacts/${publicId}`, {
+    listedInExplore,
+    ...(audience && { exploreAudience: audience }),
+  });
+}
+
+/**
+ * Show a page published to a team in that team's Explore tab, or take it out. The server turns it on for a
+ * new Team page; only the signed-in owner can turn it back on, and anyone who can manage it can turn it off.
+ */
+export async function updatePublishedListedForTeam(publicId: string, listedForTeam: boolean): Promise<void> {
+  await api.patch(`/api/publish/artifacts/${publicId}`, { listedForTeam });
 }
 
 /**
@@ -464,12 +485,17 @@ export type PublishAccessGateRead = { kind: 'passphrase' } | { kind: 'domain'; a
 
 /** Everything the per-artifact manage panel needs to seed its editors (owner/admin). */
 export interface PublishedManageState {
+  /** Null when the record did not say, as is `scopeId` (the team's id on an organization-tier page). */
+  tier: PublishScopeTier | null;
+  scopeId: string | null;
   visibility: PublishVisibility;
   accessGate: PublishAccessGateRead;
   embedOrigins: string[];
   commentPolicy: CommentPolicy;
   discoverable: boolean;
   listedInExplore: boolean;
+  listedForTeam: boolean;
+  exploreAudience: ExploreAudience;
   /** Who owns the page: only they can turn the Explore listing on. Null when the record did not say. */
   ownerId: string | null;
   agentUpdatePermission: { visibility: string } | null;
@@ -479,6 +505,8 @@ export async function getPublishedManageState(publicId: string): Promise<Publish
   const { data } = await api.get<{ artifact?: Partial<PublishedManageState> }>(`/api/publish/artifacts/${publicId}`);
   const a = data.artifact ?? {};
   return {
+    tier: a.tier ?? null,
+    scopeId: a.scopeId ?? null,
     visibility: a.visibility ?? 'private',
     accessGate: a.accessGate ?? null,
     embedOrigins: a.embedOrigins ?? [],
@@ -487,6 +515,8 @@ export async function getPublishedManageState(publicId: string): Promise<Publish
     // artifact is not search-discoverable until its owner says so.
     discoverable: a.discoverable ?? false,
     listedInExplore: a.listedInExplore ?? false,
+    listedForTeam: a.listedForTeam ?? false,
+    exploreAudience: a.exploreAudience ?? 'members',
     ownerId: a.ownerId ?? null,
     agentUpdatePermission: a.agentUpdatePermission ?? null,
   };

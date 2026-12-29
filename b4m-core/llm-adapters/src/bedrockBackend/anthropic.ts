@@ -41,12 +41,19 @@ import {
   continuesToolTurnWithoutThinking,
   effortForComplexity,
   isAdaptiveThinkingByDefault,
+  requestsThinking,
   planReasoningEffort,
   resolveAnthropicEffort,
   thinkingTurnedOff,
 } from '../thinkingParams';
 import { toAnthropicContent } from '../anthropicContent';
 import { ensureToolPairingIntegrity } from '../toolPairingUtils';
+import {
+  CLAUDE_THINKING_TEXT_PACE,
+  streamsThinkingCount,
+  THINKING_COUNT_BETA,
+  type ThinkingPace,
+} from '../thinkingMeter';
 import { TOOL_CHANGES_BETA } from '../toolChanges';
 import { SafetyRefusalError } from '../llmRefusalErrors';
 import { appendIdentityReminder, buildIdentityReminder, shouldOmitIdentityReminder } from '../identityReminder';
@@ -293,6 +300,10 @@ const TEMPERATURE_ONLY_MODELS = [
 const FABLE_DISABLED_REASON = 'Requires the aws_review data-retention mode on the Bedrock account';
 
 export default class AnthropicBedrockBackend extends BaseBedrockBackend {
+  protected override thinkingPace(model: string): ThinkingPace | undefined {
+    return streamsThinkingCount(model) ? undefined : CLAUDE_THINKING_TEXT_PACE;
+  }
+
   /** Reports done only on message_stop (anthropic.ts translateStreamChunk), so a missing terminal event means a truncated stream. */
   protected override get signalsStreamTermination(): boolean {
     return true;
@@ -1044,6 +1055,15 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         isAdaptiveThinkingByDefault(model, currentModelInfo)
     );
 
+    if (
+      options._internal?.thinkingMeter &&
+      options.stream === true &&
+      streamsThinkingCount(model) &&
+      requestsThinking(model, currentModelInfo, body.thinking)
+    ) {
+      body.anthropic_beta = [...(Array.isArray(body.anthropic_beta) ? body.anthropic_beta : []), THINKING_COUNT_BETA];
+    }
+
     // Log the complete payload for debugging
     Logger.debug('[AnthropicBedrockBackend] Request payload', {
       modelId,
@@ -1280,6 +1300,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
     chunk: unknown,
     options?: Partial<ICompletionOptions>
   ): { done: boolean; chunk?: ICompletionResponseChunk } {
+    const thinkingMeter = options?._internal?.thinkingMeter;
     let done = false;
     let refused = false;
     let choice: IChoice;
@@ -1321,6 +1342,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         const contentBlock: unknown = chunk.content_block;
 
         if (isToolUseContentBlock(contentBlock)) {
+          thinkingMeter?.answerStarted();
           choice.tool = {
             name: contentBlock.name,
             id: contentBlock.id,
@@ -1363,6 +1385,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         const delta = chunk.delta;
 
         if (isTextDelta(delta)) {
+          thinkingMeter?.answerStarted();
           choice.chunkText = delta.text;
           choice.toolArguments = false;
           const block = this.assistantContent[chunk.index];
@@ -1373,6 +1396,8 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
         } else if (isInputJsonDelta(delta)) {
           choice.chunkText = delta.partial_json;
         } else if (isThinkingDelta(delta)) {
+          thinkingMeter?.thinkingText(delta.thinking.length);
+          if ('estimated_tokens' in delta) thinkingMeter?.thinkingCounted(delta.estimated_tokens);
           // Escaped for the transcript; the replay copy in assistantContent stays
           // raw since it is resent to the API verbatim in tool-use loops.
           const escaped = this.reasoningEscaper.push(delta.thinking);
@@ -1421,6 +1446,7 @@ export default class AnthropicBedrockBackend extends BaseBedrockBackend {
           providerBlocks.push({ providerBlock: anthropicBlock(serverBlock), textOffset: 0 });
         }
       } else if (isMessageDelta(chunk)) {
+        thinkingMeter?.callFinished();
         refused = chunk.delta?.stop_reason === 'refusal' && this.fallsBackOnRefusal(model, options);
         // Anthropic's native vocabulary is the canonical one, so it passes through unchanged. base.ts
         // forwards it to CompletionInfo.stopReason; without it a max_tokens cut-off is silent. pause_turn

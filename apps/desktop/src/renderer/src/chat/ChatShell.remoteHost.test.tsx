@@ -130,6 +130,8 @@ beforeEach(() => {
       getQueuedMessages: async () => [],
       getSessionStatuses: async () => [],
       listModels: async () => ({ models: [] }),
+      getLocalContext: async () => ({ mode: 'auto' }),
+      getLocalContextFit: async () => ({}),
     }),
     sidebar: recordingBridge('sidebar', { getSections: async () => EMPTY_SIDEBAR_SECTIONS }),
   };
@@ -254,6 +256,23 @@ describe('a session on another host in the shell', () => {
     expect(find('chat-session-title')?.textContent).toBe(LOCAL.title);
     await openPanesMenu();
     expect(IPC_CONTROLS.filter(testId => find(testId) === null)).toEqual([]);
+  });
+
+  it("keeps Desktop's context preference out of a remote Ollama chat with session settings", async () => {
+    serveRemote({
+      capabilities: ['sessionSettings'],
+      answer: method =>
+        method === 'session/get'
+          ? { session: { ...sessionOf(REMOTE), model: 'local:ollama:qwen3:8b' }, cursor: { epoch: 'test', seq: 0 } }
+          : undefined,
+    });
+    await renderShell();
+    await open(REMOTE.title);
+    expect(find('chat-session-title')?.textContent).toBe(REMOTE.title);
+    await act(async () => find('composer-tune-btn')?.click());
+    expect(find('composer-tune-btn')?.getAttribute('aria-expanded')).toBe('true');
+    expect(find('local-context-picker-btn')).toBeNull();
+    expect(ipcCalls.filter(call => ['getLocalContext', 'getLocalContextFit'].includes(call.method))).toEqual([]);
   });
 
   it('renders no control that calls Desktop IPC, and never sends the session id over it', async () => {
@@ -384,7 +403,8 @@ describe('a session whose host is not connected', () => {
 
     await open(REMOTE.title);
 
-    expect(find('chat-open-error')?.textContent).toBe('Could not open this conversation. session/get failed');
+    expect(find('chat-open-error')?.textContent).toContain('Could not open this conversation. session/get failed');
+    expect(find('chat-open-error')?.querySelector('[data-testid="report-this-btn"]')).not.toBeNull();
     expect(banners()).toHaveLength(0);
     expect(find('chat-thread-host-offline')).toBeNull();
     expect(composer().placeholder).toBe('This conversation could not be opened');

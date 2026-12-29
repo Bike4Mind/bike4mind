@@ -70,6 +70,7 @@ export default defineConfig({
     'src/fileContentToken.ts',
     'src/signedUrlExpiry.ts',
     'src/ws/ClientMessageSender.ts',
+    'src/ws/deliveryFailure.ts',
     'src/user.ts',
     'src/file.ts',
     'src/cachedSignedUrl.ts',

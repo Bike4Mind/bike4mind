@@ -138,6 +138,7 @@ The three handlers declared in `infra/queues.ts` whose source is generated outsi
 | `apps/workers/src/cron/signupBaselineReport.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/signupDomainHoldTriage.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/signupGrantHeldRelease.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
+| `apps/workers/src/cron/torExitRefresh.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/signupIpRetention.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/personaExpirySweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/signupRiskSweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `riskEvidenceQueue` | Yes | Connects to MongoDB. |
@@ -150,6 +151,7 @@ The three handlers declared in `infra/queues.ts` whose source is generated outsi
 | `apps/workers/src/cron/storageReconciliation.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/subscriptionReconciliation.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/telemetryCleanup.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
+| `apps/workers/src/cron/temporarySettingsSweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `appFilesBucket` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/usagePatternSignals.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/userActivityReport.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/briefScheduleReconcile.handler` | `infra/cron.ts` | MongoDB, EventBridge; linked: `allSecrets`, `eventBus` | Yes | Connects to MongoDB. |

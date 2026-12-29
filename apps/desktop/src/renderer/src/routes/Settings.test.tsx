@@ -26,14 +26,29 @@ vi.mock('../auth/RailAccount', () => {
   return { SignedInRailAccount: Account, LocalRailAccount: Account };
 });
 vi.mock('../chat/SettingsPanel', () => ({
-  SettingsScreen: ({ onClose }: { onClose: () => void }) => {
+  SettingsScreen: ({
+    onClose,
+    showAboutLink,
+    search,
+  }: {
+    onClose: () => void;
+    showAboutLink: boolean;
+    search: [string, (query: string) => void];
+  }) => {
+    const [query, setQuery] = search;
     useEffect(() => {
       settingsMounts.count += 1;
     }, []);
     return (
-      <button type="button" onClick={onClose} data-testid="settings-close-btn">
-        Back
-      </button>
+      <>
+        <button type="button" onClick={onClose} data-testid="settings-close-btn">
+          Back
+        </button>
+        {showAboutLink && <span data-testid="settings-about-link" />}
+        <button type="button" onClick={() => setQuery('sound')} data-testid="settings-search-probe">
+          {query}
+        </button>
+      </>
     );
   },
 }));
@@ -81,11 +96,11 @@ afterEach(() => {
   setLocalChatActive(false);
 });
 
-function render(): void {
+function render(section: 'general' | 'about' = 'general'): void {
   act(() =>
     root?.render(
       <CssVarsProvider>
-        <Settings section="general" />
+        <Settings section={section} />
       </CssVarsProvider>
     )
   );
@@ -107,7 +122,22 @@ describe('the Settings route', () => {
     expect(byTestId('place-rail')).not.toBeNull();
     expect(byTestId('rail-account-probe')).not.toBeNull();
     expect(byTestId('settings-close-btn')).not.toBeNull();
+    expect(byTestId('settings-about-link')).toBeNull();
     expect(document.querySelector('[data-testid="place-rail"] [aria-current]')).toBeNull();
+  });
+
+  it('clears a search when reopening About from the sidebar', async () => {
+    mount();
+    render('about');
+    const search = byTestId('settings-search-probe');
+    act(() => search?.click());
+    expect(search?.textContent).toBe('sound');
+
+    await act(async () => accountContext.current?.onOpenUpdates?.());
+
+    expect(search?.textContent).toBe('');
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'about' }, replace: true });
+    expect(settingsMounts.count).toBe(1);
   });
 
   it('leaves Settings for the place a rail icon names', () => {
@@ -169,5 +199,6 @@ describe('the Settings route', () => {
 
     expect(byTestId('place-rail')).toBeNull();
     expect(byTestId('settings-close-btn')).not.toBeNull();
+    expect(byTestId('settings-about-link')).not.toBeNull();
   });
 });

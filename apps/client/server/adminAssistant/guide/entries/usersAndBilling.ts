@@ -523,6 +523,22 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
     ],
   },
   {
+    id: 'campaign-bonuses',
+    title: 'Campaign bonuses and promotions',
+    summary:
+      'A bonus pays credits once to each recipient of an email campaign who finishes an action, such as a voice call, inside its window. Bonuses are created in the campaign; the Promotions list on the Gears page shows them all.',
+    views: ['admin.email_marketing', 'admin.gears'],
+    settings: [],
+    howTo: [
+      'In Email marketing, open the campaign, expand "Reward" and click "+ Add bonus". Set the action, "Bonus per person", an optional "Limit to the first N people", and the Starts and Ends times, then save.',
+      'Optionally set "Most one person can earn from this campaign". The max spend shown is worked out from the bonuses, not a cap you set.',
+      'A saved bonus is a draft until you click "Activate" and type its max spend to confirm. Credits paid cannot be taken back.',
+      'To see every bonus with its claims, paid credits, max spend and status, open Gears and scroll to "Promotions" under the gears table. A row opens its campaign.',
+      'Use the row menu in Promotions to pause, resume or end a bonus. Ending is final; claims already paid stay paid. Activating, pausing and ending need the email send permission.',
+    ],
+    keywords: ['campaign bonus', 'promotions', 'gear promotion', 'email bonus', 'bonus claims', 'max spend'],
+  },
+  {
     id: 'email-verification',
     title: 'Email verification',
     summary:

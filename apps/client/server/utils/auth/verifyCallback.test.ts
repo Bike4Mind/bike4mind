@@ -167,6 +167,10 @@ vi.mock('@bike4mind/server-utils/auth/signupNetworkLimits', () => ({
 vi.mock('@bike4mind/server-utils/auth/signupGrantRisk', () => ({
   createSignupGrantRiskCollector: (...args: unknown[]) => mockCreateSignupRiskCollector(...args),
 }));
+const mockIsTorExit = vi.fn();
+vi.mock('@bike4mind/server-utils/security/torExit', () => ({
+  isTorExit: (...args: unknown[]) => mockIsTorExit(...args),
+}));
 
 import { authSessionRepository, realtimeConnectionRepository } from '@bike4mind/database';
 import { authenticateSelfServeProfile, selfServeVerifyCallback, verifyCallback } from './verifyCallback';
@@ -1747,6 +1751,17 @@ describe('selfServeVerifyCallback - signup network limits', () => {
       expect.anything(),
       expect.objectContaining({ collectRiskSignals: { collectorFor: expect.objectContaining({ asn: 64500 }) } })
     );
+  });
+
+  it.each([true, false, null])('stores the exit-list answer for the signup address (%s)', async listed => {
+    mockFindOne.mockResolvedValue(null);
+    mockCreate.mockImplementation(async (doc: Record<string, unknown>) => ({ ...doc, _id: 'new-id', id: 'new-id' }));
+    mockIsTorExit.mockResolvedValue(listed);
+
+    await runSelfServe(AuthStrategy.Google);
+
+    expect(mockIsTorExit).toHaveBeenCalledWith('203.0.113.9');
+    expect(mockCreate.mock.calls[0][0].signupMeta).toMatchObject({ isTorExit: listed });
   });
 
   it('does not gate the request-less verifyCallback (SAML wrapper)', async () => {

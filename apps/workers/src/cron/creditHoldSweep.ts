@@ -1,11 +1,12 @@
 /**
  * Refunds request credit holds that were never settled or refunded: the process serving the request died
  * between reserve and settle (Lambda timeout, OOM, crash), so the reserved credits would stay locked forever.
- * Request and platform-key completion billing record these holds with a one-hour expiry. A request
+ * Chat turns, requests and platform-key completions record these holds with a one-hour expiry. A request
  * still running after its deadline can also be refunded; completed settlement receipts are excluded.
  *
  * Each hold is claimed (its pending row deleted) in the same transaction as its refund. Settlement marks
- * the same pending row atomically with its billing writes, so only one terminal outcome can commit.
+ * the same pending row atomically with its billing writes (a chat turn's: its balance move only), so only
+ * one terminal outcome can commit.
  * A refund that fails rolls the claim back for the next run to retry.
  *
  * Schedule: rate(15 minutes) (infra/cron.ts creditHoldSweep).

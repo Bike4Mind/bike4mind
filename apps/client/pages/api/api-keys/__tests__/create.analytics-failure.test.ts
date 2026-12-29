@@ -38,7 +38,10 @@ vi.mock('@bike4mind/db-core', async importOriginal => ({
   withTransaction: async (callback: (session: object) => Promise<unknown>) => callback({}),
 }));
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
-  User: { updateOne: vi.fn().mockResolvedValue({ matchedCount: 1 }) },
+  User: { exists: (filter: { _id: string }) => ({ session: async () => ({ _id: filter._id }) }) },
+}));
+vi.mock('@bike4mind/database/models/auth/ActivityCounterFenceModel', () => ({
+  activityCounterFence: { advance: vi.fn() },
 }));
 
 vi.mock('@bike4mind/database', () => ({

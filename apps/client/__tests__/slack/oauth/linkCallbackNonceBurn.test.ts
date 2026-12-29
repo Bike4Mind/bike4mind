@@ -26,6 +26,8 @@ vi.mock('@bike4mind/slack', () => ({
   getOAuthWorkspaceWithCredentials: vi.fn(),
   buildUserLinkRedirectUri: vi.fn(),
   getSystemSlackAppCredentials: vi.fn(),
+  isDesktopUserLinkState: () => false,
+  verifyDesktopUserLinkStateToken: () => null,
   verifyUserLinkStateToken: () => {
     throw new Error('state verifier blew up');
   },

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   buildAndSortMessages,
+  calculateTotalTokenLength,
   fetchAndProcessPreviousMessages,
   processUrlsFromPrompt,
   processFabFilesServer,
@@ -143,6 +144,8 @@ type TurnInput = {
   message?: string;
   orgAllowedTools?: string[];
   contributedToolNames?: ReadonlySet<string>;
+  cheapLane?: ConstructorParameters<typeof ChatCompletionProcess>[0]['cheapLane'];
+  tokenizerUnavailable?: boolean;
 };
 
 type TurnResult = {
@@ -163,6 +166,7 @@ const logger = {
 
 describe('ChatCompletionProcess admin assistant gate', () => {
   beforeEach(() => {
+    vi.mocked(calculateTotalTokenLength).mockReset();
     mockedGetAvailableModels.mockReset().mockResolvedValue([
       {
         id: ChatModels.GPT4,
@@ -247,6 +251,11 @@ describe('ChatCompletionProcess admin assistant gate', () => {
       projects: { findById: vi.fn() },
       spendFreezes: { findActiveForSubject: vi.fn().mockResolvedValue(null) },
     };
+    if (input.tokenizerUnavailable) {
+      vi.mocked(calculateTotalTokenLength)
+        .mockImplementation(async (_messages, options) => (options.estimateOnly ? 64 : 100))
+        .mockRejectedValueOnce(new Error('Tokenizer unavailable'));
+    }
     const tokenizer = {
       countTokens: vi.fn().mockResolvedValue(100),
       encodeTokens: vi.fn().mockResolvedValue([1, 2, 3]),
@@ -272,12 +281,15 @@ describe('ChatCompletionProcess admin assistant gate', () => {
       user: { id: 'user1', currentCredits: 10000, isAdmin: input.isAdmin },
       sessionId: 'session1',
       tokenizer,
+      cheapLane: input.cheapLane,
       workspaceDeniedTools: {},
       workspaceSessionSettings: {},
     } as unknown as ConstructorParameters<typeof ChatCompletionProcess>[0]);
     (service as unknown as { statusManager: unknown }).statusManager = {
+      deliverySnapshot: vi.fn(),
       sendStatusUpdate: vi.fn(),
       setLiveToolSteps: vi.fn(),
+      setTurnProgress: vi.fn(),
     };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as never, 'loadAdminSettingsAsync').mockResolvedValue({} as never);
@@ -348,6 +360,28 @@ describe('ChatCompletionProcess admin assistant gate', () => {
   };
   const carriesNoAdminPrompt = (turn: TurnResult) =>
     expect(turn.systemMessages.some(content => content.includes(ADMIN_ASSISTANT_SYSTEM_PROMPT))).toBe(false);
+
+  it.each([
+    [1, false],
+    [10_000, true],
+  ])('enforces a %s-token lane ceiling when the first prompt is estimated', async (maxPromptTokens, modelCalled) => {
+    const model = ChatModels.GPT4;
+    const onPromptClamped = vi.fn();
+    const turn = await runTurn({
+      isAdmin: false,
+      message: 'A synthetic request used to verify the configured prompt budget.',
+      tokenizerUnavailable: true,
+      cheapLane: {
+        turn: { model, webSession: true, laneModels: [model] },
+        capped: true,
+        maxPromptTokens,
+        onPromptClamped,
+      },
+    });
+
+    expect(onPromptClamped).toHaveBeenCalledWith(expect.objectContaining({ maxPromptTokens }));
+    expect(turn.modelCalled).toBe(modelCalled);
+  });
 
   it('gives tools a URL provenance seeded from the prompt before the model runs', async () => {
     let context: ToolContext | undefined;

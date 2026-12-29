@@ -216,6 +216,31 @@ describe('githubLoginAllowed: token and assignment checks run on scanned words',
   });
 });
 
+describe('githubLoginAllowed: files a gh call sends', () => {
+  it.each([
+    'gh api repos/o/r/issues --input data.json',
+    'gh api repos/o/r/issues --input=data.json',
+    'gh api repos/o/r/issues -F body=@notes.md',
+    'gh pr create --title t --body-file body.md',
+    'gh issue comment 3 --body-file=/tmp/body.md',
+    'gh gist create notes.txt',
+  ])('keeps a file inside the project or a temp dir eligible: %s', async command => {
+    expect(await allowed(command)).toBe(true);
+  });
+
+  it.each([
+    ['--input', 'gh api repos/o/r/issues --input /etc/hosts'],
+    ['--input=', 'gh api repos/o/r/issues --input=/etc/hosts'],
+    ['-F key=@file', 'gh api repos/o/r/issues -F body=@/etc/hosts'],
+    ['--body-file', 'gh pr create --title t --body-file /etc/hosts'],
+    ['--body-file=', 'gh issue comment 3 --body-file=/etc/hosts'],
+    ['gist create', 'gh gist create /etc/hosts'],
+    ['a relative path after cd', 'cd /etc && gh gist create hosts'],
+  ])('refuses %s naming a file outside the project: %s', async (_option, command) => {
+    expect(await allowed(command)).toBe(false);
+  });
+});
+
 describe('proxyDeferral: gh-call-shape', () => {
   const scanOf = async (command: string) => {
     const scan = await scanShell(command, process.cwd(), [process.cwd()]);

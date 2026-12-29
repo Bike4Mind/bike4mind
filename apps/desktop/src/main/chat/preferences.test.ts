@@ -1,5 +1,5 @@
 // The small file-backed preferences, one describe per module, kept in one file because every test file pays its own import and setup.
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
@@ -77,15 +77,28 @@ describe('LocalContextPreference', () => {
       expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ mode: 'fixed', tokens: 32768 });
     });
 
-    it('saves two quick changes without one tripping over the other', async () => {
+    it('saves two quick changes in order and reads the newest choice', async () => {
       const file = await preferenceFile();
       const preference = new LocalContextPreference(file);
+      const first = { mode: 'fixed', tokens: 32768 } as const;
+      const latest = { mode: 'fixed', tokens: 65536 } as const;
       await expect(
-        Promise.all([preference.record({ mode: 'fixed', tokens: 32768 }), preference.record({ mode: 'auto' })])
-      ).resolves.toEqual([{ mode: 'fixed', tokens: 32768 }, { mode: 'auto' }]);
-      expect([{ mode: 'auto' }, { mode: 'fixed', tokens: 32768 }]).toContainEqual(
-        JSON.parse(await readFile(file, 'utf8'))
-      );
+        Promise.all([preference.record(first), preference.record(latest), preference.read()])
+      ).resolves.toEqual([first, latest, latest]);
+      expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(latest);
+    });
+
+    it('allows a retry after a failed save', async () => {
+      const file = await preferenceFile();
+      const preference = new LocalContextPreference(file);
+      await mkdir(file);
+      await expect(preference.record({ mode: 'fixed', tokens: 32768 })).rejects.toThrow();
+      await rmdir(file);
+      expect(await preference.read()).toEqual({ mode: 'auto' });
+      await expect(preference.record({ mode: 'fixed', tokens: 65536 })).resolves.toEqual({
+        mode: 'fixed',
+        tokens: 65536,
+      });
     });
 
     it('stores Auto for a size Settings does not offer', async () => {

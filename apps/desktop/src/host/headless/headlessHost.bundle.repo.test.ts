@@ -215,6 +215,9 @@ describePosix('the built b4m-host program', () => {
     second.child.stdin.end();
     expect(await second.exited).toBe(0);
     expect(api.unexpected).toEqual([]);
+    // Slack is not connected for this user, so the turn is not offered its tools.
+    expect(api.completionBodies()[0]).toContain('"tools"');
+    expect(api.completionBodies()[0]).not.toContain('search_messages');
 
     const status = run('status', '--json');
     expect(JSON.parse(status.stdout)).toMatchObject({ running: true, pid });

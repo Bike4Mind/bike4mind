@@ -59,6 +59,7 @@ import { registerSkillMarketReviewSla } from './skillMarketReviewSla';
 import { registerAdminAuditAlerts } from './adminAuditAlerts';
 import { registerOauthAbuseAutoBlock } from './oauthAbuseAutoBlock';
 import { registerSignupGrantHeldRelease } from './signupGrantHeldRelease';
+import { registerTemporarySettingsSweep } from './temporarySettingsSweep';
 import { registerAccountDeletionSweep } from './accountDeletionSweep';
 import { registerOrganizationRetention } from './organizationRetention';
 import { registerRealtimeConnectionSweep } from './realtimeConnectionSweep';
@@ -152,6 +153,7 @@ async function main() {
   registerAdminAuditAlerts(worker);
   registerOauthAbuseAutoBlock(worker);
   registerSignupGrantHeldRelease(worker);
+  registerTemporarySettingsSweep(worker);
   registerAccountDeletionSweep(worker);
   registerOrganizationRetention(worker);
   registerRealtimeConnectionSweep(worker);

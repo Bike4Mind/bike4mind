@@ -9,7 +9,7 @@
  */
 import os from 'os';
 import path from 'path';
-import { lstatSync, mkdirSync, statSync } from 'fs';
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, statSync } from 'fs';
 import type { SandboxPlatform, WrappedCommand } from '../types.js';
 import { logger } from '../../utils/Logger.js';
 import {
@@ -37,6 +37,8 @@ const SANDBOX_PROXY_SOCKET = '/run/b4m/proxy.sock';
 
 /** Readiness probes for the in-sandbox relay, 50ms apart. */
 const RELAY_READY_ATTEMPTS = 100;
+
+const SECCOMP_FD = 3;
 
 /**
  * Listen on the sandbox's own loopback at the proxy port, so the proxy env vars work unchanged, and
@@ -175,9 +177,11 @@ export class BubblewrapRuntime implements SandboxRuntime {
     args.push('--unshare-net');
     args.push('--die-with-parent');
 
-    // Seccomp profile (optional)
+    let seccompProfilePath: string | null = null;
     if (options.seccompProfile) {
-      args.push('--seccomp', options.seccompProfile);
+      seccompProfilePath = path.resolve(options.seccompProfile);
+      assertReadableFile(seccompProfilePath);
+      args.push('--seccomp', String(SECCOMP_FD));
     }
 
     // Inject environment variables
@@ -192,7 +196,10 @@ export class BubblewrapRuntime implements SandboxRuntime {
     else args.push('bash', '-c', relayScript(relayPort), 'b4m-sandbox', command);
 
     // Build the full command string for CLI-level wrapping
-    const commandString = ['bwrap', ...args.map(shellEscape)].join(' ');
+    // bwrap reads the seccomp program from a descriptor; the shell opens it, and a failed open stops bwrap from starting.
+    const commandParts = ['bwrap', ...args.map(shellEscape)];
+    if (seccompProfilePath !== null) commandParts.push(`${SECCOMP_FD}<${shellEscape(seccompProfilePath)}`);
+    const commandString = commandParts.join(' ');
 
     return {
       executable: 'bwrap',
@@ -200,6 +207,21 @@ export class BubblewrapRuntime implements SandboxRuntime {
       env: env ?? {},
       commandString,
     };
+  }
+}
+
+function assertReadableFile(p: string): void {
+  let fd: number;
+  try {
+    fd = openSync(p, 'r');
+  } catch (error) {
+    const reason = error instanceof Error && 'code' in error ? String(error.code) : String(error);
+    throw new Error(`Cannot open sandbox seccomp profile ${p}: ${reason}`);
+  }
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`Sandbox seccomp profile is not a regular file: ${p}`);
+  } finally {
+    closeSync(fd);
   }
 }
 

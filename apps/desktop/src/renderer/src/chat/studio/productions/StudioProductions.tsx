@@ -644,6 +644,7 @@ function ProductionEditor({
     onDirected ? (initialDirectSessionId ?? null) : null
   );
   const [panelRunning, setPanelRunning] = useState(false);
+  const [startingSessionId, setStartingSessionId] = useState<string | null>(null);
   const directing = panelRunning || directorRunning;
   // Bumped once the reload after a director change lands, so the drafts start again from what it saved; saves stay
   // paused until that reload settles, or a draft typed during the run would overwrite the director's work.
@@ -682,7 +683,12 @@ function ProductionEditor({
   const direct: OnDirected | undefined = onDirected
     ? async (sessionId, prompt) => {
         setDirectSessionId(sessionId);
-        await onDirected(sessionId, prompt);
+        if (prompt) setStartingSessionId(sessionId);
+        try {
+          await onDirected(sessionId, prompt);
+        } finally {
+          setStartingSessionId(current => (current === sessionId ? null : current));
+        }
       }
     : undefined;
   const launcher = useDirectLauncher({
@@ -928,6 +934,7 @@ function ProductionEditor({
       <DirectPanel
         key={directSessionId}
         sessionId={directSessionId}
+        starting={startingSessionId === directSessionId}
         onRunningChange={setPanelRunning}
         onProductionChanged={toolChanged}
         onClose={closeDirect}

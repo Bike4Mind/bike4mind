@@ -195,6 +195,12 @@ vi.mock('@bike4mind/server-utils/utils/ssrfProtection', async orig => ({
   assertUrlAllowed: (...a: unknown[]) => mockAssertUrlAllowed(...a),
 }));
 
+const mockCheckDailyCap = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  checkFreeTierDailySpendCap: (...a: unknown[]) => mockCheckDailyCap(...a),
+}));
+
 vi.mock('@bike4mind/server-utils/managers/sessionManager', () => ({
   getOrCreateSession: (...a: unknown[]) => mockGetOrCreateSession(...a),
 }));
@@ -232,6 +238,7 @@ import {
   GenerateImageResponseSchema,
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
   redactChatMessageForViewer,
+  TooManyRequestsError,
 } from '@bike4mind/common';
 import { ForbiddenError } from '@bike4mind/utils';
 
@@ -292,6 +299,31 @@ describe('POST /api/v1/image-generations (integration - contract auth + validati
     mockClaimCallbackDispatch.mockResolvedValue(null);
     mockArmCallback.mockResolvedValue(undefined);
     mockFindCallbackById.mockResolvedValue(null);
+  });
+
+  it('refuses a caller over the free-tier daily cap (429) before creating a session or enqueuing the render', async () => {
+    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    mockCheckDailyCap.mockRejectedValueOnce(
+      new TooManyRequestsError('limit', { errorCode: 'daily_free_limit_reached', retryAfter: 60 })
+    );
+    const { req, res } = fire();
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(429);
+    expect(res.getHeader('Retry-After')).toBe('60');
+    expect(res._getJSONData()).toMatchObject({ errorCode: 'daily_free_limit_reached' });
+    expect(mockGetOrCreateSession).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it('checks the daily cap against the organization the render bills', async () => {
+    validateWithScopes([ApiKeyScope.AI_GENERATE], {
+      billingOwnerType: CreditHolderType.Organization,
+      organizationId: HOME_ORG,
+    });
+    const { req, res } = fire();
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockCheckDailyCap).toHaveBeenCalledWith(expect.objectContaining({ billingOrganizationId: HOME_ORG }));
   });
 
   it.each([true, false])(

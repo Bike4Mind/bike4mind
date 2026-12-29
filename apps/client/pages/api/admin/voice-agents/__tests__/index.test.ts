@@ -3,15 +3,21 @@ import { createRequest } from 'node-mocks-http';
 
 type Handler = (req: unknown, res: unknown) => Promise<unknown>;
 
-const { adminAuditLogRepository, agentRepository, createElevenLabsAgent, deleteElevenLabsAgent, route } = vi.hoisted(
-  () => ({
-    adminAuditLogRepository: { append: vi.fn() },
-    agentRepository: { create: vi.fn(), listAllVoiceAgents: vi.fn() },
-    createElevenLabsAgent: vi.fn(),
-    deleteElevenLabsAgent: vi.fn(),
-    route: { post: undefined as Handler | undefined },
-  })
-);
+const {
+  adminAuditLogRepository,
+  agentRepository,
+  createElevenLabsAgent,
+  deleteElevenLabsAgent,
+  getSettingsValue,
+  route,
+} = vi.hoisted(() => ({
+  adminAuditLogRepository: { append: vi.fn() },
+  agentRepository: { create: vi.fn(), listAllVoiceAgents: vi.fn() },
+  createElevenLabsAgent: vi.fn(),
+  deleteElevenLabsAgent: vi.fn(),
+  getSettingsValue: vi.fn(),
+  route: { post: undefined as Handler | undefined },
+}));
 
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
@@ -30,14 +36,14 @@ vi.mock('@bike4mind/database', () => ({ adminAuditLogRepository, adminSettingsRe
 vi.mock('@bike4mind/utils', async importActual => ({
   ...(await importActual<typeof import('@bike4mind/utils')>()),
   getSettingsMap: vi.fn().mockResolvedValue({}),
-  getSettingsValue: (name: string) => (name === 'voiceV2Enabled' ? true : 'xi-test-key'),
+  getSettingsValue,
 }));
 vi.mock('@bike4mind/database/models/infra/admin/AdminAuditLogModel', () => ({ adminAuditLogRepository }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/utils/settings', async importActual => ({
   ...(await importActual<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: vi.fn().mockResolvedValue({}),
-  getSettingsValue: (name: string) => (name === 'voiceV2Enabled' ? true : 'xi-test-key'),
+  getSettingsValue,
 }));
 vi.mock('@bike4mind/voice', () => ({
   createElevenLabsAgent,
@@ -68,6 +74,7 @@ const makeRes = () => {
 describe('POST /api/admin/voice-agents', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getSettingsValue.mockImplementation((name: string) => (name === 'elevenLabsServerApiKey' ? 'xi-test-key' : false));
     adminAuditLogRepository.append.mockResolvedValue(null);
     agentRepository.listAllVoiceAgents.mockResolvedValue([]);
     createElevenLabsAgent.mockResolvedValue({ agentId: 'el-agent-1' });
@@ -103,6 +110,17 @@ describe('POST /api/admin/voice-agents', () => {
     await route.post?.(makeReq({ description: 'Front desk' }), makeRes());
 
     expect(agentRepository.create).toHaveBeenCalledWith(expect.objectContaining({ description: 'Front desk' }));
+  });
+
+  it('requires the ElevenLabs server key before creating an agent', async () => {
+    getSettingsValue.mockReturnValue('');
+
+    await expect(route.post?.(makeReq({}), makeRes())).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'ElevenLabs server API key must be configured before creating voice agents.',
+    });
+    expect(createElevenLabsAgent).not.toHaveBeenCalled();
+    expect(agentRepository.create).not.toHaveBeenCalled();
   });
 
   it('deletes the ElevenLabs agent and rethrows when the save fails', async () => {

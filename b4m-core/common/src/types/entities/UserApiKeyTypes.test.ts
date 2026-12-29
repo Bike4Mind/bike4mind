@@ -11,6 +11,8 @@ import {
   MCP_API_KEY_SCOPES,
   MCP_FORBIDDEN_API_KEY_SCOPES,
   MCP_OPT_IN_API_KEY_SCOPES,
+  MCP_ROUTE_CONFINED_SCOPE_FAMILIES,
+  isMcpRouteConfinedScopeSet,
   NON_SPENDING_API_KEY_SCOPES,
   isNonSpendingApiKeyScope,
 } from './UserApiKeyTypes';
@@ -224,6 +226,22 @@ describe('MCP key scopes', () => {
   it('forbids nothing the allowlist grants', () => {
     const allowed = MCP_API_KEY_SCOPES as readonly string[];
     expect(MCP_FORBIDDEN_API_KEY_SCOPES.filter(scope => allowed.includes(scope))).toEqual([]);
+  });
+
+  it('keeps the families the MCP route admits confined and off MCP keys', () => {
+    const family = MCP_ROUTE_CONFINED_SCOPE_FAMILIES.flat();
+    expect(family.filter(scope => !CONFINED_API_KEY_SCOPES.includes(scope))).toEqual([]);
+    expect(family.filter(scope => MCP_API_KEY_SCOPES.includes(scope))).toEqual([]);
+  });
+
+  it.each([
+    [[ApiKeyScope.EMAIL_CAMPAIGNS_WRITE], true],
+    [[ApiKeyScope.EMAIL_CAMPAIGNS_WRITE, ApiKeyScope.ME_READ], false],
+    [[ApiKeyScope.QA_INGEST], false],
+    [[ApiKeyScope.ME_READ], false],
+    [[], false],
+  ])('admits %j to the MCP route as a confined set: %s', (scopes, admitted) => {
+    expect(isMcpRouteConfinedScopeSet(scopes)).toBe(admitted);
   });
 
   it('allows the opt-in AI, skill-authoring and toolset scopes', () => {

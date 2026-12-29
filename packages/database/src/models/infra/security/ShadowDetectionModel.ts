@@ -14,6 +14,8 @@ import {
   type AccountCampaignGroup,
   completionSequenceEvidenceSchema,
   completionSynchronyEvidenceSchema,
+  detectionDirectAccounts,
+  isSameAccountGroup,
   type CompletionSynchronyEvidence,
   REVIEW_ONLY_COMPLETION_DETECTORS,
   MEASURED_NO_ACTION_SHADOW_DETECTORS,
@@ -168,11 +170,6 @@ const CAMPAIGN_REOPEN_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 const directUserIds = (group: AccountCampaignGroup) =>
   group.members.filter(member => member.membership === 'direct').map(member => member.userId);
 
-/** The accounts a detection is about: a campaign's direct members, or everyone a detector without a group names. */
-const directMembersOf = (record: Pick<LeanShadowDetection, 'group' | 'userIds'>): string[] => [
-  ...new Set(record.group ? directUserIds(record.group) : (record.userIds ?? [])),
-];
-
 /** Recent records sharing a direct member that one sweep's group is matched against. */
 const CAMPAIGN_MATCH_CANDIDATES = 20;
 
@@ -185,13 +182,14 @@ const ACCOUNT_LINK_DETECTORS: ShadowDetector[] = [
 
 /** Under the sidebar badge's own build timeout (packages/server-utils/src/admin/actionCounts.ts). */
 const STILL_ACTIVE_MAX_TIME_MS = 5_000;
+const MULTI_ACCOUNT_CASES_MAX_TIME_MS = 5_000;
 
 // Matches the automation grader time budget (apps/workers/src/security/shadowDetectionAutoGrade.ts).
 const FLAGGED_BY_OTHERS_MAX_TIME_MS = 20_000;
 
 /**
- * The record a re-observed group continues: the one sharing the most direct members, provided they are
- * at least two and at least half of the smaller direct set. Two clusters that meet at one account, or a
+ * The record a re-observed group continues: the one sharing the most direct members, provided the
+ * two are the same group (isSameAccountGroup). Two clusters that meet at one account, or a
  * group that drifted to new accounts, get records of their own. Candidates come newest first, so a tie
  * goes to the newest.
  */
@@ -202,7 +200,7 @@ function matchingCampaignRecord(candidates: LeanShadowDetection[], direct: strin
     if (!record.group) continue;
     const recordDirect = directUserIds(record.group);
     const overlap = recordDirect.filter(userId => directSet.has(userId)).length;
-    const continues = overlap >= 2 && overlap * 2 >= Math.min(direct.length, recordDirect.length);
+    const continues = isSameAccountGroup(overlap, direct.length, recordDirect.length);
     if (continues && overlap > (best?.overlap ?? 0)) best = { record, overlap };
   }
   return best?.record ?? null;
@@ -696,6 +694,41 @@ class ShadowDetectionRepository {
     }));
   }
 
+  /**
+   * Detections recorded since `since` that name two or more accounts, at least one of them in `userIds`,
+   * newest first: the cases a smaller detection about those accounts may be part of. One read however
+   * many accounts are asked about. A detection graded legitimate is left out, since an admin cleared it.
+   */
+  async findMultiAccountCases(
+    userIds: readonly string[],
+    query: { since: Date; limit: number }
+  ): Promise<
+    (Pick<ShadowDetectionItem, 'id' | 'userIds' | 'detectedAt'> & Partial<Pick<AccountCampaignGroup, 'links'>>)[]
+  > {
+    if (userIds.length === 0) return [];
+    const docs = await ShadowDetectionModel.find({
+      userIds: { $in: [...userIds] },
+      'userIds.1': { $exists: true },
+      detectedAt: { $gte: query.since },
+      verdict: { $nin: ['legitimate_human', 'legitimate_automation'] },
+    })
+      .select('userIds detectedAt group.links')
+      .sort({ detectedAt: -1, _id: -1 })
+      .limit(query.limit)
+      .maxTimeMS(MULTI_ACCOUNT_CASES_MAX_TIME_MS)
+      .lean<
+        (Pick<LeanShadowDetection, '_id' | 'userIds' | 'detectedAt'> & {
+          group?: Pick<AccountCampaignGroup, 'links'> | null;
+        })[]
+      >();
+    return docs.map(doc => ({
+      id: doc._id.toString(),
+      userIds: doc.userIds,
+      detectedAt: doc.detectedAt,
+      links: doc.group?.links,
+    }));
+  }
+
   /** Newest first; `truncated` is true when more than `limit` records match. */
   async list(query: {
     detector?: ShadowDetector;
@@ -760,10 +793,10 @@ class ShadowDetectionRepository {
       .sort({ detectedAt: -1, _id: -1 })
       .maxTimeMS(STILL_ACTIVE_MAX_TIME_MS)
       .lean<LeanShadowDetection[]>();
-    const { active, kept } = await this.splitStillActive(docs.flatMap(directMembersOf));
+    const { active, kept } = await this.splitStillActive(docs.flatMap(detectionDirectAccounts));
     const names = await this.reviewerNames(kept.flatMap(row => row.keptBy ?? []));
     const cases = docs.flatMap(doc => {
-      const userIds = directMembersOf(doc).filter(userId => active.has(userId));
+      const userIds = detectionDirectAccounts(doc).filter(userId => active.has(userId));
       return userIds.length > 0 ? [{ detectionId: doc._id.toString(), detector: doc.detector, userIds }] : [];
     });
     return {
@@ -779,7 +812,7 @@ class ShadowDetectionRepository {
 
   /** The direct members of one detection that are still active and not marked "Keep active". */
   async findStillActiveMembers(item: Pick<ShadowDetectionItem, 'group' | 'userIds'>): Promise<string[]> {
-    const members = directMembersOf(item);
+    const members = detectionDirectAccounts(item);
     const { active } = await this.splitStillActive(members);
     return members.filter(userId => active.has(userId));
   }
@@ -804,11 +837,21 @@ class ShadowDetectionRepository {
       .sort({ detectedAt: -1, _id: -1 })
       .maxTimeMS(STILL_ACTIVE_MAX_TIME_MS)
       .lean<LeanShadowDetection[]>();
-    const { active } = await this.splitStillActive(docs.flatMap(directMembersOf));
+    const { active } = await this.splitStillActive(docs.flatMap(detectionDirectAccounts));
     return docs
-      .filter(doc => directMembersOf(doc).some(userId => active.has(userId)))
+      .filter(doc => detectionDirectAccounts(doc).some(userId => active.has(userId)))
       .slice(0, limit)
       .map(toItem);
+  }
+
+  /** The named accounts whose accountStatus is suspended. */
+  async findSuspended(userIds: string[]): Promise<Set<string>> {
+    const ids = [...new Set(userIds)].filter(id => Types.ObjectId.isValid(id));
+    if (ids.length === 0) return new Set();
+    const users = await User.find({ _id: { $in: ids }, isBanned: true, deletedAt: null }, { _id: 1 }).lean<
+      { _id: Types.ObjectId }[]
+    >();
+    return new Set(users.map(user => user._id.toString()));
   }
 
   /** The named accounts that are neither suspended nor deleted (accountStatus), split by "Keep active". */
@@ -1371,6 +1414,7 @@ class ShadowDetectionRepository {
         detector: _id.detector,
         policyVersion: _id.policyVersion,
         recorded: 0,
+        unreviewed: 0,
         noAction: 0,
         confirmedAbuse: 0,
         legitimateHuman: 0,
@@ -1379,6 +1423,7 @@ class ShadowDetectionRepository {
         automated: 0,
       };
       row.recorded += count;
+      if (!_id.verdict) row.unreviewed += count;
       if (_id.noAction) row.noAction += count;
       else if (_id.automated) row.automated += count;
       else if (_id.verdict) row[VERDICT_COUNT_FIELDS[_id.verdict]] += count;

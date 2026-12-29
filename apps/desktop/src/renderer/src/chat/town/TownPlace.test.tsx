@@ -41,6 +41,7 @@ const CHAT = { id: 'c1', title: 'Talk' };
 const ARTIFACT = { id: 'a1', title: 'Page', type: 'html', sessionId: null };
 const onOpenSession = vi.fn();
 const onOpenArtifact = vi.fn();
+const onOpenConnectors = vi.fn();
 const onFocused = vi.fn();
 
 let host: HTMLElement;
@@ -66,6 +67,7 @@ async function render(props: Partial<ComponentProps<typeof TownPlace>> = {}) {
           active
           onOpenSession={onOpenSession}
           onOpenArtifact={onOpenArtifact}
+          onOpenConnectors={onOpenConnectors}
           focus={null}
           onFocused={onFocused}
           {...props}
@@ -337,6 +339,23 @@ describe('messages', () => {
     await open();
     expect(onOpenSession.mock.calls).toEqual([['s1'], ['c1']]);
     expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith('a1');
+  });
+
+  it('opens the connectors only for a click in the page while it is on screen', async () => {
+    const ask = () => say({ town: 1, kind: 'open-connectors' });
+    await render();
+    await ready();
+    activation = { isActive: false };
+    await ask();
+    activation = { isActive: true };
+    await render({ active: false });
+    await ask();
+    await render();
+    await say({ town: 1, kind: 'open-connectors' }, { origin: 'b4m-town://other.app' });
+    await say({ town: 1, kind: 'open-connectors' }, { source: window });
+    expect(onOpenConnectors).not.toHaveBeenCalled();
+    await ask();
+    expect(onOpenConnectors).toHaveBeenCalledExactlyOnceWith();
   });
 
   it('opens nothing for a page that reloaded, until it is sent the lists again', async () => {

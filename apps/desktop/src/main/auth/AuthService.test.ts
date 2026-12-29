@@ -449,6 +449,7 @@ function buildWithSharedClient(options: { file?: VaultFile; refreshToken: Return
   const states: AuthState[] = [];
   // The service's onTokensCleared as wired to each built client, for exercising the env guard.
   const cleared: Array<(reason: string) => void> = [];
+  const onRequestFailed = vi.fn();
 
   const service = new AuthService({
     vault,
@@ -458,6 +459,7 @@ function buildWithSharedClient(options: { file?: VaultFile; refreshToken: Return
     userAgent: 'b4m-desktop/test',
     onStateChanged: state => states.push(state),
     createDeviceFlowClient: () => device,
+    onRequestFailed,
     // The service's own client options, so these run the desktop's refresh rules for real.
     createApiClient: options => {
       if (options.onTokensCleared) cleared.push(options.onTokensCleared);
@@ -481,7 +483,7 @@ function buildWithSharedClient(options: { file?: VaultFile; refreshToken: Return
     },
   });
 
-  return { service, vault, file, states, accepted, device, cleared };
+  return { service, vault, file, states, accepted, device, cleared, onRequestFailed };
 }
 
 function httpError(status: number, config = {} as InternalAxiosRequestConfig, data: unknown = {}): AxiosError {
@@ -964,6 +966,23 @@ describe('AuthService captured Studio sessions', () => {
     expect(harness.service.getState().status).toBe('signed-in');
     return { ...harness, refreshToken };
   }
+
+  it('reports a request that failed, from its own client and a session-bound one, once each', async () => {
+    const { service, onRequestFailed } = await signedIn();
+    onRequestFailed.mockClear();
+
+    await service
+      .getApiClient()
+      ?.get('/forbidden')
+      .catch(() => undefined);
+    expect(onRequestFailed.mock.calls).toEqual([[{ method: 'GET', url: '/forbidden', status: 403 }]]);
+
+    const bound = service.getSessionBoundApiClient();
+    bound!.getAxiosInstance().defaults.adapter = service.getApiClient()!.getAxiosInstance().defaults.adapter;
+    await bound!.get('/forbidden').catch(() => undefined);
+    expect(onRequestFailed).toHaveBeenCalledTimes(2);
+    service.dispose();
+  });
 
   it('does not replay a captured paid request with another stored account', async () => {
     const { service, vault, refreshToken } = await signedIn();

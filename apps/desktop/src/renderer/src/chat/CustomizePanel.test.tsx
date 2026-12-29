@@ -2,6 +2,7 @@
 import { CssVarsProvider } from '@mui/joy/styles';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { SlackConnectorState } from '@shared/connectors';
 import type { SkillSummary } from '@shared/skills';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CustomizeScreen, useCustomizeAttention } from './CustomizePanel';
@@ -35,12 +36,36 @@ const market = vi.hoisted(() => ({
   pickUploadSource: vi.fn(async () => ({ ok: false as const, error: 'No SKILL.md in that folder.' })),
 }));
 
+const NO_SLACK: SlackConnectorState = {
+  status: 'not-connected',
+  error: null,
+  workspaceName: null,
+  workspaceDomain: null,
+  displayName: null,
+  connectedAt: null,
+  tools: [],
+  linked: false,
+};
+let slackNow: SlackConnectorState = { ...NO_SLACK, status: 'not-set-up' };
+let pushSlack: (state: SlackConnectorState) => void = () => {};
+
 (window as unknown as { b4m: unknown }).b4m = {
   mcp: {
     getServers: async () => ({ servers: [], secretsPersisted: true }),
     onChanged: () => () => {},
   },
   skillMarket: market,
+  connectors: {
+    slack: {
+      getState: async () => slackNow,
+      refresh: async () => undefined,
+      connect: async () => undefined,
+      onChanged: (listener: typeof pushSlack) => {
+        pushSlack = listener;
+        return () => {};
+      },
+    },
+  },
 };
 
 const skills = vi.hoisted(() => ({
@@ -143,10 +168,45 @@ describe('the Customize screen', () => {
     ];
   });
 
-  it('orders Skills, MCP and Plugins, selects Skills by default, and keeps a way out', () => {
+  it('leads from the Connectors tab to MCP', async () => {
+    renderScreen();
+    for (const link of [0, 1]) {
+      await act(async () => byTestId('customize-connectors-tab')?.click());
+      act(() => allByTestId('connectors-mcp-link')[link].click());
+      expect(byTestId('customize-mcp-tab')?.getAttribute('aria-selected')).toBe('true');
+      expect(byTestId('mcp-settings')).not.toBeNull();
+    }
+  });
+
+  it.each([
+    ['leads on once Slack is connected', false],
+    ['stays when the user went to another tab meanwhile', true],
+  ])('%s', async (_name, away) => {
+    const onConnected = vi.fn();
+    const show = (status: SlackConnectorState['status']) =>
+      act(async () => {
+        slackNow = { ...NO_SLACK, status };
+        pushSlack(slackNow);
+      });
+    slackNow = NO_SLACK;
+    await act(async () => {
+      renderNode(<CustomizeScreen initialTab="connectors" onClose={() => {}} onConnected={onConnected} />);
+    });
+    await act(async () => byTestId('connector-connect-btn')!.click());
+    await show('waiting');
+    if (away) {
+      await act(async () => byTestId('customize-mcp-tab')!.click());
+      await act(async () => byTestId('customize-connectors-tab')!.click());
+    }
+    await show('connected');
+    expect(byTestId('connector-status-chip')?.textContent).toBe('Connected');
+    expect(onConnected).toHaveBeenCalledTimes(away ? 0 : 1);
+  });
+
+  it('orders Skills, Connectors, MCP and Plugins, selects Skills by default, and keeps a way out', () => {
     renderScreen();
     const tabs = [...container.querySelectorAll<HTMLElement>('[data-testid="customize-tab-row"] [role="tab"]')];
-    expect(tabs.map(tab => tab.textContent)).toEqual(['Skills', 'MCP', 'Plugins']);
+    expect(tabs.map(tab => tab.textContent)).toEqual(['Skills', 'Connectors', 'MCP', 'Plugins']);
     expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('h1')?.textContent).toBe('Customize');
     expect(isVisible(byTestId('skills-settings'))).toBe(true);
@@ -215,14 +275,17 @@ describe('the Customize screen', () => {
     expect(isVisible(byTestId('customize-plugins-grid'))).toBe(false);
   });
 
-  it('keeps arrow-key navigation through all three enabled tabs', () => {
+  it('keeps arrow-key navigation through all four enabled tabs', () => {
     renderScreen();
     const skillsTab = byTestId('customize-skills-tab')!;
+    const connectorsTab = byTestId('customize-connectors-tab')!;
     const mcpTab = byTestId('customize-mcp-tab')!;
     const pluginsTab = byTestId('customize-plugins-tab')!;
     act(() => skillsTab.focus());
     const arrow = (key: string) =>
       act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+    arrow('ArrowRight');
+    expect(document.activeElement).toBe(connectorsTab);
     arrow('ArrowRight');
     expect(document.activeElement).toBe(mcpTab);
     arrow('ArrowRight');

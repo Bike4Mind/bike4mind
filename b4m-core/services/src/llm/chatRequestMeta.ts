@@ -1,4 +1,4 @@
-import type { IUsageEventRequestMeta } from '@bike4mind/common';
+import type { IUsageEventRequestMeta, TurnPhase, TurnStopCause } from '@bike4mind/common';
 
 /** Longest stop reason / effort label kept; matches the UsageEventRequestMeta schema bounds. */
 const STOP_REASON_MAX = 64;
@@ -11,8 +11,12 @@ type ChatRequestMetaInput = {
   limiter?: { cappedOutputTokens?: number; stoppedForCredits: boolean } | null;
   reasoningEffort?: string;
   thinkingBudgetTokens?: number;
+  estimatedThinkingTokens?: number;
   functionCalls?: ReadonlyArray<{ name?: string | null }> | null;
   attachedFiles?: ReadonlyArray<{ size?: number | null }> | null;
+  stopCause?: TurnStopCause;
+  endedInPhase?: TurnPhase;
+  charsShown?: number;
 };
 
 const positive = (value: number | undefined): number | undefined =>
@@ -38,8 +42,12 @@ export function buildChatRequestMeta(input: ChatRequestMetaInput): IUsageEventRe
     stoppedForCredits: input.limiter?.stoppedForCredits || undefined,
     reasoningEffort: input.reasoningEffort ? input.reasoningEffort.slice(0, EFFORT_MAX) : undefined,
     thinkingBudgetTokens: positive(input.thinkingBudgetTokens),
+    estimatedThinkingTokens: positive(input.estimatedThinkingTokens),
     toolCalls: toolCounts.size > 0 ? [...toolCounts].map(([name, count]) => ({ name, count })) : undefined,
     attachmentCount: files.length > 0 ? files.length : undefined,
     attachmentBytes: files.length > 0 ? attachmentBytes : undefined,
+    stopCause: input.stopCause,
+    endedInPhase: input.endedInPhase,
+    charsShown: input.charsShown,
   };
 }

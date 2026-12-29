@@ -1,7 +1,7 @@
 import { cliTools } from '@bike4mind/services';
 import type { ServerToolExecutors } from '@bike4mind/services';
 import { adminSettingsRepository, apiKeyRepository, toolExecutionLogRepository } from '@bike4mind/database';
-import { SPEND_FROZEN_ERROR_CODE } from '@bike4mind/common';
+import { SLACK_ASSISTANT_READ_TOOL_NAMES, SPEND_FROZEN_ERROR_CODE } from '@bike4mind/common';
 
 /**
  * Shared tool execution logic for both Lambda and Next.js API.
@@ -19,8 +19,9 @@ export interface ToolExecutionContext {
   };
   /**
    * Host-supplied implementations for server tools whose code lives in the app tier (today:
-   * `decide`, whose credit hold and provider retry are the decisions runner's, and the paid
-   * `web_search` / `web_fetch`, billed per call). Each entry point builds them, so a missing one
+   * `decide`, whose credit hold and provider retry are the decisions runner's, the paid
+   * `web_search` / `web_fetch`, billed per call, and the Slack read tools, which run on the
+   * caller's own Slack link). Each entry point builds them, so a missing one
    * fails that tool rather than running it un-billed.
    */
   executors?: ServerToolExecutors;
@@ -31,7 +32,13 @@ export interface ToolExecutionInput {
   input: Record<string, any>;
 }
 
-export const SUPPORTED_TOOLS = ['weather_info', 'web_search', 'web_fetch', 'decide'] as const;
+export const SUPPORTED_TOOLS = [
+  'weather_info',
+  'web_search',
+  'web_fetch',
+  'decide',
+  ...SLACK_ASSISTANT_READ_TOOL_NAMES,
+] as const;
 export type SupportedTool = (typeof SUPPORTED_TOOLS)[number];
 
 /** Validates a tool request; single source of truth for validation logic. */

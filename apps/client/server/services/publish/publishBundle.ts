@@ -1,3 +1,4 @@
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import {
   downloadPublishedIndex,
   deleteRetiredPublishedIndex,
@@ -5,6 +6,7 @@ import {
 } from '@bike4mind/server-utils/services/publish/currentIndex';
 import { assertPublicationPublicLink, type PublicationCredential } from '@server/services/publish/organizationPolicy';
 import { organizationAudience } from '@server/services/publish/organizationAudience';
+import { teamListingAfterChange } from '@server/services/publish/teamListing';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
@@ -28,6 +30,7 @@ import {
   UnprocessableEntityError,
 } from '@bike4mind/server-utils/utils/errors';
 import { PublishedArtifact, liveShareTokens, type PublishedArtifactShareToken } from '@bike4mind/database';
+import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
 import {
   PUBLISH_LIMITS,
   ALLOWED_MIME_PREFIXES,
@@ -560,7 +563,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     deletedAt: null,
   })
     .select(
-      'publicId publishedAt ownerId publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission'
+      'publicId publishedAt ownerId publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission listedInExplore'
     )
     .lean<{
       publicId: string;
@@ -583,6 +586,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       embedOrigins?: string[];
       gatedToGroupId?: string;
       agentUpdatePermission?: { visibility: string } | null;
+      listedInExplore?: boolean;
     } | null>();
 
   // Checked again here: another publish may have taken the address since the upload.
@@ -600,6 +604,13 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     current: previousOrganization,
   });
   if (!audience.ok) throw new BadRequestError(audience.error, { errorCode: audience.code });
+
+  const teamListing = await teamListingAfterChange({
+    before: previous && { tier: manifest.tier, visibility: previous.visibility },
+    after: manifest,
+    ownerId: previous?.ownerId ?? user.id,
+    actor: user,
+  });
 
   // 3a. The prior canonical index.html, archived at step 6 before this overwrite so its bytes
   // survive in version history (served later via ?v={sha}). Read here because what it archives
@@ -895,7 +906,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       visibility: manifest.visibility,
       organizationId: audience.organizationId,
       // Same de-arm as PATCH: a later public re-publish must not re-list the page on its own.
-      ...(manifest.visibility !== 'public' && { listedInExplore: false }),
+      ...(manifest.visibility !== 'public' && UNLISTED_FROM_EXPLORE),
+      ...teamListing,
       gatedToGroupId: manifest.gatedToGroupId,
       // An omitted policy keeps the current one on a republish.
       ...(manifest.commentPolicy || !previous ? { commentPolicy: manifest.commentPolicy ?? 'none' } : {}),
@@ -948,6 +960,9 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   }
 
   await recordOfficialPostChange(previous ? 'updated' : 'published', saved, user.id);
+  if (previous?.listedInExplore && manifest.visibility !== 'public') {
+    await recordExploreListingChange({ publicId, change: 'removed', reason: 'not_public', userId: user.id });
+  }
 
   if (previous && archivedPrevious) {
     await deleteRetiredPublishedIndex({ ...previous, storageKeyPrefix: canonicalPrefix }, storage, error =>

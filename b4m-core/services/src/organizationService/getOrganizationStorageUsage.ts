@@ -13,6 +13,7 @@ export interface GetOrganizationStorageUsageAdapters {
   db: {
     fabFiles: Pick<IFabFileRepository, 'summarizeChargedStorageByOrganizationId'>;
     users: Pick<IUserRepository, 'findByIds'>;
+    orgArtifacts: { sumBytesByOrganizationId(organizationId: string): Promise<number> };
   };
 }
 
@@ -26,10 +27,13 @@ export const getOrganizationStorageUsage = async (
   options: { maxTimeMS?: number } = {}
 ): Promise<OrganizationStorageUsage> => {
   // One extra group answers "are there more" without a second count query.
-  const groups = await db.fabFiles.summarizeChargedStorageByOrganizationId(organization.id, {
-    limit: ORGANIZATION_STORAGE_UPLOADER_LIMIT + 1,
-    maxTimeMS: options.maxTimeMS,
-  });
+  const [groups, sharedArtifactBytes] = await Promise.all([
+    db.fabFiles.summarizeChargedStorageByOrganizationId(organization.id, {
+      limit: ORGANIZATION_STORAGE_UPLOADER_LIMIT + 1,
+      maxTimeMS: options.maxTimeMS,
+    }),
+    db.orgArtifacts.sumBytesByOrganizationId(organization.id),
+  ]);
   const listed = groups.slice(0, ORGANIZATION_STORAGE_UPLOADER_LIMIT);
 
   const users = listed.length > 0 ? await db.users.findByIds(listed.map(group => group.userId)) : [];
@@ -44,5 +48,6 @@ export const getOrganizationStorageUsage = async (
       return { ...group, name: user?.name || user?.username || null, email: user?.email ?? null };
     }),
     uploadersTruncated: groups.length > ORGANIZATION_STORAGE_UPLOADER_LIMIT,
+    sharedArtifactBytes,
   };
 };

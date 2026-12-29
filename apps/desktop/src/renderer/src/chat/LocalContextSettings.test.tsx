@@ -26,6 +26,14 @@ window.getComputedStyle = ((element: Element) => (element as HTMLElement).style)
 const getLocalContext = vi.fn<() => Promise<LocalContextSetting>>();
 const setLocalContext = vi.fn<(setting: LocalContextSetting) => Promise<LocalContextSetting>>();
 const getLocalContextFit = vi.fn<() => Promise<LocalContextFit>>();
+let announceSetting: ((setting: LocalContextSetting) => void) | undefined;
+
+function onLocalContextChanged(listener: (setting: LocalContextSetting) => void) {
+  announceSetting = listener;
+  return () => {
+    announceSetting = undefined;
+  };
+}
 
 function Harness() {
   const [setting, save, error, fit] = useLocalContextSetting();
@@ -43,11 +51,16 @@ const byTestId = (id: string) => document.querySelector<HTMLElement>(`[data-test
 
 beforeEach(async () => {
   getLocalContext.mockReset().mockResolvedValue({ mode: 'auto' });
-  setLocalContext.mockReset().mockImplementation(async setting => setting);
+  setLocalContext.mockReset().mockImplementation(async setting => {
+    announceSetting?.(setting);
+    return setting;
+  });
   getLocalContextFit
     .mockReset()
     .mockResolvedValue({ 131072: ['qwen3:8b'], 262144: ['qwen3:8b', 'gpt-oss:20b', 'gemma3:27b'] });
-  Object.assign(window, { b4m: { chat: { getLocalContext, setLocalContext, getLocalContextFit } } });
+  Object.assign(window, {
+    b4m: { chat: { getLocalContext, setLocalContext, getLocalContextFit, onLocalContextChanged } },
+  });
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -95,6 +108,11 @@ describe('LocalContextSettings', () => {
     expect(byTestId('settings-local-context-fit-note')?.textContent).toBe(
       "May not fit this computer's memory with 3 local models"
     );
+  });
+
+  it('reflects the context saved by the composer', async () => {
+    await act(async () => announceSetting?.({ mode: 'fixed', tokens: 65536 }));
+    expect(byTestId('settings-local-context-select')?.textContent).toBe('64K tokens');
   });
 
   it('says when the choice could not be saved', async () => {

@@ -40,6 +40,12 @@ import {
   retentionChatFilter,
   retentionFileFilter,
 } from '@bike4mind/server-utils/organizations/retentionPolicy';
+import { LiveDocumentModel } from '@bike4mind/database/models/content/LiveDocumentModel';
+import { eraseLiveDocument, expiredLiveDocumentFilter } from '@bike4mind/server-utils/liveDocuments/cleanup';
+import {
+  deleteExpiredOrgArtifactVersions,
+  findExpiredOrgArtifactVersions,
+} from '@bike4mind/server-utils/orgArtifacts/cleanup';
 import {
   findLiveRetainedKeys,
   isGeneratedContentKey,
@@ -242,6 +248,57 @@ export async function cleanupOrganizationRetention(
           logger
         );
         counts[kind]++;
+      }
+    }
+  }
+
+  // Earlier versions of the organization's artifact copies follow the uploaded files policy. The current
+  // version stays: it is in use, and the organization deletes it itself. These and the documents below each get
+  // a share of their own on top of the batch, so failing files cannot use it up and they never take from chats.
+  const versionCutoff = retentionCutoff(policy.files, now);
+  if (versionCutoff && Date.now() < deadline) {
+    const expired = await findExpiredOrgArtifactVersions({
+      cutoff: versionCutoff,
+      organizationId,
+      limit: phaseLimit,
+    });
+    for (const row of expired) {
+      if (Date.now() >= deadline) break;
+      try {
+        counts.files += await withTransaction(async session => {
+          await lockPolicy(organizationId, version);
+          const deleted = await deleteExpiredOrgArtifactVersions(row, session);
+          if (deleted > 0) await audit(organizationId, 'files', `org_artifact:${row.orgArtifactId}`, version);
+          return deleted;
+        });
+      } catch (error) {
+        await skipFailedItem(error, logger, 'files', row.orgArtifactId);
+      }
+    }
+  }
+
+  // Documents follow the uploaded files policy too, aged by their last edit.
+  if (versionCutoff && Date.now() < deadline) {
+    const expired = expiredLiveDocumentFilter(organizationId, versionCutoff);
+    const documents = await LiveDocumentModel.find(expired)
+      .select('_id')
+      .sort({ updatedAt: 1, _id: 1 })
+      .limit(phaseLimit)
+      .maxTimeMS(Math.max(1, Math.min(RETENTION_QUERY_MS, deadline - Date.now())))
+      .lean();
+    for (const { _id } of documents) {
+      if (Date.now() >= deadline) break;
+      const documentId = String(_id);
+      try {
+        const erased = await withTransaction(async session => {
+          await lockPolicy(organizationId, version);
+          if (!(await eraseLiveDocument(documentId, expired, session))) return false;
+          await audit(organizationId, 'files', `live_document:${documentId}`, version);
+          return true;
+        });
+        if (erased) counts.files++;
+      } catch (error) {
+        await skipFailedItem(error, logger, 'files', documentId);
       }
     }
   }

@@ -116,9 +116,10 @@ afterEach(async () => {
   await mongoose.connection.dropDatabase();
 });
 
-type Caller = { permissions: string[]; isAdmin?: boolean };
+type Caller = { permissions: string[]; isAdmin?: boolean; headers?: Record<string, string> };
 const MANAGER: Caller = { permissions: ['email:manage'] };
 const SENDER: Caller = { permissions: ['email:manage', 'email:send'] };
+const DESKTOP: Caller = { ...SENDER, headers: { 'user-agent': 'b4m-desktop/1.0.0' } };
 const READER: Caller = { permissions: ['support:read'] };
 
 async function call(
@@ -126,7 +127,12 @@ async function call(
   method: string,
   { query = {}, body, as = SENDER }: { query?: Record<string, string>; body?: unknown; as?: Caller } = {}
 ) {
-  const { req, res } = createMocks({ method: method as 'GET', query, body: body as Record<string, unknown> });
+  const { req, res } = createMocks({
+    method: method as 'GET',
+    query,
+    body: body as Record<string, unknown>,
+    headers: as.headers,
+  });
   Object.assign(req, {
     user: {
       id: 'admin-1',
@@ -262,6 +268,15 @@ describe('permissions', () => {
     expect(activated.body.status).toBe('active');
   });
 
+  it('refuses Desktop activating a bonus, even for a user holding email:send', async () => {
+    const { id } = await createDraft(await seedCampaign());
+    expect(await activate(id, 100_000, DESKTOP)).toMatchObject({
+      status: 403,
+      body: { errorCode: HUMAN_ACTIVATION_REQUIRED },
+    });
+    expect((await GearPromotion.findById(id))?.status).toBe('draft');
+  });
+
   it('lets a support reader list but not write', async () => {
     const campaign = await seedCampaign();
     expect(
@@ -370,7 +385,7 @@ describe('computed max spend and campaign totals', () => {
     const { id } = await createDraft(campaign);
     const refused = await activate(id, 100_000);
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toBe('This bonus could spend 100000; the platform limit is 50000.');
+    expect(refused.body.error).toBe('This bonus could spend 100,000; the platform limit is 50,000.');
     expect((await GearPromotion.findById(id))?.status).toBe('draft');
   });
 
@@ -605,6 +620,15 @@ describe('recount a running bonus', () => {
     expect((await GearPromotion.findById(id).lean())?.pool?.maxCredits).toBe(500);
   });
 
+  it('refuses Desktop, even for a user holding email:send', async () => {
+    const { id } = await collapsedBonus();
+    expect(await recount(id, 2_500, DESKTOP)).toMatchObject({
+      status: 403,
+      body: { errorCode: HUMAN_ACTIVATION_REQUIRED },
+    });
+    expect((await GearPromotion.findById(id).lean())?.pool?.maxCredits).toBe(500);
+  });
+
   it('refuses an agent or a sender without email:send even when the service is called directly', async () => {
     const { id } = await collapsedBonus();
     for (const actor of ['apiKey', 'mcp', 'chat'] as const) {
@@ -642,7 +666,7 @@ describe('recount a running bonus', () => {
     await AdminSettings.create({ settingName: 'gearPromotionMaxPool', settingValue: '2000' });
     const refused = await recount(id, 2_500);
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toBe('This bonus could spend 2500; the platform limit is 2000.');
+    expect(refused.body.error).toBe('This bonus could spend 2,500; the platform limit is 2,000.');
     expect((await GearPromotion.findById(id).lean())?.pool?.maxCredits).toBe(500);
   });
 
@@ -859,6 +883,8 @@ describe('state transitions', () => {
     const managerRaise = await call(route.item, 'PATCH', { query: { id }, body: { firstN: 20 }, as: MANAGER });
     expect(managerRaise.status).toBe(403);
     expect(managerRaise.body.required_any_of).toEqual(['settings:manage', 'email:send']);
+    const desktopRaise = await call(route.item, 'PATCH', { query: { id }, body: { firstN: 20 }, as: DESKTOP });
+    expect(desktopRaise).toMatchObject({ status: 403, body: { errorCode: HUMAN_ACTIVATION_REQUIRED } });
     expect((await GearPromotion.findById(id).lean())?.pool?.maxClaims).toBe(10);
     const raised = await call(route.item, 'PATCH', { query: { id }, body: { firstN: 20 } });
     expect(raised.body.maxSpend).toBe(20 * 500);
@@ -1034,7 +1060,7 @@ describe('state transitions', () => {
 
     const refused = await call(route.item, 'PATCH', { query: { id }, body: { firstN: 20 } });
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toBe('This bonus could spend 10000; the platform limit is 8000.');
+    expect(refused.body.error).toBe('This bonus could spend 10,000; the platform limit is 8,000.');
     expect((await GearPromotion.findById(id).lean())?.pool?.maxClaims).toBe(10);
   });
 

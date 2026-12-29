@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compactExploreSearch, validateExploreSearch } from './exploreSearch';
+import { compactExploreSearch, resolveExploreView, validateExploreSearch } from './exploreSearch';
 
 describe('validateExploreSearch', () => {
   it('keeps every known param', () => {
@@ -31,16 +31,37 @@ describe('validateExploreSearch', () => {
   });
 });
 
-describe('compactExploreSearch', () => {
-  it('leaves defaults out of the URL', () => {
-    expect(compactExploreSearch({ tab: 'trending', period: 'day' })).toEqual({});
+describe('resolveExploreView', () => {
+  it('opens Discover with no params', () => {
+    expect(resolveExploreView(validateExploreSearch({}))).toBe('discover');
+    expect(resolveExploreView(validateExploreSearch({ tab: 'discover' }))).toBe('discover');
   });
 
-  it('drops the period on New', () => {
-    expect(compactExploreSearch({ tab: 'new', period: 'week' })).toEqual({ tab: 'new' });
+  it.each([{ period: 'week' }, { period: 'day' }, { lens: 'hot' }, { tag: 'maps' }, { q: 'chess' }])(
+    'opens Trending for a link from before Discover (%o)',
+    link => {
+      expect(validateExploreSearch(link)).toMatchObject({ ...link, tab: 'trending' });
+      expect(validateExploreSearch({ ...link, tab: 'discover' }).tab).toBe('trending');
+    }
+  );
+
+  it('does not count a malformed or empty filter as one', () => {
+    expect(resolveExploreView(validateExploreSearch({ period: 'year', q: '  ' }))).toBe('discover');
+    expect(resolveExploreView({ q: ' ', tag: '' })).toBe('discover');
+  });
+});
+
+describe('compactExploreSearch', () => {
+  it('leaves defaults out of the URL', () => {
+    expect(compactExploreSearch({ tab: 'discover' })).toEqual({});
+    expect(compactExploreSearch({ tab: 'trending', period: 'day' })).toEqual({ tab: 'trending' });
+  });
+
+  it.each(['new', 'team'] as const)('drops the period on %s, which lists newest first', tab => {
+    expect(compactExploreSearch({ tab, period: 'week' })).toEqual({ tab });
   });
 
   it('trims text and drops it when empty', () => {
-    expect(compactExploreSearch({ q: '  chess ', tag: ' ' })).toEqual({ q: 'chess' });
+    expect(compactExploreSearch({ q: '  chess ', tag: ' ' })).toEqual({ tab: 'trending', q: 'chess' });
   });
 });

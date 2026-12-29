@@ -14,7 +14,7 @@ vi.mock('./useAppUpdate', () => ({
     state: initialUpdateState('1.2.3', true),
     blockedBy: null,
     downloadFailed: false,
-    check: async () => 'checked' as const,
+    check: async () => ({ result: 'checked', state: initialUpdateState('1.2.3', true) }),
     download: () => {},
     install: async () => false,
     dismissBlock: () => {},

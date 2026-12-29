@@ -15,11 +15,12 @@ export function isApiPath(pathname: string): boolean {
 }
 
 /**
- * Published artifact pages (`/p/*`, `/a/*`) may be gated to an org or to one user. The worker sees
+ * Published artifact pages (`/p/*`, `/a/*`) may be gated to an org or to one user, and an organization's feed
+ * (`/o/*`) must drop a post as soon as it is unpublished. The worker sees
  * the path before next.config rewrites it to `/api/publish/serve`, so `isApiPath` does not cover it.
  */
 export function isPublishedArtifactPath(pathname: string): boolean {
-  return pathname.startsWith('/p/') || pathname.startsWith('/a/');
+  return pathname.startsWith('/p/') || pathname.startsWith('/a/') || pathname.startsWith('/o/');
 }
 
 const FONT_HOSTS = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);

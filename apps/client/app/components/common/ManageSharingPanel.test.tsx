@@ -1,24 +1,27 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
+import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 
-const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true, publicOpen: false }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
-  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
+  useExploreEnabled: () => ({ ready: true, ...exploreFlag }),
 }));
 vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { get: vi.fn(), patch: vi.fn().mockResolvedValue({ data: {} }) },
 }));
-const userState = vi.hoisted(() => ({ currentUser: { id: 'u1' } as { id: string } | null }));
+const userState = vi.hoisted(() => ({
+  currentUser: { id: 'u1' } as { id: string; organizationId?: string } | null,
+}));
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: (select: (state: typeof userState) => unknown) => select(userState),
 }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 import { api } from '@client/app/contexts/ApiContext';
 import { toast } from 'sonner';
+import { useSelectedAccount } from '@client/app/components/Credits/selectedAccountStore';
 import { ManageSharingPanel } from './ManageSharingPanel';
 
 const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
@@ -77,6 +80,24 @@ describe('ManageSharingPanel', () => {
       );
     });
 
+    it('offers to show a page listed for signed-in people to everyone, and not one already shown to everyone', async () => {
+      exploreFlag.publicOpen = true;
+      try {
+        await renderPanel({ ...openPublic, listedInExplore: true });
+        fireEvent.click(screen.getByTestId('manage-explore-listing-show-to-everyone-btn'));
+        await waitFor(() => expect(screen.queryByTestId('manage-explore-listing-audience-note')).toBeNull());
+        expect(api.patch).toHaveBeenCalledWith('/api/publish/artifacts/pub-1', {
+          listedInExplore: true,
+          exploreAudience: 'everyone',
+        });
+        cleanup();
+        await renderPanel({ ...openPublic, listedInExplore: true, exploreAudience: 'everyone' });
+        expect(screen.queryByTestId('manage-explore-listing-audience-note')).toBeNull();
+      } finally {
+        exploreFlag.publicOpen = false;
+      }
+    });
+
     it('cannot be turned on by someone who manages but does not own the page', async () => {
       await renderPanel({ ...openPublic, ownerId: 'someone-else' });
       expect(exploreToggle().disabled).toBe(true);
@@ -93,6 +114,75 @@ describe('ManageSharingPanel', () => {
     it('stays visible but disabled on a private page', async () => {
       await renderPanel({ ...openPublic, visibility: 'private' }, 'private');
       expect(exploreToggle().disabled).toBe(true);
+    });
+
+    describe('on a page published to a team', () => {
+      const teamPage = { ...openPublic, tier: 'organization', scopeId: 'org-1', visibility: 'organization' };
+      const helper = () => screen.getByTestId('manage-explore-listing-helper').textContent;
+      const panel = (visibility: string) => (
+        <Wrapper>
+          <ManageSharingPanel publicId="pub-1" title="My Artifact" shareUrl="https://app.x/p" visibility={visibility} />
+        </Wrapper>
+      );
+      const mountThenChange = async (artifact: Record<string, unknown>, from: string, to: string) => {
+        apiGet.mockClear().mockResolvedValue({ data: { artifact } });
+        const { rerender } = render(panel(from));
+        await screen.findByTestId('manage-sharing-panel');
+        rerender(panel(to));
+      };
+
+      beforeEach(() => {
+        userState.currentUser = { id: 'u1', organizationId: 'org-1' };
+        useSelectedAccount.setState({ selectedAccount: { id: 'org-1', name: 'Acme', personal: false } as never });
+      });
+      afterEach(() => useSelectedAccount.setState({ selectedAccount: null }));
+
+      it('shows and saves the team listing, whatever the public one says', async () => {
+        await renderPanel({ ...teamPage, listedForTeam: true, listedInExplore: false }, 'organization');
+        expect(exploreToggle().checked).toBe(true);
+        expect(helper()).toContain('Members of Acme can find this page');
+        fireEvent.click(exploreToggle());
+        await waitFor(() =>
+          expect(api.patch).toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedForTeam: false })
+        );
+      });
+
+      it("does not call another team's page Acme's", async () => {
+        await renderPanel({ ...teamPage, scopeId: 'org-2' }, 'organization');
+        expect(helper()).toContain('Members of your team');
+      });
+
+      it('works on a passphrase-gated Team page', async () => {
+        await renderPanel({ ...teamPage, accessGate: { kind: 'passphrase' }, listedForTeam: true }, 'organization');
+        expect(exploreToggle().checked).toBe(true);
+        expect(exploreToggle().disabled).toBe(false);
+      });
+
+      it('has no team listing on a personal page shared with an organization', async () => {
+        await renderPanel({ ...teamPage, tier: 'user', scopeId: 'u1', listedForTeam: true }, 'organization');
+        expect(exploreToggle().disabled).toBe(true);
+        expect(helper()).toBe('Make the page public with no passphrase to show it in Explore.');
+      });
+
+      it('names Team as a way in while the page is private', async () => {
+        await renderPanel({ ...teamPage, visibility: 'private' }, 'private');
+        expect(helper()).toContain('Share the page with your team');
+      });
+
+      it('turns on when its owner shares the page with the team, and off again as public', async () => {
+        await mountThenChange({ ...teamPage, visibility: 'private' }, 'private', 'organization');
+        expect(exploreToggle().checked).toBe(true);
+        cleanup();
+        await mountThenChange({ ...teamPage, listedForTeam: true }, 'organization', 'public');
+        expect(exploreToggle().checked).toBe(false);
+        expect(exploreToggle().disabled).toBe(false);
+      });
+
+      it('stays off when someone else who manages the page shares it with the team', async () => {
+        await mountThenChange({ ...teamPage, visibility: 'private', ownerId: 'u2' }, 'private', 'organization');
+        expect(exploreToggle().checked).toBe(false);
+        expect(exploreToggle().disabled).toBe(true);
+      });
     });
   });
 

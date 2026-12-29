@@ -39,6 +39,8 @@ export function useUpdateSettings() {
       value,
       confirmClear,
       confirmAboveMeasuredFloor,
+      temporary,
+      goBack,
     }: {
       key: SettingKey;
       value: z.TypeOf<(typeof settingsMap)[SettingKey]['schema']>;
@@ -47,12 +49,18 @@ export function useUpdateSettings() {
       confirmClear?: boolean;
       // Sent only after the field has shown useFloorAboveMeasuredWarning's text.
       confirmAboveMeasuredFloor?: boolean;
+      /** Keep the value only until this ISO time, then put the previous one back. */
+      temporary?: { until: string };
+      /** End an active temporary value now; the server ignores `value`. */
+      goBack?: boolean;
     }) => {
       const { data } = await api.put(`/api/settings/update`, {
         key,
         value,
         ...(confirmClear ? { confirmClear } : {}),
         ...(confirmAboveMeasuredFloor ? { confirmAboveMeasuredFloor } : {}),
+        ...(temporary ? { temporary } : {}),
+        ...(goBack ? { goBack } : {}),
       });
 
       return data;

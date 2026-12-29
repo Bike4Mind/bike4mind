@@ -19,6 +19,7 @@ const opts = (overrides: Partial<FieldLimitOptions> = {}): FieldLimitOptions => 
   sessionCollectionName: 'sessions',
   organizationCollectionName: 'organizations',
   inviteCollectionName: 'invites',
+  adminSettingsCollectionName: 'adminsettings',
   ...overrides,
 });
 
@@ -36,6 +37,20 @@ const memberOrganizationLimits = {
 };
 
 describe('resolveFieldLimits', () => {
+  it('withholds the temporary-change marker from a subscriber who cannot manage settings', () => {
+    const limits = resolveFieldLimits('adminsettings', opts());
+    expect(limits).toEqual({ temporaryChange: false });
+    // Nor may its contents be probed through the subscription filter.
+    expect(findWithheldFilterPaths({ 'temporaryChange.setBy.name': 'Alex' }, limits)).toEqual([
+      'temporaryChange.setBy.name',
+    ]);
+    expect(findWithheldFilterPaths({ settingName: 'EnableMementos' }, limits)).toEqual([]);
+  });
+
+  it('sends whole settings rows to a subscriber who can manage settings', () => {
+    expect(resolveFieldLimits('adminsettings', opts({ canManageSettings: true }))).toBeUndefined();
+  });
+
   it('excludes every owner-only promptMeta path for the quests collection', () => {
     const limits = resolveFieldLimits('quests', opts());
     expect(limits).toEqual({
@@ -51,6 +66,9 @@ describe('resolveFieldLimits', () => {
       oauthClientId: false,
       pendingActionResolution: false,
       lakeSaveCount: false,
+      turnStop: false,
+      turnDiagnostics: false,
+      retryRequestedAt: false,
     });
   });
 
@@ -266,6 +284,9 @@ describe('resolveFieldLimits', () => {
       oauthClientId: false,
       pendingActionResolution: false,
       lakeSaveCount: false,
+      turnStop: false,
+      turnDiagnostics: false,
+      retryRequestedAt: false,
     });
   });
 

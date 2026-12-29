@@ -5,6 +5,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
+import { useSignupGrantHold } from '@client/app/hooks/data/signupGrantHold';
 import { useGearsNavSignal } from '@client/app/hooks/useVisibleGears';
 import {
   isAwaitingEmailVerification,
@@ -60,6 +61,7 @@ function PersonalZeroCreditWarning({ hasDraft }: { hasDraft: boolean }) {
   const awaitingVerification = useUser(s => isAwaitingEmailVerification(s.currentUser));
   const budgetPaused = useUser(s => isSignupGrantBudgetPaused(s.currentUser));
   const heldForReview = useUser(s => signupReviewHold(s.currentUser));
+  const { hold: lockedGrant, isError: holdUnknown } = useSignupGrantHold();
   const { claimableCount } = useGearsNavSignal();
   const showGears = claimableCount > 0;
 
@@ -67,7 +69,14 @@ function PersonalZeroCreditWarning({ hasDraft }: { hasDraft: boolean }) {
     <CreditsWarning
       show
       hasDraft={hasDraft}
-      reason={zeroCreditReason({ awaitingVerification, budgetPaused, heldForReview, personal: true })}
+      reason={zeroCreditReason({
+        awaitingVerification,
+        budgetPaused,
+        heldForReview,
+        lockedGrant,
+        holdUnknown,
+        personal: true,
+      })}
       freeRoutes={
         awaitingVerification || showGears ? (
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'flex-start' }}>

@@ -34,6 +34,19 @@ describe('buildChatRequestMeta', () => {
     expect(JSON.stringify(meta)).not.toMatch(/secret|private\.pdf/);
   });
 
+  it('marks estimated thinking only when there is some', () => {
+    expect(buildChatRequestMeta({ estimatedThinkingTokens: 1_200 }).estimatedThinkingTokens).toBe(1_200);
+    expect(buildChatRequestMeta({ estimatedThinkingTokens: 0 }).estimatedThinkingTokens).toBeUndefined();
+  });
+
+  it('records how a cut-off turn ended, keeping a zero for nothing shown', () => {
+    expect(buildChatRequestMeta({ stopCause: 'user_stop', endedInPhase: 'thinking', charsShown: 0 })).toMatchObject({
+      stopCause: 'user_stop',
+      endedInPhase: 'thinking',
+      charsShown: 0,
+    });
+  });
+
   it('leaves everything unset on a plain uncapped turn', () => {
     const meta = buildChatRequestMeta({ limiter: { stoppedForCredits: false } });
     expect(Object.values(meta).every(value => value === undefined)).toBe(true);

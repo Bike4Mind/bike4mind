@@ -76,7 +76,7 @@ vi.mock('@client/app/hooks/data/modelAccessRevision', () => ({
 const { useUser } = await import('@client/app/contexts/UserContext');
 const { useLanguage } = await import('@client/app/contexts/TranslationProvider');
 const { updateUserToServer } = await import('@client/app/utils/userAPICalls');
-const { useSubscribeCollection } = await import('@client/app/utils/react-query');
+const { updateAllQueryData, useSubscribeCollection } = await import('@client/app/utils/react-query');
 
 const storedUser = () => useUser.getState().currentUser as MockUser;
 const storedPrefs = () => storedUser().preferences as Record<string, unknown>;
@@ -750,6 +750,21 @@ describe('UserSettingsContext - model-list revision wiring', () => {
     expect(mockHandleRevision).toHaveBeenCalledWith(
       client,
       expect.objectContaining({ settingName: 'modelListRevision', settingValue: 'rev-2' })
+    );
+  });
+
+  it('clears an ended temporary change from the cached setting', () => {
+    const client = new QueryClient();
+    renderHook(() => useUserSettings(), { wrapper: makeWrapper(client) });
+
+    act(() => adminSettingsCallback()('write', { id: 's1', settingName: 'EnableMementos', settingValue: false }));
+
+    // The cache merges the write into the cached row, so the field has to be sent as null, not left out.
+    expect(updateAllQueryData).toHaveBeenCalledWith(
+      client,
+      'adminsettings',
+      'write',
+      expect.objectContaining({ id: 's1', settingValue: false, temporaryChange: null })
     );
   });
 

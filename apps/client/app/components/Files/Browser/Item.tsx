@@ -40,6 +40,8 @@ import { brand, brandAlpha, green, greenAlpha, orange, red } from '@client/app/u
 import { useFileBrowserInstance } from './instanceContext';
 import FileStarButton from './FileStarButton';
 import FileBrowserItemActions from './ItemActions';
+import { VectorRepairIcon, VectorRepairStatus } from '../VectorRepairStatus';
+import { getVectorRepairState } from '@client/app/utils/vectorRepairState';
 import UsernameText from '@client/app/components/common/UsernameText';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useKnowledgeModal } from '@client/app/components/Knowledge/KnowledgeModal';
@@ -346,6 +348,7 @@ const ListItem: FC<Omit<IFileBrowserItemProps, 'viewType'>> = ({ file, tags = []
   const { currentUser } = useUser();
   const sharedUsersList = file.users ?? [];
   const isSharedToMe = currentUser != null && file.userId !== currentUser.id;
+  const repairState = getVectorRepairState(file);
 
   const [localPrimaryTag, setLocalPrimaryTag] = useState<string | null | undefined>(file.primaryTag || null);
 
@@ -492,10 +495,11 @@ const ListItem: FC<Omit<IFileBrowserItemProps, 'viewType'>> = ({ file, tags = []
           sx={{
             display: 'flex',
             // Full width on phones, so the media player's maxWidth resolves against the row, not its own 320px.
-            width: { xs: '100%', md: 'auto' },
+            width: { xs: '100%', md: repairState ? '100%' : 'auto' },
             minWidth: 0,
-            flexDirection: { xs: 'column', md: 'row' },
-            alignItems: { xs: 'flex-start', md: 'center' },
+            // The repair status is its own line under the name.
+            flexDirection: repairState ? 'column' : { xs: 'column', md: 'row' },
+            alignItems: { xs: 'flex-start', md: repairState ? 'flex-start' : 'center' },
             gap: { xs: '4px', md: '8px' },
           }}
         >
@@ -545,6 +549,8 @@ const ListItem: FC<Omit<IFileBrowserItemProps, 'viewType'>> = ({ file, tags = []
               {dayjs(createdAt).format('MMM D, YYYY')}
             </Typography>
           </Box>
+
+          {repairState && <VectorRepairStatus file={file} state={repairState} isSharedToMe={isSharedToMe} />}
 
           {playable && !isVideo && (
             // A definite width: this column shrinks to its content, which a 100%-wide audio element has none of.
@@ -596,13 +602,15 @@ const ListItem: FC<Omit<IFileBrowserItemProps, 'viewType'>> = ({ file, tags = []
             </Box>
           )}
 
-          <StatusIcons
-            fileError={file.error}
-            isVectorizing={isVectorizing}
-            vectorized={vectorized}
-            chunked={chunked}
-            isChunking={isChunking}
-          />
+          {!repairState && (
+            <StatusIcons
+              fileError={file.vectorized ? null : file.error}
+              isVectorizing={isVectorizing}
+              vectorized={vectorized}
+              chunked={chunked}
+              isChunking={isChunking}
+            />
+          )}
 
           {isAdded && <AddedBadge />}
           {showStar && <FileStarButton fileId={file.id} />}
@@ -701,6 +709,7 @@ const GridItem: FC<Omit<IFileBrowserItemProps, 'viewType'>> = ({ file, tags = []
   const { currentUser } = useUser();
   const sharedUsersGrid = file.users ?? [];
   const isSharedToMe = currentUser != null && file.userId !== currentUser.id;
+  const repairState = getVectorRepairState(file);
 
   const [localPrimaryTag, setLocalPrimaryTag] = useState<string | null | undefined>(file.primaryTag || null);
 
@@ -967,13 +976,17 @@ const GridItem: FC<Omit<IFileBrowserItemProps, 'viewType'>> = ({ file, tags = []
                 +{tags.length - 6}
               </Chip>
             )}
-            <StatusIcons
-              fileError={file.error}
-              isVectorizing={isVectorizing}
-              vectorized={vectorized}
-              chunked={chunked}
-              isChunking={isChunking}
-            />
+            {repairState ? (
+              <VectorRepairIcon fileId={file.id} state={repairState} isSharedToMe={isSharedToMe} />
+            ) : (
+              <StatusIcons
+                fileError={file.vectorized ? null : file.error}
+                isVectorizing={isVectorizing}
+                vectorized={vectorized}
+                chunked={chunked}
+                isChunking={isChunking}
+              />
+            )}
             {isAdded && <AddedBadge />}
             {showStar && <FileStarButton fileId={file.id} />}
             {/* Shared recipients (Grid) */}

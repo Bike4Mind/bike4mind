@@ -11,7 +11,6 @@ import {
   settingsMap,
   signupGrantRemaining,
   signupGrantUnlockCredits,
-  SignupRiskScoringSchema,
   unprotectedSignupGrantLimit,
   type IUserDocument,
   type PaymentUnlockReason,
@@ -102,6 +101,7 @@ const SIGNUP_UNLOCK_DESCRIPTIONS: Readonly<Record<SignupGrantUnlockReason, strin
   activity_drip: 'daily activity',
   subscription: 'paid subscription started',
   credit_purchase: 'credit pack purchased',
+  settled_payment: 'payment settled',
 };
 
 const grantClock = (db: GrantAdapters['db']) => db.signupProtection?.grantBudget?.now?.() ?? new Date();
@@ -117,6 +117,7 @@ const BUDGET_EXEMPT_REASONS: ReadonlySet<SignupGrantUnlockReason | undefined> = 
   'card_verified',
   'subscription',
   'credit_purchase',
+  'settled_payment',
   'admin',
 ]);
 
@@ -129,7 +130,7 @@ function isReleaseEligible(
   if (!user?.signupGrant || accountBlockReasons(user).length || isAiAccessRevoked(user)) return false;
   if (isSignupGrantBlocked(user)) return false;
   if (expected === 'pending_email') return user.signupGrant.stage === expected;
-  // An unpaid tranche blocks every unlock; unlockSignupGrant pays a held tranche first on a card or payment unlock.
+  // An unpaid tranche blocks every unlock; unlockSignupGrant pays a budget-held tranche first on a payment unlock.
   return user.signupGrant.stage !== 'pending_email';
 }
 
@@ -176,19 +177,19 @@ const isHeldByIntervention = (
 const isForfeitedRelease = (grant: SignupGrant, reason: SignupGrantUnlockReason | undefined) =>
   !!grant.unlockForfeited && reason !== 'admin';
 
-/** Whether the stored risk score alone keeps the account in review (refreshSignupRiskScore's needsReview). */
-async function scoreNeedsReview(score: number, adminSettings: GrantAdapters['db']['adminSettings']) {
-  const setting = await adminSettings.findBySettingName('signupRiskScoring');
-  let value: unknown = setting?.settingValue ?? {};
-  try {
-    if (typeof value === 'string') value = JSON.parse(value);
-  } catch {
-    value = undefined;
-  }
-  const parsed = SignupRiskScoringSchema.safeParse(value);
-  // An unreadable setting keeps the account queued rather than releasing it unreviewed.
-  return !parsed.success || score >= parsed.data.reviewThreshold;
-}
+/**
+ * Every later release waits while the grant policy holds the signup tranche for review. An admin ends the hold,
+ * or a settled payment does (packages/server-utils/src/security/riskReviewAutoApproval.ts).
+ */
+const isHeldForGrantReview = (
+  user: Pick<IUserDocument, 'signupGrant' | 'signupGrantAssessment'>,
+  expected: SignupGrant['stage'],
+  reason: SignupGrantUnlockReason | undefined
+) =>
+  expected !== 'pending_email' &&
+  reason !== 'admin' &&
+  reason !== 'settled_payment' &&
+  isSignupGrantHeldForReview(user);
 
 async function readRiskPolicy(adminSettings: GrantAdapters['db']['adminSettings']) {
   const setting = await adminSettings.findBySettingName('signupGrantRiskPolicy');
@@ -338,7 +339,7 @@ async function releaseStage(
       const amount = Math.max(0, target - grant.creditsReleased);
       if (expected !== 'pending_email' && amount === 0) return noGrant();
       // Re-read inside the payout transaction even when optional signup protection is absent.
-      if (isHeldByIntervention(user, expected, reason)) {
+      if (isHeldByIntervention(user, expected, reason) || isHeldForGrantReview(user, expected, reason)) {
         if (reason && isPaymentUnlockReason(reason)) {
           const scanAt = adapters.releaseHeldUnlockAt;
           const held = grant.heldUnlock;
@@ -347,7 +348,7 @@ async function releaseStage(
             if (!(await db.users.update({ id: userId, signupGrant: { ...grant, heldUnlock } })))
               throw new Error('Staged grant account update failed');
           } else if (!held && !scanAt) {
-            // Valid zero-hour payments still need an automatic retry after the intervention lifts.
+            // Valid zero-hour payments still need an automatic retry after the hold lifts.
             const heldAt = grantClock(db);
             const hours = await resolvePaymentUnlockHoldHours(db.adminSettings);
             const heldUnlock = { reason, heldAt, releaseAt: new Date(heldAt.getTime() + hours * 3_600_000) };
@@ -461,14 +462,6 @@ async function releaseStage(
         !!assessedBand &&
         isSignupGrantHeldForReview({ signupGrant: nextGrant, signupGrantAssessment: assessment }) &&
         (user.riskScore?.reviewState ?? 'none') === 'none';
-      // An unlock that pays the held tranche (card, subscription, ...) ends the hold, so an account queued
-      // only for it leaves the queue. An admin release is approved by its caller (admin/signup-risk-reviews).
-      const leaveRiskReview =
-        reason !== 'admin' &&
-        user.riskScore?.reviewState === 'pending' &&
-        isSignupGrantHeldForReview(user) &&
-        !isSignupGrantHeldForReview({ signupGrant: nextGrant, signupGrantAssessment: assessment }) &&
-        !(await scoreNeedsReview(user.riskScore.score, db.adminSettings));
       const updated = await db.users.update({
         id: userId,
         ...(assessment ? { signupGrantAssessment: assessment } : {}),
@@ -481,11 +474,9 @@ async function releaseStage(
                 computedAt: new Date(),
                 ...user.riskScore,
                 reviewState: 'pending' as const,
+                reviewCause: 'grant_hold' as const,
               },
             }
-          : {}),
-        ...(leaveRiskReview && user.riskScore
-          ? { riskScore: { ...user.riskScore, reviewState: 'none' as const } }
           : {}),
         signupGrant: nextGrant,
       });
@@ -582,7 +573,7 @@ export const releaseSignupTranche = (userId: string, adapters: GrantAdapters) =>
     adapters
   );
 
-/** A campaign-held payment unlock is rechecked this long after its due time, so it cannot occupy every hourly run. */
+/** A payment unlock under a campaign, intervention or grant review hold is rechecked this long after its due time, so it cannot occupy every hourly run. */
 const CAMPAIGN_HOLD_RECHECK_MS = 6 * 3_600_000;
 
 type UnlockAdapters = GrantAdapters & {

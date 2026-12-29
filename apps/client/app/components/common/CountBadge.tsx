@@ -1,9 +1,9 @@
-import { Box } from '@mui/joy';
+import { Box, useTheme } from '@mui/joy';
 import { green } from '../../utils/themes/colors';
 
 interface CountBadgeProps {
   count: number;
-  /** Custom color for the badge (default: green[800]) */
+  /** Text and fill color (default: green[800] fill, with green[950] text in light mode) */
   color?: string;
   /** Custom background color opacity (default: '26' for 15% opacity) */
   backgroundOpacity?: string;
@@ -27,7 +27,7 @@ interface CountBadgeProps {
 
 const CountBadge = ({
   count,
-  color = green[800],
+  color,
   backgroundOpacity = '26',
   fontSize = '13px',
   fontWeight = '500',
@@ -38,6 +38,11 @@ const CountBadge = ({
   prefix = '+',
   sx = {},
 }: CountBadgeProps) => {
+  const theme = useTheme();
+  // green[800] text on its own 15% fill is about 2.2:1 on a light surface, so the
+  // default text takes the darker step there. The fill stays green[800] in both modes.
+  const textColor = color ?? (theme.palette.mode === 'dark' ? green[800] : green[950]);
+
   if (count === 0) return null;
 
   return (
@@ -45,8 +50,8 @@ const CountBadge = ({
       className="count-badge"
       // Fill only, no outline: the badge sits inside an outlined button already.
       sx={{
-        backgroundColor: `${color}${backgroundOpacity}`,
-        color: color,
+        backgroundColor: `${color ?? green[800]}${backgroundOpacity}`,
+        color: textColor,
         borderRadius: borderRadius,
         fontSize: fontSize,
         fontWeight: fontWeight,

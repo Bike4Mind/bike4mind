@@ -4,13 +4,17 @@ import { homedir, platform, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
 import {
+  BIKE4MIND_FOLDER_NAME,
   CLAUDE_FOLDER_NAME,
   CLAUDE_WORKING_STATE_FOLDERS,
   configFolderPlaces,
   configFolders,
   homePlaces,
+  isProjectLoadedPath,
   isProjectSettingsPath,
   MANAGED_FOLDERS,
+  projectDotFolders,
+  projectLoadedPlaces,
   projectSettingsNamePrefix,
   protectedPlaceAt,
   type PlaceKind,
@@ -258,11 +262,26 @@ function claudeFolderRules(): string[] {
   const claude = caselessRegexLiteral(CLAUDE_FOLDER_NAME);
   return [
     `(deny file-write* (regex #"/${claude}/${caselessRegexLiteral(projectSettingsNamePrefix())}[^/]*$"))`,
+    ...projectLoadedPlaces().map(place => {
+      const name = caselessRegexLiteral(
+        'exact' in place.name ? place.name.exact : 'prefix' in place.name ? place.name.prefix : ''
+      );
+      const folder = place.folder ? `${caselessRegexLiteral(place.folder)}/` : '';
+      return `(deny file-write* (regex #"/${folder}${name}${'exact' in place.name ? '(/|$)' : '[^/]*$'}"))`;
+    }),
     // Nothing may create a `.claude` entry (mkdir, rename or move, link, symlink, copy): a folder built under
     // another name and moved into place, or a symlink, would carry settings past the regex above, which only
     // ever sees the resolved path. A rename is checked as a create on its destination name.
     `(deny file-write-create (regex #"/${claude}$"))`,
     `(deny file-write-unlink (regex #"/${claude}$"))`,
+    // The same for any other dot folder that holds a protected project place: it may not be built elsewhere and
+    // renamed into place, nor renamed away.
+    ...projectDotFolders()
+      .filter(folder => folder !== CLAUDE_FOLDER_NAME)
+      .flatMap(folder => [
+        `(deny file-write-create (regex #"/${caselessRegexLiteral(folder)}$"))`,
+        `(deny file-write-unlink (regex #"/${caselessRegexLiteral(folder)}$"))`,
+      ]),
   ];
 }
 
@@ -343,6 +362,27 @@ export function protectionFor(
   }
   if (access === 'write' && folded.some(candidate => isProjectSettingsPath(candidate))) return SETTINGS;
   return undefined;
+}
+
+/**
+ * Whether a write to any of `candidates` changes what Claude loads or runs next time without being refused: a
+ * project's `.mcp.json`, hooks, skills, commands, agents or output styles, or an entry of a Claude config folder
+ * that `protectionFor` leaves to the file tools' ask. Both give the shell's `protected-location` reason, so the
+ * file tools and the shell stop for the same places. Pass every spelling of the target, as for `protectionFor`.
+ */
+export function writesLoadedPlace(candidates: readonly string[]): boolean {
+  const spellings = [...candidates.map(candidate => guardForm(candidate)), ...withDriveSpellings(candidates).map(fold)];
+  if (spellings.some(isProjectLoadedPath)) return true;
+  return configFolders(homedir()).some(folder =>
+    withRealPath(folder).some(real =>
+      [guardForm(real), fold(real)].some(root =>
+        spellings.some(candidate => {
+          const place = protectedPlaceAt(root, candidate);
+          return place !== undefined && !place.refusedByFileTools;
+        })
+      )
+    )
+  );
 }
 
 function fold(path: string): string {
@@ -725,12 +765,28 @@ function guardPaths(guard: Guard): string[] {
 
 const SCAN_MAX_DEPTH = 4;
 const SCAN_MAX_FOLDERS = 3_000;
+/** The existing entries of the project's `.bike4mind` folder `folderPath` that the protected-places table lists. */
+function loadedPlacesIn(folderPath: string, name: string): string[] {
+  return projectLoadedPlaces()
+    .filter(place => place.folder === name && 'exact' in place.name)
+    .map(place => join(folderPath, 'exact' in place.name ? place.name.exact : ''))
+    .filter(isFolder);
+}
+
+/** Whether a file directly in a project folder is one the table lists by name (`.mcp.json` and its backups). */
+function loadedRootFile(name: string): boolean {
+  return projectLoadedPlaces().some(
+    place => place.folder === undefined && 'prefix' in place.name && name.startsWith(place.name.prefix)
+  );
+}
+
 const SCAN_SKIPPED = new Set(['node_modules', '.git', CLAUDE_FOLDER_NAME]);
 /** Roots whose scan already logged that it stopped early, so a busy session does not repeat the line on every call. */
 const truncatedScans = new Set<string>();
 
 /**
- * The `.git` entries (a folder, or the pointer file of a linked worktree or submodule) and `.claude` folders in and
+ * The `.git` entries (a folder, or the pointer file of a linked worktree or submodule), `.claude` folders and the
+ * other project places the protected-places table lists (`.bike4mind/commands`, `.mcp.json`) in and
  * under `roots`, found by a bounded walk that skips `node_modules`, does not follow links and stops at a fixed depth
  * and count. They are what makes git or Claude Code run a program, in every repository a command can reach. A repository
  * below the bounds is not found, so the first scan of a root that stops early is logged.
@@ -747,6 +803,9 @@ function projectFolders(roots: readonly string[]): { git: string[]; claude: stri
     for (const entry of entriesOf(folder)) {
       if (entry.name === '.git') found.git.push(join(folder, entry.name));
       else if (entry.name === CLAUDE_FOLDER_NAME && entry.directory) found.claude.push(join(folder, entry.name));
+      else if (entry.name === BIKE4MIND_FOLDER_NAME && entry.directory) {
+        for (const inner of loadedPlacesIn(join(folder, entry.name), BIKE4MIND_FOLDER_NAME)) found.claude.push(inner);
+      } else if (!entry.directory && loadedRootFile(entry.name)) found.claude.push(join(folder, entry.name));
       else if (entry.directory && !SCAN_SKIPPED.has(entry.name)) {
         if (depth < SCAN_MAX_DEPTH) walk(join(folder, entry.name), depth + 1);
         else stoppedBy ??= 'depth';

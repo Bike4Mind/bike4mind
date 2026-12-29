@@ -138,6 +138,16 @@ describe('excludeNonLiveOwners', () => {
     });
   });
 
+  it('checks every owner for a signed-out caller', async () => {
+    distinctMock.mockReturnValue([LIVE, SUSPENDED]);
+    findMock.mockReturnValue([{ _id: LIVE }]);
+
+    expect(await excludeNonLiveOwners(FILTER, null)).toEqual(gate([SUSPENDED]));
+    expect(distinctMock).toHaveBeenCalledWith('ownerId', {
+      $and: [FILTER, { publishedAs: { $ne: 'organization' } }],
+    });
+  });
+
   it('hides official posts of an org that is off or gone, and keeps the live ones', async () => {
     const ON = '65000000000000000000000a';
     const OFF = '65000000000000000000000b';

@@ -1,7 +1,7 @@
 {
   "name": "@bike4mind/services-core",
   "description": "This packages contains all the core business logic",
-  "version": "33.16.0",
+  "version": "33.18.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -498,6 +498,16 @@
       "require": {
         "types": "./dist/llm/tools/cliTools.d.cts",
         "default": "./dist/llm/tools/cliTools.cjs"
+      }
+    },
+    "./llm/tools/implementation/slackAssistant": {
+      "import": {
+        "types": "./dist/llm/tools/implementation/slackAssistant/index.d.mts",
+        "default": "./dist/llm/tools/implementation/slackAssistant/index.mjs"
+      },
+      "require": {
+        "types": "./dist/llm/tools/implementation/slackAssistant/index.d.cts",
+        "default": "./dist/llm/tools/implementation/slackAssistant/index.cjs"
       }
     },
     "./llm/tools/implementation/webfetch": {
@@ -1306,7 +1316,7 @@
     "@google/genai": "^1.46.0",
     "@joplin/turndown-plugin-gfm": "^1.0.67",
     "@mendable/firecrawl-js": "^4.60.1",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "bcryptjs": "^3.0.3",
     "cheerio": "1.2.0",
     "chess.js": "^1.4.0",

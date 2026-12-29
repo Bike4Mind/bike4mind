@@ -337,7 +337,7 @@ class ManifestTests(unittest.TestCase):
 
 
 class RestoreSafetyTests(unittest.TestCase):
-    def run_restore(self, kube, yes=False, tamper=False, buckets_mismatch=False, backup_server=SERVER_7, allow_newer=False):
+    def run_restore(self, kube, yes=False, tamper=False, buckets_mismatch=False, backup_server=SERVER_7, allow_newer=False, allow_mismatch=False):
         class FakeHelper:
             def __init__(self, *a):
                 pass
@@ -371,7 +371,8 @@ class RestoreSafetyTests(unittest.TestCase):
                 manifest['buckets'] = ['a', 'zzz']
             (pathlib.Path(d) / 'manifest.json').write_text(json.dumps(manifest))
             args = type('A', (), {'namespace': 'ns', 'release': 'rel', 'context': None, 'mc_image': None, 'src': d, 'yes': yes,
-                                  'allow_newer_backup': allow_newer})
+                                  'allow_newer_backup': allow_newer,
+                                  'allow_version_mismatch': allow_mismatch})
             saved = backup.Kube, backup.Helper
             backup.Kube, backup.Helper = lambda *a: kube, FakeHelper
             try:
@@ -416,6 +417,30 @@ class RestoreSafetyTests(unittest.TestCase):
         kube.restored_counts = {'a': 1, 'b': 0}
         self.run_restore(kube)
         self.assertTrue(any('mongorestore' in ' '.join(c) for c in kube.calls))
+
+    def test_older_backup_refused_when_major_and_fcv_differ(self):
+        kube = FakeKube(servers=[{**SERVER_8, 'fcv': '8.0'}])
+        with self.assertRaisesRegex(backup.BackupError, 'backup is from MongoDB 7.0.48.*--allow-version-mismatch'):
+            self.run_restore(kube)
+        self.assertEqual(kube.writes(), [])
+
+    def test_older_backup_allowed_with_mismatch_flag(self):
+        kube = FakeKube(servers=[{**SERVER_8, 'fcv': '8.0'}])
+        kube.restored_counts = {'a': 1, 'b': 0}
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.run_restore(kube, allow_mismatch=True)
+        self.assertTrue(any('mongorestore' in ' '.join(c) for c in kube.calls))
+
+    def test_newer_flag_does_not_override_older_backup(self):
+        kube = FakeKube(servers=[{**SERVER_8, 'fcv': '8.0'}])
+        with self.assertRaisesRegex(backup.BackupError, '--allow-version-mismatch'):
+            self.run_restore(kube, allow_newer=True)
+
+    def test_unversioned_backup_refused_into_other_major_and_fcv(self):
+        kube = FakeKube(servers=[{**SERVER_8, 'fcv': '8.0'}])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(backup.BackupError, 'assumed to be 7.0'):
+            self.run_restore(kube, backup_server=None)
+        self.assertEqual(kube.writes(), [])
 
     def test_unversioned_backup_warns_and_restores(self):
         kube = FakeKube()

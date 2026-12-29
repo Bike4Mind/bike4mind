@@ -45,6 +45,7 @@ import {
   riskEvidenceSummarySchema,
   type RiskEvidenceTrigger,
   SIGNUP_RISK_AUTO_APPROVAL_POLICIES,
+  SIGNUP_RISK_REVIEW_CAUSES,
   SIGNUP_RISK_REVIEW_STATES,
   SIGNUP_RISK_SIGNALS,
   type SignupRiskAutoApprovalPolicy,
@@ -452,7 +453,7 @@ export type UserLinkState = {
   currentCredits: number;
 };
 
-// A held review tranche is paid only by the admin approve path, so automatic approval skips it.
+// Approving never pays a held review tranche, so an account leaves the queue only once it is paid.
 // Keep in sync with userService.isSignupGrantHeldForReview.
 const heldReviewTrancheFilter: mongoose.QueryFilter<IUserDocument> = {
   'signupGrantAssessment.band': 'review',
@@ -1781,6 +1782,8 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
 
   async setRiskScore(userId: string, riskScore: ISignupRiskScore): Promise<void> {
     const preservedStates = ['pending', 'approved', 'banned'];
+    const previousState = { $ifNull: ['$riskScore.reviewState', 'none'] };
+    const scoreNeedsReview = riskScore.reviewState === 'pending' && !riskScore.reviewCause;
     await this.model.updateOne(
       { _id: userId },
       [
@@ -1792,12 +1795,24 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
               signals: { $literal: riskScore.signals },
               computedAt: riskScore.computedAt,
               reviewState: {
-                $cond: [
-                  { $in: [{ $ifNull: ['$riskScore.reviewState', 'none'] }, preservedStates] },
-                  '$riskScore.reviewState',
-                  riskScore.reviewState,
-                ],
+                $cond: [{ $in: [previousState, preservedStates] }, '$riskScore.reviewState', riskScore.reviewState],
               },
+              // A cause is taken only as the review opens. A pending review keeps the one it has until the
+              // score itself needs review, and never regains it.
+              reviewCause: scoreNeedsReview
+                ? '$$REMOVE'
+                : {
+                    $switch: {
+                      branches: [
+                        { case: { $eq: [previousState, 'none'] }, then: riskScore.reviewCause ?? '$$REMOVE' },
+                        {
+                          case: { $eq: [previousState, 'pending'] },
+                          then: { $ifNull: ['$riskScore.reviewCause', '$$REMOVE'] },
+                        },
+                      ],
+                      default: '$$REMOVE',
+                    },
+                  },
             },
           },
         },
@@ -1869,6 +1884,12 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return result.modifiedCount === 1;
   }
 
+  async clearRiskReviewCause(userId: string): Promise<void> {
+    await this.model
+      .updateOne({ _id: userId }, { $unset: { 'riskScore.reviewCause': 1 } }, { runValidators: true })
+      .exec();
+  }
+
   async autoApproveRiskReview(userId: string, approval: ISignupRiskAutoApproval): Promise<boolean> {
     const result = await this.model
       .updateOne(
@@ -1895,11 +1916,17 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     await this.model.updateOne({ _id: userId, paymentRiskEventAt: null }, { $set: { paymentRiskEventAt: at } }).exec();
   }
 
-  async findPendingRiskReviewIds(options: { checkedBefore: Date; limit: number }): Promise<string[]> {
+  async findPendingRiskReviewIds(options: {
+    checkedBefore: Date;
+    limit: number;
+    heldGrants: boolean;
+  }): Promise<string[]> {
     const rows = await this.model
       .find(
         {
-          'riskScore.reviewState': 'pending',
+          ...(options.heldGrants
+            ? { $or: [{ 'riskScore.reviewState': 'pending' }, heldReviewTrancheFilter] }
+            : { 'riskScore.reviewState': 'pending', $nor: [heldReviewTrancheFilter] }),
           // Accounts autoApproveRiskReview can never approve stay out, so they do not spend a capped sweep's budget.
           riskReviewReopenedAt: null,
           isBanned: { $ne: true },
@@ -1907,7 +1934,6 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           'moderation.status': { $ne: 'suspended' },
           'signupGrant.unlockForfeited': null,
           paymentRiskEventAt: null,
-          $nor: [heldReviewTrancheFilter],
           // $not also matches a review never evaluated (no field), which sorts first.
           riskReviewAutoCheckedAt: { $not: { $gte: options.checkedBefore } },
         },
@@ -2494,6 +2520,7 @@ const SignupMetaSchema = new Schema(
     ...NETWORK_META_FIELDS,
     capturedAt: { type: Date, required: true },
     challengeVerified: { type: Boolean, default: undefined },
+    isTorExit: { type: Boolean, default: undefined },
   },
   { _id: false }
 );
@@ -2513,6 +2540,7 @@ const RiskScoreSchema = new Schema(
     ],
     computedAt: { type: Date, required: true },
     reviewState: { type: String, required: true, enum: [...SIGNUP_RISK_REVIEW_STATES] },
+    reviewCause: { type: String, enum: [...SIGNUP_RISK_REVIEW_CAUSES] },
   },
   { _id: false }
 );
@@ -2679,6 +2707,7 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       default: undefined,
       select: false,
     },
+    // No longer written (see ActivityCounterFence); declared so stored values stay out of ordinary reads.
     activityCounterWriteFence: { type: Number, required: false, select: false, min: 0 },
     activityInsightsReportAdmissions: {
       type: [String],
@@ -2901,6 +2930,9 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       slackTeamId: { type: String, required: false },
       slackUserToken: { type: String, required: false, select: false }, // User token for reminders API (protected by select: false)
       slackUserScopes: { type: [String], required: false, default: [] }, // OAuth scopes granted by user
+      slackTeamDomain: { type: String, required: false },
+      slackDisplayName: { type: String, required: false },
+      slackLinkedAt: { type: Date, required: false },
       defaultNotebookId: { type: String, required: false },
       autoCreateNotebook: { type: Boolean, required: false, default: true },
       notebookNamePrefix: { type: String, required: false, default: 'Slack Chat' },

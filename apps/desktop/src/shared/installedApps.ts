@@ -1,3 +1,5 @@
+import type { AppCapabilityKind } from '@bike4mind/common';
+
 // Types the main renderer sees for installed apps (main/apps/). The install UI consumes these;
 // they carry nothing a page could use to act as an app, only what a list or a launch error shows.
 
@@ -32,11 +34,35 @@ export type InstalledAppUninstallResult =
   | { status: 'uninstalled' }
   | { status: 'failed'; reason: 'signed_out' | 'offline' | 'not_installed' | 'unavailable'; detail?: string };
 
+/** The artifact version the user reviewed; the install pins it. `name` and `icon` only when changed. */
+export type InstalledAppInstallRequest = { artifactId: string; artifactVersion: number; name?: string; icon?: string };
+
+/**
+ * `forbidden` and `conflict` each cover several server rules (turned off or machine tier; already
+ * installed or too many installs), so `detail` carries the server's own sentence.
+ */
+export type InstalledAppInstallFailureReason =
+  | 'signed_out'
+  | 'offline'
+  | 'forbidden'
+  | 'not_found'
+  | 'conflict'
+  | 'not_installable'
+  | 'rate_limited'
+  | 'unavailable';
+
+export type InstalledAppInstallResult =
+  /** `appId` is null when this client cannot read the record the server answered with. */
+  | { status: 'installed'; appId: string | null }
+  | { status: 'failed'; reason: InstalledAppInstallFailureReason; detail?: string };
+
 /** One row of the installed-apps list, as the main renderer shows it. */
 export type InstalledAppSummary = {
   appId: string;
   /** Null when the server sent a record this client cannot read a name from. */
   name: string | null;
+  /** The chosen emoji; null draws the default. */
+  icon: string | null;
   /** `unknown`: a state this client does not know, which it never launches. */
   state: 'active' | 'disabled' | 'revoked' | 'unknown';
   /** False when this client cannot read the record; such an app never launches here. */
@@ -45,6 +71,11 @@ export type InstalledAppSummary = {
   runnable: boolean;
   /** Whether its window is open now. */
   running: boolean;
+  /** These four are null or empty for a record this client cannot read. */
+  artifactId: string | null;
+  artifactVersion: number | null;
+  grants: AppCapabilityKind[];
+  declined: AppCapabilityKind[];
 };
 
 /** Pushed to the main renderer whenever the list or a window's state changes. */

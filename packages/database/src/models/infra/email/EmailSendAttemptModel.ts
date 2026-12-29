@@ -48,6 +48,7 @@ const EmailSendAttemptSchema = new Schema<IEmailSendAttemptDocument, IEmailSendA
     clickedLinks: [{ type: String }],
     // Test mode fields
     isTestEmail: { type: Boolean, default: false },
+    testRequestedAt: { type: Date },
     originalRecipient: { type: String },
     testSubjectIndicator: { type: Boolean },
     isStaffOnly: { type: Boolean, default: false },
@@ -158,6 +159,28 @@ export class EmailSendAttemptRepository
 {
   constructor(model: IEmailSendAttemptModel) {
     super(model);
+  }
+
+  /** Reuses the original attempt on queue redelivery, including its tracking token and send lease. */
+  async findOrCreateTestAttempt(
+    id: string,
+    attempt: Omit<IEmailSendAttemptDocument, 'id' | 'createdAt' | 'updatedAt'> & { testRequestedAt: Date }
+  ): Promise<{ id: string }> {
+    const now = new Date();
+    const doc = await this.model.findOneAndUpdate(
+      { _id: id },
+      { $setOnInsert: { ...attempt, createdAt: now, updatedAt: now } },
+      { upsert: true, returnDocument: 'after', runValidators: true, timestamps: false }
+    );
+    return { id: doc.id };
+  }
+
+  async cancelStaleManualTestBatch(jobId: string, attemptIds: string[]): Promise<void> {
+    await this.model.updateMany(
+      { _id: { $in: attemptIds }, jobId, testRequestedAt: { $type: 'date' }, status: EmailSendStatus.PENDING },
+      { $set: { status: EmailSendStatus.CANCELLED, errorMessage: 'Campaign changed before the test was sent' } },
+      { runValidators: true }
+    );
   }
 
   /**

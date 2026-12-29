@@ -226,6 +226,7 @@ public struct HostSessionNoticeKind: RawRepresentable, Codable, Hashable, Sendab
   public static let contextSize = HostSessionNoticeKind(rawValue: "context-size")
   public static let noTools = HostSessionNoticeKind(rawValue: "no-tools")
   public static let runBudget = HostSessionNoticeKind(rawValue: "run-budget")
+  public static let modelSwitch = HostSessionNoticeKind(rawValue: "model-switch")
 
   public init(from decoder: any Decoder) throws {
     rawValue = try decoder.singleValueContainer().decode(String.self)

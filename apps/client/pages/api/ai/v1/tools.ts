@@ -3,6 +3,7 @@ import type { ServerToolExecutors } from '@bike4mind/services';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { buildDecideExecutor } from '@bike4mind/server-utils/decisions/cliDecideExecutor';
 import { buildWebToolExecutors } from '@bike4mind/server-utils/cli/webToolExecutors';
+import { buildSlackToolExecutors } from '@bike4mind/server-utils/integrations/slack/assistant/slackToolExecutors';
 import { executeToolWithLogging, toolResultStatus } from '@bike4mind/server-utils/cli/toolsHandler.shared';
 import { executeToolContract } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
@@ -22,6 +23,7 @@ import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 const buildExecutors = (logger: Logger): ServerToolExecutors => ({
   decide: buildDecideExecutor(logger),
   ...buildWebToolExecutors(logger),
+  ...buildSlackToolExecutors(logger),
 });
 
 const handler = nextRouteForContract(executeToolContract, {

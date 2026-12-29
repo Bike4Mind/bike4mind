@@ -108,6 +108,7 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
       userId,
       userEmail,
       logger,
+      // No Slack tools: this transport accepts API keys, and a key must not read the person's Slack.
       executors: buildWebToolExecutors(logger, apiKeyInfo),
     });
 

@@ -20,20 +20,22 @@ export type RecentChannelMessages = {
   truncated: boolean;
 };
 
+export type SlackChannel = { id: string; name: string; isPrivate: boolean };
+
 /** search.messages allows at most 100 results a page. */
 const SEARCH_PAGE_SIZE = 100;
 const HOUR_MS = 60 * 60 * 1000;
 const SLACK_TS = /^\d{10}\.\d{6}$/;
-const PERSON_ID = /^[UW][A-Z0-9]{2,}$/;
-const SLACKBOT_ID = 'USLACKBOT';
+export const PERSON_ID = /^[UW][A-Z0-9]{2,}$/;
+export const SLACKBOT_ID = 'USLACKBOT';
 /** Subtypes a person still wrote; every other subtype is a bot post, a join or another notice. */
-const PERSON_SUBTYPES = new Set(['thread_broadcast', 'file_share', 'me_message']);
+export const PERSON_SUBTYPES = new Set(['thread_broadcast', 'file_share', 'me_message']);
 
 /**
  * `after:` takes a whole day in the searcher's time zone and leaves that day out. The westernmost
  * zone is 12 hours behind UTC, so the day before the window's start there is early enough anywhere.
  */
-function searchAfterDate(windowStartMs: number): string {
+export function searchAfterDate(windowStartMs: number): string {
   return new Date(windowStartMs - 36 * HOUR_MS).toISOString().slice(0, 10);
 }
 
@@ -41,7 +43,7 @@ function searchAfterDate(windowStartMs: number): string {
  * The conversation as a channel, or null unless Slack's own fields say it is one. Direct and group
  * messages are never returned, and a missing or unexpected field counts as "not a channel".
  */
-function toChannel(match: Record<string, unknown>): { id: string; name: string; isPrivate: boolean } | null {
+export function toChannel(match: Record<string, unknown>): SlackChannel | null {
   const channel = match.channel;
   if (!isRecord(channel)) return null;
   const id = stringField(channel, 'id');
@@ -64,16 +66,11 @@ function toChannel(match: Record<string, unknown>): { id: string; name: string; 
   return { id, name, isPrivate: channel.is_private };
 }
 
-function toRecentMessage(match: unknown): RecentSlackMessage | null {
-  if (!isRecord(match)) return null;
+/** What a match says apart from who wrote it, or null unless it is a message in a channel. */
+export function toChannelMessage(match: Record<string, unknown>): Omit<RecentSlackMessage, 'userId'> | null {
   const channel = toChannel(match);
   const ts = stringField(match, 'ts');
-  const userId = stringField(match, 'user');
   if (!channel || !ts || !SLACK_TS.test(ts)) return null;
-
-  if (!userId || !PERSON_ID.test(userId) || userId === SLACKBOT_ID || stringField(match, 'bot_id')) return null;
-  const subtype = stringField(match, 'subtype');
-  if (subtype && !PERSON_SUBTYPES.has(subtype)) return null;
 
   const permalink = stringField(match, 'permalink');
   const threadTs = stringField(match, 'thread_ts') ?? (permalink && parseSlackPermalink(permalink)?.threadTs);
@@ -84,28 +81,35 @@ function toRecentMessage(match: unknown): RecentSlackMessage | null {
     channelId: channel.id,
     channelName: channel.name,
     isPrivate: channel.isPrivate,
-    userId,
     ...(userName ? { userName } : {}),
     text: capText(messageText(match)),
   };
 }
 
+function toRecentMessage(match: unknown): RecentSlackMessage | null {
+  if (!isRecord(match)) return null;
+  const userId = stringField(match, 'user');
+  if (!userId || !PERSON_ID.test(userId) || userId === SLACKBOT_ID || stringField(match, 'bot_id')) return null;
+  const subtype = stringField(match, 'subtype');
+  if (subtype && !PERSON_SUBTYPES.has(subtype)) return null;
+  const message = toChannelMessage(match);
+  return message && { ...message, userId };
+}
+
+export function newestFirst(a: { ts: string }, b: { ts: string }): number {
+  return a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0;
+}
+
 /**
- * The channel messages a person can see since `windowStartMs`, in exactly one Slack call on their
- * own token. The only place that knows which Slack method answers this, so the method can be
- * swapped here. Throws SlackAssistantError, which holds no Slack content.
+ * One page of the newest matches, in exactly one Slack call. The only place that knows which Slack
+ * method answers this, so the method can be swapped here. Throws SlackAssistantError, which holds
+ * no Slack content.
  */
-export async function searchRecentChannelMessages({
-  token,
-  windowStartMs,
-}: {
-  token: string;
-  windowStartMs: number;
-}): Promise<RecentChannelMessages> {
+export async function searchNewest(token: string, query: string): Promise<{ matches: unknown[]; hasMore: boolean }> {
   let found: { matches?: unknown; total?: number; paging?: { total?: number } } | undefined;
   try {
     const response = await createSlackUserClient(token).search.messages({
-      query: `after:${searchAfterDate(windowStartMs)}`,
+      query,
       count: SEARCH_PAGE_SIZE,
       sort: 'timestamp',
       sort_dir: 'desc',
@@ -117,6 +121,25 @@ export async function searchRecentChannelMessages({
   const matches: unknown = found?.matches;
   // An answer without a result list is not the same as no messages.
   if (!Array.isArray(matches)) throw toSlackAssistantError(undefined);
+  const total = found?.total ?? found?.paging?.total;
+  return {
+    matches,
+    hasMore: typeof total === 'number' ? total > matches.length : matches.length >= SEARCH_PAGE_SIZE,
+  };
+}
+
+/**
+ * The channel messages a person can see since `windowStartMs`, in exactly one Slack call on their
+ * own token. Throws SlackAssistantError, which holds no Slack content.
+ */
+export async function searchRecentChannelMessages({
+  token,
+  windowStartMs,
+}: {
+  token: string;
+  windowStartMs: number;
+}): Promise<RecentChannelMessages> {
+  const { matches, hasMore } = await searchNewest(token, `after:${searchAfterDate(windowStartMs)}`);
 
   const inWindow = (ts: unknown) => typeof ts === 'string' && SLACK_TS.test(ts) && Number(ts) * 1000 >= windowStartMs;
   const messages = new Map<string, RecentSlackMessage>();
@@ -125,13 +148,11 @@ export async function searchRecentChannelMessages({
     if (message && inWindow(message.ts)) messages.set(`${message.channelId}:${message.ts}`, message);
   }
 
-  const total = found?.total ?? found?.paging?.total;
-  const hasMore = typeof total === 'number' ? total > matches.length : matches.length >= SEARCH_PAGE_SIZE;
   const reachedWindowStart = matches.some(
     match => isRecord(match) && typeof match.ts === 'string' && SLACK_TS.test(match.ts) && !inWindow(match.ts)
   );
   return {
-    messages: [...messages.values()].sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0)),
+    messages: [...messages.values()].sort(newestFirst),
     truncated: hasMore && !reachedWindowStart,
   };
 }

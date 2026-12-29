@@ -51,6 +51,16 @@ export class LiveToolSteps {
     this.lastShape = '';
   }
 
+  /** Names of the calls still open, and how many have finished. */
+  counts(): { running: string[]; finished: number } {
+    this.reconcile();
+    const open = this.toolsUsed.filter(call => call.success === undefined);
+    return {
+      running: [...open, ...this.started].map(call => call.name),
+      finished: this.toolsUsed.length - open.length,
+    };
+  }
+
   toFrame(): LiveToolStep[] {
     this.reconcile();
     let budget = MAX_FRAME_PARAMETERS_CHARS;

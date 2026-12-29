@@ -1,4 +1,5 @@
 import { AgentStep, ReActAgent } from '@bike4mind/agents';
+import { isTurnScopedToolOutput, turnScopedOutputPlaceholder } from '@bike4mind/common';
 import type { SubagentOrchestrator } from '../agents/SubagentOrchestrator.js';
 import { formatStep } from '../utils';
 import { useCliStore } from '../store';
@@ -101,6 +102,12 @@ export function wireAgentEvents(input: WireAgentEventsInput): void {
       return undefined;
     }
   };
+  // The bridge forwards events to the server, which keeps them, so output that must not be stored
+  // (TOOL_OUTPUT_RETENTION) leaves this machine only as its placeholder.
+  const transcriptToolOutput = (toolName: string | undefined, content: unknown): string | undefined => {
+    if (toolName && isTurnScopedToolOutput(toolName)) return turnScopedOutputPlaceholder(toolName);
+    return typeof content === 'string' ? content.slice(0, 4000) : undefined;
+  };
   const tavernActionHandler = (step: AgentStep) => {
     if (!isCurrent()) return;
     const toolName = step.metadata?.toolName ?? 'tool';
@@ -150,7 +157,7 @@ export function wireAgentEvents(input: WireAgentEventsInput): void {
       type: 'tool_result',
       tool: toolName,
       toolUseId,
-      text: typeof step.content === 'string' ? step.content.slice(0, 4000) : undefined,
+      text: transcriptToolOutput(toolName, step.content),
     });
   };
   const tavernFinalAnswerHandler = (step: AgentStep) => {

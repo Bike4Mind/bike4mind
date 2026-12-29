@@ -2,12 +2,20 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { BubblewrapRuntime } from './BubblewrapRuntime.js';
 import os from 'os';
 import path from 'path';
-import { mkdirSync, statSync } from 'fs';
+import { closeSync, fstatSync, mkdirSync, openSync, statSync } from 'fs';
 import { isBinaryAvailable } from './SandboxRuntimeAdapter.js';
 
 vi.mock('fs', async () => {
   const actual = await vi.importActual<typeof import('fs')>('fs');
-  return { ...actual, mkdirSync: vi.fn(), statSync: vi.fn(), realpathSync: (p: string) => p };
+  return {
+    ...actual,
+    mkdirSync: vi.fn(),
+    statSync: vi.fn(),
+    openSync: vi.fn(),
+    fstatSync: vi.fn(),
+    closeSync: vi.fn(),
+    realpathSync: (p: string) => p,
+  };
 });
 
 vi.mock('./SandboxRuntimeAdapter.js', async () => {
@@ -565,22 +573,64 @@ describe('BubblewrapRuntime', () => {
       expect(result.cleanupPaths).toBeUndefined();
     });
 
-    it('includes --seccomp flag when seccompProfile is provided', () => {
-      const result = runtime.wrapCommand({
-        command: 'echo test',
-        cwd: '/home/test/project',
-        filesystemConfig: {
-          writeOnlyToWorkingDir: true,
-          allowedReadPaths: [],
-          deniedPaths: [],
-        },
-        networkEnabled: false,
-        seccompProfile: '/etc/seccomp/default.json',
+    describe('seccomp profile', () => {
+      const wrapWithProfile = (seccompProfile: string) =>
+        runtime.wrapCommand({
+          command: 'echo test',
+          cwd: '/home/test/project',
+          filesystemConfig: { writeOnlyToWorkingDir: true, allowedReadPaths: [], deniedPaths: [] },
+          networkEnabled: false,
+          seccompProfile,
+        });
+
+      beforeEach(() => {
+        vi.mocked(openSync).mockReset().mockReturnValue(42);
+        vi.mocked(fstatSync)
+          .mockReset()
+          .mockReturnValue({ isFile: () => true } as ReturnType<typeof fstatSync>);
+        vi.mocked(closeSync).mockReset();
       });
 
-      const seccompIdx = result.args.indexOf('--seccomp');
-      expect(seccompIdx).toBeGreaterThan(-1);
-      expect(result.args[seccompIdx + 1]).toBe('/etc/seccomp/default.json');
+      it('passes a descriptor number to --seccomp and opens the profile on it in the shell command', () => {
+        const { args, commandString } = wrapWithProfile('/etc/seccomp/default.bpf');
+
+        const seccompIdx = args.indexOf('--seccomp');
+        expect(args[seccompIdx + 1]).toBe('3');
+        expect(args).not.toContain('/etc/seccomp/default.bpf');
+        expect(seccompIdx).toBeLessThan(args.indexOf('bash'));
+        expect(commandString).toMatch(/ --seccomp 3 /);
+        expect(commandString.endsWith(" 'echo test' 3</etc/seccomp/default.bpf")).toBe(true);
+        expect(openSync).toHaveBeenCalledWith('/etc/seccomp/default.bpf', 'r');
+        expect(closeSync).toHaveBeenCalledWith(42);
+      });
+
+      it('resolves a relative profile path and quotes it for the shell', () => {
+        const { commandString } = wrapWithProfile("my profile's.bpf");
+        const resolved = path.resolve("my profile's.bpf");
+
+        expect(openSync).toHaveBeenCalledWith(resolved, 'r');
+        expect(commandString.endsWith(`3<'${resolved.replace(/'/g, "'\\''")}'`)).toBe(true);
+      });
+
+      it('fails with a clear error when the profile cannot be opened', () => {
+        vi.mocked(openSync).mockImplementation(() => {
+          throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        });
+
+        expect(() => wrapWithProfile('/etc/seccomp/missing.bpf')).toThrow(
+          'Cannot open sandbox seccomp profile /etc/seccomp/missing.bpf: ENOENT'
+        );
+        expect(closeSync).not.toHaveBeenCalled();
+      });
+
+      it('fails and closes the descriptor when the profile is not a regular file', () => {
+        vi.mocked(fstatSync).mockReturnValue({ isFile: () => false } as ReturnType<typeof fstatSync>);
+
+        expect(() => wrapWithProfile('/etc/seccomp')).toThrow(
+          'Sandbox seccomp profile is not a regular file: /etc/seccomp'
+        );
+        expect(closeSync).toHaveBeenCalledWith(42);
+      });
     });
 
     it('does not include --seccomp flag when seccompProfile is undefined', () => {

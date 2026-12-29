@@ -25,9 +25,10 @@ import {
   type IChatHistoryItemDocument,
   type PromptIntent,
 } from '@bike4mind/common';
-import { generationJobRepository, questRepository } from '@bike4mind/database';
+import { generationJobRepository, questRepository, usageEventRepository } from '@bike4mind/database';
 import { createImageJobs } from '@bike4mind/services/imageJobs';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
+import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
 import { getCreateImageJobsDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import { discardJobInputFiles } from '@bike4mind/server-utils/generationJobs/discardJobInputFiles';
 import { imageJobRefusalBody } from '@bike4mind/server-utils/generationJobs/studioImageJobResponse';
@@ -46,6 +47,7 @@ import {
   planChatImageGeneration,
   type ChatImageJobPlan,
 } from '@server/generations/chatImageJobRequest';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import {
   broadcastChatImageQuest,
   maybeSummarizeAfterChatImage,
@@ -147,6 +149,14 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
 
       // Before getOrCreateSession, so a refused payer never leaves behind a new, empty notebook.
       const organizationId = await resolveMediaBillingOrgId(req, resolveBillingOrgInput(body));
+      // createImageJobs checks this too; here a capped user is refused before the session and the prompt rewrite.
+      await checkFreeTierDailySpendCap({
+        user: req.user,
+        req,
+        billingOrganizationId: organizationId,
+        usageEventRepository,
+        logger: req.logger,
+      });
       const { sessionId, asyncPromises, session } = await getOrCreateSession({
         sessionId: body.sessionId,
         projectId: body.projectId,
@@ -233,6 +243,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       });
       if (!result.ok) {
         if (!retried) await questRepository.delete(quest.id);
+        if (result.code === 'daily_limit_reached') throw dailyLimitError(result);
         return res.status(result.status).json(imageJobRefusalBody(result));
       }
 

@@ -370,7 +370,12 @@ export async function updateGearPromotion(
     const recipients = running ? (before.pool.recipients ?? 0) : await campaignRecipientCount(before.campaignRef);
     const maxCredits = Math.max(poolMaxCreditsFor(next, recipients), before.granted.credits);
     if (running && maxCredits > (before.pool.maxCredits ?? 0)) {
-      if (sender.actor !== 'session' || !sender.mayBroadSend) {
+      if (sender.actor !== 'session') {
+        throw new ForbiddenError("A running bonus's max spend is raised by a person in the admin console.", {
+          errorCode: HUMAN_ACTIVATION_REQUIRED,
+        });
+      }
+      if (!sender.mayBroadSend) {
         throw new ForbiddenError(
           `Raising this running bonus's max spend to ${maxCredits} credits needs the email:send permission.`,
           { field: 'firstN', required_any_of: [...EMAIL_CAMPAIGNS_BROAD_SEND] }
@@ -413,7 +418,10 @@ export async function removeGearPromotion(id: string): Promise<IGearPromotionDoc
 
 function assertWithinSafetyCeiling(maxCredits: number, maxPool: number | null) {
   if (maxPool !== null && maxCredits > maxPool) {
-    throw fieldError('maxSpend', `This bonus could spend ${maxCredits}; the platform limit is ${maxPool}.`);
+    throw fieldError(
+      'maxSpend',
+      `This bonus could spend ${maxCredits.toLocaleString('en-US')}; the platform limit is ${maxPool.toLocaleString('en-US')}.`
+    );
   }
 }
 

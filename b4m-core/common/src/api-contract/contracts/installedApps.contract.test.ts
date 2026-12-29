@@ -10,6 +10,7 @@ describe('installed-app contracts', () => {
       ['listInstalledApps', 'get', '/api/v1/installed-apps', 'jwtOnly'],
       ['revokeInstalledApp', 'delete', '/api/v1/installed-apps/{appId}', 'jwtOnly'],
       ['getInstalledAppBundle', 'get', '/api/v1/installed-apps/{appId}/bundle', 'jwtOnly'],
+      ['getInstalledAppAvailability', 'get', '/api/v1/installed-apps/availability', 'jwtOnly'],
     ]);
   });
 

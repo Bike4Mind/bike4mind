@@ -742,7 +742,8 @@ describe('generateCliTools decide availability', () => {
     const apiClient = modelProbeClient([{ id: 'gpt-6-luna' }]);
     const { tools } = await build(apiClient, toolFilter);
 
-    expect(apiClient.get).not.toHaveBeenCalled();
+    const requested = vi.mocked(apiClient.get).mock.calls.map(([url]) => url);
+    expect(requested).not.toContain('/api/v1/decision-models');
     expect(tools.map(tool => tool.toolSchema.name)).not.toContain('decide');
   });
 
@@ -753,6 +754,46 @@ describe('generateCliTools decide availability', () => {
 
     const some = await build(modelProbeClient([{ id: 'gpt-6-luna' }]));
     expect(some.tools.map(t => t.toolSchema.name)).toContain('decide');
+  });
+});
+
+describe('generateCliTools Slack availability', () => {
+  const SLACK_TOOLS = ['search_messages', 'read_message', 'read_thread', 'find_user'];
+  const clientWith = (status: string) =>
+    ({
+      get: vi.fn(async (url: string) =>
+        url === '/api/slack/connection-status' ? { status, workspaceName: null, toolCount: 4 } : { models: [] }
+      ),
+    }) as unknown as ApiClient;
+  const offered = async (apiClient: ApiClient, toolFilter?: ToolFilter) => {
+    const { tools } = await generateCliTools(
+      'user-1',
+      {} as never, // llm: not exercised while tool schemas are built
+      'test-model',
+      new PermissionManager(new ToolCatalog(), [], []),
+      vi.fn(async () => ({ action: 'allow-once' as const })),
+      { currentAgent: null },
+      {} as ConfigStore,
+      apiClient,
+      toolFilter
+    );
+    return tools.map(tool => tool.toolSchema.name).filter(name => SLACK_TOOLS.includes(name));
+  };
+
+  it('offers the four tools when Slack is connected', async () => {
+    expect((await offered(clientWith('connected'))).sort()).toEqual([...SLACK_TOOLS].sort());
+  });
+
+  it.each(['not_connected', 'needs_reconnect'])('hides them for a %s link', async status => {
+    expect(await offered(clientWith(status))).toEqual([]);
+  });
+
+  it('respects the tool filter, and does not ask when it leaves no Slack tool', async () => {
+    expect(await offered(clientWith('connected'), { deniedTools: ['read_thread'] })).not.toContain('read_thread');
+
+    const denied = clientWith('connected');
+    expect(await offered(denied, { deniedTools: SLACK_TOOLS })).toEqual([]);
+    expect(denied.get).not.toHaveBeenCalledWith('/api/slack/connection-status', expect.anything());
   });
 });
 

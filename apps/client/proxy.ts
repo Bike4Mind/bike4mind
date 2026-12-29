@@ -268,7 +268,7 @@ export function proxy(request: NextRequest) {
     img-src 'self' blob: data: https://*.amazonaws.com https://www.google.com${gstaticHost} https://*.cloudfront.net${filesHost}${blogHost} https://avatars.githubusercontent.com https://*.google-analytics.com https://alb.reddit.com https://www.facebook.com${newsletterAssetHost}${mapTileHost}${socialImageHosts}${objectStoreHost}${whatsNewUpstreamHost};
     font-src 'self' https://fonts.gstatic.com https://fonts.googleapis.com data:;
     connect-src 'self' https://*.amazonaws.com wss://*.amazonaws.com https://*.googleapis.com https://*.google.com https://api.bigdatacloud.net https://*.anthropic.com https://*.mail.anthropic.com https://*.stripe.com ws://localhost:* wss://localhost:* http://127.0.0.1:48732 http://localhost:48732 https://*.openai.com https://*.cloudfront.net${filesHost}${blogHost} https://cdn.jsdelivr.net${pyodideHost} https://*.google-analytics.com https://pixel-config.reddit.com https://alb.reddit.com https://www.facebook.com https://challenges.cloudflare.com${elevenLabsHost} wss://*.elevenlabs.io https://*.livekit.cloud wss://*.livekit.cloud${desktopReleasesApiHost}${mapTileHost}${gstaticHost}${socialImageHosts}${objectStoreHost}${whatsNewUpstreamHost}${statusSiteHost};
-    frame-src 'self' blob: https://challenges.cloudflare.com https://accounts.google.com https://js.stripe.com https://hooks.stripe.com https://docs.google.com https://drive.google.com https://sheets.google.com https://slides.google.com https://forms.google.com https://www.youtube-nocookie.com;
+    frame-src 'self' blob: https://challenges.cloudflare.com https://accounts.google.com https://js.stripe.com https://hooks.stripe.com https://docs.google.com https://www.youtube-nocookie.com;
     object-src 'none';
     media-src 'self' blob: https://*.amazonaws.com https://*.cloudfront.net${filesHost} https://*.googleapis.com${elevenLabsHost}${objectStoreHost}${whatsNewUpstreamHost};
     base-uri 'self';
@@ -308,6 +308,7 @@ export function proxy(request: NextRequest) {
   // `/a/*` (no-sign-in share links) rewrites to the same serve handler and likewise
   // sets its own per-response CSP for the sandboxed bundle - the global app CSP would
   // weaken/break it, so exclude it here too.
+  // `/o/*` (an organization's public feed) sets its own script-free CSP.
   // `/embed/*` (public embeddable chat widget) rewrites to /api/embed/serve, which
   // sets its own CSP whose frame-ancestors comes from the embed key's allowedOrigins.
   // The global CSP would clobber that, and `X-Frame-Options: SAMEORIGIN` would block
@@ -320,6 +321,7 @@ export function proxy(request: NextRequest) {
     !pathname.startsWith('/p/') &&
     !pathname.startsWith('/uc/') &&
     !pathname.startsWith('/a/') &&
+    !pathname.startsWith('/o/') &&
     !pathname.startsWith('/embed/') &&
     !isEmailWebVersionPath(pathname)
   ) {

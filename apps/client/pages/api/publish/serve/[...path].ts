@@ -14,6 +14,7 @@ import {
   currentPublishedIndexKey,
   downloadPublishedIndex,
 } from '@bike4mind/server-utils/services/publish/currentIndex';
+import { ANY_URL_CONNECTION_ALLOWLIST } from '@server/artifacts/connectionAllowlist';
 import { baseApi } from '@server/middlewares/baseApi';
 import { apiKeyAuth } from '@server/middlewares/apiKeyAuth';
 import { optionalJwtAuth } from '@server/middlewares/optionalJwtAuth';
@@ -39,7 +40,6 @@ import {
   prepareShareTokenMeta,
   recordGatedView,
   renderBundleLoaderShell,
-  renderNotFoundPage,
   renderSandboxedBundle,
   encodeBundlePath,
   isBundlePagePath,
@@ -56,6 +56,7 @@ import {
   type CitableSource,
 } from '@bike4mind/common';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
+import { sendLinkNotFound } from '@server/services/publish/sendLinkNotFound';
 import { parsePublishPath } from '@server/services/publish/parsePublishPath';
 import { HASH_BRIDGE_JS } from '@bike4mind/server-utils/services/publish/fragmentNav';
 import {
@@ -340,29 +341,6 @@ const NOINDEX_META = '<meta name="robots" content="noindex,nofollow">';
 // Referrer-Policy header, so meta and header always agree.
 const NO_REFERRER_META = '<meta name="referrer" content="no-referrer">';
 
-// The not-found answer for a link that resolves to nothing. A browser navigation gets a
-// readable page instead of a bare JSON body; every other caller keeps the JSON. Unknown,
-// revoked and lapsed share tokens all land here, so both forms must stay identical across
-// those cases (no enumeration signal).
-function sendLinkNotFound(req: Request, res: Response) {
-  res.setHeader('Vary', 'Accept');
-  // Neither form may be stored by an edge cache that does not key on Accept: a cached JSON
-  // 404 would otherwise be handed to the next browser navigation of the same link.
-  res.setHeader('Cache-Control', 'no-store');
-  if (!String(req.headers.accept ?? '').includes('text/html')) {
-    return res.status(404).json({ error: 'Not found' });
-  }
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader(
-    'Content-Security-Policy',
-    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
-  );
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  return res.status(404).send(renderNotFoundPage());
-}
-
 const handler = baseApi({ auth: false }).get(async (req: Request, res: Response) => {
   // Cache keys may omit Host; denials must not be reused on another artifact's origin either.
   if (isUsercontentHost(req.headers.host) || req.query.__uc === '1') {
@@ -634,6 +612,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     if (wantsLoaderShell) {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Content-Security-Policy', buildWrapperCsp(req, '', [], await signFile.origin()));
+      res.setHeader('Connection-Allowlist', ANY_URL_CONNECTION_ALLOWLIST);
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       // Static shell - intentionally carries no artifact data (title/id), so an anonymous
@@ -769,6 +748,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
       });
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Content-Security-Policy', buildReplyArtifactCsp(req));
+      res.setHeader('Connection-Allowlist', ANY_URL_CONNECTION_ALLOWLIST);
       res.setHeader('Cache-Control', isShare ? SHARE_CACHE_CONTROL : cacheControlFor(effectiveVisibility));
       res.setHeader('X-Content-Type-Options', 'nosniff');
       // No bumpViewCount here: this sub-document is a sub-resource of the reply page (the iframe),
@@ -1197,6 +1177,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Content-Security-Policy', buildIsolatedBundleCsp(req, embedGrants, await signFile.origin()));
+    res.setHeader('Connection-Allowlist', ANY_URL_CONNECTION_ALLOWLIST);
     // The CDN cache need not key on Host; never reuse one artifact's origin response on another.
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1305,6 +1286,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     'Content-Security-Policy',
     buildWrapperCsp(req, isolatedSrc ? artifactHost : '', embedGrants, await signFile.origin(), logoOrigin)
   );
+  res.setHeader('Connection-Allowlist', ANY_URL_CONNECTION_ALLOWLIST);
   res.setHeader('Cache-Control', bundleCacheControl);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (!pageReportsView) {
@@ -1348,12 +1330,15 @@ const OFFICIAL_BAR_CSS = `.b4m-obar{position:relative;z-index:2147483647;height:
   justify-content:space-between;gap:12px;padding:0 16px;background:#fff;color:#111a20;border-bottom:1px solid #e1e6eb;
   font:600 13px/1 ui-sans-serif,system-ui,-apple-system,sans-serif}
 .b4m-obar-r{display:flex;align-items:center;gap:10px;flex:none}
+.b4m-obar-more{color:inherit;text-decoration:none}
+.b4m-obar-more:hover{text-decoration:underline}
+.b4m-obar-more:focus-visible{outline:2px solid currentColor;outline-offset:3px;border-radius:4px}
 .b4m-obar .b4m-bar-theme{color:inherit}
 .b4m-obar .b4m-bar-theme:hover,.b4m-obar .b4m-bar-theme[aria-expanded="true"]{color:inherit;background:rgba(127,127,127,.16)}
 .b4m-obar .b4m-bar-theme:focus-visible{outline-color:currentColor}
 .b4m-obar .b4m-theme-menu{left:auto;right:0;bottom:auto;top:calc(100% + 8px)}
 @media (prefers-color-scheme:dark){.b4m-obar{background:#151a1d;color:#eef2f5;border-color:#2a3238}}
-@media (max-width:600px){.b4m-obar{padding:0 12px}}`;
+@media (max-width:600px){.b4m-obar{padding:0 12px}.b4m-obar-more{display:none}}`;
 
 /**
  * Minimal trusted wrapper page hosting the bundle in an iframe. Its only script is the
@@ -1510,9 +1495,12 @@ function renderBundleWrapper(
           barCta ? '' : ' hidden'
         }>Try ${escapeHtml(brandName)}${LIVERY_REG}</a>`
       : '';
+  const morePosts = byline?.feedPath
+    ? `<a class="b4m-obar-more" href="${escapeHtml(byline.feedPath)}" target="_top">More posts</a>`
+    : '';
   const officialBar =
     officialBarPresent && byline
-      ? `<header class="b4m-obar">${renderOfficialByline(byline)}<span class="b4m-obar-r">${barTheme}${officialCta}</span></header>\n`
+      ? `<header class="b4m-obar">${renderOfficialByline(byline)}<span class="b4m-obar-r">${morePosts}${barTheme}${officialCta}</span></header>\n`
       : '';
   const floatingExport = exportHtmlHref
     ? `<a class="b4m-export" href="${escapeHtml(exportHtmlHref)}" download target="_top">&#8681; HTML</a>`

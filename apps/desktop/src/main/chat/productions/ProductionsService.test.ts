@@ -1,3 +1,4 @@
+import type { ClipVariants } from '@shared/clipVariants';
 import { Readable } from 'node:stream';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
@@ -86,6 +87,7 @@ function setup(
     connected?: boolean;
     payer?: BillingPayer;
     productionMedia?: ReturnType<NonNullable<ConstructorParameters<typeof ProductionsService>[0]['productionMedia']>>;
+    localExports?: ConstructorParameters<typeof ProductionsService>[0]['localExports'];
   } = {}
 ) {
   const account = { scope: 'acct' };
@@ -145,6 +147,7 @@ function setup(
     media: media as never,
     productionMedia: productionMedia ? () => productionMedia : undefined,
     productionMediaScope: () => account.scope,
+    localExports: options.localExports,
   });
   return { service, api, patch, files, media, account, reveal };
 }
@@ -491,6 +494,7 @@ describe('local media', () => {
   const store = (located: boolean) => ({
     locate: vi.fn(async () => (located ? { path: '/p/x.mp4', size: 1, mimeType: 'video/mp4' } : null)),
     url: vi.fn((productionId: string, fileId: string) => `b4m-production-media://media/${productionId}/${fileId}`),
+    variants: vi.fn(async (): Promise<ClipVariants> => ({})),
     removeProduction: vi.fn(async () => undefined),
     copy: vi.fn(async () => undefined),
   });
@@ -508,6 +512,22 @@ describe('local media', () => {
       }),
     });
     expect(files.getFile).not.toHaveBeenCalled();
+  });
+
+  it('gives the URL of the clip made for each aspect ratio', async () => {
+    const tall = `local_${'5'.repeat(32)}.mp4`;
+    const productionMedia = store(true);
+    productionMedia.variants.mockResolvedValue({ '16:9': LOCAL, '9:16': tall });
+    const { service } = setup({ productionMedia });
+    expect(await service.asset({ fileId: LOCAL, productionId: ID })).toMatchObject({
+      ok: true,
+      value: {
+        variants: {
+          '16:9': `b4m-production-media://media/${ID}/${LOCAL}`,
+          '9:16': `b4m-production-media://media/${ID}/${tall}`,
+        },
+      },
+    });
   });
 
   it('answers a local file that is not on this computer with no url, so the views fall back', async () => {
@@ -535,14 +555,110 @@ describe('local media', () => {
     });
   });
 
-  it('asks the server to leave local clips out of an export', async () => {
-    const { service, api } = setup();
-    await service.render({ id: ID, outputIds: ['o1'], skipLocalMedia: true });
-    expect(api.post).toHaveBeenCalledWith(
-      expect.stringContaining('/renders'),
-      expect.objectContaining({ skipLocalMedia: true }),
-      expect.anything()
+  const localJob = {
+    id: `export_${'3'.repeat(32)}`,
+    groupId: `export_${'4'.repeat(32)}`,
+    state: 'succeeded' as const,
+    progress: 1,
+    output: { id: 'o1', aspectRatio: '16:9' as const, width: 1920, height: 1080 },
+    errorMessage: null,
+    local: { url: 'b4m-production-media://media/x' },
+    fileId: null,
+    durationSeconds: 15,
+    createdAt: '2026-11-21T10:00:00.000Z',
+  };
+  const exporter = () => ({
+    start: vi.fn(async () => [localJob]),
+    list: vi.fn(async () => [localJob]),
+    cancel: vi.fn(),
+    stop: vi.fn(async () => undefined),
+    locate: vi.fn(async () => ({ path: '/p/export.mp4', size: 10, fileName: 'Launch 16x9.mp4' })),
+    saveCopy: vi.fn(async () => true),
+  });
+  const mixedComposition = () => {
+    const mixed = composition();
+    (mixed.timeline.tracks[0].clips[0] as { fileId: string }).fileId = LOCAL;
+    return mixed;
+  };
+
+  it('exports here, with no server render to charge, when any clip is kept on this computer', async () => {
+    const localExports = exporter();
+    const { service, api } = setup({ localExports });
+    api.get.mockResolvedValue({ composition: mixedComposition() });
+    expect(await service.render({ id: ID, outputIds: ['o1'], local: true })).toEqual({ ok: true, value: [localJob] });
+    expect(localExports.start).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: 'acct', outputIds: ['o1'], composition: expect.objectContaining({ id: ID }) })
     );
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('finishes export admission before deletion drains the production', async () => {
+    const localExports = exporter();
+    const { service, api } = setup({ localExports });
+    const saved = Promise.withResolvers<unknown>();
+    api.get.mockReturnValueOnce(saved.promise);
+
+    const rendering = service.render({ id: ID, outputIds: ['o1'], local: true });
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalled());
+    const removing = service.remove({ id: ID });
+    expect(api.delete).not.toHaveBeenCalled();
+
+    saved.resolve({ composition: mixedComposition() });
+    expect(await rendering).toMatchObject({ ok: true });
+    expect(await removing).toMatchObject({ ok: true });
+    expect(localExports.start).toHaveBeenCalledBefore(localExports.stop);
+    expect(localExports.stop).toHaveBeenCalledWith('acct', ID);
+  });
+
+  it('exports a Library-only timeline on the server', async () => {
+    const localExports = exporter();
+    const { service, api } = setup({ localExports });
+    expect(await service.render({ id: ID, outputIds: ['o1'] })).toMatchObject({ ok: true, value: [{ id: 'j2' }] });
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(localExports.start).not.toHaveBeenCalled();
+  });
+
+  it('refuses to bill an export the user was told is free', async () => {
+    const { service, api } = setup({ localExports: exporter() });
+    expect(await service.render({ id: ID, outputIds: ['o1'], local: true })).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('would be billed') },
+    });
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('lists local and server exports together, newest first, and local ones alone while the server fails', async () => {
+    const { service, api } = setup({ localExports: exporter() });
+    const both = await service.renders({ id: ID });
+    expect(both.ok && both.value.map(job => job.id)).toEqual([localJob.id, 'j1']);
+    api.get.mockRejectedValueOnce(axiosError(503, null));
+    expect(await service.renders({ id: ID })).toEqual({ ok: true, value: [localJob] });
+  });
+
+  it('names the local clips that are not on this computer', async () => {
+    const { service, api } = setup({ productionMedia: store(false) });
+    api.get.mockResolvedValue({ composition: mixedComposition() });
+    expect(await service.get({ id: ID })).toMatchObject({ ok: true, value: { missingLocalClips: ['Video clip'] } });
+  });
+
+  it('shows a local export in the file manager from its id alone', async () => {
+    const localExports = exporter();
+    const { service, reveal } = setup({ localExports });
+    await service.revealLocalExport({ id: ID, exportId: localJob.id });
+    expect(localExports.locate).toHaveBeenCalledWith('acct', ID, localJob.id);
+    expect(reveal).toHaveBeenCalledWith('/p/export.mp4');
+  });
+
+  it('refuses to reveal an export after the account changes during lookup', async () => {
+    const localExports = exporter();
+    const { service, account, reveal } = setup({ localExports });
+    localExports.locate.mockImplementation(async () => {
+      account.scope = 'other';
+      return { path: '/p/export.mp4', size: 10, fileName: 'Launch 16x9.mp4' };
+    });
+
+    expect(await service.revealLocalExport({ id: ID, exportId: localJob.id })).toMatchObject({ ok: false });
+    expect(reveal).not.toHaveBeenCalled();
   });
 
   it('shows a local key frame as the list poster from its own scheme', async () => {

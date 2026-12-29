@@ -106,6 +106,45 @@ describe('refused request burst alarm', () => {
     expect(DETAIL).toContain("REFUSED_REQUEST_IP_PATH_RULE_ENV = 'REFUSED_REQUEST_IP_PATH_RULE';");
   });
 
+  // CloudWatch notifies on a state change only, so a second caller over the threshold needs the recheck.
+  it('rechecks an active alarm on a schedule, through the relay and its dead-letter queue', () => {
+    const target = RELAY_INFRA.slice(
+      RELAY_INFRA.indexOf("new aws.cloudwatch.EventTarget('RefusedRequestRecheckTarget'"),
+      RELAY_INFRA.indexOf('dlqTriageRoleNames.push(')
+    );
+    expect(RELAY_INFRA).toContain("new aws.cloudwatch.EventRule('RefusedRequestRecheckSchedule'");
+    expect(target).toContain('rule: refusedRequestRecheck.name,');
+    expect(target).toContain('deadLetterConfig: { arn: dlqAlarmHandlerDlq.arn },');
+    expect(target).toContain("input: JSON.stringify({ recheck: 'refused-request-burst' }),");
+    expect(read('apps/workers/src/events/refusedRequestRecheck.ts')).toContain(
+      "REFUSED_REQUEST_RECHECK = 'refused-request-burst';"
+    );
+    expect(RELAY_INFRA).toMatch(
+      /'RefusedRequestRecheckPermission', \{\s*action: 'lambda:InvokeFunction',[\s\S]*?sourceArn: refusedRequestRecheck\.arn,/
+    );
+    expect(RELAY_INFRA).toContain("Condition: { ArnEquals: { 'aws:SourceArn': recheckRuleArn } },");
+  });
+
+  it('rechecks the new-account spend alarms on the same schedule', () => {
+    const target = RELAY_INFRA.slice(
+      RELAY_INFRA.indexOf("new aws.cloudwatch.EventTarget('NewAccountSpendRecheckTarget'"),
+      RELAY_INFRA.indexOf('dlqTriageRoleNames.push(')
+    );
+    expect(target).toContain('rule: refusedRequestRecheck.name,');
+    expect(target).toContain('deadLetterConfig: { arn: dlqAlarmHandlerDlq.arn },');
+    expect(target).toContain("input: JSON.stringify({ recheck: 'new-account-spend' }),");
+    expect(read('apps/workers/src/events/newAccountSpendRecheck.ts')).toContain(
+      "NEW_ACCOUNT_SPEND_RECHECK = 'new-account-spend';"
+    );
+  });
+
+  it('keeps a relay run that failed its retries in the dead-letter queue', () => {
+    expect(RELAY_INFRA).toContain(
+      'transform: { function: { deadLetterConfig: { targetArn: dlqAlarmHandlerDlq.arn } } },'
+    );
+    expect(RELAY_INFRA).toContain("{ actions: ['sqs:SendMessage'], resources: [dlqAlarmHandlerDlq.arn] },");
+  });
+
   it('is exported before logMonitor', () => {
     const index = read('infra/index.ts');
     expect(index.indexOf("'./refusedRequestAlarms'")).toBeGreaterThan(-1);

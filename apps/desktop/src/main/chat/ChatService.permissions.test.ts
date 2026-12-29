@@ -530,6 +530,7 @@ describe('no model write to permission rules', () => {
       memory: true,
       skills: true,
       web: true,
+      slack: true,
       ask: true,
       mcpServers: true,
     }).map(tool => tool.toolSchema.name);

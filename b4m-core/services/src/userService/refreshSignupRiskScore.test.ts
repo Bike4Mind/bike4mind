@@ -235,7 +235,24 @@ describe('refreshSignupRiskScore', () => {
 
     await refreshSignupRiskScore('u1', adapters);
 
-    expect(stored()).toMatchObject({ score: 0, reviewState: 'pending' });
+    expect(stored()).toMatchObject({ score: 0, reviewState: 'pending', reviewCause: 'grant_hold' });
+  });
+
+  it('names no grant cause when the score needs review as well', async () => {
+    const grant = { stage: 'signup', signupCredits: 500, unlockCredits: 500, creditsReleased: 0 };
+    const { adapters, stored } = setup({
+      user: {
+        email: 'someone@mailinator.com',
+        signupGrant: grant,
+        signupGrantAssessment: { band: 'review', status: 'evaluated' },
+      },
+      settings: { signupRiskScoring: JSON.stringify({ reviewThreshold: WEIGHTS.riskyDomain }) },
+    });
+
+    await refreshSignupRiskScore('u1', adapters);
+
+    expect(stored()?.reviewState).toBe('pending');
+    expect(stored()).not.toHaveProperty('reviewCause');
   });
 
   it('leaves state none once the held tranche has been paid', async () => {

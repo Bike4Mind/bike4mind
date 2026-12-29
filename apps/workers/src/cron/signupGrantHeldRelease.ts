@@ -1,7 +1,8 @@
 /**
  * Pays queued gear and referral rewards from the trickle pool (creditService.releaseHeldCreditRewards), then
  * held signup grants from the signup pool, oldest first, then due payment unlocks (userService.releaseDueHeldUnlocks),
- * then approves pending risk reviews whose auto-approval evidence now holds (riskReviewAutoApproval.ts).
+ * then approves pending risk reviews whose auto-approval evidence now holds, first paying a signup tranche the
+ * grant policy held when that evidence is a settled payment (riskReviewAutoApproval.ts).
  * Schedule: hourly (infra/cron.ts signupGrantHeldRelease), so the day's first run drains the backlog.
  * Self-host equivalent: apps/workers/src/selfhost/signupGrantHeldRelease.ts.
  */
@@ -73,7 +74,12 @@ export async function runSignupGrantHeldRelease(now: Date = new Date()): Promise
     { now, maxUsers: MAX_USERS_PER_RUN }
   );
   if (heldUnlocks.scanned > 0) logger.info('[signupGrantHeldRelease] held unlocks done', heldUnlocks);
-  let riskReviewAutoApprovals: RiskReviewAutoApprovalSweepResult = { scanned: 0, approved: 0, failed: 0 };
+  let riskReviewAutoApprovals: RiskReviewAutoApprovalSweepResult = {
+    scanned: 0,
+    approved: 0,
+    grantsReleased: 0,
+    failed: 0,
+  };
   try {
     riskReviewAutoApprovals = await sweepRiskReviewAutoApprovals(logger, { maxUsers: MAX_USERS_PER_RUN, now });
     if (riskReviewAutoApprovals.scanned > 0)

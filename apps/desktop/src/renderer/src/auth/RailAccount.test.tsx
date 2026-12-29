@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthState } from '@shared/auth';
 import { initialUpdateState, reduceUpdate, type UpdateStatus } from '@shared/update';
 import type { AppUpdateController } from '../chat/useAppUpdate';
+import { takeUpdateCheckRequest } from '../chat/UpdateCheckStatus';
 import type { RailAccountContext } from '../chat/rail/PlaceRail';
 import { LocalRailAccount, SignedInRailAccount, updateNextStep } from './RailAccount';
+import { useFeedbackStore } from '../feedback/feedbackStore';
 
 const navigate = vi.fn();
 const route = { pathname: '/' };
@@ -128,6 +130,33 @@ const rowIds = () =>
     row.getAttribute('data-testid')
   );
 
+it.each([
+  ['idle', 'Check for updates', true],
+  ['available', 'Update available - check for updates', true],
+  ['downloading', 'View update', false],
+  ['ready', 'View update', false],
+  ['unsupported', 'About and updates', false],
+] as const)('opens updates from the rail when %s', async (status, label, requestsCheck) => {
+  const update = controllerIn(status);
+  mount(<SignedInRailAccount state={signedIn} update={update} context={contextWith()} />);
+  const button = byTestId('rail-update-btn');
+  expect(button?.getAttribute('aria-label')).toBe(label);
+  await act(async () => button?.click());
+  expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'about' } });
+  expect(takeUpdateCheckRequest()).toBe(requestsCheck);
+});
+
+it('lets Settings clear its search when opening updates', async () => {
+  const update = controllerIn('available');
+  const onOpenUpdates = vi.fn(async () => {});
+  mount(<LocalRailAccount update={update} context={contextWith({ onOpenUpdates })} onSignIn={vi.fn()} />);
+
+  await act(async () => byTestId('rail-update-btn')?.click());
+
+  expect(onOpenUpdates).toHaveBeenCalledExactlyOnceWith();
+  expect(takeUpdateCheckRequest()).toBe(true);
+});
+
 describe('the rail avatar, signed in', () => {
   it('keeps the menu shut until it is asked for', () => {
     mount(<SignedInRailAccount state={signedIn} update={controllerIn('idle')} context={contextWith()} />);
@@ -148,6 +177,13 @@ describe('the rail avatar, signed in', () => {
       'account-open-web-btn',
       'auth-signout-btn',
     ]);
+  });
+
+  it('opens the feedback dialog as a bug report with nothing filled in', () => {
+    mount(<SignedInRailAccount state={signedIn} update={controllerIn('idle')} context={contextWith()} />);
+    open();
+    act(() => byTestId('account-feedback-btn')?.click());
+    expect(useFeedbackStore.getState().request).toEqual({ type: 'Bug' });
   });
 
   it('heads the menu with who is signed in and which deployment replies come from', () => {
@@ -288,7 +324,7 @@ describe('the rail avatar with an update waiting', () => {
 describe('the rail avatar in local chat', () => {
   it('offers Settings, Customize, Models and Sign in', () => {
     const onSignIn = vi.fn();
-    mount(<LocalRailAccount context={contextWith()} onSignIn={onSignIn} />);
+    mount(<LocalRailAccount update={controllerIn('idle')} context={contextWith()} onSignIn={onSignIn} />);
     open();
     expect(rowIds()).toEqual([
       'local-chat-settings-btn',
@@ -308,7 +344,11 @@ describe('the Settings row on the Settings route', () => {
       'account-settings-btn',
       <SignedInRailAccount key="s" state={signedIn} update={controllerIn('idle')} context={contextWith()} />,
     ],
-    ['local', 'local-chat-settings-btn', <LocalRailAccount key="l" context={contextWith()} onSignIn={vi.fn()} />],
+    [
+      'local',
+      'local-chat-settings-btn',
+      <LocalRailAccount update={controllerIn('idle')} key="l" context={contextWith()} onSignIn={vi.fn()} />,
+    ],
   ])('does not navigate when %s', (_name, id, node) => {
     route.pathname = '/settings';
     mount(node);

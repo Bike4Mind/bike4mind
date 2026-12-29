@@ -105,6 +105,28 @@ describe('createMusicJob', () => {
     expect(vi.mocked(deps.assertModelAdmission).mock.lastCall?.[5]).toBe(true);
   });
 
+  it('runs the caller spend check on the estimate and holds nothing when it refuses', async () => {
+    const { deps, repository } = makeDeps();
+    const request = validRequest;
+    const allowed = vi.fn(async () => undefined);
+    await expect(
+      createMusicJob({ user, request, source: 'agent', checkPaidSpend: allowed }, deps)
+    ).resolves.toMatchObject({ ok: true });
+    const held = vi.mocked(holdCredits).mock.calls[0][0].requiredCredits;
+    expect(allowed).toHaveBeenCalledExactlyOnceWith(held);
+
+    vi.mocked(holdCredits).mockClear();
+    const refuse = vi.fn().mockRejectedValue(insufficientCreditsError('Over the daily limit'));
+    await expect(createMusicJob({ user, request, source: 'agent', checkPaidSpend: refuse }, deps)).resolves.toEqual({
+      ok: false,
+      status: 402,
+      code: 'insufficient_credits',
+      message: 'Over the daily limit',
+    });
+    expect(holdCredits).not.toHaveBeenCalled();
+    expect(repository.jobs.size).toBe(1);
+  });
+
   it('refuses a paid-only model before holding credits or enqueuing work', async () => {
     const { deps } = makeDeps();
     const refusal = new Error('paid plan required');
@@ -385,5 +407,58 @@ describe('createMusicJob with a completion run', () => {
     const result = await createMusicJob({ user, request: validRequest, source: 'api' }, deps);
     expect(result.ok && result.job).not.toHaveProperty('runClaim');
     expect(budget.adapters.transact).not.toHaveBeenCalled();
+  });
+});
+
+describe('createMusicJob and the free-tier daily cap', () => {
+  const refusal = { message: 'Daily free-tier credit limit reached. Try again tomorrow.', retryAfterSeconds: 3_600 };
+  const input = { user, request: validRequest, source: 'api' as const };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(holdCredits).mockImplementation(async params => fakeHold(params));
+  });
+
+  it('refuses a capped user with a 429, holding nothing and creating no job', async () => {
+    const checkDailySpendCap = vi.fn(async () => refusal);
+    const { deps, repository } = makeDeps({ checkDailySpendCap });
+    expect(await createMusicJob(input, deps)).toEqual({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      ...refusal,
+    });
+    expect(checkDailySpendCap).toHaveBeenCalledWith({ userId: 'u1', billingOrganizationId: null });
+    expect(holdCredits).not.toHaveBeenCalled();
+    expect(deps.enqueue).not.toHaveBeenCalled();
+    expect(repository.jobs.size).toBe(0);
+  });
+
+  it('checks the cap against the billed organization and creates the job when it passes', async () => {
+    const checkDailySpendCap = vi.fn(async () => undefined);
+    const { deps } = makeDeps({ checkDailySpendCap });
+    const result = await createMusicJob({ ...input, user: { id: 'u1', organizationId: 'org1' } }, deps);
+    expect(result).toMatchObject({ ok: true, created: true });
+    expect(checkDailySpendCap).toHaveBeenCalledWith({ userId: 'u1', billingOrganizationId: 'org1' });
+  });
+
+  it('replays an idempotent request after the cap is reached', async () => {
+    const checkDailySpendCap = vi.fn<() => Promise<typeof refusal | undefined>>(async () => undefined);
+    const { deps } = makeDeps({ checkDailySpendCap });
+    const first = await createMusicJob({ ...input, idempotencyKey: 'k1' }, deps);
+    checkDailySpendCap.mockResolvedValue(refusal);
+    const second = await createMusicJob({ ...input, idempotencyKey: 'k1' }, deps);
+    expect(second).toMatchObject({ ok: true, created: false });
+    expect(second.ok && second.job.id).toBe(first.ok && first.job.id);
+  });
+
+  it('does not check the cap while credits are not enforced', async () => {
+    const checkDailySpendCap = vi.fn(async () => refusal);
+    const { deps } = makeDeps({
+      checkDailySpendCap,
+      getSettings: async () => ({ enforceCredits: false, musicGeneration: undefined }),
+    });
+    expect(await createMusicJob(input, deps)).toMatchObject({ ok: true });
+    expect(checkDailySpendCap).not.toHaveBeenCalled();
   });
 });

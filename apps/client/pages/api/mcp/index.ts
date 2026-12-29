@@ -1,7 +1,8 @@
 /**
  * POST /api/mcp (also /mcp, via the rewrite in next.config.mjs) - the hosted Bike4Mind MCP server: the shared
  * @bike4mind/mcp-server tools over streamable HTTP with JSON responses. Stateless: each request builds its own
- * server and transport. Takes only an MCP key as a Bearer token (server/mcp/hosted/credential.ts); each tool call
+ * server and transport. Takes only an MCP key, or a personal key confined to one of MCP_ROUTE_CONFINED_SCOPE_FAMILIES,
+ * as a Bearer token (server/mcp/hosted/credential.ts); each tool call
  * runs its route in-process with that key (server/mcp/hosted/inProcessTransport.ts). A request with no credential
  * can initialize (or, on 2026-07-28, discover), list tools and call the `about` tools (keylessHandler); any other
  * keyless tool call gets key guidance as a tool error. On 2026-07-28 a client declaring the MCP Tasks extension gets
@@ -58,8 +59,8 @@ const MAX_BODY_BYTES = 6 * 1024 * 1024;
 export const MCP_KEYLESS_REQUESTS_PER_MINUTE = 120;
 
 /**
- * MCP_API_KEY_SCOPES, spelled out because the scope ledger (scripts/apiKeyScopeRoutes.ts) reads members literally.
- * The route test pins it equal to MCP_API_KEY_SCOPES.
+ * MCP_API_KEY_SCOPES plus MCP_ROUTE_CONFINED_SCOPE_FAMILIES, spelled out because the scope ledger
+ * (scripts/apiKeyScopeRoutes.ts) reads members literally. The route test pins it equal to those two.
  */
 export const MCP_ROUTE_SCOPES = [
   ApiKeyScope.ME_READ,
@@ -81,6 +82,7 @@ export const MCP_ROUTE_SCOPES = [
   ApiKeyScope.READ_AGENTS,
   ApiKeyScope.BOB_READ,
   ApiKeyScope.BOB_RUN,
+  ApiKeyScope.EMAIL_CAMPAIGNS_WRITE,
 ];
 
 const SERVER_INFO = { name: 'bike4mind', version: '1.0.0' };

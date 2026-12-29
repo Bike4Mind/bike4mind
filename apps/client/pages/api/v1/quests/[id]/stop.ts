@@ -15,7 +15,7 @@ const handler = nextRouteForContract(stopQuestContract).post(async (req, res) =>
   const session = quest ? await sessionRepository.findById(quest.sessionId) : null;
   if (!quest || !session || session.userId !== req.user.id) throw new NotFoundError('Quest not found');
 
-  const result = await stopReply(quest.sessionId, req.ability!, quest.id);
+  const result = await stopReply(quest.sessionId, req.ability!, quest.id, 'api_stop');
   if (result.status === 'stopped' && quest.status !== 'stopped') {
     await dispatchQuestCallback(result.id, req.logger);
     await settleFeatureOperationFromQuest(result.id, req.logger);

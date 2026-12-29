@@ -1,85 +1,38 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Box,
-  Button,
-  Chip,
-  ChipDelete,
-  Input,
-  Tab,
-  TabList,
-  Tabs,
-  ToggleButtonGroup,
-  Typography,
-  tabClasses,
-} from '@mui/joy';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { Box, Button, Input, Tab, TabList, Tabs, Typography, tabClasses } from '@mui/joy';
+import AddIcon from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/Search';
-import LocalFireDepartmentOutlinedIcon from '@mui/icons-material/LocalFireDepartmentOutlined';
-import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
-import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
-import type { ExploreItem, ExplorePeriod, ExploreTab } from '@bike4mind/common';
+import type { ExploreView } from '@bike4mind/common';
 import { EXPLORE_SEARCH_MAX_LENGTH } from '@bike4mind/common';
-import BottomScrollObserver from '@client/app/components/BottomScrollObserver';
-import { useExplorePages } from '@client/app/hooks/data/explore';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
+import { useAddablePagesCount } from '@client/app/hooks/data/explore';
 import { useSlashToFocus } from '@client/app/hooks/useSlashToFocus';
+import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
-import { getBrandName } from '@client/config/general';
-import { ExploreCard, type OpenQuickLook } from './ExploreCard';
-import { ExploreLensChips } from './ExploreLensChips';
-import { ExploreQuickLook } from './ExploreQuickLook';
-import { ExploreRail } from './ExploreRail';
-import { ExploreSpotlight } from './ExploreSpotlight';
-import { BAR_ROW_QUERY, EXPLORE_CONTAINER, TWO_COLUMN_QUERY } from './exploreLayout';
-import {
-  ExploreCardSkeleton,
-  ExploreEmpty,
-  ExploreError,
-  ExploreNoResults,
-  ExploreRailSkeleton,
-  ExploreSpotlightSkeleton,
-} from './ExploreStates';
-import { DEFAULT_EXPLORE_PERIOD, DEFAULT_EXPLORE_TAB, type ExploreSearch } from './exploreSearch';
+import { ExploreAddPagesDialog } from './ExploreAddPagesDialog';
+import { ExploreDiscover } from './ExploreDiscover';
+import { ExploreList } from './ExploreList';
+import type { AddablePages } from './ExploreOwnerCallout';
+import { useExploreVisitor } from './exploreVisitor';
+import { EXPLORE_CONTAINER, ROW_QUERY, visuallyHiddenSx } from './exploreLayout';
+import { useAddPagesDialog } from './useAddPagesDialog';
+import { useExploreTracking } from './useExploreTracking';
+import { resolveExploreView, type ExploreSearch } from './exploreSearch';
 
 export type ExplorePageProps = {
   search: ExploreSearch;
   onSearchChange: (next: ExploreSearch, options?: { replace?: boolean }) => void;
 };
 
-const TABS: ReadonlyArray<{ value: ExploreTab; label: string; Icon: typeof SearchIcon }> = [
-  { value: 'trending', label: 'Trending', Icon: LocalFireDepartmentOutlinedIcon },
-  { value: 'new', label: 'New', Icon: ScheduleOutlinedIcon },
-  { value: 'views', label: 'Most viewed', Icon: VisibilityOutlinedIcon },
-];
-
-const PERIODS: ReadonlyArray<{ value: ExplorePeriod; label: string }> = [
-  { value: 'day', label: 'Today' },
-  { value: 'week', label: 'This week' },
-  { value: 'month', label: 'This month' },
+const TABS: ReadonlyArray<{ value: ExploreView; label: string }> = [
+  { value: 'discover', label: 'Discover' },
+  { value: 'team', label: 'Your team' },
+  { value: 'trending', label: 'Trending' },
+  { value: 'new', label: 'New' },
+  { value: 'views', label: 'Most viewed' },
 ];
 
 const SEARCH_DEBOUNCE_MS = 300;
-const NEXT_PAGE_SKELETONS = 3;
-const INITIAL_SKELETONS = 6;
-
-const gridSx = {
-  listStyle: 'none',
-  m: 0,
-  p: 0,
-  display: 'grid',
-  gap: 2,
-  // min() keeps one column on a phone narrower than the card's minimum.
-  gridTemplateColumns: 'repeat(auto-fill, minmax(min(15rem, 100%), 1fr))',
-} as const;
-
-/** Pages can shift between fetches as ranks move, so a page seen earlier is kept where it first appeared. */
-function uniqueByPublicId(items: ExploreItem[]): ExploreItem[] {
-  const seen = new Set<string>();
-  return items.filter(item => {
-    if (seen.has(item.publicId)) return false;
-    seen.add(item.publicId);
-    return true;
-  });
-}
 
 /** The search box, its text held locally and written to the URL once typing settles. */
 function useSearchText(search: ExploreSearch, onSearchChange: ExplorePageProps['onSearchChange']) {
@@ -100,25 +53,142 @@ function useSearchText(search: ExploreSearch, onSearchChange: ExplorePageProps['
   useEffect(() => {
     if (query === seenQuery.current) return;
     seenQuery.current = query;
-    if (routeQ !== query) onSearchChange({ ...search, q: query || undefined }, { replace: true });
+    if (routeQ === query) return;
+    // Discover has no results of its own, so a search there opens Trending, with Back leading to Discover.
+    const view = resolveExploreView(search);
+    const fromDiscover = view === 'discover';
+    onSearchChange(
+      { ...search, tab: fromDiscover ? 'trending' : view, q: query || undefined },
+      { replace: !fromDiscover }
+    );
   }, [query, routeQ, search, onSearchChange]);
 
   return { value, setValue };
 }
 
-function ExploreHeader({ text, onTextChange }: { text: string; onTextChange: (value: string) => void }) {
+type HeaderProps = {
+  view: ExploreView;
+  hasTeam: boolean;
+  onViewChange: (view: ExploreView) => void;
+  text: string;
+  onTextChange: (value: string) => void;
+  /** Absent while there is nothing of the viewer's to add. */
+  onAddPages?: AddablePages['onChoose'];
+  headingRef: React.Ref<HTMLHeadingElement>;
+  addButtonRef: React.Ref<HTMLButtonElement>;
+};
+
+type AddPagesButtonProps = { onClick: AddablePages['onChoose']; buttonRef: React.Ref<HTMLButtonElement> };
+
+function AddPagesButton({ onClick, buttonRef }: AddPagesButtonProps) {
+  return (
+    <Button
+      ref={buttonRef}
+      variant="outlined"
+      color="neutral"
+      aria-label="Add pages"
+      onClick={onClick}
+      data-testid="explore-add-pages-btn"
+      sx={{
+        // A round icon beside the search box on a phone, the full button after it otherwise.
+        order: -1,
+        flex: 'none',
+        width: '2.5rem',
+        height: '2.5rem',
+        p: 0,
+        borderRadius: 'xl',
+        [ROW_QUERY]: { order: 0, width: 'auto', px: 2, gap: 0.75 },
+      }}
+    >
+      <AddIcon />
+      <Box component="span" sx={{ display: 'none', [ROW_QUERY]: { display: 'inline' } }}>
+        Add pages
+      </Box>
+    </Button>
+  );
+}
+
+function ExploreHeader({
+  view,
+  hasTeam,
+  onViewChange,
+  text,
+  onTextChange,
+  onAddPages,
+  headingRef,
+  addButtonRef,
+}: HeaderProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   useSlashToFocus(inputRef);
   return (
-    <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2, rowGap: 1.5 }}>
-      <Box sx={{ flex: '1 1 auto', minWidth: 0 }}>
-        <Typography level="h2" component="h1">
-          Explore
-        </Typography>
-        <Typography level="body-sm" textColor="text.tertiary">
-          {`See what people are building with ${getBrandName()}.`}
-        </Typography>
-      </Box>
+    <Box
+      sx={{
+        position: 'relative',
+        display: 'flex',
+        flexWrap: 'wrap',
+        flexShrink: 0,
+        alignItems: 'center',
+        columnGap: 2.5,
+        rowGap: 1.5,
+      }}
+    >
+      <Typography
+        ref={headingRef}
+        component="h1"
+        // Takes focus when the picker closes and the button that opened it is gone.
+        tabIndex={-1}
+        textColor="text.primary"
+        sx={{
+          // On a phone the app's own bar already names the page.
+          ...visuallyHiddenSx,
+          outline: 'none',
+          fontSize: '1.75rem',
+          fontWeight: 800,
+          letterSpacing: '-0.02em',
+          [ROW_QUERY]: { position: 'static', width: 'auto', height: 'auto', clipPath: 'none' },
+        }}
+      >
+        Explore
+      </Typography>
+      <Tabs
+        value={view}
+        onChange={(_event, value) => value !== null && onViewChange(value as ExploreView)}
+        aria-label="Explore views"
+        sx={{
+          bgcolor: 'transparent',
+          flex: '1 1 100%',
+          minWidth: 0,
+          maxWidth: '100%',
+          [ROW_QUERY]: { flex: '0 1 auto' },
+        }}
+      >
+        <TabList
+          disableUnderline
+          sx={{
+            gap: 0.5,
+            overflowX: 'auto',
+            flexWrap: 'nowrap',
+            scrollbarWidth: 'none',
+            [`& .${tabClasses.root}`]: {
+              flex: 'none',
+              whiteSpace: 'nowrap',
+              minHeight: '2.25rem',
+              px: 1.75,
+              borderRadius: 'xl',
+              bgcolor: 'transparent',
+              fontWeight: 'lg',
+            },
+            [`& .${tabClasses.root}:not([aria-selected="true"]):hover`]: { bgcolor: 'background.level1' },
+            [`& .${tabClasses.root}[aria-selected="true"]`]: { bgcolor: 'text.primary', color: 'background.body' },
+          }}
+        >
+          {TABS.filter(({ value }) => value !== 'team' || hasTeam).map(({ value, label }) => (
+            <Tab key={value} value={value} disableIndicator data-testid={`explore-tab-${value}`}>
+              {label}
+            </Tab>
+          ))}
+        </TabList>
+      </Tabs>
       <Input
         placeholder="Search pages, tags or creators"
         startDecorator={<SearchIcon />}
@@ -142,7 +212,13 @@ function ExploreHeader({ text, onTextChange }: { text: string; onTextChange: (va
         }
         value={text}
         onChange={event => onTextChange(event.target.value)}
-        sx={{ width: { xs: '100%', sm: '22.5rem' }, maxWidth: '100%', ml: { sm: 'auto' } }}
+        sx={{
+          order: -1,
+          flex: '1 1 0',
+          minWidth: 0,
+          borderRadius: 'xl',
+          [ROW_QUERY]: { order: 0, flex: '1 1 14rem', maxWidth: '20rem', ml: 'auto' },
+        }}
         slotProps={{
           input: {
             ref: inputRef,
@@ -153,255 +229,27 @@ function ExploreHeader({ text, onTextChange }: { text: string; onTextChange: (va
           },
         }}
       />
+      {onAddPages && <AddPagesButton onClick={onAddPages} buttonRef={addButtonRef} />}
     </Box>
   );
 }
 
-function ExploreBar({
-  tab,
-  period,
-  onTabChange,
-  onPeriodChange,
-}: {
-  tab: ExploreTab;
-  period: ExplorePeriod;
-  onTabChange: (tab: ExploreTab) => void;
-  onPeriodChange: (period: ExplorePeriod) => void;
-}) {
-  return (
-    <Box
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'stretch',
-        gap: 1.5,
-        borderBottom: '1px solid',
-        borderColor: 'divider',
-        [BAR_ROW_QUERY]: { flexDirection: 'row', alignItems: 'center' },
-      }}
-    >
-      <Tabs
-        value={tab}
-        onChange={(_event, value) => value !== null && onTabChange(value as ExploreTab)}
-        aria-label="Explore views"
-        sx={{ bgcolor: 'transparent', minWidth: 0, flex: '1 1 auto' }}
-      >
-        <TabList
-          disableUnderline
-          sx={{
-            overflowX: 'auto',
-            flexWrap: 'nowrap',
-            scrollbarWidth: 'none',
-            [`& .${tabClasses.root}`]: { bgcolor: 'transparent', flex: 'none', whiteSpace: 'nowrap' },
-            [`& .${tabClasses.root}[aria-selected="true"]`]: { fontWeight: 'lg' },
-          }}
-        >
-          {TABS.map(({ value, label, Icon }) => (
-            <Tab key={value} value={value} indicatorInset data-testid={`explore-tab-${value}`}>
-              <Icon sx={{ fontSize: '1.125rem' }} />
-              {label}
-            </Tab>
-          ))}
-        </TabList>
-      </Tabs>
-      {tab !== 'new' && (
-        <ToggleButtonGroup
-          size="sm"
-          value={period}
-          onChange={(_event, value: ExplorePeriod | null) => value && onPeriodChange(value)}
-          aria-label="Period"
-          data-testid="explore-period"
-          sx={{
-            flex: 'none',
-            mb: 1,
-            '& > *': { flex: 1 },
-            [BAR_ROW_QUERY]: { '& > *': { flex: 'none' } },
-          }}
-        >
-          {PERIODS.map(({ value, label }) => (
-            <Button key={value} value={value} data-testid={`explore-period-${value}`}>
-              {label}
-            </Button>
-          ))}
-        </ToggleButtonGroup>
-      )}
-    </Box>
+/** The gallery of pages their owners listed in Explore: a landing page, and full lists one tab away. */
+export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePageProps) {
+  const visitor = useExploreVisitor();
+  const teamOrg = useTeamOrg();
+  const team = visitor ? null : teamOrg;
+  // A Your team link opened without a team lands on the default tab.
+  const search = useMemo(
+    () => (urlSearch.tab === 'team' && !team ? { ...urlSearch, tab: undefined } : urlSearch),
+    [urlSearch, team]
   );
-}
-
-function TwoColumns({ main, rail, testId }: { main: React.ReactNode; rail: React.ReactNode; testId?: string }) {
-  return (
-    <Box
-      data-testid={testId}
-      sx={{
-        display: 'grid',
-        gridTemplateColumns: 'minmax(0, 1fr)',
-        gap: '1.75rem',
-        [TWO_COLUMN_QUERY]: { gridTemplateColumns: 'minmax(0, 1fr) 17.5rem' },
-      }}
-    >
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>{main}</Box>
-      {rail && (
-        <Box
-          component="aside"
-          sx={{
-            display: { xs: 'none', sm: 'block' },
-            [TWO_COLUMN_QUERY]: { alignSelf: 'start', position: 'sticky', top: 0 },
-          }}
-        >
-          {rail}
-        </Box>
-      )}
-    </Box>
-  );
-}
-
-function SkeletonCards({ count }: { count: number }) {
-  return (
-    <>
-      {Array.from({ length: count }, (_, index) => (
-        <li key={`skeleton-${index}`}>
-          <ExploreCardSkeleton />
-        </li>
-      ))}
-    </>
-  );
-}
-
-/** Which page Quick look shows, by id so it survives list refetches, and the element to refocus on close. */
-function useQuickLook(items: ExploreItem[]) {
-  const [openId, setOpenId] = useState<string | null>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
-  const index = openId === null ? -1 : items.findIndex(item => item.publicId === openId);
-
-  const open = useCallback<OpenQuickLook>(opener => {
-    openerRef.current = opener;
-    const id = opener.dataset.exploreId;
-    if (id) setOpenId(id);
-  }, []);
-  const close = useCallback(() => setOpenId(null), []);
-  const step = useCallback((next: number) => setOpenId(items[next]?.publicId ?? null), [items]);
-
-  // The open page left the list (Back changed the lens or tag): close for good, so it cannot reopen
-  // by itself when the page comes back. Set during render, React's pattern for state that follows props.
-  if (openId !== null && index < 0) setOpenId(null);
-
-  useEffect(() => {
-    if (openId !== null) return;
-    if (openerRef.current?.isConnected) openerRef.current.focus();
-    openerRef.current = null;
-  }, [openId]);
-
-  return { index: index < 0 ? null : index, open, close, step };
-}
-
-/** The gallery of pages their owners listed in Explore: Trending, New and Most viewed, with search and tags. */
-export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
-  const tab = search.tab ?? DEFAULT_EXPLORE_TAB;
-  const period = search.period ?? DEFAULT_EXPLORE_PERIOD;
+  const view = resolveExploreView(search);
   const { value: text, setValue: setText } = useSearchText(search, onSearchChange);
-  const {
-    data,
-    isError,
-    isFetchNextPageError,
-    isFetchingNextPage,
-    hasNextPage,
-    fetchNextPage,
-    refetch,
-    isRefetching,
-    isPlaceholderData,
-  } = useExplorePages(search);
-
-  const items = useMemo(() => uniqueByPublicId(data?.pages.flatMap(page => page.items) ?? []), [data]);
-  const rail = data?.pages[0]?.rail;
-  const ranked = tab !== 'new';
-  const spotlight = tab === 'trending' ? items[0] : undefined;
-  const gridItems = spotlight ? items.slice(1) : items;
-  const rankOffset = spotlight ? 2 : 1;
-  const hasFilters = Boolean(search.q || search.tag || search.lens);
-  const quickLook = useQuickLook(items);
-
-  const clearFilters = () => onSearchChange({ tab: search.tab, period: search.period });
-  const loadNextPage = () => {
-    if (!isFetchingNextPage) void fetchNextPage();
-  };
-
-  const renderBody = () => {
-    if (isError && !isFetchNextPageError && !data) {
-      return <ExploreError onRetry={() => void refetch()} retrying={isRefetching} />;
-    }
-    if (!data) {
-      return (
-        <TwoColumns
-          testId="explore-loading"
-          main={
-            <>
-              {tab === 'trending' && <ExploreSpotlightSkeleton />}
-              <Box component="ul" sx={gridSx}>
-                <SkeletonCards count={INITIAL_SKELETONS} />
-              </Box>
-            </>
-          }
-          rail={<ExploreRailSkeleton />}
-        />
-      );
-    }
-    if (items.length === 0) {
-      if (!hasFilters) return <ExploreEmpty />;
-      return (
-        <ExploreNoResults
-          term={[search.q, search.tag && `#${search.tag}`].filter(Boolean).join(' ')}
-          onClear={clearFilters}
-        />
-      );
-    }
-    return (
-      <TwoColumns
-        main={
-          <>
-            {spotlight && <ExploreSpotlight item={spotlight} period={period} onOpen={quickLook.open} />}
-            {(gridItems.length > 0 || isFetchingNextPage) && (
-              <Box component="ul" sx={gridSx} data-testid="explore-grid">
-                {gridItems.map((item, index) => (
-                  <li key={item.publicId}>
-                    <ExploreCard
-                      item={item}
-                      rank={ranked ? index + rankOffset : null}
-                      tab={tab}
-                      period={period}
-                      onOpen={quickLook.open}
-                    />
-                  </li>
-                ))}
-                {isFetchingNextPage && <SkeletonCards count={NEXT_PAGE_SKELETONS} />}
-              </Box>
-            )}
-            {hasNextPage && !isFetchNextPageError && (
-              <BottomScrollObserver isFetching={false} onBottomReached={loadNextPage} />
-            )}
-            {isFetchNextPageError && (
-              <Box sx={{ display: 'flex', justifyContent: 'center' }}>
-                <Button
-                  variant="outlined"
-                  color="neutral"
-                  loading={isFetchingNextPage}
-                  onClick={loadNextPage}
-                  data-testid="explore-load-more-btn"
-                >
-                  Load more
-                </Button>
-              </Box>
-            )}
-          </>
-        }
-        rail={
-          rail && (rail.creators.length > 0 || rail.tags.length > 0) ? (
-            <ExploreRail rail={rail} onTagClick={tag => onSearchChange({ ...search, tag })} />
-          ) : null
-        }
-      />
-    );
-  };
+  const { trackQuickLook, trackPageOpened } = useExploreTracking(view);
+  const addableCount = useAddablePagesCount();
+  const addPages = useAddPagesDialog();
+  const addable = { count: visitor ? 0 : addableCount, onChoose: addPages.open };
 
   return (
     <Box
@@ -410,7 +258,9 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
-        p: { xs: 2, sm: 3 },
+        // Centred at 85rem, with the scrollbar still at the edge.
+        py: { xs: 2, sm: 3 },
+        px: { xs: 2, sm: 'max(1.5rem, calc((100% - 85rem) / 2))' },
         minWidth: 0,
         gap: 2.5,
         overflowY: 'auto',
@@ -419,46 +269,42 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
         ...scrollbarStyles,
       }}
     >
-      <ExploreHeader text={text} onTextChange={setText} />
-      <ExploreBar
-        tab={tab}
-        period={period}
-        onTabChange={next => onSearchChange({ ...search, tab: next })}
-        onPeriodChange={next => onSearchChange({ ...search, period: next })}
+      <ExploreHeader
+        view={view}
+        hasTeam={team !== null}
+        // The list tabs share their filters; Discover has none.
+        onViewChange={next => onSearchChange(next === 'discover' ? {} : { ...search, tab: next })}
+        text={text}
+        onTextChange={setText}
+        onAddPages={addable.count > 0 ? addable.onChoose : undefined}
+        headingRef={addPages.headingRef}
+        addButtonRef={addPages.addButtonRef}
       />
-      <ExploreLensChips lens={search.lens} onLensChange={lens => onSearchChange({ ...search, lens })} />
-      {search.tag && (
-        <Box>
-          <Chip
-            variant="soft"
-            color="primary"
-            data-testid="explore-tag-filter"
-            endDecorator={
-              <ChipDelete
-                aria-label={`Remove #${search.tag}`}
-                onDelete={() => onSearchChange({ ...search, tag: undefined })}
-                data-testid="explore-tag-filter-clear"
-              />
-            }
-          >
-            #{search.tag}
-          </Chip>
-        </Box>
+      {view === 'discover' ? (
+        <ExploreDiscover
+          team={team}
+          addable={addable}
+          onSearchChange={onSearchChange}
+          onQuickLook={trackQuickLook}
+          onPageOpened={trackPageOpened}
+        />
+      ) : (
+        <ExploreList
+          search={{ ...search, tab: view }}
+          team={view === 'team' ? team : null}
+          addable={addable}
+          onSearchChange={onSearchChange}
+          onQuickLook={trackQuickLook}
+          onPageOpened={trackPageOpened}
+        />
       )}
-      {/* Stale results stay on screen, dimmed and inert, while a new filter loads. */}
-      <Box
-        aria-busy={isPlaceholderData}
-        inert={isPlaceholderData || undefined}
-        sx={{ opacity: isPlaceholderData ? 0.6 : 1, pointerEvents: isPlaceholderData ? 'none' : undefined }}
-      >
-        {renderBody()}
-      </Box>
-      <ExploreQuickLook
-        items={items}
-        index={quickLook.index}
-        onIndexChange={quickLook.step}
-        onClose={quickLook.close}
-      />
+      {addPages.isOpen && (
+        <ExploreAddPagesDialog
+          onClose={addPages.close}
+          onAdded={addPages.added}
+          onSeeAdded={() => onSearchChange({ tab: 'new' })}
+        />
+      )}
     </Box>
   );
 }

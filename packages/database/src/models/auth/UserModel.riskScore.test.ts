@@ -72,6 +72,44 @@ describe('UserRepository.setRiskScore', () => {
   });
 });
 
+describe('UserRepository.setRiskScore review cause', () => {
+  const grantHold = (): ISignupRiskScore => ({ ...proposal('pending', 0), reviewCause: 'grant_hold' });
+  const cause = async (id: string) => (await User.findById(id).lean())?.riskScore?.reviewCause;
+
+  it('stores the grant hold as the cause and keeps it while the score stays low', async () => {
+    const id = await createUser(undefined, 'none');
+    await userRepository.setRiskScore(id, grantHold());
+    expect(await cause(id)).toBe('grant_hold');
+    await userRepository.setRiskScore(id, grantHold());
+    await userRepository.setRiskScore(id, proposal('none', 0));
+    expect(await cause(id)).toBe('grant_hold');
+  });
+
+  it('drops the cause once a score needs review, and never takes it back', async () => {
+    const id = await createUser();
+    await userRepository.setRiskScore(id, grantHold());
+    await userRepository.setRiskScore(id, proposal('pending'));
+    expect(await cause(id)).toBeUndefined();
+    await userRepository.setRiskScore(id, grantHold());
+    expect(await cause(id)).toBeUndefined();
+  });
+
+  it('stays cleared, and pending, once an admin has kept the review', async () => {
+    const id = await createUser();
+    await userRepository.setRiskScore(id, grantHold());
+    await userRepository.clearRiskReviewCause(id);
+    await userRepository.setRiskScore(id, grantHold());
+    expect(await cause(id)).toBeUndefined();
+    expect((await User.findById(id).lean())?.riskScore?.reviewState).toBe('pending');
+  });
+
+  it.each(['pending', 'approved', 'banned'] as const)('takes no cause on a review already %s', async state => {
+    const id = await createUser(undefined, state);
+    await userRepository.setRiskScore(id, grantHold());
+    expect(await cause(id)).toBeUndefined();
+  });
+});
+
 describe('UserRepository.findRiskScoringCandidateIds', () => {
   const since = new Date('2026-10-12T00:00:00Z');
   const recent = new Date('2026-10-20T00:00:00Z');
@@ -257,9 +295,9 @@ describe('UserRepository.findPendingRiskReviewIds', () => {
     await User.collection.updateOne({ _id: new mongoose.Types.ObjectId(banned) }, { $set: { isBanned: true } });
     await createUser(undefined, 'approved');
 
-    const first = await userRepository.findPendingRiskReviewIds({ checkedBefore: now, limit: 2 });
+    const first = await userRepository.findPendingRiskReviewIds({ checkedBefore: now, limit: 2, heldGrants: false });
     await userRepository.markRiskReviewAutoChecked(first, now);
-    const second = await userRepository.findPendingRiskReviewIds({ checkedBefore: now, limit: 2 });
+    const second = await userRepository.findPendingRiskReviewIds({ checkedBefore: now, limit: 2, heldGrants: false });
 
     expect(first).toEqual(ids.slice(0, 2));
     expect(second).toEqual(ids.slice(2));
@@ -272,7 +310,7 @@ describe('UserRepository.findPendingRiskReviewIds', () => {
       await createUser(undefined, 'pending'),
     ];
     const run = async (at: Date) => {
-      const page = await userRepository.findPendingRiskReviewIds({ checkedBefore: at, limit: 2 });
+      const page = await userRepository.findPendingRiskReviewIds({ checkedBefore: at, limit: 2, heldGrants: false });
       await userRepository.markRiskReviewAutoChecked(page, at);
       return page;
     };
@@ -295,9 +333,31 @@ describe('UserRepository.findPendingRiskReviewIds', () => {
       signupGrant: { stage: 'signup', creditsReleased: 0, signupCredits: 100 },
     });
 
-    await expect(userRepository.findPendingRiskReviewIds({ checkedBefore: now, limit: 10 })).resolves.toEqual([
-      eligible,
-    ]);
+    await expect(
+      userRepository.findPendingRiskReviewIds({ checkedBefore: now, limit: 10, heldGrants: false })
+    ).resolves.toEqual([eligible]);
+  });
+});
+
+describe('UserRepository.findPendingRiskReviewIds with held grants', () => {
+  it('adds held tranches whatever their review state, but none an admin or a payment event settled', async () => {
+    const held = (creditsReleased = 0) => ({
+      signupGrantAssessment: { band: 'review', status: 'evaluated' },
+      signupGrant: { stage: 'signup', creditsReleased, signupCredits: 100 },
+    });
+    const create = async (state: 'pending' | 'approved', fields: Record<string, unknown> = {}) => {
+      const id = await createUser(undefined, state);
+      await User.collection.updateOne({ _id: new mongoose.Types.ObjectId(id) }, { $set: fields });
+      return id;
+    };
+    const expected = [await create('pending'), await create('pending', held()), await create('approved', held())];
+    await create('approved', held(100));
+    await create('approved', { ...held(), riskReviewReopenedAt: new Date() });
+    await create('approved', { ...held(), paymentRiskEventAt: new Date() });
+
+    await expect(
+      userRepository.findPendingRiskReviewIds({ checkedBefore: new Date(), limit: 10, heldGrants: true })
+    ).resolves.toEqual(expected);
   });
 });
 

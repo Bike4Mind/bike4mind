@@ -116,3 +116,27 @@ describe('PermissionPrompt sandbox escalation menu', () => {
     expect(deny).toHaveBeenCalledWith('deny');
   });
 });
+
+describe('PermissionPrompt for a tool blocked by config', () => {
+  it('offers only allow-once and deny, with a config-blocked note', () => {
+    const { lastFrame } = render(
+      <PermissionPrompt toolName="file_read" args={{}} canBeTrusted={false} isDenied onResponse={() => {}} />
+    );
+    const frame = stripAnsi(lastFrame() ?? '');
+    expect(frame).toContain('Allow once');
+    expect(frame).toContain('Deny');
+    expect(frame).not.toContain('for this session');
+    expect(frame).not.toContain('Always allow');
+    expect(frame).toContain('blocked by your configuration');
+    expect(frame).not.toContain('dangerous nature');
+  });
+
+  it('keeps the dangerous-nature note and session option for an untrusted tool that is not denied', () => {
+    const { lastFrame } = render(
+      <PermissionPrompt toolName="edit_file" args={{}} canBeTrusted={false} onResponse={() => {}} />
+    );
+    const frame = stripAnsi(lastFrame() ?? '');
+    expect(frame).toContain('for this session');
+    expect(frame).toContain('dangerous nature');
+  });
+});

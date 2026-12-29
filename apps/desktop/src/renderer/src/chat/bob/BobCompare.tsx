@@ -27,6 +27,7 @@ import { useAccountSelection } from '../../credits/useAccountSelection';
 import { ReplyMarkdown } from '../markdown/ReplyMarkdown';
 import { BobLoading } from './BobFrame';
 import { BobShareMenu } from './BobShareMenu';
+import { BobSignedInBadge } from './BobSignedInBadge';
 import { BOB_RADIUS, BOB_TYPE, BOB_WIDTH, bobSecondaryButtonSx } from './bobStyles';
 import type { OpenRun, OpenRunResult } from './runMemory';
 import { siteHost } from './siteHost';
@@ -176,6 +177,11 @@ function CompareSide({ side, run }: { side: Side; run: BobRun | null }) {
       <Typography level="title-md" sx={{ overflowWrap: 'anywhere' }}>
         {run ? siteHost(run.url) : '-'}
       </Typography>
+      {run?.signedIn === true && (
+        <Box>
+          <BobSignedInBadge testId={`bob-compare-side-${side}-signed-in`} />
+        </Box>
+      )}
       <Typography
         level="body-sm"
         color={run?.status === 'failed' ? 'danger' : 'neutral'}
@@ -313,6 +319,8 @@ export function BobCompareView({
     comparison.them !== null &&
     comparison.you.status !== 'reading' &&
     comparison.them.status !== 'reading' &&
+    comparison.you.signedIn !== true &&
+    comparison.them.signedIn !== true &&
     !bobComparisonAwaitsWriteUp(comparison);
   return (
     <Stack

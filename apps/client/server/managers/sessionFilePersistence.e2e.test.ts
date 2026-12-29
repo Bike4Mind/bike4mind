@@ -380,7 +380,7 @@ describe('a message attachment is pinned to the session it was sent in', () => {
     const pdf = await createFile(owner.id, 'application/pdf');
     await send(owner, session.id, [pdf]);
 
-    // The Files panel removal: a full-list write without the file.
+    // A replace write (no knowledgeIdsMode), the public PUT's default.
     await sessionService.updateSession(
       owner,
       { id: session.id, knowledgeIds: [] },
@@ -395,5 +395,91 @@ describe('a message attachment is pinned to the session it was sent in', () => {
       }
     );
     expect(await knowledgeIds(session.id)).toEqual([]);
+  });
+});
+
+describe('overlapping attachment writes from the browser', () => {
+  type Write = { knowledgeIds: string[]; knowledgeIdsMode?: 'add' | 'remove' };
+
+  /** Starts a write that has read the session but holds its save until `finish` is called. */
+  const startHeld = async (owner: IUserDocument, sessionId: string, write: Write) => {
+    let releaseSave: () => void = () => {};
+    const saveAllowed = new Promise<void>(resolve => (releaseSave = resolve));
+    let markRead: () => void = () => {};
+    const hasRead = new Promise<void>(resolve => (markRead = resolve));
+    const findUpdateAccessById: typeof sessionRepository.shareable.findUpdateAccessById = async (...args) => {
+      const session = await sessionRepository.shareable.findUpdateAccessById(...args);
+      markRead();
+      await saveAllowed;
+      return session;
+    };
+    const sessions = Object.create(sessionRepository, {
+      shareable: {
+        value: Object.create(sessionRepository.shareable, { findUpdateAccessById: { value: findUpdateAccessById } }),
+      },
+    }) as typeof sessionRepository;
+    const done = sessionService.updateSession(
+      owner,
+      { id: sessionId, ...write },
+      {
+        db: { sessions, projects: projectRepository, fabFiles: fabFileRepository, caches: cacheRepository },
+        storage: {} as never,
+      }
+    );
+    await hasRead;
+    return async () => {
+      releaseSave();
+      await done;
+    };
+  };
+
+  const setup = async () => {
+    const owner = await createUser('owner');
+    const [old, a, b] = [
+      await createFile(owner.id, 'application/pdf'),
+      await createFile(owner.id, 'application/pdf'),
+      await createFile(owner.id, 'application/pdf'),
+    ];
+    const session = await createSession({ userId: owner.id, name: 'nb', knowledgeIds: [old] });
+    return { owner, session, old, a, b };
+  };
+
+  it.each([
+    ['first', [0, 1]],
+    ['last', [1, 0]],
+  ])('keeps both added files when the older add finishes %s', async (_label, order) => {
+    const { owner, session, old, a, b } = await setup();
+    const finish = [
+      await startHeld(owner, session.id, { knowledgeIds: [a], knowledgeIdsMode: 'add' }),
+      await startHeld(owner, session.id, { knowledgeIds: [b], knowledgeIdsMode: 'add' }),
+    ];
+    for (const i of order) await finish[i]();
+
+    expect([...((await knowledgeIds(session.id)) ?? [])].sort()).toEqual([old, a, b].sort());
+  });
+
+  it.each([
+    ['first', [0, 1]],
+    ['last', [1, 0]],
+  ])('keeps a detached file removed when the older add finishes %s', async (_label, order) => {
+    const { owner, session, old, a } = await setup();
+    const finish = [
+      await startHeld(owner, session.id, { knowledgeIds: [a], knowledgeIdsMode: 'add' }),
+      await startHeld(owner, session.id, { knowledgeIds: [old], knowledgeIdsMode: 'remove' }),
+    ];
+    for (const i of order) await finish[i]();
+
+    expect(await knowledgeIds(session.id)).toEqual([a]);
+  });
+
+  it('still replaces the whole list for a caller that sends no mode', async () => {
+    const { owner, session, old, a, b } = await setup();
+    const finishOlder = await startHeld(owner, session.id, { knowledgeIds: [old, a] });
+    await (
+      await startHeld(owner, session.id, { knowledgeIds: [old, b] })
+    )();
+    await finishOlder();
+
+    expect(await knowledgeIds(session.id)).toEqual([old, a]);
   });
 });

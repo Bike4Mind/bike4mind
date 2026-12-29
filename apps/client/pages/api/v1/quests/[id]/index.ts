@@ -2,7 +2,7 @@ import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analyti
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { questRepository, sessionRepository } from '@bike4mind/database';
-import { getQuestContract } from '@bike4mind/common';
+import { getQuestContract, turnStopNow } from '@bike4mind/common';
 import { toQuestPollBody } from '@bike4mind/server-utils/utils/questPollBody';
 import {
   applyRecoveryInMemory,
@@ -59,7 +59,10 @@ const handler = nextRouteForContract(getQuestContract, {
       // not (a primary stepdown, a write-concern timeout), and letting that turn a GET that can
       // still answer into a 500 is strictly worse than the pre-recovery behaviour. Recovery is
       // idempotent, so the next poll or the next sweep redoes it.
-      const applied = await questRepository.settleIfUnfinished(quest.id, recovery);
+      const applied = await questRepository.settleIfUnfinished(quest.id, {
+        ...recovery,
+        turnStop: turnStopNow('worker_lost'),
+      });
       if (applied) {
         // `updatedAt` is maintained by mongoose timestamps on that write, so report the write
         // rather than the stale value the read returned.

@@ -413,12 +413,12 @@ export default function DataLakeChatTree({
               the left bar carry the state on their own. A processing failure overrides both to
               danger so an unfindable file reads as failed at a glance. */}
           <ArticleOutlinedIcon
-            sx={{ fontSize: 16, color: file.error ? 'danger.500' : 'text.tertiary', flexShrink: 0 }}
+            sx={{ fontSize: 16, color: file.error && !file.vectorized ? 'danger.500' : 'text.tertiary', flexShrink: 0 }}
           />
           <ListItemContent>
             <TreeRowLabel
               label={file.fileName.replace(/\.[^/.]+$/, '')}
-              color={file.error ? 'danger.500' : undefined}
+              color={file.error && !file.vectorized ? 'danger.500' : undefined}
             />
           </ListItemContent>
           <FileIndexingAlert file={file} />

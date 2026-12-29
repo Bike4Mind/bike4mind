@@ -8,6 +8,7 @@ import MenuButton from '@mui/joy/MenuButton';
 import MenuItem from '@mui/joy/MenuItem';
 import Sheet from '@mui/joy/Sheet';
 import Textarea from '@mui/joy/Textarea';
+import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import { isStoppableState } from '@shared/agentState';
@@ -41,7 +42,13 @@ import { CaretDownIcon, CpuIcon, DisclosureIcon, PaperclipIcon } from '../icons'
 import { AttachmentRow } from '../Attachments';
 import { UploadChips } from '../UploadChips';
 import { caretInCode, caretInFencedBlock, codeRanges } from '../composerMarkdown';
-import { composerEscapeAction, composerMenuAction } from '../composerInput';
+import {
+  COMPOSER_BUTTON_LABELS,
+  composerButtonAction,
+  composerEscapeAction,
+  composerMenuAction,
+  type ComposerButtonAction,
+} from '../composerInput';
 import { insertSkill, matchSkills, skillQuery } from '../skillMenu';
 import { SkillPicker } from '../SkillPicker';
 import type { SkillsController } from '../useSkills';
@@ -49,6 +56,7 @@ import { useAttachmentDraft } from '../useAttachments';
 import { ToolCallList } from '../ToolCallList';
 import { MessageThread } from '../MessageThread';
 import { QueuedMessageList } from '../QueuedMessageList';
+import { SessionTurnStatus, type SessionWork } from '../SessionTurnStatus';
 import { HeldRelayRow } from '../HeldRelayCard';
 import { useHeldRelays } from '../useHeldRelays';
 import { TaskDecisionPanel } from './TaskDecisionPanel';
@@ -63,6 +71,7 @@ import type { AgentPersona } from '@shared/agentPersona';
 
 const QUEUED_NOTE = 'Queued - it will send when this agent finishes its current step.';
 const PIN_SLACK_PX = 48;
+const REPLY_BUTTON_TEXT: Record<ComposerButtonAction, string> = { send: 'Send', stop: 'Stop', queue: 'Queue' };
 const THREAD_SELECTOR = '[data-testid="chat-thread"]';
 
 /**
@@ -126,17 +135,45 @@ function errorText(error: unknown): string {
 /**
  * The session's messages, refetched whenever `refreshKey` changes. getSession includes the reply in
  * flight, so a call parked at the approval gate is in here with its `approvalId`.
- * `viewed` marks the session read; `enabled` false skips the fetch.
+ * `viewed` marks the session read; `enabled` false skips the fetch. `noteSending` reports a send going
+ * out and settling, so `work` covers the wait before its turn starts.
  */
 export function useSessionMessages(
   agentId: string,
   refreshKey: string,
   viewed = false,
   enabled = true
-): { messages: ChatMessage[]; loadError: string | null; inFlight: boolean } {
+): {
+  messages: ChatMessage[];
+  loadError: string | null;
+  inFlight: boolean;
+  work: SessionWork | null;
+  noteSending(sending: boolean): void;
+} {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [inFlight, setInFlight] = useState(false);
+  const [running, setRunning] = useState<SessionWork | null>(null);
+  const [sendingSince, setSendingSince] = useState<number | null>(null);
+  const [compactingSince, setCompactingSince] = useState<number | null>(null);
+  const sendSettled = useRef(false);
+  const loadNow = useRef<() => void>(() => undefined);
+  const currentAgent = useRef(agentId);
+  useLayoutEffect(() => {
+    currentAgent.current = agentId;
+    sendSettled.current = false;
+    setRunning(null);
+    setSendingSince(null);
+    setCompactingSince(null);
+  }, [agentId]);
+  const noteSending = useCallback(
+    (sending: boolean) => {
+      if (currentAgent.current !== agentId) return;
+      sendSettled.current = !sending;
+      if (sending) setSendingSince(Date.now());
+      else loadNow.current();
+    },
+    [agentId]
+  );
   useEffect(() => {
     if (!enabled) return;
     let stale = false;
@@ -144,23 +181,29 @@ export function useSessionMessages(
     let dirty = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const load = async () => {
+      if (stale) return;
       if (loading) {
         dirty = true;
         return;
       }
       loading = true;
       dirty = false;
+      // Only a read begun after the send settled can show the turn that takes over from it.
+      const endsSend = sendSettled.current;
       try {
         const session = await hostChat.getSession(agentId, false);
         if (!stale) {
           setLoadError(null);
           setMessages(session ? session.messages : []);
-          setInFlight(Boolean(session?.replyInFlight));
+          const live = session?.replyInFlight;
+          const preparing = session?.preparingWorkspace;
+          setRunning(live ? { kind: 'turn', ...live } : preparing ? { kind: 'preparing', progress: preparing } : null);
         }
       } catch (error: unknown) {
         if (!stale) setLoadError(errorText(error));
       } finally {
         loading = false;
+        if (endsSend && sendSettled.current && !stale) setSendingSince(null);
         if (dirty && !stale) schedule();
       }
     };
@@ -172,10 +215,24 @@ export function useSessionMessages(
       }, 200);
     };
     const hostId = hostForSession(agentId);
-    const unsubscribe = sessionEvents.subscribe({ hostId, sessionId: agentId }, { event: schedule, resync: schedule });
+    const unsubscribe = sessionEvents.subscribe(
+      { hostId, sessionId: agentId },
+      {
+        event: event => {
+          // A message released from the queue can compact first, before there is a turn to read.
+          if (event.type === 'auto-compact') setCompactingSince(event.running ? Date.now() : null);
+          schedule();
+        },
+        resync: () => {
+          setCompactingSince(null);
+          schedule();
+        },
+      }
+    );
     const unsubscribeQueue = hostClient.onNotification('session/queueChanged', ({ event }, from) => {
       if (from === hostId && event.sessionId === agentId) schedule();
     });
+    loadNow.current = () => void load();
     void load();
     return () => {
       stale = true;
@@ -195,7 +252,10 @@ export function useSessionMessages(
       document.removeEventListener('visibilitychange', acknowledge);
     };
   }, [agentId, viewed, messages, refreshKey]);
-  return { messages, loadError, inFlight };
+  let work = running;
+  if (!work && compactingSince !== null) work = { kind: 'compacting', since: compactingSince };
+  if (!work && sendingSince !== null) work = { kind: 'sending', since: sendingSince };
+  return { messages, loadError, inFlight: running?.kind === 'turn', work, noteSending };
 }
 
 /**
@@ -262,6 +322,7 @@ export function ReplyBox({
   canAttach,
   actionButton,
   onSent,
+  onSendingChange,
   renderHistory,
   canSendQueuedNow = false,
   stopTurn,
@@ -270,12 +331,14 @@ export function ReplyBox({
   agentId: string;
   hostId: string;
   canAttach: boolean;
-  actionButton: ReactNode;
+  actionButton?: ReactNode;
   onSent(): void;
+  /** True as a send goes out, false once it was accepted or refused. */
+  onSendingChange?(sending: boolean): void;
   renderHistory?: (queuedMessages: ReactNode) => ReactNode;
   canSendQueuedNow?: boolean;
-  /** Opts the input into Escape stopping a running turn; omitted, Escape is left alone. */
-  stopTurn?: { streaming: boolean; stop(): void };
+  /** Lets Send become Stop while a turn runs. Escape stops it too, unless `escape` is false. */
+  stopTurn?: { streaming: boolean; stop(): void; escape?: boolean };
   /** Opts in to the `/` skill picker; without it `/` is an ordinary character. */
   skills?: SkillsController;
 }) {
@@ -354,11 +417,19 @@ export function ReplyBox({
     };
   }, [agentId, hostId, restoreQueued, showQueueInHistory]);
 
-  const canSend = (text.trim().length > 0 || draft.attachments.length > 0) && !draft.busy && !sending;
+  const hasContent = text.trim().length > 0 || draft.attachments.length > 0;
+  const canSend = hasContent && !draft.busy && !sending;
+  // A file still uploading is a reply being written, so it must not turn the button into Stop.
+  const buttonAction = composerButtonAction({
+    streaming: stopTurn?.streaming ?? false,
+    hasContent: hasContent || draft.busy || sending,
+  });
+  const escapeStops = stopTurn?.escape !== false;
   const send = async () => {
     if (!canSend || sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
+    onSendingChange?.(true);
     setError(null);
     const versionBefore = latestQueue.current.version;
     const previousQueueId = queuedId.current;
@@ -411,6 +482,7 @@ export function ReplyBox({
       earlyReturns.current.clear();
       sendingRef.current = false;
       setSending(false);
+      onSendingChange?.(false);
     }
   };
 
@@ -471,7 +543,7 @@ export function ReplyBox({
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape') {
-      const escape = composerEscapeAction({ pickerOpen, streaming: stopTurn?.streaming ?? false });
+      const escape = composerEscapeAction({ pickerOpen, streaming: escapeStops && (stopTurn?.streaming ?? false) });
       if (escape === 'dismiss-picker') {
         event.preventDefault();
         setDismissed(text);
@@ -609,9 +681,35 @@ export function ReplyBox({
             <PaperclipIcon />
           </IconButton>
         )}
-        <Button size="sm" disabled={!canSend} data-testid="orchestrator-peek-send-btn" onClick={() => void send()}>
-          Send
-        </Button>
+        <Tooltip
+          title={
+            buttonAction === 'stop' && escapeStops ? 'Stop generating (Esc)' : COMPOSER_BUTTON_LABELS[buttonAction]
+          }
+          size="sm"
+          variant="soft"
+          placement="top"
+        >
+          {/* A disabled button gets no pointer events, so the wrapper carries the hover. */}
+          <Box component="span" sx={{ display: 'inline-flex', ...(!canAttach && { ml: 'auto' }) }}>
+            <Button
+              size="sm"
+              variant={buttonAction === 'stop' ? 'soft' : 'solid'}
+              color={buttonAction === 'stop' ? 'neutral' : 'primary'}
+              disabled={buttonAction !== 'stop' && !canSend}
+              aria-label={COMPOSER_BUTTON_LABELS[buttonAction]}
+              data-composer-action={buttonAction}
+              data-testid="orchestrator-peek-send-btn"
+              onClick={event => {
+                if (buttonAction !== 'stop') void send();
+                // The second click of a double-click on Queue lands here once the draft clears.
+                else if (event.detail < 2) stopTurn?.stop();
+              }}
+              sx={{ minWidth: '4.5rem' }}
+            >
+              {REPLY_BUTTON_TEXT[buttonAction]}
+            </Button>
+          </Box>
+        </Tooltip>
       </Box>
     </Box>
   );
@@ -660,13 +758,15 @@ export function AgentPeekDrawer({
   }, [visible]);
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
-  const { messages, loadError, inFlight } = useSessionMessages(
+  const { messages, loadError, inFlight, work, noteSending } = useSessionMessages(
     agent.id,
     `${refreshKeyOf(agent)}\n${revision}`,
     visible
   );
   const refresh = () => setRevision(value => value + 1);
   const canStop = isStoppableState(agent.state);
+  const turnRunning = inFlight || agent.state === 'working';
+  const turnStatus = <SessionTurnStatus key={agent.id} sessionId={agent.id} messages={messages} work={work} />;
   const heldRelays = useHeldRelays(visible ? agent.id : null);
   const conversationRef = useRef<HTMLDivElement>(null);
   usePinnedThread(conversationRef, messages);
@@ -876,8 +976,11 @@ export function AgentPeekDrawer({
         agentId={agent.id}
         hostId={hostId}
         canAttach={capabilities.attachments}
-        canSendQueuedNow={inFlight || agent.state === 'working'}
+        canSendQueuedNow={turnRunning}
         onSent={refresh}
+        onSendingChange={noteSending}
+        // Escape closes the drawer, so it must not stop the agent as well.
+        stopTurn={{ streaming: turnRunning, stop: () => void actions.stop(agent.id), escape: false }}
         renderHistory={queuedMessages => (
           <Box
             ref={conversationRef}
@@ -902,13 +1005,8 @@ export function AgentPeekDrawer({
               seedPrompt={agent.seedPrompt}
               sessionId={agent.id}
               streaming={agent.state === 'working'}
-              status={
-                agent.activity ? (
-                  <Typography level="body-xs" color="primary">
-                    {activityLabel(agent.activity)}
-                  </Typography>
-                ) : undefined
-              }
+              footer={turnStatus}
+              emptySession={work ? turnStatus : undefined}
               onRespond={(approvalId, answer) => {
                 setActionError(null);
                 void hostChat

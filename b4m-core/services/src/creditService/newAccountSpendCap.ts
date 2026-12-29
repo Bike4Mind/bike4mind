@@ -1,5 +1,15 @@
 import type { InterventionSpendWindow } from './interventionSpendGate';
-import { insufficientCreditsError, type IAdminSettingsRepository, type IUserDocument } from '@bike4mind/common';
+import {
+  CHEAP_LANE_SETTING_NAMES,
+  shouldExcludeCheapLaneSpend,
+  decideCheapLane,
+  insufficientCreditsError,
+  isNewAccountSpendCapped,
+  readCheapLaneSettings,
+  type CheapLaneTurn,
+  type IAdminSettingsRepository,
+  type NewAccountSpendCapUser,
+} from '@bike4mind/common';
 import type { ILogger } from '@bike4mind/observability';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 
@@ -13,6 +23,10 @@ import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
  * holds (apps/client/server/billing/completionCreditHolds.ts), ChatCompletionProcess's inline
  * reservation, the agent executor's iteration gate and voice session holds. A multi-job image batch
  * is also checked as a whole before its per-job holds (generationJobs/createJob.ts checkBatchSpendCap).
+ *
+ * An admitted free-account lane turn uses the separate UTC-day ceiling at the request door.
+ * Frontier turns and model-less holds count ordinary spend while the lane is active. Outstanding
+ * holds still count. A request that Web Only keeps outside the lane counts all spend.
  */
 
 const MINUTE_MS = 60_000;
@@ -24,6 +38,7 @@ const SETTING_NAMES = [
   'newAccountSpendCapDays',
   'newAccountHourlySpendCapCredits',
   'newAccountDailySpendCapCredits',
+  ...CHEAP_LANE_SETTING_NAMES,
 ] as const;
 
 /** Credits spent at `at`: a settled ledger bucket or a hold still outstanding. */
@@ -31,8 +46,11 @@ export type SpendSample = { at: Date; credits: number };
 
 export type NewAccountSpendCapAdapters = {
   adminSettings: Pick<IAdminSettingsRepository, 'findAll' | 'findBySettingNames'>;
-  /** Settled AI spend on the user's own credits since `since`, plus their holds not yet settled. */
-  personalSpendSince(userId: string, since: Date): Promise<SpendSample[]>;
+  /**
+   * Settled AI spend on the user's own credits since `since`, plus their holds not yet settled. With
+   * `excludeCheapLane`, only ledger rows with a recorded lane admission are left out. Holds always count.
+   */
+  personalSpendSince(userId: string, since: Date, options?: { excludeCheapLane?: boolean }): Promise<SpendSample[]>;
   /**
    * Told about each refusal, e.g. to alert LiveOps (packages/server-utils/src/billing/fraudBlockAlert.ts).
    * Best-effort: a failure is logged and the refusal stands.
@@ -42,7 +60,7 @@ export type NewAccountSpendCapAdapters = {
   interventionSpendWindow?: InterventionSpendWindow;
 };
 
-export type NewAccountSpendCapUser = Pick<IUserDocument, 'id' | 'createdAt' | 'isAdmin' | 'newAccountSpendCapLifted'>;
+export { isNewAccountSpendCapped, type NewAccountSpendCapUser };
 
 export type SpendCapLimits = { hourlyCredits: number; dailyCredits: number };
 
@@ -133,14 +151,6 @@ export function newAccountSpendCapMessage(
   return `${limit}; this resets at ${formatResetTime(refusal.resetsAt, now)}.`;
 }
 
-/** True when the user is young enough to be capped and nothing exempts them. Does not read spend. */
-export function isNewAccountSpendCapped(user: NewAccountSpendCapUser, accountAgeDays: number, now: Date): boolean {
-  if (accountAgeDays <= 0 || user.isAdmin || user.newAccountSpendCapLifted) return false;
-  // A legacy account without createdAt predates the cap.
-  if (!user.createdAt) return false;
-  return now.getTime() - new Date(user.createdAt).getTime() < accountAgeDays * DAY_MS;
-}
-
 /**
  * The refusal message when `requestedCredits` would take a young account over its hourly or daily
  * cap, else null. Counts settled spend, outstanding holds and the request itself, so one large
@@ -152,6 +162,8 @@ export async function checkNewAccountSpendCap(
     requestedCredits: number;
     /** Org-billed usage follows the org's own limits. */
     billedToOrganization: boolean;
+    /** The request's model against the cheap lane; absent counts the request as before the lane existed. */
+    cheapLane?: CheapLaneTurn;
     logger?: ILogger;
     now?: Date;
   },
@@ -165,13 +177,20 @@ export async function checkNewAccountSpendCap(
   if (getSettingsValue('enforceCredits', settings) !== true) return null;
   const accountAgeDays = getSettingsValue('newAccountSpendCapDays', settings) ?? 0;
   if (!isNewAccountSpendCapped(user, accountAgeDays, now)) return null;
+  const laneSettings = readCheapLaneSettings(key => getSettingsValue(key, settings));
+  const lane = decideCheapLane(laneSettings, params.cheapLane);
+  const since = new Date(now.getTime() - DAY_MS);
+  if (lane === 'lane') return null;
+
   const limits: SpendCapLimits = {
     hourlyCredits: getSettingsValue('newAccountHourlySpendCapCredits', settings) ?? 0,
     dailyCredits: getSettingsValue('newAccountDailySpendCapCredits', settings) ?? 0,
   };
   if (limits.hourlyCredits <= 0 && limits.dailyCredits <= 0) return null;
 
-  const samples = await adapters.personalSpendSince(user.id, new Date(now.getTime() - DAY_MS));
+  const samples = shouldExcludeCheapLaneSpend(lane, params.cheapLane, laneSettings)
+    ? await adapters.personalSpendSince(user.id, since, { excludeCheapLane: true })
+    : await adapters.personalSpendSince(user.id, since);
   const refusal = evaluateSpendWindows({ samples, requestedCredits, now, limits });
   if (!refusal) return null;
 

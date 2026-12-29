@@ -7,21 +7,32 @@ import { pendingCreditHoldRepository } from './PendingCreditHoldModel';
 /**
  * The deployed adapters for @bike4mind/services' checkNewAccountSpendCap: settled AI usage from the
  * ledger plus the user's holds still outstanding, so concurrent in-flight requests count too. Holds
- * live in two places: PendingCreditHold rows (per-request and image-worker holds) and the creditHold
+ * live in two places: PendingCreditHold rows (per-request and image-worker holds, not chat turns) and the creditHold
  * on a queued generation job (image, video, music jobs), which has no PendingCreditHold row.
- * A settled hold is excluded here because its ledger row already counts it.
+ * A settled hold is excluded here because its ledger row already counts it. `excludeCheapLane` filters settled
+ * ledger spend only. Outstanding holds keep counting.
  */
 // Structurally matches NewAccountSpendCapAdapters in @bike4mind/services, which this package cannot import.
 type NewAccountSpendCapDbAdapters = {
   adminSettings: Pick<IAdminSettingsRepository, 'findAll' | 'findBySettingNames'>;
-  personalSpendSince(userId: string, since: Date): Promise<Array<{ at: Date; credits: number }>>;
+  personalSpendSince(
+    userId: string,
+    since: Date,
+    options?: { excludeCheapLane?: boolean }
+  ): Promise<Array<{ at: Date; credits: number }>>;
 };
 
 export const newAccountSpendCapAdapters: NewAccountSpendCapDbAdapters = {
   adminSettings: adminSettingsRepository,
-  async personalSpendSince(userId: string, since: Date): Promise<Array<{ at: Date; credits: number }>> {
+  async personalSpendSince(
+    userId: string,
+    since: Date,
+    options?: { excludeCheapLane?: boolean }
+  ): Promise<Array<{ at: Date; credits: number }>> {
     const [settled, outstanding, queuedJobs] = await Promise.all([
-      creditTransactionRepository.aiSpendByMinuteSince(userId, CreditHolderType.User, since),
+      options?.excludeCheapLane
+        ? creditTransactionRepository.aiSpendByMinuteSince(userId, CreditHolderType.User, since, options)
+        : creditTransactionRepository.aiSpendByMinuteSince(userId, CreditHolderType.User, since),
       pendingCreditHoldRepository.findOutstandingForUser(userId, since),
       generationJobRepository.findOutstandingHoldsForUser(userId, since),
     ]);

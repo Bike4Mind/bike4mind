@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -22,7 +22,10 @@ let updatePending = false;
 // the three scoped-override hooks, and a missing one fails this file at import time.
 // Stands in for the hook's server-provided defaultEmbeddingModel; undefined leaves the field silent.
 let floorWarning: string | undefined;
+// Rows as /api/settings/fetch returns them; the field reads its temporary-change marker from here.
+let settingRows: Array<Record<string, unknown>> = [];
 vi.mock('@client/app/hooks/data/settings', () => ({
+  useSettingsFromServer: () => ({ data: settingRows }),
   useFloorAboveMeasuredWarning: (key: string) => (key === 'forcedRetrievalMinSimilarityPct' ? floorWarning : undefined),
   useUpdateSettings: () => ({ mutate, mutateAsync, isPending: updatePending, error: updateError }),
   useScopedSettingOverrides: () => ({ data: [] }),
@@ -634,5 +637,260 @@ describe('AdminSettingInputField abuse control badge', () => {
     unmount();
     renderWithSub(true);
     expect(screen.queryByTestId('admin-setting-apiKeyAccountAgeTrustsKeys-abuse-badge')).toBeNull();
+  });
+});
+
+describe('AdminSettingInputField temporary values', () => {
+  const KEY = 'MaxContentLength';
+  const id = (part: string) => `admin-setting-${KEY}-${part}`;
+  const now = new Date(2026, 11, 28, 9, 30);
+  const end = new Date(2027, 0, 4, 9, 30);
+  const marker = (overrides: Record<string, unknown> = {}) => ({
+    value: 5,
+    previousValue: 200,
+    hadRow: true,
+    endsAt: end.toISOString(),
+    setBy: { userId: 'u1', name: 'Alex' },
+    ...overrides,
+  });
+  const renderLimit = (defaultValue: number) =>
+    renderStaged(<AdminSettingInputField setting={settingsMap[KEY]} index={0} defaultValue={defaultValue} />);
+  const renderActive = (overrides: Record<string, unknown> = {}) => {
+    settingRows = [{ settingName: KEY, settingValue: 5, temporaryChange: marker(overrides) }];
+    return renderLimit(5);
+  };
+  const type = (value: string) => fireEvent.change(screen.getByTestId(id('input')), { target: { value } });
+  const click = (part: string) => fireEvent.click(screen.getByTestId(id(part)));
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    mutateAsync.mockReset();
+    mutateAsync.mockResolvedValue({});
+    updateError = undefined;
+    updatePending = false;
+    settingRows = [{ settingName: KEY, settingValue: 200 }];
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    settingRows = [];
+  });
+
+  it('shows nothing new until the value is edited, then keeps it permanently by default', async () => {
+    renderLimit(200);
+    expect(screen.queryByTestId(id('how-long'))).toBeNull();
+    type('5');
+    expect(screen.getByTestId(id('how-long-keep'))).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTestId(id('duration'))).toBeNull();
+    await clickSave();
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({ key: KEY, value: 5 });
+  });
+
+  it('saves a 7 day value with its end time and says when it goes back', async () => {
+    renderLimit(200);
+    type('5');
+    click('how-long-temporary');
+    click('duration-7d');
+    expect(screen.getByTestId(id('goes-back-line'))).toHaveTextContent(
+      'Goes back to 200 on Mon, 4 Jan 2027, 9:30 AM (your time).'
+    );
+    await clickSave();
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      key: KEY,
+      value: 5,
+      temporary: { until: end.toISOString() },
+    });
+  });
+
+  it('names the default when nothing was saved before', () => {
+    settingRows = [];
+    renderLimit(50000);
+    type('5');
+    click('how-long-temporary');
+    expect(screen.getByTestId(id('goes-back-line'))).toHaveTextContent('Goes back to the default (50,000) on');
+  });
+
+  it('blocks the SaveBar on a custom time out of range and links the error to the field', async () => {
+    renderLimit(200);
+    type('5');
+    click('how-long-temporary');
+    click('duration-custom');
+    const field = screen.getByLabelText('Goes back at');
+    expect(field).toHaveValue('2026-12-29T09:30');
+    fireEvent.change(field, { target: { value: '2026-12-27T09:00' } });
+
+    const message = 'Pick a time between 15 minutes and 90 days from now.';
+    expect(field).toHaveAccessibleDescription(message);
+    expect(field).toBeInvalid();
+    expect(saveConfirm()).toBeDisabled();
+    expect(saveBar()).toHaveTextContent(`${settingsMap[KEY].name}: ${message}`);
+
+    fireEvent.change(field, { target: { value: '2027-01-04T09:30' } });
+    await clickSave();
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      key: KEY,
+      value: 5,
+      temporary: { until: end.toISOString() },
+    });
+  });
+
+  it('refuses at save time a custom end that passed while the change was staged', async () => {
+    renderLimit(200);
+    type('5');
+    click('how-long-temporary');
+    click('duration-custom');
+    fireEvent.change(screen.getByLabelText('Goes back at'), { target: { value: '2026-12-28T10:00' } });
+    vi.setSystemTime(new Date(2026, 11, 28, 9, 50));
+    await clickSave();
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(saveBar()).toHaveTextContent('was not saved: Pick a time between 15 minutes and 90 days from now.');
+    expect(screen.getByTestId(id('input'))).toHaveValue(5);
+  });
+
+  it('shows an active temporary value and stages going back through the SaveBar', async () => {
+    renderActive();
+    expect(screen.getByTestId(id('temporary-chip'))).toHaveTextContent('Temporary');
+    expect(screen.getByTestId(id('active-line'))).toHaveTextContent(
+      '5 until Mon, 4 Jan 2027, 9:30 AM, then back to 200. Set by Alex.'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Go back to 200 now' }));
+    expect(screen.getByTestId(id('input'))).toHaveValue(200);
+    expect(mutateAsync).not.toHaveBeenCalled();
+    await clickSave();
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({ key: KEY, value: 200, goBack: true });
+  });
+
+  it('stages a new end time for the same value, starting from the current one', async () => {
+    renderActive();
+    fireEvent.click(screen.getByRole('button', { name: 'Change end time' }));
+    const field = screen.getByLabelText('Goes back at');
+    expect(field).toHaveValue('2027-01-04T09:30');
+    fireEvent.change(field, { target: { value: '2027-01-05T09:30' } });
+    expect(screen.getByTestId(id('goes-back-line'))).toHaveTextContent('Goes back to 200 on Tue, 5 Jan 2027');
+    await clickSave();
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      key: KEY,
+      value: 5,
+      temporary: { until: new Date(2027, 0, 5, 9, 30).toISOString() },
+    });
+  });
+
+  it('can make an active temporary value permanent without editing it', async () => {
+    renderActive();
+    click('change-end-btn');
+    click('how-long-keep');
+    await clickSave();
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({ key: KEY, value: 5 });
+  });
+
+  it('typing after "go back" saves the typed value, not the go back', async () => {
+    renderActive();
+    click('go-back-btn');
+    type('7');
+    await clickSave();
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({ key: KEY, value: 7 });
+  });
+
+  it('keeps the chosen duration when typing passes through the saved value', async () => {
+    settingRows = [{ settingName: KEY, settingValue: 1 }];
+    renderLimit(1);
+    type('5');
+    click('how-long-temporary');
+    click('duration-7d');
+    type('1');
+    expect(screen.queryByTestId(id('how-long'))).toBeNull();
+    expect(screen.queryByTestId('settings-save-bar')).toBeNull();
+    type('10');
+    expect(screen.getByTestId(id('duration-7d'))).toHaveAttribute('aria-pressed', 'true');
+    await clickSave();
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      key: KEY,
+      value: 10,
+      temporary: { until: end.toISOString() },
+    });
+  });
+
+  it('changes the end time of the temporary value after a staged "go back"', async () => {
+    renderActive();
+    click('go-back-btn');
+    click('change-end-btn');
+    expect(screen.getByTestId(id('input'))).toHaveValue(5);
+    click('duration-24h');
+    await clickSave();
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      key: KEY,
+      value: 5,
+      temporary: { until: new Date(2026, 11, 29, 9, 30).toISOString() },
+    });
+  });
+
+  it('blocks the SaveBar once a staged custom end gets too close', () => {
+    renderLimit(200);
+    type('5');
+    click('how-long-temporary');
+    click('duration-custom');
+    fireEvent.change(screen.getByLabelText('Goes back at'), { target: { value: '2026-12-28T09:50' } });
+    expect(saveConfirm()).toBeEnabled();
+    act(() => void vi.advanceTimersByTime(10 * 60 * 1000));
+    expect(saveConfirm()).toBeDisabled();
+    expect(saveBar()).toHaveTextContent('Pick a time between 15 minutes and 90 days from now.');
+  });
+
+  it('refuses a temporary value equal to the one it goes back to', () => {
+    renderActive();
+    type('200');
+    click('how-long-temporary');
+    expect(saveConfirm()).toBeDisabled();
+    expect(screen.getByTestId(id('goes-back-line'))).toHaveTextContent('Pick a value that is different');
+  });
+
+  it('reports a value still in place more than 15 minutes after its end, without the buttons', () => {
+    renderActive({ endsAt: new Date(2026, 11, 28, 9, 14).toISOString() });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "This should have gone back to 200 on 28 Dec, 9:14 AM, but it didn't. Set it by hand."
+    );
+    expect(screen.queryByTestId(id('go-back-btn'))).toBeNull();
+  });
+
+  it('does not report a value the job is only a few minutes late for', () => {
+    renderActive({ endsAt: new Date(2026, 11, 28, 9, 20).toISOString() });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId(id('active-line'))).toBeVisible();
+  });
+
+  it('ignores a marker whose value another writer has replaced', () => {
+    settingRows = [{ settingName: KEY, settingValue: 50, temporaryChange: marker() }];
+    renderLimit(50);
+    expect(screen.queryByTestId(id('temporary-chip'))).toBeNull();
+    expect(screen.queryByTestId(id('active-line'))).toBeNull();
+  });
+
+  it('says On and Off for a switch, as a card and as an inline sub-setting', async () => {
+    const flag = settingsMap.EnableMementos;
+    settingRows = [
+      {
+        settingName: flag.key,
+        settingValue: true,
+        temporaryChange: marker({ value: true, previousValue: false }),
+      },
+    ];
+    renderStaged(
+      <AdminSettingInputField
+        setting={settingsMap[KEY]}
+        index={0}
+        defaultValue={200}
+        subSettings={[{ setting: flag, defaultValue: true }]}
+      />
+    );
+    expect(screen.getByTestId(`admin-setting-${flag.key}-active-line`)).toHaveTextContent('On until');
+    fireEvent.click(screen.getByRole('button', { name: 'Go back to Off now' }));
+    await clickSave();
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({ key: flag.key, value: false, goBack: true });
+  });
+
+  it('offers nothing for a setting that cannot be temporary', () => {
+    renderStaged(<AdminSettingInputField setting={settingsMap.enforceMFA} index={0} defaultValue={false} />);
+    fireEvent.click(screen.getByTestId('admin-setting-enforceMFA-switch'));
+    expect(saveBar()).toBeVisible();
+    expect(screen.queryByTestId('admin-setting-enforceMFA-how-long')).toBeNull();
   });
 });

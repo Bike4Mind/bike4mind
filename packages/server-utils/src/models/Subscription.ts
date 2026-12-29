@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import mongooseLeanVirtuals from 'mongoose-lean-virtuals';
 import {
+  BILLED_SUBSCRIPTION_STATUSES,
   ISubscription,
   ISubscriptionRepository,
   PLAN_STORAGE_GRANTING_STATUSES,
@@ -233,6 +234,31 @@ class SubscriptionRepository extends BaseRepository<ISubscription & IMongoDocume
         status: 'active',
       })
       .lean({ virtuals: true });
+  }
+
+  /**
+   * Which of `ownerIds` ever had a subscription Stripe billed, a lapsed one included, in one `$in` read. Admin
+   * grants are left out, and so are the statuses that come before a first payment and a subscription that
+   * ended inside its trial.
+   */
+  async findOwnersWithBilledSubscription(
+    ownerType: SubscriptionOwnerType,
+    ownerIds: readonly string[]
+  ): Promise<Set<string>> {
+    if (ownerIds.length === 0) return new Set();
+    const rows = await this.model
+      .find({ ownerType, ownerId: { $in: [...ownerIds] }, status: { $in: [...BILLED_SUBSCRIPTION_STATUSES] } })
+      .select('ownerId source subscriptionId endedAt trialEndsAt')
+      .lean();
+    return new Set(
+      rows
+        .filter(
+          row =>
+            resolveSubscriptionSource(row) === SubscriptionSource.Stripe &&
+            !(row.endedAt && row.trialEndsAt && row.endedAt <= row.trialEndsAt)
+        )
+        .map(row => row.ownerId)
+    );
   }
 
   async hasLapsedSubscriptionsByOwners(

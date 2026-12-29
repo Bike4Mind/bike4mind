@@ -17,6 +17,7 @@ export const SIGNUP_SIGNALS = [
   'signupSpike',
   'sharedNetwork',
   'aliasedEmail',
+  'patternedUsername',
 ] as const;
 
 export type SignupSignal = (typeof SIGNUP_SIGNALS)[number];
@@ -68,6 +69,11 @@ export const SIGNUP_SIGNAL_LABELS: Record<SignupSignal, { label: string; descrip
     label: 'Aliased address',
     description: 'Delivers to the same inbox as another new account once Gmail dots and plus tags are removed.',
   },
+  patternedUsername: {
+    label: 'Patterned usernames',
+    description:
+      'Several accounts created within 24 hours have usernames that share one prefix followed by a generated number or code.',
+  },
 };
 
 export const isSuspectedSignup = (signals: readonly SignupSignal[]): boolean =>
@@ -91,6 +97,8 @@ export type SignupTimeseriesBucket = {
   total: number;
   suspected: number;
   likelyLegit: number;
+  /** Not suspected, but too young to call legit; see `signupVerdictOf`. */
+  tooNew: number;
   /** Signups past the classification scan cap; counted in `total` only. */
   unclassified: number;
   bySignal: SignupSignalCounts;
@@ -111,8 +119,15 @@ export type SignupTimeseries = {
   keysTruncated: boolean;
 };
 
-/** One account's verdict from the chart's classifier; the signals say why. */
-export type SignupVerdict = { suspected: boolean; signals: SignupSignal[] };
+/** One account's verdict from the chart's classifier; the signals say why. Never both suspected and too new. */
+export type SignupVerdict = { suspected: boolean; tooNew: boolean; signals: SignupSignal[] };
+
+export const SIGNUP_TOO_NEW_LABEL = 'Too new to tell';
+
+/** The one-line split shown above a signup chart. */
+export const signupSplitSummary = ({ total, likelyLegit, suspected, tooNew }: SignupTimeseries['totals']): string =>
+  `${total.toLocaleString()} signups: ${likelyLegit.toLocaleString()} likely legit, ${suspected.toLocaleString()} suspected` +
+  (tooNew > 0 ? `, ${tooNew.toLocaleString()} ${SIGNUP_TOO_NEW_LABEL.toLowerCase()}.` : '.');
 
 /** Response of /api/admin/users/signup-verdicts: null for an account the chart did not classify. */
 export type SignupVerdicts = {

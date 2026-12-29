@@ -26,6 +26,8 @@ type RowOverrides = Partial<{
   priceId: string;
   status: Stripe.Subscription.Status;
   source: string;
+  endedAt: Date;
+  trialEndsAt: Date;
 }>;
 
 const row = (overrides: RowOverrides = {}) => ({
@@ -665,5 +667,46 @@ describe('hasOtherGrantingUserSubscription', () => {
     );
 
     expect(await subscriptionRepository.hasOtherGrantingUserSubscription('user_1', ENDED)).toBe(false);
+  });
+});
+
+describe('findOwnersWithBilledSubscription', () => {
+  it('finds owners with a live or lapsed Stripe subscription, and nobody else', async () => {
+    const trialEndsAt = new Date('2026-01-15T00:00:00Z');
+    await Subscription.create([
+      row({ ownerId: 'active' }),
+      row({ ownerId: 'lapsed', status: 'canceled' }),
+      row({ ownerId: 'lapsed', status: 'incomplete' }),
+      row({ ownerId: 'after_trial', status: 'canceled', trialEndsAt, endedAt: new Date('2026-03-01T00:00:00Z') }),
+      row({ ownerId: 'only_trial', status: 'canceled', trialEndsAt, endedAt: trialEndsAt }),
+      row({ ownerId: 'trialing', status: 'trialing' }),
+      row({ ownerId: 'never_paid', status: 'incomplete_expired' }),
+      row({ ownerId: 'comped', source: 'admin_grant' }),
+      row({ ownerId: 'not_asked' }),
+      row({ ownerId: 'org', ownerType: SubscriptionOwnerType.Organization }),
+    ]);
+
+    const owners = await subscriptionRepository.findOwnersWithBilledSubscription(SubscriptionOwnerType.User, [
+      'active',
+      'lapsed',
+      'after_trial',
+      'only_trial',
+      'trialing',
+      'never_paid',
+      'comped',
+      'org',
+      'nobody',
+    ]);
+
+    expect([...owners].sort()).toEqual(['active', 'after_trial', 'lapsed']);
+  });
+
+  it('reads nothing for no owners', async () => {
+    const find = vi.spyOn(Subscription, 'find');
+    await expect(
+      subscriptionRepository.findOwnersWithBilledSubscription(SubscriptionOwnerType.User, [])
+    ).resolves.toEqual(new Set());
+    expect(find).not.toHaveBeenCalled();
+    find.mockRestore();
   });
 });

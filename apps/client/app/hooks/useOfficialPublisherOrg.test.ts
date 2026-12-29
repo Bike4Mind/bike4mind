@@ -41,7 +41,7 @@ describe('useOfficialPublisherOrg', () => {
   });
 
   it('returns the selected team for one of its publishers', () => {
-    expect(result()).toMatchObject({ id: 'org-1', name: 'Acme' });
+    expect(result()).toMatchObject({ id: 'org-1', name: 'Acme', slug: 'acme' });
   });
 
   it.each([

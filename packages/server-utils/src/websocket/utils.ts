@@ -9,6 +9,7 @@ import {
 import { type ConnectionSource, type IMessageDataToClient, receivesUserFanout } from '@bike4mind/common';
 import { Connection } from '@bike4mind/database/models/social/ConnectionModel';
 import { Logger } from '@bike4mind/observability';
+import { classifyFrameFailure, frameBytes } from '@bike4mind/utils/ws/deliveryFailure';
 import { Context } from 'aws-lambda';
 import { Config } from '../utils/config';
 import { connectDB } from '@bike4mind/database/connect';
@@ -128,7 +129,15 @@ export async function sendToClient(
     Logger.info(`Failed to send message to connection ${connectionId}: ${r.reason.message}`);
     // Only a gone socket is stale. A transient or payload error must not delete a live
     // connection's row: the row is what keeps its subscriptions alive.
-    if (!(r.reason instanceof GoneException)) continue;
+    if (!(r.reason instanceof GoneException)) {
+      Logger.warn('[WebSocket] Frame not delivered', {
+        reason: classifyFrameFailure(r.reason),
+        action: action.action,
+        connectionId,
+        frameBytes: frameBytes(action),
+      });
+      continue;
+    }
     Logger.log(`Deleting connection ${connectionId}`);
     try {
       await Connection.deleteOne({ connectionId });

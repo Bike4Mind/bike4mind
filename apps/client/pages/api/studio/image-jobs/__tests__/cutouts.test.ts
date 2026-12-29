@@ -156,6 +156,20 @@ describe('POST /api/studio/image-jobs/cutouts', () => {
     });
   });
 
+  it('throws the free-tier daily cap as a 429 that carries Retry-After', async () => {
+    mocks.createCutoutJob.mockResolvedValue({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      message: 'limit',
+      retryAfterSeconds: 60,
+    });
+    await expect(call({ fileId: FILE_ID })).rejects.toMatchObject({
+      statusCode: 429,
+      additionalInfo: { errorCode: 'daily_free_limit_reached', retryAfter: 60 },
+    });
+  });
+
   it('passes an insufficient balance through as 402', async () => {
     mocks.createCutoutJob.mockResolvedValue({
       ok: false,

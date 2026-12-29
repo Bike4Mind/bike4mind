@@ -34,7 +34,9 @@ export type UserFlags = Parameters<typeof aiAccessDeniedMessage>[0] & {
 };
 
 export const USER_FLAG_FIELDS =
-  '_id email createdAt isAdmin isSystem isSynthetic username tags emailVerified isBanned isModerated disputePending moderation.status riskScore.reviewState deletion.scheduledFor';
+  '_id email createdAt isAdmin isSystem isSynthetic username tags emailVerified isBanned isModerated disputePending moderation.status riskScore.reviewState deletion.scheduledFor ' +
+  // The gate reads these to tell a paid account under a signup grant hold from any other pending review.
+  'riskScore.reviewCause signupGrant signupGrantAssessment signupGrantHeldReason lastCreditsPurchasedAt riskReviewReopenedAt paymentRiskEventAt';
 
 /** What the eligibility predicates need, read once per run. */
 export type CountingContext = { staffRegex: RegExp | null; testDomains: readonly string[] };

@@ -68,6 +68,8 @@ const PromptMetaTokenUsageSchema = z.object({
   actualInputTokens: z.number().optional(),
   actualOutputTokens: z.number().optional(),
   actualTotalTokens: z.number().optional(),
+  // The part of outputTokens that estimates thinking in a call cut off before its usage was reported.
+  estimatedThinkingTokens: z.number().optional(),
   // Billed cache-read count: raw provider value on provider-basis settlement,
   // capped-at-local-input discount value on local fallback.
   cacheReadInputTokens: z.number().optional(),

@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   publish: vi.fn(),
   smtpSendEmail: vi.fn(),
   hasLiveJobForTemplate: vi.fn(),
+  findSetting: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -43,6 +44,7 @@ vi.mock('@bike4mind/database', () => ({
     listTemplates: vi.fn(),
   },
   emailJobRepository: { hasLiveJobForTemplate: h.hasLiveJobForTemplate },
+  adminSettingsRepository: { findOne: h.findSetting },
 }));
 // The real queuedMailer runs: the event bus is the seam, and the SMTP mailer must stay untouched.
 vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({ EmailEvents: { Send: { publish: h.publish } } }));
@@ -52,6 +54,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   definedKeys: (data: Record<string, unknown>) => Object.keys(data).filter(key => data[key] !== undefined),
 }));
 
+import { Config } from '@bike4mind/server-utils/utils/config';
 import indexHandler from '../index';
 import idHandler from '../[id]';
 import cloneHandler from '../[id]/clone';
@@ -92,6 +95,7 @@ beforeEach(() => {
   h.update.mockImplementation(async (input: Record<string, unknown>) => ({ ...template, ...input }));
   h.remove.mockResolvedValue(undefined);
   h.hasLiveJobForTemplate.mockResolvedValue(false);
+  h.findSetting.mockResolvedValue(null);
   h.publish.mockResolvedValue({ FailedEntryCount: 0, Entries: [{ EventId: 'event-1' }] });
 });
 
@@ -228,15 +232,45 @@ describe('POST /api/admin/email/templates/:id/test', () => {
   });
 });
 
+describe('POST /api/admin/email/templates/:id/test with no global sender', () => {
+  beforeEach(() => {
+    vi.spyOn(Config, 'MAIL_FROM', 'get').mockReturnValue(undefined as unknown as string);
+  });
+
+  it('sends from an allowed template address', async () => {
+    h.findSetting.mockImplementation(async ({ settingName }: { settingName: string }) =>
+      settingName === 'campaignSenderDomains' ? { settingName, settingValue: ['example.org'] } : null
+    );
+    h.findById.mockResolvedValue({ ...template, fromAddress: 'news@example.org' });
+
+    await call(testHandler, 'POST', { email: 'qa@example.com' });
+
+    expect(h.publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ from: 'news@example.org' }));
+  });
+
+  it('refuses with the reason and sends nothing', async () => {
+    await expect(call(testHandler, 'POST', { email: 'qa@example.com' })).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'Failed to send test email: No global sender is configured',
+    });
+    expect(h.publish).not.toHaveBeenCalled();
+    expect(h.audit).not.toHaveBeenCalled();
+  });
+});
+
 const asKey = { apiKeyInfo: { scopes: ['email-campaigns:write'] } };
+const agents = [
+  ['key', asKey],
+  ['Desktop', { headers: { 'user-agent': 'b4m-desktop/1.0.0' } }],
+] as const;
 
 describe('template content lock while a campaign using it is scheduled or sending', () => {
   beforeEach(() => {
     h.hasLiveJobForTemplate.mockResolvedValue(true);
   });
 
-  it('refuses a key changing the content', async () => {
-    await expect(call(idHandler, 'PUT', { htmlContent: '<p>Changed</p>' }, asKey)).rejects.toMatchObject({
+  it.each(agents)('refuses a %s changing the content', async (_caller, extra) => {
+    await expect(call(idHandler, 'PUT', { htmlContent: '<p>Changed</p>' }, extra)).rejects.toMatchObject({
       statusCode: 403,
       additionalInfo: expect.objectContaining({ errorCode: 'campaign_content_locked' }),
     });
@@ -244,8 +278,8 @@ describe('template content lock while a campaign using it is scheduled or sendin
     expect(h.update).not.toHaveBeenCalled();
   });
 
-  it('refuses a key deleting the template', async () => {
-    await expect(call(idHandler, 'DELETE', {}, asKey)).rejects.toMatchObject({ statusCode: 403 });
+  it.each(agents)('refuses a %s deleting the template', async (_caller, extra) => {
+    await expect(call(idHandler, 'DELETE', {}, extra)).rejects.toMatchObject({ statusCode: 403 });
     expect(h.remove).not.toHaveBeenCalled();
   });
 
@@ -267,15 +301,19 @@ describe('template content lock while a campaign using it is scheduled or sendin
   });
 });
 
-describe('POST /api/admin/email/templates/:id/test from a key', () => {
+describe('POST /api/admin/email/templates/:id/test from an agent', () => {
   beforeEach(() => {
     vi.stubEnv('NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS', 'staff.example');
   });
 
-  it('refuses an address outside the staff domains, even for an admin:* key', async () => {
-    await expect(
-      call(testHandler, 'POST', { email: 'someone@outside.example' }, { apiKeyInfo: { scopes: ['admin:*'] } })
-    ).rejects.toMatchObject({ statusCode: 403, additionalInfo: { errorCode: 'internal_only_for_agents' } });
+  it.each([
+    ['admin:* key', { apiKeyInfo: { scopes: ['admin:*'] } }],
+    ['Desktop', { headers: { 'user-agent': 'b4m-desktop/1.0.0' } }],
+  ])('refuses an address outside the staff domains for a %s', async (_caller, extra) => {
+    await expect(call(testHandler, 'POST', { email: 'someone@outside.example' }, extra)).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: 'internal_only_for_agents' },
+    });
     expect(h.publish).not.toHaveBeenCalled();
   });
 

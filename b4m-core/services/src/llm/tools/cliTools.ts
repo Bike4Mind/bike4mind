@@ -64,6 +64,7 @@ import { promptEnhancementTool } from './implementation/promptEnhancement';
 import { weatherTool } from './implementation/weather';
 import { webSearchTool } from './implementation/websearch';
 import { webFetchTool } from './implementation/webfetch';
+import { slackAssistantTools } from './implementation/slackAssistant';
 import {
   checkShellOutputTool,
   writeShellStdinTool,
@@ -114,6 +115,9 @@ export const cliSharedTools = {
   // Executed server-side through /api/ai/v1/tools (see ToolRouter's SERVER_TOOLS); this entry
   // supplies the schema, and the local fn refuses if it is ever reached directly.
   decide: decideTool,
+  // Also server-side, on the user's own Slack link: this entry supplies the schemas, and without a
+  // backend the local fn only answers that Slack is not connected.
+  ...slackAssistantTools,
 } satisfies Partial<Record<LlmTools, ToolDefinition>>;
 
 /**

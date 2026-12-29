@@ -199,6 +199,12 @@ type RevokeUsers = Pick<
   decrementCreditsIfCovered: (userId: string, credits: number) => Promise<boolean>;
 };
 
+/** An admin took this release back, so the grant hold is no longer the only reason for the review. */
+function withoutReviewCause(riskScore: ISignupRiskScore): ISignupRiskScore {
+  const { reviewCause: _cause, ...rest } = riskScore;
+  return rest;
+}
+
 /** The tag goes last: the queue lists an account by its tag, so it must not appear before the rest is back. */
 async function restoreHeldState(
   userId: string,
@@ -215,7 +221,7 @@ async function restoreHeldState(
   };
   const unset: Parameters<RevokeUsers['restoreReleasedGrantState']>[1]['unset'] = [];
   if ('riskScore' in restore) {
-    if (restore.riskScore) set.riskScore = restore.riskScore;
+    if (restore.riskScore) set.riskScore = withoutReviewCause(restore.riskScore);
     else unset.push('riskScore');
     if (restore.signupGrantAssessment) set.signupGrantAssessment = restore.signupGrantAssessment;
     else unset.push('signupGrantAssessment');
@@ -224,7 +230,7 @@ async function restoreHeldState(
     restore.riskReviewState &&
     current.riskScore.reviewState !== restore.riskReviewState
   ) {
-    set.riskScore = { ...current.riskScore, reviewState: restore.riskReviewState };
+    set.riskScore = { ...withoutReviewCause(current.riskScore), reviewState: restore.riskReviewState };
   }
   const restored = await users.restoreReleasedGrantState(userId, {
     creditsReleased: restore.signupGrant ? restore.signupGrant.creditsReleased + releasedCredits : null,

@@ -88,6 +88,10 @@ export interface DirectorPricing {
   local: boolean;
   /** Credits the server holds before each of the director's cloud requests; null when the model is unpriced. */
   holdCredits: number | null;
+  /** Rough credits to study a linked project and write one shot's local scene; null or absent when unpriced. */
+  sceneCredits?: number | null;
+  /** Rough credits each aspect ratio after the first adds to one shot's scene. */
+  sceneRatioCredits?: number | null;
 }
 
 /** What the account can make, read in main; a null list could not be read and counts as usable. */
@@ -186,6 +190,8 @@ export type DirectEstimateInput = {
   /** Steps set to local cost 0. */
   modes?: DirectStepModes;
   director?: DirectorPricing;
+  /** The director writes each shot's scene from a linked project folder. */
+  writesScenes?: boolean;
 };
 
 /** Total credits, or null when no step could be priced; `partial` when some step that will run could not be. */
@@ -197,6 +203,7 @@ export function estimateDirectCredits({
   musicModel,
   modes,
   director,
+  writesScenes,
 }: DirectEstimateInput): { credits: number; partial: boolean } | null {
   const { shots, seconds } = plan;
   const shotSeconds = seconds / shots;
@@ -221,6 +228,9 @@ export function estimateDirectCredits({
     parts.push(local('music') ? 0 : musicModel ? musicCredits(musicModel, seconds) : null);
   }
   if (director) parts.push(director.local ? 0 : director.holdCredits);
+  if (director && !director.local && writesScenes) {
+    parts.push(typeof director.sceneCredits === 'number' ? director.sceneCredits * shots : null);
+  }
   const priced = parts.filter((part): part is number => part !== null);
   if (priced.length === 0) return null;
   return { credits: priced.reduce((sum, part) => sum + part, 0), partial: priced.length < parts.length };
@@ -236,7 +246,8 @@ export function directEstimate(
   pricing: DirectPricing,
   plan: DirectShotPlan,
   steps: DirectorSteps,
-  modes?: DirectStepModes
+  modes?: DirectStepModes,
+  writesScenes = false
 ): DirectEstimate {
   const videoModel = pricing.videoModelIds ? pickDirectVideoModel(pricing.videoModelIds) : undefined;
   const musicModel = pricing.musicModelIds ? pickDirectMusicModel(pricing.musicModelIds, plan.seconds) : undefined;
@@ -253,6 +264,7 @@ export function directEstimate(
       musicModel,
       modes,
       ...(pricing.director ? { director: pricing.director } : {}),
+      writesScenes,
     }),
   };
 }

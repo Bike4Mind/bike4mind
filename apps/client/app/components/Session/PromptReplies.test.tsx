@@ -179,6 +179,32 @@ describe('retrieval-coverage notice wiring in a rendered reply', () => {
   });
 });
 
+describe('stopped-before-reply notice in a rendered reply', () => {
+  const appTheme = extendTheme({ ...getThemeConfig() });
+
+  const renderReply = (messageData: Record<string, unknown>) =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CssVarsProvider theme={appTheme}>
+          <PromptReplies
+            messageData={{ id: 'stopped-quest', sessionId: 'session-1', ...messageData } as never}
+            onSendMessage={async () => {}}
+          />
+        </CssVarsProvider>
+      </QueryClientProvider>
+    );
+
+  it('explains a turn stopped with nothing to show', () => {
+    renderReply({ status: 'stopped', replies: [], promptMeta: { finishReason: 'aborted' } });
+    expect(screen.getByTestId('reply-stopped-empty-notice')).toHaveTextContent('Stopped before the reply started');
+  });
+
+  it('stays out of the way when partial text survived the stop', () => {
+    renderReply({ status: 'stopped', replies: ['Half an answer'], promptMeta: { finishReason: 'aborted' } });
+    expect(screen.queryByTestId('reply-stopped-empty-notice')).toBeNull();
+  });
+});
+
 describe('classifyGeneratedFiles', () => {
   it('routes each generated file to exactly one bucket (image grid / audio player / download chip)', () => {
     const { images, audio, others } = classifyGeneratedFiles(['a.png', 'b.mp3', 'c.xlsx']);

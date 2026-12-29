@@ -26,20 +26,38 @@ const mocks = vi.hoisted(() => {
     Promise.resolve({ data: { status: 'rangeTooLong', maxDays: 93 } })
   );
   const byCountry = vi.fn((_url: string, _config?: unknown) => Promise.resolve({ data: {} }));
+  const explore = vi.fn((_url: string, _config?: unknown) => Promise.resolve({ data: {} }));
   const get = vi.fn((url: string, config?: unknown) => {
     if (url.endsWith('/by-country')) return byCountry(url, config);
     if (url.endsWith('/acquisition')) return acquisition(url, config);
     if (url.endsWith('/top-accounts')) return topAccounts(url, config);
     if (url.endsWith('/activation')) return funnel(url, config);
+    if (url.endsWith('/explore')) return explore(url, config);
     return overview(url, config);
   });
-  return { get, overview, topAccounts, funnel, acquisition, byCountry, download: vi.fn(), toastError: vi.fn() };
+  return {
+    get,
+    overview,
+    topAccounts,
+    funnel,
+    explore,
+    acquisition,
+    byCountry,
+    download: vi.fn(),
+    toastError: vi.fn(),
+  };
 });
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: mocks.get } }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { isAdmin: true } }) }));
 vi.mock('@client/app/components/help/ContextHelpButton', () => ({ default: () => null }));
 vi.mock('sonner', () => ({ toast: { error: mocks.toastError } }));
 vi.mock('./analyticsExport', () => ({ downloadAnalyticsExport: mocks.download }));
+// Rendered from its own data and tested in ExploreSection.test.tsx; here only that the page places it and hands it the query.
+vi.mock('./ExploreSection', () => ({
+  ExploreSection: ({ data, error }: { data?: unknown; error: boolean }) => (
+    <div data-testid="explore-stub" data-loaded={String(!!data)} data-error={String(error)} />
+  ),
+}));
 // The cohorts section fetches on its own and is tested in CohortsSection.test.tsx; here only what the page hands it.
 vi.mock('./CohortsSection', () => ({
   CohortsSection: ({ signups }: { signups: string }) => <div data-testid="cohorts-stub" data-signups={signups} />,
@@ -248,6 +266,7 @@ beforeEach(() => {
   mocks.download.mockResolvedValue(undefined);
   mocks.toastError.mockClear();
   mocks.funnel.mockReset();
+  mocks.explore.mockClear();
   respondFunnel(funnel());
 });
 
@@ -607,6 +626,19 @@ describe('AnalyticsTab', () => {
       await screen.findByTestId('analytics-funnel-chart');
       const call = mocks.get.mock.calls.find(([url]) => url === '/api/admin/analytics/activation');
       expect(call?.[1]).toEqual({ params: { range: '90d', compare: 'off', signups: 'legit' } });
+    });
+
+    it('requests Explore for the same view, follows Accounts and fails on its own', async () => {
+      mocks.explore.mockRejectedValueOnce(new Error('boom'));
+      await renderPage('/admin?tab=analytics&range=90d&compare=off');
+      await waitFor(() => expect(screen.getByTestId('explore-stub')).toHaveAttribute('data-error', 'true'));
+      expect(mocks.explore.mock.calls[0][1]).toEqual({
+        params: { range: '90d', compare: 'off', accounts: 'external' },
+      });
+      expect(await screen.findByTestId('analytics-funnel-chart')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('analytics-accounts-mode-all'));
+      await waitFor(() => expect(screen.getByTestId('explore-stub')).toHaveAttribute('data-loaded', 'true'));
+      expect(mocks.explore.mock.calls.at(-1)?.[1]).toMatchObject({ params: { accounts: 'all' } });
     });
 
     it('does not refetch the funnel when only the Accounts toggle changes', async () => {

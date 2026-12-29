@@ -1,9 +1,24 @@
-import { STUDIO_COMPOSITION_LIMITS, directorStepOn, type StudioAudioClip, type StudioShot } from '@bike4mind/common';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  STUDIO_COMPOSITION_LIMITS,
+  directorStepOn,
+  type StudioAudioClip,
+  type StudioOutputAspectRatio,
+  type StudioShot,
+} from '@bike4mind/common';
+import type { ClipVariants } from '@shared/clipVariants';
 import { runsLocally } from '@shared/directSteps';
 import { getLinkedFolder } from '../productions/linkedFolder';
 import { requireLocalMediaSupport } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
-import type { LocalGenerationRequest, LocalStepKey } from '../productions/localGeneration/LocalGenerator';
+import type {
+  LocalGenerationRequest,
+  LocalGenerationResult,
+  LocalStepKey,
+} from '../productions/localGeneration/LocalGenerator';
+import { RENDERED_FRAMES_ID } from '../productions/localGeneration/renderedFrameGenerator';
+import { markSceneKeyFrame } from '../productions/localGeneration/sceneMark';
 import {
   DEFAULT_SHOT_DURATION_MS,
   VOICE_LEAD_IN_MS,
@@ -36,6 +51,13 @@ type LocalProduction = ProductionToolContext & { local: LocalProductionContext }
 export const runsHere = (production: ProductionToolContext, step: LocalStepKey): production is LocalProduction =>
   !!production.local && runsLocally(production.local.modes, step);
 
+/** A shot with a scene the director wrote takes its picture from that scene, free, whatever the Images step is set to. */
+export const takesHere = (
+  production: ProductionToolContext,
+  shotId: string,
+  authored: ReadonlySet<string>
+): production is LocalProduction => runsHere(production, 'images') || (!!production.local && authored.has(shotId));
+
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** Runs one local step once per remembered call; a failure is reported, an abort is rethrown. */
@@ -58,7 +80,11 @@ export async function localStep(
   }
 }
 
-const aspectOf = (composition: ProductionComposition): string => composition.timeline.outputs[0]?.aspectRatio ?? '16:9';
+/** Every shape the production is made in, its first output's leading. */
+export const aspectsOf = (composition: Pick<ProductionComposition, 'timeline'>): StudioOutputAspectRatio[] => {
+  const ratios = [...new Set(composition.timeline.outputs.map(output => output.aspectRatio))];
+  return ratios.length ? ratios : ['16:9'];
+};
 
 const shotSeconds = (shot: StudioShot): number => (shot.durationMs ?? DEFAULT_SHOT_DURATION_MS) / 1000;
 
@@ -67,42 +93,163 @@ type Ask = Omit<LocalGenerationRequest, 'productionId' | 'aspectRatio' | 'workDi
 /** A stand-in's chosen image that is still not downloadable, so the stand-in is kept. */
 class KeyFrameUnavailable extends Error {}
 
-/** One generation in a work dir of its own, removed afterwards; returns the kept file and its measured length. */
+/** The shot's own scene as a key frame or clip; throws why it must be drawn from a template. */
+async function fromScene(
+  { local, compositionId: productionId }: LocalProduction,
+  shot: StudioShot,
+  step: LocalStepKey,
+  aspectRatio: string,
+  workDir: string,
+  signal: AbortSignal,
+  onStart: () => void
+): Promise<LocalGenerationResult> {
+  if (!local.scenes) throw new Error(local.scenesOff ?? 'no project folder is linked.');
+  const scene = await local.scenes.prepare(shot, aspectRatio, workDir);
+  if ('reason' in scene) throw new Error(scene.reason);
+  onStart();
+  try {
+    if (step === 'clips') return { path: await scene.render(signal), mimeType: 'video/mp4' };
+    const path = join(workDir, 'scene-keyframe.png');
+    await writeFile(path, markSceneKeyFrame(await scene.frame(signal), { productionId, shotId: shot.id }));
+    return { path, mimeType: 'image/png' };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new Error(`its scene could not be rendered: ${errorText(error)}`, { cause: error });
+  }
+}
+
+type Rendered = {
+  made: { ratio: StudioOutputAspectRatio; result: LocalGenerationResult }[];
+  failed: { ratio: StudioOutputAspectRatio; error: unknown }[];
+};
+
+/** Renders one shape after another, since each render already uses most of the machine. */
+async function renderEach(
+  ratios: readonly StudioOutputAspectRatio[],
+  signal: AbortSignal,
+  render: (ratio: StudioOutputAspectRatio) => Promise<LocalGenerationResult>,
+  firstOnly = false
+): Promise<Rendered> {
+  const rendered: Rendered = { made: [], failed: [] };
+  for (const ratio of ratios) {
+    signal.throwIfAborted();
+    try {
+      rendered.made.push({ ratio, result: await render(ratio) });
+      if (firstOnly) break;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      rendered.failed.push({ ratio, error });
+    }
+  }
+  signal.throwIfAborted();
+  return rendered;
+}
+
+/** What a caller hears while a local clip is made. */
+export interface ClipReport {
+  /** Why the shot was drawn from a fixed template instead of a scene of its own. */
+  template?(reason: string): void;
+  ratio?(aspectRatio: string, position: number, count: number): void;
+  /** Some shapes failed while others were kept. */
+  missing?(message: string): void;
+}
+
+const MISSING_REASON_MAX_CHARS = 300;
+
+const missingMessage = ({ made, failed }: Rendered): string | undefined =>
+  failed.length && made.length
+    ? `its clip was not made in ${failed.map(({ ratio, error }) => `${ratio} (${errorText(error).slice(0, MISSING_REASON_MAX_CHARS)})`).join(', ')}; there ` +
+      `the ${made[0]!.ratio} picture is shown whole over a blurred background. To try again, first submit its scene with ` +
+      'studio_scene if it was not written for that aspect ratio, then call production_generate_shot with reanimate: ' +
+      'true for this shot. Tell the user at the end about any that are still missing'
+    : undefined;
+
+/**
+ * One generation in a work dir of its own, removed afterwards; returns the kept file and its measured length. A clip is
+ * made once per shape of the production: the first is the file returned, the others are kept as its variants.
+ */
 async function make(
   production: LocalProduction,
   composition: ProductionComposition,
   ask: Ask,
   signal: AbortSignal,
-  inputFile?: { fileId: string; required?: boolean }
-): Promise<{ fileId: string; durationMs?: number; note?: string; assetId?: string }> {
+  inputFile?: { fileId: string; required?: boolean },
+  sceneOf?: StudioShot,
+  onRatio?: ClipReport['ratio']
+): Promise<{
+  fileId: string;
+  durationMs?: number;
+  note?: string;
+  assetId?: string;
+  template?: string;
+  missing?: string;
+}> {
   requireLocalMediaSupport(composition);
   const { local, compositionId: productionId } = production;
-  const generator = await local.pick(ask.step);
-  if (!generator) {
-    throw new Error(
-      `no local ${ask.step} generator is usable on this computer; set the step back to Bike4Mind credits in the Direct dialog.`
-    );
-  }
   const workDir = await local.makeWorkDir();
   const origin = { productionId, shotId: ask.shotId };
   try {
     const input = inputFile ? await local.keyFrame(inputFile.fileId, workDir, origin, signal) : {};
     if (inputFile?.required && input.note) throw new KeyFrameUnavailable(input.note);
-    const result = await generator.generate({
-      ...ask,
-      ...(input.path ? { inputPath: input.path } : {}),
-      productionId,
-      aspectRatio: aspectOf(composition),
-      workDir,
-      signal,
-    });
-    signal.throwIfAborted();
+    const ratios = aspectsOf(composition);
+    const clips = ask.step === 'clips';
+    const dirFor = (ratio: string) => (clips ? join(workDir, ratio.replace(':', 'x')) : workDir);
+    const announce = (ratio: StudioOutputAspectRatio) => onRatio?.(ratio, ratios.indexOf(ratio) + 1, ratios.length);
+    let reason: string | undefined;
+    let rendered: Rendered | undefined;
+    // A picture the user or a model made is animated as it is; only a scene's own key frame has no path.
+    if (sceneOf && !input.path && !input.note) {
+      rendered = await renderEach(
+        ratios,
+        signal,
+        ratio => fromScene(production, sceneOf, ask.step, ratio, dirFor(ratio), signal, () => announce(ratio)),
+        !clips
+      );
+      if (!rendered.made.length) {
+        reason = errorText(rendered.failed[0]?.error);
+        rendered = undefined;
+        // Falling back here would make a step the user set to credits.
+        if (!runsHere(production, ask.step)) throw new Error(reason);
+      }
+    }
+    let generatorId: string | undefined;
+    if (!rendered) {
+      const generator = await local.pick(ask.step);
+      if (!generator) {
+        throw new Error(
+          `no local ${ask.step} generator is usable on this computer; set the step back to Bike4Mind credits in the Direct dialog.`
+        );
+      }
+      generatorId = generator.id;
+      rendered = await renderEach(clips ? ratios : ratios.slice(0, 1), signal, ratio => {
+        announce(ratio);
+        return generator.generate({
+          ...ask,
+          ...(input.path ? { inputPath: input.path } : {}),
+          productionId,
+          aspectRatio: ratio,
+          workDir: dirFor(ratio),
+          signal,
+        });
+      });
+    }
+    const [first, ...others] = rendered.made;
+    if (!first) throw rendered.failed[0]?.error;
+    const { result } = first;
     const fileId = await local.keep(result, input.note ? { standIn: true } : undefined);
+    if (others.length) {
+      const variants: ClipVariants = { [first.ratio]: fileId };
+      for (const other of others) variants[other.ratio] = await local.keep(other.result);
+      await local.keepVariants(fileId, variants);
+    }
     signal.throwIfAborted();
+    const missing = clips ? missingMessage(rendered) : undefined;
     return {
       fileId,
       ...(input.note ? { note: input.note } : {}),
       ...(result.assetId ? { assetId: result.assetId } : {}),
+      ...(reason && (clips || generatorId === RENDERED_FRAMES_ID) ? { template: reason } : {}),
+      ...(missing ? { missing } : {}),
       ...(result.durationSeconds && result.durationSeconds > 0
         ? { durationMs: Math.round(result.durationSeconds * 1000) }
         : {}),
@@ -145,14 +292,14 @@ function sceneOptions(composition: ProductionComposition, shot: StudioShot): Rec
     description: shot.description,
     intent: shot.intent,
     captions: directorStepOn(composition.directorSteps, 'captions'),
-    // The linked folder fills what the kit lacks, and its page is captured at the output's aspect ratio.
+    // The linked folder fills what the kit lacks, and its page is captured at the first output's aspect ratio.
     brandRevision: JSON.stringify([
       colors,
       fontFamily,
       logoFileId,
       productFileIds,
       getLinkedFolder(composition.id),
-      aspectOf(composition),
+      aspectsOf(composition)[0],
     ]),
     ...(index >= 0 && { shotIndex: index, shotCount: composition.shots.length }),
     // Every shot's words, so product screens are shared out across the cut (screenChoice.ts).
@@ -166,14 +313,18 @@ function sceneOptions(composition: ProductionComposition, shot: StudioShot): Rec
   };
 }
 
-/** A new key frame, chosen at once; the shot's old clip no longer matches it, so it is dropped. */
+/**
+ * A new key frame, chosen at once; the shot's old clip no longer matches it, so it is dropped. `onTemplate` hears why
+ * the shot was drawn from a fixed template instead of a scene of its own.
+ */
 export async function localTake(
   production: LocalProduction,
   composition: ProductionComposition,
   shot: StudioShot,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onTemplate?: (reason: string) => void
 ): Promise<void> {
-  const { fileId } = await make(
+  const { fileId, template } = await make(
     production,
     composition,
     {
@@ -185,8 +336,11 @@ export async function localTake(
       options: sceneOptions(composition, shot),
       durationSeconds: shotSeconds(shot),
     },
-    signal
+    signal,
+    undefined,
+    shot
   );
+  if (template) onTemplate?.(template);
   await patchShot(
     production,
     shot.id,
@@ -205,7 +359,8 @@ export async function localClip(
   composition: ProductionComposition,
   shot: StudioShot,
   signal: AbortSignal,
-  replacingStandIn = false
+  replacingStandIn = false,
+  report: ClipReport = {}
 ): Promise<string | undefined> {
   let made: Awaited<ReturnType<typeof make>>;
   try {
@@ -221,13 +376,17 @@ export async function localClip(
         durationSeconds: shotSeconds(shot),
       },
       signal,
-      shot.chosenFileId ? { fileId: shot.chosenFileId, required: replacingStandIn } : undefined
+      shot.chosenFileId ? { fileId: shot.chosenFileId, required: replacingStandIn } : undefined,
+      shot,
+      report.ratio
     );
   } catch (error) {
     if (error instanceof KeyFrameUnavailable) return error.message;
     throw error;
   }
-  const { fileId, note } = made;
+  const { fileId, note, template, missing } = made;
+  if (template) report.template?.(template);
+  if (missing) report.missing?.(missing);
   await patchShot(
     production,
     shot.id,

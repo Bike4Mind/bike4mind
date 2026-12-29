@@ -126,3 +126,23 @@ describe('usableDirectModes', () => {
     });
   });
 });
+
+describe('a director that writes scenes', () => {
+  const pricing = (sceneCredits: number | null, local = false) => ({
+    imageCredits: 10,
+    videoModelIds: null,
+    musicModelIds: null,
+    director: { model: 'm', local, holdCredits: local ? 0 : 100, sceneCredits },
+  });
+  const steps = { voiceover: false, music: false, soundEffects: false };
+  const modes = { images: 'local', clips: 'local' } as const;
+  const estimate = (sceneCredits: number | null, writes: boolean, local = false) =>
+    directEstimate(pricing(sceneCredits, local), { shots: 4, seconds: 16 }, steps, modes, writes).estimate;
+
+  it('adds the scene cost per shot only when it writes them', () => {
+    expect(estimate(50, false)).toEqual({ credits: 100, partial: false });
+    expect(estimate(50, true)).toEqual({ credits: 300, partial: false });
+    expect(estimate(null, true)).toEqual({ credits: 100, partial: true });
+    expect(estimate(0, true, true)).toEqual({ credits: 0, partial: false });
+  });
+});

@@ -60,7 +60,7 @@ interface AdminSettingsProviderProps {
 // Query key imported from shared constants (apps/client/app/hooks/data/queryKeys.ts)
 
 // S3 key / CloudFront path for the public settings artifact (M2.5). Kept in sync with
-// PUBLIC_SETTINGS_KEY in apps/client/server/utils/publicSettingsArtifact.ts.
+// PUBLIC_SETTINGS_KEY in packages/server-utils/src/utils/publicSettingsArtifact.ts.
 const PUBLIC_SETTINGS_PATH = 'app-config/public-settings.json';
 
 // Query key for the ungated CDN artifact (distinct from the authed settings query).

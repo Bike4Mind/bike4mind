@@ -1,4 +1,4 @@
-import type { IUserDocument } from '@bike4mind/common';
+import type { INetworkMeta, IUserDocument } from '@bike4mind/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -7,7 +7,11 @@ const mocks = vi.hoisted(() => ({
   sources: vi.fn(),
   blocked: vi.fn(),
   disposable: vi.fn(),
+  torExit: vi.fn(),
+  patternSignups: vi.fn(),
 }));
+vi.mock('../security/torExit', () => ({ isTorExit: mocks.torExit }));
+vi.mock('../security/usernamePatternSignups', () => ({ countUsernamePatternSignups: mocks.patternSignups }));
 vi.mock('./signupNetworkSignals', () => ({ createSignupRiskCollector: () => mocks.network }));
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
@@ -29,6 +33,8 @@ beforeEach(() => {
   mocks.sources.mockResolvedValue([]);
   mocks.blocked.mockResolvedValue(false);
   mocks.disposable.mockReturnValue(false);
+  mocks.torExit.mockResolvedValue(false);
+  mocks.patternSignups.mockResolvedValue(0);
 });
 
 describe('grant risk observations', () => {
@@ -40,6 +46,8 @@ describe('grant risk observations', () => {
       disposableDomain: false,
       blockedDomain: false,
       challengeVerified: null,
+      torExit: null,
+      usernamePatternSignups: 0,
     });
     expect(mocks.exists).toHaveBeenCalledWith({ freeCreditClaimEmail: 'alice@gmail.com', _id: { $ne: 'user-1' } });
   });
@@ -80,12 +88,60 @@ describe('grant risk observations', () => {
   });
 
   it('keeps missing email observations unknown', async () => {
-    expect(await createSignupGrantRiskCollector()(user(null))).toEqual({ challengeVerified: null });
+    expect(await createSignupGrantRiskCollector()(user(null))).toEqual({
+      challengeVerified: null,
+      torExit: null,
+      usernamePatternSignups: 0,
+    });
     expect(mocks.exists).not.toHaveBeenCalled();
   });
 
   it('propagates failed observation reads so a transient outage remains retryable', async () => {
     mocks.sources.mockRejectedValue(new Error('lookup unavailable'));
     await expect(createSignupGrantRiskCollector()(user('person@example.test'))).rejects.toThrow('lookup unavailable');
+  });
+
+  describe('exit list and username pattern', () => {
+    const network = { ip: '192.0.2.1' } as INetworkMeta;
+    const account = (signupMeta: object | null) =>
+      ({
+        id: 'user-1',
+        username: 'drift719345',
+        email: 'person@example.test',
+        createdAt: new Date('2026-06-08T00:00:00Z'),
+        signupMeta,
+      }) as unknown as IUserDocument;
+
+    it('checks the live signup IP, and reports unknown as null', async () => {
+      mocks.torExit.mockResolvedValueOnce(true);
+      expect(await createSignupGrantRiskCollector(network)(account(null))).toMatchObject({ torExit: true });
+      expect(mocks.torExit).toHaveBeenCalledWith('192.0.2.1');
+      mocks.torExit.mockResolvedValueOnce(null);
+      expect(await createSignupGrantRiskCollector(network)(account(null))).toMatchObject({ torExit: null });
+    });
+
+    it('prefers what was recorded at signup over asking again', async () => {
+      expect(await createSignupGrantRiskCollector(network)(account({ isTorExit: true }))).toMatchObject({
+        torExit: true,
+      });
+      expect(mocks.torExit).not.toHaveBeenCalled();
+    });
+
+    it('reads the recorded answer when there is no live request', async () => {
+      const collect = createSignupGrantRiskCollector();
+      expect(await collect(account({ isTorExit: false }))).toMatchObject({ torExit: false });
+      expect(await collect(account({ ip: '192.0.2.1' }))).toMatchObject({ torExit: null });
+      expect(mocks.torExit).not.toHaveBeenCalled();
+    });
+
+    it('anchors the username count at account creation', async () => {
+      mocks.patternSignups.mockResolvedValue(5);
+      expect(await createSignupGrantRiskCollector()(account(null))).toMatchObject({ usernamePatternSignups: 5 });
+      expect(mocks.patternSignups).toHaveBeenCalledWith({
+        userId: 'user-1',
+        username: 'drift719345',
+        createdAt: new Date('2026-06-08T00:00:00Z'),
+      });
+    });
   });
 });

@@ -11,10 +11,12 @@ vi.mock('./InlineArtifactPreview', () => ({
   default: () => <div data-testid="inline-artifact-preview" />,
 }));
 
+vi.mock('@client/app/hooks/useNotebookContextFiles', () => ({
+  useNotebookContextFiles: () => ({ addFilesToNotebookContext: vi.fn().mockResolvedValue(true) }),
+}));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSession: null, setCurrentSession: vi.fn(), currentSessionId: 's1' }),
   useWorkBenchFiles: () => [],
-  useWorkBenchActions: () => ({ setWorkBenchFiles: vi.fn() }),
 }));
 
 vi.mock('@client/app/hooks/useSessionLayout', () => {

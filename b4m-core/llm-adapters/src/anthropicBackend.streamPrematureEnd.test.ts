@@ -91,7 +91,11 @@ describe('AnthropicBackend - stream ending before message_stop', () => {
     // thinkingCutOff without its 'hmm' delta.
     const turn = [
       ...thinkingCutOff().slice(0, 5),
-      ...deltas.map(thinking => ({ type: 'content_block_delta', index: 1, delta: { type: 'thinking_delta', thinking } })),
+      ...deltas.map(thinking => ({
+        type: 'content_block_delta',
+        index: 1,
+        delta: { type: 'thinking_delta', thinking },
+      })),
     ];
     const backend = buildBackend([turn]);
     const { texts, cb } = collect();
@@ -101,6 +105,27 @@ describe('AnthropicBackend - stream ending before message_stop', () => {
       .catch(() => {});
 
     expect(texts.join('')).toBe(expected);
+  });
+
+  it('reports a thinking block that streams no reasoning, which the text callback never sees', async () => {
+    const backend = buildBackend([thinkingCutOff().slice(0, 5)]);
+    const kinds: string[] = [];
+
+    await backend
+      .complete(
+        ChatModels.CLAUDE_4_8_OPUS,
+        [{ role: 'user', content: 'hi' }],
+        {
+          stream: true,
+          _internal: {
+            turnTelemetry: { onSemaphoreWait: () => {}, onRetry: () => {}, onStreamEvent: kind => kinds.push(kind) },
+          },
+        },
+        collect().cb
+      )
+      .catch(() => {});
+
+    expect(kinds).toEqual(['event', 'event', 'event', 'event', 'thinking']);
   });
 
   it('resolves with stopReason "aborted" when the abort signal fired', async () => {

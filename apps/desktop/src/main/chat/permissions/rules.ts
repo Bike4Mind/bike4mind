@@ -13,8 +13,10 @@ import {
 } from '../tools/paths';
 import {
   isConfigFolder,
+  isProjectLoadedPath,
   isProjectSettingsPath,
   protectedPlaceAt,
+  realWrites,
   treeReachesProtected,
   type ProtectedRoot,
 } from './protectedPlaces';
@@ -431,6 +433,11 @@ function isProtectedPath(path: string, roots: readonly GuardRoot[]): boolean {
   );
 }
 
+/** Whether a write target, in any spelling, is a project place Claude loads or runs next time. */
+function isLoadedPlaceWrite(path: string): boolean {
+  return (spellings(path) ?? [path]).some(spelling => isProjectLoadedPath(guardForm(spelling)));
+}
+
 /**
  * Inside a protected folder, or above one: `cd ~ && cp x .claude/settings.json` reaches it from home.
  * `dotless` when only names without a leading dot are reached directly under `directory`.
@@ -507,6 +514,9 @@ function floorRefuses(shell: ShellReach, roots: readonly GuardRoot[], byName = t
       : NAMES_RULE_FILE.test(caseFolded(path)));
   const files = [...(shell.paths ?? []), ...(shell.writes ?? [])];
   if (files.some(path => isProtectedPath(path, roots) || named(path))) return true;
+  // Only a write changes what a project's loaded places hold; `git add` of one, or a read, does not.
+  const writes = shell.writes ?? [];
+  if ([...realWrites(writes), ...(shell.writtenTrees ?? [])].some(isLoadedPlaceWrite)) return true;
   if (shell.globFolders?.some(folder => isProtectedFolder(folder, roots))) return true;
   if (shell.dotlessGlobFolders?.some(folder => isProtectedFolder(folder, roots, true))) return true;
   // A rewritten tree holding a `.claude` folder may rewrite the settings in it.

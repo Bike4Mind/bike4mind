@@ -1,3 +1,4 @@
+import { SLACK_USER_LINK_PATHS } from '@bike4mind/common/slack/userLink';
 import type { Request } from 'express';
 import {
   ACCOUNT_DELETION_GRACE_DAYS,
@@ -187,10 +188,7 @@ async function lockDownAccount(
         {
           $set: { googleDrive: null, atlassianConnect: null, notionConnect: null, blogIntegration: null },
           $unset: {
-            'slackSettings.slackUserId': 1,
-            'slackSettings.slackTeamId': 1,
-            'slackSettings.slackUserToken': 1,
-            'slackSettings.slackUserScopes': 1,
+            ...Object.fromEntries(SLACK_USER_LINK_PATHS.map(path => [path, 1])),
             'slackSettings.githubNotifications': 1,
           },
         }

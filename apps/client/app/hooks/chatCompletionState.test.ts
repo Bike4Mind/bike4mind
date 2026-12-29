@@ -4,6 +4,7 @@ import {
   OPTIMISTIC_GENERATING_STATUS,
   TerminalQuestTracker,
   BlankRapidReplyTracker,
+  adoptRunningQuest,
   adoptSentQuest,
   isChatCompletionActiveFor,
   isTerminalQuestStatus,
@@ -253,6 +254,40 @@ describe('isChatCompletionActiveFor', () => {
 
   it('hides Stop once complete', () => {
     expect(isChatCompletionActiveFor({ ...running, completed: true }, 's1')).toBe(false);
+  });
+});
+
+describe('adoptRunningQuest', () => {
+  const view = { sessionId: 's1', viewerId: 'me' };
+  const turn = quest('q1', 's1');
+
+  it('shows Stop for a reply that was already running when the notebook loaded', () => {
+    const next = adoptRunningQuest(IDLE_CHAT_COMPLETION, turn, view, new TerminalQuestTracker());
+    expect(next.quest).toEqual(turn);
+    expect(isChatCompletionActiveFor(next, 's1')).toBe(true);
+  });
+
+  it('replaces the finished turn held from before', () => {
+    const current = { ...IDLE_CHAT_COMPLETION, quest: quest('q0', 's1', 'done') };
+    expect(adoptRunningQuest(current, turn, view, new TerminalQuestTracker()).quest?.id).toBe('q1');
+  });
+
+  it.each([
+    ['a send is already in flight', awaitingOwnSend, turn],
+    ['the turn has ended', IDLE_CHAT_COMPLETION, quest('q1', 's1', 'done')],
+    ['there is no turn', IDLE_CHAT_COMPLETION, undefined],
+    ['the turn belongs to another notebook', IDLE_CHAT_COMPLETION, quest('q1', 's2')],
+    ['the turn has no server id yet', IDLE_CHAT_COMPLETION, quest('optimistic-quest-1', 's1')],
+    ['this tab already stopped it', { ...IDLE_CHAT_COMPLETION, quest: turn }, turn],
+    ['someone else sent it', IDLE_CHAT_COMPLETION, { ...turn, promptMeta: { session: { id: 's1', userId: 'them' } } }],
+  ])('leaves the state alone when %s', (_reason, current, latest) => {
+    expect(adoptRunningQuest(current, latest, view, new TerminalQuestTracker())).toBe(current);
+  });
+
+  it('ignores a cached running snapshot of a quest already seen terminal', () => {
+    const tracker = new TerminalQuestTracker();
+    tracker.markTerminal('q1');
+    expect(adoptRunningQuest(IDLE_CHAT_COMPLETION, turn, view, tracker)).toBe(IDLE_CHAT_COMPLETION);
   });
 });
 

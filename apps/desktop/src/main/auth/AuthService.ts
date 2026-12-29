@@ -74,6 +74,8 @@ export interface AuthServiceDeps {
    * which is also what every failure along the way falls back to.
    */
   profilePhotos?: ProfilePhotoCache;
+  /** Hears of every API request that finally failed; see AuthenticatedApiClientOptions. */
+  onRequestFailed?: AuthenticatedApiClientOptions['onRequestFailed'];
   /** Overridable so tests can drive the flow without a network. */
   createDeviceFlowClient?: (baseUrl: string) => DeviceFlowClient;
   /** Handed the options the service would build its own client with. */
@@ -754,6 +756,7 @@ export class AuthService {
       onStillUnauthorized: reason => this.handleStillUnauthorized(baseUrl, reason),
       refreshUnexpiredOn401: true,
       isPassThrough401: isCredentialAccepted401,
+      onRequestFailed: this.deps.onRequestFailed,
       oauthClient: this.loggedRefreshClient(this.buildDeviceFlowClient(baseUrl)),
       logger: this.deps.logger,
       timeoutMs: 30_000,

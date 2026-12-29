@@ -21,7 +21,7 @@ vi.mock('@bike4mind/utils/security', () => ({
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => ({ get: (handler: (...a: unknown[]) => unknown) => handler }),
 }));
-vi.mock('@server/utils/publicSettingsArtifact', () => ({
+vi.mock('@bike4mind/server-utils/utils/publicSettingsArtifact', () => ({
   ensurePublicSettingsArtifactOncePerInstance: vi.fn(() => Promise.resolve()),
 }));
 
@@ -72,6 +72,30 @@ describe('settings/fetch API key catalog scope', () => {
           : userReadableSettingKeys();
       expect(lastFilter?.settingName.$in).toEqual(expected);
     }
+  });
+});
+
+describe('settings/fetch temporary-change marker', () => {
+  const temporaryChange = {
+    value: true,
+    previousValue: false,
+    hadRow: true,
+    endsAt: '2027-01-04T09:30:00.000Z',
+    setBy: { userId: 'u1', name: 'Alex' },
+  };
+
+  it.each([
+    ['a full admin', { isAdmin: true }, undefined, true],
+    ['a settings:manage delegate', { isAdmin: false, adminPermissions: ['settings:manage'] }, undefined, true],
+    ['a delegate without settings:manage', { isAdmin: false, adminPermissions: ['support:read'] }, undefined, false],
+    ['a non-admin', { isAdmin: false }, undefined, false],
+    ['an admin API key without the ADMIN scope', { isAdmin: true }, { scopes: [ApiKeyScope.ME_READ] }, false],
+  ])('for %s', async (_label, user, apiKeyInfo, expected) => {
+    stored = [{ settingName: 'EnableMementos', settingValue: true, temporaryChange }];
+    const row = (await runHandler(user, apiKeyInfo)).find(s => s.settingName === 'EnableMementos');
+    expect(row?.settingValue).toBe(true);
+    if (expected) expect(row).toMatchObject({ temporaryChange });
+    else expect(row).not.toHaveProperty('temporaryChange');
   });
 });
 

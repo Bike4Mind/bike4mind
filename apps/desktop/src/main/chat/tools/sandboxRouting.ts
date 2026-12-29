@@ -472,10 +472,12 @@ export function githubLoginUse(scan: ShellScan, remotes?: GitRemoteUrls): GitHub
  * - The scanned-words rule (`githubLoginWordsRule`): the same checks run over the words bash hands each program, so
  *   literal text inside a quoted argument no longer refuses the call.
  *
- * Either way, no gh or jq part may read the environment (`readsEnvironment`).
+ * Either way, no gh or jq part may read the environment (`readsEnvironment`), nor send a file from outside the granted
+ * roots and temp dirs (`sendsFromOutside`). One from a protected place keeps the call outside as a protected write.
  */
 export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
   if (scanNotFullyRead(scan) || scan.commands.length === 0 || readsEnvironment(scan)) return false;
+  if (scan.commands.some(entry => entry.sendsFromOutside)) return false;
   return githubLoginRawRule(scan, script) || githubLoginWordsRule(scan, script);
 }
 

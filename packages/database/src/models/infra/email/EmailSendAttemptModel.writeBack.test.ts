@@ -40,6 +40,34 @@ const sent = { ok: true as const, at: new Date('2026-01-02T00:00:00Z') };
 const failed = { ok: false as const, error: 'transport refused' };
 
 describe('EmailSendAttemptRepository delivery write-back', () => {
+  it('upserts exactly one attempt per manual test delivery and preserves a sent result on retry', async () => {
+    const id = new mongoose.Types.ObjectId().toString();
+    const input = {
+      jobId: 'job-1',
+      recipientId: 'r-1',
+      recipientType: 'direct' as const,
+      recipientEmail: 'test@example.org',
+      trackingToken: 'original',
+      status: EmailSendStatus.PENDING,
+      retryCount: 0,
+      isTestEmail: true,
+      testRequestedAt: new Date('2026-01-01T00:00:00.000Z'),
+    };
+
+    await expect(
+      Promise.all([repo.findOrCreateTestAttempt(id, input), repo.findOrCreateTestAttempt(id, input)])
+    ).resolves.toEqual([{ id }, { id }]);
+    await repo.recordDeliveryOutcome(id, sent);
+    await repo.findOrCreateTestAttempt(id, { ...input, trackingToken: 'redelivered' });
+
+    expect(await EmailSendAttempt.countDocuments({ jobId: input.jobId })).toBe(1);
+    expect(await EmailSendAttempt.findById(id).lean()).toMatchObject({
+      testRequestedAt: input.testRequestedAt,
+      trackingToken: 'original',
+      status: EmailSendStatus.SENT,
+    });
+  });
+
   it('moves QUEUED to SENT and clears an earlier error', async () => {
     const id = await attemptIn(EmailSendStatus.QUEUED, { errorMessage: 'old' });
     await expect(repo.recordDeliveryOutcome(id, sent)).resolves.toBe('job-1');

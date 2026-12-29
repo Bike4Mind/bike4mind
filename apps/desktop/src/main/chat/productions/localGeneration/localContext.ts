@@ -2,11 +2,13 @@ import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { isStudioLocalFileId } from '@bike4mind/common';
+import type { ClipVariants } from '@shared/clipVariants';
 import type { DirectStepModes } from '@shared/directSteps';
 import { MediaApiClient } from '../../media/MediaApiClient';
 import type { ProductionMediaStore } from '../ProductionMediaStore';
 import type { LocalGenerationResult, LocalGenerator, LocalStepKey } from './LocalGenerator';
 import { localGenerators, pickLocalGenerator } from './registry';
+import type { SceneAuthoring } from './sceneAuthoring';
 import { hasSceneMark, type SceneOrigin } from './sceneMark';
 
 /**
@@ -17,6 +19,10 @@ export interface LocalProductionContext {
   modes: DirectStepModes;
   /** The Kokoro voice chosen for this production's local voiceover; absent uses the generator's default. */
   voice?: string;
+  /** Set when clips are made here and a project folder is linked: the director may write the shots' scenes. */
+  scenes?: SceneAuthoring;
+  /** Why `scenes` is absent, for the result of a shot drawn from a template. */
+  scenesOff?: string;
   pick(step: LocalStepKey): Promise<LocalGenerator | null>;
   makeWorkDir(): Promise<string>;
   removeWorkDir(dir: string): Promise<void>;
@@ -27,6 +33,8 @@ export interface LocalProductionContext {
    * clip rendered from the shot's words because its chosen image was not downloadable; a later run replaces it.
    */
   keep(result: LocalGenerationResult, options?: { standIn?: boolean }): Promise<string>;
+  /** Records which kept file shows a kept clip in each aspect ratio. */
+  keepVariants(fileId: string, variants: ClipVariants): Promise<void>;
   /** The path of a kept local file of this production, or null when it is not on this computer. */
   locate(fileId: string): Promise<string | null>;
   /** True for a clip kept as a stand-in. */
@@ -76,7 +84,8 @@ export function localProductionContext(
   modes: DirectStepModes,
   generators: readonly LocalGenerator[] = localGenerators,
   voice?: string,
-  kept?: { store: Pick<ProductionMediaStore, 'keep' | 'locate' | 'isStandIn'>; productionId: string }
+  kept?: { store: Pick<ProductionMediaStore, 'keep' | 'writeVariants' | 'locate' | 'isStandIn'>; productionId: string },
+  authoring: { scenes?: SceneAuthoring; scenesOff?: string } = {}
 ): LocalProductionContext {
   const media = new MediaApiClient(api);
   const locate = async (fileId: string): Promise<string | null> =>
@@ -86,12 +95,16 @@ export function localProductionContext(
       if (!kept) throw new Error('local media cannot be kept on this computer.');
       return kept.store.keep(kept.productionId, result.path, result.mimeType, options);
     },
+    async keepVariants(fileId, variants) {
+      await kept?.store.writeVariants(kept.productionId, fileId, variants);
+    },
     locate,
     async isStandIn(fileId) {
       return kept ? kept.store.isStandIn(kept.productionId, fileId) : false;
     },
     modes,
     ...(voice ? { voice } : {}),
+    ...authoring,
     pick: step => pickLocalGenerator(step, generators),
     makeWorkDir: () => mkdtemp(join(tmpdir(), 'b4m-direct-')),
     removeWorkDir: dir => rm(dir, { recursive: true, force: true }),

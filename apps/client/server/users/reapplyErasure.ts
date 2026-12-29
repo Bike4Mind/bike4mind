@@ -6,6 +6,7 @@ import {
   realtimeConnectionRepository,
   userRepository,
   withTransaction,
+  activityCounterFence,
   deleteFeedbackAiForUser,
   deleteOrgAlertsForUser,
   eraseOrganizationRetentionForUser,
@@ -83,6 +84,7 @@ export async function reapplyErasure(
     await erasureRegistry.erase(subject, assertLease);
     await withTransaction(async session => {
       await Organization.deleteMany({ userId, personal: true }, { hardDelete: true });
+      await activityCounterFence.retire(userId, session);
       await deleteFeedbackAiForUser(userId, { session });
       await deleteOrgAlertsForUser(userId, { session });
       await eraseOrganizationRetentionForUser(userId, { session });
@@ -92,6 +94,7 @@ export async function reapplyErasure(
     });
   } else {
     await withTransaction(async session => {
+      await activityCounterFence.retire(userId, session);
       await deleteFeedbackAiForUser(userId, { session });
       await deleteOrgAlertsForUser(userId, { session });
       await eraseOrganizationRetentionForUser(userId, { session });

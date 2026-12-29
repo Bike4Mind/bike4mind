@@ -420,6 +420,7 @@ const ImageContainer: FC<ImageContainerProps> = ({
               variant="outlined"
               color="neutral"
               sx={{ borderRadius: '50%' }}
+              aria-label={studioEditS3Key ? 'Edit in Studio' : 'Edit Image'}
               data-testid="image-edit-btn"
             >
               {editing || openingInStudio ? <CircularProgress size="sm" /> : <EditIcon fontSize="small" />}

@@ -29,6 +29,7 @@ import {
 } from './sessionScripts';
 import { gitOwnProgram, gitWritesArePlain } from './gitSessionProgram';
 import { commandEnv, launchCommand, spawnFailure, spawnsDetached } from './commandLaunch';
+import { resolveLoginShellVariables } from './userPath';
 import { commandExit, signalCommandTree } from './commandTree';
 import {
   guardSpellingsForDecision,
@@ -46,9 +47,13 @@ import {
   isRealFolder,
   isCreatableWorkingState,
   fitsSandboxedConfigFolder,
+  isProjectLoadedPath,
   isProjectSettingsPath,
+  namesLoadedPlace,
   placeForm,
+  projectRootFileNames,
   protectedPlaceAt,
+  realWrites,
   splitRoots,
   treeReachesProtected,
   type ProtectedRoot,
@@ -105,6 +110,7 @@ import { installDecision, installLaunch, installsKeptOutside, installsRunInside 
 import { watchDenials, type DenialWatch } from './sandboxDenials';
 import { denialWait, sandboxRunResult, type RunIdentity } from './sandboxRunNote';
 import { wasDeniedRecently } from './sandboxDenialRecord';
+import { mustAskAgain, preflightPull, readPullCall, rememberMustAsk } from './pullPreflight';
 import type { SandboxRunReport } from './sandboxRunNote';
 import {
   networkHosts as networkHostsOf,
@@ -545,12 +551,181 @@ function reachesProtected(
         inConfigFolder(path) ||
         protectionFor([path], 'write', spellings) !== undefined
     ) ||
+    writesLoadedPlace(scan) ||
     replaced.some(
-      path => isClaudeFolderPath(path) || configs.some(config => isConfigFolder(config, placeForm(path)))
+      path =>
+        (isClaudeFolderPath(path) && !(onlyInertCommands(scan) && !/[\\/]\.claude[\\/]*$/i.test(path))) ||
+        configs.some(config => isConfigFolder(config, placeForm(path)))
     ) ||
     foldersReach(scan, guarded, configFolders) ||
     shellReachesProtected({ script: command, ...scan, paths: named, followed: !scanUnfollowed(scan) }, permissionRoots)
   );
+}
+
+const PROGRAM_PREFIX = String.raw`^(?:\w+=\S*\s+)*(?:(?:command|builtin)\s+)?(?:\S*\/)?`;
+/** `cp` has no option that changes its sources, so a place it names as a source is only read. */
+const COPY_PROGRAM = new RegExp(`${PROGRAM_PREFIX}cp(?:\\s|$)`);
+/** Programs that only read what they name; where they write, a redirect, `scan.writes` lists the destination. */
+const READ_PROGRAM = new RegExp(`${PROGRAM_PREFIX}(?:cat|head|tail|wc|grep|rg|jq|diff|ls|stat|file)(?:\\s|$)`);
+const GIT_PROGRAM = new RegExp(`${PROGRAM_PREFIX}git\\s+(?:-C\\s+\\S+\\s+)?([a-z-]+)`);
+/** git subcommands that change no work-tree file. */
+const GIT_INERT = new Set(['add', 'commit', 'status', 'push', 'fetch']);
+
+/** The options of `cp` that leave its sources as they are and make no link to them (`-l`, `-s` do). */
+const PLAIN_COPY_LETTERS = 'rRapfnvi';
+const PLAIN_COPY_LONG = new Set(['recursive', 'archive', 'force', 'no-clobber', 'verbose', 'interactive']);
+
+/** Whether every option of a `cp` command is a plain one, read after unquoting; any other option makes it active. */
+function copiesPlainly(words: string): boolean {
+  const args = words
+    .split(/\s+/)
+    .map(word => word.replace(/["'\\]/g, ''))
+    .slice(1);
+  for (const arg of args.slice(args.findIndex(word => /^cp$|\/cp$/.test(word)) + 1)) {
+    if (arg === '--') return true;
+    if (arg.startsWith('--')) {
+      if (!PLAIN_COPY_LONG.has(arg.slice(2))) return false;
+    } else if (/^-./.test(arg) && ![...arg.slice(1)].every(letter => PLAIN_COPY_LETTERS.includes(letter))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Whether a command, by its own words, cannot change a file it names. Anything not listed here can. */
+function cannotChangeNamedFiles(words: string): boolean {
+  if ((COPY_PROGRAM.test(words) && copiesPlainly(words)) || READ_PROGRAM.test(words)) return true;
+  const sub = GIT_PROGRAM.exec(words)?.[1];
+  if (sub === undefined) return false;
+  return GIT_INERT.has(sub);
+}
+
+/** Whether every command of the call that is not read-only is one that cannot change a file it names. */
+function onlyInertCommands(scan: ShellScan): boolean {
+  const acting = scan.commands.filter(entry => !entry.readOnly);
+  return acting.length > 0 && acting.every(entry => cannotChangeNamedFiles(entry.words));
+}
+
+/**
+ * Whether a command that is not read-only names a project place Claude loads or runs next time, or writes one. A
+ * place named in a call whose every acting command is inert (stage, commit, push, a copy, a read) does not count, so
+ * committing an edited skill or `.mcp.json` stays quiet; one other command and every named place counts.
+ */
+function writesLoadedPlace(scan: ShellScan): boolean {
+  if (realWrites(scan.writes).some(path => isProjectLoadedPath(path))) return true;
+  if (scan.writtenTrees.some(path => isProjectLoadedPath(path))) return true;
+  // A git form the scan does not list (`--outpu=`, `-o<file>`) is not known to only read, whatever the scan assumed;
+  // it can only be judged by what its words name.
+  if (scan.commands.some(entry => entry.gitUnlisted !== undefined && namesLoadedPlace(entry.words))) return true;
+  // A call is never quieter than the parts of it that are not a read, an inert git form or a script run: those are
+  // set aside (`remainderOf`) and the rest is judged as a call of its own.
+  const rest = remainders.get(scan.commands);
+  if (rest === 'none') return false;
+  const judged = rest ?? scan;
+  if (judged.readOnly || onlyInertCommands(judged)) return false;
+  // A glob is reduced to its folder by the scan, so the words of the commands that may change files are read for it.
+  const globbed = judged.commands
+    .filter(entry => !entry.readOnly && !cannotChangeNamedFiles(entry.words))
+    .some(entry => unquotedWords(entry.words).some(globMayNameLoadedFile));
+  return globbed || [...(judged.writtenPlaces ?? []), ...(judged.paths ?? [])].some(path => isProjectLoadedPath(path));
+}
+
+/** The scan of what is left of a call once its parts that cannot change a place are set aside, or `none` for no part left. */
+const remainders = new WeakMap<ShellScan['commands'], ShellScan | 'none'>();
+
+/** Characters that make a call more than a plain chain of commands, which is all `remainderOf` can take apart. */
+const NOT_A_PLAIN_CHAIN = /[|<>`$(){}\n\\"'*?[\]~!#&]|&&|\|\|/;
+
+/**
+ * The call without its parts that cannot change a place: a read, an inert git form, a script run. Only a plain chain
+ * joined by `&&` or `;` is taken apart; any other call is judged whole. Null when nothing is set aside or the rest
+ * cannot be scanned.
+ */
+async function remainderOf(
+  command: string,
+  startDirectory: string,
+  roots: readonly string[]
+): Promise<ShellScan | 'none' | null> {
+  const joined = command.replace(/&&/g, ';');
+  if (NOT_A_PLAIN_CHAIN.test(joined)) return null;
+  const parts = joined
+    .split(';')
+    .map(part => part.trim())
+    .filter(part => part !== '');
+  const kept = parts.filter(part => !(cannotChangeNamedFiles(part) || onlyRunsScript(part)));
+  if (kept.length === parts.length) return null;
+  if (kept.length === 0) return 'none';
+  return scanShell(kept.join(' && '), startDirectory, roots).catch(() => null);
+}
+
+const SCRIPT_RUNNER = new RegExp(`${PROGRAM_PREFIX}(?:node|bash|sh|python3?)\\s+(\\S+)(.*)$`);
+
+/**
+ * Whether a command only runs a script that is a loaded place: the place is the first word after the interpreter,
+ * with no option before it, and no later word names a place. What the script writes is the sandbox profile's to deny.
+ */
+function onlyRunsScript(words: string): boolean {
+  const match = SCRIPT_RUNNER.exec(words.replace(/["'\\]/g, ''));
+  if (match === null) return false;
+  const [, script = '', rest = ''] = match;
+  return !script.startsWith('-') && namesLoadedPlace(script) && !namesLoadedPlace(rest);
+}
+
+/** Syntax that nests a command or changes how quotes pair inside a word: `$(`, `$[`, `$'`, `$"`, `${` beyond a plain name, `<(`, `>(`, a backtick, a backslash-newline. */
+const CAN_NEST_OR_REQUOTE = /\$['"([]|\$\{(?!\w+\})|[<>]\(|`|\\\r?\n/;
+
+/**
+ * The words of a command as the shell splits them, with a glob character that is quoted or escaped made literal: a
+ * quoted `.*` (a sed script, a grep pattern) is text, not a wildcard, and a run of spaces inside quotes is not a
+ * word break. A command that can nest a command or change quoting inside a word is split on whitespace only (the old
+ * reading), because the shell closes quotes differently there; that asks more, never less. A plain `$NAME` or
+ * `${NAME}` is not one: a variable's value is never re-read for quotes.
+ */
+function unquotedWords(command: string): string[] {
+  const whitespaceSplit = (): string[] => command.split(/\s+/).filter(word => word !== '');
+  if (CAN_NEST_OR_REQUOTE.test(command)) return whitespaceSplit();
+  const words: string[] = [];
+  let word = '';
+  let quote: '"' | "'" | null = null;
+  const flush = (): void => {
+    if (word !== '') words.push(word);
+    word = '';
+  };
+  for (let at = 0; at < command.length; at++) {
+    const char = command[at] as string;
+    if (quote === null && /\s/.test(char)) {
+      flush();
+    } else if (quote === null && (char === '"' || char === "'")) {
+      quote = char;
+    } else if (char === quote) {
+      quote = null;
+    } else if (char === '\\' && quote !== "'" && at + 1 < command.length) {
+      at++;
+      word += /[*?[]/.test(command[at] as string) ? 'Q' : (command[at] as string);
+    } else {
+      word += quote !== null && /[*?[]/.test(char) ? 'Q' : char;
+    }
+  }
+  // A quote that never closes is read differently by the shell; ask on the plain split rather than guess.
+  if (quote !== null) return whitespaceSplit();
+  flush();
+  return words;
+}
+
+/** Whether a glob's last segment (`.mcp.jso?`, `.mcp.j*`) can match the name of a loaded project file. */
+function globMayNameLoadedFile(path: string): boolean {
+  const pattern = basename(path);
+  // A wildcard never matches a leading dot, so only a pattern that starts with one can name a dot file.
+  if (!pattern.startsWith('.') || !/[*?[]/.test(pattern)) return false;
+  const source = pattern
+    .replace(/[.+^${}()|\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  try {
+    return projectRootFileNames().some(name => new RegExp(`^${source}$`, 'i').test(name));
+  } catch {
+    return true;
+  }
 }
 
 /** Whether the scan could not read some part of the command, so what it names is not all it can reach. */
@@ -798,6 +973,10 @@ export async function shellApproval(
   const scanned = await scanShell(command, startDirectory, context.roots).catch(() => null);
   // A read-only command whose only outside paths are places linked from the shared folders is inside them.
   const scan = await withLinkedRoots(scanned, command, startDirectory, context);
+  if (scan) {
+    const rest = await remainderOf(command, startDirectory, context.roots);
+    if (rest !== null) remainders.set(scan.commands, rest);
+  }
   const offered = sandboxOffered(context, startDirectory);
   const guardable = guardOffered(startDirectory);
   const planKey = { sessionId: context.sessionId, callId: context.callId, tool, cwd, command };
@@ -932,29 +1111,31 @@ export async function shellApproval(
   const protectedPaths = context.protectedPaths ?? [];
   const spellings = guardSpellingsForDecision();
   const seatbeltProfile = sandboxPlanFor(planned) === 'full' && process.platform === 'darwin';
-  const touchesProtected = reachesProtected(
-    command,
-    scan,
-    protectedPaths,
-    context.uncoverablePaths ?? [],
-    spellings,
-    seatbeltProfile
-  );
+  // The preflight of a pull stopped this exact call earlier in the turn: it asks now, like any write to a place.
+  const stoppedBefore = mustAskAgain(context.signal, typeof input.cwd === 'string' ? input.cwd : '', command);
+  const touchesProtected =
+    stoppedBefore ||
+    reachesProtected(command, scan, protectedPaths, context.uncoverablePaths ?? [], spellings, seatbeltProfile);
   const written = [...(scan.writtenPlaces ?? scan.paths ?? []), ...scan.writes, ...scan.writtenTrees];
   // Reading a protected location stops a mode only for a secret (`secret`); what a command may write there stops it.
   const writesProtected =
-    touchesProtected &&
-    (scan.writtenPlaces === undefined ||
-      reachesProtected(
-        command,
-        { ...scan, paths: scan.writtenPlaces },
-        protectedPaths,
-        context.uncoverablePaths ?? [],
-        spellings,
-        seatbeltProfile
-      ));
+    stoppedBefore ||
+    (touchesProtected &&
+      (scan.writtenPlaces === undefined ||
+        reachesProtected(
+          command,
+          { ...scan, paths: scan.writtenPlaces },
+          protectedPaths,
+          context.uncoverablePaths ?? [],
+          spellings,
+          seatbeltProfile
+        )));
   // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
-  const leavesForProtected = writesProtected && !scan.readOnly;
+  // An unlisted git form that names a loaded place is not known to only read it.
+  const unlistedLoadedWrite = scan.commands.some(
+    entry => entry.gitUnlisted !== undefined && namesLoadedPlace(entry.words)
+  );
+  const leavesForProtected = writesProtected && (!scan.readOnly || unlistedLoadedWrite || stoppedBefore);
   const sessionHooks = !!script && script.hooks.length > 0;
   // git running a hook or git setting this session set up.
   const sessionGitProgram =
@@ -1096,7 +1277,8 @@ export async function shellApproval(
   const unfollowed = unchecked || unfollowable || scanUnfollowed(scan);
   // A call that leaves the profile (approved on a protected-location card) is not confined, so its name still counts.
   const confined = contained && !(writesProtected && !scan.readOnly);
-  const uncheckedSettingsWrite = unfollowed && !scan.readOnly && !confined && namesSettingsPlace(command);
+  const uncheckedSettingsWrite =
+    unfollowed && !scan.readOnly && !confined && (namesSettingsPlace(command) || namesLoadedPlace(command));
   const runsSessionCode = !!script || scriptCheckFailed;
   const partsAsk = parts.some(ask => ask !== undefined && ask.mode !== 'ask');
   const skillRead =
@@ -1201,7 +1383,10 @@ export async function shellApproval(
           shellReason(
             'protected-location',
             'Reaches a location Desktop protects, such as its own data or permission and hook settings.',
-            { auto: writesProtected || secret, full: (writesProtected && !scan.readOnly) || secret }
+            {
+              auto: writesProtected || secret,
+              full: (writesProtected && (!scan.readOnly || unlistedLoadedWrite)) || secret,
+            }
           ),
         ]
       : []),
@@ -1744,6 +1929,26 @@ export const bashExecute: ToolDefinition = {
     const proxyRoute = takeProxyRoute(planKey);
     const nixDaemon = takeNixDaemonCall(planKey) && plan === 'full';
     try {
+      // CDPATH from either source of the command's environment (the login shell's and the app's own).
+      const cdpath = /\b(cd|pushd)\b/.test(command)
+        ? Boolean(process.env.CDPATH || (await resolveLoginShellVariables()).CDPATH)
+        : false;
+      const pull = plan === 'guard' || plan === 'full' ? readPullCall(command, cwd, cdpath) : null;
+      if (pull !== null) {
+        // The same route the call takes, so the check fetch reaches the network the way the call itself would.
+        const fetchOnce = async (fetchCommand: string): Promise<string> => {
+          if (proxyRoute && (plan === 'guard' || proxyRoute.sandboxOnly) && offered && context.sandboxNetwork) {
+            const proxied = await runProxied(fetchCommand, cwd, timeoutMs, context, context.sandboxNetwork, proxyRoute);
+            if (typeof proxied === 'string') return proxied;
+          }
+          return runPlanned(fetchCommand, cwd, timeoutMs, context, plan, false, false);
+        };
+        const verdict = await preflightPull(pull, fetchOnce);
+        if (!verdict.start) {
+          if (verdict.asksOnRetry) rememberMustAsk(context.signal, planKey.cwd, command);
+          return verdict.message;
+        }
+      }
       let ranTwice = false;
       if (proxyRoute && (plan === 'guard' || proxyRoute.sandboxOnly) && offered && context.sandboxNetwork) {
         const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork, proxyRoute);

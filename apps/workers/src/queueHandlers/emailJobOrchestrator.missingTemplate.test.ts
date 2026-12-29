@@ -34,6 +34,23 @@ beforeEach(() => {
 });
 
 describe('emailJobOrchestrator with a missing template', () => {
+  it('leaves the campaign untouched for a manual test', async () => {
+    h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'gone', status: EmailJobStatus.DRAFT });
+    h.findTemplate.mockResolvedValue(null);
+
+    await run('job-1', {
+      testMode: true,
+      testRecipients: ['test@example.com'],
+      testRun: {
+        id: '987f350e-9a9d-4fcc-9af6-d3731e87da15',
+        requestedAt: '2026-03-01T10:00:00.000Z',
+        jobUpdatedAt: '2026-03-01T09:59:00.000Z',
+      },
+    });
+
+    expect(h.failOrchestration).not.toHaveBeenCalled();
+  });
+
   it('records that the failed run was a test', async () => {
     h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'gone', status: EmailJobStatus.QUEUED });
     h.findTemplate.mockResolvedValue(null);
