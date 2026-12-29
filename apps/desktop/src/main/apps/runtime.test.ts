@@ -602,6 +602,13 @@ describe('InstalledAppRuntime.install', () => {
     return harness({ records: [], bundles: { 'app-one': bundle } });
   };
 
+  it('sends a chosen name and icon and lists them', async () => {
+    const h = await empty();
+    await h.runtime.install({ ...request, name: 'Tips', icon: '\u{1F680}' });
+    expect(h.server.installApp).toHaveBeenCalledWith(expect.objectContaining({ name: 'Tips', icon: '\u{1F680}' }));
+    expect(h.runtime.snapshot().apps).toEqual([expect.objectContaining({ icon: '\u{1F680}' })]);
+  });
+
   it('installs with no grants and lists the new app with what it was granted', async () => {
     const h = await empty();
     expect(await h.runtime.install(request)).toEqual({ status: 'installed', appId: 'app-one' });
