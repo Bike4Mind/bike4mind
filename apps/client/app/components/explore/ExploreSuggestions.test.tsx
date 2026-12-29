@@ -56,12 +56,15 @@ function Row() {
     </>
   );
 }
-function Panel({ artifactId = 'a', version }: { artifactId?: string; version?: number }) {
+function Panel({ artifactId = 'a', version }: { artifactId?: string | null; version?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
     <>
       <div ref={ref} tabIndex={-1} data-testid="content" />
-      <ArtifactSharePrompt artifactId={artifactId} version={version} title="Title a" returnFocusRef={ref} />
+      <ArtifactSharePrompt
+        artifact={artifactId === null ? null : { id: artifactId, version, title: `Title ${artifactId}` }}
+        returnFocusRef={ref}
+      />
     </>
   );
 }
@@ -159,6 +162,32 @@ describe('the row on Discover', () => {
     fireEvent.click(screen.getByTestId('review'));
     await waitFor(() => expect(button).toHaveFocus());
   });
+
+  it('keeps an open review while the row itself comes and goes', async () => {
+    const headingRef = { current: null };
+    const { rerender } = show(<ExploreSuggestions suggestions={[suggestion('a')]} pageHeadingRef={headingRef} />);
+    fireEvent.click(await screen.findByTestId('explore-suggestion-review-a'));
+    rerender(<ExploreSuggestions suggestions={[]} pageHeadingRef={headingRef} />);
+    expect(screen.queryByTestId('explore-suggestions')).toBeNull();
+    expect(screen.getByTestId('review')).toHaveTextContent('explore Title a');
+  });
+
+  it('keeps the suggestions on screen when loading them again fails', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CssVarsProvider theme={theme}>
+          <Row />
+        </CssVarsProvider>
+      </QueryClientProvider>
+    );
+    await screen.findByTestId('explore-suggestions');
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => undefined);
+    h.get.mockRejectedValue(new Error('down'));
+    await act(() => client.invalidateQueries());
+    expect(screen.getAllByTestId('explore-suggestion')).toHaveLength(2);
+    expect(h.error).not.toHaveBeenCalled();
+  });
 });
 
 describe('the empty panel', () => {
@@ -177,6 +206,16 @@ describe('the prompt under an artifact', () => {
     fireEvent.click(await screen.findByTestId('artifact-share-prompt-review-btn'));
     expect(screen.getByTestId('review')).toHaveTextContent('artifact Title a');
     expect(logged()).toEqual([{ type: 'Explore Suggestion Shown', metadata: { surface: 'artifact' } }]);
+  });
+
+  it.each([
+    ['another artifact is opened', 'b'],
+    ['nothing that can be shared is open', null],
+  ])('keeps an open review when %s, for the artifact it was opened on', async (_name, next) => {
+    const { rerender } = show(<Panel version={3} />);
+    fireEvent.click(await screen.findByTestId('artifact-share-prompt-review-btn'));
+    rerender(<Panel artifactId={next} version={3} />);
+    expect(screen.getByTestId('review')).toHaveTextContent('artifact Title a');
   });
 
   it.each([

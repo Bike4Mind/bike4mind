@@ -27,16 +27,18 @@ const DAY_MS = 86_400_000;
 const MIN_VERSIONS = 3;
 const WORKED_ON_WITHIN_DAYS = 90;
 const UNCHANGED_FOR_DAYS = 1;
-/** How many of the most saved artifacts are looked at closely for the few that are suggested. */
-const CANDIDATE_LIMIT = 30;
+/** The most saved artifacts are looked at closely in batches of this size, until enough can be suggested. */
+const CANDIDATE_BATCH = 30;
+/** Bounds the work for an account whose artifacts are nearly all shared or published already. */
+const MAX_CANDIDATE_BATCHES = 10;
 /** How many other React artifacts of the same chat are looked through for the files an app imports. */
 const SIBLING_LIMIT = 50;
 
-type Candidate = Pick<IArtifactDocument, 'id' | 'title' | 'sessionId'> & {
+type Candidate = Pick<IArtifactDocument, 'id' | 'title' | 'sessionId' | 'identifier'> & {
   type: ExploreSuggestion['type'];
   updatedAt: Date;
 };
-const CANDIDATE_FIELDS = 'id type title sessionId updatedAt';
+const CANDIDATE_FIELDS = 'id type title sessionId identifier updatedAt';
 
 /** The caller's own private, personal, unshared and unpublished HTML and React artifacts. */
 function ownPrivateArtifactFilter(userId: string): Record<string, unknown> {
@@ -91,20 +93,48 @@ async function sharedSessionIds(userId: string, sessionIds: readonly string[]): 
   ]);
 }
 
-/** Drops what other people can already reach through its chat, and anything that ever had a page. */
+const fileKey = (sessionId: string, identifier: string) => JSON.stringify([sessionId.toLowerCase(), identifier]);
+
+/** The files that went out inside one of the caller's published React apps, by chat and identifier. */
+async function publishedFileKeys(userId: string, artifacts: readonly Candidate[]): Promise<Set<string>> {
+  const identifiers = artifacts.flatMap(({ type, identifier }) => (type === 'react' && identifier ? [identifier] : []));
+  if (identifiers.length === 0) return new Set();
+  const pages = await PublishedArtifact.find({ ownerId: userId, 'source.reactSiblings': { $in: identifiers } })
+    .setOptions({ includeDeleted: true })
+    .select('source')
+    .lean<Array<{ source: { artifactId?: string; reactSiblings?: string[] } }>>();
+  const appIds = pages.flatMap(({ source }) => source.artifactId ?? []);
+  const apps = await Artifact.find({ userId, id: { $in: appIds } })
+    .setOptions({ includeDeleted: true })
+    .select('id sessionId')
+    .lean<Array<Pick<IArtifactDocument, 'id' | 'sessionId'>>>();
+  const chatOf = new Map(apps.map(({ id, sessionId }) => [id, sessionId]));
+  return new Set(
+    pages.flatMap(({ source }) => {
+      const sessionId = chatOf.get(source.artifactId ?? '');
+      return sessionId ? (source.reactSiblings ?? []).map(identifier => fileKey(sessionId, identifier)) : [];
+    })
+  );
+}
+
+/** Drops what other people can already reach through its chat, and anything that was ever published. */
 async function keepNeverShared(userId: string, artifacts: readonly Candidate[]): Promise<Candidate[]> {
   if (artifacts.length === 0) return [];
-  const [shared, published] = await Promise.all([
+  const [shared, published, publishedFiles] = await Promise.all([
     sharedSessionIds(
       userId,
       artifacts.flatMap(({ sessionId }) => (sessionId ? [sessionId] : []))
     ),
     // Unpublished pages stay as deleted rows, so this also finds those.
     PublishedArtifact.distinct('source.artifactId', { 'source.artifactId': { $in: artifacts.map(({ id }) => id) } }),
+    publishedFileKeys(userId, artifacts),
   ]);
   const everPublished = new Set(published.map(String));
   return artifacts.filter(
-    ({ id, sessionId }) => !everPublished.has(id) && !(sessionId && shared.has(sessionId.toLowerCase()))
+    ({ id, sessionId, identifier }) =>
+      !everPublished.has(id) &&
+      !(sessionId && shared.has(sessionId.toLowerCase())) &&
+      !(sessionId && identifier && publishedFiles.has(fileKey(sessionId, identifier)))
   );
 }
 
@@ -147,18 +177,25 @@ export async function listExploreSuggestions(
         id: { $nin: dismissed },
         updatedAt: { $gte: daysAgo(WORKED_ON_WITHIN_DAYS), $lte: daysAgo(UNCHANGED_FOR_DAYS) },
       };
-  const found = await Artifact.find({ ...ownPrivateArtifactFilter(userId), ...which })
-    .sort({ version: -1, updatedAt: -1 })
-    .limit(CANDIDATE_LIMIT)
-    .select(CANDIDATE_FIELDS)
-    .lean<Candidate[]>();
-  const candidates = await keepNeverShared(userId, found);
-  if (candidates.length === 0) return [];
-  const edits = await countEdits(candidates.map(({ id }) => id));
+  const suggested: Array<Candidate & { editCount: number }> = [];
+  for (let batch = 0; batch < MAX_CANDIDATE_BATCHES && suggested.length < EXPLORE_SUGGESTIONS_MAX; batch++) {
+    const found = await Artifact.find({ ...ownPrivateArtifactFilter(userId), ...which })
+      .sort({ version: -1, updatedAt: -1, _id: -1 })
+      .skip(batch * CANDIDATE_BATCH)
+      .limit(CANDIDATE_BATCH)
+      .select(CANDIDATE_FIELDS)
+      .lean<Candidate[]>();
+    const candidates = await keepNeverShared(userId, found);
+    const edits = await countEdits(candidates.map(({ id }) => id));
+    suggested.push(
+      ...candidates
+        .map(candidate => ({ ...candidate, editCount: edits.get(candidate.id) ?? 0 }))
+        .filter(({ editCount }) => editCount + 1 >= MIN_VERSIONS)
+    );
+    if (found.length < CANDIDATE_BATCH) break;
+  }
 
-  return candidates
-    .map(candidate => ({ ...candidate, editCount: edits.get(candidate.id) ?? 0 }))
-    .filter(({ editCount }) => editCount + 1 >= MIN_VERSIONS)
+  return suggested
     .sort((a, b) => b.editCount - a.editCount || b.updatedAt.getTime() - a.updatedAt.getTime())
     .slice(0, EXPLORE_SUGGESTIONS_MAX)
     .map(({ id, type, title, editCount }) => ({ artifactId: id, type, title, editCount }));

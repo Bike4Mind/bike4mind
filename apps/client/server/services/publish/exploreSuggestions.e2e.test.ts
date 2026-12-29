@@ -157,6 +157,29 @@ describe('listExploreSuggestions (real database)', () => {
   });
 });
 
+it('looks past the most saved artifacts when those cannot be suggested', async () => {
+  for (let index = 0; index < 31; index++) {
+    await makeArtifact(`out-${index}`, { version: 50 });
+    await makePage(`out-${index}`);
+  }
+  await makeArtifact('eligible');
+  expect(await suggestedIds()).toEqual(['eligible']);
+});
+
+it.each([
+  ['live', null],
+  ['taken down', new Date()],
+])('leaves out a file that went out inside a published app (%s)', async (_name, deletedAt) => {
+  const sessionId = await makeSession();
+  const file = { type: 'react', identifier: 'chart' };
+  await makeArtifact('app', { type: 'react', identifier: 'app', sessionId });
+  await makePage('app', { deletedAt, source: { kind: 'bundle', artifactId: 'app', reactSiblings: ['chart'] } });
+  await makeArtifact('chart', { ...file, sessionId });
+  await makeArtifact('same-name-elsewhere', { ...file, sessionId: await makeSession() });
+  expect(await suggestedIds()).toEqual(['same-name-elsewhere']);
+  await expect(readExploreSuggestion(OWNER, 'chart')).rejects.toEqual(notFound);
+});
+
 describe('dismissals (real database)', () => {
   const dismiss = (id: string) => answerExploreSuggestion(OWNER, id, 'dismiss');
   const undo = (id: string) => answerExploreSuggestion(OWNER, id, 'undo');
@@ -200,6 +223,14 @@ describe('dismissals (real database)', () => {
     expect(answers().at(-1)).toEqual({ answer: 'undone' });
     expect(answers()).toHaveLength(4);
     // Two in a row are still on record, so the next one pauses again.
+    await dismiss('d');
+    expect(await suggestedIds()).toEqual([]);
+  });
+
+  it.each(['a', 'b', 'c'])('end the pause when any of the three is undone: %s', async undone => {
+    for (const id of ['a', 'b', 'c']) await dismiss(id);
+    await undo(undone);
+    expect((await suggestedIds()).sort()).toEqual([undone, 'd'].sort());
     await dismiss('d');
     expect(await suggestedIds()).toEqual([]);
   });

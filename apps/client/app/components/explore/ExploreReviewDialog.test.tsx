@@ -168,8 +168,21 @@ describe('the review', () => {
   it('hands the version on screen to the full publish dialog', async () => {
     open();
     await screen.findByTestId('preview-content');
+    await waitFor(() => expect(screen.getByTestId('explore-review-more-options-btn')).toBeEnabled());
     fireEvent.click(screen.getByTestId('explore-review-more-options-btn'));
     expect(onMoreOptions).toHaveBeenCalledWith(REVIEW);
+  });
+
+  it.each([
+    ['is still loading', { fail: false, silent: true }],
+    ['failed', { fail: true, silent: false }],
+  ])('does not open the full publish dialog while the preview %s', async (_name, preview) => {
+    h.preview = preview;
+    open();
+    await screen.findByTestId('explore-review-more-options-btn');
+    await waitFor(() => expect(h.get).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(screen.getByTestId('explore-review-more-options-btn')).toBeDisabled();
   });
 });
 
@@ -284,6 +297,43 @@ describe('when publishing fails', () => {
     h.publish.mockRejectedValueOnce(httpError(429, 'You have reached your publish limit.'));
     await openAndPublish();
     expect(await notice()).toHaveTextContent("It's still private. You have reached your publish limit.");
+  });
+
+  it('gives the reason a page cannot have this content', async () => {
+    const refused = httpError(422, 'Validation failed');
+    Object.assign(refused.response.data, { violations: [{ message: 'Remote scripts are not allowed.' }] });
+    h.publish.mockRejectedValueOnce(refused);
+    await openAndPublish();
+    expect(await notice()).toHaveTextContent("It's still private. Remote scripts are not allowed.");
+  });
+
+  it.each([
+    ['no answer came', Object.assign(new Error('Network Error'), { isAxiosError: true })],
+    ['the gateway gave up waiting', httpError(504)],
+  ])('does not claim it is private when %s, and lists the page if it appears', async (_name, error) => {
+    h.publish.mockRejectedValueOnce(error);
+    await openAndPublish();
+    expect(await notice()).toHaveTextContent("Couldn't tell whether this was published.");
+    expect(screen.getByTestId('explore-review-more-options-btn')).toBeDisabled();
+
+    current = httpError(404);
+    h.findPublished.mockResolvedValue({ publicId: 'p9', tier: 'user', scopeId: 'u1', slug: 's' });
+    fireEvent.click(publishButton());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(h.publish).toHaveBeenCalledOnce();
+    expect(listingCalls()[0][1]).toEqual({ publicIds: ['p9'], audience: 'members' });
+  });
+
+  it('still cannot tell on the next try while nothing can be found', async () => {
+    h.publish.mockRejectedValueOnce(httpError(504));
+    await openAndPublish();
+    await notice();
+    current = httpError(500);
+    fireEvent.click(publishButton());
+    await waitFor(() => expect(h.findPublished).toHaveBeenCalled());
+    await waitFor(() => expect(publishButton()).toBeEnabled());
+    expect(await notice()).toHaveTextContent("Couldn't tell whether this was published.");
+    expect(h.publish).toHaveBeenCalledOnce();
   });
 
   it('does not claim it is private when that cannot be told', async () => {

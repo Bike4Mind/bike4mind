@@ -1971,7 +1971,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
         ref={contentRef}
         tabIndex={-1}
         className="knowledge-viewer-content"
-        sx={{ flexGrow: 1, overflow: 'auto', p: 2, height: '100%', outline: 'none' }}
+        sx={{ flexGrow: 1, overflow: 'auto', p: 2, height: '100%' }}
       >
         <Tabs value={selectedTabIndex} sx={{ height: '100%' }}>
           {knowledgeItems.map((item, index) => (
@@ -2013,14 +2013,14 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
         </Tabs>
       </Box>
 
-      {!exportActionsDisabled && (currentItem?.type === 'html' || currentItem?.type === 'react') && (
-        <ArtifactSharePrompt
-          artifactId={currentItem.id}
-          version={currentItem.content.version}
-          title={currentItem.content.title}
-          returnFocusRef={contentRef}
-        />
-      )}
+      <ArtifactSharePrompt
+        artifact={
+          !exportActionsDisabled && (currentItem?.type === 'html' || currentItem?.type === 'react')
+            ? { id: currentItem.id, version: currentItem.content.version, title: currentItem.content.title }
+            : null
+        }
+        returnFocusRef={contentRef}
+      />
 
       {/* Edit File Dialog */}
       {knowledgeItems[selectedTabIndex]?.type === 'file' && (

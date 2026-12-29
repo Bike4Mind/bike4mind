@@ -1,6 +1,6 @@
 import React, { useId, useMemo } from 'react';
 import { Box, Button, Skeleton, Typography } from '@mui/joy';
-import type { ExploreItem } from '@bike4mind/common';
+import type { ExploreItem, ExploreSuggestion } from '@bike4mind/common';
 import type { Account } from '@client/app/components/Credits/selectedAccountStore';
 import {
   EXPLORE_SHELF_SIZE,
@@ -26,6 +26,8 @@ import type { ExploreSearch } from './exploreSearch';
 import { ExploreSignInRedirect, useExploreVisitor } from './exploreVisitor';
 import { useQuickLook } from './useQuickLook';
 import type { TrackPageOpened } from './useExploreTracking';
+
+const NO_SUGGESTIONS: ExploreSuggestion[] = [];
 
 const POPULAR_SHOWN = 8;
 const POPULAR_SHOWN_ON_PHONE = 4;
@@ -167,8 +169,10 @@ export function ExploreDiscover({
         />
       )}
       {nothingListed && <ExploreEmpty addable={addable} hasSuggestions={suggestions.length > 0} />}
-      {/* Not before the stage above has its size, so the row does not jump. */}
-      {!visitor && !stage.isPending && <ExploreSuggestions suggestions={suggestions} pageHeadingRef={headingRef} />}
+      {/* Not before the stage above has its size, so the row does not jump. Stays mounted: a review can be open. */}
+      {!visitor && (
+        <ExploreSuggestions suggestions={stage.isPending ? NO_SUGGESTIONS : suggestions} pageHeadingRef={headingRef} />
+      )}
       {(stageFailed || popularFailed) && (
         <ExploreError onRetry={retry} retrying={stage.isRefetching || popular.isRefetching} />
       )}

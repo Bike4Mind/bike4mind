@@ -137,6 +137,8 @@ export function ExploreReviewDialog({
   const [gone, setGone] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [page, setPage] = useState<PublishedPage | null>(null);
+  // An earlier try ended without saying whether it made a page.
+  const [mayBeOut, setMayBeOut] = useState(false);
 
   const review = shown?.review;
   const looksIncomplete = useMemo(() => !!review && !!detectElidedSafe(review.content, review.type), [review]);
@@ -191,6 +193,7 @@ export function ExploreReviewDialog({
         setNotice({ text: NOTICES.gone, offerArtifact: true });
         return;
       case 'failed':
+        setMayBeOut(!outcome.stillPrivate);
         setNotice(failedNotice(outcome));
     }
   };
@@ -203,7 +206,7 @@ export function ExploreReviewDialog({
       await finish(
         page
           ? await listPublished(page, review.audience, addToExplore)
-          : await publishReviewed(review, String(userId), addToExplore)
+          : await publishReviewed(review, String(userId), addToExplore, mayBeOut)
       );
     } finally {
       setBusy(false);
@@ -374,21 +377,21 @@ export function ExploreReviewDialog({
           }}
         >
           {!page && (
-            <Link
-              component="button"
-              type="button"
-              disabled={!review || busy || gone}
+            <Button
+              variant="plain"
+              size="sm"
+              // Also publishes what is on screen, so it needs the same look at it first.
+              disabled={!review || busy || gone || mayBeOut || preview !== 'ready'}
               onClick={() => review && onMoreOptions(review)}
               data-testid="explore-review-more-options-btn"
               sx={{
-                fontSize: 'sm',
-                fontWeight: 'lg',
                 flex: { xs: '1 1 100%', sm: 'none' },
-                justifyContent: 'center',
+                px: 0,
+                '&:hover, &:active': { bgcolor: 'transparent', textDecoration: 'underline' },
               }}
             >
               More publishing options
-            </Link>
+            </Button>
           )}
           <Button
             variant="plain"

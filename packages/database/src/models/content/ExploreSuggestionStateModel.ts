@@ -12,8 +12,8 @@ export interface IExploreSuggestionState {
   dismissedArtifactIds: string[];
   dismissedInARow: number;
   pausedUntil?: Date | null;
-  /** The dismissal that started the pause, so undoing it ends the pause. */
-  pausedByArtifactId?: string | null;
+  /** The dismissals in a row that started the pause, so undoing any of them ends it. */
+  pausedByArtifactIds?: string[];
 }
 
 const ExploreSuggestionStateSchema = new Schema<IExploreSuggestionState>(
@@ -22,7 +22,7 @@ const ExploreSuggestionStateSchema = new Schema<IExploreSuggestionState>(
     dismissedArtifactIds: { type: [String], default: [] },
     dismissedInARow: { type: Number, default: 0, min: 0 },
     pausedUntil: { type: Date },
-    pausedByArtifactId: { type: String },
+    pausedByArtifactIds: { type: [String], default: [] },
   },
   { versionKey: false, collection: 'explore_suggestion_states' }
 );
@@ -44,6 +44,8 @@ export const exploreSuggestionStateRepository = {
       { upsert: true, runValidators: true }
     );
     const pausedUntil = new Date(now.getTime() + EXPLORE_SUGGESTION_PAUSE_DAYS * 86_400_000);
+    // In the order they were dismissed.
+    const dismissed = { $ifNull: ['$dismissedArtifactIds', []] };
     const pauses = { $gte: ['$dismissedInARow', EXPLORE_SUGGESTION_PAUSE_AFTER - 1] };
     // update-validators-off: an aggregation pipeline update, which Mongoose cannot validate
     const { modifiedCount } = await ExploreSuggestionState.updateOne(
@@ -52,10 +54,21 @@ export const exploreSuggestionStateRepository = {
         {
           $set: {
             dismissedArtifactIds: {
-              $concatArrays: [{ $ifNull: ['$dismissedArtifactIds', []] }, [{ $literal: artifactId }]],
+              $concatArrays: [dismissed, [{ $literal: artifactId }]],
             },
             pausedUntil: { $cond: [pauses, pausedUntil, '$pausedUntil'] },
-            pausedByArtifactId: { $cond: [pauses, { $literal: artifactId }, '$pausedByArtifactId'] },
+            pausedByArtifactIds: {
+              $cond: [
+                pauses,
+                {
+                  $concatArrays: [
+                    { $slice: [dismissed, -(EXPLORE_SUGGESTION_PAUSE_AFTER - 1)] },
+                    [{ $literal: artifactId }],
+                  ],
+                },
+                { $ifNull: ['$pausedByArtifactIds', []] },
+              ],
+            },
             dismissedInARow: { $cond: [pauses, 0, { $add: ['$dismissedInARow', 1] }] },
           },
         },
@@ -65,16 +78,19 @@ export const exploreSuggestionStateRepository = {
     return modifiedCount > 0;
   },
 
-  /** Takes a dismissal back, with the pause it started. False when there was none. */
+  /** Takes a dismissal back, with the pause it was part of. False when there was none. */
   async undoDismiss(userId: string, artifactId: string): Promise<boolean> {
-    const startedPause = { $eq: ['$pausedByArtifactId', { $literal: artifactId }] };
+    const startedPause = { $in: [{ $literal: artifactId }, { $ifNull: ['$pausedByArtifactIds', []] }] };
     // update-validators-off: an aggregation pipeline update, which Mongoose cannot validate
     const { modifiedCount } = await ExploreSuggestionState.updateOne(
       { _id: userId, dismissedArtifactIds: artifactId },
       [
         {
           $set: {
-            dismissedArtifactIds: { $setDifference: ['$dismissedArtifactIds', [{ $literal: artifactId }]] },
+            dismissedArtifactIds: {
+              // Not $setDifference, which does not keep the order.
+              $filter: { input: '$dismissedArtifactIds', cond: { $ne: ['$$this', { $literal: artifactId }] } },
+            },
             dismissedInARow: {
               $cond: [
                 startedPause,
@@ -83,7 +99,7 @@ export const exploreSuggestionStateRepository = {
               ],
             },
             pausedUntil: { $cond: [startedPause, null, '$pausedUntil'] },
-            pausedByArtifactId: { $cond: [startedPause, null, '$pausedByArtifactId'] },
+            pausedByArtifactIds: { $cond: [startedPause, [], { $ifNull: ['$pausedByArtifactIds', []] }] },
           },
         },
       ],

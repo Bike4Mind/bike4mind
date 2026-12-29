@@ -17,25 +17,20 @@ type PromptProps = {
   artifactId: string;
   /** The saved version on screen. */
   version: number;
-  title: string;
+  onReview: () => void;
+  reviewButtonRef: React.RefObject<HTMLButtonElement | null>;
   /** Takes focus once the prompt has gone. */
   returnFocusRef: React.RefObject<HTMLElement | null>;
 };
 
-function SuggestedPrompt({ artifactId, version, title, returnFocusRef }: PromptProps) {
+function SuggestedPrompt({ artifactId, version, onReview, reviewButtonRef, returnFocusRef }: PromptProps) {
   const suggestion = useArtifactSuggestion(artifactId, version);
   const dismiss = useDismissSuggestion();
-  const [reviewing, setReviewing] = useState(false);
-  const reviewButtonRef = useRef<HTMLButtonElement>(null);
-  // A reply can be about to change the artifact. A review that is already open stays: it checks for that itself.
+  // A reply can be about to change the artifact.
   const isGenerating = useStreamingState(state => state.isAnyStreaming());
   const isShown = suggestion !== null && !isGenerating;
   useSuggestionShown('artifact', isShown);
 
-  const closeReview = () => {
-    setReviewing(false);
-    requestAnimationFrame(() => (reviewButtonRef.current ?? returnFocusRef.current)?.focus());
-  };
   return (
     <>
       {isShown && (
@@ -58,25 +53,56 @@ function SuggestedPrompt({ artifactId, version, title, returnFocusRef }: PromptP
               >
                 Not now
               </Button>
-              <Button
-                ref={reviewButtonRef}
-                onClick={() => setReviewing(true)}
-                data-testid="artifact-share-prompt-review-btn"
-              >
+              <Button ref={reviewButtonRef} onClick={onReview} data-testid="artifact-share-prompt-review-btn">
                 Review and publish
               </Button>
             </>
           }
         />
       )}
-      {reviewing && <ExploreReview artifactId={artifactId} title={title} surface="artifact" onClose={closeReview} />}
     </>
   );
 }
 
-/** At the foot of an open artifact: asks its owner whether to share it. Draws nothing unless it can be. */
-export function ArtifactSharePrompt({ version, ...props }: Omit<PromptProps, 'version'> & { version?: number }) {
+function PromptWhereExploreIsOn(props: PromptProps) {
   const { available } = useExploreEnabled();
-  if (!available || !version || version < MIN_VERSIONS) return null;
-  return <SuggestedPrompt key={props.artifactId} version={version} {...props} />;
+  return available ? <SuggestedPrompt {...props} /> : null;
+}
+
+type OpenArtifact = { id: string; version?: number; title: string };
+
+/**
+ * At the foot of an open artifact: asks its owner whether to share it. Draws nothing unless it can be. A review
+ * that is open stays while a reply changes or replaces what is open behind it: it checks for changes itself.
+ */
+export function ArtifactSharePrompt({
+  artifact,
+  returnFocusRef,
+}: {
+  artifact: OpenArtifact | null;
+  returnFocusRef: React.RefObject<HTMLElement | null>;
+}) {
+  const [reviewing, setReviewing] = useState<OpenArtifact | null>(null);
+  const reviewButtonRef = useRef<HTMLButtonElement>(null);
+  const closeReview = () => {
+    setReviewing(null);
+    requestAnimationFrame(() => (reviewButtonRef.current ?? returnFocusRef.current)?.focus());
+  };
+  return (
+    <>
+      {artifact?.version && artifact.version >= MIN_VERSIONS && (
+        <PromptWhereExploreIsOn
+          key={artifact.id}
+          artifactId={artifact.id}
+          version={artifact.version}
+          onReview={() => setReviewing(artifact)}
+          reviewButtonRef={reviewButtonRef}
+          returnFocusRef={returnFocusRef}
+        />
+      )}
+      {reviewing && (
+        <ExploreReview artifactId={reviewing.id} title={reviewing.title} surface="artifact" onClose={closeReview} />
+      )}
+    </>
+  );
 }

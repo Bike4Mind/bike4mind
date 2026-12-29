@@ -20,13 +20,23 @@ export type PublishOutcome =
 type AddToExplore = (input: ExploreAddPagesRequest) => Promise<number>;
 
 const REFUSAL_STATUSES = new Set([403, 429]);
+/** The gateway answered for a server that may still be at work. */
+const GATEWAY_STATUSES = new Set([502, 503, 504]);
 
-/** A refusal (a new account, a used-up publish allowance) says itself what to do. */
+type ErrorBody = { error?: unknown; violations?: Array<{ message?: unknown }> } | undefined;
+
+/** A refusal (a new account, a used-up publish allowance, content a page cannot have) says itself what to do. */
 export function refusalReason(error: unknown): string | null {
-  if (!isAxiosError<{ error?: unknown } | undefined>(error)) return null;
+  if (!isAxiosError<ErrorBody>(error)) return null;
+  const violation = error.response?.status === 422 ? error.response.data?.violations?.[0]?.message : undefined;
+  if (typeof violation === 'string') return violation;
   const reason = error.response?.data?.error;
   return REFUSAL_STATUSES.has(error.response?.status ?? 0) && typeof reason === 'string' ? reason : null;
 }
+
+/** Nobody said how the request ended, so a page can still appear after a check finds none. */
+const isUnanswered = (error: unknown) =>
+  isAxiosError(error) && (!error.response || GATEWAY_STATUSES.has(error.response.status));
 
 const isNotFound = (error: unknown) => isAxiosError(error) && error.response?.status === 404;
 
@@ -68,17 +78,25 @@ async function pageAfterFailure(artifactId: string): Promise<PublishedPage | 'pr
 /**
  * Publishes the version its owner looked over, then lists it in Explore. It reads the artifact again first, and
  * stops when the content or the audience is not what they confirmed. The page is made from `shown`, so a change
- * after that read is not published either.
+ * after that read is not published either. `mayBeOut` says an earlier try ended without an answer: a page it made
+ * is listed instead of making another.
  */
 export async function publishReviewed(
   shown: ExploreSuggestionReview,
   userId: string,
-  addToExplore: AddToExplore
+  addToExplore: AddToExplore,
+  mayBeOut = false
 ): Promise<PublishOutcome> {
   let current: ExploreSuggestionReview;
   try {
     current = await fetchSuggestionReview(shown.artifactId);
   } catch (error) {
+    if (mayBeOut) {
+      const earlier = await pageAfterFailure(shown.artifactId);
+      return typeof earlier === 'string'
+        ? { kind: 'failed', stillPrivate: false, reason: null }
+        : listPublished(earlier, shown.audience, addToExplore);
+    }
     return isNotFound(error) ? { kind: 'gone' } : { kind: 'failed', stillPrivate: true, reason: null };
   }
   if (!isSameArtifact(shown, current)) return { kind: 'changed', what: 'artifact', current };
@@ -98,7 +116,11 @@ export async function publishReviewed(
   } catch (error) {
     const after = await pageAfterFailure(shown.artifactId);
     if (typeof after === 'string') {
-      return { kind: 'failed', stillPrivate: after === 'private', reason: refusalReason(error) };
+      return {
+        kind: 'failed',
+        stillPrivate: after === 'private' && !isUnanswered(error),
+        reason: refusalReason(error),
+      };
     }
     page = after;
   }

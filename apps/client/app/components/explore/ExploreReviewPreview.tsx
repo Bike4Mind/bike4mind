@@ -8,6 +8,8 @@ const HtmlArtifactViewer = dynamic(() => import('@client/app/components/Knowledg
 
 /** How long the sandbox may take to answer before the preview counts as failed. */
 export const PREVIEW_TIMEOUT_MS = 20_000;
+/** An app that was handed over and reports neither a size nor an error by then draws nothing that has a height. */
+export const REACT_DRAW_GRACE_MS = 5_000;
 
 export function PreviewLoading() {
   return (
@@ -32,8 +34,18 @@ function ReactPreview({ review, onReady, onError }: SandboxProps) {
   const posted = iframeKey > 0 && !isLoading;
   useEffect(() => {
     if (error) onError();
-    else if (posted) onReady();
-  }, [error, posted, onError, onReady]);
+    if (error || !posted) return;
+    // Handed over is not drawn yet: its libraries load first. The sandbox reports a height once it has one.
+    const onMessage = (event: MessageEvent) => {
+      if (event.source === iframeRef.current?.contentWindow && event.data?.type === 'react-sandbox-height') onReady();
+    };
+    window.addEventListener('message', onMessage);
+    const timer = setTimeout(onReady, REACT_DRAW_GRACE_MS);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      clearTimeout(timer);
+    };
+  }, [error, posted, iframeRef, onError, onReady]);
   if (iframeKey === 0) return null;
   return (
     <iframe
@@ -66,7 +78,9 @@ function HtmlPreview({ review, onReady, onError }: SandboxProps) {
   useEffect(() => {
     if (!artifact) onError();
   }, [artifact, onError]);
-  return artifact ? <HtmlArtifactViewer artifact={artifact} chromeless onReady={onReady} onError={onError} /> : null;
+  return artifact ? (
+    <HtmlArtifactViewer artifact={artifact} chromeless asWritten onReady={onReady} onError={onError} />
+  ) : null;
 }
 
 /** The artifact running in the same sandbox its panel uses, from exactly the content that would be published. */

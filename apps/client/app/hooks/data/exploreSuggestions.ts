@@ -16,7 +16,7 @@ const NO_SUGGESTIONS: ExploreSuggestion[] = [];
 
 const suggestionUrl = (artifactId: string) => `/api/explore/suggestions/${encodeURIComponent(artifactId)}`;
 
-/** Suggestions are an extra: when they cannot load, their place stays empty and nobody is told. */
+/** Suggestions are an extra: when they cannot load nobody is told, and the ones on screen stay. */
 async function fetchSuggestions(artifactId: string | null, signal: AbortSignal): Promise<ExploreSuggestion[]> {
   try {
     const params = artifactId ? { artifactId } : undefined;
@@ -24,7 +24,7 @@ async function fetchSuggestions(artifactId: string | null, signal: AbortSignal):
     return data.suggestions ?? [];
   } catch (error) {
     if (!signal.aborted) console.warn('Could not load Explore suggestions', error);
-    return [];
+    throw error;
   }
 }
 
