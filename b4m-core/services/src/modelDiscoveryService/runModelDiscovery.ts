@@ -6,6 +6,7 @@ import {
   type ICatalogContributor,
   type IDiscoveryJoinCoverage,
   type IDiscoveryRunDetailTotals,
+  type DiscoveryRunHost,
   type IDiscoverySourceReport,
   type IModelDiscoveryRun,
   type IModelDiscoveryRunDocument,
@@ -31,6 +32,7 @@ import { PLATFORM_KEY_PROVIDERS } from './credentials';
 import { applyAbsence, planAbsence, type AbsencePlan } from './absence';
 import { findAbsenceRecoveries, sunsetsReported } from './absenceRecovery';
 import { modelListChanges } from './modelListImpact';
+import { newPriceFlags, priceFlagHistory, type PriceFlagHistory } from './newPriceFlags';
 import { planCatalogWrites, providerSightings, summarizeDiff, type CatalogWritePlan } from './catalogWrite';
 import {
   detectListingShrink,
@@ -293,7 +295,7 @@ async function executeRun(
       );
     }
   }
-  const history = await recentRunHistory(adapters, startedAt);
+  const history = await recentRunHistory(adapters, startedAt, options.host);
   const minInterval = options.minSourceIntervalMs ?? DEFAULT_MIN_SOURCE_INTERVAL_MS;
 
   const skippedSources: Array<{ name: string; reason: SourceSkipReason }> = [];
@@ -510,7 +512,12 @@ async function executeRun(
   const finishedAt = ctx.now();
   const plannedPrices = describePriceRows(merged.priceRows);
 
-  logPriceFlags(merged.priceFlags, logger);
+  const newFlags = newPriceFlags(
+    merged.priceFlags,
+    { status, skippedSources, sources: sourceReports },
+    history.priceFlags
+  );
+  logPriceFlags(merged.priceFlags, new Set(newFlags), logger);
   logLifecycle(merged, logger);
   const { frozenProfileIds } = passes[0].plan.absence;
   if (frozenProfileIds.length > 0) {
@@ -588,7 +595,7 @@ async function executeRun(
       `skipped=${describeSkips(skippedSources)} ` +
       `passes=${passes.length} changes=${merged.diff.length} appended=${merged.appended} ` +
       `dropped=${merged.droppedRecords.length} prices=${merged.priceRows.length} priced=${merged.pricesAppended} ` +
-      `flagged=${merged.priceFlags.length} longContextGaps=${merged.longContextGaps.length} ` +
+      `flagged=${merged.priceFlags.length} newFlags=${newFlags.length} longContextGaps=${merged.longContextGaps.length} ` +
       `deprecated=${deprecated.length} suggested=${merged.suggestions.length}`
   );
 
@@ -621,6 +628,7 @@ async function executeRun(
       ModelsDeprecated: userVisibleDeprecated.length,
       PriceRowsAppended: merged.pricesAppended,
       PriceFlagged: merged.priceFlags.length,
+      NewPriceFlags: newFlags.length,
       CatalogRowsRejected: merged.rejected,
       DocsParserRowShift: parserShifts.length,
       AggregatorJoinCoverage: Object.fromEntries(
@@ -1258,10 +1266,10 @@ async function notifyModelListChanges(
 const isDuplicateKey = (error: unknown): boolean =>
   (error as { code?: unknown } | null)?.code === 11000 || describe(error).includes('E11000');
 
-function logPriceFlags(flags: readonly PriceFlag[], logger: DiscoveryLogger): void {
+function logPriceFlags(flags: readonly PriceFlag[], newFlags: ReadonlySet<PriceFlag>, logger: DiscoveryLogger): void {
   for (const flag of flags) {
     const prefix = flag.kind === 'band-exceeded' ? PRICE_BAND_PREFIX : LOG_PREFIX;
-    logger.warn(`${prefix} ${flag.modelId} ${flag.kind}: ${flag.detail}`);
+    logger.warn(`${prefix} ${flag.modelId} ${flag.kind}${newFlags.has(flag) ? ' (new)' : ''}: ${flag.detail}`);
   }
 }
 
@@ -1513,13 +1521,19 @@ interface RunHistory {
   lastOkAt: Map<string, Date>;
   /** Newest cached validators per source, for conditional GETs. */
   validators: Map<string, { etag?: string; contentHash?: string }>;
-  /** Newest parser row counts per source, for the docs-parser shift guard. */
+  /** Newest row count of each parser per source, for the docs-parser shift guard. */
   parserRows: Map<string, Record<string, number>>;
   /** Newest listing size per source, for the provider-listing shrink guard. */
   recordCounts: Map<string, number>;
+  /** What this run's price flags are compared with; same host only. */
+  priceFlags: PriceFlagHistory;
 }
 
-async function recentRunHistory(adapters: ModelDiscoveryAdapters, startedAt: Date): Promise<RunHistory> {
+async function recentRunHistory(
+  adapters: ModelDiscoveryAdapters,
+  startedAt: Date,
+  host: DiscoveryRunHost
+): Promise<RunHistory> {
   const since = new Date(startedAt.getTime() - RUN_LOOKBACK_MS);
   const runs = (await adapters.db.discoveryRuns.find({ startedAt: { $gte: since } })) as IModelDiscoveryRun[];
   const ordered = [...runs].sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
@@ -1530,16 +1544,21 @@ async function recentRunHistory(adapters: ModelDiscoveryAdapters, startedAt: Dat
   const recordCounts = new Map<string, number>();
   for (const run of ordered) {
     for (const report of run.sources ?? []) {
-      if (!report.ok || lastOkAt.has(report.name)) continue;
+      if (!report.ok) continue;
+      // Per parser, from the newest run that has a count: a run that leaves one out (a page went
+      // unread) must not hide a row shift from the run after it.
+      if (report.parserRows) {
+        parserRows.set(report.name, { ...report.parserRows, ...parserRows.get(report.name) });
+      }
+      if (lastOkAt.has(report.name)) continue;
       lastOkAt.set(report.name, run.startedAt);
       if (report.etag || report.contentHash) {
         validators.set(report.name, { etag: report.etag, contentHash: report.contentHash });
       }
-      if (report.parserRows) parserRows.set(report.name, report.parserRows);
       if (typeof report.recordCount === 'number') recordCounts.set(report.name, report.recordCount);
     }
   }
-  return { lastOkAt, validators, parserRows, recordCounts };
+  return { lastOkAt, validators, parserRows, recordCounts, priceFlags: priceFlagHistory(ordered, host) };
 }
 
 /**
@@ -1696,6 +1715,7 @@ function emptyMetrics(): ModelDiscoveryMetrics {
     ModelsDeprecated: 0,
     PriceRowsAppended: 0,
     PriceFlagged: 0,
+    NewPriceFlags: 0,
     CatalogRowsRejected: 0,
     DocsParserRowShift: 0,
     AggregatorJoinCoverage: {},

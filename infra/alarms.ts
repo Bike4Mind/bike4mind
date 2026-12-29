@@ -1104,20 +1104,29 @@ if (isMonitoredStage) {
   });
 
   /**
-   * Alarm: Price move flagged
+   * Alarm: New price flag
    *
-   * Notify, not page (sec 10): a flagged price was NOT applied, so the risk is
-   * a stale price rather than a wrong charge. Every entry has to be explainable
+   * NewPriceFlags counts the flags that are new since the last complete run, so a
+   * standing flag alarms once, and again only if its price or kind changes or it
+   * clears and returns; newPriceFlags.ts has the exact rules. Scheduled runs are 6h
+   * apart and the 1h period returns the alarm to OK between them, so each one with a
+   * new flag sends its own message. A manual run within the hour can share one.
+   *
+   * Notify, not page (sec 10): discovery did not apply the source price it flagged,
+   * so the risk is a stale price rather than a wrong charge. (A scheduled-pricing
+   * flag may restore the build's own rate.) Every entry has to be explainable
    * line by line before discovery leaves report mode.
    */
   new aws.cloudwatch.MetricAlarm('modelDiscoveryPriceFlagged', {
     name: `${$app.name}-${$app.stage}-model-discovery-price-flagged`,
-    alarmDescription: 'Model discovery flagged a price move or an aggregator disagreement - review before it applies',
+    alarmDescription:
+      'Model discovery raised a price flag that is new since the last complete run. ' +
+      'Review the price flags on the latest run under Admin > Models > Discovery.',
     comparisonOperator: 'GreaterThanThreshold',
     evaluationPeriods: 1,
-    metricName: 'PriceFlagged',
+    metricName: 'NewPriceFlags',
     namespace: 'Lumina5/ModelDiscovery',
-    period: 21600,
+    period: 3600,
     statistic: 'Sum',
     threshold: 0,
     treatMissingData: 'notBreaching',

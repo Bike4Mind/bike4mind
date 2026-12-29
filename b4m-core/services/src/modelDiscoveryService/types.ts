@@ -396,10 +396,9 @@ export interface PriceOverride {
  * plans (or already holds) cannot bill: prompts past a reachable bracket settle
  * at the base rate. Not a PriceFlag, on purpose: the row IS written (or stands
  * unchanged), and this recurs every run until an operator reprices the row as a
- * ladder - a flag would keep the PriceFlagged alarm stuck in ALARM and drown out
- * the band-exceeded notifications it exists for. Discovery never writes the
- * upper tier itself: with no tiered row in force there is no baseline to band it
- * against.
+ * ladder - a flag would inflate PriceFlagged, which counts prices discovery
+ * declined to write. Discovery never writes the upper tier itself: with no tiered
+ * row in force there is no baseline to band it against.
  */
 export interface LongContextGap {
   modelId: string;
@@ -500,6 +499,8 @@ export interface ModelDiscoveryMetrics {
   PriceRowsAppended: number;
   /** Counted in both modes: a flag is a work item whether or not writes are on. */
   PriceFlagged: number;
+  /** Flags new since the last complete run on this host; drives an alarm. Rules in newPriceFlags.ts. */
+  NewPriceFlags: number;
   CatalogRowsRejected: number;
   /** Parsers whose row count moved past the tolerance; their docs signals were dropped. */
   DocsParserRowShift: number;
