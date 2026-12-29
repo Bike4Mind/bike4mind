@@ -609,14 +609,36 @@ function redirectOperator(node: Node): string | undefined {
 }
 
 /**
+ * The words bash reads among a redirect's `destination` nodes, the first being its target. The parser splits one word
+ * (`a-$1.log`) into touching nodes, so only a gap in the source starts another. Two things stay as parsed: a process
+ * substitution, whose path is not in the text, and what follows `>& -` or `<& -`, where bash closes the descriptor at
+ * the `-` and runs the rest as an argument.
+ */
+function redirectWords(redirect: Node): string[] {
+  const words: string[] = [];
+  const duplicates = ['>&', '<&'].includes(redirectOperator(redirect) ?? '');
+  let end = -1;
+  for (const node of redirect.childrenForFieldName('destination')) {
+    if (!node) continue;
+    const substituted = node.descendantsOfType('process_substitution').length > 0;
+    const closing = duplicates && words[0]?.startsWith('-');
+    if (node.startIndex === end && !substituted && !closing) words[words.length - 1] += node.text;
+    else words.push(node.text);
+    end = substituted ? -1 : node.endIndex;
+  }
+  return words;
+}
+
+/**
  * Whether a redirect writes a file. A write can plant config a remembered command then obeys -
  * `cat >> .git/config` before a `git status` - so it is never covered by a pattern.
  */
 function writesFile(node: Node): boolean {
   if (node.type !== 'file_redirect' || !WRITE_OPERATORS.has(redirectOperator(node) ?? '')) return false;
   const target = node.childForFieldName('destination');
-  if (!target || target.type === 'number') return false;
-  const text = unquote(target.text);
+  const [word] = redirectWords(node);
+  if (!target || word === undefined || (target.type === 'number' && word === target.text)) return false;
+  const text = unquote(word);
   return !HARMLESS_REDIRECT_TARGETS.has(text) && !text.startsWith('&') && text !== '-';
 }
 
@@ -7079,7 +7101,7 @@ function holdsWordsAfterTarget(redirect: Node): boolean {
   const closes = redirect.children.some(
     child => child !== null && !child.isNamed && CLOSING_REDIRECT_OPERATORS.has(child.type)
   );
-  return redirect.childrenForFieldName('destination').length > (closes ? 0 : 1);
+  return redirectWords(redirect).length > (closes ? 0 : 1);
 }
 
 /** The redirected statement around `node` one of whose redirects holds words after its target, if any. */
@@ -8035,10 +8057,8 @@ function braceExpandedWords(node: Node): Node[] {
       return named;
     case 'for_statement':
       return node.childrenForFieldName('value').filter((child): child is Node => child !== null);
-    case 'file_redirect': {
-      const target = node.childForFieldName('destination');
-      return target ? [target] : [];
-    }
+    case 'file_redirect':
+      return node.childrenForFieldName('destination').filter((child): child is Node => child !== null);
     default:
       return [];
   }
@@ -11400,20 +11420,21 @@ export async function scanShell(
 
     const redirect = async (node: Node): Promise<void> => {
       const target = node.childForFieldName('destination');
-      if (!target || target.type === 'number') return;
-      const text = unquote(target.text);
+      const [word] = redirectWords(node);
+      if (!target || word === undefined || (target.type === 'number' && word === target.text)) return;
+      const text = unquote(word);
       if (HARMLESS_REDIRECT_TARGETS.has(text) || text.startsWith('&')) return;
-      if (!WRITE_OPERATORS.has(redirectOperator(node) ?? '')) noteEnvFile(target.text);
+      if (!WRITE_OPERATORS.has(redirectOperator(node) ?? '')) noteEnvFile(word);
       else {
         const outer = writer;
         writer = node.id;
         try {
-          noteWrite(target.text);
+          noteWrite(word);
         } finally {
           writer = outer;
         }
       }
-      await check(target.text, state.cwd);
+      await check(word, state.cwd);
     };
 
     /**

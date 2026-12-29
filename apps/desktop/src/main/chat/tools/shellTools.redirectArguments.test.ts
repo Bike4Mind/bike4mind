@@ -188,4 +188,57 @@ describe('arguments written after a redirect', () => {
     expect((await scanShell(command, proj, [proj]))?.argumentsAfterRedirect).toBeUndefined();
     expect(await held(command)).toEqual({ auto: false, full: false, floor: 'clear', stops: [] });
   });
+
+  // The parser splits some of these targets into touching nodes. Bash (3.2 and 5.3) reads each as one word and passes
+  // the command no argument.
+  it.each([
+    'pnpm test > $S/a-$1.log',
+    'git show $base:apps/client/$d/$f.tsx > $d/$f.tsx; pnpm test',
+    'pnpm test > $S/a.log 2>&1',
+    'pnpm test > a-$1.log',
+    'pnpm test > "$S"/a-$1.log',
+    'pnpm test > ${S}/a-${1}.log',
+    "pnpm test > $S/'a'-$1.log",
+    'pnpm test > $S/a-$1.log 2>&1',
+    'pnpm test > $S/a-$1.log 2> $S/e-$1.log',
+    'pnpm test < $S/a-$1.log > $d/$f-$1.out',
+    'pnpm test >> $S/a-$x-$y.log',
+    'pnpm test &> $S/a-$1.log',
+    "true && bash -c 'pnpm test > $S/a-$1.log'",
+  ])('reads a target bash reads as one word as one target: %j', async command => {
+    expect((await scanShell(command, proj, [proj]))?.argumentsAfterRedirect).toBeUndefined();
+    expect((await held(command)).stops).not.toContain('redirect-arguments');
+  });
+
+  // Bash passes the command an argument in each of these, except the last two: a line continuation or a process
+  // substitution inside a target is left split, so those still ask.
+  it.each([
+    'pnpm test > $S/a-$1.log extra',
+    'pnpm test > "$S/a" -$1.log',
+    'pnpm test > $S/a-$1.log 2>&1 --force',
+    'pnpm test 3>&- $S/a-$1.log',
+    'pnpm test >& -$S/a-$1.log',
+    'pnpm test <& -$S/a-$1.log',
+    'pnpm test >& \\\n-$S/a-$1.log',
+    'pnpm test >& -1<(cat)/x',
+    'pnpm test > $x\\\n extra',
+    'pnpm test > $x \\\n$y',
+    "true && bash -c 'pnpm test > $S/a-$1.log extra'",
+    'pnpm test > $x\\\n$y',
+    'pnpm test > a<(cat)',
+  ])('still asks for %j', async command => {
+    expect((await scanShell(command, proj, [proj]))?.argumentsAfterRedirect).toBe(true);
+    const result = await held(command);
+    expect(result.auto).toBe(true);
+    expect(result.full).toBe(true);
+  });
+
+  it.each(['src`echo /../../.ssh/key`$z', 'src$(echo x)-$1/../../.env'])(
+    'reads the whole word as the write target, not its first node: %j',
+    async target => {
+      const command = `echo k > ${target}`;
+      expect((await scanShell(command, proj, [proj]))?.writes).not.toContain(join(proj, 'src'));
+      expect((await held(command)).auto).toBe(true);
+    }
+  );
 });
