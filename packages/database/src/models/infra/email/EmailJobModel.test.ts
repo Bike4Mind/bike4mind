@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import mongoose from 'mongoose';
-import { EmailCategory, EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
+import { EmailCategory, EmailJobOverallStatus, EmailJobStatus, type NewsletterIssue } from '@bike4mind/common';
 import { createMongoServer } from '../../../__test__/createMongoServer';
 import { EmailJob, emailJobRepository } from './EmailJobModel';
 
@@ -545,5 +545,69 @@ describe('EmailJobRepository newsletter drafts', () => {
     expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1', live.id)).toBe(false);
     await newsletterJob(EmailJobStatus.QUEUED);
     expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1', live.id)).toBe(true);
+  });
+});
+
+describe('EmailJobRepository newsletter issue', () => {
+  const issue: NewsletterIssue = {
+    layout: 'dispatch',
+    subject: 'Hi',
+    title: 'A title',
+    cta: { label: 'Go', url: 'https://example.com' },
+    footer: { entity: 'Example Co', postalAddress: '1 Example Street' },
+  };
+  const coverage = [{ source: 'whats-new:1', featured: true }];
+  const withNewsletter = (newsletter: object, status = EmailJobStatus.COMPLETED) =>
+    EmailJob.create({
+      name: 'Launch',
+      templateId: 'tpl-1',
+      category: EmailCategory.NEWSLETTER,
+      status,
+      createdBy: 'admin-1',
+      newsletter,
+    });
+
+  it('leaves coverage absent, not empty, unless it was written', async () => {
+    const issueOnly = await withNewsletter({ issue });
+    const idOnly = await withNewsletter({ issueId: 'issue-1' });
+    const cited = await withNewsletter({ issueId: 'issue-2', issue, coverage: [] });
+    for (const { id } of [issueOnly, idOnly])
+      expect((await emailJobRepository.findById(id))?.newsletter?.coverage).toBeUndefined();
+    expect((await emailJobRepository.listNewsletterHistoryCandidates()).map(job => job.id)).toEqual([cited.id]);
+  });
+
+  it('keeps the issue JSON out of ordinary reads', async () => {
+    const { id } = await withNewsletter({ issueId: 'issue-1', issue, coverage });
+    const { data } = await emailJobRepository.listJobs({ page: 1, limit: 10 });
+    const [candidate] = await emailJobRepository.listNewsletterHistoryCandidates();
+    for (const job of [await emailJobRepository.findById(id), data[0], candidate])
+      expect(job?.newsletter).toEqual({ issueId: 'issue-1', coverage });
+    expect(await emailJobRepository.findNewsletterIssue(id)).toEqual(issue);
+    expect(await emailJobRepository.findNewsletterSubject(id)).toBe('Hi');
+    const { id: plainId } = await createJob(EmailJobStatus.DRAFT);
+    expect(await emailJobRepository.findNewsletterIssue(plainId)).toBeNull();
+    expect(await emailJobRepository.findNewsletterSubject(plainId)).toBeNull();
+  });
+
+  it.each([
+    ['no newsletter', undefined],
+    ['the same issue id', { issueId: 'issue-1' }],
+    ['a cloned issue', { issue }],
+  ])('attaches to a campaign with %s', async (_case, newsletter) => {
+    const { id } = await withNewsletter(newsletter as object);
+    const attached = await emailJobRepository.attachNewsletterIssue(id, { issueId: 'issue-1', issue, coverage });
+    expect(attached?.newsletter).toEqual({ issueId: 'issue-1', coverage });
+    expect(await emailJobRepository.findNewsletterIssue(id)).toEqual(issue);
+  });
+
+  it.each([
+    ['is cancelled', {}, EmailJobStatus.CANCELLED],
+    ['has another issue id', { issueId: 'issue-9' }, EmailJobStatus.COMPLETED],
+    ['has coverage, even empty', { issueId: 'issue-1', coverage: [] }, EmailJobStatus.COMPLETED],
+  ])('refuses to attach when the campaign %s', async (_case, newsletter, status) => {
+    const { id } = await withNewsletter(newsletter, status);
+    const before = await EmailJob.collection.findOne({ _id: new mongoose.Types.ObjectId(id) });
+    expect(await emailJobRepository.attachNewsletterIssue(id, { issueId: 'issue-1', issue, coverage })).toBeNull();
+    expect(await EmailJob.collection.findOne({ _id: new mongoose.Types.ObjectId(id) })).toEqual(before);
   });
 });

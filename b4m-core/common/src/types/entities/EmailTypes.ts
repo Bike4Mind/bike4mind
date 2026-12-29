@@ -2,6 +2,7 @@ import { IBaseRepository, IMongoDocument } from '.';
 import { PaginatedResponse } from '../common';
 import type { EmailComputedVariable } from '../../schemas/emailJobVariables';
 import type { EmailRecipientFilter } from '../../schemas/emailRecipientFilter';
+import type { NewsletterCoverageEntry, NewsletterIssue } from '../../schemas/newsletterIssue';
 
 // ================== ENUMS ==================
 
@@ -168,8 +169,18 @@ export interface IEmailJob {
   /** Generated once per unsaved campaign form, so a repeated create from that form returns the same job. */
   draftKey?: string;
 
-  /** Set on the one campaign a newsletter issue saves into. Written only by the newsletter draft save. */
-  newsletter?: { issueId: string };
+  /**
+   * The newsletter issue this campaign sends. The draft save and the history attach write all three fields; a
+   * clone gets `issue` alone, so the issue keeps saving into its source and history lists it once.
+   */
+  newsletter?: {
+    /** Set on the one campaign the issue saves into. */
+    issueId?: string;
+    /** The issue as authored. Not selected by default: read it with findNewsletterIssue. */
+    issue?: NewsletterIssue;
+    /** Its presence, even empty, makes the campaign a history candidate. */
+    coverage?: NewsletterCoverageEntry[];
+  };
   /** Changes on a newsletter rewrite, including for other campaigns sharing its template. */
   newsletterRevision?: string;
 
@@ -232,6 +243,13 @@ export interface IEmailJobDocument extends IEmailJob, IMongoDocument {}
 export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> {
   findByDraftKey: (draftKey: string) => Promise<IEmailJobDocument | null>;
   findByNewsletterIssueId: (issueId: string) => Promise<IEmailJobDocument | null>;
+  findNewsletterIssue: (id: string) => Promise<NewsletterIssue | null>;
+  findNewsletterSubject: (id: string) => Promise<string | null>;
+  listNewsletterHistoryCandidates: () => Promise<IEmailJobDocument[]>;
+  attachNewsletterIssue: (
+    id: string,
+    newsletter: Required<NonNullable<IEmailJob['newsletter']>>
+  ) => Promise<IEmailJobDocument | null>;
   findByStatus: (status: EmailJobStatus) => Promise<IEmailJobDocument[]>;
   findByWebVersionToken: (token: string) => Promise<IEmailJobDocument | null>;
   ensureWebVersionToken: (id: string) => Promise<string | null>;
@@ -325,6 +343,7 @@ export interface IEmailSendAttemptDocument extends IEmailSendAttempt, IMongoDocu
 export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendAttemptDocument> {
   findByTrackingToken: (token: string) => Promise<IEmailSendAttemptDocument | null>;
   hasDeliveredToRealRecipients: (jobId: string) => Promise<boolean>;
+  firstRealDeliveryAt: (jobId: string) => Promise<Date | null>;
   hasRealAttempts: (jobIds: readonly string[]) => Promise<boolean>;
   getRunHistory: (jobId: string) => Promise<{ hasReal: boolean; hasTest: boolean }>;
   findByJob: (

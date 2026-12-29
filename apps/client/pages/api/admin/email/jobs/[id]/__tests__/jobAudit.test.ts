@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   sendToQueue: vi.fn(),
   reconcile: vi.fn(),
   findTemplate: vi.fn(),
+  findNewsletterIssue: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -47,6 +48,7 @@ vi.mock('@bike4mind/database', () => ({
     findSendable: h.findSendable,
     claimForStart: h.claimForStart,
     transitionStatus: h.transitionStatus,
+    findNewsletterIssue: h.findNewsletterIssue,
   },
   emailSendAttemptRepository: { cancelPendingAttempts: h.cancelPendingAttempts },
   emailTemplateRepository: { findById: h.findTemplate },
@@ -98,6 +100,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.audit.mockResolvedValue(null);
   h.findById.mockResolvedValue(draftJob);
+  h.findNewsletterIssue.mockResolvedValue(null);
   h.update.mockImplementation(async (input: Record<string, unknown>) => ({ ...draftJob, ...input }));
   h.updateIfCurrent.mockImplementation(async (existing: typeof draftJob, input: Record<string, unknown>) => ({
     ...existing,
@@ -320,7 +323,18 @@ describe('POST /api/admin/email/jobs/:id/clone', () => {
     expect(h.create.mock.calls[0][0]).not.toHaveProperty('webVersionToken');
   });
 
-  it('leaves the newsletter issue behind, so the issue keeps saving into the source campaign', async () => {
+  it('copies the newsletter issue without its id or coverage, so history lists the issue once', async () => {
+    const issue = { subject: 'Hi', title: 'A title' };
+    h.findById.mockResolvedValue({ ...draftJob, newsletter: { issueId: 'issue-1', coverage: [] } });
+    h.findNewsletterIssue.mockResolvedValue(issue);
+
+    await call(cloneHandler, 'POST');
+
+    expect(h.findNewsletterIssue).toHaveBeenCalledWith('job-1');
+    expect(h.create.mock.calls[0][0].newsletter).toEqual({ issue });
+  });
+
+  it('gives the copy no newsletter when the source campaign stored no issue', async () => {
     h.findById.mockResolvedValue({ ...draftJob, newsletter: { issueId: 'issue-1' } });
 
     await call(cloneHandler, 'POST');
@@ -480,7 +494,7 @@ describe('PUT /api/admin/email/jobs/:id', () => {
     h.updateIfCurrent.mockResolvedValueOnce(null);
 
     await expect(call(updateHandler, 'PUT', { subject: 'New subject' })).rejects.toMatchObject({ statusCode: 409 });
-    expect(h.updateIfCurrent).toHaveBeenCalledExactlyOnceWith(draftJob, { subject: 'New subject' });
+    expect(h.updateIfCurrent).toHaveBeenCalledExactlyOnceWith(draftJob, { subject: 'New subject' }, []);
     expect(h.update).not.toHaveBeenCalled();
     expect(h.audit).not.toHaveBeenCalled();
   });
