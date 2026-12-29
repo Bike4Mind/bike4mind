@@ -22,6 +22,7 @@ import {
   type ModelInfo,
 } from '@bike4mind/common';
 import { meterCompletionBackend } from '@bike4mind/services';
+import { recordFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { processWake, WakePayloadSchema } from './wakeHandler';
 import {
   MISSION_MODEL_REFUSED_BLOCKER,
@@ -30,6 +31,8 @@ import {
   MISSION_SPEND_FROZEN_BLOCKER,
   MissionModelRefusedError,
 } from '@bike4mind/server-utils/deepAgent/wakeMetering';
+
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordFeatureUsed: vi.fn() }));
 
 const NEUTRAL: DriveVector = {
   curiosity: 0.5,
@@ -158,6 +161,8 @@ describe('processWake', () => {
     expect(store.handoffs.get('agent-1')?.wakeCount).toBe(1);
     expect(store.handoffs.get('agent-1')?.lastEpisodeId).toBe('ep-1');
     expect(store.charters.get('agent-1')?.version).toBe(2);
+    // Queued wakes are scheduled, not started by a person.
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
   });
 
   it('propagates a missing-charter error', async () => {

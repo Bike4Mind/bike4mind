@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ findById: vi.fn(), findByIdempotencyKey: vi.fn() }));
+const mocks = vi.hoisted(() => ({ findById: vi.fn(), findByIdempotencyKey: vi.fn(), createJob: vi.fn() }));
 
 vi.mock('@bike4mind/database', () => ({
-  generationJobRepository: { findById: mocks.findById, findByIdempotencyKey: mocks.findByIdempotencyKey },
+  generationJobRepository: {
+    findById: mocks.findById,
+    findByIdempotencyKey: mocks.findByIdempotencyKey,
+    createJob: mocks.createJob,
+  },
 }));
 vi.mock('@bike4mind/services/generationJobs', () => ({
   resolveJobOwner: (user: { id: string; organizationId: string | null }) =>
@@ -14,13 +18,25 @@ vi.mock('@bike4mind/services/generationJobs', () => ({
 vi.mock('@bike4mind/services', () => ({ studioCompositionService: {} }));
 vi.mock('@bike4mind/services/imageJobs', () => ({ createImageJobs: vi.fn() }));
 vi.mock('@bike4mind/server-utils/generationJobs/audioJobWiring', () => ({ buildAudioToolJobs: vi.fn() }));
-vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({}));
-vi.mock('@bike4mind/server-utils/imageGenerations/listUsableImageModels', () => ({ listUsableImageModels: vi.fn() }));
+vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({
+  getCreateImageJobsDeps: vi.fn(() => ({})),
+  getCreateMusicJobDeps: vi.fn(),
+  getCreateVideoJobDeps: vi.fn(),
+  getImageJobDeps: vi.fn(),
+  getMusicJobDeps: vi.fn(),
+  getVideoJobDeps: vi.fn(),
+}));
+vi.mock('@bike4mind/server-utils/imageGenerations/listUsableImageModels', () => ({
+  listUsableImageModels: vi.fn(async () => []),
+}));
 vi.mock('@bike4mind/server-utils/musicGenerations/buildMusicToolConfig', () => ({ buildMusicToolConfig: vi.fn() }));
 vi.mock('@bike4mind/server-utils/videoGenerations/buildVideoToolConfig', () => ({ buildVideoToolConfig: vi.fn() }));
 vi.mock('./studioCompositionAdapters', () => ({ studioCompositionAdapters: {} }));
 
 const { ACTION_CALL_BUDGET_MS, buildProductionActionConfig } = await import('./productionActionConfig');
+const { createImageJobs } = await import('@bike4mind/services/imageJobs');
+const { buildAudioToolJobs } = await import('@bike4mind/server-utils/generationJobs/audioJobWiring');
+const { getCreateMusicJobDeps, getCreateVideoJobDeps } = await import('@bike4mind/server-utils/generationJobs/wiring');
 
 describe('buildProductionActionConfig', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -31,6 +47,23 @@ describe('buildProductionActionConfig', () => {
     expect(config.deadlineAt).toBe(1000 + ACTION_CALL_BUDGET_MS);
     expect(config.image).toBeNull();
     expect(config.video).toBeNull();
+  });
+
+  it('stores the request origin on every kind of job an action starts', async () => {
+    const origin = { client: 'desktop' as const, impersonated: true };
+    const config = await buildProductionActionConfig({
+      userId: 'user-1',
+      runId: 'run-1',
+      needs: { image: true, video: true, music: true, audio: true },
+      origin,
+    });
+
+    expect(getCreateVideoJobDeps).toHaveBeenCalledWith(origin);
+    expect(getCreateMusicJobDeps).toHaveBeenCalledWith(origin);
+    expect(buildAudioToolJobs).toHaveBeenCalledWith(undefined, origin);
+    await config.image?.createJobs({} as never);
+    await vi.mocked(createImageJobs).mock.calls[0][1].repository.createJob({ kind: 'image' } as never);
+    expect(mocks.createJob).toHaveBeenCalledWith({ kind: 'image', ...origin });
   });
 
   it("reads back only the caller's own jobs, whatever ids are asked for", async () => {

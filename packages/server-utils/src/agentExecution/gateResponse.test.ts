@@ -16,6 +16,7 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 vi.mock('../utils/liveActivityPush', () => ({ endAgentRunLiveActivity: vi.fn() }));
+vi.mock('../analytics/featureUsed', () => ({ recordFeatureUsed: vi.fn() }));
 vi.mock('../utils/persistRunAsQuest', () => ({
   persistRunAsQuest: vi.fn(),
 }));
@@ -58,6 +59,7 @@ vi.mock('@aws-sdk/client-apigatewaymanagementapi', () => ({
 
 import { endAgentRunLiveActivity } from '../utils/liveActivityPush';
 import { startEventBriefForCompletedRun } from '../briefs/eventBriefTrigger';
+import { recordFeatureUsed } from '../analytics/featureUsed';
 import { handleGateResponse } from './gateResponse';
 
 const noopLogger = { info: vi.fn(), error: vi.fn(), warn: vi.fn(), updateMetadata: vi.fn() };
@@ -128,6 +130,7 @@ describe('gate response live activity settlement', () => {
     );
     expect(endAgentRunLiveActivity).toHaveBeenCalledWith(execution, { status: 'completed' }, noopLogger);
     expect(startEventBriefForCompletedRun).toHaveBeenCalledWith('exec-1', execution, noopLogger);
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
   });
 
   describe('held low-confidence completion', () => {
@@ -140,7 +143,7 @@ describe('gate response live activity settlement', () => {
       lowConfidence: true,
       canReconsider: false,
     };
-    const heldExecution = { ...baseExecution, status: 'paused', pendingCompletion };
+    const heldExecution = { ...baseExecution, status: 'paused', client: 'desktop', pendingCompletion };
 
     it('ends the activity when the held completion is accepted via Stop', async () => {
       mockFindById.mockResolvedValue(heldExecution);
@@ -159,6 +162,23 @@ describe('gate response live activity settlement', () => {
       expect(endAgentRunLiveActivity).toHaveBeenCalledWith(heldExecution, { status: 'completed' }, noopLogger);
       expect(startEventBriefForCompletedRun).toHaveBeenCalledTimes(1);
       expect(startEventBriefForCompletedRun).toHaveBeenCalledWith(heldExecution.id, heldExecution, noopLogger);
+      expect(recordFeatureUsed).toHaveBeenCalledExactlyOnceWith(
+        { feature: 'agent_execution', userId: 'user-1', client: 'desktop' },
+        noopLogger
+      );
+    });
+
+    it('counts nothing when the held run was aborted first', async () => {
+      mockFindById.mockResolvedValue(heldExecution);
+      mockClearPendingGate.mockResolvedValue(false);
+      await handleGateResponse(
+        { executionId: 'exec-1', decision: 'stop' },
+        'user-1',
+        'conn-1',
+        'https://endpoint',
+        noopLogger as never
+      );
+      expect(recordFeatureUsed).not.toHaveBeenCalled();
     });
 
     it('ends the activity when Continue has nothing to reopen and accepts the held completion', async () => {

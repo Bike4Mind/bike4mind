@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/llm-adapters",
-  "version": "2.16.0",
+  "version": "2.16.1",
   "publishConfig": {
     "access": "restricted"
   },
@@ -72,6 +72,16 @@
       "require": {
         "types": "./dist/resolveDeprecatedModel.d.cts",
         "default": "./dist/resolveDeprecatedModel.cjs"
+      }
+    },
+    "./pdfTokenEstimate": {
+      "import": {
+        "types": "./dist/bedrockBackend/pdfTokenEstimate.d.mts",
+        "default": "./dist/bedrockBackend/pdfTokenEstimate.mjs"
+      },
+      "require": {
+        "types": "./dist/bedrockBackend/pdfTokenEstimate.d.cts",
+        "default": "./dist/bedrockBackend/pdfTokenEstimate.cjs"
       }
     },
     "./PipelineTimer": {

@@ -1031,6 +1031,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/installed-apps/availability': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Check whether an artifact can be installed
+     * @description Answers whether the installed apps setting lets the caller install this artifact, for the scope the install would belong to (the artifact's organization for a member, otherwise the platform). An artifact the caller cannot read answers `false`. It does not check the artifact type or existing installs, so an install can still be refused. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     */
+    get: operations['getInstalledAppAvailability'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/remote-hosts/{hostId}': {
     parameters: {
       query?: never;
@@ -4927,6 +4947,11 @@ export interface components {
     updateSessionRequest: {
       name?: string;
       knowledgeIds?: string[];
+      /**
+       * @description How knowledgeIds is applied. Omit it to replace the whole list. `add` attaches the listed ids and `remove` detaches them, each leaving every other attached file alone, so overlapping requests cannot undo one another. Ignored when knowledgeIds is absent.
+       * @enum {string}
+       */
+      knowledgeIdsMode?: 'add' | 'remove';
       artifactIds?: string[];
       tags?: {
         name: string;
@@ -9841,6 +9866,9 @@ export interface components {
       }[];
       /** Format: date-time */
       expires_at: string;
+    };
+    getInstalledAppAvailabilityResponse200: {
+      available: boolean;
     };
     registerRemoteHostResponse403: {
       error: string;
@@ -31430,6 +31458,98 @@ export interface operations {
         };
       };
       /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  getInstalledAppAvailability: {
+    parameters: {
+      query: {
+        artifact_id: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Whether Install should be offered. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['getInstalledAppAvailabilityResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `artifact_id` is missing or invalid. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

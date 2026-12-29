@@ -197,6 +197,16 @@ describe('purgeOwnerPublishedArtifacts - org pages', () => {
     expect(await PublishedArtifact.countDocuments({ publicId: a.publicId, deletedAt: null })).toBe(1);
   });
 
+  it('purges an owner-only org page instead of handing it over', async () => {
+    const a = await orgArtifact('owner1', await liveUser());
+    await PublishedArtifact.updateOne({ publicId: a.publicId }, { $set: { ownerOnly: true } });
+
+    const result = await purgeOwnerPublishedArtifacts('owner1', { deletedBy: 'admin1' });
+
+    expect(result.transferred).toEqual([]);
+    expect(result.artifacts.map(x => x.publicId)).toEqual([a.publicId]);
+  });
+
   it('purges an org page nobody else published, or whose last publisher is gone', async () => {
     const solo = await orgArtifact('owner1');
     const self = await orgArtifact('owner1', 'owner1');

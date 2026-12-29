@@ -50,6 +50,7 @@ import '../index';
 
 const request = () => ({
   user: { id: 'u1' },
+  headers: {},
   apiKeyInfo: { keyId: 'k1' },
   validated: { session_id: 's1', message: 'hi', model: 'test-model' },
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },

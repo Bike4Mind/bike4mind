@@ -1,5 +1,6 @@
 import axios, {
   isAxiosError,
+  isCancel,
   type AxiosAdapter,
   type AxiosInstance,
   type AxiosRequestConfig,
@@ -71,6 +72,16 @@ export interface ReauthMessages {
   notLoggedIn?: string;
 }
 
+/** A request that finally failed, without its body, headers or query string. */
+export interface RequestFailure {
+  method: string;
+  /** As the caller gave it (relative to `baseUrl` or absolute), cut at the query string or hash. */
+  url: string;
+  /** Absent when no response arrived. */
+  status?: number;
+  requestId?: string;
+}
+
 export interface AuthenticatedApiClientOptions {
   baseUrl: string;
   tokenStore: TokenStore;
@@ -110,9 +121,16 @@ export interface AuthenticatedApiClientOptions {
    * {@link SessionRevokedError}); this lets a host stop using them until the user signs in again.
    */
   onStillUnauthorized?: (reason: string) => void;
+  /**
+   * Called once per request that finally failed: not for a 401 the refresh-and-retry recovered, and
+   * not for one the caller cancelled or a session change stopped. The outcome is unaffected if it throws.
+   */
+  onRequestFailed?: (failure: RequestFailure) => void;
   /** Return true synchronously for the captured host session. API-key transport checks receive null. */
   isSessionCurrent?: (tokens: AuthTokens | null) => boolean;
 }
+
+type ResponseErrorHandler = NonNullable<Parameters<AxiosInstance['interceptors']['response']['use']>[1]>;
 
 /** Enough of an error body to classify it; a 401 body is a few hundred bytes. */
 const ERROR_BODY_LIMIT = 64 * 1024;
@@ -228,7 +246,7 @@ export class AuthenticatedApiClient {
     // Add response interceptor for token refresh
     this.client.interceptors.response.use(
       response => response,
-      async error => {
+      this.reportingFailures(async error => {
         const originalRequest = error.config;
 
         // Log HTTP errors (debug level - these are handled by the retry logic below)
@@ -323,8 +341,41 @@ export class AuthenticatedApiClient {
         }
 
         return Promise.reject(error);
-      }
+      })
     );
+  }
+
+  /** Wraps the response error handler so `onRequestFailed` hears how the request ended after any retry. */
+  private reportingFailures(handle: ResponseErrorHandler): ResponseErrorHandler {
+    return async error => {
+      // The retry of a 401 passes through here on its own; the request it belongs to reports it.
+      const isRetry = error?.config?._retry === true;
+      try {
+        return await handle(error);
+      } catch (final) {
+        if (!isRetry) this.notifyRequestFailed(error, final);
+        throw final;
+      }
+    };
+  }
+
+  private notifyRequestFailed(first: unknown, final: unknown): void {
+    if (!this.options.onRequestFailed || !isAxiosError(first) || !first.config) return;
+    if (isCancel(first) || isCancel(final) || first.config.signal?.aborted || final instanceof SessionChangedError) {
+      return;
+    }
+    const response = isAxiosError(final) ? final.response : first.response;
+    const requestId: unknown = response?.headers?.['x-request-id'];
+    try {
+      this.options.onRequestFailed({
+        method: (first.config.method ?? 'get').toUpperCase(),
+        url: (first.config.url ?? '').split(/[?#]/, 1)[0] ?? '',
+        ...(response ? { status: response.status } : {}),
+        ...(typeof requestId === 'string' && requestId ? { requestId } : {}),
+      });
+    } catch {
+      this.logger.debug('[ApiClient] onRequestFailed threw');
+    }
   }
 
   /**

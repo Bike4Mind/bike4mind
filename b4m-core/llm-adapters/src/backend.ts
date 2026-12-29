@@ -24,6 +24,7 @@ import type { AnthropicEffort } from './thinkingParams';
 import type { DegenerateStreamGuardOptions } from './degenerateStreamGuard';
 import type { RecordableToolUse } from './recordToolResult';
 import type { DowngradedToolChoice } from './forcedToolChoice';
+import type { ThinkingMeter } from './thinkingMeter';
 
 /**
  * Maximum number of recursive tool calls to prevent infinite loops. A session may raise it up to
@@ -399,6 +400,8 @@ export interface ICompletionOptions {
      * Anthropic and OpenAI only so far. Internal - do not set manually.
      */
     turnTelemetry?: TurnTelemetrySink;
+    /** Per-turn, set by ChatCompletionProcess and threaded like turnTelemetry. Claude, OpenAI and Gemini only. */
+    thinkingMeter?: ThinkingMeter;
     /**
      * Aborting it ends the open stream as an idle timeout would, before the timer is due, so the
      * caller's own retry follows. Not a cancel: see `abortSignal`. Anthropic only.

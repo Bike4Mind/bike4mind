@@ -8,7 +8,8 @@ import CopyIcon from '@mui/icons-material/ContentCopyOutlined';
 import SaveIcon from '@mui/icons-material/SaveOutlined';
 import { setSessionLayout, setSelectedArtifactVersion, type ArtifactData } from '@client/app/hooks/useSessionLayout';
 import { useSelectedArtifactContentSync } from '@client/app/hooks/useSelectedArtifactContentSync';
-import { useSessions, useWorkBenchFiles, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
+import { useSessions } from '@client/app/contexts/SessionsContext';
+import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import { KnowledgeType } from '@bike4mind/common';
 import { createFabFileOnServerWithUpload } from '@client/app/utils/filesAPICalls';
 import { toast } from 'sonner';
@@ -126,11 +127,10 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
   inlineSource = true,
   onExpand,
 }) => {
-  const { currentSession, setCurrentSession, currentSessionId } = useSessions();
+  const { currentSessionId } = useSessions();
   const exportActionsDisabled = useSessionExportActionsDisabled();
   const viewerAvailable = useArtifactViewerAvailable();
-  const workBenchFiles = useWorkBenchFiles(currentSessionId);
-  const { setWorkBenchFiles } = useWorkBenchActions();
+  const { addFilesToNotebookContext } = useNotebookContextFiles();
   const queryClient = useQueryClient();
 
   const shareUser = useUser(s => s.currentUser);
@@ -236,12 +236,8 @@ const ArtifactPreviewCard: React.FC<ArtifactPreviewCardProps> = ({
         fileSize: file.size,
       };
       const fabFile = await createFabFileOnServerWithUpload(fileData, file);
-      const newWorkBenchFiles = [...workBenchFiles, fabFile];
-      setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles);
-      if (currentSession) {
-        const knowledgeIds = newWorkBenchFiles.map(f => f.id);
-        setCurrentSession({ ...currentSession, knowledgeIds });
-      }
+      // The save itself succeeded; the hook reports a failed attach on its own.
+      addFilesToNotebookContext(currentSessionId, [fabFile]).catch(() => {});
       toast.success(successMessage);
     } catch (error) {
       console.error('Error saving file:', error);

@@ -14,7 +14,9 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { resolveMediaBillingOrgId } from '@server/billing/resolveMediaBillingOrgId';
+import { requestOrigin, withJobOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { getCreateImageJobsDeps } from '@bike4mind/server-utils/generationJobs/wiring';
+import { generationJobRepository } from '@bike4mind/database/models/ai/GenerationJobModel';
 import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
 import { listOwnGenerationJobs } from '@server/generations/listOwnGenerationJobs';
 import { dailyLimitError } from '@server/generations/dailyLimitError';
@@ -58,7 +60,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
           // Scoped by surface, kind and user, so a key never collides across users or other Studio job kinds.
           ...(idempotencyKey && { idempotencyKey: `studio:image:${req.user.id}:${idempotencyKey}` }),
         },
-        getCreateImageJobsDeps()
+        { ...getCreateImageJobsDeps(), repository: withJobOrigin(generationJobRepository, requestOrigin(req)) }
       );
       if (!result.ok && result.code === 'daily_limit_reached') throw dailyLimitError(result);
       if (!result.ok) return res.status(result.status).json(imageJobRefusalBody(result));

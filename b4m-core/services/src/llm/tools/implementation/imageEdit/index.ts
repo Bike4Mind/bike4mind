@@ -44,6 +44,7 @@ import { ExpectedImageGenerationError, NotFoundError, logImageGenerationFailure 
 import { moderateImageOrThrow } from '../../../imageModerationGate';
 import { PRICEABLE_IMAGE_SIZES } from '../../../imageCostCalculator/OpenAIImageCostCalculator';
 import { recordGeneratedImages } from '../../../recordGeneratedImages';
+import { reportFeatureUsed } from '../../../reportFeatureUsed';
 import { saveGeneratedAssetFromTool } from '../../helpers/persistGeneratedFile';
 import {
   buildEditJobRequest,
@@ -328,6 +329,7 @@ async function updateQuestAndReturnMarkdown(
 
   // Update the quest's images array
   await context.statusUpdate({ images: [storedImagePath] });
+  reportFeatureUsed(context, 'image_edit');
   await recordGeneratedImages(context.db.sessions, context.sessionId, 1, context.logger);
   return 'Successfully edited image';
 }

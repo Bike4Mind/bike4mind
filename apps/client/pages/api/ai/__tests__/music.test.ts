@@ -198,6 +198,8 @@ vi.mock('@bike4mind/utils/settings', async importOriginal => ({
   getSettingsMap: (...a: unknown[]) => getSettingsMap(...a),
   getSettingsValue: (...a: unknown[]) => getSettingsValue(...a),
 }));
+const { recordRequestFeatureUsed } = vi.hoisted(() => ({ recordRequestFeatureUsed: vi.fn() }));
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed }));
 vi.mock('@bike4mind/server-utils/utils/saveGeneratedAssetToFiles', () => ({
   saveGeneratedAssetToFiles: (...a: unknown[]) => saveGeneratedAssetToFiles(...a),
 }));
@@ -245,6 +247,7 @@ beforeEach(() => {
     recordUsage,
     saveGeneratedAssetToFiles,
     settlementDraw,
+    recordRequestFeatureUsed,
   ].forEach(m => m.mockReset());
   settlementDraw.mockReturnValue(0.5);
   recordUsage.mockResolvedValue(undefined);
@@ -287,6 +290,24 @@ describe('POST /api/ai/music', () => {
     expect(assertAdmission).toHaveBeenCalledWith('music_v1', { orgModelBackend: null });
     expect(userIncrement).not.toHaveBeenCalled();
     expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('counts a generated track as music generation for the request, and a failed one not at all', async () => {
+    getSettingsValue.mockReturnValue(false);
+    estimateMusicCredits.mockReturnValue({ requiredCredits: 150, usdCost: 0.075, billedSeconds: 30 });
+
+    await run({ prompt: 'lofi beat', lengthMs: 30000 }).promise;
+    expect(recordRequestFeatureUsed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ user: expect.objectContaining({ id: 'u1' }) }),
+      'music_generation'
+    );
+
+    recordRequestFeatureUsed.mockClear();
+    generate.mockRejectedValue(new Error('provider down'));
+    const failed = run({ prompt: 'lofi beat', lengthMs: 30000 });
+    await failed.promise;
+    expect(failed.res._getStatusCode()).toBe(502);
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
   });
 
   it('passes skipCache for enforceCredits so an admin flip applies on the next request', async () => {

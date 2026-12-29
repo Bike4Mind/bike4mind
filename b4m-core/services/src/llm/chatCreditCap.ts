@@ -67,7 +67,7 @@ export function conservativeRoundInputUsd(modelInfo: ModelInfo, inputTokens: num
   return Math.max(uncached, cacheWrite);
 }
 
-/** Same heuristic as cliCompletions' estimateInputTokens (2.5 chars/token, deliberately high). */
+/** Same chars/token ratio as cliCompletions' estimateInputTokens, without its image and PDF handling. */
 export function estimateAddedInputTokens(messages: IMessage[]): number {
   const chars = messages.reduce(
     (sum, message) =>

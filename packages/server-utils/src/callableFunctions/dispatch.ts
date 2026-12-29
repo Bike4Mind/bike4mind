@@ -12,6 +12,7 @@ import {
   type CallableFunctionCallSurface,
   type CallableFunctionStamp,
   type CallableFunctionStampData,
+  type ClientSurface,
   type FunctionContract,
   type FunctionContractProblem,
   type ICallableFunctionCall,
@@ -26,6 +27,7 @@ import {
   mongoose,
 } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
+import type { FeatureUsedRequest } from '../analytics/featureUsed';
 import { resolveCallableFunctionsEnabled } from './access';
 import {
   callableFunctionDataReachable,
@@ -127,7 +129,13 @@ export interface DispatchFunctionCallRequest {
   approved?: boolean;
 }
 
+/** How to credit a successful run: from the request itself, or from what the caller carried over. */
+export type CallableFunctionUsage =
+  { request: FeatureUsedRequest } | { client?: ClientSurface; impersonated?: boolean; notCounted?: boolean };
+
 export interface CallableFunctionDispatchOptions {
+  /** Omitted when the client is unknown. */
+  usage?: CallableFunctionUsage;
   /** Defaults to the runner the environment selects; null means no runtime is configured. */
   runner?: CallableFunctionRunner | null;
   /** The contract the server read from the pinned code; the record's display copy otherwise. */
@@ -236,6 +244,19 @@ function describeRunnerError(error: unknown): { name: string; message: string; c
 async function callFunctionMcpToolLazily(input: FunctionToolCallInput): Promise<FunctionToolAnswer> {
   const { callFunctionMcpTool } = await import('./functionMcpTools');
   return callFunctionMcpTool(input);
+}
+
+// Loaded on the first successful run: the analytics config stays out of every other import of the dispatcher.
+async function recordFunctionRun(userId: string, usage: CallableFunctionUsage = {}): Promise<void> {
+  try {
+    const { recordFeatureUsed, recordRequestFeatureUsed } = await import('../analytics/featureUsed');
+    if ('request' in usage) return await recordRequestFeatureUsed(usage.request, 'function_run');
+    if (usage.impersonated || usage.notCounted) return;
+    const { client } = usage;
+    await recordFeatureUsed({ feature: 'function_run', userId, ...(client && { client }) }, Logger.globalInstance);
+  } catch (error) {
+    Logger.warn('[callableFunctions] Could not record a function run', describeRunnerError(error));
+  }
 }
 
 /** Runs one payload; a runner that throws or does not answer within the wait reads as an outcome, never a hang. */
@@ -667,6 +688,8 @@ export async function dispatchFunctionCall(
     if (row.outputBytes > outputBytesCap) {
       return finish({ ...ran, outcome: 'output_too_large', reason: 'result_too_large' });
     }
-    return finish({ ...ran, outcome: 'ok', outputs });
+    const result = await finish({ ...ran, outcome: 'ok', outputs });
+    if (surface !== 'test') await recordFunctionRun(caller.id, options.usage);
+    return result;
   });
 }

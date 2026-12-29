@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { FEEDBACK_DIAGNOSTICS_LIMITS } from '@bike4mind/common';
 import {
   getClientDiagnostics,
   installClientDiagnostics,
@@ -54,7 +53,7 @@ describe('client diagnostics buffer', () => {
     }
 
     const entries = getClientDiagnostics() ?? [];
-    expect(entries).toHaveLength(FEEDBACK_DIAGNOSTICS_LIMITS.maxEntries);
+    expect(entries).toHaveLength(20);
     expect(entries.at(-1)?.requestId).toBe('req-34');
     expect(entries[0]?.requestId).toBe('req-15');
   });

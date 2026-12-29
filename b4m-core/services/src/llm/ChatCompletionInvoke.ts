@@ -127,6 +127,8 @@ export class ChatCompletionInvoke {
     adminRoleWithheld,
     fileInputsAllowed,
     visitId,
+    client,
+    impersonated,
     publicLakeScope,
     contributedToolNames,
   }: {
@@ -146,6 +148,10 @@ export class ChatCompletionInvoke {
     fileInputsAllowed?: boolean;
     /** Read by the door from the request's visit cookie - never from `body` (see QuestStartBodySchema.visitId). */
     visitId?: string;
+    /** Resolved by the door from the request - never from `body` (see QuestStartBodySchema.client). */
+    client?: z.infer<typeof QuestStartBodySchema>['client'];
+    /** See QuestStartBodySchema.impersonated. */
+    impersonated?: boolean;
     /** Server-set from the caller's credential and `public_lakes` (see QuestStartBodySchema.publicLakeScope). */
     publicLakeScope?: PublicLakeScope;
     /** Premium tool map keys, governed by the org tool policy beyond the built-in enum. */
@@ -643,6 +649,8 @@ export class ChatCompletionInvoke {
         ...(apiKeyBillingOwnerType ? { apiKeyBillingOwnerType } : {}),
         ...(adminRoleWithheld ? { adminRoleWithheld } : {}),
         ...(visitId ? { visitId } : {}),
+        ...(client ? { client } : {}),
+        ...(impersonated ? { impersonated } : {}),
         ...(publicLakeScope ? { publicLakeScope } : {}),
         systemPrompt,
         promptMeta: PromptMetaZodSchema.parse(quest.promptMeta),

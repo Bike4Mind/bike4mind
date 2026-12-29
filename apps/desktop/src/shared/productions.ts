@@ -265,10 +265,45 @@ export const directStepModesSchema = z
   })
   .strict();
 
+export const DIRECT_CONTEXT_IMAGE_LIMIT = STUDIO_COMPOSITION_LIMITS.brandProductFilesMax;
+export const DIRECT_CONTEXT_DOCUMENT_LIMIT = 50;
+
+/** A product context file as remembered on this computer. */
+export const productionContextFileSchema = z
+  .object({
+    fileId: productionIdSchema,
+    name: z.string().max(500),
+    image: z.boolean(),
+    /** Already put in the brand kit, so dropping it from there drops it here too. */
+    saved: z.boolean().optional(),
+  })
+  .strict();
+export type ProductionContextFile = z.infer<typeof productionContextFileSchema>;
+
+/** A change to the Direct fields made outside a run; only what is present is saved. */
+export const productionDirectSaveSchema = z
+  .object({
+    id: productionIdSchema,
+    brief: z.string().trim().max(STUDIO_COMPOSITION_LIMITS.briefSummaryMaxLength).optional(),
+    steps: DirectorStepsSchema.optional(),
+    modes: directStepModesSchema.optional(),
+    voice: z
+      .string()
+      .regex(/^[a-z]{2}_[a-z0-9]+$/)
+      .optional(),
+    files: z
+      .array(productionContextFileSchema)
+      .max(DIRECT_CONTEXT_IMAGE_LIMIT + DIRECT_CONTEXT_DOCUMENT_LIMIT)
+      .optional(),
+    removeProductId: productionIdSchema.optional(),
+  })
+  .strict();
+export type ProductionDirectSave = z.infer<typeof productionDirectSaveSchema>;
+
 export const productionDirectRequestSchema = z
   .object({
     id: productionIdSchema,
-    brief: z.string().trim().min(1).max(1000),
+    brief: z.string().trim().min(1).max(STUDIO_COMPOSITION_LIMITS.briefSummaryMaxLength),
     steps: DirectorStepsSchema.optional(),
     productFileId: productionIdSchema.optional(),
     /** Saved on this computer for the production; absent leaves the saved choice alone. */
@@ -278,8 +313,8 @@ export const productionDirectRequestSchema = z
       .string()
       .regex(/^[a-z]{2}_[a-z0-9]+$/)
       .optional(),
-    productFileIds: z.array(productionIdSchema).max(20).optional(),
-    contextFileIds: z.array(productionIdSchema).max(50).optional(),
+    productFileIds: z.array(productionIdSchema).max(DIRECT_CONTEXT_IMAGE_LIMIT).optional(),
+    contextFileIds: z.array(productionIdSchema).max(DIRECT_CONTEXT_DOCUMENT_LIMIT).optional(),
   })
   .strict();
 export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;
@@ -305,6 +340,10 @@ export interface ProductionDirectState {
   modes?: DirectStepModes;
   /** The saved Kokoro voice for a local voiceover. */
   voice?: string;
+  /** Product images saved on the production, from the brand kit and the brief. */
+  productFileIds?: string[];
+  /** The product context files remembered on this computer. */
+  files?: ProductionContextFile[];
   /** Which steps can run on this computer; absent when the build cannot tell, which offers no local choice. */
   local?: DirectLocalSteps;
 }
@@ -318,6 +357,7 @@ export interface ProductionDirectStart {
 export interface ProductionDirectApi {
   state(ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>>;
   start(request: ProductionDirectRequest): Promise<ProductionsResult<ProductionDirectStart>>;
+  save(request: ProductionDirectSave): Promise<ProductionsResult<null>>;
 }
 
 // Brief, brand kit and the Library image picker.

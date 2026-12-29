@@ -1,7 +1,7 @@
 ---
 title: Telemetry Data Classification
 description: What usage, attribution, analytics and operational data Bike4Mind collects, where it goes, and how to turn it off
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-29
 ---
 
 # Telemetry Data Classification
@@ -66,6 +66,7 @@ The app sends product events to the operator's analytics service, Overwatch, at 
 - Billing for individual subscriptions and credit packs: `purchase` (amount, currency, kind, billing reason), `payment_failed`, `subscription_ended`, `plan_changed`, `subscription_cancel_scheduled` and `subscription_cancel_reverted`. Organization subscriptions send none of these. Synthetic test accounts, such as personas, send none of these either. The `purchase` for a credit pack, or for the invoice that opened a subscription, carries the visit id the payment started in; the app keeps that id on its payment-attempt record for 90 days and does not send it to Stripe.
 - `account_deleted`, on account deletion, except for synthetic test accounts such as personas, with whether it was self-service or admin, whether the account was a subscriber, and days since signup.
 - `quest_feature_used`, for admin accounts and accounts with the developer or `rounds` tag, outside API-key requests: the name of each in-app action, at most once per account and feature every 10 minutes on each server.
+- Feature use: one event named after the feature, such as `chat`, `image_generation`, `project_created` or `desktop_download`, when an account uses a main feature. Each is sent at most once per account, feature and client each UTC day, except quest sessions and desktop app downloads, which count every time. It carries the client when known (web, desktop, CLI, MCP host or API) and, for a desktop download, the platform. It never carries prompts, titles, file names or ids of your content. A signed-out desktop download is sent with no user. Nothing is sent while an admin is impersonating a user. To avoid repeats, the app keeps a hashed marker of each event for 3 days.
 - Gears: `gear_started` when a user presses a gear's button, `gear_unlocked` when a gear is first seen unlocked, and `gear_completed` when its reward is claimed. Each carries the gear's key and kind; `gear_completed` also carries the credits paid, whether any are queued, and the campaign bonus's key when there is one.
 - `referral_link_visit` and `referral_link_signup` for share links (see [Share-link referrals](#share-link-referrals)).
 - `hop` when a hop is redeemed (see [Verified hops](#verified-hops)).
@@ -153,7 +154,7 @@ Admins can review records derived from account activity. Usage pattern records a
 
 ## Feedback, chat replies and published pages
 
-A feedback report stores the page route (no query string or fragment, long opaque segments replaced), app version, platform, window size, selected model and your user agent. A report can also store the app's most recent problems before it was filed (console errors, unhandled promise rejections and failed requests, with method, route template, status, request id and a clipped message) and, for a chat reply, its finish reason, error text, timeout and retry count. Admins see it and it is in the admin CSV export. It is deleted with your account.
+A feedback report stores the page route (no query string or fragment, long opaque segments replaced), app version, platform, window size, selected model and your user agent. A report can also store the app's most recent problems before it was filed (console errors, unhandled promise rejections and failed requests, with method, route template, status, request id and a clipped message) and, for a chat reply, its finish reason, error text, timeout and retry count. A report from the Desktop app can store the app version, build channel, operating system, the open chat's model and engine, and recent errors the app showed or recorded, with paths shortened and credentials removed; the person filing it can preview these entries or leave them out. Admins see it and it is in the admin CSV export. It is deleted with your account.
 
 Each chat reply stores its timing: phase durations, retries (reason, HTTP status, provider request id, model) and a count of fallback model switches, with no prompt or reply text. It is stored with the reply. Hosted deployments also publish a `ChatRetry` count by deployment stage, reason and model, with no user or reply id.
 

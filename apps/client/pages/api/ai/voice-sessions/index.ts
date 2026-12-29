@@ -36,7 +36,9 @@ import {
 } from '@bike4mind/utils';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { baseApi } from '@server/middlewares/baseApi';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
+import { rememberVoiceCallOrigin } from '@bike4mind/server-utils/voice/voiceCallOrigin';
 import {
   REALTIME_VOICE_RESERVE_USD,
   REALTIME_VOICE_HOLD_SECONDS,
@@ -480,6 +482,7 @@ When you get the tool result back, summarize it conversationally for voice.`;
       throw new ConflictError('Another voice call on this session started at the same time; retry');
     }
   }
+  await rememberVoiceCallOrigin(session.id, requestOrigin(req), req.logger);
 
   await logEvent(
     {

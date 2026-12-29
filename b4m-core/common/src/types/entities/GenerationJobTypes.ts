@@ -1,5 +1,5 @@
 import type { IImageProviderUsage } from '../../imageProviderUsage';
-import type { CompletionSource } from '../analytics';
+import type { ClientSurface, CompletionSource } from '../analytics';
 import type { GeneratedAssetSaveSkippedReason } from '../../generatedAsset';
 import type { GenerationProviderJobHandle, ProviderOutput } from '../../generation';
 import type { ImageProviderId, StoredImageRequest } from '../../image';
@@ -338,6 +338,12 @@ type GenerationJobFields = {
   /** The UserApiKey that authenticated the creating request; stamped on the settlement ledger row. */
   apiKeyId?: string;
   source: GenerationJobSource;
+  /** The client the creating request came from; absent when unknown. Usage analytics only, never returned to callers. */
+  client?: ClientSurface;
+  /** Created from an impersonated session, so not counted as the user's own use. */
+  impersonated?: boolean;
+  /** Left out of feature usage, e.g. made by a scheduled run. Usage analytics only, never returned to callers. */
+  notCounted?: boolean;
   state: GenerationJobState;
   progress?: number;
   pollCount: number;

@@ -431,7 +431,8 @@ const GeneralSettingsTab = () => {
                 height: '100%',
               })}
             >
-              <Box sx={{ flex: 1, minWidth: 0 }}>
+              {/* 12rem basis: the box wraps below the text on narrow or large-text layouts instead of squeezing it. */}
+              <Box data-testid="settings-scrollbar-width-text" sx={{ flex: '1 1 12rem', minWidth: 0 }}>
                 <Typography level="title-md" sx={{ fontSize: '16px', fontWeight: 500 }}>
                   Scrollbar Width
                 </Typography>

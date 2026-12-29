@@ -14,7 +14,7 @@ vi.mock('@server/middlewares/baseApi', () => {
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({ admitRequestCompletion: vi.fn() }));
 vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({ assertOwnerCanAfford: vi.fn() }));
-vi.mock('@bike4mind/server-utils/utils/researchTasks', () => ({ researchTaskJobs: {} }));
+vi.mock('@bike4mind/server-utils/utils/researchTasks', () => ({ researchTaskJobsStartedFrom: vi.fn() }));
 vi.mock('@bike4mind/services', () => ({ researchTaskService: {} }));
 vi.mock('@bike4mind/database', () => ({
   researchTaskRepository: {},

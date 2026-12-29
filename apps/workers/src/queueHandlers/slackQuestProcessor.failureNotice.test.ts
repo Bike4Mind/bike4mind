@@ -58,6 +58,11 @@ vi.mock('@bike4mind/server-utils/security/tokenEncryption', () => ({
 const processError = new Error('Model context window is smaller than its reserved output');
 const mockProcess = vi.fn().mockRejectedValue(processError);
 const mockCreateVideoJob = vi.fn();
+const mockProcessOptions = vi.fn();
+const mockRecordFeatureUsed = vi.fn(async (_input: unknown, _logger: unknown) => undefined);
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({
+  recordFeatureUsed: (input: unknown, logger: unknown) => mockRecordFeatureUsed(input, logger),
+}));
 const mockBuildVideoToolConfig = vi.fn();
 const videoAvailability = { marker: 'video-availability' };
 const videoCreateDeps = { marker: 'video-create-deps' };
@@ -73,6 +78,9 @@ vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({
 
 vi.mock('@bike4mind/services/llm', () => ({
   ChatCompletionProcess: class {
+    constructor(options: unknown) {
+      mockProcessOptions(options);
+    }
     process = mockProcess;
   },
 }));
@@ -160,6 +168,18 @@ describe('slackQuestProcessor failure notice', () => {
 
     // The pending notification stays so a successful retry can still replace the notice.
     expect(mockFindByIdAndUpdate).not.toHaveBeenCalledWith(QUEST_ID, { $unset: { slackNotification: 1 } });
+  });
+
+  it('records a feature the turn used without a client, and no chat', async () => {
+    mockProcess.mockImplementationOnce(async () => {
+      mockProcessOptions.mock.calls[0][0].onFeatureUsed('skill_used');
+    });
+
+    await handler(makeEvent());
+
+    expect(mockRecordFeatureUsed.mock.calls.map(([input]) => input)).toEqual([
+      { feature: 'skill_used', userId: 'user-1' },
+    ]);
   });
 
   it('forwards the queued authOrigin to process() unchanged', async () => {

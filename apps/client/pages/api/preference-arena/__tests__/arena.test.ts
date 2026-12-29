@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const recordUse = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: recordUse }));
 import { createMocks } from 'node-mocks-http';
 
 type Handler = (req: unknown, res: unknown) => unknown;
@@ -74,7 +77,37 @@ describe('arena user routes', () => {
     mockSubmit.mockResolvedValue({ creditsAwarded: 2 });
     const body = { pairId: 'a'.repeat(24), choice: 'tie' };
     const res = await call(voteHandler, 'POST', { id: 'u1' }, body);
-    expect(mockSubmit).toHaveBeenCalledWith('u1', body);
+    expect(mockSubmit).toHaveBeenCalledWith('u1', body, expect.any(Function));
     expect(res._getJSONData()).toEqual({ creditsAwarded: 2 });
+  });
+});
+
+describe('POST vote - feature use', () => {
+  const body = { pairId: 'a'.repeat(24), choice: 'a' };
+  beforeEach(() => {
+    mockSubmit.mockReset();
+    recordUse.mockReset();
+  });
+
+  it('records arena_comparison for a new vote', async () => {
+    mockSubmit.mockImplementation(async (_userId: string, _request: unknown, onNewVote: () => void) => {
+      onNewVote();
+      return { creditsAwarded: 2 };
+    });
+    const res = await call(voteHandler, 'POST', { id: 'u1' }, body);
+    expect(recordUse).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'arena_comparison');
+    expect(res._getJSONData()).toEqual({ creditsAwarded: 2 });
+  });
+
+  it('records nothing for a repeat vote', async () => {
+    mockSubmit.mockResolvedValue({ creditsAwarded: 2 });
+    await call(voteHandler, 'POST', { id: 'u1' }, body);
+    expect(recordUse).not.toHaveBeenCalled();
+  });
+
+  it('records nothing when the vote fails', async () => {
+    mockSubmit.mockRejectedValue(new Error('boom'));
+    await expect(call(voteHandler, 'POST', { id: 'u1' }, body)).rejects.toThrow('boom');
+    expect(recordUse).not.toHaveBeenCalled();
   });
 });

@@ -23,15 +23,22 @@ import {
 import { AdminPermissionGate } from './shared/MissingPermission';
 import { adminSearchForTab, campaignRewardSearch, type AdminSearch } from './adminTabParams';
 import { ADMIN_EMAIL_MARKETING_TAB_SLUG } from './email/emailMarketingSearch';
-import { actionCopy, formatNumber, formatWindow, isRunning, statusOf } from './email/reward/rewardModel';
+import {
+  actionCopy,
+  formatNumber,
+  formatWindow,
+  effectiveStatus,
+  isRunning,
+  statusOf,
+} from './email/reward/rewardModel';
 
 const SEND_PERMISSION_REASON = 'Needs the email send permission.';
 
 const bonusTitle = (row: PromotionListRow) => row.title ?? `${actionCopy(row.action).name} bonus`;
 const statusOfRow = (row: PromotionListRow) =>
   statusOf({ status: row.status, endsAt: row.endsAt, claimBy: row.claimBy, stats: { fullyClaimed: row.fullyClaimed } });
-/** Pause, Resume and End apply to a running bonus with room left, as in the campaign's Reward section. */
-const canChange = (row: PromotionListRow) => isRunning(row.status) && !row.fullyClaimed;
+/** Pause, Resume and End apply to a running bonus that can still be claimed and has room left, as in the campaign's Reward section. */
+const canChange = (row: PromotionListRow) => isRunning(effectiveStatus(row)) && !row.fullyClaimed;
 
 /**
  * Every campaign bonus in one list, under the gears table in Manage Gears. A row opens its campaign's
@@ -142,11 +149,11 @@ function PromotionsTable() {
         </Stack>
       ),
     },
-    { id: 'action', label: 'Action', width: '7rem', render: row => actionCopy(row.action).name },
+    { id: 'action', label: 'Action', width: '6rem', render: row => actionCopy(row.action).name },
     {
       id: 'campaign',
       label: 'Campaign',
-      width: '11rem',
+      width: '10rem',
       wrap: true,
       render: row =>
         row.campaignName ?? (
@@ -158,7 +165,7 @@ function PromotionsTable() {
     {
       id: 'window',
       label: 'Window',
-      width: '10rem',
+      width: '11rem',
       render: row => formatWindow(row.startsAt, row.endsAt, row.timeZone),
     },
     {
@@ -171,13 +178,13 @@ function PromotionsTable() {
     {
       id: 'limit',
       label: 'Limit',
-      width: '6.5rem',
+      width: '6rem',
       render: row => (row.firstN === null ? 'Everyone' : `First ${formatNumber(row.firstN)}`),
     },
     {
       id: 'spend',
       label: 'Paid / max spend',
-      width: '10rem',
+      width: '9.5rem',
       render: row => (
         <Stack gap={0.5} sx={{ minWidth: 0 }}>
           <InlineBar value={row.paidCredits} max={row.maxSpend} />
@@ -246,8 +253,9 @@ function PromotionsTable() {
               )}
           </RowActionsMenu>
         )}
-        // Fixed columns total 67.5rem; the actions column takes the rest.
-        minWidth="71rem"
+        // Fixed columns (65.5rem) plus the actions column. Keep it within the 69rem a 1440 px screen
+        // leaves beside the sidebar, or the row menu ends up off screen.
+        minWidth="69rem"
         maxHeight="none"
         pagination={false}
         empty={

@@ -39,6 +39,7 @@ import {
   type ReadOrgModelPolicy,
 } from '@bike4mind/common';
 import type { LakeSpaceMembership } from '../../../dataLakeService/resolveLakeReadAccess';
+import type { OnFeatureUsed } from '../../reportFeatureUsed';
 
 /**
  * Strips comments from source code, returning the stripped text, or `null` when the
@@ -498,6 +499,8 @@ export interface ToolContext {
    * deployment with no decision provider) means the tool refuses rather than answering un-billed.
    */
   decide?: DecideToolFn;
+  /** Told when a tool call used a counted feature successfully. Call it through reportFeatureUsed. */
+  onFeatureUsed?: OnFeatureUsed;
   /**
    * The signed-in user's Slack read access for the Slack tools (search_messages, read_message,
    * read_thread, find_user), bound to their own Slack user token. Injected because the Slack client

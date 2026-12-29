@@ -149,6 +149,24 @@ describe('POST /api/v1/agent-executions', () => {
     expect(mockStart.mock.calls[0][0]).not.toHaveProperty('routingSource');
   });
 
+  it.each([
+    ['the desktop app', { 'user-agent': 'b4m-desktop/1.4.2' }, {}, { client: 'desktop' }],
+    ['an API key', {}, { apiKeyInfo: { keyId: 'k1', scopes: [ApiKeyScope.AI_CHAT] } }, { client: 'api' }],
+    [
+      'an impersonated session',
+      {},
+      { user: { id: 'u1', impersonatedBy: 'admin' } },
+      { client: 'web', impersonated: true },
+    ],
+  ])('passes on where a start from %s came from', async (_name, headers, extra, origin) => {
+    const { req, res } = post({ session_id: 's1', message: 'go' });
+    Object.assign(req, { headers, ...extra });
+
+    await (startHandler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, res);
+
+    expect(mockStart).toHaveBeenCalledWith(expect.objectContaining(origin), logger);
+  });
+
   it('falls back to the deployment default model when none is supplied', async () => {
     const { req, res } = post({ session_id: 's1', message: 'go' });
 

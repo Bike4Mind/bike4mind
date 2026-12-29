@@ -19,6 +19,7 @@ import {
   withTransaction,
 } from '@bike4mind/database';
 import { foldTagName, InviteType, NotFoundError, ProjectEvents } from '@bike4mind/common';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
 import { payOrgInviteBonus } from '@server/credits/orgInviteBonus';
@@ -29,7 +30,7 @@ import { Logger } from '@bike4mind/observability';
 const logger = new Logger({ metadata: { service: 'inviteResponses' } });
 
 // Accept/refuse side effects shared by POST /api/invites/[id]/{accept,refuse} and POST /api/invites/bulk.
-type InviteResponder = Pick<Request, 'user' | 'ability' | 'apiKeyInfo' | 'logger'>;
+type InviteResponder = Pick<Request, 'user' | 'ability' | 'apiKeyInfo' | 'logger' | 'headers'>;
 
 /**
  * Transfers tags from a specific file to the user
@@ -120,6 +121,10 @@ export async function acceptInviteForUser(req: InviteResponder, id: string) {
     } catch (error) {
       req.logger?.error('Organization invite bonus remains unpaid', error);
     }
+  }
+
+  if (invite.type === InviteType.Space && outcome === 'accepted') {
+    await recordRequestFeatureUsed(req, 'space_joined');
   }
 
   if (invite.type === InviteType.Project) {

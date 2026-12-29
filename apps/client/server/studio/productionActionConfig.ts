@@ -11,6 +11,7 @@ import { resolveJobOwner } from '@bike4mind/services/generationJobs';
 import { createImageJobs } from '@bike4mind/services/imageJobs';
 import type { ProductionJobView, ProductionToolConfig } from '@bike4mind/services/llm/tools';
 import { buildAudioToolJobs } from '@bike4mind/server-utils/generationJobs/audioJobWiring';
+import { withJobOrigin, type RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import {
   getCreateImageJobsDeps,
   getCreateMusicJobDeps,
@@ -56,6 +57,8 @@ export type ProductionActionConfigInput = {
   needs: { image?: boolean; video?: boolean; music?: boolean; audio?: boolean };
   /** The org the actions bill; the caller's model access rules for it decide which video and music models are offered. */
   organizationId?: string | null;
+  /** Stored on each job the action starts. */
+  origin?: RequestOrigin;
   now?: number;
 };
 
@@ -64,6 +67,7 @@ export async function buildProductionActionConfig({
   runId,
   needs,
   organizationId,
+  origin,
   now = Date.now(),
 }: ProductionActionConfigInput): Promise<ProductionToolConfig> {
   const adapters = studioCompositionAdapters;
@@ -80,14 +84,14 @@ export async function buildProductionActionConfig({
     needs.video
       ? buildVideoToolConfig(userId, {
           availability: getVideoJobDeps(),
-          createDeps: getCreateVideoJobDeps(),
+          createDeps: getCreateVideoJobDeps(origin),
           caller: { organizationId },
         })
       : Promise.resolve(null),
     needs.music
       ? buildMusicToolConfig(userId, {
           availability: getMusicJobDeps(),
-          createDeps: getCreateMusicJobDeps(),
+          createDeps: getCreateMusicJobDeps(origin),
           caller: { organizationId },
         })
       : Promise.resolve(null),
@@ -98,12 +102,19 @@ export async function buildProductionActionConfig({
       update: (id, patch) => studioCompositionService.updateComposition(userId, adapters, id, patch),
     },
     image: needs.image
-      ? { selection: undefined, createJobs: input => createImageJobs(input, getCreateImageJobsDeps()) }
+      ? {
+          selection: undefined,
+          createJobs: input =>
+            createImageJobs(input, {
+              ...getCreateImageJobsDeps(),
+              ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
+            }),
+        }
       : null,
     imageModels,
     video,
     music,
-    audio: needs.audio ? { jobs: buildAudioToolJobs() } : null,
+    audio: needs.audio ? { jobs: buildAudioToolJobs(undefined, origin) } : null,
     findJobs: async ids => {
       const jobs = (await Promise.all(ids.map(id => generationJobRepository.findById(id)))) as (JobRecord | null)[];
       return jobs.filter((job): job is JobRecord => job?.requestedBy === userId).map(toJobView);

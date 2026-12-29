@@ -14,6 +14,7 @@ import DesktopAppPreview from '@client/app/components/DesktopAppPromo/DesktopApp
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { useLatestDesktopRelease } from '@client/app/hooks/data/desktopRelease';
+import { beaconDesktopDownload, type DesktopDownloadPlatform } from '@client/app/utils/desktopDownloadBeacon';
 import { detectPlatform, detectPlatformFromUserAgent, type DetectedPlatform } from '@client/app/utils/desktopPlatform';
 import {
   DESKTOP_ALL_RELEASES_URL,
@@ -89,18 +90,26 @@ function useDetectedPlatform(): DetectedPlatform {
 }
 
 function downloadFor(platform: AvailablePlatformId, release: DesktopRelease | undefined) {
-  const { url, fileLabel, testId } = {
-    'mac-arm64': { url: release?.macArm64DmgUrl, fileLabel: '.dmg', testId: 'desktop-download-dmg-link' },
+  const targets = {
+    'mac-arm64': {
+      os: 'mac',
+      url: release?.macArm64DmgUrl,
+      fileLabel: '.dmg',
+      testId: 'desktop-download-dmg-link',
+    },
     'linux-x64': {
+      os: 'linux',
       url: release?.linuxX64AppImageUrl,
       fileLabel: '.AppImage',
       testId: 'desktop-download-appimage-link',
     },
-    windows: { url: release?.windowsSetupUrl, fileLabel: '.exe', testId: 'desktop-download-exe-link' },
-  }[platform];
+    windows: { os: 'windows', url: release?.windowsSetupUrl, fileLabel: '.exe', testId: 'desktop-download-exe-link' },
+  } as const;
+  const { os, url, fileLabel, testId } = targets[platform];
   return url
-    ? { href: url, label: `Download ${fileLabel}`, external: false, testId }
+    ? { os, href: url, label: `Download ${fileLabel}`, external: false, testId }
     : {
+        os,
         href: release?.releaseUrl ?? DESKTOP_RELEASES_PAGE_URL,
         label: `Get the ${fileLabel} on GitHub`,
         external: true,
@@ -110,7 +119,7 @@ function downloadFor(platform: AvailablePlatformId, release: DesktopRelease | un
 
 const externalLinkProps = (external: boolean) => (external ? { target: '_blank', rel: 'noopener noreferrer' } : {});
 
-function InstallCommand() {
+function InstallCommand({ platform }: { platform: DesktopDownloadPlatform }) {
   const { copied, handleCopyToClipboard } = useCopyToClipboard();
   return (
     <Box
@@ -147,7 +156,10 @@ function InstallCommand() {
           variant="plain"
           color="neutral"
           aria-label="Copy install command"
-          onClick={() => handleCopyToClipboard(DESKTOP_INSTALL_COMMAND)}
+          onClick={() => {
+            beaconDesktopDownload(platform);
+            handleCopyToClipboard(DESKTOP_INSTALL_COMMAND);
+          }}
         >
           {copied ? <CheckRoundedIcon /> : <ContentCopyRoundedIcon />}
         </IconButton>
@@ -248,7 +260,7 @@ function HeroDetails({
         </Typography>
       ) : (
         <>
-          <InstallCommand />
+          <InstallCommand platform={download.os} />
           <Typography level="body-sm">
             Paste it into {isMac ? 'Terminal' : 'a terminal'}. Run it again any time to update.
           </Typography>
@@ -267,6 +279,7 @@ function HeroDetails({
           component="a"
           href={download.href}
           {...externalLinkProps(download.external)}
+          onClick={() => beaconDesktopDownload(download.os)}
           variant="outlined"
           color="neutral"
           startDecorator={<DownloadRoundedIcon />}
@@ -294,7 +307,12 @@ function OtherPlatformRow({ platform, release }: { platform: PlatformId; release
         </Chip>
       ) : (
         download && (
-          <Link href={download.href} level="body-sm" {...externalLinkProps(download.external)}>
+          <Link
+            href={download.href}
+            level="body-sm"
+            {...externalLinkProps(download.external)}
+            onClick={() => beaconDesktopDownload(download.os)}
+          >
             {download.label}
           </Link>
         )

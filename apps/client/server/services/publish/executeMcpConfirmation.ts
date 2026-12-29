@@ -5,6 +5,7 @@ import {
   PENDING_ACTION_EXPIRED_ERROR_CODE,
   startAgentExecutionContract,
 } from '@bike4mind/common';
+import { recordFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { User, mcpConfirmationRepository, type McpConfirmation } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import type { Logger } from '@bike4mind/observability';
@@ -287,6 +288,7 @@ async function replay(doc: McpConfirmation, logger: Logger): Promise<Record<stri
         resolveFileSource: buildPublishFileSourceResolver({ user, logger, apiKeyInfo }),
         credential,
       });
+      if (published.firstPublish) await recordFeatureUsed({ feature: 'artifact_published', userId }, logger);
       return { public_id: published.publicId };
     }
     case 'publishStored': {
@@ -301,6 +303,7 @@ async function replay(doc: McpConfirmation, logger: Logger): Promise<Record<stri
         visibility: params.visibility as Parameters<typeof publishStoredArtifact>[0]['visibility'],
         accessGate: (params.accessGate as StoredAccessGate | null) ?? undefined,
       });
+      await recordFeatureUsed({ feature: 'artifact_published', userId }, logger);
       return { public_id: page.publicId };
     }
     case 'republishStored': {

@@ -12,7 +12,10 @@ const h = vi.hoisted(() => ({
   toGitHubLakeConnectionResponse: vi.fn(),
   requireFeatureEnabled: vi.fn(() => () => {}),
   assertLakePlanAllowed: vi.fn(),
+  recordUse: vi.fn(),
 }));
+
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: h.recordUse }));
 
 vi.mock('@server/entitlements/lakePlanGate', () => ({ assertLakePlanAllowed: h.assertLakePlanAllowed }));
 
@@ -97,6 +100,7 @@ describe('POST /api/data-lakes/[id]/github-connection/complete', () => {
       repositoryId: 100,
       logger,
       assertAllowed: expect.any(Function),
+      onPendingLakeBound: expect.any(Function),
     });
   });
 
@@ -147,6 +151,27 @@ describe('POST /api/data-lakes/[id]/github-connection/complete', () => {
     expect(json).toHaveBeenCalledWith({ connection: { id: 'conn1', accountLogin: 'acme' } });
     // A connection minted just now has ingested nothing: its first sync is only enqueued.
     expect(h.toGitHubLakeConnectionResponse).toHaveBeenCalledWith(expect.anything(), 0);
+  });
+
+  it('records data_lake_created once when a pending lake is bound', async () => {
+    h.completeGitHubLakeConnection.mockImplementation(async ({ onPendingLakeBound }) => {
+      onPendingLakeBound();
+      return { id: 'conn1' };
+    });
+    const req = makeReq(VALID_BODY);
+    await run(req, makeRes().res);
+    expect(h.recordUse).toHaveBeenCalledExactlyOnceWith(req, 'data_lake_created');
+  });
+
+  it('records nothing when an existing lake is connected', async () => {
+    await run(makeReq(VALID_BODY), makeRes().res);
+    expect(h.recordUse).not.toHaveBeenCalled();
+  });
+
+  it('records nothing when completion fails', async () => {
+    h.completeGitHubLakeConnection.mockRejectedValue(new ConflictError('That repository is already connected.'));
+    await expect(run(makeReq(VALID_BODY), makeRes().res)).rejects.toMatchObject({ statusCode: 409 });
+    expect(h.recordUse).not.toHaveBeenCalled();
   });
 
   it('clears the nonce cookie on success', async () => {

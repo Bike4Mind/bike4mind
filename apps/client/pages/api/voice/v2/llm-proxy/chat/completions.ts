@@ -49,6 +49,8 @@ import '@bike4mind/server-utils/navigation/registerContributedViews';
 import { getCreateVideoJobDeps, getVideoJobDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import { buildVideoToolConfig } from '@bike4mind/server-utils/videoGenerations/buildVideoToolConfig';
 import { buildAudioToolJobs } from '@bike4mind/server-utils/generationJobs/audioJobWiring';
+import type { RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
+import { createTurnFeatureReporter } from '@bike4mind/server-utils/analytics/featureOperations';
 import { getVoiceVideoToolConfigResolver } from '@server/videoGenerations/voiceVideoToolConfig';
 import { verifyVoiceSessionToken, type VoiceSessionContext } from '@server/voice/voiceSessionToken';
 import { voiceSessionTokenExpiresAtMs } from '@bike4mind/server-utils/voice/voiceSessionLimits';
@@ -150,14 +152,18 @@ async function runFullPipeline(
   );
   const embeddingModel = getSettingsValue('defaultEmbeddingModel', settings);
   const organizationId = sessionCtx.organizationId || undefined;
+  const origin: RequestOrigin = { client: sessionCtx.client, impersonated: sessionCtx.impersonated };
+  // The turn itself is not counted as chat: the call it belongs to already counts as voice.
+  const turnFeatures = createTurnFeatureReporter({ userId: sessionCtx.userId, ...origin }, logger);
   const videoToolConfigResolver = getVoiceVideoToolConfigResolver(sessionCtx, userId =>
-    buildVideoToolConfig(userId, { availability: getVideoJobDeps(), createDeps: getCreateVideoJobDeps() })
+    buildVideoToolConfig(userId, { availability: getVideoJobDeps(), createDeps: getCreateVideoJobDeps(origin) })
   );
 
   const chatCompletionOptions = {
     ...getDefaultChatCompletionOptions(),
     // As chat.ts: audio_generation runs its job inline in this turn, so it stays in-process.
-    audioToolJobs: buildAudioToolJobs(),
+    audioToolJobs: buildAudioToolJobs(undefined, origin),
+    onFeatureUsed: turnFeatures.onFeatureUsed,
     queue: noopQueue,
     tokenizer: getSharedTokenizer(logger),
     user,
@@ -232,7 +238,7 @@ async function runFullPipeline(
   onQuestCreated(quest.id);
 
   const processService = new ChatCompletionProcess(chatCompletionOptions);
-  await processService.process({
+  const processing = processService.process({
     body: {
       ...invokeBody,
       projectId: invokeService.resolvedProjectId,
@@ -263,6 +269,7 @@ async function runFullPipeline(
     contributedToolNames: premiumLlmToolNames,
     videoToolConfigResolver,
   });
+  await processing.finally(() => turnFeatures.flush());
 
   // process() mutates the quest in place. Use the last reply item (the visible
   // answer after any thinking reply) to match what onReplyStream forwarded.

@@ -10,6 +10,7 @@ import type { ToolDefinition } from '../../base/types';
 import { createDataLake } from '../../../../dataLakeService/createDataLake';
 import { TAG_PREFIX_UNAVAILABLE_CODE } from '../../../../dataLakeService/tagPrefixCollision';
 import { buildToolAccessContext, toolAuditPrincipal } from '../../helpers/toolAccessContext';
+import { reportFeatureUsed } from '../../../reportFeatureUsed';
 import {
   DATA_LAKES_DISABLED_MESSAGE,
   LAKE_PLAN_REQUIRED_TOOL_MESSAGE,
@@ -104,6 +105,7 @@ export const createDataLakeTool: ToolDefinition = {
               organizationId,
               toolAuditPrincipal(context)
             );
+            reportFeatureUsed(context, 'data_lake_created');
             const scope = lake.organizationId ? 'shared with the active organization' : 'personal';
             return (
               `Created data lake "${lake.name}" (id: ${lake.id}, ${scope}). It was created as a DRAFT: it is not ` +

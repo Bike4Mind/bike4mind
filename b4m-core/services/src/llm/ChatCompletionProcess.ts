@@ -191,6 +191,7 @@ import {
   type ICompletionOptionTools,
   convertOpenAIToolHistoryToCanonical,
   openAIEffortIncompatibleWithTools,
+  ThinkingMeter,
 } from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
 import { AttemptCosts, type FailedAttempt } from './attemptCosts';
@@ -1153,6 +1154,8 @@ export interface ReservationUsage {
   pricedAt?: readonly Date[];
   /** Its cost already has a usage event, so this one records the charge alone. */
   costRecorded?: boolean;
+  /** The part of outputTokens that is estimated thinking of a cut-off call (ThinkingMeter). */
+  estimatedThinkingTokens?: number;
 }
 
 type ReservationBasis = {
@@ -1172,7 +1175,14 @@ type ReportedUsage = Partial<
 > & { turnUsage?: readonly TurnUsage[] };
 
 /** An attempt that never settled: the reported input when it exceeds the estimate the hold was priced on, else that estimate. */
-function usageAgainstHold(basis: ReservationBasis, reported: ReportedUsage, outputTokens: number): ReservationUsage {
+function usageAgainstHold(
+  basis: ReservationBasis,
+  reported: ReportedUsage,
+  measuredOutputTokens: number,
+  estimatedThinkingTokens: number
+): ReservationUsage {
+  const outputTokens = measuredOutputTokens + estimatedThinkingTokens;
+  const estimate = estimatedThinkingTokens > 0 ? { estimatedThinkingTokens } : {};
   const cacheReadInputTokens = reported.cacheReadInputTokens ?? 0;
   const cacheCreationInputTokens = reported.cacheCreationInputTokens ?? 0;
   const reportedInput = (reported.inputTokens ?? 0) + cacheReadInputTokens + cacheCreationInputTokens;
@@ -1198,12 +1208,14 @@ function usageAgainstHold(basis: ReservationBasis, reported: ReportedUsage, outp
               basis.cacheTtl ?? DEFAULT_PROMPT_CACHE_TTL
             ),
         ...(pricedAt ? { pricedAt } : {}),
+        ...estimate,
       }
     : {
         modelInfo: basis.modelInfo,
         inputTokens: basis.inputTokens,
         outputTokens,
         ...(pricedAt ? { pricedAt } : {}),
+        ...estimate,
       };
 }
 
@@ -1509,6 +1521,7 @@ export class ChatCompletionProcess {
   private onStatusUpdate?: IChatCompletionServiceOptions['onStatusUpdate'];
   private injectedClientMessageSender?: IChatCompletionServiceOptions['clientMessageSender'];
   private decide?: IChatCompletionServiceOptions['decide'];
+  public onFeatureUsed?: IChatCompletionServiceOptions['onFeatureUsed'];
   private resolveSlackAssistant?: IChatCompletionServiceOptions['resolveSlackAssistant'];
   private verbose: boolean = false;
   // Per-name queue of each tool call's reserved credits, in call order (see
@@ -1545,6 +1558,9 @@ export class ChatCompletionProcess {
   // What the reservation was priced on: a turn that ends on a thrown abort settles the tokens it
   // streamed against it (settleAbortedReservation) instead of refunding the whole hold.
   private reservationBasis: ReservationBasis | null = null;
+  // The turn's meter for thinking no reported usage covers. Not fed by Research mode, whose
+  // configurations run side by side.
+  private thinkingMeter: ThinkingMeter | null = null;
 
   // Phase 2: Tool state management
   private toolCacheManager: ToolCacheManager;
@@ -1595,6 +1611,7 @@ export class ChatCompletionProcess {
     this.onStatusUpdate = options.onStatusUpdate;
     this.injectedClientMessageSender = options.clientMessageSender;
     this.decide = options.decide;
+    this.onFeatureUsed = options.onFeatureUsed;
     this.resolveSlackAssistant = options.resolveSlackAssistant;
     this.statusManager = null;
     this.userAbility = null;
@@ -4160,6 +4177,7 @@ export class ChatCompletionProcess {
         onToolPreamble: this.onToolPreamble,
         modelAdmission: this.modelAdmission,
         decide: this.decide,
+        onFeatureUsed: this.onFeatureUsed,
         slackAssistant: turnSlack.backend,
         toLedgerModel: id => (this.isSubstituteId(id) ? this.shadowSubstitution?.requested : undefined),
         ...(checkLaneToolSpend
@@ -5863,6 +5881,7 @@ export class ChatCompletionProcess {
       const abortController = new AbortController();
       // Make the signal available to subagents via the closure captured by buildTools
       abortSignalHolder.signal = abortController.signal;
+      this.thinkingMeter = new ThinkingMeter({ signal: abortController.signal, promptTokens: inputTokens });
       // Plain abort(), not abort(reason): a custom reason would surface as a non-abort error.
       if (abortSignal?.aborted) abortController.abort();
       else abortSignal?.addEventListener('abort', () => abortController.abort(), { once: true });
@@ -6497,6 +6516,7 @@ export class ChatCompletionProcess {
                 _internal: {
                   ...options._internal,
                   turnTelemetry,
+                  thinkingMeter: this.thinkingMeter ?? undefined,
                   giveUpOnStreamSignal: giveUpOnAttempt.signal,
                   enableIdleTimeout,
                   enableRequestTimeout: enableIdleTimeout,
@@ -6696,6 +6716,8 @@ export class ChatCompletionProcess {
             }
             // Completion succeeded
             completionSuccess = true;
+            // Also a reply the degenerate-stream guard cut off: its thinking is deliberately left uncharged.
+            if (!abortController.signal.aborted) this.thinkingMeter?.callFinished();
             markModelDone();
             liveProgress?.update();
             logger.info(
@@ -6713,6 +6735,8 @@ export class ChatCompletionProcess {
             progress.endAttempt();
             lastError = attemptError as Error;
             if (attemptCosts.running) attemptCosts.fail(this.failedAttemptCost(lastError, attemptCosts.streamedChars));
+            // Costed above. An abort is settled later (settleAbortedReservation) and still needs the count.
+            if (!isAbortError(lastError)) this.thinkingMeter?.callFinished();
             // Same message and status, so the fallback classifiers below see the provider error unchanged.
             lastError = asUserApiKeyRejection(lastError, currentModel, apiKeyTable) ?? lastError;
             // Recoverable interruptions keep their stack at warn; unexpected failures page.
@@ -7533,12 +7557,12 @@ export class ChatCompletionProcess {
         // Calculate output tokens, in the units of the model that actually answered
         const answeringMultiplier = tokenEstimateMultiplier(currentModel.id);
         const outputTokenCalculationStartTime = Date.now();
-        const outputTokens = await withTokenEstimateMultiplier(this.tokenizer, answeringMultiplier).countTokens(
+        const streamedOutputTokens = await withTokenEstimateMultiplier(this.tokenizer, answeringMultiplier).countTokens(
           Object.values(replies),
           currentModel.id
         );
         logger.info(
-          `⏱️ [${Date.now() - processStartTime}ms] Output token calculation completed (${outputTokens} tokens) in ${
+          `⏱️ [${Date.now() - processStartTime}ms] Output token calculation completed (${streamedOutputTokens} tokens) in ${
             Date.now() - outputTokenCalculationStartTime
           }ms`
         );
@@ -7593,6 +7617,11 @@ export class ChatCompletionProcess {
           (actualTokenUsage?.cacheCreationInputTokens ?? 0);
         const hasProviderUsage = providerInputTokens > 0 && (actualTokenUsage?.outputTokens ?? 0) > 0;
         const settledBasis = hasProviderUsage ? ('provider' as const) : ('local' as const);
+        // Thinking of a call that was cut off before its usage arrived; 0 for a turn that finished.
+        // Withheld reasoning is not in the replies counted above, so it is not taken off the estimate.
+        const estimatedThinkingTokens =
+          this.thinkingMeter?.unreportedTokens(hasProviderUsage ? 0 : this.withheldReasoningChars) ?? 0;
+        const outputTokens = streamedOutputTokens + estimatedThinkingTokens;
         // inputTokens was counted in the requested model's units (estimateTokenizer). When a fallback that
         // tokenizes differently answered, restate it in that model's units before it prices or drift-checks.
         const requestedMultiplier = tokenEstimateMultiplier(modelInfo.id);
@@ -7601,7 +7630,9 @@ export class ChatCompletionProcess {
             ? inputTokens
             : Math.ceil((inputTokens * answeringMultiplier) / requestedMultiplier);
         const settledInputTokens = hasProviderUsage ? (actualTokenUsage.inputTokens ?? 0) : localInputTokens;
-        const settledOutputTokens = hasProviderUsage ? actualTokenUsage.outputTokens! : outputTokens;
+        const settledOutputTokens = hasProviderUsage
+          ? actualTokenUsage.outputTokens! + estimatedThinkingTokens
+          : outputTokens;
         const cacheReadInputTokens = hasProviderUsage
           ? (actualTokenUsage.cacheReadInputTokens ?? 0)
           : Math.min(actualTokenUsage?.cacheReadInputTokens ?? 0, localInputTokens);
@@ -7619,10 +7650,17 @@ export class ChatCompletionProcess {
               );
         // Aggregate usage carries no turn timestamps, so it prices at both ends of the inference.
         const inferenceSpan = [new Date(modelInferenceStartTime), new Date()];
+        const lastTurn = actualTokenUsage?.turnUsage?.at(-1);
+        const lastReportedPrompt =
+          (lastTurn?.inputTokens ?? 0) +
+          (lastTurn?.cacheReadInputTokens ?? 0) +
+          (lastTurn?.cacheCreationInputTokens ?? 0);
         const turnCostOn = (pricedModel: ModelInfo): number =>
           hasProviderUsage
             ? actualTokenUsage.turnUsage?.length
-              ? getTurnsCost(pricedModel, actualTokenUsage.turnUsage)
+              ? getTurnsCost(pricedModel, actualTokenUsage.turnUsage) +
+                // The turns that reported usage do not include the call that was cut off.
+                getTextModelCost(pricedModel, 0, estimatedThinkingTokens, 0, 0, lastReportedPrompt, 0, inferenceSpan)
               : getTextModelCost(
                   pricedModel,
                   settledInputTokens,
@@ -7668,10 +7706,12 @@ export class ChatCompletionProcess {
         quest.promptMeta!.tokenUsage = {
           ...quest.promptMeta!.tokenUsage,
           // Local-estimate counts stay in outputTokens/totalTokens (comparable
-          // across all rows); provider counts stay in actual*; settledBasis says
+          // across all rows; estimatedThinkingTokens is the part no text backs); provider
+          // counts stay in actual*; settledBasis says
           // which of the two priced this row.
           outputTokens,
           totalTokens: inputTokens + outputTokens,
+          estimatedThinkingTokens: estimatedThinkingTokens > 0 ? estimatedThinkingTokens : undefined,
           actualInputTokens: actualTokenUsage?.inputTokens,
           actualOutputTokens: actualTokenUsage?.outputTokens,
           cacheReadInputTokens: cacheReadInputTokens > 0 ? cacheReadInputTokens : undefined,
@@ -7900,8 +7940,8 @@ export class ChatCompletionProcess {
               // 'web' covers all callers of ChatCompletionProcess today (matches
               // the paired ledger writes below); no API-key auth on this path.
               source: 'web',
-              // inputTokens/outputTokens are ALWAYS the local estimate and the
-              // provider* fields ALWAYS the provider counts, so drift and invoice
+              // inputTokens/outputTokens are ALWAYS the local estimate (outputTokens plus any
+              // estimatedThinkingTokens) and the provider* fields ALWAYS the provider counts, so drift and invoice
               // reconciliation stay comparable across rows; settledBasis says
               // which basis priced costUsd/creditsCharged.
               inputTokens,
@@ -7937,6 +7977,7 @@ export class ChatCompletionProcess {
                     settledReasoning.thinking?.enabled && currentModel.can_think
                       ? settledReasoning.thinking.budget_tokens
                       : undefined,
+                  estimatedThinkingTokens,
                   functionCalls: quest.promptMeta?.functionCalls,
                   attachedFiles: quest.promptMeta?.context?.attachedFiles,
                   stopCause:
@@ -8978,7 +9019,15 @@ export class ChatCompletionProcess {
           status,
           latencyMs: Date.now() - processStartTime,
           // The lane marker rides with the error path's meta, so neither replaces the other.
-          ...(cheapLane || requestMeta ? { requestMeta: { ...requestMeta, ...(cheapLane ? { cheapLane } : {}) } } : {}),
+          ...(cheapLane || requestMeta || usage.estimatedThinkingTokens
+            ? {
+                requestMeta: {
+                  ...requestMeta,
+                  ...(cheapLane ? { cheapLane } : {}),
+                  ...(usage.estimatedThinkingTokens ? { estimatedThinkingTokens: usage.estimatedThinkingTokens } : {}),
+                },
+              }
+            : {}),
         })
         .catch((usageEventError: unknown) => logger.warn('Failed to record usage event', usageEventError));
       // A zero-credit row still settles a platform hold, which would otherwise stay charged in full.
@@ -9018,12 +9067,13 @@ export class ChatCompletionProcess {
   /**
    * A turn ended by a thrown abort (a Stop, a disconnect) still spent what it streamed: settle the
    * reservation on the answering model, at the larger of the provider-reported counts and the input
-   * estimate plus the streamed replies, the same for every adapter, so a throwing adapter is billed
-   * like one that resolves on abort. Provider counts keep their cache split, priced and recorded as
-   * the main settlement does. Tools that already ran (image, audio, ...) bill their reserved charges
-   * (toolCreditsMap) as the main settlement does. A turn that delivered nothing goes through
-   * waiveTurn, like the main settlement. With no usage at all, only a requested stop after the
-   * provider call started is settled; for any other, the caller's rollback refunds the whole hold.
+   * estimate plus the streamed replies and the call's unreported thinking, the same for every adapter,
+   * so a throwing adapter is billed like one that resolves on abort. Provider counts keep their cache
+   * split, priced and recorded as the main settlement does. Tools that already ran (image, audio, ...)
+   * bill their reserved charges (toolCreditsMap) as the main settlement does. A turn that delivered
+   * nothing goes through waiveTurn, like the main settlement. With no output streamed or reported and
+   * no tool charged, only a requested stop after the provider call started is settled; for any other,
+   * the caller's rollback refunds the whole hold, unreported thinking included.
    * Returns whether the hold was settled.
    */
   private async settleAbortedReservation(
@@ -9050,7 +9100,7 @@ export class ChatCompletionProcess {
     const noUsage = outputTokens === 0 && toolCredits === 0;
     const stopRequested = !!ending.stopCause && REQUESTED_STOPS.has(ending.stopCause);
     if (noUsage && !(this.providerCallStarted && stopRequested)) return false;
-    const usage = usageAgainstHold(basis, reported, outputTokens);
+    const usage = usageAgainstHold(basis, reported, outputTokens, this.thinkingMeter?.unreportedTokens() ?? 0);
     this.stampToolCallCredits(quest);
     const requestMeta = this.endedTurnRequestMeta(quest, ending);
     await this.settleReservation(
@@ -9087,18 +9137,21 @@ export class ChatCompletionProcess {
       reported.outputTokens ?? 0,
       streamedChars > 0 ? estimateStreamedOutputTokens(streamedChars, basis.modelInfo.id) : 0
     );
+    // An error that carries its usage has a usage event already, and the two must agree.
+    const estimatedThinkingTokens = billed ? 0 : (this.thinkingMeter?.unreportedTokens() ?? 0);
     const toolCredits = this.chargedToolCredits();
     const reportedInput =
       (reported.inputTokens ?? 0) + (reported.cacheReadInputTokens ?? 0) + (reported.cacheCreationInputTokens ?? 0);
     const spent =
       reportedInput > 0 ||
       outputTokens > 0 ||
+      estimatedThinkingTokens > 0 ||
       toolCredits > 0 ||
       // Thrown only after the model ran, and not always with its usage.
       isOutputBudgetExhaustedError(error) ||
       isHiddenReasoningOnlyEmptyError(error);
     if (!spent) return null;
-    const usage = usageAgainstHold(basis, reported, outputTokens);
+    const usage = usageAgainstHold(basis, reported, outputTokens, estimatedThinkingTokens);
     const costUsd = usageCostUsd(usage, usage.modelInfo) + toolCredits / CREDITS_PER_USD_COST;
     return costUsd > 0 ? { usage, costUsd, costRecorded: !!billed } : null;
   }

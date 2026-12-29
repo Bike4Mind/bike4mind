@@ -296,6 +296,7 @@ const api: DesktopApi = {
   productionDirect: {
     state: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectState, ref),
     start: request => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectStart, request),
+    save: request => ipcRenderer.invoke(IPC_CHANNELS.productionsDirectSave, request),
   },
   studio: {
     get: sessionId => ipcRenderer.invoke(IPC_CHANNELS.studioGet, sessionId),
@@ -403,7 +404,7 @@ const api: DesktopApi = {
   installedApps: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsList),
     refresh: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsRefresh),
-    available: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsAvailable),
+    available: (artifactId?: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsAvailable, artifactId),
     install: (request: InstalledAppInstallRequest) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsInstall, request),
     open: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsOpen, appId),
     uninstall: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsUninstall, appId),
@@ -436,7 +437,7 @@ const api: DesktopApi = {
     subscribePlan: priceId => ipcRenderer.invoke(IPC_CHANNELS.accountSubscribePlan, priceId),
     purchaseCredits: (packageId, acceptedTerms) =>
       ipcRenderer.invoke(IPC_CHANNELS.accountPurchaseCredits, packageId, acceptedTerms),
-    sendFeedback: (content: string) => ipcRenderer.invoke(IPC_CHANNELS.accountSendFeedback, content),
+    sendFeedback: submission => ipcRenderer.invoke(IPC_CHANNELS.accountSendFeedback, submission),
     getSelection: (fresh?: boolean) => ipcRenderer.invoke(IPC_CHANNELS.accountGetSelection, fresh ?? false),
     selectPayer: (organizationId: string | null) => ipcRenderer.invoke(IPC_CHANNELS.accountSelectPayer, organizationId),
     onSelectionChanged: listener => {
@@ -939,6 +940,10 @@ const api: DesktopApi = {
       ipcRenderer.on(IPC_CHANNELS.orchestrateMiniOpen, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.orchestrateMiniOpen, handler);
     },
+  },
+  diagnostics: {
+    collect: request => ipcRenderer.invoke(IPC_CHANNELS.diagnosticsCollect, request),
+    reportShown: error => ipcRenderer.send(IPC_CHANNELS.diagnosticsReportShown, error),
   },
   devLog: {
     getSnapshot: () => ipcRenderer.invoke(IPC_CHANNELS.devLogGetSnapshot),

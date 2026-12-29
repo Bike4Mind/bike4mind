@@ -449,6 +449,10 @@ export const operations = {
     method: 'GET',
     path: '/api/v1/image-jobs/{id}',
   },
+  getInstalledAppAvailability: {
+    method: 'GET',
+    path: '/api/v1/installed-apps/availability',
+  },
   getInstalledAppBundle: {
     method: 'GET',
     path: '/api/v1/installed-apps/{appId}/bundle',

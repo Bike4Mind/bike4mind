@@ -4,6 +4,7 @@
  */
 
 import { finalizePublishedPageContract } from '@bike4mind/common';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
@@ -33,6 +34,9 @@ export default nextRouteForContract(finalizePublishedPageContract, {
     declaredStatuses([404, 409, 422, 429])
   );
 
+  // An overwrite keeps the row's createdAt, so only a first publish was created by this write.
+  const { createdAt, publishedAt } = page.artifact;
+  if (createdAt && publishedAt && createdAt >= publishedAt) await recordRequestFeatureUsed(req, 'artifact_published');
   return res.status(200).json(toPublishedPageResource(page.artifact));
 });
 

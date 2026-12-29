@@ -14,7 +14,9 @@ import {
   createSessionTurnContract,
   formatSSEError,
   formatZodError,
+  questFeatureOutcome,
   resolveApiCompletionSource,
+  resolveClientSurface,
   resolveRequestClient,
   serializeSessionTurnEvent,
   type IUserDocument,
@@ -43,6 +45,7 @@ import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRa
 import { NO_COMPLETION_QUOTA, type CompletionQuotaGrant } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
+import { recordCompletionUsed } from '@bike4mind/server-utils/analytics/featureOperations';
 import { isMcpKey } from '@server/mcp/hosted/credential';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import { recommendTools } from '@client/app/utils/toolRecommender';
@@ -272,6 +275,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       }
       const { user, apiKeyInfo } = caller;
       const mcpKey = isMcpKey(apiKeyInfo);
+      const { surface: client } = resolveClientSurface(headers, { delegatedCredential: Boolean(apiKeyInfo) });
       const rawComposer: unknown = req.body?.composer;
       if (rawComposer !== undefined && apiKeyInfo)
         throw new ForbiddenError('composer options are only available to signed-in sessions.');
@@ -349,6 +353,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
           injectBaseIdentity: true,
           updateLastNotebook: !createdNotebookId && !mcpKey,
           publicLakes: body.public_lakes,
+          requestOrigin: { client },
         });
       } catch (error) {
         // Best-effort: cleanup must not mask the original error.
@@ -449,6 +454,11 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       }
       const settled = refusedBeforeDispatch ? refusalSnapshot : await readStoredSnapshot();
       if (settled) differ.settle(settled).forEach(event => write(event));
+      // A composer turn is counted when processQuest settles the attempt recorded above.
+      const outcome = questFeatureOutcome({ status: settled?.status ?? undefined, type: settled?.type ?? undefined });
+      if (!composer && outcome?.outcome === 'succeeded') {
+        track(recordCompletionUsed({ userId: user.id, client }, logger));
+      }
 
       if (!differ.isSettled) {
         logger.error('[TURNS] Quest still unfinished after processing returned');

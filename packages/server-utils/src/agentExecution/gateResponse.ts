@@ -12,6 +12,7 @@ import {
   resolveAgentExecutorTarget,
   AgentExecutorRejectedError,
 } from '../utils/dispatchAgentExecution';
+import { recordAgentRunUsed } from './recordAgentRunUsed';
 import { sendAgentEvent } from './sendAgentEvent';
 
 // The `agent_execute` WebSocket route (apps/client/server/websocket/agentExecute.ts) dispatches
@@ -223,5 +224,6 @@ async function acceptHeldCompletion(
     });
   }
   await startEventBriefForCompletedRun(execution.id, execution, logger);
+  await recordAgentRunUsed(execution, logger);
   logger.info('[Gate] Accepted low-confidence completion', { executionId: execution.id });
 }

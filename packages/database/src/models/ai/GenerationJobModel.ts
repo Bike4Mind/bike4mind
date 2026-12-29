@@ -1,6 +1,7 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema } from 'mongoose';
 import {
+  CLIENT_SURFACES,
   CreditHolderType,
   GENERATION_JOB_DELIVERY_KINDS,
   GENERATION_JOB_ID_PATTERN,
@@ -32,6 +33,9 @@ const GenerationJobSchema = new Schema<IGenerationJobDocument>(
     requestedBy: { type: String, required: true },
     apiKeyId: { type: String },
     source: { type: String, enum: [...GENERATION_JOB_SOURCES], required: true },
+    client: { type: String, enum: [...CLIENT_SURFACES] },
+    impersonated: { type: Boolean },
+    notCounted: { type: Boolean },
     state: { type: String, enum: [...GENERATION_JOB_STATES], required: true },
     // Kind-specific; validated by the kind's Zod schemas at the service boundary, not by Mongoose.
     payload: { type: Schema.Types.Mixed, required: true },

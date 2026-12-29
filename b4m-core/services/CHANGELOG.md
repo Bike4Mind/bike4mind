@@ -1,5 +1,27 @@
 # @bike4mind/services
 
+## 33.18.0
+
+### Minor Changes
+
+- [#11157](https://github.com/Bike4Mind/bike4mind/pull/11157) [`cdfb3e0`](https://github.com/Bike4Mind/bike4mind/commit/cdfb3e0cc7ee5044f6865dab645fea95b23a22b0) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - add the File repair page and files:repair permission
+
+- [#11220](https://github.com/Bike4Mind/bike4mind/pull/11220) [`46ec362`](https://github.com/Bike4Mind/bike4mind/commit/46ec362b74cfebac9ee79a33c47a00c41dcfc2a8) Thanks [@onoya](https://github.com/onoya)! - put turns that end in an error under the daily uncharged-turn allowance
+
+- [#11234](https://github.com/Bike4Mind/bike4mind/pull/11234) [`309fe89`](https://github.com/Bike4Mind/bike4mind/commit/309fe898d1ea91798762c6f19966843424d873de) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - edit an app's name and icon at install
+
+### Patch Changes
+
+- Updated dependencies [[`cdfb3e0`](https://github.com/Bike4Mind/bike4mind/commit/cdfb3e0cc7ee5044f6865dab645fea95b23a22b0), [`83abf60`](https://github.com/Bike4Mind/bike4mind/commit/83abf6020ef58f4e4ee7c6deb2e0cdcc1ad15eff), [`46ec362`](https://github.com/Bike4Mind/bike4mind/commit/46ec362b74cfebac9ee79a33c47a00c41dcfc2a8), [`309fe89`](https://github.com/Bike4Mind/bike4mind/commit/309fe898d1ea91798762c6f19966843424d873de), [`dd3a8ba`](https://github.com/Bike4Mind/bike4mind/commit/dd3a8bab954a82c8aa7f5a155f6bcd090c689aca)]:
+  - @bike4mind/common@35.20.0
+  - @bike4mind/agents@1.12.1
+  - @bike4mind/auth@1.5.37
+  - @bike4mind/db-core@1.1.25
+  - @bike4mind/fab-pipeline@4.0.27
+  - @bike4mind/llm-adapters@2.16.1
+  - @bike4mind/mcp@2.3.27
+  - @bike4mind/utils@13.5.1
+
 ## 33.17.0
 
 ### Minor Changes

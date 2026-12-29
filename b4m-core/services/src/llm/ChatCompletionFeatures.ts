@@ -122,6 +122,7 @@ import {
 } from '../dataLakeService/narrowLakeAccessToSession';
 import type { ILatticeModelRepository } from '../latticeService/latticeModelService';
 import type { DecideToolFn, ResolveSlackAssistantFn } from './tools/base/types';
+import { reportFeatureUsed, type OnFeatureUsed } from './reportFeatureUsed';
 import { nonNegativeIntOr, positiveIntOr } from '../dataLakeService/resolveSearchBudgets';
 import { resolveScopedSettingEntries, scopeForCaller } from '../settings/resolveScopedSetting';
 import {
@@ -628,6 +629,8 @@ export interface IChatCompletionServiceOptions {
    * The app tier supplies it from the shared decision runner; absent, the tool refuses.
    */
   decide?: DecideToolFn;
+  /** Told when the turn used a counted feature successfully. Best effort: a throw never reaches the turn. */
+  onFeatureUsed?: OnFeatureUsed;
   /**
    * Resolves the turn's Slack backend for the Slack read tools (see ToolContext.slackAssistant).
    * Absent, or resolving to null, the tools are not offered.
@@ -701,6 +704,7 @@ export type ChatCompletionContext = Pick<
   | 'embeddingBinding'
   | 'priorUserPrompts'
   | 'fabFilesToMessages'
+  | 'onFeatureUsed'
 > & {
   sendStatusUpdate: (
     q: IChatHistoryItemDocument,
@@ -3808,6 +3812,7 @@ export class KnowledgeRetrievalFeature implements ChatCompletionFeature {
         { allowFullScopeFallback: false }
       );
       if (forcedRetrievalLakeIds.length > 0) {
+        reportFeatureUsed(this.chatCompletion, 'data_lake_queried');
         recordLakeAccessEvent(
           this.chatCompletion.db.lakeAccessEvents,
           {

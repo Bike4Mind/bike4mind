@@ -117,3 +117,18 @@ describe('installApp', () => {
     expect(post).toHaveBeenCalledWith('/api/v1/installed-apps', request, expect.anything());
   });
 });
+
+describe('fetchAvailability', () => {
+  it('asks the availability route about one artifact', async () => {
+    const get = vi.fn(async () => ({ available: true }));
+    const client = createHttpInstalledAppsServer({
+      getApiClient: () => ({ get }) as unknown as AuthenticatedApiClient,
+      fetch: vi.fn(),
+    });
+    expect(await client.fetchAvailability('art-1')).toEqual({ available: true });
+    expect(get).toHaveBeenCalledWith(
+      '/api/v1/installed-apps/availability',
+      expect.objectContaining({ params: { artifact_id: 'art-1' } })
+    );
+  });
+});

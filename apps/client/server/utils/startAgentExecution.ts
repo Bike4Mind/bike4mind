@@ -27,6 +27,7 @@ import {
 import type {
   GenerateImageToolCall,
   AudioGenerationToolCall,
+  ClientSurface,
   IChatHistoryItem,
   PublicLakeScope,
 } from '@bike4mind/common';
@@ -143,6 +144,10 @@ export type StartAgentExecutionInput = {
     | (ApiKeyCredential &
         Pick<ApiKeyInfo, 'billingOwnerType' | 'organizationId' | 'ownerUntrusted' | 'unpaidAccountLimits'>)
     | undefined;
+  /** The client that sent the start, for usage analytics. Omit when unknown. */
+  client?: ClientSurface;
+  /** The start came from an impersonated session. */
+  impersonated?: boolean;
   maxIterations?: number;
   messageFileIds?: string[];
   /**
@@ -386,6 +391,8 @@ export async function startAgentExecution(
     ],
     ...(input.disableUserIntegrations && { disableUserIntegrations: true }),
     ...credentialExecutionFields(input.apiKeyInfo),
+    ...(input.client && { client: input.client }),
+    ...(input.impersonated && { impersonated: true }),
     iterationBilling: [],
     totalCreditsUsed: 0,
     lambdaInvocationCount: 1,

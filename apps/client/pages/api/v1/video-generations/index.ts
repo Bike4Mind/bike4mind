@@ -21,6 +21,7 @@ import { createVideoJob, type CreateVideoJobResult } from '@bike4mind/services/v
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { getCreateVideoJobDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import { limitInputFilesForKey } from '@bike4mind/server-utils/files/generateKeyInputs';
 import { listOwnGenerationJobs } from '@server/generations/listOwnGenerationJobs';
@@ -99,7 +100,7 @@ const createRouter = nextRouteForContract(createVideoGenerationContract, {
   const organizationId = paidRun
     ? paidRun.billingOrganizationId
     : await resolveMediaBillingOrgId(req, req.validated.organization_id);
-  const deps = getCreateVideoJobDeps();
+  const deps = getCreateVideoJobDeps(requestOrigin(req));
   const loadInputFile = limitInputFilesForKey(req, (userId, id) => deps.loadInputImage(userId, { kind: 'file', id }));
   const videoDeps: typeof deps = {
     ...deps,

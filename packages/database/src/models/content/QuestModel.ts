@@ -430,6 +430,7 @@ export const PromptMetaSchema: Schema<PromptMeta> = new Schema<PromptMeta>(
       cacheCreationInputTokens: { type: Number, required: false },
       cacheWrite1hInputTokens: { type: Number, required: false },
       promptCacheTtl: { type: String, enum: ['5m', '1h'], required: false },
+      estimatedThinkingTokens: { type: Number, required: false },
       estimatedCost: { type: Number, required: false },
       creditsUsed: { type: Number, required: false },
       settledBasis: { type: String, enum: ['provider', 'local'], required: false },
