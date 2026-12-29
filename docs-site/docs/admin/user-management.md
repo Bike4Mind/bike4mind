@@ -272,7 +272,7 @@ Select several rows to use **Approve accounts** or **Suspend accounts** on all o
 
 ## Detections and watches
 
-In **Detections**, open a row with **Review** (it reads **View review** once the row has a verdict), and check the linked accounts and their Activity before you record a verdict. Recording a verdict needs `users:moderate`. **Group detections by account** puts a single account's rows together, and **Save and next** moves through the rows in the order shown. The page has three views: **Review** (the queue, shown first), **Watching** and **Detector accuracy**. The **How this page works** button in the header opens a guide. A short three-step summary also shows above the queue until you close it; that choice is kept in your browser.
+In **Detections**, open a row with **Review** (it reads **View review** once the row has a verdict), and check the linked accounts and their Activity before you record a verdict. Recording a verdict needs `users:moderate`. The list starts with the most urgent rows; **Sort** changes the order. **Group by** puts linked accounts together as a case, puts a single account's rows together, or lists every row on its own, and **Save and next** moves through the rows in the order shown. On a phone each row stacks into a short card. The page has three views: **Review** (the queue, shown first), **Watching** and **Detector accuracy**. The **How this page works** button in the header opens a guide. A short three-step summary also shows above the queue until you close it; that choice is kept in your browser.
 
 ### Accounts still active in confirmed cases
 

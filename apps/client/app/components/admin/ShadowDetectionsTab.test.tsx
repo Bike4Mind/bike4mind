@@ -4095,7 +4095,8 @@ describe('detection cases', () => {
     show(list({ data: [{ ...core, group: { ...campaignGroupOf([A, B, C]), lastObservedAt } }] }));
     const row = screen.getByTestId(`shadow-detection-row-${CORE}`);
     const times = () => Array.from(row.querySelectorAll('time'), time => time.getAttribute('datetime'));
-    expect(times()).toEqual([lastObservedAt]);
+    // Once beside the detector for phones, once in the "Last seen" column.
+    expect(times()).toEqual([lastObservedAt, lastObservedAt]);
     fireEvent.click(screen.getByTestId(`shadow-detection-details-btn-${CORE}`));
     const details = screen.getByTestId(`shadow-detection-details-${CORE}`);
     expect(details.querySelector('time')?.getAttribute('datetime')).toBe(core.detectedAt);
