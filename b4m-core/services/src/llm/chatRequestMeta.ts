@@ -11,6 +11,7 @@ type ChatRequestMetaInput = {
   limiter?: { cappedOutputTokens?: number; stoppedForCredits: boolean } | null;
   reasoningEffort?: string;
   thinkingBudgetTokens?: number;
+  estimatedThinkingTokens?: number;
   functionCalls?: ReadonlyArray<{ name?: string | null }> | null;
   attachedFiles?: ReadonlyArray<{ size?: number | null }> | null;
   stopCause?: TurnStopCause;
@@ -41,6 +42,7 @@ export function buildChatRequestMeta(input: ChatRequestMetaInput): IUsageEventRe
     stoppedForCredits: input.limiter?.stoppedForCredits || undefined,
     reasoningEffort: input.reasoningEffort ? input.reasoningEffort.slice(0, EFFORT_MAX) : undefined,
     thinkingBudgetTokens: positive(input.thinkingBudgetTokens),
+    estimatedThinkingTokens: positive(input.estimatedThinkingTokens),
     toolCalls: toolCounts.size > 0 ? [...toolCounts].map(([name, count]) => ({ name, count })) : undefined,
     attachmentCount: files.length > 0 ? files.length : undefined,
     attachmentBytes: files.length > 0 ? attachmentBytes : undefined,
