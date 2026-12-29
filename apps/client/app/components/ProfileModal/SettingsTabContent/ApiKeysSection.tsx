@@ -32,7 +32,7 @@ import { useTranslation } from 'react-i18next';
 import { styled } from '@mui/system';
 import SectionContainer from '../SectionContainer';
 import { cardSurfaceSx, tableHeaderSx } from '../settingsStyles';
-import { green } from '@client/app/utils/themes/colors';
+import { green, statusGreenText } from '@client/app/utils/themes/colors';
 
 const StyledTab = styled(Tab)(({ theme }) => ({
   borderBottomLeftRadius: '0',
@@ -58,7 +58,7 @@ const SpeechTabContent = () => {
   const voiceQuery = useGetAllVoice();
   const { t } = useTranslation('common');
   const theme = useTheme();
-  const activeTextColor = theme.palette.mode === 'dark' ? green[800] : green[950];
+  const activeTextColor = statusGreenText(theme.palette.mode);
 
   return (
     <Box
@@ -323,7 +323,7 @@ const ProviderContainer = ({
 }) => {
   const { mutate: setActive } = useSetActiveApiKey(type);
   const theme = useTheme();
-  const activeTextColor = theme.palette.mode === 'dark' ? green[800] : green[950];
+  const activeTextColor = statusGreenText(theme.palette.mode);
 
   return (
     <Box

@@ -29,7 +29,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import { useNavigate } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import SearchBar from '@client/app/components/Session/SearchBar';
-import { brandAlpha, green } from '@client/app/utils/themes/colors';
+import { brandAlpha, statusGreenText } from '@client/app/utils/themes/colors';
 
 enum FriendsTab {
   AllFriends,
@@ -226,7 +226,7 @@ export const FriendRow = ({ id, userId, name, isOnline, photoUrl }: FriendRowPro
   const unfriend = useUnfriend();
   const navigate = useNavigate();
   const theme = useTheme();
-  const onlineTextColor = theme.palette.mode === 'dark' ? green[800] : green[950];
+  const onlineTextColor = statusGreenText(theme.palette.mode);
   const avatarUrl = photoUrl ? getAppFileUrl({ key: photoUrl }) : '';
 
   const handleCheckProfile = () => {

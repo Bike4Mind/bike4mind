@@ -3,7 +3,7 @@ import { Box, Chip, Typography, useTheme } from '@mui/joy';
 import { useCommandSuggestions } from '@client/app/hooks/useCommandSuggestions';
 import { CommandSuggestionsProps } from './types';
 import { brandAlpha } from '@client/app/utils/themes';
-import { greenAlpha, green } from '@client/app/utils/themes/colors';
+import { greenAlpha, statusGreenText } from '@client/app/utils/themes/colors';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
 
 const COMMON_STYLES = {
@@ -144,7 +144,7 @@ export const CommandSuggestions: React.FC<CommandSuggestionsProps> = ({
                   ...COMMON_STYLES.numberIndicator,
                   // green[950] on a 20% fill is only 4.4:1 in light, hence the 10% there.
                   backgroundColor: isSelected ? greenAlpha[800][isDark ? 20 : 10] : brandAlpha[400][5],
-                  color: isSelected ? (isDark ? green[800] : green[950]) : 'text.primary',
+                  color: isSelected ? statusGreenText(theme.palette.mode) : 'text.primary',
                 }}
               >
                 {index < 9 ? index + 1 : ''}
