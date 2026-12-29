@@ -1633,14 +1633,23 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
     return result?.total ?? 0;
   }
 
-  /** findDailySpendByUser narrowed to `features`; the same index covers it. */
+  /** findDailySpendByUser narrowed to `features`; the same index and cheap-lane filter apply. */
   async findDailySpendByUserForFeatures(
     userId: string,
     since: Date,
-    features: readonly UsageEventFeature[]
+    features: readonly UsageEventFeature[],
+    options?: { cheapLane?: 'exclude' }
   ): Promise<number> {
     const [result] = await this.model.aggregate<{ total: number }>([
-      { $match: { ownerId: userId, ownerType: 'User', createdAt: { $gte: since }, feature: { $in: [...features] } } },
+      {
+        $match: {
+          ownerId: userId,
+          ownerType: 'User',
+          createdAt: { $gte: since },
+          feature: { $in: [...features] },
+          ...(options?.cheapLane === 'exclude' ? { 'requestMeta.cheapLane': { $ne: true } } : {}),
+        },
+      },
       { $group: { _id: null, total: { $sum: '$creditsCharged' } } },
     ]);
     return result?.total ?? 0;

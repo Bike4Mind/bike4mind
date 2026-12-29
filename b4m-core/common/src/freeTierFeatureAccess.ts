@@ -32,7 +32,7 @@ const accessFields = {
 /** Every field is optional; an absent one keeps the platform-wide free-tier behaviour. */
 export const FreeTierFeatureRuleSchema = z.strictObject({
   ...accessFields,
-  /** Credits a free account may spend on this feature per UTC day; 0 is no limit. */
+  /** Credits a free account may spend on this feature per UTC day; 0 is no limit. Cheap-lane chat has its own ceiling. */
   dailyLimit: z.int().min(0).optional(),
 });
 export type FreeTierFeatureRule = z.infer<typeof FreeTierFeatureRuleSchema>;

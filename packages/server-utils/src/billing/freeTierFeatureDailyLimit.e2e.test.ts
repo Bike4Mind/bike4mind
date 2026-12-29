@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CreditHolderType,
+  type CheapLaneTurn,
   type CreditHoldRecord,
   type GenerationJobKind,
   type GenerationJobState,
@@ -230,5 +231,65 @@ describe('checkFreeTierFeatureDailyLimit', () => {
     if (source === 'holds') vi.spyOn(pendingCreditHoldRepository, 'sumOutstandingForUser').mockRejectedValue(failure);
     await expect(check()).resolves.toBeUndefined();
     expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  describe('with the cheap lane', () => {
+    const LANE_MODEL = 'cheap-model';
+    const turnOf = (model: string, webSession = true): CheapLaneTurn => ({
+      model,
+      webSession,
+      laneModels: [LANE_MODEL],
+    });
+    const laneTurn = turnOf(LANE_MODEL);
+    const frontierTurn = turnOf('frontier-model');
+    const laneSpend = { model: LANE_MODEL, requestMeta: { cheapLane: true } };
+    const storeWithLane = (rules: object, lane: Record<string, string> = {}) =>
+      mocks.settings.mockResolvedValue({
+        enforceCredits: 'true',
+        freeTierFeatureAccess: JSON.stringify(rules),
+        cheapLaneEnabled: 'true',
+        cheapLaneWebOnly: 'true',
+        cheapLaneDailySpendCapCredits: '2000',
+        ...lane,
+      });
+
+    it('leaves recorded lane chat out of the count, for a turn and for a caller that names none', async () => {
+      storeWithLane({ chat: { dailyLimit: 30 } });
+      await spend('chat', 500, laneSpend);
+      await expect(check({ cheapLane: frontierTurn })).resolves.toBeUndefined();
+      await expect(check()).resolves.toBeUndefined();
+      await spend('chat', 30);
+      await expect(check({ cheapLane: frontierTurn })).rejects.toMatchObject({ statusCode: 429 });
+      await expect(check()).rejects.toMatchObject({ statusCode: 429 });
+    });
+
+    it('does not refuse a lane turn once the limit is used up', async () => {
+      storeWithLane({ chat: { dailyLimit: 30 } });
+      await spend('chat', 30);
+      await expect(check({ cheapLane: laneTurn })).resolves.toBeUndefined();
+    });
+
+    it('goes by the recorded admission, so API-key chat on a lane model counts while Web Only is on', async () => {
+      storeWithLane({ chat: { dailyLimit: 30 } });
+      await spend('completion_api', 30, { model: LANE_MODEL });
+      await expect(check({ cheapLane: frontierTurn })).rejects.toMatchObject({ statusCode: 429 });
+      await expect(check({ cheapLane: turnOf(LANE_MODEL, false) })).rejects.toMatchObject({ statusCode: 429 });
+    });
+
+    it.each([
+      ['the switch is off', { cheapLaneEnabled: 'false' }],
+      ['its ceiling is 0', { cheapLaneDailySpendCapCredits: '0' }],
+    ])('counts and refuses all chat while %s', async (_name, lane) => {
+      storeWithLane({ chat: { dailyLimit: 30 } }, lane);
+      await spend('chat', 30, laneSpend);
+      await expect(check()).rejects.toMatchObject({ statusCode: 429 });
+      await expect(check({ cheapLane: laneTurn })).rejects.toMatchObject({ statusCode: 429 });
+    });
+
+    it('does not apply to the other features', async () => {
+      storeWithLane({ image: { dailyLimit: 30 } });
+      await spend('image_generation', 30, { requestMeta: { cheapLane: true } });
+      await expect(check({ feature: 'image', cheapLane: laneTurn })).rejects.toMatchObject({ statusCode: 429 });
+    });
   });
 });

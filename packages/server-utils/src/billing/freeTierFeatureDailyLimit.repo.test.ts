@@ -62,4 +62,29 @@ describe('free-tier daily limit call sites', () => {
     }
     expect(checked).toEqual(CHECKED);
   });
+
+  it('move a turn to the cheap lane from the chat turn doors alone', () => {
+    const switching = execFileSync(
+      'git',
+      [
+        'grep',
+        '--untracked',
+        '-lE',
+        '(pickCheapLaneSwitchModel|offerCheapLaneSwitch)\\(',
+        '--',
+        'apps/**/*.ts',
+        'packages/**/*.ts',
+        ':!**/*.test.ts',
+      ],
+      { cwd: root, encoding: 'utf8' }
+    )
+      .trim()
+      .split('\n')
+      .filter(file => file !== 'packages/server-utils/src/billing/cheapLane.ts');
+    expect(switching).toEqual([
+      'apps/client/server/chatCompletion/external/sseRoute.ts',
+      'apps/client/server/chatCompletion/turns/sessionTurnCore.ts',
+    ]);
+    for (const file of switching) expect(CHECKED[file]).toEqual(['chat']);
+  });
 });

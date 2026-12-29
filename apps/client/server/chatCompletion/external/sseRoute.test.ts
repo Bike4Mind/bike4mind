@@ -35,6 +35,10 @@ const mockCheckFreeTierDailySpendCap = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
   checkFreeTierDailySpendCap: mockCheckFreeTierDailySpendCap,
 }));
+const mockCheckFeatureDailyLimit = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit', () => ({
+  checkFreeTierFeatureDailyLimit: mockCheckFeatureDailyLimit,
+}));
 const mockAdmitCheapLaneTurn = vi.hoisted(() => vi.fn());
 const mockOfferCheapLaneSwitch = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/billing/cheapLane', () => ({
@@ -462,6 +466,24 @@ describe('model switch offer at a credit limit', () => {
     expect(mockOfferCheapLaneSwitch).toHaveBeenCalledWith(
       expect.objectContaining({ from: COMPLETION.model, errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE })
     );
+  });
+
+  it('offers the same switch when the chat limit refuses, and gives that limit the turn', async () => {
+    const turn = { model: COMPLETION.model, webSession: true, laneModels: ['fixture-cheap'] };
+    mockCheckFreeTierDailySpendCap.mockReset();
+    mockAdmitCheapLaneTurn.mockResolvedValue({ turn, inLane: false, capped: false });
+    mockCheckFeatureDailyLimit.mockRejectedValueOnce(
+      new TooManyRequestsError('Daily free-tier chat limit reached. It resets at 00:00 UTC.', {
+        errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+      })
+    );
+    mockResolveContractAuth.mockResolvedValue(session('b4m-desktop'));
+    const body = await expectJsonError(await postAs({}), 429);
+    expect(body.model_switch).toEqual(OFFER);
+    expect(mockCheckFeatureDailyLimit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ feature: 'chat', cheapLane: turn })
+    );
+    expect(mockExecuteCompletion).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -1,6 +1,10 @@
 import {
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+  decideCheapLane,
+  readCheapLaneSettings,
+  shouldExcludeCheapLaneSpend,
   TooManyRequestsError,
+  type CheapLaneTurn,
   type FreeTierFeature,
   type GenerationJobKind,
   type IUserDocument,
@@ -50,6 +54,10 @@ const COUNTED_USAGE: Record<
  * feature's `dailyLimit` today. Same scope as that cap: enforced credits, personal billing, free rate tier,
  * and it fails open on a read error. It runs whether or not the model gate is on.
  *
+ * The chat limit follows that cap's cheap-lane rule: a turn admitted to the lane is not held to it, and recorded lane
+ * spend is left out of its count, so it is not a cap on all chat. The lane's own ceiling
+ * (cheapLaneDailySpendCapCredits) bounds that spend. While the lane is off, all chat counts.
+ *
  * Spend is read before the call and recorded after it, so calls running at once can end the day over the limit.
  */
 export async function checkFreeTierFeatureDailyLimit({
@@ -57,6 +65,7 @@ export async function checkFreeTierFeatureDailyLimit({
   feature,
   billingOrganizationId,
   req,
+  cheapLane,
   logger,
 }: {
   /** The document when the caller has it; an id is looked up only once a limit applies. */
@@ -64,6 +73,8 @@ export async function checkFreeTierFeatureDailyLimit({
   feature: CreditLimitedFeature;
   billingOrganizationId?: string | null;
   req?: ActiveSubscriptionsRequest;
+  /** The chat turn as checkFreeTierDailySpendCap receives it; the other features ignore it. */
+  cheapLane?: CheapLaneTurn;
   logger: Pick<ILogger, 'info' | 'warn'>;
 }): Promise<void> {
   if (billingOrganizationId) return;
@@ -73,13 +84,23 @@ export async function checkFreeTierFeatureDailyLimit({
     const limit = getSettingsValue('freeTierFeatureAccess', settings)?.[feature]?.dailyLimit ?? 0;
     if (limit <= 0) return;
 
+    const laneSettings = readCheapLaneSettings(key => getSettingsValue(key, settings));
+    const lane = decideCheapLane(laneSettings, cheapLane);
+    if (feature === 'chat' && lane === 'lane') return;
+    const excludeLaneSpend = feature === 'chat' && shouldExcludeCheapLaneSpend(lane, cheapLane, laneSettings);
+
     const loaded = typeof user === 'string' ? await userRepository.findById(user) : user;
     if (!loaded || !(await isFreeTierCapUser(loaded, req, { strict: true }))) return;
 
     const now = new Date();
     const startOfDay = utcMidnight(now);
     const { label, usage, jobs, holds } = COUNTED_USAGE[feature];
-    let spent = await usageEventRepository.findDailySpendByUserForFeatures(loaded.id, startOfDay, usage);
+    let spent = await usageEventRepository.findDailySpendByUserForFeatures(
+      loaded.id,
+      startOfDay,
+      usage,
+      excludeLaneSpend ? { cheapLane: 'exclude' } : undefined
+    );
     // Read after the usage events: work that settles in between is missed once, never counted twice.
     if (spent < limit && jobs) {
       spent += await generationJobRepository.sumUnsettledCreditsForUser(loaded.id, jobs, startOfDay);

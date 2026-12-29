@@ -158,7 +158,7 @@ describe('free-tier daily limit bound to each media service', () => {
   it.each(limited)('%s follow the %s limit and no other', async (_name, feature, getCheck, usage) => {
     storeRules({ [feature]: { dailyLimit: 20 } });
     await expect(getCheck()('user-1', null)).rejects.toThrow(/^Daily free-tier .* limit reached/);
-    expect(mocks.spendFor).toHaveBeenCalledWith('user-1', expect.any(Date), usage);
+    expect(mocks.spendFor).toHaveBeenCalledWith('user-1', expect.any(Date), usage, undefined);
     await expect(getCheck()('user-1', 'org-1')).resolves.toBeUndefined();
 
     mocks.spendFor.mockClear();

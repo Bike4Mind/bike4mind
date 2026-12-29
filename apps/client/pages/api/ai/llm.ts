@@ -150,6 +150,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
       billingOrganizationId: effectiveOrgId,
       req,
       logger: req.logger,
+      ...(cheapLane.turn ? { cheapLane: cheapLane.turn } : {}),
     });
     // The turn is queued and finishes elsewhere, so only the token quota applies here.
     await admitRequestCompletion(req, { holdSlot: false });

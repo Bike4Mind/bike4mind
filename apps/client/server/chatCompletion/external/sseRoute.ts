@@ -387,7 +387,14 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
       });
       // Headers are still unsent here; onReady flushes them with the stream.
       setFreeTierDailyCreditHeaders(res, dailyAllowance);
-      await checkFreeTierFeatureDailyLimit({ user: userId, feature: 'chat', billingOrganizationId, logger });
+      // A refusal here offers Desktop the same switch as the cap above.
+      await checkFreeTierFeatureDailyLimit({
+        user: userId,
+        feature: 'chat',
+        billingOrganizationId,
+        logger,
+        ...(cheapLane.turn ? { cheapLane: cheapLane.turn } : {}),
+      });
 
       // Tracked, not awaited: the drain waits for it, the stream does not.
       if (platformEndUser) track(recordPlatformEndUserSeen(platformEndUser, logger));

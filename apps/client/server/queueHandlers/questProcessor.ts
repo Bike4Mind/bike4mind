@@ -454,6 +454,7 @@ export async function processQuest(
         feature: 'chat',
         billingOrganizationId: params.organizationId,
         logger,
+        ...(cheapLane?.turn ? { cheapLane: cheapLane.turn } : {}),
       });
     } catch (error) {
       const frozen = isSpendFrozenError(error);

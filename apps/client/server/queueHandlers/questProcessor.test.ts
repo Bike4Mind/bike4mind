@@ -325,6 +325,7 @@ describe('processQuest', () => {
 
         expect(mockAdmitCheapLaneTurn).not.toHaveBeenCalled();
         expect(mockCapCheck.mock.lastCall?.[0]).not.toHaveProperty('cheapLane');
+        expect(mockFeatureLimit.mock.lastCall?.[0]).not.toHaveProperty('cheapLane');
         expect(processOptions.mock.lastCall?.[0]).not.toHaveProperty('cheapLane');
       }
     );
@@ -341,6 +342,7 @@ describe('processQuest', () => {
         expect.objectContaining({ previousAdmission, request: { model, webSession: true } })
       );
       expect(mockCapCheck).toHaveBeenLastCalledWith(expect.objectContaining({ cheapLane: turn }));
+      expect(mockFeatureLimit).toHaveBeenLastCalledWith(expect.objectContaining({ feature: 'chat', cheapLane: turn }));
       expect(processOptions).toHaveBeenLastCalledWith(
         expect.objectContaining({ cheapLane: expect.objectContaining({ turn, maxPromptTokens: 100_000 }) })
       );
