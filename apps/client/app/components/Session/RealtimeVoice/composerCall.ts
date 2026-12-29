@@ -33,15 +33,16 @@ export function sendComposerTextIntoCall(text: string, onSent: () => void, fromS
  */
 export function useRealtimeCallErrorToast(enabled: boolean): void {
   const errorMessage = useRealtimeVoiceStore(s => (s.dropped ? null : s.errorMessage));
+  const errorCode = useRealtimeVoiceStore(s => s.errorCode);
   const showError = useShowVoiceErrorToast();
   const lastErrorRef = useRef<string | null>(null);
   useEffect(() => {
     if (!enabled) return;
     if (errorMessage && errorMessage !== lastErrorRef.current) {
       lastErrorRef.current = errorMessage;
-      showError(errorMessage);
+      showError(errorMessage, errorCode);
     } else if (!errorMessage) {
       lastErrorRef.current = null;
     }
-  }, [enabled, errorMessage, showError]);
+  }, [enabled, errorMessage, errorCode, showError]);
 }

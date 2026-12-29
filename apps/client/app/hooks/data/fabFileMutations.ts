@@ -29,6 +29,7 @@ import { uploadFileToUrl } from '@client/app/utils/uploadFileToUrl';
 import { ActualFileObject } from 'filepond';
 import { toast } from 'sonner';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
+import { invalidateFabFileQueries } from '@client/app/hooks/data/invalidateFabFileQueries';
 import { studioImageJobKeys } from '@client/app/hooks/data/studioImageJobs';
 
 const FILE_UPLOAD_CONCURRENCY = 5;
@@ -319,7 +320,7 @@ export function useCreateFabFile(callbacks?: {
         return result;
       } finally {
         // A refused upload can follow successful files in the same group.
-        queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
+        void invalidateFabFileQueries(queryClient, fabFileKeys.all);
       }
     },
     onSuccess: files => {

@@ -1,5 +1,5 @@
 import { keySpendMeterDb } from '../billing/keySpendMeter';
-import { assertMediaModelAdmission } from '../billing/assertMediaModelAdmission';
+import { mediaModelAdmissionFor } from '../billing/assertMediaModelAdmission';
 import { createWriteStream } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -33,6 +33,7 @@ import {
 import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendCapWithAlert';
 import { recordInsufficientCredits } from '../billing/userLimitEvents';
 import { claimPaidCallRunBudget, releaseRunBudgetClaim } from '../billing/runBudgetClaim';
+import { checkDailySpendCap } from './dailySpendCap';
 import { discardJobInputFiles } from './discardJobInputFiles';
 import { Logger } from '@bike4mind/observability';
 import {
@@ -459,7 +460,8 @@ export const getVideoJobDeps = (): VideoJobDeps => {
 
 export const getCreateVideoJobDeps = (): CreateVideoJobDeps => ({
   ...getVideoJobDeps(),
-  assertModelAdmission: assertMediaModelAdmission,
+  assertModelAdmission: mediaModelAdmissionFor('video').assert,
+  checkDailySpendCap,
   engine: getGenerationJobEngine(),
 });
 
@@ -492,7 +494,8 @@ export const getMusicJobDeps = (): MusicJobDeps => {
 
 export const getCreateMusicJobDeps = (): CreateMusicJobDeps => ({
   ...getMusicJobDeps(),
-  assertModelAdmission: assertMediaModelAdmission,
+  assertModelAdmission: mediaModelAdmissionFor('music').assert,
+  checkDailySpendCap,
   engine: getGenerationJobEngine(),
   checkStorageFor,
 });
@@ -566,7 +569,8 @@ export const getImageJobDeps = (): ImageJobDeps => {
 
 export const getCreateImageJobsDeps = (): CreateImageJobsDeps => ({
   ...getImageJobDeps(),
-  assertModelAdmission: assertMediaModelAdmission,
+  assertModelAdmission: mediaModelAdmissionFor('image').assert,
+  checkDailySpendCap,
   engine: getGenerationJobEngine(),
   checkStorageFor,
 });
@@ -640,6 +644,7 @@ export const getCreateRenderJobsDeps = (): CreateRenderJobsDeps => ({
   enqueue: enqueueGenerationJob,
   engine: getGenerationJobEngine(),
   getSettings: getRenderSettings,
+  checkDailySpendCap,
   // Self-host has no paid plans, so exports are not paid-plan gated there.
   planlessDeployment: process.env.B4M_SELF_HOST === 'true',
   findComposition: (id, userId) =>

@@ -27,7 +27,7 @@ import type { PremiumRouteIndexing } from '../premiumContract';
  *    second reason: it is served on an isolated origin, so a rule in THIS origin's
  *    robots.txt does not govern that host at all.
  *  - An authenticated app path IS listed. The path is no secret, and the SPA serves
- *    every one of them as the same content-free shell from `app/[[...slug]]`, with no
+ *    every one of them as the same content-free shell from `app/(spa)`, with no
  *    `noindex` of its own. Without these lines an `Allow: /` invites a crawler to
  *    walk the app host and collect byte-identical thin-content pages.
  *
@@ -63,6 +63,8 @@ export const CORE_DISALLOWED_PATHS: readonly string[] = [
   '/r/',
   // Public, but not for search results: the live status page.
   '/status',
+  // Open to anyone, but search listing is a separate choice each page's owner makes.
+  '/explore',
   // Authenticated product surfaces.
   '/admin',
   '/agent',
@@ -192,7 +194,7 @@ export function buildSitemapUrls(canonicalOrigin: string, sitemapPaths: readonly
 
 const XML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 
-function escapeXml(value: string): string {
+export function escapeXml(value: string): string {
   return value.replace(/[&<>"']/g, ch => XML_ESCAPES[ch]);
 }
 

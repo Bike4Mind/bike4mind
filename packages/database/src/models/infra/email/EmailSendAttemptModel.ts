@@ -48,6 +48,7 @@ const EmailSendAttemptSchema = new Schema<IEmailSendAttemptDocument, IEmailSendA
     clickedLinks: [{ type: String }],
     // Test mode fields
     isTestEmail: { type: Boolean, default: false },
+    testRequestedAt: { type: Date },
     originalRecipient: { type: String },
     testSubjectIndicator: { type: Boolean },
     isStaffOnly: { type: Boolean, default: false },
@@ -160,6 +161,28 @@ export class EmailSendAttemptRepository
     super(model);
   }
 
+  /** Reuses the original attempt on queue redelivery, including its tracking token and send lease. */
+  async findOrCreateTestAttempt(
+    id: string,
+    attempt: Omit<IEmailSendAttemptDocument, 'id' | 'createdAt' | 'updatedAt'> & { testRequestedAt: Date }
+  ): Promise<{ id: string }> {
+    const now = new Date();
+    const doc = await this.model.findOneAndUpdate(
+      { _id: id },
+      { $setOnInsert: { ...attempt, createdAt: now, updatedAt: now } },
+      { upsert: true, returnDocument: 'after', runValidators: true, timestamps: false }
+    );
+    return { id: doc.id };
+  }
+
+  async cancelStaleManualTestBatch(jobId: string, attemptIds: string[]): Promise<void> {
+    await this.model.updateMany(
+      { _id: { $in: attemptIds }, jobId, testRequestedAt: { $type: 'date' }, status: EmailSendStatus.PENDING },
+      { $set: { status: EmailSendStatus.CANCELLED, errorMessage: 'Campaign changed before the test was sent' } },
+      { runValidators: true }
+    );
+  }
+
   /**
    * Whether any non-test email of the job reached the transport (queued or later, bounces included).
    * Pending, failed and cancelled attempts never left, so a run that delivered nothing does not count.
@@ -171,6 +194,37 @@ export class EmailSendAttemptRepository
       status: { $in: EMAIL_STATUSES_THAT_LEFT_THE_TRANSPORT },
     });
     return delivered !== null;
+  }
+
+  /** Whether any of the jobs has a non-test attempt, whatever its status. */
+  async hasRealAttempts(jobIds: readonly string[]): Promise<boolean> {
+    if (jobIds.length === 0) return false;
+    return (await this.model.exists({ jobId: { $in: jobIds }, isTestEmail: { $ne: true } })) !== null;
+  }
+
+  /** In the rewrite transaction, retire test attempts that have not been claimed for delivery. */
+  async cancelPendingTests(jobIds: readonly string[]): Promise<boolean> {
+    if (jobIds.length === 0) return true;
+    const tests = { jobId: { $in: jobIds }, isTestEmail: true };
+    // A claimed test may already have reached the mailer. Let the original batch record its outcome.
+    if (await this.model.exists({ ...tests, status: EmailSendStatus.PROCESSING })) return false;
+    await this.model.updateMany(
+      { ...tests, status: EmailSendStatus.PENDING },
+      { $set: { status: EmailSendStatus.CANCELLED } },
+      { runValidators: true }
+    );
+    return true;
+  }
+
+  /**
+   * Whether the job has any real and any test attempt, whatever their status. Stricter than
+   * hasDeliveredToRealRecipients: a real run that is pending, failed or cancelled counts too.
+   */
+  async getRunHistory(jobId: string): Promise<{ hasReal: boolean; hasTest: boolean }> {
+    // One at a time: a transaction's session does not support parallel operations.
+    const real = await this.model.exists({ jobId, isTestEmail: { $ne: true } });
+    const test = await this.model.exists({ jobId, isTestEmail: true });
+    return { hasReal: real !== null, hasTest: test !== null };
   }
 
   /**

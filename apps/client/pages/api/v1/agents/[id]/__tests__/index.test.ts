@@ -93,7 +93,11 @@ const agentDoc = (overrides: Record<string, unknown> = {}) => ({
 const AGENTS: Record<string, ReturnType<typeof agentDoc>> = {
   [AGENT_ID]: agentDoc(),
   '65a000000000000000000002': agentDoc({ id: '65a000000000000000000002', userId: 'stranger', users: [] }),
-  '65a000000000000000000003': agentDoc({ id: '65a000000000000000000003', userId: 'owner', users: [{ userId: 'u1' }] }),
+  '65a000000000000000000003': agentDoc({
+    id: '65a000000000000000000003',
+    userId: 'owner',
+    users: [{ userId: 'u1', permissions: ['read'] }],
+  }),
   '65a000000000000000000004': agentDoc({ id: '65a000000000000000000004', userId: undefined, isSystem: true }),
 };
 const STRANGERS = '65a000000000000000000002';

@@ -3,12 +3,18 @@ import { listImageModelsContract } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { listCallerImageModels } from '@server/utils/callerImageModels';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
+import { resolveMediaBillingOrgId } from '@server/billing/resolveMediaBillingOrgId';
 
 const handler = nextRouteForContract(listImageModelsContract, {
   exemptReadsFromDailyRateLimit: true,
   rateLimit: perUserRateLimit('GET /api/v1/image-models'),
 }).get(async (req, res) => {
-  res.json({ models: await listCallerImageModels(req.user, req.logger) });
+  const organizationId = await resolveMediaBillingOrgId(req, undefined);
+  const models = await listCallerImageModels(req.user, req.logger, {
+    organizationId,
+    viaApiKey: Boolean(req.apiKeyInfo),
+  });
+  res.json({ models });
 });
 
 export const config = {

@@ -19,6 +19,8 @@ const LIMIT_SUMMARIES: Readonly<Record<UserLimitEventKind, string>> = {
   new_account_hourly_cap: 'Hit new-account hourly spend cap',
   new_account_daily_cap: 'Hit new-account daily spend cap',
   free_tier_daily_cap: 'Hit free-tier daily cap',
+  voice_free_daily_limit: 'Hit free daily voice limit',
+  voice_free_paused: 'Refused while free voice is paused',
   model_requires_paid_plan: 'Refused a paid-plan model',
   insufficient_credits: 'Refused for insufficient credits',
   api_key_spend_cap: 'Hit API key spend cap',
@@ -56,6 +58,8 @@ const kindDetail = (row: LimitEventRow): Array<string | undefined> => {
         usd('cost', details.spentUsd),
         labelled('requested', details.requestedCredits),
       ];
+    case 'voice_free_daily_limit':
+      return [labelled('cap minutes', details.capMinutes), labelled('used minutes', details.usedMinutes)];
     case 'insufficient_credits':
       return [
         typeof details.feature === 'string' ? details.feature : undefined,
@@ -69,6 +73,7 @@ const kindDetail = (row: LimitEventRow): Array<string | undefined> => {
       return [labelled('shortfall', details.shortfall), labelled('balance after', details.balanceAfter)];
     case 'debt_written_off':
       return [labelled('written off', details.writtenOffCredits, true)];
+    case 'voice_free_paused':
     case 'model_requires_paid_plan':
       return [];
   }

@@ -64,6 +64,11 @@ describe('isRetrievalExcluded', () => {
     expect(isRetrievalExcluded({ fileName: 'Clean.pdf', vectorized: true }, { vectorizedOnly: true })).toBe(false);
   });
 
+  it('keeps a partly vectorized file under vectorizedOnly, since its chunks are searchable', () => {
+    const partial = { fileName: 'Big.pdf', vectorized: false, chunkCount: 4 };
+    expect(isRetrievalExcluded(partial, { vectorizedOnly: true })).toBe(false);
+  });
+
   it('keeps a convergence-stranded file despite vectorizedOnly, so the withhold can report it', () => {
     // It is unvectorized because a halted wave DELETED its passages, not because it is an image or a
     // failed job. Dropping it here runs upstream of partitionByIndexAvailability, so the turn would

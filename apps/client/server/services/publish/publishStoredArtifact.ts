@@ -27,6 +27,7 @@ import {
   deleteRetiredPublishedIndex,
   publishedContentSnapshotFilter,
 } from '@bike4mind/server-utils/services/publish/currentIndex';
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import { validateBundle } from '@bike4mind/server-utils/services/publish/validateBundle';
 import { invalidatePublishCdn, toCacheTarget } from '@bike4mind/server-utils/services/publish/invalidatePublishCdn';
 import { absolutePublishUrl, LATEST_PAGE_FIRST } from './publishedPageUrl';
@@ -36,6 +37,7 @@ import { consumePublishAction } from './publishRateLimit';
 import { enforceExposureCeiling, pageAudience } from './exposureCeiling';
 import { renderArtifactIndexHtml } from './renderArtifactHtml';
 import { resolveVisibility } from './resolveVisibility';
+import { organizationAudience } from './organizationAudience';
 import {
   ReactArtifactTranspileError,
   UnsupportedReactDependencyError,
@@ -201,7 +203,11 @@ async function writePage(
   input: Omit<PublishCommon, 'content'> & {
     slug: string;
     previous: PreviousPage | null;
-    settings: { visibility: PublishVisibility; accessGate: StoredAccessGate | null } | null;
+    settings: {
+      visibility: PublishVisibility;
+      organizationId: string | null;
+      accessGate: StoredAccessGate | null;
+    } | null;
     page: Awaited<ReturnType<typeof renderPage>>;
   }
 ): Promise<PublishedPage> {
@@ -237,6 +243,7 @@ async function writePage(
     quota: {
       ownerId: user.id,
       orgScopeId: null,
+      publishedAs: null,
       isAdmin: user.isAdmin,
       replacing: { tier: 'user', scopeId: user.id, slug },
     },
@@ -282,6 +289,7 @@ async function writePage(
       ...(settings
         ? {
             visibility: settings.visibility,
+            organizationId: settings.organizationId,
             commentPolicy: 'none' as const,
             ...(settings.accessGate ? { accessGate: settings.accessGate } : {}),
           }
@@ -392,6 +400,8 @@ export async function publishStoredArtifact(
   }
   const viz = resolveVisibility('user', input.visibility);
   if (!viz.ok) throw new UnprocessableEntityError(viz.error);
+  const audience = await organizationAudience({ tier: 'user', visibility: viz.visibility, ownerId: user.id });
+  if (!audience.ok) throw new UnprocessableEntityError(audience.error);
   const accessGate = input.accessGate ? await buildAccessGate(input.accessGate) : null;
 
   if (viz.visibility === 'public') {
@@ -421,8 +431,10 @@ export async function publishStoredArtifact(
     operation: 'publishStored',
     to: viz.visibility,
     summary: { title: artifact.title },
+    organizations: { to: audience.organizationId },
     frozen: {
       params: { artifactId: artifact.id, slug, visibility: viz.visibility, accessGate },
+      ...(audience.organizationId ? { organizationId: audience.organizationId } : {}),
       ...contentState(artifact, content),
     },
   });
@@ -434,7 +446,7 @@ export async function publishStoredArtifact(
     logger,
     slug,
     previous: null,
-    settings: { visibility: viz.visibility, accessGate },
+    settings: { visibility: viz.visibility, organizationId: audience.organizationId, accessGate },
     page,
   });
 }
@@ -501,6 +513,14 @@ export async function unpublishStoredArtifact(input: {
   });
   const wasPublic = page.visibility === 'public';
   await page.softDelete(user.id);
+  if (page.listedInExplore) {
+    await recordExploreListingChange({
+      publicId: page.publicId,
+      change: 'removed',
+      reason: 'owner',
+      userId: user.id,
+    });
+  }
   // The CDN would otherwise keep serving a taken-down public page until its TTL.
   if (wasPublic) await invalidatePublishCdn(toCacheTarget(page), logger);
   await deletePublishThumbnails([page.publicId], logger);

@@ -68,7 +68,6 @@ import ShadowDetectionsTab, {
   formatPaymentAmount,
   campaignCascade,
   nestUnderCampaigns,
-  relatedCountLabel,
   relatedUnreviewed,
 } from './ShadowDetectionsTab';
 import { ADMIN_USERS_BULK_MAX } from '@bike4mind/server-utils/app/utils/adminUsersBulk';
@@ -153,9 +152,19 @@ const list = (over: Partial<ShadowDetectionListResponse> = {}): ShadowDetectionL
   reviewers: [],
   caseAccounts: [],
   accountActivity: [],
+  accountPaid: [],
+  nonApiUsage: [],
+  spendingNow: [],
   briefs: [],
   ...over,
 });
+
+/** Opens every case and shows all their detections. */
+const showCaseDetections = () => {
+  const click = (testId: RegExp) => screen.queryAllByTestId(testId).forEach(button => fireEvent.click(button));
+  click(/^detection-case-.*-toggle-btn$/);
+  click(/^detection-case-.*-detections-show-more-btn$/);
+};
 
 const queryResult = (data: ShadowDetectionListResponse) => ({
   data,
@@ -734,7 +743,80 @@ describe('ShadowDetectionsTab', () => {
     expect(within(strip).getByText('of 12 conclusive')).toBeTruthy();
     expect(within(strip).getByText('15')).toBeTruthy();
     expect(within(strip).getByText('2 human, 1 automation')).toBeTruthy();
-    expect(screen.getByTestId('shadow-detection-precision-note')).toBeTruthy();
+    const note = screen.getByTestId('shadow-detection-precision-note').textContent;
+    expect(note).toContain(
+      'Automation grades a stale signup burst or fast-key farming detection as insufficient evidence unless the named account was suspended, reinstated or flagged by another detector, or the latest AI advisory says abuse, or says legitimate automation when that account has spent credits. A fast-key farming detection also stays ungraded while a link to other accounts, its spend or sustained API-only use still backs it.'
+    );
+    expect(note).not.toContain('corroborated');
+  });
+
+  it('shows each fast-key policy version as its own card with its own precision', () => {
+    m.useShadowDetections.mockReturnValue(
+      queryResult(
+        list({
+          summary: [
+            summaryRow({
+              detector: 'fastKeyFarming',
+              policyVersion: 2,
+              confirmedAbuse: 4,
+              legitimateHuman: 1,
+              legitimateAutomation: 0,
+            }),
+            summaryRow({
+              detector: 'fastKeyFarming',
+              policyVersion: 1,
+              confirmedAbuse: 1,
+              legitimateHuman: 1,
+              legitimateAutomation: 0,
+            }),
+          ],
+        })
+      )
+    );
+    renderTab();
+    expect(screen.getByTestId('shadow-detection-summary-fastKeyFarming-v2')).toHaveTextContent('80%');
+    expect(screen.getByTestId('shadow-detection-summary-fastKeyFarming-v1')).toHaveTextContent('50%');
+  });
+
+  describe('current usage outside the API', () => {
+    const USER = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+    const TEXT_ID = `shadow-detection-non-api-usage-${DETECTION_ID}`;
+    const fastKey = detection({
+      detector: 'fastKeyFarming',
+      policyVersion: 2,
+      userIds: [USER],
+      signals: [{ key: 'nonApiUsageEvents', label: 'Usage events outside the API', observed: 0, threshold: 0 }],
+    });
+    const show = (nonApiUsage: ShadowDetectionListResponse['nonApiUsage'], row = fastKey) => {
+      m.useShadowDetections.mockReturnValue(queryResult(list({ data: [row], nonApiUsage })));
+      renderTab();
+    };
+
+    it('shows the current count and latest time beside the recorded count, in the row and the dialog', async () => {
+      show([{ userId: USER, events: 12, lastAt: '2026-12-15T11:56:00.000Z' }]);
+      expect(screen.getByTestId(TEXT_ID)).toHaveTextContent(
+        /^Usage outside the API now: 12 \(0 when detected\), latest .*2026/
+      );
+      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+      expect(await screen.findByTestId(`shadow-detection-dialog-non-api-usage-${DETECTION_ID}`)).toHaveTextContent(
+        'Usage outside the API now: 12 (0 when detected)'
+      );
+    });
+
+    it('tells zero from a count that could not be read', () => {
+      show([{ userId: USER, events: 0, lastAt: null }]);
+      expect(screen.getByTestId(TEXT_ID)).toHaveTextContent(/^Usage outside the API now: 0 \(0 when detected\)$/);
+    });
+
+    it('says when the count could not be read', () => {
+      show([]);
+      expect(screen.getByTestId(TEXT_ID)).toHaveTextContent('Usage outside the API now: could not be read');
+    });
+
+    it('is not shown for other detectors', () => {
+      show([], detection());
+      expect(screen.queryByTestId(TEXT_ID)).toBeNull();
+    });
   });
 
   it('lists would-not-act records without counting them as unreviewed', () => {
@@ -821,6 +903,7 @@ describe('ShadowDetectionsTab', () => {
       )
     );
     renderTab();
+    showCaseDetections();
     expect(screen.getByTestId(`shadow-detection-corroboration-${BLOCKED_ID}`).textContent).toBe(
       'Corroborated by: an earlier signup on this IP is banned, suspended or dispute-locked'
     );
@@ -1050,7 +1133,7 @@ describe('ShadowDetectionsTab', () => {
     truncated: false,
     totals: { direct: 3, transitive: 1, links: 4 },
   });
-  const openCampaignDialog = async (group: CampaignGroupRow) => {
+  const openCampaignDialog = async (group: CampaignGroupRow, overrides: Partial<ShadowDetectionListResponse> = {}) => {
     m.useShadowDetections.mockReturnValue(
       queryResult(
         list({
@@ -1062,6 +1145,7 @@ describe('ShadowDetectionsTab', () => {
               group,
             }),
           ],
+          ...overrides,
         })
       )
     );
@@ -1091,6 +1175,24 @@ describe('ShadowDetectionsTab', () => {
       'Not captured, so neither for nor against a link: client fingerprint for 1 member.'
     );
     expect(screen.queryByTestId('shadow-detection-campaign-truncated')).toBeNull();
+  });
+
+  it('shows spend for the matching campaign member in the verdict dialog', async () => {
+    const group = campaignGroup();
+    const evidence = await openCampaignDialog(group, {
+      accounts: group.members.map(({ userId }) => ({
+        userId,
+        status: 'active',
+        signupMethod: null,
+        currentCredits: null,
+        activeApiKeys: 0,
+        sameMailboxAccounts: 0,
+      })),
+      spendingNow: [{ detectionId: DETECTION_ID, userId: direct3, credits: 30 }],
+    });
+
+    expect(within(evidence).getByTestId(`shadow-detection-dialog-account-${direct3}-spend-spending-now`)).toBeVisible();
+    expect(within(evidence).queryByTestId(`shadow-detection-dialog-account-${direct1}-spend-spending-now`)).toBeNull();
   });
 
   it('offers a Watch button only on account-campaign rows, flagged incomplete when the group is truncated', () => {
@@ -1405,6 +1507,40 @@ describe('ShadowDetectionsTab', () => {
         expect(screen.queryByTestId(`${spendLine}-no-grant`)).toBeNull();
       });
 
+      it('marks an unreviewed row whose account was charged after detection, in the row and the dialog', async () => {
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            spendingNow: [
+              { detectionId: DETECTION_ID, userId: ACTOR, credits: 1623 },
+              { detectionId: SPEND_ID, userId: ACTOR, credits: 40 },
+            ],
+          })
+        );
+        renderTab();
+
+        expect(screen.getByTestId(`${spendLine}-spending-now`).textContent).toBe('Spending now');
+        expect(screen.getByTestId(`shadow-detection-account-${SPEND_ID}-${ACTOR}-spend-spending-now`)).toBeTruthy();
+        expect(
+          screen.queryByTestId(`shadow-detection-account-${OTHER_ID}-dddddddddddddddddddddddd-spend-spending-now`)
+        ).toBeNull();
+        const dialog = await openDialog();
+        expect(within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-spend-spending-now`)).toBeTruthy();
+      });
+
+      it('shows no spending marker on a reviewed row', () => {
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            data: [{ ...burst, verdict: 'confirmed_abuse' }],
+            spendingNow: [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 1623 }],
+          })
+        );
+        renderTab();
+
+        expect(screen.queryByTestId(`${spendLine}-spending-now`)).toBeNull();
+      });
+
       it('falls back to the balance alone when the spend and activity reads came back empty', () => {
         renderTab();
 
@@ -1540,6 +1676,7 @@ describe('ShadowDetectionsTab', () => {
       expect(screen.queryByTestId(`shadow-detection-related-${DETECTION_ID}`)).toBeNull();
       expect(screen.queryByTestId(`shadow-detection-related-${CAMPAIGN_ID}`)).toBeNull();
 
+      showCaseDetections();
       const dialog = await openDialog(CAMPAIGN_ID);
       expect(within(dialog).queryByTestId('shadow-detection-apply-related-checkbox')).toBeNull();
     });
@@ -1889,7 +2026,7 @@ describe('ShadowDetectionsTab', () => {
         )
       );
       renderTab();
-      fireEvent.click(screen.getByTestId('shadow-detection-group-toggle'));
+      fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
       expect(screen.getByTestId(`admin-table-group-${ACTOR}`).textContent).toContain(
         '25 of 30 detections on this page'
       );
@@ -1899,7 +2036,7 @@ describe('ShadowDetectionsTab', () => {
 
     it("groups an account's detections together under its account line", () => {
       renderTab();
-      fireEvent.click(screen.getByTestId('shadow-detection-group-toggle'));
+      fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
 
       const group = screen.getByTestId(`admin-table-group-${ACTOR}`);
       expect(within(group).getByTestId(`shadow-detection-group-account-${ACTOR}-status`).textContent).toBe('Suspended');
@@ -2241,6 +2378,7 @@ describe('ShadowDetectionsTab case brief', () => {
     const openDialog = async (data: ShadowDetectionListResponse) => {
       m.useShadowDetections.mockReturnValue(queryResult(data));
       renderTab();
+      showCaseDetections();
       fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
       return screen.findByTestId('shadow-detection-verdict-dialog');
     };
@@ -2546,6 +2684,7 @@ describe('ShadowDetectionsTab case brief', () => {
         })
       );
       renderTab();
+      showCaseDetections();
       fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
       return screen.findByTestId('shadow-detection-verdict-dialog');
     };
@@ -2757,7 +2896,7 @@ describe('ShadowDetectionsTab bulk selection and automation verdicts', () => {
     verdicts: [
       {
         verdict: 'insufficient_evidence',
-        reason: 'No suspension, reinstatement, other detector or conclusive assessment within 7 days',
+        reason: 'No suspension, reinstatement or other detector within 7 days, and no abuse in the latest assessment',
         reviewerId: 'automation',
         reviewedAt: '2026-11-08T09:00:00.000Z',
         source: 'automation',
@@ -2780,6 +2919,7 @@ describe('ShadowDetectionsTab bulk selection and automation verdicts', () => {
       queryResult(list({ truncated: true, data: [detection(), detection({ id: OTHER_ID, revision: 1 })] }))
     );
     renderTab();
+    showCaseDetections();
     fireEvent.click(within(screen.getByTestId(`admin-table-select-${DETECTION_ID}`)).getByRole('checkbox'));
     expect(screen.getByTestId('admin-select-all-matching-btn').textContent).toBe('Select all 2 loaded');
   });
@@ -2898,15 +3038,7 @@ describe('campaign nesting', () => {
     expect(nestUnderCampaigns([second])).toEqual([]);
   });
 
-  it("qualifies the related count when the list or the campaign's stored lists were cut", () => {
-    expect(relatedCountLabel(1, false, false)).toBe('+1 related detection');
-    expect(relatedCountLabel(3, true, false)).toBe('+3 related detections among the loaded detections');
-    expect(relatedCountLabel(2, false, true)).toBe(
-      "+2 related detections; the campaign's stored member or link list was cut to its cap"
-    );
-  });
-
-  it('nests member rows under the campaign by default, keeps others headerless, and toggles to account groups', () => {
+  it('folds the campaign into its case, with its uncovered rows apart, and switches groupings', () => {
     const rows = [
       single('d1', outsider),
       single('a1', memberA),
@@ -2916,34 +3048,22 @@ describe('campaign nesting', () => {
     ];
     m.useShadowDetections.mockReturnValue(queryResult(list({ data: rows })));
     renderTab();
-
-    const header = screen.getByTestId(`admin-table-group-campaign-${campaignId}`);
-    expect(within(header).getByText('3 accounts linked by client fingerprint')).toBeTruthy();
-    expect(within(header).getByTestId(`shadow-detection-campaign-related-count-${campaignId}`).textContent).toBe(
-      '+3 related detections'
-    );
     const order = () => screen.getAllByTestId(/^shadow-detection-row-/).map(row => row.dataset.testid);
-    expect(order()).toEqual(
-      [campaignId, rows[1].id, rows[3].id, rows[4].id, rows[0].id].map(id => `shadow-detection-row-${id}`)
-    );
-    expect(screen.queryByTestId(`admin-table-group-${memberA}`)).toBeNull();
+    const rowIds = (ids: string[]) => ids.map(id => `shadow-detection-row-${id}`);
 
-    fireEvent.click(screen.getByTestId('shadow-detection-group-toggle'));
-    expect(screen.queryByTestId(`admin-table-group-campaign-${campaignId}`)).toBeNull();
+    expect(screen.getByTestId(`admin-table-group-case-${campaignId}`)).toBeTruthy();
+    expect(order()).toEqual(rowIds([rows[0].id]));
+
+    fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
+    expect(screen.queryByTestId(`admin-table-group-case-${campaignId}`)).toBeNull();
     expect(screen.getByTestId(`admin-table-group-${memberA}`)).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId('shadow-detection-group-toggle'));
-    expect(screen.getByTestId(`admin-table-group-campaign-${campaignId}`)).toBeTruthy();
-  });
+    fireEvent.click(screen.getByTestId('shadow-detection-group-by-none'));
+    expect(screen.queryAllByTestId(/^admin-table-group-/)).toEqual([]);
+    expect(order()).toEqual(rowIds(rows.map(row => row.id)));
 
-  it('says the count covers only the loaded detections when the list was truncated', () => {
-    m.useShadowDetections.mockReturnValue(
-      queryResult(list({ data: [campaign(), single('a1', memberA)], truncated: true }))
-    );
-    renderTab();
-    expect(screen.getByTestId(`shadow-detection-campaign-related-count-${campaignId}`).textContent).toBe(
-      '+1 related detection among the loaded detections'
-    );
+    fireEvent.click(screen.getByTestId('shadow-detection-group-by-case'));
+    expect(screen.getByTestId(`admin-table-group-case-${campaignId}`)).toBeTruthy();
   });
 
   it('cascades only to open detections of direct members', () => {
@@ -2966,6 +3086,7 @@ describe('campaign nesting', () => {
         queryResult(list({ data: [owner, openA, gradedA, openB, viaTransitive, unrelated] }))
       );
       renderTab();
+      showCaseDetections();
       fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${campaignId}`));
       return screen.findByTestId('shadow-detection-verdict-dialog');
     };
@@ -3019,6 +3140,7 @@ describe('campaign nesting', () => {
         queryResult(list({ data: [owner, openA, gradedA, openB, viaTransitive, unrelated] }))
       );
       renderTab();
+      showCaseDetections();
       fireEvent.keyDown(screen.getByTestId(`shadow-detection-row-${campaignId}`), { key: 'a' });
       const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
       expect(within(dialog).getByTestId('shadow-detection-apply-campaign-checkbox')).toBeChecked();
@@ -3058,6 +3180,7 @@ describe('campaign nesting', () => {
       m.mutateAsync.mockResolvedValue({ status: 'conflict', item: { ...owner, revision: 5 }, message: null });
       m.useShadowDetections.mockReturnValue(queryResult(list({ data: [owner, openA, openB] })));
       renderTab();
+      showCaseDetections();
       fireEvent.keyDown(screen.getByTestId(`shadow-detection-row-${campaignId}`), { key: 'a' });
       const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
       fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-confirm-btn'));
@@ -3088,6 +3211,7 @@ describe('campaign nesting', () => {
         .mockResolvedValue({ graded: [openA, openB], conflicts: [], missing: [], failed: [] });
       m.useShadowDetections.mockReturnValue(queryResult(list({ data: [owner, openA, openB] })));
       renderTab();
+      showCaseDetections();
       fireEvent.keyDown(screen.getByTestId(`shadow-detection-row-${campaignId}`), { key: 'a' });
       const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
       fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-confirm-btn'));
@@ -3101,6 +3225,7 @@ describe('campaign nesting', () => {
     it('says the cascade covers only the loaded rows when the list was truncated', async () => {
       m.useShadowDetections.mockReturnValue(queryResult(list({ data: [owner, openA], truncated: true })));
       renderTab();
+      showCaseDetections();
       fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${campaignId}`));
       const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
       fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
@@ -3112,6 +3237,7 @@ describe('campaign nesting', () => {
     it('says a selected campaign is graded alone in the selection dialog', () => {
       m.useShadowDetections.mockReturnValue(queryResult(list({ data: [owner, openA] })));
       renderTab();
+      showCaseDetections();
       fireEvent.click(within(screen.getByTestId(`admin-table-select-${campaignId}`)).getByRole('checkbox'));
       fireEvent.click(screen.getByTestId('shadow-detection-bulk-grade-btn'));
       expect(screen.getByTestId('shadow-detection-bulk-verdict-dialog').textContent).toContain(
@@ -3166,9 +3292,264 @@ describe('campaign nesting', () => {
     });
   });
 
-  it('shows no campaign header when no member detection is listed', () => {
+  it('shows no case when a campaign has no other detection listed', () => {
     m.useShadowDetections.mockReturnValue(queryResult(list({ data: [campaign(), single('d1', outsider)] })));
     renderTab();
-    expect(screen.queryByTestId(`admin-table-group-campaign-${campaignId}`)).toBeNull();
+    expect(screen.queryByTestId(`admin-table-group-case-${campaignId}`)).toBeNull();
+  });
+});
+
+describe('detection cases', () => {
+  const [A, B, C, D] = ['1', '2', '3', '4'].map(char => char.repeat(24));
+  const CORE = 'c1'.padEnd(24, '0');
+  const SYNC = 'd1'.padEnd(24, '0');
+  const single = (id: string, userId: string, over: Partial<ShadowDetectionRow> = {}): ShadowDetectionRow =>
+    detection({ id: id.padEnd(24, '0'), userIds: [userId], detectedAt: '2026-10-29T10:00:00.000Z', ...over });
+  const core = detection({
+    id: CORE,
+    detector: 'accountCampaign',
+    summary: '3 accounts linked by client fingerprint',
+    userIds: [A, B, C],
+    group: campaignGroupOf([A, B, C]),
+  });
+  // Shares A and B with the core and also names D, which nothing else links.
+  const sync = detection({
+    id: SYNC,
+    detector: 'completionSynchrony',
+    summary: 'Accounts ran completions together',
+    userIds: [A, B, D],
+    detectedAt: '2026-10-30T09:00:00.000Z',
+  });
+  const a1 = single('a1', A);
+  const b1 = single('b1', B);
+  const loner = single('e1', '5'.repeat(24));
+  const caseList = (over: Partial<ShadowDetectionListResponse> = {}) =>
+    list({ data: [loner, a1, core, b1, sync], ...over });
+  const show = (data = caseList()) => {
+    m.useShadowDetections.mockReturnValue(queryResult(data));
+    return renderTab();
+  };
+  const testId = `detection-case-${CORE}`;
+  const toggle = () => screen.getByTestId(`${testId}-toggle-btn`);
+  const rowOrder = () =>
+    screen
+      .queryAllByTestId(/^shadow-detection-row-/)
+      .map(row => row.dataset.testid?.replace('shadow-detection-row-', ''));
+  const account = (userId: string, credits: number | null, status: 'active' | 'suspended' = 'active') => ({
+    userId,
+    status,
+    signupMethod: null,
+    currentCredits: credits,
+    activeApiKeys: 0,
+    sameMailboxAccounts: 0,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+    m.search = {};
+    m.verdictError = null;
+    m.currentUser = { isAdmin: true };
+    m.advisory = { data: undefined };
+  });
+
+  it('starts collapsed, ahead of the detections in no case', () => {
+    show();
+    expect(within(screen.getByTestId(testId)).getByRole('heading', { name: '3 linked accounts' })).toBeTruthy();
+    expect(screen.getByTestId(`${testId}-status`).textContent).toBe('4 to review');
+    expect(toggle()).toHaveTextContent('Show accounts');
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    expect(rowOrder()).toEqual([loner.id]);
+    expect(within(screen.getByTestId(testId)).queryByRole('checkbox')).toBeNull();
+  });
+
+  it('keeps focus on the toggle and points it at the panel it opens', () => {
+    show();
+    const panel = document.getElementById(toggle().getAttribute('aria-controls') ?? '');
+    expect(panel).not.toBeVisible();
+    toggle().focus();
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveFocus();
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle()).toHaveTextContent('Hide accounts');
+    expect(panel).toBeVisible();
+    fireEvent.click(toggle());
+    expect(panel).not.toBeVisible();
+    expect(rowOrder()).toEqual([loner.id]);
+  });
+
+  it('joins a multi-account detection and lists its extra account under Not in this case', () => {
+    show();
+    fireEvent.click(toggle());
+    expect(screen.getByText('Accounts in this case (3)')).toBeTruthy();
+    expect(screen.getByText('Detections (4)')).toBeTruthy();
+    expect(screen.getByText('Not in this case (1)')).toBeTruthy();
+    expect(
+      screen.getByText(
+        "Named in a detection here, but not linked strongly enough. Don't treat as abuse without checking."
+      )
+    ).toBeTruthy();
+    expect(screen.queryByTestId(`${testId}-accounts-${D}`)).toBeNull();
+    expect(screen.getByTestId(`${testId}-other-accounts-${D}`)).toHaveTextContent('Shares 1 detection with 2 accounts');
+    expect(screen.getByTestId(`${testId}-accounts-${A}`)).toHaveTextContent(
+      'In 3 of 4 detections, with 2 of the other accounts'
+    );
+  });
+
+  it('has no Not in this case section when every named account belongs', () => {
+    show(list({ data: [core, a1] }));
+    fireEvent.click(toggle());
+    expect(screen.queryByText(/Not in this case/)).toBeNull();
+  });
+
+  it('shows two accounts and two detections until asked for the rest', () => {
+    show();
+    fireEvent.click(toggle());
+    expect(rowOrder()).toEqual([a1.id, CORE, loner.id]);
+    expect(screen.queryByTestId(`${testId}-accounts-${C}`)).toBeNull();
+
+    const moreAccounts = screen.getByTestId(`${testId}-accounts-show-more-btn`);
+    expect(moreAccounts).toHaveTextContent('Show 1 more');
+    fireEvent.click(moreAccounts);
+    expect(screen.getByTestId(`${testId}-accounts-link-${C}`)).toHaveFocus();
+
+    const moreDetections = screen.getByTestId(`${testId}-detections-show-more-btn`);
+    expect(moreDetections).toHaveTextContent('Show 2 more');
+    fireEvent.click(moreDetections);
+    expect(rowOrder()).toEqual([a1.id, CORE, b1.id, SYNC, loner.id]);
+    expect(screen.getByTestId(`shadow-detection-row-${b1.id}`)).toHaveFocus();
+    expect(screen.queryByTestId(`${testId}-detections-show-more-btn`)).toBeNull();
+  });
+
+  it('shows what is known about each account, and Unknown where a read failed', () => {
+    show(
+      caseList({
+        accounts: [account(A, 1200), account(B, 0, 'suspended'), account(C, 5)],
+        accountPaid: [
+          { userId: A, hasPaid: true },
+          { userId: B, hasPaid: false },
+        ],
+      })
+    );
+    expect(screen.getByTestId(`${testId}-meta`)).toHaveTextContent(
+      '4 detections from 3 detectors. 1,205 credits left.'
+    );
+    fireEvent.click(toggle());
+    fireEvent.click(screen.getByTestId(`${testId}-accounts-show-more-btn`));
+    const cells = (userId: string) =>
+      within(screen.getByTestId(`${testId}-accounts-${userId}`))
+        .getAllByRole('cell')
+        .slice(1, 3)
+        .map(cell => cell.textContent);
+    expect(cells(A)).toEqual(['Credits left 1,200', 'Has paid Yes']);
+    expect(cells(B)).toEqual(['Credits left 0', 'Has paid No']);
+    expect(cells(C)).toEqual(['Credits left 5', 'Has paid Unknown']);
+    expect(screen.getByTestId(`${testId}-accounts-${B}`)).toHaveTextContent('Suspended');
+  });
+
+  it('gives no credit total when one balance is unknown', () => {
+    show(caseList({ accounts: [account(A, 1200), account(B, null), account(C, 5)] }));
+    expect(screen.getByTestId(`${testId}-meta`)).toHaveTextContent('Unknown credits left.');
+  });
+
+  it('marks a case whose detections are all graded as reviewed', () => {
+    m.search = { detectionVerdict: 'all' };
+    show(list({ data: [core, a1].map(row => ({ ...row, verdict: 'confirmed_abuse' as const })) }));
+    expect(screen.getByTestId(`${testId}-status`).textContent).toBe('All reviewed');
+    expect(screen.getByTestId(`${testId}-status`).dataset.tone).toBe('neutral');
+  });
+
+  it.each([
+    ['the default filters', {}, false, false],
+    ['a cut list', {}, true, true],
+    ['a detector filter', { detectionDetector: 'accountCampaign' }, false, true],
+    ['a verdict filter', { detectionVerdict: 'confirmed_abuse' }, false, true],
+    ['every verdict', { detectionVerdict: 'all' }, false, false],
+  ])('says detections may be hidden with %s', (_label, search, truncated, said) => {
+    m.search = search;
+    show(caseList({ truncated }));
+    expect(
+      screen
+        .getByTestId(`${testId}-meta`)
+        .textContent?.includes('Some detections may be hidden by the filters or the list limit.')
+    ).toBe(said);
+  });
+
+  it('selects and grades detections inside an open case', async () => {
+    m.bulkMutateAsync.mockResolvedValue({ graded: [a1, core], conflicts: [], missing: [], failed: [] });
+    show();
+    fireEvent.click(toggle());
+    for (const id of [a1.id, CORE]) {
+      fireEvent.click(within(screen.getByTestId(`admin-table-select-${id}`)).getByRole('checkbox'));
+    }
+    expect(screen.getByTestId('admin-bulk-action-bar')).toHaveTextContent('2 selected');
+    fireEvent.click(screen.getByTestId('shadow-detection-bulk-grade-btn'));
+    const dialog = screen.getByTestId('shadow-detection-bulk-verdict-dialog');
+    fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-confirmed_abuse'));
+    fireEvent.click(within(dialog).getByTestId('shadow-detection-bulk-verdict-dialog-reason-input-preset-0'));
+    fireEvent.click(within(dialog).getByTestId('shadow-detection-bulk-verdict-dialog-confirm-btn'));
+    await waitFor(() =>
+      expect(m.bulkMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          items: [
+            { id: a1.id, expectedRevision: 4 },
+            { id: CORE, expectedRevision: 4 },
+          ],
+        })
+      )
+    );
+  });
+
+  it('follows the shown order to the next unreviewed detection and opens the collapsed case it is in', async () => {
+    // Two cases: grading the last open one of the first goes on into the second, still collapsed.
+    const [E, F] = ['6', '7'].map(char => char.repeat(24));
+    const OLDER = 'c2'.padEnd(24, '0');
+    const older = detection({
+      id: OLDER,
+      detector: 'completionSynchrony',
+      summary: 'An older pair',
+      userIds: [E, F],
+      detectedAt: '2026-10-20T10:00:00.000Z',
+    });
+    const graded = ['f1', 'f2'].map(id =>
+      single(id, E, { verdict: 'legitimate_human', detectedAt: '2026-10-19T10:00:00.000Z' })
+    );
+    m.search = { detectionVerdict: 'all' };
+    m.mutateAsync.mockResolvedValue({ status: 'recorded', item: { ...a1, verdict: 'legitimate_human' } });
+    show(list({ data: [...graded, older, a1, { ...core, verdict: 'legitimate_human' }] }));
+    fireEvent.click(toggle());
+    const olderToggle = () => screen.getByTestId(`detection-case-${OLDER}-toggle-btn`);
+    expect(olderToggle()).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${a1.id}`));
+    const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+    fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-option-legitimate_human'));
+    fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-reason-input-preset-0'));
+    fireEvent.click(within(dialog).getByTestId('shadow-detection-verdict-dialog-secondary-btn'));
+
+    await waitFor(() =>
+      expect(within(screen.getByTestId('shadow-detection-verdict-dialog')).getByText('An older pair')).toBeTruthy()
+    );
+    // The next one is third in its case, past the two a case lists at first.
+    expect(screen.getByTestId(`shadow-detection-row-${OLDER}`)).toBeTruthy();
+    expect(screen.getByTestId(`detection-case-${OLDER}`)).toHaveTextContent('Hide accounts');
+  });
+
+  it('stays open when a refresh drops the detection the case was built on', () => {
+    const { rerender } = show();
+    fireEvent.click(toggle());
+    m.useShadowDetections.mockReturnValue(queryResult(caseList({ data: [a1, b1, sync] })));
+    rerender(
+      <CssVarsProvider theme={appTheme}>
+        <ShadowDetectionsTab />
+      </CssVarsProvider>
+    );
+    expect(screen.getByTestId(`detection-case-${SYNC}-toggle-btn`)).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('shows an ordinary list when nothing forms a case', () => {
+    show(list({ data: [a1, b1] }));
+    expect(screen.queryAllByTestId(/^detection-case-/)).toEqual([]);
+    expect(rowOrder()).toEqual([a1.id, b1.id]);
   });
 });

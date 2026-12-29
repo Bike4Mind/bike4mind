@@ -50,6 +50,21 @@ describe('ImageContainer edit flow', () => {
     h.moderateFabFileNow.mockResolvedValue('clean');
   });
 
+  it('names the edit button after its tooltip', () => {
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <ImageContainer
+          index={0}
+          totalImages={1}
+          images={['https://example.com/image.png']}
+          src="https://example.com/image.png"
+          onSendMessage={vi.fn()}
+        />
+      </CssVarsProvider>
+    );
+    expect(screen.getAllByRole('button', { name: 'Edit Image' })[0]).toHaveAttribute('data-testid', 'image-edit-btn');
+  });
+
   const renderAndSave = async (onSendMessage: ReturnType<typeof vi.fn>) => {
     render(
       <CssVarsProvider theme={appTheme}>
@@ -136,6 +151,14 @@ describe('ImageContainer edit flow', () => {
     beforeEach(() => {
       h.studioImageEnabled = true;
       h.copyGeneratedImageToFabFile.mockResolvedValue({ id: 'file1', fileName: 'image_1.png', created: true });
+    });
+
+    it('names the edit button after its tooltip', () => {
+      renderImage(GENERATED);
+      expect(screen.getAllByRole('button', { name: 'Edit in Studio' })[0]).toHaveAttribute(
+        'data-testid',
+        'image-edit-btn'
+      );
     });
 
     it('saves a generated image to Files, scans it, and opens it in Studio edit mode', async () => {

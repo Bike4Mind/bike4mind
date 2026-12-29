@@ -1,3 +1,4 @@
+import type { PublishedAs } from '@bike4mind/common';
 import { createHash } from 'node:crypto';
 import { getTrustedHeaderClientIp } from '@bike4mind/server-utils/utils/trustedClientIpHeaders';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -8,7 +9,7 @@ import { PublishedArtifact, shareTokenFilter } from '@bike4mind/database';
 import { parsePublishPath, segmentsFromViewerPathname } from '@server/services/publish/parsePublishPath';
 import { setGateProofCookie } from '@bike4mind/server-utils/services/publish/publishGateToken';
 import { checkLock, recordFailure, clear } from '@server/services/publish/passphraseLockout';
-import { loadLiveOwner } from '@server/services/publish/loadLiveOwner';
+import { loadLivePublisher } from '@server/services/publish/loadLiveOwner';
 
 /**
  * POST /api/publish/gate/passphrase - verify a passphrase for a gated published
@@ -33,6 +34,8 @@ const BodySchema = z.object({
 type GatedLean = {
   publicId: string;
   ownerId: string;
+  scopeId: string;
+  publishedAs: PublishedAs | null | undefined;
   accessGate?: { kind: 'passphrase' | 'domain'; passphraseHash?: string | null } | null;
 } | null;
 
@@ -68,7 +71,7 @@ const handler = baseApi({ auth: false })
     // with a path-collision error (500 on every call, so no passphrase gate could
     // ever be unlocked). passphraseHash is select:false, hence the leading `+`.
     const artifact = await PublishedArtifact.findOne(query)
-      .select('publicId ownerId accessGate.kind +accessGate.passphraseHash')
+      .select('publicId ownerId scopeId publishedAs accessGate.kind +accessGate.passphraseHash')
       .lean<GatedLean>();
 
     if (!artifact || artifact.accessGate?.kind !== 'passphrase' || !artifact.accessGate.passphraseHash) {
@@ -76,7 +79,7 @@ const handler = baseApi({ auth: false })
     }
     // The serve route 404s a page whose owner is deleted, banned or suspended; answer the same here
     // so the gate cannot confirm such a page exists.
-    if (!(await loadLiveOwner(artifact.ownerId))) {
+    if (!(await loadLivePublisher(artifact))) {
       return res.status(404).json({ error: 'Not found' });
     }
 

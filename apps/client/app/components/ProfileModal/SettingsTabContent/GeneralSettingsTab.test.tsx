@@ -174,4 +174,23 @@ describe('GeneralSettingsTab switch names', () => {
       delete userSettings.autoCollapseContent;
     }
   });
+
+  // jsdom does no layout, so this pins the styles that keep the number clear of the "lines" suffix.
+  it.each([25, 100])('gives the max visible lines input room for %i', value => {
+    userSettings.autoCollapseContent = true;
+    userSettings.maxVisibleLines = value;
+    try {
+      renderTab();
+      const input = screen.getByRole('spinbutton', { name: 'Max Visible Lines' }) as HTMLInputElement;
+      expect(input.value).toBe(String(value));
+      expect(getComputedStyle(input).minWidth).toBe('5ch');
+      expect(getComputedStyle(input.parentElement!).width).toBe('auto');
+      const text = screen.getByTestId('settings-max-visible-lines-text');
+      expect(getComputedStyle(text).flexBasis).toBe('12rem');
+      expect(getComputedStyle(text.parentElement!).flexWrap).toBe('wrap');
+    } finally {
+      delete userSettings.autoCollapseContent;
+      delete userSettings.maxVisibleLines;
+    }
+  });
 });

@@ -30,6 +30,8 @@ import { ArtifactRow, GroupHeading, ListSkeletonRow, TableHeader, tableContainer
 import { ArtifactThumbnailContext, isDrawable, useThumbnailLoader } from './ArtifactPreview';
 import { DEFAULT_ARTIFACTS_FILTER, isFiltered, originOf, type ArtifactsFilter } from './artifactsFilter';
 import { FilterPopover } from './FilterPopover';
+import { InstalledAppsList } from './InstalledAppsList';
+import { useInstalledApps, type InstalledAppsApi } from './installedApps';
 import { PeekCard, usePeek } from './PeekCard';
 import { StatusSegments, type StatusFilter } from './StatusSegments';
 import { useArtifactActions } from './useArtifactActions';
@@ -126,6 +128,10 @@ export function ArtifactsMain({
   onRefresh,
   api = window.b4m.chat,
   onOpenInChat,
+  openRequest,
+  onOpened,
+  onShowInTown,
+  appsApi = window.b4m.installedApps,
 }: {
   /** The shell's auth state, so the place and the rest of the window agree on who is signed in. */
   auth: AuthState | null | undefined;
@@ -138,6 +144,12 @@ export function ArtifactsMain({
   onRefresh: () => void;
   api?: ArtifactsApi;
   onOpenInChat: (artifact: ChatArtifactView, summary: ChatArtifactSummary) => void;
+  /** An artifact picked in another place, to open in the pane; `onOpened` says it is done with. */
+  openRequest?: ChatArtifactSummary | null;
+  onOpened?: () => void;
+  /** Absent while the Town is not offered. */
+  onShowInTown?: (summary: ChatArtifactSummary) => void;
+  appsApi?: InstalledAppsApi;
 }) {
   const signedIn = auth?.status === 'signed-in';
   const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
@@ -153,9 +165,15 @@ export function ArtifactsMain({
   const [sortBy, setSortBy] = useState<ChatArtifactSortBy>('updatedAt');
   const [selection, setSelection] = useState<Selection>(null);
   const [publishRequest, setPublishRequest] = useState<{ id: string; nonce: number } | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ id: string } | null>(null);
   const scroller = useRef<HTMLDivElement | null>(null);
   const searchField = useRef<HTMLInputElement | null>(null);
   const { peek, handlers: peekHandlers } = usePeek();
+  const installed = useInstalledApps(appsApi, accountKey, reload, signedIn);
+  const [section, setSection] = useState<'all' | 'installed'>('all');
+  // The switch is hidden while there is nothing behind it: installs off and nothing installed.
+  const offersInstalled = installed.available || installed.apps.length > 0;
+  const showingInstalled = offersInstalled && section === 'installed';
   const closePeek = peekHandlers.close;
   const expandedRef = useRef(false);
   expandedRef.current = selection?.expanded ?? false;
@@ -270,11 +288,21 @@ export function ArtifactsMain({
   const select = useCallback(
     (summary: ChatArtifactSummary) => {
       setPublishRequest(null);
+      setFocusRequest(null);
       setSelection(current => ({ summary, expanded: current?.summary.id === summary.id ? current.expanded : false }));
       now(summary.id);
     },
     [now]
   );
+  // Below the account effect, which clears the selection on mount.
+  useEffect(() => {
+    if (!openRequest) return;
+    setSection('all');
+    select(openRequest);
+    // What was picked has gone from the screen, and the keyboard focus with it.
+    setFocusRequest({ id: openRequest.id });
+    onOpened?.();
+  }, [openRequest, onOpened, select]);
   const expand = useCallback(
     (summary: ChatArtifactSummary) => {
       setSelection({ summary, expanded: true });
@@ -423,6 +451,7 @@ export function ArtifactsMain({
       actions={actions}
       settling={feed.initial || feed.loading}
       publishRequest={publishRequest}
+      focusRequest={focusRequest?.id === selection.summary.id ? focusRequest : null}
       onPublished={onPublished}
       onAccessChanged={onAccessChanged}
       body={bodies[selection.summary.id]}
@@ -433,6 +462,8 @@ export function ArtifactsMain({
       onToggleExpanded={toggleExpanded}
       onClose={close}
       onOpenInChat={onOpenInChat}
+      onShowInTown={onShowInTown}
+      installed={installed}
     />
   );
 
@@ -552,6 +583,7 @@ export function ArtifactsMain({
       onOpenInChat: openFromCard,
       onPublish: publishFromCard,
       ...(webBase ? { onPageSettings: pageSettings } : {}),
+      onShowInTown,
     });
     const row = (summary: ChatArtifactSummary) => (
       <ArtifactRow
@@ -656,100 +688,146 @@ export function ArtifactsMain({
                 Everything you've made, from notebooks, projects and the API. Publish any of them as a live link.
               </Typography>
             </Box>
-            <Input
-              size="sm"
-              value={searchInput}
-              onChange={event => setSearchInput(event.target.value)}
-              placeholder="Search artifacts"
-              startDecorator={<SearchIcon />}
-              endDecorator={
-                <Box
-                  component="kbd"
-                  aria-hidden="true"
-                  sx={{
-                    fontFamily: 'inherit',
-                    fontSize: 'xs',
-                    color: 'text.tertiary',
-                    px: 0.75,
-                    borderRadius: 'xs',
-                    border: '1px solid',
-                    borderColor: 'divider',
+            {offersInstalled && (
+              <Stack direction="row" spacing={1} alignItems="center">
+                <ToggleButtonGroup
+                  size="sm"
+                  variant="outlined"
+                  color="neutral"
+                  value={showingInstalled ? 'installed' : 'all'}
+                  onChange={(_event, value) => {
+                    if (!value) return;
+                    closePeek();
+                    close();
+                    setSection(value);
                   }}
-                  data-testid="artifacts-place-search-hint"
+                  aria-label="Show"
+                  sx={{ mt: 0.5 }}
+                  data-testid="artifacts-place-section-toggle"
                 >
-                  /
-                </Box>
-              }
-              slotProps={{
-                input: {
-                  ref: searchField,
-                  'data-testid': 'artifacts-place-search-input',
-                  'aria-label': 'Search artifacts',
-                  'aria-keyshortcuts': '/',
-                },
-              }}
-              sx={{ width: 280, maxWidth: '100%', mt: 0.5 }}
-            />
+                  <Button value="all" data-testid="artifacts-place-section-all-btn">
+                    All
+                  </Button>
+                  <Button value="installed" data-testid="artifacts-place-section-installed-btn">
+                    Installed
+                  </Button>
+                </ToggleButtonGroup>
+                {showingInstalled && (
+                  <IconButton
+                    size="sm"
+                    variant="outlined"
+                    color="neutral"
+                    aria-label="Refresh installed apps"
+                    onClick={onRefresh}
+                    data-testid="artifacts-place-installed-refresh-btn"
+                  >
+                    <ReloadIcon />
+                  </IconButton>
+                )}
+              </Stack>
+            )}
+            {!showingInstalled && (
+              <Input
+                size="sm"
+                value={searchInput}
+                onChange={event => setSearchInput(event.target.value)}
+                placeholder="Search artifacts"
+                startDecorator={<SearchIcon />}
+                endDecorator={
+                  <Box
+                    component="kbd"
+                    aria-hidden="true"
+                    sx={{
+                      fontFamily: 'inherit',
+                      fontSize: 'xs',
+                      color: 'text.tertiary',
+                      px: 0.75,
+                      borderRadius: 'xs',
+                      border: '1px solid',
+                      borderColor: 'divider',
+                    }}
+                    data-testid="artifacts-place-search-hint"
+                  >
+                    /
+                  </Box>
+                }
+                slotProps={{
+                  input: {
+                    ref: searchField,
+                    'data-testid': 'artifacts-place-search-input',
+                    'aria-label': 'Search artifacts',
+                    'aria-keyshortcuts': '/',
+                  },
+                }}
+                sx={{ width: 280, maxWidth: '100%', mt: 0.5 }}
+              />
+            )}
           </Stack>
-          <Stack
-            direction="row"
-            alignItems="center"
-            sx={{ px: 2, py: 1, columnGap: 1, rowGap: 1, flexWrap: 'wrap' }}
-            data-testid="artifacts-place-toolbar"
-          >
-            <StatusSegments value={filter.status} facets={feed.facets} onChange={changeStatus} />
-            <Box sx={{ flex: '1 1 auto', minWidth: 0 }}>
-              <FilterPopover filter={filter} counts={counts} facets={feed.facets} onChange={changeFilter} />
-            </Box>
-            <Select
-              size="sm"
-              variant="plain"
-              value={sortBy}
-              onChange={(_event, value) => value && setSortBy(value)}
-              aria-label="Sort"
-              slotProps={{ button: { 'data-testid': 'artifacts-place-sort-select' } }}
-              sx={{ minWidth: 140 }}
+          {!showingInstalled && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              sx={{ px: 2, py: 1, columnGap: 1, rowGap: 1, flexWrap: 'wrap' }}
+              data-testid="artifacts-place-toolbar"
             >
-              {ARTIFACT_SORTS.map(option => (
-                <Option
-                  key={option.value}
-                  value={option.value}
-                  data-testid={`artifacts-place-sort-${option.value}-option`}
-                >
-                  {option.label}
-                </Option>
-              ))}
-            </Select>
-            <ToggleButtonGroup
-              size="sm"
-              variant="outlined"
-              color="neutral"
-              value={view}
-              onChange={(_event, value) => value && changeView(value)}
-              aria-label="View"
-              data-testid="artifacts-place-view-toggle"
-            >
-              <IconButton value="grid" aria-label="Gallery" data-testid="artifacts-place-view-grid-btn">
-                <GridIcon />
+              <StatusSegments value={filter.status} facets={feed.facets} onChange={changeStatus} />
+              <Box sx={{ flex: '1 1 auto', minWidth: 0 }}>
+                <FilterPopover filter={filter} counts={counts} facets={feed.facets} onChange={changeFilter} />
+              </Box>
+              <Select
+                size="sm"
+                variant="plain"
+                value={sortBy}
+                onChange={(_event, value) => value && setSortBy(value)}
+                aria-label="Sort"
+                slotProps={{ button: { 'data-testid': 'artifacts-place-sort-select' } }}
+                sx={{ minWidth: 140 }}
+              >
+                {ARTIFACT_SORTS.map(option => (
+                  <Option
+                    key={option.value}
+                    value={option.value}
+                    data-testid={`artifacts-place-sort-${option.value}-option`}
+                  >
+                    {option.label}
+                  </Option>
+                ))}
+              </Select>
+              <ToggleButtonGroup
+                size="sm"
+                variant="outlined"
+                color="neutral"
+                value={view}
+                onChange={(_event, value) => value && changeView(value)}
+                aria-label="View"
+                data-testid="artifacts-place-view-toggle"
+              >
+                <IconButton value="grid" aria-label="Gallery" data-testid="artifacts-place-view-grid-btn">
+                  <GridIcon />
+                </IconButton>
+                <IconButton value="list" aria-label="List" data-testid="artifacts-place-view-list-btn">
+                  <ListIcon />
+                </IconButton>
+              </ToggleButtonGroup>
+              <IconButton
+                size="sm"
+                variant="outlined"
+                color="neutral"
+                aria-label="Refresh"
+                disabled={feed.loading}
+                onClick={onRefresh}
+                data-testid="artifacts-place-refresh-btn"
+              >
+                <ReloadIcon />
               </IconButton>
-              <IconButton value="list" aria-label="List" data-testid="artifacts-place-view-list-btn">
-                <ListIcon />
-              </IconButton>
-            </ToggleButtonGroup>
-            <IconButton
-              size="sm"
-              variant="outlined"
-              color="neutral"
-              aria-label="Refresh"
-              disabled={feed.loading}
-              onClick={onRefresh}
-              data-testid="artifacts-place-refresh-btn"
-            >
-              <ReloadIcon />
-            </IconButton>
-          </Stack>
+            </Stack>
+          )}
           <Box ref={scroller} sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: 2, py: 2, ...thinScrollbarSx }}>
-            {content}
+            {showingInstalled && installed.api ? (
+              <InstalledAppsList apps={installed.apps} api={installed.api} />
+            ) : (
+              content
+            )}
           </Box>
         </Stack>
         {detail}

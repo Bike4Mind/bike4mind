@@ -352,6 +352,11 @@ export type SandboxNetworkAccess = {
   /** Whether the last login read, still current, found none. Reads nothing and runs nothing; logging only. */
   githubLoginKnownMissing?: () => boolean;
   /**
+   * Records the project's git remote hosts for the allowlist the first time the project is used
+   * (SandboxNetworkStore `fixRemoteHosts`). Awaited before a turn's first tool can run. Never throws.
+   */
+  fixRemoteHosts?: (project: string) => Promise<void>;
+  /**
    * Fixes a chat's read-grant scope (design 4.11): the GitHub repositories of its project's remotes, read once, at
    * the chat's first turn in this run of the app. Later calls to it for the same chat change nothing, so a remote
    * the chat adds or changes does not extend the scope. Never throws.
@@ -376,6 +381,7 @@ export type SandboxCallOptions = { github?: boolean; grant?: GitHubGrant; git?: 
 type AllowlistSource = {
   enabled: () => Promise<boolean>;
   effectiveAllowlist: (project?: string) => Promise<AllowedHost[]>;
+  fixRemoteHosts?: (project: string) => Promise<void>;
 };
 
 type CallRecord = { allowlist: readonly AllowedHost[]; entries: SandboxNetworkLogEntry[] };
@@ -420,6 +426,14 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     private readonly readRepos: (project: string) => Promise<string[]> = discoverGitHubRepos,
     private readonly socketOptions: Pick<GitHubSocketOptionsBase, 'send'> & { base?: string } = {}
   ) {}
+
+  async fixRemoteHosts(project: string): Promise<void> {
+    try {
+      await this.source.fixRemoteHosts?.(project);
+    } catch (error) {
+      this.warn(`SANDBOX-NET: could not record the project's git remote hosts: ${String(error)}`);
+    }
+  }
 
   fixChatScope(sessionId: string, project: string): void {
     // A chat's scope is read once: one dropped from the cache keeps an empty scope rather than a fresh read.

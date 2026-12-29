@@ -93,6 +93,17 @@ export async function executeServerTool(
         break;
       }
 
+      // Run on the caller's own Slack link, which only the host can resolve.
+      case 'search_messages':
+      case 'read_message':
+      case 'read_thread':
+      case 'find_user': {
+        const slackTool = executors[request.toolName];
+        if (!slackTool) throw new Error(`${request.toolName} is not configured on this deployment`);
+        content = await slackTool(request);
+        break;
+      }
+
       default:
         throw new Error(`Unknown tool: ${request.toolName}`);
     }

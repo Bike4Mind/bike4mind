@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
+import { FreeTierFeatureAccessSchema } from '../freeTierFeatureAccess';
 import { CustomMcpPrivateCidrSchema, McpHostPatternListSchema } from './customMcpHosts';
+import { FULL_ADMIN_SETTING_KEYS } from '../adminPermissions';
 // The leaf module, not the api-contract barrel, which pulls in every contract.
 import { MinimumClientVersionsSchema } from '../api-contract/clientVersion';
 import {
@@ -355,6 +357,8 @@ export const SettingKeySchema = z.enum([
   'EnableCallableFunctions',
   'EnableCallableFunctionsMcp',
   'EnableInstalledApps',
+  'EnableOrgArtifacts',
+  'EnableLiveDocuments',
   'CallableFunctionTimeLimitSeconds',
   'CallableFunctionPendingCallLimit',
   'CallableFunctionDataFileMaxMb',
@@ -369,6 +373,7 @@ export const SettingKeySchema = z.enum([
   'EnableLatticeDefault',
   'EnableDataLakes',
   'EnableExplore',
+  'EnableExplorePublic',
   'EnableSpaces',
   'SpaceCreationRequiresPaidStanding',
   'SpaceMaxMembers',
@@ -594,6 +599,13 @@ export const SettingKeySchema = z.enum([
   'newAccountSpendCapDays',
   'newAccountHourlySpendCapCredits',
   'newAccountDailySpendCapCredits',
+  'cheapLaneEnabled',
+  'cheapLaneWebOnly',
+  'cheapLaneMaxOutputUsdPer1M',
+  'cheapLaneMaxPromptTokens',
+  'cheapLaneRequestsPerMinute',
+  'cheapLaneDailySpendCapCredits',
+  'cheapLaneOutOfCreditsDailyBudgetUsd',
   'paidCompletionOverdraftCredits',
   'spendMonitorEnabled',
   'spendMonitorSlackEnabled',
@@ -638,6 +650,7 @@ export const SettingKeySchema = z.enum([
   'signupGrantInviteBonusCredits',
   'maxSignupsPerIpPerDay',
   'maxSignupsPerAsnPerHour',
+  'refuseTorSignups',
   'teamPlanMinSeats',
   'teamPlanMaxSeats',
   'teamPlanCreditsPerSeat',
@@ -772,6 +785,7 @@ export const SettingKeySchema = z.enum([
   'voicePaidReservedCalls',
   'elevenLabsMinutesWarnPercent',
   'elevenLabsFreeTierPausePercent',
+  'freeTierDailyVoiceMinutes',
   'voiceSessionAiVoice',
   'voiceSessionTranscriptionModel',
   'voiceSessionVadType',
@@ -857,6 +871,7 @@ export const SettingKeySchema = z.enum([
   'freeTierModelGateEnabled',
   'freeTierModelGateScope',
   'freeTierAllowedModels',
+  'freeTierFeatureAccess',
 
   // OAUTH SIGN-UP ABUSE CONTROLS
   'oauthAbuseAutoBlockEnabled',
@@ -1248,6 +1263,11 @@ export interface BaseSetting {
    * `userReadableSettingKeys()` -- and do not need tagging.
    */
   userReadable?: boolean;
+  /**
+   * Opt-in: only a full admin may change this setting, and a `settings:manage` delegate is refused.
+   * The same rule as FULL_ADMIN_SETTING_KEYS, for a contributed setting, which cannot join that list.
+   */
+  fullAdminOnly?: boolean;
   /** Parent setting key - this setting is hidden in admin UI when the parent is off. */
   dependsOn?: SettingKey;
   /**
@@ -2658,6 +2678,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'voicePaidReservedCalls', order: 17 },
       { key: 'elevenLabsMinutesWarnPercent', order: 18 },
       { key: 'elevenLabsFreeTierPausePercent', order: 19 },
+      { key: 'freeTierDailyVoiceMinutes', order: 20 },
     ],
   },
   XAI: {
@@ -2816,6 +2837,8 @@ export const API_SERVICE_GROUPS = {
       { key: 'CallableFunctionDataFileMaxMb', order: 24.7 },
       { key: 'CallableFunctionDataTotalMaxMb', order: 24.8 },
       { key: 'EnableInstalledApps', order: 24.9 },
+      { key: 'EnableOrgArtifacts', order: 24.95 },
+      { key: 'EnableLiveDocuments', order: 24.96 },
       { key: 'EnableBriefcase', order: 25 },
       { key: 'EnableBriefcaseDefault', order: 26 },
       { key: 'EnableImageTemplates', order: 27 },
@@ -2825,6 +2848,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableDeepResearch', order: 40 },
       { key: 'EnableDeepResearchDefault', order: 41 },
       { key: 'EnableExplore', order: 45 },
+      { key: 'EnableExplorePublic', order: 46 },
       { key: 'EnableLattice', order: 50 },
       { key: 'EnableLatticeDefault', order: 51 },
       { key: 'EnableMementos', order: 60 },
@@ -2903,9 +2927,17 @@ export const API_SERVICE_GROUPS = {
       { key: 'signupGrantUnprotectedMaxCredits', order: 8.1 },
       { key: 'maxSignupsPerIpPerDay', order: 15 },
       { key: 'maxSignupsPerAsnPerHour', order: 16 },
+      { key: 'refuseTorSignups', order: 16.1 },
       { key: 'newAccountSpendCapDays', order: 19.1 },
       { key: 'newAccountHourlySpendCapCredits', order: 19.2 },
       { key: 'newAccountDailySpendCapCredits', order: 19.3 },
+      { key: 'cheapLaneEnabled', order: 19.31 },
+      { key: 'cheapLaneWebOnly', order: 19.311 },
+      { key: 'cheapLaneMaxOutputUsdPer1M', order: 19.312 },
+      { key: 'cheapLaneMaxPromptTokens', order: 19.313 },
+      { key: 'cheapLaneRequestsPerMinute', order: 19.314 },
+      { key: 'cheapLaneDailySpendCapCredits', order: 19.315 },
+      { key: 'cheapLaneOutOfCreditsDailyBudgetUsd', order: 19.316 },
       { key: 'paidCompletionOverdraftCredits', order: 19.35 },
       { key: 'spendMonitorEnabled', order: 19.41 },
       { key: 'spendMonitorSlackEnabled', order: 19.42 },
@@ -3130,6 +3162,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'freeTierModelGateEnabled', order: 1 },
       { key: 'freeTierModelGateScope', order: 2 },
       { key: 'freeTierAllowedModels', order: 3 },
+      { key: 'freeTierFeatureAccess', order: 4 },
     ],
   },
   THINKING_VISIBILITY: {
@@ -3483,6 +3516,16 @@ export const settingsMap = {
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 45,
+  }),
+  EnableExplorePublic: makeBooleanSetting({
+    key: 'EnableExplorePublic',
+    name: 'Open Explore to signed-out visitors',
+    defaultValue: false,
+    description:
+      'Lets people browse Explore without an account. They see only pages whose owners chose to show them to everyone. Needs Enable Explore. Off by default.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 46,
   }),
   EnableDataLakeSlackAdd: makeBooleanSetting({
     key: 'EnableDataLakeSlackAdd',
@@ -3909,10 +3952,35 @@ export const settingsMap = {
     // Read through resolveCallableFunctionsMcpEnabled in packages/server-utils, never as the raw platform value.
     scope: { settableAt: [SettingScopeLevel.Organization] },
   }),
+  EnableOrgArtifacts: makeBooleanSetting({
+    key: 'EnableOrgArtifacts',
+    name: 'Enable Organization Artifacts',
+    defaultValue: false,
+    description:
+      'Lets members share a copy of an HTML artifact with their organization, which then owns the copy. Off (default): nothing can be shared or updated. Copies shared before it was turned off stay readable. Can be overridden per organization.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.95,
+    dependsOn: 'EnableArtifacts',
+    // Read through isOrgArtifactSharingOn in packages/server-utils, never as the raw platform value.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
+  EnableLiveDocuments: makeBooleanSetting({
+    key: 'EnableLiveDocuments',
+    name: 'Enable Live Documents',
+    defaultValue: false,
+    description:
+      'Lets members of an organization on a paid plan create documents the organization owns. Off (default): nothing can be created or changed. Documents created before it was turned off stay readable. Can be overridden per organization.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.96,
+    // Read through readLiveDocumentStatus in packages/server-utils, never as the raw platform value.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
   EnableInstalledApps: makeBooleanSetting({
     key: 'EnableInstalledApps',
     name: 'Enable Installed Apps',
-    // Off until the desktop install UI ships.
+    // Off by default while experimental. Desktop offers Install only when the platform value is on.
     defaultValue: false,
     description:
       "Lets people install an HTML or React artifact as a standalone app from the desktop app. Off: new installs are refused and existing installs are disabled until it is turned back on. Can be overridden per organization; an organization setting applies to installs of that organization's artifacts, and personal installs follow the platform value.",
@@ -5860,12 +5928,25 @@ export const settingsMap = {
       ChatModels.GEMINI_2_5_FLASH_LITE,
     ],
     description:
-      'Model IDs free accounts may call across all modalities while the Free-Tier Model Gate is on, one per line (with the gate scope set to "media", text models pass without being listed). Media models are paid-only unless explicitly listed. Conversational voice uses the ID elevenlabs. A model missing here, including a newly added one and the Default API Model, is paid-only (with the scope set to "media", only a missing media model is). A free account that calls the chat or agent-execution API without a model starts on the first text model listed here that it can use.',
+      'Model IDs free accounts may call across all modalities while the Free-Tier Model Gate is on, one per line (with the gate scope set to "media", text models pass without being listed). Media models are paid-only unless explicitly listed. Conversational voice uses the ID elevenlabs. A model missing here, including a newly added one and the Default API Model, is paid-only (with the scope set to "media", only a missing media model is). Free Tier by Feature can replace this list for one feature or make its API key calls paid-only. A free account that calls the chat or agent-execution API without a model starts on the first text model listed here that it can use. While Cheap Lane is on, the text models listed here (priced under the cheap-lane output ceiling) are exempt from the free-tier daily caps and the New Account Spend Cap.',
     category: 'SecOps',
     group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
     order: 3,
     dependsOn: 'freeTierModelGateEnabled',
     schema: z.array(z.string()),
+  }),
+  freeTierFeatureAccess: makeObjectSetting({
+    key: 'freeTierFeatureAccess',
+    name: 'Free Tier by Feature',
+    defaultValue: {},
+    description:
+      'Per-feature exceptions to the free-tier model allowlist while the Free-Tier Model Gate is on, keyed by feature (chat, voiceConversation, tts, soundEffects, music, image, video). models: "inherit" (the default) uses Free-Tier Allowed Models and the gate scope; a list of model IDs makes only those free for that feature. allowApiKey: false makes API key calls to that feature paid-only. A feature or field left out keeps the platform-wide behavior.',
+    category: 'SecOps',
+    group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
+    order: 4,
+    dependsOn: 'freeTierModelGateEnabled',
+    hideFromSettingsList: true, // no admin editor
+    schema: FreeTierFeatureAccessSchema,
   }),
   // Tiers resolve in b4m-core/services/src/thinkingVisibility.ts. Multi-turn tool replay is
   // unaffected: provider thinking blocks still go back to the provider whatever the level.
@@ -6290,6 +6371,16 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
   }),
+  refuseTorSignups: makeBooleanSetting({
+    key: 'refuseTorSignups',
+    abuseControl: 'signup',
+    name: 'Refuse Signups From Tor',
+    defaultValue: false,
+    description:
+      'Refuses new accounts created from a Tor exit address. Existing accounts can still sign in. If the exit list is more than 24 hours old, signups are allowed.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
   preferenceArenaEnabled: makeBooleanSetting({
     key: 'preferenceArenaEnabled',
     // Read by the client to decide whether to show the arena entry point.
@@ -6376,7 +6467,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Daily credit allowance for a free-tier account older than 7 days, counted per UTC calendar day. Once spend for the day reaches this cap, new requests are refused with a 429 until the next UTC midnight; the request that crosses the cap is not cut off, so a day can end slightly over it. Set to 0 to disable the cap for every free-tier account, including the day-1 and days 2-7 tiers.',
+      'Daily credit allowance for a free-tier account older than 7 days, counted per UTC calendar day. Once spend for the day reaches this cap, new requests are refused with a 429 until the next UTC midnight; the request that crosses the cap is not cut off, so a day can end slightly over it. Set to 0 to disable the cap for every free-tier account, including the day-1 and days 2-7 tiers. While Cheap Lane is on, cheap-lane models are exempt from it and their spend is not counted toward it.',
     category: 'Users',
   }),
   freeTierDay1SpendCapCredits: makeNumberSetting({
@@ -6387,7 +6478,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Daily spend cap for a free-tier account during its first 24 hours (by account age; spend still resets at UTC midnight). Higher than the steady-state cap to let genuine new users explore. Set to 0 to fall back to the steady-state cap.',
+      'Daily spend cap for a free-tier account during its first 24 hours (by account age; spend still resets at UTC midnight). Higher than the steady-state cap to let genuine new users explore. Set to 0 to fall back to the steady-state cap. While Cheap Lane is on, cheap-lane models are exempt from it.',
     category: 'Users',
   }),
   freeTierDays2To7SpendCapCredits: makeNumberSetting({
@@ -6398,7 +6489,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Daily spend cap for a free-tier account aged 24 hours to 7 days. Intermediate ramp between the day-1 allowance and the steady-state cap. Set to 0 to fall back to the steady-state cap.',
+      'Daily spend cap for a free-tier account aged 24 hours to 7 days. Intermediate ramp between the day-1 allowance and the steady-state cap. Set to 0 to fall back to the steady-state cap. While Cheap Lane is on, cheap-lane models are exempt from it.',
     category: 'Users',
   }),
   // Enforced at every credit hold by assertNewAccountSpendWithinCap
@@ -6412,7 +6503,7 @@ export const settingsMap = {
     min: 0,
     max: 365,
     description:
-      "Accounts younger than this many days are held to the hourly and daily new-account spend caps, paid or not. Counts the account's own credits, bought or granted; org-billed usage follows the org's own limits. Admins and users an admin has exempted are not capped. Set to 0 to turn the caps off.",
+      "Accounts younger than this many days are held to the hourly and daily new-account spend caps, paid or not. Counts the account's own credits, bought or granted; org-billed usage follows the org's own limits. Admins and users an admin has exempted are not capped. Set to 0 to turn the caps off. While Cheap Lane is on, cheap-lane models are exempt from these caps and their spend is not counted toward them.",
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
   }),
@@ -6439,6 +6530,92 @@ export const settingsMap = {
       'Most credits a new account may spend in any rolling 24 hours, counted the same way as the hourly cap. Set to 0 to drop the daily cap.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
+  }),
+  // The cheap-model lane: b4m-core/common/src/cheapLane.ts (membership), packages/server-utils/src/billing/cheapLane.ts
+  // (admission and limits), and the two caps it exempts (freeTierDailyCapGate.ts, newAccountSpendCap.ts).
+  cheapLaneEnabled: makeBooleanSetting({
+    key: 'cheapLaneEnabled',
+    abuseControl: 'spend',
+    name: 'Cheap Lane',
+    defaultValue: false,
+    description:
+      'Lets free accounts use eligible text models from Free-Tier Allowed Models. The lane requires a positive daily credit ceiling and keeps the free-tier system cost cap. Paid accounts keep their ordinary spend limits.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  cheapLaneWebOnly: makeBooleanSetting({
+    key: 'cheapLaneWebOnly',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Web Only',
+    defaultValue: true,
+    description:
+      'On (default): only requests signed in without an API key use the cheap lane. Requests made with a personal API key, including the CLI, still work but keep the normal daily spend caps. A script that reuses a signed-in browser session is not told apart from a person; the request-rate limit covers that case.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneMaxOutputUsdPer1M: makeNumberSetting({
+    key: 'cheapLaneMaxOutputUsdPer1M',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Output Price Ceiling (USD per 1M tokens)',
+    defaultValue: 3,
+    min: 0,
+    description:
+      'A guardrail on Free-Tier Allowed Models: a listed text model is in the cheap lane only if its output price is at or under this, at the highest price a prompt within the cheap-lane prompt limit can reach. A model above it stays callable by free accounts but keeps the normal daily spend caps, so adding an expensive model to the free list by mistake does not give it uncapped use. Set to 0 to drop the guardrail.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneMaxPromptTokens: makeNumberSetting({
+    key: 'cheapLaneMaxPromptTokens',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Prompt Limit (tokens)',
+    defaultValue: 100_000,
+    int: true,
+    min: 0,
+    description:
+      "Largest prompt a free account may send on a cheap-lane model. Chat trims older history and context to fit; a request that cannot be trimmed (the completions API) is refused. Keep it at or under the point where the cheap models' price steps up. It also sets which price tier the output price ceiling checks. Set to 0 for no limit.",
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneRequestsPerMinute: makeNumberSetting({
+    key: 'cheapLaneRequestsPerMinute',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Requests per Minute',
+    defaultValue: 10,
+    int: true,
+    min: 0,
+    description:
+      'Most cheap-lane requests a free account may make in a minute; the next one gets a 429 with Retry-After. A person chatting stays well under 10. Set to 0 for no limit.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneDailySpendCapCredits: makeNumberSetting({
+    key: 'cheapLaneDailySpendCapCredits',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Daily Credit Ceiling',
+    defaultValue: 2_000,
+    int: true,
+    min: 0,
+    description:
+      'Most credits a free account may spend on cheap-lane models per UTC day. The default is 2,000 credits. Set to 0 to switch off the lane and apply ordinary spend caps.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneOutOfCreditsDailyBudgetUsd: makeNumberSetting({
+    key: 'cheapLaneOutOfCreditsDailyBudgetUsd',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Out-of-Credits Daily Budget (USD)',
+    defaultValue: 0,
+    min: 0,
+    description:
+      'Most the platform pays per UTC day, across all accounts, to continue chats on a cheap-lane model after the account runs out of credits. Each account is also held to the daily credit ceiling. Applies to personal billing in the web app and Desktop, never to API keys or organization billing. Set to 0 (default) to stop chats when credits run out.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
   }),
   // Read by ChatCompletionProcess when it caps a chat turn's output at what the payer can afford
   // (b4m-core/services/src/llm/chatCreditCap.ts).
@@ -6948,7 +7125,9 @@ export const settingsMap = {
       'the payment-attempt retention window, at least minPaymentAgeHours old. quietAccount (off by default): an account at least ' +
       'minAccountAgeDays old, scoring at most maxScore, not rescored for minQuietDays and named in no open ' +
       'shadow detection. Neither applies to a banned, suspended or disputed account, one whose payment unlock ' +
-      'was forfeited, one with a signup tranche held for review, or one an admin reopened. Each approval is ' +
+      'was forfeited, or one an admin reopened. When signupGrantRiskPolicy held the signup credits for review, ' +
+      'settledPayment pays them before approving, and quietAccount does not apply. While settledPayment is off, ' +
+      'only an admin releases them. Each approval and release is ' +
       'audited and listed in Risk review, where it can be reopened; a refund, dispute or early fraud warning ' +
       'reopens a settledPayment approval automatically. A stored value that fails to parse turns ' +
       'both rules off.',
@@ -7251,7 +7430,7 @@ export const settingsMap = {
   }),
   shadowDetectionAutoGradeAfterDays: makeNumberSetting({
     key: 'shadowDetectionAutoGradeAfterDays',
-    name: 'Shadow Detections: Auto-grade Stale Signup Bursts After (days)',
+    name: 'Shadow Detections: Auto-grade Stale Signup Bursts and Fast-key Farming After (days)',
     defaultValue: 7,
     int: true,
     min: 0,
@@ -7259,7 +7438,7 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.CREDITS.id,
     description:
-      'Ungraded signup network burst detections older than this are graded insufficient evidence by automation, unless an account in them was since suspended, reinstated or flagged by another detector, or the latest advisory assessment says anything but insufficient evidence. Automation verdicts are shown apart from admin verdicts. 0 turns it off.',
+      'Ungraded signup network burst and fast-key farming detections older than this are graded insufficient evidence by automation, unless the named account was suspended, reinstated or flagged by another detector, or the latest advisory assessment says abuse, or says legitimate automation when that account has spent credits. A fast-key farming detection also stays ungraded while a link to other accounts, its spend or sustained API-only use still backs it. Automation verdicts are shown apart from admin verdicts. 0 turns it off.',
   }),
   paymentRiskAutoRefundEnabled: makeBooleanSetting({
     key: 'paymentRiskAutoRefundEnabled',
@@ -8794,6 +8973,19 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 20,
   }),
+  freeTierDailyVoiceMinutes: makeNumberSetting({
+    key: 'freeTierDailyVoiceMinutes',
+    name: 'Free daily voice minutes',
+    defaultValue: 10,
+    min: 0,
+    max: 1440,
+    int: true,
+    description:
+      'Minutes of ElevenLabs voice calls (realtime and Voice v2) a free account can use per UTC day. A call in progress is never cut off. 0 turns the limit off.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 21,
+  }),
   voiceSessionAiVoice: makeStringSetting({
     key: 'voiceSessionAiVoice',
     userReadable: true,
@@ -9809,6 +10001,11 @@ export function resetContributedSettings(): void {
 export function resolveSettingDefinition(key: string): SettingDefinition<string> | undefined {
   if (isCoreSettingKey(key)) return settingsMap[key];
   return contributedSettings.get(key);
+}
+
+/** Whether only a full admin may change `key`: it is in FULL_ADMIN_SETTING_KEYS or tagged `fullAdminOnly`. */
+export function isFullAdminOnlySetting(key: string): boolean {
+  return FULL_ADMIN_SETTING_KEYS.has(key) || resolveSettingDefinition(key)?.fullAdminOnly === true;
 }
 
 export function isRegisteredSettingKey(key: string): boolean {

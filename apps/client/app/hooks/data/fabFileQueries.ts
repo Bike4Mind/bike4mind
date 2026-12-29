@@ -7,7 +7,7 @@
 import type { IFabFileDocument } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { getFabFileByIdFromServer, getFabFileNameByIdFromServer } from '@client/app/utils/filesAPICalls';
-import { getContentFromFabfile as getContentFromFabfileInString } from '@client/app/utils/fabFileUtils';
+import { readFabFileText } from '@client/app/utils/readFabFileText';
 import { isOptimisticId } from '@client/app/utils/llm';
 import { useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { fabFileKeys, type FabFileListFilters } from '@client/app/hooks/data/fabFileKeys';
@@ -183,7 +183,7 @@ export function useGetFabFileContent(fabFile: IFabFileDocument | null | undefine
   const { strict = false } = options;
   return useQuery({
     queryKey: fabFileKeys.contentRead(fabFile?.id, strict),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!fabFile) return '';
 
       // Lazy-fetch a signed URL on demand if the file doesn't already have one.
@@ -196,17 +196,21 @@ export function useGetFabFileContent(fabFile: IFabFileDocument | null | undefine
             params: { 'filePaths[]': fabFile.filePath },
           });
           fileUrl = response.data.urls?.[0] ?? undefined;
+          // An edit moves the file to a new storage key, so a cached list row can name a dead one.
+          if (!fileUrl) fileUrl = (await getFabFileByIdFromServer(fabFile.id)).fileUrl;
         } catch (err) {
           console.error('Failed to fetch signed URL for fab file content', err);
           if (strict) throw err instanceof Error ? err : new Error('Failed to fetch signed URL for fab file content');
         }
       }
 
-      return getContentFromFabfileInString({
-        mimeType: fabFile.mimeType,
-        fileUrl,
-        strict,
-      });
+      try {
+        return await readFabFileText({ id: fabFile.id, mimeType: fabFile.mimeType, fileUrl, signal });
+      } catch (error) {
+        if (strict) throw error;
+        console.error('Failed to read fab file content', error);
+        return '';
+      }
     },
     enabled: !!fabFile,
     // Article content is static - cache aggressively to avoid redundant S3 fetches

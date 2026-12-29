@@ -114,6 +114,21 @@ describe('launchCommand in a WSL folder', () => {
     expect(env.WSL_UTF8).toBe('1');
   });
 
+  it.each(['BASH_ENV', 'bash_env', 'ENV', 'BASH_FUNC_git%%'])(
+    'keeps %s out of Linux when WSLENV names it',
+    async name => {
+      onWindows();
+      const launch = await launchCommand('git st', [], [], '\\\\wsl.localhost\\Ubuntu\\home\\me\\repo');
+      vi.stubEnv(name, 'fixture');
+      vi.stubEnv('WSLENV', `${name}/u`);
+      try {
+        expect(Object.keys(await commandEnv(launch))).not.toContain(name);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+  );
+
   it('hands the Linux shell safe.bareRepository=explicit, appended after a count that crosses', async () => {
     onWindows();
     const launch = await launchCommand('git st', [], [], '\\\\wsl.localhost\\Ubuntu\\home\\me\\repo');

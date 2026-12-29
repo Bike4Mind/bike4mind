@@ -63,6 +63,7 @@ export default defineConfig({
     'src/llm/agents/ServerAgentStore.ts',
     'src/llm/tools/cliTools.ts',
     'src/llm/tools/index.ts',
+    'src/llm/tools/implementation/slackAssistant/index.ts',
     'src/llm/tools/implementation/webfetch/index.ts',
     'src/llm/tools/implementation/webfetch/scrapeWithRetry.ts',
     'src/llm/tools/implementation/websearch/index.ts',

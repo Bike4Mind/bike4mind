@@ -19,7 +19,10 @@ const handler = baseApi({
   // The SPA sends its active org; an org-billed key always lists under its own org.
   const requestedOrgId = typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined;
   const organizationId = apiKeyBillingOrgId(req.apiKeyInfo) ?? (await resolveActiveOrg(req, requestedOrgId));
-  const payload = await getCallerModelList(req.user ?? null, req.logger, { organizationId });
+  const payload = await getCallerModelList(req.user ?? null, req.logger, {
+    organizationId,
+    viaApiKey: Boolean(req.apiKeyInfo),
+  });
   return res.status(200).json(payload);
 });
 

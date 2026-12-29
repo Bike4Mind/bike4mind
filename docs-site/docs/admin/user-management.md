@@ -227,7 +227,8 @@ The **More actions** menu contains **Edit profile**, **Log in as user**, **Send 
 - **Send message** sends the user a message with a subject; both fields are required.
 - **Grant subscription** grants an **Individual Plan** or a **Team Plan**. It is also on the **Grant** button of the Subscription card.
 - **Change role** needs a recent re-verification.
-- **Suspend** signs the user out and cancels their Stripe subscriptions without a refund. It can also wipe their credits. Reinstating the account or undoing the suspension restores neither the subscriptions nor wiped credits.
+- **Suspend** signs the user out and cancels their Stripe subscriptions without a refund. It can also wipe their credits. Clicking **Undo** right after the suspension gives wiped credits back but does not restore the subscriptions. If the [grant limits](./delegated-permissions.md#grant-limits) refuse the credits, the account is still reinstated and you give them back with **Adjust credits**. The **Reinstate** action restores neither the subscriptions nor wiped credits.
+- **Suspend all linked**, on the card that lists linked accounts, suspends every active linked account in one confirm. The dialog lists each balance and can also set them to 0, which starts ticked when the reason shown to the user is multiple accounts to obtain free credits or automated misuse. **Undo** treats each account like **Suspend** does, and names any account whose credits you must give back with **Adjust credits**.
 - **Restrict account** turns off AI, email, invites, tools and publishing; the user can still sign in.
 - **Delete user** asks you to type the account's email (or its user ID if it has no email), then click **Delete user permanently**. Deleting returns you to the Users tab.
 

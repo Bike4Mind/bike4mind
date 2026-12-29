@@ -1,13 +1,12 @@
 import { User, UserApiKey } from '@bike4mind/database';
 import {
   emptySignalCounts,
-  isSuspectedSignup,
   type SignupVerdicts,
   type SignupTimeseries,
   type SignupTimeseriesBucket,
   type SignupTimeseriesRange,
 } from '../app/utils/signupSignals';
-import { classifySignups, SPIKE_BASELINE_HOURS, type SignupCandidate } from './signupClassifier';
+import { classifySignups, SPIKE_BASELINE_HOURS, signupVerdictOf, type SignupCandidate } from './signupClassifier';
 
 /** Newest signups classified per request; older ones in range are counted but left unclassified. */
 export const TIMESERIES_SCAN_LIMIT = 20000;
@@ -76,7 +75,7 @@ export async function countByBucket(
 export async function loadCandidates(since: Date, until: Date, deadlineMs = QUERY_DEADLINE_MS) {
   const [users, keys] = await Promise.all([
     User.find({ createdAt: { $gte: since, $lt: until } })
-      .select('_id email createdAt lastActiveAt signupMeta.ip signupMeta.isDatacenter signupMeta.wafBotSignal')
+      .select('_id email username createdAt lastActiveAt signupMeta.ip signupMeta.isDatacenter signupMeta.wafBotSignal')
       .hint({ createdAt: 1 })
       .sort({ createdAt: -1 })
       .limit(TIMESERIES_SCAN_LIMIT + 1)
@@ -106,6 +105,7 @@ export async function loadCandidates(since: Date, until: Date, deadlineMs = QUER
   const candidates: SignupCandidate[] = users.slice(0, TIMESERIES_SCAN_LIMIT).map(user => ({
     id: String(user._id),
     email: user.email ?? null,
+    username: user.username ?? null,
     createdAt: new Date(user.createdAt),
     lastActiveAt: user.lastActiveAt ? new Date(user.lastActiveAt) : null,
     signupMeta: user.signupMeta ?? null,
@@ -186,10 +186,13 @@ export async function getSignupVerdicts(
     QUERY_DEADLINE_MS
   );
   if (!inRange) return { verdicts };
-  const { signalsById, truncated, keysTruncated } = await classifyCohort(since, now);
-  for (const id of userIds) {
-    const signals = signalsById.get(id);
-    if (signals) verdicts[id] = { suspected: isSuspectedSignup(signals), signals };
+  const { candidates, signalsById, truncated, keysTruncated } = await classifyCohort(since, now);
+  const requested = new Set(userIds);
+  for (const { id, createdAt } of candidates) {
+    if (!requested.has(id)) continue;
+    const signals = signalsById.get(id) ?? [];
+    const verdict = signupVerdictOf(signals, createdAt, now);
+    verdicts[id] = { suspected: verdict === 'suspected', tooNew: verdict === 'unclassified', signals };
   }
   return { verdicts, truncated, keysTruncated };
 }
@@ -219,6 +222,7 @@ export async function getSignupTimeseries(
       total: counts.get(start) ?? 0,
       suspected: 0,
       likelyLegit: 0,
+      tooNew: 0,
       unclassified: 0,
       bySignal: emptySignalCounts(),
       baseline:
@@ -233,8 +237,10 @@ export async function getSignupTimeseries(
     if (!bucket) continue;
     const signals = signalsById.get(candidate.id) ?? [];
     classified[index]++;
-    if (isSuspectedSignup(signals)) bucket.suspected++;
-    else bucket.likelyLegit++;
+    const verdict = signupVerdictOf(signals, candidate.createdAt, now);
+    if (verdict === 'suspected') bucket.suspected++;
+    else if (verdict === 'legit') bucket.likelyLegit++;
+    else bucket.tooNew++;
     for (const signal of signals) bucket.bySignal[signal]++;
   }
   buckets.forEach((bucket, i) => {
@@ -243,11 +249,12 @@ export async function getSignupTimeseries(
     bucket.unclassified = bucket.total - classified[i];
   });
 
-  const totals = { total: 0, suspected: 0, likelyLegit: 0, unclassified: 0, bySignal: emptySignalCounts() };
+  const totals = { total: 0, suspected: 0, likelyLegit: 0, tooNew: 0, unclassified: 0, bySignal: emptySignalCounts() };
   for (const bucket of buckets) {
     totals.total += bucket.total;
     totals.suspected += bucket.suspected;
     totals.likelyLegit += bucket.likelyLegit;
+    totals.tooNew += bucket.tooNew;
     totals.unclassified += bucket.unclassified;
     for (const [signal, count] of Object.entries(bucket.bySignal) as [keyof typeof bucket.bySignal, number][]) {
       totals.bySignal[signal] += count;

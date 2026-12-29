@@ -198,6 +198,34 @@ function bridgeChat(api: ArtifactsApi) {
   Object.assign((window as unknown as { b4m: Record<string, unknown> }).b4m, { chat: api });
 }
 
+describe('an artifact picked in another place', () => {
+  it('opens in the pane once, whether or not the list holds it, and stays closed after', async () => {
+    const api = fakeApi();
+    const onOpened = vi.fn();
+    const place = (openRequest: ChatArtifactSummary | null) => (
+      <ArtifactsMain
+        auth={authState}
+        accountKey="one"
+        reload={0}
+        onRefresh={vi.fn()}
+        api={api}
+        onOpenInChat={vi.fn()}
+        openRequest={openRequest}
+        onOpened={onOpened}
+      />
+    );
+    await mount(place(summary('unlisted')));
+    expect(onOpened).toHaveBeenCalledTimes(1);
+    expect(api.readArtifact).toHaveBeenCalledWith('unlisted');
+    expect(byTestId('artifacts-place-detail')?.textContent).toContain('Artifact unlisted');
+    expect(document.activeElement).toBe(byTestId('artifacts-place-detail-title'));
+    await rerender(place(null));
+    expect(byTestId('artifacts-place-detail')).not.toBeNull();
+    await act(async () => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })));
+    expect(byTestId('artifacts-place-detail')).toBeNull();
+  });
+});
+
 describe('ArtifactsMain', () => {
   it('renders a page of cards and appends the next page on Load more', async () => {
     const api = fakeApi([page(['a', 'b'], { total: 3, hasMore: true }), page(['c'], { total: 3, hasMore: false })]);
@@ -351,15 +379,15 @@ describe('ArtifactsMain', () => {
     expect(byTestId('chat-artifact-source-text')?.textContent).toBe('current body of a');
   });
 
-  it('opens the artifact on the web app and keeps Install as app disabled', async () => {
+  it('opens the artifact on the web app and offers no install without installed apps', async () => {
     const api = fakeApi();
     await mount(main(api));
     await clickCard(0);
 
-    // Open on web and Install as app live in the pane's More menu.
+    // Open on web lives in the pane's More menu.
     await act(async () => byTestId('artifacts-place-detail-more-btn')?.click());
     await flush();
-    expect(byTestId('artifacts-place-install-app-btn')?.getAttribute('aria-disabled')).toBe('true');
+    expect(byTestId('artifacts-place-install-app-btn')).toBeNull();
     await act(async () => byTestId('artifacts-place-open-on-web-btn')?.click());
     expect(openExternal).toHaveBeenCalledWith('https://app.example.test/artifacts/a');
   });

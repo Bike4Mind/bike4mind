@@ -103,6 +103,8 @@ const handler = baseApi({
   const modelIds = [...new Set(body.requests.map(r => r.model))];
   const catalog = await getAvailableModels({ anthropic: apiKey });
   const admission = await createModelAdmission(req.user, catalog, false, {
+    feature: 'chat',
+    viaApiKey: Boolean(req.apiKeyInfo),
     organizationId: resolveRequestBillingOrgId(req),
   });
   for (const modelId of modelIds) await admission.assert(modelId);
@@ -144,8 +146,7 @@ const handler = baseApi({
       system: r.system,
       messages: r.messages as MessageParam[],
       // A substitute that takes no effort parameter would 400 the whole batch, so it runs at its default.
-      ...(r.output_config &&
-        (!run || supportsAnthropicEffort(run.id, run)) && { effort: r.output_config.effort }),
+      ...(r.output_config && (!run || supportsAnthropicEffort(run.id, run)) && { effort: r.output_config.effort }),
     };
   });
 

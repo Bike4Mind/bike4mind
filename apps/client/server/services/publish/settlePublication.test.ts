@@ -9,9 +9,15 @@ const mocks = vi.hoisted(() => ({
   restrictDuplicatePublications: vi.fn(),
   consumePublishAction: vi.fn(),
   refund: vi.fn(),
+  organizationAudience: vi.fn(),
 }));
 
+const recordListing = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  recordExploreListingChange: recordListing,
+}));
 vi.mock('@bike4mind/database', () => ({
+  PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: {
     findOne: (filter: unknown) => {
       mocks.findOne(filter);
@@ -29,6 +35,8 @@ vi.mock('./restrictDuplicatePublications', () => ({
   restrictDuplicatePublications: mocks.restrictDuplicatePublications,
 }));
 vi.mock('./publishRateLimit', () => ({ consumePublishAction: mocks.consumePublishAction }));
+vi.mock('./exploreAccess', () => ({ isExploreOpenTo: async () => true }));
+vi.mock('./organizationAudience', () => ({ organizationAudience: mocks.organizationAudience }));
 
 import { TooManyRequestsError } from '@bike4mind/common';
 import { settlePublication, type SettlePublicationInput } from './settlePublication';
@@ -72,6 +80,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.findOneLean.mockResolvedValue(null);
   mocks.checkPublishQuota.mockResolvedValue({ ok: true });
+  mocks.organizationAudience.mockImplementation(async (page: { tier: string; visibility: string }) => ({
+    ok: true,
+    organizationId: page.visibility === 'organization' && page.tier !== 'organization' ? 'org_owner' : null,
+  }));
   mocks.findOneAndUpdate.mockImplementation(async (_f: unknown, update: { $set: Record<string, unknown> }) => ({
     ...update.$set,
     _id: 'row1',
@@ -88,6 +100,7 @@ describe('settlePublication - lookup', () => {
     await settlePublication(input());
     expect(mocks.findOne).toHaveBeenCalledWith({
       ownerId: OWNER,
+      publishedAs: { $ne: 'organization' },
       'source.kind': 'reply',
       'source.sessionId': 's1',
       'source.messageId': 'm1',
@@ -99,6 +112,7 @@ describe('settlePublication - lookup', () => {
     await settlePublication(input({ source: { kind: 'fabfile', fabFileId: 'f1' } }));
     expect(mocks.findOne).toHaveBeenCalledWith({
       ownerId: OWNER,
+      publishedAs: { $ne: 'organization' },
       'source.kind': 'fabfile',
       'source.fabFileId': 'f1',
       deletedAt: null,
@@ -170,12 +184,25 @@ describe('settlePublication - re-publish rewrites the existing record in place',
       visibility: 'private',
       discoverable: false,
       listedInExplore: false,
+      exploreAudience: 'members',
     });
 
     mocks.findOneAndUpdate.mockClear();
     await settlePublication(input({ visibility: 'public' }));
     expect(writeCall()[1].$set).not.toHaveProperty('discoverable');
     expect(writeCall()[1].$set).not.toHaveProperty('listedInExplore');
+    expect(writeCall()[1].$set).not.toHaveProperty('exploreAudience');
+  });
+
+  it('logs a listing change only when a re-publish takes a listed page out of Explore', async () => {
+    mocks.findOneLean.mockResolvedValue(existingRow({ visibility: 'public', listedInExplore: true }));
+    await settlePublication(input({ visibility: 'public' }));
+    expect(recordListing).not.toHaveBeenCalled();
+
+    await settlePublication(input({ visibility: 'private' }));
+    expect(recordListing.mock.calls).toEqual([
+      [{ publicId: 'live1', change: 'removed', reason: 'not_public', userId: OWNER }],
+    ]);
   });
 
   it("quota replaces the row's OLD tier and scope, not the requested ones", async () => {
@@ -202,6 +229,45 @@ describe('settlePublication - re-publish rewrites the existing record in place',
       expect.objectContaining({ publicId: 'live1', visibility: 'private' }),
       logger
     );
+  });
+});
+
+describe('settlePublication - organization visibility on a personal page', () => {
+  it('records the org the page is shared with', async () => {
+    await settlePublication(input({ visibility: 'organization' }));
+    expect(mocks.organizationAudience).toHaveBeenCalledWith({
+      tier: 'user',
+      visibility: 'organization',
+      ownerId: OWNER,
+      current: null,
+    });
+    expect(writeCall()[1].$set.organizationId).toBe('org_owner');
+  });
+
+  it('writes a null org for any other visibility, clearing a stored one', async () => {
+    mocks.findOneLean.mockResolvedValue(existingRow({ visibility: 'organization', organizationId: 'org_a' }));
+    await settlePublication(input({ visibility: 'private' }));
+    expect(writeCall()[1].$set.organizationId).toBeNull();
+  });
+
+  it('keeps the stored org only for a re-publish in the same scope that is already organization-visible', async () => {
+    mocks.findOneLean.mockResolvedValue(existingRow({ visibility: 'organization', organizationId: 'org_a' }));
+    await settlePublication(input({ visibility: 'organization' }));
+    expect(mocks.organizationAudience).toHaveBeenLastCalledWith(expect.objectContaining({ current: 'org_a' }));
+
+    mocks.findOneLean.mockResolvedValue(
+      existingRow({ visibility: 'organization', organizationId: 'org_a', tier: 'project', scopeId: 'p1' })
+    );
+    await settlePublication(input({ visibility: 'organization' }));
+    expect(mocks.organizationAudience).toHaveBeenLastCalledWith(expect.objectContaining({ current: null }));
+  });
+
+  it('answers 400 and writes nothing when the owner has no org', async () => {
+    mocks.organizationAudience.mockResolvedValueOnce({ ok: false, code: 'invalid_override', error: 'no org' });
+    const result = await settlePublication(input({ visibility: 'organization' }));
+    expect(result).toEqual({ ok: false, status: 400, body: { error: 'no org', code: 'invalid_override' } });
+    expect(mocks.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(mocks.consumePublishAction).not.toHaveBeenCalled();
   });
 });
 
@@ -322,5 +388,37 @@ describe('settlePublication - CDN purge', () => {
     mocks.findOneLean.mockResolvedValue(existingRow({ visibility: 'organization' }));
     await settlePublication(input({ visibility: 'private' }));
     expect(mocks.invalidatePublishCdn).not.toHaveBeenCalled();
+  });
+});
+
+describe('settlePublication - team listing in Explore', () => {
+  const TEAM = { tier: 'organization', scopeId: 'org1' } as const;
+  const teamRow = existingRow({ ...TEAM, visibility: 'organization' });
+  const written = async (over: Partial<SettlePublicationInput>) => {
+    await settlePublication(input(over));
+    return writeCall()[1].$set;
+  };
+
+  it('lists a new Team page', async () => {
+    expect(await written({ ...TEAM, visibility: 'organization' })).toMatchObject({ listedForTeam: true });
+  });
+
+  it('lists a page that becomes a Team page', async () => {
+    mocks.findOneLean.mockResolvedValue(existingRow({ visibility: 'public' }));
+    expect(await written({ ...TEAM, visibility: 'organization' })).toMatchObject({ listedForTeam: true });
+  });
+
+  it('keeps the stored choice when a Team page is republished as one', async () => {
+    mocks.findOneLean.mockResolvedValue(teamRow);
+    expect(await written({ ...TEAM, visibility: 'organization' })).not.toHaveProperty('listedForTeam');
+  });
+
+  it.each([
+    ['public', { ...TEAM, visibility: 'public' }],
+    ['private', { ...TEAM, visibility: 'private' }],
+    ['a personal page shared with the organization', { visibility: 'organization' }],
+  ] as const)('clears it when a Team page becomes %s', async (_label, over) => {
+    mocks.findOneLean.mockResolvedValue(teamRow);
+    expect(await written(over)).toMatchObject({ listedForTeam: false });
   });
 });

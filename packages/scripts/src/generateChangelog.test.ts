@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { buildFallbackTitle, extractPRNumber } from './generateChangelog';
 
 describe('extractPRNumber', () => {
@@ -95,50 +95,91 @@ describe('buildFallbackTitle', () => {
   });
 });
 
-describe('generateChangelog AI fallback flag', () => {
-  const commits = [{ sha: 'a'.repeat(40), message: 'feat(x): add thing', author: 'dev', date: '2026-01-01T00:00:00Z' }];
+describe('generateChangelog', () => {
   const meta = { prNumber: null, deployNumber: 1 };
+  const validResponse = JSON.stringify({ title: 'T', sections: [], briefSummary: ['b'] });
+  const commit = (sha: string, message: string) => ({ sha, message, author: 'dev', date: '2026-01-01T00:00:00Z' });
 
-  it('flags the fallback and emits a warning annotation when the backend throws', async () => {
+  type StreamCallback = (chunks: string[], info?: { stopReason?: string }) => Promise<void>;
+  type Messages = Array<{ content: string }>;
+  const complete = vi.fn<(model: string, messages: Messages, options: unknown, cb: StreamCallback) => Promise<void>>();
+  const getPRWithCommits = vi.fn();
+
+  const sentPrompt = () => complete.mock.calls[0][1][0].content;
+
+  async function run(commits: ReturnType<typeof commit>[]) {
+    const { generateChangelog } = await import('./generateChangelog');
+    return generateChangelog(commits, meta);
+  }
+
+  beforeEach(() => {
     vi.resetModules();
+    complete.mockReset().mockImplementation(async (_model, _messages, _options, cb) => cb([validResponse]));
+    getPRWithCommits.mockReset().mockResolvedValue(null);
     vi.doMock('@bike4mind/llm-adapters', () => ({
       AnthropicBedrockBackend: class {
-        async complete() {
-          throw new Error('AccessDeniedException');
-        }
+        complete = complete;
       },
     }));
-    vi.doMock('./utils/githubApi', () => ({ getPRWithCommits: vi.fn() }));
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.doMock('./utils/githubApi', () => ({ getPRWithCommits }));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { generateChangelog } = await import('./generateChangelog');
-    const result = await generateChangelog(commits, meta);
-    expect(result.aiFallback).toBe(true);
-    expect(
-      log.mock.calls.some(c => String(c[0]).startsWith('::warning::') && String(c[0]).includes('AccessDenied'))
-    ).toBe(true);
+  });
+
+  afterEach(() => {
     vi.restoreAllMocks();
     vi.doUnmock('@bike4mind/llm-adapters');
     vi.doUnmock('./utils/githubApi');
   });
 
+  it('reports the backend error and emits a warning annotation when the call throws', async () => {
+    complete.mockRejectedValue(new Error('AccessDeniedException'));
+
+    const result = await run([commit('a', 'feat(x): add thing')]);
+
+    expect(result.aiFallbackReason).toContain('AccessDeniedException');
+    expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/^::warning::.*AccessDeniedException/));
+  });
+
+  it('reports the output limit, not a JSON error, when the response is cut off', async () => {
+    complete.mockImplementation(async (_model, _messages, _options, cb) => {
+      await cb(['{"title":"T","sections":[{"type":"features","items":["Added']);
+      await cb([], { stopReason: 'max_tokens' });
+    });
+
+    const result = await run([commit('a', 'feat(x): add thing')]);
+
+    expect(result.aiFallbackReason).toMatch(/cut off at the \d+-token output limit/);
+    expect(result.sections).toEqual([{ type: 'features', items: ['add thing'] }]);
+  });
+
   it('reports no fallback when the AI response is valid', async () => {
-    vi.resetModules();
-    const json = JSON.stringify({ title: 'T', sections: [], briefSummary: ['b'] });
-    vi.doMock('@bike4mind/llm-adapters', () => ({
-      AnthropicBedrockBackend: class {
-        async complete(_m: unknown, _msgs: unknown, _o: unknown, cb: (c: string[]) => Promise<void>) {
-          await cb([json]);
-        }
-      },
-    }));
-    vi.doMock('./utils/githubApi', () => ({ getPRWithCommits: vi.fn() }));
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    const { generateChangelog } = await import('./generateChangelog');
-    const result = await generateChangelog(commits, meta);
-    expect(result.aiFallback).toBe(false);
-    vi.restoreAllMocks();
-    vi.doUnmock('@bike4mind/llm-adapters');
-    vi.doUnmock('./utils/githubApi');
+    expect((await run([commit('a', 'feat(x): add thing')])).aiFallbackReason).toBeNull();
+  });
+
+  it('groups squash-merged commits by the PR number in their subject, without reading GitHub', async () => {
+    await run([commit('a', 'feat(x): add thing (#12)'), commit('b', 'fix(y): repair it (#34)')]);
+
+    expect(getPRWithCommits).not.toHaveBeenCalled();
+    expect(sentPrompt()).toContain('PR #34: fix(y): repair it\n\nPR #12: feat(x): add thing\n');
+    expect(sentPrompt()).not.toContain('Standalone commits');
+  });
+
+  it('reads only the PRs that landed as merge commits, and groups their commits', async () => {
+    getPRWithCommits.mockResolvedValue({ title: 'feat: budget', commitShas: ['b', 'c'] });
+
+    await run([
+      commit('a', 'feat(x): add thing (#12)'),
+      commit('b', 'feat: count calls'),
+      commit('c', 'feat: cap calls'),
+      commit('d', 'Merge pull request #56 from acme/feat/budget'),
+      commit('e', 'hotfix: bump timeout'),
+    ]);
+
+    expect(getPRWithCommits.mock.calls).toEqual([[56]]);
+    expect(sentPrompt()).toContain(
+      'PR #56: feat: budget\n  Commits (2):\n    - feat: count calls\n    - feat: cap calls\n'
+    );
+    expect(sentPrompt()).toMatch(/Standalone commits \(1\):\n {2}- hotfix: bump timeout/);
   });
 });

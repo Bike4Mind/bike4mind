@@ -23,6 +23,7 @@ vi.mock('@aws-sdk/client-cloudfront', () => ({
 vi.mock('../../security/wafSharedHelpers', () => ({ resolveRouterDistributionId: resolveIdMock }));
 
 import {
+  invalidateOrganizationPagesCdn,
   invalidatePublishCdn,
   invalidatePublishCdnMany,
   publishCachePaths,
@@ -34,6 +35,14 @@ const DIST_ID = 'E1A2B3C4D5E6F'; // valid CloudFront id format
 beforeEach(() => {
   sendMock.mockReset().mockResolvedValue({});
   resolveIdMock.mockReset().mockReturnValue(DIST_ID);
+});
+
+describe('invalidateOrganizationPagesCdn', () => {
+  it('clears both origins of every org bundle in one request of two wildcards', async () => {
+    await invalidateOrganizationPagesCdn('org1');
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(sendMock.mock.calls[0][0].input.InvalidationBatch.Paths.Items).toEqual(['/p/o/org1/*', '/uc/o/org1/*']);
+  });
 });
 
 describe('publishCachePaths', () => {

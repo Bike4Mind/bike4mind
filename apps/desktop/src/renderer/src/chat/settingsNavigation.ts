@@ -50,6 +50,7 @@ export const PAGE_ENTRIES = {
   general: [
     'launch-place',
     'appearance',
+    'text-size',
     'ambient-glow',
     'menu-bar',
     'prompt-suggestions',
@@ -92,6 +93,7 @@ export function sectionOfSetting(id: string): SettingsSection | undefined {
 export const SETTING_KEYWORDS: Record<SettingId, string> = {
   'launch-place': 'startup open launch start studio code chat',
   appearance: 'theme dark light mode color colour',
+  'text-size': 'font size zoom bigger smaller larger scale readability accessibility',
   'ambient-glow': 'glow gradient background black oled plain',
   'menu-bar': 'tray status bar menubar quick approvals tavern',
   'prompt-suggestions': 'suggestion next prompt autocomplete follow up',

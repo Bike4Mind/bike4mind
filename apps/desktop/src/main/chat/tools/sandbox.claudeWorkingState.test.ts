@@ -25,6 +25,11 @@ import {
 import { RUN_ROOT_ENV } from '../../../../vitest.tempRoot';
 import { buildProfile, seatbeltAvailable, sandboxCommand } from './sandbox';
 
+vi.mock('./userPath', async importOriginal => ({
+  ...(await importOriginal<typeof import('./userPath')>()),
+  resolveLoginShellVariables: async () => ({}),
+}));
+
 // The profile reads the home folder through os.homedir(), which a worker thread does not let HOME redirect.
 const fixture = vi.hoisted(() => ({ home: undefined as string | undefined }));
 vi.mock('node:os', async importOriginal => {

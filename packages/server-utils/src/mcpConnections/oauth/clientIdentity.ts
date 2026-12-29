@@ -1,11 +1,4 @@
-import { Logger } from '@bike4mind/observability';
-import {
-  BadRequestError,
-  parseCustomMcpPresetClients,
-  type IMcpConnectionDocument,
-  type McpOAuthClientMode,
-} from '@bike4mind/common';
-import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
+import { BadRequestError, type IMcpConnectionDocument, type McpOAuthClientMode } from '@bike4mind/common';
 import { mcpOAuthClientRegistrationRepository } from '@bike4mind/database/models/ai/McpOAuthClientRegistrationModel';
 import {
   chooseClientAuthMethod,
@@ -14,15 +7,10 @@ import {
   type RemoteMcpOAuthDiscovery,
 } from '@bike4mind/mcp/remote';
 import { decryptToken, encryptToken } from '../../security/tokenEncryption';
-import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { isLocalAppUrl } from '../../utils/validators';
+import { presetClientFor, type ManualOAuthClient } from './presetClients';
 import { clientMetadataUrl } from './redirectUri';
-
-export interface ManualOAuthClient {
-  clientId: string;
-  clientSecret?: string;
-}
 
 /** A client plus what the connection must store to find it again. */
 export interface ResolvedOAuthClient {
@@ -52,20 +40,6 @@ const confidential = (clientId: string, clientSecret: string | undefined, suppor
   clientSecret,
   tokenEndpointAuthMethod: chooseClientAuthMethod(supportedMethods, Boolean(clientSecret)),
 });
-
-/** The admin-registered client for a catalog preset, if any. A malformed setting is logged, never silent, and never quoted. */
-export async function presetClientFor(presetId: string | undefined): Promise<ManualOAuthClient | undefined> {
-  if (!presetId) return undefined;
-  const raw = getSettingsValue(
-    'customMcpPresetClients',
-    await getSettingsMap({ adminSettings: adminSettingsRepository }),
-    ''
-  );
-  const parsed = parseCustomMcpPresetClients(raw);
-  // The parser message can quote the value around the error, which holds client secrets: never log it.
-  if (!parsed.ok) Logger.warn('[mcpOAuth] customMcpPresetClients is unusable (invalid JSON or shape)');
-  return parsed.clients[presetId];
-}
 
 function cimdUsable(discovery: RemoteMcpOAuthDiscovery): boolean {
   // The authorization server must fetch the client metadata URL, so a localhost app cannot use it.

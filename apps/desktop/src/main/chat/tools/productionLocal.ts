@@ -1,13 +1,17 @@
-import {
-  STUDIO_COMPOSITION_LIMITS,
-  isStudioLocalFileId,
-  type StudioAudioClip,
-  type StudioShot,
-} from '@bike4mind/common';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { STUDIO_COMPOSITION_LIMITS, directorStepOn, type StudioAudioClip, type StudioShot } from '@bike4mind/common';
 import { runsLocally } from '@shared/directSteps';
+import { getLinkedFolder } from '../productions/linkedFolder';
 import { requireLocalMediaSupport } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
-import type { LocalGenerationRequest, LocalStepKey } from '../productions/localGeneration/LocalGenerator';
+import type {
+  LocalGenerationRequest,
+  LocalGenerationResult,
+  LocalStepKey,
+} from '../productions/localGeneration/LocalGenerator';
+import { RENDERED_FRAMES_ID } from '../productions/localGeneration/renderedFrameGenerator';
+import { markSceneKeyFrame } from '../productions/localGeneration/sceneMark';
 import {
   DEFAULT_SHOT_DURATION_MS,
   VOICE_LEAD_IN_MS,
@@ -21,7 +25,7 @@ import type { ProductionComposition, ProductionToolContext } from './productionT
  * Direct steps run on this computer (localGeneration/LocalGenerator.ts). Each result is kept in the production's
  * local media folder (ProductionMediaStore), never uploaded, and its local file id is written onto the shot or the
  * timeline the way the server's production actions write theirs, so production_assemble and the editor read it the
- * same. The audio levels and fades mirror the server's
+ * same. The music levels and fades mirror the server's
  * production/layout.ts; keep them in sync.
  */
 
@@ -29,13 +33,23 @@ const MUSIC_FADE_IN_MS = 300;
 const MUSIC_FADE_OUT_MS = 1000;
 const MUSIC_VOLUME_UNDER_VOICE = 0.35;
 const MUSIC_VOLUME_ALONE = 0.8;
-// production_add_audio caps each sound effect at this length.
-const SFX_MAX_MS = 5000;
+// A local effect is an accent: it plays at its own length, and never past half of its shot.
+const SFX_MAX_MS = 2000;
+const SFX_FADE_OUT_MS = 200;
+const SFX_VOLUME_UNDER_VOICE = 0.6;
+const SFX_VOLUME_ALONE = 0.9;
 
 type LocalProduction = ProductionToolContext & { local: LocalProductionContext };
 
 export const runsHere = (production: ProductionToolContext, step: LocalStepKey): production is LocalProduction =>
   !!production.local && runsLocally(production.local.modes, step);
+
+/** A shot with a scene the director wrote takes its picture from that scene, free, whatever the Images step is set to. */
+export const takesHere = (
+  production: ProductionToolContext,
+  shotId: string,
+  authored: ReadonlySet<string>
+): production is LocalProduction => runsHere(production, 'images') || (!!production.local && authored.has(shotId));
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -59,23 +73,37 @@ export async function localStep(
   }
 }
 
-const aspectOf = (composition: ProductionComposition): string => composition.timeline.outputs[0]?.aspectRatio ?? '16:9';
+export const aspectOf = (composition: ProductionComposition): string =>
+  composition.timeline.outputs[0]?.aspectRatio ?? '16:9';
 
 const shotSeconds = (shot: StudioShot): number => (shot.durationMs ?? DEFAULT_SHOT_DURATION_MS) / 1000;
 
 type Ask = Omit<LocalGenerationRequest, 'productionId' | 'aspectRatio' | 'workDir' | 'signal'>;
 
-/** A key frame for the clip generator: a kept local take is read in place, a Library take is downloaded. */
-async function inputFor(
-  local: LocalProductionContext,
-  fileId: string,
+/** A stand-in's chosen image that is still not downloadable, so the stand-in is kept. */
+class KeyFrameUnavailable extends Error {}
+
+/** The shot's own scene as a key frame or clip, or why it must be drawn from a template. */
+async function fromScene(
+  { local, compositionId: productionId }: LocalProduction,
+  shot: StudioShot,
+  step: LocalStepKey,
+  aspectRatio: string,
   workDir: string,
   signal: AbortSignal
-): Promise<string> {
-  if (!isStudioLocalFileId(fileId)) return local.download(fileId, workDir, signal);
-  const path = await local.locate(fileId);
-  if (!path) throw new Error('the key frame is only on the computer that made it.');
-  return path;
+): Promise<LocalGenerationResult | { reason: string }> {
+  if (!local.scenes) return { reason: local.scenesOff ?? 'no project folder is linked.' };
+  try {
+    const scene = await local.scenes.prepare(shot, aspectRatio, workDir);
+    if ('reason' in scene) return scene;
+    if (step === 'clips') return { path: await scene.render(signal), mimeType: 'video/mp4' };
+    const path = join(workDir, 'scene-keyframe.png');
+    await writeFile(path, markSceneKeyFrame(await scene.frame(signal), { productionId, shotId: shot.id }));
+    return { path, mimeType: 'image/png' };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { reason: `its scene could not be rendered: ${errorText(error)}` };
+  }
 }
 
 /** One generation in a work dir of its own, removed afterwards; returns the kept file and its measured length. */
@@ -84,32 +112,52 @@ async function make(
   composition: ProductionComposition,
   ask: Ask,
   signal: AbortSignal,
-  inputFileId?: string
-): Promise<{ fileId: string; durationMs?: number }> {
+  inputFile?: { fileId: string; required?: boolean },
+  sceneOf?: StudioShot
+): Promise<{ fileId: string; durationMs?: number; note?: string; assetId?: string; template?: string }> {
   requireLocalMediaSupport(composition);
-  const { local } = production;
-  const generator = await local.pick(ask.step);
-  if (!generator) {
-    throw new Error(
-      `no local ${ask.step} generator is usable on this computer; set the step back to Bike4Mind credits in the Direct dialog.`
-    );
-  }
+  const { local, compositionId: productionId } = production;
   const workDir = await local.makeWorkDir();
+  const origin = { productionId, shotId: ask.shotId };
   try {
-    const inputPath = inputFileId ? await inputFor(local, inputFileId, workDir, signal) : undefined;
+    const input = inputFile ? await local.keyFrame(inputFile.fileId, workDir, origin, signal) : {};
+    if (inputFile?.required && input.note) throw new KeyFrameUnavailable(input.note);
+    let reason: string | undefined;
+    // A picture the user or a model made is animated as it is; only a scene's own key frame has no path.
+    if (sceneOf && !input.path && !input.note) {
+      const made = await fromScene(production, sceneOf, ask.step, aspectOf(composition), workDir, signal);
+      if (!('reason' in made)) {
+        signal.throwIfAborted();
+        const fileId = await local.keep(made);
+        signal.throwIfAborted();
+        return { fileId };
+      }
+      reason = made.reason;
+      // Falling back here would make a step the user set to credits.
+      if (!runsHere(production, ask.step)) throw new Error(reason);
+    }
+    const generator = await local.pick(ask.step);
+    if (!generator) {
+      throw new Error(
+        `no local ${ask.step} generator is usable on this computer; set the step back to Bike4Mind credits in the Direct dialog.`
+      );
+    }
     const result = await generator.generate({
       ...ask,
-      ...(inputPath ? { inputPath } : {}),
-      productionId: production.compositionId,
+      ...(input.path ? { inputPath: input.path } : {}),
+      productionId,
       aspectRatio: aspectOf(composition),
       workDir,
       signal,
     });
     signal.throwIfAborted();
-    const fileId = await local.keep(result);
+    const fileId = await local.keep(result, input.note ? { standIn: true } : undefined);
     signal.throwIfAborted();
     return {
       fileId,
+      ...(input.note ? { note: input.note } : {}),
+      ...(result.assetId ? { assetId: result.assetId } : {}),
+      ...(reason && (ask.step === 'clips' || generator.id === RENDERED_FRAMES_ID) ? { template: reason } : {}),
       ...(result.durationSeconds && result.durationSeconds > 0
         ? { durationMs: Math.round(result.durationSeconds * 1000) }
         : {}),
@@ -143,14 +191,48 @@ async function patchShot(
   await production.client.updateContent(production.compositionId, { shots }, action);
 }
 
-/** A new key frame, chosen at once; the shot's old clip no longer matches it, so it is dropped. */
+/** The words a rendered scene lays out, and the shot's place in the cut that picks its template. */
+function sceneOptions(composition: ProductionComposition, shot: StudioShot): Record<string, unknown> {
+  const index = composition.shots.findIndex(entry => entry.id === shot.id);
+  const { colors, fontFamily, logoFileId, productFileIds } = composition.brandKit;
+  return {
+    title: shot.title,
+    description: shot.description,
+    intent: shot.intent,
+    captions: directorStepOn(composition.directorSteps, 'captions'),
+    // The linked folder fills what the kit lacks, and its page is captured at the output's aspect ratio.
+    brandRevision: JSON.stringify([
+      colors,
+      fontFamily,
+      logoFileId,
+      productFileIds,
+      getLinkedFolder(composition.id),
+      aspectOf(composition),
+    ]),
+    ...(index >= 0 && { shotIndex: index, shotCount: composition.shots.length }),
+    // Every shot's words, so product screens are shared out across the cut (screenChoice.ts).
+    storyboard: composition.shots.map(({ title, intent, description, prompt, voiceLine }) => ({
+      title,
+      intent,
+      description,
+      prompt,
+      line: voiceLine,
+    })),
+  };
+}
+
+/**
+ * A new key frame, chosen at once; the shot's old clip no longer matches it, so it is dropped. `onTemplate` hears why
+ * the shot was drawn from a fixed template instead of a scene of its own.
+ */
 export async function localTake(
   production: LocalProduction,
   composition: ProductionComposition,
   shot: StudioShot,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onTemplate?: (reason: string) => void
 ): Promise<void> {
-  const { fileId } = await make(
+  const { fileId, template } = await make(
     production,
     composition,
     {
@@ -159,11 +241,14 @@ export async function localTake(
       prompt: shot.prompt,
       ...(shot.voiceLine ? { line: shot.voiceLine } : {}),
       // A rendered key frame lays out these words; a diffusion backend uses only the prompt.
-      options: { title: shot.title, description: shot.description, intent: shot.intent },
+      options: sceneOptions(composition, shot),
       durationSeconds: shotSeconds(shot),
     },
-    signal
+    signal,
+    undefined,
+    shot
   );
+  if (template) onTemplate?.(template);
   await patchShot(
     production,
     shot.id,
@@ -173,20 +258,41 @@ export async function localTake(
   );
 }
 
+/**
+ * Returns a note when the clip is a stand-in rendered from the shot's words because its chosen take is not
+ * downloadable yet. Replacing a stand-in keeps it until the take downloads, rather than rendering it again.
+ */
 export async function localClip(
   production: LocalProduction,
   composition: ProductionComposition,
   shot: StudioShot,
-  signal: AbortSignal
-): Promise<void> {
-  if (!shot.chosenFileId) throw new Error('the shot has no chosen take to animate.');
-  const { fileId } = await make(
-    production,
-    composition,
-    { step: 'clips', shotId: shot.id, durationSeconds: shotSeconds(shot) },
-    signal,
-    shot.chosenFileId
-  );
+  signal: AbortSignal,
+  replacingStandIn = false,
+  onTemplate?: (reason: string) => void
+): Promise<string | undefined> {
+  let made: Awaited<ReturnType<typeof make>>;
+  try {
+    // With no chosen take the clip is rendered as a scene from the shot's words and the brand kit.
+    made = await make(
+      production,
+      composition,
+      {
+        step: 'clips',
+        shotId: shot.id,
+        ...(shot.voiceLine ? { line: shot.voiceLine } : {}),
+        options: sceneOptions(composition, shot),
+        durationSeconds: shotSeconds(shot),
+      },
+      signal,
+      shot.chosenFileId ? { fileId: shot.chosenFileId, required: replacingStandIn } : undefined,
+      shot
+    );
+  } catch (error) {
+    if (error instanceof KeyFrameUnavailable) return error.message;
+    throw error;
+  }
+  const { fileId, note, template } = made;
+  if (template) onTemplate?.(template);
   await patchShot(
     production,
     shot.id,
@@ -194,6 +300,7 @@ export async function localClip(
     'Saving a local clip',
     signal
   );
+  return note;
 }
 
 const audioClip = (
@@ -304,6 +411,9 @@ async function localSoundEffects(
   const failures: string[] = [];
   const clips: StudioAudioClip[] = [];
   const seen = new Set<string>();
+  const usedAssetIds: string[] = [];
+  const { timeline } = await production.client.get(production.compositionId);
+  const volume = directorClips(timeline, 'voice').length > 0 ? SFX_VOLUME_UNDER_VOICE : SFX_VOLUME_ALONE;
   for (const effect of readEffects(input)) {
     const slot = slots.find(candidate => candidate.shot.id === effect.shotId);
     if (!slot || seen.has(effect.shotId)) {
@@ -311,16 +421,27 @@ async function localSoundEffects(
       continue;
     }
     seen.add(effect.shotId);
-    const maxMs = Math.min(SFX_MAX_MS, slot.durationMs);
+    const maxMs = Math.min(SFX_MAX_MS, slot.durationMs / 2);
     try {
       const result = await make(
         production,
         composition,
-        { step: 'soundEffects', shotId: effect.shotId, prompt: effect.prompt, durationSeconds: maxMs / 1000 },
+        {
+          step: 'soundEffects',
+          shotId: effect.shotId,
+          prompt: effect.prompt,
+          options: { usedAssetIds: [...usedAssetIds] },
+          durationSeconds: maxMs / 1000,
+        },
         signal
       );
+      if (result.assetId) usedAssetIds.push(result.assetId);
+      const lengthMs = result.durationMs ?? maxMs;
       clips.push(
-        audioClip(`${effect.shotId}-sfx`, result.fileId, slot.startMs, Math.min(result.durationMs ?? maxMs, maxMs))
+        audioClip(`${effect.shotId}-sfx`, result.fileId, slot.startMs, Math.min(lengthMs, maxMs), {
+          volume,
+          fadeOutMs: lengthMs > maxMs ? Math.min(SFX_FADE_OUT_MS, Math.floor(maxMs / 2)) : 0,
+        })
       );
     } catch (error) {
       if (signal.aborted) throw error;

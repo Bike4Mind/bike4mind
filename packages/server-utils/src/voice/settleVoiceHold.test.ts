@@ -245,6 +245,43 @@ describe('settleVoiceHold', () => {
       expect(recordVoiceCall).not.toHaveBeenCalled();
     });
 
+    it('keeps an uncharged row for a call whose provider record is not finished, spanning nothing', async () => {
+      claimVoiceHold.mockResolvedValue({
+        billedCredits: null,
+        connectBy: at(120),
+        providerConversationId: 'conv_1',
+      });
+      const readConversation: ProviderConversationReader = async () => ({ kind: 'unavailable', reason: 'timeout' });
+
+      const result = await settleVoiceHold({ ...HOLD, voiceProviderConversationId: 'conv_1' }, at(5), 'end', at(5), {
+        readConversation,
+      });
+
+      expect(result).toEqual({ settled: true, connected: false, chargedCredits: 0, refundedCredits: 600 });
+      expect(recordVoiceCall).toHaveBeenCalledWith({
+        userId: 'u1',
+        sessionId: 's1',
+        provider: 'elevenlabs',
+        connectedAt: STARTED,
+        endedAt: STARTED,
+        chargedCredits: 0,
+        holdStartedAt: STARTED,
+        openConversationId: 'conv_1',
+      });
+      expect(recordUsageEvent).not.toHaveBeenCalled();
+    });
+
+    it('records how long a call a bootstrap replaces was still running, and bills it to its last beat', async () => {
+      const hold = { ...HOLD, voiceConnectedAt: at(0), voiceLastActivityAt: at(60) };
+
+      const result = await settleVoiceHold(hold, lastSeenAt(hold), 'bootstrap', at(85));
+
+      expect(result).toMatchObject({ chargedCredits: 120 });
+      expect(recordVoiceCall).toHaveBeenCalledWith(
+        expect.objectContaining({ connectedAt: at(0), endedAt: at(60), usageEndedAt: at(85), chargedCredits: 120 })
+      );
+    });
+
     it('records nothing for a call that never connected or a lost claim', async () => {
       await settleVoiceHold(HOLD, at(60), 'end');
       claimVoiceHold.mockResolvedValue(null);
@@ -421,6 +458,7 @@ describe('settleVoiceHold', () => {
       expect(readConversation).toHaveBeenCalledWith('conv_1', { timeoutMs: PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS });
       expect(result).toEqual({ settled: true, connected: true, chargedCredits: 600, refundedCredits: 1400 });
       expect(recordVoiceCall).toHaveBeenCalledWith(expect.objectContaining({ connectedAt: at(30), endedAt: at(120) }));
+      expect(recordVoiceCall.mock.calls[0][0]).not.toHaveProperty('openConversationId');
       expect(recordUsageEvent).toHaveBeenCalledWith(expect.objectContaining({ units: 90 }));
       expect(logInfo).toHaveBeenCalledWith(
         VOICE_HOLD_SETTLED_LOG,
@@ -459,6 +497,7 @@ describe('settleVoiceHold', () => {
       });
 
       expect(result).toMatchObject({ connected: true, chargedCredits: 1000 });
+      expect(recordVoiceCall).toHaveBeenCalledWith(expect.objectContaining({ openConversationId: 'conv_1' }));
     });
 
     it('falls back to the connect-beat rule for a record the sweep still finds running', async () => {

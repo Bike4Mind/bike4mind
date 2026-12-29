@@ -652,6 +652,23 @@ describe('prepareFabFileChunks / commitFabFileChunks (#1681)', () => {
     expect(adapter.db.fabFileChunks.bulkInsert).not.toHaveBeenCalled();
   });
 
+  it('commits the chunks as pending vectors, not vectorized', async () => {
+    const adapter = makeAdapter();
+    const prepared = await prepareFabFileChunks(mockUser, { fabFileId: 'file-1', embeddingModel }, adapter as never);
+
+    await commitFabFileChunks(prepared, adapter as never);
+
+    expect(adapter.db.fabFiles.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        vectorized: false,
+        vectorsPendingSince: expect.any(Date),
+        vectorizeRepairAttempts: 0,
+        vectorizeRepairAttemptedAt: null,
+        vectorizeFailureCause: null,
+      })
+    );
+  });
+
   it('re-chunks nothing on commit, so a retried transaction never re-downloads or re-tokenizes', async () => {
     const adapter = makeAdapter();
     const prepared = await prepareFabFileChunks(mockUser, { fabFileId: 'file-1', embeddingModel }, adapter as never);

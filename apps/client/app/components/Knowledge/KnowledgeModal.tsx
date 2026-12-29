@@ -1,9 +1,10 @@
 import ConfirmActionModal from '@client/app/components/ConfirmActionModal';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useUser } from '@client/app/contexts/UserContext';
-import { useSessions, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
+import { useSessions } from '@client/app/contexts/SessionsContext';
 import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import { useActiveNotebook } from '@client/app/hooks/useActiveNotebook';
+import { useApplySavedFabFile } from '@client/app/hooks/useApplySavedFabFile';
 import {
   updateFileUtility,
   createFabFileOnServerWithUpload,
@@ -135,7 +136,7 @@ const KnowledgeModal: React.FC = () => {
   const { subscribeToAction } = useWebsocket();
   const queryClient = useQueryClient();
   const { setFilesMetaDataVersion, currentSessionId } = useSessions();
-  const { setWorkBenchFiles } = useWorkBenchActions();
+  const applySavedFile = useApplySavedFabFile(currentSessionId);
   const { addToNotebookContext } = useNotebookContextFiles();
   // This modal also opens over projects, profile and admin pages: a create there must not land
   // in a notebook the user is not looking at.
@@ -278,38 +279,6 @@ const KnowledgeModal: React.FC = () => {
     return unsubscribe;
   }, [subscribeToAction, fabFile?.id]);
 
-  const onUpdate = async (id: string, updatedFabFile: Partial<IFabFileDocument & { fileContent?: string }>) => {
-    // Store previous data for rollback
-    const previousData = queryClient.getQueryData(['fabFile', id]) as IFabFileDocument | null;
-
-    try {
-      // Optimistically update local state
-      setFabFile(prev => (prev ? { ...prev, ...updatedFabFile } : null));
-      setWorkBenchFiles(currentSessionId ?? '', (files: IFabFileDocument[]) =>
-        files.map(f => (f.id === id ? { ...f, ...updatedFabFile } : f))
-      );
-
-      // Perform the actual update
-      const file = await updateFileUtility(id, updatedFabFile);
-      if (!file) return null;
-
-      queryClient.invalidateQueries({ queryKey: ['fabFile', id] });
-      setFilesMetaDataVersion(prevVersion => prevVersion + 1);
-
-      return file;
-    } catch (error: unknown) {
-      // Rollback on error
-      setFabFile(previousData);
-      setWorkBenchFiles(currentSessionId ?? '', (files: IFabFileDocument[]) =>
-        files.map(f => (f.id === id ? previousData || f : f))
-      );
-      if (error instanceof Error) {
-        throw error;
-      }
-      throw new Error('Unknown error occurred');
-    }
-  };
-
   const handleSave = async () => {
     if (!fabFile) return;
 
@@ -336,12 +305,10 @@ const KnowledgeModal: React.FC = () => {
       };
 
       if (fabFile?.id) {
-        const updated = await onUpdate(fabFile.id, fileData);
+        const updated = await updateFileUtility(fabFile.id, fileData);
         if (updated) {
           setFabFile(updated);
-          setWorkBenchFiles(currentSessionId ?? '', (files: IFabFileDocument[]) =>
-            files.map(f => (f.id === updated.id ? updated : f))
-          );
+          applySavedFile(updated);
         }
       } else {
         const newFabFile = await createFabFileOnServerWithUpload(fileData, new File([editedContent], 'temp'));

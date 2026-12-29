@@ -1,6 +1,12 @@
 import type { ArtifactCompileRequest, ArtifactCompileResult } from './artifactCompile';
 import type { HostBridgeApi } from './hostBridge';
-import type { InstalledAppOpenResult, InstalledAppsSnapshot, InstalledAppUninstallResult } from './installedApps';
+import type {
+  InstalledAppInstallRequest,
+  InstalledAppInstallResult,
+  InstalledAppOpenResult,
+  InstalledAppsSnapshot,
+  InstalledAppUninstallResult,
+} from './installedApps';
 import type { HostConnectionsApi, HostInstallApi } from './hostConnection';
 import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
@@ -9,6 +15,8 @@ import type { LibraryApi } from './library';
 import type { AccountFilesApi } from './accountFiles';
 import type { DictationApi } from './dictation';
 import type { BobApi } from './bob';
+import type { ConnectorsApi } from './connectors';
+import type { TownApi } from './town';
 import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
 import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
@@ -150,7 +158,7 @@ import type {
   TerminalInfo,
   TerminalsChangedEvent,
 } from './terminal';
-import type { UpdateCheckResult, UpdateInstallResult, UpdateState } from './update';
+import type { UpdateCheckReply, UpdateInstallResult, UpdateState } from './update';
 import type { WhatsNewLaunchInfo } from './whatsNewNotes';
 import type {
   CuratedCheckResult,
@@ -190,6 +198,14 @@ import type {
 import type { SimulatorFrame, SimulatorPaneInput, SimulatorViewDevice, SimulatorViewState } from './simulator';
 import type { OrchestrateMiniPayload } from './orchestrateMini';
 import type { WatchDecision, WatchPreferences, WatchPreferencesPatch, WatchSnapshot } from './watch';
+import type { CreateWebProjectRequest, WebProjectMembershipRequest, WebProjectsState } from './webProjects';
+import type {
+  ChatShareInfo,
+  ChatShareInviteRequest,
+  ChatShareInviteResult,
+  ChatShareLinkResult,
+  ChatShareTurnOffResult,
+} from './chatShare';
 
 /**
  * IPC contract shared by the main process and the preload bridge.
@@ -295,6 +311,24 @@ export const IPC_CHANNELS = {
   /** main -> renderer push of a watched run's progress. */
   bobRunChanged: 'bob:run-changed',
   bobComparisonChanged: 'bob:comparison-changed',
+  townAvailability: 'town:availability',
+  townPrepare: 'town:prepare',
+  townRequest: 'town:request',
+  townPortrait: 'town:portrait',
+  townOpenExternal: 'town:open-external',
+  townSetVisible: 'town:set-visible',
+  /** main -> renderer pushes while the Town is on screen; see @shared/town. */
+  townLive: 'town:live',
+  townChord: 'town:chord',
+  slackConnectorGetState: 'connectors:slack-get-state',
+  slackConnectorRefresh: 'connectors:slack-refresh',
+  slackConnectorConnect: 'connectors:slack-connect',
+  slackConnectorReopen: 'connectors:slack-reopen',
+  slackConnectorCancel: 'connectors:slack-cancel',
+  slackConnectorDisconnect: 'connectors:slack-disconnect',
+  slackConnectorRemoveLink: 'connectors:slack-remove-link',
+  /** main -> renderer push of the whole derived state. */
+  slackConnectorChanged: 'connectors:slack-changed',
   productionsList: 'productions:list',
   productionsGet: 'productions:get',
   productionsCreate: 'productions:create',
@@ -362,6 +396,7 @@ export const IPC_CHANNELS = {
   chatGetLocalContext: 'chat:get-local-context',
   chatSetLocalContext: 'chat:set-local-context',
   chatGetLocalContextFit: 'chat:get-local-context-fit',
+  chatLocalContextChanged: 'chat:local-context-changed',
   /** The local image server Direct uses for key frames in local mode; see @shared/localImageEndpoint. */
   chatGetLocalImageEndpoint: 'chat:get-local-image-endpoint',
   chatSetLocalImageEndpoint: 'chat:set-local-image-endpoint',
@@ -750,6 +785,21 @@ export const IPC_CHANNELS = {
   /** A session needs the user while the app is in the background; see @shared/attention. */
   attentionNotify: 'attention:notify',
   handoffOpenServerSessions: 'handoff:open-server-sessions',
+  /** Bike4Mind projects for the Chat sidebar; see main/chat/ProjectCatalog.ts. */
+  webProjectsGetState: 'webprojects:get-state',
+  webProjectsRefresh: 'webprojects:refresh',
+  webProjectsCreate: 'webprojects:create',
+  webProjectsAdd: 'webprojects:add',
+  webProjectsRemove: 'webprojects:remove',
+  webProjectsOpenOnWeb: 'webprojects:open-on-web',
+  /** main -> renderer push: the whole WebProjectsState. */
+  webProjectsChanged: 'webprojects:changed',
+  /** Sharing a web chat by link or with people; see main/chat/chatShareIpc.ts. */
+  chatShareGetInfo: 'chat:share-get-info',
+  chatShareCreateLink: 'chat:share-create-link',
+  chatShareInvite: 'chat:share-invite',
+  chatShareTurnOffLinks: 'chat:share-turn-off-links',
+  chatShareOpenOnWeb: 'chat:share-open-on-web',
   attentionClaim: 'attention:claim',
   attentionSetBadge: 'attention:set-badge',
   /** main -> renderer push: the user clicked a notice. */
@@ -798,10 +848,12 @@ export const IPC_CHANNELS = {
   soundPacksList: 'soundpacks:list',
   /** Pushed with the fresh list when the mods folder changes. */
   soundPacksChanged: 'soundpacks:changed',
-  // Installed apps (main/apps). The first five are the main renderer's; installed-app windows
+  // Installed apps (main/apps). All but the bridge channel are the main renderer's; installed-app windows
   // are refused on them.
   installedAppsList: 'installedapps:list',
   installedAppsRefresh: 'installedapps:refresh',
+  installedAppsAvailable: 'installedapps:available',
+  installedAppsInstall: 'installedapps:install',
   installedAppsOpen: 'installedapps:open',
   installedAppsUninstall: 'installedapps:uninstall',
   /** main -> renderer push whenever the list or a window's running state changes. */
@@ -1007,6 +1059,8 @@ export interface DesktopApi {
   accountFiles: AccountFilesApi;
   dictation: DictationApi;
   bob: BobApi;
+  town: TownApi;
+  connectors: ConnectorsApi;
   productions: ProductionsApi & ProductionsEditingApi;
   productionDirect: ProductionDirectApi;
   getAppInfo(): Promise<AppInfo>;
@@ -1030,10 +1084,10 @@ export interface DesktopApi {
   update: {
     getState(): Promise<UpdateState>;
     /**
-     * Resolves when the check finishes, with whether it reached the feed. What the feed said
-     * arrives on onStateChanged.
+     * Resolves with the result and snapshot once this check finishes. Background checks and
+     * download progress still arrive on onStateChanged.
      */
-    check(): Promise<UpdateCheckResult>;
+    check(): Promise<UpdateCheckReply>;
     download(): Promise<void>;
     /** Hide the "update available" notice for this version only. Arrives back on onStateChanged. */
     dismiss(version: string): Promise<void>;
@@ -1088,6 +1142,9 @@ export interface DesktopApi {
     list(): Promise<InstalledAppsSnapshot>;
     /** Re-read the install records from the server, then the list. */
     refresh(): Promise<InstalledAppsSnapshot>;
+    /** Whether the server offers installs to this account. */
+    available(): Promise<boolean>;
+    install(request: InstalledAppInstallRequest): Promise<InstalledAppInstallResult>;
     open(appId: string): Promise<InstalledAppOpenResult>;
     uninstall(appId: string): Promise<InstalledAppUninstallResult>;
     onChanged(listener: (snapshot: InstalledAppsSnapshot) => void): () => void;
@@ -1176,6 +1233,7 @@ export interface DesktopApi {
     setLocalContext(setting: LocalContextSetting): Promise<LocalContextSetting>;
     /** Which local models each fixed size may not fit, by the memory estimate. */
     getLocalContextFit(): Promise<LocalContextFit>;
+    onLocalContextChanged(listener: (setting: LocalContextSetting) => void): () => void;
     /** The local image server for Direct key frames, or null when unset. */
     getLocalImageEndpoint(): Promise<string | null>;
     /** Empty clears it; a refused URL keeps the old one and says why in `error`. */
@@ -1761,6 +1819,33 @@ export interface DesktopApi {
      * the link was opened. Nothing about a link in a reply needs to know.
      */
     openExternal(url: string): Promise<void>;
+  };
+  /** The signed-in account's Bike4Mind projects, for the Chat sidebar. */
+  webProjects: {
+    getState(): Promise<WebProjectsState>;
+    /** Lists the projects again, e.g. after "Try again". */
+    refresh(): Promise<WebProjectsState>;
+    /** Creates a project, with the chat in it when `sessionId` is set; the new project's id, or null. */
+    create(request: CreateWebProjectRequest): Promise<string | null>;
+    /** Adds a web chat to a project; false when it is not a web chat or the server refused. */
+    add(request: WebProjectMembershipRequest): Promise<boolean>;
+    remove(request: WebProjectMembershipRequest): Promise<boolean>;
+    /** Opens the project's page on Bike4Mind web in the default browser. */
+    openOnWeb(projectId: string): Promise<void>;
+    onStateChanged(listener: (state: WebProjectsState) => void): () => void;
+  };
+  /** Shares a web chat's notebook; each call names the Desktop session, and main finds the notebook. */
+  chatShare: {
+    /** Ownership and the organization's sharing policy hint, read when the dialog opens. */
+    getInfo(sessionId: string): Promise<ChatShareInfo>;
+    /** A new share link with read and share permissions; the server returns it only this once. */
+    createLink(sessionId: string): Promise<ChatShareLinkResult>;
+    /** Emails each recipient (an email or username) a link to the chat. */
+    invite(request: ChatShareInviteRequest): Promise<ChatShareInviteResult>;
+    /** Owner only: every link and unaccepted invite stops working. */
+    turnOffLinks(sessionId: string): Promise<ChatShareTurnOffResult>;
+    /** Opens the notebook on Bike4Mind web, where its people and roles are managed. */
+    openOnWeb(sessionId: string): Promise<void>;
   };
   /** OS notices for sessions that need the user while the app is not focused. */
   attention: {

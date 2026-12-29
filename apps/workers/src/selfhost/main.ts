@@ -59,6 +59,7 @@ import { registerSkillMarketReviewSla } from './skillMarketReviewSla';
 import { registerAdminAuditAlerts } from './adminAuditAlerts';
 import { registerOauthAbuseAutoBlock } from './oauthAbuseAutoBlock';
 import { registerSignupGrantHeldRelease } from './signupGrantHeldRelease';
+import { registerTemporarySettingsSweep } from './temporarySettingsSweep';
 import { registerAccountDeletionSweep } from './accountDeletionSweep';
 import { registerOrganizationRetention } from './organizationRetention';
 import { registerRealtimeConnectionSweep } from './realtimeConnectionSweep';
@@ -75,6 +76,7 @@ import { dispatchSelfHostEvent } from './eventDispatch';
 import { runChunkRescueSweep, runStrandedVectorizeRescue } from '@workers/s3/chunkRescueSweep';
 import { runModerationRescueSweep } from '@workers/s3/moderationRescueSweep';
 import { CHUNK_SCAN_BATCH } from '@workers/s3/chunkScan';
+import { runVectorRepairSweep } from '@workers/s3/vectorRepairSweep';
 import {
   FAB_FILE_CHUNK_MAX_RECEIVE_COUNT,
   FAB_FILE_VECTORIZE_MAX_RECEIVE_COUNT,
@@ -151,6 +153,7 @@ async function main() {
   registerAdminAuditAlerts(worker);
   registerOauthAbuseAutoBlock(worker);
   registerSignupGrantHeldRelease(worker);
+  registerTemporarySettingsSweep(worker);
   registerAccountDeletionSweep(worker);
   registerOrganizationRetention(worker);
   registerRealtimeConnectionSweep(worker);
@@ -389,6 +392,9 @@ async function main() {
     5,
     async () => {
       await runStuckBatchSweep(bootLogger);
+      await runVectorRepairSweep({ limit: 500, logger: bootLogger }).catch(err => {
+        bootLogger.error(`[dataLakeBatchReconcile] vector repair sweep failed: ${err}`);
+      });
     },
     { runOnStartup: true }
   );

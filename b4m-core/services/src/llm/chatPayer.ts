@@ -3,6 +3,7 @@ import {
   CreditHolderType,
   isAdminAssistantGateOpen,
   usdToCredits,
+  type CheapLaneTurn,
   type ICreditHolder,
   type ICreditHolderMethods,
   type ICreditTransactionRepository,
@@ -25,6 +26,7 @@ import {
 } from '../creditService';
 import { recordKeySpendSafely, type KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 import { notifyOrgEvent } from '../organizationService/orgEventObserver';
+import type { ChatCreditHold, ChatCreditHolds } from './chatCreditHold';
 import { buildMemberCreditCapMessage } from './insufficientCreditsMessage';
 
 /**
@@ -51,6 +53,7 @@ export type OrganizationChatPayer = ChatPayerOperations & {
  * budget hold in credits, so the turn's credit math (hold, per-round cap, settlement) runs unchanged and
  * the turn can never spend past what the budget reserved. No credit ledger row is written; the turn's
  * cost settles the budget hold and is recorded as an admin AI attempt by the host.
+ * It also pays a cheap-lane turn of an account that is out of credits, out of CheapLaneBudget.
  */
 export type PlatformChatPayer = ChatPayerOperations & {
   kind: 'platform';
@@ -116,6 +119,20 @@ export type AdminAssistantBudget = {
   open(input: { userId: string }): Promise<AdminAssistantBudgetPlan | null>;
 };
 
+export type PlatformBudgetHold = AdminAssistantBudgetHold;
+
+/**
+ * The host's daily budget for cheap-lane turns of accounts that are out of credits
+ * (packages/server-utils/src/billing/cheapLaneBudget.ts).
+ */
+export type CheapLaneBudget = {
+  /** Holds `preferredUsd`, or failing that `minimumUsd`; refuses when neither fits. */
+  reserve(amounts: {
+    preferredUsd: number;
+    minimumUsd: number;
+  }): Promise<PlatformBudgetHold | { refused: true; refusal: ChatPayerRefusal }>;
+};
+
 /**
  * Why a hold is freed without settling: `unspent` when no provider call can have run, `abandoned` when
  * one may have (the platform then keeps the whole hold, since it has nothing to bill a late settlement to).
@@ -131,6 +148,8 @@ export type ChatPayerEstimate = {
   requiredCredits: number;
   /** The unshrunk ceiling the per-member cap is checked on (see memberCreditCap.ts). */
   capCheckCredits: number;
+  /** The turn against the cheap lane, for the new-account spend cap; absent counts it as before the lane existed. */
+  cheapLane?: CheapLaneTurn;
 };
 
 export type ChatLimitRefusalDetails = { reason: 'member_cap'; requiredCredits: number };
@@ -161,8 +180,25 @@ type ChatPayerOperations = {
     estimate: ChatPayerEstimate,
     onLimitRefusal: (details: ChatLimitRefusalDetails) => Promise<void>
   ): Promise<ChatPayerRefusal | null>;
-  /** Moves the stored balance by `delta` credits: negative holds or charges, positive refunds. */
-  incrementCredits(delta: number): Promise<ICreditHolder | null>;
+  /**
+   * Takes `credits` from the balance before the turn runs. A throw means the outcome is unknown: the hold has
+   * then been returned if it applied, or is left for the expired-hold sweep.
+   */
+  holdCredits(credits: number): Promise<ICreditHolder | null>;
+  /** Returns the open hold in full, at most once; a no-op with none open. */
+  returnHeldCredits(): Promise<void>;
+  /**
+   * Closes the hold for a turn that used `usedCredits` by moving the balance by `delta` (positive refunds,
+   * negative charges), and resolves to the holder, or null when nothing moved. `delta` counts the credits
+   * held; when the sweep already returned them the turn is charged for them again. With no open hold it
+   * just moves the balance. After a throw the hold can still be returned.
+   */
+  settleHeldCredits(usedCredits: number, delta: number): Promise<ICreditHolder | null>;
+  /**
+   * Leaves the held credits as the charge for a served turn whose settlement failed, so the sweep does not
+   * return them. A no-op with no hold open.
+   */
+  keepHeldCredits(): Promise<void>;
   /** The text ledger row for a turn whose balance already moved (the hold and its reconciliation). */
   recordTextUsage(entry: ChatTextUsageEntry, currentCreditHolder: ICreditHolder | null): Promise<void>;
   /** The aggregate tool ledger row for a turn whose balance already moved. */
@@ -181,6 +217,7 @@ export type ChatPayerDeps = {
   db: {
     users: ICreditHolderMethods;
     organizations: IOrganizationRepository;
+    chatCreditHolds: ChatCreditHolds;
     creditTransactions?: ICreditTransactionRepository;
     newAccountSpendCap: NewAccountSpendCapAdapters;
     /** Meters each ledger row a key's turn writes. Optional: wired only where an API key can start a turn. */
@@ -191,13 +228,31 @@ export type ChatPayerDeps = {
 
 /**
  * The platform pays when the host opened an admin assistant budget plan for this turn (see
- * openAdminAssistantBudget); otherwise an org named on the request pays; otherwise the requester does.
+ * openAdminAssistantBudget); otherwise an org named on the request pays; otherwise the platform pays a
+ * cheap-lane turn admitted with its own budget; otherwise the requester does.
  */
 export function resolveChatPayer(
-  deps: ChatPayerDeps & { adminAssistantBudget?: AdminAssistantBudgetPlan | null }
+  deps: ChatPayerDeps & {
+    adminAssistantBudget?: AdminAssistantBudgetPlan | null;
+    cheapLaneBudget?: CheapLaneBudget | null;
+  }
 ): ChatPayer {
-  if (deps.adminAssistantBudget) return platformPayer(deps, deps.adminAssistantBudget);
-  return deps.organization ? organizationPayer(deps, deps.organization) : userPayer(deps);
+  const { adminAssistantBudget } = deps;
+  if (adminAssistantBudget) {
+    return platformPayer(deps, {
+      reserve: async amounts => {
+        const reserved = await adminAssistantBudget.reserve(amounts);
+        return reserved.refused
+          ? {
+              refused: true,
+              refusal: { message: buildAdminAiBudgetRefusalMessage(reserved), code: 'admin_ai_budget_exhausted' },
+            }
+          : reserved;
+      },
+    });
+  }
+  if (deps.organization) return organizationPayer(deps, deps.organization);
+  return deps.cheapLaneBudget ? platformPayer(deps, deps.cheapLaneBudget) : userPayer(deps);
 }
 
 /**
@@ -222,9 +277,18 @@ function requireCreditTransactions(deps: ChatPayerDeps): ICreditTransactionRepos
 function sharedOperations(
   deps: ChatPayerDeps,
   owner: { ownerId: string; ownerType: CreditHolderType; holderMethods: ICreditHolderMethods }
-): Pick<ChatPayerOperations, 'incrementCredits' | 'recordTextUsage' | 'recordToolUsage' | 'releaseHold'> {
+): Pick<
+  ChatPayerOperations,
+  | 'holdCredits'
+  | 'returnHeldCredits'
+  | 'settleHeldCredits'
+  | 'keepHeldCredits'
+  | 'recordTextUsage'
+  | 'recordToolUsage'
+  | 'releaseHold'
+> {
   return {
-    incrementCredits: delta => owner.holderMethods.incrementCredits(owner.ownerId, delta),
+    ...storedHoldOperations(deps, owner),
     releaseHold: async () => {},
     recordTextUsage: async (entry, currentCreditHolder) => {
       await deductCreditsWithOrgSupport(
@@ -266,6 +330,66 @@ function sharedOperations(
   };
 }
 
+function storedHoldOperations(
+  deps: ChatPayerDeps,
+  owner: { ownerId: string; ownerType: CreditHolderType; holderMethods: ICreditHolderMethods }
+): Pick<ChatPayerOperations, 'holdCredits' | 'returnHeldCredits' | 'settleHeldCredits' | 'keepHeldCredits'> {
+  const { ownerId, ownerType, holderMethods } = owner;
+  const moveBalance = (delta: number) => holderMethods.incrementCredits(ownerId, delta);
+  let open: { hold: ChatCreditHold; credits: number } | null = null;
+
+  const returnHeldCredits = async () => {
+    if (!open) return;
+    const { hold, credits } = open;
+    // Claimed before the await: a settlement that comes later charges the turn in full.
+    open = null;
+    const returned = await hold.release(() => moveBalance(credits));
+    if (!returned) deps.logger.warn('No open credit hold to return', { holdId: hold.id, ownerId, ownerType, credits });
+  };
+
+  return {
+    holdCredits: async credits => {
+      const hold = deps.db.chatCreditHolds.open({
+        ownerId,
+        ownerType: ownerType === CreditHolderType.Organization ? ownerType : CreditHolderType.User,
+        userId: deps.user.id,
+        organizationId: ownerType === CreditHolderType.Organization ? ownerId : null,
+        reservedCredits: credits,
+      });
+      open = { hold, credits };
+      try {
+        return await hold.take(() => moveBalance(-credits));
+      } catch (holdError) {
+        await returnHeldCredits().catch((returnError: unknown) => {
+          deps.logger.error('Failed to return an unconfirmed credit hold - left for the expired-hold sweep', {
+            holdId: hold.id,
+            ownerId,
+            ownerType,
+            credits,
+            error: returnError instanceof Error ? returnError.message : String(returnError),
+          });
+        });
+        throw holdError;
+      }
+    },
+    returnHeldCredits,
+    settleHeldCredits: async (usedCredits, delta) => {
+      const move = async (amount: number) => (amount === 0 ? null : moveBalance(amount));
+      if (!open) return move(delta);
+      const { hold, credits } = open;
+      const holder = await hold.settle(usedCredits, stillHeld => move(stillHeld ? delta : delta - credits));
+      open = null;
+      return holder;
+    },
+    keepHeldCredits: async () => {
+      if (!open) return;
+      const { hold } = open;
+      open = null;
+      await hold.keep();
+    },
+  };
+}
+
 async function meterKeySpend(deps: ChatPayerDeps, apiKeyId: string | undefined, credits: number): Promise<void> {
   if (deps.db.keySpend) await recordKeySpendSafely(apiKeyId, credits, deps.db.keySpend, deps.logger);
 }
@@ -283,9 +407,15 @@ function userPayer(deps: ChatPayerDeps): UserChatPayer {
     syncBalance: currentCredits => {
       user.currentCredits = currentCredits;
     },
-    checkCanAfford: async ({ requiredCredits }) => {
+    checkCanAfford: async ({ requiredCredits, cheapLane }) => {
       const message = await checkNewAccountSpendCap(
-        { user, requestedCredits: requiredCredits, billedToOrganization: false, logger: deps.logger },
+        {
+          user,
+          requestedCredits: requiredCredits,
+          billedToOrganization: false,
+          logger: deps.logger,
+          ...(cheapLane ? { cheapLane } : {}),
+        },
         deps.db.newAccountSpendCap
       );
       return message === null ? null : { message, code: 'insufficient_credits' };
@@ -343,11 +473,16 @@ export const PLATFORM_HOLD_ROUNDS = 3;
 
 const creditsToCostUsd = (credits: number) => credits / CREDITS_PER_USD_COST;
 
-function platformPayer(deps: ChatPayerDeps, plan: AdminAssistantBudgetPlan): PlatformChatPayer {
+function platformPayer(deps: ChatPayerDeps, budget: CheapLaneBudget): PlatformChatPayer {
   const { user, logger } = deps;
-  let hold: AdminAssistantBudgetHold | null = null;
+  let hold: PlatformBudgetHold | null = null;
   let balance = 0;
   let toolCredits = 0;
+  let heldCredits = 0;
+  const moveBalance = (delta: number): ICreditHolder => {
+    balance += delta;
+    return { currentCredits: balance };
+  };
   // Claimed before the await, so a release racing a settlement cannot both close the hold.
   const takeHold = () => {
     const taken = hold;
@@ -363,23 +498,32 @@ function platformPayer(deps: ChatPayerDeps, plan: AdminAssistantBudgetPlan): Pla
     syncBalance: currentCredits => {
       balance = currentCredits;
     },
-    // Never falls back to the admin's credits: a refused budget refuses the turn.
+    // Never falls back to the user's credits: a refused budget refuses the turn.
     checkCanAfford: async ({ requiredCredits, capCheckCredits }) => {
       const minimumUsd = creditsToCostUsd(requiredCredits);
-      const reserved = await plan.reserve({
+      const reserved = await budget.reserve({
         minimumUsd,
         preferredUsd: Math.max(minimumUsd, creditsToCostUsd(capCheckCredits) * PLATFORM_HOLD_ROUNDS),
       });
-      if (reserved.refused) {
-        return { message: buildAdminAiBudgetRefusalMessage(reserved), code: 'admin_ai_budget_exhausted' };
-      }
+      if (reserved.refused) return reserved.refusal;
       hold = reserved;
       balance = Math.max(requiredCredits, usdToCredits(reserved.holdUsd));
       return null;
     },
-    incrementCredits: async delta => {
-      balance += delta;
-      return { currentCredits: balance };
+    holdCredits: async credits => {
+      heldCredits = credits;
+      return moveBalance(-credits);
+    },
+    returnHeldCredits: async () => {
+      moveBalance(heldCredits);
+      heldCredits = 0;
+    },
+    settleHeldCredits: async (_usedCredits, delta) => {
+      heldCredits = 0;
+      return moveBalance(delta);
+    },
+    keepHeldCredits: async () => {
+      heldCredits = 0;
     },
     recordToolUsage: async entry => {
       toolCredits += entry.credits;

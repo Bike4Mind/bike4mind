@@ -18,7 +18,7 @@ import {
 import { countOpenComments } from '@server/services/publish/commentInbox';
 import { toPublishedPageDetail, toPublishedPageResource } from '@server/publish/publishedPageResource';
 import { declaredStatuses, withStatusMap } from '@server/publish/v1PublishedPageRoute';
-import { loadManagedPage } from '@server/publish/publishedPageSubresources';
+import { asPageNotFound, loadManagedPage } from '@server/publish/publishedPageSubresources';
 import { publicationCredential } from '@server/publish/publicationCredential';
 
 const getRoute = nextRouteForContract(getPublishedPageContract, {
@@ -79,7 +79,7 @@ const deleteRoute = nextRouteForContract(deletePublishedPageContract, {
   rateLimit: perUserRateLimit('DELETE /api/v1/published-pages/[public_id]'),
 }).delete(async (req, res) => {
   const { public_id } = req.validatedParams;
-  await loadManagedPage(req.user, public_id);
+  // No loadManagedPage here: who may unpublish an official post is wider than who may manage it.
   await withStatusMap(
     () =>
       deletePublishedPage({
@@ -87,7 +87,7 @@ const deleteRoute = nextRouteForContract(deletePublishedPageContract, {
         logger: req.logger,
         publicId: public_id,
         credential: publicationCredential(req),
-      }),
+      }).catch(asPageNotFound),
     declaredStatuses([404])
   );
   return res.status(204).end();

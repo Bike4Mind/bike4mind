@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { CHAT_MESSAGE_WITHHELD_FIELDS, type IChatHistoryItemDocument, type ITurnTiming } from '@bike4mind/common';
+import { StreamedChatCompletionAction } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import type { ClientMessageSender } from '@bike4mind/utils';
 import { StatusManager } from './StatusManager';
@@ -13,7 +14,7 @@ function setup() {
     'https://ws.example.test',
     'user-1'
   );
-  return { manager, sendToClient };
+  return { manager, sendToClient, logger };
 }
 
 const makeQuest = (overrides: Partial<IChatHistoryItemDocument> = {}) => ({
@@ -94,6 +95,20 @@ describe('StatusManager minimal payload', () => {
   });
 });
 
+describe('StatusManager prompt', () => {
+  it('is not repeated inside promptMeta', async () => {
+    const { manager, sendToClient } = setup();
+    const promptMeta = { prompt: 'Hello', warnings: ['kept'] } as unknown as IChatHistoryItemDocument['promptMeta'];
+    const quest = makeQuest({ prompt: 'Hello', promptMeta });
+    await manager.sendStatusUpdate(quest, null, { skipPayloadOptimization: true });
+
+    const sent = sendToClient.mock.calls[0][2].quest;
+    expect(sent.prompt).toBe('Hello');
+    expect(sent.promptMeta).toEqual({ warnings: ['kept'] });
+    expect(quest.promptMeta).toEqual({ prompt: 'Hello', warnings: ['kept'] });
+  });
+});
+
 describe('StatusManager live tool steps', () => {
   const step = { id: 't1', name: 'web_search', parameters: { query: 'lakes' }, status: 'running' as const };
   const stored = [{ name: 'web_search', parameters: { query: 'lakes' }, returnValue: 'private result', success: true }];
@@ -118,5 +133,66 @@ describe('StatusManager live tool steps', () => {
     manager.setLiveToolSteps(() => [step]);
     await manager.sendStatusUpdate(makeQuest({ status: 'done', promptMeta }), null, { skipPayloadOptimization: true });
     expect(sendToClient.mock.calls[0][2].quest.promptMeta.functionCalls).toEqual(stored);
+  });
+});
+
+describe('StatusManager turn progress', () => {
+  it('is on running frames only, and passes the wire schema', async () => {
+    const { manager, sendToClient } = setup();
+    manager.setTurnProgress(() => ({ phase: 'thinking' }));
+    await manager.sendStatusUpdate(makeQuest({ status: 'running' }), null);
+    await manager.sendStatusUpdate(makeQuest({ status: 'done' }), null);
+    expect(sendToClient.mock.calls[0][2].turnProgress).toEqual({ phase: 'thinking' });
+    expect(StreamedChatCompletionAction.parse(sendToClient.mock.calls[0][2]).turnProgress).toEqual({
+      phase: 'thinking',
+    });
+    expect(sendToClient.mock.calls[1][2]).not.toHaveProperty('turnProgress');
+  });
+});
+
+describe('StatusManager delivery record', () => {
+  const failed = (reason: string) => ({ connections: 1, delivered: 0, failures: [reason] });
+
+  it('counts delivered, unconnected and failed frames, and warns once per reason', async () => {
+    const { manager, sendToClient, logger } = setup();
+    const startedAt = Date.now() - 1_000;
+    sendToClient
+      .mockResolvedValueOnce({ connections: 1, delivered: 1, failures: [] })
+      .mockResolvedValueOnce({ connections: 0, delivered: 0, failures: [] })
+      .mockResolvedValueOnce(failed('gone'))
+      .mockResolvedValueOnce(failed('too_large'))
+      .mockResolvedValueOnce(failed('too_large'));
+    for (const reply of ['a', 'ab', 'abc', 'abcd', 'abcde']) {
+      await manager.sendStatusUpdate(makeQuest({ reply }), null, { skipPayloadOptimization: true });
+    }
+
+    expect(manager.deliverySnapshot(startedAt)).toEqual({
+      frames: 5,
+      noConnectionFrames: 2,
+      failedFrames: 2,
+      maxFrameBytes: expect.any(Number),
+      lastDeliveredMs: expect.any(Number),
+    });
+    const failures = vi.mocked(logger.warn).mock.calls.filter(([line]) => String(line).includes('not delivered'));
+    expect(failures).toEqual([
+      [expect.any(String), { questId: 'q1', reason: 'too_large', frameBytes: expect.any(Number) }],
+    ]);
+  });
+
+  it('warns once near and once over the socket size limit, still sending the frame', async () => {
+    const { manager, sendToClient, logger } = setup();
+    // Two bytes per character: the limit is on bytes, not string length.
+    for (const length of [10, 60_000, 60_001, 70_000, 70_001]) {
+      await manager.sendStatusUpdate(makeQuest({ reply: '\u00e9'.repeat(length) }), null, {
+        skipPayloadOptimization: true,
+      });
+    }
+    const sizeWarnings = vi.mocked(logger.warn).mock.calls.filter(([line]) => String(line).includes('size limit'));
+    expect(sizeWarnings.map(([line]) => line)).toEqual([
+      '[WebSocket] Chat frame near the size limit',
+      '[WebSocket] Chat frame over the size limit',
+    ]);
+    expect(JSON.stringify(sizeWarnings)).not.toContain('\u00e9');
+    expect(sendToClient).toHaveBeenCalledTimes(5);
   });
 });

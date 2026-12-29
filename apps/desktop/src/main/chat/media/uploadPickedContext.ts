@@ -37,7 +37,8 @@ export async function pickContextPaths(title: string): Promise<string[] | null> 
   const picked = await dialog.showOpenDialog({
     title,
     buttonLabel: 'Add',
-    message: 'Selected files are uploaded to your account. A selected folder stays on this computer.',
+    message:
+      "Selected files are uploaded to your account. A selected folder is not, but the director's model can be sent text and images from it.",
     properties: ['openFile', 'openDirectory', 'multiSelections'],
   });
   return picked.canceled || picked.filePaths.length === 0 ? null : picked.filePaths;

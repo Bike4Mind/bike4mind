@@ -217,7 +217,11 @@ async function purgePublishedOriginals(
 ) {
   const publications = collectionFor('PublishedArtifact');
   const ownedPublications = {
-    $or: [{ ownerId: userId }, { tier: 'organization', scopeId: { $in: personalOrganizationIds } }],
+    $or: [
+      // An official post stays with its organization; the erasure registry clears the author's id from it.
+      { ownerId: userId, publishedAs: { $ne: 'organization' } },
+      { tier: 'organization', scopeId: { $in: personalOrganizationIds } },
+    ],
   };
   const pathSegment = z.string().regex(/^[A-Za-z0-9_-]+$/);
   const schema = z.object({

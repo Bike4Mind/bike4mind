@@ -131,6 +131,17 @@ describe('audio_generation tool', () => {
     expect(context.statusUpdate).toHaveBeenLastCalledWith({ images: ['stored-key.mp3'] });
   });
 
+  it('passes on that an API key set up the work, naming no key', async () => {
+    const wake = {
+      ...context,
+      apiKeyId: undefined,
+      authOrigin: 'internal',
+      apiKeyModelAdmission: { adminRoleWithheld: true },
+    };
+    await run(wake as unknown as FakeContext, { kind: 'sound_effect', text: 'a door slams' }, { jobs });
+    expect(jobs.createSoundEffectJob.mock.calls[0][0]).toMatchObject({ viaApiKey: true, apiKeyId: undefined });
+  });
+
   it('bills only through the job: onStart carries no cost data and onFinish never fires', async () => {
     await run(context, { kind: 'speech', text: 'hello world' }, { jobs });
     expect(context.onStart).toHaveBeenCalledWith('audio_generation', { kind: 'speech' });

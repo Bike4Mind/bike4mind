@@ -136,20 +136,33 @@ export class TurnTimer {
 }
 
 /**
- * Parses a `POST /api/ai/llm` response into a completion ref, or null when the body carries no
- * string `quest.id` (error JSON, null): an id is never guessed.
+ * Parses a `POST /api/v1/turns` event stream into a completion ref, or null when no `turn` event
+ * carries a string `quest_id` (error body, null): an id is never guessed.
  */
 export function parseCompletionResponse(
   body: unknown,
   headers: Record<string, string>,
   receivedAt: string
 ): CompletionRef | null {
-  const { quest, session } = (body ?? {}) as { quest?: { id?: unknown }; session?: { id?: unknown } };
-  if (typeof quest?.id !== 'string' || quest.id === '') return null;
+  if (typeof body !== 'string') return null;
+  let turn: { quest_id?: unknown; session_id?: unknown } | undefined;
+  for (const line of body.split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    try {
+      const event = JSON.parse(line.slice('data:'.length).trim()) as { type?: unknown };
+      if (event.type === 'turn') {
+        turn = event as typeof turn;
+        break;
+      }
+    } catch {
+      // [DONE] and any non-JSON line are not turn events.
+    }
+  }
+  if (typeof turn?.quest_id !== 'string' || turn.quest_id === '') return null;
   const requestId = headers['x-request-id'];
   return {
-    questId: quest.id,
-    ...(typeof session?.id === 'string' && { sessionId: session.id }),
+    questId: turn.quest_id,
+    ...(typeof turn.session_id === 'string' && { sessionId: turn.session_id }),
     ...(requestId && { requestId }),
     receivedAt,
   };

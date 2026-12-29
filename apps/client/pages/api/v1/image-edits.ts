@@ -17,7 +17,9 @@ import { armGenerationCallback, resolveGenerationCallback } from '@server/genera
 import { assertReferenceImagesSupported } from '@server/utils/assertReferenceImagesSupported';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
+import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
 import { assertRunBudgetHeadroom } from '@bike4mind/server-utils/billing/runBudgetClaim';
+import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
 import type { ImageGenerationRun } from '@bike4mind/services/llm/ImageGeneration';
 import { resolvePaidCallRun } from '@server/completionRuns/paidCallRun';
 
@@ -45,7 +47,17 @@ const handler = nextRouteForContract(editImageContract).post(async (req, res) =>
 
   // Before getOrCreateSession, as in image-generations: a refused payer or someone else's run touches nothing.
   // A run bills the account it is bound to, so the charge lands where the run's usage read looks for it.
+  // Otherwise an org-billed API key bills its org; null = personal, undefined = the caller's own org.
   const paidRun = await resolvePaidCallRun(req, requestedRun, requestedOrgId);
+  const effectiveOrgId = paidRun ? paidRun.billingOrganizationId : await resolveMediaBillingOrgId(req, requestedOrgId);
+  // Also before getOrCreateSession, and never in the queue worker: a redelivered message was admitted here.
+  await checkFreeTierDailySpendCap({
+    user: req.user,
+    req,
+    billingOrganizationId: effectiveOrgId,
+    usageEventRepository,
+    logger: req.logger,
+  });
   // The worker's credit hold claims the run budget; this only refuses up front what cannot fit.
   const run: ImageGenerationRun | undefined = paidRun && {
     attribution: paidRun.attribution,
@@ -60,9 +72,6 @@ const handler = nextRouteForContract(editImageContract).post(async (req, res) =>
     logger: req.logger,
     origin: resolveSessionOrigin(req),
   });
-
-  // Otherwise an org-billed API key bills its org; null = personal, undefined = the caller's own org.
-  const effectiveOrgId = paidRun ? paidRun.billingOrganizationId : await resolveMediaBillingOrgId(req, requestedOrgId);
 
   const quest = await getImageEdit().invoke({
     adminRoleWithheld: adminRoleWithheldFor(req.apiKeyInfo),

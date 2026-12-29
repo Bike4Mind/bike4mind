@@ -5,6 +5,7 @@ import {
   EmailSendStatus,
   EmailRecipientFilterSchema,
   isInternalStaffEmail,
+  type IEmailSendAttempt,
 } from '@bike4mind/common';
 import {
   configuredInternalStaffDomains,
@@ -20,24 +21,29 @@ import { dedupeTestRecipients } from './emailTestRecipients';
 import { SQSClient, SendMessageBatchCommand } from '@aws-sdk/client-sqs';
 import { Resource } from 'sst';
 import { z } from 'zod';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 
-const JobStartPayload = z.object({
-  jobId: z.string(),
-  // Reusable campaign options
-  userIds: z.array(z.string()).optional(),
-  testMode: z.boolean().optional(),
-  testRecipients: z.array(z.string()).optional(),
-  testSubjectIndicator: z.boolean().optional(),
-  // Test send that ignores the audience: each test address is rendered as itself (see /test-send).
-  audienceFreeTest: z.boolean().optional(),
-  triggeredBy: z.string().optional(),
-  // The route or scheduler authorized an internal-only send, so every final recipient must be on a staff
-  // domain; the audience could have changed between that check and this read.
-  staffOnly: z.boolean().optional(),
-  // Recipient filter override (uses current form state instead of stale job data)
-  recipientFilter: EmailRecipientFilterSchema.optional(),
-});
+const JobStartPayload = z
+  .object({
+    jobId: z.string(),
+    newsletterRevision: z.uuid().optional(),
+    // Reusable campaign options
+    userIds: z.array(z.string()).optional(),
+    testMode: z.boolean().optional(),
+    testRecipients: z.array(z.string()).optional(),
+    testSubjectIndicator: z.boolean().optional(),
+    // Scheduled tests and older queue messages lack this field and own a campaign claim.
+    testRun: z.object({ id: z.uuid(), requestedAt: z.iso.datetime(), jobUpdatedAt: z.iso.datetime() }).optional(),
+    // Test send that ignores the audience: each test address is rendered as itself (see /test-send).
+    audienceFreeTest: z.boolean().optional(),
+    triggeredBy: z.string().optional(),
+    // The route or scheduler authorized an internal-only send, so every final recipient must be on a staff
+    // domain; the audience could have changed between that check and this read.
+    staffOnly: z.boolean().optional(),
+    // Recipient filter override (uses current form state instead of stale job data)
+    recipientFilter: EmailRecipientFilterSchema.optional(),
+  })
+  .refine(payload => !payload.testRun || payload.testMode === true);
 
 // Batch sizes for scalable processing
 const EMAILS_PER_BATCH = 25; // Number of emails per SQS message/batch
@@ -52,17 +58,20 @@ interface SendAttemptOptions {
   sentBy?: string;
   staffDomains: readonly string[];
   webVersionCandidateId: string | null;
+  testRun?: { id: string; requestedAt: Date };
 }
 
 export const dispatch = dispatchWithLogger(async (event, context, logger) => {
-  const body = JSON.parse(event.Records[0].body);
-  const payload = JobStartPayload.parse(body);
+  const { body } = event.Records[0];
+  const payload = JobStartPayload.parse(JSON.parse(body));
   const {
     jobId,
+    newsletterRevision,
     userIds,
     testMode,
     testRecipients,
     testSubjectIndicator,
+    testRun,
     audienceFreeTest,
     triggeredBy,
     staffOnly,
@@ -78,33 +87,37 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     logger.error('Job not found');
     return;
   }
+  if (job.newsletterRevision !== newsletterRevision || job.status === EmailJobStatus.CANCELLED) {
+    logger.info('Campaign changed or was cancelled, skipping queued run');
+    return;
+  }
 
   // Note: We don't check if already SENDING here because the /send API endpoint
   // sets the status to SENDING before queuing the message. The API endpoint
   // already prevents concurrent sends by checking overallStatus before allowing a new send.
+
+  // A failed real run stays queued for retry, so a later failed test must not hide it.
+  const realRunFailed = job.status === EmailJobStatus.FAILED && job.onlyTestRunsFailed !== true;
+  const onlyTestRunsFailed = Boolean(testMode) && !realRunFailed && job.onlyTestRunsFailed !== false;
 
   // 2. Get template
   const template = await emailTemplateRepository.findById(job.templateId);
   if (!template) {
     logger.error('Template not found');
     // status too: a /start or scheduler run is still QUEUED here, and a QUEUED job cannot be sent again.
-    await emailJobRepository.update({
-      id: jobId,
-      status: EmailJobStatus.FAILED,
-      overallStatus: EmailJobOverallStatus.FAILED,
-    });
+    if (!testRun) await emailJobRepository.failOrchestration(jobId, newsletterRevision, onlyTestRunsFailed);
     return;
   }
 
-  // 3. Mark job as processing (overallStatus is already set to SENDING by the API)
-  await emailJobRepository.update({
-    id: jobId,
-    status: EmailJobStatus.PROCESSING,
-  });
+  // A manual test has no claim to advance. Scheduled and already-queued claimed tests still do.
+  if (!testRun && !(await emailJobRepository.markOrchestrationProcessing(jobId, newsletterRevision))) {
+    logger.info('Campaign changed or was cancelled while loading the template, skipping queued run');
+    return;
+  }
 
   try {
     // A job created before web versions gets its token here, before the batch worker renders {{webVersionUrl}}.
-    if (!job.webVersionToken) await emailJobRepository.ensureWebVersionToken(jobId);
+    if (!testRun && !job.webVersionToken) await emailJobRepository.ensureWebVersionToken(jobId);
 
     // 4. Build recipient list based on payload options
     let recipients: Recipient[];
@@ -132,6 +145,8 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       logger.info(
         `Test mode: ${realRecipients.length} real recipients, sending ${recipients.length} email(s) to ${uniqueTestRecipients.length} test address(es)`
       );
+    } else if (testMode) {
+      recipients = [];
     }
     // Option 2: Specific userIds provided (partial send)
     else if (userIds?.length) {
@@ -161,16 +176,16 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         logger.error(
           `Refusing an internal-only send: ${outside.length} final recipient(s) are outside the staff domains`
         );
-        await emailJobRepository.update({
-          id: jobId,
-          status: EmailJobStatus.FAILED,
-          overallStatus: EmailJobOverallStatus.FAILED,
-        });
+        if (!testRun) await emailJobRepository.failOrchestration(jobId, newsletterRevision, onlyTestRunsFailed);
         return;
       }
     }
 
     if (eligibleRecipients.length === 0) {
+      if (testRun) {
+        logger.info('No test recipients, nothing to send');
+        return;
+      }
       logger.info('No eligible recipients, marking send as complete');
       await emailJobRepository.update({
         id: jobId,
@@ -179,6 +194,18 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         completedAt: new Date(),
       });
       return;
+    }
+
+    if (testRun) {
+      const current = await emailJobRepository.findSendable(jobId, new Date(testRun.jobUpdatedAt));
+      if (
+        !current ||
+        current.status === EmailJobStatus.CANCELLED ||
+        current.newsletterRevision !== newsletterRevision
+      ) {
+        logger.info('Campaign changed or a send started, skipping queued manual test');
+        return;
+      }
     }
 
     // Capture the neutral run-start render once. Only a confirmed transport result for one of
@@ -216,15 +243,17 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       staffDomains,
       webVersionCandidateId,
       sentBy: triggeredBy,
+      testRun: testRun && { id: testRun.id, requestedAt: new Date(testRun.requestedAt) },
     });
     logger.info(`Created ${attempts.length} send attempts`);
 
-    // 7. Update job recipient count (increment for reusable campaigns)
-    const newRecipientCount = (job.recipientCount || 0) + attempts.length;
-    await emailJobRepository.update({
-      id: jobId,
-      recipientCount: newRecipientCount,
-    });
+    // 7. Update job recipient count (increment for reusable campaigns); test attempts stay out of progress
+    if (!testMode) {
+      await emailJobRepository.update({
+        id: jobId,
+        recipientCount: (job.recipientCount || 0) + attempts.length,
+      });
+    }
 
     // 8. Fan out to batch queue using SQS batch sending for efficiency
     const batches = chunkArray(attempts, EMAILS_PER_BATCH);
@@ -243,6 +272,8 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           Id: `batch-${jobId.slice(-8)}-${globalBatchIndex}`,
           MessageBody: JSON.stringify({
             jobId,
+            newsletterRevision,
+            testJobUpdatedAt: testRun?.jobUpdatedAt,
             attemptIds: batch.map(a => a.id),
             templateId: template.id,
             batchIndex: globalBatchIndex,
@@ -251,12 +282,15 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         };
       });
 
-      await sqs.send(
+      const result = await sqs.send(
         new SendMessageBatchCommand({
           QueueUrl: queueUrl,
           Entries: entries,
         })
       );
+      if (testRun && result.Failed?.length) {
+        throw new Error(`Failed to enqueue ${result.Failed.length} manual test batch(es)`);
+      }
 
       logger.info(
         `Queued batch set ${Math.floor(batchSetIndex / SQS_BATCH_SIZE) + 1}/${Math.ceil(batches.length / SQS_BATCH_SIZE)} with ${entries.length} batches`
@@ -266,11 +300,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     logger.info(`Successfully queued ${batches.length} batches for parallel processing`);
   } catch (error) {
     logger.error('Failed to orchestrate email job', error);
-    await emailJobRepository.update({
-      id: jobId,
-      status: EmailJobStatus.FAILED,
-      overallStatus: EmailJobOverallStatus.FAILED,
-    });
+    if (!testRun) await emailJobRepository.failOrchestration(jobId, newsletterRevision, onlyTestRunsFailed);
     throw error;
   }
 });
@@ -321,7 +351,7 @@ async function createSendAttempts(
       !recipient.isTestEmail && !isInternalStaffEmail(recipient.email, options.staffDomains)
         ? options.webVersionCandidateId
         : null;
-    const attempt = await emailSendAttemptRepository.create({
+    const input = {
       jobId,
       recipientId: recipient.id,
       recipientType: recipient.type,
@@ -335,7 +365,17 @@ async function createSendAttempts(
       isStaffOnly: options.isStaffOnly,
       sentBy: options.sentBy,
       webVersionCandidateId,
-    });
+    } satisfies IEmailSendAttempt;
+    const testRun = options.testRun;
+    const attempt = testRun
+      ? await emailSendAttemptRepository.findOrCreateTestAttempt(
+          createHash('sha256')
+            .update(JSON.stringify([jobId, testRun.id, recipient.email]))
+            .digest('hex')
+            .slice(0, 24),
+          { ...input, testRequestedAt: testRun.requestedAt }
+        )
+      : await emailSendAttemptRepository.create(input);
     attempts.push({ id: attempt.id });
   }
 

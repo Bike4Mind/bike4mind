@@ -6,8 +6,11 @@ import type { ServerSubagentTracker } from '@bike4mind/services/llm';
 import { OPTI_SURFACE, isShadowTier, hasAdminPermission } from '@bike4mind/common';
 
 // Model admission reads admin settings from the real repository; these tests exercise other gates.
+const createModelAdmissionMock = vi.hoisted(() =>
+  vi.fn(async (..._args: unknown[]) => ({ admits: async () => true, assert: async () => {} }))
+);
 vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
-  createModelAdmission: async () => ({ admits: async () => true, assert: async () => {} }),
+  createModelAdmission: createModelAdmissionMock,
 }));
 
 // Drives the real `handler` through a continuation message so the top-level `processExecution`
@@ -423,6 +426,17 @@ describe('processExecution tool deps', () => {
       vi.mocked(adminSettingsRepository.getSettingsValue).mockResolvedValue(false as never);
       listFollows.mockRestore();
     }
+  });
+
+  it.each([
+    ['a session', { authOrigin: 'session' }, false],
+    ['a key', { authOrigin: 'apiKey', apiKeyId: 'key-1' }, true],
+    ['a key, saved before its origin was', { apiKeyId: 'key-1' }, true],
+  ])('admits the run model under the chat rule for %s', async (_label, fields, viaApiKey) => {
+    const { agentExecutionRepository } = await import('@bike4mind/database');
+    vi.mocked(agentExecutionRepository.findById).mockResolvedValueOnce({ ...execDoc, ...fields } as never);
+    await runWithSession(baseSession);
+    expect(createModelAdmissionMock.mock.lastCall?.[3]).toMatchObject({ feature: 'chat', viaApiKey });
   });
 
   it('passes every attached file and the resolved library opt-out to the tools', async () => {

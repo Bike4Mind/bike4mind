@@ -147,13 +147,25 @@ function withoutName(env: NodeJS.ProcessEnv, name: string): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== name));
 }
 
+/** What bash runs or defines before the command text: startup files and exported functions, which can replace `cd` or `git`. */
+const STARTUP_ENV = /^(BASH_ENV$|ENV$|BASH_FUNC_)/;
+
+function withoutStartupVariables(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const windows = process.platform === 'win32';
+  return Object.fromEntries(
+    Object.entries(env).filter(([name]) => !STARTUP_ENV.test(windows ? name.toUpperCase() : name))
+  );
+}
+
 /**
  * The user's own environment, with the PATH and exported variables a terminal would have rather than Finder's.
  * The app's own environment wins over the login shell's, so only what a Finder launch lacks is filled in.
+ * Neither passes on its shell startup variables.
  */
 export async function commandEnv(launch: SandboxedCommand, extra: NodeJS.ProcessEnv = {}): Promise<NodeJS.ProcessEnv> {
+  const app = withoutStartupVariables(process.env);
   if (launch.wslDistro) {
-    const crossing: NodeJS.ProcessEnv = { ...process.env, ...extra, [COMMAND_TAG_ENV]: launch.processTag };
+    const crossing: NodeJS.ProcessEnv = { ...app, ...extra, [COMMAND_TAG_ENV]: launch.processTag };
     // Only what WSLENV names into Linux reaches it, so a Windows-side setting that does not cross is not counted on.
     const crossed = new Set(wslEnvNames(crossing).map(name => name.toUpperCase()));
     let counted = crossing;
@@ -166,7 +178,13 @@ export async function commandEnv(launch: SandboxedCommand, extra: NodeJS.Process
     return wslCommandEnv(bare.env, launch.wslDistro, [...Object.keys(extra), COMMAND_TAG_ENV, ...bare.names]);
   }
   const [login, path] = await Promise.all([resolveLoginShellVariables(), resolveUserPath()]);
-  let base: NodeJS.ProcessEnv = { ...login, ...process.env, PATH: path, ...extra, ...launch.env };
+  let base: NodeJS.ProcessEnv = {
+    ...withoutStartupVariables(login),
+    ...app,
+    PATH: path,
+    ...extra,
+    ...launch.env,
+  };
   for (const [key, value] of launch.gitConfig ?? []) base = withGitConfig(base, key, value).env;
   let env = withExplicitBareRepositories(base).env;
   if (launch.sandboxed) {

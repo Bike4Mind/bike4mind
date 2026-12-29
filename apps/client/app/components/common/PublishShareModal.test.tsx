@@ -5,18 +5,26 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
+import { useSelectedAccount } from '@client/app/components/Credits/selectedAccountStore';
 import { PublishShareModal } from './PublishShareModal';
 import { AccessGateEditor } from './AccessGateEditor';
 import { PUBLISH_ACCESS_META, type PublishAccess } from './PublishAccessBadge';
 import type { PublishResult, PublishVisibility } from '@bike4mind/common';
 import { toast } from 'sonner';
 
-const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
+const publisherOrg = vi.hoisted(() => ({ current: null as { id: string; name: string; slug?: string } | null }));
+vi.mock('@client/app/hooks/useOfficialPublisherOrg', () => ({
+  useOfficialPublisherOrg: (enabled: boolean) => (enabled ? publisherOrg.current : null),
+}));
+vi.mock('@client/app/utils/s3', () => ({ useGetAppFileUrl: () => () => undefined }));
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true, publicOpen: false }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
-  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
+  useExploreEnabled: () => ({ ready: true, ...exploreFlag }),
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
-const userState = vi.hoisted(() => ({ currentUser: { id: 'me' } as { id: string } | null }));
+const userState = vi.hoisted(() => ({
+  currentUser: { id: 'me' } as { id: string; organizationId?: string } | null,
+}));
 vi.mock('@client/app/contexts/UserContext', () => ({
   useUser: (select: (state: typeof userState) => unknown) => select(userState),
 }));
@@ -1045,6 +1053,23 @@ describe('PublishShareModal \u2014 search-engine listing is opt-in', () => {
     fireEvent.click(screen.getByTestId('publish-share-create'));
 
     await waitFor(() => expect(apiPatch).toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { discoverable: false }));
+  });
+
+  it('shows a personal page as unlisted when turning the listing on fails', async () => {
+    const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
+    apiGet.mockResolvedValue({ data: { artifact: { visibility: 'public', discoverable: false } } });
+    apiPatch
+      .mockClear()
+      .mockImplementation((_url: string, body: Record<string, unknown>) =>
+        'discoverable' in body ? Promise.reject(new Error('nope')) : Promise.resolve({ data: {} })
+      );
+    await publishAndWait();
+    fireEvent.click(screen.getByTestId('publish-share-discoverable-toggle'));
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await screen.findByTestId('publish-share-url');
+    expect(screen.getByTestId('publish-share-discoverable-toggle')).not.toBeChecked();
+    apiGet.mockReset();
+    apiPatch.mockReset().mockResolvedValue({ data: {} });
   });
 
   it('rolls the live toggle back when the PATCH fails', async () => {
@@ -2641,6 +2666,58 @@ describe('PublishShareModal - Show in Explore', () => {
         ...extra,
       });
 
+  describe('once Explore is open to signed-out visitors', () => {
+    const note = () => screen.queryByTestId('publish-share-explore-listing-audience-note');
+    const EVERYONE_PATCH = { listedInExplore: true, exploreAudience: 'everyone' };
+    const listingPatches = () =>
+      apiPatch.mock.calls.map(([, body]) => body as Record<string, unknown>).filter(body => 'listedInExplore' in body);
+
+    beforeEach(() => {
+      exploreFlag.publicOpen = true;
+    });
+    afterEach(() => {
+      exploreFlag.publicOpen = false;
+    });
+
+    it('lists a new page for everyone', async () => {
+      renderModal();
+      fireEvent.click(exploreToggle());
+      fireEvent.click(screen.getByTestId('publish-share-create'));
+      await waitFor(() => expect(listingPatches()).toEqual([EVERYONE_PATCH]));
+      expect(toast.success).toHaveBeenCalledWith('Listed in Explore');
+    });
+
+    it('leaves an earlier listing for signed-in people only when it is published again', async () => {
+      renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
+      await waitFor(() => expect(note()).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId('publish-share-create'));
+      await screen.findByTestId('publish-share-url');
+      expect(listingPatches()).toEqual([]);
+      expect(note()).toBeInTheDocument();
+    });
+
+    it('holds "Show to everyone" until publishing, then saves it', async () => {
+      renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
+      await waitFor(() => expect(note()).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId('publish-share-explore-listing-show-to-everyone-btn'));
+      expect(note()).toBeNull();
+      expect(apiPatch).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('publish-share-create'));
+      await waitFor(() => expect(listingPatches()).toEqual([EVERYONE_PATCH]));
+      expect(toast.success).toHaveBeenCalledWith('Now shown to everyone');
+    });
+
+    it('keeps an earlier audience through a passphrase picked and dropped', async () => {
+      renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
+      await waitFor(() => expect(note()).toBeInTheDocument());
+      fireEvent.click(radio('passphrase')!);
+      expect(note()).toBeNull();
+      fireEvent.click(radio('none')!);
+      expect(note()).toBeInTheDocument();
+    });
+  });
+
   it('keeps an untouched listing when an update goes Private and back to Public', async () => {
     renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
     await waitFor(() => expect(exploreToggle().checked).toBe(true));
@@ -2675,6 +2752,39 @@ describe('PublishShareModal - Show in Explore', () => {
 
     fireEvent.click(screen.getByTestId('publish-share-create'));
     await waitFor(() => listedPatch(false));
+  });
+
+  it('keeps a page published as new unlisted when the choice is made as soon as the listing shows', async () => {
+    const loadExisting = listedExisting();
+    const lookup = Promise.withResolvers<Awaited<ReturnType<typeof loadExisting>>>();
+    renderModal({ resolveExisting: () => lookup.promise });
+
+    // act() flushes passive effects before returning, which hides the gap this test needs: a click
+    // that lands after React commits the listed switch but before its passive effects run.
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previousActEnvironment = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    const clicked = Promise.withResolvers<void>();
+    const observer = new MutationObserver(() => {
+      const publishAsNew = radio('new');
+      if (!publishAsNew || !exploreToggle().checked) return;
+      observer.disconnect();
+      publishAsNew.click();
+      clicked.resolve();
+    });
+    try {
+      observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+      lookup.resolve(await loadExisting());
+      await clicked.promise;
+      // Let every queued render and effect settle; a late one would turn the switch back on.
+      await new Promise(resolve => setTimeout(resolve, 100));
+    } finally {
+      observer.disconnect();
+      env.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+    }
+
+    expect((radio('new') as HTMLInputElement).checked).toBe(true);
+    expect(exploreToggle().checked).toBe(false);
   });
 
   it('starts a page published as new unlisted, even when the earlier page is listed', async () => {
@@ -2796,5 +2906,500 @@ describe('PublishShareModal - Show in Explore', () => {
     reopen({ ...openPublic, accessGate: { kind: 'passphrase' }, ownerId: 'me' });
     await screen.findByTestId('publish-share-url');
     await waitFor(() => expect(exploreToggle().disabled).toBe(true));
+  });
+
+  describe('for a Team page', () => {
+    const TEAM_RESULT = { publicId: 'pub-1', url: '/p/o/org-1/s', tier: 'organization' } as PublishResult;
+    const pick = (value: string) => fireEvent.click(screen.getByTestId(`publish-share-visibility-${value}`));
+    const teamPatches = () =>
+      apiPatch.mock.calls.map(([, body]) => body as Record<string, unknown>).filter(body => 'listedForTeam' in body);
+    const publicPatches = () =>
+      apiPatch.mock.calls.map(([, body]) => body as Record<string, unknown>).filter(body => 'listedInExplore' in body);
+    const create = async () => {
+      fireEvent.click(screen.getByTestId('publish-share-create'));
+      await screen.findByTestId('publish-share-url');
+    };
+    const renderTeam = (props: Partial<React.ComponentProps<typeof PublishShareModal>> = {}) =>
+      renderModal({
+        publish: vi.fn().mockResolvedValue(TEAM_RESULT),
+        orgOption: { label: 'Team', hint: 'Members of Acme' },
+        ...props,
+      });
+    const teamExisting = (extra: Record<string, unknown> = {}) =>
+      listedExisting({
+        tier: 'organization',
+        visibility: 'organization',
+        listedInExplore: false,
+        ownerId: 'me',
+        ...extra,
+      });
+
+    beforeEach(() => {
+      userState.currentUser = { id: 'me', organizationId: 'org-1' };
+      useSelectedAccount.setState({ selectedAccount: { id: 'org-1', name: 'Acme', personal: false } as never });
+    });
+    afterEach(() => useSelectedAccount.setState({ selectedAccount: null }));
+
+    it('is on when Team is picked, and publishing leaves the server default alone', async () => {
+      renderTeam();
+      pick('organization');
+      expect(exploreToggle().checked).toBe(true);
+      expect(helper()).toBe('Members of Acme can find this page in Explore, shown with your name and avatar.');
+      await create();
+      expect(exploreToggle().checked).toBe(true);
+      expect(teamPatches()).toEqual([]);
+      expect(publicPatches()).toEqual([]);
+    });
+
+    it('turned off before publishing, takes the page out of the team list', async () => {
+      renderTeam();
+      pick('organization');
+      fireEvent.click(exploreToggle());
+      expect(teamPatches()).toEqual([]);
+      await create();
+      expect(teamPatches()).toEqual([{ listedForTeam: false }]);
+      expect(exploreToggle().checked).toBe(false);
+    });
+
+    it('says so when taking it out of the team list fails', async () => {
+      apiPatch.mockImplementation((_url: string, body: Record<string, unknown>) =>
+        'listedForTeam' in body ? Promise.reject(new Error('nope')) : Promise.resolve({ data: {} })
+      );
+      renderTeam();
+      pick('organization');
+      fireEvent.click(exploreToggle());
+      await create();
+      expect(toast.warning).toHaveBeenCalledWith(
+        'Published, but removing it from Explore failed - you can turn it off below.'
+      );
+      expect(exploreToggle().checked).toBe(true);
+    });
+
+    it('keeps the team and public choices apart', async () => {
+      renderTeam();
+      fireEvent.click(exploreToggle());
+      pick('organization');
+      pick('public');
+      expect(exploreToggle().checked).toBe(false);
+      await create();
+      expect(publicPatches()).toEqual([]);
+    });
+
+    it('updating a Team page shows and keeps its stored choice', async () => {
+      renderTeam({ resolveExisting: teamExisting({ listedForTeam: false }) });
+      await waitFor(() => expect(radio('organization')?.checked).toBe(true));
+      expect(exploreToggle().checked).toBe(false);
+      expect(exploreToggle().disabled).toBe(false);
+      await create();
+      expect(teamPatches()).toEqual([]);
+      expect(exploreToggle().checked).toBe(false);
+    });
+
+    it('lists a page kept out of the team list once its owner turns it on while updating', async () => {
+      renderTeam({ resolveExisting: teamExisting({ listedForTeam: false }) });
+      await waitFor(() => expect(radio('organization')?.checked).toBe(true));
+      fireEvent.click(exploreToggle());
+      await create();
+      expect(teamPatches()).toEqual([{ listedForTeam: true }]);
+      expect(toast.success).toHaveBeenCalledWith('Shown to your team in Explore');
+    });
+
+    it("someone else's page cannot be turned on", async () => {
+      renderTeam({ resolveExisting: teamExisting({ listedForTeam: false, ownerId: 'someone-else' }) });
+      await waitFor(() => expect(helper()).toBe("Only the page's owner can show it in Explore."));
+      expect(exploreToggle().disabled).toBe(true);
+    });
+
+    it('starts on again when publishing as a new page', async () => {
+      renderTeam({ resolveExisting: teamExisting({ listedForTeam: false }) });
+      await waitFor(() => expect(radio('organization')?.checked).toBe(true));
+      fireEvent.click(radio('new')!);
+      expect(exploreToggle().checked).toBe(true);
+    });
+
+    it('follows the page between Team and Private once published', async () => {
+      renderTeam();
+      pick('organization');
+      fireEvent.click(exploreToggle());
+      await create();
+      pick('private');
+      await waitFor(() => expect(helper()).toContain('Share the page with your team'));
+      expect(exploreToggle().checked).toBe(false);
+      pick('organization');
+      await waitFor(() => expect(exploreToggle().checked).toBe(true));
+      fireEvent.click(exploreToggle());
+      await waitFor(() => expect(teamPatches()).toEqual([{ listedForTeam: false }, { listedForTeam: false }]));
+    });
+
+    it('keeps the stored choice when the move away from Team fails', async () => {
+      renderTeam();
+      pick('organization');
+      fireEvent.click(exploreToggle());
+      await create();
+      apiPatch.mockRejectedValueOnce(new Error('nope'));
+      pick('private');
+      await waitFor(() => expect(radio('organization')?.checked).toBe(true));
+      expect(exploreToggle().checked).toBe(false);
+    });
+
+    it('names Team as a way in for a private page', () => {
+      renderTeam({ defaultVisibility: 'private' });
+      expect(helper()).toBe(
+        'Share the page with your team, or make it public with no passphrase, to show it in Explore.'
+      );
+    });
+
+    it('reopening seeds the switch from the record', async () => {
+      apiGet.mockImplementation((url: string) =>
+        Promise.resolve(
+          url.endsWith('/share-token')
+            ? { data: { shareToken: null } }
+            : {
+                data: {
+                  artifact: {
+                    tier: 'organization',
+                    scopeId: 'org-1',
+                    visibility: 'organization',
+                    listedForTeam: false,
+                    ownerId: 'me',
+                  },
+                },
+              }
+        )
+      );
+      renderTeam({
+        resolvePublished: () => Promise.resolve({ ...TEAM_RESULT, visibility: 'organization' } as PublishResult),
+      });
+      await screen.findByTestId('publish-share-url');
+      await waitFor(() => expect(helper()).toContain('Members of Acme'));
+      expect(exploreToggle().checked).toBe(false);
+      expect(exploreToggle().disabled).toBe(false);
+    });
+  });
+});
+
+describe('PublishShareModal - publish as an organization', () => {
+  const RESULT = { publicId: 'post-1', url: '/p/o/org-1/hello', visibility: 'public' } as PublishResult;
+  const publish = vi.fn();
+  const onClose = vi.fn();
+  type ModalProps = React.ComponentProps<typeof PublishShareModal>;
+  const dialog = (props: Partial<ModalProps> = {}) => (
+    <Wrapper>
+      <PublishShareModal open onClose={onClose} publish={publish} title="Hello" {...props} />
+    </Wrapper>
+  );
+  const pickOrg = () => fireEvent.click(screen.getByTestId('publish-share-as-organization'));
+  const create = () => fireEvent.click(screen.getByTestId('publish-share-create'));
+  const httpError = (status: number, data: unknown) =>
+    new AxiosError('failed', undefined, undefined, undefined, {
+      status,
+      data,
+      statusText: '',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    });
+
+  beforeEach(() => {
+    publisherOrg.current = { id: 'org-1', name: 'Acme' };
+    publish.mockReset().mockResolvedValue(RESULT);
+    onClose.mockReset();
+    apiPatch.mockClear();
+    apiDelete.mockClear();
+  });
+  afterEach(() => {
+    publisherOrg.current = null;
+  });
+
+  it('offers no choice to someone who may not publish as an organization', () => {
+    publisherOrg.current = null;
+    render(dialog());
+    expect(screen.queryByTestId('publish-share-as')).not.toBeInTheDocument();
+  });
+
+  it('starts on You every time the dialog opens', () => {
+    const { rerender } = render(dialog());
+    pickOrg();
+    expect(screen.getByTestId('publish-share-as-organization')).toBeChecked();
+    rerender(dialog({ open: false }));
+    rerender(dialog());
+    expect(screen.getByTestId('publish-share-as-user')).toBeChecked();
+  });
+
+  it('is not offered when updating an existing page', async () => {
+    render(
+      dialog({
+        resolveExisting: () => Promise.resolve({ title: 'Hello', versionsCount: 1, slug: 's', visibility: 'private' }),
+      })
+    );
+    await screen.findByTestId('publish-share-mode-update');
+    expect(screen.queryByTestId('publish-share-as')).not.toBeInTheDocument();
+    fireEvent.click(radio('new')!);
+    expect(screen.getByTestId('publish-share-as')).toBeInTheDocument();
+  });
+
+  it('hides visibility, access and Explore, and lists the post in search by default', async () => {
+    render(dialog());
+    pickOrg();
+    expect(screen.queryByTestId('publish-share-visibility')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('publish-share-gate')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('publish-share-explore-listing-toggle')).not.toBeInTheDocument();
+    expect(screen.getByTestId('publish-share-as-note')).toHaveTextContent("Public, under Acme's name.");
+    expect(screen.getByTestId('publish-share-create')).toHaveTextContent('Publish as Acme');
+    create();
+    await waitFor(() =>
+      expect(publish).toHaveBeenCalledExactlyOnceWith('public', { mode: 'new', officialOrgId: 'org-1' })
+    );
+    expect(await screen.findByText('Published as Acme')).toBeInTheDocument();
+    expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { discoverable: true });
+    expect(screen.queryByTestId('publish-share-visibility')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('publish-share-as')).not.toBeInTheDocument();
+  });
+
+  it('keeps a personal page out of search after the organization was picked and dropped', async () => {
+    render(dialog());
+    pickOrg();
+    fireEvent.click(screen.getByTestId('publish-share-as-user'));
+    create();
+    await waitFor(() => expect(publish).toHaveBeenCalledOnce());
+    expect(publish.mock.calls[0][1]).not.toHaveProperty('officialOrgId');
+    await screen.findByText('Shared & ready');
+    expect(apiPatch).not.toHaveBeenCalledWith(expect.anything(), { discoverable: true });
+  });
+
+  it('never sends a passphrase staged before the organization was picked', async () => {
+    render(dialog());
+    fireEvent.click(screen.getByTestId('publish-share-gate-passphrase'));
+    pickOrg();
+    create();
+    await screen.findByText('Published as Acme');
+    expect(JSON.stringify(apiPatch.mock.calls)).not.toContain('accessGate');
+  });
+
+  it.each([
+    [403, { code: 'not_org_publisher' }, 'You can no longer publish as Acme. Ask the team owner.'],
+    [422, { error: 'That page has a script we do not allow.' }, 'That page has a script we do not allow.'],
+    [500, { error: 'boom' }, "Couldn't publish as Acme. Try again."],
+  ])('explains a %i and stays on the form', async (status, data, message) => {
+    publish.mockRejectedValue(httpError(status, data));
+    render(dialog());
+    pickOrg();
+    create();
+    expect(await screen.findByTestId('publish-share-as-error')).toHaveTextContent(message);
+    expect(screen.getByTestId('publish-share-create')).toBeEnabled();
+  });
+
+  describe('when a setting fails to save on a post that already has its own', () => {
+    const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
+    const listingSwitch = () => screen.queryByTestId('publish-share-discoverable-toggle') as HTMLInputElement | null;
+    const failSetting = (key: 'discoverable' | 'commentPolicy') =>
+      apiPatch.mockImplementation((_url: string, body: Record<string, unknown>) =>
+        key in body ? Promise.reject(new Error('nope')) : Promise.resolve({ data: {} })
+      );
+    const storedAs = (artifact: Record<string, unknown>) =>
+      apiGet.mockImplementation((url: string) =>
+        url.endsWith('/artifacts/post-1') ? Promise.resolve({ data: { artifact } }) : Promise.reject(new Error('404'))
+      );
+    const publishUnlisted = async () => {
+      render(dialog());
+      pickOrg();
+      fireEvent.click(listingSwitch()!);
+      expect(listingSwitch()).not.toBeChecked();
+      create();
+      await screen.findByText('Published as Acme');
+      expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { discoverable: false });
+    };
+
+    beforeEach(() => vi.mocked(toast.warning).mockClear());
+    afterEach(() => {
+      apiPatch.mockReset().mockResolvedValue({ data: {} });
+      apiGet.mockReset();
+    });
+
+    it('shows the post as still listed', async () => {
+      failSetting('discoverable');
+      storedAs({ visibility: 'public', discoverable: true, commentPolicy: 'open' });
+      await publishUnlisted();
+      expect(listingSwitch()).toBeChecked();
+      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('search-listing setting failed'));
+    });
+
+    it('does not warn when the save landed and only its response was lost', async () => {
+      failSetting('discoverable');
+      storedAs({ visibility: 'public', discoverable: false, commentPolicy: 'open' });
+      await publishUnlisted();
+      expect(listingSwitch()).not.toBeChecked();
+      expect(toast.warning).not.toHaveBeenCalled();
+    });
+
+    it('shows unknown when the stored value cannot be read, until a check succeeds', async () => {
+      failSetting('discoverable');
+      apiGet.mockRejectedValue(new Error('offline'));
+      await publishUnlisted();
+      expect(listingSwitch()).toBeNull();
+      expect(screen.getByTestId('publish-share-listing-unknown')).toBeInTheDocument();
+      expect(screen.queryByTestId('publish-share-comments-unknown')).toBeNull();
+
+      storedAs({ visibility: 'public', discoverable: true, commentPolicy: 'open' });
+      fireEvent.click(screen.getByTestId('publish-share-listing-recheck'));
+      await waitFor(() => expect(listingSwitch()).toBeChecked());
+      expect(screen.queryByTestId('publish-share-listing-unknown')).toBeNull();
+    });
+
+    it('shows comments as stored', async () => {
+      failSetting('commentPolicy');
+      storedAs({ visibility: 'public', discoverable: false, commentPolicy: 'none' });
+      await publishUnlisted();
+      expect(screen.getByTestId('publish-share-comments-toggle')).not.toBeChecked();
+      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('comments setting failed'));
+    });
+  });
+
+  it('turns comments off on a post that may already have them on', async () => {
+    render(dialog());
+    pickOrg();
+    fireEvent.click(screen.getByTestId('publish-share-comments-toggle'));
+    create();
+    await screen.findByText('Published as Acme');
+    expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { commentPolicy: 'none' });
+  });
+
+  describe('when the organization already published this', () => {
+    type Stored = { commentPolicy: 'none' | 'open' | 'restricted'; discoverable: boolean };
+    const comments = () => screen.getByTestId('publish-share-comments-toggle');
+    const listing = () => screen.getByTestId('publish-share-discoverable-toggle');
+    const existingPost = (stored: Stored | null) => vi.fn(() => Promise.resolve(stored));
+
+    it('starts from the settings of that post and saves them back', async () => {
+      const resolveOfficialPost = existingPost({ commentPolicy: 'restricted', discoverable: false });
+      render(dialog({ resolveOfficialPost }));
+      pickOrg();
+      await waitFor(() => expect(screen.getByTestId('publish-share-create')).toBeEnabled());
+      expect(resolveOfficialPost).toHaveBeenCalledExactlyOnceWith('org-1');
+      expect(comments()).toBeChecked();
+      expect(listing()).not.toBeChecked();
+      create();
+      await screen.findByText('Published as Acme');
+      expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { commentPolicy: 'restricted' });
+      expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { discoverable: false });
+      expect(listing()).not.toBeChecked();
+    });
+
+    it('keeps comments off when that post has them off, without touching the personal choice', async () => {
+      render(dialog({ resolveOfficialPost: existingPost({ commentPolicy: 'none', discoverable: true }) }));
+      pickOrg();
+      await waitFor(() => expect(comments()).not.toBeChecked());
+      expect(listing()).toBeChecked();
+      fireEvent.click(screen.getByTestId('publish-share-as-user'));
+      expect(comments()).toBeChecked();
+      expect(listing()).not.toBeChecked();
+      pickOrg();
+      create();
+      await screen.findByText('Published as Acme');
+      expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { commentPolicy: 'none' });
+      expect(comments()).not.toBeChecked();
+    });
+
+    it('holds publishing as the organization, and only that, until the answer is in', async () => {
+      let answer: (stored: Stored | null) => void = () => undefined;
+      render(dialog({ resolveOfficialPost: () => new Promise(resolve => (answer = resolve)) }));
+      expect(screen.getByTestId('publish-share-create')).toBeEnabled();
+      pickOrg();
+      expect(screen.getByTestId('publish-share-create')).toBeDisabled();
+      expect(comments()).toBeDisabled();
+      expect(listing()).toBeDisabled();
+      await act(async () => answer(null));
+      expect(screen.getByTestId('publish-share-create')).toBeEnabled();
+      expect(comments()).toBeChecked();
+      expect(listing()).toBeChecked();
+    });
+
+    it('does not publish over settings it could not read, and can try again', async () => {
+      const resolveOfficialPost = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce({ commentPolicy: 'open', discoverable: false });
+      render(dialog({ resolveOfficialPost }));
+      pickOrg();
+      expect(await screen.findByTestId('publish-share-official-lookup-error')).toHaveTextContent(
+        "Couldn't check whether Acme already published this."
+      );
+      expect(screen.getByTestId('publish-share-create')).toBeDisabled();
+      fireEvent.click(screen.getByTestId('publish-share-official-lookup-retry'));
+      await waitFor(() => expect(screen.getByTestId('publish-share-create')).toBeEnabled());
+      expect(screen.queryByTestId('publish-share-official-lookup-error')).not.toBeInTheDocument();
+      expect(listing()).not.toBeChecked();
+    });
+  });
+
+  it('leaves a reopened dialog alone when an earlier publish finishes, and still saves its settings', async () => {
+    let finish: (result: PublishResult) => void = () => undefined;
+    publish.mockReturnValueOnce(new Promise<PublishResult>(resolve => (finish = resolve)));
+    const { rerender } = render(dialog());
+    pickOrg();
+    create();
+    rerender(dialog({ open: false }));
+    rerender(dialog());
+    await act(async () => finish(RESULT));
+    await waitFor(() =>
+      expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { discoverable: true })
+    );
+    await act(async () => undefined);
+    expect(screen.queryByText('Published as Acme')).not.toBeInTheDocument();
+    expect(screen.getByTestId('publish-share-as-user')).toBeChecked();
+    expect(screen.getByTestId('publish-share-create')).toBeEnabled();
+  });
+
+  it('links a published post to the organization feed, when it has an address', async () => {
+    publisherOrg.current = { id: 'org-1', name: 'Acme', slug: 'acme' };
+    render(dialog());
+    pickOrg();
+    expect(screen.getByTestId('publish-share-as-note')).toHaveTextContent('it appears on the Acme feed. You are');
+    create();
+    expect(await screen.findByTestId('publish-share-official-view-feed')).toHaveAttribute('href', '/o/acme');
+    expect(screen.getByTestId('publish-share-intro')).toHaveTextContent('This post is live on the Acme feed.');
+  });
+
+  it('offers no feed link for an organization without an address', async () => {
+    render(dialog());
+    pickOrg();
+    create();
+    await screen.findByTestId('publish-share-official-unpublish');
+    expect(screen.queryByTestId('publish-share-official-view-feed')).not.toBeInTheDocument();
+  });
+
+  it('does not close a reopened dialog when an earlier unpublish finishes', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    apiDelete.mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
+    const { rerender } = render(dialog());
+    pickOrg();
+    create();
+    fireEvent.click(await screen.findByTestId('publish-share-official-unpublish'));
+    rerender(dialog({ open: false }));
+    rerender(dialog());
+    await act(async () => finish({ data: {} }));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('drops an error when switching between updating and publishing as new', async () => {
+    publish.mockRejectedValueOnce(httpError(500, { error: 'boom' }));
+    render(
+      dialog({
+        resolveExisting: () => Promise.resolve({ title: 'Hello', versionsCount: 1, slug: 's', visibility: 'private' }),
+      })
+    );
+    await screen.findByTestId('publish-share-mode-update');
+    create();
+    expect(await screen.findByTestId('publish-sharing-policy-error')).toBeInTheDocument();
+    fireEvent.click(radio('new')!);
+    expect(screen.queryByTestId('publish-sharing-policy-error')).not.toBeInTheDocument();
+  });
+
+  it('unpublishes the post and closes', async () => {
+    render(dialog());
+    pickOrg();
+    create();
+    fireEvent.click(await screen.findByTestId('publish-share-official-unpublish'));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(apiDelete).toHaveBeenCalledWith(expect.stringContaining('post-1'));
   });
 });

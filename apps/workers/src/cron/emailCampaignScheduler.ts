@@ -27,17 +27,21 @@ const contextToLogs = (context: Context) => ({
  */
 // `staffOnly`: the fire-time check found the audience internal-only, so the orchestrator refuses any other.
 export function scheduledJobPayload(
-  job: { id: string; isTestMode?: boolean; testEmailAddresses?: string[] },
+  job: { id: string; newsletterRevision?: string; isTestMode?: boolean; testEmailAddresses?: string[] },
   staffOnly: boolean
 ) {
-  if (!job.isTestMode) return { jobId: job.id, triggeredBy: 'scheduler', staffOnly };
-  return {
+  const run = {
     jobId: job.id,
+    ...(job.newsletterRevision && { newsletterRevision: job.newsletterRevision }),
+    triggeredBy: 'scheduler',
+    staffOnly,
+  };
+  if (!job.isTestMode) return run;
+  return {
+    ...run,
     testMode: true,
     testRecipients: [...new Set(job.testEmailAddresses ?? [])],
     testSubjectIndicator: true,
-    triggeredBy: 'scheduler',
-    staffOnly,
   };
 }
 
@@ -86,12 +90,7 @@ export async function handler(event: never, context: Context) {
       }
       logger.error(`Scheduled campaign ${job.id} refused by the send checks; marking it failed:`, error);
       try {
-        await emailJobRepository.transitionStatus(
-          job.id,
-          EmailJobStatus.SCHEDULED,
-          EmailJobStatus.FAILED,
-          job.updatedAt
-        );
+        await emailJobRepository.failRefusedSchedule(job);
       } catch (updateError) {
         logger.error(`Failed to mark scheduled campaign ${job.id} failed:`, updateError);
       }
@@ -112,7 +111,7 @@ export async function handler(event: never, context: Context) {
     }
 
     try {
-      await sendToQueue(Resource.emailJobQueue.url, scheduledJobPayload(job, sendCheck.internalOnly));
+      await sendToQueue(Resource.emailJobQueue.url, scheduledJobPayload(claimed, sendCheck.internalOnly));
 
       logger.info(`Queued scheduled campaign: ${job.name} (${job.id})`);
     } catch (error) {

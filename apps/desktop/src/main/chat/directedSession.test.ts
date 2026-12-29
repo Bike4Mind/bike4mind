@@ -2,10 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildDirectorSystemContext, directorContextLead } from '@bike4mind/common';
 import {
   DIRECT_ONE_TURN_RULE,
+  LOCAL_FILM_SCENES_RULE,
+  LOCAL_SCENES_RULE,
+  authoredScenesRule,
   directLocalStepsRule,
   loadDirectorBriefing,
   withDirectorContext,
 } from './directedSession';
+import { pickSceneTemplate } from './productions/localGeneration/sceneStyle';
 
 const ID = 'a'.repeat(24);
 
@@ -55,6 +59,34 @@ describe('directed session', () => {
     expect(cloud).toBe(`base\n\n${buildDirectorSystemContext(ID)} ${DIRECT_ONE_TURN_RULE}`);
   });
 
+  it('says what rendered local shots can show, only when the key frames are rendered', () => {
+    const context = (localScenes: boolean) =>
+      String(
+        withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, ['images'], null, 'kit', localScenes)
+          .content
+      );
+    expect(context(true)).toContain(`${LOCAL_SCENES_RULE}\n\nkit`);
+    expect(context(false)).not.toContain(LOCAL_SCENES_RULE);
+  });
+
+  it('asks a local short film for no hook or call to action', () => {
+    const film = { template: 'short_film' as const, durationMs: 60_000 };
+    const content = String(
+      withDirectorContext({ role: 'system', content: 'base' }, ID, film, ['images'], null, undefined, true).content
+    );
+    expect(content).toContain(LOCAL_FILM_SCENES_RULE);
+    expect(content).not.toContain(LOCAL_SCENES_RULE);
+    expect(LOCAL_FILM_SCENES_RULE).not.toMatch(/hook|call to action/);
+  });
+
+  it('names intents the scene templates recognise', () => {
+    const screens = { screens: true };
+    const pick = (intent: string) =>
+      pickSceneTemplate({ text: { headline: 'Hi' }, intent, index: 1, count: 4 }, screens);
+    for (const intent of ['hook', 'feature', 'call to action']) expect(LOCAL_SCENES_RULE).toContain(`"${intent}"`);
+    expect(['hook', 'feature', 'call to action'].map(pick)).toEqual(['kinetic-headline', 'product-screen', 'end-card']);
+  });
+
   it('leaves an undirected session alone', () => {
     const message = { role: 'system' as const, content: 'base' };
     expect(withDirectorContext(message, undefined, undefined)).toBe(message);
@@ -87,5 +119,38 @@ describe('directed session', () => {
     );
     expect(briefing).toBeUndefined();
     expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe('a director that writes its own scenes', () => {
+  const content = (template: 'ad_campaign' | 'short_film', captions = true) =>
+    String(
+      withDirectorContext(
+        { role: 'system', content: 'base' },
+        ID,
+        { template, steps: { captions } },
+        ['images', 'clips'],
+        '/tmp/app',
+        'kit',
+        true,
+        true
+      ).content
+    );
+
+  it('gets the scene rule instead of the template rule, and is not told it cannot read the folder', () => {
+    expect(content('ad_campaign')).toContain(authoredScenesRule(false, true));
+    expect(content('ad_campaign')).not.toContain(LOCAL_SCENES_RULE);
+    expect(content('ad_campaign')).not.toContain('You have no file');
+  });
+
+  it('asks for a call to action only in an ad, and for caption room only with captions on', () => {
+    expect(authoredScenesRule(false, true)).toContain('call to action');
+    expect(authoredScenesRule(true, true)).not.toContain('call to action');
+    expect(content('ad_campaign')).toContain('bottom 22%');
+    expect(content('ad_campaign', false)).not.toContain('bottom 22%');
+  });
+
+  it('names no particular product', () => {
+    expect(authoredScenesRule(false, true)).not.toMatch(/bike4mind|tavern|orchestrat/i);
   });
 });

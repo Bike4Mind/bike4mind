@@ -10,12 +10,7 @@ vi.mock('@client/app/hooks/useAccessToken', () => ({
 import { AxiosError } from 'axios';
 import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import type { LLMApiRequestBody } from '@bike4mind/common';
-import {
-  COMPOSER_VIA_TURNS_STORAGE_KEY,
-  buildComposerTurnBody,
-  isComposerViaTurnsEnabled,
-  sendComposerTurn,
-} from './composerTurns';
+import { buildComposerTurnBody, sendComposerTurn } from './composerTurns';
 
 const payload = {
   questId: 'q-1',
@@ -71,20 +66,6 @@ describe('buildComposerTurnBody', () => {
   });
 });
 
-describe('isComposerViaTurnsEnabled', () => {
-  afterEach(() => localStorage.clear());
-
-  it('is on by default and only the explicit false switch falls back to the legacy path', () => {
-    expect(isComposerViaTurnsEnabled()).toBe(true);
-    localStorage.setItem(COMPOSER_VIA_TURNS_STORAGE_KEY, 'true');
-    expect(isComposerViaTurnsEnabled()).toBe(true);
-    localStorage.setItem(COMPOSER_VIA_TURNS_STORAGE_KEY, '1');
-    expect(isComposerViaTurnsEnabled()).toBe(true);
-    localStorage.setItem(COMPOSER_VIA_TURNS_STORAGE_KEY, 'false');
-    expect(isComposerViaTurnsEnabled()).toBe(false);
-  });
-});
-
 describe('sendComposerTurn', () => {
   const fetchMock = vi.fn();
   beforeEach(() => {
@@ -126,6 +107,17 @@ describe('sendComposerTurn', () => {
     });
   });
 
+  it('opts in to a model switch and returns the one the server reports', async () => {
+    fetchMock.mockResolvedValue(
+      sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-1","model_switch":{"from":"gpt-x","to":"cheap"}}\n\n')
+    );
+
+    const result = await sendComposerTurn(payload, { id: 's-1' } as never, 1000);
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).composer.allowModelSwitch).toBe(true);
+    expect(result.modelSwitch).toEqual({ from: 'gpt-x', to: 'cheap' });
+  });
+
   it('falls back to a running quest stub when the quest read fails', async () => {
     get.mockRejectedValue(new Error('read failed'));
     fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-1"}\n\n'));
@@ -157,6 +149,24 @@ describe('sendComposerTurn', () => {
     await sendComposerTurn({ ...payload, sessionId: undefined }, null, 1000);
 
     expect(streamingAtPost).toBe(true);
+  });
+
+  it('creates a new chat holding the workbench files, so they stay in it after the first turn', async () => {
+    post.mockResolvedValue({ data: { id: 's-new' } });
+    fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-new"}\n\n'));
+
+    await sendComposerTurn({ ...payload, sessionId: undefined, fabFileIds: ['f-1', 'f-2', 'f-1'] }, null, 1000);
+
+    expect(post.mock.calls[0][1].knowledgeIds).toEqual(['f-1', 'f-2']);
+  });
+
+  it('sends no knowledgeIds on a new chat without workbench files', async () => {
+    post.mockResolvedValue({ data: { id: 's-new' } });
+    fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-new"}\n\n'));
+
+    await sendComposerTurn({ ...payload, sessionId: undefined, fabFileIds: [] }, null, 1000);
+
+    expect(post.mock.calls[0][1]).not.toHaveProperty('knowledgeIds');
   });
 
   it('reuses an existing session without creating one', async () => {

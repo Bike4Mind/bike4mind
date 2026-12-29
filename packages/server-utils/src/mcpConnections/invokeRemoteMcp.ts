@@ -109,6 +109,10 @@ export function resolveRemoteMcpRunner(): RemoteMcpRunner {
 }
 
 export const REMOTE_MCP_CALLS_PER_MINUTE = 60;
+/** Embed bubble limits per connection: the key as a whole, one visitor session, one client IP. */
+export const EMBED_MCP_CALLS_PER_MINUTE_PER_KEY = 120;
+export const EMBED_MCP_CALLS_PER_MINUTE_PER_SESSION = 10;
+export const EMBED_MCP_CALLS_PER_MINUTE_PER_IP = 30;
 const CALL_WINDOW_MS = 60_000;
 
 /** Failures that say the server is down or broken, as opposed to this request or credential. */
@@ -183,6 +187,19 @@ export interface InvokeRemoteMcpOptions {
   onAuthHeaders?: (values: string[]) => void;
   /** Called with the decrypted connection URL before the call sends it, so a caller can redact it. */
   onRequestUrl?: (url: string) => void;
+  /**
+   * An embed bubble's call on the key owner's connection: read-only tools only, rate limits and the
+   * breaker per key, session and IP instead of per owner, and a failed call never moves the shared
+   * connection's status. Embed binds only connections without OAuth, whose token refresh could.
+   * See apps/client/server/embed/embedDataSources.ts.
+   */
+  embed?: EmbedMcpCaller;
+}
+
+export interface EmbedMcpCaller {
+  keyId: string;
+  sessionId?: string;
+  clientIp?: string;
 }
 
 function sha256(value: string): string {
@@ -350,6 +367,30 @@ async function buildAuthHeaders(
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+/**
+ * `[cacheKey, perMinuteLimit]` pairs the call must fit in; every bucket is counted. Embed buckets run
+ * narrowest first, so a visitor refused by their own session or IP bucket never counts against the key.
+ */
+export function rateLimitBuckets(
+  userId: string,
+  connectionId: string,
+  embed: EmbedMcpCaller | undefined
+): Array<[string, number]> {
+  if (!embed) return [[`custom-mcp-calls:${userId}:${connectionId}`, REMOTE_MCP_CALLS_PER_MINUTE]];
+  const buckets: Array<[string, number]> = [];
+  if (embed.sessionId) {
+    buckets.push([
+      `custom-mcp-embed:session:${embed.sessionId}:${connectionId}`,
+      EMBED_MCP_CALLS_PER_MINUTE_PER_SESSION,
+    ]);
+  }
+  if (embed.clientIp) {
+    buckets.push([`custom-mcp-embed:ip:${embed.clientIp}:${connectionId}`, EMBED_MCP_CALLS_PER_MINUTE_PER_IP]);
+  }
+  buckets.push([`custom-mcp-embed:key:${embed.keyId}:${connectionId}`, EMBED_MCP_CALLS_PER_MINUTE_PER_KEY]);
+  return buckets;
+}
+
 function operationTypeFor(connection: IMcpConnectionDocument, request: InvokeRemoteMcpRequest): OperationType {
   if (request.action === 'listTools') return 'read';
   const tool = connection.tools.find(tool => tool.name === request.toolName);
@@ -423,6 +464,9 @@ export async function invokeRemoteMcp(
     ...(serializedArgs !== undefined
       ? { argsSha256: sha256(serializedArgs), argsBytes: Buffer.byteLength(serializedArgs, 'utf8') }
       : {}),
+    ...(options.embed
+      ? { keyId: options.embed.keyId, ...(options.embed.sessionId ? { sessionId: options.embed.sessionId } : {}) }
+      : {}),
   };
   const audit = IntegrationAuditLogger.create({
     entityType: 'mcp_connection',
@@ -463,7 +507,7 @@ export async function invokeRemoteMcp(
       audit.failure('tool_not_approved');
       throw new ConflictError('This tool has not been reviewed and enabled', { code: 'tool_not_approved' });
     }
-    if (request.requireReadOnly && !isReadOnlyMcpConnectionTool(tool)) {
+    if ((request.requireReadOnly || options.embed) && !isReadOnlyMcpConnectionTool(tool)) {
       audit.failure('tool_not_read_only');
       throw new ConflictError('This tool is not marked read-only', { code: 'tool_not_read_only' });
     }
@@ -486,18 +530,16 @@ export async function invokeRemoteMcp(
     }
   }
 
-  const { success } = await cacheRepository.tryIncrementWithinLimitFixedWindow(
-    `custom-mcp-calls:${request.userId}:${connection.id}`,
-    REMOTE_MCP_CALLS_PER_MINUTE,
-    CALL_WINDOW_MS
-  );
-  if (!success) {
-    audit.rateLimited();
-    throw new TooManyRequestsError(`At most ${REMOTE_MCP_CALLS_PER_MINUTE} calls per minute per connection`);
+  for (const [key, limit] of rateLimitBuckets(request.userId, connection.id, options.embed)) {
+    const { success } = await cacheRepository.tryIncrementWithinLimitFixedWindow(key, limit, CALL_WINDOW_MS);
+    if (!success) {
+      audit.rateLimited();
+      throw new TooManyRequestsError(`At most ${limit} calls per minute per connection`);
+    }
   }
 
   const breaker = getBreaker(
-    resolveMcpTenantKey(request.userId),
+    options.embed ? `embed:${options.embed.keyId}` : resolveMcpTenantKey(request.userId),
     `custom:${connection.id}`,
     operationTypeFor(connection, request)
   );
@@ -574,8 +616,9 @@ export async function invokeRemoteMcp(
     if (error instanceof RemoteMcpError) {
       audit.failure(error.code);
       const shown = userFacingRemoteMcpError(error);
-      // One member's call must not pull a shared connector out of everyone's chat.
-      if (connection.ownerType !== 'platform' || request.action !== 'callTool') {
+      // One member's call must not pull a shared connector out of everyone's chat, nor one embed
+      // visitor's call (or the rediscovery it triggered) out of the owner's.
+      if (!options.embed && (connection.ownerType !== 'platform' || request.action !== 'callTool')) {
         await recordFailure(connection, request.action, error, shown, context.network, sentAccessTokenEnc);
       }
       throw shown;

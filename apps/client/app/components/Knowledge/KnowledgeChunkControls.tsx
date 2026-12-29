@@ -2,14 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { Box, Button, CircularProgress, Input, Stack, Tooltip, Typography } from '@mui/joy';
 import SegmentIcon from '@mui/icons-material/Segment';
 import CheckIcon from '@mui/icons-material/Check';
-import { DEFAULT_PASSAGE_TOKEN_TARGET, IFabFileDocument } from '@bike4mind/common';
+import { DEFAULT_PASSAGE_TOKEN_TARGET, hasChunkContent, IFabFileDocument } from '@bike4mind/common';
 import { useChunkFile } from '@client/app/hooks/data/fabFiles';
-import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { toast } from 'sonner';
 import { clampChunkSize } from '@client/app/utils/chunkSize';
-import { updateFileUtility } from '@client/app/utils/filesAPICalls';
-import { useQueryClient } from '@tanstack/react-query';
 
 interface IKnowledgeChunkControlsProps {
   fabFile: IFabFileDocument | null;
@@ -28,8 +25,6 @@ export const KnowledgeChunkControls: React.FC<IKnowledgeChunkControlsProps> = ({
     clampChunkSize(Number(configuredChunkSize) || DEFAULT_PASSAGE_TOKEN_TARGET)
   );
   const [chunkSizeDisplay, setChunkSizeDisplay] = useState<string>(`${chunkSize} tokens`);
-  const queryClient = useQueryClient();
-  const [recheckingVectorization, setRecheckingVectorization] = useState<boolean>(false);
 
   const chunkFileFn = useChunkFile();
 
@@ -106,7 +101,7 @@ export const KnowledgeChunkControls: React.FC<IKnowledgeChunkControlsProps> = ({
               !fabFile ||
               fabFile.isChunking ||
               fabFile.isVectorizing ||
-              (fabFile.chunked && fabFile.vectorized) ||
+              (fabFile.chunked && hasChunkContent(fabFile)) ||
               chunkFileFn.isPending
             }
             onClick={() => {
@@ -141,32 +136,6 @@ export const KnowledgeChunkControls: React.FC<IKnowledgeChunkControlsProps> = ({
             </Typography>
           </Button>
         </Tooltip>
-
-        {/* Clear file error when vectorize succeeded */}
-        {fabFile?.error && fabFile?.vectorized && (
-          <Button
-            color="success"
-            variant="solid"
-            onClick={async () => {
-              setRecheckingVectorization(true);
-              await updateFileUtility(fabFile?.id || '', {
-                fileName: fabFile?.fileName,
-                mimeType: fabFile?.mimeType,
-                type: fabFile?.type,
-                error: null,
-              });
-
-              await queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
-
-              toast.success(`Successfully vectorized "${fabFile?.fileName}"`);
-              setRecheckingVectorization(false);
-            }}
-          >
-            Recheck vectorization error
-            {/* add loading state */}
-            {recheckingVectorization ? <CircularProgress size="sm" /> : null}
-          </Button>
-        )}
       </Stack>
     </Box>
   );

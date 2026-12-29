@@ -8,7 +8,7 @@ import type { ProductionDetail, ProductionsApi } from '@shared/productions';
 import { CloseIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
 import { LibraryThumb } from './LibraryThumb';
-import { ProjectReview } from './ProjectReview';
+import { ProjectReview, type LocalProjectUse } from './ProjectReview';
 
 export type ContextFile = { fileId: string; name: string; image: boolean };
 
@@ -22,21 +22,29 @@ export function ProductContextField({
   productionId,
   api,
   disabled = false,
+  files,
+  localUse,
   onChange,
   onBusyChange,
   onProjectBrief,
   onProjectImported,
+  onFolderChange,
 }: {
   productionId: string;
   api: ContextApi;
   disabled?: boolean;
+  /** Held by the parent, so a remount (the editor reloads after a project import) keeps what was dropped. */
+  files: ContextFile[];
+  /** What local clips take from the linked folder; absent when nothing visual runs locally. */
+  localUse?: LocalProjectUse;
   onChange: (files: ContextFile[]) => void;
   onBusyChange?: (busy: boolean) => void;
   /** Takes the brief text the user accepted from the linked folder's scan; without it the review is not shown. */
   onProjectBrief?: (brief: string) => void;
   onProjectImported?: (detail: ProductionDetail) => void;
+  /** Hears a folder linked or removed here. */
+  onFolderChange?: (folder: string | null) => void;
 }) {
-  const [files, setFiles] = useState<ContextFile[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [projectBusy, setProjectBusy] = useState(false);
@@ -63,10 +71,7 @@ export function ProductContextField({
 
   if (!addContext) return null;
 
-  const updateFiles = (next: ContextFile[]) => {
-    setFiles(next);
-    onChange(next);
-  };
+  const updateFiles = (next: ContextFile[]) => onChange(next);
 
   const add = async (paths?: string[]) => {
     setBusy(true);
@@ -79,7 +84,10 @@ export function ProductContextField({
       } else if (result.value) {
         const known = new Set(files.map(file => file.fileId));
         updateFiles([...files, ...result.value.files.filter(file => !known.has(file.fileId))]);
-        if (result.value.folder) setFolder(result.value.folder);
+        if (result.value.folder) {
+          setFolder(result.value.folder);
+          onFolderChange?.(result.value.folder);
+        }
         const [first] = result.value.skipped;
         if (first) {
           const more = result.value.skipped.length - 1;
@@ -105,6 +113,7 @@ export function ProductContextField({
 
   const removeFolder = async () => {
     setFolder(null);
+    onFolderChange?.(null);
     await api.clearLinkedFolder?.({ id: productionId });
   };
 
@@ -198,6 +207,7 @@ export function ProductContextField({
           folder={folder}
           api={api}
           disabled={disabled || busy}
+          {...(localUse ? { localUse } : {})}
           onBrief={onProjectBrief}
           {...(onProjectImported ? { onImported: onProjectImported } : {})}
           onBusyChange={setProjectBusy}

@@ -320,7 +320,7 @@ export const COOKBOOK_RECIPES: CookbookRecipe[] = [
       '```',
       '',
       'The file is ready for retrieval once `chunkEmbeddingModelStampedAt` is set. `vectorized: true`',
-      'alone is not a completion signal: it flips as soon as the first chunk is embedded.',
+      'is true once every chunk has a vector or is too large to embed; a partly embedded file reads false.',
       '',
       '### 4. Re-run ingestion (optional)',
       '',

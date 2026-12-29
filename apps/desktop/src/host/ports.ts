@@ -120,6 +120,8 @@ export type HostCollaborators = Pick<
   | 'spareWorktrees'
   | 'shareableUnderProtected'
   | 'discardUnsentWebNotebook'
+  | 'webProjectIdFor'
+  | 'onWebProjectMissing'
 > & {
   /** Read per call: the monitor is built from the runtime's own store and service, so it exists only after them. */
   pullRequests?(): HostPullRequests;

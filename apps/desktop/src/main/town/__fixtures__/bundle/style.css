@@ -1,0 +1,9 @@
+body {
+  margin: 24px;
+  font: 14px/1.5 monospace;
+  color: #ddd;
+  background: #223;
+}
+button[aria-current='true'] {
+  outline: 3px solid orange;
+}

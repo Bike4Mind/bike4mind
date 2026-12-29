@@ -94,6 +94,18 @@ describe('contributeInfra context', () => {
     soleMatch(config, /\bcontributeOptiInfra\(optiInfraContext\);/g, 'instance-service infra contribution');
   });
 
+  it("hands the app security group's id to the instance-service contributeInfra call", () => {
+    const declaration = soleMatch(config, /const optiInfraContext = /g, 'instance-service infra context');
+    expect(balanced(config, declaration.index, '{', '}')).toMatch(/\bappSecurityGroupId: appSecurityGroup\?\.id,/);
+    const [, names] = soleMatch(
+      config,
+      /const \{([^}]*)\} = await import\('\.\/infra'\);/g,
+      "destructured import of './infra'"
+    );
+    expect(names.split(',').map(name => name.trim())).toContain('appSecurityGroup');
+    expect(read('infra/vpc.ts')).toMatch(/export const appSecurityGroup\b/);
+  });
+
   it('hands the bus to the heartbeat contributeInfra call through a variable', () => {
     const declaration = soleMatch(config, /const tavernInfraContext = /g, 'heartbeat infra context');
     expect(balanced(config, declaration.index, '{', '}')).toMatch(/\beventBus\b/);

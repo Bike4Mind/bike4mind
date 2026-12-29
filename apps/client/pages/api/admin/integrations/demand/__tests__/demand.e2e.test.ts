@@ -64,7 +64,9 @@ vi.mock('@server/analytics/analyticsMiddleware', () => ({
 }));
 
 import { ApiKeyScope, INTEGRATION_CATALOG } from '@bike4mind/common';
+import { invalidateSettingsCache } from '@bike4mind/utils/settings';
 import {
+  AdminSettings,
   IntegrationRequest,
   Organization,
   User,
@@ -137,6 +139,7 @@ afterEach(async () => {
   mocks.validate.mockReset();
   // Also clears the limiter's counters, so no test inherits another's window.
   await mongoose.connection.dropDatabase();
+  invalidateSettingsCache();
 });
 
 /** The next request authenticates with an API key owned by `userId` holding `scopes`. */
@@ -213,6 +216,17 @@ describe('GET /api/admin/integrations/demand', () => {
     ]);
     // Counts only: who asked is on the requesters route.
     expect(JSON.stringify(body)).not.toMatch(/example\.com|Ada Admin|Example Org/);
+  });
+
+  it('reports an OAuth preset as beta once a client is saved for it', async () => {
+    await AdminSettings.create({
+      settingName: 'customMcpPresetClients',
+      settingValue: JSON.stringify({ hubspot: { clientId: 'fake-client-id' } }),
+    });
+    invalidateSettingsCache();
+    const { body } = await getDemand({ session: ids.admin });
+    expect(body.integrations[0]).toMatchObject({ integrationId: 'hubspot', stage: 'beta' });
+    expect(JSON.stringify(body)).not.toContain('fake-client-id');
   });
 
   it("serves an admin's API key that holds admin:*", async () => {
@@ -425,7 +439,7 @@ describe('the user route (pages/api/integrations/requests.ts) never carries requ
     const { status, body } = await fire(userRequestsHandler, '/api/integrations/requests', { session: ids.member });
 
     expect(status).toBe(200);
-    expect(Object.keys(body).sort()).toEqual(['counts', 'mine']);
+    expect(Object.keys(body).sort()).toEqual(['configuredPresets', 'counts', 'mine']);
     expect(body.counts).toEqual({ hubspot: 4 });
     expect(JSON.stringify(body)).not.toMatch(
       new RegExp([ids.admin, ids.third, ids.ghostUser, ids.org, 'example\\.com', '2026-'].join('|'))

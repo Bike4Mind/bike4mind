@@ -19,6 +19,7 @@ import {
   MCP_API_KEY_SCHEMES,
   MCP_CONNECTION_TRANSPORTS,
   McpConnectionSlugSchema,
+  getMcpPresetAuth,
   getMcpPresetUrl,
   mcpApiKeyHeaderNameProblem,
   mcpApiKeyValueProblem,
@@ -78,7 +79,7 @@ const AddMcpConnectorForm = ({
   const [url, setUrl] = useState(presetUrl ?? '');
   const [displayName, setDisplayName] = useState(presetName ?? '');
   const [description, setDescription] = useState('');
-  const [auth, setAuth] = useState<AuthChoice>(presetUrl || platform ? 'api_key' : 'oauth');
+  const [auth, setAuth] = useState<AuthChoice>(platform ? 'api_key' : (getMcpPresetAuth(presetId) ?? 'oauth'));
   const [apiKey, setApiKey] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [slug, setSlug] = useState('');
@@ -192,6 +193,12 @@ const AddMcpConnectorForm = ({
             ))}
           </RadioGroup>
         </FormControl>
+      )}
+
+      {presetUrl && auth === 'oauth' && (
+        <Typography level="body-sm" data-testid="custom-mcp-add-oauth-note">
+          You sign in with {presetName ?? 'the provider'} in the next step.
+        </Typography>
       )}
 
       {auth === 'api_key' && (

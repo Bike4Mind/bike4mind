@@ -25,6 +25,7 @@ describe('hideFromSettingsList', () => {
         'RapidReplySettings',
         'SystemFiles',
         'contextTelemetryAlerts',
+        'freeTierFeatureAccess',
         'logoSettings',
         'modelAccessRevision',
         'modelListRevision',
@@ -100,6 +101,7 @@ describe('abuseControl', () => {
       'holdSignupsFromDomainsYoungerThanDays',
       'maxSignupsPerAsnPerHour',
       'maxSignupsPerIpPerDay',
+      'refuseTorSignups',
       'signupAnomaly',
       'signupBotChecksEnabled',
       'signupBurstAutoHold',
@@ -126,6 +128,13 @@ describe('abuseControl', () => {
       'turnstileSiteKey',
     ],
     spend: [
+      'cheapLaneDailySpendCapCredits',
+      'cheapLaneEnabled',
+      'cheapLaneMaxOutputUsdPer1M',
+      'cheapLaneMaxPromptTokens',
+      'cheapLaneOutOfCreditsDailyBudgetUsd',
+      'cheapLaneRequestsPerMinute',
+      'cheapLaneWebOnly',
       'freeTierDailySpendCapCredits',
       'freeTierDailySystemCostCapUsd',
       'freeTierDay1SpendCapCredits',
@@ -253,5 +262,16 @@ describe('abuseControl', () => {
     ]);
     expect(resolveSettingDefinition('ExtensionAbuseLever')?.abuseControl).toBe('traffic');
     expect(abuseControlSettingKeys('traffic')).toContain('ExtensionAbuseLever');
+  });
+});
+
+describe('cheap lane rollout', () => {
+  it('defaults the master flag off and the free-account daily ceiling to 2,000 credits', () => {
+    expect(settingsMap.cheapLaneEnabled.defaultValue).toBe(false);
+    expect(settingsMap.cheapLaneDailySpendCapCredits.defaultValue).toBe(2_000);
+  });
+
+  it('pays for nothing after credits run out until an admin sets a budget', () => {
+    expect(settingsMap.cheapLaneOutOfCreditsDailyBudgetUsd.defaultValue).toBe(0);
   });
 });

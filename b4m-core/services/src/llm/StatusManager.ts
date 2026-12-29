@@ -1,15 +1,24 @@
 import {
   type LiveToolStep,
+  type LiveTurnProgress,
   IChatHistoryItemDocument,
   PartialExcept,
   StreamedChatCompletionAction,
   StreamedRapidReplyAction,
   CHAT_MESSAGE_WITHHELD_FIELDS,
+  type IMessageDataToClient,
+  type ITurnDelivery,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { ClientMessageSender } from '@bike4mind/utils';
+import type { FrameDelivery } from '@bike4mind/utils';
+import { WS_MAX_FRAME_BYTES } from '@bike4mind/utils/ws/deliveryFailure';
 import { z } from 'zod';
 import throttle from 'lodash/throttle.js';
+import { emitStreamingCount } from './streamingMetrics';
+
+export const CHAT_FRAME_NOT_DELIVERED_METRIC = 'ChatFrameNotDelivered';
+/** Warn while a growing reply can still be delivered, not only once it no longer can. */
+const NEAR_LIMIT_FRAME_BYTES = WS_MAX_FRAME_BYTES * 0.9;
 
 interface StatusUpdateOptions {
   /** If true, the status message will not be sent to the client. */
@@ -20,8 +29,13 @@ interface StatusUpdateOptions {
   skipPayloadOptimization?: boolean;
 }
 
-/** The one ClientMessageSender method the turn's frame paths call; lets a host inject its own sink. */
-export type ClientFrameSender = Pick<ClientMessageSender, 'sendToClient'>;
+/**
+ * The one ClientMessageSender method the turn's frame paths call; lets a host inject its own sink,
+ * which may not know what became of a frame.
+ */
+export type ClientFrameSender = {
+  sendToClient(userId: string, endpoint: string, action: IMessageDataToClient): Promise<FrameDelivery | void>;
+};
 
 export class StatusManager {
   private clientMessageSender: ClientFrameSender;
@@ -32,9 +46,15 @@ export class StatusManager {
   // Throttled function for non-critical updates
   private throttledSend: ReturnType<typeof throttle>;
   private liveToolSteps: (() => LiveToolStep[]) | null = null;
+  private turnProgress: (() => LiveTurnProgress) | null = null;
 
   // Track last sent payload to avoid redundant updates
   private lastSentPayload: string | null = null;
+
+  private readonly delivery = { frames: 0, noConnectionFrames: 0, failedFrames: 0, maxFrameBytes: 0 };
+  private lastDeliveredAt?: number;
+  /** Conditions already reported this turn, so a long stream reports each once. */
+  private readonly reported = new Set<string>();
 
   constructor(clientMessageSender: ClientFrameSender, logger: Logger, wsHttpsUrl: string, userId: string) {
     this.clientMessageSender = clientMessageSender;
@@ -54,6 +74,11 @@ export class StatusManager {
   /** Where streaming frames read the turn's tool steps from (LiveToolSteps.toFrame). */
   public setLiveToolSteps(read: () => LiveToolStep[]): void {
     this.liveToolSteps = read;
+  }
+
+  /** Where running frames read what the turn is doing (LiveTurnProgressReporter.toFrame). */
+  public setTurnProgress(read: () => LiveTurnProgress): void {
+    this.turnProgress = read;
   }
 
   public async sendStatusUpdate(
@@ -92,6 +117,9 @@ export class StatusManager {
         return;
       }
       this.lastSentPayload = payloadString;
+      const questId = String(quest.id);
+      const bytes = Buffer.byteLength(payloadString);
+      this.checkFrameSize(questId, bytes);
 
       // PERFORMANCE FIX: Add retry logic for AWS Lambda container issues
       let retryCount = 0;
@@ -99,11 +127,13 @@ export class StatusManager {
 
       while (retryCount <= maxRetries) {
         try {
-          await this.clientMessageSender.sendToClient(this.userId, this.wsHttpsUrl, payload);
+          const result = await this.clientMessageSender.sendToClient(this.userId, this.wsHttpsUrl, payload);
+          this.recordDelivery(questId, bytes, result);
           break; // Success, exit retry loop
         } catch (error) {
           retryCount++;
           if (retryCount > maxRetries) {
+            this.recordDelivery(questId, bytes, { connections: 1, delivered: 0, failures: ['other'] });
             throw error; // Re-throw after max retries
           }
 
@@ -117,6 +147,49 @@ export class StatusManager {
     } catch (error) {
       this.logger.error('Error sending status update after retries:', error);
       // Don't throw - we want to continue processing even if status updates fail
+    }
+  }
+
+  /** This turn's frame counts so far, with times relative to `startedAt`. */
+  public deliverySnapshot(startedAt: number): ITurnDelivery {
+    return {
+      ...this.delivery,
+      ...(this.lastDeliveredAt !== undefined ? { lastDeliveredMs: this.lastDeliveredAt - startedAt } : {}),
+    };
+  }
+
+  private once(condition: string): boolean {
+    if (this.reported.has(condition)) return false;
+    this.reported.add(condition);
+    return true;
+  }
+
+  private checkFrameSize(questId: string, frameBytes: number): void {
+    this.delivery.maxFrameBytes = Math.max(this.delivery.maxFrameBytes, frameBytes);
+    if (frameBytes < NEAR_LIMIT_FRAME_BYTES) return;
+    const overLimit = frameBytes > WS_MAX_FRAME_BYTES;
+    if (!this.once(overLimit ? 'over_limit' : 'near_limit')) return;
+    this.logger.warn(`[WebSocket] Chat frame ${overLimit ? 'over' : 'near'} the size limit`, {
+      questId,
+      frameBytes,
+      limitBytes: WS_MAX_FRAME_BYTES,
+    });
+  }
+
+  private recordDelivery(questId: string, frameBytes: number, result: FrameDelivery | void): void {
+    this.delivery.frames += 1;
+    if (!result) return;
+    if (result.delivered > 0) this.lastDeliveredAt = Date.now();
+    const failures = result.failures.filter(reason => reason !== 'gone');
+    if (failures.length === 0) {
+      if (result.delivered === 0) this.delivery.noConnectionFrames += 1;
+      return;
+    }
+    this.delivery.failedFrames += 1;
+    for (const reason of new Set(failures)) {
+      if (!this.once(`failed:${reason}`)) continue;
+      this.logger.warn('[WebSocket] Chat frame not delivered', { questId, reason, frameBytes });
+      emitStreamingCount(CHAT_FRAME_NOT_DELIVERED_METRIC, { Reason: reason }, this.logger);
     }
   }
 
@@ -215,10 +288,17 @@ export class StatusManager {
     // Record view: a withheld field may be retired from the typed payload yet still stored on old quests.
     for (const field of CHAT_MESSAGE_WITHHELD_FIELDS) delete (publicQuestPayload as Record<string, unknown>)[field];
 
+    // promptMeta holds a second copy of the prompt once the turn has recorded its request.
+    if (publicQuestPayload.promptMeta?.prompt) {
+      const { prompt: _prompt, ...promptMeta } = publicQuestPayload.promptMeta;
+      publicQuestPayload.promptMeta = promptMeta;
+    }
+
     return {
       action: 'streamed_chat_completion',
       quest: publicQuestPayload,
       statusMessage: status ?? '',
+      ...(isRunning && this.turnProgress ? { turnProgress: this.turnProgress() } : {}),
     };
   }
 

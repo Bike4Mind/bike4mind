@@ -11,7 +11,7 @@ export const AUTHORING_RATE_LIMIT_BUCKET = 'POST /api/v1/agents/[id]/authoring';
 export async function findOwnedAgent(id: string, userId: string) {
   const agent = await agentRepository.findById(id);
   try {
-    assertAgentAccess(agent, userId, 'own');
+    assertAgentAccess(agent, { id: userId }, 'own');
     return agent;
   } catch (error) {
     if (error instanceof ForbiddenError) throw new NotFoundError('Agent not found');

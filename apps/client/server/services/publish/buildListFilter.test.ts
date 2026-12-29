@@ -32,6 +32,20 @@ describe('buildListVisibilityFilter', () => {
     expect(f!.$or).toContainEqual({ visibility: 'organization', tier: 'organization', scopeId: 'org9' });
   });
 
+  it("lists a user or project page shared with the user's org by its recorded organizationId", () => {
+    const f = buildListVisibilityFilter({ userId: 'u1', isAdmin: false, userOrganizationId: 'org9' });
+    expect(f!.$or).toContainEqual({
+      visibility: 'organization',
+      tier: { $ne: 'organization' },
+      organizationId: 'org9',
+    });
+  });
+
+  it('adds no org clause for a user with no org', () => {
+    const f = buildListVisibilityFilter({ userId: 'u1', isAdmin: false });
+    expect(f!.$or.some(c => 'organizationId' in c || (c as { tier?: string }).tier === 'organization')).toBe(false);
+  });
+
   it('includes a project clause for the user accessible projects', () => {
     const f = buildListVisibilityFilter({ userId: 'u1', isAdmin: false, userProjectIds: ['p1', 'p2'] });
     expect(f!.$or).toContainEqual({ visibility: 'project', tier: 'project', scopeId: { $in: ['p1', 'p2'] } });

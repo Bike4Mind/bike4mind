@@ -741,3 +741,87 @@ describe('projectKeyOf', () => {
     expect(projectKeyOf('devbox', repo)).not.toBe(projectKeyOf('nas', repo));
   });
 });
+
+describe('Bike4Mind projects in the Chat sidebar', () => {
+  const now = new Date(2026, 11, 15, 9);
+  const web = (id: string, notebookId: string, extra: Partial<ChatSessionSummary> = {}) =>
+    session({
+      id,
+      importOrigin: { kind: 'b4m-web', sourceId: notebookId, importedAt: 'x', sourceUpdatedAt: 'x' },
+      ...extra,
+    });
+  const projects = [
+    { id: 'p-old', name: 'Old', sessionIds: ['nb-a'] },
+    { id: 'p-new', name: 'New', sessionIds: ['nb-b', 'nb-c'] },
+    { id: 'p-zeta', name: 'Zeta', sessionIds: [] },
+    { id: 'p-alpha', name: 'Alpha', sessionIds: ['nb-gone'] },
+  ];
+  const group = (sessions: ChatSessionSummary[], userSections = undefined as Parameters<typeof groupSessions>[2]) =>
+    groupSessions(sessions, 'chat', userSections, true, false, undefined, now, projects);
+
+  it('puts project chats under their project and nowhere else', () => {
+    const sections = group([
+      web('a', 'nb-a', { updatedAt: '2026-12-01T00:00:00.000Z' }),
+      web('b', 'nb-b', { updatedAt: '2026-12-10T00:00:00.000Z' }),
+      web('loose', 'nb-loose'),
+    ]);
+    expect(sections.webProjects.map(entry => [entry.project.id, entry.sessions.map(row => row.id)])).toEqual([
+      ['p-new', ['b']],
+      ['p-old', ['a']],
+      ['p-alpha', []],
+      ['p-zeta', []],
+    ]);
+    expect(sections.loose.map(row => row.id)).toEqual(['loose']);
+    expect(sections.dated?.flatMap(entry => entry.sessions.map(row => row.id))).toEqual(['loose']);
+  });
+
+  it('ranks archived and pinned over a project, and a project over a section', () => {
+    const userSections = { sections: [{ id: 'sec', name: 'Reading' }], assignments: { b: 'sec', c: 'sec' } };
+    const sections = group(
+      [web('a', 'nb-a', { archived: true }), web('b', 'nb-b', { pinned: true }), web('c', 'nb-c')],
+      userSections as Parameters<typeof groupSessions>[2]
+    );
+    expect(sections.archived.map(row => row.id)).toEqual(['a']);
+    expect(sections.pinned.map(row => row.id)).toEqual(['b']);
+    expect(sections.webProjects.find(entry => entry.project.id === 'p-new')?.sessions.map(row => row.id)).toEqual([
+      'c',
+    ]);
+    expect(sections.custom[0]?.sessions).toEqual([]);
+  });
+
+  it('leaves a chat on this computer or a local copy out of every project', () => {
+    const forked = web('forked', 'nb-a', {
+      importOrigin: { kind: 'b4m-web', sourceId: 'nb-a', importedAt: 'x', sourceUpdatedAt: 'x', forkedAt: 'y' },
+    });
+    const sections = group([session({ id: 'local' }), forked]);
+    expect(sections.webProjects.every(entry => entry.sessions.length === 0)).toBe(true);
+    expect(sections.loose.map(row => row.id).sort()).toEqual(['forked', 'local']);
+  });
+
+  it('draws no project block in Code mode', () => {
+    const sections = groupSessions(
+      [web('a', 'nb-a', { mode: 'code' })],
+      'code',
+      undefined,
+      true,
+      false,
+      undefined,
+      now,
+      projects
+    );
+    expect(sections.webProjects).toEqual([]);
+  });
+
+  it('counts only expanded projects in the drawn order, between pinned and sections', () => {
+    const userSections = { sections: [{ id: 'sec', name: 'Reading' }], assignments: { filed: 'sec' } };
+    const sections = group(
+      [web('pin', 'nb-pin', { pinned: true }), web('b', 'nb-b'), web('a', 'nb-a'), session({ id: 'filed' })],
+      userSections as Parameters<typeof groupSessions>[2]
+    );
+    expect(orderedSessions(sections, { isProjectOpen: id => id === 'p-old' }).map(row => row.id)).toEqual([
+      'pin',
+      'a',
+      'filed',
+    ]);
+  });
+});

@@ -1,12 +1,14 @@
 import { FC, useState } from 'react';
 import { Button, FormControl, FormHelperText, Input, Stack, Typography } from '@mui/joy';
 import { OrgSlugSchema, type IOrganizationDocument, type WithId } from '@bike4mind/common';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  getOfficialPostCount,
   setOrganizationOfficialPublishing,
   type OfficialPublishingState,
 } from '@client/app/utils/organizationAPICalls';
+import { officialFeedPath } from '@client/app/utils/officialFeedPath';
 import { getErrorMessage } from '@client/app/utils/error';
 import { ActionDialog, ADMIN_REASON_PRESETS, SectionCard, StatusChip } from './shared';
 import { AdminPermissionAction } from './shared/MissingPermission';
@@ -63,6 +65,20 @@ const OrganizationOfficialPublishingCard: FC<{ org: WithId<IOrganizationDocument
       setServerError(getErrorMessage(error));
       setPending(null);
     },
+  });
+
+  // Read each time the dialog opens: the number is what the admin is about to take offline. The query
+  // keeps its last result while the dialog is closed, so only a finished, successful read is shown.
+  const {
+    data: postCount,
+    isSuccess: postCountRead,
+    isFetching: postCountRefreshing,
+  } = useQuery({
+    queryKey: ['official-post-count', org.id],
+    queryFn: () => getOfficialPostCount(org.id),
+    enabled: pending === 'off',
+    staleTime: 0,
+    gcTime: 0,
   });
 
   const subtitle = enabled
@@ -140,6 +156,20 @@ const OrganizationOfficialPublishingCard: FC<{ org: WithId<IOrganizationDocument
               )
             }
           </AdminPermissionAction>
+          {enabled && saved.slug && (
+            <Button
+              component="a"
+              href={officialFeedPath(saved.slug)}
+              target="_blank"
+              rel="noopener"
+              size="sm"
+              variant="outlined"
+              color="neutral"
+              data-testid="org-official-publishing-view-feed"
+            >
+              View feed
+            </Button>
+          )}
         </Stack>
       </Stack>
       <ActionDialog
@@ -162,7 +192,16 @@ const OrganizationOfficialPublishingCard: FC<{ org: WithId<IOrganizationDocument
         open={pending === 'off'}
         onClose={() => setPending(null)}
         title={`Turn off official publishing for ${org.name}?`}
-        description="Official posts and the feed stop loading for everyone. Nothing is deleted. Turning it back on restores them."
+        description={
+          <>
+            {postCountRead && !postCountRefreshing ? (
+              <strong>{`${postCount} official ${postCount === 1 ? 'post' : 'posts'}`}</strong>
+            ) : (
+              'Official posts'
+            )}{' '}
+            and the feed stop loading for everyone. Nothing is deleted. Turning it back on restores them.
+          </>
+        }
         reasonPresets={ADMIN_REASON_PRESETS.orgOfficialPublishing}
         confirmLabel="Turn off"
         tone="danger"

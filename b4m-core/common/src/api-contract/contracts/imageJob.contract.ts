@@ -9,6 +9,8 @@ import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import {
   ApiErrorSchema,
   BillingOrganizationForbiddenErrorSchema,
+  FREE_TIER_FORBIDDEN_NOTE,
+  GENERATION_CREATE_RATE_LIMITED_DESCRIPTION,
   ScopeForbiddenErrorSchema,
   StorageLimitErrorSchema,
 } from '../../schemas/chat';
@@ -102,7 +104,7 @@ export const createImageJobContract = defineEndpoint({
     403: {
       description:
         `The API key lacks the \`ai:generate\` scope, the model is not allowed for you or your organization, or ` +
-        BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION,
+        `${BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION} ${FREE_TIER_FORBIDDEN_NOTE}`,
       schema: BillingOrganizationForbiddenErrorSchema,
     },
     404: {
@@ -123,7 +125,7 @@ export const createImageJobContract = defineEndpoint({
         'without `files:write`; any other file is `input_image_not_found`.',
       schema: ImageJobErrorResponseSchema,
     },
-    429: rateLimited,
+    429: { description: GENERATION_CREATE_RATE_LIMITED_DESCRIPTION, schema: ApiErrorSchema },
   },
   emitsRateLimitHeaders: true,
   codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: exampleBody },

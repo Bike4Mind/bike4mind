@@ -18,8 +18,10 @@ const m = vi.hoisted(() => ({
   enqueuePublishThumbnail: vi.fn(),
   deletePublishThumbnails: vi.fn(),
   softDelete: vi.fn(),
+  recordListing: vi.fn(),
   buildReactArtifactBundle: vi.fn(),
   createConfirmation: vi.fn(),
+  organizationAudience: vi.fn(),
 }));
 
 /** A query that resolves when awaited and also supports the `.sort().select().lean()` chain. */
@@ -33,6 +35,7 @@ const query = (value: unknown) => ({
 vi.mock('@bike4mind/database', () => ({
   liveShareTokens: (page: { shareTokens?: unknown[] }) => page.shareTokens ?? [],
   mcpConfirmationRepository: { create: (...a: unknown[]) => m.createConfirmation(...a) },
+  Organization: { findById: () => ({ select: () => ({ lean: async () => ({ name: 'Acme' }) }) }) },
   PublishedArtifact: {
     create: (...a: unknown[]) => m.create(...a),
     findOne: (...a: unknown[]) => m.findOne(...a),
@@ -51,9 +54,13 @@ vi.mock('@bike4mind/server-utils/services/publish/invalidatePublishCdn', () => (
   invalidatePublishCdn: (...a: unknown[]) => m.invalidatePublishCdn(...a),
   toCacheTarget: (doc: unknown) => doc,
 }));
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  recordExploreListingChange: (...a: unknown[]) => m.recordListing(...a),
+}));
 vi.mock('./organizationPolicy', () => ({
   assertPublicationPublicLink: (...a: unknown[]) => m.assertPublicationPublicLink(...a),
 }));
+vi.mock('./organizationAudience', () => ({ organizationAudience: m.organizationAudience }));
 vi.mock('./checkPublishQuota', () => ({
   archivedVersionBytes: () => 0,
   checkPublishQuota: (...a: unknown[]) => m.checkPublishQuota(...a),
@@ -108,6 +115,10 @@ beforeEach(() => {
   m.findOneAndUpdate.mockImplementation(() => Promise.resolve(savedDoc()));
   m.invalidatePublishCdn.mockResolvedValue(undefined);
   m.enqueuePublishThumbnail.mockResolvedValue(undefined);
+  m.organizationAudience.mockImplementation(async (page: { tier: string; visibility: string }) => ({
+    ok: true,
+    organizationId: page.visibility === 'organization' && page.tier !== 'organization' ? 'org_owner' : null,
+  }));
 });
 
 describe('absolutePublishUrl', () => {
@@ -134,6 +145,22 @@ describe('publishStoredArtifact', () => {
       expect.objectContaining({ tier: 'user', scopeId: user.id, ownerId: user.id, credential })
     );
     expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it('records the org a page published at organization visibility is shared with', async () => {
+    await publishStoredArtifact({ ...base, visibility: 'organization' });
+    expect(m.organizationAudience).toHaveBeenCalledWith({ tier: 'user', visibility: 'organization', ownerId: user.id });
+    expect(m.create.mock.calls[0][0]).toMatchObject({ visibility: 'organization', organizationId: 'org_owner' });
+  });
+
+  it('refuses organization visibility with 422 when the owner has no org, writing nothing', async () => {
+    m.organizationAudience.mockResolvedValueOnce({ ok: false, code: 'invalid_override', error: 'no org' });
+    await expect(publishStoredArtifact({ ...base, visibility: 'organization' })).rejects.toMatchObject({
+      statusCode: 422,
+      message: 'no org',
+    });
+    expect(m.create).not.toHaveBeenCalled();
+    expect(m.upload).not.toHaveBeenCalled();
   });
 
   it('marks the new page with the artifact id that its unique index keys on', async () => {
@@ -357,6 +384,22 @@ describe('unpublishStoredArtifact', () => {
     expect(m.deletePublishThumbnails).toHaveBeenCalledWith(['abc123def456'], logger);
   });
 
+  it.each([
+    [
+      'logs that a listed page left Explore',
+      true,
+      [[{ publicId: 'p1', change: 'removed', reason: 'owner', userId: 'user-1' }]],
+    ],
+    ['logs no listing change for a page that was not listed', false, []],
+  ])('%s', async (_label, listedInExplore, calls) => {
+    m.recordListing.mockClear();
+    m.findOne.mockReturnValue(
+      query({ publicId: 'p1', visibility: 'public', listedInExplore, softDelete: m.softDelete })
+    );
+    await unpublishStoredArtifact({ user, artifactId: 'art-1', logger });
+    expect(m.recordListing.mock.calls).toEqual(calls);
+  });
+
   it('does not purge the CDN for a page that was never public', async () => {
     m.findOne.mockReturnValue(query({ publicId: 'p1', visibility: 'private', softDelete: m.softDelete }));
     await unpublishStoredArtifact({ user, artifactId: 'art-1', logger });
@@ -385,6 +428,17 @@ describe('exposure ceiling', () => {
     expect(m.create).not.toHaveBeenCalled();
     expect(m.upload).not.toHaveBeenCalled();
     expect(m.consumePublishAction).not.toHaveBeenCalled();
+  });
+
+  it('names and freezes the organization an organization publish shares the page with', async () => {
+    await expect(
+      publishStoredArtifact({ ...publish, visibility: 'organization', credential: key('private') })
+    ).rejects.toMatchObject({ statusCode: 202 });
+    expect(pendingOf()).toMatchObject({
+      frozen: { organizationId: 'org_owner' },
+      summary: { to: 'organization', to_organization: 'Acme' },
+    });
+    expect(m.create).not.toHaveBeenCalled();
   });
 
   it('publishes within the ceiling without asking', async () => {

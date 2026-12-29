@@ -15,6 +15,7 @@ import {
 import {
   SIGNUP_SIGNAL_LABELS,
   SIGNUP_SIGNALS,
+  SIGNUP_TOO_NEW_LABEL,
   type SignupTimeseries,
 } from '@bike4mind/server-utils/app/utils/signupSignals';
 import type { AdminPalette } from '@client/app/utils/themes/admin';
@@ -22,10 +23,11 @@ import { formatBucketLabel } from './useSignupTimeseries';
 
 export type SignupChartMode = 'status' | 'signals';
 
-/** Likely legit is the primary series (accent); suspected takes the warn status tone. */
+/** Likely legit is the primary series (accent); suspected takes the warn status tone; undecided stays grey. */
 export const signupStatusColors = (admin: AdminPalette) => ({
   likelyLegit: admin.accent,
   suspected: admin.status.warn.foreground,
+  tooNew: admin.inkMuted,
 });
 
 type SignupChartProps = {
@@ -116,6 +118,15 @@ export function SignupChart({
                 name="Likely legit"
                 stackId="signups"
                 fill={statusColors.likelyLegit}
+                stroke={admin.surface}
+                strokeWidth={1}
+                isAnimationActive={false}
+              />
+              <Bar
+                dataKey="tooNew"
+                name={SIGNUP_TOO_NEW_LABEL}
+                stackId="signups"
+                fill={statusColors.tooNew}
                 stroke={admin.surface}
                 strokeWidth={1}
                 isAnimationActive={false}

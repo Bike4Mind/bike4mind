@@ -12,6 +12,7 @@ import {
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
 import type { DetectionCaseAccountRow } from '@client/app/hooks/data/shadowDetections';
 import { DataTable, StatusChip, formatUtc, relativeTime, type AdminReasonDraft, type DataColumn } from './shared';
+import { DetectionCaseUsageSummary, formatCaseCredits } from './DetectionCaseUsage';
 
 /**
  * The deterministic case brief on the Detections page (built server-side by
@@ -79,6 +80,7 @@ export const EXCLUSION_REASON_TEXT: Record<DetectionCaseExclusionReason, string>
   no_own_evidence: 'On the shared device, but no farming marker of its own and its grant is not drained',
   not_on_throwaway_domain: 'Not on the throwaway domain; in this case by another link only',
   throwaway_domain_only: 'On a throwaway domain, but its accounts have nothing else in common',
+  not_in_qualifying_group: 'In this case, but not among the accounts this conclusion rests on',
 };
 
 const PREFILL_REASON_COUNT = 3;
@@ -143,18 +145,22 @@ const Dash: React.FC = () => <Typography sx={muted}>-</Typography>;
 const credits = (value: number) => Math.round(value).toLocaleString();
 
 /**
- * A masked address that never truncates: the masked local part is short by construction, and both the
- * mask and the domain (disposable, alias, shared company domain) are evidence.
+ * A masked address that never truncates, since the mask and the domain (disposable, alias, shared company
+ * domain) are both evidence: it wraps before the `@`, then inside a domain wider than the cell.
  */
 const MaskedAddress: React.FC<{ value: string; userId: string }> = ({ value, userId }) => {
   const at = value.lastIndexOf('@');
   const local = at > 0 ? value.slice(0, at) : value;
   const domain = at > 0 ? value.slice(at) : '';
   return (
-    <Box component="span" sx={{ display: 'inline-flex', whiteSpace: 'nowrap' }}>
+    <Box component="span" sx={{ display: 'inline-flex', flexWrap: 'wrap' }}>
       <Box component="span">{local}</Box>
       {domain && (
-        <Box component="span" sx={{ flexShrink: 0 }} data-testid={`detection-case-brief-domain-${userId}`}>
+        <Box
+          component="span"
+          sx={{ minWidth: 0, overflowWrap: 'anywhere' }}
+          data-testid={`detection-case-brief-domain-${userId}`}
+        >
           {domain}
         </Box>
       )}
@@ -206,7 +212,7 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
       return (
         <Stack>
           <Tooltip title={formatUtc(date)}>
-            <Typography component="time" dateTime={date.toISOString()} tabIndex={0} level="body-sm" noWrap>
+            <Typography component="time" dateTime={date.toISOString()} tabIndex={0} level="body-sm">
               {relativeTime(date, now)}
             </Typography>
           </Tooltip>
@@ -234,7 +240,7 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
     render: ({ account }) =>
       account ? (
         <Stack data-testid={`detection-case-brief-spent-${account.userId}`}>
-          <Typography level="body-sm">{credits(account.spent30d)}</Typography>
+          <Typography level="body-sm">{formatCaseCredits(account.spent30d)}</Typography>
           {account.grantCredits ? (
             <Typography level="body-xs" sx={muted}>
               of {credits(account.grantCredits)}
@@ -321,6 +327,7 @@ export const DetectionCaseBriefSection: React.FC<{
         <Typography level="title-sm">Case brief</Typography>
         <CaseBriefChip brief={brief} testId="detection-case-brief-conclusion" />
       </Stack>
+      {brief.usage && <DetectionCaseUsageSummary usage={brief.usage} memberCount={brief.members.length} now={now} />}
       <List
         marker="disc"
         size="sm"

@@ -29,7 +29,7 @@ Chat and Code are where conversations live: each one filters the sidebar, and **
 
 ## Settings
 
-Open **Settings** from the account menu. Its pages are, in order: **General**, **Notifications and sounds**, **Agents and code**, **Models**, **Connections**, **Permissions**, **Data and privacy**, **Advanced**, and **About and updates**.
+Open **Settings** from the account menu. Its pages include **General**, **Notifications and sounds**, **Agents and code**, **Models**, **Connections**, **Permissions**, **Data and privacy**, and **Advanced**. Open **About and updates** with the download icon above the account controls. If the sidebar is hidden, use **About and updates** in Settings.
 
 The account menu also holds **Customize**, **Models** (the model catalog), **Billing**, **Profile**, **Send Feedback**, and **Open Bike4Mind web**.
 

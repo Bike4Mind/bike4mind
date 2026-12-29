@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   ForbiddenError,
   getToolSideEffects,
+  MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   type ReadOrgModelPolicy,
 } from '@bike4mind/common';
@@ -158,9 +159,15 @@ describe('generateAndSendProactiveMessage org model policy', () => {
     expect(deps).not.toHaveProperty('organizationId');
   });
 
-  it('makes no provider call and posts nothing when the meter refuses the model', async () => {
+  it.each([
+    ['the model for the organization', { errorCode: ORG_MODEL_NOT_ALLOWED_ERROR_CODE }],
+    [
+      'API key calls only',
+      { errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE, reason: 'api_key_requires_subscription' },
+    ],
+  ])('makes no provider call and posts nothing when the meter refuses %s', async (_label, additionalInfo) => {
     const refusing = vi.fn(async () => {
-      throw new ForbiddenError('Model not allowed', { errorCode: ORG_MODEL_NOT_ALLOWED_ERROR_CODE });
+      throw new ForbiddenError('Model not allowed', additionalInfo);
     });
 
     await expect(

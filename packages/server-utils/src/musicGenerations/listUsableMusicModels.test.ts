@@ -8,6 +8,7 @@ import {
   type MusicProviderId,
 } from '@bike4mind/common';
 import { createMusicProviderRegistry, TestMusicProvider, type MusicProvider } from '@bike4mind/utils/musicProviders';
+import { EXPIRED_API_KEY } from '@bike4mind/auth/apiKeyService';
 vi.mock('../billing/assertMediaModelAdmission', () => ({ isMediaModelAdmitted: vi.fn() }));
 
 import { isMediaModelAdmitted } from '../billing/assertMediaModelAdmission';
@@ -118,7 +119,9 @@ describe('listUsableMusicModels', () => {
     vi.mocked(isMediaModelAdmitted).mockImplementation(async (_user, modelId) => modelId !== 'lyria-3.5');
     const models = await listUsableMusicModels('u1', deps(), { organizationId: 'org-1' });
     expect(models.map(m => m.id)).toEqual(['lyria-3-clip-preview']);
-    expect(isMediaModelAdmitted).toHaveBeenCalledWith('u1', 'lyria-3-clip-preview', undefined, 'org-1');
+    expect(isMediaModelAdmitted).toHaveBeenCalledWith('u1', 'lyria-3-clip-preview', undefined, 'org-1', undefined, {
+      feature: 'music',
+    });
   });
 
   it('lists enabled, registered models with a usable key, in catalog order', async () => {
@@ -133,6 +136,7 @@ describe('listUsableMusicModels', () => {
       'lyria-3-clip-preview',
     ]);
     expect(await listUsableMusicModels('u1', deps({ keys: { 'gemini-lyria': null } }))).toEqual([]);
+    expect(await listUsableMusicModels('u1', deps({ keys: { 'gemini-lyria': EXPIRED_API_KEY } }))).toEqual([]);
     expect(
       (await listUsableMusicModels('u1', deps({ withTest: true, keys: { 'gemini-lyria': null } }))).map(m => m.id)
     ).toEqual(['test-music']);

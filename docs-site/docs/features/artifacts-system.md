@@ -108,7 +108,7 @@ Click **Artifacts** in the sidebar to open the library. It lists the artifacts y
 ### Finding Artifacts
 
 - **Search**: Search titles and descriptions
-- **Status**: **All**, **Live** or **Not published**
+- **Status**: **All**, **Live** or **Not published**, plus **Organization** when your organization shares artifacts
 - **Access**: When you have live artifacts, narrow by **Passphrase**, **Public**, **Team** or **Private**
 - **Type**: **HTML**, **React**, **Diagram**, **Chart** or **Code**
 - **Sort**: **Last updated**, **Newest**, **Title A-Z** or **Type**
@@ -131,6 +131,30 @@ Publish an artifact as a live link with **Publish...** in the library, or **Shar
 | **Project** | Members of the project, and anyone you send a private link to |
 | **Private** | Only you, and anyone you send a private link to |
 
+### Sharing With Your Organization
+
+> **Availability:** An administrator turns organization sharing on. Until then, **Share with organization** and the **Organization** filter do not appear.
+
+**Share with organization** gives your organization its own copy of an HTML artifact. Your own artifact does not change, and editing it later does not change the copy. Other artifact types cannot be shared yet.
+
+**Preview** shows the copy exactly as the organization will see it, and the dialog tells you what was left out before you share:
+
+- Scripts do not run, so interactive parts of the page stop working
+- Images and fonts loaded from other sites are not included
+- Styling too large to keep is dropped
+- A copy can be up to 5 MB
+
+Choose what **Everyone in** the organization gets - **No access**, **Can view** or **Can edit**. In the copy's **Access** dialog you can change that later, and give one person **Can view**, **Can edit** or **Can manage**. Owners and managers of the organization can always manage a copy. Access ends when someone leaves the organization.
+
+Open a copy from the **Organization** segment of the Artifacts library. On its page you can:
+
+- **Update** it from any version of one of your own HTML artifacts. If someone replaced it while you were choosing, you are told who, and you can look at their version first. **Undo** puts the previous version back.
+- **Access** - change who can open it
+- **Delete earlier versions** - keeps only the current one
+- **Delete** - restorable for 30 days from **Recently deleted** in the same segment
+
+The 20 most recent versions are kept, for 90 days after each is replaced. Copies count toward your organization's storage.
+
 ### Library Actions
 
 Each artifact has a **More actions** menu with:
@@ -140,6 +164,7 @@ Each artifact has a **More actions** menu with:
 - **Rename**
 - **Download**
 - **Open source notebook** or **Open source project**, when the artifact came from one
+- **Share with organization**, when your organization shares artifacts
 - **Delete...**, which can also take down the artifact's live page
 
 ---

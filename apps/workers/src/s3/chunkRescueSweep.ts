@@ -27,6 +27,7 @@ import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import {
   buildFabFileChunkScanFilter,
   buildStrandedVectorizeScanFilter,
+  isFreeRescue,
   CHUNK_SCAN_BATCH,
   CHUNK_SCAN_MIN_AGE_MS,
   CHUNK_CLAIM_STALE_MS,
@@ -185,7 +186,7 @@ export async function runStrandedVectorizeRescue(runLogger: Logger): Promise<num
   const cutoff = new Date(now - VECTORIZE_ENQUEUE_RESCUE_MIN_AGE_MS);
   const staleClaimBefore = new Date(now - CHUNK_CLAIM_STALE_MS);
   const candidates = await FabFile.find(buildStrandedVectorizeScanFilter(cutoff, staleClaimBefore))
-    .select('_id userId batchId')
+    .select('_id userId batchId vectorizeFailureCause')
     .limit(CHUNK_SCAN_BATCH)
     .lean();
 
@@ -211,6 +212,7 @@ export async function runStrandedVectorizeRescue(runLogger: Logger): Promise<num
       await sendToQueue(queueUrl, {
         fabFileId: String(file._id),
         userId: String(file.userId),
+        repair: isFreeRescue(file.vectorizeFailureCause),
       });
       sent += 1;
     } catch (err) {

@@ -667,3 +667,133 @@ describe('checkFreeTierDailySpendCap', () => {
     });
   });
 });
+
+describe('checkFreeTierDailySpendCap with the cheap lane', () => {
+  // Fixture ids: the lane's membership is resolved upstream (cheapLane.ts), so the gate only sees these lists.
+  const LANE = ['fixture-cheap-a', 'fixture-cheap-b'];
+  const laneTurn = (model: string, webSession = true) => ({ model, webSession, laneModels: LANE });
+
+  const settingsWithLane = (overrides: Record<string, unknown> = {}) => {
+    const values: Record<string, unknown> = {
+      enforceCredits: true,
+      freeTierDailySpendCapCredits: 200,
+      cheapLaneEnabled: true,
+      cheapLaneWebOnly: true,
+      cheapLaneDailySpendCapCredits: 2_000,
+      ...overrides,
+    };
+    getSettingsValueMock.mockImplementation((key: string) => values[key]);
+  };
+
+  const callWithTurn = (cheapLane: ReturnType<typeof laneTurn> | undefined, user = makeUser(10 * DAY_MS)) => {
+    findByIdMock.mockResolvedValue(user);
+    return checkFreeTierDailySpendCap({
+      userId: user.id,
+      userRepository: mockUserRepo,
+      usageEventRepository: mockUsageRepo,
+      logger: mockLogger,
+      ...(cheapLane ? { cheapLane } : {}),
+    });
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    getSettingsMapMock.mockResolvedValue({});
+    resolveUserRateTierMock.mockResolvedValue('free');
+    systemCostUsdByUserSinceMock.mockResolvedValue(0);
+  });
+
+  it('applies the independent ceiling to lane turns and the ordinary ceiling to frontier spend', async () => {
+    settingsWithLane();
+    // The lane spend is above the ordinary ceiling and below the lane ceiling.
+    findDailySpendByUserMock.mockImplementation(
+      async (_id: string, _since: Date, options?: { cheapLane?: 'only' | 'exclude' }) =>
+        options?.cheapLane === 'exclude' ? 0 : 1_500
+    );
+
+    await expect(callWithTurn(laneTurn('fixture-cheap-a'))).resolves.toMatchObject({ remainingCredits: 500 });
+    expect(findDailySpendByUserMock).toHaveBeenLastCalledWith('user-1', expect.any(Date), { cheapLane: 'only' });
+
+    // A frontier turn leaves the lane spend out, so it is not locked out by it...
+    await expect(callWithTurn(laneTurn('fixture-frontier'))).resolves.toMatchObject({ remainingCredits: 200 });
+    expect(findDailySpendByUserMock).toHaveBeenLastCalledWith('user-1', expect.any(Date), { cheapLane: 'exclude' });
+
+    // ...but its own spend still counts against the normal cap.
+    findDailySpendByUserMock.mockResolvedValue(250);
+    await expect(callWithTurn(laneTurn('fixture-frontier'))).rejects.toThrow('Daily free-tier credit limit reached');
+  });
+
+  it('keeps the system-cost cap on a lane turn', async () => {
+    settingsWithLane({ freeTierDailySystemCostCapUsd: 0.1 });
+    systemCostUsdByUserSinceMock.mockResolvedValue(0.5);
+
+    await expect(callWithTurn(laneTurn('fixture-cheap-a'))).rejects.toThrow('Daily free-tier usage limit reached');
+  });
+
+  it.each([0, 200])('enforces the lane ceiling with an ordinary cap of %s credits', async steadyCap => {
+    settingsWithLane({ freeTierDailySpendCapCredits: steadyCap, cheapLaneDailySpendCapCredits: 2_000 });
+    findDailySpendByUserMock.mockResolvedValue(2_500);
+
+    const error = await callWithTurn(laneTurn('fixture-cheap-b')).catch((err: unknown) => err);
+    expect(isFreeTierDailyCapError(error)).toBe(true);
+    expect((error as Error).message).toBe('Daily limit for the low-cost models reached. Try again tomorrow.');
+    expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', expect.any(Date), { cheapLane: 'only' });
+  });
+
+  it('counts lane spend from UTC midnight and refuses at 2,000 credits', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-28T23:55:00Z'));
+      settingsWithLane();
+      findDailySpendByUserMock.mockResolvedValueOnce(1_999).mockResolvedValueOnce(2_000);
+      const turn = laneTurn('fixture-cheap-a');
+
+      await expect(callWithTurn(turn)).resolves.toEqual({
+        limitCredits: 2_000,
+        remainingCredits: 1,
+        resetAt: new Date('2026-12-29T00:00:00Z'),
+      });
+      await expect(callWithTurn(turn)).rejects.toThrow('Daily limit for the low-cost models reached');
+      expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', new Date('2026-12-28T00:00:00Z'), {
+        cheapLane: 'only',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['fixture-cheap-a', 'fixture-frontier'])('counts all spend for a non-web turn on %s', async model => {
+    settingsWithLane();
+    findDailySpendByUserMock.mockResolvedValue(250);
+
+    await expect(callWithTurn(laneTurn(model, false))).rejects.toThrow('Daily free-tier credit limit reached');
+    expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', expect.any(Date));
+  });
+
+  it('gives a lane model reached without a web session the lane when Web Only is off', async () => {
+    settingsWithLane({ cheapLaneWebOnly: false });
+    findDailySpendByUserMock.mockResolvedValue(250);
+
+    await expect(callWithTurn(laneTurn('fixture-cheap-a', false))).resolves.toMatchObject({ remainingCredits: 1_750 });
+    expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', expect.any(Date), { cheapLane: 'only' });
+  });
+
+  it.each([{ cheapLaneEnabled: false }, { cheapLaneDailySpendCapCredits: 0 }])(
+    'counts all spend while the lane is inactive with %j',
+    async overrides => {
+      settingsWithLane(overrides);
+      findDailySpendByUserMock.mockResolvedValue(250);
+
+      await expect(callWithTurn(laneTurn('fixture-cheap-a'))).rejects.toThrow('Daily free-tier credit limit reached');
+      expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', expect.any(Date));
+    }
+  );
+
+  it('does not cap a paid account on any model', async () => {
+    settingsWithLane();
+    resolveUserRateTierMock.mockResolvedValue('pro');
+
+    await expect(callWithTurn(laneTurn('fixture-frontier'))).resolves.toBeUndefined();
+    expect(findDailySpendByUserMock).not.toHaveBeenCalled();
+  });
+});

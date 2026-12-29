@@ -411,13 +411,9 @@ export interface IFabFile {
   /** Whether this FabFile is currently being vectorized. */
   isVectorizing?: boolean;
   /**
-   * NOT a completion marker, despite the name: every chunk write sets it (see
-   * fabFileService/vectorize.ts and FabFileModel.advanceVectorizeProgress), so a file one chunk
-   * into a fifty-chunk batch already reads true. `vectorized: true` + `isVectorizing: false` is
-   * also what chunking leaves behind at count 0 - see FabFileModel's advanceVectorizeProgress
-   * comment, which names the consequence: the terminal marker is `chunkEmbeddingModelStampedAt`,
-   * not this field. Read that one to mean "finished"; read this one as "has at least one
-   * vectorized chunk".
+   * True only when every chunk has a vector or is oversized past the embedding model's window
+   * (computeChunkVectorRollup's terminal count). To ask "does this file have searchable chunks",
+   * use hasChunkContent: a partly vectorized file reads false here.
    */
   vectorized?: boolean;
   /**
@@ -443,6 +439,13 @@ export interface IFabFile {
    * fan-out is resumed successfully.
    */
   vectorizeEnqueueFailedAt?: Date | null;
+  /** Set when chunks are committed, cleared when all are vectorized. The repair sweep selects on it. */
+  vectorsPendingSince?: Date | null;
+  /** Automatic repair tries used; the sweep stops at MAX_VECTORIZE_REPAIR_ATTEMPTS. */
+  vectorizeRepairAttempts?: number;
+  vectorizeRepairAttemptedAt?: Date | null;
+  /** Category of the last vectorize failure, so grouping never reads raw error text. */
+  vectorizeFailureCause?: VectorizeFailureCause | null;
 
   system?: boolean;
 
@@ -692,6 +695,35 @@ export interface IFabFile {
 
 export interface IFabFileDocument extends IFabFile, IShareableDocument {}
 
+export const VECTORIZE_FAILURE_CAUSES = ['database', 'provider', 'stopped', 'credits', 'access', 'other'] as const;
+export type VectorizeFailureCause = (typeof VECTORIZE_FAILURE_CAUSES)[number];
+
+/** Causes only the owner can clear, which automatic repair therefore never retries. */
+export const OWNER_ACTION_VECTORIZE_CAUSES: VectorizeFailureCause[] = ['credits', 'access'];
+
+export const MAX_VECTORIZE_REPAIR_ATTEMPTS = 3;
+
+/** Age before a file still short of vectors counts as stuck rather than in flight. */
+export const VECTOR_REPAIR_MIN_AGE_MS = 6 * 60 * 60_000;
+
+/** The fields an owner Retry overwrites, as they were before it. */
+export type VectorizeRetrySnapshot = Pick<
+  IFabFile,
+  | 'chunked'
+  | 'chunkStallReason'
+  | 'vectorizeFailureCause'
+  | 'vectorizeRepairAttempts'
+  | 'vectorizeRepairAttemptedAt'
+  | 'vectorsPendingSince'
+>;
+
+/** A rescue is free unless the file was also refused for a reason only its owner can clear. */
+export const isFreeRescue = (cause?: VectorizeFailureCause | null) =>
+  !cause || !OWNER_ACTION_VECTORIZE_CAUSES.includes(cause);
+
+export const hasChunkContent = (file: { vectorized?: boolean; chunkCount?: number | null }): boolean =>
+  Boolean(file.vectorized) || (file.chunkCount ?? 0) > 0;
+
 /**
  * Spread into the `$set` of EVERY update that rewrites a FabFile's bytes in place.
  *
@@ -709,11 +741,12 @@ export interface IFabFileDocument extends IFabFile, IShareableDocument {}
  *
  * Also clears the chunk-derived rollups (`chunkedCharCount`, `maxChunkCharLength`, `embeddedChunkCount`,
  * `embeddedCharCount`) and `serverTextHash`, the admission contract's fingerprint of the extracted text
- * (#1679): each is derived from the file's content, so a byte rewrite invalidates them. Nothing here
- * re-chunks: no rewrite site resets `chunked`, so they are re-stamped only by the next Reprocess /
- * Rebuild / converge pass. Leaving the rollups would grade lake health (#1666) against the PREVIOUS
- * content's chunks - reporting a reachability the current bytes do not have; leaving the hash would
- * let a stale fingerprint claim text the file no longer holds.
+ * (#1679): each is derived from the file's content, so a byte rewrite invalidates them. This patch
+ * itself re-chunks nothing: the user edit paths queue a rebuild after it commits
+ * (apps/client/server/files/rebuildPassagesAfterRewrite.ts), and any other rewrite site is re-stamped
+ * only by the next Reprocess / Rebuild / converge pass. Leaving the rollups would grade lake health
+ * (#1666) against the PREVIOUS content's chunks - reporting a reachability the current bytes do not
+ * have; leaving the hash would let a stale fingerprint claim text the file no longer holds.
  *
  * `documentDate` / `documentDateSource` are deliberately NOT cleared: they describe the chunks still
  * being served, which a rewrite leaves in place, and the re-chunk that replaces those chunks
@@ -1428,7 +1461,7 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
       skipOwnership?: boolean; // Allow-list-as-authority: skip the ownership predicate; ignored unless restrictToFileIds is present
       excludeContent?: boolean; // Exclude heavy fields (content, chunks, vector) for list queries
       excludeFilenameMarkers?: string[]; // Generic retrieval exclusion: leading word-boundary marker match (see @bike4mind/utils/retrievalExclusion)
-      vectorizedOnly?: boolean; // Restrict to vectorized files only (excludes unvectorized)
+      vectorizedOnly?: boolean; // Restrict to files with chunk content (hasChunkContent)
       /**
        * NARROW to the files carrying no tag under ANY of these lake prefixes - an
        * "Uncategorized" bucket. Never widens, so it means nothing without `restrictToDataLake`.
@@ -1853,6 +1886,17 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
    */
   markUploaded(fabFileId: string): Promise<void>;
   markFailedIfNotAlready(fabFileId: string, errorMessage: string): Promise<boolean>;
+  /** Starts an owner Retry; null when the file needs none or one is already running. */
+  claimVectorizeRetry(fabFileId: string, attemptedAt: Date): Promise<VectorizeRetrySnapshot | null>;
+  /** Puts the failure state back when a claimed Retry could not be queued. */
+  restoreVectorizeRetry(fabFileId: string, attemptedAt: Date, previous: VectorizeRetrySnapshot): Promise<void>;
+  /** Records a failure for the current chunk set and returns whether it wrote the first error. */
+  recordVectorizeFailure(
+    fabFileId: string,
+    cause: VectorizeFailureCause,
+    error: string,
+    vectorsPendingSince: Date | null
+  ): Promise<boolean>;
   /**
    * Unconditional counterpart to markFailedIfNotAlready, for a PERMANENT verdict that outranks
    * whatever error the file already carries. Returns the error it replaced (null if there was
@@ -2128,9 +2172,13 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
    * both re-detection and the rescue sweep). Shared by the bulk rebuild wave and the per-file
    * reprocess route so the two cannot drift. Returns the number modified.
    *
-   * Preconditioned on `isChunking: {$ne: true}`: the reset WRITES isChunking:false, so without it a
-   * reset would release a live worker's lease and let a second worker into chunkFabfile's
+   * By default preconditioned on `isChunking: {$ne: true}`: the reset WRITES isChunking:false, so
+   * without it a reset would release a live worker's lease and let a second worker into chunkFabfile's
    * delete-then-insert. Returns the ids actually reset, so the caller enqueues exactly what changed.
+   *
+   * `supersedeRunning` is for a content rewrite, where a running worker holds the old text: it resets
+   * mid-run files too and voids the worker's claim, so that run can no longer commit. It matches only
+   * live files that have passages or are getting them; a never-chunked file is left alone.
    *
    * Stamps `chunkRebuildRequestedAt` in the SAME write (#1939), so the state this creates is never
    * unmarked: the send that follows can fail, and the producer can die before it, without leaving a
@@ -2141,7 +2189,10 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
    * (`chunkStallReason`, `noExtractableTextAt`), which is what makes reprocess the documented way
    * back in for a file the rescue sweep has written off.
    */
-  resetChunkStateByIds(ids: string[], options?: { concurrency?: number }): Promise<string[]>;
+  resetChunkStateByIds(
+    ids: string[],
+    options?: { concurrency?: number; supersedeRunning?: boolean }
+  ): Promise<string[]>;
   /**
    * Mark a file as halted by the convergence kill switch's CHUNK arm, choosing between the two
    * chunkless reasons by whether a producer actually removed its passages, and clearing the

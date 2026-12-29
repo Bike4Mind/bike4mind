@@ -48,6 +48,8 @@ export interface VerifiedUser {
   user: IUserDocument;
   /** Set when the session belongs to a first-party native app and the caller opted in with allowNativeAppSession. */
   nativeAppSession?: true;
+  /** The OAuth client the session was issued to, from the stored session rather than a request header. */
+  sessionClientId?: string;
 }
 
 export interface ApiKeyInfo {
@@ -70,6 +72,8 @@ export interface ApiKeyInfo {
   identifiedClientIds?: string[];
   /** Signed-in only: anonymous embed sessions and chats are refused. */
   identifiedOnly?: boolean;
+  /** Custom MCP connection ids the embed bubble may read from. */
+  dataSources?: string[];
   /** White-label config for an embed key; drives the widget serve route theming. */
   branding?: IEmbedBranding;
   /** Spend ceiling in credits for an embed key. Present 0 = real cap; absent = uncapped. */
@@ -218,6 +222,7 @@ export async function verifyJwtToken(
       username: user.username,
       user,
       ...(nativeAppSession && { nativeAppSession: true as const }),
+      ...(session?.clientId && { sessionClientId: session.clientId }),
     };
   } catch (error) {
     if (error instanceof jwt.JsonWebTokenError) {
@@ -272,6 +277,7 @@ function toApiKeyInfo(v: {
   allowedOrigins?: string[];
   identifiedClientIds?: string[];
   identifiedOnly?: boolean;
+  dataSources?: string[];
   branding?: IEmbedBranding;
   spendCap?: number;
   currentSpend?: number;
@@ -292,6 +298,7 @@ function toApiKeyInfo(v: {
     allowedOrigins: v.allowedOrigins,
     identifiedClientIds: v.identifiedClientIds,
     identifiedOnly: v.identifiedOnly,
+    dataSources: v.dataSources,
     branding: v.branding,
     spendCap: v.spendCap,
     currentSpend: v.currentSpend,

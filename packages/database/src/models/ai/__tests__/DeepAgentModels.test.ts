@@ -4,6 +4,7 @@ import DeepAgentCharterModel, { deepAgentCharterRepository, type IDeepAgentChart
 import DeepAgentHandoffModel, { deepAgentHandoffRepository } from '../DeepAgentHandoffModel';
 import DeepAgentEpisodeModel, { deepAgentEpisodeRepository } from '../DeepAgentEpisodeModel';
 import { IDriveVector } from '../deepAgentTypes';
+import { deserializeCharter, serializeCharter } from '../deepAgentMappers';
 
 const DRIVES: IDriveVector = {
   curiosity: 0.5,
@@ -51,6 +52,21 @@ describe('deep agent persistence', () => {
   });
 
   describe('DeepAgentCharterRepository', () => {
+    it.each([true, false, undefined])(
+      'preserves the original key scope (%s) when an older worker saves a wake',
+      async adminRoleWithheld => {
+        const agentId = 'mission-key-scope';
+        const apiKeyModelAdmission = adminRoleWithheld === undefined ? undefined : { adminRoleWithheld };
+        await deepAgentCharterRepository.saveVersioned({ ...charterInput(agentId), apiKeyModelAdmission });
+        const loaded = serializeCharter((await deepAgentCharterRepository.findByAgentId(agentId))!);
+        expect(loaded.apiKeyModelAdmission).toEqual(apiKeyModelAdmission);
+        const legacyWrite = deserializeCharter({ ...loaded, apiKeyModelAdmission: undefined, version: 1 });
+        const saved = await deepAgentCharterRepository.saveVersioned(legacyWrite);
+        expect(saved.version).toBe(1);
+        expect(saved.apiKeyModelAdmission).toEqual(apiKeyModelAdmission);
+      }
+    );
+
     it('creates and finds a charter by agentId', async () => {
       await deepAgentCharterRepository.create(charterInput('agent-charter-1'));
       const found = await deepAgentCharterRepository.findByAgentId('agent-charter-1');

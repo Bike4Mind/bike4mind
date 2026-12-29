@@ -54,12 +54,14 @@ export const generateTools = (
     governingOrgModelPolicy,
     authOrigin,
     apiKeyId,
+    apiKeyModelAdmission,
     questId,
     requestConfirmation,
     urlProvenance,
     slackDestination,
     numberCitables,
     decide,
+    slackAssistant,
     toLedgerModel,
     getAbortSignal,
   }: {
@@ -84,12 +86,14 @@ export const generateTools = (
     governingOrgModelPolicy?: ToolContext['governingOrgModelPolicy'];
     authOrigin: ToolContext['authOrigin'];
     apiKeyId?: ToolContext['apiKeyId'];
+    apiKeyModelAdmission?: ToolContext['apiKeyModelAdmission'];
     questId?: ToolContext['questId'];
     requestConfirmation?: ToolContext['requestConfirmation'];
     urlProvenance?: ToolContext['urlProvenance'];
     slackDestination?: ToolContext['slackDestination'];
     numberCitables?: ToolContext['numberCitables'];
     decide?: ToolContext['decide'];
+    slackAssistant?: ToolContext['slackAssistant'];
     toLedgerModel?: ToolContext['toLedgerModel'];
     getAbortSignal?: ToolContext['getAbortSignal'];
   },
@@ -155,6 +159,7 @@ export const generateTools = (
     governingOrgModelPolicy,
     authOrigin,
     apiKeyId,
+    apiKeyModelAdmission,
     codeMinifier,
     availableModels,
     onToolLlmUsage,
@@ -162,6 +167,7 @@ export const generateTools = (
       ? memoizeOperationalBillingCheck({ adminSettings: db.adminSettings }, logger)
       : undefined,
     decide,
+    slackAssistant,
     toLedgerModel,
     getAbortSignal,
     numberCitables,

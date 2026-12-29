@@ -8,6 +8,8 @@ import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 // Specific files, not the barrel (`../../schemas`) - see the note in tools.contract.ts.
 import {
   ApiErrorSchema,
+  FREE_TIER_FORBIDDEN_NOTE,
+  GENERATION_CREATE_RATE_LIMITED_DESCRIPTION,
   MeteredBillingOrganizationForbiddenErrorSchema,
   ScopeForbiddenErrorSchema,
   SPEND_FROZEN_FORBIDDEN_NOTE,
@@ -103,7 +105,7 @@ export const createVideoGenerationContract = defineEndpoint({
       example: exampleJob,
     },
     403: {
-      description: `The API key lacks the \`ai:generate\` scope, or ${BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION} ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
+      description: `The API key lacks the \`ai:generate\` scope, or ${BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION} ${FREE_TIER_FORBIDDEN_NOTE} ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
       schema: MeteredBillingOrganizationForbiddenErrorSchema,
     },
     400: { description: BILLING_ORGANIZATION_STALE_KEY_DESCRIPTION, schema: ApiErrorSchema },
@@ -129,7 +131,7 @@ export const createVideoGenerationContract = defineEndpoint({
         'Idempotency-Key problem (`invalid_idempotency_key`, `idempotency_key_reused`).',
       schema: VideoGenerationErrorResponseSchema,
     },
-    429: rateLimited,
+    429: { description: GENERATION_CREATE_RATE_LIMITED_DESCRIPTION, schema: ApiErrorSchema },
   },
   emitsRateLimitHeaders: true,
   codeSample: {

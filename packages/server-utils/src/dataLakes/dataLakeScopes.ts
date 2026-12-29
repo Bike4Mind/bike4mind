@@ -79,7 +79,7 @@ export function holdsDataLakeReadScope(req: ScopedRequest): boolean {
 
 /**
  * Every tool the request's credential may not be offered: the data-lake and file-reading denials
- * together. The one producer for the chat doors (`/api/chat`, `/api/ai/llm`) and agent runs
+ * together. The one producer for the chat doors (`/api/chat`, `/api/v1/turns`) and agent runs
  * (credentialExecutionFields), so the three cannot drift.
  */
 export function apiKeyToolsDeniedFor(req: ScopedRequest): string[] {

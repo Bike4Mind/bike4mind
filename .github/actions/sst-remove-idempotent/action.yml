@@ -132,8 +132,8 @@ runs:
         #     "not found" (e.g. ListenerNotFound after its ALB was deleted). This is
         #     the dominant case across the orphan backlog.
         #   - a resource live in AWS but dropped from state -> its SG delete hits
-        #     DependencyViolation (the live ALB's ENI + the AlbToTask rule on the
-        #     shared default SG still pin it).
+        #     DependencyViolation (the live ALB's ENI + the AlbToTask rule that
+        #     references its SG still pin it).
         # NOTE: `sst refresh` can NOT be used to reconcile here - it runs the program
         # and bundles every function, which fails in this public checkout (premium
         # handlers live only in the private overlay: "Handler not found ...premium-

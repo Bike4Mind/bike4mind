@@ -151,9 +151,8 @@ export interface EmbeddingLabeledFile {
   embeddingModel?: string | null;
   /**
    * Terminal chunk count maintained by the vectorize pipeline. This is the only trustworthy
-   * "has vectors" signal: `FabFile.vectorized` is stamped `chunks.length > 0` at CHUNK time
-   * (fabFileService/chunk.ts), before any vector exists, so it reads true for a file whose
-   * vectorize job never ran or failed.
+   * "has vectors" signal: `FabFile.vectorized` means EVERY chunk is covered, so it reads false
+   * for a partly vectorized file that still has vectors.
    */
   vectorizedChunkCount?: number;
 }

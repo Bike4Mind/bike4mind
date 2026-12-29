@@ -89,6 +89,10 @@ export const missionChatTools: Record<string, ToolDefinition> = {
             b4mAgentId: agent.id,
             callerUserId: context.userId,
             callerIsAdmin: Boolean(context.user.isAdmin),
+            apiKeyModelAdmission:
+              context.authOrigin === 'apiKey'
+                ? { adminRoleWithheld: !context.user.isAdmin }
+                : context.apiKeyModelAdmission,
             goal: params.goal,
           },
           store

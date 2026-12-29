@@ -36,6 +36,7 @@ import {
   sumOneHourCacheWrites,
   ModelInfo,
   ModelBackend,
+  AWAITING_MODEL_STATUS,
   b4mLLMTools,
   getCurrentPathFromContext,
   getViewSummaryForLLM,
@@ -85,6 +86,15 @@ import {
   readOrgModelPolicy,
   createMutex,
   ModerationThrottleError,
+  hasChunkContent,
+  SLACK_ASSISTANT_READ_TOOL_NAMES,
+  type AuthOrigin,
+  type SlackAssistantBackend,
+  type ITurnDiagnostics,
+  type ITurnStop,
+  type IUsageEventRequestMeta,
+  type TurnStopCause,
+  turnStopNow,
 } from '@bike4mind/common';
 import { fallbackThinkingVisibility } from '../thinkingVisibility';
 import { resolveUsageProject } from './usageProject';
@@ -134,7 +144,10 @@ import {
   isTruncatedStreamError,
 } from './llmErrorPredicates';
 import { TurnTimingRecorder } from './turnTiming';
+import { TurnProgress } from './turnProgress';
+import { describeTurnFailure, logTurnSummary, type TurnFailure } from './turnSummary';
 import type { FabFileNotice } from '@bike4mind/utils';
+import { canonicalId } from '../utils/objectIds';
 import { buildAttachmentNoticePrompt, toAttachmentNoticeStrings } from './attachmentNotices';
 import { buildPromptMetaModel } from './buildPromptMetaModel';
 import { chatReasoningOptionsFor } from './chatReasoningOptions';
@@ -198,6 +211,7 @@ import { b4mTools, LATTICE_TOOL_NAMES } from './tools';
 import { withAudioToolJobs } from './tools/implementation/audioGeneration';
 import { createWebSearchBudget, MAX_WEB_SEARCHES_PER_TURN } from './tools/implementation/websearch';
 import { createToolFailureGuard } from './tools/toolFailureGuard';
+import { createToolRunTracker } from './tools/toolRunTracker';
 import {
   getDynamicDataLakeAccess,
   lakeMembershipsFrom,
@@ -228,7 +242,7 @@ import {
   outOfCreditsNotice,
 } from './chatCreditCap';
 import { buildChatRequestMeta } from './chatRequestMeta';
-import { capRoundOutput, gateEveryRound } from '../completionCreditBudget';
+import { capRoundOutput, estimateInputTokens, estimateToolTokens, gateEveryRound } from '../completionCreditBudget';
 import {
   executedModelFields,
   recordShadowTokenUsage,
@@ -246,8 +260,14 @@ import {
   ELISION_MATCH_MAX,
   ELISION_NAME_MAX,
 } from './elisionStamp';
-import { buildEarlyStopStamp, buildIncompleteAnswerNotice, usageEventStatusForFinish } from './earlyStopStamp';
+import {
+  buildEarlyStopStamp,
+  buildIncompleteAnswerNotice,
+  chargedEmptyTurnNotice,
+  usageEventStatusForFinish,
+} from './earlyStopStamp';
 import { logLlmUsageSettled } from './llmUsageSettledLog';
+import { resolveLlmSpendCapLifted } from './llmUsageSettledAccount';
 import type { SubagentTelemetryData } from './tools/implementation/delegateToAgent';
 import { createHmac } from 'crypto';
 import { MongoAbility } from '@casl/ability';
@@ -257,12 +277,15 @@ import { getEffectiveLLMApiKeys, sharedAdminKeyProviders, userKeyProviders } fro
 import { findKeyModerationExceptionCategories, moderationExceptionCovers } from './moderationException';
 import { resolveModerationOpenaiKey } from './moderationOpenaiKey';
 import { resolveToolAvailability } from './toolAvailability';
+import { resolveTurnSlackTools } from './slackAssistantTurn';
+import { createPaidJobGate } from './paidJobGate';
 import { resolveToolConfigSafely } from './resolveToolConfigSafely';
 import type { VideoToolConfig } from './tools/implementation/videoGeneration';
 import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import type { ImageToolConfig } from './tools/implementation/imageGeneration';
 import {
   applyModerationHit,
+  isModerationBlock,
   isModerationStrike,
   MODERATION_POLICY,
   moderationEscalationAlert,
@@ -274,6 +297,7 @@ import { ToolDefinition } from './tools/base/types';
 import { ServerAgentStore } from './agents/ServerAgentStore';
 import { createStreamingStatusSender } from './streamingStatusSender';
 import { LiveToolSteps } from './liveToolSteps';
+import { LiveTurnProgressReporter } from './liveTurnProgress';
 import {
   AutoNameSessionFeature,
   ChatCompletionFeature,
@@ -333,9 +357,11 @@ import {
 import { resolveFollowedLakeIds } from '../dataLakeService/resolveFollowedLakeIds';
 import { renderCallerPromptMessages } from './renderCallerPromptBlock';
 import { buildInsufficientCreditsMessage } from './insufficientCreditsMessage';
+import { claimEmptyTurnWaiver } from './emptyTurnWaiver';
 import { openAdminAssistantBudget, resolveChatPayer, type ChatHoldRelease, type ChatPayer } from './chatPayer';
 import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult } from './ResearchModeService';
 import { assertInterventionSpendAllowed } from '../creditService';
+import { assertNewAccountSpendWithinCap } from '../creditService/newAccountSpendCap';
 import { assertSpendNotFrozen } from '../spendFreezeService/assertSpendNotFrozen';
 import { spendFreezeSubjectForHold } from '../spendFreezeService/spendFreezeSubjectForHold';
 import { assertKeyMonthlySpendWithinCap } from '../billing/keyMonthlySpendCap';
@@ -390,7 +416,7 @@ import {
   chatSupportsDeferredToolAddition,
   DEFERRED_ANCHOR_TOOL_NAME,
 } from '@bike4mind/common';
-import type { CompletionInfo } from '@bike4mind/llm-adapters';
+import type { CompletionInfo, TurnTelemetrySink } from '@bike4mind/llm-adapters';
 import { CURRENT_MODEL_DETAILS_TOOL_NAME } from './tools/implementation/currentModelDetails';
 import {
   applyToolTimeline,
@@ -408,6 +434,8 @@ const THROTTLE_INTERVAL = 100;
 const DISABLE_SERVER_THROTTLING = process.env.DISABLE_SERVER_THROTTLING === 'true';
 const STREAMING_HEARTBEAT_INTERVAL_MS = 10_000;
 const STREAMING_HEARTBEAT_ERROR_ESCALATION_THRESHOLD = 3;
+const CHEAP_LANE_PROMPT_LIMIT_NOTICE =
+  'This answer stopped at the low-cost model prompt limit. Shorten the conversation or choose another model to continue.';
 
 /** Final reply when the model stayed too slow through its retry and any fallback. Not "busy": the provider never said so. */
 export const SLOW_MODEL_ERROR_REPLY = 'The AI model took too long to respond. Please try again in a moment.';
@@ -664,6 +692,9 @@ interface ProcessInitContext {
   deepResearchConfig?: z.infer<typeof QuestStartBodySchema>['deepResearchConfig'];
   userTimezone?: string;
 }
+
+/** Tools a capped cheap-lane turn does not offer: their charge is unknown until they finish. */
+const CHEAP_LANE_WITHHELD_TOOLS: ReadonlySet<string> = new Set(['delegate_to_agent']);
 
 export class InsufficientCreditsError extends Error {
   /**
@@ -970,9 +1001,7 @@ export function shouldDeferCorpusToRetrieval(input: {
 
 /**
  * Whether an attached file's chunk TEXT is actually readable by the knowledge tools right now.
- * `vectorized` is set true at CHUNKING completion, not embedding completion (see
- * fabFileService/chunk.ts: `vectorized = chunks.length > 0`, written in the same update as
- * `chunkCount`), and `retrieve_knowledge_content`'s zero-result path is a chunk-TEXT read
+ * Chunk content is enough: `retrieve_knowledge_content`'s zero-result path is a chunk-TEXT read
  * (findTextsByFabFileId) with no embedding dependency. So this is deliberately looser than
  * `resolveCorpusInlinePlan`'s fully-vectorized-and-same-embedding-space bar, which gates semantic
  * RANKING quality, not whether the tool has any text to hand back at all. Do not tighten this to
@@ -984,7 +1013,7 @@ export function shouldDeferCorpusToRetrieval(input: {
 export function attachmentHasIndexedContent(
   file: Pick<IFabFileDocument, 'vectorized' | 'chunkCount' | 'deletedAt' | 'archivedAt'>
 ): boolean {
-  return !file.deletedAt && !file.archivedAt && (Boolean(file.vectorized) || (file.chunkCount ?? 0) > 0);
+  return !file.deletedAt && !file.archivedAt && hasChunkContent(file);
 }
 
 /**
@@ -1011,6 +1040,7 @@ export const AUTO_ADDED_TOOL_NAMES = [
   CURRENT_MODEL_DETAILS_TOOL_NAME,
   'skill',
   ...DATA_LAKE_TOOL_NAMES,
+  ...SLACK_ASSISTANT_READ_TOOL_NAMES,
 ];
 
 /**
@@ -1150,13 +1180,50 @@ export function researchModeUsages(
   });
 }
 
+/** Its own reply slot, like the other notices, so it is saved with the turn. */
+function appendChargedEmptyTurnNotice(quest: IChatHistoryItemDocument): void {
+  if (!quest.creditsUsed) return;
+  const notice = chargedEmptyTurnNotice(quest.creditsUsed, quest.status === 'stopped');
+  quest.replies = [...(quest.replies ?? []), `\n\n${notice}`];
+  quest.reply = quest.replies.map(slot => visibleReplyText(slot)).join('');
+}
+
 export { sentMaxTokensFor } from '@bike4mind/llm-adapters/model-sizing';
+
+/** Someone ended the turn, as opposed to our time budget, a provider or a refusal. */
+const REQUESTED_STOPS: ReadonlySet<TurnStopCause> = new Set(['user_stop', 'api_stop', 'voice_cancel']);
+
+function stopCauseForError(error: unknown): TurnStopCause {
+  if (
+    resolveQuestErrorCode(error) ||
+    error instanceof InsufficientCreditsError ||
+    error instanceof AiAccessRefusedError ||
+    error instanceof FlaggedContentError ||
+    error instanceof UserApiKeyRejectedError ||
+    isEmptyConversationError(error) ||
+    isContextOverflowError(error)
+  ) {
+    return 'refused';
+  }
+  if (!(error instanceof Error)) return 'failed';
+  if (isAbortError(error) || error instanceof ResponsesStreamTruncatedError || isTruncatedStreamError(error)) {
+    return 'interrupted';
+  }
+  return isSlowModelTimeoutError(error) ? 'timeout' : 'failed';
+}
+
+/** Absent phase = the model finished on its own; otherwise what it was doing when cut off. */
+const usageProgress = ({ phase, charsShown }: ITurnDiagnostics) => ({
+  endedInPhase: phase === 'finishing' ? undefined : phase,
+  charsShown,
+});
 
 export class ChatCompletionProcess {
   public db: IChatCompletionServiceOptions['db'];
   public invokeCreateMemento: IChatCompletionServiceOptions['invokeCreateMemento'];
   public recallMementosV2: IChatCompletionServiceOptions['recallMementosV2'];
   private adminAssistantBudget: IChatCompletionServiceOptions['adminAssistantBudget'];
+  private cheapLane: IChatCompletionServiceOptions['cheapLane'];
   public recallLakeMemory: IChatCompletionServiceOptions['recallLakeMemory'];
   public loadSystemPromptById: IChatCompletionServiceOptions['loadSystemPromptById'];
   public logger: Logger;
@@ -1371,6 +1438,7 @@ export class ChatCompletionProcess {
   private onStatusUpdate?: IChatCompletionServiceOptions['onStatusUpdate'];
   private injectedClientMessageSender?: IChatCompletionServiceOptions['clientMessageSender'];
   private decide?: IChatCompletionServiceOptions['decide'];
+  private resolveSlackAssistant?: IChatCompletionServiceOptions['resolveSlackAssistant'];
   private verbose: boolean = false;
   // Per-name queue of each tool call's reserved credits, in call order (see
   // ToolBuilder.reserveToolCredits). Settled per-call below so a tool invoked more
@@ -1400,6 +1468,7 @@ export class ChatCompletionProcess {
   private reservationBasis: {
     modelInfo: ModelInfo;
     inputTokens: number;
+    cheapLaneModels?: readonly string[];
     // The running attempt's provider-reported counts, when the adapter reported any before the abort.
     reported?: Pick<
       CompletionInfo,
@@ -1422,6 +1491,7 @@ export class ChatCompletionProcess {
     this.invokeCreateMemento = options.invokeCreateMemento;
     this.recallMementosV2 = options.recallMementosV2;
     this.adminAssistantBudget = options.adminAssistantBudget;
+    this.cheapLane = options.cheapLane;
     this.recallLakeMemory = options.recallLakeMemory;
     this.loadSystemPromptById = options.loadSystemPromptById;
     this.storage = options.storage;
@@ -1461,6 +1531,7 @@ export class ChatCompletionProcess {
     this.onStatusUpdate = options.onStatusUpdate;
     this.injectedClientMessageSender = options.clientMessageSender;
     this.decide = options.decide;
+    this.resolveSlackAssistant = options.resolveSlackAssistant;
     this.statusManager = null;
     this.userAbility = null;
     this.systemFilesCache = null;
@@ -1553,6 +1624,29 @@ export class ChatCompletionProcess {
    */
   public async userHasAccessibleKnowledgeLake(): Promise<boolean> {
     return (await this.getAccessibleDataLakeAccess()).dataLakeTags.length > 0;
+  }
+
+  /**
+   * This turn's Slack backend, or null. Never rejects: a failed lookup costs the Slack tools for
+   * this turn, not the turn itself.
+   */
+  private async resolveTurnSlackAssistant(
+    authOrigin: AuthOrigin,
+    logger: Logger
+  ): Promise<SlackAssistantBackend | null> {
+    if (!this.resolveSlackAssistant || authOrigin !== 'session') return null;
+    try {
+      return await this.resolveSlackAssistant({
+        userId: this.user.id,
+        authOrigin,
+        slackUserId: this.user.slackSettings?.slackUserId,
+      });
+    } catch (error) {
+      logger.warn('[SlackAssistant] Could not resolve the Slack link; Slack tools are off for this turn', {
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+      return null;
+    }
   }
 
   /**
@@ -2226,13 +2320,13 @@ export class ChatCompletionProcess {
     // settlement can charge against the restored balance.
     if (this.reservedCreditHolder) this.reservedCreditHolder.currentCredits += amount;
     try {
-      await payer.incrementCredits(amount);
+      await payer.returnHeldCredits();
       logger.info(`Rolled back ${amount} reserved credits for quest ${questId}`);
     } catch (rollbackError) {
-      // The refund never landed, so a later settlement must not charge against it.
+      // The refund is unconfirmed, so a later settlement must not charge against it.
       if (this.reservedCreditHolder) this.reservedCreditHolder.currentCredits -= amount;
       logger.error(
-        `CRITICAL: Failed to rollback ${amount} reserved credits for quest ${questId} (ownerType=${payer.ownerType}). Manual reconciliation required.`,
+        `CRITICAL: Failed to rollback ${amount} reserved credits for quest ${questId} (ownerType=${payer.ownerType}). Left for the expired-hold sweep.`,
         rollbackError
       );
     }
@@ -2367,6 +2461,53 @@ export class ChatCompletionProcess {
       quest.turnTiming = snapshot;
     });
     quest.turnTiming = turnTiming.snapshot();
+
+    const progress = new TurnProgress(processStartTime);
+    // Set once the turn can send streaming frames.
+    let liveProgress: LiveTurnProgressReporter | undefined;
+    let autoRetriesDeadStream = false;
+    const turnTelemetry: TurnTelemetrySink = {
+      ...turnTiming.sink,
+      onStreamEvent: kind => {
+        progress.recordEvent(kind);
+        liveProgress?.onEvent(kind);
+      },
+    };
+    // What the summary line reports; the values live inside the try below, the line is written after it.
+    const summary: {
+      stop?: ITurnStop;
+      failure?: TurnFailure;
+      model?: string;
+      effort?: string;
+      /** No reply text before any server notice was appended, so the notice does not read as an answer. */
+      noReplyText?: boolean;
+      /** turnDeliveredNothing, read before the finalize strips and notices change the reply. */
+      deliveredNothing?: boolean;
+      usage?: Pick<
+        CompletionInfo,
+        'inputTokens' | 'outputTokens' | 'cacheReadInputTokens' | 'cacheCreationInputTokens' | 'stopReason'
+      >;
+    } = {};
+    const diagnosticsNow = (): ITurnDiagnostics => ({
+      ...progress.snapshot(),
+      delivery: this.statusManager?.deliverySnapshot(processStartTime),
+    });
+    const recordStop = (stop: ITurnStop | undefined) => {
+      if (!stop) return;
+      summary.stop = stop;
+      quest.turnStop = stop;
+    };
+    // An aborted backend resolves like a finished one; the phase it was cut off in is the useful fact.
+    const markModelDone = () =>
+      progress.markModelDone({
+        cutOff: !!summary.stop || !!abortSignal?.aborted || !!this.turnCreditLimiter?.stoppedForCredits,
+      });
+    const finishTurn = () => {
+      turnTiming.finish();
+      if (!summary.stop && this.turnCreditLimiter?.stoppedForCredits) recordStop(turnStopNow('credit_cap'));
+      if (!summary.stop && abortSignal?.aborted && quest.status !== 'done') recordStop(turnStopNow('caller_deadline'));
+      quest.turnDiagnostics = diagnosticsNow();
+    };
 
     // Variables to store actual timing durations
     let actualArtifactProcessingDuration = 0;
@@ -2517,6 +2658,9 @@ export class ChatCompletionProcess {
       cancelPendingStreamingSend?.();
       target.status = status;
     };
+    // Set once inference starts. True when the user got nothing from this turn: no reply text, file, job
+    // card, pending action or charged tool, and no tool call that may have succeeded.
+    let turnDeliveredNothing = () => false;
     // Replaced once the turn's deliverable baselines exist; until then nothing can have answered.
     let clearStaleFallbackInfoIfNoAnswer = () => {
       quest.fallbackInfo = null;
@@ -2565,7 +2709,7 @@ export class ChatCompletionProcess {
         );
       };
 
-      const [loadedSession, organization, apiKeyTable, toolAvailability] = await Promise.all([
+      const [loadedSession, organization, apiKeyTable, toolAvailability, slackAssistant] = await Promise.all([
         timeCall('session', Promise.resolve(prefetchedSession ?? this.db.sessions.findById(sessionId))),
         timeCall(
           'organization',
@@ -2584,13 +2728,16 @@ export class ChatCompletionProcess {
           'toolAvailability',
           resolveToolAvailability(this.user.id, { db: this.db }, { onLookupError: 'unavailable', logger })
         ),
+        // Never rejects either; null unless this is the user's own session with Slack connected.
+        timeCall('slackAssistant', this.resolveTurnSlackAssistant(parsedBody.authOrigin, logger)),
       ]);
 
       if (!loadedSession) {
         // Try to clean up the quest if session doesn't exist
         setTerminalQuestStatus(quest, 'stopped');
+        recordStop(turnStopNow('session_missing'));
         quest.replies = ['Session not found. Please create a new session or refresh the page.'];
-        turnTiming.finish();
+        finishTurn();
         await saveQuest(quest);
         return;
       }
@@ -2615,10 +2762,11 @@ export class ChatCompletionProcess {
       const latestQuestStatus = await this.db.quests.findByIdWithStatus(questId);
       if (latestQuestStatus?.status === 'stopped') {
         logger.info(`Quest ${questId} was stopped before processing started`);
+        recordStop(latestQuestStatus.turnStop);
         setTerminalQuestStatus(quest, 'stopped');
         // The finally block's terminal frame carries the record, so end it here rather than
         // leaving a total-less record that would read as "still running" forever.
-        turnTiming.finish();
+        finishTurn();
         return;
       }
 
@@ -2646,7 +2794,7 @@ export class ChatCompletionProcess {
           quest.promptMeta = promptMeta;
         }
         setTerminalQuestStatus(quest, 'done');
-        turnTiming.finish();
+        finishTurn();
         await saveQuest(quest);
         return;
       }
@@ -2812,6 +2960,15 @@ export class ChatCompletionProcess {
       for (const tool of adminAssistantPlan.enable) {
         if (!enabledTools.includes(tool) && !deniedTools?.includes(tool)) enabledTools.push(tool);
       }
+      const turnSlack = resolveTurnSlackTools({
+        backend: slackAssistant,
+        skipAutoOffers,
+        userIntegrationsDisabled,
+        deniedTools,
+      });
+      for (const tool of turnSlack.offer) {
+        if (!enabledTools.includes(tool)) enabledTools.push(tool);
+      }
 
       // The invisible-failure warning ("caller has knowledge but no knowledge tool offered")
       // moved to after buildTools, where the authoritative post-build tool list is known.
@@ -2825,6 +2982,14 @@ export class ChatCompletionProcess {
 
       const liveToolSteps = new LiveToolSteps();
       this.statusManager?.setLiveToolSteps(() => liveToolSteps.toFrame());
+      const progressReporter = new LiveTurnProgressReporter(
+        progress,
+        liveToolSteps,
+        () => ({ autoRetry: autoRetriesDeadStream, freeRetry: this.chargedToolCredits() === 0 }),
+        throttledSend
+      );
+      liveProgress = progressReporter;
+      this.statusManager?.setTurnProgress(() => progressReporter.toFrame());
 
       // Streaming heartbeat: persist quest state to MongoDB every 10s during streaming.
       // Without this, quest.replies and quest.updatedAt stay stale until completion, so a mid-stream
@@ -2832,6 +2997,7 @@ export class ChatCompletionProcess {
       let heartbeatFailureStreak = 0;
       streamingHeartbeatInterval = setInterval(() => {
         if (quest.status !== 'running') return; // The terminal save owns the final write
+        quest.turnDiagnostics = diagnosticsNow();
         void saveQuest(quest)
           .then(() => {
             heartbeatFailureStreak = 0;
@@ -3035,6 +3201,7 @@ export class ChatCompletionProcess {
         models,
         enforceCredits: getSettingsValue('enforceCredits', defaultAdminSettings) === true,
         freeTierAllowedModels: await loadFreeTierAllowedModels(this.db.adminSettings),
+        call: { feature: 'chat', viaApiKey: parsedBody.authOrigin === 'apiKey' || Boolean(this.turnApiKeyId) },
         orgModelPolicy,
       });
       // Always the final id, remapped or not: /api/chat admits the requested model in
@@ -3227,6 +3394,13 @@ export class ChatCompletionProcess {
         db: this.db,
         logger,
         adminAssistantBudget: adminSettingsEnforceCredits ? adminAssistantBudget : null,
+        // Only for the lane model admitted at the door: anything else bills the user, who is out of credits.
+        cheapLaneBudget:
+          adminSettingsEnforceCredits &&
+          !isResearchMode &&
+          this.cheapLane?.turn?.model === this.ledgerModel(modelInfo).id
+            ? this.cheapLane.budget
+            : null,
       });
 
       // Before any credit gate and whether or not credits are enforced: a frozen subject spends nothing new.
@@ -3252,11 +3426,19 @@ export class ChatCompletionProcess {
             await new OpenaiModerationsService(moderationOpenaiKey, logger).checkPrompt(message);
           } catch (moderationError) {
             if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
-            // On a flag, record a per-user moderation hit and auto-escalate (throttle to
-            // suspend_pending) BEFORE rethrowing to block this prompt. Recording
+            // A flag below the block floor (see isModerationBlock) is only logged and the turn
+            // continues. A blocking flag records a per-user moderation hit and auto-escalates
+            // (throttle to suspend_pending) BEFORE rethrowing to block this prompt. Recording
             // must never mask the block, so its own failure is swallowed with a warning.
             // A flag the turn's key is excepted from does neither: the turn continues.
-            if (!(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))) {
+            if (!isModerationBlock(moderationError)) {
+              logger.info('[Moderation] Prompt flag below the block floor; turn continued', {
+                provider: 'openai',
+                categories: moderationError.categories,
+              });
+            } else if (
+              !(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))
+            ) {
               throw await this.recordPromptModerationHit('openai', moderationError, questId, logger);
             }
           }
@@ -3273,6 +3455,9 @@ export class ChatCompletionProcess {
               await this.getBedrockGuardrailsService(guardrailId, guardrailVersion, logger).checkPrompt(message);
             } catch (moderationError) {
               if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
+              // No isModerationBlock gate, unlike the OpenAI branch above: Bedrock reports no
+              // per-category scores, so every Bedrock flag is already a strike and the gate
+              // would be a no-op. Add one here if Bedrock ever starts reporting confidence.
               if (!(await this.keyModerationExceptionApplies('bedrock', moderationError.categories, questId, logger))) {
                 throw await this.recordPromptModerationHit('bedrock', moderationError, questId, logger);
               }
@@ -3695,7 +3880,27 @@ export class ChatCompletionProcess {
       // output budget actually in play, including the adaptive-reasoning floor above, or an adaptive
       // model could reserve less than it goes on to use and land back on the negative-window bug this
       // guard exists to prevent.
-      const maxSafeInputTokens = safeInputWindow(modelInfo, safeMaxTokens, safetyBuffer);
+      const modelInputWindow = safeInputWindow(modelInfo, safeMaxTokens, safetyBuffer);
+      // Only the model admitted at the door can get the exemption. Resolving a legacy id can change the
+      // billed model, and a research turn can use several models.
+      const billedModelId = this.ledgerModel(modelInfo).id;
+      const admittedTurn =
+        !isResearchMode && this.cheapLane?.turn?.model === billedModelId ? this.cheapLane.turn : undefined;
+      const laneModels =
+        this.cheapLane?.capped && admittedTurn?.laneModels.includes(billedModelId)
+          ? admittedTurn.laneModels
+          : undefined;
+      const lanePromptCeiling = laneModels ? this.cheapLane?.maxPromptTokens : undefined;
+      const maxSafeInputTokens =
+        lanePromptCeiling !== undefined && lanePromptCeiling < modelInputWindow ? lanePromptCeiling : modelInputWindow;
+      if (maxSafeInputTokens < modelInputWindow && lanePromptCeiling !== undefined) {
+        logger.info('[CHEAP_LANE] Prompt budget lowered to the cheap-lane prompt limit', {
+          model,
+          maxPromptTokens: lanePromptCeiling,
+          modelInputWindow,
+        });
+        this.cheapLane?.onPromptClamped?.({ maxPromptTokens: lanePromptCeiling, modelInputWindow });
+      }
 
       // How much attached-file content may be extracted this turn.
       //
@@ -3840,6 +4045,7 @@ export class ChatCompletionProcess {
       // a tool ever grows a consumer for that count.
       const { keys: entitlementKeys } = await this.resolveEntitlementKeys();
 
+      const checkLaneToolSpend = laneModels ? this.cheapLane?.checkToolSpend : undefined;
       const toolBuilder = new ToolBuilder({
         urlProvenance,
         user: this.user,
@@ -3886,7 +4092,19 @@ export class ChatCompletionProcess {
         onToolPreamble: this.onToolPreamble,
         modelAdmission: this.modelAdmission,
         decide: this.decide,
+        slackAssistant: turnSlack.backend,
         toLedgerModel: id => (this.isSubstituteId(id) ? this.shadowSubstitution?.requested : undefined),
+        ...(checkLaneToolSpend
+          ? {
+              checkPaidToolSpend: async (requestedCredits: number) => {
+                await checkLaneToolSpend(requestedCredits);
+                await assertNewAccountSpendWithinCap(
+                  { user: this.user, billedToOrganization: false, requestedCredits, logger },
+                  this.db.newAccountSpendCap
+                );
+              },
+            }
+          : {}),
       });
 
       const { mcpToolsByServer, serverAgentConfig, customMcpToolNames } = await toolBuilder.buildMcpTools({
@@ -4002,6 +4220,13 @@ export class ChatCompletionProcess {
         (dataSources as any).remainingUserPrompt = urlResult.remainingPrompt;
       }
 
+      // Generation jobs hold their own credits and skip the ToolBuilder gate above, so the lane check goes with them.
+      const paidJobGate = createPaidJobGate(checkLaneToolSpend);
+      const audioToolJobs = this.audioToolJobs && {
+        ...this.audioToolJobs,
+        createSpeechJob: paidJobGate.wrap(this.audioToolJobs.createSpeechJob),
+        createSoundEffectJob: paidJobGate.wrap(this.audioToolJobs.createSoundEffectJob),
+      };
       const videoToolConfig = enabledTools.includes('video_generation')
         ? await resolveToolConfigSafely('video_generation', videoToolConfigResolver, logger)
         : null;
@@ -4013,7 +4238,7 @@ export class ChatCompletionProcess {
           ? await resolveToolConfigSafely('image_generation', imageJobsResolver, logger)
           : null;
       const imageToolConfig: ImageToolConfig | typeof imageConfig = createImageJobs
-        ? { selection: imageConfig, createJobs: createImageJobs }
+        ? { selection: imageConfig, createJobs: paidJobGate.wrap(createImageJobs) }
         : imageConfig;
 
       const subagentModels = agentStore
@@ -4050,10 +4275,10 @@ export class ChatCompletionProcess {
           edit_file: shadowSettings ? { model: runModel } : undefined,
           image_generation: imageToolConfig,
           edit_image: imageToolConfig,
-          audio_generation: withAudioToolJobs(audioConfig, this.audioToolJobs),
+          audio_generation: withAudioToolJobs(audioConfig, audioToolJobs),
           web_search: { imageUrlSigningSecret: this.imageUrlSigningSecret ?? this.telemetryHmacSecret },
-          video_generation: videoToolConfig ?? undefined,
-          music_generation: musicToolConfig ?? undefined,
+          video_generation: videoToolConfig ? paidJobGate.wrapConfig(videoToolConfig) : undefined,
+          music_generation: musicToolConfig ? paidJobGate.wrapConfig(musicToolConfig) : undefined,
         },
         model: runModel,
         organization,
@@ -4095,6 +4320,12 @@ export class ChatCompletionProcess {
         const denied = new Set(deniedTools);
         allTools = allTools.filter(t => !denied.has(t.toolSchema.name));
       }
+      // A capped lane turn is exempt from the credit-velocity caps only for its own chat. A delegation cannot be priced
+      // before it runs and its subagent may bill any model, so it is not offered there.
+      if (laneModels && allTools?.some(t => CHEAP_LANE_WITHHELD_TOOLS.has(t.toolSchema.name))) {
+        allTools = allTools.filter(t => !CHEAP_LANE_WITHHELD_TOOLS.has(t.toolSchema.name));
+        logger.info('[CHEAP_LANE] Delegation not offered in a cheap-lane turn', { questId });
+      }
       if (allTools) {
         const orgFiltered = applyOrgToolPolicy(
           allTools,
@@ -4115,8 +4346,9 @@ export class ChatCompletionProcess {
       // would let one configuration's searches cap another's.
       const webSearchBudget = createWebSearchBudget(MAX_WEB_SEARCHES_PER_TURN);
       const toolFailureGuard = createToolFailureGuard();
+      const toolRuns = createToolRunTracker();
       if (allTools && !isResearchMode) {
-        allTools = toolFailureGuard.apply(webSearchBudget.apply(allTools));
+        allTools = toolFailureGuard.apply(webSearchBudget.apply(toolRuns.apply(allTools)));
       }
 
       // Local (Ollama) models are small and easily confused by tools they weren't
@@ -4603,7 +4835,7 @@ export class ChatCompletionProcess {
         }),
         urls: urlMessages,
         attachedFiles: fabMessages,
-        // Caller-supplied systemPrompt, reachable from both POST /api/chat and /api/ai/llm.
+        // Caller-supplied systemPrompt, reachable from both POST /api/chat and /api/v1/turns.
         // Appended last so it sits at the tail of the stack - after even the caller's own
         // attached files/URLs above. Note this is assembly order only: in the retention table
         // it outranks lake grounding, so it defers by prose, not by budget priority.
@@ -4695,7 +4927,7 @@ export class ChatCompletionProcess {
 
       // Step 6: Creating and Handling Completion
       const completionSetupStartTime = Date.now();
-      this.sendStatusUpdate(quest, 'Generating insights...', { statusAt: new Date() });
+      this.sendStatusUpdate(quest, AWAITING_MODEL_STATUS, { statusAt: new Date() });
 
       this.logEvent(
         {
@@ -5076,13 +5308,15 @@ export class ChatCompletionProcess {
       // Measured counts only: the estimator assumes 3.5 chars/token against prose that really runs
       // ~6, so it over-counts prose by up to ~1.7x. Rejecting a turn on that figure would fail
       // perfectly valid requests, and the recovery loop above never ran on the estimate path either.
-      if (inputTokensEstimated && inputTokens > maxSafeInputTokens) {
+      const exceedsLaneCeiling = lanePromptCeiling !== undefined && inputTokens > lanePromptCeiling;
+      if (inputTokensEstimated && inputTokens > maxSafeInputTokens && !exceedsLaneCeiling) {
         logger.warn(
           `⚠️ Skipping the context-overflow guard: input tokens are an estimate (${inputTokens} vs ` +
             `${maxSafeInputTokens} limit), not an encoder count. Letting the provider be the judge.`
         );
       }
-      if (!inputTokensEstimated && inputTokens > maxSafeInputTokens) {
+      if ((!inputTokensEstimated || exceedsLaneCeiling) && inputTokens > maxSafeInputTokens) {
+        if (exceedsLaneCeiling) this.cheapLane?.onPromptRefused?.();
         // Persist telemetry before throwing - the outer catch block's saveQuest() writes it to MongoDB
         if (telemetryBuilder) {
           telemetryBuilder.setContextWindow({
@@ -5162,7 +5396,7 @@ export class ChatCompletionProcess {
 
         // Atomic pre-reservation: reserve estimated credits BEFORE streaming begins
         // This prevents race conditions where concurrent requests overdraw the balance.
-        // Pattern: bare $inc + check + rollback (consistent with cliCompletions.ts)
+        // Pattern: recorded hold + check + rollback; see chatCreditHold.ts for how a hold is closed.
         //
         // Priced on a realistic output size, NOT safeMaxTokens: that is a ceiling the
         // model usually stops far short of, and holding it would gate the turn on a cost
@@ -5233,6 +5467,7 @@ export class ChatCompletionProcess {
                 ? researchCosts.reduce((sum, cost) => sum + cost.ceiling, 0)
                 : getTextModelCost(chargedModelInfo, inputTokens, sentMaxTokens)
             ),
+            ...(admittedTurn ? { cheapLane: admittedTurn } : {}),
           },
           details => this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, details)
         );
@@ -5266,11 +5501,11 @@ export class ChatCompletionProcess {
           logger.warn('Project usage attribution unavailable; recording as Unassigned');
           return undefined;
         });
-        const holderAfterReservation = await payer.incrementCredits(-requiredCredits);
+        const holderAfterReservation = await payer.holdCredits(requiredCredits);
 
         if (!holderAfterReservation || holderAfterReservation.currentCredits < 0) {
           // Rollback immediately and reject
-          await payer.incrementCredits(requiredCredits);
+          await payer.returnHeldCredits();
           await payer.releaseHold('unspent');
           const actualBalance = (holderAfterReservation?.currentCredits ?? 0) + requiredCredits;
           const errorMessage = buildInsufficientCreditsMessage({
@@ -5293,7 +5528,7 @@ export class ChatCompletionProcess {
             { users: this.db.users, window: this.db.newAccountSpendCap.interventionSpendWindow }
           );
         } catch (interventionRefusal) {
-          await payer.incrementCredits(requiredCredits);
+          await payer.returnHeldCredits();
           await payer.releaseHold('unspent');
           throw interventionRefusal;
         }
@@ -5322,7 +5557,11 @@ export class ChatCompletionProcess {
         this.reservedCredits = requiredCredits;
         this.reservedPayer = payer;
         this.reservedCreditHolder = holderAfterReservation;
-        this.reservationBasis = { modelInfo, inputTokens };
+        this.reservationBasis = {
+          modelInfo,
+          inputTokens,
+          ...(laneModels && payer.kind !== 'organization' ? { cheapLaneModels: laneModels } : {}),
+        };
 
         // The hold is a realistic estimate, not a bound: cap the turn at what this payer can pay
         // (chatCreditCap.ts), and refuse it now if that cannot buy even a short answer. Research
@@ -5582,14 +5821,22 @@ export class ChatCompletionProcess {
 
       // Set up a dedicated cancellation watcher that checks more frequently
       // than the regular status updates
+      let giveUpOnAttempt: AbortController | undefined;
+      let handledRetryRequestAt = quest.retryRequestedAt?.getTime();
       const startCancellationWatcher = () => {
         // Check for cancellation every 500ms
         cancelWatcherInterval = setInterval(async () => {
+          // A stream going silent sends no event, so the change has to be looked for.
+          if (quest.status === 'running') liveProgress?.update();
           try {
             // PERFORMANCE OPTIMIZATION: Use lightweight status check instead of full document fetch
             const latestQuestCheck = await this.db.quests.findByIdWithStatus(questId);
             if (latestQuestCheck?.status === 'stopped' && !stopSignalSent) {
               logger.info(`Cancellation watcher detected stopped quest ${questId}`);
+              // The watcher only ever sees a quest somebody stopped, so an unstamped stop is attributed
+              // to the user. The cause is read back by REQUESTED_STOPS in settleAbortedReservation, where
+              // it decides whether a turn with no output settles or returns the whole hold.
+              recordStop(latestQuestCheck.turnStop ?? turnStopNow('user_stop'));
               // If the quest is stopped, try to abort the underlying request
               if (this.abortControllers && this.abortControllers.has(questId)) {
                 logger.info(`Aborting request for quest ${questId} via cancellation watcher`);
@@ -5610,6 +5857,16 @@ export class ChatCompletionProcess {
                   clearInterval(cancelWatcherInterval);
                   cancelWatcherInterval = null;
                 }
+              }
+              return;
+            }
+            const retryRequestAt = latestQuestCheck?.retryRequestedAt?.getTime();
+            if (retryRequestAt !== undefined && retryRequestAt !== handledRetryRequestAt) {
+              handledRetryRequestAt = retryRequestAt;
+              // Checked again here: the model may have resumed since the user clicked.
+              if (progress.isStreamDead()) {
+                logger.info(`[Stream Idle Retry] User asked to retry the dead stream of quest ${questId}`);
+                giveUpOnAttempt?.abort();
               }
             }
           } catch (error) {
@@ -5725,7 +5982,9 @@ export class ChatCompletionProcess {
         }
 
         if (!adminSettingsEnforceCredits) {
-          for (const usage of researchModeUsages(researchResults, models, inputTokens)) {
+          const usages = researchModeUsages(researchResults, models, inputTokens);
+          const spendCapLifted = usages.length > 0 && (await resolveLlmSpendCapLifted(this.user, this.db.users));
+          for (const usage of usages) {
             logLlmUsageSettled({
               backend: usage.modelInfo.backend,
               model: usage.modelInfo.id,
@@ -5735,6 +5994,7 @@ export class ChatCompletionProcess {
               source: 'chat',
               userId: this.user.id,
               accountCreatedAt: this.user.createdAt,
+              spendCapLifted,
             });
           }
         }
@@ -5759,7 +6019,7 @@ export class ChatCompletionProcess {
 
         // This path skips the normal finalize below, so end the record here: the reply is done
         // and its Answer diagnosis would otherwise show "still running" permanently.
-        turnTiming.finish();
+        finishTurn();
         await saveQuest(quest);
 
         // Send final status update to complete the Research Mode processing
@@ -5788,6 +6048,7 @@ export class ChatCompletionProcess {
 
       // Initialize fallback variables in proper scope
       let completionSuccess = false;
+      let stoppedForPromptLimit = false;
       let lastError: Error | null = null;
       let currentModel = modelInfo;
       let currentLlm = llm;
@@ -5840,6 +6101,9 @@ export class ChatCompletionProcess {
       // themselves can't say this: every iteration appends into the same indices.
       let toolCallsSeen = 0;
       let visibleCharsAtLastToolCall = 0;
+      // The live array the backend mutates (recordToolResult stamps results in place), so it
+      // still holds the final tool result at post_process when no callback followed it.
+      let echoToolsUsed: ToolsUsedEntry[] = [];
       // Generating tools deliver through statusUpdate({ images }) or, for a background job (video, music, image),
       // statusUpdate({ generationJobs }); applyQuestStatusChanges (tools/ToolBuilder.ts) merges both with
       // dedup, so growth means a new file or a new job card.
@@ -5857,6 +6121,13 @@ export class ChatCompletionProcess {
       const producedNonTextDeliverable = () =>
         countDeliverables() > deliverableCountAtTurnStart ||
         (quest.pendingAction != null && quest.pendingAction !== pendingActionAtTurnStart);
+
+      turnDeliveredNothing = () =>
+        countVisibleChars(quest.replies?.length ? quest.replies : [quest.reply ?? '']) === 0 &&
+        !producedNonTextDeliverable() &&
+        this.chargedToolCredits() === 0 &&
+        !toolRuns.mayHaveSucceeded() &&
+        Math.max(toolCallsSeen, echoToolsUsed.length) <= echoToolsUsed.filter(tool => tool.success === false).length;
 
       // Re-snapshotted at each fallback hop: a deliverable the failed primary produced must not
       // count as the fallback's answer.
@@ -5885,10 +6156,6 @@ export class ChatCompletionProcess {
 
       const modelInferenceStartTime = Date.now();
       try {
-        // The live array the backend mutates (recordToolResult stamps results in place), so it
-        // still holds the final tool result at post_process when no callback followed it.
-        let echoToolsUsed: ToolsUsedEntry[] = [];
-
         // Loop covers the primary attempt plus up to MAX_FALLBACK_HOPS cross-model hops
         // (same-model overload/timeout retries below re-enter without advancing fallbackAttempt).
         while (!completionSuccess && fallbackAttempt <= MAX_FALLBACK_HOPS) {
@@ -6059,37 +6326,84 @@ export class ChatCompletionProcess {
             // payer can afford, priced on this hop's model (a fallback can be dearer).
             const creditLimiter = this.turnCreditLimiter;
             const hopMessageCount = hopRequest.messages.length;
-            const hopLlm = creditLimiter
-              ? gateEveryRound(currentLlm, async (roundMessages, roundOptions, round) => {
-                  const roundInputTokens =
-                    inputTokens + (round === 0 ? 0 : estimateAddedInputTokens(roundMessages.slice(hopMessageCount)));
-                  // Earlier hops' spend is not carried into round 0; the settlement floor bounds the charge.
-                  // Their tool charges are dropped with toolCreditsMap at the hop start and never billed.
-                  const budget = creditLimiter.beginRound({
-                    modelInfo: attemptLedgerModel,
-                    inputTokens: roundInputTokens,
-                    inputUsd: conservativeRoundInputUsd(attemptLedgerModel, roundInputTokens, roundCacheTtl),
-                    spentUsd: round === 0 ? 0 : accumulatedRoundsUsd(attemptLedgerModel, roundOptions._internal),
-                    toolCredits: this.chargedToolCredits(),
-                    maxOutputTokens: roundOptions.maxTokens ?? safeMaxTokens,
-                  });
-                  if (budget.affordable) return capRoundOutput(roundOptions, budget.outputTokens);
-                  // The adapter reports earlier rounds' usage only on its terminal round, which a
-                  // stopped loop never reaches, so settlement takes it from here.
-                  adoptAccumulatedUsage(actualTokenUsage, roundOptions._internal, cacheTtlForSettlement);
-                  logger.info('[CREDIT_CAP] Turn stopped: the balance cannot pay for another round', {
-                    questId,
-                    model: currentModel.id,
-                    round,
-                    requiredCredits: budget.minimumCredits,
-                    limitCredits: creditLimiter.limitCredits,
-                  });
-                  return null;
-                })
-              : currentLlm;
+            const laterAttempt = fallbackAttempt > 0 || this.providerCallStarted;
+            const hopLlm =
+              creditLimiter || lanePromptCeiling !== undefined
+                ? gateEveryRound(currentLlm, async (roundMessages, roundOptions, round) => {
+                    const roundInputTokens =
+                      inputTokens + (round === 0 ? 0 : estimateAddedInputTokens(roundMessages.slice(hopMessageCount)));
+                    if (lanePromptCeiling !== undefined && (round > 0 || laterAttempt)) {
+                      // The measured count when there is one; the char estimate runs above it for ordinary prose, so
+                      // taking the larger would refuse a round whose first prompt already fit.
+                      const promptTokens =
+                        inputTokens > 0 && !inputTokensEstimated
+                          ? roundInputTokens
+                          : Math.max(
+                              roundInputTokens,
+                              estimateInputTokens(roundMessages) + estimateToolTokens(roundOptions.tools ?? [])
+                            );
+                      if (promptTokens > lanePromptCeiling) {
+                        this.cheapLane?.onPromptRefused?.();
+                        logger.info('[CHEAP_LANE] Provider round stopped at the prompt limit', {
+                          questId,
+                          model: currentModel.id,
+                          round,
+                          promptTokens,
+                          maxPromptTokens: lanePromptCeiling,
+                        });
+                        if (round === 0) {
+                          throw new ContextOverflowError(CHEAP_LANE_PROMPT_LIMIT_NOTICE, {
+                            modelId: currentModel.id,
+                            inputTokens: promptTokens,
+                            maxSafeInputTokens: lanePromptCeiling,
+                            contextLimit: currentModel.contextWindow ?? contextLimit,
+                            reservedOutputTokens: safeMaxTokens,
+                            tokenBreakdown: null,
+                            messageCount: roundMessages.length,
+                            mementoCount: mementoMessages.length,
+                          });
+                        }
+                        adoptAccumulatedUsage(actualTokenUsage, roundOptions._internal, cacheTtlForSettlement);
+                        stoppedForPromptLimit = true;
+                        return null;
+                      }
+                    }
+                    if (!creditLimiter) return roundOptions;
+                    // Earlier hops' spend is not carried into round 0; the settlement floor bounds the charge.
+                    // Their tool charges are dropped with toolCreditsMap at the hop start and never billed.
+                    const budget = creditLimiter.beginRound({
+                      modelInfo: attemptLedgerModel,
+                      inputTokens: roundInputTokens,
+                      inputUsd: conservativeRoundInputUsd(attemptLedgerModel, roundInputTokens, roundCacheTtl),
+                      spentUsd: round === 0 ? 0 : accumulatedRoundsUsd(attemptLedgerModel, roundOptions._internal),
+                      toolCredits: this.chargedToolCredits(),
+                      maxOutputTokens: roundOptions.maxTokens ?? safeMaxTokens,
+                    });
+                    if (budget.affordable) return capRoundOutput(roundOptions, budget.outputTokens);
+                    // The adapter reports earlier rounds' usage only on its terminal round, which a
+                    // stopped loop never reaches, so settlement takes it from here.
+                    adoptAccumulatedUsage(actualTokenUsage, roundOptions._internal, cacheTtlForSettlement);
+                    logger.info('[CREDIT_CAP] Turn stopped: the balance cannot pay for another round', {
+                      questId,
+                      model: currentModel.id,
+                      round,
+                      requiredCredits: budget.minimumCredits,
+                      limitCredits: creditLimiter.limitCredits,
+                    });
+                    return null;
+                  })
+                : currentLlm;
             const attemptReasoning = chatReasoningOptionsFor(currentModel, options.reasoningEffort, options.thinking);
             urlProvenance.recordMessages(hopRequest.messages);
             this.providerCallStarted = true;
+            summary.model = currentModel.id;
+            summary.effort =
+              attemptReasoning.reasoningEffort ?? (queryComplexity ? `auto:${queryComplexity}` : undefined);
+            summary.usage = actualTokenUsage;
+            progress.startAttempt();
+            autoRetriesDeadStream = enableIdleTimeout && !streamIdleTimeoutRetried;
+            liveProgress?.startAttempt();
+            giveUpOnAttempt = new AbortController();
             await hopLlm.complete(
               currentModel.id,
               hopRequest.messages,
@@ -6112,7 +6426,8 @@ export class ChatCompletionProcess {
                 cacheStrategy,
                 _internal: {
                   ...options._internal,
-                  turnTelemetry: turnTiming.sink,
+                  turnTelemetry,
+                  giveUpOnStreamSignal: giveUpOnAttempt.signal,
                   enableIdleTimeout,
                   enableRequestTimeout: enableIdleTimeout,
                   idleTimeoutMs: idleTimeoutSeconds * 1000,
@@ -6235,6 +6550,7 @@ export class ChatCompletionProcess {
 
                 streamedTexts.forEach((streamedText, index) => {
                   if (!streamedText) return;
+                  progress.recordChunk(streamedText, completionInfo?.channel);
                   const text = reasoningWithholder
                     ? reasoningWithholder.visible(streamedText, completionInfo?.channel)
                     : streamedText;
@@ -6246,6 +6562,7 @@ export class ChatCompletionProcess {
                   // Send message to the client for each received streamed message
                   smartSend();
                 });
+                if (streamedTexts.some(Boolean)) liveProgress?.onOutput();
 
                 // Time To First Visible Token: stamped off the ACCUMULATED reply, not the raw
                 // chunk, for two reasons. Hidden reasoning and the answer that follows it can
@@ -6308,6 +6625,8 @@ export class ChatCompletionProcess {
             }
             // Completion succeeded
             completionSuccess = true;
+            markModelDone();
+            liveProgress?.update();
             logger.info(
               `✅ [${Date.now() - processStartTime}ms] LLM completion succeeded with ${
                 currentModel.id
@@ -6317,8 +6636,10 @@ export class ChatCompletionProcess {
             // Our own credit stop: keep what streamed and settle it, instead of retrying or falling back.
             if (this.turnCreditLimiter?.stoppedForCredits && isAbortError(attemptError)) {
               completionSuccess = true;
+              markModelDone();
               break;
             }
+            progress.endAttempt();
             lastError = attemptError as Error;
             // Same message and status, so the fallback classifiers below see the provider error unchanged.
             lastError = asUserApiKeyRejection(lastError, currentModel, apiKeyTable) ?? lastError;
@@ -6639,7 +6960,9 @@ export class ChatCompletionProcess {
                   endUserId: this.user.id,
                   // the identity tool alone does not need a tool-capable fallback
                   requireTools: !!options.tools?.some(t => t.toolSchema.name !== CURRENT_MODEL_DETAILS_TOOL_NAME),
-                  isAdmitted: this.modelAdmission?.admits,
+                  isAdmitted: laneModels
+                    ? async id => laneModels.includes(id) && ((await this.modelAdmission?.admits(id)) ?? true)
+                    : this.modelAdmission?.admits,
                 }
               );
 
@@ -6740,6 +7063,9 @@ export class ChatCompletionProcess {
         setTerminalQuestStatus(quest, finalStatus);
         clearStaleFallbackInfoIfNoAnswer();
         const visibleCharsBeforeStrip = countVisibleChars(quest.replies);
+        // Read before the strips and notices below: text the user watched stream counts, a notice does not.
+        summary.deliveredNothing = turnDeliveredNothing();
+        summary.noReplyText = visibleCharsBeforeStrip === 0;
         // A Stop that resolves ends the stream wherever it was, same as the rejecting Stop below.
         const narratedStrip = applyNarratedToolCallStrip(quest, turnOfferedToolNames, {
           truncated: finalStatus === 'stopped',
@@ -6802,13 +7128,15 @@ export class ChatCompletionProcess {
         // When the reply ended on a stripped call, say why in place of the generic notice. An answer
         // written after the call gets no notice: "try again" next to it would read as "you got nothing".
         const narratedCallLeftNoAnswer = narratedStrip.endsOnCall && statusAtEnd !== 'stopped';
-        const turnNotice = this.turnCreditLimiter?.stoppedForCredits
-          ? outOfCreditsNotice(organization?.name)
-          : narratedCallLeftNoAnswer
-            ? NARRATED_TOOL_CALL_NOTICE
-            : incompleteAnswerNotice;
-        if (incompleteAnswerNotice && !narratedCallLeftNoAnswer) {
-          logger.warn('[IncompleteAnswer] Turn ended without an answer after its last tool call', {
+        const turnNotice = stoppedForPromptLimit
+          ? `_${CHEAP_LANE_PROMPT_LIMIT_NOTICE}_`
+          : this.turnCreditLimiter?.stoppedForCredits
+            ? outOfCreditsNotice(organization?.name)
+            : narratedCallLeftNoAnswer
+              ? NARRATED_TOOL_CALL_NOTICE
+              : incompleteAnswerNotice;
+        if (incompleteAnswerNotice && !narratedCallLeftNoAnswer && !stoppedForPromptLimit) {
+          logger.warn('[IncompleteAnswer] Turn ended without an answer', {
             questId,
             model: currentModel.id,
             stopReason: actualTokenUsage.stopReason,
@@ -7249,7 +7577,16 @@ export class ChatCompletionProcess {
         // Single stochastic settlement draw, shared by the quest meta, the
         // usage event, and the ledger deduction below so they can never
         // disagree about what was charged.
-        const textCreditsUsed = usdToCreditsStochastic(chargedCost);
+        const waivedShare =
+          summary.deliveredNothing && adminSettingsEnforceCredits
+            ? await this.waiveEmptyTurn(logger, {
+                questId: quest.id,
+                model: currentModel.id,
+                costUsd: estimatedCost,
+                stopCause: summary.stop?.cause,
+              })
+            : 0;
+        const textCreditsUsed = usdToCreditsStochastic(chargedCost * (1 - waivedShare));
         unrecordedShadowUsage = undefined;
         await recordShadowTokenUsage(
           this.user,
@@ -7283,6 +7620,7 @@ export class ChatCompletionProcess {
           source: 'chat',
           userId: this.user.id,
           accountCreatedAt: this.user.createdAt,
+          spendCapLifted: await resolveLlmSpendCapLifted(this.user, this.db.users),
         });
 
         // Drift detection: log when our tokenizer diverges substantially from what
@@ -7420,6 +7758,7 @@ export class ChatCompletionProcess {
           const totalCreditsUsed = textCreditsUsed + toolCreditsUsed;
           // What the payer was debited, which the reply footer shows: nothing on a platform-paid turn.
           quest.creditsUsed = payer.kind === 'platform' ? 0 : totalCreditsUsed;
+          if (summary.deliveredNothing) appendChargedEmptyTurnNotice(quest);
 
           // Clamp computed BEFORE the usage event so the event can carry the
           // written-off portion; summing creditsCharged alone would over-count
@@ -7472,6 +7811,8 @@ export class ChatCompletionProcess {
           // Dual-write usage event: ties frozen COGS to credits debited
           // for margin reporting. Fire-and-forget - must never affect billing.
           const settledLedgerModel = this.ledgerModel(currentModel);
+          const cheapLane =
+            payer.kind !== 'organization' && laneModels?.includes(settledLedgerModel.id) ? true : undefined;
           const settledReasoning = chatReasoningOptionsFor(currentModel, explicitReasoningEffort, chatThinking);
           this.db.usageEvents
             ?.record({
@@ -7512,19 +7853,25 @@ export class ChatCompletionProcess {
               // (the provider tokens were really spent) but has to be findable for a refund.
               status: usageEventStatusForFinish(providerStopReason),
               latencyMs: Date.now() - processStartTime,
-              requestMeta: buildChatRequestMeta({
-                stopReason: providerStopReason,
-                maxOutputTokens: safeMaxTokens,
-                limiter: this.turnCreditLimiter,
-                reasoningEffort:
-                  settledReasoning.reasoningEffort ?? (queryComplexity ? `auto:${queryComplexity}` : undefined),
-                thinkingBudgetTokens:
-                  settledReasoning.thinking?.enabled && currentModel.can_think
-                    ? settledReasoning.thinking.budget_tokens
-                    : undefined,
-                functionCalls: quest.promptMeta?.functionCalls,
-                attachedFiles: quest.promptMeta?.context?.attachedFiles,
-              }),
+              requestMeta: {
+                ...(cheapLane ? { cheapLane } : {}),
+                ...buildChatRequestMeta({
+                  stopReason: providerStopReason,
+                  maxOutputTokens: safeMaxTokens,
+                  limiter: this.turnCreditLimiter,
+                  reasoningEffort:
+                    settledReasoning.reasoningEffort ?? (queryComplexity ? `auto:${queryComplexity}` : undefined),
+                  thinkingBudgetTokens:
+                    settledReasoning.thinking?.enabled && currentModel.can_think
+                      ? settledReasoning.thinking.budget_tokens
+                      : undefined,
+                  functionCalls: quest.promptMeta?.functionCalls,
+                  attachedFiles: quest.promptMeta?.context?.attachedFiles,
+                  stopCause:
+                    summary.stop?.cause ?? (this.turnCreditLimiter?.stoppedForCredits ? 'credit_cap' : undefined),
+                  ...usageProgress(progress.snapshot()),
+                }),
+              },
             })
             .catch((usageEventError: unknown) => {
               logger.warn('Failed to record usage event', usageEventError);
@@ -7536,10 +7883,12 @@ export class ChatCompletionProcess {
             const delta = settlementDelta;
             let reconciledHolder: ICreditHolder | null = this.reservedCreditHolder;
 
+            // delta > 0: we over-reserved, refund the excess back
+            // delta < 0: we under-reserved, charge the shortfall
+            // delta = 0: only the hold is closed, so the sweep does not return it
+            const movedHolder = await this.reservedPayer?.settleHeldCredits(totalCreditsUsed, delta);
             if (delta !== 0 && this.reservedPayer) {
-              // delta > 0: we over-reserved, refund the excess back
-              // delta < 0: we under-reserved, charge the shortfall
-              reconciledHolder = await this.reservedPayer.incrementCredits(delta);
+              reconciledHolder = movedHolder ?? null;
               logger.info(
                 `Credits reconciled for quest ${quest.id}: reserved=${reservedAtSettlement}, actual=${totalCreditsUsed}, delta=${delta}`
               );
@@ -7577,20 +7926,23 @@ export class ChatCompletionProcess {
               );
             }
 
-            await payer.recordTextUsage(
-              {
-                credits: textCreditsUsed,
-                sessionId: quest.sessionId,
-                questId: quest.id,
-                model: settledLedgerModel.id,
-                inputTokens,
-                outputTokens,
-                apiKeyId: this.turnApiKeyId,
-                cacheReadTokens: cacheReadInputTokens || undefined,
-                cacheWriteTokens: cacheCreationInputTokens || undefined,
-              },
-              reconciledHolder
-            );
+            if (waivedShare < 1) {
+              await payer.recordTextUsage(
+                {
+                  credits: textCreditsUsed,
+                  sessionId: quest.sessionId,
+                  questId: quest.id,
+                  model: settledLedgerModel.id,
+                  ...(cheapLane ? { cheapLane } : {}),
+                  inputTokens,
+                  outputTokens,
+                  apiKeyId: this.turnApiKeyId,
+                  cacheReadTokens: cacheReadInputTokens || undefined,
+                  cacheWriteTokens: cacheCreationInputTokens || undefined,
+                },
+                reconciledHolder
+              );
+            }
 
             this.reservedCreditHolder = null;
           } catch (creditError) {
@@ -7598,8 +7950,14 @@ export class ChatCompletionProcess {
               `Credits reconciliation failed for quest ${quest.id} (${totalCreditsUsed} credits used, ${reservedAtSettlement} reserved). Manual reconciliation needed.`,
               creditError
             );
-            // Do not re-throw: balance already adjusted at reservation time
-            // Audit trail failure is logged above; request has already been served
+            // Do not re-throw: the request has already been served. If the balance never settled, the held
+            // credits stand as the charge; after a settlement (an audit trail failure) this is a no-op.
+            await this.reservedPayer?.keepHeldCredits().catch((keepError: unknown) => {
+              logger.error(
+                `Failed to close the credit hold for quest ${quest.id} - left for the expired-hold sweep`,
+                keepError
+              );
+            });
           }
         }
 
@@ -7889,7 +8247,7 @@ export class ChatCompletionProcess {
         timer.phase('save');
         // Before the terminal frame, so totalMs rides it and the awaited save below rather than
         // only the fire-and-forget final save.
-        turnTiming.finish();
+        finishTurn();
 
         // P4-b: Fire-and-forget status update, don't block on WebSocket delivery
         this.sendStatusUpdate(quest, `Completed Quest`, { statusAt: new Date(), silent: true });
@@ -7992,14 +8350,16 @@ export class ChatCompletionProcess {
         logger.error(`❌ [POST_PROCESS] Error in post-streaming processing for quest ${questId}:`, postProcessError);
         setTerminalQuestStatus(quest, successStatus());
         clearStaleFallbackInfoIfNoAnswer();
-        turnTiming.finish();
+        finishTurn();
         // Ensure quest is persisted as 'done' even if the error occurred before the normal save
         await saveQuest(quest);
       }
     } catch (err) {
       const totalResponseTime = Date.now() - processStartTime;
       // Every branch below that saves the quest keeps the failed turn's timing too.
-      turnTiming.finish();
+      summary.failure = describeTurnFailure(err, summary.model ?? params.model);
+      finishTurn();
+      if (!summary.stop) recordStop(turnStopNow(stopCauseForError(err)));
       if (unrecordedShadowUsage) {
         const partial = unrecordedShadowUsage;
         unrecordedShadowUsage = undefined;
@@ -8017,6 +8377,7 @@ export class ChatCompletionProcess {
       // still bills what streamed and the tools already delivered; the rollback below then has nothing
       // left to refund. Any other failure refunds the whole hold. Keyed on the basis, not the hold: a
       // hold the caller already released (a stuck turn) still bills the full actual.
+      let emptyTurnSettled = false;
       if (
         this.reservationBasis &&
         this.reservedPayer &&
@@ -8024,9 +8385,16 @@ export class ChatCompletionProcess {
           resolveQuestErrorCode(err) === 'insufficient_credits' ||
           err instanceof AiAccessRefusedError)
       ) {
-        await this.settleAbortedReservation(quest, processStartTime, logger).catch(settleError =>
-          logger.error(`Failed to settle the aborted turn for quest ${questId}; refunding its hold`, settleError)
-        );
+        const deliveredNothing = turnDeliveredNothing();
+        const settled = await this.settleAbortedReservation(quest, processStartTime, logger, deliveredNothing, {
+          stopCause: summary.stop?.cause ?? stopCauseForError(err),
+          reasoningEffort: summary.effort,
+          ...usageProgress(progress.snapshot()),
+        }).catch(settleError => {
+          logger.error(`Failed to settle the aborted turn for quest ${questId}; refunding its hold`, settleError);
+          return false;
+        });
+        emptyTurnSettled = settled && deliveredNothing;
       }
 
       // Rollback reserved credits if we never completed reconciliation
@@ -8065,14 +8433,18 @@ export class ChatCompletionProcess {
       // Stop, not a failure: end as stopped with whatever streamed rather than an error reply
       // (the error save below would also overwrite the 'stopped' status).
       // A failed lookup falls through to the error path below rather than escaping this handler.
-      const stoppedByUser =
-        isAbortError(err) && (await this.db.quests.findByIdWithStatus(questId).catch(() => null))?.status === 'stopped';
-      if (stoppedByUser) {
+      const latestQuest = isAbortError(err) ? await this.db.quests.findByIdWithStatus(questId).catch(() => null) : null;
+      if (latestQuest?.status === 'stopped') {
+        recordStop(latestQuest.turnStop);
         logger.log(`Chat completion was stopped by user for quest ${questId}`);
         setTerminalQuestStatus(quest, 'stopped');
         // Same rules as the success path, so an abort that rejects and one that resolves persist alike.
         flagNarratedToolCalls(applyNarratedToolCallStrip(quest, turnOfferedToolNames, { truncated: true }).toolNames);
         clearStaleFallbackInfoIfNoAnswer();
+        if (emptyTurnSettled) {
+          summary.noReplyText = true;
+          appendChargedEmptyTurnNotice(quest);
+        }
         finalQuest = await saveQuest(quest);
         return;
       }
@@ -8265,6 +8637,40 @@ export class ChatCompletionProcess {
 
       const totalFinalTime = Date.now() - processStartTime;
       logger.info(`⏱️ === TOTAL PROCESS TIME: ${totalFinalTime}ms ===`);
+
+      const performance = quest.promptMeta?.performance;
+      logTurnSummary(
+        {
+          questId,
+          sessionId,
+          status: quest.status,
+          stop: summary.stop,
+          failure: summary.failure,
+          finishReason: quest.promptMeta?.finishReason ?? summary.usage?.stopReason,
+          requestedModel: params.model,
+          model: summary.model,
+          effort: summary.effort,
+          diagnostics: quest.turnDiagnostics ?? diagnosticsNow(),
+          timing: quest.turnTiming,
+          firstVisibleMs: performance?.firstTokenTime,
+          replyChars: summary.noReplyText
+            ? 0
+            : (quest.replies?.length ? quest.replies : [quest.reply])
+                .map(slot => visibleReplyText(slot))
+                .join('')
+                .trim().length,
+          hasOtherOutput:
+            !!quest.images?.length ||
+            questGenerationJobs(quest).length > 0 ||
+            quest.pendingAction != null ||
+            !!quest.researchModeResults?.length ||
+            quest.deepResearchState != null,
+          usage: summary.usage,
+          creditsUsed: quest.creditsUsed,
+          toolCallCount: quest.promptMeta?.functionCalls?.length ?? 0,
+        },
+        logger
+      );
     }
   }
 
@@ -8364,7 +8770,10 @@ export class ChatCompletionProcess {
     processStartTime: number,
     logger: Logger,
     status: 'ok' | 'error' = 'ok',
-    toolCredits = 0
+    toolCredits = 0,
+    requestMeta?: IUsageEventRequestMeta,
+    /** Decides, from the usages' total cost, what share of it (0 to 1) is recorded but not charged. */
+    waiveCharge?: (costUsd: number) => Promise<number>
   ): Promise<void> {
     const payer = this.reservedPayer;
     if (!payer) throw new Error(`No credit reservation to settle for quest ${quest.id}`);
@@ -8373,7 +8782,7 @@ export class ChatCompletionProcess {
     const basis = this.reservationBasis;
     this.reservedCredits = 0;
     this.reservationBasis = null;
-    const priced = usages.map(usage => {
+    const costed = usages.map(usage => {
       const costOn = (pricedModel: ModelInfo): number =>
         getTextModelCost(
           pricedModel,
@@ -8387,9 +8796,13 @@ export class ChatCompletionProcess {
         );
       const costUsd = costOn(usage.modelInfo);
       const ledgerModelInfo = usage.ledgerModelInfo ?? this.ledgerModel(usage.modelInfo);
-      const chargedUsd = costOn(ledgerModelInfo);
-      return { ...usage, ledgerModelInfo, costUsd, credits: usdToCreditsStochastic(chargedUsd) };
+      return { ...usage, ledgerModelInfo, costUsd, chargedUsd: costOn(ledgerModelInfo) };
     });
+    const waivedShare = (await waiveCharge?.(costed.reduce((sum, usage) => sum + usage.costUsd, 0))) ?? 0;
+    const priced = costed.map(({ chargedUsd, ...usage }) => ({
+      ...usage,
+      credits: usdToCreditsStochastic(chargedUsd * (1 - waivedShare)),
+    }));
     const textCredits = priced.reduce((sum, usage) => sum + usage.credits, 0);
     const totalCredits = textCredits + toolCredits;
     const { delta, writtenOffCredits } = this.holderSettlement(
@@ -8400,14 +8813,13 @@ export class ChatCompletionProcess {
       this.reservedCreditHolder?.currentCredits ?? 0
     );
     let holder = this.reservedCreditHolder;
-    if (delta !== 0) {
-      try {
-        holder = await payer.incrementCredits(delta);
-      } catch (error) {
-        this.reservedCredits += reserved;
-        this.reservationBasis ??= basis;
-        throw error;
-      }
+    try {
+      const movedHolder = await payer.settleHeldCredits(totalCredits, delta);
+      if (delta !== 0) holder = movedHolder;
+    } catch (error) {
+      this.reservedCredits += reserved;
+      this.reservationBasis ??= basis;
+      throw error;
     }
     logger.info(`Credits settled for quest ${quest.id}: reserved=${reserved}, actual=${totalCredits}, delta=${delta}`);
     const debt = warnOnSettlementDebt(logger, holder, {
@@ -8438,6 +8850,7 @@ export class ChatCompletionProcess {
       );
     }
 
+    const spendCapLifted = priced.length > 0 && (await resolveLlmSpendCapLifted(this.user, this.db.users));
     for (const usage of priced) {
       logLlmUsageSettled({
         backend: usage.modelInfo.backend,
@@ -8450,8 +8863,10 @@ export class ChatCompletionProcess {
         source: 'chat',
         userId: this.user.id,
         accountCreatedAt: this.user.createdAt,
+        spendCapLifted,
       });
       const usageLedgerModel = usage.ledgerModelInfo;
+      const cheapLane = basis?.cheapLaneModels?.includes(usageLedgerModel.id) ? true : undefined;
       this.db.usageEvents
         ?.record({
           requestId: quest.id,
@@ -8480,6 +8895,8 @@ export class ChatCompletionProcess {
           writtenOffCredits: writtenOffCredits > 0 && usage === priced[0] ? writtenOffCredits : undefined,
           status,
           latencyMs: Date.now() - processStartTime,
+          // The lane marker rides with the error path's meta, so neither replaces the other.
+          ...(cheapLane || requestMeta ? { requestMeta: { ...requestMeta, ...(cheapLane ? { cheapLane } : {}) } } : {}),
         })
         .catch((usageEventError: unknown) => logger.warn('Failed to record usage event', usageEventError));
       // A zero-credit row still settles a platform hold, which would otherwise stay charged in full.
@@ -8490,6 +8907,7 @@ export class ChatCompletionProcess {
           sessionId: quest.sessionId,
           questId: quest.id,
           model: usageLedgerModel.id,
+          ...(cheapLane ? { cheapLane } : {}),
           inputTokens: usage.inputTokens,
           outputTokens: usage.outputTokens,
           apiKeyId: this.turnApiKeyId,
@@ -8521,16 +8939,20 @@ export class ChatCompletionProcess {
    * estimate plus the streamed replies, the same for every adapter, so a throwing adapter is billed
    * like one that resolves on abort. Provider counts keep their cache split, priced and recorded as
    * the main settlement does. Tools that already ran (image, audio, ...) bill their reserved charges
-   * (toolCreditsMap) as the main settlement does. Nothing streamed, reported or charged means nothing
-   * billable, and the caller's rollback refunds the whole hold.
+   * (toolCreditsMap) as the main settlement does. A turn that delivered nothing goes through
+   * waiveEmptyTurn, like the main settlement. With no usage at all, only a requested stop after the
+   * provider call started is settled; for any other, the caller's rollback refunds the whole hold.
+   * Returns whether the hold was settled.
    */
   private async settleAbortedReservation(
     quest: IChatHistoryItemDocument,
     processStartTime: number,
-    logger: Logger
-  ): Promise<void> {
+    logger: Logger,
+    deliveredNothing: boolean,
+    ending: Pick<IUsageEventRequestMeta, 'stopCause' | 'reasoningEffort' | 'endedInPhase' | 'charsShown'>
+  ): Promise<boolean> {
     const basis = this.reservationBasis;
-    if (!basis) return;
+    if (!basis) return false;
     const streamedChars =
       this.withheldReasoningChars +
       (quest.replies?.length ? quest.replies : [quest.reply ?? '']).reduce(
@@ -8546,7 +8968,9 @@ export class ChatCompletionProcess {
       streamedChars > 0 ? estimateStreamedOutputTokens(streamedChars, basis.modelInfo.id) : 0
     );
     const toolCredits = this.chargedToolCredits();
-    if (outputTokens === 0 && toolCredits === 0) return;
+    const noUsage = outputTokens === 0 && toolCredits === 0;
+    const stopRequested = !!ending.stopCause && REQUESTED_STOPS.has(ending.stopCause);
+    if (noUsage && !(this.providerCallStarted && stopRequested)) return false;
     // Each reported turn ran at its own instants and output streamed past them ran until now; one
     // untimed turn leaves the whole usage at the list rate.
     const turnInstants = reported.turnUsage?.map(turn => turnPricingInstants(turn)) ?? [];
@@ -8583,7 +9007,56 @@ export class ChatCompletionProcess {
         this.toolCreditsMap
       );
     }
-    await this.settleReservation(quest, [usage], processStartTime, logger, 'error', toolCredits);
+    const requestMeta = buildChatRequestMeta({
+      ...ending,
+      limiter: this.turnCreditLimiter,
+      functionCalls: quest.promptMeta?.functionCalls,
+      attachedFiles: quest.promptMeta?.context?.attachedFiles,
+    });
+    await this.settleReservation(
+      quest,
+      [usage],
+      processStartTime,
+      logger,
+      'error',
+      toolCredits,
+      requestMeta,
+      deliveredNothing
+        ? costUsd =>
+            this.waiveEmptyTurn(logger, {
+              questId: quest.id,
+              model: basis.modelInfo.id,
+              costUsd,
+              stopCause: ending.stopCause,
+            })
+        : undefined
+    );
+    return true;
+  }
+
+  /**
+   * The share of a turn that delivered nothing that goes uncharged (see claimEmptyTurnWaiver for the limits).
+   * A platform-paid turn debits the user nothing and must keep recording its cost, so it never is.
+   */
+  private async waiveEmptyTurn(
+    logger: Logger,
+    turn: { questId: string; model: string; costUsd: number; stopCause: TurnStopCause | undefined }
+  ): Promise<number> {
+    if (!this.reservedPayer || this.reservedPayer.kind === 'platform') return 0;
+    const { keys, resolved } = await this.resolveEntitlementKeys();
+    const waivedShare = await claimEmptyTurnWaiver(
+      { user: this.user, hasPaidPlan: resolved && keys.includes(PAID_PLAN_ENTITLEMENT_KEY), costUsd: turn.costUsd },
+      { cache: this.db.caches, logger }
+    );
+    logger.warn(
+      waivedShare === 1 ? '[UNCHARGED_TURN] Empty turn not charged' : '[EMPTY_TURN_CHARGED] Empty turn charged',
+      {
+        ...turn,
+        waivedShare,
+        userId: this.user.id,
+      }
+    );
+    return waivedShare;
   }
 
   /**
@@ -8624,15 +9097,22 @@ export class ChatCompletionProcess {
     embeddingFactory: EmbeddingRuntime,
     message: string,
     attachedFileTokenBudget: number,
-    modelInfo: ModelInfo
+    modelInfo: ModelInfo,
+    projectContext?: {
+      instructionFileIds: ReadonlySet<string>;
+      quietIfUnreadable: ReadonlySet<string>;
+    }
   ) {
     const scope = this.getScopeFilter(this.user, Permission.read, 'FabFile');
     const lakeAccess = await this.attachmentLakeAccess();
+    // Resolve legacy hex IDs by their canonical spelling, while keeping the stored spelling for cleanup.
+    const projectIds = projectContext && new Map(fabFileIds.map(id => [canonicalId(id), id]));
     const { files: convertedFabFiles, missingIds } = await fetchAndConvertFabFiles(
-      fabFileIds,
+      projectIds ? [...projectIds.keys()] : fabFileIds,
       { scope, lakeAccess },
       { db: this.db, storage: this.storage, logger: this.logger }
     );
+    const instructionTexts = new Map<string, { authorId: string; text: string }>();
     const {
       userMessages: promptMessages,
       deliveredFileIds,
@@ -8652,6 +9132,13 @@ export class ChatCompletionProcess {
         logger: this.logger,
         storage: this.storage,
         resizeImageForModel: ensureImageWithinDimensionLimit,
+        takeProjectInstructionText: projectContext
+          ? (file, text) => {
+              if (!projectContext.instructionFileIds.has(file.id)) return false;
+              instructionTexts.set(file.id, { authorId: file.userId, text });
+              return true;
+            }
+          : undefined,
       }
     );
 
@@ -8682,13 +9169,16 @@ When using tools that require file IDs (like edit_image), use the ID shown above
     // it can only be reported here. The file name is unknown by definition - the id is what the user
     // and an operator can match against the attachment.
     const allNotices: FabFileNotice[] = [
-      ...missingIds.map(id => ({
-        fabFileId: id,
-        fileName: id,
-        band: 'unresolved' as const,
-        message: `An attached file (id ${id}) could not be found or is no longer accessible, so its content was not sent.`,
-        delivered: false,
-      })),
+      ...missingIds
+        .filter(id => !projectContext?.quietIfUnreadable.has(id))
+        .map(id => projectIds?.get(id) ?? id)
+        .map(id => ({
+          fabFileId: id,
+          fileName: id,
+          band: 'unresolved' as const,
+          message: `An attached file (id ${id}) could not be found or is no longer accessible, so its content was not sent.`,
+          delivered: false,
+        })),
       ...fileNotices,
     ];
 
@@ -8704,6 +9194,7 @@ When using tools that require file IDs (like edit_image), use the ID shown above
       convertedFabFiles,
       deliveredFileIds,
       fullyDeliveredFileIds,
+      instructionTexts,
       fileNotices: allNotices,
     };
     return result;

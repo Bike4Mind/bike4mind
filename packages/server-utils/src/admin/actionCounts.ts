@@ -25,7 +25,7 @@ import {
 import { Logger } from '@bike4mind/observability';
 import { getDlqRegistry, getDlqUrl } from '../utils/dlqRegistry';
 import { getQueueAttributes } from '../utils/sqs';
-import { isLikelyAbuse, loadUnreviewedCaseBriefs } from '../security/detectionCaseBrief/unreviewedCaseBriefs';
+import { isCaseToReview, loadUnreviewedCaseBriefs } from '../security/detectionCaseBrief/unreviewedCaseBriefs';
 import {
   ADMIN_ACTION_COUNT_CAP,
   ADMIN_ACTION_COUNT_KEYS,
@@ -113,7 +113,7 @@ async function buildLikelyAbuseTotal(): Promise<number | null> {
     shadowDetectionRepository.findConfirmedStillActive(),
   ]);
   // Without that evidence a brief can miss likely_abuse, so a low count here would be a false all-clear.
-  return evidenceReadFailed ? null : cases.filter(isLikelyAbuse).length + stillActive.userIds.length;
+  return evidenceReadFailed ? null : cases.filter(isCaseToReview).length + stillActive.userIds.length;
 }
 
 class CountTimeoutError extends Error {
@@ -142,7 +142,7 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 /**
- * Ungraded detections whose case brief concludes likely_abuse, plus the accounts still active in confirmed
+ * Ungraded detections whose case brief concludes likely_abuse on its own evidence, plus the accounts still active in confirmed
  * abuse cases (the Detections page notice). A brief takes a handful of batched reads
  * over the whole Detections window, so one result per instance (or one failure) serves every admin's
  * poll for a minute, and a slow build gives up rather than delay every other badge.

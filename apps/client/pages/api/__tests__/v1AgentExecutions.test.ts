@@ -168,6 +168,7 @@ describe('POST /api/v1/agent-executions', () => {
 
     expect(mockResolveCallerDefaultModel).toHaveBeenCalledWith('default-model', req.user, logger, {
       organizationId: null,
+      viaApiKey: false,
     });
     expect(mockStart).toHaveBeenCalledWith(expect.objectContaining({ model: 'allowlisted-model' }), logger);
     expect(res._getJSONData().model).toBe('allowlisted-model');

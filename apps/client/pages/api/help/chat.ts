@@ -161,6 +161,8 @@ const handler = baseApi()
           throw new BadRequestError('No AI model available. Please check your API keys.');
         }
         const admission = await createModelAdmission(req.user, models, false, {
+          feature: 'chat',
+          viaApiKey: Boolean(req.apiKeyInfo),
           organizationId: resolveRequestBillingOrgId(req),
         });
         let modelInfo: ModelInfo | undefined;

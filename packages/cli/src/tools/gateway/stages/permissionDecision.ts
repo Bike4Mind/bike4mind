@@ -105,6 +105,7 @@ export async function persistToolTrust(
 ): Promise<void> {
   const canTrust = permissionManager.trustTool(toolName);
   if (!canTrust) return;
+  const trustKey = permissionManager.trustKey(toolName);
 
   const projectDir = configStore.getProjectConfigDir();
   if (projectDir && configStore.isProjectTrusted()) {
@@ -113,7 +114,7 @@ export async function persistToolTrust(
       const existingLocal = (await configStore.loadRawProjectLocalConfig()) || {};
       await configStore.saveProjectLocalConfig({
         ...existingLocal,
-        trustedTools: [...(existingLocal.trustedTools || []), toolName],
+        trustedTools: [...(existingLocal.trustedTools || []), trustKey],
       });
       return;
     } catch {
@@ -121,7 +122,7 @@ export async function persistToolTrust(
     }
   }
   try {
-    await configStore.trustTool(toolName);
+    await configStore.trustTool(trustKey);
   } catch (error) {
     // The tool stays trusted for this session; a failed save must not fail the tool call.
     const msg = error instanceof Error ? error.message : String(error);

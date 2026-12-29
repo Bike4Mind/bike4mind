@@ -420,6 +420,19 @@ export const setPendingMessageFiles = (
 };
 
 /**
+ * Swaps an attached file's local copy for its edited text. The composer tile previews `localFile`,
+ * not the stored file, so it would otherwise keep showing the text as first uploaded.
+ */
+export const replacePendingFileText = (fabFileId: string, text: string) =>
+  setPendingMessageFiles(prev =>
+    prev.map(item =>
+      item.fabFile.id === fabFileId && item.localFile
+        ? { ...item, localFile: new File([text], item.localFile.name, { type: item.localFile.type }) }
+        : item
+    )
+  );
+
+/**
  * Pure reducer applying an `image_moderation_status` websocket event to a
  * `pendingMessageFiles` array: finds the item whose `fabFile.id` matches `fabFileId` and
  * flips it from `'scanning'` to either `'complete'` (clean) or `'blocked'`, updating the

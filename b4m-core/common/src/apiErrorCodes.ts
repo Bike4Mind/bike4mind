@@ -14,6 +14,7 @@ export const VOICE_CAPACITY_REACHED_ERROR_CODE = 'voice_capacity_reached';
 export const VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE = 'voice_provider_unavailable';
 export const VOICE_USER_LIMIT_ERROR_CODE = 'voice_user_limit';
 export const VOICE_FREE_PAUSED_ERROR_CODE = 'voice_free_paused';
+export const VOICE_FREE_DAILY_LIMIT_ERROR_CODE = 'voice_free_daily_limit';
 export const API_KEY_RATE_LIMIT_EXCEEDED_ERROR_CODE = 'api_key_rate_limit_exceeded';
 export const API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE = 'api_key_daily_limit_exceeded';
 export const OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE = 'output_budget_exhausted';
@@ -92,7 +93,7 @@ export const API_ERROR_CODES = [
   'provider_rejected',
   /** The `model` is not one this caller can use; remediation is choosing an id from GET /api/v1/models. */
   UNKNOWN_MODEL_ERROR_CODE,
-  /** The model is outside the free-tier allowlist; remediation is a paid plan or a model from GET /api/v1/models. */
+  /** The free-tier rule of the feature refuses the model or the API key call; remediation is a paid plan, or another model unless `reason` says API keys need one. */
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
   /** No longer raised: kept because quests that settled before the in-chat QuestMaster plan was retired carry it. */
   FREE_QUEST_LIMIT_REACHED_ERROR_CODE,
@@ -282,6 +283,11 @@ export const API_ERROR_CODES = [
    * paid accounts are unaffected. Remediation is upgrading or waiting for the next plan cycle.
    */
   VOICE_FREE_PAUSED_ERROR_CODE,
+  /**
+   * A 429 on starting a voice call: the free account has used its voice minutes for the UTC day; paid accounts
+   * are unaffected. Remediation is upgrading or waiting for the next UTC midnight (`Retry-After`).
+   */
+  VOICE_FREE_DAILY_LIMIT_ERROR_CODE,
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

@@ -1,3 +1,4 @@
+import { SLACK_ASSISTANT_READ_TOOL_NAMES } from '@bike4mind/common/slack/assistantTools';
 import { ApiClient } from '../auth/ApiClient';
 import { ServerToolExecutor } from './ServerToolExecutor';
 import { WebSocketToolExecutor } from '../ws/WebSocketToolExecutor';
@@ -15,12 +16,13 @@ export function setWebSocketToolExecutor(executor: WebSocketToolExecutor | null)
 /**
  * Tool categories for routing decisions
  */
-const SERVER_TOOLS = ['weather_info', 'web_search', 'web_fetch', 'decide'] as const;
+const SERVER_TOOLS = ['weather_info', 'web_search', 'web_fetch', 'decide', ...SLACK_ASSISTANT_READ_TOOL_NAMES] as const;
 
 type ServerToolName = (typeof SERVER_TOOLS)[number];
 
 /**
- * Server-side tools (weather, web_search, web_fetch, decide) run on B4M's API with company keys;
+ * Server-side tools run on B4M's API: weather, web_search, web_fetch and decide with company keys,
+ * the Slack read tools on the user's own Slack link;
  * every other tool runs locally through the implementation its caller passes in.
  */
 export function isServerTool(toolName: string): toolName is ServerToolName {

@@ -1,13 +1,23 @@
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import { randomUUID } from 'node:crypto';
 import type { Types } from 'mongoose';
-import { PublishedArtifact, liveShareTokens, type PublishedArtifactShareToken } from '@bike4mind/database';
-import type { CitableSource, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
+import {
+  PERSONAL_PUBLICATION_FILTER,
+  PublishedArtifact,
+  liveShareTokens,
+  type PublishedArtifactShareToken,
+} from '@bike4mind/database';
+import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
+import { recordOfficialPostChange } from './officialPublication';
+import type { CitableSource, PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import { checkPublishQuota } from './checkPublishQuota';
 import { invalidatePublishCdn, toCacheTarget } from '@bike4mind/server-utils/services/publish/invalidatePublishCdn';
 import type { MinimalLogger } from '@bike4mind/server-utils/services/publish/minimalLogger';
 import { consumePublishAction } from './publishRateLimit';
 import { restrictDuplicatePublications } from './restrictDuplicatePublications';
 import { assertPublicationPublicLink } from './organizationPolicy';
+import { organizationAudience } from './organizationAudience';
+import { teamListingAfterChange } from './teamListing';
 
 export type SettleSource =
   { kind: 'reply'; sessionId: string; messageId: string } | { kind: 'fabfile'; fabFileId: string };
@@ -20,6 +30,8 @@ export interface SettlePublicationInput {
   source: SettleSource;
   tier: PublishScopeTier;
   scopeId: string;
+  /** Already authorized and shape-checked by the caller (officialPublication.ts). */
+  publishedAs?: PublishedAs;
   /** Already validated against the tier (resolveVisibility). */
   visibility: PublishVisibility;
   title: string;
@@ -37,7 +49,8 @@ function newPublicId(): string {
 
 /**
  * Write a reply or file publication, shared by pages/api/publish/reply.ts and fabfile.ts.
- * One record per owner+source, whatever scope it was first published into: a re-publish
+ * One record per owner+source for a personal page, and one more per organization for an official post, so
+ * neither ever rewrites the other. Within that, one record whatever scope it was first published into: a re-publish
  * (a Team <-> Private switch included) rewrites that record in place, so the /p/r or /p/f link
  * the owner already handed out is the one the new scope and visibility apply to. Owner-keyed, so
  * an admin publishing someone else's source never rewrites the owner's record. Afterwards purges
@@ -46,13 +59,14 @@ function newPublicId(): string {
  * throws the 429 from consumePublishAction when the owner's daily publish allowance is used up.
  */
 export async function settlePublication(input: SettlePublicationInput) {
-  const { ownerId, source, tier, scopeId, visibility, renderedBody } = input;
+  const { ownerId, source, tier, scopeId, publishedAs, visibility, renderedBody } = input;
   const sourceKey =
     source.kind === 'reply'
       ? { 'source.sessionId': source.sessionId, 'source.messageId': source.messageId }
       : { 'source.fabFileId': source.fabFileId };
   const existing = await PublishedArtifact.findOne({
     ownerId,
+    ...(publishedAs ? { publishedAs, scopeId } : PERSONAL_PUBLICATION_FILTER),
     'source.kind': source.kind,
     ...sourceKey,
     deletedAt: null,
@@ -65,10 +79,21 @@ export async function settlePublication(input: SettlePublicationInput) {
       tier: PublishScopeTier;
       scopeId: string;
       visibility: PublishVisibility;
+      organizationId?: string | null;
       shareTokens?: PublishedArtifactShareToken[];
+      listedInExplore?: boolean;
     } | null>();
 
   if (existing?.shareTokens?.length && liveShareTokens(existing).length > 0) await assertPublicationPublicLink(input);
+  // A re-publish into another scope (tier/scopeId) records its org afresh rather than carrying the old one.
+  const keepsOrg = existing?.visibility === 'organization' && existing.tier === tier && existing.scopeId === scopeId;
+  const audience = await organizationAudience({
+    tier,
+    visibility,
+    ownerId,
+    current: keepsOrg ? existing.organizationId : null,
+  });
+  if (!audience.ok) return { ok: false as const, status: 400, body: { error: audience.error, code: audience.code } };
 
   const publicId = existing?.publicId ?? newPublicId();
   const slug = existing?.slug ?? `${SLUG_PREFIX[source.kind]}-${publicId}`;
@@ -78,6 +103,7 @@ export async function settlePublication(input: SettlePublicationInput) {
   const quota = await checkPublishQuota({
     ownerId,
     orgScopeId: tier === 'organization' ? scopeId : null,
+    publishedAs,
     isAdmin: input.isAdmin,
     incoming: { bytes, fileCount: 0 },
     replacing: existing ? { tier: existing.tier, scopeId: existing.scopeId, slug } : null,
@@ -89,6 +115,13 @@ export async function settlePublication(input: SettlePublicationInput) {
       body: { error: quota.error, code: quota.code, details: quota.details },
     };
   }
+
+  const teamListing = await teamListingAfterChange({
+    before: existing,
+    after: { tier, visibility },
+    ownerId,
+    actor: { id: ownerId, isAdmin: input.isAdmin },
+  });
 
   // Counted after every refusal above, so a rejected publish does not use up the allowance. The
   // write below failing or finding the row gone hands the action back, since nothing was published.
@@ -103,11 +136,14 @@ export async function settlePublication(input: SettlePublicationInput) {
         publicId,
         tier,
         scopeId,
+        ...(publishedAs ? { publishedAs } : {}),
         title: input.title,
         visibility,
+        organizationId: audience.organizationId,
         // Same de-arm as PATCH /artifacts/[id]: both listings only count while open-public, so leaving
         // it clears the flags rather than letting a later public re-publish silently re-arm them.
-        ...(visibility !== 'public' && { discoverable: false, listedInExplore: false }),
+        ...(visibility !== 'public' && { discoverable: false, ...UNLISTED_FROM_EXPLORE }),
+        ...teamListing,
         lastPublishedBy: ownerId,
         source,
         storageKeyPrefix: '',
@@ -132,6 +168,11 @@ export async function settlePublication(input: SettlePublicationInput) {
       status: 409,
       body: { error: 'This page was removed while it was being updated. Please try again.' },
     };
+  }
+
+  await recordOfficialPostChange(existing ? 'updated' : 'published', saved, ownerId);
+  if (existing?.listedInExplore && visibility !== 'public') {
+    await recordExploreListingChange({ publicId, change: 'removed', reason: 'not_public', userId: ownerId });
   }
 
   // The serve route lets a CDN cache open-public pages under this publicId. A first publish has a

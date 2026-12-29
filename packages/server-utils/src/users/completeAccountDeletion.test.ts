@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   collections: vi.fn(),
   assertClassified: vi.fn(),
   findUnclassified: vi.fn(),
+  advanceFence: vi.fn(),
   order: [] as string[],
 }));
 vi.mock('@bike4mind/database', () => ({
@@ -33,6 +34,7 @@ vi.mock('@bike4mind/database', () => ({
     updateOne: h.updateOne,
   },
   Organization: { exists: h.organizationExists, deleteMany: h.deletePersonalOrganizations },
+  activityCounterFence: { advance: h.advanceFence },
   realtimeConnectionRepository: {},
   mongoose: { modelNames: () => ['Alpha', 'Beta'] },
   adminAuditLogRepository: { append: vi.fn() },
@@ -334,6 +336,14 @@ describe('completeAccountDeletion', () => {
     await complete();
     expect(h.order.slice(0, 3)).toEqual(['orgs', 'files', 'content']);
     expect(h.deleteSoleOwned).toHaveBeenCalledWith(USER_ID, expect.objectContaining({ logger }));
+  });
+
+  it('closes the activity counter fence after claiming the purge and before removing anything', async () => {
+    await complete();
+    expect(h.advanceFence).toHaveBeenCalledExactlyOnceWith(USER_ID);
+    const [closed] = h.advanceFence.mock.invocationCallOrder;
+    expect(closed).toBeGreaterThan(h.claimUser.mock.invocationCallOrder[0]);
+    expect(closed).toBeLessThan(h.deleteSoleOwned.mock.invocationCallOrder[0]);
   });
 
   it('keeps the account for a retry when a sole-owner organization cannot be deleted', async () => {

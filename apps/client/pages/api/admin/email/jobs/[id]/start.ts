@@ -88,6 +88,7 @@ const handler = adminApi({
   try {
     await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
       jobId: id,
+      ...(job.newsletterRevision && { newsletterRevision: job.newsletterRevision }),
       // The orchestrator refuses the send if its final recipients reach past what was authorized.
       staffOnly: sendCheck.internalOnly,
     });

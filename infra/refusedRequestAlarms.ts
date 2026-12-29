@@ -5,7 +5,9 @@
  *
  * Source: the server function's `req-timing` lines, counted per IP by a Contributor Insights rule
  * (infra/refusedRequestRules.ts). The relay (apps/workers/src/events/refusedRequestBurstDetail.ts)
- * names the top IPs, the top IP's paths and any account that signed up from it.
+ * names the top IPs, the top IP's paths and any account that signed up from it. It posts each IP once
+ * a day unless its traffic changes a lot, and rechecks this alarm on a schedule while it is active,
+ * because another IP crossing the threshold then changes no state.
  * Stage-gated like alarms.ts: `production`, or ENABLE_MONITORING=true. Hosted only:
  * self-host has no CloudWatch log group to evaluate.
  */

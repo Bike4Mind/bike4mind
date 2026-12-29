@@ -10,7 +10,8 @@ import { getSortedRoutes } from 'next/dist/shared/lib/router/utils/sorted-routes
 // drags the whole project into the server bundle (see the no-restricted-syntax rule).
 const CATCH_ALL = '/api/[...unmatchedApiPath]';
 const V1_CATCH_ALL = '/api/v1/[...unmatchedV1Path]';
-const SPA_CATCH_ALL = '/[[...slug]]';
+// What Next.js does with a path no route serves: the next.config.mjs fallback rewrite to the app shell.
+const APP_SHELL_FALLBACK = 'fallback rewrite to /';
 
 function collectApiRoutes(dir: string, prefix: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
@@ -25,16 +26,16 @@ function collectApiRoutes(dir: string, prefix: string): string[] {
 
 const apiRoutes = collectApiRoutes(path.resolve(__dirname, '../../pages/api'), '/api');
 const staticRoutes = new Set(apiRoutes.filter(r => !isDynamicRoute(r)));
-// Next.js tries static routes first, then dynamic routes most-specific first; the app router's
-// SPA optional catch-all (app/[[...slug]]) is ranked in the same list as the pages routes.
-const dynamicMatchers = getSortedRoutes([...apiRoutes.filter(r => isDynamicRoute(r)), SPA_CATCH_ALL]).map(route => ({
+// Next.js tries static routes first, then dynamic routes most-specific first, and only then the
+// fallback rewrites.
+const dynamicMatchers = getSortedRoutes(apiRoutes.filter(r => isDynamicRoute(r))).map(route => ({
   route,
   match: getRouteMatcher(getRouteRegex(route)),
 }));
 
-function resolve(pathname: string): string | undefined {
+function resolve(pathname: string): string {
   if (staticRoutes.has(pathname)) return pathname;
-  return dynamicMatchers.find(({ match }) => match(pathname))?.route;
+  return dynamicMatchers.find(({ match }) => match(pathname))?.route ?? APP_SHELL_FALLBACK;
 }
 
 function samplePath(route: string): string {
@@ -66,8 +67,7 @@ describe('pages/api/[...unmatchedApiPath] route precedence', () => {
     ['/api/v1/files/does/not/exist', V1_CATCH_ALL],
     ['/api/stripe/webhook', '/api/stripe/webhook'],
     ['/api/publish/serve/a/b', '/api/publish/serve/[...path]'],
-    ['/chat', SPA_CATCH_ALL],
-    ['/', SPA_CATCH_ALL],
+    ['/chat', APP_SHELL_FALLBACK],
   ])('routes %s to %s', (pathname, expected) => {
     expect(resolve(pathname)).toBe(expected);
   });

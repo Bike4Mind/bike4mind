@@ -306,6 +306,9 @@
   "projects": {
     "title": "Project",
     "projects": "Projects",
+    "sidebar_load_error": "Could not load projects.",
+    "sidebar_load_more": "Load more projects",
+    "sidebar_retry": "Retry loading projects",
     "joined_projects": "Joined Projects",
     "no_joined_projects": "No joined projects yet",
     "card": {
@@ -602,6 +605,7 @@
     "plans_change_sub": "Manage, change or cancel your subscription.",
     "plans_heading": "Plans",
     "plans_heading_sub": "Monthly plans with a credit allowance.",
+    "plans_unavailable_detail": "We could not load the plans.",
     "plans_upgrade": "Upgrade",
     "plans_upgrade_sub": "Get a monthly credit allowance instead of topping up by hand.",
     "retry": "Retry",

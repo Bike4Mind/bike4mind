@@ -78,6 +78,8 @@ export function useSessionDraft(
   const current = useRef(session);
   current.current = session;
   const placement = useRef<SessionPlacement | undefined>(undefined);
+  /** "New chat in project": the Bike4Mind project the chat joins on its first send, if it starts on web. */
+  const webProject = useRef<string | undefined>(undefined);
   // The host the draft's session will be created on. A remote draft is recorded in the session
   // directory under its draft id, so sessionCapabilities hides the controls that host cannot serve.
   const draftHost = useRef(LOCAL_HOST_ID);
@@ -146,12 +148,14 @@ export function useSessionDraft(
       mode: ChatSessionMode,
       request: CreateCodeSessionRequest = {},
       place?: SessionPlacement,
-      hostId: string = LOCAL_HOST_ID
+      hostId: string = LOCAL_HOST_ID,
+      webProjectId?: string
     ) => {
       if (
         current.current?.mode === mode &&
         !request.directory &&
         placement.current?.sectionId === place?.sectionId &&
+        webProject.current === webProjectId &&
         draftHost.current === hostId
       )
         return current.current.id;
@@ -182,6 +186,7 @@ export function useSessionDraft(
           : {}),
       };
       placement.current = place;
+      webProject.current = mode === 'chat' ? webProjectId : undefined;
       draftHost.current = mode === 'code' ? hostId : LOCAL_HOST_ID;
       if (draftHost.current !== LOCAL_HOST_ID) sessionDirectory.record(draftHost.current, [next.id]);
       current.current = next;
@@ -305,7 +310,14 @@ export function useSessionDraft(
                 ...section,
                 ...(draft.temporary ? { temporary: true } : {}),
                 ...(hostId === LOCAL_HOST_ID && draftCanStartOnWeb(draft)
-                  ? { web: { model: draft.model, prompt: text, attachments: attachments.length } }
+                  ? {
+                      web: {
+                        model: draft.model,
+                        prompt: text,
+                        attachments: attachments.length,
+                        ...(webProject.current ? { projectId: webProject.current } : {}),
+                      },
+                    }
                   : {}),
               });
         if (!('session' in created)) throw new Error(created.error);
@@ -472,5 +484,15 @@ export function useSessionDraft(
       },
     };
   };
-  return { session, start, discard, wrap, busy, patch, share, setTemporary };
+  return {
+    session,
+    start,
+    discard,
+    wrap,
+    busy,
+    patch,
+    share,
+    setTemporary,
+    webProjectId: session ? webProject.current : undefined,
+  };
 }

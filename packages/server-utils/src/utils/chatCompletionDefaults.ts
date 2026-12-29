@@ -30,6 +30,7 @@ import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel'
 import { fallbackLakeSettingsRepository } from '@bike4mind/database/models/infra/ops/FallbackLakeSettingModel';
 import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
 import { keySpendMeterDb } from '../billing/keySpendMeter';
+import { chatCreditHolds } from '../billing/chatCreditHolds';
 import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendCapWithAlert';
 import { recordUserLimitEvent } from '../billing/userLimitEvents';
 import { lakeWriteToolDb } from '../dataLakes/lakeWriteToolDb';
@@ -46,7 +47,7 @@ import {
 } from '@bike4mind/common';
 import type { MCPClient } from '@bike4mind/mcp';
 import { getEffectiveLLMApiKeys } from '@bike4mind/auth/apiKeyService';
-import type { IChatCompletionServiceOptions } from '@bike4mind/services/llm';
+import type { DecideToolFn, IChatCompletionServiceOptions } from '@bike4mind/services/llm';
 import { ApiKeyTable, getAvailableModels, getLlmByModel } from '@bike4mind/llm-adapters';
 import { getSettingsByNames } from '@bike4mind/utils/settings';
 import { type ITokenizer, TiktokenTokenizer } from '@bike4mind/utils/tokenCounting';
@@ -97,6 +98,16 @@ export const publishModerationEscalation: NonNullable<
   IChatCompletionServiceOptions['notifyModerationEscalation']
 > = async alert => {
   await ModerationEvents.Escalation.publish(alert);
+};
+
+/**
+ * The `decide` tool's host seam: the same runner, credit hold and retry the public decisions route
+ * uses, so a tool answer and an API answer are one code path. Shared by the default options and
+ * questProcessor's hand-built static options; a host that omits it never offers `decide`.
+ */
+export const runDecideToolSeam: DecideToolFn = async params => {
+  const { runDecisionTool } = await import('../decisions/runDecisionTool');
+  return runDecisionTool({ ...params, source: params.authOrigin === 'apiKey' ? 'api' : 'web' });
 };
 
 // Create an adapter for sessionService.autoName to publish event to EventBridge
@@ -167,6 +178,7 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
       keySpend: keySpendMeterDb,
       mcpServers: mcpServerRepository,
       newAccountSpendCap: newAccountSpendCapAdaptersWithAlert,
+      chatCreditHolds,
       recordLimitEvent: recordUserLimitEvent,
       creditTransactions: creditTransactionRepository,
       usageEvents: usageEventRepository,
@@ -318,11 +330,12 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
         },
       };
     },
-    // The `decide` tool's host seam: the same runner, credit hold and retry the public decisions
-    // route uses, so a tool answer and an API answer are one code path.
-    decide: async params => {
-      const { runDecisionTool } = await import('../decisions/runDecisionTool');
-      return runDecisionTool({ ...params, source: params.authOrigin === 'apiKey' ? 'api' : 'web' });
+    decide: runDecideToolSeam,
+    // The Slack read tools' seam: the signed-in user's own Slack link, offered only on their session
+    // turns while it is connected. Imported lazily, so a turn without a Slack link never loads the SDK.
+    resolveSlackAssistant: async params => {
+      const { resolveSlackAssistant } = await import('../integrations/slack/assistant/resolveSlackAssistant');
+      return resolveSlackAssistant(params);
     },
     logEvent: logEvent,
     cacheRepository: cacheRepository,

@@ -5,7 +5,7 @@ has a dedicated viewer; a retired in-chat QuestMaster plan tab shows the legacy 
 */
 
 import HighlightedCode from '@client/app/components/common/HighlightedCode';
-import React, { useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { downloadData } from '@client/app/utils/download';
 import { isOptimisticId } from '@client/app/utils/llm';
 import { inlineBlessedScripts } from '@client/app/utils/inlineBlessedScripts';
@@ -14,7 +14,6 @@ import {
   useWorkBenchFiles,
   useWorkBenchStore,
   useSystemPromptFiles,
-  useWorkBenchActions,
 } from '@client/app/contexts/SessionsContext';
 import { useWebsocket } from '@client/app/contexts/WebsocketContext';
 import { useLLM } from '@client/app/contexts/LLMContext';
@@ -63,9 +62,9 @@ import {
   setSessionLayout,
   clearRecentArtifacts,
   clearSessionScopedViewerState,
+  replacePendingFileText,
   saveOpenArtifactContent,
 } from '@client/app/hooks/useSessionLayout';
-import { getContentFromFabfile } from '@client/app/utils/fabFileUtils';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
 import { ArtifactData, CodeArtifactData } from '@client/app/hooks/useSessionLayout';
 import { SupportedFabFileMimeTypes } from '@bike4mind/common';
@@ -87,6 +86,9 @@ import {
 import ChessBoard from '../Chess/ChessBoard';
 import InteractiveChessBoard from '../Chess/InteractiveChessBoard';
 import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
+import { useFileUrlWhenReady } from '@client/app/hooks/useFileUrlWhenReady';
+import { useApplySavedFabFile } from '@client/app/hooks/useApplySavedFabFile';
+import { readFabFileText } from '@client/app/utils/readFabFileText';
 import { StreamedChatCompletionAction, type IMessageDataToClient } from '@bike4mind/common';
 import { z } from 'zod';
 import XLSXViewer from './XLSXViewer';
@@ -96,7 +98,7 @@ import { openInNewTab } from '@client/app/utils/externalLinks';
 import ShareIcon from '@mui/icons-material/Share';
 import { useUser } from '@client/app/contexts/UserContext';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
-import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
+import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { buildArtifactPublishWiring } from '@client/app/utils/publishApi';
 import { brand } from '@client/app/utils/themes/colors';
 import JSONViewer from './JSONViewer';
@@ -282,6 +284,11 @@ type KnowledgeItem =
   | ISvgKnowledgeItem
   | ILatticeKnowledgeItem
   | IPythonKnowledgeItem;
+
+interface EditPreviewState {
+  result: { original: string; modified: string; diff: React.ComponentProps<typeof DiffPreview>['diff'] };
+  item: IFileKnowledgeItem;
+}
 
 interface KnowledgeViewerState {
   selectedTabIndex: number;
@@ -478,7 +485,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const workBenchHydrated = useWorkBenchStore(state => state.sessionStates[currentSessionId ?? '']?.hydrated ?? false);
   const { systemFiles, isLoading: systemFilesLoading } = useSystemPromptFiles();
   const { subscribeToAction } = useWebsocket();
-  const { setWorkBenchFiles } = useWorkBenchActions();
+  const applySavedFile = useApplySavedFabFile(currentSessionId);
 
   // Files attached to individual messages
   const messageFiles = useMessageFiles(currentSessionId);
@@ -498,22 +505,25 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const pendingMessageFiles = useMemo(() => pendingMessageFilesRaw || [], [pendingMessageFilesRaw]);
 
   const [isLoading, setIsLoading] = useState(false);
-  const [isCopying, setIsCopying] = useState(false);
+  const [hasCopied, setHasCopied] = useState(false);
+  const copyRequest = useRef<AbortController | null>(null);
+  const copyResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const loadedFileText = useRef<string | undefined>(undefined);
+  const setLoadedFileText = useCallback((text: string | undefined) => {
+    loadedFileText.current = text;
+  }, []);
+  const cancelCopy = useCallback(() => {
+    copyRequest.current?.abort();
+    clearTimeout(copyResetTimer.current);
+  }, []);
   const [isPreparingDownload, setIsPreparingDownload] = useState(false);
   // Publish-and-share for the artifact currently in the viewer.
   const shareUser = useUser(s => s.currentUser);
-  // Active account-switcher org (null in personal context) - enables Team/org-scoped publishing.
-  const selectedAccount = useSelectedAccount(s => s.selectedAccount);
-  const activeOrg = selectedAccount && !selectedAccount.personal ? selectedAccount : null;
-  // Only offer Team for the org the server will accept: checkScopePermission gates org publishing
-  // on user.organizationId, so a multi-org member who selected a different (still valid) org would
-  // be offered Team but 403 on publish. Gate the option on the match so the UI never invites a
-  // rejected action.
-  const teamOrg = activeOrg && String(activeOrg.id) === String(shareUser?.organizationId) ? activeOrg : null;
+  const teamOrg = useTeamOrg();
   const { publishAndShare: publishAndShareArtifact, modal: artifactShareModal } = usePublishShare();
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [isDiffPreviewOpen, setIsDiffPreviewOpen] = useState(false);
-  const [editResult, setEditResult] = useState<any>(null);
+  const [editPreview, setEditPreview] = useState<EditPreviewState | null>(null);
   const [fileRefreshKey, setFileRefreshKey] = useState(0);
   const [showBlogPreviewModal, setShowBlogPreviewModal] = useState(false);
   const [blogPreviewContent, setBlogPreviewContent] = useState<string>('');
@@ -531,11 +541,15 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const { selectedTabIndex, showLineNumbers } = useKnowledgeViewer();
   const layout = useSessionLayout(s => s.layout);
   const layoutRestoredOnLoad = useSessionLayout(s => s.layoutRestoredOnLoad);
-  const [markdownContent, setMarkdownContent] = useState<string | null>(null);
+  const [markdownDownload, setMarkdownDownload] = useState<{ fileUrl: string; content: string }>();
   const [migratedArtifactIds] = useState<Set<string>>(new Set());
 
   // Track previous session ID to detect actual session changes
   const prevSessionIdRef = useRef(currentSessionId);
+  const liveSessionIdRef = useRef(currentSessionId);
+  useEffect(() => {
+    liveSessionIdRef.current = currentSessionId;
+  }, [currentSessionId]);
 
   // Auto-hide bookkeeping: whether the pane has shown items since the last session change, and
   // the session that latch belongs to. See shouldAutoHideKnowledgePane.
@@ -1059,6 +1073,11 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const currentItem = useMemo(() => {
     return knowledgeItems[selectedTabIndex];
   }, [knowledgeItems, selectedTabIndex]);
+  const selectedFile = currentItem?.type === 'file' ? currentItem.content : undefined;
+  useLayoutEffect(() => {
+    setHasCopied(false);
+    return cancelCopy;
+  }, [cancelCopy, currentSessionId, currentItem?.id, currentItem?.type, selectedFile?.fileUrl, fileRefreshKey, layout]);
 
   const restoreOpenArtifact = React.useCallback(
     (artifactId: string) => {
@@ -1078,29 +1097,30 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   useRefreshArtifactOnNewVersion(restoreOpenArtifact);
   useOpenArtifactFollowsReplies({ sessionId: currentSessionId, shownItemId: currentItem?.id, subscribeToAction });
 
-  // Keyed on primitive item props so it does not depend on the whole array.
+  const markdownFile = currentItem?.type === 'file' && isMarkdownFile(currentItem) ? currentItem.content : undefined;
+  const { id: markdownFileId, mimeType: markdownMimeType } = markdownFile ?? {};
+  const { fileUrl: markdownFileUrl } = useFileUrlWhenReady(markdownFile, markdownFile?.fileUrl);
+  const loadedMarkdown = markdownDownload?.fileUrl === markdownFileUrl ? markdownDownload : undefined;
   useEffect(() => {
-    if (!currentItem?.id || currentItem.type !== 'file') {
-      setMarkdownContent(null);
-      return;
-    }
+    if (!markdownFileId || !markdownFileUrl) return;
 
-    const fileContent = currentItem.content;
-    const isMarkdown = isMarkdownFile(currentItem);
-
-    if (!isMarkdown || !fileContent.fileUrl) {
-      setMarkdownContent(null);
-      return;
-    }
-
-    getContentFromFabfile({
-      fileUrl: fileContent.fileUrl,
-      mimeType: fileContent.mimeType,
-    }).then(fetchedContent => {
-      setMarkdownContent(fetchedContent || '');
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentItem?.id, currentItem?.type]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    void readFabFileText({
+      id: markdownFileId,
+      fileUrl: markdownFileUrl,
+      mimeType: markdownMimeType,
+      bustCache: fileRefreshKey > 0,
+      signal,
+    })
+      .then(content => {
+        if (!signal.aborted) setMarkdownDownload({ fileUrl: markdownFileUrl, content });
+      })
+      .catch(error => {
+        if (!signal.aborted) console.error('Error loading Markdown for download:', error);
+      });
+    return () => controller.abort();
+  }, [markdownFileId, markdownFileUrl, markdownMimeType, fileRefreshKey]);
 
   const handleTabChange = (event: React.SyntheticEvent<Element, Event> | null, newValue: string | number | null) => {
     if (newValue === null) return;
@@ -1115,11 +1135,32 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     }
   };
 
+  // An Office edit returns a text representation, not the file's content, and its tile has no preview.
+  const updateAttachedTile = (item: KnowledgeItem, fileId: string, text: string) => {
+    if (!isAiEditableOfficeFile(item)) replacePendingFileText(fileId, text);
+  };
+
+  // An edit moves the file to a new storage path, which kills the link every open copy holds, so
+  // the fresh file replaces it in each source knowledgeItems reads. A new chat's files sit under ''.
+  const refreshEditedFile = async (fileId: string) => {
+    try {
+      applySavedFile(await getFabFileByIdFromServer(fileId));
+    } catch (error) {
+      // The edit is already saved, so a failed refresh must not report it as failed.
+      console.error('Failed to refresh the edited file:', error);
+      setMarkdownDownload(undefined);
+    }
+    // SessionsContext rebuilds a notebook's files from the cached file list, which still holds the dead link.
+    queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
+    setFileRefreshKey(prev => prev + 1);
+  };
+
   const handleEditSubmit = async (instruction: string, options: EditOptions) => {
     const currentItem = knowledgeItems[selectedTabIndex];
     if (!currentItem || currentItem.type !== 'file') return;
 
     const fileId = currentItem.content.id;
+    const requestSessionId = currentSessionId;
 
     try {
       const response = await api.post(`/api/fabfiles/${fileId}/edit`, {
@@ -1131,19 +1172,15 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
         ...(currentSessionId && { sessionId: currentSessionId }),
       });
 
+      const modified: unknown = response.data?.modified;
       if (options.applyImmediately) {
+        if (typeof modified === 'string') updateAttachedTile(currentItem, fileId, modified);
+        await refreshEditedFile(fileId);
         toast.success('Edit applied successfully');
-        // Refetch to get a fresh signed URL and bypass the cache.
-        const refreshedFile = await getFabFileByIdFromServer(fileId);
-        if (currentSessionId) {
-          setWorkBenchFiles(
-            currentSessionId,
-            workBenchFiles.map(f => (f.id === fileId ? refreshedFile : f))
-          );
-        }
-        setFileRefreshKey(prev => prev + 1);
       } else if (options.returnDiff) {
-        setEditResult(response.data);
+        if (liveSessionIdRef.current !== requestSessionId) return;
+        if (typeof modified !== 'string') throw new Error('Edit response has no modified content');
+        setEditPreview({ result: response.data, item: currentItem });
         setIsDiffPreviewOpen(true);
         setIsEditDialogOpen(false);
       }
@@ -1157,31 +1194,22 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   };
 
   const handleApplyEdit = async () => {
-    if (!editResult) return;
+    if (!editPreview) return;
 
-    const currentItem = knowledgeItems[selectedTabIndex];
-    if (!currentItem || currentItem.type !== 'file') return;
-
-    const fileId = currentItem.content.id;
+    const { result, item } = editPreview;
+    const fileId = item.content.id;
 
     try {
       await api.post(`/api/fabfiles/${fileId}/apply-edit`, {
-        newContent: editResult.modified,
+        newContent: result.modified,
       });
 
-      toast.success('Changes applied successfully');
+      updateAttachedTile(item, fileId, result.modified);
       setIsDiffPreviewOpen(false);
-      setEditResult(null);
+      setEditPreview(null);
 
-      // Refetch to get a fresh signed URL and bypass the cache.
-      const refreshedFile = await getFabFileByIdFromServer(fileId);
-      if (currentSessionId) {
-        setWorkBenchFiles(
-          currentSessionId,
-          workBenchFiles.map(f => (f.id === fileId ? refreshedFile : f))
-        );
-      }
-      setFileRefreshKey(prev => prev + 1);
+      await refreshEditedFile(fileId);
+      toast.success('Changes applied successfully');
     } catch (error) {
       console.error('Apply edit failed:', error);
       toast.error(serverStorageLimitMessage(error) ?? 'Failed to apply changes');
@@ -1190,7 +1218,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
 
   const handleRejectEdit = () => {
     setIsDiffPreviewOpen(false);
-    setEditResult(null);
+    setEditPreview(null);
   };
 
   const handlePublishClick = async () => {
@@ -1202,11 +1230,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     switch (currentItem.type) {
       case 'file':
         try {
-          if (!currentItem.content.fileUrl) {
-            toast.error('No file URL available');
-            return;
-          }
-          const fetchedContent = await getContentFromFabfile({
+          const fetchedContent = await readFabFileText({
+            id: currentItem.content.id,
             fileUrl: currentItem.content.fileUrl,
             mimeType: currentItem.content.mimeType,
           });
@@ -1332,100 +1357,113 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   };
 
   const handleCopy = async () => {
-    const currentItem = knowledgeItems[selectedTabIndex];
     if (!currentItem) return;
 
-    setIsCopying(true);
+    cancelCopy();
+    const request = new AbortController();
+    copyRequest.current = request;
+    const { signal } = request;
+    setHasCopied(false);
 
-    try {
-      switch (currentItem.type) {
-        case 'file':
-          if (currentItem.content.mimeType.startsWith('image/')) {
-            if (!currentItem.content.fileUrl) {
-              toast.error('No file URL available');
-              return;
-            }
-            try {
-              const response = await fetch(currentItem.content.fileUrl);
-              if (!response.ok) {
-                throw new Error(`Failed to fetch image: ${response.status}`);
-              }
-              const blob = await response.blob();
+    const copyText = async (text: string, successMessage: string) => {
+      if (signal.aborted) return false;
+      const ok = await copyToClipboard(text);
+      if (signal.aborted) return false;
+      if (ok) toast.success(successMessage);
+      else toast.error('Failed to copy content');
+      return ok;
+    };
 
-              await navigator.clipboard.write([
-                new ClipboardItem({
-                  [blob.type]: blob,
-                }),
-              ]);
-              toast.success('Image copied to clipboard');
-            } catch (error) {
-              console.error('Error copying image:', error);
-              // Fallback to copying URL if image copy fails
-              await copyToClipboard(currentItem.content.fileUrl);
-              toast.success('Image URL copied to clipboard');
+    let copied = false;
+    switch (currentItem.type) {
+      case 'file': {
+        const file = currentItem.content;
+        if (file.mimeType.startsWith('image/')) {
+          if (!file.fileUrl) {
+            toast.error('No file URL available');
+            break;
+          }
+          try {
+            const response = await fetch(file.fileUrl, { signal });
+            if (!response.ok) {
+              throw new Error(`Failed to fetch image: ${response.status}`);
             }
-          } else {
-            try {
-              if (!currentItem.content.fileUrl) {
-                toast.error('No file URL available');
-                return;
-              }
-              const fetchedContent = await getContentFromFabfile({
-                fileUrl: currentItem.content.fileUrl,
-                mimeType: currentItem.content.mimeType,
-              });
+            const blob = await response.blob();
+            if (signal.aborted) break;
 
-              if (currentItem.content.mimeType === 'application/json') {
-                try {
-                  const contentToCopy = JSON.stringify(JSON.parse(fetchedContent || ''), null, 2);
-                  await copyToClipboard(contentToCopy);
-                } catch (e) {
-                  await copyToClipboard(fetchedContent || '');
-                }
-              } else {
-                await copyToClipboard(fetchedContent || '');
-              }
-              toast.success('Content copied to clipboard');
-            } catch (error) {
-              console.error('Error fetching file content:', error);
-              toast.error('Failed to fetch file content');
-            }
+            await navigator.clipboard.write([
+              new ClipboardItem({
+                [blob.type]: blob,
+              }),
+            ]);
+            if (signal.aborted) break;
+            toast.success('Image copied to clipboard');
+            copied = true;
+          } catch (error) {
+            if (signal.aborted) break;
+            console.error('Error copying image:', error);
+            // Fallback to copying URL if image copy fails
+            copied = await copyText(file.fileUrl, 'Image URL copied to clipboard');
           }
           break;
-        case 'code':
-          await copyToClipboard(currentItem.content.code);
-          toast.success('Content copied to clipboard');
+        }
+
+        let text: string;
+        try {
+          // Reuse the text on screen and write during the click. Retry the read if the viewer
+          // has yet to load the file or the previous download failed.
+          text =
+            loadedFileText.current ??
+            (await readFabFileText({
+              id: file.id,
+              fileUrl: file.fileUrl,
+              mimeType: file.mimeType,
+              bustCache: fileRefreshKey > 0,
+              signal,
+            }));
+        } catch (error) {
+          if (signal.aborted) break;
+          console.error('Error fetching file content:', error);
+          toast.error('Failed to fetch file content');
           break;
-        case 'mermaid':
-          await copyToClipboard(currentItem.content.content);
-          toast.success('Content copied to clipboard');
-          break;
-        case 'react':
-          await copyToClipboard(currentItem.content.content);
-          toast.success('React component copied to clipboard');
-          break;
-        case 'html':
-          await copyToClipboard(currentItem.content.content);
-          toast.success('HTML content copied to clipboard');
-          break;
-        case 'svg':
-          await copyToClipboard(currentItem.content.content);
-          toast.success('SVG content copied to clipboard');
-          break;
-        case 'lattice':
-          await copyToClipboard(currentItem.content.content);
-          toast.success('Lattice model JSON copied to clipboard');
-          break;
-        case 'python':
-          await copyToClipboard(currentItem.content.content);
-          toast.success('Python script copied to clipboard');
-          break;
+        }
+        if (file.mimeType === 'application/json') {
+          try {
+            text = JSON.stringify(JSON.parse(text), null, 2);
+          } catch {
+            // Not valid JSON: copy it as it is.
+          }
+        }
+        copied = await copyText(text, 'Content copied to clipboard');
+        break;
       }
-    } finally {
-      setTimeout(() => {
-        setIsCopying(false);
-      }, 2000);
+      case 'code':
+        copied = await copyText(currentItem.content.code, 'Content copied to clipboard');
+        break;
+      case 'mermaid':
+        copied = await copyText(currentItem.content.content, 'Content copied to clipboard');
+        break;
+      case 'react':
+        copied = await copyText(currentItem.content.content, 'React component copied to clipboard');
+        break;
+      case 'html':
+        copied = await copyText(currentItem.content.content, 'HTML content copied to clipboard');
+        break;
+      case 'svg':
+        copied = await copyText(currentItem.content.content, 'SVG content copied to clipboard');
+        break;
+      case 'lattice':
+        copied = await copyText(currentItem.content.content, 'Lattice model JSON copied to clipboard');
+        break;
+      case 'python':
+        copied = await copyText(currentItem.content.content, 'Python script copied to clipboard');
+        break;
     }
+
+    // The check mark is the success signal, so it shows only once the clipboard holds the copy.
+    if (!copied || signal.aborted) return;
+    setHasCopied(true);
+    copyResetTimer.current = setTimeout(() => setHasCopied(false), 2000);
   };
 
   const handleDownload = async () => {
@@ -1440,21 +1478,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
             return;
           }
           openInNewTab(currentItem.content.fileUrl);
-        } else if (currentItem.content.mimeType === 'text/markdown') {
-          try {
-            if (!currentItem.content.fileUrl) {
-              toast.error('No file URL available');
-              return;
-            }
-            const fetchedContent = await getContentFromFabfile({
-              fileUrl: currentItem.content.fileUrl,
-              mimeType: currentItem.content.mimeType,
-            });
-            setMarkdownContent(fetchedContent || '');
-          } catch (error) {
-            console.error('Error fetching file content:', error);
-            toast.error('Failed to fetch file content');
-          }
         } else {
           const isHtmlFile = currentItem.content.mimeType === 'text/html';
           try {
@@ -1638,18 +1661,17 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       >
         <Box
           sx={{
-            display: 'grid',
-            // On phones the toolbar has too many icon buttons to fit beside the file
-            // selector, so stack them (selector on top, controls below) and let the
-            // controls row wrap - otherwise download/close overflow off-screen (#457).
-            // The selector's floor: globals.css `min-width: 0` lets the controls take every pixel of a
-            // narrow panel and squeeze it to a sliver; with it they wrap instead.
-            gridTemplateColumns: isMobile ? '1fr' : 'minmax(160px, 1fr) auto',
+            // The controls sit beside the selector while their widest button group fits there, else
+            // on a row of their own below it (always on phones, where the icon buttons would overflow).
+            display: 'flex',
+            flexWrap: 'wrap',
             gap: '1rem',
             width: '100%',
+            // Lets the button groups below cap their width at 100cqi.
+            containerType: 'inline-size',
           }}
         >
-          <Grid sm xs={12}>
+          <Box sx={{ flex: isMobile ? '1 1 100%' : '1 1 160px' }}>
             <Select
               className="knowledge-viewer-select"
               size="sm"
@@ -1673,15 +1695,29 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                 </Option>
               ))}
             </Select>
-          </Grid>
+          </Box>
 
           <Grid
             sx={(theme: Theme) => ({
+              // The huge grow hands the free space to the controls first, up to max-content; the
+              // selector takes what is left. The min-content floor (globals.css sets `min-width: 0`)
+              // is the widest button group, so the row wraps instead of squeezing a group.
+              flex: '1000000 1 0px',
+              minWidth: 'min-content',
+              maxWidth: 'max-content',
+              ml: isMobile ? 0 : 'auto',
               display: 'flex',
               flexWrap: 'wrap',
               rowGap: '8px',
               gap: '8px',
               justifyContent: isMobile ? 'flex-start' : 'flex-end',
+              // A group never shrinks below its buttons (the Tooltip spans would collapse and stack
+              // them on top of each other); one wider than the whole toolbar wraps its own buttons.
+              '& > .MuiButtonGroup-root': {
+                flexWrap: 'wrap',
+                width: 'max-content',
+                maxWidth: '100cqi',
+              },
               '& .MuiSvgIcon-root, .lucide-picture-in-picture, .lucide-x': {
                 height: '16px',
                 width: '16px',
@@ -1690,7 +1726,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                 backgroundColor: theme.palette.neutral.softHoverBg,
               },
             })}
-            xs
           >
             <Tooltip title={showLineNumbers ? 'Hide Line Numbers' : 'Show Line Numbers'} disableInteractive>
               <IconButton
@@ -1803,6 +1838,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                         !isWithinSizeLimit(knowledgeItems[selectedTabIndex])
                       }
                       data-testid="knowledgeviewer-ai-edit-btn"
+                      aria-label="Edit with AI"
                     >
                       <EditOutlinedIcon />
                     </IconButton>
@@ -1827,7 +1863,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                 title={
                   knowledgeItems[selectedTabIndex]?.type === 'questmaster'
                     ? 'Nothing to copy'
-                    : isCopying
+                    : hasCopied
                       ? 'Copied!'
                       : 'Copy Content'
                 }
@@ -1840,21 +1876,24 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                     disabled={knowledgeItems[selectedTabIndex]?.type === 'questmaster'}
                     sx={(theme: Theme) => ({
                       borderColor: theme.palette.divider,
-                      ...(isCopying && {
+                      ...(hasCopied && {
                         backgroundColor: theme.palette.success.softActiveBg,
                         '&:hover': {
                           backgroundColor: theme.palette.success.softActiveBg,
                         },
                       }),
                     })}
+                    data-testid="knowledgeviewer-copy-btn"
+                    aria-label="Copy content"
                   >
-                    {isCopying ? <CheckIcon sx={{ fontSize: 16 }} /> : <ContentCopyIcon sx={{ fontSize: 16 }} />}
+                    {hasCopied ? <CheckIcon sx={{ fontSize: 16 }} /> : <ContentCopyIcon sx={{ fontSize: 16 }} />}
                   </IconButton>
                 </span>
               </Tooltip>
               {isMarkdownFile(knowledgeItems[selectedTabIndex]) ? (
                 <DownloadMenu
-                  content={markdownContent || ''}
+                  content={loadedMarkdown?.content ?? ''}
+                  disabled={!loadedMarkdown}
                   fileName={
                     knowledgeItems[selectedTabIndex].type === 'file'
                       ? knowledgeItems[selectedTabIndex].content.fileName
@@ -1959,6 +1998,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                   currentSession={currentSession}
                   refreshKey={fileRefreshKey}
                   showLineNumbers={showLineNumbers}
+                  onLoadedFileText={selectedTabIndex === index ? setLoadedFileText : undefined}
                 />
               </Box>
             </TabPanel>
@@ -1977,16 +2017,14 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       )}
 
       {/* Diff Preview Dialog */}
-      {editResult && (
+      {editPreview && (
         <DiffPreview
           open={isDiffPreviewOpen}
           onClose={() => setIsDiffPreviewOpen(false)}
-          fileName={
-            knowledgeItems[selectedTabIndex]?.type === 'file' ? knowledgeItems[selectedTabIndex].content.fileName : ''
-          }
-          original={editResult.original}
-          modified={editResult.modified}
-          diff={editResult.diff}
+          fileName={editPreview.item.content.fileName}
+          original={editPreview.result.original}
+          modified={editPreview.result.modified}
+          diff={editPreview.result.diff}
           onApply={handleApplyEdit}
           onReject={handleRejectEdit}
         />
@@ -2012,7 +2050,8 @@ const KnowledgeContent: React.FC<{
   currentSession: ISessionDocument | null;
   refreshKey?: number;
   showLineNumbers?: boolean;
-}> = ({ item, isLoading, currentSession, refreshKey, showLineNumbers = false }) => {
+  onLoadedFileText?: (text: string | undefined) => void;
+}> = ({ item, isLoading, currentSession, refreshKey, showLineNumbers = false, onLoadedFileText }) => {
   // Saving persists the artifact to the library and can promote it to a tool, so it is an export.
   const exportActionsDisabled = useSessionExportActionsDisabled();
   // Lazy loading state for large code blocks
@@ -2282,6 +2321,7 @@ const KnowledgeContent: React.FC<{
           fetching={isLoading}
           bustCache={refreshKey !== undefined && refreshKey > 0}
           showLineNumbers={showLineNumbers}
+          onLoadedFileText={onLoadedFileText}
           key={refreshKey}
         />
       );
@@ -2485,103 +2525,96 @@ const KnowledgeContent: React.FC<{
  */
 export const FileContent = ({
   file,
-  signedUrl,
+  signedUrl: initialSignedUrl,
   fetching,
   bustCache = false,
   showLineNumbers = false,
+  onLoadedFileText,
 }: {
   file: IFabFileDocument;
   signedUrl?: string;
   fetching: boolean;
   bustCache?: boolean;
   showLineNumbers?: boolean;
+  onLoadedFileText?: (text: string | undefined) => void;
 }) => {
-  const [content, setContent] = useState<string>('');
-  const [isLoading, setIsLoading] = useState(true);
-  const [readyToShow, setReadyToShow] = useState(false);
+  const { fileUrl: signedUrl, waiting: waitingForUrl } = useFileUrlWhenReady(file, initialSignedUrl);
+  const { id, mimeType, fileUrlExpireAt } = file;
+  const textRequest = useMemo(
+    () => ({ id, mimeType, fileUrlExpireAt, signedUrl, bustCache }),
+    [id, mimeType, fileUrlExpireAt, signedUrl, bustCache]
+  );
+  const [textResult, setTextResult] = useState<{ request: typeof textRequest; text?: string }>();
+  const currentResult = textResult?.request === textRequest ? textResult : undefined;
+  const loadedText = currentResult?.text;
+  const content = loadedText ?? '';
+
+  useLayoutEffect(() => {
+    if (!onLoadedFileText || fetching || waitingForUrl || loadedText === undefined) return;
+    onLoadedFileText(loadedText);
+    return () => onLoadedFileText(undefined);
+  }, [onLoadedFileText, fetching, waitingForUrl, loadedText]);
   // The passage a citation click asked us to mark (#3038), narrowed to THIS file. The anchor is a
   // single store slot shared by every open tab, so without the id guard a citation into one
   // document would mark whatever text happens to collide in the others.
   const citedAnchor = useSessionLayout(s => s.citedPassage);
   const citedPassage = citedPassageForFile(citedAnchor, file?.id);
 
-  // The signed URL takes a while to be ready; wait for it before showing content.
   useEffect(() => {
-    setReadyToShow(false);
-    let timeoutId: NodeJS.Timeout | null = null;
-    if (signedUrl) {
-      setReadyToShow(true);
-      return;
-    }
-    timeoutId = setTimeout(() => setReadyToShow(true), 10000);
-    return () => {
-      if (timeoutId) clearTimeout(timeoutId);
-    };
-  }, [file?.id, signedUrl]);
-
-  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const { id, mimeType, fileUrlExpireAt, signedUrl, bustCache } = textRequest;
     const fetchContent = async () => {
-      if (!file?.mimeType) return;
+      if (!mimeType) return;
 
-      // The PDF branch below renders PdfViewer straight off `signedUrl` and never reads
-      // `content`; fetching it here would re-download the file and extract its text on the
-      // main thread through the lazily-loaded unpdf (and its ~1.6 MB pdf.js bundle) for nothing.
-      // Audio and video play straight off the URL too; their bytes are never text.
-      if (file.mimeType === SupportedFabFileMimeTypes.PDF || isMediaOnlyMimeType(file.mimeType)) {
-        setContent('');
-        setIsLoading(false);
+      // These viewers load their own bytes. For text, wait for the URL hook so a separate
+      // metadata request cannot keep the viewer loading after the polling window ends.
+      if (
+        !signedUrl ||
+        mimeType === SupportedFabFileMimeTypes.PDF ||
+        mimeType === SupportedFabFileMimeTypes.DOCX ||
+        mimeType === SupportedFabFileMimeTypes.XLS ||
+        mimeType === SupportedFabFileMimeTypes.XLSX ||
+        isMediaOnlyMimeType(mimeType)
+      ) {
+        setTextResult({ request: textRequest });
         return;
       }
 
       try {
-        setIsLoading(true);
-
-        // If the signed URL is expired or about to expire (within 5 minutes), refresh it
-        if (
-          !signedUrl ||
-          (file.fileUrlExpireAt && new Date(file.fileUrlExpireAt).getTime() - Date.now() < 5 * 60 * 1000)
-        ) {
-          const refreshedFile = await getFabFileByIdFromServer(file.id);
-          if (refreshedFile.fileUrl) {
-            const fetchedContent = await getContentFromFabfile({
-              fileUrl: refreshedFile.fileUrl,
-              mimeType: file.mimeType,
-              bustCache,
-            });
-            setContent(fetchedContent || '');
-            return;
-          }
-        }
-
-        const fetchedContent = await getContentFromFabfile({
-          fileUrl: signedUrl || file.fileUrl,
-          mimeType: file.mimeType,
+        const expiresSoon = fileUrlExpireAt && new Date(fileUrlExpireAt).getTime() - Date.now() < 5 * 60 * 1000;
+        const currentUrl = expiresSoon ? (await getFabFileByIdFromServer(id)).fileUrl : signedUrl;
+        if (signal.aborted) return;
+        const fetchedContent = await readFabFileText({
+          id,
+          fileUrl: currentUrl,
+          mimeType,
           bustCache,
+          signal,
         });
-
-        setContent(fetchedContent || '');
+        if (!signal.aborted) setTextResult({ request: textRequest, text: fetchedContent });
       } catch (error) {
+        if (signal.aborted) return;
         console.error('Error fetching file content:', error);
-        setContent('');
-      } finally {
-        setIsLoading(false);
+        setTextResult({ request: textRequest });
       }
     };
 
     fetchContent();
-  }, [file?.id, file?.mimeType, file?.fileUrlExpireAt, file?.fileUrl, signedUrl, bustCache]); // specific file properties, not the whole file object
+    return () => controller.abort();
+  }, [textRequest]);
 
-  // The player re-signs its own URL, so it does not wait for the signed-URL grace period below.
+  // The player re-signs its own URL, so it does not wait for the file's link below.
   if (file && !fetching && isMediaOnlyMimeType(file.mimeType)) {
     return (
       <Stack spacing={2} sx={{ p: 2, height: '100%', overflow: 'auto' }}>
-        <MediaPlayer file={{ ...file, fileUrl: signedUrl || file.fileUrl }} />
+        <MediaPlayer file={{ ...file, fileUrl: signedUrl }} />
         <GenerationDetails file={file} />
       </Stack>
     );
   }
 
-  if (!file || fetching || isLoading || !readyToShow) {
+  if (!file || fetching || !currentResult || waitingForUrl) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
         <CircularProgress />
@@ -2685,7 +2718,7 @@ export const FileContent = ({
     case SupportedFabFileMimeTypes.JSON:
       return <JSONViewer content={content} />;
     case SupportedFabFileMimeTypes.TXT_PLAIN:
-      if (!signedUrl && readyToShow)
+      if (!signedUrl)
         return (
           <Stack display={'flex'} justifyContent={'center'} alignItems={'center'}>
             <Typography level="h1" color="danger">

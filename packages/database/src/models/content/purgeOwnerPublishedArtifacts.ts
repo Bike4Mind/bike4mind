@@ -2,7 +2,12 @@ import type { PublishScopeTier, PublishSourceKind, PublishVisibility } from '@bi
 import { Types, type QueryFilter } from 'mongoose';
 import { User } from '../auth/UserModel';
 import { Annotation } from './AnnotationModel';
-import { PublishedArtifact, type IPublishedArtifactDocument } from './PublishedArtifactModel';
+import { UNLISTED_FROM_EXPLORE } from './exploreListedFilter';
+import {
+  PERSONAL_PUBLICATION_FILTER,
+  PublishedArtifact,
+  type IPublishedArtifactDocument,
+} from './PublishedArtifactModel';
 import { PublishedArtifactReaction } from './PublishedArtifactReactionModel';
 import { PublishedArtifactReport } from './PublishedArtifactReportModel';
 import { PublishedArtifactViewAuditModel } from './PublishedArtifactViewAuditModel';
@@ -20,6 +25,8 @@ export interface PurgedPublishedArtifact {
 /** An org-tier artifact handed to `ownerId`, its last publisher, instead of being removed. */
 export interface TransferredPublishedArtifact extends PurgedPublishedArtifact {
   ownerId: string;
+  /** The handover took it out of Explore. */
+  wasListedInExplore: boolean;
 }
 
 export interface PurgeOwnerPublishedArtifactsResult {
@@ -57,12 +64,13 @@ export async function findMissingUserIds(ids: string[]): Promise<string[]> {
 export async function findTransferableOrgArtifacts(ownerId: string): Promise<TransferredPublishedArtifact[]> {
   const candidates = await PublishedArtifact.find({
     ownerId,
+    ...PERSONAL_PUBLICATION_FILTER,
     tier: 'organization',
     deletedAt: null,
     lastPublishedBy: { $nin: [null, ownerId] },
   })
-    .select('publicId tier scopeId slug visibility source.kind lastPublishedBy')
-    .lean<(PurgedPublishedArtifact & { lastPublishedBy: string })[]>();
+    .select('publicId tier scopeId slug visibility source.kind lastPublishedBy listedInExplore')
+    .lean<(PurgedPublishedArtifact & { lastPublishedBy: string; listedInExplore?: boolean })[]>();
   if (candidates.length === 0) return [];
 
   const publisherIds = [...new Set(candidates.map(a => a.lastPublishedBy))].filter(id => OBJECT_ID_HEX.test(id));
@@ -75,7 +83,7 @@ export async function findTransferableOrgArtifacts(ownerId: string): Promise<Tra
   const orgOf = new Map(publishers.map(u => [String(u._id), u.organizationId ? String(u.organizationId) : null]));
   return candidates
     .filter(a => orgOf.get(a.lastPublishedBy) === String(a.scopeId))
-    .map(({ publicId, tier, scopeId, slug, visibility, source, lastPublishedBy }) => ({
+    .map(({ publicId, tier, scopeId, slug, visibility, source, lastPublishedBy, listedInExplore }) => ({
       publicId,
       tier,
       scopeId,
@@ -83,11 +91,13 @@ export async function findTransferableOrgArtifacts(ownerId: string): Promise<Tra
       visibility,
       source: { kind: source.kind },
       ownerId: lastPublishedBy,
+      wasListedInExplore: !!listedInExplore,
     }));
 }
 
 /**
- * Remove everything a user has published, for when the account itself is going away.
+ * Remove everything a user has published under their own name, for when the account itself is going away.
+ * Official posts belong to the organization and stay live.
  *
  * First hands each org-tier artifact a different, still-existing user published last over to
  * that user (see findTransferableOrgArtifacts); those stay live with their annotations, reports
@@ -113,11 +123,14 @@ export async function purgeOwnerPublishedArtifacts(
     await PublishedArtifact.updateOne(
       { publicId: artifact.publicId, ownerId, deletedAt: null },
       // The new owner has not agreed to be shown in Explore.
-      { $set: { ownerId: artifact.ownerId, listedInExplore: false } }
+      { $set: { ownerId: artifact.ownerId, ...UNLISTED_FROM_EXPLORE } }
     );
   }
 
-  return { ...(await purgeMatchingPublishedArtifacts({ ownerId }, { deletedBy })), transferred };
+  return {
+    ...(await purgeMatchingPublishedArtifacts({ ownerId, ...PERSONAL_PUBLICATION_FILTER }, { deletedBy })),
+    transferred,
+  };
 }
 
 /**
@@ -135,16 +148,19 @@ async function purgeMatchingPublishedArtifacts(
     return { artifacts: [], annotations: 0, reports: 0, viewAudits: 0 };
   }
 
-  const [annotations, reports, viewAudits] = await Promise.all([
-    Annotation.updateMany({ publicId: { $in: publicIds }, deletedAt: null }, { $set: { deletedAt: now, deletedBy } }),
-    PublishedArtifactReport.updateMany(
-      { publicId: { $in: publicIds }, status: 'open' },
-      { $set: { status: 'actioned', resolvedBy: deletedBy, resolvedAt: now } }
-    ),
-    PublishedArtifactViewAuditModel.deleteMany({ publicId: { $in: publicIds } }),
-    // Explore reactions only mean something on a listed page; a deleted page is never listed again.
-    PublishedArtifactReaction.deleteMany({ publicId: { $in: publicIds } }),
-  ]);
+  // One at a time: the retention cleanup calls this inside a transaction, and MongoDB does not support
+  // parallel operations in one.
+  const annotations = await Annotation.updateMany(
+    { publicId: { $in: publicIds }, deletedAt: null },
+    { $set: { deletedAt: now, deletedBy } }
+  );
+  const reports = await PublishedArtifactReport.updateMany(
+    { publicId: { $in: publicIds }, status: 'open' },
+    { $set: { status: 'actioned', resolvedBy: deletedBy, resolvedAt: now } }
+  );
+  const viewAudits = await PublishedArtifactViewAuditModel.deleteMany({ publicId: { $in: publicIds } });
+  // Explore reactions only mean something on a listed page; a deleted page is never listed again.
+  await PublishedArtifactReaction.deleteMany({ publicId: { $in: publicIds } });
 
   const live = await PublishedArtifact.find({ $and: [filter, { deletedAt: null }] })
     .select('_id publicId tier scopeId slug visibility source.kind')
@@ -183,7 +199,8 @@ export type PublishedArtifactSources =
 /**
  * Take down the artifacts `ownerId` published from the given notebooks, messages or files, for when the user
  * deletes the source rather than the account. Only artifacts `ownerId` owns are touched: someone
- * else's page built from a shared source is theirs to keep. Same cleanup as
+ * else's page built from a shared source is theirs to keep, and so is an official post, which is the
+ * organization's. Same cleanup as
  * purgeOwnerPublishedArtifacts, minus the org-page handover (the owner is still around).
  */
 export async function purgeOwnerPublishedArtifactsBySource(
@@ -197,6 +214,7 @@ export async function purgeOwnerPublishedArtifactsBySource(
     return purgeMatchingPublishedArtifacts(
       {
         ownerId,
+        ...PERSONAL_PUBLICATION_FILTER,
         'source.kind': 'reply',
         'source.sessionId': sources.sessionId,
         'source.messageId': { $in: sources.messageIds },
@@ -208,7 +226,7 @@ export async function purgeOwnerPublishedArtifactsBySource(
   if (ids.length === 0) return { artifacts: [], annotations: 0, reports: 0, viewAudits: 0 };
   const sourceField = sources.kind === 'reply' ? 'source.sessionId' : 'source.fabFileId';
   return purgeMatchingPublishedArtifacts(
-    { ownerId, 'source.kind': sources.kind, [sourceField]: { $in: ids } },
+    { ownerId, ...PERSONAL_PUBLICATION_FILTER, 'source.kind': sources.kind, [sourceField]: { $in: ids } },
     { deletedBy }
   );
 }

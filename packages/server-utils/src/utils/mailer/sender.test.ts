@@ -310,6 +310,15 @@ describe('resolveCampaignSender', () => {
     });
   });
 
+  it('uses the global sender in place of an erased reply-to', () => {
+    const erased = { replyTo: 'deleted-user@deleted.invalid' };
+    expect(resolveCampaignSender(erased, sendingFrom)).toEqual({});
+    expect(describeCampaignSender(erased, sendingFrom)).toEqual({
+      from: 'Example <noreply@example.com>',
+      source: 'global',
+    });
+  });
+
   it('sets only Reply-To when only reply-to is set', () => {
     expect(resolveCampaignSender({ replyTo: 'hello@example.com' }, sendingFrom)).toEqual({
       replyTo: 'hello@example.com',
@@ -360,6 +369,13 @@ describe('enforceSendingDomain', () => {
   it('replaces a From on a blocked domain', () => {
     expect(enforceSendingDomain('news@example.net', policy)).toBe('noreply@example.com');
   });
+
+  it('refuses the fallback when there is no global sender, but keeps an allowed From', () => {
+    const noGlobal = buildSendingPolicy('', { allowed: ['example.org'] });
+    expect(() => enforceSendingDomain(undefined, noGlobal)).toThrow('No global sender is configured');
+    expect(() => enforceSendingDomain('news@example.net', noGlobal)).toThrow('No global sender is configured');
+    expect(enforceSendingDomain('news@example.org', noGlobal)).toBe('news@example.org');
+  });
 });
 
 describe('campaignSenderSaveProblem', () => {
@@ -406,6 +422,14 @@ describe('resolveSendingPolicy', () => {
     expect(policy.sendingFrom).toBe('noreply@example.com');
     expect([...policy.allowedDomains]).toEqual(['example.com']);
     expect(policy.blockedDomains.size).toBe(0);
+  });
+
+  it.each([undefined, '  ', 'not-configured'])('reads MAIL_FROM %s as no global sender', async value => {
+    configValues.MAIL_FROM = value;
+    storeSettings({ campaignSenderDomains: ['example.org'] });
+    const policy = await resolveSendingPolicy();
+    expect(policy.sendingFrom).toBe('');
+    expect([...policy.allowedDomains]).toEqual(['example.org']);
   });
 
   it('adds the configured domains, normalized, and reads the blocked list', async () => {

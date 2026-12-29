@@ -68,6 +68,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'environment-dump': 'critical',
   'pr-merge': 'critical',
   'volume-delete': 'critical',
+  'api-unreadable': 'critical',
   // Effects a shell command reports; they run.
   'outbound-write': 'runs',
   'broad-cleanup': 'runs',

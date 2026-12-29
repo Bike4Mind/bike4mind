@@ -6,6 +6,7 @@ import type {
   PublishedArtifact as PublishedArtifactData,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
+import { UNLISTED_FROM_EXPLORE } from './exploreListedFilter';
 
 /**
  * PublishedArtifact - B4M's instantiation of the `artifact-publishing` blueprint.
@@ -54,6 +55,8 @@ export interface IPublishedArtifactDocument extends Omit<PublishedArtifactData, 
   id: string; // required by IMongoDocument (Mongoose's Document.id is optional)
   createdAt: Date;
   updatedAt: Date;
+  /** A required key so permission checks cannot be handed a page without it (ControlledPublication). */
+  publishedAs: PublishedArtifactData['publishedAs'];
   accessGate?: PublishedArtifactAccessGate | null;
   thumbnail?: PublishedArtifactThumbnail | null;
   /** Current index payload relative to storageKeyPrefix; missing on legacy canonical writes. */
@@ -221,6 +224,8 @@ const PublishedArtifactSchema = new Schema(
     tier: { type: String, required: true, enum: ['user', 'project', 'organization'] },
     scopeId: { type: String, required: true },
     slug: { type: String, required: true },
+    // Set on an official post, absent otherwise; see PublishedAsSchema in @bike4mind/common.
+    publishedAs: { type: String, enum: ['organization'] },
 
     title: { type: String, required: true, maxlength: 200 },
     description: { type: String, maxlength: 1000 },
@@ -237,6 +242,8 @@ const PublishedArtifactSchema = new Schema(
       enum: ['private', 'project', 'organization', 'public'],
       default: 'private',
     },
+    // The organization an organization-visible user or project page is shared with (organizationAudience.ts).
+    organizationId: { type: String, default: null },
     gatedToGroupId: { type: String },
 
     /** The share links minted for this artifact, revoked ones included (a revoked entry is
@@ -286,6 +293,13 @@ const PublishedArtifactSchema = new Schema(
      *  `discoverable`, and like it only true while the page is open-public: every write that leaves
      *  that state, or changes `ownerId`, clears it. Query through exploreListedFilter. */
     listedInExplore: { type: Boolean, default: false },
+    /** Who Explore shows a listed page to. Absent reads as `members`; cleared with `listedInExplore`
+     *  (UNLISTED_FROM_EXPLORE). Query through explorePublicFilter. */
+    exploreAudience: { type: String, enum: ['members', 'everyone'], default: undefined },
+    /** Shown to the owning organization's members in Explore. Independent of `listedInExplore`, and only
+     *  true while the page is a Team page (`tier` and `visibility` both `organization`). Query through
+     *  teamListedFilter. */
+    listedForTeam: { type: Boolean, default: false },
     exploreStats: { type: ExploreStatsSubSchema, default: undefined },
     reactionCounts: { type: ReactionCountsSubSchema, default: undefined },
 
@@ -438,8 +452,33 @@ for (const period of ['day', 'week', 'month'] as const) {
     { partialFilterExpression: { listedInExplore: true, visibility: 'public', deletedAt: null } }
   );
 }
+// The same two for the signed-out listing (explorePublicFilter).
+const EXPLORE_PUBLIC_INDEX_OPTIONS = {
+  partialFilterExpression: {
+    exploreAudience: 'everyone',
+    listedInExplore: true,
+    visibility: 'public',
+    deletedAt: null,
+  },
+};
+PublishedArtifactSchema.index({ exploreAudience: 1, publishedAt: -1, publicId: 1 }, EXPLORE_PUBLIC_INDEX_OPTIONS);
+for (const period of ['day', 'week', 'month'] as const) {
+  PublishedArtifactSchema.index(
+    { exploreAudience: 1, [`exploreStats.${period}.score`]: -1, publishedAt: -1, publicId: 1 },
+    EXPLORE_PUBLIC_INDEX_OPTIONS
+  );
+}
+PublishedArtifactSchema.index(
+  { scopeId: 1, publishedAt: -1, publicId: 1 },
+  { partialFilterExpression: { listedForTeam: true, visibility: 'organization', deletedAt: null } }
+); // Explore's team listing (teamListedFilter), newest first
 PublishedArtifactSchema.index({ moderationStatus: 1, reportCount: -1 }); // admin moderation queue
 PublishedArtifactSchema.index({ tier: 1, scopeId: 1, deletedAt: 1 }); // org-scope quota aggregation
+// Personal and project pages shared with an organization, for that org's members' page list.
+PublishedArtifactSchema.index(
+  { organizationId: 1, visibility: 1 },
+  { partialFilterExpression: { organizationId: { $type: 'string' }, deletedAt: null } }
+);
 // Multikey over tags[] for the management tab's tag filter, which is owner-scoped - hence the
 // ownerId prefix. Its rows+total query applies the filter in a LEADING $match for exactly this
 // reason; a narrowing inside a $facet sub-pipeline cannot reach an index at all.
@@ -548,6 +587,9 @@ export async function recordPublishedArtifactThumbnail(
   return { replacedKey: replacedKey && replacedKey !== thumbnail.key ? replacedKey : null };
 }
 
+/** Pages published under a person's own name. Official posts belong to the org and outlive their author. */
+export const PERSONAL_PUBLICATION_FILTER = { publishedAs: { $ne: 'organization' as const } };
+
 export class PublishedArtifactRepository extends BaseRepository<IPublishedArtifactDocument> {
   constructor(model: Model<IPublishedArtifactDocument>) {
     super(model);
@@ -567,11 +609,12 @@ export class PublishedArtifactRepository extends BaseRepository<IPublishedArtifa
   /**
    * Hand every page `fromUserId` owns in an organization's namespace, soft-deleted ones included,
    * to `toUserId`. Returns how many moved. Clears the Explore listing: the new owner has not agreed to it.
+   * Official posts stay put: they belong to the org, and `ownerId` is their author.
    */
   async transferOrgTierOwnership(organizationId: string, fromUserId: string, toUserId: string): Promise<number> {
     const result = await this.model.updateMany(
-      { tier: 'organization', scopeId: organizationId, ownerId: fromUserId },
-      { $set: { ownerId: toUserId, listedInExplore: false } },
+      { tier: 'organization', scopeId: organizationId, ownerId: fromUserId, ...PERSONAL_PUBLICATION_FILTER },
+      { $set: { ownerId: toUserId, ...UNLISTED_FROM_EXPLORE } },
       { runValidators: true }
     );
     return result.modifiedCount;

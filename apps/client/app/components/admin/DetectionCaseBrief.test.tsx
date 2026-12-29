@@ -40,6 +40,9 @@ const TestWrapper = ({ children }: { children: React.ReactNode }) => (
 const NAMED = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const PEER = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 const NOW = new Date('2026-11-01T12:00:00Z').getTime();
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 const account = (over: Partial<DetectionCaseAccountRow>): DetectionCaseAccountRow => ({
   userId: NAMED,
@@ -84,6 +87,23 @@ const accounts = new Map([
 ]);
 
 describe('DetectionCaseBriefSection', () => {
+  it('shows a case that is only part of a larger one, and who it leaves out', () => {
+    const part: DetectionCaseBrief = {
+      ...brief,
+      headline: 'Part of a 20-account case',
+      reasons: [
+        { key: 'part_of_larger_case', text: 'This account is in a 20-account case that reads as likely abuse' },
+      ],
+      recommendedAction: { kind: 'suspend', userIds: [NAMED] },
+      excludedFromAction: [{ userId: PEER, reason: 'not_in_qualifying_group' }],
+    };
+    render(<DetectionCaseBriefSection brief={part} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('detection-case-brief-reason-part_of_larger_case').textContent).toBe(
+      'This account is in a 20-account case that reads as likely abuse'
+    );
+    expect(screen.getByText(/not among the accounts this conclusion rests on/)).toBeTruthy();
+  });
+
   it('shows the throwaway-domain lines, the suspension of the whole group and who is left out', () => {
     const campaign: DetectionCaseBrief = {
       ...brief,
@@ -156,6 +176,54 @@ describe('DetectionCaseBriefSection', () => {
     expect(screen.getByTestId(`detection-case-brief-shared-device-${NAMED}`).textContent).toBe('Shared device');
   });
 
+  // jsdom has no layout, so this pins the styles that let the address wrap; the 390px fit is checked in a browser.
+  it('lets a long masked address wrap before the @ and inside the domain instead of clipping', () => {
+    const long = new Map(accounts).set(NAMED, account({ maskedEmail: 'a***@mailinator.com' }));
+    render(<DetectionCaseBriefSection brief={brief} accounts={long} now={NOW} />, { wrapper: TestWrapper });
+    const domain = screen.getByTestId(`detection-case-brief-domain-${NAMED}`);
+    expect(domain.textContent).toBe('@mailinator.com');
+    const address = getComputedStyle(domain.parentElement as HTMLElement);
+    expect(address.flexWrap).toBe('wrap');
+    expect(address.whiteSpace).not.toBe('nowrap');
+    expect(getComputedStyle(domain).overflowWrap).toBe('anywhere');
+    expect(getComputedStyle(domain).minWidth).toBe('0px');
+    expect(getComputedStyle(domain).flexShrink).not.toBe('0');
+  });
+
+  // jsdom cannot measure the 80px cell, so this pins the styles that cut these strings there.
+  it('never clips the signed-up time, whatever its length', () => {
+    const rows = [
+      { userId: NAMED, age: 5 * MINUTE, text: '5 minutes ago' },
+      { userId: PEER, age: 12 * MINUTE, text: '12 minutes ago' },
+      { userId: 'cccccccccccccccccccccccc', age: 23 * HOUR, text: '23 hours ago' },
+      { userId: 'dddddddddddddddddddddddd', age: 7 * 30 * DAY, text: '7 months ago' },
+    ];
+    render(
+      <DetectionCaseBriefSection
+        brief={{
+          ...brief,
+          members: rows.map(({ userId }) => ({ userId, role: 'named', gapMinutes: 4, sharesDevice: true })),
+        }}
+        accounts={
+          new Map(
+            rows.map(({ userId, age }) => [userId, account({ userId, signedUpAt: new Date(NOW - age).toISOString() })])
+          )
+        }
+        now={NOW}
+      />,
+      { wrapper: TestWrapper }
+    );
+    for (const { userId, text } of rows) {
+      const time = within(screen.getByTestId(`detection-case-brief-account-${userId}`)).getByText(text);
+      expect(time.tagName).toBe('TIME');
+      const style = getComputedStyle(time);
+      expect(style.whiteSpace).not.toBe('nowrap');
+      expect(style.textOverflow).not.toBe('ellipsis');
+      expect(style.wordBreak).not.toBe('break-all');
+      expect(time.closest('td')?.hasAttribute('data-cell-wrap')).toBe(true);
+    }
+  });
+
   it('renders the reasons as a bulleted list', () => {
     render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
     expect(screen.getByTestId('detection-case-brief-reasons').tagName).toBe('UL');
@@ -164,6 +232,34 @@ describe('DetectionCaseBriefSection', () => {
   it('shows the user id and dashes for an account without facts', () => {
     render(<DetectionCaseBriefSection brief={brief} accounts={new Map()} now={NOW} />, { wrapper: TestWrapper });
     expect(screen.getByTestId(`detection-case-brief-account-${NAMED}`).textContent).toContain(NAMED);
+  });
+
+  it("shows the case's usage above the reasons only when the brief carries it", () => {
+    const { unmount } = render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, {
+      wrapper: TestWrapper,
+    });
+    expect(screen.queryByTestId('detection-case-usage')).not.toBeInTheDocument();
+    unmount();
+
+    const usage = {
+      credits: 40,
+      accountsWithUsage: 1,
+      accountsUsed24h: 1,
+      atRisk: { credits: 60, activeAccounts: 1, workingKeys: 1 },
+      firstUsageAt: new Date(NOW - HOUR),
+      lastUsageAt: new Date(NOW - HOUR),
+      models: [{ model: 'model-a', credits: 40, events: 2 }],
+      otherCredits: 0,
+      partial: false,
+    };
+    render(<DetectionCaseBriefSection brief={{ ...brief, usage }} accounts={accounts} now={NOW} />, {
+      wrapper: TestWrapper,
+    });
+    const section = screen.getByTestId('detection-case-usage');
+    expect(section.compareDocumentPosition(screen.getByTestId('detection-case-brief-reasons'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(screen.getByTestId('detection-case-usage-model-model-a')).toHaveTextContent('40 credits, 2 events, 100%');
   });
 });
 

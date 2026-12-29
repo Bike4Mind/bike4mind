@@ -9,6 +9,7 @@ import {
   isUnconfiguredSecret,
   stripChoicesFromReplies,
   visibleReplyText,
+  turnStopNow,
 } from '@bike4mind/common';
 import { questRepository } from '@bike4mind/database';
 import { QuestStartBodySchema } from '@bike4mind/services/llm';
@@ -95,6 +96,7 @@ export async function handleQuestProcessingFailure(
     const streamed = (await questRepository.findById(questId))?.replies;
     const settled = await questRepository.settleIfUnfinished(questId, {
       status: 'stopped',
+      turnStop: turnStopNow('failed'),
       type: 'error',
       ...processingFailureReply(streamed),
     });
@@ -198,7 +200,7 @@ export function registerInternalRoutes(app: Express, track: (p: Promise<void>) =
       },
     });
 
-    // ACK immediately - the browser is waiting on the /api/ai/llm response, not on us.
+    // ACK immediately - the browser is waiting on the API response, not on us.
     // Results stream to the client over WebSocket as processQuest runs.
     res.status(202).json({ accepted: true, questId: params.questId });
 

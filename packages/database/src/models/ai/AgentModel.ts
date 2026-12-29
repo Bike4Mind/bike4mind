@@ -7,13 +7,14 @@ import {
   IAgentRepository,
   IMemoryEntry,
   IPendingAgentMessage,
+  IUserDocument,
   IWorldMemoryEntry,
   CONFIDENCE_GATE_MODES,
 } from '@bike4mind/common';
 import { softDeletePlugin } from '../../utils/mongo';
 import BaseRepository, { convertId } from '@bike4mind/db-core';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
-import { ShareableDocumentSchema, ShareableDocumentRepository } from '../content/SharableDocumentModel';
+import { ShareableDocumentSchema, ShareableDocumentRepository, readAccessArms } from '../content/SharableDocumentModel';
 
 const ModelName = 'Agent';
 
@@ -80,7 +81,7 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
   }
 
   async searchAccessible(
-    userId: string,
+    user: Pick<IUserDocument, 'id' | 'groups'>,
     search: string,
     filters: {
       isPublic?: boolean;
@@ -96,10 +97,8 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
     }
   ) {
     const queryConditions: Record<string, unknown> = {
-      $or: [
-        { userId }, // User is the owner
-        { 'users.userId': userId }, // User is a shared member
-      ],
+      // Same arms as shareable.findAccessibleById, so every listed agent also opens and attaches.
+      $or: readAccessArms(user),
       ...(filters.query || {}),
       deletedAt: null,
     };
@@ -134,10 +133,13 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
     };
   }
 
-  /** Keyset page of the agents `userId` owns or has shared with them; the reach assertAgentAccess('view') grants. */
-  async listAccessibleAfterId(userId: string, { afterId, limit }: { afterId?: string; limit: number }) {
+  /** Keyset page of the agents `user` can read; the reach assertAgentAccess('view') grants. */
+  async listAccessibleAfterId(
+    user: Pick<IUserDocument, 'id' | 'groups'>,
+    { afterId, limit }: { afterId?: string; limit: number }
+  ) {
     const conditions: Record<string, unknown> = {
-      $or: [{ userId }, { 'users.userId': userId }],
+      $or: readAccessArms(user),
       deletedAt: null,
     };
 
@@ -687,8 +689,9 @@ AgentSchema.index({ 'heartbeatConfig.enabled': 1, 'heartbeatConfig.lastHeartbeat
 AgentSchema.index({ triggerWords: 1, userId: 1, deletedAt: 1 });
 // Index for countByUserId - runs on every agent creation to enforce per-tier limits
 AgentSchema.index({ userId: 1, deletedAt: 1 });
-// Share arm of the owner-or-shared $or (listAccessibleAfterId, searchAccessible, findByTriggerWords)
+// Share arms of the readAccessArms $or (listAccessibleAfterId, searchAccessible); users arm also findByTriggerWords
 AgentSchema.index({ 'users.userId': 1, deletedAt: 1 });
+AgentSchema.index({ 'groups.groupId': 1, deletedAt: 1 });
 // Org-scoped agent lookup
 AgentSchema.index({ organizationId: 1, deletedAt: 1 });
 // Name lookup within a scope - supports findByNameForUser / findByNameForOrganization

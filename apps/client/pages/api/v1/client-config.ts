@@ -11,6 +11,8 @@
 import {
   CLIENT_CONFIG_SERVER_STATUSES,
   getClientConfigContract,
+  PENDING_FREE_CREDITS_TAG,
+  readCheapLaneSettings,
   type ClientConfigFeatures,
   type ClientConfigResponse,
   type SettingKey,
@@ -18,8 +20,10 @@ import {
 import { adminSettingsRepository } from '@bike4mind/database';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
+import { persistedIsAdmin } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
-import { getCallerModelList } from '@server/utils/callerModelList';
+import { resolveDefaultChatModel } from '@bike4mind/server-utils/utils/chatCompletionDefaults';
+import { getCallerModelList, resolveCallerDefaultModel } from '@server/utils/callerModelList';
 import { CLIENT_CONFIG_FEATURE_SETTINGS, RETIRED_CLIENT_CONFIG_FEATURES } from '@server/utils/clientConfigFeatures';
 import { callablePublicModels, toPublicModelWithReasoning } from '@server/utils/publicModels';
 import { publicAppUrl } from '@bike4mind/server-utils/utils/validators';
@@ -58,15 +62,22 @@ const resolveServerStatus = (settings: Record<string, string>): ClientConfigResp
   return isServerStatus(status) ? status : 'maintenance';
 };
 
+/** Mirrors when admitCheapLaneTurn (packages/server-utils/src/billing/cheapLane.ts) lets the platform pay. */
+const resolveContinuesWithoutCredits = (settings: Record<string, string>): boolean => {
+  const lane = readCheapLaneSettings(key => readSetting(key, settings));
+  return lane.enabled && lane.outOfCreditsDailyBudgetUsd > 0 && lane.listedModels.length > 0;
+};
+
 const handler = nextRouteForContract(getClientConfigContract, {
   // Read once at client start-up; it should not spend the daily budget the real work needs.
   exemptReadsFromDailyRateLimit: true,
 }).get(async (req, res) => {
   const requestedOrgId = req.validatedQuery.billing_scope === 'personal' ? null : undefined;
   const organizationId = resolveRequestBillingOrgId(req, requestedOrgId);
+  const callerOptions = { organizationId, viaApiKey: Boolean(req.apiKeyInfo) };
   const [settings, catalog, publicConfig] = await Promise.all([
     getSettingsMap({ adminSettings: adminSettingsRepository }, { logger: req.logger }),
-    getCallerModelList(req.user, req.logger, { organizationId }),
+    getCallerModelList(req.user, req.logger, callerOptions),
     resolvePublicClientConfig(req),
   ]);
   const { models } = catalog;
@@ -75,7 +86,19 @@ const handler = nextRouteForContract(getClientConfigContract, {
     .map(toPublicModelWithReasoning)
     .sort((a, b) => a.id.localeCompare(b.id));
   const availableIds = new Set(available.map(model => model.id));
-  const defaultId = readSetting('DefaultAPIModel', settings);
+  const configuredDefault = readSetting('DefaultAPIModel', settings);
+  // Clients need this response to start, so a failed read keeps the configured default.
+  let defaultId = configuredDefault;
+  try {
+    const { model } = await resolveDefaultChatModel({
+      configuredModel: configuredDefault,
+      userId: req.user.id,
+      logger: req.logger,
+    });
+    defaultId = await resolveCallerDefaultModel(model, req.user, req.logger, callerOptions);
+  } catch (error) {
+    req.logger.warn('client-config: could not resolve the default model for the caller', error);
+  }
 
   const body: ClientConfigResponse = {
     server: {
@@ -88,6 +111,10 @@ const handler = nextRouteForContract(getClientConfigContract, {
       max_upload_size_mb: readSetting('MaxFileSize', settings),
       credits_enforced: readSetting('enforceCredits', settings) === true,
       low_credits_threshold: readSetting('lowCreditsThreshold', settings),
+      continues_without_credits:
+        !persistedIsAdmin(req.user) &&
+        !(req.user.tags ?? []).includes(PENDING_FREE_CREDITS_TAG) &&
+        resolveContinuesWithoutCredits(settings),
     },
     models: {
       default_id: defaultId,

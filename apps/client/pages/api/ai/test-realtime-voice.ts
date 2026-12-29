@@ -62,7 +62,11 @@ const handler = baseApi().post(async (req, res) => {
   const userId = req.user?.id;
   const billingOrganizationId = await resolveAudioBillingOrgId(req, undefined, 'user');
   await (
-    await createModelAdmission(req.user!, undefined, false, { organizationId: billingOrganizationId })
+    await createModelAdmission(req.user!, undefined, false, {
+      feature: 'tts',
+      viaApiKey: Boolean(req.apiKeyInfo),
+      organizationId: billingOrganizationId,
+    })
   ).assert(TTS_MODEL, { orgModelBackend: resolveAudioVendorBackend('openai') });
   // The hold below runs only when credits are enforced; the freeze applies either way.
   await assertSpendNotFrozen(spendFreezeSubjectForRequest(req, billingOrganizationId ?? null), {

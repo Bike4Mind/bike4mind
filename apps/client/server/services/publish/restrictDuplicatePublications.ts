@@ -1,5 +1,10 @@
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import type { Types } from 'mongoose';
-import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
+import {
+  PERSONAL_PUBLICATION_FILTER,
+  PublishedArtifact,
+} from '@bike4mind/database/models/content/PublishedArtifactModel';
+import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
 import {
   VISIBILITY_ORDER,
   type PublishScopeTier,
@@ -24,7 +29,8 @@ export interface DuplicateKeeper {
  * above `keep` in VISIBILITY_ORDER (so a project keeper also narrows organization siblings) is set
  * to private - the one rung every tier allows
  * (SCOPE_POLICY) - and, if it was public, purged from the CDN. Bundles
- * are skipped - several publications of one notebook artifact are legitimate there.
+ * are skipped - several publications of one notebook artifact are legitimate there. So are official posts:
+ * they belong to the organization, whatever their author does with a personal copy.
  * Returns how many siblings were changed. Never throws on the purge (invalidatePublishCdn).
  */
 export async function restrictDuplicatePublications(keep: DuplicateKeeper, logger?: MinimalLogger): Promise<number> {
@@ -41,12 +47,13 @@ export async function restrictDuplicatePublications(keep: DuplicateKeeper, logge
   const siblings = await PublishedArtifact.find({
     _id: { $ne: keep._id },
     ownerId: keep.ownerId,
+    ...PERSONAL_PUBLICATION_FILTER,
     'source.kind': keep.source.kind,
     ...key,
     deletedAt: null,
     visibility: { $in: moreOpen },
   })
-    .select('_id publicId tier scopeId slug source visibility')
+    .select('_id publicId tier scopeId slug source visibility listedInExplore')
     .lean<
       Array<{
         _id: Types.ObjectId;
@@ -56,17 +63,26 @@ export async function restrictDuplicatePublications(keep: DuplicateKeeper, logge
         slug: string;
         source: { kind: PublishSourceKind };
         visibility: PublishVisibility;
+        listedInExplore?: boolean;
       }>
     >();
   if (siblings.length === 0) return 0;
 
   await PublishedArtifact.updateMany(
     { _id: { $in: siblings.map(s => s._id) }, ownerId: keep.ownerId, deletedAt: null },
-    { $set: { visibility: 'private', discoverable: false, listedInExplore: false } }
+    { $set: { visibility: 'private', discoverable: false, listedForTeam: false, ...UNLISTED_FROM_EXPLORE } }
   );
   // Awaited, not fire-and-forget: a Lambda can freeze before a dangling promise sends.
   for (const sibling of siblings) {
     if (sibling.visibility === 'public') await invalidatePublishCdn(toCacheTarget(sibling), logger);
+    if (sibling.listedInExplore) {
+      await recordExploreListingChange({
+        publicId: sibling.publicId,
+        change: 'removed',
+        reason: 'not_public',
+        userId: keep.ownerId,
+      });
+    }
   }
   logger?.info(`[PUBLISH] restricted ${siblings.length} duplicate publication(s) of ${keep.source.kind}`);
   return siblings.length;

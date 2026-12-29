@@ -117,6 +117,8 @@ vi.mock('@bike4mind/database/models/infra/integrations/IntegrationRequestModel',
 vi.mock('@bike4mind/database/models/social/InviteModel', () => ({
   inviteRepository: { find: findInvites, closeInvite },
 }));
+const invalidateOfficialPostsCdn = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/services/publish/invalidateOfficialPostsCdn', () => ({ invalidateOfficialPostsCdn }));
 vi.mock('@bike4mind/db-core', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
   withTransaction,
@@ -164,6 +166,7 @@ describe('DELETE /api/organizations/[id]', () => {
     clearOrganization.mockClear();
     findInvites.mockClear();
     closeInvite.mockClear();
+    invalidateOfficialPostsCdn.mockReset();
     invalidatePartnerRuleCache.mockClear();
     withTransaction.mockClear();
     recordAdminActionFromRequest.mockClear();
@@ -358,6 +361,15 @@ describe('DELETE /api/organizations/[id]', () => {
     expect(warn.mock.calls[0][0]).toMatch(/aaaaaaaaaaaaaaaaaaaaaaaa.*invites down/);
   });
 
+  it("purges the org's official posts from the cache only after the delete commits", async () => {
+    invalidateOfficialPostsCdn.mockImplementation(async () => {
+      expect(txn.depthAtDelete).toBe(1);
+      expect(txn.depth).toBe(0);
+    });
+    await call();
+    expect(invalidateOfficialPostsCdn).toHaveBeenCalledExactlyOnceWith('aaaaaaaaaaaaaaaaaaaaaaaa', expect.anything());
+  });
+
   it('does not warn when the integration requests clear cleanly', async () => {
     await call();
     expect(warn).not.toHaveBeenCalled();
@@ -371,6 +383,7 @@ describe('DELETE /api/organizations/[id]', () => {
     expect(invalidatePartnerRuleCache).not.toHaveBeenCalled();
     expect(deleteDomainClaims).not.toHaveBeenCalled();
     expect(clearOrganization).not.toHaveBeenCalled();
+    expect(invalidateOfficialPostsCdn).not.toHaveBeenCalled();
     expect(recordAdminActionFromRequest).not.toHaveBeenCalled();
   });
 

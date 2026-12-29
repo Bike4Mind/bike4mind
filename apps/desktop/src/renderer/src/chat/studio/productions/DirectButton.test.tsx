@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSelection, BillingAccount } from '@shared/account';
+import { RENDERED_FRAMES_LABEL, type DirectLocalSteps } from '@shared/directSteps';
 import type {
   ProductionContextAdded,
   ProductionDirectApi,
@@ -11,7 +12,7 @@ import type {
   ProductionsApi,
   ProductionsResult,
 } from '@shared/productions';
-import { DirectButton, useDirectLauncher, type OnDirected } from './DirectButton';
+import { DirectButton, useDirectLauncher, withProjectBrief, type OnDirected } from './DirectButton';
 
 window.matchMedia ??= ((query: string) => ({
   matches: false,
@@ -71,7 +72,8 @@ function api(initial: ProductionDirectState) {
   } satisfies ProductionDirectApi;
 }
 
-type Library = Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'>;
+type Library = Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'> &
+  Partial<Pick<ProductionsApi, 'projectScan' | 'importProject'>>;
 
 const accountSelection = (payer: BillingAccount | null): AccountSelection => ({
   accounts: payer ? [payer] : [],
@@ -458,6 +460,105 @@ describe('DirectButton', () => {
       productFileIds: [PHOTO],
       contextFileIds: [doc],
     });
+  });
+
+  it('adds the project text after the typed brief and keeps the dropped images on Use in the brief', async () => {
+    const directApi = api(state({ brief: '' }));
+    const projectScan = vi.fn(async () =>
+      ok({ name: 'Bike4Mind', tagline: 'AI studio', copy: [], colors: [], hasPage: false })
+    );
+    const importProject = vi.fn(async () =>
+      ok({ screenFileIds: [], logoFileId: null, skipped: [], detail: {} as never })
+    );
+    await render(directApi, vi.fn(), {
+      ...library,
+      linkedFolder: vi.fn(async () => ok<string | null>('/work/b4m')),
+      projectScan,
+      importProject,
+    } as Library);
+    await click('studio-production-direct-btn');
+    type('studio-production-direct-brief-input', 'A 20 second launch ad');
+    await click('studio-production-direct-context-add-btn');
+    await click('studio-production-project-apply-btn');
+    expect((byTestId('studio-production-direct-brief-input') as HTMLTextAreaElement).value).toBe(
+      'A 20 second launch ad\n\nBike4Mind: AI studio'
+    );
+    expect(byTestId('studio-production-direct-context-list')?.textContent).toContain('shoe.png');
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledWith(
+      expect.objectContaining({ brief: 'A 20 second launch ad\n\nBike4Mind: AI studio', productFileIds: [PHOTO] })
+    );
+  });
+
+  describe('what local clips take from the linked folder', () => {
+    const available = { available: true };
+    const local: DirectLocalSteps = {
+      images: available,
+      clips: available,
+      voiceover: available,
+      music: available,
+      soundEffects: available,
+    };
+    const localUse = async (overrides: Partial<ProductionDirectState>, scan: object) => {
+      const importProject = vi.fn();
+      await render(api(state({ local, localImageBackend: RENDERED_FRAMES_LABEL, ...overrides })), vi.fn(), {
+        ...library,
+        linkedFolder: vi.fn(async () => ok<string | null>('/work/b4m')),
+        projectScan: vi.fn(async () => ok({ copy: [], colors: [], hasPage: false, ...scan })),
+        importProject,
+      } as Library);
+      await click('studio-production-direct-btn');
+      expect(importProject).not.toHaveBeenCalled();
+      return byTestId('studio-production-project-local-use')?.textContent;
+    };
+    const found = { colors: ['#0B6BCB'], logoName: 'logo.png', screenNames: ['editor.png'] };
+
+    it('names the colours, logo and screens without an import', async () => {
+      const text = await localUse({ modes: { images: 'local' } }, found);
+      expect(text).toContain('colors, logo (logo.png), product screens (editor.png)');
+      expect(text).not.toContain('No app screenshots');
+    });
+
+    it('says plainly when nothing usable was found', async () => {
+      const text = await localUse({ modes: { images: 'local' } }, {});
+      expect(text).toContain('Nothing usable for local clips was found');
+      expect(text).toContain('No app screenshots were found');
+    });
+
+    it('promises no screens for clips made from cloud images', async () => {
+      const text = await localUse({ modes: { clips: 'local' } }, found);
+      expect(text).toContain('colors, logo (logo.png)');
+      expect(text).not.toContain('screens');
+    });
+
+    it('says local clips are written from the folder and what is sent to which model', async () => {
+      const director = { model: 'Claude Opus 5', local: false, holdCredits: 100, sceneCredits: 50 };
+      const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director };
+      const text = await localUse({ pricing, modes: { images: 'local', clips: 'local' } }, found);
+      expect(text).toContain('writes each shot as its own scene');
+      expect(text).toContain('plain template');
+      const sent = byTestId('studio-production-direct-folder-sent')?.textContent;
+      expect(sent).toContain('excerpts it reads');
+      expect(sent).toContain('contact sheets');
+      expect(sent).toContain('sent to Claude Opus 5 through Bike4Mind');
+      expect(byTestId('studio-production-direct-director-cost')?.textContent).toContain('adds roughly 200 credits');
+      expect(document.body.textContent).not.toMatch(/nothing is (sent|uploaded)/i);
+    });
+
+    it('says a summary is sent when no scenes are written', async () => {
+      await localUse({}, found);
+      expect(byTestId('studio-production-direct-folder-sent')?.textContent).toContain('short summary');
+    });
+
+    it('is absent when every step is on the cloud', async () => {
+      expect(await localUse({}, found)).toBeUndefined();
+    });
+  });
+
+  it('merges project text into a brief once', () => {
+    expect(withProjectBrief('', 'Proj')).toBe('Proj');
+    expect(withProjectBrief('Mine', 'Proj')).toBe('Mine\n\nProj');
+    expect(withProjectBrief('Mine\n\nProj', 'Proj')).toBe('Mine\n\nProj');
   });
 
   it('removes a file before starting', async () => {

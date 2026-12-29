@@ -19,6 +19,43 @@ export function projectBriefText(scan: ProductionProjectScan): string {
   return [head, about].filter(Boolean).join('. ').replace(/\.\.+/g, '.').slice(0, DIRECT_BRIEF_MAX_LENGTH);
 }
 
+/** `authored`: the director writes the shots from the folder's files. `scenes`: templates show its brand and screens. */
+export type LocalProjectUse = 'authored' | 'scenes';
+
+/** What local clips will take from the linked folder, one line each, as localGeneration/keyFrameBrand.ts reads it. */
+export function localProjectLines(scan: ProductionProjectScan, use: LocalProjectUse): string[] {
+  const screens = scan.hasPage || !!scan.screenNames?.length;
+  const parts = [
+    ...(scan.colors.length ? ['colors'] : []),
+    ...(scan.fontFamily ? ['font'] : []),
+    ...(scan.logoName ? [`logo (${scan.logoName})`] : []),
+    ...(use === 'scenes' && scan.hasPage ? ['page, as product screens'] : []),
+    ...(use === 'scenes' && !scan.hasPage && scan.screenNames?.length
+      ? [`product screens (${scan.screenNames.join(', ')})`]
+      : []),
+  ];
+  if (use === 'authored') {
+    return [
+      "The director reads this folder and writes each shot as its own scene, from the project's real art, interface and wording.",
+      parts.length
+        ? `A shot it cannot write is drawn from a plain template with this project's ${parts.join(', ')}.`
+        : 'A shot it cannot write is drawn from a plain template with only the brand kit.',
+    ];
+  }
+  const lines = parts.length
+    ? [
+        `Local clips will use this project's ${parts.join(', ')} where the brand kit has none. The image files are not uploaded.`,
+      ]
+    : ['Nothing usable for local clips was found in this folder. They will use only the brand kit.'];
+  if (!screens) {
+    lines.push(
+      'No app screenshots were found, so local clips cannot show the product UI from this folder. ' +
+        'Add some to docs/screenshots, or add them here as product images.'
+    );
+  }
+  return lines;
+}
+
 /**
  * What the local scan of the linked project folder found, for the user to review and edit before Direct starts:
  * the brief text, colours, font, logo and page screenshots. Nothing is saved until they apply it.
@@ -28,6 +65,7 @@ export function ProjectReview({
   folder,
   api,
   disabled = false,
+  localUse,
   onBrief,
   onImported,
   onBusyChange,
@@ -37,6 +75,8 @@ export function ProjectReview({
   folder: string;
   api: Partial<ProjectReviewApi> | undefined;
   disabled?: boolean;
+  /** Set when key frames or clips are made on this computer. */
+  localUse?: LocalProjectUse;
   onBrief: (brief: string) => void;
   onImported?: (detail: ProductionDetail) => void;
   onBusyChange?: (busy: boolean) => void;
@@ -73,7 +113,7 @@ export function ProjectReview({
         setColors(found.colors);
         setFont(found.fontFamily ?? '');
         setLogo(!!found.logoName);
-        setScreenshots(found.hasPage);
+        setScreenshots(found.hasPage || !!found.screenNames?.length);
       })
       .catch((cause: unknown) => {
         if (live.current) setError(cause instanceof Error ? cause.message : String(cause));
@@ -131,6 +171,15 @@ export function ProjectReview({
   return (
     <Stack spacing={0.75} data-testid="studio-production-project-review">
       <Typography level="title-sm">From the project folder</Typography>
+      {localUse && (
+        <Stack spacing={0.25} data-testid="studio-production-project-local-use">
+          {localProjectLines(scan, localUse).map(line => (
+            <Typography key={line} level="body-xs">
+              {line}
+            </Typography>
+          ))}
+        </Stack>
+      )}
       <Textarea
         minRows={2}
         value={brief}
@@ -198,13 +247,17 @@ export function ProjectReview({
           slotProps={{ input: { 'data-testid': 'studio-production-project-logo-checkbox' } }}
         />
       )}
-      {scan.hasPage && (
+      {(scan.hasPage || !!scan.screenNames?.length) && (
         <Checkbox
           size="sm"
           disabled={off}
           checked={screenshots}
           onChange={event => setScreenshots(event.target.checked)}
-          label="Screenshot the project page as references"
+          label={
+            scan.hasPage
+              ? 'Screenshot the project page as references'
+              : `Use the project screenshots as references (${scan.screenNames?.join(', ')})`
+          }
           slotProps={{ input: { 'data-testid': 'studio-production-project-screens-checkbox' } }}
         />
       )}
@@ -220,7 +273,7 @@ export function ProjectReview({
           Use in the brief
         </Button>
         <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-          Read on this computer; nothing is sent until you apply it.
+          Read on this computer. Applying it saves it to this production and uploads the chosen logo and screenshots.
         </Typography>
       </Stack>
       {outcome.map(line => (

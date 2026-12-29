@@ -67,6 +67,7 @@ export const useCreateProject = (callback?: {
       updateAllQueryData(queryClient, 'projects', 'write', project, {
         keysAllowedToCreate: [['projects', 'search']],
       });
+      void queryClient.invalidateQueries({ queryKey: ['projects', 'search'] });
       // Same refresh the add-to-project hooks do: files created into a project change the own-files list.
       if (variables.fileIds?.length) queryClient.invalidateQueries({ queryKey: fabFileKeys.own });
 
@@ -79,6 +80,9 @@ export const useCreateProject = (callback?: {
     },
   });
 };
+
+// The server skips (page - 1) * limit, so every page must ask for the same limit.
+const PROJECTS_PAGE_SIZE = 8;
 
 export const useSearchProjects = (
   search: string,
@@ -98,16 +102,14 @@ export const useSearchProjects = (
     queryFn: async params => {
       const { page = 1 } = params.pageParam || {};
       try {
-        // Progressive loading: smaller first batch for faster initial render
-        const limit = page === 1 ? 4 : 8;
-
         const response = await api.get<{ data: IProjectDocument[]; hasMore: boolean }>('/api/projects', {
+          signal: params.signal,
           params: {
             search,
             filters,
             pagination: {
               page,
-              limit,
+              limit: PROJECTS_PAGE_SIZE,
             },
             orderBy,
           },
@@ -210,6 +212,7 @@ export const useDeleteProject = (callbacks?: { onSuccess?: () => void; onError?:
     },
     onSuccess: (_data, projectId) => {
       updateAllQueryData(queryClient, 'projects', 'delete', { id: projectId });
+      void queryClient.invalidateQueries({ queryKey: ['projects', 'search'] });
       toast.success('Project deleted successfully');
       callbacks?.onSuccess?.();
     },
@@ -233,6 +236,7 @@ export const useUpdateProject = (callbacks?: {
     },
     onSuccess: (project: IProjectDocument) => {
       updateAllQueryData(queryClient, 'projects', 'write', project);
+      void queryClient.invalidateQueries({ queryKey: ['projects', 'search'] });
       toast.success('Project updated successfully');
       callbacks?.onSuccess?.(project);
     },

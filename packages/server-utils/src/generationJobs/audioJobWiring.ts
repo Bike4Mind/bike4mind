@@ -40,12 +40,12 @@ import {
   testSoundEffectProvider,
   testSpeechProvider,
 } from '@bike4mind/utils/audioProviders';
-import { assertMediaModelAdmission, isMediaModelAdmitted } from '../billing/assertMediaModelAdmission';
-import { checkFreeTierDailySpendCap, isFreeTierDailyCapError } from '../billing/freeTierDailyCapGate';
+import { mediaModelAdmissionFor } from '../billing/assertMediaModelAdmission';
 import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendCapWithAlert';
 import { recordInsufficientCredits } from '../billing/userLimitEvents';
 import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/index';
 import { resolveApiKeyOrTest, withTestAudioFallback } from './audioTestFallback';
+import { checkDailySpendCap } from './dailySpendCap';
 import {
   checkStorageFor,
   enqueueGenerationJob,
@@ -188,24 +188,6 @@ const runSoundEffectWithCapacity: SoundEffectJobDeps['runWithCapacity'] = (apiKe
     attempt
   );
 
-// The free-tier daily cap the credit reservation applied before these routes ran as jobs (reserveRequestCredits).
-const checkDailySpendCap: CreateSpeechJobDeps['checkDailySpendCap'] = async ({ userId, billingOrganizationId }) => {
-  try {
-    await checkFreeTierDailySpendCap({
-      userId,
-      userRepository,
-      billingOrganizationId,
-      usageEventRepository,
-      logger,
-    });
-    return undefined;
-  } catch (error) {
-    if (!isFreeTierDailyCapError(error)) throw error;
-    const retryAfter = error.additionalInfo?.retryAfter;
-    return { message: error.message, retryAfterSeconds: typeof retryAfter === 'number' ? retryAfter : 0 };
-  }
-};
-
 const baseDeps = (): AudioJobDeps => ({
   repository: generationJobRepository,
   getSettings: getAudioSettings,
@@ -264,22 +246,27 @@ export const getSoundEffectJobDeps = (): SoundEffectJobDeps => {
   return soundEffectJobDeps;
 };
 
-export const getCreateSpeechJobDeps = (): CreateSpeechJobDeps => ({
-  ...getSpeechJobDeps(),
-  assertModelAdmission: assertMediaModelAdmission,
-  isModelAdmitted: isMediaModelAdmitted,
-  checkDailySpendCap,
-  engine: getGenerationJobEngine(),
-  checkStorageFor,
-});
+export function getCreateSpeechJobDeps(featureAdminRoleWithheld?: boolean): CreateSpeechJobDeps {
+  const admission = mediaModelAdmissionFor('tts', featureAdminRoleWithheld);
+  return {
+    ...getSpeechJobDeps(),
+    assertModelAdmission: admission.assert,
+    isModelAdmitted: admission.isAdmitted,
+    checkDailySpendCap,
+    engine: getGenerationJobEngine(),
+    checkStorageFor,
+  };
+}
 
-export const getCreateSoundEffectJobDeps = (): CreateSoundEffectJobDeps => ({
-  ...getSoundEffectJobDeps(),
-  assertModelAdmission: assertMediaModelAdmission,
-  checkDailySpendCap,
-  engine: getGenerationJobEngine(),
-  checkStorageFor,
-});
+export function getCreateSoundEffectJobDeps(featureAdminRoleWithheld?: boolean): CreateSoundEffectJobDeps {
+  return {
+    ...getSoundEffectJobDeps(),
+    assertModelAdmission: mediaModelAdmissionFor('soundEffects', featureAdminRoleWithheld).assert,
+    checkDailySpendCap,
+    engine: getGenerationJobEngine(),
+    checkStorageFor,
+  };
+}
 
 /**
  * Steps a just-created speech or sound-effect job in this process and waits for it to end (see runJobInline), for a
@@ -311,9 +298,9 @@ export const readAudioJobOutput = (output: AudioJobOutput): Promise<Buffer> =>
     : getGeneratedImageStorage().download(output.s3Key);
 
 /** The audio_generation tool's job functions (ChatCompletionProcess `audioToolJobs`, agent tool config). */
-export const buildAudioToolJobs = (): AudioToolJobs => ({
-  createSpeechJob: input => createSpeechJob(input, getCreateSpeechJobDeps()),
-  createSoundEffectJob: input => createSoundEffectJob(input, getCreateSoundEffectJobDeps()),
+export const buildAudioToolJobs = (featureAdminRoleWithheld?: boolean): AudioToolJobs => ({
+  createSpeechJob: input => createSpeechJob(input, getCreateSpeechJobDeps(featureAdminRoleWithheld)),
+  createSoundEffectJob: input => createSoundEffectJob(input, getCreateSoundEffectJobDeps(featureAdminRoleWithheld)),
   runInline: runAudioJobInline,
   readOutput: readAudioJobOutput,
   cancel: cancelAudioJobById,

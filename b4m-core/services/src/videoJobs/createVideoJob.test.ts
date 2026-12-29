@@ -41,7 +41,7 @@ const unusedCredits = {
   spendFreezes: { findActiveForSubject: vi.fn(async () => null) },
 } as unknown as CreditHoldAdapters;
 
-const makeDeps = (overrides: Partial<VideoJobDeps> = {}) => {
+const makeDeps = (overrides: Partial<CreateVideoJobDeps> = {}) => {
   const repository = createInMemoryGenerationJobRepository();
   const deps: CreateVideoJobDeps = {
     assertModelAdmission: vi.fn(async () => {}),
@@ -80,6 +80,28 @@ describe('createVideoJob', () => {
     vi.mocked(holdCredits).mockImplementation(async params => fakeHold(params));
   });
 
+  it('runs the caller spend check on the estimate and holds nothing when it refuses', async () => {
+    const { deps, repository } = makeDeps();
+    const request = validRequest;
+    const allowed = vi.fn(async () => undefined);
+    await expect(
+      createVideoJob({ user, request, source: 'agent', checkPaidSpend: allowed }, deps)
+    ).resolves.toMatchObject({ ok: true });
+    const held = vi.mocked(holdCredits).mock.calls[0][0].requiredCredits;
+    expect(allowed).toHaveBeenCalledExactlyOnceWith(held);
+
+    vi.mocked(holdCredits).mockClear();
+    const refuse = vi.fn().mockRejectedValue(insufficientCreditsError('Over the daily limit'));
+    await expect(createVideoJob({ user, request, source: 'agent', checkPaidSpend: refuse }, deps)).resolves.toEqual({
+      ok: false,
+      status: 402,
+      code: 'insufficient_credits',
+      message: 'Over the daily limit',
+    });
+    expect(holdCredits).not.toHaveBeenCalled();
+    expect(repository.jobs.size).toBe(1);
+  });
+
   it('refuses a paid-only model before holding credits or enqueuing work', async () => {
     const { deps } = makeDeps();
     const refusal = new Error('paid plan required');
@@ -87,7 +109,7 @@ describe('createVideoJob', () => {
     await expect(
       createVideoJob({ user: { ...user, adminRoleWithheld: true }, request: validRequest, source: 'api' }, deps)
     ).rejects.toBe(refusal);
-    expect(deps.assertModelAdmission).toHaveBeenCalledWith(user.id, 'test-video', true, null);
+    expect(deps.assertModelAdmission).toHaveBeenCalledWith(user.id, 'test-video', true, null, undefined, false);
     expect(holdCredits).not.toHaveBeenCalled();
     expect(deps.enqueue).not.toHaveBeenCalled();
   });
@@ -181,6 +203,7 @@ describe('createVideoJob', () => {
     const { deps } = makeDeps();
     const result = await createVideoJob({ user, request: validRequest, source: 'api', apiKeyId: 'key-1' }, deps);
     expect(result).toMatchObject({ ok: true, job: { apiKeyId: 'key-1' } });
+    expect(vi.mocked(deps.assertModelAdmission).mock.lastCall?.[5]).toBe(true);
   });
 
   it('leaves delivery unset when none is given', async () => {
@@ -402,7 +425,14 @@ describe('createVideoJob', () => {
       { user: { id: 'u1', organizationId: 'org1' }, request: validRequest, source: 'api' },
       deps
     );
-    expect(deps.assertModelAdmission).toHaveBeenCalledWith('u1', expect.any(String), undefined, 'org1');
+    expect(deps.assertModelAdmission).toHaveBeenCalledWith(
+      'u1',
+      expect.any(String),
+      undefined,
+      'org1',
+      undefined,
+      false
+    );
     expect(result).toMatchObject({ ok: true, job: { ownerType: CreditHolderType.Organization, ownerId: 'org1' } });
     expect(holdCredits).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'u1', organizationId: 'org1', featureLabel: 'video generation' }),
@@ -720,5 +750,58 @@ describe('createVideoJob with a completion run', () => {
     expect(result.ok && result.job).not.toHaveProperty('run');
     expect(result.ok && result.job).not.toHaveProperty('runClaim');
     expect(budget.adapters.transact).not.toHaveBeenCalled();
+  });
+});
+
+describe('createVideoJob and the free-tier daily cap', () => {
+  const refusal = { message: 'Daily free-tier credit limit reached. Try again tomorrow.', retryAfterSeconds: 3_600 };
+  const input = { user, request: validRequest, source: 'api' as const };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(holdCredits).mockImplementation(async params => fakeHold(params));
+  });
+
+  it('refuses a capped user with a 429, holding nothing and creating no job', async () => {
+    const checkDailySpendCap = vi.fn(async () => refusal);
+    const { deps, repository } = makeDeps({ checkDailySpendCap });
+    expect(await createVideoJob(input, deps)).toEqual({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      ...refusal,
+    });
+    expect(checkDailySpendCap).toHaveBeenCalledWith({ userId: 'u1', billingOrganizationId: null });
+    expect(holdCredits).not.toHaveBeenCalled();
+    expect(deps.enqueue).not.toHaveBeenCalled();
+    expect(repository.jobs.size).toBe(0);
+  });
+
+  it('checks the cap against the billed organization and creates the job when it passes', async () => {
+    const checkDailySpendCap = vi.fn(async () => undefined);
+    const { deps } = makeDeps({ checkDailySpendCap });
+    const result = await createVideoJob({ ...input, user: { id: 'u1', organizationId: 'org1' } }, deps);
+    expect(result).toMatchObject({ ok: true, created: true });
+    expect(checkDailySpendCap).toHaveBeenCalledWith({ userId: 'u1', billingOrganizationId: 'org1' });
+  });
+
+  it('replays an idempotent request after the cap is reached', async () => {
+    const checkDailySpendCap = vi.fn<() => Promise<typeof refusal | undefined>>(async () => undefined);
+    const { deps } = makeDeps({ checkDailySpendCap });
+    const first = await createVideoJob({ ...input, idempotencyKey: 'k1' }, deps);
+    checkDailySpendCap.mockResolvedValue(refusal);
+    const second = await createVideoJob({ ...input, idempotencyKey: 'k1' }, deps);
+    expect(second).toMatchObject({ ok: true, created: false });
+    expect(second.ok && second.job.id).toBe(first.ok && first.job.id);
+  });
+
+  it('does not check the cap while credits are not enforced', async () => {
+    const checkDailySpendCap = vi.fn(async () => refusal);
+    const { deps } = makeDeps({
+      checkDailySpendCap,
+      getSettings: async () => ({ enforceCredits: false, videoGeneration: undefined }),
+    });
+    expect(await createVideoJob(input, deps)).toMatchObject({ ok: true });
+    expect(checkDailySpendCap).not.toHaveBeenCalled();
   });
 });

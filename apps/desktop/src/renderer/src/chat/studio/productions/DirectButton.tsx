@@ -15,6 +15,7 @@ import { directorStepOn, type DirectorSteps } from '@bike4mind/common';
 import { DIRECT_BRIEF_MAX_LENGTH } from '@shared/directPrompt';
 import {
   DIRECT_STEPS,
+  RENDERED_FRAMES_LABEL,
   directBalanceWarning,
   directEstimate,
   directShotPlan,
@@ -25,6 +26,7 @@ import {
   runsLocally,
   usableDirectModes,
   type DirectStepModes,
+  type DirectorPricing,
 } from '@shared/directSteps';
 import type { AccountSelection, BillingAccount } from '@shared/account';
 import { DEFAULT_KOKORO_VOICE } from '@shared/kokoroVoices';
@@ -33,6 +35,43 @@ import { ClapperIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
 import { KokoroVoiceSelect } from './KokoroVoiceSelect';
 import { ProductContextField, type ContextFile } from './ProductContextField';
+import type { LocalProjectUse } from './ProjectReview';
+
+/** The typed brief with the project's text added after it, once; an empty brief takes the project text. */
+export function withProjectBrief(brief: string, project: string): string {
+  const typed = brief.trim();
+  if (!typed) return project.slice(0, DIRECT_BRIEF_MAX_LENGTH);
+  if (typed.includes(project)) return brief;
+  return `${typed}\n\n${project}`.slice(0, DIRECT_BRIEF_MAX_LENGTH);
+}
+
+const makesLocalClips = (modes: DirectStepModes, steps: DirectorSteps): boolean =>
+  runsLocally(modes, 'clips') && directorStepOn(steps, 'clips');
+
+/** What this run's local steps take from a linked folder. */
+function localProjectUse(
+  state: ProductionDirectState,
+  modes: DirectStepModes,
+  steps: DirectorSteps
+): LocalProjectUse | undefined {
+  if (makesLocalClips(modes, steps)) return 'authored';
+  return runsLocally(modes, 'images') && state.localImageBackend === RENDERED_FRAMES_LABEL ? 'scenes' : undefined;
+}
+
+/** Exactly what of the linked folder reaches the director's model; must match tools/sceneTools.ts and projectKit.ts. */
+export function folderSentText(writesScenes: boolean, director?: DirectorPricing): string {
+  const model = director?.model ?? "the director's model";
+  const to = director?.local ? `${model}, your local model` : `${model} through Bike4Mind`;
+  if (!writesScenes) {
+    return `The linked folder's path and a short summary of it (name, description, page text, colors, font and screenshot names) are sent to ${to}.`;
+  }
+  return (
+    `To write the scenes, the director reads text files in the linked folder and looks at contact sheets of its images. ` +
+    `The folder's path, the excerpts it reads, those sheets and frames of the scenes are sent to ${to}. ` +
+    'Files that usually hold secrets, ignored files and build output are skipped. The scenes and clips are made on ' +
+    'this computer and are not uploaded to your Files.'
+  );
+}
 
 /** Opens a directed session beside the editor; `prompt` is its first turn, absent when continuing one. */
 export type OnDirected = (sessionId: string, prompt?: string) => void | Promise<void>;
@@ -59,7 +98,9 @@ function StepsPicker({
   voice,
   onVoiceChange,
   payer,
+  folderLinked,
 }: {
+  folderLinked: boolean;
   /** The account that pays for the director's turns and the cloud steps. */
   payer: BillingAccount | null;
   state: ProductionDirectState;
@@ -72,9 +113,10 @@ function StepsPicker({
   onVoiceChange: (voice: string) => void;
 }) {
   const plan = useMemo(() => directShotPlan(state.template, state.durationMs), [state.template, state.durationMs]);
+  const writesScenes = folderLinked && makesLocalClips(modes, steps);
   const { estimate, unavailable } = useMemo(
-    () => directEstimate(state.pricing, plan, steps, modes),
-    [state.pricing, plan, steps, modes]
+    () => directEstimate(state.pricing, plan, steps, modes, writesScenes),
+    [state.pricing, plan, steps, modes, writesScenes]
   );
   const director = state.pricing.director;
   const warning = directBalanceWarning(payer?.credits ?? null, estimate, director);
@@ -170,7 +212,15 @@ function StepsPicker({
             : `The director (storyboard and orchestration) runs on ${director.model} and is not free: ` +
               (director.holdCredits === null
                 ? 'its cost could not be priced.'
-                : `allow about ${formatDirectCredits(director.holdCredits)} credits per request.`)}
+                : `allow about ${formatDirectCredits(director.holdCredits)} credits per request.`) +
+              (writesScenes && typeof director.sceneCredits === 'number'
+                ? ` Reading the project and writing the scenes adds roughly ${formatDirectCredits(director.sceneCredits * plan.shots)} credits.`
+                : '')}
+        </Typography>
+      )}
+      {folderLinked && (
+        <Typography level="body-xs" data-testid="studio-production-direct-folder-sent">
+          {folderSentText(writesScenes, director)}
         </Typography>
       )}
       {warning && (
@@ -221,6 +271,7 @@ export function useDirectLauncher({
   const [modes, setModes] = useState<DirectStepModes>({});
   const [voice, setVoice] = useState(DEFAULT_KOKORO_VOICE);
   const [contextFiles, setContextFiles] = useState<ContextFile[]>([]);
+  const [folder, setFolder] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A start or close mid-upload would drop the photo, or set it into a dialog already gone.
@@ -273,6 +324,10 @@ export function useDirectLauncher({
     setSteps(result.value.steps);
     setModes(result.value.local ? usableDirectModes(result.value.modes, result.value.local) : {});
     setVoice(result.value.voice ?? DEFAULT_KOKORO_VOICE);
+    const linked = await (library as Partial<typeof library> | undefined)
+      ?.linkedFolder?.({ id: productionId })
+      .catch(() => null);
+    setFolder(linked?.ok ? linked.value : null);
     setDialog({ status: 'ready', state: result.value });
   };
 
@@ -316,6 +371,7 @@ export function useDirectLauncher({
   const state = dialog.status === 'ready' ? dialog.state : null;
   const existing = state?.session ?? null;
   const isAd = state?.template !== 'short_film';
+  const localUse = state ? localProjectUse(state, modes, steps) : undefined;
 
   const element = (
     <>
@@ -349,6 +405,7 @@ export function useDirectLauncher({
                   voice={voice}
                   onVoiceChange={setVoice}
                   payer={payer}
+                  folderLinked={folder !== null}
                 />
                 {isAd && (
                   <Stack spacing={0.75} data-testid="studio-production-direct-product">
@@ -357,9 +414,12 @@ export function useDirectLauncher({
                       productionId={productionId}
                       api={library}
                       disabled={starting}
+                      files={contextFiles}
+                      {...(localUse ? { localUse } : {})}
                       onChange={setContextFiles}
                       onBusyChange={setPhotoBusy}
-                      onProjectBrief={setBrief}
+                      onFolderChange={setFolder}
+                      onProjectBrief={project => setBrief(current => withProjectBrief(current, project))}
                       {...(onProjectImported ? { onProjectImported } : {})}
                     />
                     <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>

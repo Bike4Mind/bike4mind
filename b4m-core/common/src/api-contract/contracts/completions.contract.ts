@@ -13,6 +13,13 @@ import {
   RunNotFoundErrorSchema,
   SPEND_FROZEN_FORBIDDEN_NOTE,
 } from '../../schemas/chat';
+import { SessionTurnModelSwitchSchema } from '../../schemas/sessionTurns';
+
+const modelSwitchOffer = {
+  model_switch: SessionTurnModelSwitchSchema.optional().describe(
+    'Sent only to a signed-in Bike4Mind Desktop session: the low-cost model that can serve this request instead. Never sent for an API key.'
+  ),
+};
 
 /**
  * Contract for POST /api/ai/v1/completions - the public streaming completions
@@ -71,7 +78,7 @@ export const createCompletionContract = defineEndpoint({
     '`400` rather than run without it.\n\n' +
     'ERRORS. Everything checked before the model provider is called fails with a JSON error body and ' +
     'a real HTTP status, before any stream opens: an empty `messages` array, a conversation with no non-empty user or assistant message (system-only, or only blank content), a malformed request, or an unknown `model` `400` (`errorCode: "unknown_model"` for an unknown model), a bad ' +
-    'credential `401`, a key without a required scope `403` (with `required_scopes`), a free-tier account calling a model outside the free-tier allowlist `403` with `errorCode: "model_requires_subscription"` (upgrade the plan or pick a free-tier model), a model the caller\'s organization policy does not allow `403` with `errorCode: "org_model_not_allowed"`, paused spending `403` with `errorCode: "spend_frozen"`, a body over 25 MB ' +
+    'credential `401`, a key without a required scope `403` (with `required_scopes`), a free-tier account calling a model that is not free, or not free to API key calls, `403` with `errorCode: "model_requires_subscription"` (upgrade the plan or pick a free-tier model; with `reason: "api_key_requires_subscription"` only the upgrade helps), a model the caller\'s organization policy does not allow `403` with `errorCode: "org_model_not_allowed"`, paused spending `403` with `errorCode: "spend_frozen"`, a body over 25 MB ' +
     '`413`, any other body that fails schema validation `422`, insufficient credits `422` with ' +
     '`errorCode: "insufficient_credits"` (personal or org balance, or an org per-member credit cap), a `run` minted with a budget that has too little left for even a short answer `422` with `errorCode: "run_budget_exhausted"` (retry once in-flight requests on the run settle, or raise the run budget; buying credits does not), a rate limit `429` with `Retry-After`, a `run` that does not exist or that another user or billing owner minted `404` with `errorCode: "run_not_found"`, and a catalogued model ' +
     'whose provider is not configured on this deployment, or a model that could only come from a self-hosted model server (Ollama, local image) that is currently unreachable, `503` with `errorCode: "provider_not_configured"` (retryable). ' +
@@ -126,7 +133,7 @@ export const createCompletionContract = defineEndpoint({
     403: {
       description:
         'The API key does not hold any of the required scopes, the account is suspended (`errorCode: "account_suspended"`), ' +
-        'a free-tier account named a model outside the free-tier allowlist (`errorCode: "model_requires_subscription"`), ' +
+        'a free-tier account named a model that is not free, or not free to API key calls (`errorCode: "model_requires_subscription"`), ' +
         `the caller's organization policy does not allow the model (\`errorCode: "org_model_not_allowed"\`), a signed-in caller named an \`organization_id\` they are not a member of, or an organization-billed API key named a different \`organization_id\` (\`errorCode: "billing_organization_mismatch"\`). ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
       schema: ModelPolicyForbiddenErrorSchema,
     },
@@ -147,11 +154,11 @@ export const createCompletionContract = defineEndpoint({
         'The body failed schema validation, or the caller cannot afford the request ' +
         '(`errorCode: "insufficient_credits"`: personal or org balance, or an org per-member credit cap), ' +
         'or the `run` budget has too little left (`errorCode: "run_budget_exhausted"`).',
-      schema: CompletionsUnprocessableErrorSchema,
+      schema: CompletionsUnprocessableErrorSchema.extend(modelSwitchOffer),
     },
     429: {
       description: 'Rate limit exceeded.',
-      schema: ApiErrorSchema,
+      schema: ApiErrorSchema.extend(modelSwitchOffer),
       headers: { 'Retry-After': 'Seconds to wait before retrying.', ...FREE_TIER_DAILY_CREDIT_HEADERS },
     },
     500: { description: 'Internal error before the stream opened.', schema: ApiErrorSchema },

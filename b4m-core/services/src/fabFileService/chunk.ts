@@ -265,7 +265,11 @@ export const commitFabFileChunks = async (
     chunkedPassageTokenTarget: prepared.effectivePassageTokenTarget,
 
     isVectorizing: false,
-    vectorized: chunked,
+    vectorized: false,
+    vectorsPendingSince: chunked ? new Date() : null,
+    vectorizeRepairAttempts: 0,
+    vectorizeRepairAttemptedAt: null,
+    vectorizeFailureCause: null,
     // Re-chunking replaces every chunk, so the vector-bearing rollups from the OLD chunks are now
     // stale. Zero them here; the vectorize pass that follows re-stamps them from the new chunks.
     // Left in place, they would grade P3 / reachability against chunks that no longer exist.

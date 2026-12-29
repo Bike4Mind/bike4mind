@@ -2,6 +2,11 @@ import type { DataHolderRegistry } from '../types';
 import { ADMIN_NOTE, FINANCIAL_RECORD, expiresAfterTtl } from './retention';
 
 export const authHolders = {
+  // Orders activity counter writes against erasure; holds only the account id and a sequence number.
+  ActivityCounterFence: {
+    kind: 'holder',
+    references: [{ path: '_id', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   AccountDeletionNotice: {
     kind: 'holder',
     // Transient outbox for the post-deletion confirmation email; removed on send, after the bounded
@@ -340,6 +345,7 @@ export const authHolders = {
         "The admin's free-text reason for escalating; it may name the person but is not matched to them.",
     },
   },
+  TorExitList: { kind: 'noUserData', note: 'The published Tor exit addresses; public list, no account data.' },
   TrustedDevice: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],

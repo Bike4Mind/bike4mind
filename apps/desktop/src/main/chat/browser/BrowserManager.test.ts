@@ -355,6 +355,35 @@ describe('Bob capture echo check', () => {
   });
 });
 
+describe('Bob capture HTML redaction', () => {
+  it('redacts the current cookies from each HTML in order and rejects once the address changed', async () => {
+    const previousUrl = contents.url;
+    const page = openBobCapturePage();
+    const fixtureUrl = 'https://fixture.example.test/';
+    contents.url = fixtureUrl;
+    const getCookies = contents.bobCookies.get.mockResolvedValue([{ value: 'en' }, { value: 'fixture-a&b' }]);
+    try {
+      expect(
+        await page.redactCookies(fixtureUrl, [
+          '<i lang="en">fixture-a&amp;b</i>',
+          '<b>plain</b>',
+          '<u>fixture-a%26b</u>',
+        ])
+      ).toEqual(['<i lang="en">[redacted]</i>', '<b>plain</b>', '<u>[redacted]</u>']);
+      expect(getCookies.mock.calls).toEqual([[{ url: fixtureUrl }]]);
+
+      await expect(page.redactCookies(`${fixtureUrl}other`, ['<b>plain</b>'])).rejects.toThrow(
+        'The page changed during capture.'
+      );
+      expect(getCookies).toHaveBeenCalledTimes(1);
+    } finally {
+      getCookies.mockReset();
+      contents.url = previousUrl;
+      await page.close();
+    }
+  });
+});
+
 describe('browser cookie profiles', () => {
   it('defaults to the existing shared partition, isolates sessions, and reloads the saved mode', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'browser-cookie-retention-'));

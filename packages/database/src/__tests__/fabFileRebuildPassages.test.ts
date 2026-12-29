@@ -436,6 +436,66 @@ describe('FabFileRepository.resetChunkStateByIds', () => {
   it('an empty id list is a no-op', async () => {
     expect(await fabFileRepository.resetChunkStateByIds([])).toEqual([]);
   });
+
+  describe('supersedeRunning', () => {
+    const supersede = (id: string) => fabFileRepository.resetChunkStateByIds([id], { supersedeRunning: true });
+
+    it('resets a file a worker is mid-run on, and refuses that worker its commit', async () => {
+      const stamp = new Date();
+      const [f] = await FabFile.create([makeFile({ chunked: false, isChunking: true, chunkClaimedAt: stamp })]);
+      const id = f._id.toString();
+      expect(await fabFileRepository.confirmChunkClaim(id, stamp)).toBe(true);
+
+      expect(await supersede(id)).toEqual([id]);
+
+      const after = await FabFile.findById(id).lean();
+      expect(after?.isChunking).toBe(false);
+      expect(after?.chunkClaimedAt).toBeNull();
+      expect(after?.chunkRebuildRequestedAt).toBeInstanceOf(Date);
+      expect(await fabFileRepository.confirmChunkClaim(id, stamp)).toBe(false);
+    });
+
+    it('resets a chunked file and one whose earlier rebuild is still pending', async () => {
+      const [done, pending] = await FabFile.create([
+        makeFile({ chunked: true, chunkCount: 2, vectorized: true }),
+        makeFile({ chunked: false, chunkCount: 0, chunkRebuildRequestedAt: new Date(0) }),
+      ]);
+
+      expect(await supersede(done._id.toString())).toEqual([done._id.toString()]);
+      expect(await supersede(pending._id.toString())).toEqual([pending._id.toString()]);
+
+      expect((await FabFile.findById(done._id).lean())?.vectorized).toBe(false);
+      const restamped = (await FabFile.findById(pending._id).lean())?.chunkRebuildRequestedAt;
+      expect(restamped?.getTime()).toBeGreaterThan(0);
+    });
+
+    it.each([
+      ['has a passage count but no chunked flag', { chunked: false, chunkCount: 2 }],
+      ['has a legacy vectorized flag but no passage count', { chunked: false, vectorized: true }],
+      ['has a vectorized count but no passage count', { chunked: false, vectorizedChunkCount: 2 }],
+      ['had its rebuild paused', { chunked: false, chunkCount: 0, chunkStallReason: 'rechunkPaused' as const }],
+    ])('resets a file that %s', async (_label, state) => {
+      const [f] = await FabFile.create([makeFile(state)]);
+      const id = f._id.toString();
+
+      expect(await supersede(id)).toEqual([id]);
+
+      const after = await FabFile.findById(id).lean();
+      expect(after?.chunkStallReason).toBeNull();
+      expect(after?.chunkRebuildRequestedAt).toBeInstanceOf(Date);
+    });
+
+    it('leaves a never-chunked file and a deleted file alone', async () => {
+      const [plain, deleted] = await FabFile.create([
+        makeFile({ chunked: false }),
+        makeFile({ chunked: true, chunkCount: 1, deletedAt: new Date() }),
+      ]);
+
+      expect(await supersede(plain._id.toString())).toEqual([]);
+      expect(await supersede(deleted._id.toString())).toEqual([]);
+      expect((await FabFile.findById(plain._id).lean())?.chunkRebuildRequestedAt).toBeNull();
+    });
+  });
 });
 
 // The handoff the mocked worker tests cannot see: a producer resets a file, and the worker's claim
@@ -514,6 +574,19 @@ describe('reset -> worker claim handoff (real DB)', () => {
     await FabFile.updateOne({ _id: id, chunkClaimedAt: aStamp }, { $set: { isChunking: false } });
 
     expect((await FabFile.findById(id).lean())?.isChunking).toBe(true); // B still holds it
+  });
+
+  it('a run superseded by a content rewrite cannot release the claim of the rebuild that follows', async () => {
+    const [f] = await FabFile.create([makeFile({ chunked: false, chunkCount: 0 })]);
+    const id = f._id.toString();
+    const oldStamp = new Date(Date.now() - 1000);
+    await FabFile.updateOne({ _id: id }, { $set: { isChunking: true, chunkClaimedAt: oldStamp } });
+
+    await fabFileRepository.resetChunkStateByIds([id], { supersedeRunning: true });
+    expect(await workerClaim(id)).not.toBeNull();
+    await FabFile.updateOne({ _id: id, chunkClaimedAt: oldStamp }, { $set: { isChunking: false } });
+
+    expect((await FabFile.findById(id).lean())?.isChunking).toBe(true);
   });
 
   it('a claim stranded by a hard crash is reclaimable once stale', async () => {

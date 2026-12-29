@@ -55,7 +55,10 @@ export async function missionWakeMeter(
   if (!charter) throw new Error(`deep agent wake: no charter for ${agentId}`);
   const owner = (await userRepository.findById(charter.identity.ownerUserId)) as IUserDocument | null;
   if (!owner) throw new Error(`deep agent wake: owner ${charter.identity.ownerUserId} not found`);
-  const meter = createCompletionMeter(owner, logger, 'mission wake');
+  const meter = createCompletionMeter(owner, logger, 'mission wake', {
+    viaApiKey: Boolean(charter.apiKeyModelAdmission),
+    featureAdminRoleWithheld: charter.apiKeyModelAdmission?.adminRoleWithheld,
+  });
   return async (...args) => {
     try {
       return await meter(...args);

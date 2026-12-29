@@ -7,6 +7,7 @@ import { installErrorReporting } from './devlog/reportErrors';
 import { publishScrollGutterWidth } from './chat/layout';
 import { AppErrorBoundary } from './errors/AppErrorBoundary';
 import { router } from './router';
+import { syncTextSize } from './textSize';
 import { desktopTheme } from './theme';
 import { WindowThemeSync } from './WindowThemeSync';
 import 'katex/dist/katex.min.css';
@@ -23,6 +24,9 @@ installErrorReporting();
 
 // Before the first paint, so no row is ever laid out against a gutter of the wrong width.
 publishScrollGutterWidth();
+
+// Before the first paint too, so a saved text size never flashes at 100%.
+syncTextSize();
 
 createRoot(container).render(
   <StrictMode>

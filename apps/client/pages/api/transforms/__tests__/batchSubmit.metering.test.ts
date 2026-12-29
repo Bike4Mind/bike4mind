@@ -158,10 +158,14 @@ describe('POST /api/transforms/batch metering', () => {
   it("admits models under the org-billed key's organization policy, and no org for a personal key", async () => {
     await submit([item('a')], { keyId: 'k1', billingOwnerType: 'Organization', organizationId: 'org1' });
     expect(m.admissionArgs).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), false, {
+      feature: 'chat',
+      viaApiKey: true,
       organizationId: 'org1',
     });
     await submit([item('a')]);
     expect(m.admissionArgs).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), false, {
+      feature: 'chat',
+      viaApiKey: true,
       organizationId: undefined,
     });
   });

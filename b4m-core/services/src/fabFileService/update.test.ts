@@ -11,6 +11,12 @@ import { Logger } from '@bike4mind/observability';
 import { updateFabFile } from './update';
 import { withStorageOwnerFakes } from '../__tests__/utils/storageOwnerTransferFakes';
 
+const afterCommit = vi.hoisted(() => [] as (() => Promise<unknown>)[]);
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
+  runAfterCommit: (_session: unknown, _key: string, work: () => Promise<unknown>) => afterCommit.push(work) > 0,
+}));
+
 describe('updateFabFile (upload moderation gate)', () => {
   const mockUser = { id: 'user-123' } as IUserDocument;
 
@@ -54,6 +60,7 @@ describe('updateFabFile (upload moderation gate)', () => {
       }),
       storage: {
         upload: vi.fn().mockResolvedValue(undefined),
+        delete: vi.fn().mockResolvedValue(undefined),
         generateSignedUrl: vi.fn().mockResolvedValue('https://s3.example.com/new-signed-url'),
       },
     };
@@ -271,6 +278,7 @@ describe('updateFabFile (lake-tag reconciliation wiring)', () => {
       }),
       storage: {
         upload: vi.fn().mockResolvedValue(undefined),
+        delete: vi.fn().mockResolvedValue(undefined),
         generateSignedUrl: vi.fn().mockResolvedValue('https://s3.example.com/new-signed-url'),
       },
     };
@@ -508,6 +516,7 @@ describe('updateFabFile (lake-tag reconciliation wiring)', () => {
 
 describe('updateFabFile (narrowed write pins)', () => {
   const NOW = new Date('2026-01-01T00:00:00Z');
+  const NEW_KEY = /^files\/user-123\/file-1\/v1_.+_notes\.txt$/;
   const mockUser = { id: 'user-123' } as IUserDocument;
 
   let findUpdateAccessById: Mock;
@@ -526,7 +535,7 @@ describe('updateFabFile (narrowed write pins)', () => {
       users: { findById: Mock; incrementCurrentStorage: Mock };
       dataLakes: { findByDatalakeTag: Mock; find: Mock; setStats: Mock; activateIfDraft: Mock };
     };
-    storage: { upload: Mock; generateSignedUrl: Mock; getMetadata?: Mock };
+    storage: { upload: Mock; delete: Mock; generateSignedUrl: Mock; getMetadata?: Mock };
   };
 
   const textFile = (overrides: Partial<IFabFileDocument> = {}): IFabFileDocument =>
@@ -572,6 +581,7 @@ describe('updateFabFile (narrowed write pins)', () => {
       }),
       storage: {
         upload: vi.fn().mockResolvedValue(undefined),
+        delete: vi.fn().mockResolvedValue(undefined),
         generateSignedUrl: vi.fn().mockResolvedValue('https://s3.example.com/new-signed-url'),
       },
     };
@@ -666,7 +676,11 @@ describe('updateFabFile (narrowed write pins)', () => {
     expect(result.fileSize).toBe(8);
     expect(result.fileUrl).toBe('https://s3.example.com/new-signed-url');
     expect(result.fileUrlExpireAt).toBeInstanceOf(Date);
-    expect(mockAdapters.db.fabFiles.commitContentRewrite).toHaveBeenCalledWith('file-1', { fileSize: 8 }, undefined);
+    expect(mockAdapters.db.fabFiles.commitContentRewrite).toHaveBeenCalledWith(
+      'file-1',
+      { filePath: expect.stringMatching(NEW_KEY), fileSize: 8 },
+      undefined
+    );
     expect(dbUpdate).toHaveBeenCalledTimes(1);
     expect(dbUpdate.mock.calls[0]).toStrictEqual([
       {
@@ -688,7 +702,11 @@ describe('updateFabFile (narrowed write pins)', () => {
 
     // The size is persisted only by commitContentRewrite, so the trailing write cannot clobber it.
     expect(result.fileSize).toBe(8);
-    expect(mockAdapters.db.fabFiles.commitContentRewrite).toHaveBeenCalledWith('file-1', { fileSize: 8 }, undefined);
+    expect(mockAdapters.db.fabFiles.commitContentRewrite).toHaveBeenCalledWith(
+      'file-1',
+      { filePath: expect.stringMatching(NEW_KEY), fileSize: 8 },
+      undefined
+    );
     expect(dbUpdate).toHaveBeenCalledTimes(1);
     expect(dbUpdate.mock.calls[0]).toStrictEqual([
       {
@@ -714,6 +732,97 @@ describe('updateFabFile (narrowed write pins)', () => {
     ]);
   });
 
+  describe('replaced storage object', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const run = () => updateFabFile(mockUser, { id: 'file-1', fileContent: 'new body' }, mockAdapters as any);
+
+    beforeEach(() => {
+      findUpdateAccessById.mockResolvedValue(textFile());
+    });
+
+    it('writes the new bytes under the owner at a new key, then deletes the old object', async () => {
+      const result = await run();
+
+      expect(result.filePath).toMatch(NEW_KEY);
+      expect(mockAdapters.storage.upload).toHaveBeenCalledExactlyOnceWith(
+        result.filePath,
+        'new body',
+        expect.anything()
+      );
+      expect(mockAdapters.storage.generateSignedUrl).toHaveBeenCalledWith(result.filePath, expect.any(Number));
+      expect(mockAdapters.storage.delete).toHaveBeenCalledExactlyOnceWith('uploads/notes.txt');
+    });
+
+    it('never touches the live object when the commit fails after the upload', async () => {
+      mockAdapters.db.fabFiles.commitContentRewrite.mockRejectedValue(new Error('db down'));
+
+      await expect(run()).rejects.toThrow('db down');
+
+      expect(mockAdapters.storage.upload).toHaveBeenCalledOnce();
+      expect(mockAdapters.storage.upload.mock.calls[0][0]).not.toBe('uploads/notes.txt');
+      expect(mockAdapters.storage.delete).not.toHaveBeenCalled();
+    });
+
+    it('waits for the commit of the transaction it runs in before deleting', async () => {
+      afterCommit.length = 0;
+      Object.assign(mockAdapters, { session: {} });
+
+      await run();
+
+      expect(mockAdapters.storage.delete).not.toHaveBeenCalled();
+      expect(afterCommit).toHaveLength(1);
+      await afterCommit[0]();
+      expect(mockAdapters.storage.delete).toHaveBeenCalledExactlyOnceWith('uploads/notes.txt');
+    });
+
+    it('still saves when the old object cannot be deleted', async () => {
+      const warn = vi.spyOn(Logger.globalInstance, 'warn').mockImplementation(() => undefined);
+      mockAdapters.storage.delete.mockRejectedValue(new Error('S3 down'));
+
+      expect((await run()).filePath).toMatch(NEW_KEY);
+      expect(mockAdapters.storage.delete).toHaveBeenCalledOnce();
+      warn.mockRestore();
+    });
+
+    it('keeps an object the version history still lists', async () => {
+      findUpdateAccessById.mockResolvedValue(
+        textFile({
+          versions: [
+            { version: 1, filePath: 'uploads/notes.txt', fileSize: 3, mimeType: 'text/plain', createdAt: NOW },
+          ],
+        })
+      );
+
+      await run();
+
+      expect(mockAdapters.storage.delete).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['explicit', false],
+      ['unsupported_format', true],
+    ])('applies the storage keep rule to a file blocked for %s', async (blockReason, deletesOldObject) => {
+      findUpdateAccessById.mockResolvedValue(textFile({ moderationStatus: 'blocked', blockReason }));
+      afterCommit.length = 0;
+      Object.assign(mockAdapters, { session: {} });
+
+      await run();
+
+      expect(afterCommit).toHaveLength(1);
+      await afterCommit[0]();
+      expect(mockAdapters.storage.delete).toHaveBeenCalledTimes(deletesOldObject ? 1 : 0);
+    });
+
+    it('refuses the save and deletes nothing when the row is gone', async () => {
+      mockAdapters.db.fabFiles.commitContentRewrite.mockResolvedValue(null);
+
+      await expect(run()).rejects.toThrow('Invalid ID');
+
+      expect(mockAdapters.storage.generateSignedUrl).not.toHaveBeenCalled();
+      expect(mockAdapters.storage.delete).not.toHaveBeenCalled();
+    });
+  });
+
   describe('storage accounting', () => {
     const run = (user: IUserDocument = mockUser) =>
       updateFabFile(user, { id: 'file-1', fileContent: 'new body' }, mockAdapters as any);
@@ -723,7 +832,11 @@ describe('updateFabFile (narrowed write pins)', () => {
 
       await run();
 
-      expect(mockAdapters.db.fabFiles.commitContentRewrite).toHaveBeenCalledWith('file-1', { fileSize: 8 }, undefined);
+      expect(mockAdapters.db.fabFiles.commitContentRewrite).toHaveBeenCalledWith(
+        'file-1',
+        { filePath: expect.stringMatching(NEW_KEY), fileSize: 8 },
+        undefined
+      );
       expect(mockAdapters.db.users.incrementCurrentStorage).toHaveBeenCalledWith('user-123', 5);
     });
 
@@ -734,29 +847,30 @@ describe('updateFabFile (narrowed write pins)', () => {
       await run();
 
       expect(dbUpdate.mock.calls[0][0]).not.toHaveProperty('fileSize');
-      expect(mockAdapters.db.fabFiles.commitContentRewrite).toHaveBeenCalledWith('file-1', { fileSize: 8 }, undefined);
+      expect(mockAdapters.db.fabFiles.commitContentRewrite).toHaveBeenCalledWith(
+        'file-1',
+        { filePath: expect.stringMatching(NEW_KEY), fileSize: 8 },
+        undefined
+      );
     });
 
-    it('warns and charges nothing when the row is gone by the time the rewrite commits', async () => {
-      const warn = vi.spyOn(Logger.globalInstance, 'warn').mockImplementation(() => undefined);
+    it('charges nothing when the row is gone by the time the rewrite commits', async () => {
       mockAdapters.db.fabFiles.commitContentRewrite.mockResolvedValue(null);
       findUpdateAccessById.mockResolvedValue(textFile({ fileSize: 3, storageChargedAt: NOW }));
 
-      await run();
+      await expect(run()).rejects.toThrow('Invalid ID');
 
       expect(mockAdapters.db.users.incrementCurrentStorage).not.toHaveBeenCalled();
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('matched no live row'));
-      warn.mockRestore();
     });
 
-    it('persists a newly minted filePath on the first content write', async () => {
+    it('mints a filePath, with nothing to delete, on the first content write', async () => {
       findUpdateAccessById.mockResolvedValue(textFile({ filePath: undefined }));
 
-      await run();
+      const result = await run();
 
-      const { filePath } = dbUpdate.mock.calls[0][0];
-      expect(filePath).toMatch(/\.txt$/);
-      expect(mockAdapters.storage.upload).toHaveBeenCalledWith(filePath, 'new body', expect.anything());
+      expect(result.filePath).toMatch(NEW_KEY);
+      expect(mockAdapters.storage.upload).toHaveBeenCalledWith(result.filePath, 'new body', expect.anything());
+      expect(mockAdapters.storage.delete).not.toHaveBeenCalled();
     });
 
     it('charges the owner, not an update-share editor, and refuses growth past the owner quota', async () => {

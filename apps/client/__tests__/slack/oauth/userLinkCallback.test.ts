@@ -30,6 +30,8 @@ vi.mock('@bike4mind/slack', () => ({
     workspace: { slackAppId: 'A1', slackClientId: 'client-id', slackClientSecret: 'client-secret' },
   })),
   buildUserLinkRedirectUri: vi.fn(() => 'https://example.test/api/slack/oauth/user-link/callback'),
+  isDesktopUserLinkState: vi.fn(() => false),
+  verifyDesktopUserLinkStateToken: vi.fn(() => null),
   verifyUserLinkStateToken: vi.fn(() => ({ valid: true, payload: { userId: 'user-1' } })),
 }));
 vi.mock('@bike4mind/server-utils/auth/oauthFlowCookie', () => ({
@@ -86,9 +88,12 @@ describe('GET /api/slack/oauth/user-link/callback', () => {
           'slackSettings.slackTeamId': 'T1',
           'slackSettings.slackUserScopes': ['identity.basic', 'chat:write'],
           'slackSettings.slackUserToken': 'encrypted:xoxp-token',
+          'slackSettings.slackTeamDomain': null,
+          'slackSettings.slackDisplayName': null,
+          'slackSettings.slackLinkedAt': expect.any(Date),
         },
       },
-      { returnDocument: 'after' }
+      { runValidators: true }
     );
     expect(res._getRedirectUrl()).toBe('/profile?tab=integrations&slack_linked=true');
   });

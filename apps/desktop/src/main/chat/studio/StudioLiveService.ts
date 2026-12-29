@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { SOUND_EFFECTS_MAX_INPUT_CHARS } from '@bike4mind/common';
-import type { StudioAsset, StudioJob, StudioProvenance } from '@shared/studio';
+import { isStudioJobSettled, type StudioAsset, type StudioJob, type StudioProvenance } from '@shared/studio';
 import {
   studioCreateSchema,
   studioDraftSchema,
@@ -163,7 +163,7 @@ export class StudioLiveService {
     do {
       const page = await this.deps.workspaces.listJobs(sessionId, { cursor });
       if (!page || scope !== this.deps.sessions.scopeKey()) throw new Error('Account changed.');
-      if (page.items.some(job => !['completed', 'failed', 'cancelled'].includes(job.state) && !job.recoveryExpired))
+      if (page.items.some(job => !isStudioJobSettled(job)))
         throw new Error(
           'This is the last session for unresolved Studio jobs. Keep it until jobs settle or the 7-day automatic recovery period ends.'
         );

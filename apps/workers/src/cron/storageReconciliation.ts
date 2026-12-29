@@ -39,6 +39,7 @@ import { postMessageToSlack } from '@bike4mind/server-utils/integrations/slack/s
 import { emitMetrics } from '@bike4mind/server-utils/utils/cloudwatch';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { Resource } from 'sst';
+import { sumOrgArtifactBytes } from '@bike4mind/server-utils/orgArtifacts/versions';
 
 const CLOUDWATCH_NAMESPACE = 'Lumina5/Storage';
 export const STATE_KEY = 'storageReconciliation:state';
@@ -237,7 +238,13 @@ export async function runStorageReconciliation(
     reconcile: async (organizationId, repair) => {
       const outcome = await organizationService.reconcileOrganizationStorage(
         { organizationId, repair },
-        { db: { organizations: organizationRepository, fabFiles: fabFileRepository } }
+        {
+          db: {
+            organizations: organizationRepository,
+            fabFiles: fabFileRepository,
+            orgArtifacts: { sumBytesByOrganizationId: sumOrgArtifactBytes },
+          },
+        }
       );
       return outcome && { ...outcome, checkedAt: new Date(now()) };
     },

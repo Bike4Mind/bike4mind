@@ -120,6 +120,15 @@ describe('gaBootstrapScript page_location', () => {
     expect(window.location.hash).toBe('#secret-token');
   });
 
+  it('leaves the single-use tokens out of the landing page, before the app takes them off the URL', () => {
+    history.replaceState(null, '', '/verify-email?token=email-token&utm_source=mail&b4m_hop=hop-token');
+    runScript(['G-ABC123']);
+
+    expect(pageLocations()).toEqual([`${window.location.origin}/verify-email?utm_source=mail`]);
+    history.replaceState(null, '', '/new?b4m_hop=hop-token');
+    expect(pageLocations().at(-1)).toBe(`${window.location.origin}/new`);
+  });
+
   it('keeps the fragment out after in-app navigation, back/forward and fragment changes', () => {
     runScript(['G-ABC123']);
     const latest = () => pageLocations().at(-1);

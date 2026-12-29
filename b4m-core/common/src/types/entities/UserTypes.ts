@@ -78,14 +78,20 @@ export interface ISignupMeta extends INetworkMeta {
   capturedAt: Date;
   /** Server-verified challenge proof; absent/null when skipped, unavailable, or a test secret was used. */
   challengeVerified?: true | null;
+  /** The signup IP was on the Tor exit list; null when that could not be checked. */
+  isTorExit?: boolean | null;
 }
 
 /**
- * Scoring can move none to pending. Pending holds AI access until an admin decides;
+ * Scoring can move none to pending. Pending holds AI access until an admin decides, except for a paid
+ * account whose review was queued only by its signup grant hold (services accountState.ts);
  * recomputing never clears pending or changes an approved/banned ruling.
  */
 export const SIGNUP_RISK_REVIEW_STATES = ['none', 'pending', 'approved', 'banned'] as const;
 export type SignupRiskReviewState = (typeof SIGNUP_RISK_REVIEW_STATES)[number];
+
+export const SIGNUP_RISK_REVIEW_CAUSES = ['grant_hold'] as const;
+export type SignupRiskReviewCause = (typeof SIGNUP_RISK_REVIEW_CAUSES)[number];
 
 export interface ISignupRiskAutoApproval {
   policy: SignupRiskAutoApprovalPolicy;
@@ -106,6 +112,11 @@ export interface ISignupRiskScore {
   signals: { signal: SignupRiskSignal; points: number; reason: string }[];
   computedAt: Date;
   reviewState: SignupRiskReviewState;
+  /**
+   * Set only while the signup grant policy's hold is the one reason the review is pending. A score that needs
+   * review clears it for good, and it is absent on reviews queued before it existed: absent means unknown.
+   */
+  reviewCause?: SignupRiskReviewCause;
 }
 
 export interface ILoginRecord {
@@ -644,7 +655,7 @@ export interface IUser extends ICreditHolder {
   /** `jobId` names the export job holding it; leases taken before it was recorded have none. */
   accountDataExportLease?: { id: string; jobId?: string; expiresAt: Date };
   activityInsightsReportAdmissions?: string[];
-  /** Private monotonic write fence serializing analytics with account erasure; never returned by ordinary reads. */
+  /** No longer written (see ActivityCounterFence). Kept private: existing rows still carry a value. */
   activityCounterWriteFence?: number;
   /**
    * Marks a non-human system account (e.g., the Overwatch ingest user).
@@ -770,6 +781,10 @@ export interface IUser extends ICreditHolder {
     slackUserToken?: string;
     // OAuth scopes granted by the user (e.g., ['reminders:write'])
     slackUserScopes?: string[];
+    // The linked workspace's subdomain and the member's name in it, as Slack reported them at link time.
+    slackTeamDomain?: string | null;
+    slackDisplayName?: string | null;
+    slackLinkedAt?: Date | null;
     defaultNotebookId?: string;
     autoCreateNotebook?: boolean;
     notebookNamePrefix?: string;
@@ -1468,6 +1483,8 @@ export interface IUserRepository
    * and a move back to pending stamps riskReviewReopenedAt.
    */
   setRiskReviewState: (userId: string, from: SignupRiskReviewState, to: SignupRiskReviewState) => Promise<boolean>;
+  /** An admin chose to leave the review pending, so the signup grant hold is no longer its only reason. */
+  clearRiskReviewCause: (userId: string) => Promise<void>;
   /**
    * Approve a pending review and record why; false when it was no longer pending, an admin reopened
    * it, or the account is banned, disputed, suspended, has a payment risk event, has forfeited its
@@ -1478,9 +1495,10 @@ export interface IUserRepository
   recordPaymentRiskEvent: (userId: string, at: Date) => Promise<void>;
   /**
    * Ids of pending reviews the auto-approval rules can still act on and that were not evaluated since
-   * `checkedBefore`, least recently evaluated first.
+   * `checkedBefore`, least recently evaluated first. `heldGrants` adds the accounts whose signup tranche the
+   * grant policy holds, whatever their review state; without it they are left out, pending or not.
    */
-  findPendingRiskReviewIds: (options: { checkedBefore: Date; limit: number }) => Promise<string[]>;
+  findPendingRiskReviewIds: (options: { checkedBefore: Date; limit: number; heldGrants: boolean }) => Promise<string[]>;
   /** Stamp riskReviewAutoCheckedAt, so the next sweep page and run move on to other accounts. */
   markRiskReviewAutoChecked: (userIds: string[], at: Date) => Promise<void>;
   /**

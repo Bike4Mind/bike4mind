@@ -24,6 +24,7 @@ import type { CancelRequestOutcome } from '../../../../generationJobs/types';
 import type { ToolContext, ToolDefinition } from '../../base/types';
 import { inlineMinStepMs } from '../../../../audioJobs/shared';
 import { settingsModelRefusalOrRethrow } from '../../helpers/toolModelRefusal';
+import { isApiKeyCall } from '../../helpers/toolAccessContext';
 import { buildJobIdempotencyKey, isReplayOfDeadJob } from '../generationJobTool';
 
 /**
@@ -218,6 +219,7 @@ async function generate(
     request,
     source: 'agent',
     apiKeyId: context.apiKeyId,
+    ...(isApiKeyCall(context) && { viaApiKey: true }),
     saveToFiles: true,
     sessionId: context.sessionId,
     questId: context.questId,

@@ -47,6 +47,8 @@ export type AppCollaborators = Pick<
   | 'artifacts'
   | 'spareWorktrees'
   | 'discardUnsentWebNotebook'
+  | 'webProjectIdFor'
+  | 'onWebProjectMissing'
   | 'pullRequests'
   | 'modelServerNames'
 >;
@@ -226,6 +228,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
     ),
   });
   const server = new HostServer(runtime, relay, logger, control, clientRequests);
+  const stopSlackRefresh = options.control.onAuthStateChanged(() => runtime.slackConnection.refreshIfStale());
   if (indexer) {
     runtime.store.setWriteObserver(indexer);
     void messageSearchLoaded.then(() => indexer.start());
@@ -244,6 +247,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
     history,
     messageSearch,
     dispose: () => {
+      stopSlackRefresh();
       server.dispose();
       runtime.service.dispose();
       void runtime.uploads?.dispose();

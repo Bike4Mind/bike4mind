@@ -1,4 +1,5 @@
 import {
+  isPartOfLargerCase,
   SHADOW_DETECTION_LIST_LIMIT,
   type DetectionCaseAccount,
   type DetectionCaseBrief,
@@ -28,6 +29,11 @@ export type UnreviewedCaseBriefs = {
    * the conclusions as unknown, not as "nothing found".
    */
   evidenceReadFailed: boolean;
+  /**
+   * True when larger cases were asked for and could not be read in full. No case to review is missed, since
+   * isCaseToReview leaves those out, but one counted as needs_review may be part of a larger case.
+   */
+  largerCasesReadFailed: boolean;
 };
 
 export type UnreviewedCaseBriefsDeps = {
@@ -50,6 +56,8 @@ export async function loadUnreviewedCaseBriefs(
     since?: Date;
     /** Only detections recorded before this; omit for no upper bound. */
     until?: Date;
+    /** Passed to loadCaseBriefs; a reader that only counts isCaseToReview does not need it. */
+    includeLargerCases?: boolean;
     onEvidenceReadError: (read: CaseBriefEvidenceRead, error: unknown) => void;
   },
   deps: UnreviewedCaseBriefsDeps = liveUnreviewedCaseBriefsDeps
@@ -60,16 +68,27 @@ export async function loadUnreviewedCaseBriefs(
     input.until
   );
   const items = listed.slice(0, SHADOW_DETECTION_LIST_LIMIT);
-  if (items.length === 0) return { cases: [], accounts: new Map(), truncated: false, evidenceReadFailed: false };
+  if (items.length === 0) {
+    return {
+      cases: [],
+      accounts: new Map(),
+      truncated: false,
+      evidenceReadFailed: false,
+      largerCasesReadFailed: false,
+    };
+  }
 
   const { accounts, burstPeers } = await deps.listContext(items);
   let evidenceReadFailed = false;
+  let largerCasesReadFailed = false;
   const { caseAccounts, briefs } = await deps.loadBriefs({
     items,
     burstPeers,
     accounts,
+    includeLargerCases: input.includeLargerCases,
     onEvidenceReadError: (read, error) => {
-      evidenceReadFailed = true;
+      if (read === 'largerCases') largerCasesReadFailed = true;
+      else evidenceReadFailed = true;
       input.onEvidenceReadError(read, error);
     },
   });
@@ -83,7 +102,13 @@ export async function loadUnreviewedCaseBriefs(
     accounts: new Map(caseAccounts.map(account => [account.userId, account])),
     truncated: listed.length > SHADOW_DETECTION_LIST_LIMIT,
     evidenceReadFailed,
+    largerCasesReadFailed,
   };
 }
 
-export const isLikelyAbuse = ({ brief }: UnreviewedCase): boolean => brief.conclusion === 'likely_abuse';
+/**
+ * A likely_abuse case the badge and the digest count: one with evidence of its own. A detection that is only
+ * part of a larger case is left out, so one campaign is not counted once per account.
+ */
+export const isCaseToReview = ({ brief }: UnreviewedCase): boolean =>
+  brief.conclusion === 'likely_abuse' && !isPartOfLargerCase(brief);

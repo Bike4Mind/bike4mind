@@ -48,7 +48,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: vi.fn().mockResolvedValue(null),
 }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { SECRET_ENCRYPTION_KEY: 'a'.repeat(64) } }));
-vi.mock('@server/utils/publicSettingsArtifact', () => ({
+vi.mock('@bike4mind/server-utils/utils/publicSettingsArtifact', () => ({
   materializePublicSettingsArtifactSafe: vi.fn(() => Promise.resolve()),
   ensurePublicSettingsArtifactOncePerInstance: vi.fn(() => Promise.resolve()),
 }));
@@ -64,6 +64,13 @@ registerContributedSettings([
     name: 'Extension flag',
     description: 'x',
     defaultValue: false,
+  }),
+  makeContributedNumberSetting({
+    key: 'extensionGuarded',
+    name: 'Extension guarded',
+    description: 'x',
+    defaultValue: 1,
+    fullAdminOnly: true,
   }),
   makeContributedNumberSetting({
     key: 'extensionLimit',
@@ -96,10 +103,10 @@ const storedTargets = async () => {
   return (raw?.settingValue as Targets).targets;
 };
 
-const put = async (key: string, value: unknown) => {
+const put = async (key: string, value: unknown, user: object = { isAdmin: true }) => {
   const json = vi.fn((x: unknown) => x);
   const req = {
-    user: { isAdmin: true },
+    user,
     ability: { can: () => true },
     body: { key, value },
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -191,6 +198,18 @@ describe('settings/update with contributed settings (real Mongo)', () => {
   it('validates a contributed value with its own schema', async () => {
     await expect(put('extensionLimit', '11')).rejects.toThrow();
     expect((await adminSettingsRepository.findBySettingName('extensionLimit'))?.settingValue).toBe(4);
+  });
+
+  it('refuses a settings:manage delegate a contributed fullAdminOnly setting and lets a full admin change it', async () => {
+    const delegate = { isAdmin: false, adminPermissions: ['settings:manage'] };
+    await expect(put('extensionGuarded', '5', delegate)).rejects.toThrow(
+      'Only full administrators can change this setting'
+    );
+    expect(await adminSettingsRepository.findBySettingName('extensionGuarded')).toBeNull();
+    await put('extensionLimit', '5', delegate);
+    expect((await adminSettingsRepository.findBySettingName('extensionLimit'))?.settingValue).toBe(5);
+    await put('extensionGuarded', '5');
+    expect((await adminSettingsRepository.findBySettingName('extensionGuarded'))?.settingValue).toBe(5);
   });
 
   it('still refuses a key nobody registered', async () => {

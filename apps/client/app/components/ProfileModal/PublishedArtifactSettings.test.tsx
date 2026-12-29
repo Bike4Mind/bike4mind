@@ -52,6 +52,16 @@ const renderSettings = (a: ManagedArtifact, props: Partial<PublishedArtifactSett
 const agentSwitch = () =>
   screen.getByTestId('published-artifact-agent-updates-pg1').querySelector('input') as HTMLInputElement;
 
+describe('PublishedArtifactSettings restore button', () => {
+  it.each([
+    ['Restore the previous version', { sha256Index: 'abc' }],
+    ['No previous version to restore', undefined],
+  ])('is named "%s"', (name, previousVersionMeta) => {
+    renderSettings(artifact({ previousVersionMeta }));
+    expect(screen.getByRole('button', { name })).toBe(screen.getByTestId('published-artifact-restore-pg1'));
+  });
+});
+
 describe('PublishedArtifactSettings agent updates switch', () => {
   it('is on only while the grant matches the visibility', () => {
     renderSettings(artifact({ agentUpdatePermission: { visibility: 'public' } }));

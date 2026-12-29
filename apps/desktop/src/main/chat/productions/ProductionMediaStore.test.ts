@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -65,11 +65,49 @@ describe('ProductionMediaStore', () => {
     await expect(readdir(join(base, SCOPE, PRODUCTION))).rejects.toThrow();
   });
 
+  it('keeps scenes with the production: copied with its files, never over its own, and removed with it', async () => {
+    const { store, source } = await setup();
+    expect(await store.readScenes(PRODUCTION)).toBeNull();
+    await store.writeScenes(PRODUCTION, 'one');
+    await store.writeScenes(PRODUCTION, 'two');
+    const fileId = await store.keep(PRODUCTION, source, 'video/mp4');
+    await store.copy(PRODUCTION, OTHER, [fileId]);
+    expect(await store.readScenes(OTHER)).toBe('two');
+    await store.writeScenes(OTHER, 'own');
+    await store.copy(PRODUCTION, OTHER, [fileId]);
+    expect(await store.readScenes(OTHER)).toBe('own');
+    await store.removeProduction(PRODUCTION);
+    expect(await store.readScenes(PRODUCTION)).toBeNull();
+    await expect(store.writeScenes('..', 'x')).rejects.toThrow(/not valid/);
+  });
+
   it('copies the named files to another production', async () => {
     const { store, source } = await setup();
     const fileId = await store.keep(PRODUCTION, source, 'video/mp4');
     await store.copy(PRODUCTION, OTHER, [fileId, `local_${'e'.repeat(32)}.png`, 'f'.repeat(24)]);
     expect(await store.locate(OTHER, fileId)).not.toBeNull();
+  });
+
+  it('marks a stand-in clip, and carries the mark to a copy', async () => {
+    const { store, source, base } = await setup();
+    const standIn = await store.keep(PRODUCTION, source, 'video/mp4', { standIn: true });
+    const plain = await store.keep(PRODUCTION, source, 'video/mp4');
+    expect(await store.isStandIn(PRODUCTION, standIn)).toBe(true);
+    expect(await store.isStandIn(PRODUCTION, plain)).toBe(false);
+    expect(await store.isStandIn(OTHER, standIn)).toBe(false);
+    expect(await store.isStandIn(PRODUCTION, 'f'.repeat(24))).toBe(false);
+    await store.copy(PRODUCTION, OTHER, [standIn, plain]);
+    await store.copy(PRODUCTION, OTHER, [standIn, plain]);
+    expect(await store.isStandIn(OTHER, standIn)).toBe(true);
+    expect(await store.isStandIn(OTHER, plain)).toBe(false);
+    const otherAccount = new ProductionMediaStore(base, 'different-account');
+    expect(await otherAccount.isStandIn(OTHER, standIn)).toBe(false);
+
+    const copied = await store.locate(OTHER, standIn);
+    expect(copied).not.toBeNull();
+    await unlink(copied!.path);
+    expect(await store.isStandIn(OTHER, standIn)).toBe(false);
+    expect(await store.isStandIn(PRODUCTION, standIn)).toBe(true);
   });
 });
 

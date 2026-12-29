@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import Box from '@mui/joy/Box';
-import Button from '@mui/joy/Button';
 import IconButton from '@mui/joy/IconButton';
 import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
@@ -13,6 +12,7 @@ import { useSessionHost } from '../../../host/sessionHost';
 import { ArrowRightIcon, ClapperIcon, CloseIcon, PlusIcon } from '../../icons';
 import { MessageThread } from '../../MessageThread';
 import { ReplyBox, useSessionMessages } from '../../orchestrator/AgentPeekDrawer';
+import { SessionTurnStatus } from '../../SessionTurnStatus';
 import { skillsSourceFor, useSkills } from '../../useSkills';
 import { studioColor, studioPanelSx } from '../design/studioTokens';
 
@@ -34,6 +34,7 @@ export const finishedProductionCalls = (messages: readonly ChatMessage[]): numbe
  */
 export function DirectPanel({
   sessionId,
+  starting = false,
   onRunningChange,
   onProductionChanged,
   onClose,
@@ -41,6 +42,8 @@ export function DirectPanel({
   onNewDirection,
 }: {
   sessionId: string;
+  /** The session's first message is on its way, sent from outside this panel. */
+  starting?: boolean;
   onRunningChange: (running: boolean) => void;
   onProductionChanged: () => void;
   onClose: () => void;
@@ -54,7 +57,12 @@ export function DirectPanel({
     { sessionId },
     skillsSourceFor(hostId, capabilities, servingHostIds(hostEntries).includes(hostId))
   );
-  const { messages, loadError, inFlight } = useSessionMessages(sessionId, '', true);
+  const { messages, loadError, inFlight, work, noteSending } = useSessionMessages(sessionId, '', true);
+  useEffect(() => {
+    if (!starting) return;
+    noteSending(true);
+    return () => noteSending(false);
+  }, [starting, noteSending]);
   const changes = finishedProductionCalls(messages);
 
   const runningRef = useRef(onRunningChange);
@@ -73,6 +81,7 @@ export function DirectPanel({
   }, [changes, inFlight]);
 
   const stop = () => void hostChat.stopReply(sessionId);
+  const turnStatus = <SessionTurnStatus key={sessionId} sessionId={sessionId} messages={messages} work={work} />;
 
   return (
     <Box
@@ -104,15 +113,6 @@ export function DirectPanel({
         <Typography level="title-sm" sx={{ flex: 1, color: studioColor('text-strong') }}>
           Direct
         </Typography>
-        {inFlight && (
-          <Typography
-            level="body-xs"
-            sx={{ color: studioColor('text-muted') }}
-            data-testid="studio-production-direct-running"
-          >
-            Directing...
-          </Typography>
-        )}
         {onNewDirection && (
           <Tooltip title="New direction" size="sm">
             {/* A disabled button gets no pointer events, so the wrapper carries the hover. */}
@@ -179,6 +179,8 @@ export function DirectPanel({
           messages={messages}
           sessionId={sessionId}
           streaming={inFlight}
+          footer={turnStatus}
+          emptySession={work ? turnStatus : undefined}
           onRespond={(approvalId, answer) => void hostChat.respondToApproval(sessionId, approvalId, answer)}
           onContinue={() => void hostChat.continueTurn(sessionId)}
         />
@@ -190,19 +192,7 @@ export function DirectPanel({
         canAttach={capabilities.attachments}
         skills={skills}
         onSent={() => undefined}
-        actionButton={
-          inFlight ? (
-            <Button
-              size="sm"
-              variant="outlined"
-              color="danger"
-              onClick={stop}
-              data-testid="studio-production-direct-stop-btn"
-            >
-              Stop
-            </Button>
-          ) : null
-        }
+        onSendingChange={noteSending}
         stopTurn={{ streaming: inFlight, stop }}
       />
     </Box>

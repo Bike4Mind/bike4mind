@@ -1,5 +1,5 @@
 import type { DataHolderRegistry } from '../types';
-import { AUDIT_LOG, EMAIL_SUPPRESSION, expiresAfterTtl } from './retention';
+import { AUDIT_LOG, EMAIL_SUPPRESSION, TEMPORARY_SETTING_CHANGE, expiresAfterTtl } from './retention';
 
 export const infraHolders = {
   // Historical rows remain until their existing TTL, with erased actors anonymized immediately.
@@ -10,6 +10,14 @@ export const infraHolders = {
   GeneratedFileCleanup: {
     kind: 'noUserData',
     note: 'Exact server-generated UUID Files paths awaiting cleanup; no account or session identifier.',
+  },
+  // One rolling document: the open new-account spending event and the accounts already named for it.
+  NewAccountSpendEvent: {
+    kind: 'holder',
+    references: [
+      { path: 'warn.reported.userId', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'page.reported.userId', matchBy: 'userId', action: 'pullFromArray' },
+    ],
   },
   OrganizationGeneratedObject: {
     kind: 'holder',
@@ -262,10 +270,19 @@ export const infraHolders = {
     references: [{ path: 'ownerId', matchBy: 'userId', action: 'deleteDocument' }],
     unrelatedPaths: ['shared'],
   },
+  // Platform configuration. A staff address in a notification setting is not erased per person: the operator maintains it.
   AdminSettings: {
-    kind: 'noUserData',
-    // Not erased per person: a staff address in a notification setting is operator configuration.
-    note: 'Platform configuration. Some settings hold staff email addresses (alert recipients), which the operator maintains.',
+    kind: 'holder',
+    references: [
+      {
+        path: 'temporaryChange.setBy.userId',
+        matchBy: 'userId',
+        action: 'retain',
+        ...TEMPORARY_SETTING_CHANGE,
+        identifies: ['temporaryChange.setBy.name'],
+        exportScope: 'reference',
+      },
+    ],
   },
   AdminSupportAccessAuditLog: {
     kind: 'holder',
@@ -372,7 +389,7 @@ export const infraHolders = {
   EmailAsset: {
     kind: 'holder',
     references: [{ path: 'uploadedBy', matchBy: 'userId', action: 'anonymize' }],
-    // How the upload authenticated ('session' or 'apiKey'), not a person.
+    // Which kind of client uploaded, not a person.
     unrelatedPaths: ['actor'],
   },
   EmailJob: {
@@ -393,6 +410,7 @@ export const infraHolders = {
       'recipientFilter.subscriberIds',
     ],
     // The bearer token, frozen campaign content and the winning recipient's attempt are publication-only.
+    // The frozen content is not rewritten; a newsletter's sign-off may name its author.
     secretPaths: ['webVersionToken', 'webVersionSnapshot', 'webVersionDeliveredAttemptId'],
   },
   EmailPreferences: {
@@ -433,11 +451,27 @@ export const infraHolders = {
   },
   EmailTemplate: {
     kind: 'holder',
-    references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
+    references: [
+      // A saved newsletter carries its author's name and address as the sender. On any other template they are
+      // the campaign's own, so only a matching address is the person's.
+      {
+        path: 'createdBy',
+        matchBy: 'userId',
+        action: 'anonymize',
+        where: { newsletterIssueId: { notNull: true } },
+        alsoRedact: ['fromName', 'replyTo'],
+      },
+      { path: 'createdBy', matchBy: 'userId', action: 'anonymize', where: { newsletterIssueId: null } },
+      { path: 'replyTo', matchBy: 'email', action: 'anonymize', alsoRedact: ['fromName'] },
+    ],
+    unmatchedPaths: {
+      htmlContent: "The campaign's own copy, not rewritten; a newsletter's sign-off may name its author.",
+      textContent: "The campaign's own copy, not rewritten; a newsletter's sign-off may name its author.",
+    },
   },
   EmailWebVersionCandidate: {
     kind: 'noUserData',
-    note: 'Job-owned neutral campaign render inputs. No recipient identifiers, personalized substitutions, or tracking tokens.',
+    note: 'Job-owned neutral campaign render inputs. No recipient identifiers, personalized substitutions, or tracking tokens. A newsletter sign-off in the copy may name its author.',
   },
   // Triage of the person's own mail. The draft's recipient is the third-party sender, which goes with the document.
   EmailTriageItem: {

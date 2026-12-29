@@ -132,8 +132,12 @@ export interface ShellCommand {
   deletes?: true;
   /** For a deleting part: the paths it names and the folder it runs in, so a delete is placed on its own. */
   deletedPlaces?: string[];
+  /** A program a `find` action runs, listed after the find's own part. sandboxRouting.ts routes by the find alone. */
+  runByFind?: true;
   /** This part only reads, by the same test as `ShellScan.readOnly`, which holds when every part does and nothing else writes. */
   readOnly?: true;
+  /** A gh part sends a file (ownRepository.ts `ghFileOperands`) from outside every granted root and the temp dirs. */
+  sendsFromOutside?: true;
 }
 
 export interface ShellScan {
@@ -1127,6 +1131,9 @@ function ansiCQuoted(root: Node, command: string): boolean {
 /** Text that starts a command or process substitution. */
 const SUBSTITUTION_START = /^(?:\$\(|`|[<>]\()/;
 
+/** `${x@P}` expands the value as a prompt, which runs the substitutions in it; no other `@` operator evaluates one. */
+const PROMPT_TRANSFORM = /\$\{!?(?:\w+|[@*#?$!-])(?:\[[^]*?\])?@P\}/y;
+
 const isBacktickSubstitution = (node: Node): boolean =>
   node.type === 'command_substitution' && node.text.startsWith('`');
 
@@ -1153,11 +1160,21 @@ function quotedText(node: Node): boolean {
   return true;
 }
 
+/** The here-doc bodies bash does not expand, as their delimiter is quoted. */
+function quotedHeredocBodies(root: Node): Node[] {
+  return root
+    .descendantsOfType('heredoc_redirect')
+    .filter(redirect => /['"\\]/.test(redirect?.descendantsOfType('heredoc_start')[0]?.text ?? ''))
+    .flatMap(redirect => redirect?.descendantsOfType('heredoc_body') ?? [])
+    .filter((body): body is Node => body !== null);
+}
+
 /**
  * Whether the script holds substitution text (`$(`, a backtick, `<(`, `>(`) that no substitution node's own delimiters,
- * quoted string, comment, quoted here-doc body or backslash escape covers. Bash may run such text while the
- * scan lists no command for it, so the call is not fully read. A substitution node covers only its delimiters: its
- * content is checked like any other text, so a substitution nested in it is found too.
+ * quoted string, comment, quoted here-doc body or backslash escape covers, or a prompt transform none of the last
+ * four covers. Bash may run such text while the scan lists no command for it, so the call is not fully read. A
+ * substitution node covers only its delimiters: its content is checked like any other text, so a substitution nested
+ * in it is found too.
  */
 function holdsUncoveredSubstitutionText(root: Node): boolean {
   const base = root.startIndex;
@@ -1192,14 +1209,7 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
   for (const node of root.descendantsOfType('arithmetic_expansion')) {
     if (node !== null) cover(node.startIndex, node.startIndex + 3);
   }
-  for (const redirect of root.descendantsOfType('heredoc_redirect')) {
-    if (redirect === null) continue;
-    const delimiter = redirect.descendantsOfType('heredoc_start')[0]?.text ?? '';
-    if (!/['"\\]/.test(delimiter)) continue;
-    for (const body of redirect.descendantsOfType('heredoc_body')) {
-      if (body !== null) cover(body.startIndex, body.endIndex);
-    }
-  }
+  for (const body of quotedHeredocBodies(root)) cover(body.startIndex, body.endIndex);
   for (let at = 0; at < text.length; at++) {
     if (covered[at] === 1) continue;
     if (text[at] === '\\') {
@@ -1208,8 +1218,75 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
       continue;
     }
     if (SUBSTITUTION_START.test(text.slice(at, at + 2))) return true;
+    PROMPT_TRANSFORM.lastIndex = at;
+    if (PROMPT_TRANSFORM.test(text)) return true;
   }
   return false;
+}
+
+/** The start of an ANSI-C string that is empty or holds anything but the listed plain characters and `\n`, `\t`, `\r`. */
+const UNLISTED_ANSI_C = /\$'(?!(?:[\w .,:/+%-]|\\[ntr])+')/;
+
+const ESCAPED_BRACE = /(?<!\\)(?:\\\\)*\\\}/;
+
+const BRACELESS_QUOTES = /'[^'}]*'|"[^"}]*"/g;
+
+/**
+ * Whether bash may read the expansion `text` on past the `}` the parse ends it at: a `}` in it is escaped or quoted, a
+ * quote in it is escaped or left open, it opens more expansions than it closes, or it holds a `$[ ]` or a function
+ * substitution (`${ cmd; }`, `${|cmd; }`), which may hold a `}`.
+ */
+const mayReadOn = (text: string): boolean =>
+  ESCAPED_BRACE.test(text) ||
+  /\\['"]/.test(text) ||
+  /['"]/.test(text.replace(BRACELESS_QUOTES, '')) ||
+  text.split('${').length > text.split('}').length ||
+  text.includes('$[') ||
+  /\$\{[\s|]/.test(text);
+
+/**
+ * Whether an expansion holds an ANSI-C string (`$'...'`) with content off the list above; such a call is not fully
+ * read. Matched on source text, because the parse gives a pattern operand, or the right side of `=~`, as one `regex`
+ * token with no string node in it. So a `$` closing a plain quoted string counts too, unless the parse has a node for
+ * that string and bash reads it as quoted. After an expansion bash may read on past, or one inside backticks that hold
+ * a backslash, the parse's quoting is not trusted: every `$'` from there to the end of the script counts. The same goes
+ * for a `${` the parse has no node for, as in `"$${x}"` and some here-doc bodies.
+ */
+function holdsUnlistedAnsiCInExpansion(root: Node): boolean {
+  const base = root.startIndex;
+  const source = root.text;
+  const chars = source.split('');
+  for (const node of root.descendantsOfType('raw_string')) {
+    // The opening quote stays, so a `$` just before it still counts.
+    if (node !== null && quotedText(node)) chars.fill(' ', node.startIndex + 1 - base, node.endIndex - base);
+  }
+  const unquoted = chars.join('');
+  let end = -1;
+  for (const node of root.descendantsOfType(['expansion', 'regex'])) {
+    // Preorder: a node starting before `end` sits inside one already checked.
+    if (node === null || node.startIndex < end) continue;
+    const open = node.text.indexOf('${');
+    if (open === -1) continue;
+    end = node.endIndex;
+    const from = node.startIndex - base + open;
+    chars.fill(' ', from, end - base);
+    const text = source.slice(from, end - base);
+    const close = text.lastIndexOf('}') + 1;
+    const openEnded = close === 0 || mayReadOn(text.slice(0, close));
+    if (UNLISTED_ANSI_C.test(openEnded ? source.slice(from) : unquoted.slice(from, from + close))) return true;
+  }
+  // Bash removes a level of backslashes inside backticks before it reads the text, so `\${` opens an expansion there.
+  for (const node of root.descendantsOfType('command_substitution')) {
+    if (node === null || !isBacktickSubstitution(node) || !node.text.includes('\\')) continue;
+    const open = node.text.indexOf('${');
+    if (open !== -1 && UNLISTED_ANSI_C.test(source.slice(node.startIndex - base + open))) return true;
+  }
+  const comments = root.descendantsOfType('comment').filter(node => node !== null && !insideBackticks(node));
+  for (const node of [...comments, ...quotedHeredocBodies(root)]) {
+    if (node !== null) chars.fill(' ', node.startIndex - base, node.endIndex - base);
+  }
+  const uncovered = chars.join('').indexOf('${');
+  return uncovered !== -1 && UNLISTED_ANSI_C.test(source.slice(uncovered));
 }
 
 /**
@@ -2614,6 +2691,66 @@ function treeOperands(
   return { operands, cwd: null, glued };
 }
 
+const GREP_PROGRAMS: ReadonlySet<string> = new Set(['grep', 'egrep', 'fgrep']);
+/** grep's short options that take a value, glued or as the next word. */
+const GREP_VALUED = 'efmABCDd';
+/** Long options that take a value in both GNU and BSD grep; any other is read as a flag, so its value is checked as a file. */
+const GREP_LONG_VALUED: ReadonlySet<string> = new Set([
+  '--regexp',
+  '--file',
+  '--max-count',
+  '--after-context',
+  '--before-context',
+  '--label',
+  '--include',
+  '--exclude',
+  '--exclude-from',
+  '--exclude-dir',
+]);
+
+/**
+ * The files a grep call reads, as written: its operands but the pattern (the first, unless `-e` or `-f` gives it),
+ * and the values of `-f`, `--file` and `--exclude-from`. Standard input (`-`) is left out.
+ */
+export function grepFiles(args: readonly string[]): string[] {
+  const files: string[] = [];
+  const operands: string[] = [];
+  let patternGiven = false;
+  // A glued value keeps its written form, so an expansion in it stays unread; a quoted option prefix is unquoted.
+  const gluedValue = (raw: string, word: string, at: number): string =>
+    raw.slice(0, at) === word.slice(0, at) ? raw.slice(at) : shellQuoted(word.slice(at));
+  for (let index = 0; index < args.length; index++) {
+    const raw = args[index] as string;
+    const word = unquote(raw);
+    if (word === '--') {
+      operands.push(...args.slice(index + 1));
+      break;
+    }
+    if (word === '-' || !word.startsWith('-')) {
+      operands.push(raw);
+      continue;
+    }
+    if (word.startsWith('--')) {
+      const equals = word.indexOf('=');
+      const name = equals === -1 ? word : word.slice(0, equals);
+      if (!GREP_LONG_VALUED.has(name)) continue;
+      const value = equals === -1 ? args[++index] : gluedValue(raw, word, equals + 1);
+      if (name === '--regexp' || name === '--file') patternGiven = true;
+      if (value !== undefined && (name === '--file' || name === '--exclude-from')) files.push(value);
+      continue;
+    }
+    for (let at = 1; at < word.length; at++) {
+      const letter = word[at] as string;
+      if (!GREP_VALUED.includes(letter)) continue;
+      const value = at === word.length - 1 ? args[++index] : gluedValue(raw, word, at + 1);
+      if (letter === 'e' || letter === 'f') patternGiven = true;
+      if (letter === 'f' && value !== undefined) files.push(value);
+      break;
+    }
+  }
+  return [...files, ...(patternGiven ? operands : operands.slice(1))].filter(file => unquote(file) !== '-');
+}
+
 /** Names a `find -name` pattern must not match for a delete to leave the session's settings alone. */
 const SETTINGS_NAMES = ['.claude', 'settings.json', 'settings.local.json'];
 
@@ -2665,7 +2802,10 @@ export function findActions(args: readonly string[]): {
   for (let at = 0; at < words.length; at++) {
     const word = words[at] as string;
     if (/^-(exec|execdir|ok|okdir)$/.test(word)) {
-      const end = words.findIndex((value, index) => index > at && (value === ';' || value === '+'));
+      // `+` ends the action only straight after `{}`; anywhere else it is an argument.
+      const end = words.findIndex(
+        (value, index) => index > at && (value === ';' || (value === '+' && words[index - 1] === '{}'))
+      );
       if (end === -1) return { reach: 'write', untrackable: true, writer, removes, reads, runs };
       const inner = args.slice(at + 1, end);
       const values = words.slice(at + 1, end);
@@ -2719,6 +2859,18 @@ export function findActions(args: readonly string[]): {
     }
   }
   return { reach: write ? 'write' : 'read', untrackable, writer, removes, reads, runs };
+}
+
+/**
+ * Whether a jq or gh call has a word the hard floor may hold as a filter that reads the environment or comes from
+ * stdin. Wider than hardFloor.ts `readsEnvironment`, which decides; must stay in sync with it.
+ */
+function mayFilterEnvironment(tokens: readonly string[]): boolean {
+  const [program = '', ...args] = withoutWrappers(tokens);
+  if (!['jq', 'gh'].includes(programName(unquote(program)))) return false;
+  return args.some(
+    arg => /\$'|^\$"/.test(arg) || /\benv\b|\/dev\/(stdin|fd\/)|^(--jq=|-[a-z]*q)?-$/i.test(wordValue(arg))
+  );
 }
 
 /** Programs that delete each operand's whole tree, as `rm -rf` does. */
@@ -8236,6 +8388,8 @@ export async function scanShell(
       paths.add(path);
       part?.places.push(path);
     };
+    // Collects, while a gh part's sent files are checked, the ones `checkWord` finds outside every allowed root.
+    let sentOutside: string[] | null = null;
     let remoteTree = false;
 
     const noteEnvFile = (raw: string): string | null => {
@@ -9445,6 +9599,7 @@ export async function scanShell(
         if (inUngrantedDistro(lexical, allowed)) {
           // Outside without a look: reading it over the share would start that distro.
           ungranted.add(lexical);
+          sentOutside?.push(lexical);
         } else if (inside && physical !== null) {
           addPath(physical);
           if (operand.start === null) own = true;
@@ -9455,11 +9610,13 @@ export async function scanShell(
           // Named without a look, so the scan opens no connection to that computer.
           if (physical === null && onAnotherComputer(lexical)) {
             directories.add(dirname(lexical));
+            sentOutside?.push(lexical);
             continue;
           }
           addPath(await realpathNearest(lexical));
           if (reader !== 'windows' && HARMLESS_DEVICES.has(lexical)) continue;
           if (probe && stays && (await isToolchainPath(named, cwd, home))) continue;
+          sentOutside?.push(lexical);
           const isDirectory = (await stat(lexical).catch(() => null))?.isDirectory() === true;
           directories.add(isDirectory ? lexical : dirname(lexical));
         }
@@ -10290,6 +10447,25 @@ export async function scanShell(
       commands.push(entry);
       if (runsOpaqueScript(name, wrappedRest)) actingScripts.add(entry);
       entries.set(node.id, { entry, original });
+      for (const found of findRun?.runs ?? []) {
+        // One that only reads is left to the find's own entry, so a rule for find still covers the call.
+        if (found.length === 0 || (onlyReads(found) && !mayFilterEnvironment(found))) continue;
+        const text = commandTokens(found);
+        const [foundProgram = '', ...foundArgs] = withoutWrappers(found);
+        const form = opaqueForm(found);
+        commands.push({
+          text: text.join(' '),
+          always: `${arityPrefix(text).join(' ')} *`,
+          coverable:
+            coverable &&
+            droppedOnlySafeOptions(found) &&
+            gitConfigProgram([foundProgram, ...foundArgs]) === null &&
+            !runsOpaqueScript(programName(unquote(foundProgram)), foundArgs),
+          words: found.join(' '),
+          runByFind: true,
+          ...(form ? { opaque: form } : {}),
+        });
+      }
       const reason =
         [tokens, ...(findRun?.runs ?? [])].map(run => outboundReason(run, readsStdin(node))).find(Boolean) ?? null;
       if (reason || assigns || arithmetic || !containedCommand(tokens)) potentialOutbound = true;
@@ -10335,7 +10511,10 @@ export async function scanShell(
       const ghTokens = withoutWrappers(tokens.map(unquote));
       if (ghTokens[0] !== undefined) ghTokens[0] = programName(ghTokens[0]);
       const ghFiles = ghFileOperands(ghTokens);
+      sentOutside = [];
       for (const file of ghFiles.reads) await check(file, state.cwd);
+      if (sentOutside.length > 0) entry.sendsFromOutside = true;
+      sentOutside = null;
       for (const file of ghFiles.writes) {
         noteWrite(file);
         await check(file, state.cwd);
@@ -10401,6 +10580,13 @@ export async function scanShell(
       for (const { raw, write } of files ?? []) {
         if (write) noteWrite(raw);
         await check(raw, state.cwd);
+      }
+      if (GREP_PROGRAMS.has(name)) {
+        const probe = containedCommand(tokens);
+        for (const file of grepFiles(wrappedRest)) {
+          if (await readsListed(node, withoutWrappers(tokens), file, null)) continue;
+          await check(file, state.cwd, probe);
+        }
       }
       if (name === 'curl') {
         const curl = curlFiles(wrappedRest);
@@ -11721,6 +11907,7 @@ export async function scanShell(
     if (homeGuessed) return null;
     if (
       holdsUncoveredSubstitutionText(tree.rootNode) ||
+      holdsUnlistedAnsiCInExpansion(tree.rootNode) ||
       holdsUntrustedComment(tree.rootNode, command) ||
       processSubstitutionGluedToAssignment(tree.rootNode)
     ) {

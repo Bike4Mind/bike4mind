@@ -69,6 +69,16 @@ const loggedErrors = new WeakSet<Error>();
 // Caps the provider message in the error title; the full message stays in the log metadata.
 const MAX_LOGGED_ERROR_REASON_LENGTH = 300;
 
+/** Must stay in sync with IMAGE_TOKEN_ESTIMATE in b4m-core/utils/src/llm/utils.ts. */
+const IMAGE_TOKEN_ESTIMATE = 1600;
+
+/** Anthropic `image`/`source` or OpenAI `image_url` block. */
+function isImageBlock(value: unknown): value is { type: 'image' | 'image_url' } {
+  if (typeof value !== 'object' || value === null || !('type' in value)) return false;
+  if (value.type === 'image') return 'source' in value;
+  return value.type === 'image_url' && 'image_url' in value;
+}
+
 /**
  * Message for a stream that produced no text and no tool call. A stall (no terminal event from an
  * adapter that signals one) carries "stream timeout" so isStreamIdleTimeoutError in
@@ -615,6 +625,13 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
             const { done, chunk } = this.translateStreamChunk(model, JSON.parse(json), options);
             sawTerminalEvent ||= done;
             if (chunk?.stopReason) stopReason = chunk.stopReason;
+            options._internal?.turnTelemetry?.onStreamEvent?.(
+              chunk?.choices?.some(choice => choice.channel === 'reasoning')
+                ? 'thinking'
+                : chunk?.choices?.some(choice => choice.tool?.name)
+                  ? 'tool_call'
+                  : 'event'
+            );
 
             chunk?.choices?.forEach(choice => {
               func[choice.index] ||= {};
@@ -1339,9 +1356,18 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
     return typeof options.maxTokens === 'number' ? options.maxTokens : 4096;
   }
 
-  /** Provider payloads may contain binary data that is not tokenized as text. */
+  /**
+   * Text is ~4 chars/token. An image is priced by its dimensions, not its encoded size, so
+   * each one counts as a flat figure: as text, its base64 would get it pruned as oversized.
+   */
   protected estimateInputTokens(body: string): number {
-    return Math.ceil(body.length / 4);
+    let imageCount = 0;
+    const textOnly = JSON.stringify(JSON.parse(body), (_key, value: unknown) => {
+      if (!isImageBlock(value)) return value;
+      imageCount += 1;
+      return { type: value.type };
+    });
+    return Math.ceil(textOnly.length / 4) + imageCount * IMAGE_TOKEN_ESTIMATE;
   }
 
   /**

@@ -118,7 +118,7 @@ export {
 } from '@bike4mind/server-utils/services/publish/reactArtifactErrors';
 export { renderArtifactIndexHtml } from './renderArtifactHtml';
 export { purgeUserPublishedArtifacts } from '@bike4mind/server-utils/services/publish/purgeUserPublishedArtifacts';
-export { excludeNonLiveOwners, loadLiveOwner } from './loadLiveOwner';
+export { excludeNonLiveOwners, loadLiveOwner, loadLivePublisher } from './loadLiveOwner';
 export {
   consumePublishAction,
   publishActionLimit,

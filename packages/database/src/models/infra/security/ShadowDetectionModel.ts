@@ -14,6 +14,8 @@ import {
   type AccountCampaignGroup,
   completionSequenceEvidenceSchema,
   completionSynchronyEvidenceSchema,
+  detectionDirectAccounts,
+  isSameAccountGroup,
   type CompletionSynchronyEvidence,
   REVIEW_ONLY_COMPLETION_DETECTORS,
   MEASURED_NO_ACTION_SHADOW_DETECTORS,
@@ -168,23 +170,26 @@ const CAMPAIGN_REOPEN_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 const directUserIds = (group: AccountCampaignGroup) =>
   group.members.filter(member => member.membership === 'direct').map(member => member.userId);
 
-/** The accounts a detection is about: a campaign's direct members, or everyone a detector without a group names. */
-const directMembersOf = (record: Pick<LeanShadowDetection, 'group' | 'userIds'>): string[] => [
-  ...new Set(record.group ? directUserIds(record.group) : (record.userIds ?? [])),
-];
-
 /** Recent records sharing a direct member that one sweep's group is matched against. */
 const CAMPAIGN_MATCH_CANDIDATES = 20;
 
+/** Detectors that link the accounts a record names to other accounts; accountCampaign is matched on direct members. */
+const ACCOUNT_LINK_DETECTORS: ShadowDetector[] = [
+  'signupNetworkBurst',
+  'signupIpLinkedToBlocked',
+  'deviceLinkedToBlocked',
+];
+
 /** Under the sidebar badge's own build timeout (packages/server-utils/src/admin/actionCounts.ts). */
 const STILL_ACTIVE_MAX_TIME_MS = 5_000;
+const MULTI_ACCOUNT_CASES_MAX_TIME_MS = 5_000;
 
 // Matches the automation grader time budget (apps/workers/src/security/shadowDetectionAutoGrade.ts).
 const FLAGGED_BY_OTHERS_MAX_TIME_MS = 20_000;
 
 /**
- * The record a re-observed group continues: the one sharing the most direct members, provided they are
- * at least two and at least half of the smaller direct set. Two clusters that meet at one account, or a
+ * The record a re-observed group continues: the one sharing the most direct members, provided the
+ * two are the same group (isSameAccountGroup). Two clusters that meet at one account, or a
  * group that drifted to new accounts, get records of their own. Candidates come newest first, so a tie
  * goes to the newest.
  */
@@ -195,7 +200,7 @@ function matchingCampaignRecord(candidates: LeanShadowDetection[], direct: strin
     if (!record.group) continue;
     const recordDirect = directUserIds(record.group);
     const overlap = recordDirect.filter(userId => directSet.has(userId)).length;
-    const continues = overlap >= 2 && overlap * 2 >= Math.min(direct.length, recordDirect.length);
+    const continues = isSameAccountGroup(overlap, direct.length, recordDirect.length);
     if (continues && overlap > (best?.overlap ?? 0)) best = { record, overlap };
   }
   return best?.record ?? null;
@@ -689,6 +694,41 @@ class ShadowDetectionRepository {
     }));
   }
 
+  /**
+   * Detections recorded since `since` that name two or more accounts, at least one of them in `userIds`,
+   * newest first: the cases a smaller detection about those accounts may be part of. One read however
+   * many accounts are asked about. A detection graded legitimate is left out, since an admin cleared it.
+   */
+  async findMultiAccountCases(
+    userIds: readonly string[],
+    query: { since: Date; limit: number }
+  ): Promise<
+    (Pick<ShadowDetectionItem, 'id' | 'userIds' | 'detectedAt'> & Partial<Pick<AccountCampaignGroup, 'links'>>)[]
+  > {
+    if (userIds.length === 0) return [];
+    const docs = await ShadowDetectionModel.find({
+      userIds: { $in: [...userIds] },
+      'userIds.1': { $exists: true },
+      detectedAt: { $gte: query.since },
+      verdict: { $nin: ['legitimate_human', 'legitimate_automation'] },
+    })
+      .select('userIds detectedAt group.links')
+      .sort({ detectedAt: -1, _id: -1 })
+      .limit(query.limit)
+      .maxTimeMS(MULTI_ACCOUNT_CASES_MAX_TIME_MS)
+      .lean<
+        (Pick<LeanShadowDetection, '_id' | 'userIds' | 'detectedAt'> & {
+          group?: Pick<AccountCampaignGroup, 'links'> | null;
+        })[]
+      >();
+    return docs.map(doc => ({
+      id: doc._id.toString(),
+      userIds: doc.userIds,
+      detectedAt: doc.detectedAt,
+      links: doc.group?.links,
+    }));
+  }
+
   /** Newest first; `truncated` is true when more than `limit` records match. */
   async list(query: {
     detector?: ShadowDetector;
@@ -753,10 +793,10 @@ class ShadowDetectionRepository {
       .sort({ detectedAt: -1, _id: -1 })
       .maxTimeMS(STILL_ACTIVE_MAX_TIME_MS)
       .lean<LeanShadowDetection[]>();
-    const { active, kept } = await this.splitStillActive(docs.flatMap(directMembersOf));
+    const { active, kept } = await this.splitStillActive(docs.flatMap(detectionDirectAccounts));
     const names = await this.reviewerNames(kept.flatMap(row => row.keptBy ?? []));
     const cases = docs.flatMap(doc => {
-      const userIds = directMembersOf(doc).filter(userId => active.has(userId));
+      const userIds = detectionDirectAccounts(doc).filter(userId => active.has(userId));
       return userIds.length > 0 ? [{ detectionId: doc._id.toString(), detector: doc.detector, userIds }] : [];
     });
     return {
@@ -772,7 +812,7 @@ class ShadowDetectionRepository {
 
   /** The direct members of one detection that are still active and not marked "Keep active". */
   async findStillActiveMembers(item: Pick<ShadowDetectionItem, 'group' | 'userIds'>): Promise<string[]> {
-    const members = directMembersOf(item);
+    const members = detectionDirectAccounts(item);
     const { active } = await this.splitStillActive(members);
     return members.filter(userId => active.has(userId));
   }
@@ -797,9 +837,9 @@ class ShadowDetectionRepository {
       .sort({ detectedAt: -1, _id: -1 })
       .maxTimeMS(STILL_ACTIVE_MAX_TIME_MS)
       .lean<LeanShadowDetection[]>();
-    const { active } = await this.splitStillActive(docs.flatMap(directMembersOf));
+    const { active } = await this.splitStillActive(docs.flatMap(detectionDirectAccounts));
     return docs
-      .filter(doc => directMembersOf(doc).some(userId => active.has(userId)))
+      .filter(doc => detectionDirectAccounts(doc).some(userId => active.has(userId)))
       .slice(0, limit)
       .map(toItem);
   }
@@ -921,6 +961,45 @@ class ShadowDetectionRepository {
   }
 
   /**
+   * The detectors that link this user to other accounts: a campaign with the user as a direct member, a
+   * burst or blocked-account link naming the user, or a burst from `signupIp` whose window holds the
+   * signup (the window findBurstPeers uses). Records graded legitimate do not count.
+   */
+  async findLinkDetectors({
+    userId,
+    signupIp,
+    signedUpAt,
+  }: {
+    userId: string;
+    signupIp: string | null;
+    signedUpAt: Date;
+  }): Promise<ShadowDetector[]> {
+    const windowStart = { $subtract: ['$detectedAt', { $multiply: ['$windowMinutes', 60_000] }] };
+    return ShadowDetectionModel.distinct('detector', {
+      verdict: { $nin: ['legitimate_human', 'legitimate_automation'] },
+      $or: [
+        {
+          detector: 'accountCampaign',
+          userIds: userId,
+          'group.members': { $elemMatch: { userId, membership: 'direct' } },
+        },
+        { detector: { $in: ACCOUNT_LINK_DETECTORS }, userIds: userId },
+        ...(signupIp
+          ? [
+              {
+                detector: 'signupNetworkBurst' as const,
+                'network.ip': signupIp,
+                detectedAt: { $gte: signedUpAt },
+                windowMinutes: { $ne: null },
+                $expr: { $lte: [windowStart, signedUpAt] },
+              },
+            ]
+          : []),
+      ],
+    }).maxTimeMS(FLAGGED_BY_OTHERS_MAX_TIME_MS);
+  }
+
+  /**
    * Records the automation grader's verdict, only while the record is still ungraded and at
    * `expectedRevision`, so it never replaces a verdict a person gave in between. Null when it lost
    * that race or the record is gone.
@@ -977,10 +1056,10 @@ class ShadowDetectionRepository {
   /**
    * An admin undid this account's suspension: removes the confirmed_abuse grade that suspension recorded and
    * restores the verdict the record had before it (null when it had none), so an undone mis-click neither
-   * stands as confirmed abuse nor reads as reviewed legitimate. Acts only on a record whose latest entry is
-   * this account's own suspension grade; a reviewer's verdict, another account's grade, or a record naming
-   * another still-suspended account is left graded.
-   * Returns the records it changed.
+   * stands as confirmed abuse nor reads as reviewed legitimate. Accounts suspended together share one grade,
+   * recorded by the first, so the undo of the last one still suspended removes it whichever account recorded
+   * it. A reviewer's verdict, a record naming another still-suspended account, or a grade recorded by an
+   * account that no longer exists is left graded. Returns the records it changed.
    */
   async revertSuspensionGrades(input: AccountStatusVerdictInput): Promise<ShadowDetectionItem[]> {
     const candidates = await ShadowDetectionModel.find({
@@ -988,11 +1067,17 @@ class ShadowDetectionRepository {
       verdict: 'confirmed_abuse',
       $nor: [HAS_REVIEW_VERDICT],
     }).lean<LeanShadowDetection[]>();
+    const eligible = (await this.withoutSuspendedPeers(candidates, input.userId)).filter(
+      doc => doc.verdicts?.at(-1)?.source === 'suspension'
+    );
+    const reinstatedOwners = await this.findReinstatedAccounts(
+      eligible.flatMap(doc => doc.verdicts?.at(-1)?.accountId ?? [])
+    );
     const reverted: ShadowDetectionItem[] = [];
-    for (const doc of await this.withoutSuspendedPeers(candidates, input.userId)) {
+    for (const doc of eligible) {
       const entries = doc.verdicts ?? [];
-      const latest = entries.at(-1);
-      if (latest?.source !== 'suspension' || latest.accountId !== input.userId) continue;
+      const ownerId = entries.at(-1)?.accountId;
+      if (!ownerId || (ownerId !== input.userId && !reinstatedOwners.has(ownerId))) continue;
       const updated = await ShadowDetectionModel.findOneAndUpdate(
         { _id: doc._id, revision: doc.revision },
         { $pop: { verdicts: 1 }, $set: { verdict: entries.at(-2)?.verdict ?? null }, $inc: { revision: 1 } },
@@ -1102,6 +1187,16 @@ class ShadowDetectionRepository {
       if (!done && doc) raced.push(candidate._id.toString());
     }
     return { reverted, raced };
+  }
+
+  /** Which of these accounts still exist and are not suspended. */
+  private async findReinstatedAccounts(accountIds: string[]): Promise<Set<string>> {
+    const ids = [...new Set(accountIds)].filter(id => Types.ObjectId.isValid(id));
+    if (ids.length === 0) return new Set();
+    const accounts = await User.find({ _id: { $in: ids }, isBanned: { $ne: true } }, { _id: 1 }).lean<
+      { _id: Types.ObjectId }[]
+    >();
+    return new Set(accounts.map(({ _id }) => _id.toString()));
   }
 
   /** Drops records that name an account other than `userId` that is still suspended. */

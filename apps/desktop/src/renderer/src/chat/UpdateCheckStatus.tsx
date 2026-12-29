@@ -4,7 +4,8 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { keyframes } from '@mui/system';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { UpdateCheckResult, UpdateState } from '@shared/update';
+import type { UpdateCheckReply, UpdateState } from '@shared/update';
+import { create } from 'zustand';
 
 /**
  * A check against a fast feed settles in a few hundred ms, which reads as a flicker or, when the
@@ -24,9 +25,23 @@ export type CheckOutcome =
 
 export type CheckRun = { phase: 'idle' } | { phase: 'scanning' } | { phase: 'settled'; outcome: CheckOutcome };
 
+// The rail can open About before the page mounts. About consumes the request so the same
+// check flow owns both the in-progress display and the result.
+export const useUpdateCheckRequest = create<{ pending: boolean }>(() => ({ pending: false }));
+
+export function requestUpdateCheck(): void {
+  useUpdateCheckRequest.setState({ pending: true });
+}
+
+export function takeUpdateCheckRequest(): boolean {
+  if (!useUpdateCheckRequest.getState().pending) return false;
+  useUpdateCheckRequest.setState({ pending: false });
+  return true;
+}
+
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-function outcomeOf(result: UpdateCheckResult, before: UpdateState, after: UpdateState): CheckOutcome {
+function outcomeOf({ result, state: after }: UpdateCheckReply, before: UpdateState): CheckOutcome {
   // Checked first: a failed check keeps any offer in state, so the state cannot tell it apart
   // from a check that found the same version again.
   if (result === 'unreachable') return { kind: 'unreachable' };
@@ -46,12 +61,13 @@ function outcomeOf(result: UpdateCheckResult, before: UpdateState, after: Update
  */
 export function useCheckRun(
   state: UpdateState,
-  check: () => Promise<UpdateCheckResult>
+  check: () => Promise<UpdateCheckReply>
 ): { run: CheckRun; start: () => void } {
   const [run, setRun] = useState<CheckRun>({ phase: 'idle' });
   const latest = useRef(state);
   latest.current = state;
   const alive = useRef(true);
+  const checking = useRef(false);
   // Set on mount too, not only in the initializer: StrictMode unmounts and remounts once, and a
   // flag left false by that first cleanup would strand every check in 'scanning'.
   useEffect(() => {
@@ -68,19 +84,23 @@ export function useCheckRun(
   }, [run]);
 
   const start = useCallback(() => {
+    if (checking.current) return;
+    checking.current = true;
     const before = latest.current;
     setRun({ phase: 'scanning' });
     void (async () => {
-      let result: UpdateCheckResult;
+      const minimumScan = wait(MIN_SCAN_MS);
+      let next: CheckRun;
       try {
-        [result] = await Promise.all([check(), wait(MIN_SCAN_MS)]);
-      } catch {
-        // Main already logs and folds a failed check into 'unreachable'; a rejected invoke (the
-        // channel itself failing) is the same outcome from here.
-        result = 'unreachable';
+        const reply = await check();
+        next = reply.result === 'skipped' ? { phase: 'idle' } : { phase: 'settled', outcome: outcomeOf(reply, before) };
+      } catch (error) {
+        console.error('Could not check for updates', error);
+        next = { phase: 'settled', outcome: { kind: 'unreachable' } };
       }
-      if (!alive.current) return;
-      setRun({ phase: 'settled', outcome: outcomeOf(result, before, latest.current) });
+      await minimumScan;
+      checking.current = false;
+      if (alive.current) setRun(next);
     })();
   }, [check]);
 

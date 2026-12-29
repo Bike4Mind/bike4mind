@@ -82,5 +82,13 @@ export async function loadManagedPage(user: Express.User, publicId: string): Pro
   } catch (error) {
     if (!(error instanceof HTTPError)) throw error;
   }
-  throw new NotFoundError('Published page not found', { errorCode: 'not_found' });
+  throw pageNotFound();
+}
+
+const pageNotFound = () => new NotFoundError('Published page not found', { errorCode: 'not_found' });
+
+/** Rethrows a service's missing-page or no-permission error as the same 404 loadManagedPage gives. */
+export function asPageNotFound(error: unknown): never {
+  const code = error instanceof HTTPError ? error.additionalInfo?.errorCode : undefined;
+  throw code === 'not_found' || code === 'forbidden' ? pageNotFound() : error;
 }

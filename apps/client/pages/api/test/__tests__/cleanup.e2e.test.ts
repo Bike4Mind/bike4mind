@@ -7,6 +7,7 @@ import {
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../../packages/database/src/__test__/createMongoServer';
 import {
+  ActivityCounterFence,
   User,
   Session,
   Quest,
@@ -220,6 +221,22 @@ describe('DELETE /api/test/cleanup (real DB)', () => {
     await callCleanup({ testId: TEST_ID });
 
     expect(await Tool.collection.countDocuments({ userId: sweptUserId })).toBe(0);
+  });
+
+  it('deletes the fence row keyed by the swept user id, and only that one', async () => {
+    const sweptUserId = await seedUser(SWEPT_EMAIL, `sweep-${TEST_ID}-12345678-e2e`);
+    const controlUserId = await seedUser(CONTROL_EMAIL, 'control-user-12345678');
+    await ActivityCounterFence.collection.insertMany([
+      { _id: sweptUserId, sequence: 1 },
+      { _id: controlUserId, sequence: 1 },
+    ]);
+
+    const { body } = await callCleanup({ testId: TEST_ID });
+
+    expect(await ActivityCounterFence.collection.countDocuments({ _id: sweptUserId })).toBe(0);
+    expect(await ActivityCounterFence.collection.countDocuments({ _id: controlUserId })).toBe(1);
+    const { byCollection } = body.cleaned as { byCollection: Record<string, number> };
+    expect(byCollection.activityCounterFences).toBe(1);
   });
 
   it('reclaims a swept lake, its access grants, and every lake-keyed dependent', async () => {

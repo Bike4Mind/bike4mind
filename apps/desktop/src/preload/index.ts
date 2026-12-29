@@ -1,12 +1,16 @@
 import type { RolePolicy } from '@shared/orchestration';
+import type { WebProjectsState } from '@shared/webProjects';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from '@shared/attention';
 import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
 import type { SpawnLocation } from '@shared/spawnLocation';
+import type { LocalContextSetting } from '@shared/localContextSetting';
 import type { AccountSelection } from '@shared/account';
 import type { BobComparisonChangedEvent, BobRunChangedEvent } from '@shared/bob';
+import type { SlackConnectorState } from '@shared/connectors';
+import type { TownChord, TownLiveEvent } from '@shared/town';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
-import type { InstalledAppsSnapshot } from '@shared/installedApps';
+import type { InstalledAppInstallRequest, InstalledAppsSnapshot } from '@shared/installedApps';
 import type {
   ChatArtifactPublishProgress,
   ChatArtifactCountsQuery,
@@ -161,6 +165,40 @@ const api: DesktopApi = {
     requestAccess: () => ipcRenderer.invoke(IPC_CHANNELS.dictationRequestAccess),
     openSettings: () => ipcRenderer.invoke(IPC_CHANNELS.dictationOpenSettings),
     transcribe: request => ipcRenderer.invoke(IPC_CHANNELS.dictationTranscribe, request),
+  },
+  connectors: {
+    slack: {
+      getState: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorGetState),
+      refresh: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorRefresh),
+      connect: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorConnect),
+      reopen: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorReopen),
+      cancel: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorCancel),
+      disconnect: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorDisconnect),
+      removeLink: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorRemoveLink),
+      onChanged: listener => {
+        const handler = (_event: unknown, state: SlackConnectorState) => listener(state);
+        ipcRenderer.on(IPC_CHANNELS.slackConnectorChanged, handler);
+        return () => ipcRenderer.removeListener(IPC_CHANNELS.slackConnectorChanged, handler);
+      },
+    },
+  },
+  town: {
+    availability: () => ipcRenderer.invoke(IPC_CHANNELS.townAvailability),
+    prepare: () => ipcRenderer.invoke(IPC_CHANNELS.townPrepare),
+    request: (viewId, request) => ipcRenderer.invoke(IPC_CHANNELS.townRequest, viewId, request),
+    portrait: (viewId, login) => ipcRenderer.invoke(IPC_CHANNELS.townPortrait, viewId, login),
+    openExternal: (viewId, url) => ipcRenderer.invoke(IPC_CHANNELS.townOpenExternal, viewId, url),
+    setVisible: (viewId, visible) => ipcRenderer.invoke(IPC_CHANNELS.townSetVisible, viewId, visible),
+    onLive: listener => {
+      const handler = (_event: unknown, viewId: string, event: TownLiveEvent) => listener(viewId, event);
+      ipcRenderer.on(IPC_CHANNELS.townLive, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.townLive, handler);
+    },
+    onChord: listener => {
+      const handler = (_event: unknown, chord: TownChord) => listener(chord);
+      ipcRenderer.on(IPC_CHANNELS.townChord, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.townChord, handler);
+    },
   },
   bob: {
     cookies: {
@@ -357,6 +395,8 @@ const api: DesktopApi = {
   installedApps: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsList),
     refresh: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsRefresh),
+    available: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsAvailable),
+    install: (request: InstalledAppInstallRequest) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsInstall, request),
     open: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsOpen, appId),
     uninstall: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsUninstall, appId),
     onChanged: listener => {
@@ -428,6 +468,11 @@ const api: DesktopApi = {
     getLocalContext: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetLocalContext),
     setLocalContext: setting => ipcRenderer.invoke(IPC_CHANNELS.chatSetLocalContext, setting),
     getLocalContextFit: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetLocalContextFit),
+    onLocalContextChanged: listener => {
+      const handler = (_event: unknown, setting: LocalContextSetting) => listener(setting);
+      ipcRenderer.on(IPC_CHANNELS.chatLocalContextChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.chatLocalContextChanged, handler);
+    },
     getLocalImageEndpoint: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetLocalImageEndpoint),
     setLocalImageEndpoint: (endpoint: string) => ipcRenderer.invoke(IPC_CHANNELS.chatSetLocalImageEndpoint, endpoint),
     getSpawnLocation: () => ipcRenderer.invoke(IPC_CHANNELS.chatGetSpawnLocation),
@@ -827,6 +872,26 @@ const api: DesktopApi = {
   },
   shell: {
     openExternal: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.shellOpenExternal, url),
+  },
+  webProjects: {
+    getState: () => ipcRenderer.invoke(IPC_CHANNELS.webProjectsGetState),
+    refresh: () => ipcRenderer.invoke(IPC_CHANNELS.webProjectsRefresh),
+    create: request => ipcRenderer.invoke(IPC_CHANNELS.webProjectsCreate, request),
+    add: request => ipcRenderer.invoke(IPC_CHANNELS.webProjectsAdd, request),
+    remove: request => ipcRenderer.invoke(IPC_CHANNELS.webProjectsRemove, request),
+    openOnWeb: projectId => ipcRenderer.invoke(IPC_CHANNELS.webProjectsOpenOnWeb, projectId),
+    onStateChanged: listener => {
+      const handler = (_event: unknown, state: WebProjectsState) => listener(state);
+      ipcRenderer.on(IPC_CHANNELS.webProjectsChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.webProjectsChanged, handler);
+    },
+  },
+  chatShare: {
+    getInfo: sessionId => ipcRenderer.invoke(IPC_CHANNELS.chatShareGetInfo, sessionId),
+    createLink: sessionId => ipcRenderer.invoke(IPC_CHANNELS.chatShareCreateLink, sessionId),
+    invite: request => ipcRenderer.invoke(IPC_CHANNELS.chatShareInvite, request),
+    turnOffLinks: sessionId => ipcRenderer.invoke(IPC_CHANNELS.chatShareTurnOffLinks, sessionId),
+    openOnWeb: sessionId => ipcRenderer.invoke(IPC_CHANNELS.chatShareOpenOnWeb, sessionId),
   },
   attention: {
     openServerSessions: () => ipcRenderer.invoke(IPC_CHANNELS.handoffOpenServerSessions),

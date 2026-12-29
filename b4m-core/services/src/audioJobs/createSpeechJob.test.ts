@@ -99,6 +99,26 @@ describe('createSpeechJob', () => {
     vi.mocked(holdCredits).mockImplementation(async params => fakeHold(params));
   });
 
+  it('runs the caller spend check on the estimate and holds nothing when it refuses', async () => {
+    const { deps, repository } = makeDeps();
+    const input = { user, request: validRequest, source: 'agent' as const };
+    const allowed = vi.fn(async () => undefined);
+    expect(await createSpeechJob({ ...input, checkPaidSpend: allowed }, deps)).toMatchObject({ ok: true });
+    expect(allowed).toHaveBeenCalledExactlyOnceWith(vi.mocked(holdCredits).mock.calls[0][0].requiredCredits);
+
+    vi.mocked(holdCredits).mockClear();
+    const refuse = vi.fn().mockRejectedValue(insufficientCreditsError('Over the daily limit'));
+    expect(await createSpeechJob({ ...input, checkPaidSpend: refuse }, deps)).toEqual({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      message: 'Over the daily limit',
+      retryAfterSeconds: 86_400,
+    });
+    expect(holdCredits).not.toHaveBeenCalled();
+    expect(repository.jobs.size).toBe(1);
+  });
+
   describe('validation', () => {
     it.each([
       ['an empty body', {}],
@@ -171,7 +191,8 @@ describe('createSpeechJob', () => {
         TTS_DEFAULT_MODEL.openai,
         true,
         null,
-        ModelBackend.OpenAI
+        ModelBackend.OpenAI,
+        false
       );
       expect(holdCredits).not.toHaveBeenCalled();
       expect(deps.enqueue).not.toHaveBeenCalled();
@@ -183,7 +204,14 @@ describe('createSpeechJob', () => {
         { user, request: { text: 'hi', provider: 'openai', model: 'tts-1-hd' }, source: 'api' },
         deps
       );
-      expect(deps.assertModelAdmission).toHaveBeenCalledWith('u1', 'tts-1-hd', undefined, null, ModelBackend.OpenAI);
+      expect(deps.assertModelAdmission).toHaveBeenCalledWith(
+        'u1',
+        'tts-1-hd',
+        undefined,
+        null,
+        ModelBackend.OpenAI,
+        false
+      );
     });
 
     it("judges the billing org's policy by the dispatch vendor, not the model id", async () => {
@@ -196,13 +224,14 @@ describe('createSpeechJob', () => {
         },
         deps
       );
-      expect(deps.assertModelAdmission).toHaveBeenCalledWith('u1', 'gpt-4o-mini-tts', undefined, 'org1', null);
+      expect(deps.assertModelAdmission).toHaveBeenCalledWith('u1', 'gpt-4o-mini-tts', undefined, 'org1', null, false);
       expect(deps.isModelAdmitted).toHaveBeenCalledWith(
         'u1',
         TTS_DEFAULT_MODEL.openai,
         undefined,
         'org1',
-        ModelBackend.OpenAI
+        ModelBackend.OpenAI,
+        false
       );
     });
 
@@ -254,6 +283,13 @@ describe('createSpeechJob', () => {
       });
     });
 
+    it.each([{ apiKeyId: 'k1' }, { viaApiKey: true }])('tells admission of an API key call: %o', async signal => {
+      const { deps } = makeDeps();
+      await createSpeechJob({ user, request: validRequest, source: 'api', ...signal }, deps);
+      expect(vi.mocked(deps.assertModelAdmission).mock.lastCall?.[5]).toBe(true);
+      expect(vi.mocked(deps.isModelAdmitted).mock.lastCall?.[5]).toBe(true);
+    });
+
     it('drops an alternate whose default model the user may not use', async () => {
       const { deps } = makeDeps({
         isModelAdmitted: vi.fn(async (_userId, modelId) => modelId !== TTS_DEFAULT_MODEL.elevenlabs),
@@ -263,7 +299,7 @@ describe('createSpeechJob', () => {
         deps
       );
       expect(result).toMatchObject({ ok: true, job: { payload: { candidates: ['openai'] } } });
-      expect(deps.isModelAdmitted).toHaveBeenCalledWith('u1', TTS_DEFAULT_MODEL.elevenlabs, true, null, null);
+      expect(deps.isModelAdmitted).toHaveBeenCalledWith('u1', TTS_DEFAULT_MODEL.elevenlabs, true, null, null, false);
     });
 
     it('does not run the alternate admission check for the requested vendor', async () => {

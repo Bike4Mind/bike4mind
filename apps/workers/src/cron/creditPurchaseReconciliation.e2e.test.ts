@@ -10,6 +10,7 @@ import {
   userApiKeyRepository,
   userRepository,
 } from '@bike4mind/database';
+import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
 import { creditService, userService } from '@bike4mind/services';
 import {
   createMongoReplSet,
@@ -157,6 +158,7 @@ describe('credit purchase reconciliation against the real ledger', () => {
           users: userRepository,
           organizations: Organization,
           friendship: friendshipRepository,
+          orgArtifactRoles: orgArtifactRoleRepository,
           userApiKeys: userApiKeyRepository,
           creditTransactions: creditTransactionRepository,
         },

@@ -1,6 +1,8 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { describe, expect, it, vi } from 'vitest';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { ProjectFiles } from './Files';
 
@@ -10,15 +12,21 @@ vi.mock('@client/app/hooks/data/projects', () => ({
 }));
 vi.mock('@client/app/components/Files/EmbeddedFileBrowser', () => ({ default: () => null }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('@client/app/utils/filesAPICalls', () => ({
+  createFabFileOnServerWithUpload: vi.fn().mockResolvedValue({ id: 'new-file' }),
+}));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('./File', () => ({ default: () => null }));
 
 const theme = extendTheme({ ...getThemeConfig() });
 
-const renderToolbar = () =>
+const renderToolbar = (queryClient = new QueryClient()) =>
   render(
-    <CssVarsProvider theme={theme}>
-      <ProjectFiles projectId="p1" files={[]} isLoading={false} isFetching={false} onRefresh={vi.fn()} />
-    </CssVarsProvider>
+    <QueryClientProvider client={queryClient}>
+      <CssVarsProvider theme={theme}>
+        <ProjectFiles projectId="p1" files={[]} isLoading={false} isFetching={false} onRefresh={vi.fn()} />
+      </CssVarsProvider>
+    </QueryClientProvider>
   );
 
 describe('Project files toolbar', () => {
@@ -56,5 +64,19 @@ describe('Project files toolbar', () => {
 
     expect(css).toContain(`@media (min-width:0px){.${dividerClass}{display:none;}`);
     expect(css).toContain(`@media (min-width:600px){.${dividerClass}{display:block;}`);
+  });
+});
+
+describe('Project files upload', () => {
+  it('marks cached file search lists stale', async () => {
+    const listKey = fabFileKeys.searchPaginated({ page: 1 });
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(listKey, { data: [], total: 0 });
+    const { container } = renderToolbar(queryClient);
+
+    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+
+    await waitFor(() => expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true));
   });
 });

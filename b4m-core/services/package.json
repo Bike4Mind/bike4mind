@@ -500,6 +500,16 @@
         "default": "./dist/llm/tools/cliTools.cjs"
       }
     },
+    "./llm/tools/implementation/slackAssistant": {
+      "import": {
+        "types": "./dist/llm/tools/implementation/slackAssistant/index.d.mts",
+        "default": "./dist/llm/tools/implementation/slackAssistant/index.mjs"
+      },
+      "require": {
+        "types": "./dist/llm/tools/implementation/slackAssistant/index.d.cts",
+        "default": "./dist/llm/tools/implementation/slackAssistant/index.cjs"
+      }
+    },
     "./llm/tools/implementation/webfetch": {
       "import": {
         "types": "./dist/llm/tools/implementation/webfetch/index.d.mts",
@@ -1289,10 +1299,10 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.111.0",
-    "@aws-sdk/client-bedrock-runtime": "^3.1150.0",
-    "@aws-sdk/client-cloudwatch": "^3.1150.0",
-    "@aws-sdk/client-s3": "^3.1150.0",
-    "@aws-sdk/client-transcribe": "^3.1150.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.1196.0",
+    "@aws-sdk/client-cloudwatch": "^3.1196.0",
+    "@aws-sdk/client-s3": "^3.1196.0",
+    "@aws-sdk/client-transcribe": "^3.1196.0",
     "@bike4mind/agents": "workspace:*",
     "@bike4mind/auth": "workspace:*",
     "@bike4mind/common": "workspace:*",
@@ -1305,8 +1315,8 @@
     "@casl/ability": "^6.8.1",
     "@google/genai": "^1.46.0",
     "@joplin/turndown-plugin-gfm": "^1.0.67",
-    "@mendable/firecrawl-js": "^4.60.0",
-    "axios": "1.20.0",
+    "@mendable/firecrawl-js": "^4.60.1",
+    "axios": "1.22.0",
     "bcryptjs": "^3.0.3",
     "cheerio": "1.2.0",
     "chess.js": "^1.4.0",
@@ -1324,7 +1334,7 @@
     "turndown": "^7.2.4",
     "write-excel-file": "^4.1.1",
     "yauzl": "^3.4.0",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/lodash": "^4.17.24",

@@ -153,6 +153,7 @@ describe('questTimeoutSweep cron', () => {
       finishReason: 'timeout',
       replies: ['partial answer', `\n\n${UNFINISHED_REPLY_NOTICE}`],
       reply: `partial answer\n\n${UNFINISHED_REPLY_NOTICE}`,
+      turnStop: { cause: 'worker_lost', at: expect.any(Date) },
     });
   });
 

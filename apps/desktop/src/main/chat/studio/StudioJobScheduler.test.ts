@@ -10,6 +10,8 @@ it('recovers one workspace without a pane and stops at account changes and dispo
   const changed = vi.fn();
   const scheduler = new StudioJobScheduler({
     scope: () => scope,
+    cleanup: async () => undefined,
+    unsettled: async () => ['family'],
     sessions: async () => [{ id: 'parent' }, { id: 'child' }],
     workspace: async () => ({ workspaceId: 'family' }),
     recover,
@@ -36,6 +38,8 @@ it('continues to a healthy workspace when another cannot be resolved, with bound
   const scheduler = new StudioJobScheduler({
     diagnostic: createStudioDiagnostics(logger),
     scope: () => 'account',
+    cleanup: async () => undefined,
+    unsettled: async () => ['healthy-family'],
     sessions: async () => [{ id: 'broken-session' }, { id: 'healthy-session' }],
     workspace: async id => {
       if (id === 'broken-session') throw new Error('private prompt TOKEN https://signed.test/secret');
@@ -54,4 +58,60 @@ it('continues to a healthy workspace when another cannot be resolved, with bound
   } finally {
     scheduler.dispose();
   }
+});
+
+function setup(unsettled: () => string[]) {
+  vi.useFakeTimers();
+  const deps = {
+    scope: () => 'account',
+    cleanup: vi.fn(async () => undefined),
+    unsettled: vi.fn(async () => unsettled()),
+    sessions: vi.fn(async () => [{ id: 'plain-chat' }, { id: 'studio-chat' }, { id: 'older-chat' }]),
+    workspace: vi.fn(async (id: string) => ({ workspaceId: id })),
+    recover: vi.fn(async () => undefined),
+    changed: vi.fn(),
+  };
+  return { deps, scheduler: new StudioJobScheduler(deps) };
+}
+
+it('never lists or resolves chats while no workspace has an unsettled job, but still cleans up', async () => {
+  const { deps, scheduler } = setup(() => []);
+  scheduler.start();
+  await vi.advanceTimersByTimeAsync(60_000);
+  scheduler.dispose();
+  expect(deps.unsettled.mock.calls.length).toBeGreaterThan(10);
+  expect(deps.cleanup).toHaveBeenCalledTimes(deps.unsettled.mock.calls.length);
+  for (const idle of [deps.sessions, deps.workspace, deps.recover, deps.changed]) expect(idle).not.toHaveBeenCalled();
+});
+
+it('recovers only the unsettled workspace and stops resolving chats once it is found', async () => {
+  const { deps, scheduler } = setup(() => ['studio-chat']);
+  await scheduler.tick();
+  scheduler.dispose();
+  expect(deps.recover).toHaveBeenCalledExactlyOnceWith('studio-chat');
+  expect(deps.changed).toHaveBeenCalledExactlyOnceWith('studio-chat', 'studio-chat');
+  expect(deps.workspace.mock.calls.map(([id]) => id)).toEqual(['plain-chat', 'studio-chat']);
+});
+
+it('recovers a new job promptly after the earlier ones in its workspace settled', async () => {
+  let unsettled = ['studio-chat'];
+  const { deps, scheduler } = setup(() => unsettled);
+  scheduler.start();
+  await vi.advanceTimersByTimeAsync(120_000);
+  unsettled = [];
+  await vi.advanceTimersByTimeAsync(5_000);
+  const before = deps.recover.mock.calls.length;
+  unsettled = ['studio-chat'];
+  await vi.advanceTimersByTimeAsync(5_000);
+  scheduler.dispose();
+  expect(deps.recover).toHaveBeenCalledTimes(before + 1);
+});
+
+it('backs off when no remaining chat owns the unsettled workspace', async () => {
+  const { deps, scheduler } = setup(() => ['orphan']);
+  scheduler.start();
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  scheduler.dispose();
+  expect(deps.recover).not.toHaveBeenCalled();
+  expect(deps.sessions.mock.calls.length).toBeLessThan(10);
 });

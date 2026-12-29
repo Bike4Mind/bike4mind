@@ -24,7 +24,7 @@ import HighlanderFocus from '@client/app/components/HighlanderFocus';
 import VoiceDebugDrawer from '@client/app/components/Session/VoiceSessionModal/VoiceDebugDrawer';
 import { SessionBottomModals } from './SessionBottomModals';
 import { SessionFilePond } from './SessionFilePond';
-import { cancelComposerUpload } from './uploadComposerFile';
+import { cancelComposerUpload, deleteComposerFile } from './uploadComposerFile';
 import { SessionToolbar } from './SessionToolbar';
 import { useAdvancedAISettings } from '@client/app/components/Session/AdvancedAISettings';
 import { MessageFileThumbnails } from '@client/app/components/Session/MessageFileThumbnails';
@@ -56,7 +56,7 @@ import { useSessionContextUsage } from '@client/app/hooks/useSessionContextUsage
 import { useAttachmentFitWarning } from '@client/app/hooks/useAttachmentFitWarning';
 import { MemberCreditBudgetNote } from '../MemberCreditBudgetNote';
 import { buildSortedKnowledgeItems } from '@client/app/utils/knowledgeViewerSorting';
-import { deleteFileUtility, getFabFilesFromServerByIds } from '@client/app/utils/filesAPICalls';
+import { getFabFilesFromServerByIds } from '@client/app/utils/filesAPICalls';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -106,6 +106,8 @@ import { SlashCommandSuggestions } from '@client/app/components/common/CommandSu
 import { useContentTransformDetector } from '@client/app/hooks/useContentTransformDetector';
 import { AffordableModelOffer } from '../AffordableModelOffer';
 import { useAffordableModelOffer } from '../useAffordableModelOffer';
+import { useContinuesWithoutCredits } from '@client/app/hooks/useContinuesWithoutCredits';
+import { DailyLimitSwitchNotice } from '../DailyLimitSwitchNotice';
 import { isModelLocked, isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 import { estimateNextInputTokens } from '@client/app/utils/creditEstimate';
 import { FirstRunEvents } from '@bike4mind/common';
@@ -256,6 +258,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
   // notice sits above it without blocking typing.
   const lowCreditsThreshold = useLowCreditsThreshold();
   const tutorialWalk = useTutorialPicker(s => s.walkOnScreen);
+  const continuesWithoutCredits = useContinuesWithoutCredits();
   const creditUi = getComposerCreditUi({
     enforceCredits,
     effectiveCredits,
@@ -264,6 +267,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
     lowWarningDismissed: lowCreditsWarningDismissed,
     lowThreshold: lowCreditsThreshold,
     tutorialWalk,
+    continuesWithoutCredits,
   });
 
   // FilePond expects the max file size as an MB string, e.g. '100MB'
@@ -682,6 +686,9 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
               onDismiss={affordableOffer.onDismiss}
             />
           )}
+          {!creditUi.replaceComposer && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
+            <DailyLimitSwitchNotice sessionId={currentSessionId} selectedModelId={model} models={modelInfo} />
+          )}
           <LowCreditsWarning
             show={creditUi.lowCreditsNotice}
             currentCredits={effectiveCredits}
@@ -878,11 +885,11 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
                                   ? removeFromNotebookContext(currentSessionId, fileId).catch(() => {})
                                   : Promise.resolve();
 
-                              void stripped.then(() =>
-                                deleteFileUtility(fileId).catch(err => {
+                              void stripped
+                                .then(() => deleteComposerFile(fileId, queryClient))
+                                .catch(err => {
                                   console.error('Failed to delete file:', err);
-                                })
-                              );
+                                });
                             }}
                             onClick={file => {
                               // First ensure the KnowledgeViewer is open by setting layout to vertical

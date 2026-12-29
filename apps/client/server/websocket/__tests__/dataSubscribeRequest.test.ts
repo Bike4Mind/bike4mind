@@ -253,6 +253,17 @@ describe('catalog signal initial delivery ordering', () => {
     }
   );
 
+  it.each(['org_artifacts', 'org_artifact_versions', 'org_artifact_roles'])(
+    'does not expose %s, whose access rules this handler cannot apply',
+    async collectionName => {
+      await expect(invoke({ collectionName, query: {}, initialDataAfterSubscribe: false })).rejects.toThrow(
+        `Invalid collectionName: ${collectionName}`
+      );
+      expect(mockUpsertSubscriber).not.toHaveBeenCalled();
+      expect(find).not.toHaveBeenCalled();
+    }
+  );
+
   it.each([false, true])('preserves generic order and opts signal delivery in explicitly (flag=%s)', async flag => {
     await invoke({ initialDataAfterSubscribe: flag });
     expect(trace).toEqual(flag ? ['find', 'upsert', 'send'] : ['find', 'send', 'upsert']);

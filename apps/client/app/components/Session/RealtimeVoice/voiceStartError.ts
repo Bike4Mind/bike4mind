@@ -10,7 +10,6 @@ import {
 // The two busy codes share copy on purpose: the caller can do the same thing about both.
 export const VOICE_BUSY_MESSAGE = 'Voice is busy right now. Try again in a few minutes.';
 export const VOICE_USER_LIMIT_MESSAGE = 'You already have 2 voice calls open. End one to start another.';
-// voiceErrorToast.ts keys its Upgrade action on this exact text, which only this code produces.
 export { VOICE_FREE_PAUSED_MESSAGE };
 export const VOICE_START_FALLBACK_MESSAGE = 'Could not start the call. Try again.';
 
@@ -33,4 +32,13 @@ export function formatVoiceStartError(err: unknown): string {
   const { errorCode, error } = data as { errorCode?: unknown; error?: unknown };
   if (typeof errorCode === 'string' && MESSAGE_BY_CODE[errorCode]) return MESSAGE_BY_CODE[errorCode];
   return typeof error === 'string' && error ? error : VOICE_START_FALLBACK_MESSAGE;
+}
+
+/** The server's code for a refused voice call start, which voiceErrorToast.ts keys its Upgrade action on. */
+export function voiceStartErrorCode(err: unknown): string | null {
+  if (!axios.isAxiosError(err)) return null;
+  const data: unknown = err.response?.data;
+  if (!data || typeof data !== 'object') return null;
+  const { errorCode } = data as { errorCode?: unknown };
+  return typeof errorCode === 'string' ? errorCode : null;
 }

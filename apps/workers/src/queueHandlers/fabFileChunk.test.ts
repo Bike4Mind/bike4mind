@@ -61,7 +61,7 @@ const h = vi.hoisted(() => {
     userFindById: vi.fn(async () => ({ id: 'u1' })),
     // The lease acquire: truthy doc = claim won (acquired). Default wins; a test overrides it to null
     // to exercise a superseded/duplicate delivery bailing out.
-    fabFileFindOneAndUpdate: vi.fn(async () => ({ _id: 'ff1' })),
+    fabFileFindOneAndUpdate: vi.fn(async (): Promise<{ _id: string } | null> => ({ _id: 'ff1' })),
     selfHostOpenSearchEnabled: vi.fn(() => false),
     recomputeFileChunkPolicyConflict: vi.fn(async () => null),
     detectAdmissionDuplicates: vi.fn(async () => [] as unknown[]),
@@ -97,6 +97,7 @@ vi.mock('@bike4mind/database', () => ({
   fabFileRepository: {
     shareable: { findAccessibleById: h.findAccessibleById },
     markFailedIfNotAlready: h.markFailedIfNotAlready,
+    recordVectorizeFailure: vi.fn(async () => false),
     supersedeFailureError: h.supersedeFailureError,
     update: h.fabFileUpdate,
     markConvergencePaused: h.markConvergencePaused,
@@ -446,13 +447,13 @@ describe('fabFileChunk handler - idempotency guard against re-chunking (human re
   // agree: Mongoose `strict` silently drops a $set on a misspelt field, and `buildFabFileChunkScanFilter`
   // then matches `noExtractableTextAt: null` forever, so the rescue sweep re-enqueues the file on every
   // pass. A field-name drift here is invisible in both directions without this.
-  it('stamps noExtractableTextAt (and nothing else) on a file that chunks to zero', async () => {
+  it('stamps noExtractableTextAt only while the worker still owns the zero-chunk result', async () => {
     h.findAccessibleById.mockResolvedValue({ id: 'ff1', batchId: 'batch-1', chunked: false });
     h.getSettingsValue.mockResolvedValue('text-embedding-3-small');
     h.chunkFabfile.mockResolvedValue([]);
     await dispatch(makeEvent(payload), {} as never, mockLogger);
     expect(h.fabFileUpdateOne).toHaveBeenCalledWith(
-      { _id: 'ff1' },
+      { _id: 'ff1', chunkClaimedAt: expect.any(Date) },
       { $set: { noExtractableTextAt: expect.any(Date) } }
     );
     // The owner's own note is never named by a pipeline write (#2016).
@@ -974,6 +975,40 @@ describe('fabFileChunk handler - chunk computation runs outside the transaction 
     expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'corrupt pdf');
   });
 
+  describe('when the stored object is missing', () => {
+    const noSuchKey = Object.assign(new Error('gone'), { name: 'NoSuchKey' });
+
+    beforeEach(() => {
+      h.deferFailureIfRetryable.mockResolvedValue(false);
+      h.prepareFabFileChunks.mockRejectedValue(noSuchKey);
+    });
+
+    it('stamps no error on a file an edit moved to a new key, and rethrows for a retry', async () => {
+      h.findAccessibleById
+        .mockResolvedValueOnce({ id: 'ff1', filePath: 'old' })
+        .mockResolvedValueOnce({ id: 'ff1', filePath: 'new' });
+
+      await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow('gone');
+      expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    });
+
+    it('still fails a file whose key did not move', async () => {
+      h.findAccessibleById.mockResolvedValue({ id: 'ff1', filePath: 'old' });
+
+      await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow('gone');
+      expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'gone');
+    });
+
+    it('still fails the file when the re-read itself fails', async () => {
+      h.findAccessibleById
+        .mockResolvedValueOnce({ id: 'ff1', filePath: 'old' })
+        .mockRejectedValueOnce(new Error('db down'));
+
+      await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow('gone');
+      expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'gone');
+    });
+  });
+
   // Same reasoning for the benign arm: a claim lost during prepare must stay a no-op.
   it('still treats a prepare-phase lost claim as the benign no-op', async () => {
     h.prepareFabFileChunks.mockRejectedValue(new ChunkClaimLostError('ff1'));
@@ -1159,6 +1194,42 @@ describe('fabFileChunk handler - a failed vectorize enqueue must not strand the 
     );
     // Recovered: the stamp is dropped so the rescue sweep stops selecting the file.
     expect(h.fabFileUpdateOne).toHaveBeenCalledWith({ _id: 'ff1' }, { $unset: { vectorizeEnqueueFailedAt: 1 } });
+  });
+
+  it('ignores an owner Retry whose claim was cleared or replaced before delivery', async () => {
+    const attemptedAt = new Date();
+    h.fabFileFindOneAndUpdate.mockResolvedValueOnce(null);
+
+    await dispatch(makeEvent({ ...payload, retryAttemptedAt: attemptedAt.getTime() }), {} as never, mockLogger);
+
+    expect(h.fabFileFindOneAndUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ vectorizeRepairAttemptedAt: attemptedAt, chunkCount: { $gt: 0 } }),
+      expect.anything()
+    );
+    expect(h.findVectorlessChunkIds).not.toHaveBeenCalled();
+    expect(h.chunkFabfile).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { repair: false, enforceSpendWindow: false },
+    { repair: true, enforceSpendWindow: true },
+  ])('preserves Retry policy %o when resuming a legacy row without the chunked flag', async policy => {
+    const attemptedAt = new Date();
+    h.findAccessibleById.mockResolvedValue({
+      id: 'ff1',
+      chunkCount: 3,
+      vectorizeRepairAttemptedAt: attemptedAt,
+    });
+    h.findVectorlessChunkIds.mockResolvedValue(['c2']);
+
+    await dispatch(
+      makeEvent({ ...payload, ...policy, retryAttemptedAt: attemptedAt.getTime() }),
+      {} as never,
+      mockLogger
+    );
+
+    expect(h.chunkFabfile).not.toHaveBeenCalled();
+    expect(h.sendToQueue).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ ...policy, chunkIds: ['c2'] }));
   });
 
   it('re-sends only the chunks that still lack a vector', async () => {
@@ -1862,7 +1933,10 @@ describe('fabFileChunk handler - unsupported file format', () => {
   it('leaves the file unstamped for redelivery when recording the failure throws', async () => {
     h.findAccessibleById.mockResolvedValue({ id: 'ff1', batchId: 'batch-1', mimeType: 'application/x-cfb' });
     h.markFailedIfNotAlready.mockRejectedValueOnce(new Error('mongo blip'));
-    const stamp = [{ _id: 'ff1' }, { $set: { noExtractableTextAt: expect.any(Date) } }];
+    const stamp = [
+      { _id: 'ff1', chunkClaimedAt: expect.any(Date) },
+      { $set: { noExtractableTextAt: expect.any(Date) } },
+    ];
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow('mongo blip');
     expect(h.fabFileUpdateOne).not.toHaveBeenCalledWith(...stamp);

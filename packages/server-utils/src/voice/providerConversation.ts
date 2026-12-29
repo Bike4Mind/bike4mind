@@ -83,6 +83,24 @@ export const readProviderConversation: ProviderConversationReader = async (conve
   return fetchProviderConversation(apiKey, conversationId, options);
 };
 
+/** Reads one conversation with `read`; a reader that throws is `unavailable` too. */
+export async function lookUpConversation(
+  read: ProviderConversationReader,
+  conversationId: string,
+  timeoutMs: number
+): Promise<ProviderConversationLookup> {
+  try {
+    return await read(conversationId, { timeoutMs });
+  } catch (err) {
+    return { kind: 'unavailable', reason: err instanceof Error ? err.message : 'lookup threw' };
+  }
+}
+
+/** Whether the provider's record can no longer change: the call is over and its duration is known. */
+export function isConversationFinished(conversation: ProviderConversation): boolean {
+  return conversation.status !== 'initiated' && conversation.status !== 'in-progress';
+}
+
 /**
  * The span of a conversation the provider says took place, or null when its record cannot decide
  * the bill (nothing connected yet as far as it knows), so the caller falls back to its own rule.

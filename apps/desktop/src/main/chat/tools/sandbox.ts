@@ -1,16 +1,20 @@
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, platform, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
 import {
+  BIKE4MIND_FOLDER_NAME,
   CLAUDE_FOLDER_NAME,
   CLAUDE_WORKING_STATE_FOLDERS,
   configFolderPlaces,
   configFolders,
   homePlaces,
+  isProjectLoadedPath,
   isProjectSettingsPath,
   MANAGED_FOLDERS,
+  projectDotFolders,
+  projectLoadedPlaces,
   projectSettingsNamePrefix,
   protectedPlaceAt,
   type PlaceKind,
@@ -22,6 +26,7 @@ import { newDenialTag, tagDenyRules } from './sandboxDenials';
 import type { InstallLaunch } from './sandboxInstalls';
 import type { SandboxNetworkLaunch } from './sandboxNetwork';
 import { guardForm, guardFormWithin, withDriveSpellings, withRealPath } from './paths';
+import { resolveLoginShellVariables } from './userPath';
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 
@@ -59,6 +64,43 @@ const SECRET_GUARDS: readonly Guard[] = [
   { path: '~/.password-store', readable: false, reason: CREDENTIALS },
   { path: '/etc/shadow', readable: false, reason: CREDENTIALS },
 ];
+
+/**
+ * Login token files only the full sandbox makes unreadable. Kept out of `SECRET_GUARDS`, which the approval check also
+ * reads: a command naming one would then ask. `~/.npmrc` is left readable, since every pnpm command loads it.
+ */
+const LOGIN_TOKEN_FILES = ['~/.git-credentials', '~/.netrc', '~/.docker/config.json'];
+
+type LoginTokenPlaces = {
+  paths: string[];
+  /** gh exits on a config folder it cannot read, so when the user has one a sandboxed gh is given another. */
+  hasGhFolder: boolean;
+};
+
+/**
+ * The login token files and gh's config folders, from the environment a command gets (commandLaunch.ts `commandEnv`).
+ * A gh folder that holds a shared folder, home or temp is covered by its hosts file alone.
+ */
+async function loginTokenPlaces(roots: readonly string[]): Promise<LoginTokenPlaces> {
+  const env = { ...(await resolveLoginShellVariables()), ...process.env };
+  const folders = [
+    expandHome('~/.config/gh'),
+    ...(env.XDG_CONFIG_HOME ? [join(env.XDG_CONFIG_HOME, 'gh')] : []),
+    ...(env.GH_CONFIG_DIR ? [env.GH_CONFIG_DIR] : []),
+  ].filter(folder => isAbsolute(folder));
+  const kept = [...roots, homedir(), tmpdir()].flatMap(withRealPath);
+  const holdsKept = (folder: string): boolean =>
+    withRealPath(folder).some(spelling => kept.some(path => isInside(spelling, path)));
+  return {
+    paths: [
+      ...LOGIN_TOKEN_FILES.map(expandHome),
+      ...folders.filter(folder => !holdsKept(folder)),
+      // Named as well as its folder, for a hosts file that links elsewhere.
+      ...folders.map(folder => join(folder, 'hosts.yml')),
+    ],
+    hasGhFolder: folders.some(isFolder),
+  };
+}
 
 const REASONS: Readonly<Record<PlaceKind, string>> = {
   credentials: CREDENTIALS,
@@ -220,11 +262,26 @@ function claudeFolderRules(): string[] {
   const claude = caselessRegexLiteral(CLAUDE_FOLDER_NAME);
   return [
     `(deny file-write* (regex #"/${claude}/${caselessRegexLiteral(projectSettingsNamePrefix())}[^/]*$"))`,
+    ...projectLoadedPlaces().map(place => {
+      const name = caselessRegexLiteral(
+        'exact' in place.name ? place.name.exact : 'prefix' in place.name ? place.name.prefix : ''
+      );
+      const folder = place.folder ? `${caselessRegexLiteral(place.folder)}/` : '';
+      return `(deny file-write* (regex #"/${folder}${name}${'exact' in place.name ? '(/|$)' : '[^/]*$'}"))`;
+    }),
     // Nothing may create a `.claude` entry (mkdir, rename or move, link, symlink, copy): a folder built under
     // another name and moved into place, or a symlink, would carry settings past the regex above, which only
     // ever sees the resolved path. A rename is checked as a create on its destination name.
     `(deny file-write-create (regex #"/${claude}$"))`,
     `(deny file-write-unlink (regex #"/${claude}$"))`,
+    // The same for any other dot folder that holds a protected project place: it may not be built elsewhere and
+    // renamed into place, nor renamed away.
+    ...projectDotFolders()
+      .filter(folder => folder !== CLAUDE_FOLDER_NAME)
+      .flatMap(folder => [
+        `(deny file-write-create (regex #"/${caselessRegexLiteral(folder)}$"))`,
+        `(deny file-write-unlink (regex #"/${caselessRegexLiteral(folder)}$"))`,
+      ]),
   ];
 }
 
@@ -305,6 +362,27 @@ export function protectionFor(
   }
   if (access === 'write' && folded.some(candidate => isProjectSettingsPath(candidate))) return SETTINGS;
   return undefined;
+}
+
+/**
+ * Whether a write to any of `candidates` changes what Claude loads or runs next time without being refused: a
+ * project's `.mcp.json`, hooks, skills, commands, agents or output styles, or an entry of a Claude config folder
+ * that `protectionFor` leaves to the file tools' ask. Both give the shell's `protected-location` reason, so the
+ * file tools and the shell stop for the same places. Pass every spelling of the target, as for `protectionFor`.
+ */
+export function writesLoadedPlace(candidates: readonly string[]): boolean {
+  const spellings = [...candidates.map(candidate => guardForm(candidate)), ...withDriveSpellings(candidates).map(fold)];
+  if (spellings.some(isProjectLoadedPath)) return true;
+  return configFolders(homedir()).some(folder =>
+    withRealPath(folder).some(real =>
+      [guardForm(real), fold(real)].some(root =>
+        spellings.some(candidate => {
+          const place = protectedPlaceAt(root, candidate);
+          return place !== undefined && !place.refusedByFileTools;
+        })
+      )
+    )
+  );
 }
 
 function fold(path: string): string {
@@ -403,6 +481,8 @@ function expandHome(value: string): string {
  * the user's pnpm store and Desktop's npm and pnpm caches, granted before the protected-place denials below.
  *
  * `sockets` is set only for a call with the GitHub read grant (sandboxNetwork.ts): its own gh socket, by exact path.
+ *
+ * `loginTokens` (`loginTokenPlaces`) keep their metadata readable, so a tool that only looks for one is not stopped.
  */
 export function buildProfile(
   writableRoots: readonly string[],
@@ -411,7 +491,8 @@ export function buildProfile(
   socketDirectory?: string,
   nix: NixDaemonAccess | null = null,
   installFolders: readonly string[] = [],
-  sockets: readonly string[] = []
+  sockets: readonly string[] = [],
+  loginTokens: readonly string[] = []
 ): string {
   const shared = [...writableRoots, ...git.writable].flatMap(withRealPath);
   const writable = [...shared, ...withRealPath(tmpdir())];
@@ -493,11 +574,15 @@ export function buildProfile(
   for (const denied of alwaysDenied.flatMap(withRealPath)) {
     lines.push(`(deny file-read* file-write* (subpath "${escapeProfilePath(denied)}"))`);
   }
+  for (const path of new Set(loginTokens.flatMap(withRealPath))) {
+    lines.push(`(deny file-read-data file-write* (subpath "${escapeProfilePath(path)}"))`);
+  }
   // A path rule follows the name, not the folder: renaming a protected path's parent (`mv ~/.config ~/.c`)
   // would carry what is inside out from under it.
   const guarded = [
     ...guards().flatMap(guard => withRealPath(guard.path)),
     ...alwaysDenied.flatMap(withRealPath),
+    ...loginTokens.flatMap(withRealPath),
     ...git.protected.flatMap(withRealPath),
   ];
   for (const ancestor of new Set(guarded.flatMap(ancestorsOf))) {
@@ -581,10 +666,22 @@ export async function sandboxCommand(
   const git = await gitDirectories(writableRoots);
   const denialTag = newDenialTag();
   const nix = nixDaemon ? await nixDaemonAccess() : null;
+  const loginTokens = await loginTokenPlaces(writableRoots);
+  const ghFolder = loginTokens.hasGhFolder ? join(directory, 'gh') : null;
+  if (ghFolder) await mkdir(ghFolder, { mode: 0o700 });
   await writeFile(
     profilePath,
     tagDenyRules(
-      buildProfile(writableRoots, alwaysDenied, git, directory, nix, install?.folders, network?.sockets),
+      buildProfile(
+        writableRoots,
+        alwaysDenied,
+        git,
+        directory,
+        nix,
+        install?.folders,
+        network?.sockets,
+        loginTokens.paths
+      ),
       denialTag
     ),
     {
@@ -600,9 +697,14 @@ export async function sandboxCommand(
     args: ['-f', profilePath, '/bin/bash', '-c', command],
     sandboxed: true,
     denialTag,
-    ...(network || nix || install
+    ...(ghFolder || network || nix || install
       ? {
-          env: { ...network?.env, ...(nix ? { NIX_CACHE_HOME: nix.cacheDirectory } : {}), ...install?.env },
+          env: {
+            ...(ghFolder ? { GH_CONFIG_DIR: ghFolder } : {}),
+            ...network?.env,
+            ...(nix ? { NIX_CACHE_HOME: nix.cacheDirectory } : {}),
+            ...install?.env,
+          },
         }
       : {}),
     ...(network ? { gitConfig: network.gitConfig } : {}),
@@ -663,12 +765,28 @@ function guardPaths(guard: Guard): string[] {
 
 const SCAN_MAX_DEPTH = 4;
 const SCAN_MAX_FOLDERS = 3_000;
+/** The existing entries of the project's `.bike4mind` folder `folderPath` that the protected-places table lists. */
+function loadedPlacesIn(folderPath: string, name: string): string[] {
+  return projectLoadedPlaces()
+    .filter(place => place.folder === name && 'exact' in place.name)
+    .map(place => join(folderPath, 'exact' in place.name ? place.name.exact : ''))
+    .filter(isFolder);
+}
+
+/** Whether a file directly in a project folder is one the table lists by name (`.mcp.json` and its backups). */
+function loadedRootFile(name: string): boolean {
+  return projectLoadedPlaces().some(
+    place => place.folder === undefined && 'prefix' in place.name && name.startsWith(place.name.prefix)
+  );
+}
+
 const SCAN_SKIPPED = new Set(['node_modules', '.git', CLAUDE_FOLDER_NAME]);
 /** Roots whose scan already logged that it stopped early, so a busy session does not repeat the line on every call. */
 const truncatedScans = new Set<string>();
 
 /**
- * The `.git` entries (a folder, or the pointer file of a linked worktree or submodule) and `.claude` folders in and
+ * The `.git` entries (a folder, or the pointer file of a linked worktree or submodule), `.claude` folders and the
+ * other project places the protected-places table lists (`.bike4mind/commands`, `.mcp.json`) in and
  * under `roots`, found by a bounded walk that skips `node_modules`, does not follow links and stops at a fixed depth
  * and count. They are what makes git or Claude Code run a program, in every repository a command can reach. A repository
  * below the bounds is not found, so the first scan of a root that stops early is logged.
@@ -685,6 +803,9 @@ function projectFolders(roots: readonly string[]): { git: string[]; claude: stri
     for (const entry of entriesOf(folder)) {
       if (entry.name === '.git') found.git.push(join(folder, entry.name));
       else if (entry.name === CLAUDE_FOLDER_NAME && entry.directory) found.claude.push(join(folder, entry.name));
+      else if (entry.name === BIKE4MIND_FOLDER_NAME && entry.directory) {
+        for (const inner of loadedPlacesIn(join(folder, entry.name), BIKE4MIND_FOLDER_NAME)) found.claude.push(inner);
+      } else if (!entry.directory && loadedRootFile(entry.name)) found.claude.push(join(folder, entry.name));
       else if (entry.directory && !SCAN_SKIPPED.has(entry.name)) {
         if (depth < SCAN_MAX_DEPTH) walk(join(folder, entry.name), depth + 1);
         else stoppedBy ??= 'depth';
@@ -752,7 +873,8 @@ async function bubblewrapFullCommand(
   const places = protectedPlaceMounts(true);
   const project = projectFolders(writableRoots);
   const config = configFolderMounts(false);
-  const hidden = [...alwaysDenied.flatMap(withRealPath), ...places.hidden];
+  const loginTokens = await loginTokenPlaces(writableRoots);
+  const hidden = [...alwaysDenied.flatMap(withRealPath), ...places.hidden, ...loginTokens.paths];
   const readOnly = [
     ...places.readOnly,
     ...config.readOnly,

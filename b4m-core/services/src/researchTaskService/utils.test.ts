@@ -274,7 +274,11 @@ describe('findExistingResearchData utils', () => {
           mockLogger
         );
 
-        expect(mockFabFilesRepo.commitContentRewrite).toHaveBeenCalledWith('file-123', { fileSize: 25 }, undefined);
+        expect(mockFabFilesRepo.commitContentRewrite).toHaveBeenCalledWith(
+          'file-123',
+          { fileSize: 25 },
+          { filePath: mockFabFile.filePath }
+        );
         expect(mockUsersRepo.incrementCurrentStorage).toHaveBeenCalledWith('test-user-123', 15);
         expect(result!.file.fileSize).toBe(25);
         expect(result!.storageLimitReached).toBe(false);

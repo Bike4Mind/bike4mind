@@ -57,6 +57,7 @@ const iso = (d: Date): string => d.toISOString();
 export function serializeCharter(doc: IDeepAgentCharter): SerializedCharter {
   return {
     identity: serializeIdentity(doc.identity),
+    ...(doc.apiKeyModelAdmission && { apiKeyModelAdmission: doc.apiKeyModelAdmission }),
     goal: serializeGoal(doc.goal),
     drives: doc.drives,
     subgoals: doc.subgoals,
@@ -76,6 +77,7 @@ export function serializeCharter(doc: IDeepAgentCharter): SerializedCharter {
 export function deserializeCharter(charter: SerializedCharter): Omit<IDeepAgentCharter, ManagedDocFields> {
   return {
     identity: { ...charter.identity, instantiatedAt: new Date(charter.identity.instantiatedAt) },
+    ...(charter.apiKeyModelAdmission && { apiKeyModelAdmission: charter.apiKeyModelAdmission }),
     goal: {
       description: charter.goal.description,
       successCriteria: charter.goal.successCriteria,

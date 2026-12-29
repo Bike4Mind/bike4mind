@@ -77,7 +77,10 @@ import {
   SparkIcon,
   StatsIcon,
   SubSessionsIcon,
+  TextSizeIcon,
 } from './icons';
+import { TextSizeStepper } from './TextSizeStepper';
+import type { TextSize } from '@bike4mind/common';
 import { nestedSessionsSummary, useNestedSessions } from './nestedSessions';
 import { prAttentionSortSummary, usePrAttentionSort } from './prAttentionSort';
 import { useMenuBarSetting } from './menuBarSetting';
@@ -118,6 +121,7 @@ import {
   type SettingsSection,
 } from './settingsNavigation';
 import { ambientGlow, useAmbientGlow, useAmbientGlowPreference } from '../ambientGlow';
+import { useTextSizePreference } from '../textSize';
 
 /** Centred over the page column rather than the window, since the nav takes the left. */
 const SETTINGS_GLOW = ambientGlow('60%');
@@ -168,6 +172,17 @@ function appearanceEntry(
         ))}
       </ToggleButtonGroup>
     ),
+  };
+}
+
+function textSizeEntry(size: TextSize, setSize: (size: TextSize) => void): ConfigEntry {
+  return {
+    id: 'text-size',
+    icon: <TextSizeIcon />,
+    label: 'Text size',
+    summary: `${size}%`,
+    description: 'Make text across the app larger or smaller. Click the percentage to go back to 100%.',
+    control: <TextSizeStepper size={size} onChange={setSize} testId="settings-text-size" />,
   };
 }
 
@@ -560,7 +575,8 @@ function localContextEntry(
   setting: LocalContextSetting | null,
   onChange: (setting: LocalContextSetting) => void,
   error: string | null,
-  fit: LocalContextFit | undefined
+  fit: LocalContextFit | undefined,
+  saving: boolean
 ): ConfigEntry {
   return {
     id: 'local-context',
@@ -568,7 +584,7 @@ function localContextEntry(
     label: 'Memory for local models',
     summary: localContextSummary(setting),
     description: 'How much of the conversation a local model can see. More uses more memory.',
-    control: <LocalContextSettings setting={setting} onChange={onChange} error={error} fit={fit} />,
+    control: <LocalContextSettings setting={setting} onChange={onChange} error={error} fit={fit} saving={saving} />,
   };
 }
 
@@ -823,7 +839,7 @@ function updatesEntry(controller: AppUpdateController): ConfigEntry {
     id: 'updates',
     icon: <DownloadIcon />,
     label: 'Updates',
-    summary: updateSummary(controller.state),
+    summary: controller.initialization ? '' : updateSummary(controller.state),
     description: 'Check for, download and install new versions of the app.',
     ...(attention ? { attention, attentionColor: 'primary' as const } : {}),
     control: <UpdateSettings controller={controller} />,
@@ -909,6 +925,8 @@ function useSettingsEntries(
   const showDollarCosts = useCostDisplayPreference(state => state.showDollarCosts);
   const glowEnabled = useAmbientGlowPreference(state => state.enabled);
   const chooseAmbientGlow = useAmbientGlowPreference(state => state.choose);
+  const textSize = useTextSizePreference(state => state.size);
+  const setTextSize = useTextSizePreference(state => state.setSize);
   const setShowDollarCosts = useCostDisplayPreference(state => state.setShowDollarCosts);
   const replyStatsPrefs = useReplyStatsPrefs();
   const update = useAppUpdate();
@@ -932,7 +950,8 @@ function useSettingsEntries(
   const [menuBar, toggleMenuBar] = useMenuBarSetting();
   const [notifyScope, setNotifyScope] = useNotifyScope();
   const [spawnLocation, setSpawnLocation] = useSpawnLocation();
-  const [localContext, setLocalContext, localContextError, localContextFit] = useLocalContextSetting();
+  const [localContext, setLocalContext, localContextError, localContextFit, savingLocalContext] =
+    useLocalContextSetting();
   const [localImageEndpoint, setLocalImageEndpoint, localImageEndpointError] = useLocalImageEndpoint();
   const [modelServers, setModelServers, modelServersError] = useModelServers();
   const curatedList = useCuratedListSettings();
@@ -941,6 +960,7 @@ function useSettingsEntries(
   const entries: ConfigEntry[] = [
     launchPlaceEntry(launchPlace, setLaunchPlace),
     appearanceEntry(mode, setMode, theme.palette.mode),
+    textSizeEntry(textSize, setTextSize),
     ambientGlowEntry(glowEnabled, chooseAmbientGlow),
     menuBarEntry(menuBar, toggleMenuBar),
     suggestionsEntry(suggestions, toggleSuggestions, suggestionModel),
@@ -997,7 +1017,13 @@ function useSettingsEntries(
       ),
     },
     replyStatsEntry(replyStatsPrefs),
-    localContextEntry(localContext, next => void setLocalContext(next), localContextError, localContextFit),
+    localContextEntry(
+      localContext,
+      next => void setLocalContext(next),
+      localContextError,
+      localContextFit,
+      savingLocalContext
+    ),
     localImageEndpointEntry(localImageEndpoint, next => void setLocalImageEndpoint(next), localImageEndpointError),
     curatedListEntry(
       curatedList.settings,
@@ -1084,7 +1110,7 @@ function SectionPage({
     <Stack spacing={single ? 2 : 3}>
       <PageHeading title={SECTION_LABEL[section]} intro={intro} />
       {/* About's row summary is the version line, which the intro does not repeat. */}
-      {single && single.summary !== intro && (
+      {single?.summary && single.summary !== intro && (
         <Typography level="body-sm" textColor="text.secondary" data-testid="config-entry-summary">
           {single.summary}
         </Typography>
@@ -1231,6 +1257,8 @@ function useFindShortcut(input: RefObject<HTMLInputElement | null>) {
  * pages by PAGE_ENTRIES, with a search across all of them. A query replaces the page with results.
  */
 export function SettingsScreen({
+  showAboutLink = true,
+  search,
   auth,
   section = 'general',
   setting,
@@ -1248,12 +1276,15 @@ export function SettingsScreen({
   /** Opens a page; the route drops `setting` with it. */
   onSection?: (section: SettingsSection) => void;
   onOpenSetting?: (link: { section: SettingsSection; setting: SettingId }) => void;
+  showAboutLink?: boolean;
+  search?: [query: string, setQuery: (query: string) => void];
   onClose: () => void;
 }) {
   const focus = section === 'privacy' ? importFocus : undefined;
   const { entries, appVersion } = useSettingsEntries(auth, focus);
   const glow = useAmbientGlow();
-  const [query, setQuery] = useState('');
+  const localSearch = useState('');
+  const [query, setQuery] = search ?? localSearch;
   const [highlightRequest, setHighlightRequest] = useState(0);
   const searchInput = useRef<HTMLInputElement>(null);
   const page = useRef<HTMLDivElement>(null);
@@ -1382,10 +1413,18 @@ export function SettingsScreen({
           >
             {LISTED_SECTIONS.map(navItem)}
           </List>
-          <Divider />
-          <List size="sm" aria-label="About" sx={{ flex: 'none', p: 0, '--ListItem-radius': 'var(--joy-radius-sm)' }}>
-            {navItem('about')}
-          </List>
+          {showAboutLink && (
+            <>
+              <Divider />
+              <List
+                size="sm"
+                aria-label="About"
+                sx={{ flex: 'none', p: 0, '--ListItem-radius': 'var(--joy-radius-sm)' }}
+              >
+                {navItem('about')}
+              </List>
+            </>
+          )}
         </Stack>
 
         <Box sx={{ flex: 1, minWidth: 0, overflowY: 'auto', scrollbarGutter: 'stable', ...thinScrollbarSx }}>

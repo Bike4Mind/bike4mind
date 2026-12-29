@@ -155,6 +155,8 @@ vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
 // stubbed connectDB otherwise). Overridable per-test.
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
   checkFreeTierDailySpendCap: (...args: unknown[]) => mockCheckFreeTierDailySpendCap(...args),
+  isFreeTierDailyCapError: (error: unknown) =>
+    (error as { additionalInfo?: { errorCode?: string } }).additionalInfo?.errorCode === 'daily_free_limit_reached',
 }));
 
 vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
@@ -952,7 +954,7 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       expect.objectContaining({ id: 'user-1' }),
       expect.anything(),
       // The billing org (none here) whose model policy the default must respect.
-      { organizationId: undefined }
+      { organizationId: undefined, viaApiKey: true }
     );
     expect((mockInvoke.mock.calls[0][0] as { body: { params: { model?: string } } }).body.params.model).toBe(
       'allowlisted-model'

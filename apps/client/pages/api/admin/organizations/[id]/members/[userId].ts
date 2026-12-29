@@ -1,5 +1,7 @@
+import { trackExploreListingHandover } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import type { Request } from 'express';
 import { publishedArtifactRepository } from '@bike4mind/database/content';
+import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
 import { z } from 'zod';
 import {
   ASSIGNABLE_ORG_ROLES,
@@ -66,6 +68,7 @@ const handler = adminApi({
   .delete(async (req, res) => {
     const { organizationId, userId } = readParams(req);
     const reason = parseAdminActionReason((req.body as { reason?: unknown } | undefined)?.reason);
+    const recordExploreHandover = await trackExploreListingHandover(organizationId, userId, req.logger);
 
     const organization = await withTransaction(async () => {
       const { organization, role } = await loadMembership(organizationId, userId);
@@ -91,6 +94,7 @@ const handler = adminApi({
             grantOffers: dataLakeGrantOfferRepository,
             userApiKeys: userApiKeyRepository,
             publishedArtifacts: publishedArtifactRepository,
+            orgArtifactRoles: orgArtifactRoleRepository,
             invites: inviteRepository,
             ...lakeConfigAuditDb,
           },
@@ -115,6 +119,7 @@ const handler = adminApi({
 
     // After the commit, as on the org's own removal route, so a retried transaction cannot mail twice.
     await refreshSeatEntitlements(userId);
+    await recordExploreHandover();
     const personalLakeSharesKept = await reportAndNotifyKeptPersonalLakeShares(userId, organization, req.logger);
     await logEventSafe(
       { userId: req.user.id, type: OrganizationEvents.REMOVE_ORG_MEMBER, metadata: { organizationId, userId } },

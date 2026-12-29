@@ -17,6 +17,7 @@ import { releaseCreditHold } from '../creditService/creditHold';
 import { isUsableApiKey } from '../generationJobs/apiKey';
 import {
   checkBatchSpendCap,
+  checkCallerSpend,
   findIdempotentReplay,
   holdJobCredits,
   persistAndEnqueueJob,
@@ -25,6 +26,7 @@ import {
   type IdempotencyKeyReused,
   type JobOwner,
 } from '../generationJobs/createJob';
+import { dailyLimitRefusal } from '../generationJobs/dailySpendCap';
 import { resolveBilledImageQuality } from '../imageCost';
 import { estimateImageJobUsd } from './imageJobCost';
 import {
@@ -43,7 +45,7 @@ type Refusal = Extract<CreateImageJobsResult, { ok: false }>;
 
 const refuse = (
   status: 400 | 402 | 422,
-  code: Exclude<Refusal['code'], 'storage_quota_exceeded' | 'unsupported_by_model'>,
+  code: Exclude<Refusal['code'], 'storage_quota_exceeded' | 'unsupported_by_model' | 'daily_limit_reached'>,
   message: string
 ): Refusal => ({ ok: false, status, code, message });
 
@@ -140,7 +142,9 @@ export async function createImageJobs(
     input.user.id,
     request.model,
     input.user.adminRoleWithheld,
-    input.user.organizationId
+    input.user.organizationId,
+    undefined,
+    Boolean(input.apiKeyId)
   );
   if (!isUsableApiKey(await deps.resolveApiKey(caps.provider, input.user.id))) {
     return refuse(422, 'model_unavailable', `Image model ${request.model} has no API key configured`);
@@ -164,7 +168,19 @@ export async function createImageJobs(
   }
 
   const { enforceCredits } = await deps.getSettings();
+  // A retry that finds part of its batch finishes it: the batch was admitted under the cap when it started.
+  if (replayed.length === 0) {
+    const capped = await dailyLimitRefusal(input.user, enforceCredits, deps);
+    if (capped) return capped;
+  }
   const requiredCredits = usdToCredits(estimateImageJobUsd(request));
+  const refusedSpend = await checkCallerSpend({
+    enforceCredits,
+    user: input.user,
+    totalCredits: missingIndexes.length * requiredCredits,
+    checkPaidSpend: input.checkPaidSpend,
+  });
+  if (refusedSpend) return refusedSpend;
   const holds = await holdBatch(
     missingIndexes.length,
     {

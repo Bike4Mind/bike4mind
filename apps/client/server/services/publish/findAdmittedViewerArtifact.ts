@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import type { PublishScopeTier, PublishVisibility } from '@bike4mind/common';
+import type { PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import { PublishedArtifact, shareTokenFilter } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { requestHasGateProof } from '@bike4mind/server-utils/services/publish/publishGateToken';
 import { checkShareGrant } from './checkShareGrant';
@@ -12,11 +12,14 @@ export type AdmittedViewerArtifact = {
   ownerId: string;
   tier: PublishScopeTier;
   scopeId: string;
+  publishedAs: PublishedAs | null | undefined;
   visibility: PublishVisibility;
   accessGate?: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
+  organizationId?: string | null;
 };
 
-const ADMISSION_FIELDS = 'publicId ownerId tier scopeId visibility accessGate.kind accessGate.allowedDomains';
+const ADMISSION_FIELDS =
+  'publicId ownerId tier scopeId organizationId publishedAs visibility accessGate.kind accessGate.allowedDomains';
 
 /**
  * Resolve a viewer page path (/p/..., /uc/..., /a/<token>) to its live artifact and re-run the
@@ -46,7 +49,11 @@ export async function findAdmittedViewerArtifact<T extends AdmittedViewerArtifac
     .lean<T | null>();
   if (!artifact) return null;
 
-  const gateArtifact = { ...artifact, accessGate: artifact.accessGate ?? null };
+  const gateArtifact = {
+    ...artifact,
+    accessGate: artifact.accessGate ?? null,
+    organizationId: artifact.organizationId ?? null,
+  };
   const passphraseVerified =
     gateArtifact.accessGate?.kind === 'passphrase' && requestHasGateProof(req, artifact.publicId);
   const access = isShare

@@ -13,7 +13,8 @@ import {
   persistAndEnqueueJob,
   resolveJobOwner,
 } from '../generationJobs/createJob';
-import { dailyLimitRefusal, fullFilesQuota } from './shared';
+import { dailyLimitRefusal } from '../generationJobs/dailySpendCap';
+import { callerSpendRefusal, fullFilesQuota } from './shared';
 import { estimateSoundCredits } from '../soundCost';
 import {
   AUDIO_JOB_MAX_WALL_CLOCK_MS,
@@ -67,7 +68,8 @@ export async function createSoundEffectJob(
     DEFAULT_SOUND_MODEL_ID,
     input.user.adminRoleWithheld,
     input.user.organizationId,
-    resolveAudioVendorBackend(provider)
+    resolveAudioVendorBackend(provider),
+    Boolean(input.apiKeyId || input.viaApiKey)
   );
   if (!isUsableApiKey(await deps.resolveApiKey(provider, input.user.id))) {
     return { ok: false, status: 422, code: 'model_unavailable', message: `No ${provider} API key configured` };
@@ -90,11 +92,22 @@ export async function createSoundEffectJob(
   const settings = await deps.getSettings();
   const capped = await dailyLimitRefusal(input.user, settings.enforceCredits, deps);
   if (capped) return capped;
+  const { requiredCredits } = estimateSoundCredits(provider, { durationSeconds: request.durationSeconds });
+  const refusedSpend = await callerSpendRefusal(
+    {
+      enforceCredits: settings.enforceCredits,
+      user: input.user,
+      totalCredits: requiredCredits,
+      checkPaidSpend: input.checkPaidSpend,
+    },
+    deps.now()
+  );
+  if (refusedSpend) return refusedSpend;
   const held = await holdJobCredits(
     {
       enforceCredits: settings.enforceCredits,
       user: input.user,
-      requiredCredits: estimateSoundCredits(provider, { durationSeconds: request.durationSeconds }).requiredCredits,
+      requiredCredits,
       featureLabel: 'sound generation',
       apiKeyId: input.apiKeyId,
       ...(input.run && { run: input.run }),

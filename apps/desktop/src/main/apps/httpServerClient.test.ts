@@ -1,3 +1,4 @@
+import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { describe, expect, it, vi } from 'vitest';
 import { createHttpInstalledAppsServer } from './httpServerClient';
 import { BundleFileRejectedError } from './serverClient';
@@ -93,5 +94,26 @@ describe('downloadFile', () => {
         throw new Error('ECONNRESET');
       }).downloadFile(URL_OK, { size: 2 })
     ).rejects.toMatchObject({ failure: { kind: 'network' } });
+  });
+});
+
+describe('installApp', () => {
+  it('posts the request and carries the server sentence of a refusal', async () => {
+    const post = vi.fn(async () => {
+      throw Object.assign(new Error('Request failed with status code 409'), {
+        isAxiosError: true,
+        response: { status: 409, data: { error: 'Already installed' } },
+      });
+    });
+    const client = createHttpInstalledAppsServer({
+      getApiClient: () => ({ post }) as unknown as AuthenticatedApiClient,
+      fetch: vi.fn(),
+    });
+    const request = { artifact_id: 'a', artifact_version: 1, grants: [] };
+
+    await expect(client.installApp(request)).rejects.toMatchObject({
+      failure: { kind: 'http', status: 409, serverMessage: 'Already installed' },
+    });
+    expect(post).toHaveBeenCalledWith('/api/v1/installed-apps', request, expect.anything());
   });
 });

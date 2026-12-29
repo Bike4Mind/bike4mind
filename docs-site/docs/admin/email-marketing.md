@@ -246,13 +246,13 @@ With **Enable Test Mode** on, emails are composed for real recipients (to previe
 | Action | Description |
 |--------|-------------|
 | **Send Campaign** or **Send Test** | Sends now. For a saved campaign, disabled until the **Preview** step shows the saved version. A new campaign can use **Save & Send** directly. Also disabled when there are no eligible recipients. |
-| **Schedule** | For a saved campaign still in draft status. Pick a **Send At** time in the future, then select **Schedule**. Scheduled campaigns are checked every 5 minutes. A scheduled send uses the saved recipients and does not apply Test Mode, so it emails the real recipients even when Test Mode is on. |
-| **Cancel Schedule** | Cancels a scheduled send. |
+| **Schedule** | For a saved campaign still in draft status. Pick a **Send At** time in the future, then select **Schedule**. Scheduled campaigns are checked every 5 minutes. A scheduled send uses the saved recipients. If the campaign is saved with Test Mode on, it emails only the test addresses. |
+| **Cancel Schedule** | Cancels a scheduled send before it starts and returns the campaign to draft status. |
 | **Cancel All Pending** | While a campaign is sending, cancels the emails not yet sent. |
 
-You can send a campaign again after it finishes. Each send emails every eligible recipient again, including those who received an earlier send, and adds to the campaign's recipient count. A campaign that has been sent, scheduled or cancelled is no longer in draft status, so it cannot be scheduled.
+Once a campaign has been delivered to real recipients, it cannot be sent again. Clone it to send it again. Test sends do not count. Only a campaign in draft status can be scheduled. A campaign that has been sent (even as a test), is already scheduled, or was cancelled during a send is not in draft status. If you cancel a schedule before the send starts, the campaign returns to draft and you can schedule it again.
 
-Cancelling, from the list or the editor, stops the emails not yet sent. Emails already sent are not recalled, and the campaign status becomes partial.
+Cancelling, from the list or the editor, stops the emails not yet sent. Emails already sent are not recalled. If the send was already queued or under way, the campaign status becomes partial.
 
 A saved campaign also shows a **Campaign Status** box with the status, last sent time and progress.
 

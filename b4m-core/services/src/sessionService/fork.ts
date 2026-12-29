@@ -133,21 +133,20 @@ export const forkSession = async (userId: string, parameters: ForkSessionParamet
     message.timestamp
   );
 
-  await Promise.all(
-    messagesToFork.map(async ({ id, promptMeta, correctsQuestId, ...messageData }) => {
-      // `correctsQuestId` names a quest in the SOURCE session, so it is dropped rather than copied:
-      // a copied chain link would dereference across the session boundary, and the access that
-      // authorized this copy is not rechecked when the pointer is later read. Remap it through an
-      // old-id to new-id table if preserving copied correction chains is ever wanted. Paired with
-      // the session re-check in resolveCorrectionContext (llm/buildCorrectionContext.ts).
-      await db.chatHistories.create({
-        ...messageData,
-        sessionId: newSession.id,
-        // Not cosmetic: the store REQUIRES promptMeta.session.{id,userId} on create(), and quests
-        // carrying promptMeta with no session block exist on disk - see rebindPromptMetaSession.
-        promptMeta: rebindPromptMetaSession(promptMeta, { sessionId: newSession.id, userId }),
-      });
-    })
-  );
+  // One at a time: MongoDB does not support parallel operations in a transaction.
+  for (const { id, promptMeta, correctsQuestId, ...messageData } of messagesToFork) {
+    // `correctsQuestId` names a quest in the SOURCE session, so it is dropped rather than copied:
+    // a copied chain link would dereference across the session boundary, and the access that
+    // authorized this copy is not rechecked when the pointer is later read. Remap it through an
+    // old-id to new-id table if preserving copied correction chains is ever wanted. Paired with
+    // the session re-check in resolveCorrectionContext (llm/buildCorrectionContext.ts).
+    await db.chatHistories.create({
+      ...messageData,
+      sessionId: newSession.id,
+      // Not cosmetic: the store REQUIRES promptMeta.session.{id,userId} on create(), and quests
+      // carrying promptMeta with no session block exist on disk - see rebindPromptMetaSession.
+      promptMeta: rebindPromptMetaSession(promptMeta, { sessionId: newSession.id, userId }),
+    });
+  }
   return newSession;
 };

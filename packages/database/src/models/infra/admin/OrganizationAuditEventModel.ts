@@ -26,6 +26,21 @@ export const ORGANIZATION_AUDIT_ACTIONS = [
   'library.pinned',
   'library.unpinned',
   'library.removed',
+  'official_post.published',
+  'official_post.updated',
+  'official_post.unpublished',
+  'org_artifact.shared',
+  'org_artifact.updated',
+  'org_artifact.update_undone',
+  'org_artifact.access_changed',
+  'org_artifact.versions_deleted',
+  'org_artifact.deleted',
+  'org_artifact.restored',
+  'live_document.created',
+  'live_document.renamed',
+  'live_document.access_changed',
+  'live_document.deleted',
+  'live_document.restored',
 ] as const;
 
 export type OrganizationAuditAction = (typeof ORGANIZATION_AUDIT_ACTIONS)[number];

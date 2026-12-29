@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   getSettingsValue: vi.fn(),
   getSettingsMap: vi.fn(),
   fabFileFind: vi.fn(),
+  runRepairSweep: vi.fn(),
   sendToQueue: vi.fn(),
   // Hoisted rather than left inside the observability mock's closure: an SST cron's return value is
   // discarded by EventBridge, so this log line is the only actionable output the rescue sweep's
@@ -95,6 +96,9 @@ vi.mock('@bike4mind/server-utils/utils/sqs', () => ({ sendToQueue: (...a: unknow
 vi.mock('@workers/s3/chunkRescueSweep', () => ({
   runChunkRescueSweep: (...a: unknown[]) => h.runSweep(...(a as [])),
 }));
+vi.mock('@workers/s3/vectorRepairSweep', () => ({
+  runVectorRepairSweep: (...a: unknown[]) => h.runRepairSweep(...(a as [])),
+}));
 vi.mock('@workers/s3/moderationRescueSweep', () => ({
   runModerationRescueSweep: (...a: unknown[]) => h.runModerationSweep(...(a as [])),
 }));
@@ -133,6 +137,7 @@ describe('dataLakeBatchReconcile cron handler', () => {
     h.recordGauge.mockResolvedValue(undefined);
     h.recordRescue.mockResolvedValue(undefined);
     h.findStuckTaxonomy.mockResolvedValue([]);
+    h.runRepairSweep.mockResolvedValue(0);
     h.reconcileTaxonomy.mockResolvedValue([]);
     h.enqueueTaxonomyAnalysisIfWanted.mockResolvedValue(undefined);
     // Rescue sweep defaults: auto-chunk off, no candidates, sends succeed. The send stub is reset
@@ -148,6 +153,17 @@ describe('dataLakeBatchReconcile cron handler', () => {
     h.fabFileFind.mockReturnValue({
       select: () => ({ limit: () => ({ lean: async () => [] }) }),
     });
+  });
+
+  it('runs the missing-vector repair pass with the daily cap and reports what it sent', async () => {
+    h.findStuck.mockResolvedValue([]);
+    h.reconcile.mockResolvedValue([]);
+    h.runRepairSweep.mockResolvedValue(4);
+
+    const res = await handler();
+
+    expect(h.runRepairSweep).toHaveBeenCalledWith(expect.objectContaining({ limit: 500 }));
+    expect(JSON.parse(res.body).repairedVectorFiles).toBe(4);
   });
 
   it('scans with a cutoff ~ now-timeout and a bounded limit, reconciles, and heartbeats', async () => {
@@ -195,6 +211,7 @@ describe('dataLakeBatchReconcile cron handler', () => {
       rescueFailures: 0,
       rescueOutcome: 'swept',
       rescannedModerationFiles: 0,
+      repairedVectorFiles: 0,
     });
   });
 
@@ -213,6 +230,7 @@ describe('dataLakeBatchReconcile cron handler', () => {
       rescueFailures: 0,
       rescueOutcome: 'swept',
       rescannedModerationFiles: 0,
+      repairedVectorFiles: 0,
     });
   });
 
@@ -368,7 +386,11 @@ describe('dataLakeBatchReconcile cron handler', () => {
 
       const res = await handler();
 
-      expect(h.sendToQueue).toHaveBeenCalledWith('http://sqs/fabFileChunkQueue', { fabFileId: 'ff9', userId: 'u9' });
+      expect(h.sendToQueue).toHaveBeenCalledWith('http://sqs/fabFileChunkQueue', {
+        fabFileId: 'ff9',
+        userId: 'u9',
+        repair: true,
+      });
       expect(JSON.parse(res.body).rescuedVectorizeFiles).toBe(1);
 
       // Both cutoffs, same as the un-chunked sweep: a one-arg call drops the stale-claim arm, and a
@@ -396,6 +418,7 @@ describe('dataLakeBatchReconcile cron handler', () => {
       expect(h.sendToQueue).toHaveBeenLastCalledWith('http://sqs/fabFileChunkQueue', {
         fabFileId: 'ff3',
         userId: 'u3',
+        repair: true,
       });
       expect(JSON.parse(res.body).rescuedVectorizeFiles).toBe(2);
     });
@@ -449,6 +472,7 @@ describe('dataLakeBatchReconcile cron handler', () => {
       expect(h.sendToQueue).toHaveBeenCalledWith('http://sqs/fabFileChunkQueue', {
         fabFileId: 'ff9',
         userId: 'u9',
+        repair: true,
       });
       expect(h.sendToQueue.mock.calls[0][1]).not.toHaveProperty('origin');
     });

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { JSDOM } from 'jsdom';
 import { ANNOTATION_ANCHOR_TEXT_MAX } from '@bike4mind/common';
+import { ANY_URL_CONNECTION_ALLOWLIST } from '@server/artifacts/connectionAllowlist';
 import { VIEWER_SANDBOX } from '@bike4mind/server-utils/services/publish/viewerSecurity';
 
 const {
@@ -120,6 +121,16 @@ vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   },
 }));
 
+const officialPage = vi.hoisted(() => ({ byline: null as OfficialByline | null, load: vi.fn() }));
+vi.mock('@server/services/publish/officialByline', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/officialByline')>()),
+  loadOfficialByline: (artifact: unknown) => {
+    officialPage.load(artifact);
+    return Promise.resolve(officialPage.byline);
+  },
+}));
+
+import type { OfficialByline } from '@server/services/publish/officialByline';
 import handler from '../[...path]';
 
 // SERVER_DOMAIN is set in the test env, so Approach B is ON: an app-host bundle
@@ -213,6 +224,7 @@ beforeEach(() => {
   mockQualifies.mockReset().mockResolvedValue(true);
   mockUserExists.mockReset().mockResolvedValue(null);
   mockUserFind.mockReset();
+  officialPage.byline = null;
 });
 
 describe('GET /api/publish/serve - owner check', () => {
@@ -298,6 +310,7 @@ describe('GET /api/publish/serve - sandboxed bundle', () => {
     expect(data).toContain(`sandbox="${VIEWER_SANDBOX} allow-same-origin"`);
     expect(data).not.toContain('allow-forms');
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     expect(csp).toContain("frame-src 'self' https://pub1.usercontent.app.bike4mind.com"); // can embed it
     // Wrapper has no inline scripts / bundle libs in Approach B -> tightened script-src.
     expect(csp).not.toContain("script-src 'unsafe-inline'");
@@ -322,6 +335,7 @@ describe('GET /api/publish/serve - sandboxed bundle', () => {
     expect(data).toContain('console.log(42)'); // bundle inlined into the srcdoc
     expect(data).not.toContain('usercontent.app.bike4mind.com'); // no cross-origin embed attempted
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     expect(csp).toContain("script-src 'unsafe-inline'"); // srcdoc inherits -> must permit bundle inline JS
     expect(data).toContain("b4m:'hash'"); // srcdoc mode carries the wrapper hash bridge
     expect(data).toContain("b4m:'fragment'"); // and the srcdoc carries the fragment-nav helper
@@ -362,6 +376,7 @@ describe('GET /api/publish/serve - sandboxed bundle', () => {
     // Fragment-nav helper knows BOTH the /uc alias it is served at and the canonical /p path.
     expect(data).toContain('"paths":["/uc/u/scope123/my-slug","/p/u/scope123/my-slug"]');
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     expect(csp).toContain("script-src 'unsafe-inline'"); // inline allowed - isolation is the origin, not stripping
     // frame-ancestors is the EXACT app wrapper host, no wildcard. Since usercontent
     // origins are nested under `.app.<domain>`, a `*.app.<domain>` source would suffix-match
@@ -524,6 +539,7 @@ describe('GET /api/publish/serve - gated-bundle loader shell', () => {
     expect(data).toContain("'raw=1'");
     // CSP permits the shell's inline bootstrap + the same-origin refresh/?raw=1 fetches.
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     expect(csp).toContain("script-src 'unsafe-inline'");
     expect(csp).toContain('connect-src https://app.bike4mind.com');
     expect(data).toContain("b4m:'hash'"); // hash bridge feeds deep links into the injected srcdoc
@@ -847,6 +863,7 @@ describe('GET /api/publish/serve - reply embedded HTML artifact (#708)', () => {
     expect(data).toContain('window.ok=1'); // author script preserved (runs in the sandbox)
     expect(data).toContain('Bill');
     const csp = res.getHeader('Content-Security-Policy') as string;
+    expect(res.getHeader('Connection-Allowlist')).toBe(ANY_URL_CONNECTION_ALLOWLIST);
     // Opaque origin even on direct nav; author inline JS allowed only inside the sandbox.
     expect(csp).toContain(`sandbox ${VIEWER_SANDBOX}`);
     expect(csp).toContain("script-src 'unsafe-inline'");
@@ -4953,4 +4970,95 @@ it('signs the committed revision for an explicitly downloaded index', async () =
   } finally {
     signing.enabled = false;
   }
+});
+
+describe('GET /api/publish/serve - official byline', () => {
+  const ACME: OfficialByline = { organizationName: 'Acme <Labs>', authorName: 'Ada & Co' };
+  const PAGE = '<html><head></head><body><p>Hi</p></body></html>';
+  const serveBundle = async (opts: RunOpts = {}, over: Record<string, unknown> = {}) => {
+    mockArtifactFindOne.mockReturnValue(bundle(over));
+    mockDownload.mockResolvedValue(Buffer.from(PAGE));
+    const { res, promise } = run(['u', 'scope123', 'my-slug'], opts);
+    await promise;
+    expect(res._getStatusCode()).toBe(200);
+    return { html: res._getData() as string, csp: res.getHeader('Content-Security-Policy') as string };
+  };
+
+  it('puts the bar above the frame, outside it, in place of the bottom bar', async () => {
+    officialPage.byline = ACME;
+    const { html } = await serveBundle();
+    const bar = html.indexOf('<header class="b4m-obar">');
+    expect(bar).toBeGreaterThan(-1);
+    expect(bar).toBeLessThan(html.indexOf('<iframe'));
+    expect(html).toContain('Acme &lt;Labs&gt;');
+    expect(html).toContain('by Ada &amp; Co');
+    expect(html).toContain('aria-label="Verified organization"');
+    expect(html).toContain('height:calc(100vh - 56px)');
+    expect(html).not.toContain('<div class="b4m-bar">');
+    // What the bottom bar carried stays reachable.
+    expect(html).toContain('class="b4m-report"');
+    expect(html).toContain('class="b4m-print"');
+    expect(html).toContain('class="b4m-bar-theme"');
+  });
+
+  it('leaves the author out when there is none to show', async () => {
+    officialPage.byline = { organizationName: 'Acme' };
+    const { html } = await serveBundle();
+    expect(html).toContain('data-testid="official-byline"');
+    expect(html).not.toContain('<span class="b4m-by-author">');
+  });
+
+  it('links the name and "More posts" to the feed, when the organization has one', async () => {
+    officialPage.byline = { ...ACME, feedPath: '/o/acme' };
+    const { html } = await serveBundle();
+    expect(html).toContain('<a class="b4m-by-name" href="/o/acme" target="_top">');
+    expect(html).toContain('<a class="b4m-obar-more" href="/o/acme" target="_top">More posts</a>');
+    officialPage.byline = ACME;
+    expect((await serveBundle()).html).not.toContain('More posts');
+  });
+
+  it('allows the logo origin, and only when there is a logo', async () => {
+    officialPage.byline = { ...ACME, logoUrl: 'https://files.example.com/app/organizations/1/a.png' };
+    const withLogo = await serveBundle();
+    expect(withLogo.html).toContain('src="https://files.example.com/app/organizations/1/a.png"');
+    expect(withLogo.csp).toMatch(/img-src [^;]*https:\/\/files\.example\.com(;| )/);
+    officialPage.byline = ACME;
+    expect((await serveBundle()).csp).not.toContain('files.example.com');
+  });
+
+  it('adds no bar to an embed, and none to a personal page', async () => {
+    expect((await serveBundle()).html).not.toContain('b4m-obar');
+    officialPage.byline = ACME;
+    expect((await serveBundle({ embed: true })).html).not.toContain('b4m-obar');
+  });
+
+  it('loads the byline only for a page that shows it', async () => {
+    officialPage.byline = ACME;
+    const manifest = [
+      { path: 'index.html', mimeType: 'text/html' },
+      { path: 'style.css', mimeType: 'text/css' },
+    ];
+    officialPage.load.mockClear();
+    mockArtifactFindOne.mockReturnValue(bundle({ manifest }));
+    mockDownload.mockResolvedValue(Buffer.from('p{}'));
+    const asset = run(['u', 'scope123', 'my-slug', 'style.css']);
+    await asset.promise;
+    expect(asset.res._getStatusCode()).toBe(200);
+    await serveBundle({ raw: true });
+    await serveBundle({ embed: true });
+    expect(officialPage.load).not.toHaveBeenCalled();
+    await serveBundle();
+    expect(officialPage.load).toHaveBeenCalledOnce();
+  });
+
+  it('replaces the "Shared by" line on a reply page', async () => {
+    officialPage.byline = ACME;
+    mockUserFindById.mockResolvedValue({ name: 'Ada' });
+    mockArtifactFindOne.mockReturnValue(bundle({ source: { kind: 'reply' }, renderedBody: 'Hello' }));
+    const { res, promise } = run(['r', 'pub1']);
+    await promise;
+    const html = res._getData() as string;
+    expect(html).toContain('data-testid="official-byline"');
+    expect(html).not.toContain('Shared by');
+  });
 });

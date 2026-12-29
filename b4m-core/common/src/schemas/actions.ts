@@ -1,3 +1,4 @@
+import { LiveTurnProgressSchema } from './liveTurnProgress';
 import { z } from 'zod';
 import {
   actorKindSchema,
@@ -377,6 +378,10 @@ export const StreamedChatCompletionAction = z.object({
   action: z.literal('streamed_chat_completion'),
   clientId: z.string().optional(),
   statusMessage: z.string().nullable().optional(),
+  /** Sent on running frames only. */
+  turnProgress: LiveTurnProgressSchema.optional(),
+  /** The quest's content did not fit in one frame: `quest` carries its state only, and the saved message has the rest. */
+  contentOmitted: z.boolean().optional(),
   quest: z
     .object({
       id: z.string(),

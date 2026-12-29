@@ -296,13 +296,13 @@ describe('dockPhoneCard', () => {
 
 describe('CoachMark', () => {
   const boxes = new Map<string, Rect>();
-  const realRect = HTMLElement.prototype.getBoundingClientRect;
   const realWidth = window.innerWidth;
   const realHeight = window.innerHeight;
 
   afterEach(() => {
     boxes.clear();
-    HTMLElement.prototype.getBoundingClientRect = realRect;
+    // Deleted, not reassigned: the real one lives on Element.prototype, and a copy left here would hide later files' stubs of it.
+    Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect');
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: realWidth });
     Object.defineProperty(window, 'innerHeight', { configurable: true, value: realHeight });
   });
