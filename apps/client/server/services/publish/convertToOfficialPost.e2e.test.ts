@@ -525,7 +525,12 @@ describe('the former address', () => {
   it('names the post, and stays reserved after the post is unpublished', async () => {
     const publicId = await personalPage();
     await convert(publicId, { slug: 'launch' });
-    expect(await findPostByFormerAddress(PERSONAL)).toMatchObject({ publicId, slug: 'launch', deletedAt: null });
+    expect(await findPostByFormerAddress(PERSONAL)).toMatchObject({
+      publicId,
+      slug: 'launch',
+      publishedAs: 'organization',
+      deletedAt: null,
+    });
 
     await deletePublishedPage({ user: actor(AUTHOR), publicId, logger });
     expect((await findPostByFormerAddress(PERSONAL))?.deletedAt).toBeInstanceOf(Date);
