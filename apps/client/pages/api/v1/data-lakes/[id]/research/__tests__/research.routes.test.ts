@@ -66,6 +66,8 @@ const h = vi.hoisted(() => ({
   recordRead: vi.fn(),
   touch: vi.fn(),
   moveSite: vi.fn(),
+  assertModel: vi.fn(),
+  admission: vi.fn(),
 }));
 
 const LAKE_ID = '65a000000000000000000001';
@@ -126,6 +128,20 @@ vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConf
 vi.mock('@bike4mind/server-utils/dataLakes/queueResearchRun', () => ({ queueResearchRun: h.enqueue }));
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({ admitRequestCompletion: h.admit }));
 vi.mock('@bike4mind/services/billing/keyMonthlySpendCap', () => ({ assertKeyMonthlySpendWithinCap: h.assertCap }));
+vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/llm-adapters')>()),
+  getAvailableModels: async () => [{ id: 'claude-haiku-4-5-20251001', type: 'text' }],
+}));
+vi.mock('@bike4mind/auth/apiKeyService', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/auth/apiKeyService')>()),
+  getEffectiveLLMApiKeys: async () => ({}),
+}));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/server-utils/billing/modelAdmission', () => ({
+  createModelAdmission: async (...args: unknown[]) => (h.admission(...args), { assert: h.assertModel }),
+}));
+vi.mock('@bike4mind/server-utils/billing/reserveRequestCredits', () => ({ resolveRequestBillingOrgId: () => null }));
 vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({ keySpendMeterDb: {} }));
 vi.mock('@bike4mind/server-utils/dataLakes/proposalAdmissionDeps', () => ({ admitProposedSource: vi.fn() }));
 vi.mock('@bike4mind/server-utils/dataLakes/serializeLakeClaim', () => ({
@@ -342,6 +358,9 @@ beforeEach(() => {
   h.admit.mockResolvedValue({ release: async () => {} });
   h.assertCap.mockResolvedValue(undefined);
   h.enqueue.mockResolvedValue(undefined);
+  h.assertModel.mockImplementation(async (model: string) => {
+    if (model === 'claude-fable-5-2') throw new ForbiddenError('Model not available through the API');
+  });
   h.listConfigs.mockResolvedValue([]);
   h.listRuns.mockResolvedValue([]);
   h.listProposals.mockResolvedValue([]);
@@ -720,6 +739,64 @@ describe('an MCP key and auto-admit', () => {
     );
     expect((await move('trusted')).status).toBe(200);
     expect((await patch({ auto_admit_trusted: true }, { apiKey: true })).status).toBe(200);
+  });
+});
+
+describe('the judge model an API key picks', () => {
+  const BLOCKED = 'claude-fable-5-2';
+  const patch = { method: 'PATCH', query: { config_id: CFG } };
+
+  beforeEach(() => {
+    h.createConfig.mockImplementation(async () => configDoc(CFG));
+    h.updateConfig.mockImplementation(async () => configDoc(CFG));
+    h.startRun.mockImplementation(async () => runDoc(RUN));
+  });
+
+  it('refuses to save a config on a model the key may not use', async () => {
+    const body = { name: 'n', query: 'q', model: BLOCKED };
+    expect((await call(configsIndex, { method: 'POST', body, apiKey: true })).status).toBe(403);
+    expect((await call(configOne, { ...patch, body: { model: BLOCKED }, apiKey: true })).status).toBe(403);
+    expect(h.createConfig).not.toHaveBeenCalled();
+    expect(h.updateConfig).not.toHaveBeenCalled();
+    expect(h.admission.mock.calls[0][3]).toMatchObject({ feature: 'chat', viaApiKey: true });
+  });
+
+  it('refuses to start a run on a config saved with that model', async () => {
+    h.store.configs.push(configDoc(CFG, { model: BLOCKED }));
+    const res = await call(runsIndex, { method: 'POST', body: { config_id: CFG }, apiKey: true });
+    expect(res.status).toBe(403);
+    expect(h.startRun).not.toHaveBeenCalled();
+    expect(h.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('allows an admitted model, and no model at all', async () => {
+    const save = (model?: string) =>
+      call(configsIndex, { method: 'POST', body: { name: 'n', query: 'q', model }, apiKey: true });
+    expect((await save('claude-haiku-4-5-20251001')).status).toBe(201);
+    expect(h.assertModel).toHaveBeenCalledExactlyOnceWith('claude-haiku-4-5-20251001');
+    expect((await save()).status).toBe(201);
+    expect(h.assertModel).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks the model against the catalog on create, edit and run', async () => {
+    const model = 'claude-haiku-4-5-20251001';
+    h.store.configs.push(configDoc(CFG, { model }));
+    const created = await call(configsIndex, { method: 'POST', body: { name: 'n', query: 'q', model }, apiKey: true });
+    const edited = await call(configOne, { ...patch, body: { model }, apiKey: true });
+    const started = await call(runsIndex, { method: 'POST', body: { config_id: CFG }, apiKey: true });
+    expect([created.status, edited.status, started.status]).toEqual([201, 200, 202]);
+    expect(h.admission).toHaveBeenCalledTimes(3);
+    for (const [, catalog] of h.admission.mock.calls) {
+      expect(catalog).toEqual([expect.objectContaining({ id: model, type: 'text' })]);
+    }
+  });
+
+  it('leaves a signed-in caller alone', async () => {
+    h.store.configs.push(configDoc(CFG, { model: BLOCKED }));
+    const body = { name: 'n', query: 'q', model: BLOCKED };
+    expect((await call(configsIndex, { method: 'POST', body })).status).toBe(201);
+    expect((await call(runsIndex, { method: 'POST', body: { config_id: CFG } })).status).toBe(202);
+    expect(h.assertModel).not.toHaveBeenCalled();
   });
 });
 

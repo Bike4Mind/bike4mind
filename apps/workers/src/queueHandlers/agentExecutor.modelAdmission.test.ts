@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ServerAgentDefinition } from '@bike4mind/services/llm';
-import { admitAgentDefinitions } from './agentExecutor.modelAdmission';
+import { createModelAdmission } from '@bike4mind/services/llm/modelAdmission';
+import { admitAgentDefinitions, modelRefusalFailure } from './agentExecutor.modelAdmission';
 
 const def = (model: string, fallbackModels?: string[]) =>
   ({ name: model, model, fallbackModels }) as ServerAgentDefinition;
@@ -48,10 +49,62 @@ describe('admitAgentDefinitions', () => {
     expect(admits.mock.calls.map(([model]) => model)).toEqual(['claude-sonnet-4-6', 'gpt-5.5', 'claude-sonnet-4-6']);
   });
 
+  it('moves a run started with an API key off a model blocked for free API use', async () => {
+    const admissionFor = (viaApiKey: boolean) =>
+      createModelAdmission({
+        user: {},
+        configs: [],
+        freeTierAllowedModels: Object.assign(new Set(['claude-sonnet-4-6', 'gpt-5.5']), {
+          apiBlockedModels: ['claude-sonnet-*'],
+        }),
+        call: { feature: 'chat', viaApiKey },
+        getEntitlements: async () => ['base'],
+      });
+    // A retired id that resolves to the blocked model, so the check has to be on the final id.
+    const agent = def('claude-3-5-sonnet-20241022', ['gpt-5.5']);
+
+    expect((await admitAgentDefinitions([agent], admissionFor(false)))[0].model).toBe('claude-sonnet-4-6');
+    expect((await admitAgentDefinitions([agent], admissionFor(true)))[0].model).toBe('gpt-5.5');
+  });
+
   it('canonicalizes an allowed retired fallback after dropping the gated preferred model', async () => {
     const [agent] = await admitAgentDefinitions([def('gated-model', ['claude-3-5-sonnet-20241022'])], admission);
 
     expect(agent.model).toBe('claude-sonnet-4-6');
     expect(agent.fallbackModels).toEqual([]);
+  });
+});
+
+describe('modelRefusalFailure', () => {
+  const refusalFor = (viaApiKey: boolean) =>
+    createModelAdmission({
+      user: {},
+      configs: [],
+      freeTierAllowedModels: Object.assign(new Set(viaApiKey ? ['claude-fable-5-2'] : []), {
+        apiBlockedModels: ['claude-fable-*'],
+      }),
+      call: { feature: 'chat', viaApiKey },
+      getEntitlements: async () => ['base'],
+    })
+      .assert('claude-fable-5-2')
+      .then(
+        () => Promise.reject(new Error('expected a refusal')),
+        (error: Error) => error
+      );
+
+  it('lets the API show why a run on a blocked model was refused', async () => {
+    const failure = modelRefusalFailure(await refusalFor(true));
+    expect(failure.message).toContain('is not available to free accounts through the API');
+    expect(failure.callerSafe).toBe(true);
+  });
+
+  it('lets the API show a free-tier model refusal', async () => {
+    expect(modelRefusalFailure(await refusalFor(false))).toMatchObject({ callerSafe: true });
+  });
+
+  it('keeps any other error sanitized', () => {
+    expect(modelRefusalFailure(new Error('connect failed at 10.0.0.1'))).toEqual({
+      message: 'connect failed at 10.0.0.1',
+    });
   });
 });

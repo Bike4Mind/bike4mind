@@ -16,6 +16,7 @@ import { NotFoundError } from '@bike4mind/utils';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { assertLakeResearchManage } from '@server/dataLakes/assertLakeResearchManage';
+import { assertJudgeModelAllowed } from '@server/dataLakes/research/assertJudgeModelAllowed';
 import { ResearchLeversInput, ResearchScheduleInput } from '@server/dataLakes/researchConfigInput';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
@@ -116,6 +117,7 @@ export async function createLakeResearchConfig(
     const { lake, actor, grants } = await assertLakeResearchManage(req, lakeId, ctx);
     const input = parseInput();
     await refuseMcpKeyAutoAdmitWidening(req, lake.id, null, input);
+    await assertJudgeModelAllowed(req, lake, input.model);
 
     const created = await dataLakeResearchService.createResearchConfig(lake, actor, grants, input, {
       db,
@@ -138,6 +140,7 @@ export async function updateLakeResearchConfig(
     const { lake, actor, grants } = await assertLakeResearchManage(req, lakeId, ctx);
     const input = parseInput();
     await refuseMcpKeyAutoAdmitWidening(req, lake.id, configId, input);
+    await assertJudgeModelAllowed(req, lake, input.model);
 
     // Only a pause-only body skips the lever validation, so a config saved before a limit
     // tightened can still be stopped. A mixed body is a full edit.

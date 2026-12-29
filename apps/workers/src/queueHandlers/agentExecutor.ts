@@ -308,7 +308,7 @@ import { markFailedWithRetry } from './agentExecutor.failureCleanup';
 import { runIterationWithDeadlineGuard } from './agentExecutor.iterationDeadline';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { createModelAdmission } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
-import { admitAgentDefinitions } from './agentExecutor.modelAdmission';
+import { admitAgentDefinitions, modelRefusalFailure } from './agentExecutor.modelAdmission';
 import {
   executedModelFields,
   recordShadowTokenUsage,
@@ -1527,7 +1527,7 @@ async function runExecution(
         model: resolvedModelId,
         reason: refusal.message,
       });
-      await failExecution(logger, executionId, { message: refusal.message }, context);
+      await failExecution(logger, executionId, modelRefusalFailure(refusal), context);
       await sendWs('failed', { executionId, reason: 'model_not_admitted' });
       return;
     }

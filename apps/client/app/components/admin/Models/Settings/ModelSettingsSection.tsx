@@ -18,6 +18,7 @@ import {
   SettingsSection,
   useMissingAdminPermission,
 } from '../../shared';
+import { FreeTierApiBlockedModelsExtras } from './FreeTierApiBlockedModelsExtras';
 import { ModelSettingChoiceField } from './ModelSettingChoiceField';
 import { CheapLaneFreeTierNote } from './CheapLaneFreeTierNote';
 import {
@@ -86,12 +87,32 @@ function ModelSettingsFields() {
     );
   }
 
+  const isParentOn = (key: SettingKey) => {
+    const parent = (settingsMap[key] as { dependsOn?: SettingKey }).dependsOn;
+    if (!parent) return true;
+    const stored = storedByKey.get(parent);
+    return stored !== undefined ? String(stored) === 'true' : settingsMap[parent].defaultValue === true;
+  };
+
   // The remount key resets a field's draft when its stored value changes, as on the other settings pages.
   const renderField = (key: SettingKey, index: number) => {
     const setting = settingsMap[key];
     const stored = storedByKey.get(key);
     const fieldKey = `${key}-${JSON.stringify(stored ?? null)}`;
     if (isChoiceKey(key)) return <ModelSettingChoiceField key={fieldKey} settingKey={key} stored={stored} />;
+    if (key === 'freeTierApiBlockedModels') {
+      const gateOff = !isParentOn(key);
+      return (
+        <AdminStringListSettingField
+          key={fieldKey}
+          index={index}
+          setting={setting}
+          storedValue={stored ?? setting.defaultValue}
+          disabled={gateOff}
+          renderBelowInput={draft => <FreeTierApiBlockedModelsExtras draft={draft} gateOff={gateOff} />}
+        />
+      );
+    }
     if (setting.type === 'object') {
       return (
         <AdminStringListSettingField
@@ -113,13 +134,9 @@ function ModelSettingsFields() {
     );
   };
 
-  // Same rule as the general Settings page: a dependent setting shows only while its parent is on.
-  const isVisible = (key: SettingKey) => {
-    const parent = (settingsMap[key] as { dependsOn?: SettingKey }).dependsOn;
-    if (!parent) return true;
-    const stored = storedByKey.get(parent);
-    return stored !== undefined ? String(stored) === 'true' : settingsMap[parent].defaultValue === true;
-  };
+  // Same rule as the general Settings page: a dependent setting shows only while its parent is on. The API
+  // block list stays visible but disabled, with a note naming the gate.
+  const isVisible = (key: SettingKey) => key === 'freeTierApiBlockedModels' || isParentOn(key);
 
   const renderCard = (group: keyof typeof MODEL_SETTINGS_GROUP_KEYS, keys: readonly SettingKey[]) => (
     <SettingsSection sx={{ mb: 0 }} data-testid={`models-settings-${group}-fields`}>

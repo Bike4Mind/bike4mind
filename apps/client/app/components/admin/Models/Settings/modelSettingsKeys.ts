@@ -14,7 +14,7 @@ export const MODEL_SETTINGS_GROUP_KEYS = {
     'modelDiscoveryProbeNewModels',
   ],
   defaults: ['DefaultAPIModel', 'recommendedModelIds'],
-  freeTier: ['freeTierModelGateEnabled', 'freeTierModelGateScope', 'freeTierAllowedModels'],
+  freeTier: ['freeTierModelGateEnabled', 'freeTierModelGateScope', 'freeTierAllowedModels', 'freeTierApiBlockedModels'],
   generation: ['videoGeneration', 'musicGeneration'],
 } as const satisfies Record<string, readonly SettingKey[]>;
 
@@ -86,7 +86,7 @@ export const leavesModelSettings: typeof leavesAdminSettingsPage = (current, nex
 /** The admin Settings categories that lost a key to this section, with the pointer copy for each. */
 export const MODEL_SETTINGS_CATEGORY_POINTERS: Record<string, string> = {
   AI: 'Model discovery, default, recommended, operations, and video and music models are edited in',
-  SecOps: 'The free-tier model gate, its scope and its allowed models are edited in',
+  SecOps: 'The free-tier model gate, its scope and its allowed and blocked models are edited in',
 };
 export const MODEL_SETTINGS_FALLBACK_POINTER = 'Some model settings are edited in';
 

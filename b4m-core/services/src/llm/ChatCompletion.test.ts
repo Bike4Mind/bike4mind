@@ -1027,7 +1027,7 @@ describe('ChatCompletionProcess', () => {
         } as any); // any: minimal backend shape, as elsewhere in this file
         return { body, complete };
       };
-      const gateOn = async (featureRules?: FreeTierFeatureAccess) => {
+      const gateOn = async (featureRules?: FreeTierFeatureAccess, blockedModels?: string[]) => {
         const [requested] = (await mockedGetAvailableModels()) as unknown as Array<Record<string, unknown>>;
         mockedGetAvailableModels.mockResolvedValue([requested, gatedSuccessor] as never);
         vi.mocked(resolveDeprecatedModelId).mockImplementationOnce(() => ChatModels.GPT4_1);
@@ -1038,7 +1038,9 @@ describe('ChatCompletionProcess', () => {
               ? ['some-free-model']
               : key === 'freeTierFeatureAccess'
                 ? featureRules
-                : undefined) as typeof getSettingsValue);
+                : key === 'freeTierApiBlockedModels'
+                  ? blockedModels
+                  : undefined) as typeof getSettingsValue);
         onTestFinished(() => mockedGetSettingsValue.mockReset());
       };
 
@@ -1077,6 +1079,32 @@ describe('ChatCompletionProcess', () => {
           });
         }
       });
+
+      it.each([
+        ['session', undefined, true],
+        ['apiKey', 'key-1', false],
+      ] as const)(
+        'checks the API block list on the remapped model of a %s turn',
+        async (authOrigin, apiKeyId, admitted) => {
+          const { body, complete } = turn();
+          // The request names another id; only the model it is remapped to is on the block list.
+          await gateOn({ chat: { models: [ChatModels.GPT4_1] } }, [ChatModels.GPT4_1]);
+          expect(body.params.model).not.toBe(ChatModels.GPT4_1);
+          Object.assign(service, { getEntitlements: vi.fn().mockResolvedValue(['base']) });
+
+          const queued = QuestStartBodySchema.parse({ ...body, authOrigin, apiKeyId });
+          await service.process({ body: queued, logger: mockLogger }).catch(() => undefined);
+
+          if (admitted) expect(complete).toHaveBeenCalled();
+          else {
+            expect(complete).not.toHaveBeenCalled();
+            expect(mockDb.quests.update.mock.calls.at(-1)?.[0]).toMatchObject({
+              type: 'error',
+              reply: expect.stringContaining('is not available to free accounts through the API'),
+            });
+          }
+        }
+      );
 
       it('answers a failed entitlement read with a retryable error, not the upgrade prompt', async () => {
         const { body, complete } = turn();
