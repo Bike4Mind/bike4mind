@@ -1639,6 +1639,7 @@ export function PublishShareModal({
         {!isOfficial && (
           <Box sx={{ mb: 2 }}>
             <ExploreListingToggle
+              key={result?.publicId}
               publicId={result?.publicId}
               listed={isTeamPage ? teamOn : exploreOn}
               onListedChange={isTeamPage ? setTeamChoice : onExploreChange}
@@ -1771,6 +1772,9 @@ export function PublishShareModal({
                 onClick={() => {
                   setResult(null);
                   setReopened(false);
+                  // "Publish as new" picked before the reopen lookup landed: that lookup has since seeded
+                  // the earlier page's Explore listing and owner, which a new page must not inherit.
+                  if (mode === 'new') changeMode('new');
                   // "Publish as new" mints a different page; the seed effect re-reads the link on the next result.
                   setShareToken(null);
                   setShareExpiresAt(null);
