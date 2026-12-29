@@ -352,26 +352,42 @@ const FileBrowserContent = () => {
     // Optimistic update
     setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles);
 
-    if (currentSession) {
-      // setOpen(false) below unmounts the modal, which drops the callbacks passed to the call itself,
-      // so the toast has to hang off the returned promise.
-      updateSession
-        .mutateAsync(
-          { ...currentSession, knowledgeIds },
-          { onSuccess: () => setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles) }
-        )
-        .then(
-          () =>
+    if (currentSession && currentSession.id === currentSessionId) {
+      const { id: sessionId, name } = currentSession;
+      const sessionName = formatSessionTitle(name);
+      const reportFailedFiles = (files: IFabFileDocument[]) => {
+        const failedIds = new Set(files.map(file => file.id));
+        setWorkBenchFiles(sessionId, current => current.filter(file => !failedIds.has(file.id)));
+        toast.error(
+          t('file_browser.add_to_session_error', {
+            fileNames: files.map(file => file.fileName).join(', '),
+            sessionName,
+            interpolation: { escapeValue: false },
+          }),
+          toastOptions
+        );
+      };
+
+      // The modal unmounts before the save settles. The mutation promise outlives that observer.
+      void updateSession.mutateAsync({ id: sessionId, knowledgeIds }).then(
+        savedSession => {
+          const savedIds = new Set(savedSession.knowledgeIds?.map(id => id.toLowerCase()));
+          const addedFiles = applicableFiles.filter(file => savedIds.has(file.id.toLowerCase()));
+          const failedFiles = applicableFiles.filter(file => !savedIds.has(file.id.toLowerCase()));
+          if (addedFiles.length > 0) {
             toast.success(
               t('file_browser.add_to_session_success', {
-                fileNames,
-                sessionName: formatSessionTitle(currentSession.name),
+                fileNames: addedFiles.map(file => file.fileName).join(', '),
+                sessionName,
                 interpolation: { escapeValue: false },
               }),
               toastOptions
-            ),
-          () => {} // A failed save raises no toast here.
-        );
+            );
+          }
+          if (failedFiles.length > 0) reportFailedFiles(failedFiles);
+        },
+        () => reportFailedFiles(applicableFiles)
+      );
     }
     toast.success(
       t('file_browser.add_file_success', { fileNames, interpolation: { escapeValue: false } }),

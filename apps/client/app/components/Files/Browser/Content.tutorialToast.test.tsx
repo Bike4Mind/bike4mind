@@ -25,13 +25,15 @@ const testFile = {
   createdAt: '2026-01-01T00:00:00Z',
 } as unknown as IFabFileDocument;
 
-const sessionSave = vi.hoisted(() => vi.fn<(session: unknown) => Promise<unknown>>());
+const otherFile = { ...testFile, id: 'f2', fileName: 'File 2' };
+const sessionSave = vi.hoisted(() => vi.fn<(session: unknown) => Promise<{ id: string; knowledgeIds: string[] }>>());
 const setWorkBenchFiles = vi.hoisted(() => vi.fn());
 const bulkDeleteMutate = vi.fn();
 const confirmRun = vi.fn();
 const mockToast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 const mockWalk = vi.hoisted(() => ({ active: false }));
-const mockSession = vi.hoisted(() => ({ current: null as { id: string; name: string } | null }));
+const mockSession = vi.hoisted(() => ({ current: null as { id: string; name: string } | null, id: 's1' }));
+const workBenchBySession = new Map<string, IFabFileDocument[]>();
 vi.mock('sonner', () => ({ toast: mockToast }));
 
 // Real locale resources with i18next's default interpolation, which entity-escapes values.
@@ -51,7 +53,7 @@ vi.mock('../../tutorial/core/walkActive', () => ({ isCoreTutorialWalkActive: () 
 
 vi.mock('@client/app/hooks/data/fabFiles', () => ({
   usePaginatedSearchFabFiles: () => ({
-    data: { data: [testFile], total: 1 },
+    data: { data: [testFile, otherFile], total: 2 },
     isLoading: false,
     isPlaceholderData: false,
   }),
@@ -66,7 +68,7 @@ vi.mock('@client/app/hooks/data/tag', () => ({
 }));
 vi.mock('@client/app/hooks/data/sessions', async () => {
   const { useMutation } = await import('@tanstack/react-query');
-  return { useUpdateSession: () => useMutation({ mutationFn: sessionSave }) };
+  return { useUpdateSession: () => useMutation({ mutationFn: (session: unknown) => sessionSave(session) }) };
 });
 vi.mock('@client/app/hooks/data/useModelInfo', () => ({ useModelInfo: () => ({ data: [] }) }));
 vi.mock('@client/app/hooks/useConfirmation', () => ({ useConfirmation: () => confirmRun }));
@@ -75,8 +77,8 @@ vi.mock('@client/app/contexts/LLMContext', () => ({
   useLLM: (selector: (s: { model: string }) => unknown) => selector({ model: 'gpt' }),
 }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
-  useSessions: () => ({ currentSessionId: 's1', currentSession: mockSession.current }),
-  useWorkBenchFiles: () => [],
+  useSessions: () => ({ currentSessionId: mockSession.id, currentSession: mockSession.current }),
+  useWorkBenchFiles: (id: string) => workBenchBySession.get(id) ?? [],
   useWorkBenchStore: { getState: () => ({ setWorkBenchFiles }) },
 }));
 vi.mock('@client/app/contexts/WebsocketContext', () => ({
@@ -120,10 +122,10 @@ import { FileBrowserInstanceProvider, FileBrowserInstanceValue } from './instanc
 const appTheme = extendTheme({ ...getThemeConfig() });
 
 // `inline` is a browser rendered in place, whose setOpen does nothing; otherwise closing unmounts Content.
-function Host({ inline }: { inline: boolean }) {
+function Host({ inline, selectedFileIds }: { inline: boolean; selectedFileIds: string[] }) {
   const [open, setOpen] = useState(true);
   const value: FileBrowserInstanceValue = {
-    selectedIds: new Set(['f1']),
+    selectedIds: new Set(selectedFileIds),
     setSelectedIds: vi.fn(),
     open,
     setOpen: inline ? vi.fn() : setOpen,
@@ -132,44 +134,61 @@ function Host({ inline }: { inline: boolean }) {
     config: {},
   };
   return (
-    <FileBrowserInstanceProvider value={value}>{open ? <FileBrowserContent /> : null}</FileBrowserInstanceProvider>
+    <FileBrowserInstanceProvider value={value}>
+      {open && <FileBrowserContent />}
+      <button onClick={() => setOpen(false)}>Cancel</button>
+      <button onClick={() => setOpen(true)}>Reopen</button>
+    </FileBrowserInstanceProvider>
   );
 }
 
-let saved: () => void;
+let saved: (knowledgeIds?: string[]) => void;
 let saveFailed: (error: Error) => void;
 
-const addFile = ({ inline = false } = {}) => {
+const renderBrowser = ({ inline = false, selectedFileIds = ['f1'] } = {}) => {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <CssVarsProvider theme={appTheme}>
-        <Host inline={inline} />
+        <Host inline={inline} selectedFileIds={selectedFileIds} />
       </CssVarsProvider>
     </QueryClientProvider>
   );
-  fireEvent.click(screen.getByTestId('file-browser-add-files-btn'));
 };
 
-async function finishSessionUpdate() {
-  await waitFor(() => expect(sessionSave).toHaveBeenCalledOnce());
-  expect(sessionSave.mock.lastCall?.[0]).toEqual(expect.objectContaining({ id: 's1', knowledgeIds: ['f1'] }));
-  await act(async () => saved());
+const clickAdd = () => fireEvent.click(screen.getByTestId('file-browser-add-files-btn'));
+
+const addFile = (options?: Parameters<typeof renderBrowser>[0]) => {
+  renderBrowser(options);
+  clickAdd();
+};
+
+async function finishSessionUpdate(requestedIds = ['f1'], savedIds = requestedIds) {
+  await waitFor(() => expect(sessionSave).toHaveBeenCalledExactlyOnceWith({ id: 's1', knowledgeIds: requestedIds }));
+  await act(async () => saved(savedIds));
 }
 
 describe('FileBrowserContent add toast', () => {
   beforeEach(() => {
     mockToast.success.mockReset();
-    setWorkBenchFiles.mockClear();
+    mockToast.error.mockReset();
+    workBenchBySession.clear();
+    setWorkBenchFiles.mockReset();
+    setWorkBenchFiles.mockImplementation(
+      (id: string, files: IFabFileDocument[] | ((current: IFabFileDocument[]) => IFabFileDocument[])) => {
+        workBenchBySession.set(id, typeof files === 'function' ? files(workBenchBySession.get(id) ?? []) : files);
+      }
+    );
     sessionSave.mockReset();
     sessionSave.mockImplementation(
       () =>
         new Promise((resolve, reject) => {
-          saved = () => resolve({ id: 's1' });
+          saved = (knowledgeIds = ['f1']) => resolve({ id: 's1', knowledgeIds });
           saveFailed = reject;
         })
     );
     mockWalk.active = false;
     mockSession.current = null;
+    mockSession.id = 's1';
     testFile.fileName = 'File 1';
     language = 'en';
   });
@@ -227,28 +246,73 @@ describe('FileBrowserContent add toast', () => {
     addFile();
     expect(screen.queryByTestId('file-browser-add-files-btn')).not.toBeInTheDocument();
     expect(mockToast.success).toHaveBeenCalledExactlyOnceWith('Adding file: File 1', undefined);
+    mockSession.id = 's2';
+    mockSession.current = { id: 's2', name: 'Planning' };
 
     await finishSessionUpdate();
     expect(mockToast.success).toHaveBeenNthCalledWith(2, 'Adding file: File 1 to Research', undefined);
+    expect(workBenchBySession.get('s2')).toBeUndefined();
   });
 
-  it('re-applies the attached files when an inline browser is still on screen at save time', async () => {
+  it('keeps the attachment and skips a repeat add in the inline browser', async () => {
     mockSession.current = { id: 's1', name: 'Research' };
     addFile({ inline: true });
-    expect(setWorkBenchFiles).toHaveBeenCalledOnce();
 
     await finishSessionUpdate();
-    await waitFor(() => expect(setWorkBenchFiles).toHaveBeenCalledTimes(2));
-    expect(setWorkBenchFiles).toHaveBeenLastCalledWith('s1', [testFile]);
+    clickAdd();
+
+    expect(workBenchBySession.get('s1')).toEqual([testFile]);
+    expect(sessionSave).toHaveBeenCalledOnce();
+    expect(mockToast.success).toHaveBeenCalledTimes(2);
     expect(mockToast.success).toHaveBeenNthCalledWith(2, 'Adding file: File 1 to Research', undefined);
   });
 
-  it('raises no notebook toast when the save fails', async () => {
+  it('names only saved files and clears refused ones from the workbench', async () => {
+    mockSession.current = { id: 's1', name: 'Research' };
+    mockWalk.active = true;
+    addFile({ selectedFileIds: ['f1', 'f2'] });
+
+    await finishSessionUpdate(['f1', 'f2'], ['f1']);
+
+    expect(mockToast.success).toHaveBeenNthCalledWith(2, 'Adding file: File 1 to Research', { position: 'top-center' });
+    expect(mockToast.error).toHaveBeenCalledExactlyOnceWith('Could not add File 2 to Research', {
+      position: 'top-center',
+    });
+    expect(workBenchBySession.get('s1')).toEqual([testFile]);
+  });
+
+  it('reports a rejected save, leaves other notebooks alone, and allows retry', async () => {
     mockSession.current = { id: 's1', name: 'Research' };
     addFile();
     await waitFor(() => expect(sessionSave).toHaveBeenCalledOnce());
+    workBenchBySession.set('s2', [otherFile]);
+    mockSession.id = 's2';
+    mockSession.current = { id: 's2', name: 'Planning' };
 
     await act(async () => saveFailed(new Error('save failed')));
+
     expect(mockToast.success).toHaveBeenCalledExactlyOnceWith('Adding file: File 1', undefined);
+    expect(mockToast.error).toHaveBeenCalledExactlyOnceWith('Could not add File 1 to Research', undefined);
+    expect(workBenchBySession.get('s1')).toEqual([]);
+    expect(workBenchBySession.get('s2')).toEqual([otherFile]);
+
+    mockSession.id = 's1';
+    mockSession.current = { id: 's1', name: 'Research' };
+    sessionSave.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+    clickAdd();
+    await finishSessionUpdate();
+    expect(mockToast.success).toHaveBeenLastCalledWith('Adding file: File 1 to Research', undefined);
+  });
+
+  it('does not save or notify when the modal is cancelled before adding', () => {
+    mockSession.current = { id: 's1', name: 'Research' };
+    renderBrowser();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    expect(screen.queryByTestId('file-browser-add-files-btn')).not.toBeInTheDocument();
+    expect(sessionSave).not.toHaveBeenCalled();
+    expect(mockToast.success).not.toHaveBeenCalled();
+    expect(mockToast.error).not.toHaveBeenCalled();
   });
 });
