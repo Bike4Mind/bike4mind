@@ -1178,20 +1178,30 @@ export function resolvedMessage(params: {
 }
 
 /**
- * Returns null for INSUFFICIENT_DATA, and for an OK that does not follow an ALARM: a freshly
- * created alarm goes INSUFFICIENT_DATA to OK once it has data, which is not a recovery.
+ * Whether this stage acts on the state change at all, posted or not. False for INSUFFICIENT_DATA, and
+ * for an OK that does not follow an ALARM: a freshly created alarm goes INSUFFICIENT_DATA to OK once it
+ * has data, which is not a recovery.
+ */
+export function isRelayedStateChange(alarm: CloudWatchAlarmPayload, stage: string): boolean {
+  if (alarm.NewStateValue !== 'ALARM' && alarm.NewStateValue !== 'OK') return false;
+  if (alarm.NewStateValue === 'OK' && alarm.OldStateValue !== 'ALARM') return false;
+  // Other stages run the production ceilings against QA traffic, so only their pages are worth a post.
+  return isProductionStage(stage) || resolveEntry(alarm, stage).level === 'page';
+}
+
+/**
+ * Returns null for a state change this stage does not relay, and for a recovery below page level. A
+ * caller that keeps state for an alarm must gate on isRelayedStateChange, or that state stays open.
  */
 export function formatAlarmSlackMessage(
   alarm: CloudWatchAlarmPayload,
   stage: string,
   options: FormatOptions = {}
 ): SlackAlarmMessage | null {
-  if (alarm.NewStateValue !== 'ALARM' && alarm.NewStateValue !== 'OK') return null;
-  if (alarm.NewStateValue === 'OK' && alarm.OldStateValue !== 'ALARM') return null;
+  if (!isRelayedStateChange(alarm, stage)) return null;
 
   const { entry, title, level, category } = resolveEntry(alarm, stage);
-  // Other stages run the production ceilings against QA traffic, so only their pages are worth a post.
-  if (!isProductionStage(stage) && level !== 'page') return null;
+  if (alarm.NewStateValue === 'OK' && level !== 'page') return null;
   const when = parseStateChangeTime(alarm.StateChangeTime);
   const url = consoleUrl(alarm);
   const link = url ? `<${url}|Open in CloudWatch>` : undefined;

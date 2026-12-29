@@ -52,7 +52,10 @@ export const connectSpendDb = () => connectRelayDb(DB_TIMEOUT_MS);
 /** Posts an alarm with extra sections. The alarm can differ from the relayed one: see asHourlyPage. */
 export type PostSpendAlarm = (alarm: CloudWatchAlarmPayload, details: string[]) => Promise<void>;
 
-/** The alarm under the name of the hourly page alarm, so a repeat a warning found posts at page level. */
+/**
+ * The alarm under the name of the hourly page alarm, so a repeat page a warning found, and the recovery
+ * of a page a warning closes, post at page level.
+ */
 export const asHourlyPage = (alarm: CloudWatchAlarmPayload): CloudWatchAlarmPayload => ({
   ...alarm,
   AlarmName: alarm.AlarmName.replace(/young-account-spend-rate-warn$/, HOURLY_PAGE_SUFFIX),
@@ -74,7 +77,7 @@ export async function relaySpendAlarm(
 ): Promise<void> {
   if (alarm.NewStateValue !== 'ALARM') {
     if (await claimSpendResolved(change, connectSpendDb)) {
-      await deliverSpendPost(change.key, () => post(alarm, []));
+      await deliverSpendPost(change.key, () => post(asHourlyPage(alarm), []));
     }
     return;
   }

@@ -284,7 +284,8 @@ async function alertOnYoungAccountSpend(
   if (!shouldAlertYoungAccountSpend(summary, thresholds)) {
     if (await claimCreditResolved(change)) {
       const context = ['category abuse', 'credit ledger, accounts under 7 days old'];
-      const title = NEW_ACCOUNT_SPEND_TITLES.warn;
+      // Claimed only for an event that paged.
+      const title = NEW_ACCOUNT_SPEND_TITLES.page;
       await deliverSpendPost(change.key, () =>
         postAlarmToSlack(webhookUrl, resolvedMessage({ stage: Resource.App.stage, title, when: end, context }))
       );

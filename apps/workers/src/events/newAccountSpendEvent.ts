@@ -205,13 +205,28 @@ export function applyRepeat(
   return { kind: 'post', event: { ...event, pending: { ...event.pending, page: claim } }, grown: spenders };
 }
 
-/** Marks a signal clear. `post` is for the change that leaves no signal red after an alert. */
+/**
+ * Whether the event paged, or a page-level signal changed during it without a page of its own: past
+ * EVENT_MAX_MS a warning can open a new event while the alarm that paged in the last one is still red.
+ */
+const reachedPageLevel = (event: NewAccountSpendEvent): boolean =>
+  (event.page ?? event.pending.page) !== undefined ||
+  (Object.keys(event.signals) as NewAccountSpendSignal[]).some(signal => {
+    const mark = event.signals[signal];
+    return SIGNAL_LEVEL[signal] === 'page' && mark !== undefined && mark.at >= event.startedAt;
+  });
+
+/**
+ * Marks a signal clear. `post` is for the change that leaves no signal red after a page, whatever the
+ * level of the signal that clears last. An event that only warned closes without a post, and without a
+ * resolvedKey, so a page alarm from the event before it can still post its recovery.
+ */
 export function applyClear(stored: NewAccountSpendEvent, change: SpendSignalChange, now: Date): ClearDecision {
   if (isLive(stored.pending.resolved, now)) return { kind: 'wait', event: stored };
   const event = withMark(stored, change, 'clear');
   const anyRed = Object.values(event.signals).some(mark => mark?.state === 'red');
   const alerted = event.warn ?? event.page ?? event.pending.warn ?? event.pending.page;
-  if (anyRed || !alerted || event.resolvedKey) return { kind: 'none', event };
+  if (anyRed || !alerted || event.resolvedKey || !reachedPageLevel(event)) return { kind: 'none', event };
   return { kind: 'post', event: { ...event, pending: { ...event.pending, resolved: claimFor(change, now) } } };
 }
 
@@ -475,7 +490,7 @@ export async function deliverSpendPost(
   });
 }
 
-/** Whether a relayed OK posts the resolved line: once per alert, when the last signal clears. */
+/** Whether a relayed OK posts the resolved line: once per event that paged, when the last signal clears. */
 export async function claimSpendResolved(
   change: SpendSignalChange,
   connect?: () => Promise<unknown>

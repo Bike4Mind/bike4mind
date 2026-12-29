@@ -5,8 +5,9 @@
  * non-DLQ operational alarms such as feedbackDeliveryFailures - see infra/alarms.ts)
  * and posts a plain-English message to Slack when a subscribed alarm changes state.
  *
- * ALARM transitions get the full explanation; an OK that follows an ALARM is posted as a short
- * resolved line. INSUFFICIENT_DATA, and an OK that follows it, are skipped.
+ * ALARM transitions get the full explanation. An OK that follows an ALARM posts a short resolved line
+ * for page-level alarms only; for the others it still closes the state kept for the alarm.
+ * INSUFFICIENT_DATA, and an OK that follows it, are skipped.
  * Cost alarms go to SLACK_COST_ALARMS_WEBHOOK_URL when set; everything else, and cost alarms
  * without it, go to SLACK_ALARMS_WEBHOOK_URL when set, otherwise the error-reporting channel.
  * Production page-level alarms carry the mention token from the per-stage SSM parameter.
@@ -31,6 +32,7 @@ import {
   appUrlFromEnv,
   formatAlarmSlackMessage,
   isCloudWatchAlarm,
+  isRelayedStateChange,
   postAlarmToSlack,
   resolveAlarmWebhookUrl,
   type FormatOptions,
@@ -78,17 +80,18 @@ async function relayRefusedRequestBurst(
   recheck = false
 ): Promise<void> {
   const bare = formatAlarmSlackMessage(alarm, stage, options);
-  if (!bare) return;
   const webhookUrl = resolveAlarmWebhookUrl(Resource, alarmCategory(alarm, stage));
 
   if (alarm.NewStateValue !== 'ALARM') {
-    if (await wasAlarmQuiet(alarm.AlarmName)) {
+    // Read first: it also clears the flag, which must not outlive a recovery that posts nothing.
+    if ((await wasAlarmQuiet(alarm.AlarmName)) || !bare) {
       Logger.info('refused-request-warning-recovery-not-posted', { alarmName: alarm.AlarmName });
       return;
     }
     await postAlarmToSlack(webhookUrl, bare);
     return;
   }
+  if (!bare) return;
 
   const notice = await refusedRequestBurstNotice(alarm, { appUrl: options.appUrl, recheck });
   if (!notice.post) {
@@ -144,20 +147,20 @@ export const handler = async (
     }
     if (!isCloudWatchAlarm(payload)) continue;
 
-    // Formatted once without details to learn whether this stage posts the alarm at all, so a
-    // dropped alarm never pays for a log query.
     const stage = Resource.App.stage;
+    if (!isRelayedStateChange(payload, stage)) continue;
     if (alarmCatalogEntry(payload, stage)?.detail === 'refused-request-burst') {
       await relayRefusedRequestBurst(payload, stage, options);
       continue;
     }
-    const bare = formatAlarmSlackMessage(payload, stage, options);
-    if (!bare) continue;
     const spendChange = spendSignalChange(payload, stage);
     if (spendChange) {
       await relaySpendAlarm(payload, spendChange, options.appUrl, spendAlarmPoster(stage, options));
       continue;
     }
+    // Formatted once without details, so a change that posts nothing never pays for a log query.
+    const bare = formatAlarmSlackMessage(payload, stage, options);
+    if (!bare) continue;
     const details = await loadDetails(payload, stage, options.appUrl);
     let triage =
       payload.NewStateValue === 'ALARM'
