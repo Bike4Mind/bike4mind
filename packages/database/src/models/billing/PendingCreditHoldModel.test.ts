@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { CreditHolderType, type CreditHoldRecord } from '@bike4mind/common';
 import { setupMongoTest } from '../../__test__/utils';
-import { PendingCreditHoldModel, pendingCreditHoldRepository } from './PendingCreditHoldModel';
+import { CHAT_CREDIT_HOLD_LABEL, PendingCreditHoldModel, pendingCreditHoldRepository } from './PendingCreditHoldModel';
 
 const hold: CreditHoldRecord = {
   ownerId: 'u1',
@@ -101,6 +101,24 @@ describe('PendingCreditHoldModel', () => {
     await expect(
       pendingCreditHoldRepository.record(hold, 'image generation', minutes(60), undefined, 'gen-1')
     ).resolves.toMatchObject({ holdKey: 'gen-1' });
+  });
+
+  it('records a hold under the id its caller fixed, once', async () => {
+    const id = '65f000000000000000000001';
+    const record = () =>
+      pendingCreditHoldRepository.record(hold, CHAT_CREDIT_HOLD_LABEL, minutes(60), undefined, undefined, id);
+
+    expect((await record()).id).toBe(id);
+    await expect(record()).rejects.toMatchObject({ code: 11000 });
+  });
+
+  it('leaves chat turns out of the outstanding holds the new-account cap counts', async () => {
+    await pendingCreditHoldRepository.record(hold, 'embeddings', minutes(60));
+    await pendingCreditHoldRepository.record(hold, CHAT_CREDIT_HOLD_LABEL, minutes(60));
+
+    expect(await pendingCreditHoldRepository.findOutstandingForUser(hold.userId, new Date(0))).toEqual([
+      { at: expect.any(Date), credits: hold.reservedCredits },
+    ]);
   });
 
   it('lets exactly one caller claim a hold', async () => {

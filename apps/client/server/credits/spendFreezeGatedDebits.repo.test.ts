@@ -11,8 +11,9 @@ const REPO_ROOT = resolve(__dirname, '../../../..');
 // it needs none, so a new debit fails this test even inside a file that is already listed.
 const RULES: Record<string, RegExp> = {
   incrementCredits: /\bincrementCredits\(\s*[^,():]+,\s*-?[\w.]+/g,
-  // The one-argument form is a ChatPayer balance move (b4m-core/services/src/llm/chatPayer.ts).
-  payerIncrementCredits: /\bincrementCredits\(\s*-?[\w.]+\s*\)/g,
+  // The method form is a ChatPayer settlement, which can charge past its hold
+  // (b4m-core/services/src/llm/chatPayer.ts).
+  settleHeldCredits: /\.settleHeldCredits\(/g,
   decrementCredits: /\bdecrementCredits(?:Floored|IfCovered)\(\s*[^,():]+,\s*-?[\w.]+/g,
   rawCurrentCreditsInc: /\$inc:\s*\{[^}]*\bcurrentCredits\b[^}]*\}/g,
   holdCredits: /(?<!function )\bholdCredits\(/g,
@@ -130,15 +131,13 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
     ['creditHolds.hold(', `${VIA_HOLD}; the credits-off branch runs assertSpendNotFrozen itself`],
   ],
   'b4m-core/services/src/llm/ChatCompletionProcess.ts': [
-    ['incrementCredits(-requiredCredits)', 'gated-by the chat turn freeze check before the hold'],
-    ['incrementCredits(requiredCredits)', REFUND],
-    ['incrementCredits(requiredCredits)', REFUND],
-    ['incrementCredits(amount)', REFUND],
-    ['incrementCredits(delta)', SETTLEMENT],
-    ['incrementCredits(delta)', SETTLEMENT],
+    ['holdCredits(', 'gated-by the chat turn freeze check before the hold'],
+    ['.settleHeldCredits(', SETTLEMENT],
+    ['.settleHeldCredits(', SETTLEMENT],
   ],
   'b4m-core/services/src/llm/chatPayer.ts': [
-    ['incrementCredits(owner.ownerId, delta', HELPER],
+    ['holdCredits(', HELPER],
+    ['incrementCredits(ownerId, delta', HELPER],
     ['subtractCredits(', SETTLEMENT],
   ],
   'b4m-core/services/src/llm/tools/base/recordToolOperationalUsage.ts': [['recordOperationalUsage(', VIA_TOOL_HOST]],

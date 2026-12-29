@@ -2320,13 +2320,13 @@ export class ChatCompletionProcess {
     // settlement can charge against the restored balance.
     if (this.reservedCreditHolder) this.reservedCreditHolder.currentCredits += amount;
     try {
-      await payer.incrementCredits(amount);
+      await payer.returnHeldCredits();
       logger.info(`Rolled back ${amount} reserved credits for quest ${questId}`);
     } catch (rollbackError) {
-      // The refund never landed, so a later settlement must not charge against it.
+      // The refund is unconfirmed, so a later settlement must not charge against it.
       if (this.reservedCreditHolder) this.reservedCreditHolder.currentCredits -= amount;
       logger.error(
-        `CRITICAL: Failed to rollback ${amount} reserved credits for quest ${questId} (ownerType=${payer.ownerType}). Manual reconciliation required.`,
+        `CRITICAL: Failed to rollback ${amount} reserved credits for quest ${questId} (ownerType=${payer.ownerType}). Left for the expired-hold sweep.`,
         rollbackError
       );
     }
@@ -5396,7 +5396,7 @@ export class ChatCompletionProcess {
 
         // Atomic pre-reservation: reserve estimated credits BEFORE streaming begins
         // This prevents race conditions where concurrent requests overdraw the balance.
-        // Pattern: bare $inc + check + rollback (consistent with cliCompletions.ts)
+        // Pattern: recorded hold + check + rollback; see chatCreditHold.ts for how a hold is closed.
         //
         // Priced on a realistic output size, NOT safeMaxTokens: that is a ceiling the
         // model usually stops far short of, and holding it would gate the turn on a cost
@@ -5501,11 +5501,11 @@ export class ChatCompletionProcess {
           logger.warn('Project usage attribution unavailable; recording as Unassigned');
           return undefined;
         });
-        const holderAfterReservation = await payer.incrementCredits(-requiredCredits);
+        const holderAfterReservation = await payer.holdCredits(requiredCredits);
 
         if (!holderAfterReservation || holderAfterReservation.currentCredits < 0) {
           // Rollback immediately and reject
-          await payer.incrementCredits(requiredCredits);
+          await payer.returnHeldCredits();
           await payer.releaseHold('unspent');
           const actualBalance = (holderAfterReservation?.currentCredits ?? 0) + requiredCredits;
           const errorMessage = buildInsufficientCreditsMessage({
@@ -5528,7 +5528,7 @@ export class ChatCompletionProcess {
             { users: this.db.users, window: this.db.newAccountSpendCap.interventionSpendWindow }
           );
         } catch (interventionRefusal) {
-          await payer.incrementCredits(requiredCredits);
+          await payer.returnHeldCredits();
           await payer.releaseHold('unspent');
           throw interventionRefusal;
         }
@@ -7883,10 +7883,12 @@ export class ChatCompletionProcess {
             const delta = settlementDelta;
             let reconciledHolder: ICreditHolder | null = this.reservedCreditHolder;
 
+            // delta > 0: we over-reserved, refund the excess back
+            // delta < 0: we under-reserved, charge the shortfall
+            // delta = 0: only the hold is closed, so the sweep does not return it
+            const movedHolder = await this.reservedPayer?.settleHeldCredits(totalCreditsUsed, delta);
             if (delta !== 0 && this.reservedPayer) {
-              // delta > 0: we over-reserved, refund the excess back
-              // delta < 0: we under-reserved, charge the shortfall
-              reconciledHolder = await this.reservedPayer.incrementCredits(delta);
+              reconciledHolder = movedHolder ?? null;
               logger.info(
                 `Credits reconciled for quest ${quest.id}: reserved=${reservedAtSettlement}, actual=${totalCreditsUsed}, delta=${delta}`
               );
@@ -7948,8 +7950,14 @@ export class ChatCompletionProcess {
               `Credits reconciliation failed for quest ${quest.id} (${totalCreditsUsed} credits used, ${reservedAtSettlement} reserved). Manual reconciliation needed.`,
               creditError
             );
-            // Do not re-throw: balance already adjusted at reservation time
-            // Audit trail failure is logged above; request has already been served
+            // Do not re-throw: the request has already been served. If the balance never settled, the held
+            // credits stand as the charge; after a settlement (an audit trail failure) this is a no-op.
+            await this.reservedPayer?.keepHeldCredits().catch((keepError: unknown) => {
+              logger.error(
+                `Failed to close the credit hold for quest ${quest.id} - left for the expired-hold sweep`,
+                keepError
+              );
+            });
           }
         }
 
@@ -8805,14 +8813,13 @@ export class ChatCompletionProcess {
       this.reservedCreditHolder?.currentCredits ?? 0
     );
     let holder = this.reservedCreditHolder;
-    if (delta !== 0) {
-      try {
-        holder = await payer.incrementCredits(delta);
-      } catch (error) {
-        this.reservedCredits += reserved;
-        this.reservationBasis ??= basis;
-        throw error;
-      }
+    try {
+      const movedHolder = await payer.settleHeldCredits(totalCredits, delta);
+      if (delta !== 0) holder = movedHolder;
+    } catch (error) {
+      this.reservedCredits += reserved;
+      this.reservationBasis ??= basis;
+      throw error;
     }
     logger.info(`Credits settled for quest ${quest.id}: reserved=${reserved}, actual=${totalCredits}, delta=${delta}`);
     const debt = warnOnSettlementDebt(logger, holder, {

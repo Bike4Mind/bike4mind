@@ -22,6 +22,7 @@ import {
   type AdminAssistantBudgetPlan,
   type ChatPayerDeps,
 } from './chatPayer';
+import { fakeChatCreditHolds } from './__tests__/fakeChatCreditHolds';
 
 const creditServiceMocks = vi.hoisted(() => ({
   deductCreditsWithOrgSupport: vi.fn(),
@@ -57,14 +58,15 @@ function deps(org: IOrganizationDocument | null) {
   } as unknown as IOrganizationRepository & { incrementCredits: ReturnType<typeof vi.fn> };
   const creditTransactions = {} as ICreditTransactionRepository;
   const newAccountSpendCap = {} as NewAccountSpendCapAdapters;
-  const logger = {} as ILogger;
+  const logger = { warn: vi.fn(), error: vi.fn() } as unknown as ILogger;
+  const chatCreditHolds = fakeChatCreditHolds();
   const value: ChatPayerDeps = {
     user: user(),
     organization: org,
-    db: { users, organizations, creditTransactions, newAccountSpendCap },
+    db: { users, organizations, chatCreditHolds, creditTransactions, newAccountSpendCap },
     logger,
   };
-  return { value, users, organizations, creditTransactions, newAccountSpendCap, logger };
+  return { value, users, organizations, chatCreditHolds, creditTransactions, newAccountSpendCap, logger };
 }
 
 const textEntry = {
@@ -129,7 +131,7 @@ describe('user payer', () => {
 
   it('moves the balance on the users store', async () => {
     const { value, users, organizations } = deps(null);
-    await expect(resolveChatPayer(value).incrementCredits(-40)).resolves.toBe(holder);
+    await expect(resolveChatPayer(value).holdCredits(40)).resolves.toBe(holder);
     expect(users.incrementCredits).toHaveBeenCalledWith('user1', -40);
     expect(organizations.incrementCredits).not.toHaveBeenCalled();
   });
@@ -200,8 +202,8 @@ describe('organization payer', () => {
 
   it('moves the balance on the organizations store', async () => {
     const { value, users, organizations } = deps(organization());
-    await resolveChatPayer(value).incrementCredits(25);
-    expect(organizations.incrementCredits).toHaveBeenCalledWith('org1', 25);
+    await resolveChatPayer(value).holdCredits(25);
+    expect(organizations.incrementCredits).toHaveBeenCalledWith('org1', -25);
     expect(users.incrementCredits).not.toHaveBeenCalled();
   });
 
@@ -426,7 +428,7 @@ describe('admin assistant platform payer', () => {
     const payer = resolveChatPayer({ ...value, adminAssistantBudget: plan(held) });
     await expect(payer.checkCanAfford({ requiredCredits: 20, capCheckCredits: 40 }, vi.fn())).resolves.toBeNull();
     expect(payer.balance()).toBe(credits(0.06));
-    await expect(payer.incrementCredits(-20)).resolves.toEqual({ currentCredits: credits(0.06) - 20 });
+    await expect(payer.holdCredits(20)).resolves.toEqual({ currentCredits: credits(0.06) - 20 });
     await payer.recordTextUsage({ ...textEntry, credits: 30 }, null);
     await payer.releaseHold('abandoned');
     expect(held.settle).toHaveBeenCalledTimes(1);
@@ -449,8 +451,8 @@ describe('admin assistant platform payer', () => {
     const held = hold();
     const payer = resolveChatPayer({ ...value, adminAssistantBudget: plan(held) });
     await payer.checkCanAfford({ requiredCredits: 20, capCheckCredits: 40 }, vi.fn());
-    await payer.incrementCredits(-20);
-    await payer.incrementCredits(20);
+    await payer.holdCredits(20);
+    await payer.returnHeldCredits();
     await Promise.all([payer.releaseHold('unspent'), payer.releaseHold('unspent')]);
     expect(held.release).toHaveBeenCalledTimes(1);
     expect(held.abandon).not.toHaveBeenCalled();
@@ -510,5 +512,106 @@ describe('admin assistant platform payer', () => {
     expect(buildAdminAiBudgetRefusalMessage({ limit: 'monthly', resetsAt: null })).toBe(
       'The monthly admin AI budget is used up: it is set to 0 in the admin AI settings (adminAiConfig). Raise it there to use the assistant.'
     );
+  });
+});
+
+describe.each([
+  { kind: 'user' as const, ownerId: 'user1' },
+  { kind: 'organization' as const, ownerId: 'org1' },
+])('a $kind credit hold', ({ kind, ownerId }) => {
+  const arrange = () => {
+    const base = deps(kind === 'organization' ? organization() : null);
+    const incrementCredits =
+      kind === 'organization' ? base.organizations.incrementCredits : base.users.incrementCredits;
+    return { ...base, payer: resolveChatPayer(base.value), incrementCredits };
+  };
+
+  it('is returned at once, and only once, when it applied but its reply was lost', async () => {
+    const { payer, incrementCredits, chatCreditHolds } = arrange();
+    chatCreditHolds.loseNextReply();
+
+    await expect(payer.holdCredits(40)).rejects.toThrow('connection timed out');
+    await payer.returnHeldCredits();
+
+    expect(incrementCredits.mock.calls).toEqual([
+      [ownerId, -40],
+      [ownerId, 40],
+    ]);
+    expect(chatCreditHolds.openCount()).toBe(0);
+  });
+
+  it('is not refunded when it never applied', async () => {
+    const { payer, incrementCredits } = arrange();
+    incrementCredits.mockRejectedValueOnce(new Error('connection timed out'));
+
+    await expect(payer.holdCredits(40)).rejects.toThrow('connection timed out');
+    await payer.returnHeldCredits();
+
+    expect(incrementCredits.mock.calls).toEqual([[ownerId, -40]]);
+  });
+
+  it('stays open for the sweep, and rethrows the first error, when returning it fails too', async () => {
+    const { payer, incrementCredits, chatCreditHolds } = arrange();
+    chatCreditHolds.loseNextReply();
+    incrementCredits.mockResolvedValueOnce(holder).mockRejectedValueOnce(new Error('still down'));
+
+    await expect(payer.holdCredits(40)).rejects.toThrow('connection timed out');
+
+    expect(chatCreditHolds.openCount()).toBe(1);
+  });
+
+  it('is closed by a settlement that moves nothing, so the sweep cannot return it', async () => {
+    const { payer, incrementCredits, chatCreditHolds } = arrange();
+    await payer.holdCredits(40);
+
+    await expect(payer.settleHeldCredits(40, 0)).resolves.toBeNull();
+
+    expect(incrementCredits).toHaveBeenCalledTimes(1);
+    expect(chatCreditHolds.openCount()).toBe(0);
+  });
+
+  it('charges the turn in full when the sweep returned the hold first', async () => {
+    const { payer, incrementCredits, chatCreditHolds } = arrange();
+    await payer.holdCredits(40);
+    chatCreditHolds.sweep();
+
+    await payer.settleHeldCredits(30, 10);
+
+    expect(incrementCredits).toHaveBeenLastCalledWith(ownerId, -30);
+  });
+
+  it('can still be returned after a failed settlement', async () => {
+    const { payer, incrementCredits } = arrange();
+    await payer.holdCredits(40);
+    incrementCredits.mockRejectedValueOnce(new Error('settle failed'));
+
+    await expect(payer.settleHeldCredits(30, 10)).rejects.toThrow('settle failed');
+    await payer.returnHeldCredits();
+
+    expect(incrementCredits).toHaveBeenLastCalledWith(ownerId, 40);
+  });
+
+  it('can be kept as the charge after a failed settlement, so nothing returns it', async () => {
+    const { payer, incrementCredits, chatCreditHolds } = arrange();
+    await payer.holdCredits(40);
+    incrementCredits.mockRejectedValueOnce(new Error('settle failed'));
+    await expect(payer.settleHeldCredits(30, 10)).rejects.toThrow('settle failed');
+
+    await payer.keepHeldCredits();
+    await payer.returnHeldCredits();
+
+    // The hold and the failed settlement only.
+    expect(incrementCredits).toHaveBeenCalledTimes(2);
+    expect(chatCreditHolds.openCount()).toBe(0);
+  });
+
+  it('charges in full a turn that settles after its hold was returned', async () => {
+    const { payer, incrementCredits } = arrange();
+    await payer.holdCredits(40);
+    await payer.returnHeldCredits();
+
+    await payer.settleHeldCredits(30, -30);
+
+    expect(incrementCredits).toHaveBeenLastCalledWith(ownerId, -30);
   });
 });
