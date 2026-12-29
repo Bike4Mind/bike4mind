@@ -41,7 +41,7 @@ import {
   type ControlledPublication,
 } from './publicationControl';
 import { OFFICIAL_POST_ERROR_CODES, officialMustBePublic, recordOfficialPostChange } from './officialPublication';
-import { assertNotOwnerOnly, type PAGE_OWNER_ONLY_ERROR_CODE } from './ownerOnlyPage';
+import { assertNotOwnerOnly, PAGE_OWNER_ONLY_ERROR_CODE } from './ownerOnlyPage';
 import { consumePublishAction } from './publishRateLimit';
 import { isExploreOpenTo, isExplorePublicOpen } from './exploreAccess';
 import { isTeamPage, teamListingAfterChange } from './teamListing';
@@ -87,6 +87,7 @@ const MANAGE_ERROR_CODES: ReadonlySet<string> = new Set<ManagePublishedPageError
   'embed_requires_open_public',
   'page_changed',
   OFFICIAL_POST_ERROR_CODES.mustBePublic,
+  PAGE_OWNER_ONLY_ERROR_CODE,
   'feature_disabled',
 ]);
 
