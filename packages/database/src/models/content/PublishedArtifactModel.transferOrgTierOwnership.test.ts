@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import mongoose from 'mongoose';
 import { createMongoServer } from '../../__test__/createMongoServer';
 import { PublishedArtifact, publishedArtifactRepository } from './PublishedArtifactModel';
-import { UNLISTED_FROM_EXPLORE } from './exploreListedFilter';
+import { teamListedFilter, UNLISTED_FROM_EXPLORE } from './exploreListedFilter';
 
 let server: Awaited<ReturnType<typeof createMongoServer>>;
 
@@ -66,5 +66,14 @@ describe('publishedArtifactRepository.transferOrgTierOwnership', () => {
 
     expect(await PublishedArtifact.findById(moved._id).lean()).toMatchObject(UNLISTED_FROM_EXPLORE);
     expect(await PublishedArtifact.findById(personal._id).lean()).toMatchObject(listed);
+  });
+
+  it("keeps a moved page in the team's Explore listing, credited to its new owner", async () => {
+    const page = await makeArtifact({ tier: 'organization', scopeId: 'org1', ownerId: 'leaver', listedForTeam: true });
+
+    await publishedArtifactRepository.transferOrgTierOwnership('org1', 'leaver', 'owner');
+
+    const [listed] = await PublishedArtifact.find(teamListedFilter('org1')).lean();
+    expect(listed).toMatchObject({ publicId: page.publicId, ownerId: 'owner' });
   });
 });

@@ -17,7 +17,7 @@ npm install -g @bike4mind/cli
 This installs two equivalent commands, `b4m` and `bike4mind`. To run the CLI without installing it:
 
 ```bash
-npx @bike4mind/cli
+npx -p @bike4mind/cli b4m
 ```
 
 Check the install:

@@ -1,29 +1,53 @@
 import {
-  keepPreviousData,
+  skipToken,
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useQueryClient,
   type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import { api } from '@/app/contexts/ApiContext';
-import type { ExploreItem, ExploreReactionCounts, ExploreReactionType, ExploreResponse } from '@bike4mind/common';
 import {
-  DEFAULT_EXPLORE_PERIOD,
-  DEFAULT_EXPLORE_TAB,
-  type ExploreSearch,
-} from '@client/app/components/explore/exploreSearch';
+  EXPLORE_AUDIENCE_CHANGED,
+  type ExploreAddablePagesResponse,
+  type ExploreAddPagesRequest,
+} from '@bike4mind/common';
+import type {
+  ExploreItem,
+  ExplorePublicPublisher,
+  ExplorePublicResponse,
+  ExplorePublisher,
+  ExploreReactionCounts,
+  ExploreReactionType,
+  ExploreResponse,
+} from '@bike4mind/common';
+import { DEFAULT_EXPLORE_PERIOD, type ExploreListSearch } from '@client/app/components/explore/exploreSearch';
 
 export const EXPLORE_PAGE_SIZE = 24;
+/** How many of the team's pages the section on Discover asks for. */
+export const EXPLORE_SHELF_SIZE = 4;
+/** Today's top pages, on Discover's stage. */
+export const EXPLORE_STAGE_SIZE = 4;
+/** Enough to fill eight cards once the pages already on the stage are left out. */
+const EXPLORE_POPULAR_FETCH_SIZE = 12;
 const EXPLORE_KEY = 'explore';
+const EXPLORE_PUBLIC_KEY = 'explore-public';
+const ADDABLE_COUNT_KEY = ['explore-addable-count'];
+const ADDABLE_PAGES_KEY = ['explore-addable-pages'];
 
 /** Query string for GET /api/explore. Defaults are sent explicitly so the cache key and request agree. */
-export function buildExploreParams(search: ExploreSearch, skip: number): URLSearchParams {
+export function buildExploreParams(
+  search: ExploreListSearch,
+  skip: number,
+  limit = EXPLORE_PAGE_SIZE
+): URLSearchParams {
   const params = new URLSearchParams({
-    tab: search.tab ?? DEFAULT_EXPLORE_TAB,
+    tab: search.tab,
     period: search.period ?? DEFAULT_EXPLORE_PERIOD,
-    limit: String(EXPLORE_PAGE_SIZE),
+    limit: String(limit),
     skip: String(skip),
   });
   if (search.lens) params.set('lens', search.lens);
@@ -32,19 +56,122 @@ export function buildExploreParams(search: ExploreSearch, skip: number): URLSear
   return params;
 }
 
-/** Explore's pages, one infinite query per filter. Only the first page carries the rail. */
-export function useExplorePages(search: ExploreSearch) {
+// The public list carries no account ids. An empty one offers no profile to open.
+const publicPublisher = (publisher: ExplorePublicPublisher): ExplorePublisher => ({ ...publisher, id: '' });
+
+/** The public list in the signed-in shape, so the same cards draw both. A visitor owns and reacted to nothing. */
+export function fromPublicResponse({ items, nextSkip, rail }: ExplorePublicResponse): ExploreResponse {
+  return {
+    items: items.map(item => ({
+      ...item,
+      publisher: publicPublisher(item.publisher),
+      myReactions: [],
+      isOwn: false,
+    })),
+    nextSkip,
+    rail: rail && {
+      ...rail,
+      creators: rail.creators.map(creator => ({ ...creator, publisher: publicPublisher(creator.publisher) })),
+    },
+  };
+}
+
+function hasErrorCode(error: unknown, status: number, code: string): boolean {
+  if (!isAxiosError(error) || error.response?.status !== status) return false;
+  return (error.response.data as { code?: unknown } | undefined)?.code === code;
+}
+
+/** The server answered that Explore is switched off for this caller, as opposed to failing. */
+export function isExploreClosedError(error: unknown): boolean {
+  return hasErrorCode(error, 403, 'FEATURE_DISABLED');
+}
+
+/** An add was refused because Explore now shows pages to other people than the dialog said. */
+export function isAudienceChangedError(error: unknown): boolean {
+  return hasErrorCode(error, 409, EXPLORE_AUDIENCE_CHANGED);
+}
+
+export type ExploreList = 'signed-in' | 'public';
+
+async function fetchExplorePage(
+  client: QueryClient,
+  list: ExploreList,
+  params: URLSearchParams
+): Promise<ExploreResponse> {
+  if (list === 'public') {
+    return fromPublicResponse((await api.get<ExplorePublicResponse>(`/api/explore/public?${params}`)).data);
+  }
+  const { data } = await api.get<ExploreResponse>(`/api/explore?${params}`);
+  if (data.addableCount !== undefined) client.setQueryData<number>(ADDABLE_COUNT_KEY, data.addableCount);
+  return data;
+}
+
+/**
+ * True when every page of a team list is for this team. The server picks the team from the session, so
+ * an answer can be for another one, or none, while the browser still has the old account.
+ */
+export function isTeamAnswer({ pages }: InfiniteData<ExploreResponse>, teamId: string): boolean {
+  return pages.every(page => page.teamId === teamId);
+}
+
+/** A page of the team's list. An answer for another team is emptied, and the viewer's account is read again. */
+async function fetchTeamPage(client: QueryClient, teamId: string, params: URLSearchParams): Promise<ExploreResponse> {
+  const page = await fetchExplorePage(client, 'signed-in', params);
+  if (page.teamId === teamId) return page;
+  void client.invalidateQueries({ queryKey: ['identify'] });
+  return { items: [], nextSkip: null, teamId: page.teamId };
+}
+
+/**
+ * Explore's pages, one infinite query per filter. Only the first page carries the rail. `teamId` is the
+ * viewer's team while the Your team tab is open; it keys the cache and is never sent.
+ */
+export function useExplorePages(search: ExploreListSearch, list: ExploreList, teamId?: string) {
   const { tab, period, lens, tag, q } = search;
   return useInfiniteQuery({
-    queryKey: [EXPLORE_KEY, { tab, period, lens, tag, q }],
+    queryKey: [list === 'public' ? EXPLORE_PUBLIC_KEY : EXPLORE_KEY, { tab, period, lens, tag, q, teamId }],
     initialPageParam: 0,
-    queryFn: async ({ pageParam }) => {
-      const response = await api.get<ExploreResponse>(`/api/explore?${buildExploreParams(search, pageParam)}`);
-      return response.data;
+    queryFn: ({ client, pageParam }) => {
+      const params = buildExploreParams(search, pageParam);
+      return teamId ? fetchTeamPage(client, teamId, params) : fetchExplorePage(client, list, params);
     },
     getNextPageParam: lastPage => lastPage.nextSkip ?? undefined,
-    placeholderData: keepPreviousData,
+    // The last results stay up while a filter loads, but never across teams or between a team and the public.
+    placeholderData: (previous, previousQuery) =>
+      (previousQuery?.queryKey[1] as { teamId?: string } | undefined)?.teamId === teamId ? previous : undefined,
     // A failed page is retried only by the user ("Try again" / "Load more"), never in a loop.
+    retry: false,
+  });
+}
+
+function useExploreSection(search: ExploreListSearch, limit: number, list: ExploreList) {
+  return useInfiniteQuery({
+    queryKey: [list === 'public' ? EXPLORE_PUBLIC_KEY : EXPLORE_KEY, { ...search, limit }],
+    initialPageParam: 0,
+    queryFn: ({ client, pageParam }) => fetchExplorePage(client, list, buildExploreParams(search, pageParam, limit)),
+    getNextPageParam: () => undefined,
+    retry: false,
+  });
+}
+
+/** Today's top pages. Infinite, like every Explore list, so reactions reach it. */
+export function useExploreStage(list: ExploreList) {
+  return useExploreSection({ tab: 'trending', period: 'day' }, EXPLORE_STAGE_SIZE, list);
+}
+
+/** This week's top pages, with the creators behind them in the first page's rail. */
+export function useExplorePopular(list: ExploreList) {
+  return useExploreSection({ tab: 'trending', period: 'week' }, EXPLORE_POPULAR_FETCH_SIZE, list);
+}
+
+/** The team's newest pages for the section on Discover. Infinite, like every Explore list, so reactions reach it. */
+export function useExploreTeamShelf(teamId: string) {
+  return useInfiniteQuery({
+    queryKey: [EXPLORE_KEY, { tab: 'team', teamId, limit: EXPLORE_SHELF_SIZE }],
+    initialPageParam: 0,
+    queryFn: ({ client, pageParam }) =>
+      fetchTeamPage(client, teamId, buildExploreParams({ tab: 'team' }, pageParam, EXPLORE_SHELF_SIZE)),
+    getNextPageParam: () => undefined,
     retry: false,
   });
 }
@@ -161,6 +288,68 @@ export function useToggleReaction(publicId: string) {
       }
       confirmed.delete(publicId);
       patchAll(() => answer);
+    },
+  });
+}
+
+export const SHOWN_TO_EVERYONE_MESSAGE = 'Now shown to everyone';
+export const AUDIENCE_FAILED_MESSAGE = "Couldn't update Explore. Try again.";
+
+/** Shows every page the caller listed for signed-in people to everyone. */
+export function useShowMyPagesToEveryone() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      await api.post('/api/explore/audience');
+    },
+    onSuccess: () => {
+      queryClient.setQueriesData<ExplorePages>(
+        { queryKey: [EXPLORE_KEY] },
+        pages => pages && { ...pages, pages: pages.pages.map(page => ({ ...page, membersOnlyCount: 0 })) }
+      );
+      void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
+      toast.success(SHOWN_TO_EVERYONE_MESSAGE);
+    },
+    onError: () => {
+      toast.error(AUDIENCE_FAILED_MESSAGE);
+    },
+  });
+}
+
+/**
+ * How many of the caller's own pages they could add to Explore. Every signed-in list's first page brings the
+ * latest figure, so this never sends a request of its own. 0 until one has arrived.
+ */
+export function useAddablePagesCount(): number {
+  const { data } = useQuery<number>({ queryKey: ADDABLE_COUNT_KEY, queryFn: skipToken });
+  return data ?? 0;
+}
+
+/** The caller's pages that could be added, and who would see them. Read afresh each time the picker opens. */
+export function useAddablePages() {
+  return useQuery({
+    queryKey: ADDABLE_PAGES_KEY,
+    queryFn: async ({ signal }) =>
+      (await api.get<ExploreAddablePagesResponse>('/api/explore/my-pages', { signal })).data,
+    gcTime: 0,
+    retry: false,
+    // The list and the audience must not change under someone who is choosing.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+}
+
+/** Lists the picked pages in Explore, for the audience the owner was told. Resolves to how many were added. */
+export function useAddPagesToExplore() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: ExploreAddPagesRequest) =>
+      (await api.post<{ count: number }>('/api/explore/my-pages', input)).data.count,
+    onSuccess: added => {
+      queryClient.setQueryData<number>(ADDABLE_COUNT_KEY, count => count && Math.max(0, count - added));
+      // Even when nothing was added: the pages stopped being addable, so the count shown is out of date.
+      void queryClient.invalidateQueries({ queryKey: [EXPLORE_KEY] });
+      void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
     },
   });
 }

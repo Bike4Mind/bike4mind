@@ -248,6 +248,20 @@ describe('/api/studio/image-jobs', () => {
       expect(body).toEqual({ error: 'storage_quota_exceeded', message: 'Storage full', storage });
     });
 
+    it('throws the free-tier daily cap as a 429 that carries Retry-After', async () => {
+      mocks.createImageJobs.mockResolvedValue({
+        ok: false,
+        status: 429,
+        code: 'daily_limit_reached',
+        message: 'limit',
+        retryAfterSeconds: 60,
+      });
+      await expect(call({ method: 'POST', body: { count: 1, request: REQUEST } })).rejects.toMatchObject({
+        statusCode: 429,
+        additionalInfo: { errorCode: 'daily_free_limit_reached', retryAfter: 60 },
+      });
+    });
+
     it('answers 402 when credits are insufficient, without failures or storage', async () => {
       mocks.createImageJobs.mockResolvedValue({
         ok: false,

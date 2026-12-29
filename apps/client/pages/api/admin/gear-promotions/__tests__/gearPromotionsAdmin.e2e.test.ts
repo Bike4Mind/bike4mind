@@ -385,7 +385,7 @@ describe('computed max spend and campaign totals', () => {
     const { id } = await createDraft(campaign);
     const refused = await activate(id, 100_000);
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toBe('This bonus could spend 100000; the platform limit is 50000.');
+    expect(refused.body.error).toBe('This bonus could spend 100,000; the platform limit is 50,000.');
     expect((await GearPromotion.findById(id))?.status).toBe('draft');
   });
 
@@ -666,7 +666,7 @@ describe('recount a running bonus', () => {
     await AdminSettings.create({ settingName: 'gearPromotionMaxPool', settingValue: '2000' });
     const refused = await recount(id, 2_500);
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toBe('This bonus could spend 2500; the platform limit is 2000.');
+    expect(refused.body.error).toBe('This bonus could spend 2,500; the platform limit is 2,000.');
     expect((await GearPromotion.findById(id).lean())?.pool?.maxCredits).toBe(500);
   });
 
@@ -1060,7 +1060,7 @@ describe('state transitions', () => {
 
     const refused = await call(route.item, 'PATCH', { query: { id }, body: { firstN: 20 } });
     expect(refused.status).toBe(400);
-    expect(refused.body.error).toBe('This bonus could spend 10000; the platform limit is 8000.');
+    expect(refused.body.error).toBe('This bonus could spend 10,000; the platform limit is 8,000.');
     expect((await GearPromotion.findById(id).lean())?.pool?.maxClaims).toBe(10);
   });
 

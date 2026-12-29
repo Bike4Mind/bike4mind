@@ -31,6 +31,7 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { csrfProtection } from '@server/middlewares/csrfProtection';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
 import { resolveMediaBillingOrgId } from '@server/billing/resolveMediaBillingOrgId';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import { respond } from '@server/utils/respond';
 
 const IdQuerySchema = z.object({ id: StudioCompositionIdSchema });
@@ -61,6 +62,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
         },
         getCreateRenderJobsDeps()
       );
+      if (!result.ok && result.code === 'daily_limit_reached') throw dailyLimitError(result);
       if (!result.ok) return res.status(result.status).json(renderJobRefusalBody(result));
       return respond(
         res,

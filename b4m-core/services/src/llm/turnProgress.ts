@@ -1,6 +1,12 @@
 import type { ITurnDiagnostics, TurnPhase } from '@bike4mind/common';
 import type { TurnStreamEventKind } from '@bike4mind/llm-adapters';
 
+/**
+ * No keepalive or event for this long reads as a dead stream. Only applied to adapters that report
+ * keepalives; elsewhere a quiet model and a dead one look the same.
+ */
+export const DEAD_STREAM_AFTER_MS = 60_000;
+
 const THINK_OPEN = '<think>';
 const THINK_CLOSE = '</think>';
 
@@ -23,6 +29,8 @@ export class TurnProgress {
   private lastShownAt?: number;
   private modelDoneAt?: number;
   private reportsKeepalive = false;
+  /** Same, for the current attempt only: a fallback can move to a provider that reports none. */
+  private attemptReportsKeepalive = false;
   private longestSignalGapMs = 0;
   private longestSilenceMs = 0;
   private charsShown = 0;
@@ -37,6 +45,7 @@ export class TurnProgress {
     this.attempts += 1;
     this.insideThink = false;
     this.modelDoneAt = undefined;
+    this.attemptReportsKeepalive = false;
     this.endWait(now);
     this.enter('waiting_for_model', now);
   }
@@ -47,6 +56,7 @@ export class TurnProgress {
     this.endWait(now);
     if (kind === 'bytes') {
       this.reportsKeepalive = true;
+      this.attemptReportsKeepalive = true;
       return;
     }
     this.firstEventAt ??= now;
@@ -82,6 +92,23 @@ export class TurnProgress {
   markModelDone({ cutOff = false } = {}, now = Date.now()): void {
     this.modelDoneAt = now;
     if (!cutOff) this.enter('finishing', now);
+  }
+
+  /** The attempt failed: what follows is our own backoff, not a silent stream. */
+  endAttempt(): void {
+    this.attemptReportsKeepalive = false;
+  }
+
+  get currentPhase(): TurnPhase {
+    return this.phase;
+  }
+
+  /** No bytes for so long that the stream is dead. Never true where a quiet model looks the same. */
+  isStreamDead(now = Date.now()): boolean {
+    if (!this.attemptReportsKeepalive || this.quietSince === undefined || this.modelDoneAt !== undefined) return false;
+    // A tool runs between two streams, so its silence says nothing about either.
+    if (this.phase === 'tool_call' || this.phase === 'finishing') return false;
+    return now - this.quietSince >= DEAD_STREAM_AFTER_MS;
   }
 
   snapshot(now = Date.now()): ITurnDiagnostics {

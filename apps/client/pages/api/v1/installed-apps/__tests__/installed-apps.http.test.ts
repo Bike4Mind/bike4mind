@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * Drives the four REAL installed-apps route modules through the REAL contract route chain
+ * Drives the five REAL installed-apps route modules through the REAL contract route chain
  * (nextRouteForContract -> baseApi auth), so the HTTP layer is covered: jwtOnly rejects api keys
  * before validating them, and service errors map to their HTTP status. Only the data/AWS edges and
  * the service itself are stubbed. Mocking approach mirrors server/middlewares/defineNextRoute.test.ts.
@@ -15,7 +15,7 @@ const { mockValidate, mockFindById, mockApiKeyRateLimit, mockCheckClientVersion,
   mockFindById: vi.fn(),
   mockApiKeyRateLimit: vi.fn(),
   mockCheckClientVersion: vi.fn(),
-  service: { install: vi.fn(), list: vi.fn(), revoke: vi.fn(), getBundle: vi.fn() },
+  service: { install: vi.fn(), list: vi.fn(), revoke: vi.fn(), getBundle: vi.fn(), availability: vi.fn() },
 }));
 
 vi.mock('@bike4mind/server-utils/middlewares/clientVersionGate', () => ({
@@ -105,6 +105,7 @@ import { ApiKeyScope, ForbiddenError, NotFoundError } from '@bike4mind/common';
 import collectionHandler from '../index';
 import revokeHandler from '../[appId]/index';
 import bundleHandler from '../[appId]/bundle';
+import availabilityHandler from '../availability';
 
 type Method = 'GET' | 'POST' | 'DELETE';
 type Handler = (req: unknown, res: unknown) => Promise<unknown>;
@@ -144,6 +145,13 @@ const endpoints: Endpoint[] = [
     method: 'GET',
     query: { appId: APP_ID },
     serviceFn: service.getBundle,
+  },
+  {
+    name: 'GET availability',
+    handler: availabilityHandler as Handler,
+    method: 'GET',
+    query: { artifact_id: INSTALL_BODY.artifact_id },
+    serviceFn: service.availability,
   },
 ];
 

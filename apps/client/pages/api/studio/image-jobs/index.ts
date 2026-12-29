@@ -17,6 +17,7 @@ import { resolveMediaBillingOrgId } from '@server/billing/resolveMediaBillingOrg
 import { getCreateImageJobsDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
 import { listOwnGenerationJobs } from '@server/generations/listOwnGenerationJobs';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import { readIdempotencyKey } from '@server/generations/readIdempotencyKey';
 import { imageJobRefusalBody, toStudioImageJob } from '@bike4mind/server-utils/generationJobs/studioImageJobResponse';
 
@@ -59,6 +60,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
         },
         getCreateImageJobsDeps()
       );
+      if (!result.ok && result.code === 'daily_limit_reached') throw dailyLimitError(result);
       if (!result.ok) return res.status(result.status).json(imageJobRefusalBody(result));
       return res.status(result.created ? 202 : 200).json({
         groupId: result.groupId,

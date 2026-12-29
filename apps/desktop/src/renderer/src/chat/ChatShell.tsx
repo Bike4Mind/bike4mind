@@ -55,6 +55,8 @@ import {
   SESSION_TITLE_MAX_LENGTH,
 } from '@shared/chat';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
+import { useFeedbackStore } from '../feedback/feedbackStore';
+import { ReportThisButton } from '../feedback/ReportThisButton';
 import { hostChat } from '../host/hostChat';
 import { WebUploadsContext } from './Attachments';
 import { markWebUploadNoticeSeen, NO_WEB_UPLOADS } from './webUploadState';
@@ -183,6 +185,7 @@ import { pendingDecisionOf } from '@shared/orchestration';
 import { useSpawnSuggestions } from './useSpawnSuggestions';
 import { TurnDot, turnState } from './TurnDot';
 import { TurnStatus } from './TurnStatus';
+import { UpgradeNoticeButton } from './UpgradeNoticeButton';
 import { workspacePhrase } from './workspaceProgress';
 import { CompactPill, type CompactPillAction } from './CompactPill';
 import { canHoldWorktree, worktreeByDefault } from './worktreeDefault';
@@ -557,6 +560,15 @@ export function ChatShell({
   // The header follows the sidebar's copy of the title, so a rename from any row - including
   // its optimistic title and any rollback - shows above the thread too.
   const activeSummary = useMemo(() => sessions.find(session => session.id === activeId), [sessions, activeId]);
+  // The conversation still holds the previous chat while the next one opens.
+  const loadedModel =
+    persistedConversation.session?.id === persistedId ? persistedConversation.session?.model : undefined;
+  const openModel = loadedModel ?? activeSummary?.model;
+  const setFeedbackChat = useFeedbackStore(state => state.setOpenChat);
+  useEffect(() => {
+    setFeedbackChat(persistedId ? { sessionId: persistedId, model: openModel } : null);
+    return () => setFeedbackChat(null);
+  }, [persistedId, openModel, setFeedbackChat]);
   // A conversation picked before its transcript has been read would otherwise show the empty
   // thread's "send a message" line for a frame - or, on a switch, the PREVIOUS conversation's
   // transcript under this one's id until the read lands.
@@ -2817,6 +2829,7 @@ export function ChatShell({
           data-testid="delete-session-failure"
           endDecorator={
             <Stack direction="row" spacing={0.5}>
+              <ReportThisButton message={deleteFailure.message} source="delete chat" />
               {sessions.some(session => session.id === deleteFailure.id) && (
                 <Button
                   size="sm"
@@ -3072,6 +3085,7 @@ export function ChatShell({
       ) : inArtifacts ? (
         <Suspense fallback={placeFallback}>
           <ArtifactsMain
+            key={studioAccountKey}
             auth={auth}
             accountKey={studioAccountKey}
             reload={artifactsReload}
@@ -3574,7 +3588,13 @@ export function ChatShell({
 
               {openError && (
                 <Box sx={contentColumnSx}>
-                  <Alert size="sm" color="danger" variant="soft" data-testid="chat-open-error">
+                  <Alert
+                    size="sm"
+                    color="danger"
+                    variant="soft"
+                    endDecorator={<ReportThisButton message={openError} source="open chat" />}
+                    data-testid="chat-open-error"
+                  >
                     {openError}
                   </Alert>
                 </Box>
@@ -3588,6 +3608,7 @@ export function ChatShell({
                     variant="soft"
                     sx={{ cursor: 'pointer', whiteSpace: 'pre-line' }}
                     onClick={conversation.dismissNotice}
+                    endDecorator={conversation.noticeOffersUpgrade ? <UpgradeNoticeButton /> : undefined}
                     data-testid="chat-notice"
                   >
                     {conversation.notice}
@@ -3603,6 +3624,11 @@ export function ChatShell({
                     variant="soft"
                     sx={{ cursor: 'pointer' }}
                     onClick={() => clearAddFolderAlert(activeId ?? NO_CHAT)}
+                    endDecorator={
+                      addFolderAlert.color === 'danger' && (
+                        <ReportThisButton message={addFolderAlert.text} source="add folder" />
+                      )
+                    }
                     data-testid={addFolderAlert.color === 'danger' ? 'chat-add-folder-error' : 'chat-add-folder-notice'}
                   >
                     {addFolderAlert.text}
@@ -3633,6 +3659,7 @@ export function ChatShell({
                     variant="soft"
                     sx={{ cursor: 'pointer' }}
                     onClick={clearCodeError}
+                    endDecorator={<ReportThisButton message={codeError} source="new session" />}
                     data-testid="chat-code-create-error"
                   >
                     {codeError}
@@ -3648,6 +3675,7 @@ export function ChatShell({
                     variant="soft"
                     sx={{ cursor: 'pointer' }}
                     onClick={() => setSideChatError(null)}
+                    endDecorator={<ReportThisButton message={sideChatError.error} source="side chat" />}
                     data-testid="chat-side-chat-error"
                   >
                     {sideChatError.error}

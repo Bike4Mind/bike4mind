@@ -1,4 +1,4 @@
-import type { AppId } from '@bike4mind/common';
+import type { AppId, InstallAppRequest } from '@bike4mind/common';
 
 /**
  * The installed-apps endpoints as the runtime needs them. Responses are returned RAW (`unknown`):
@@ -8,6 +8,12 @@ import type { AppId } from '@bike4mind/common';
 export type InstalledAppsServer = {
   /** One page of `GET /api/v1/installed-apps`. */
   listInstalledApps(cursor: string | null): Promise<unknown>;
+  /** `POST /api/v1/installed-apps`: install one artifact version; answers the new record. */
+  installApp(request: InstallAppRequest): Promise<unknown>;
+  /** `GET /api/settings/fetch`: the settings rows this user may read. */
+  fetchSettings(): Promise<unknown>;
+  /** `GET /api/v1/installed-apps/availability`: whether the setting lets this user install the artifact. */
+  fetchAvailability(artifactId: string): Promise<unknown>;
   /** `DELETE /api/v1/installed-apps/{appId}`: revoke the install for every device. */
   revokeInstalledApp(appId: AppId): Promise<unknown>;
   /** `GET /api/v1/installed-apps/{appId}/bundle`: the descriptor plus short-lived download URLs. */
@@ -24,7 +30,9 @@ export type InstalledAppsServer = {
  * was revoked), `network` (no response at all) or `http` (the server answered with an error).
  */
 export type InstalledAppsServerFailure =
-  { kind: 'signed_out' } | { kind: 'network'; message: string } | { kind: 'http'; status: number; message: string };
+  | { kind: 'signed_out' }
+  | { kind: 'network'; message: string }
+  | { kind: 'http'; status: number; message: string; serverMessage?: string };
 
 export class InstalledAppsServerError extends Error {
   constructor(readonly failure: InstalledAppsServerFailure) {

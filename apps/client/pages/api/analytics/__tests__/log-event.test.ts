@@ -142,6 +142,8 @@ describe('POST /api/analytics/log-event', () => {
   describe('Explore events', () => {
     it.each([
       [ExploreEvents.EXPLORE_VIEWED, { tab: 'trending' }],
+      [ExploreEvents.EXPLORE_VIEWED, { tab: 'discover' }],
+      [ExploreEvents.EXPLORE_PAGE_OPENED, { publicId: 'page1', tab: 'discover', source: 'stage' }],
       [ExploreEvents.EXPLORE_QUICK_LOOK_OPENED, { publicId: 'page1', tab: 'new' }],
       [ExploreEvents.EXPLORE_PAGE_OPENED, { publicId: 'page1', tab: 'views', source: 'quick_look' }],
       [ExploreEvents.EXPLORE_SEARCHED, { resultCount: 0 }],

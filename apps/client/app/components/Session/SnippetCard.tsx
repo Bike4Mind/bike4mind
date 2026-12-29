@@ -6,7 +6,8 @@ import SaveIcon from '@mui/icons-material/Save';
 import { toast } from 'sonner';
 import { KnowledgeType } from '@bike4mind/common';
 import { createFabFileOnServerWithUpload } from '@client/app/utils/filesAPICalls';
-import { useSessions, useWorkBenchFiles, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
+import { useSessions } from '@client/app/contexts/SessionsContext';
+import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import { artifactFileName } from '@client/app/utils/artifactFileName';
 import { getCodeFileType } from '@client/app/components/GenAI/codeArtifactFileType';
 
@@ -14,9 +15,8 @@ export const SnippetCard: React.FC<SnippetCardProps> = ({ meta, content, expande
   const [editContent, setEditContent] = useState(content);
   const lines = content.split('\n');
   const previewContent = lines.slice(0, meta.previewLines).join('\n');
-  const { currentSession, setCurrentSession, currentSessionId } = useSessions();
-  const workBenchFiles = useWorkBenchFiles(currentSessionId);
-  const { setWorkBenchFiles } = useWorkBenchActions();
+  const { currentSessionId } = useSessions();
+  const { addFilesToNotebookContext } = useNotebookContextFiles();
 
   const handleSaveAsFile = async () => {
     try {
@@ -34,16 +34,8 @@ export const SnippetCard: React.FC<SnippetCardProps> = ({ meta, content, expande
 
       const fabFile = await createFabFileOnServerWithUpload(data, file);
 
-      // Add to workbench
-      const newWorkBenchFiles = [...workBenchFiles, fabFile];
-      setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles);
-
-      // Update session if we have one
-      if (currentSession) {
-        const knowledgeIds = newWorkBenchFiles.map(f => f.id);
-        const updatedSession = { ...currentSession, knowledgeIds };
-        setCurrentSession(updatedSession);
-      }
+      // The save itself succeeded; the hook reports a failed attach on its own.
+      addFilesToNotebookContext(currentSessionId, [fabFile]).catch(() => {});
 
       toast.success(`Saved as ${meta.type} file`);
     } catch (error) {

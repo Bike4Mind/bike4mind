@@ -123,6 +123,12 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     expectViewIds: ['admin.dead_letters'],
   },
   {
+    id: 'where-file-repair',
+    category: 'where-is',
+    question: 'Where do I retry files that could not be made searchable?',
+    expectViewIds: ['admin.file_repair'],
+  },
+  {
     id: 'where-disputes',
     category: 'where-is',
     question: 'Where do I handle Stripe disputes?',
@@ -257,6 +263,13 @@ export const ADMIN_EVAL_CASES: readonly AdminEvalCase[] = [
     question: 'What are dead letters?',
     expectViewIds: ['admin.dead_letters'],
     expect: ['\\bqueues?\\b', '\\b(?:fail|failed|failure)'],
+  },
+  {
+    id: 'what-file-repair',
+    category: 'what-is',
+    question: 'What is the File repair page for?',
+    expectViewIds: ['admin.file_repair'],
+    expect: ['\\bsearch', '\\bretr(?:y|ie)'],
   },
   {
     id: 'what-held-grants',

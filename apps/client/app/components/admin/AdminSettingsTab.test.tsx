@@ -36,15 +36,18 @@ vi.mock('./AdminSettingInputField', () => ({
     setting,
     defaultValue,
     lockedNote,
+    subSettings,
   }: {
     setting: { key: SettingKey };
     defaultValue: unknown;
     lockedNote?: string;
+    subSettings?: { setting: { key: string } }[];
   }) => (
     <div
       data-testid={`generic-setting-${setting.key}`}
       data-default-value={JSON.stringify(defaultValue)}
       data-locked-note={lockedNote}
+      data-sub-settings={subSettings?.map(sub => sub.setting.key).join(',')}
     />
   ),
 }));
@@ -692,5 +695,66 @@ describe('AdminSettingsTab deep link', () => {
 
     expect(screen.getByTestId('admin-setting-anchor-turnstileEnabled')).not.toHaveAttribute('data-highlighted');
     expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+});
+
+describe('pointer links', () => {
+  it.each([
+    ['AI', () => renderAiTab(), 'admin-settings-models-link-AI'],
+    [
+      'Security',
+      () => renderTab(findTab(settingsMap.freeTierModelGateEnabled.category)),
+      `admin-settings-models-link-${settingsMap.freeTierModelGateEnabled.category}`,
+    ],
+  ])('names the Models settings link as a real link on the %s tab, with an href', (_tab, renderIt, testId) => {
+    renderIt();
+
+    const link = screen.getByTestId(testId);
+    expect(link.tagName).toBe('A');
+    expect(link).toHaveAccessibleName('Models > Settings');
+    expect(link.getAttribute('href')).toContain('modelsSection=settings');
+    // The sentence reads whole, link name included, rather than "... are edited in ."
+    expect(link.parentElement?.textContent).toMatch(/are edited in Models > Settings\.$/);
+  });
+
+  it('still navigates in-app on a plain click', () => {
+    renderAiTab();
+
+    fireEvent.click(screen.getByTestId('admin-settings-models-link-AI'));
+    const call = router.navigate.mock.calls.at(-1)?.[0] as { to: string; search: Record<string, unknown> };
+    expect(call.search).toMatchObject({ tab: 'models', modelsSection: 'settings' });
+  });
+});
+
+describe('cheap lane settings', () => {
+  it('render in the Credits group beside the new-account spend cap, the limits only while the lane is on', () => {
+    renderTab(findTab(settingsMap.cheapLaneEnabled.category));
+
+    const switchRow = screen.getByTestId('admin-setting-anchor-cheapLaneEnabled');
+    const spendCapRow = screen.getByTestId('admin-setting-anchor-newAccountSpendCapDays');
+    // Same group section: the nearest settings card holds both.
+    expect(switchRow.closest('[class*="MuiSheet"], section, [class*="SettingsSection"]')).toBe(
+      spendCapRow.closest('[class*="MuiSheet"], section, [class*="SettingsSection"]')
+    );
+    expect(settingsMap.cheapLaneEnabled.group).toBe(settingsMap.newAccountSpendCapDays.group);
+    // The limits depend on the switch, which ships off.
+    expect(screen.queryByTestId('admin-setting-anchor-cheapLaneMaxPromptTokens')).toBeNull();
+  });
+
+  it('shows the lane limits once the switch is on', () => {
+    serverSettings = [{ settingName: 'cheapLaneEnabled', settingValue: 'true' }];
+    renderTab(findTab(settingsMap.cheapLaneEnabled.category));
+
+    // Each limit renders inline under the switch (a boolean) or as its own row (a number).
+    const inline = screen.getByTestId('generic-setting-cheapLaneEnabled').dataset.subSettings?.split(',') ?? [];
+    for (const key of [
+      'cheapLaneWebOnly',
+      'cheapLaneMaxOutputUsdPer1M',
+      'cheapLaneMaxPromptTokens',
+      'cheapLaneRequestsPerMinute',
+      'cheapLaneDailySpendCapCredits',
+    ]) {
+      expect(inline.includes(key) || screen.queryByTestId(`generic-setting-${key}`) !== null, key).toBe(true);
+    }
   });
 });

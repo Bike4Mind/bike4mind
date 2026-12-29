@@ -140,6 +140,19 @@ describe('GearPromotionsList', () => {
     expect(screen.getByTestId('manage-gears-promotion-status-voice-paused')).toHaveTextContent('Paused');
   });
 
+  it('fits its columns and the row menu in the 69rem a 1440 px screen leaves for the table', async () => {
+    listReturns([ACTIVE]);
+    renderList();
+
+    const row = await screen.findByTestId('manage-gears-promotion-row-voice-dec18');
+    const table = row.closest('table') as HTMLTableElement;
+    const columns = [...table.querySelectorAll<HTMLElement>('thead th')].map(cell => parseFloat(cell.style.width));
+    const minWidth = parseFloat(getComputedStyle(table).minWidth);
+    expect(columns).toHaveLength(9);
+    expect(columns.reduce((sum, width) => sum + width, 0)).toBeLessThanOrEqual(minWidth);
+    expect(minWidth).toBeLessThanOrEqual(69);
+  });
+
   it('opens the campaign at its Reward section when a row is clicked', async () => {
     listReturns([ACTIVE]);
     renderList();
@@ -203,6 +216,24 @@ describe('GearPromotionsList', () => {
       expect(screen.queryByTestId(`manage-gears-promotion-pause-${key}`)).not.toBeInTheDocument();
       expect(screen.queryByTestId(`manage-gears-promotion-end-${key}`)).not.toBeInTheDocument();
     }
+  });
+
+  it.each(['active', 'paused'] as const)('offers no changes for an %s bonus past its claim-by', async status => {
+    const over = { status, endsAt: '2026-12-12T12:00:00.000Z' };
+    listReturns([
+      row({ id: 'p9', key: 'voice-over', ...over, claimBy: '2026-12-20T12:00:00.000Z' }),
+      row({ id: 'p10', key: 'voice-claimable', ...over, claimBy: '2026-12-20T12:00:01.000Z' }),
+    ]);
+    renderList();
+
+    await openMenu('voice-over');
+    expect(await screen.findByTestId('manage-gears-promotion-open-voice-over')).toBeInTheDocument();
+    for (const action of ['pause', 'resume', 'end'])
+      expect(screen.queryByTestId(`manage-gears-promotion-${action}-voice-over`)).not.toBeInTheDocument();
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await openMenu('voice-claimable');
+    expect(await screen.findByTestId('manage-gears-promotion-end-voice-claimable')).toBeInTheDocument();
   });
 
   it('ends a bonus only after the confirm dialog, and shows a refusal in it', async () => {

@@ -167,6 +167,8 @@ import { XcodeSimulatorDriver } from './simulator/XcodeSimulatorDriver';
 import { registerPullRequests } from '../pr';
 import type { PrMonitor } from '../pr/PrMonitor';
 import { appWindows, focusedAppWindow } from '../windows';
+import { createExportRenderer } from './productions/localExport/exportWindow';
+import { LocalExports } from './productions/localExport/LocalExports';
 import { registerClaudeImport, registerWebParts } from '../claudeImport';
 import { fetchSignedBytes } from '../claudeImport/webParts';
 import type { ClaudeImportService } from '../claudeImport/ClaudeImportService';
@@ -787,6 +789,23 @@ export function registerChat(
     warn: message => logger.warn(message),
     auth,
     reveal: path => shell.showItemInFolder(path),
+    localExports: new LocalExports({
+      store: productionMedia,
+      currentScope: accountScopeKey,
+      render: createExportRenderer({ warn: message => logger.warn(message) }),
+      onChanged: event => send(IPC_CHANNELS.productionsLocalExportChanged, event),
+      warn: message => logger.warn(message),
+    }),
+    pickExportPath: async (sender, fileName) => {
+      const options = {
+        title: 'Save a copy of the export',
+        defaultPath: join(app.getPath('downloads'), fileName),
+        filters: [{ name: 'MP4 video', extensions: ['mp4'] }],
+      };
+      const window = BrowserWindow.fromWebContents(sender);
+      const picked = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));
+      return picked.canceled || !picked.filePath ? null : picked.filePath;
+    },
   });
   registerDirect(ipcMain, () => {
     const api = auth.getSessionBoundApiClient();

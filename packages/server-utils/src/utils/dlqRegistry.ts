@@ -988,7 +988,7 @@ const DLQ_REGISTRY = [
     sourceQueue: null,
     replay: 'unsafe',
     description: 'Retains alarm notifications that could not reach the alarm handler.',
-    replayNote: 'SNS delivers notifications directly; there is no SQS replay destination.',
+    replayNote: 'SNS and a recheck schedule invoke the handler directly; there is no SQS replay destination.',
     owner: 'Platform ops',
     describe: entityAt('Alarm', 'AlarmName'),
   },

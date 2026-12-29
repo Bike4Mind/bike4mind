@@ -1,6 +1,12 @@
 import type { ArtifactCompileRequest, ArtifactCompileResult } from './artifactCompile';
 import type { HostBridgeApi } from './hostBridge';
-import type { InstalledAppOpenResult, InstalledAppsSnapshot, InstalledAppUninstallResult } from './installedApps';
+import type {
+  InstalledAppInstallRequest,
+  InstalledAppInstallResult,
+  InstalledAppOpenResult,
+  InstalledAppsSnapshot,
+  InstalledAppUninstallResult,
+} from './installedApps';
 import type { HostConnectionsApi, HostInstallApi } from './hostConnection';
 import type { HostResult } from './hostProtocol';
 import type { SkinSummary, SoundPackSummary } from './mods';
@@ -19,7 +25,8 @@ import type { NewWebChatRequest } from './webLinkedChat';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from './attention';
 import type { AppMenuAction, RendererErrorReport } from './appShell';
 import type { AccountBilling, AccountCredits, AccountProfile, AccountSelection, SubscribePlanResult } from './account';
-import type { FeedbackSubmitResult } from './feedback';
+import type { FeedbackDiagnosticEntry } from '@bike4mind/common';
+import type { DiagnosticsRequest, FeedbackSubmission, FeedbackSubmitResult, ReportedError } from './feedback';
 import type { AccountPage, AuthState, EnvironmentSelection, SetEnvironmentResult } from './auth';
 import type {
   ChromeHostsResult,
@@ -334,6 +341,15 @@ export const IPC_CHANNELS = {
   productionsRender: 'productions:render',
   productionsMedia: 'productions:media',
   productionsReveal: 'productions:reveal',
+  productionsCancelLocalExport: 'productions:cancel-local-export',
+  productionsRevealLocalExport: 'productions:reveal-local-export',
+  productionsSaveLocalExport: 'productions:save-local-export',
+  productionsLocalExportChanged: 'productions:local-export-changed',
+  productionExportJob: 'productionexport:job',
+  productionExportRead: 'productionexport:read',
+  productionExportWrite: 'productionexport:write',
+  productionExportProgress: 'productionexport:progress',
+  productionExportFinish: 'productionexport:finish',
   productionsDirectState: 'productions:direct-state',
   productionsDirectStart: 'productions:direct-start',
   productionsDirectSave: 'productions:direct-save',
@@ -373,6 +389,9 @@ export const IPC_CHANNELS = {
   accountSubscribePlan: 'account:subscribe-plan',
   accountPurchaseCredits: 'account:purchase-credits',
   accountSendFeedback: 'account:send-feedback',
+  diagnosticsCollect: 'diagnostics:collect',
+  /** An error a window showed. Its input is untrusted. */
+  diagnosticsReportShown: 'diagnostics:report-shown',
   accountGetSelection: 'account:get-selection',
   accountSelectPayer: 'account:select-payer',
   accountSelectionChanged: 'account:selection-changed',
@@ -843,10 +862,12 @@ export const IPC_CHANNELS = {
   soundPacksList: 'soundpacks:list',
   /** Pushed with the fresh list when the mods folder changes. */
   soundPacksChanged: 'soundpacks:changed',
-  // Installed apps (main/apps). The first five are the main renderer's; installed-app windows
+  // Installed apps (main/apps). All but the bridge channel are the main renderer's; installed-app windows
   // are refused on them.
   installedAppsList: 'installedapps:list',
   installedAppsRefresh: 'installedapps:refresh',
+  installedAppsAvailable: 'installedapps:available',
+  installedAppsInstall: 'installedapps:install',
   installedAppsOpen: 'installedapps:open',
   installedAppsUninstall: 'installedapps:uninstall',
   /** main -> renderer push whenever the list or a window's running state changes. */
@@ -1135,6 +1156,9 @@ export interface DesktopApi {
     list(): Promise<InstalledAppsSnapshot>;
     /** Re-read the install records from the server, then the list. */
     refresh(): Promise<InstalledAppsSnapshot>;
+    /** Whether to offer installs: of one artifact, or without one by the platform setting. */
+    available(artifactId?: string): Promise<boolean>;
+    install(request: InstalledAppInstallRequest): Promise<InstalledAppInstallResult>;
     open(appId: string): Promise<InstalledAppOpenResult>;
     uninstall(appId: string): Promise<InstalledAppUninstallResult>;
     onChanged(listener: (snapshot: InstalledAppsSnapshot) => void): () => void;
@@ -1170,7 +1194,7 @@ export interface DesktopApi {
     subscribePlan(priceId: string): Promise<SubscribePlanResult>;
     /** Resolves when the payment window closes, not as proof of payment. */
     purchaseCredits(packageId: string, acceptedTerms?: boolean): Promise<SubscribePlanResult>;
-    sendFeedback(content: string): Promise<FeedbackSubmitResult>;
+    sendFeedback(submission: FeedbackSubmission): Promise<FeedbackSubmitResult>;
     /**
      * Who pays for credit-spending calls, and the accounts that could. `fresh` re-reads balances
      * and organizations; otherwise main answers from its last read.
@@ -1877,6 +1901,13 @@ export interface DesktopApi {
     toggle(): Promise<boolean>;
     isOpen(): Promise<boolean>;
     onOpenChanged(listener: (open: boolean) => void): () => void;
+  };
+  /** What a feedback report can say about the app; collected, redacted and sent by main. */
+  diagnostics: {
+    /** The entries a report about this request sends, held by main until this window sends it. */
+    collect(request: DiagnosticsRequest): Promise<FeedbackDiagnosticEntry[]>;
+    /** Remember an error this window showed. Fire-and-forget. */
+    reportShown(error: ReportedError): void;
   };
   /**
    * The developer log window's own surface. Used by the `#/dev-logs` route and nothing else.

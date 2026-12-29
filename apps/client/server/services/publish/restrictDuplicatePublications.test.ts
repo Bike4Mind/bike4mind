@@ -69,7 +69,15 @@ describe('restrictDuplicatePublications', () => {
     });
     expect(updateManyMock).toHaveBeenCalledWith(
       { _id: { $in: ['id-old-pub', 'id-old-team'] }, ownerId: 'owner1', deletedAt: null },
-      { $set: { visibility: 'private', discoverable: false, listedInExplore: false, exploreAudience: 'members' } }
+      {
+        $set: {
+          visibility: 'private',
+          discoverable: false,
+          listedForTeam: false,
+          listedInExplore: false,
+          exploreAudience: 'members',
+        },
+      }
     );
     expect(invalidateMock).toHaveBeenCalledTimes(1);
     expect(invalidateMock.mock.calls[0][0]).toMatchObject({ publicId: 'old-pub', sourceKind: 'reply' });

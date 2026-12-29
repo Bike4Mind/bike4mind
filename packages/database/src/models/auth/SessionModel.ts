@@ -487,6 +487,24 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     );
   }
 
+  /** The detaching counterpart of addKnowledgeIdsWithUpdateAccess: `$pull`s only the given ids. */
+  async removeKnowledgeIdsWithUpdateAccess(
+    user: Pick<IUserDocument, 'id' | 'groups'>,
+    data: Partial<Omit<ISessionDocument, 'knowledgeIds'>> & { id: string },
+    knowledgeIds: string[],
+    opts?: { includeGlobalWrite?: boolean }
+  ): Promise<ISessionDocument | null> {
+    // Kept out of the `$set` for the same reason as in addKnowledgeIdsWithUpdateAccess.
+    const { id, knowledgeIds: _replacedList, ...setData } = data as typeof data & { knowledgeIds?: unknown };
+    if (!mongoose.isObjectIdOrHexString(id)) return null;
+    return this._plainUpdate(
+      { _id: convertId(id), deletedAt: null, $or: updateAccessArms(user, opts) },
+      setData as Record<string, unknown>,
+      undefined,
+      { $pull: { knowledgeIds: { $in: knowledgeIds } } }
+    );
+  }
+
   async upsertByOpenaiConversationId(openaiConversationId: string, update: Partial<ISession>) {
     // Scope the match to the owner: the conversation id is client-controlled (it comes
     // straight from the uploaded export), so without userId a forged id colliding with

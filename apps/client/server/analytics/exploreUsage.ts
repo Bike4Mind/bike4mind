@@ -1,12 +1,17 @@
 import type { PipelineStage } from 'mongoose';
-import { ExploreEvents } from '@bike4mind/common';
+import { ExploreEvents, type ExplorePublicMetric } from '@bike4mind/common';
+import {
+  ExploreDailyTotal,
+  type IExploreDailyTotal,
+} from '@bike4mind/database/models/analytics/ExploreDailyTotalModel';
 import { CounterLog } from '@bike4mind/database/models/infra/ops/CounterLogModel';
 import type { AnalyticsAccounts, AnalyticsOverviewQuery, AnalyticsStat } from '@client/app/utils/analyticsOverview';
 import type { ExploreUsage } from '@client/app/utils/analyticsExplore';
 import { withinBudget } from '@bike4mind/server-utils/analytics/activationFunnel';
 import { formatDay, shiftDay } from '@bike4mind/server-utils/analytics/analyticsRollup';
 import { isCountedUser, loadCountingContext, loadUserFlags } from '@bike4mind/server-utils/analytics/signupCohort';
-import { mondayOf, resolveOverviewWindow } from './analyticsOverview';
+import { isExplorePublicOpen } from '@server/services/publish/exploreAccess';
+import { mondayOf, resolveOverviewWindow, type OverviewWindow } from './analyticsOverview';
 
 const QUERY_DEADLINE_MS = 15_000;
 // ms. The whole request, kept well inside the 60s API Lambda so a slow report fails with a handled 504.
@@ -104,6 +109,58 @@ async function loadRecordingStart(): Promise<string | null> {
   return first ? formatDay(first.datetime) : null;
 }
 
+/**
+ * The recorded days of the tables' two periods. Days before recording are unknown, not zero, so the current
+ * period is cut to the recorded days or dropped, and a partly recorded previous one is dropped: it would
+ * make every change look like growth.
+ */
+function recordedPeriods(window: OverviewWindow, recordingStarted: string | null) {
+  const recorded = ({ from, to }: Days): Days | null => {
+    if (!recordingStarted || to < recordingStarted || from > to) return null;
+    return { from: later(from, recordingStarted), to };
+  };
+  return {
+    recorded,
+    current: recorded({ from: window.from, to: window.partialDay ? shiftDay(window.to, -1) : window.to }),
+    previous: window.previous && recordingStarted && window.previous.from >= recordingStarted ? window.previous : null,
+    reachesBeforeRecording: recordingStarted !== null && (window.previous?.from ?? window.from) < recordingStarted,
+  };
+}
+
+const statOf = (
+  { current, previous }: { current: Days | null; previous: Days | null },
+  measure: (days: Days) => number | null
+): AnalyticsStat => ({ value: current && measure(current), previous: previous && measure(previous) });
+
+async function loadSignedOut(window: OverviewWindow): Promise<ExploreUsage['signedOut']> {
+  const [open, first, totals] = await Promise.all([
+    isExplorePublicOpen(),
+    ExploreDailyTotal.findOne()
+      .sort({ day: 1 })
+      .select({ day: 1 })
+      .maxTimeMS(QUERY_DEADLINE_MS)
+      .lean<Pick<IExploreDailyTotal, 'day'>>(),
+    ExploreDailyTotal.find({ day: { $gte: window.previous?.from ?? window.from, $lte: window.to } })
+      .maxTimeMS(QUERY_DEADLINE_MS)
+      .lean<IExploreDailyTotal[]>(),
+  ]);
+  const recordingStarted = first?.day ?? null;
+  const { reachesBeforeRecording, ...periods } = recordedPeriods(window, recordingStarted);
+  const sumOf = (metric: ExplorePublicMetric) =>
+    statOf(periods, days =>
+      totals.reduce((sum, row) => (row.metric === metric && within(row.day, days) ? sum + row.count : sum), 0)
+    );
+  return {
+    open,
+    hasTotals: totals.some(({ day }) => within(day, window)),
+    recordingStarted,
+    reachesBeforeRecording,
+    visits: sumOf('visit'),
+    pageOpens: sumOf('page_open'),
+    signUpClicks: sumOf('signup_click'),
+  };
+}
+
 /** Which user ids the Accounts filter keeps. */
 async function loadAccountFilter(userIds: string[], accounts: AnalyticsAccounts): Promise<(userId: string) => boolean> {
   if (accounts === 'all') return () => true;
@@ -164,8 +221,8 @@ function openedShare(additions: readonly ListingChange[], opens: ReadonlyMap<str
 }
 
 /**
- * How signed-in people use Explore. The tables cover complete days, like the page's tiles; the weekly bars
- * cover every whole week the range touches, today included.
+ * How people use Explore, signed in and signed out. The tables cover complete days, like the page's tiles;
+ * the weekly bars cover every whole week the range touches, today included.
  */
 export async function getExploreUsage(query: AnalyticsOverviewQuery, now: Date): Promise<ExploreUsage> {
   return withinBudget(
@@ -178,17 +235,8 @@ export async function getExploreUsage(query: AnalyticsOverviewQuery, now: Date):
 async function buildExploreUsage(query: AnalyticsOverviewQuery, now: Date): Promise<ExploreUsage> {
   const window = resolveOverviewWindow(query, now);
   const { today } = window;
-  const recordingStarted = await loadRecordingStart();
-
-  // Days before recording are unknown, not zero, so a period is cut to the recorded days or dropped.
-  const recorded = ({ from, to }: Days): Days | null => {
-    if (!recordingStarted || to < recordingStarted || from > to) return null;
-    return { from: later(from, recordingStarted), to };
-  };
-  const current = recorded({ from: window.from, to: window.partialDay ? shiftDay(window.to, -1) : window.to });
-  // A partly recorded previous period would make every change look like growth.
-  const previous =
-    window.previous && recordingStarted && window.previous.from >= recordingStarted ? window.previous : null;
+  const [recordingStarted, signedOut] = await Promise.all([loadRecordingStart(), loadSignedOut(window)]);
+  const { recorded, current, previous, reachesBeforeRecording } = recordedPeriods(window, recordingStarted);
 
   const firstWeek = mondayOf(window.from);
   const loadFrom = later(earlier(window.previous?.from ?? firstWeek, firstWeek), EXPLORE_EVENTS_EPOCH);
@@ -221,10 +269,7 @@ async function buildExploreUsage(query: AnalyticsOverviewQuery, now: Date): Prom
     pageOpens.set(open.publicId, [...(pageOpens.get(open.publicId) ?? []), open]);
   }
 
-  const stat = (measure: (days: Days) => number | null): AnalyticsStat => ({
-    value: current && measure(current),
-    previous: previous && measure(previous),
-  });
+  const stat = (measure: (days: Days) => number | null) => statOf({ current, previous }, measure);
   const people = (rows: readonly UserDay[]) => (days: Days) =>
     distinct(rows.filter(({ day }) => within(day, days)).map(({ userId }) => userId));
   const changed = (kind: ListingChange['change'], days: Days) =>
@@ -249,13 +294,14 @@ async function buildExploreUsage(query: AnalyticsOverviewQuery, now: Date): Prom
 
   const range: Days = { from: window.from, to: window.to };
   const hasActivity =
+    signedOut.hasTotals ||
     [visits, openDays, searches].some(rows => rows.some(({ day }) => within(day, range))) ||
     changes.some(({ at }) => within(formatDay(at), range));
 
   return {
     accounts: query.accounts,
     recordingStarted,
-    reachesBeforeRecording: recordingStarted !== null && (window.previous?.from ?? window.from) < recordingStarted,
+    reachesBeforeRecording,
     hasActivity,
     weeks,
     signedIn: {
@@ -270,5 +316,6 @@ async function buildExploreUsage(query: AnalyticsOverviewQuery, now: Date): Prom
       openedWithin7Days: { ...stat(days => newPages(days).share), tooNew: current ? newPages(current).tooNew : 0 },
       emptySearches: stat(emptyShare),
     },
+    signedOut,
   };
 }

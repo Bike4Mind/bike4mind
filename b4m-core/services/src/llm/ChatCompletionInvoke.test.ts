@@ -245,7 +245,7 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       expect(updated).toEqual(expect.objectContaining({ id: 'quest-1', status: 'running' }));
       expect(updated).not.toHaveProperty('signupActivity');
       expect(options).toEqual({
-        unset: ['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'questMasterPlanId'],
+        unset: ['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'retryRequestedAt', 'questMasterPlanId'],
       });
     }
   );
@@ -282,7 +282,15 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
     const [updated, options] = await retryQuestWithLakeSaves(`${body.message} (before edit)`);
     expect(updated).not.toHaveProperty('lakeSaveCount');
     expect(options).toEqual({
-      unset: ['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'questMasterPlanId', 'lakeSaveCount'],
+      unset: [
+        'errorCode',
+        'turnTiming',
+        'turnStop',
+        'turnDiagnostics',
+        'retryRequestedAt',
+        'questMasterPlanId',
+        'lakeSaveCount',
+      ],
     });
   });
 
@@ -310,7 +318,14 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
     expect(quest?.questMasterPlanId).toBeUndefined();
     const [updated, options] = mockDb.quests.update.mock.calls[0];
     expect(updated).toHaveProperty('questMasterReply', null);
-    expect(options.unset).toEqual(['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'questMasterPlanId']);
+    expect(options.unset).toEqual([
+      'errorCode',
+      'turnTiming',
+      'turnStop',
+      'turnDiagnostics',
+      'retryRequestedAt',
+      'questMasterPlanId',
+    ]);
   });
 
   // Same boundary: a workflow-style caller's integration isolation would silently lapse on the

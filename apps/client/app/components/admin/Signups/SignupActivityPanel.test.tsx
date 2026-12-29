@@ -25,6 +25,7 @@ const bucket = (start: string, total: number, suspected: number) => ({
   total,
   suspected,
   likelyLegit: total - suspected,
+  tooNew: 0,
   unclassified: 0,
   bySignal: { ...emptySignalCounts(), domainCadence: suspected },
   baseline: { median: 2, p90: 4 },
@@ -40,6 +41,7 @@ const series: SignupTimeseries = {
     total: 30,
     suspected: 26,
     likelyLegit: 4,
+    tooNew: 0,
     unclassified: 0,
     bySignal: { ...emptySignalCounts(), domainCadence: 26 },
   },
@@ -59,6 +61,22 @@ describe('SignupActivityPanel', () => {
     expect(screen.getByTestId('users-signup-chart').textContent).toBe('status');
     fireEvent.click(screen.getByTestId('users-signup-mode-signals'));
     expect(screen.getByTestId('users-signup-chart').textContent).toBe('signals');
+  });
+
+  it('counts accounts too new to judge apart from likely legit ones', () => {
+    const split = { likelyLegit: 1, tooNew: 3 };
+    const data = {
+      ...series,
+      buckets: series.buckets.map(entry => (entry.total > 0 ? { ...entry, ...split } : entry)),
+      totals: { ...series.totals, ...split },
+    };
+    mocks.useSignupTimeseries.mockReturnValue({ data, isLoading: false, isError: false, refetch: vi.fn() });
+    wrap(<SignupActivityPanel range="7d" onRangeChange={vi.fn()} onSelectWindow={vi.fn()} />);
+    expect(screen.getByTestId('users-signup-summary')).toHaveTextContent(
+      '30 signups: 1 likely legit, 26 suspected, 3 too new to tell. Select a bar'
+    );
+    fireEvent.click(screen.getByTestId('users-signup-table-toggle'));
+    expect(screen.getByRole('columnheader', { name: /Too new to tell/ })).toBeInTheDocument();
   });
 
   it('filters the user list to a period from the table view', () => {
@@ -117,5 +135,13 @@ describe('NewSignupsTile', () => {
     expect(screen.getByTestId('admin-dashboard-signups-suspected').textContent).toContain('26 suspected');
     fireEvent.click(screen.getByTestId('admin-dashboard-signups-review-btn'));
     expect(onReview).toHaveBeenCalled();
+  });
+
+  it('names the accounts too new to judge beside the headline', () => {
+    const data = { ...series, totals: { ...series.totals, likelyLegit: 1, tooNew: 3 } };
+    mocks.useSignupTimeseries.mockReturnValue({ data, isLoading: false, isError: false, refetch: vi.fn() });
+    wrap(<NewSignupsTile onReview={vi.fn()} />);
+    expect(screen.getByTestId('admin-dashboard-signups-legit')).toHaveTextContent('1');
+    expect(screen.getByTestId('admin-dashboard-signups-suspected')).toHaveTextContent('3 too new to tell');
   });
 });

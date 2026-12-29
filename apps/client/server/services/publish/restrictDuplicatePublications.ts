@@ -70,7 +70,7 @@ export async function restrictDuplicatePublications(keep: DuplicateKeeper, logge
 
   await PublishedArtifact.updateMany(
     { _id: { $in: siblings.map(s => s._id) }, ownerId: keep.ownerId, deletedAt: null },
-    { $set: { visibility: 'private', discoverable: false, ...UNLISTED_FROM_EXPLORE } }
+    { $set: { visibility: 'private', discoverable: false, listedForTeam: false, ...UNLISTED_FROM_EXPLORE } }
   );
   // Awaited, not fire-and-forget: a Lambda can freeze before a dangling promise sends.
   for (const sibling of siblings) {

@@ -17,7 +17,8 @@ import {
   persistAndEnqueueJob,
   resolveJobOwner,
 } from '../generationJobs/createJob';
-import { dailyLimitRefusal, fullFilesQuota } from './shared';
+import { dailyLimitRefusal } from '../generationJobs/dailySpendCap';
+import { callerSpendRefusal, fullFilesQuota } from './shared';
 import {
   AUDIO_JOB_MAX_WALL_CLOCK_MS,
   type CreateSpeechJobDeps,
@@ -99,11 +100,22 @@ export async function createSpeechJob(
   const settings = await deps.getSettings();
   const capped = await dailyLimitRefusal(input.user, settings.enforceCredits, deps);
   if (capped) return capped;
+  const requiredCredits = estimateTtsHoldCredits(vendor, request.model, text.length, candidates);
+  const refusedSpend = await callerSpendRefusal(
+    {
+      enforceCredits: settings.enforceCredits,
+      user: input.user,
+      totalCredits: requiredCredits,
+      checkPaidSpend: input.checkPaidSpend,
+    },
+    deps.now()
+  );
+  if (refusedSpend) return refusedSpend;
   const held = await holdJobCredits(
     {
       enforceCredits: settings.enforceCredits,
       user: input.user,
-      requiredCredits: estimateTtsHoldCredits(vendor, request.model, text.length, candidates),
+      requiredCredits,
       featureLabel: 'text-to-speech',
       apiKeyId: input.apiKeyId,
       ...(input.run && { run: input.run }),

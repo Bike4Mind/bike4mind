@@ -357,6 +357,8 @@ export const SettingKeySchema = z.enum([
   'EnableCallableFunctions',
   'EnableCallableFunctionsMcp',
   'EnableInstalledApps',
+  'EnableOrgArtifacts',
+  'EnableLiveDocuments',
   'CallableFunctionTimeLimitSeconds',
   'CallableFunctionPendingCallLimit',
   'CallableFunctionDataFileMaxMb',
@@ -597,7 +599,19 @@ export const SettingKeySchema = z.enum([
   'newAccountSpendCapDays',
   'newAccountHourlySpendCapCredits',
   'newAccountDailySpendCapCredits',
+  'cheapLaneEnabled',
+  'cheapLaneWebOnly',
+  'cheapLaneMaxOutputUsdPer1M',
+  'cheapLaneMaxPromptTokens',
+  'cheapLaneRequestsPerMinute',
+  'cheapLaneDailySpendCapCredits',
+  'cheapLaneOutOfCreditsDailyBudgetUsd',
   'paidCompletionOverdraftCredits',
+  'unchargedTurnPaidDailyCredits',
+  'unchargedTurnFreeDailyCredits',
+  'unchargedTurnNewAccountDailyCredits',
+  'unchargedTurnEstablishedSharedDailyCredits',
+  'unchargedTurnNewAccountsSharedDailyCredits',
   'spendMonitorEnabled',
   'spendMonitorSlackEnabled',
   'spendMonitorPlatformSpikeRatio',
@@ -2828,6 +2842,8 @@ export const API_SERVICE_GROUPS = {
       { key: 'CallableFunctionDataFileMaxMb', order: 24.7 },
       { key: 'CallableFunctionDataTotalMaxMb', order: 24.8 },
       { key: 'EnableInstalledApps', order: 24.9 },
+      { key: 'EnableOrgArtifacts', order: 24.95 },
+      { key: 'EnableLiveDocuments', order: 24.96 },
       { key: 'EnableBriefcase', order: 25 },
       { key: 'EnableBriefcaseDefault', order: 26 },
       { key: 'EnableImageTemplates', order: 27 },
@@ -2920,7 +2936,19 @@ export const API_SERVICE_GROUPS = {
       { key: 'newAccountSpendCapDays', order: 19.1 },
       { key: 'newAccountHourlySpendCapCredits', order: 19.2 },
       { key: 'newAccountDailySpendCapCredits', order: 19.3 },
+      { key: 'cheapLaneEnabled', order: 19.31 },
+      { key: 'cheapLaneWebOnly', order: 19.311 },
+      { key: 'cheapLaneMaxOutputUsdPer1M', order: 19.312 },
+      { key: 'cheapLaneMaxPromptTokens', order: 19.313 },
+      { key: 'cheapLaneRequestsPerMinute', order: 19.314 },
+      { key: 'cheapLaneDailySpendCapCredits', order: 19.315 },
+      { key: 'cheapLaneOutOfCreditsDailyBudgetUsd', order: 19.316 },
       { key: 'paidCompletionOverdraftCredits', order: 19.35 },
+      { key: 'unchargedTurnPaidDailyCredits', order: 19.36 },
+      { key: 'unchargedTurnFreeDailyCredits', order: 19.37 },
+      { key: 'unchargedTurnNewAccountDailyCredits', order: 19.38 },
+      { key: 'unchargedTurnEstablishedSharedDailyCredits', order: 19.391 },
+      { key: 'unchargedTurnNewAccountsSharedDailyCredits', order: 19.392 },
       { key: 'spendMonitorEnabled', order: 19.41 },
       { key: 'spendMonitorSlackEnabled', order: 19.42 },
       { key: 'spendMonitorPlatformSpikeRatio', order: 19.43 },
@@ -3934,10 +3962,35 @@ export const settingsMap = {
     // Read through resolveCallableFunctionsMcpEnabled in packages/server-utils, never as the raw platform value.
     scope: { settableAt: [SettingScopeLevel.Organization] },
   }),
+  EnableOrgArtifacts: makeBooleanSetting({
+    key: 'EnableOrgArtifacts',
+    name: 'Enable Organization Artifacts',
+    defaultValue: false,
+    description:
+      'Lets members share a copy of an HTML artifact with their organization, which then owns the copy. Off (default): nothing can be shared or updated. Copies shared before it was turned off stay readable. Can be overridden per organization.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.95,
+    dependsOn: 'EnableArtifacts',
+    // Read through isOrgArtifactSharingOn in packages/server-utils, never as the raw platform value.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
+  EnableLiveDocuments: makeBooleanSetting({
+    key: 'EnableLiveDocuments',
+    name: 'Enable Live Documents',
+    defaultValue: false,
+    description:
+      'Lets members of an organization on a paid plan create documents the organization owns. Off (default): nothing can be created or changed. Documents created before it was turned off stay readable. Can be overridden per organization.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 24.96,
+    // Read through readLiveDocumentStatus in packages/server-utils, never as the raw platform value.
+    scope: { settableAt: [SettingScopeLevel.Organization] },
+  }),
   EnableInstalledApps: makeBooleanSetting({
     key: 'EnableInstalledApps',
     name: 'Enable Installed Apps',
-    // Off until the desktop install UI ships.
+    // Off by default while experimental.
     defaultValue: false,
     description:
       "Lets people install an HTML or React artifact as a standalone app from the desktop app. Off: new installs are refused and existing installs are disabled until it is turned back on. Can be overridden per organization; an organization setting applies to installs of that organization's artifacts, and personal installs follow the platform value.",
@@ -5885,7 +5938,7 @@ export const settingsMap = {
       ChatModels.GEMINI_2_5_FLASH_LITE,
     ],
     description:
-      'Model IDs free accounts may call across all modalities while the Free-Tier Model Gate is on, one per line (with the gate scope set to "media", text models pass without being listed). Media models are paid-only unless explicitly listed. Conversational voice uses the ID elevenlabs. A model missing here, including a newly added one and the Default API Model, is paid-only (with the scope set to "media", only a missing media model is). Free Tier by Feature can replace this list for one feature or make its API key calls paid-only. A free account that calls the chat or agent-execution API without a model starts on the first text model listed here that it can use.',
+      'Model IDs free accounts may call across all modalities while the Free-Tier Model Gate is on, one per line (with the gate scope set to "media", text models pass without being listed). Media models are paid-only unless explicitly listed. Conversational voice uses the ID elevenlabs. A model missing here, including a newly added one and the Default API Model, is paid-only (with the scope set to "media", only a missing media model is). Free Tier by Feature can replace this list for one feature or make its API key calls paid-only. A free account that calls the chat or agent-execution API without a model starts on the first text model listed here that it can use. While Cheap Lane is on, the text models listed here (priced under the cheap-lane output ceiling) are exempt from the free-tier daily caps and the New Account Spend Cap.',
     category: 'SecOps',
     group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
     order: 3,
@@ -6424,7 +6477,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Daily credit allowance for a free-tier account older than 7 days, counted per UTC calendar day. Once spend for the day reaches this cap, new requests are refused with a 429 until the next UTC midnight; the request that crosses the cap is not cut off, so a day can end slightly over it. Set to 0 to disable the cap for every free-tier account, including the day-1 and days 2-7 tiers.',
+      'Daily credit allowance for a free-tier account older than 7 days, counted per UTC calendar day. Once spend for the day reaches this cap, new requests are refused with a 429 until the next UTC midnight; the request that crosses the cap is not cut off, so a day can end slightly over it. Set to 0 to disable the cap for every free-tier account, including the day-1 and days 2-7 tiers. While Cheap Lane is on, cheap-lane models are exempt from it and their spend is not counted toward it.',
     category: 'Users',
   }),
   freeTierDay1SpendCapCredits: makeNumberSetting({
@@ -6435,7 +6488,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Daily spend cap for a free-tier account during its first 24 hours (by account age; spend still resets at UTC midnight). Higher than the steady-state cap to let genuine new users explore. Set to 0 to fall back to the steady-state cap.',
+      'Daily spend cap for a free-tier account during its first 24 hours (by account age; spend still resets at UTC midnight). Higher than the steady-state cap to let genuine new users explore. Set to 0 to fall back to the steady-state cap. While Cheap Lane is on, cheap-lane models are exempt from it.',
     category: 'Users',
   }),
   freeTierDays2To7SpendCapCredits: makeNumberSetting({
@@ -6446,7 +6499,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Daily spend cap for a free-tier account aged 24 hours to 7 days. Intermediate ramp between the day-1 allowance and the steady-state cap. Set to 0 to fall back to the steady-state cap.',
+      'Daily spend cap for a free-tier account aged 24 hours to 7 days. Intermediate ramp between the day-1 allowance and the steady-state cap. Set to 0 to fall back to the steady-state cap. While Cheap Lane is on, cheap-lane models are exempt from it.',
     category: 'Users',
   }),
   // Enforced at every credit hold by assertNewAccountSpendWithinCap
@@ -6460,7 +6513,7 @@ export const settingsMap = {
     min: 0,
     max: 365,
     description:
-      "Accounts younger than this many days are held to the hourly and daily new-account spend caps, paid or not. Counts the account's own credits, bought or granted; org-billed usage follows the org's own limits. Admins and users an admin has exempted are not capped. Set to 0 to turn the caps off.",
+      "Accounts younger than this many days are held to the hourly and daily new-account spend caps, paid or not. Counts the account's own credits, bought or granted; org-billed usage follows the org's own limits. Admins and users an admin has exempted are not capped. Set to 0 to turn the caps off. While Cheap Lane is on, cheap-lane models are exempt from these caps and their spend is not counted toward them.",
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
   }),
@@ -6488,6 +6541,92 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
   }),
+  // The cheap-model lane: b4m-core/common/src/cheapLane.ts (membership), packages/server-utils/src/billing/cheapLane.ts
+  // (admission and limits), and the two caps it exempts (freeTierDailyCapGate.ts, newAccountSpendCap.ts).
+  cheapLaneEnabled: makeBooleanSetting({
+    key: 'cheapLaneEnabled',
+    abuseControl: 'spend',
+    name: 'Cheap Lane',
+    defaultValue: false,
+    description:
+      'Lets free accounts use eligible text models from Free-Tier Allowed Models. The lane requires a positive daily credit ceiling and keeps the free-tier system cost cap. Paid accounts keep their ordinary spend limits.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  cheapLaneWebOnly: makeBooleanSetting({
+    key: 'cheapLaneWebOnly',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Web Only',
+    defaultValue: true,
+    description:
+      'On (default): only requests signed in without an API key use the cheap lane. Requests made with a personal API key, including the CLI, still work but keep the normal daily spend caps. A script that reuses a signed-in browser session is not told apart from a person; the request-rate limit covers that case.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneMaxOutputUsdPer1M: makeNumberSetting({
+    key: 'cheapLaneMaxOutputUsdPer1M',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Output Price Ceiling (USD per 1M tokens)',
+    defaultValue: 3,
+    min: 0,
+    description:
+      'A guardrail on Free-Tier Allowed Models: a listed text model is in the cheap lane only if its output price is at or under this, at the highest price a prompt within the cheap-lane prompt limit can reach. A model above it stays callable by free accounts but keeps the normal daily spend caps, so adding an expensive model to the free list by mistake does not give it uncapped use. Set to 0 to drop the guardrail.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneMaxPromptTokens: makeNumberSetting({
+    key: 'cheapLaneMaxPromptTokens',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Prompt Limit (tokens)',
+    defaultValue: 100_000,
+    int: true,
+    min: 0,
+    description:
+      "Largest prompt a free account may send on a cheap-lane model. Chat trims older history and context to fit; a request that cannot be trimmed (the completions API) is refused. Keep it at or under the point where the cheap models' price steps up. It also sets which price tier the output price ceiling checks. Set to 0 for no limit.",
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneRequestsPerMinute: makeNumberSetting({
+    key: 'cheapLaneRequestsPerMinute',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Requests per Minute',
+    defaultValue: 10,
+    int: true,
+    min: 0,
+    description:
+      'Most cheap-lane requests a free account may make in a minute; the next one gets a 429 with Retry-After. A person chatting stays well under 10. Set to 0 for no limit.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneDailySpendCapCredits: makeNumberSetting({
+    key: 'cheapLaneDailySpendCapCredits',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Daily Credit Ceiling',
+    defaultValue: 2_000,
+    int: true,
+    min: 0,
+    description:
+      'Most credits a free account may spend on cheap-lane models per UTC day. The default is 2,000 credits. Set to 0 to switch off the lane and apply ordinary spend caps.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneOutOfCreditsDailyBudgetUsd: makeNumberSetting({
+    key: 'cheapLaneOutOfCreditsDailyBudgetUsd',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Out-of-Credits Daily Budget (USD)',
+    defaultValue: 0,
+    min: 0,
+    description:
+      'Most the platform pays per UTC day, across all accounts, to continue chats on a cheap-lane model after the account runs out of credits. Each account is also held to the daily credit ceiling. Applies to personal billing in the web app and Desktop, never to API keys or organization billing. Set to 0 (default) to stop chats when credits run out.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
   // Read by ChatCompletionProcess when it caps a chat turn's output at what the payer can afford
   // (b4m-core/services/src/llm/chatCreditCap.ts).
   paidCompletionOverdraftCredits: makeNumberSetting({
@@ -6499,6 +6638,67 @@ export const settingsMap = {
     min: 0,
     description:
       'How far past its balance one chat answer may run for a personal account on a paid plan. Each answer is capped so its worst-case cost fits the balance plus this allowance, and it stops once it reaches that limit. Accounts without a paid plan get no allowance, and organizations always stop at their balance. Applies to chat turns only; agent runs ignore it. Set to 0 to give paid accounts no allowance either.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  // Read by unchargedTurnAllowances (b4m-core/services/src/llm/emptyTurnWaiver.ts).
+  unchargedTurnPaidDailyCredits: makeNumberSetting({
+    key: 'unchargedTurnPaidDailyCredits',
+    abuseControl: 'spend',
+    name: 'Uncharged Turns: Paid Daily Allowance (credits)',
+    defaultValue: 12_000,
+    int: true,
+    min: 0,
+    description:
+      'How much model cost per user per day may go uncharged on chat turns that deliver nothing or end in an error, for an account at least 7 days old on a paid plan. What does not fit is charged and the reply says so. Each one uses at least a tenth of the allowance. Set to 0 to charge every such turn.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  unchargedTurnFreeDailyCredits: makeNumberSetting({
+    key: 'unchargedTurnFreeDailyCredits',
+    abuseControl: 'spend',
+    name: 'Uncharged Turns: Free Daily Allowance (credits)',
+    defaultValue: 2_000,
+    int: true,
+    min: 0,
+    description:
+      'The same daily allowance for an account at least 7 days old without a paid plan. Each one uses at least a tenth of the allowance. Set to 0 to charge every such turn.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  unchargedTurnNewAccountDailyCredits: makeNumberSetting({
+    key: 'unchargedTurnNewAccountDailyCredits',
+    abuseControl: 'spend',
+    name: 'Uncharged Turns: New Account Daily Allowance (credits)',
+    defaultValue: 500,
+    int: true,
+    min: 0,
+    description:
+      'The same daily allowance for an account less than 7 days old, on any plan. Each one uses at least a tenth of the allowance. Set to 0 to charge every such turn.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  unchargedTurnEstablishedSharedDailyCredits: makeNumberSetting({
+    key: 'unchargedTurnEstablishedSharedDailyCredits',
+    abuseControl: 'spend',
+    name: 'Uncharged Turns: Shared Daily Limit (credits)',
+    defaultValue: 200_000,
+    int: true,
+    min: 0,
+    description:
+      'How much model cost per day may go uncharged on chat turns that deliver nothing or end in an error, summed over all accounts at least 7 days old. It applies on top of the daily allowance of each user. What does not fit is charged and the reply says so. Set to 0 to charge every such turn.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  unchargedTurnNewAccountsSharedDailyCredits: makeNumberSetting({
+    key: 'unchargedTurnNewAccountsSharedDailyCredits',
+    abuseControl: 'spend',
+    name: 'Uncharged Turns: New Accounts Shared Daily Limit (credits)',
+    defaultValue: 40_000,
+    int: true,
+    min: 0,
+    description:
+      'How much model cost per day may go uncharged on chat turns that deliver nothing or end in an error, summed over all accounts less than 7 days old. It applies on top of the daily allowance of each user. What does not fit is charged and the reply says so. Set to 0 to charge every such turn.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
   }),

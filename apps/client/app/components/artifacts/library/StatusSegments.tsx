@@ -4,22 +4,28 @@ import type { ArtifactListFacets } from '@bike4mind/common';
 import { LiveDot } from './ArtifactStatusBadge';
 import type { ArtifactLibraryStatus } from './artifactLibrarySearch';
 
-const SEGMENTS: Array<{ value: ArtifactLibraryStatus; label: string; count: (facets: ArtifactListFacets) => number }> =
-  [
-    { value: 'live', label: 'Live', count: facets => facets.live },
-    { value: 'all', label: 'All', count: facets => facets.all },
-    { value: 'notPublished', label: 'Not published', count: facets => facets.notPublished },
-  ];
+const SEGMENTS: Array<{
+  value: ArtifactLibraryStatus;
+  label: string;
+  count?: (facets: ArtifactListFacets) => number;
+}> = [
+  { value: 'live', label: 'Live', count: facets => facets.live },
+  { value: 'all', label: 'All', count: facets => facets.all },
+  { value: 'notPublished', label: 'Not published', count: facets => facets.notPublished },
+  { value: 'organization', label: 'Organization' },
+];
 
 export type StatusSegmentsProps = {
   value: ArtifactLibraryStatus;
   onChange: (next: ArtifactLibraryStatus) => void;
   /** Counts appear once the first page's facets arrive. */
   facets: ArtifactListFacets | undefined;
+  /** Adds the Organization segment, for people who can share with or open something in one. */
+  showOrganization?: boolean;
 };
 
-/** The status filter as one segmented control: `Live N | All N | Not published N`. */
-export function StatusSegments({ value, onChange, facets }: StatusSegmentsProps) {
+/** The status filter as one segmented control: `Live N | All N | Not published N | Organization`. */
+export function StatusSegments({ value, onChange, facets, showOrganization = false }: StatusSegmentsProps) {
   return (
     <Box
       role="group"
@@ -36,7 +42,7 @@ export function StatusSegments({ value, onChange, facets }: StatusSegmentsProps)
         borderColor: 'divider',
       }}
     >
-      {SEGMENTS.map(segment => {
+      {SEGMENTS.filter(({ value: segment }) => segment !== 'organization' || showOrganization).map(segment => {
         const selected = value === segment.value;
         return (
           <Button
@@ -59,7 +65,7 @@ export function StatusSegments({ value, onChange, facets }: StatusSegmentsProps)
             }}
           >
             {segment.label}
-            {facets && (
+            {facets && segment.count && (
               <>
                 {' '}
                 <Box component="span" sx={{ ml: 0.5, color: 'text.tertiary', fontWeight: 'md' }}>

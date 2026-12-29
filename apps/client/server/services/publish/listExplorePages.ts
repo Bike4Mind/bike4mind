@@ -19,7 +19,11 @@ import {
 } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
-import { exploreListedFilter, explorePublicFilter } from '@bike4mind/database/models/content/exploreListedFilter';
+import {
+  exploreListedFilter,
+  explorePublicFilter,
+  teamListedFilter,
+} from '@bike4mind/database/models/content/exploreListedFilter';
 import { PublishedArtifactReaction } from '@bike4mind/database/models/content/PublishedArtifactReactionModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import { getBrandName } from '@client/config/general';
@@ -63,10 +67,15 @@ function periodStats(page: Pick<ExplorePageDoc, 'exploreStats'>, period: Explore
   return page.exploreStats?.[period] ?? EMPTY_PERIOD;
 }
 
-/** The stored field a tab ranks by, or null for New's newest-first. On New, a lens ranks by all-time counts. */
+/**
+ * The stored field a tab ranks by, or null for newest first, which New and the team tab use. A lens on
+ * those two ranks by all-time counts.
+ */
 function rankedField(query: ExploreQuery): string | null {
   if (query.lens) {
-    return query.tab === 'new' ? `reactionCounts.${query.lens}` : `exploreStats.${query.period}.${query.lens}`;
+    return query.tab === 'new' || query.tab === 'team'
+      ? `reactionCounts.${query.lens}`
+      : `exploreStats.${query.period}.${query.lens}`;
   }
   if (query.tab === 'views') return `exploreStats.${query.period}.views`;
   if (query.tab === 'trending') return `exploreStats.${query.period}.score`;
@@ -214,7 +223,7 @@ type ListedPages = {
   pages: ExplorePageDoc[];
   hasMore: boolean;
   names: Map<string, string>;
-  /** First page only. */
+  /** First page only, when asked for. */
   rail?: RailTotals;
 };
 
@@ -225,7 +234,8 @@ type ListedPages = {
 async function queryListedPages(
   listed: Record<string, unknown>,
   viewerId: string | null,
-  query: ExploreQuery
+  query: ExploreQuery,
+  { withRail }: { withRail: boolean }
 ): Promise<ListedPages> {
   const liveOwners = await excludeNonLiveOwners(listed, viewerId);
   const base = liveOwners ? { $and: [listed, liveOwners] } : listed;
@@ -247,7 +257,7 @@ async function queryListedPages(
   const filter = narrowing.length > 0 ? { $and: [base, ...narrowing] } : base;
 
   const ranked = rankedField(query);
-  // New and Trending match the partial indexes on PublishedArtifactSchema. Most viewed and the lenses
+  // New, Trending and the team tab match the partial indexes on PublishedArtifactSchema. Most viewed and the lenses
   // have none: Mongo sorts the listed set, keeping only the top skip + limit rows.
   const sort: Record<string, 1 | -1> = ranked
     ? { [ranked]: -1, publishedAt: -1, publicId: 1 }
@@ -259,7 +269,7 @@ async function queryListedPages(
       .limit(query.limit + 1)
       .select(ITEM_FIELDS)
       .lean<ExplorePageDoc[]>(),
-    query.skip === 0 ? loadRail(base, query.period) : undefined,
+    withRail && query.skip === 0 ? loadRail(base, query.period) : undefined,
   ]);
   const pages = pagePlusOne.slice(0, query.limit);
   const names = await loadBylines([
@@ -269,15 +279,27 @@ async function queryListedPages(
   return { pages, hasMore: pagePlusOne.length > query.limit, names, rail };
 }
 
-/** One page of Explore for a signed-in viewer. The first page also carries the rail. */
+/**
+ * One page of Explore for a signed-in viewer. The first page also carries the rail, except on the team
+ * tab, whose pages must never feed a public total.
+ */
 export async function listExplorePages(input: {
   viewerId: string;
+  /** viewerTeamId's answer for this viewer. Read only on the team tab, which is empty without one. */
+  teamId: string | null;
   query: ExploreQuery;
   now?: Date;
 }): Promise<ExploreResponse> {
-  const { viewerId, query } = input;
+  const { viewerId, teamId, query } = input;
   const now = input.now ?? new Date();
-  const { pages, hasMore, names, rail } = await queryListedPages(exploreListedFilter(), viewerId, query);
+  const onTeamTab = query.tab === 'team';
+  if (onTeamTab && !teamId) return { items: [], nextSkip: null };
+  const { pages, hasMore, names, rail } = await queryListedPages(
+    onTeamTab && teamId ? teamListedFilter(teamId) : exploreListedFilter(),
+    viewerId,
+    query,
+    { withRail: !onTeamTab }
+  );
   const myReactions = await loadMyReactions(
     viewerId,
     pages.map(page => page.publicId)
@@ -294,6 +316,7 @@ export async function listExplorePages(input: {
   return {
     items,
     nextSkip: hasMore ? query.skip + query.limit : null,
+    ...(onTeamTab && teamId ? { teamId } : {}),
     ...(rail
       ? {
           rail: {
@@ -312,7 +335,9 @@ export async function listPublicExplorePages(input: {
 }): Promise<ExplorePublicResponse> {
   const { query } = input;
   const now = input.now ?? new Date();
-  const { pages, hasMore, names, rail } = await queryListedPages(explorePublicFilter(), null, query);
+  const { pages, hasMore, names, rail } = await queryListedPages(explorePublicFilter(), null, query, {
+    withRail: true,
+  });
   const nextSkip = query.skip + query.limit;
   return {
     items: await Promise.all(pages.map(page => toPublicItem(page, query, names, now))),

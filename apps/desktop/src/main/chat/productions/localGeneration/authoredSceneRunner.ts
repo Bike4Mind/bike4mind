@@ -31,6 +31,10 @@ export interface AuthoredShot {
   assets: readonly SceneAsset[];
   size: { width: number; height: number };
   durationSeconds: number;
+  /** The output shape being drawn, which the scene's styles and script can read; a contact sheet has none. */
+  aspectRatio?: string;
+  /** The bottom of the frame its captions cover. */
+  captionFraction?: number;
 }
 
 export interface SceneFrame {

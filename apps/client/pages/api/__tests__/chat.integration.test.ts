@@ -44,6 +44,7 @@ const {
   mockOrgFindById,
   mockSystemPromptText,
   mockTerminalError,
+  mockErrorChargeNotice,
   mockResolvedProjectId,
   mockCreateSession,
   mockFindByIdAndUpdate,
@@ -86,6 +87,7 @@ const {
   // persisted. Holds a value only for the tests that opt in.
   mockSystemPromptText: { value: undefined as unknown },
   mockTerminalError: { value: undefined as Error | undefined },
+  mockErrorChargeNotice: { value: undefined as string | undefined },
   mockResolvedProjectId: { value: undefined as string | undefined },
   // The wait=true deadline's settle and credit-refund edges (see the over-budget describe).
   mockSettleIfUnfinished: vi.fn(),
@@ -155,6 +157,8 @@ vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
 // stubbed connectDB otherwise). Overridable per-test.
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
   checkFreeTierDailySpendCap: (...args: unknown[]) => mockCheckFreeTierDailySpendCap(...args),
+  isFreeTierDailyCapError: (error: unknown) =>
+    (error as { additionalInfo?: { errorCode?: string } }).additionalInfo?.errorCode === 'daily_free_limit_reached',
 }));
 
 vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
@@ -232,6 +236,9 @@ vi.mock('@bike4mind/services/llm', async orig => {
     pipelinePhases = undefined;
     get terminalError() {
       return mockTerminalError.value;
+    }
+    get errorChargeNotice() {
+      return mockErrorChargeNotice.value;
     }
     get systemPromptText() {
       return mockSystemPromptText.value;
@@ -2100,6 +2107,7 @@ describe('POST /api/chat (integration - wait path promptDetails exposure)', () =
     });
     afterEach(() => {
       mockTerminalError.value = undefined;
+      mockErrorChargeNotice.value = undefined;
       vi.restoreAllMocks();
     });
 
@@ -2111,6 +2119,15 @@ describe('POST /api/chat (integration - wait path promptDetails exposure)', () =
       await handler(req, res);
       expect(res._getStatusCode()).toBe(422);
       expect(res._getJSONData()).toMatchObject({ errorCode: 'output_budget_exhausted', quest_id: expect.any(String) });
+    });
+
+    it.each([{ max_tokens: 256 }, {}])('says so when the turn was charged: %o', async params => {
+      processExhaustingBudget();
+      mockErrorChargeNotice.value = 'This turn used 40 credits.';
+      const { req, res } = fire({ body: { message: 'hello', sessionId: 'sess-1', wait: true, ...params } });
+      await handler(req, res);
+      expect(JSON.stringify(res._getJSONData())).toContain('before it could answer');
+      expect(JSON.stringify(res._getJSONData())).toContain('This turn used 40 credits.');
     });
 
     it('answers 502 when the server chose the budget', async () => {

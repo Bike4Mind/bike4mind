@@ -68,6 +68,7 @@ describe('resolveFieldLimits', () => {
       lakeSaveCount: false,
       turnStop: false,
       turnDiagnostics: false,
+      retryRequestedAt: false,
     });
   });
 
@@ -285,6 +286,7 @@ describe('resolveFieldLimits', () => {
       lakeSaveCount: false,
       turnStop: false,
       turnDiagnostics: false,
+      retryRequestedAt: false,
     });
   });
 

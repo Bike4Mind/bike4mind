@@ -53,6 +53,16 @@ export function receivesUserFanout(connection: Pick<IConnection, 'scopes'>): boo
   return USER_FANOUT_API_KEY_SCOPES.some(scope => held.includes(scope));
 }
 
+/**
+ * Whether the client behind a socket loads the saved message when a chat frame says `contentOmitted`.
+ * Only the web app does (in a browser or the desktop shell), and it is the only client that registers
+ * for handoff. The native apps would take a final frame without a reply for the whole answer; without
+ * a frame, they poll for it.
+ */
+export function loadsOmittedContent(connection: Pick<IConnection, 'handoffPlatform'>): boolean {
+  return connection.handoffPlatform !== undefined;
+}
+
 export interface IConnectionDocument extends Omit<IConnection, 'userId'>, IMongoDocument {
   userId: string;
 }

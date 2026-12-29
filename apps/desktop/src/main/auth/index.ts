@@ -5,6 +5,7 @@ import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth'
 import { IPC_CHANNELS } from '@shared/ipc';
 import { currentVersion } from '../appVersion';
 import { MediaStore } from '../chat/media/MediaStore';
+import { feedbackDiagnostics } from '../diagnostics';
 import { createMainLogger } from '../logger';
 import { appSecretCipher } from '../secrets';
 import { AuthService } from './AuthService';
@@ -73,6 +74,7 @@ export function registerAuth(): AuthService {
     devFallback: !app.isPackaged,
     userAgent: `b4m-desktop/${currentVersion()}`,
     profilePhotos,
+    onRequestFailed: failure => feedbackDiagnostics().recordFailedRequest(failure),
     onStateChanged: state => {
       for (const window of appWindows()) {
         window.webContents.send(IPC_CHANNELS.authStateChanged, state);

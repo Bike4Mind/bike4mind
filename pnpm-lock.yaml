@@ -7,58 +7,21 @@ settings:
 overrides:
   esbuild: 0.28.1
   esbuild-wasm: 0.28.1
-  axios@<1.22.0: 1.22.0
-  minimatch@<3.1.3: 3.1.5
   minimatch@>=10.0.0 <11.0.8: ^11.0.8
   tar@<8.0.2: ^8.0.2
-  mathjs@<7.5.1: ^7.5.1
-  '@xmldom/xmldom': ^0.8.15
-  '@grpc/grpc-js': ^1.14.4
   qs@<6.16.1: ^6.16.1
   postcss@>=8.0.0 <9.0.0: ^8.5.23
-  '@babel/core@<7.29.6': ^7.29.6
   ip-address@<10.7.4: ^10.7.4
   lib0: 0.2.120
-  hono@<4.13.16: ^4.13.16
-  '@smithy/middleware-compression': ^4.6.2
-  '@humanfs/node': ^0.16.8
-  uuid@<11.1.1: ^11.1.1
-  shell-quote@<1.11.0: ^1.11.0
   katex@<0.18.2: 0.18.10
-  brace-expansion@>=2.0.0 <3.0.0: ^2.1.6
-  brace-expansion@<1.1.20: ^1.1.20
-  protobufjs@>=7.5.0 <7.6.5: ^7.6.5
-  body-parser@>=2.0.0 <2.4.0: ^2.4.0
-  body-parser@<1.20.9: ^1.20.9
-  fast-uri@>=3.0.0 <4.0.0: ^3.1.9
-  sharp@<0.35.5: ^0.35.5
-  '@hono/node-server@<2.1.6': ^2.1.6
   browserslist@>=4.0.0 <5.0.0: ^4.28.7
-  nanoid@<4.0.0: ^3.3.18
-  nanoid@>=4.0.0 <6.0.0: ^5.1.16
-  js-yaml@<4.0.0: ^3.15.1
-  fast-xml-parser@>=5.0.0 <5.12.1: ^5.12.1
-  terser@>=5.0.0 <5.51.3: ^5.51.3
-  seroval@>=1.0.0 <1.6.11: ~1.6.11
-  js-yaml@>=4.0.0 <5.0.0: ^4.3.1
   js-yaml@>=5.0.0 <6.0.0: ^5.2.2
-  html-to-text@>=10.0.0 <11.0.0: ^10.0.1
   htmlparser2@>=11.0.0: ^10.1.0
-  deepmerge-ts@<8.0.0: ^8.0.1
-  undici@>=6.0.0 <7.0.0: ^6.29.1
-  undici@>=7.0.0 <8.0.0: ^7.30.1
+  sharp@<0.35.5: ^0.35.5
   smol-toml@<1.9.0: ^1.9.0
   zod@<4.0.0: ^4.6.7
   zod@>=4.0.0 <4.6.7: ^4.6.7
-  follow-redirects@<1.16.2: ^1.16.2
-  markdown-it@<14.3.3: ^14.3.3
-  dompurify@>=3.0.0 <3.5.0: ^3.5.0
-  decode-uri-component@>=0.5.0 <0.5.1: ^0.5.1
-  cross-spawn@>=7.0.0 <7.1.0: ^7.1.0
-  ws@>=8.0.0 <8.23.0: ^8.23.0
   mongodb@>=7.0.0 <7.8.0: ^7.8.0
-  papaparse@>=5.0.0 <5.7.1: ^5.7.1
-  es-toolkit@>=1.0.0 <1.53.1: ^1.53.1
   parse5@>=7.0.0 <8.1.1: ^8.1.1
 
 patchedDependencies:
@@ -516,7 +479,7 @@ importers:
         specifier: ^6.8.8
         version: 6.8.8
       papaparse:
-        specifier: ^5.7.1
+        specifier: ^5.7.0
         version: 5.7.2
       passport:
         specifier: ^0.6.0
@@ -922,6 +885,9 @@ importers:
       manifold-3d:
         specifier: 3.5.4
         version: 3.5.4(@gltf-transform/core@4.5.1)(@gltf-transform/extensions@4.5.1)(@gltf-transform/functions@4.5.1(@types/node@24.12.3))(esbuild-wasm@0.28.1)
+      mediabunny:
+        specifier: 1.66.8
+        version: 1.66.8
       mermaid:
         specifier: ^11.16.0
         version: 11.17.2
@@ -1469,7 +1435,7 @@ importers:
         specifier: ^1.0.22
         version: 1.0.22
       undici:
-        specifier: ^7.30.1
+        specifier: ^7.29.0
         version: 7.30.1
       unpdf:
         specifier: ^1.6.2
@@ -1558,7 +1524,7 @@ importers:
         specifier: ^6.46.0
         version: 6.47.0(@aws-sdk/credential-provider-node@3.973.2)(@smithy/signature-v4@5.7.6)(ws@8.23.1)(zod@4.6.7)
       undici:
-        specifier: ^7.30.1
+        specifier: ^7.29.0
         version: 7.30.1
     devDependencies:
       '@bike4mind/local-models':
@@ -2014,6 +1980,9 @@ importers:
       openai:
         specifier: ^6.46.0
         version: 6.47.0(@aws-sdk/credential-provider-node@3.973.2)(@smithy/signature-v4@5.7.6)(ws@8.23.1)(zod@4.6.7)
+      sharp:
+        specifier: ^0.35.5
+        version: 0.35.5(@types/node@25.9.6)
       tiktoken:
         specifier: ^1.0.22
         version: 1.0.22
@@ -2182,7 +2151,7 @@ importers:
         specifier: ^7.2.4
         version: 7.2.4
       undici:
-        specifier: ^7.30.1
+        specifier: ^7.29.0
         version: 7.30.1
       web-tree-sitter:
         specifier: 0.25.10
@@ -2694,9 +2663,15 @@ importers:
       cheerio:
         specifier: 1.2.0
         version: 1.2.0
+      css-tree:
+        specifier: ^3.2.1
+        version: 3.2.1
       dayjs:
         specifier: ^1.11.23
         version: 1.11.23
+      domhandler:
+        specifier: ^5.0.3
+        version: 5.0.3
       file-type:
         specifier: ^22.1.0
         version: 22.1.0
@@ -2718,6 +2693,12 @@ importers:
       openai:
         specifier: ^6.46.0
         version: 6.47.0(@aws-sdk/credential-provider-node@3.973.2)(@smithy/signature-v4@5.7.6)(ws@8.23.1)(zod@4.6.7)
+      parse5:
+        specifier: ^8.1.1
+        version: 8.1.1
+      parse5-htmlparser2-tree-adapter:
+        specifier: ^7.1.0
+        version: 7.1.0
       sst:
         specifier: 4.17.1
         version: 4.17.1
@@ -2737,6 +2718,9 @@ importers:
       '@types/babel__standalone':
         specifier: ^7.1.9
         version: 7.1.9
+      '@types/css-tree':
+        specifier: ^3.2.0
+        version: 3.2.0
       '@types/express':
         specifier: ^4.17.17
         version: 4.17.23
@@ -3136,7 +3120,7 @@ packages:
     resolution: {integrity: sha512-UPUVSyXbOh627KiCIGQSgwWzGeBKLkaJ9PJEdrngIwMSzxLR4jS4+f1f1jb7VzBbg8nFLaYotvVPFCTqdrmTAg==}
     engines: {node: '>=6.9.0'}
     peerDependencies:
-      '@babel/core': ^7.29.6
+      '@babel/core': ^7.0.0
 
   '@babel/helper-plugin-utils@7.29.7':
     resolution: {integrity: sha512-G7sHYigPY17oO5SYWnfD/0MTBwVR781S/JI643e/JhUYgVgWE/61SoW3NH9KWUKyKq5LVh3npif99Wkt6j86Jw==}
@@ -3190,19 +3174,19 @@ packages:
     resolution: {integrity: sha512-N7zArUXWzAMzm+/N0uPBeVB3Fam5lMxtUwMmDK5f/IBBS7a7p1qeUoxd/6CckXoxUdgsntq1Dh8xNW06maZbDQ==}
     engines: {node: '>=6.9.0'}
     peerDependencies:
-      '@babel/core': ^7.29.6
+      '@babel/core': ^7.0.0-0
 
   '@babel/plugin-transform-react-jsx-self@7.29.7':
     resolution: {integrity: sha512-TL0hMc9xzy86VD31nUiwzd5otRAcyEPcsegCxolO0PvcXuH1v0kECe/UIznYFihpkvU5wg/jk4v0TTEFfm53fw==}
     engines: {node: '>=6.9.0'}
     peerDependencies:
-      '@babel/core': ^7.29.6
+      '@babel/core': ^7.0.0-0
 
   '@babel/plugin-transform-react-jsx-source@7.29.7':
     resolution: {integrity: sha512-06IyK09H3wi4cGbhDBwp5gUGo0IKtnYa8tyTiephirPCK6fbobVGiXMMI5zLQ4aKEYP3wZ3ArU44o+8KMrSG/Q==}
     engines: {node: '>=6.9.0'}
     peerDependencies:
-      '@babel/core': ^7.29.6
+      '@babel/core': ^7.0.0-0
 
   '@babel/runtime@7.28.6':
     resolution: {integrity: sha512-05WQkdpL9COIMz4LjTxGpPNCdlpyimKppYNoJ5Di5EUObifl8t4tuLuUBBZEpoLYOmfvIWrsp9fCl0HoPRVTdA==}
@@ -3857,7 +3841,7 @@ packages:
     resolution: {integrity: sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==}
     engines: {node: '>=20'}
     peerDependencies:
-      hono: ^4.13.16
+      hono: ^4 || ^5.0.0-0
 
   '@hookform/resolvers@5.9.1':
     resolution: {integrity: sha512-7b7vsbraJxKgjVSA1Nur9tLwj539WGJUBLA7QNvXnFoT2pM5Z7G+6rlukk4B2/QrTZy6huRtH6wKeESPKuIr6w==}
@@ -6570,6 +6554,9 @@ packages:
   '@types/connect@3.4.38':
     resolution: {integrity: sha512-K6uROf1LD88uDQqJCktA4yzL1YYAK6NgfsI0v/mTgyPKWsX1CnJ0XPSDhViejru1GcRkLWb8RlzFYJRqGUbaug==}
 
+  '@types/css-tree@3.2.0':
+    resolution: {integrity: sha512-J5KXmk6BFIepOT7280FdFyNs4c5fh0Uee0otjKEvzchrRs38Ii9qminqc4ds0L19X8Zd/rT+brR9jkBthygjWw==}
+
   '@types/d3-array@3.2.2':
     resolution: {integrity: sha512-hOLWVbm7uRza0BYXpIIW5pxfrKe0W+D5lrFiAEYR+pb6w3N2SwSMaJbXdUfSEv+dT4MfHBLtn5js0LAWaO6otw==}
 
@@ -6674,6 +6661,12 @@ packages:
 
   '@types/dom-mediacapture-record@1.0.22':
     resolution: {integrity: sha512-mUMZLK3NvwRLcAAT9qmcK+9p7tpU2FHdDsntR3YI4+GY88XrgG4XiE7u1Q2LAN2/FZOz/tdMDC3GQCR4T8nFuw==}
+
+  '@types/dom-mediacapture-transform@0.1.12':
+    resolution: {integrity: sha512-d7/QsLRwF864A5mgIM/YrfiglHoYn7zgCcAoJgW404r+2DwnNr7EBbLnCWpmOMgH8y0te73L1AV6H1bmauaWFw==}
+
+  '@types/dom-webcodecs@0.1.13':
+    resolution: {integrity: sha512-O5hkiFIcjjszPIYyUSyvScyvrBoV3NOEEZx/pMlsu44TKzWNkLVBBxnxJz42in5n3QIolYOcBYFCPZZ0h8SkwQ==}
 
   '@types/emscripten@1.41.5':
     resolution: {integrity: sha512-cMQm7pxu6BxtHyqJ7mQZ2kXWV5SLmugybFdHCBbJ5eHzOo6VhBckEgAT3//rP5FwPHNPeEiq4SmQ5ucBwsOo4Q==}
@@ -10745,6 +10738,9 @@ packages:
     resolution: {integrity: sha512-aisnrDP4GNe06UcKFnV5bfMNPBUw4jsLGaWwWfnH3v02GnBuXX2MCVn5RbrWo0j3pczUilYblq7fQ7Nw2t5XKw==}
     engines: {node: '>= 0.8'}
 
+  mediabunny@1.66.8:
+    resolution: {integrity: sha512-/1FZuI/nWLOxvDSNTyTh5dYaVenQvAzfBm3c+jkVCiaPeuR1rSoEKS5plM8l8cJxp2TLD3BhNNtYVp4lHkh4Og==}
+
   memory-pager@1.5.0:
     resolution: {integrity: sha512-ZS4Bp4r/Zoeq6+NLJpP+0Zzm0pR8whtGPf1XExKLJBAczGMnSi3It14OiNCStjQjM6NU1okjQGSxgEZN8eBYKg==}
 
@@ -11354,7 +11350,7 @@ packages:
       '@aws-sdk/credential-provider-node': '>=3.972.0 <4'
       '@smithy/hash-node': '>=4.3.0 <5'
       '@smithy/signature-v4': '>=5.4.0 <6'
-      ws: ^8.23.0
+      ws: ^8.18.0
       zod: ^4.6.7
     peerDependenciesMeta:
       '@aws-sdk/credential-provider-node':
@@ -12426,7 +12422,7 @@ packages:
     resolution: {integrity: sha512-kiDK/Tb8IWZ61WEU8pA2PDmAuw37gKph9Y77OZlD56mg0Y2g0Bg7gZ1HeHhs5d40w+nRoUq/wj08V26ilbez9g==}
     engines: {node: '>=10'}
     peerDependencies:
-      seroval: ~1.6.11
+      seroval: ^1.0
 
   seroval@1.6.12:
     resolution: {integrity: sha512-CqbIVfk/7GL3ITwZI55lcPbpQbjHZ2DD5cUj4iH7E9YsCfHNJV1mx7yNp86Z84w5IpmkZZS/2s5vPOWmVWSdQg==}
@@ -13467,7 +13463,7 @@ packages:
       sass-embedded: '*'
       stylus: '*'
       sugarss: '*'
-      terser: ^5.51.3
+      terser: ^5.16.0
       tsx: ^4.8.1
       yaml: ^2.4.2
     peerDependenciesMeta:
@@ -13508,7 +13504,7 @@ packages:
       sass-embedded: ^1.70.0
       stylus: '>=0.54.8'
       sugarss: ^5.0.0
-      terser: ^5.51.3
+      terser: ^5.16.0
       tsx: ^4.8.1
       yaml: ^2.4.2
     peerDependenciesMeta:
@@ -18176,6 +18172,8 @@ snapshots:
     dependencies:
       '@types/node': 24.12.3
 
+  '@types/css-tree@3.2.0': {}
+
   '@types/d3-array@3.2.2': {}
 
   '@types/d3-axis@3.0.6':
@@ -18304,6 +18302,12 @@ snapshots:
   '@types/deep-eql@4.0.2': {}
 
   '@types/dom-mediacapture-record@1.0.22': {}
+
+  '@types/dom-mediacapture-transform@0.1.12':
+    dependencies:
+      '@types/dom-webcodecs': 0.1.13
+
+  '@types/dom-webcodecs@0.1.13': {}
 
   '@types/emscripten@1.41.5':
     optional: true
@@ -23018,6 +23022,11 @@ snapshots:
   media-typer@0.3.0: {}
 
   media-typer@1.1.0: {}
+
+  mediabunny@1.66.8:
+    dependencies:
+      '@types/dom-mediacapture-transform': 0.1.12
+      '@types/dom-webcodecs': 0.1.13
 
   memory-pager@1.5.0: {}
 

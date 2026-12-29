@@ -12,7 +12,8 @@ import { useTheme } from '@mui/joy/styles';
 import React, { memo, useEffect, useMemo, useState } from 'react';
 import { useGetSessionQuests } from '@client/app/hooks/data/sessions';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
-import { isThinkingSilently } from '@client/app/utils/silentThinking';
+import { describeReplyStatus } from '@client/app/utils/liveTurnProgress';
+import { useRetryStalledReply } from '@client/app/components/Session/hooks/useRetryStalledReply';
 import { thinkingForSend } from '@client/app/utils/thinkingPayload';
 import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 import { LLMSettings, handleLLMCommand } from '../commands/LLMCommand';
@@ -395,11 +396,15 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
   const { streamingMessageData, activeStreamingQuestId, showOptimisticSpinner, isStreaming } = useStreamingMessageMerge(
     {
       sessionId,
+      viewerId: currentUser?.id,
       flattenQuests,
       chatCompletion,
       setChatCompletion,
     }
   );
+
+  const replyStatus = streamingMessageData ? describeReplyStatus(streamingMessageData, chatCompletion) : null;
+  const stalledRetry = useRetryStalledReply(streamingMessageData, !!replyStatus?.stalled);
 
   // Live Voice v2 call state - shown in the footer as a quiet "...Listening"
   // line (no spinner, no timer) while a call is connected and the agent is
@@ -603,12 +608,12 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
                           // Keep the spinner + elapsed timer visible for the whole run, not just
                           // before the first reply token - long silent tool calls otherwise leave
                           // a blank screen for minutes after the intro text streams in.
-                          status={
-                            chatCompletion.statusMessage ||
-                            (streamingMessageData.status === 'running' ? 'Running...' : null)
-                          }
+                          status={replyStatus?.status ?? null}
                           createdAt={streamingMessageData.timestamp}
-                          thinkingSilently={isThinkingSilently(streamingMessageData, chatCompletion.statusMessage)}
+                          thinkingSilently={replyStatus?.thinkingSilently}
+                          stalled={replyStatus?.stalled}
+                          onRetry={stalledRetry.retry}
+                          isRetrying={stalledRetry.isRetrying}
                           userMessage={
                             voicePhase === 'connected' && !streamingMessageData.replies?.length
                               ? streamingMessageData.prompt

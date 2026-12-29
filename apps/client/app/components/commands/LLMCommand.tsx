@@ -28,6 +28,7 @@ import { SEND_REQUEST_TIMEOUT_MS } from '@client/app/utils/requestTimeouts';
 import { sendComposerTurn } from '@client/app/utils/composerTurns';
 import { blankRapidReplies, terminalQuests } from '@client/app/hooks/chatCompletionState';
 import { getSurfaceChatContext } from '@client/app/utils/surfaceChatContext';
+import { useDailyLimitSwitch } from '@client/app/stores/useDailyLimitSwitch';
 import { MODEL_CONFIGURATIONS_QUERY_KEY } from '@client/app/hooks/data/modelAccessRevision';
 
 // modelAdmission's refusal of a model the caller's access entry does not admit (b4m-core/services/src/llm/modelAdmission.ts).
@@ -392,6 +393,7 @@ export async function handleLLMCommand(
       }
 
       const data = await sendComposerTurn(requestPayload, currentSession, SEND_REQUEST_TIMEOUT_MS);
+      if (data?.modelSwitch) useDailyLimitSwitch.getState().record(data.session.id, data.modelSwitch);
 
       // Store the sent time in the quest data for later calculation
       if (data && data.quest.id) {

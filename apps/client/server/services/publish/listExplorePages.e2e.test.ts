@@ -89,7 +89,7 @@ async function makePage(ownerId: string, over: Record<string, unknown> = {}) {
 }
 
 const list = (viewerId: string, raw: Record<string, string> = {}) =>
-  listExplorePages({ viewerId, query: ExploreQuerySchema.parse(raw) as ExploreQuery, now: NOW });
+  listExplorePages({ viewerId, teamId: null, query: ExploreQuerySchema.parse(raw) as ExploreQuery, now: NOW });
 const ids = (result: Awaited<ReturnType<typeof list>>) => result.items.map(item => item.publicId);
 
 describe('listExplorePages (real database)', () => {

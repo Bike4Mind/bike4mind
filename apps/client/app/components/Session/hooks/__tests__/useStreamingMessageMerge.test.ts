@@ -3,6 +3,7 @@ import { renderHook } from '@testing-library/react';
 import type { IChatHistoryItem } from '@bike4mind/common';
 import { useStreamingMessageMerge } from '../useStreamingMessageMerge';
 import type { IChatCompletion } from '@client/app/hooks/useSubscribeChatCompletion';
+import { isChatCompletionActiveFor } from '@client/app/hooks/chatCompletionState';
 
 const invalidateQueries = vi.fn();
 const resetStreaming = vi.fn();
@@ -64,6 +65,7 @@ const setChatCompletion = vi.fn();
 function baseParams(over: Partial<Parameters<typeof useStreamingMessageMerge>[0]> = {}) {
   return {
     sessionId: SESSION_ID,
+    viewerId: 'me',
     flattenQuests: [] as IChatHistoryItem[],
     chatCompletion: makeChatCompletion(),
     setChatCompletion,
@@ -534,6 +536,52 @@ describe('useStreamingMessageMerge', () => {
         )
       );
       expect(setChatCompletion).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a reply already running when the notebook loads', () => {
+    const idle = makeChatCompletion({ completed: true });
+    // Its own id: earlier recovery tests mark q1 terminal in the per-tab tracker.
+    const running = makeQuest({ id: 'q-reload', status: 'running', replies: ['partial'] });
+
+    it('holds the quest so the composer shows Stop, and refetches to confirm it', () => {
+      renderHook(() => useStreamingMessageMerge(baseParams({ chatCompletion: idle, flattenQuests: [running] })));
+
+      const update = setChatCompletion.mock.calls[0][0] as (prev: IChatCompletion) => IChatCompletion;
+      const next = update(idle);
+      expect(next.completed).toBe(false);
+      expect(next.quest).toMatchObject({ id: 'q-reload', sessionId: SESSION_ID, status: 'running' });
+      expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['quests', 'session', SESSION_ID] });
+    });
+
+    it('keeps the cached partial reply while the held quest has none of its own', () => {
+      const chatCompletion = makeChatCompletion({ quest: makeStreamQuest({ id: 'q-reload', replies: undefined }) });
+      const { result } = renderHook(() =>
+        useStreamingMessageMerge(baseParams({ chatCompletion, flattenQuests: [running] }))
+      );
+
+      expect(result.current.streamingMessageData?.replies).toEqual(['partial']);
+    });
+
+    it('releases Stop when the server says the turn is dead', async () => {
+      vi.useFakeTimers();
+      checkQuestTimeout.mockResolvedValue(makeQuest({ status: 'done' }));
+      let state = idle;
+      setChatCompletion.mockImplementation((next: IChatCompletion | ((prev: IChatCompletion) => IChatCompletion)) => {
+        state = typeof next === 'function' ? next(state) : next;
+      });
+      const flattenQuests = [makeQuest({ id: 'q-dead', status: 'running' })];
+      const { rerender } = renderHook(() =>
+        useStreamingMessageMerge(baseParams({ chatCompletion: state, flattenQuests }))
+      );
+      rerender();
+      expect(isChatCompletionActiveFor(state, SESSION_ID)).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(20_000);
+      rerender();
+
+      expect(checkQuestTimeout).toHaveBeenCalledWith('q-dead');
+      expect(isChatCompletionActiveFor(state, SESSION_ID)).toBe(false);
     });
   });
 });

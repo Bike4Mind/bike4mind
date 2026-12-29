@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { IBaseEvent } from '../../../types';
-import { ExploreTabSchema } from '../../explore';
 
 export enum ExploreEvents {
   EXPLORE_VIEWED = 'Explore Viewed',
@@ -11,7 +10,16 @@ export enum ExploreEvents {
   EXPLORE_LISTING_CHANGED = 'Explore Listing Changed',
 }
 
-export const EXPLORE_OPEN_SOURCES = ['card', 'spotlight', 'quick_look'] as const;
+/**
+ * The view someone was on. Apart from the API's tabs (ExploreTabSchema) on purpose: a view that shows
+ * several lists has no tab of its own to report.
+ */
+export const EXPLORE_VIEWS = ['discover', 'team', 'trending', 'new', 'views'] as const;
+export type ExploreView = (typeof EXPLORE_VIEWS)[number];
+const view = z.enum(EXPLORE_VIEWS);
+
+/** What a page was opened from. `team_shelf` is Discover's team section. `spotlight` is no longer sent; stored events have it. */
+export const EXPLORE_OPEN_SOURCES = ['card', 'spotlight', 'quick_look', 'team_shelf', 'stage'] as const;
 export type ExploreOpenSource = (typeof EXPLORE_OPEN_SOURCES)[number];
 
 /** Why a listing changed. Only `owner` is a choice; the rest follow from another change to the page. */
@@ -25,11 +33,11 @@ const publicId = z.string().min(1).max(64);
  * refused rather than stored.
  */
 export const EXPLORE_CLIENT_EVENT_METADATA = {
-  [ExploreEvents.EXPLORE_VIEWED]: z.strictObject({ tab: ExploreTabSchema }),
-  [ExploreEvents.EXPLORE_QUICK_LOOK_OPENED]: z.strictObject({ publicId, tab: ExploreTabSchema }),
+  [ExploreEvents.EXPLORE_VIEWED]: z.strictObject({ tab: view }),
+  [ExploreEvents.EXPLORE_QUICK_LOOK_OPENED]: z.strictObject({ publicId, tab: view }),
   [ExploreEvents.EXPLORE_PAGE_OPENED]: z.strictObject({
     publicId,
-    tab: ExploreTabSchema,
+    tab: view,
     source: z.enum(EXPLORE_OPEN_SOURCES),
   }),
   [ExploreEvents.EXPLORE_SEARCHED]: z.strictObject({ resultCount: z.number().int().min(0).max(1_000_000) }),
@@ -39,6 +47,13 @@ export type ExploreClientEvent = keyof typeof EXPLORE_CLIENT_EVENT_METADATA;
 
 export const isExploreClientEvent = (type: string): type is ExploreClientEvent =>
   Object.hasOwn(EXPLORE_CLIENT_EVENT_METADATA, type);
+
+/** What is counted for signed-out visitors: daily totals only, never who or which page. */
+export const EXPLORE_PUBLIC_METRICS = ['visit', 'page_open', 'signup_click'] as const;
+export type ExplorePublicMetric = (typeof EXPLORE_PUBLIC_METRICS)[number];
+
+/** Strict, so a page id, search text or anything else about the visitor is refused. */
+export const ExplorePublicEventSchema = z.strictObject({ metric: z.enum(EXPLORE_PUBLIC_METRICS) });
 
 interface IExploreViewedEvent extends IBaseEvent {
   type: ExploreEvents.EXPLORE_VIEWED;

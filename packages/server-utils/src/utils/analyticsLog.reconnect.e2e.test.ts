@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
-import { CounterLog, User, UserActivityCounter } from '@bike4mind/database';
+import { ActivityCounterFence, CounterLog, User, UserActivityCounter } from '@bike4mind/database';
 import { UserApiKeyEvents } from '@bike4mind/common';
 import {
   createMongoReplSet,
@@ -46,6 +46,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await User.collection.deleteMany({});
   await CounterLog.collection.deleteMany({});
+  await ActivityCounterFence.collection.deleteMany({});
   await UserActivityCounter.collection.deleteMany({});
   await User.collection.insertOne({ _id: userId, username: 'key-owner', email: 'key-owner@example.test' });
 });
@@ -66,10 +67,10 @@ async function replaceClient() {
 
 /** Pauses the transaction after its first write has reached MongoDB. */
 function pauseAfterFirstWrite() {
-  const original = User.collection.updateOne.bind(User.collection);
+  const original = ActivityCounterFence.collection.updateOne.bind(ActivityCounterFence.collection);
   const atWrite = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
-  vi.spyOn(User.collection, 'updateOne').mockImplementationOnce(async (...args) => {
+  vi.spyOn(ActivityCounterFence.collection, 'updateOne').mockImplementationOnce(async (...args) => {
     const result = await original(...args);
     atWrite.resolve();
     await gate.promise;
@@ -98,7 +99,7 @@ describe('logEvent when the connection is replaced mid-write', () => {
     }
 
     await expect(pending).resolves.toBeUndefined();
-    expect(await User.collection.findOne({ _id: userId })).toMatchObject({ activityCounterWriteFence: 1 });
+    expect(await ActivityCounterFence.findById(userId).lean()).toMatchObject({ sequence: 1 });
     expect(await CounterLog.countDocuments({ userId: id })).toBe(1);
     expect(await UserActivityCounter.findOne({ userId: id }).lean()).toMatchObject({ count: 1 });
   });

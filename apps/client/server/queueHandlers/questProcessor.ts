@@ -39,6 +39,7 @@ import {
 } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
+import { chatCreditHolds } from '@bike4mind/server-utils/billing/chatCreditHolds';
 import { newAccountSpendCapAdaptersWithAlert } from '@bike4mind/server-utils/billing/newAccountSpendCapWithAlert';
 import { recordUserLimitEvent } from '@bike4mind/server-utils/billing/userLimitEvents';
 import { createAdminAssistantBudget } from '@bike4mind/server-utils/admin/ai/adminAssistantBudget';
@@ -105,6 +106,11 @@ import {
   checkFreeTierDailySpendCap,
   isFreeTierDailyCapError,
 } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import {
+  admitCheapLaneTurn,
+  cheapLaneProcessOption,
+  type CheapLaneAdmission,
+} from '@bike4mind/server-utils/billing/cheapLane';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { imageModerationIncidents } from '@bike4mind/server-utils/moderation/imageModerationIncidents';
@@ -149,6 +155,7 @@ export const getStaticOptions = () => {
       keySpend: keySpendMeterDb,
       mcpServers: mcpServerRepository,
       newAccountSpendCap: newAccountSpendCapAdaptersWithAlert,
+      chatCreditHolds,
       recordLimitEvent: recordUserLimitEvent,
       creditTransactions: creditTransactionRepository,
       usageEvents: usageEventRepository,
@@ -384,6 +391,8 @@ export async function processQuest(
   );
 
   let user: typeof storedUser;
+  // Recheck the current policy against the door's admission. Legacy and internal turns keep ordinary caps.
+  let cheapLane: CheapLaneAdmission | undefined;
   try {
     // Every quest-creating surface (web app, public chat API, Slack, voice proxy) lands here, so this
     // is the cap's backstop. A capped turn is the user's limit, not a processing failure: settle the
@@ -400,11 +409,29 @@ export async function processQuest(
         ),
         { db: { spendFreezes: spendFreezeRepository } }
       );
+      const previousAdmission = params.cheapLaneAdmission;
+      if (previousAdmission && previousAdmission.model === params.params.model && !params.researchMode?.enabled) {
+        cheapLane = await admitCheapLaneTurn({
+          user: storedUser,
+          request: { model: previousAdmission.model, webSession: params.authOrigin === 'session' && !params.apiKeyId },
+          billingOrganizationId: params.organizationId,
+          logger,
+          previousAdmission,
+        });
+      }
+      if (!cheapLane?.turn && params.apiKeyId && params.params.model) {
+        cheapLane = {
+          turn: { model: params.params.model, webSession: false, laneModels: [] },
+          inLane: false,
+          capped: false,
+        };
+      }
       await checkFreeTierDailySpendCap({
         user: storedUser,
         billingOrganizationId: params.organizationId,
         usageEventRepository,
         logger,
+        ...(cheapLane?.turn ? { cheapLane: cheapLane.turn } : {}),
       });
     } catch (error) {
       const frozen = isSpendFrozenError(error);
@@ -461,6 +488,7 @@ export async function processQuest(
       sessionId: params.sessionId,
       user,
       audioToolJobs: buildAudioToolJobs(),
+      ...(cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {}),
       onStatusUpdate: liveActivity.onStatusUpdate,
       ...(clientMessageSender ? { clientMessageSender } : {}),
     });

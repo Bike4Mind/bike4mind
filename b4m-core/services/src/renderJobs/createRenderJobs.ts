@@ -18,6 +18,7 @@ import { Types } from 'mongoose';
 import { releaseCreditHold, type CreditHold } from '../creditService/creditHold';
 import { assertPaidFeatureAccess } from '../llm/paidFeatureAdmission';
 import { checkBatchSpendCap, holdJobCredits, persistAndEnqueueJob, resolveJobOwner } from '../generationJobs/createJob';
+import { dailyLimitRefusal } from '../generationJobs/dailySpendCap';
 import {
   RENDER_OUTPUT_BYTES_PER_SECOND_ESTIMATE,
   type CreateRenderJobsDeps,
@@ -32,7 +33,11 @@ const RENDER_PAID_FEATURE_LABEL = 'Video export';
 
 type Refusal = Extract<CreateRenderJobsResult, { ok: false }>;
 
-const refuse = (status: number, code: CreateRenderJobsRefusalCode, message: string): Refusal => ({
+const refuse = (
+  status: number,
+  code: CreateRenderJobsRefusalCode,
+  message: string
+): Exclude<Refusal, { code: 'daily_limit_reached' }> => ({
   ok: false,
   status,
   code,
@@ -180,6 +185,8 @@ export async function createRenderJobs(
   if (storage) return { ...refuse(400, 'storage_quota_exceeded', 'Storage quota exceeded'), storage };
 
   const { enforceCredits, pricing } = await deps.getSettings();
+  const capped = await dailyLimitRefusal(input.user, enforceCredits, deps);
+  if (capped) return capped;
   const priced = outputs.map(output => {
     const usd = estimateStudioRenderUsd(timeline, output.aspectRatio, pricing);
     return {

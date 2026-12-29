@@ -1,17 +1,12 @@
 import type { ITurnDiagnostics, ITurnStop, ITurnTiming } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import { emitStreamingCount } from './streamingMetrics';
+import { DEAD_STREAM_AFTER_MS } from './turnProgress';
 import { describeTurnRetry } from './turnTiming';
 
 /** Stable: the string to search logs for, with the quest id. */
 export const CHAT_TURN_SUMMARY_MESSAGE = 'chat-turn-summary';
 export const CHAT_TURN_WITHOUT_REPLY_METRIC = 'ChatTurnWithoutReply';
-
-/**
- * No keepalive or event for this long reads as a dead stream. Only applied to adapters that report
- * keepalives; elsewhere a quiet model and a dead one look the same.
- */
-export const DEAD_STREAM_AFTER_MS = 60_000;
 
 /** The first question a debugger asks, answered. `no_reply_*` names what the turn was doing instead. */
 export type TurnDiagnosis =

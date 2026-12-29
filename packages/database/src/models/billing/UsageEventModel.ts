@@ -322,8 +322,10 @@ const UsageEventSchema = new Schema<IUsageEventDocument>(
           maxOutputTokens: { type: Number, required: false },
           creditCapOutputTokens: { type: Number, required: false },
           stoppedForCredits: { type: Boolean, required: false },
+          cheapLane: { type: Boolean, required: false },
           reasoningEffort: { type: String, required: false },
           thinkingBudgetTokens: { type: Number, required: false },
+          estimatedThinkingTokens: { type: Number, required: false },
           toolCalls: {
             type: [
               new Schema(
@@ -432,6 +434,11 @@ export type IUserSpendProfile = {
   byModel: { model: string | null; credits: number; events: number }[];
 };
 
+export type IUserSpendWindow = { key: string; userId: string; since: Date };
+
+/** Credits charged for an account's own usage; `organizationCredits` is the part an organization paid. */
+export type IUserSpendInWindow = { credits: number; organizationCredits: number };
+
 export class UsageEventRepository extends BaseRepository<IUsageEventDocument> implements IUsageEventRepository {
   /** `loadFundingSnapshot` is omitted only by tests that do not exercise the funding stamp. */
   constructor(
@@ -513,7 +520,8 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
    * `since`, and when the oldest of those calls landed. Input plus output, plus the cache buckets
    * where they are separate: a 'chat' row's inputTokens is the estimate of the whole prompt, so its
    * cache read and write tokens are already in it; every other feature records them disjointly
-   * (see `rates` in UsageEventTypes.ts). Timeout attempts are absorbed provider cost and do not
+   * (see `rates` in UsageEventTypes.ts). outputTokens includes the estimated thinking of a cut-off call,
+   * so that counts too. Timeout attempts are absorbed provider cost and do not
    * consume the user's quota. Served by the { userId, createdAt } index.
    */
   async userTokensSince(userId: string, since: Date): Promise<{ tokens: number; oldestAt?: Date }> {
@@ -685,6 +693,112 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
       if (maxModels !== 'all') profile.byModel = profile.byModel.slice(0, maxModels);
     }
     return Object.fromEntries(profiles);
+  }
+
+  /**
+   * Credits charged in [since, until) for each account's own usage, whoever paid, keyed by window key.
+   * Usage by other members of a paying organization is not counted. Windows with no charge are absent.
+   * Served by {userId, createdAt}.
+   */
+  async creditsChargedInWindows(
+    windows: readonly IUserSpendWindow[],
+    until = new Date()
+  ): Promise<Record<string, IUserSpendInWindow>> {
+    const startsByUser = new Map<string, Map<number, string[]>>();
+    for (const { userId, since, key } of windows) {
+      if (since >= until) continue;
+      const starts = startsByUser.get(userId) ?? new Map<number, string[]>();
+      const timestamp = since.getTime();
+      const keys = starts.get(timestamp) ?? [];
+      keys.push(key);
+      starts.set(timestamp, keys);
+      startsByUser.set(userId, starts);
+    }
+
+    // Scan each account's timeline in disjoint indexed ranges. Running totals in reverse
+    // chronological order reconstruct overlapping windows without visiting an event twice.
+    const periods = [...startsByUser].flatMap(([userId, starts]) => {
+      const orderedStarts = [...starts].sort(([left], [right]) => right - left);
+      return orderedStarts.map(([start, keys], index) => ({
+        userId,
+        since: new Date(start),
+        until: index === 0 ? until : new Date(orderedStarts[index - 1][0]),
+        keys,
+      }));
+    });
+    if (periods.length === 0) return {};
+
+    const database = this.model.db.db;
+    if (!database) throw new Error('Usage event database is not connected');
+    const rows = await database
+      .aggregate<{ index: number } & IUserSpendInWindow>(
+        [
+          {
+            $documents: {
+              $literal: periods.map(({ userId, since, until }, index) => ({ index, userId, since, until })),
+            },
+          },
+          {
+            $lookup: {
+              from: this.model.collection.name,
+              let: { userId: '$userId', since: '$since', until: '$until' },
+              pipeline: [
+                {
+                  $match: {
+                    $expr: {
+                      $and: [
+                        { $eq: ['$userId', '$$userId'] },
+                        { $gte: ['$createdAt', '$$since'] },
+                        { $lt: ['$createdAt', '$$until'] },
+                      ],
+                    },
+                  },
+                },
+                {
+                  $project: {
+                    ownerType: 1,
+                    credits: { $subtract: ['$creditsCharged', { $ifNull: ['$writtenOffCredits', 0] }] },
+                  },
+                },
+                {
+                  $group: {
+                    _id: null,
+                    credits: { $sum: '$credits' },
+                    organizationCredits: {
+                      $sum: { $cond: [{ $eq: ['$ownerType', CreditHolderType.Organization] }, '$credits', 0] },
+                    },
+                  },
+                },
+              ],
+              as: 'debit',
+            },
+          },
+          {
+            $project: {
+              index: 1,
+              credits: { $ifNull: [{ $first: '$debit.credits' }, 0] },
+              organizationCredits: { $ifNull: [{ $first: '$debit.organizationCredits' }, 0] },
+            },
+          },
+        ],
+        { maxTimeMS: 2000 }
+      )
+      .toArray();
+
+    const debitByPeriod = new Map(rows.map(row => [row.index, row]));
+    const runningTotals = new Map<string, IUserSpendInWindow>();
+    const result = new Map<string, IUserSpendInWindow>();
+    periods.forEach(({ userId, keys }, index) => {
+      const later = runningTotals.get(userId);
+      const debit = debitByPeriod.get(index);
+      const total = {
+        credits: (later?.credits ?? 0) + (debit?.credits ?? 0),
+        organizationCredits: (later?.organizationCredits ?? 0) + (debit?.organizationCredits ?? 0),
+      };
+      runningTotals.set(userId, total);
+      if (total.credits > 0) keys.forEach(key => result.set(key, total));
+    });
+    return Object.fromEntries(result);
   }
 
   async largestSettlementOverHold(userIds: string[], since: Date): Promise<Record<string, ISettlementOverHold>> {
@@ -1077,6 +1191,10 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
         { $gt: [{ $ifNull: ['$providerOutputTokens', 0] }, 0] },
       ],
     };
+    // A cut-off call's estimated thinking is in no provider count.
+    const measuredOutputTokens = {
+      $subtract: ['$outputTokens', { $ifNull: ['$requestMeta.estimatedThinkingTokens', 0] }],
+    };
     return this.model.aggregate<ISettlementBreakdown>([
       { $match: { ...attributedUsageMatch, createdAt: { $gte: from }, settledBasis: { $in: ['provider', 'local'] } } },
       {
@@ -1089,7 +1207,7 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
             $sum: { $cond: [hasProviderCounts, { $subtract: ['$providerInputTokens', '$inputTokens'] }, 0] },
           },
           outputTokenDelta: {
-            $sum: { $cond: [hasProviderCounts, { $subtract: ['$providerOutputTokens', '$outputTokens'] }, 0] },
+            $sum: { $cond: [hasProviderCounts, { $subtract: ['$providerOutputTokens', measuredOutputTokens] }, 0] },
           },
           deltaSampleSize: { $sum: { $cond: [hasProviderCounts, 1, 0] } },
         },
@@ -1487,11 +1605,22 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
    * Personal credits spent since UTC midnight. writtenOffCredits is already part of
    * creditsCharged, so adding it would double count. The cap's read-before-request
    * check is non-atomic; concurrent requests may overshoot the allowance.
+   * The cheap-lane filter uses the recorded admission. Rows without a marker count as ordinary spend.
    */
-  async findDailySpendByUser(userId: string, since: Date): Promise<number> {
+  async findDailySpendByUser(
+    userId: string,
+    since: Date,
+    options?: { cheapLane?: 'only' | 'exclude' }
+  ): Promise<number> {
+    const laneMatch =
+      options?.cheapLane === 'only'
+        ? { 'requestMeta.cheapLane': true }
+        : options?.cheapLane === 'exclude'
+          ? { 'requestMeta.cheapLane': { $ne: true } }
+          : {};
     // {ownerId, ownerType, createdAt} index covers this; ownerType: 'User' excludes org-billed turns.
     const [result] = await this.model.aggregate<{ total: number }>([
-      { $match: { ownerId: userId, ownerType: 'User', createdAt: { $gte: since } } },
+      { $match: { ownerId: userId, ownerType: 'User', createdAt: { $gte: since }, ...laneMatch } },
       {
         $group: {
           _id: null,

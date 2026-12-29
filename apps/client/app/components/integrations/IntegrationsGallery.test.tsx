@@ -22,7 +22,7 @@ let state: { currentUser: Record<string, unknown> | null; isAdmin: boolean };
 let flags: Set<SettingKey>;
 let settingsLoad: { isLoading: boolean; authedSettingsLoaded: boolean; error: string | null };
 let connections: Connections;
-let requests: { counts: Record<string, number>; mine: string[] } | undefined;
+let requests: { counts: Record<string, number>; mine: string[]; configuredPresets?: string[] } | undefined;
 let pendingToggles: Set<string>;
 let compact: boolean;
 
@@ -330,6 +330,44 @@ describe('IntegrationsGallery', () => {
       within(await screen.findByTestId('integrations-drawer')).getByTestId('stub-custom-mcp-linear')
     ).toBeInTheDocument();
     expect(h.connect).not.toHaveBeenCalled();
+  });
+
+  describe('an OAuth preset', () => {
+    beforeEach(() => {
+      flags.add('EnableCustomMcpConnectors');
+    });
+
+    it('is a roadmap card while the deployment has no client for it, or has not said yet', () => {
+      const { unmount } = renderGallery();
+      expect(within(group('coming-soon')).getByTestId('integrations-request-btn-hubspot')).toBeInTheDocument();
+      expect(screen.queryByTestId('integrations-action-btn-hubspot')).toBeNull();
+      unmount();
+
+      requests = undefined;
+      renderGallery();
+      expect(screen.getByTestId('integrations-request-btn-hubspot')).toBeInTheDocument();
+    });
+
+    it('opens the connector panel once configured', async () => {
+      requests = { counts: {}, mine: [], configuredPresets: ['hubspot'] };
+      renderGallery();
+      expect(screen.queryByTestId('integrations-request-btn-hubspot')).toBeNull();
+      expect(screen.getByTestId('integrations-request-btn-asana')).toBeInTheDocument();
+
+      await userEvent.click(screen.getByTestId('integrations-action-btn-hubspot'));
+      const drawer = await screen.findByTestId('integrations-drawer');
+      expect(within(drawer).getByTestId('stub-custom-mcp-hubspot')).toBeInTheDocument();
+    });
+
+    it('stays manageable for someone holding a connection after its client is removed', async () => {
+      connections = { hubspot: { connected: false, needsReconnect: true, held: true } };
+      renderGallery();
+
+      await userEvent.click(screen.getByTestId('integrations-action-btn-hubspot'));
+      const drawer = await screen.findByTestId('integrations-drawer');
+      expect(within(drawer).getByTestId('stub-custom-mcp-hubspot')).toBeInTheDocument();
+      expect(within(drawer).queryByTestId('integrations-drawer-request-btn-hubspot')).toBeNull();
+    });
   });
 
   it('offers a request, not management, in a roadmap drawer', async () => {

@@ -164,7 +164,12 @@ describe('UsageEventRepository', () => {
     );
 
     it('persists how a cut-off turn ended, a zero included', async () => {
-      const requestMeta = { stopCause: 'user_stop', endedInPhase: 'thinking', charsShown: 0 } as const;
+      const requestMeta = {
+        stopCause: 'user_stop',
+        endedInPhase: 'thinking',
+        charsShown: 0,
+        estimatedThinkingTokens: 1_200,
+      } as const;
       const doc = await record({ requestMeta });
       const stored = await UsageEvent.findById(doc!.id).lean();
       expect(stored!.requestMeta).toEqual(requestMeta);
@@ -430,6 +435,60 @@ describe('UsageEventRepository', () => {
     });
   });
 
+  describe('creditsChargedInWindows', () => {
+    const backdate = (requestId: string, createdAt: Date) =>
+      UsageEvent.collection.updateOne({ requestId }, { $set: { createdAt } });
+
+    it('sums the own usage of an account across overlapping windows, whoever paid, within both time bounds', async () => {
+      const first = new Date('2026-10-01T00:00:00Z');
+      const second = new Date('2026-10-04T00:00:00Z');
+      const until = new Date('2026-10-07T00:00:00Z');
+      const personal = { userId: 'u1', ownerId: 'u1' };
+      await record({ ...personal, requestId: 'early', creditsCharged: 10, writtenOffCredits: 5 });
+      await record({ ...personal, requestId: 'boundary', creditsCharged: 40 });
+      await record({ ...personal, requestId: 'before', creditsCharged: 99 });
+      await record({ ...personal, requestId: 'after', creditsCharged: 99 });
+      await record({ ...personal, requestId: 'at-end', creditsCharged: 99 });
+      const organization = { ownerId: 'org-1', ownerType: CreditHolderType.Organization };
+      await record({ userId: 'u1', ...organization, requestId: 'org', creditsCharged: 12 });
+      await record({ userId: 'member', ...organization, requestId: 'org-member', creditsCharged: 99 });
+      await record({ ...personal, requestId: 'other-owner', ownerId: 'other', creditsCharged: 3 });
+      await record({ ...personal, requestId: 'other-actor', userId: 'other', creditsCharged: 99 });
+      await record({ requestId: 'write-off', userId: 'u2', ownerId: 'u2', creditsCharged: 7, writtenOffCredits: 7 });
+      await backdate('early', first);
+      await backdate('boundary', second);
+      await backdate('before', new Date('2026-09-30T00:00:00Z'));
+      await backdate('after', new Date('2026-10-08T00:00:00Z'));
+      await backdate('at-end', until);
+      for (const requestId of ['org', 'org-member', 'other-owner', 'other-actor', 'write-off']) {
+        await backdate(requestId, new Date('2026-10-05T00:00:00Z'));
+      }
+
+      const charged = await usageEventRepository.creditsChargedInWindows(
+        [
+          { key: 'late', userId: 'u1', since: second },
+          { key: 'early', userId: 'u1', since: first },
+          { key: 'same-start', userId: 'u1', since: second },
+          { key: 'written-off', userId: 'u2', since: first },
+          { key: 'quiet', userId: 'u3', since: first },
+          { key: 'empty', userId: 'u1', since: until },
+        ],
+        until
+      );
+
+      // 'org' and 'other-owner' are u1's own usage; 'org-member' and 'other-actor' are someone else's.
+      expect(charged).toEqual({
+        early: { credits: 60, organizationCredits: 12 },
+        late: { credits: 55, organizationCredits: 12 },
+        'same-start': { credits: 55, organizationCredits: 12 },
+      });
+    });
+
+    it('reads nothing for no windows', async () => {
+      expect(await usageEventRepository.creditsChargedInWindows([])).toEqual({});
+    });
+  });
+
   describe('monthlyCogsByProvider', () => {
     it('sums cost and token quantities per provider per month, newest first', async () => {
       await record({ inputTokens: 1000, outputTokens: 500, cachedInputTokens: 200 });
@@ -634,6 +693,16 @@ describe('UsageEventRepository', () => {
         creditsCharged: 15,
         writtenOffCredits: 2,
       });
+      // A turn cut off in a later call: its estimated thinking is not tokenizer drift.
+      await record({
+        settledBasis: 'provider',
+        inputTokens: 100,
+        outputTokens: 1_240,
+        providerInputTokens: 100,
+        providerOutputTokens: 40,
+        creditsCharged: 0,
+        requestMeta: { estimatedThinkingTokens: 1_200 },
+      });
       // Provider reported input but not output (e.g. a stream that dropped before
       // completion): settledBasis stays 'local' since hasProviderUsage requires both.
       // The literal 0 is a partial report, not a real comparison point, so this row
@@ -652,10 +721,10 @@ describe('UsageEventRepository', () => {
       expect(rows).toHaveLength(2);
       const provider = rows.find(r => r.settledBasis === 'provider');
       expect(provider).toMatchObject({
-        requests: 2,
+        requests: 3,
         creditsCharged: 90,
         writtenOffCredits: 5,
-        deltaSampleSize: 2,
+        deltaSampleSize: 3,
       });
       // provider counts vs local estimate: (950-1000)+(820-800) = -30, (480-500)+(410-400) = -10
       expect(provider!.inputTokenDelta).toBe(-30);

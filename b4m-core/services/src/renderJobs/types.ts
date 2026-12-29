@@ -11,6 +11,7 @@ import type { CreditHoldAdapters } from '../creditService/creditHold';
 import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
 import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { CreateGenerationJobDeps } from '../generationJobs/createJob';
+import type { DailyLimitReached, DailySpendCapDeps } from '../generationJobs/dailySpendCap';
 import type { VideoJobDeps } from '../videoJobs/types';
 
 export type RenderJob = IGenerationJobDocumentOf<'render'>;
@@ -33,18 +34,19 @@ export type RenderJobDeps = {
   logger: Logger;
 };
 
-export type CreateRenderJobsDeps = Pick<CreateGenerationJobDeps, 'repository' | 'credits' | 'enqueue' | 'logger'> & {
-  engine: Pick<GenerationJobEngine, 'failBeforeStart'>;
-  getSettings(): Promise<{ enforceCredits: boolean; pricing: StudioRenderPricing }>;
-  /** True on a deployment with no paid plans (self-host), where exports are open to every user. */
-  planlessDeployment: boolean;
-  /** Owner-only, like every composition read: someone else's Production answers as missing. */
-  findComposition(id: string, userId: string): Promise<IStudioCompositionDocument | null>;
-  /** The files among `fileIds` the user can read now, by id, with their MIME type. */
-  findReadableFiles(fileIds: string[], userId: string): Promise<Map<string, string>>;
-  checkStorageFor(userId: string, bytes: number): Promise<StorageLimitErrorInfo | undefined>;
-  now(): Date;
-};
+export type CreateRenderJobsDeps = Pick<CreateGenerationJobDeps, 'repository' | 'credits' | 'enqueue' | 'logger'> &
+  DailySpendCapDeps & {
+    engine: Pick<GenerationJobEngine, 'failBeforeStart'>;
+    getSettings(): Promise<{ enforceCredits: boolean; pricing: StudioRenderPricing }>;
+    /** True on a deployment with no paid plans (self-host), where exports are open to every user. */
+    planlessDeployment: boolean;
+    /** Owner-only, like every composition read: someone else's Production answers as missing. */
+    findComposition(id: string, userId: string): Promise<IStudioCompositionDocument | null>;
+    /** The files among `fileIds` the user can read now, by id, with their MIME type. */
+    findReadableFiles(fileIds: string[], userId: string): Promise<Map<string, string>>;
+    checkStorageFor(userId: string, bytes: number): Promise<StorageLimitErrorInfo | undefined>;
+    now(): Date;
+  };
 
 export type CreateRenderJobsInput = {
   user: { id: string; organizationId: string | null; isAdmin?: boolean | null; tags?: string[] | null };
@@ -69,7 +71,8 @@ export type CreateRenderJobsRefusalCode =
 
 export type CreateRenderJobsResult =
   | { ok: true; groupId: string; jobs: RenderJob[] }
-  | { ok: false; status: number; code: CreateRenderJobsRefusalCode; message: string; storage?: StorageLimitErrorInfo };
+  | { ok: false; status: number; code: CreateRenderJobsRefusalCode; message: string; storage?: StorageLimitErrorInfo }
+  | DailyLimitReached;
 
 // A generous H.264 1080p bitrate (about 8 Mbps video plus audio), for the create-time storage check only.
 export const RENDER_OUTPUT_BYTES_PER_SECOND_ESTIMATE = 1_100_000;

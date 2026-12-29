@@ -171,7 +171,7 @@ export const defaultLlmBackendDeps: BuildLlmBackendDeps = {
   connectWebSocket: async (wsUrl, tokenGetter, verifySession) => {
     const ws = new WebSocketConnectionManager(wsUrl, tokenGetter, verifySession);
     ws.onRevoked(() => {
-      logger.warn('Session revoked - run `b4m login` again. WebSocket reconnect stopped.');
+      logger.warn('Session revoked - run `/login` in a `b4m` session. WebSocket reconnect stopped.');
     });
     try {
       await ws.connect();

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { User } from '@bike4mind/database';
+import { activityCounterFence, User } from '@bike4mind/database';
 import { OrganizationAuditEventModel } from '@bike4mind/database/infra';
 import { z } from 'zod';
 import type { Logger } from '@bike4mind/observability';
@@ -77,6 +77,7 @@ export async function claimAccountFilePurgeLease(
         $set: { 'accountFilePurge.startedAt': now },
       }
     );
+    await activityCounterFence.advance(userId);
     await assertActive();
   } catch (error) {
     try {

@@ -43,6 +43,7 @@ import {
 import { OFFICIAL_POST_ERROR_CODES, officialMustBePublic, recordOfficialPostChange } from './officialPublication';
 import { consumePublishAction } from './publishRateLimit';
 import { isExploreOpenTo, isExplorePublicOpen } from './exploreAccess';
+import { isTeamPage, teamListingAfterChange } from './teamListing';
 import { enforceExposureCeiling, opensComments, pageAudience } from './exposureCeiling';
 import type { PublishedPageRecord } from './listPublishedPages';
 
@@ -201,6 +202,8 @@ export interface PublishedPagePatch {
   listedInExplore?: boolean;
   /** Who Explore shows the listed page to. Only the owner may choose `everyone`; listing without it means `members`. */
   exploreAudience?: ExploreAudience;
+  /** Shown to the page's team in Explore. Only the owner may turn it on; cleared whenever the page is not a Team page. */
+  listedForTeam?: boolean;
   /** `null` clears the gate. */
   accessGate?: PublishedPageAccessGatePatch;
   /** Raw strings, normalized and validated here. `[]` clears the allowlist. */
@@ -246,6 +249,14 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
   if (showsToEveryone && !(input.patch.listedInExplore ?? artifact.listedInExplore)) {
     fail(ConflictError, 'page_changed', 'This page is not shown in Explore');
+  }
+  if (input.patch.listedForTeam && !artifact.listedForTeam) {
+    if (artifact.ownerId !== String(user.id) || credential) {
+      fail(ForbiddenError, 'forbidden', 'Only the signed-in page owner can show it to the team in Explore');
+    }
+    if (!(await isExploreOpenTo(user))) {
+      fail(ForbiddenError, 'feature_disabled', 'Explore is turned off on this server');
+    }
   }
   // Hashed first, so a patch frozen for confirmation never stores the passphrase itself.
   const gatePatch = input.patch.accessGate;
@@ -389,6 +400,23 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     artifact.exploreAudience = 'members';
   }
 
+  const teamListing = await teamListingAfterChange({
+    before: { tier: artifact.tier, visibility: before.visibility },
+    after: artifact,
+    ownerId: artifact.ownerId,
+    actor: user,
+  });
+  if (patch.listedForTeam && !isTeamPage(artifact)) {
+    fail(BadRequestError, 'invalid_override', 'Share the page with your team to show it to them in Explore');
+  }
+  const listsForTeam = patch.listedForTeam ?? teamListing.listedForTeam;
+  const turnsOnTeamListing = !!listsForTeam && !artifact.listedForTeam;
+  if (listsForTeam !== undefined) {
+    artifact.listedForTeam = listsForTeam;
+    // As above: also undoes a listing saved since this page was loaded.
+    if (!listsForTeam) artifact.markModified('listedForTeam');
+  }
+
   // Compared against the pre-PATCH value so an implicit de-arm counts: the flag changes the cached
   // X-Robots-Tag header and the robots <meta>.
   const discoverableChanged = !!artifact.discoverable !== discoverableBefore;
@@ -461,6 +489,10 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
       ...(turnsOnExplore ? {} : { listedInExplore: true }),
       ...(gateKindBefore ? { 'accessGate.kind': gateKindBefore } : { accessGate: null }),
     };
+  }
+  if (turnsOnTeamListing) {
+    // The same for a team listing, which only the page's owner may start.
+    artifact.$where = { ownerId: artifact.ownerId, visibility: before.visibility };
   }
   try {
     await artifact.save();

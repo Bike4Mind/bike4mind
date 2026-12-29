@@ -1,7 +1,7 @@
 import type { ExploreReactionCounts, ExploreReactionType } from '@bike4mind/common';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { PublishedArtifactReaction } from '@bike4mind/database/models/content/PublishedArtifactReactionModel';
-import { exploreListedFilter } from '@bike4mind/database/models/content/exploreListedFilter';
+import { exploreListedFilter, teamListedFilter } from '@bike4mind/database/models/content/exploreListedFilter';
 import { loadLiveOwner } from './loadLiveOwner';
 
 export type ExploreReactionState = { reactionCounts: ExploreReactionCounts; myReactions: ExploreReactionType[] };
@@ -25,16 +25,20 @@ async function stateFor(publicId: string, userId: string): Promise<ExploreReacti
 }
 
 /**
- * Give a reaction to a page listed in Explore. Idempotent: a repeat adds nothing. Owners cannot react
- * to their own pages; a page that is not listed, or whose owner is not live, is not found.
+ * Give a reaction to a page listed in Explore, or listed for the caller's own team. Idempotent: a repeat
+ * adds nothing. Owners cannot react to their own pages; a page that is not listed, or whose owner is not
+ * live, is not found.
  */
 export async function addExploreReaction(input: {
   publicId: string;
   userId: string;
   type: ExploreReactionType;
+  /** viewerTeamId's answer for the caller. */
+  teamId: string | null;
 }): Promise<ExploreReactionResult> {
-  const { publicId, userId, type } = input;
-  const page = await PublishedArtifact.findOne({ ...exploreListedFilter(), publicId })
+  const { publicId, userId, type, teamId } = input;
+  const listed = [exploreListedFilter(), ...(teamId ? [teamListedFilter(teamId)] : [])];
+  const page = await PublishedArtifact.findOne({ publicId, $or: listed })
     .select('ownerId')
     .lean<{ ownerId: string } | null>();
   if (!page || !(await loadLiveOwner(page.ownerId))) return { status: 'not_found' };

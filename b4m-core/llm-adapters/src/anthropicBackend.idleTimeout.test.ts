@@ -9,7 +9,7 @@ import { ChatModels } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { AnthropicBackend } from './anthropicBackend';
 import type { ICompletionOptions } from './backend';
-import { LlmTimeoutError } from './llmTimeoutErrors';
+import { isKeepaliveStreamTimeout, LlmTimeoutError } from './llmTimeoutErrors';
 
 const { sendMetric } = vi.hoisted(() => ({ sendMetric: vi.fn(async (_command: { input: unknown }) => ({})) }));
 vi.mock('@aws-sdk/client-cloudwatch', () => ({
@@ -124,6 +124,22 @@ describe('AnthropicBackend - stream idle timeout selection', () => {
 
     expect(abortedState.aborted).toBe(true);
     expect(outcome.error?.message).toContain('90 seconds');
+  });
+
+  it('ends the stream early when told to give up, as a dead one and not a model still generating', async () => {
+    const giveUp = new AbortController();
+    const { turn, outcome, abortedState } = startStalledTurn(ChatModels.CLAUDE_5_OPUS, {
+      giveUpOnStreamSignal: giveUp.signal,
+    });
+
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(abortedState.aborted).toBe(false);
+    giveUp.abort();
+    await turn;
+
+    expect(outcome.error).toBeInstanceOf(LlmTimeoutError);
+    expect(outcome.error).toMatchObject({ kind: 'stream_idle', timeoutMs: 65_000 });
+    expect(isKeepaliveStreamTimeout(outcome.error)).toBe(false);
   });
 
   it('rejects with a typed stream_idle timeout that never says overloaded', async () => {

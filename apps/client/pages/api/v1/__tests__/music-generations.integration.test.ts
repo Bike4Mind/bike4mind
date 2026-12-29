@@ -383,6 +383,22 @@ describe('POST /api/v1/music-generations', () => {
     expect(res._getJSONData()).toMatchObject(storage);
   });
 
+  it('answers the free-tier daily cap as a 429 with Retry-After', async () => {
+    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    h.createMusicJob.mockResolvedValue({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      message: 'limit',
+      retryAfterSeconds: 60,
+    });
+    const { req, res } = post({ model: 'test-music', prompt: 'p' });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(429);
+    expect(res.getHeader('Retry-After')).toBe('60');
+    expect(res._getJSONData()).toMatchObject({ errorCode: 'daily_free_limit_reached', error: 'limit' });
+  });
+
   it('refuses an unknown model as model_unavailable before the domain', async () => {
     validateWithScopes([ApiKeyScope.AI_GENERATE]);
     const { req, res } = post({ model: 'suno-v5', prompt: 'p' });

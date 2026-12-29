@@ -12,6 +12,7 @@ const mockFindOrgCurrentStorageSize = vi.fn();
 const mockSetOrgCurrentStorageIfUnchanged = vi.fn();
 const mockSumFileSizeByOrganizationId = vi.fn();
 const mockLatestByOrganizationIds = vi.fn();
+const mockSumOrgArtifactBytes = vi.fn();
 const mockAppendMany = vi.fn();
 const mockFindByKey = vi.fn();
 const mockCreateOrUpdate = vi.fn();
@@ -40,6 +41,10 @@ vi.mock('@bike4mind/database', () => ({
     findByKey: (...args: unknown[]) => mockFindByKey(...args),
     createOrUpdate: (...args: unknown[]) => mockCreateOrUpdate(...args),
   },
+}));
+
+vi.mock('@bike4mind/server-utils/orgArtifacts/versions', () => ({
+  sumOrgArtifactBytes: (...args: unknown[]) => mockSumOrgArtifactBytes(...args),
 }));
 
 const mockPostMessageToSlack = vi.fn();
@@ -95,6 +100,7 @@ beforeEach(() => {
   mockListOrganizationIdsAfter.mockResolvedValue([]);
   mockFindOrgCurrentStorageSize.mockResolvedValue(1000);
   mockSumFileSizeByOrganizationId.mockResolvedValue(1000);
+  mockSumOrgArtifactBytes.mockResolvedValue(0);
   mockSetOrgCurrentStorageIfUnchanged.mockResolvedValue(true);
   mockLatestByOrganizationIds.mockResolvedValue(new Map());
   mockPostMessageToSlack.mockResolvedValue(true);
@@ -506,6 +512,17 @@ describe('organization phase', () => {
     expect(mockSumFileSizeByOrganizationId).toHaveBeenCalledWith('o0000');
     expect(mockFindCurrentStorageSize).not.toHaveBeenCalled();
     expect(mockSumFileSizeByUserId).not.toHaveBeenCalled();
+  });
+
+  it('counts shared artifacts as well as files toward an org', async () => {
+    mockListOrganizationIdsAfter.mockResolvedValueOnce(orgs(1));
+    mockSumFileSizeByOrganizationId.mockResolvedValueOnce(700);
+    mockSumOrgArtifactBytes.mockResolvedValueOnce(300);
+
+    const result = await runStorageReconciliation(options());
+
+    expect(mockSumOrgArtifactBytes).toHaveBeenCalledWith('o0000');
+    expect(result).toMatchObject({ orgsChecked: 1, orgsDrifted: 0 });
   });
 
   it('writes org drift records carrying organizationId and no userId', async () => {

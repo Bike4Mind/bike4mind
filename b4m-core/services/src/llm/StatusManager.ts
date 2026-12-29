@@ -1,5 +1,6 @@
 import {
   type LiveToolStep,
+  type LiveTurnProgress,
   IChatHistoryItemDocument,
   PartialExcept,
   StreamedChatCompletionAction,
@@ -45,6 +46,7 @@ export class StatusManager {
   // Throttled function for non-critical updates
   private throttledSend: ReturnType<typeof throttle>;
   private liveToolSteps: (() => LiveToolStep[]) | null = null;
+  private turnProgress: (() => LiveTurnProgress) | null = null;
 
   // Track last sent payload to avoid redundant updates
   private lastSentPayload: string | null = null;
@@ -72,6 +74,11 @@ export class StatusManager {
   /** Where streaming frames read the turn's tool steps from (LiveToolSteps.toFrame). */
   public setLiveToolSteps(read: () => LiveToolStep[]): void {
     this.liveToolSteps = read;
+  }
+
+  /** Where running frames read what the turn is doing (LiveTurnProgressReporter.toFrame). */
+  public setTurnProgress(read: () => LiveTurnProgress): void {
+    this.turnProgress = read;
   }
 
   public async sendStatusUpdate(
@@ -281,10 +288,17 @@ export class StatusManager {
     // Record view: a withheld field may be retired from the typed payload yet still stored on old quests.
     for (const field of CHAT_MESSAGE_WITHHELD_FIELDS) delete (publicQuestPayload as Record<string, unknown>)[field];
 
+    // promptMeta holds a second copy of the prompt once the turn has recorded its request.
+    if (publicQuestPayload.promptMeta?.prompt) {
+      const { prompt: _prompt, ...promptMeta } = publicQuestPayload.promptMeta;
+      publicQuestPayload.promptMeta = promptMeta;
+    }
+
     return {
       action: 'streamed_chat_completion',
       quest: publicQuestPayload,
       statusMessage: status ?? '',
+      ...(isRunning && this.turnProgress ? { turnProgress: this.turnProgress() } : {}),
     };
   }
 

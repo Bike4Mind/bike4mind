@@ -10,6 +10,8 @@ import {
 
 /** Per API call, in ms: a stalled server must not hold a refresh or an open forever. */
 export const INSTALLED_APPS_API_TIMEOUT_MS = 30_000;
+/** An install renders and stores a bundle before it answers, so it gets longer than a read. */
+export const INSTALL_APP_TIMEOUT_MS = 120_000;
 /** Per bundle file, in ms, headers and body together. */
 export const BUNDLE_FILE_DOWNLOAD_TIMEOUT_MS = 120_000;
 
@@ -36,6 +38,16 @@ export function createHttpInstalledAppsServer(deps: HttpServerDeps): InstalledAp
       call(client =>
         client.get(INSTALLED_APPS_PATH, {
           params: { limit: INSTALLED_APPS_PAGE_LIMIT, ...(cursor ? { cursor } : {}) },
+          timeout: INSTALLED_APPS_API_TIMEOUT_MS,
+        })
+      ),
+    installApp: request =>
+      call(client => client.post(INSTALLED_APPS_PATH, request, { timeout: INSTALL_APP_TIMEOUT_MS })),
+    fetchSettings: () => call(client => client.get('/api/settings/fetch', { timeout: INSTALLED_APPS_API_TIMEOUT_MS })),
+    fetchAvailability: artifactId =>
+      call(client =>
+        client.get(`${INSTALLED_APPS_PATH}/availability`, {
+          params: { artifact_id: artifactId },
           timeout: INSTALLED_APPS_API_TIMEOUT_MS,
         })
       ),
@@ -118,7 +130,13 @@ function toServerError(error: unknown): InstalledAppsServerError {
     return new InstalledAppsServerError({ kind: 'signed_out' });
   }
   if (isAxiosError(error) && error.response) {
-    return new InstalledAppsServerError({ kind: 'http', status: error.response.status, message: error.message });
+    const body = error.response.data as { error?: unknown } | undefined;
+    return new InstalledAppsServerError({
+      kind: 'http',
+      status: error.response.status,
+      message: error.message,
+      ...(typeof body?.error === 'string' ? { serverMessage: body.error } : {}),
+    });
   }
   return new InstalledAppsServerError({ kind: 'network', message: errorMessage(error) });
 }

@@ -3,8 +3,13 @@ export const WS_MAX_FRAME_BYTES = 128 * 1024;
 
 export type FrameFailureReason = 'gone' | 'too_large' | 'throttled' | 'forbidden' | 'other';
 
+const httpStatusOf = (error: unknown): number | undefined =>
+  (error as { $metadata?: { httpStatusCode?: number } } | null | undefined)?.$metadata?.httpStatusCode;
+
 /** `gone` is a closed socket: routine, and cleaned up by the sender. */
 export function classifyFrameFailure(error: unknown): FrameFailureReason {
+  // The gateway's 413 names no error type, so the SDK does not map it to PayloadTooLargeException.
+  if (httpStatusOf(error) === 413) return 'too_large';
   switch (error instanceof Error ? error.name : undefined) {
     case 'GoneException':
       return 'gone';

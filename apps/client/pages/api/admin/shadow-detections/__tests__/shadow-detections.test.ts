@@ -4,6 +4,7 @@ import {
   ApiKeyScope,
   SHADOW_DETECTION_BULK_VERDICT_LIMIT,
   SHADOW_DETECTION_LIST_LIMIT,
+  shadowDetectionListSchema,
   type ShadowDetectionItem,
 } from '@bike4mind/common';
 
@@ -24,6 +25,7 @@ const h = vi.hoisted(() => ({
   accountActivity: vi.fn(),
   accountPaid: vi.fn(),
   nonApiUsage: vi.fn(),
+  chargedInWindows: vi.fn(),
 }));
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
 // The permission gate itself is adminApi's (covered by its own tests); these assert each route declares it.
@@ -53,7 +55,7 @@ vi.mock('@bike4mind/database', () => ({
     addVerdicts: h.addVerdicts,
     listContext: h.listContext,
   },
-  usageEventRepository: { nonApiUsageByUsers: h.nonApiUsage },
+  usageEventRepository: { nonApiUsageByUsers: h.nonApiUsage, creditsChargedInWindows: h.chargedInWindows },
   // Grading must never act on the accounts a detection names: any write here fails the test.
   userRepository: { update: h.userWrite, updateOne: h.userWrite, setRiskReviewState: h.userWrite },
   userApiKeyRepository: { update: h.userWrite },
@@ -135,6 +137,7 @@ beforeEach(async () => {
   h.accountActivity.mockReset().mockResolvedValue([]);
   h.accountPaid.mockReset().mockResolvedValue([]);
   h.nonApiUsage.mockReset().mockResolvedValue({});
+  h.chargedInWindows.mockReset().mockResolvedValue({});
   if (!h.handlers.list) await loadRoutes();
 });
 
@@ -153,6 +156,7 @@ describe('GET /api/admin/shadow-detections', () => {
         detector: 'signupNetworkBurst',
         policyVersion: 1,
         recorded: 4,
+        unreviewed: 2,
         noAction: 0,
         confirmedAbuse: 1,
         legitimateHuman: 1,
@@ -250,6 +254,8 @@ describe('GET /api/admin/shadow-detections', () => {
       usage: {
         credits: 2,
         accountsWithUsage: 1,
+        accountsUsed24h: 1,
+        atRisk: { credits: 60, activeAccounts: 1, workingKeys: 1 },
         firstUsageAt: new Date('2026-10-26T00:00:00.000Z'),
         lastUsageAt: new Date('2026-10-26T00:00:00.000Z'),
         models: [{ model: 'model-a', credits: 2, events: 1 }],
@@ -270,6 +276,7 @@ describe('GET /api/admin/shadow-detections', () => {
       burstPeers,
       accounts,
       includeUsage: true,
+      includeLargerCases: true,
       onEvidenceReadError: expect.any(Function),
     });
     const { onEvidenceReadError } = h.loadCaseBriefs.mock.calls[0][0] as {
@@ -386,6 +393,52 @@ describe('GET /api/admin/shadow-detections', () => {
       expect.stringMatching(/non-API usage/i),
       { errorName: 'Error' }
     );
+  });
+
+  it('accepts older empty queue responses that predate the spend field', () => {
+    expect(
+      shadowDetectionListSchema.parse({
+        data: [],
+        summary: [],
+        truncated: false,
+        accounts: [],
+        accountActivity: [],
+        accountPaid: [],
+        nonApiUsage: [],
+        burstPeers: [],
+        reviewers: [],
+        caseAccounts: [],
+        briefs: [],
+      }).spendingNow
+    ).toBeNull();
+  });
+
+  it('returns the credits charged since each unreviewed detection, for charged accounts only', async () => {
+    const reviewed = item({ id: 'c'.repeat(24), userIds: ['u3'], verdict: 'confirmed_abuse' });
+    h.list.mockResolvedValue({ data: [item({ userIds: ['u1', 'u2'] }), reviewed], truncated: false });
+    h.chargedInWindows.mockResolvedValue({ [`${DETECTION_ID}:u1`]: { credits: 1623, organizationCredits: 800 } });
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(h.chargedInWindows).toHaveBeenCalledExactlyOnceWith([
+      { userId: 'u1', since: item().detectedAt, key: `${DETECTION_ID}:u1` },
+      { userId: 'u2', since: item().detectedAt, key: `${DETECTION_ID}:u2` },
+    ]);
+    expect(res._getJSONData().spendingNow).toEqual([
+      { detectionId: DETECTION_ID, userId: 'u1', credits: 1623, organizationCredits: 800 },
+    ]);
+  });
+
+  it('marks spend since detection as unknown, not empty, when that read fails', async () => {
+    h.list.mockResolvedValue({ data: [item()], truncated: false });
+    h.chargedInWindows.mockRejectedValue(new Error('aggregate timed out'));
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toMatchObject({ data: [{ id: DETECTION_ID }], spendingNow: null });
   });
 
   it('still lists the detections without account activity when that read fails', async () => {

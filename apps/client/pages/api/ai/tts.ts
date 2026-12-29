@@ -18,10 +18,10 @@ import { getCreateSpeechJobDeps, readAudioJobOutput } from '@bike4mind/server-ut
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveAudioBillingOrgId } from '@server/billing/resolveAudioBillingOrgId';
 import { resolvePaidCallRun } from '@server/completionRuns/paidCallRun';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import {
   awaitInlineAudioJob,
   createAudioJobKeepingAudioOnFullQuota,
-  dailyLimitError,
   GENERATION_JOB_ID_HEADER,
   failureLogLevelOf,
   isQuotaExhaustedFailure,

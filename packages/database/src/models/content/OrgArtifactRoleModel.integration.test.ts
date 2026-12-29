@@ -4,6 +4,8 @@ import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { outsideTransaction, withTransaction } from '@bike4mind/db-core';
 import { createMongoReplSet, settleAutoIndexBuilds, MONGO_TEST_TIMEOUT_MS } from '../../__test__/createMongoServer';
 import { Organization, organizationRepository } from '../infra/admin/OrganizationModel';
+import { LiveDocumentModel } from './LiveDocumentModel';
+import { LiveDocumentRoleModel, liveDocumentRoleRepository } from './LiveDocumentRoleModel';
 import { OrgArtifactModel } from './OrgArtifactModel';
 import { OrgArtifactRoleModel, orgArtifactRoleRepository } from './OrgArtifactRoleModel';
 
@@ -26,6 +28,8 @@ afterEach(async () => {
     Organization.deleteMany({}),
     OrgArtifactModel.deleteMany({}),
     OrgArtifactRoleModel.deleteMany({}),
+    LiveDocumentModel.deleteMany({}),
+    LiveDocumentRoleModel.deleteMany({}),
   ]);
 });
 
@@ -165,5 +169,57 @@ describe('ending a membership', () => {
       ]);
       expect(await OrgArtifactRoleModel.countDocuments({ orgArtifactId })).toBe(0);
     }
+  });
+});
+
+describe('documents', () => {
+  const seedDocument = async (organizationId: string, createdBy: string) =>
+    String((await LiveDocumentModel.create({ organizationId, title: 'Agenda', createdBy }))._id);
+  const grantDocument = (input: Parameters<typeof liveDocumentRoleRepository.setForMember>[0]) =>
+    withTransaction(session => liveDocumentRoleRepository.setForMember(input, session));
+
+  it("grants only to a member, and only on the organization's own document", async () => {
+    const mine = await seed();
+    const theirs = await seed();
+    const documentId = await seedDocument(mine.organizationId, mine.ownerId);
+    const grant = { organizationId: mine.organizationId, documentId, role: 'edit' as const };
+
+    expect(await grantDocument({ ...grant, userId: theirs.memberId })).toBe(false);
+    expect(await grantDocument({ ...grant, organizationId: theirs.organizationId, userId: theirs.memberId })).toBe(
+      false
+    );
+    expect(await grantDocument({ ...grant, userId: mine.memberId })).toBe(true);
+    expect(await LiveDocumentRoleModel.countDocuments({})).toBe(1);
+  });
+
+  it('never ends with a role and no membership when both run at once', async () => {
+    for (let round = 0; round < 10; round += 1) {
+      const { organizationId, ownerId, memberId } = await seed();
+      const documentId = await seedDocument(organizationId, ownerId);
+      await Promise.all([
+        grantDocument({ organizationId, documentId, userId: memberId, role: 'manage' }),
+        endMembership(organizationId, memberId),
+      ]);
+      expect(await LiveDocumentRoleModel.countDocuments({ documentId })).toBe(0);
+    }
+  });
+
+  it('end with the organization, and leave every other organization alone', async () => {
+    const mine = await seed();
+    const theirs = await seed();
+    const documentId = await seedDocument(mine.organizationId, mine.ownerId);
+    const otherId = await seedDocument(theirs.organizationId, theirs.ownerId);
+    await grantDocument({ ...mine, documentId, userId: mine.memberId, role: 'edit' });
+    await grantDocument({ ...theirs, documentId: otherId, userId: theirs.memberId, role: 'edit' });
+
+    await withTransaction(() => orgArtifactRoleRepository.endForDeletedOrganization(mine.organizationId, mine.ownerId));
+
+    expect(await LiveDocumentModel.findById(documentId).lean()).toMatchObject({
+      deletedAt: expect.any(Date),
+      deletedBy: mine.ownerId,
+      everyoneRole: null,
+    });
+    expect((await LiveDocumentModel.findById(otherId).lean())?.deletedAt).toBeNull();
+    expect(await LiveDocumentRoleModel.distinct('documentId')).toEqual([otherId]);
   });
 });

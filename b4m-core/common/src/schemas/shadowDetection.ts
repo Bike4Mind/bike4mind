@@ -241,6 +241,8 @@ export const shadowDetectionSummaryRowSchema = z.object({
   detector: z.enum(SHADOW_DETECTORS),
   policyVersion: z.number().int(),
   recorded: z.number(),
+  /** Every record without a verdict, `noAction` ones included: what is left in the review queue. */
+  unreviewed: z.number(),
   noAction: z.number(),
   confirmedAbuse: z.number(),
   legitimateHuman: z.number(),
@@ -301,6 +303,16 @@ export const shadowDetectionAccountPaidSchema = z.object({
 });
 export type ShadowDetectionAccountPaid = z.infer<typeof shadowDetectionAccountPaidSchema>;
 
+/** Credits charged for an account's own usage after an unreviewed listed detection; only charged ones are listed. */
+export const shadowDetectionSpendingNowSchema = z.object({
+  detectionId: z.string(),
+  userId: z.string(),
+  credits: z.number().positive(),
+  /** The part of `credits` an organization paid. */
+  organizationCredits: z.number().nonnegative(),
+});
+export type ShadowDetectionSpendingNow = z.infer<typeof shadowDetectionSpendingNowSchema>;
+
 /** A reviewer named in the listed detections' verdict histories; `name` is null for a missing account. */
 export const shadowDetectionReviewerSchema = z.object({
   userId: z.string(),
@@ -337,6 +349,8 @@ export const shadowDetectionListSchema = z.object({
   accountPaid: z.array(shadowDetectionAccountPaidSchema),
   /** One entry per account on a listed fastKeyFarming detection; an absent one was not read, never zero. */
   nonApiUsage: z.array(shadowDetectionNonApiUsageSchema),
+  /** Null when the spend read failed, so unknown is never read as nobody spending. */
+  spendingNow: z.array(shadowDetectionSpendingNowSchema).nullable().default(null),
   /** The facts each case brief reads, one entry per account in `accounts`. */
   caseAccounts: z.array(detectionCaseAccountSchema),
   /** One deterministic case brief per listed detection (./detectionCaseBrief.ts). */

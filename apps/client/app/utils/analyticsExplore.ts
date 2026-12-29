@@ -18,11 +18,11 @@ export type ExploreUsageWeek = {
 
 export type ExploreUsage = {
   accounts: AnalyticsAccounts;
-  /** First UTC day with an Explore event; null before the first one. */
+  /** First UTC day with a signed-in Explore event; null before the first one. */
   recordingStarted: string | null;
   /** The range or its comparison reaches back before recording started. */
   reachesBeforeRecording: boolean;
-  /** Anything recorded in the range, today included. */
+  /** Anything recorded in the range, signed in or out, today included. */
   hasActivity: boolean;
   weeks: ExploreUsageWeek[];
   signedIn: {
@@ -36,5 +36,19 @@ export type ExploreUsage = {
     openedWithin7Days: AnalyticsStat & { tooNew: number };
     /** Percent, 0 to 100. */
     emptySearches: AnalyticsStat;
+  };
+  /** Sums of daily totals: visits, not people, so the Accounts filter does not apply. */
+  signedOut: {
+    /** Signed-out visitors may browse Explore right now. */
+    open: boolean;
+    /** Anything counted in the range, today included. */
+    hasTotals: boolean;
+    /** First UTC day with a total; null before the first one. */
+    recordingStarted: string | null;
+    /** As for the signed-in events, against this start. */
+    reachesBeforeRecording: boolean;
+    visits: AnalyticsStat;
+    pageOpens: AnalyticsStat;
+    signUpClicks: AnalyticsStat;
   };
 };

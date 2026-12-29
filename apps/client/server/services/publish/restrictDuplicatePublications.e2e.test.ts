@@ -57,6 +57,7 @@ const publishReply = (
     visibility: over.visibility ?? 'public',
     discoverable: true,
     listedInExplore: true,
+    listedForTeam: true,
     exploreAudience: 'everyone',
     source: { kind: 'reply', sessionId: 's1', messageId },
     renderedBody: 'body',
@@ -70,6 +71,7 @@ const visibilityOf = async (publicId: string) =>
     visibility: string;
     discoverable?: boolean;
     listedInExplore?: boolean;
+    listedForTeam?: boolean;
     exploreAudience?: string;
   }>())!;
 
@@ -89,6 +91,7 @@ describe('restrictDuplicatePublications (real database)', () => {
         visibility: 'private',
         discoverable: false,
         listedInExplore: false,
+        listedForTeam: false,
         exploreAudience: 'members',
       });
       expect(resolveVisibility(row.tier, 'private').ok).toBe(true);

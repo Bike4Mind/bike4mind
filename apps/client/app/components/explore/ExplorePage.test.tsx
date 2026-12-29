@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { ExploreItem, ExploreRail, ExploreResponse } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { useUser } from '@client/app/contexts/UserContext';
 import type { ExploreSearch } from './exploreSearch';
 
 const h = vi.hoisted(() => ({ useExplorePages: vi.fn(), logEvent: vi.fn() }));
@@ -12,8 +13,11 @@ const h = vi.hoisted(() => ({ useExplorePages: vi.fn(), logEvent: vi.fn() }));
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: h.logEvent }) }));
 
 vi.mock('@client/app/hooks/data/explore', () => ({
+  useAddablePagesCount: () => 0,
   useExplorePages: h.useExplorePages,
   useToggleReaction: () => ({ mutate: vi.fn() }),
+  isExploreClosedError: () => false,
+  useShowMyPagesToEveryone: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock('@tanstack/react-router', async () => {
   const ReactModule = await import('react');
@@ -22,6 +26,7 @@ vi.mock('@tanstack/react-router', async () => {
       ({ to, ...rest }, ref) => <a ref={ref} href={to} {...rest} />
     ),
     useNavigate: () => vi.fn(),
+    createLink: (component: unknown) => component,
   };
 });
 vi.mock('@client/app/components/BottomScrollObserver', () => ({
@@ -30,6 +35,7 @@ vi.mock('@client/app/components/BottomScrollObserver', () => ({
   ),
 }));
 
+import { coverColors } from './ExploreCard';
 import { ExplorePage } from './ExplorePage';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -96,7 +102,7 @@ const pages = (...lists: ExploreItem[][]): { pages: ExploreResponse[] } => ({
   pages: lists.map((items, index) => ({ items, nextSkip: null, rail: index === 0 ? RAIL : undefined })),
 });
 
-function renderPage(search: ExploreSearch = {}, onSearchChange = vi.fn()) {
+function renderPage(search: ExploreSearch = { tab: 'trending' }, onSearchChange = vi.fn()) {
   render(<ExplorePage search={search} onSearchChange={onSearchChange} />, { wrapper: TestWrapper });
   return onSearchChange;
 }
@@ -113,7 +119,7 @@ describe('ExplorePage', () => {
       mockQuery({});
       renderPage();
       const loading = screen.getByTestId('explore-loading');
-      expect(within(loading).getAllByTestId('explore-card-skeleton')).toHaveLength(6);
+      expect(within(loading).getAllByTestId('explore-card-skeleton')).toHaveLength(8);
       expect(loading.textContent).toBe('');
     });
 
@@ -152,7 +158,7 @@ describe('ExplorePage', () => {
 
     it('caps the search box at the length the API accepts', () => {
       mockQuery({ data: pages([item('a')]) });
-      renderPage({});
+      renderPage();
       expect((screen.getByTestId('explore-search-input') as HTMLInputElement).maxLength).toBe(100);
     });
 
@@ -174,11 +180,29 @@ describe('ExplorePage', () => {
     });
   });
 
-  describe('header', () => {
-    it('shows the brand in the subtitle', () => {
-      mockQuery({ data: pages([]) });
+  describe('audience callout', () => {
+    beforeEach(() => useUser.setState({ currentUser: { id: 'u1' } as never }));
+    afterEach(() => useUser.setState({ currentUser: null }));
+    const withCount = (membersOnlyCount: number) => {
+      const data = pages([item('a')]);
+      data.pages[0].membersOnlyCount = membersOnlyCount;
+      return { data };
+    };
+
+    it('sits under the header while some of the pages are for signed-in people only', () => {
+      mockQuery(withCount(2));
       renderPage();
-      expect(screen.getByText(/^See what people are building with .+\.$/)).toBeTruthy();
+      const callout = screen.getByTestId('explore-audience-callout');
+      const follows = (a: Element, b: Element) =>
+        Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(follows(screen.getByTestId('explore-search-input'), callout)).toBe(true);
+      expect(follows(callout, screen.getByTestId('explore-grid'))).toBe(true);
+    });
+
+    it('is absent when none are', () => {
+      mockQuery(withCount(0));
+      renderPage();
+      expect(screen.queryByTestId('explore-audience-callout')).toBeNull();
     });
   });
 
@@ -204,28 +228,37 @@ describe('ExplorePage', () => {
   });
 
   describe('cards', () => {
-    it('ranks cards on Most viewed from #1', () => {
+    it.each(['trending', 'views'] as const)('ranks cards on %s from #1', tab => {
       mockQuery({ data: pages([item('a'), item('b')]) });
-      renderPage({ tab: 'views' });
-      expect(screen.queryByTestId('explore-spotlight')).toBeNull();
+      renderPage({ tab });
       expect(ranks()).toEqual(['#1', '#2']);
     });
 
     it('does not rank cards on New', () => {
       mockQuery({ data: pages([item('a'), item('b')]) });
       renderPage({ tab: 'new' });
-      expect(screen.queryByTestId('explore-spotlight')).toBeNull();
       expect(ranks()).toEqual([]);
     });
 
-    it('puts #1 in the spotlight on Trending and starts the grid at #2', () => {
-      mockQuery({ data: pages([item('a'), item('b'), item('c')]) });
-      renderPage({ tab: 'trending' });
-      const spotlight = screen.getByTestId('explore-spotlight');
-      expect(within(spotlight).getByRole('heading', { level: 3, name: 'Page a' })).toBeTruthy();
-      expect(within(spotlight).getByTestId('explore-spotlight-eyebrow').textContent).toBe('#1 today');
-      expect(screen.getAllByTestId('explore-card')).toHaveLength(2);
-      expect(ranks()).toEqual(['#2', '#3']);
+    it('shows total views, not the period gain', () => {
+      mockQuery({ data: pages([item('a')]) });
+      renderPage();
+      const stats = screen.getByTestId('explore-card-stats');
+      expect(stats.textContent).toContain('1.2k');
+      expect(stats.textContent).not.toContain('3.1k');
+    });
+
+    it('covers a page with no preview in its own colour, wherever it is listed', () => {
+      mockQuery({ data: pages([item('a'), item('b', { thumbnailUrl: 'https://img.example.test/b.png' })]) });
+      renderPage();
+      const [first, second] = screen.getAllByTestId('explore-card');
+      const cover = within(first).getByTestId('explore-cover');
+      expect(cover.textContent).toBe('Page a');
+      expect(within(second).queryByTestId('explore-cover')).toBeNull();
+      const [background] = coverColors('a');
+      const probe = document.createElement('i');
+      probe.style.backgroundColor = background;
+      expect(cover.style.backgroundColor).toBe(probe.style.backgroundColor);
     });
 
     it('makes the whole card one link to the page, in a new tab', () => {
@@ -248,15 +281,6 @@ describe('ExplorePage', () => {
       expect(within(first).getByTestId('explore-reaction-pill-useful')).toBeTruthy();
       expect(within(first).queryByTestId('explore-reaction-pill-hot')).toBeNull();
       expect(within(second).queryByTestId(/explore-reaction-pill-/)).toBeNull();
-    });
-
-    it('shows the top two reactions on the spotlight', () => {
-      mockQuery({ data: pages([item('a', { reactionCounts: { hot: 1, useful: 4, beautiful: 2, mindblown: 0 } })]) });
-      renderPage();
-      const spotlight = screen.getByTestId('explore-spotlight');
-      expect(within(spotlight).getByTestId('explore-reaction-pill-useful')).toBeTruthy();
-      expect(within(spotlight).getByTestId('explore-reaction-pill-beautiful')).toBeTruthy();
-      expect(within(spotlight).queryByTestId('explore-reaction-pill-hot')).toBeNull();
     });
 
     it('renders a page repeated across two pages once', () => {
@@ -284,7 +308,7 @@ describe('ExplorePage', () => {
       renderPage({ tab: 'new' });
       fireEvent.click(screen.getByTestId('bottom-scroll-observer'));
       expect(fetchNextPage).not.toHaveBeenCalled();
-      expect(screen.getAllByTestId('explore-card-skeleton')).toHaveLength(3);
+      expect(screen.getAllByTestId('explore-card-skeleton')).toHaveLength(4);
     });
 
     it('after a next-page error, stops observing and offers Load more', () => {
@@ -298,11 +322,33 @@ describe('ExplorePage', () => {
   });
 
   describe('filters', () => {
-    it('filters by a rail tag', () => {
+    it('filters by a trending tag', () => {
       mockQuery({ data: pages([item('a')]) });
       const onSearchChange = renderPage({ tab: 'views', q: 'orbit' });
-      fireEvent.click(screen.getByTestId('explore-rail-tag-btn'));
+      fireEvent.click(screen.getByTestId('explore-tag-btn'));
       expect(onSearchChange).toHaveBeenCalledWith({ tab: 'views', q: 'orbit', tag: 'charts' });
+    });
+
+    it('lists trending tags with their growth on ranked tabs only', () => {
+      const data = pages([item('a')]);
+      data.pages[0].rail = {
+        creators: [],
+        tags: [
+          { tag: 'up', growthPercent: 38 },
+          { tag: 'down', growthPercent: -12 },
+          { tag: 'fresh', growthPercent: null },
+        ],
+      };
+      mockQuery({ data });
+      renderPage();
+      expect(screen.getAllByTestId('explore-tag').map(chip => chip.textContent)).toEqual([
+        '#up+38%',
+        '#down-12%',
+        '#fresh',
+      ]);
+      cleanup();
+      renderPage({ tab: 'new' });
+      expect(screen.queryByTestId('explore-tags')).toBeNull();
     });
 
     it('shows the active tag as a removable chip', () => {
@@ -310,7 +356,7 @@ describe('ExplorePage', () => {
       const onSearchChange = renderPage({ tag: 'charts' });
       expect(screen.getByTestId('explore-tag-filter').textContent).toContain('#charts');
       fireEvent.click(screen.getByTestId('explore-tag-filter-clear'));
-      expect(onSearchChange).toHaveBeenCalledWith({ tag: undefined });
+      expect(onSearchChange).toHaveBeenCalledWith({ tab: 'trending', tag: undefined });
     });
   });
 
@@ -337,12 +383,12 @@ describe('ExplorePage', () => {
     it('follows the URL when q changes elsewhere', () => {
       mockQuery({ data: pages([item('a')]) });
       const onSearchChange = vi.fn();
-      const { rerender } = render(<ExplorePage search={{ q: 'orbit' }} onSearchChange={onSearchChange} />, {
+      const { rerender } = render(<ExplorePage search={{ tab: 'new', q: 'orbit' }} onSearchChange={onSearchChange} />, {
         wrapper: TestWrapper,
       });
       const input = screen.getByTestId('explore-search-input') as HTMLInputElement;
       expect(input.value).toBe('orbit');
-      rerender(<ExplorePage search={{}} onSearchChange={onSearchChange} />);
+      rerender(<ExplorePage search={{ tab: 'new' }} onSearchChange={onSearchChange} />);
       expect(input.value).toBe('');
       expect(onSearchChange).not.toHaveBeenCalled();
     });
@@ -421,10 +467,10 @@ describe('ExplorePage', () => {
       expect(quickLook()).toBeNull();
     });
 
-    it('steps through the whole list, spotlight included, with the arrow keys', () => {
+    it('steps through the whole list with the arrow keys', () => {
       mockQuery({ data: pages([item('a'), item('b')]) });
       renderPage();
-      fireEvent.click(screen.getByTestId('explore-spotlight-preview-link'));
+      fireEvent.click(screen.getAllByTestId('explore-card')[0]);
       expect(quickLook()?.getAttribute('aria-label')).toBe('Quick look: Page a');
       fireEvent.keyDown(quickLook() as HTMLElement, { key: 'ArrowLeft' });
       expect(quickLook()?.getAttribute('aria-label')).toBe('Quick look: Page a');

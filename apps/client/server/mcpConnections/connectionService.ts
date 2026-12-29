@@ -39,6 +39,7 @@ import {
   resolveCustomMcpContext,
   type CustomMcpContext,
 } from '@bike4mind/server-utils/mcpConnections/customMcpAccess';
+import { presetClientFor } from '@bike4mind/server-utils/mcpConnections/oauth/presetClients';
 import { policyPresetHost } from '@bike4mind/server-utils/mcpConnections/policyPresetHost';
 import { cleanMcpToolText } from '@bike4mind/server-utils/mcpConnections/toolDiscovery';
 import { discoverConnectionTools, type DiscoveryOutcome } from './discovery';
@@ -285,6 +286,11 @@ export async function createConnection(
     throw new BadRequestError('The chosen connector preset needs a different sign-in method', {
       code: 'preset_auth_mismatch',
     });
+  }
+  // Without a saved client nobody could finish signing in, so the gallery shows the preset as planned.
+  if (body.presetId && body.auth.kind === 'oauth' && !(await presetClientFor(body.presetId))) {
+    audit(actor, 'connection_created', { urlHost: prepared.urlHost }).failure('preset_not_configured');
+    throw new BadRequestError('This integration is not set up yet', { code: 'preset_not_configured' });
   }
   assertPolicyAllows(
     actor,

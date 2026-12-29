@@ -316,6 +316,7 @@ export function PublishedArtifactSettings({
                 color="neutral"
                 disabled={busy || !hasPrevious}
                 onClick={onRestore}
+                aria-label={hasPrevious ? 'Restore the previous version' : 'No previous version to restore'}
                 data-testid={`published-artifact-restore-${a.publicId}`}
               >
                 <RestoreIcon />

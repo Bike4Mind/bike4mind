@@ -2903,7 +2903,8 @@
                   "enum": [
                     "context-size",
                     "no-tools",
-                    "run-budget"
+                    "run-budget",
+                    "model-switch"
                   ]
                 },
                 "message": {
@@ -4796,7 +4797,8 @@
                     "enum": [
                       "context-size",
                       "no-tools",
-                      "run-budget"
+                      "run-budget",
+                      "model-switch"
                     ]
                   }
                 },
@@ -4821,7 +4823,8 @@
                     "enum": [
                       "context-size",
                       "no-tools",
-                      "run-budget"
+                      "run-budget",
+                      "model-switch"
                     ]
                   }
                 },

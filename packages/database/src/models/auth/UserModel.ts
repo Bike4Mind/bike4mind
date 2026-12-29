@@ -2707,6 +2707,7 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       default: undefined,
       select: false,
     },
+    // No longer written (see ActivityCounterFence); declared so stored values stay out of ordinary reads.
     activityCounterWriteFence: { type: Number, required: false, select: false, min: 0 },
     activityInsightsReportAdmissions: {
       type: [String],

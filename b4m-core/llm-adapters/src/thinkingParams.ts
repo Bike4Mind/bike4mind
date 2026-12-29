@@ -624,6 +624,15 @@ export function isAdaptiveThinkingByDefault(model: string, modelInfo: ModelInfo)
   );
 }
 
+/** Whether a request carrying this `thinking` param may think; without one, only a model that thinks unasked does. */
+export function requestsThinking(model: string, modelInfo: ModelInfo | undefined, thinking: unknown): boolean {
+  if (!modelInfo?.can_think) return false;
+  if (typeof thinking !== 'object' || thinking === null || !('type' in thinking)) {
+    return isAdaptiveThinkingByDefault(model, modelInfo);
+  }
+  return thinking.type === 'adaptive' || thinking.type === 'enabled';
+}
+
 /** Whether the caller's `thinking: { enabled: false }` must go out as the model's off switch: it would otherwise think unasked. */
 export function thinkingTurnedOff(
   model: string,

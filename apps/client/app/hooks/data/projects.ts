@@ -67,6 +67,7 @@ export const useCreateProject = (callback?: {
       updateAllQueryData(queryClient, 'projects', 'write', project, {
         keysAllowedToCreate: [['projects', 'search']],
       });
+      void queryClient.invalidateQueries({ queryKey: ['projects', 'search'] });
       // Same refresh the add-to-project hooks do: files created into a project change the own-files list.
       if (variables.fileIds?.length) queryClient.invalidateQueries({ queryKey: fabFileKeys.own });
 
@@ -102,6 +103,7 @@ export const useSearchProjects = (
       const { page = 1 } = params.pageParam || {};
       try {
         const response = await api.get<{ data: IProjectDocument[]; hasMore: boolean }>('/api/projects', {
+          signal: params.signal,
           params: {
             search,
             filters,
@@ -210,6 +212,7 @@ export const useDeleteProject = (callbacks?: { onSuccess?: () => void; onError?:
     },
     onSuccess: (_data, projectId) => {
       updateAllQueryData(queryClient, 'projects', 'delete', { id: projectId });
+      void queryClient.invalidateQueries({ queryKey: ['projects', 'search'] });
       toast.success('Project deleted successfully');
       callbacks?.onSuccess?.();
     },
@@ -233,6 +236,7 @@ export const useUpdateProject = (callbacks?: {
     },
     onSuccess: (project: IProjectDocument) => {
       updateAllQueryData(queryClient, 'projects', 'write', project);
+      void queryClient.invalidateQueries({ queryKey: ['projects', 'search'] });
       toast.success('Project updated successfully');
       callbacks?.onSuccess?.(project);
     },

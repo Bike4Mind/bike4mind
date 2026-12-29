@@ -3,7 +3,12 @@ import { EXAMPLE_FILE_ID, EXAMPLE_SESSION_ID } from '../exampleIds';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 // Specific files, not the barrel (`../../schemas`) - see the note in tools.contract.ts.
 import { EditImageRequestBodySchema } from '../../llm';
-import { ApiErrorSchema, BillingOrganizationForbiddenErrorSchema, FREE_TIER_FORBIDDEN_NOTE } from '../../schemas/chat';
+import {
+  ApiErrorSchema,
+  BillingOrganizationForbiddenErrorSchema,
+  FREE_TIER_FORBIDDEN_NOTE,
+  GENERATION_CREATE_RATE_LIMITED_DESCRIPTION,
+} from '../../schemas/chat';
 import {
   BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION,
   BILLING_ORGANIZATION_STALE_KEY_DESCRIPTION,
@@ -108,6 +113,7 @@ export const editImageContract = defineEndpoint({
         'edit is `422` with `errorCode: "run_budget_exhausted"`.',
       schema: ApiErrorSchema,
     },
+    429: { description: GENERATION_CREATE_RATE_LIMITED_DESCRIPTION, schema: ApiErrorSchema },
   },
   // Served by baseApi, so apiKeyRateLimit sets the windowed X-RateLimit-* headers.
   emitsRateLimitHeaders: true,

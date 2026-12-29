@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { contracts, service, adapters } = vi.hoisted(() => ({
   contracts: [] as { operationId: string; auth: string; scopes?: readonly string[] }[],
-  service: { install: vi.fn(), list: vi.fn(), revoke: vi.fn(), getBundle: vi.fn() },
+  service: { install: vi.fn(), list: vi.fn(), revoke: vi.fn(), getBundle: vi.fn(), availability: vi.fn() },
   adapters: {
     installAppAdapters: vi.fn(() => ({ kind: 'install' })),
     revokeAppAdapters: vi.fn(() => ({ kind: 'revoke' })),
@@ -45,6 +45,7 @@ vi.mock('@bike4mind/server-utils/installedApps/installedAppAdapters', () => adap
 import collectionHandler from '../index';
 import revokeHandler from '../[appId]/index';
 import bundleHandler from '../[appId]/bundle';
+import availabilityHandler from '../availability';
 import { encodeCursor } from '@server/utils/cursorPagination';
 
 const USER = { id: '64a0000000000000000000a1' };
@@ -59,12 +60,13 @@ async function call(handler: unknown, method: string, fields: Record<string, unk
 describe('/api/v1/installed-apps', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('binds all four contracts JWT-only, with no API key scopes', () => {
+  it('binds all five contracts JWT-only, with no API key scopes', () => {
     expect(contracts.map(c => [c.operationId, c.auth, c.scopes])).toEqual([
       ['listInstalledApps', 'jwtOnly', undefined],
       ['installApp', 'jwtOnly', undefined],
       ['revokeInstalledApp', 'jwtOnly', undefined],
       ['getInstalledAppBundle', 'jwtOnly', undefined],
+      ['getInstalledAppAvailability', 'jwtOnly', undefined],
     ]);
   });
 
@@ -121,5 +123,12 @@ describe('/api/v1/installed-apps', () => {
     const res = await call(bundleHandler, 'GET', { validatedParams: { appId: 'a1' } });
     expect(res._getJSONData()).toEqual({ bundle: {}, downloads: [], expires_at: 'x' });
     expect(service.getBundle).toHaveBeenCalledWith(USER.id, 'a1', { kind: 'bundle' });
+  });
+
+  it('answers availability for the caller and the queried artifact', async () => {
+    service.availability.mockResolvedValue({ available: true });
+    const res = await call(availabilityHandler, 'GET', { validatedQuery: { artifact_id: 'art-1' } });
+    expect(res._getJSONData()).toEqual({ available: true });
+    expect(service.availability).toHaveBeenCalledWith(USER.id, 'art-1', { kind: 'install' });
   });
 });

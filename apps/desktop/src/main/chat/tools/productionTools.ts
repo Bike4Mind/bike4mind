@@ -24,7 +24,7 @@ import {
 } from './productionLayout';
 import type { ProductionRead } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
-import { aspectOf, localAudio, localClip, localStep, localTake, runsHere, takesHere } from './productionLocal';
+import { aspectsOf, localAudio, localClip, localStep, localTake, runsHere, takesHere } from './productionLocal';
 import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
 
 /**
@@ -565,7 +565,7 @@ async function planShots(input: Record<string, unknown>, production: ProductionT
   if (selected.length === 0) throw new ProductionToolError('the production has no shots; storyboard it first.');
   const authored = new Set<string>();
   for (const shot of production.local?.scenes ? selected : []) {
-    if (await production.local?.scenes?.has(shot, aspectOf(composition))) authored.add(shot.id);
+    if (await production.local?.scenes?.has(shot, aspectsOf(composition))) authored.add(shot.id);
   }
   return {
     composition,
@@ -787,9 +787,14 @@ export const productionGenerateShotTool: ToolDefinition = {
               clipStepKey,
               context.signal,
               async () => {
-                fallback = await localClip(local, fresh, shot, context.signal, standIns.has(shot.id), template =>
-                  note(shot.id, { template })
-                );
+                fallback = await localClip(local, fresh, shot, context.signal, standIns.has(shot.id), {
+                  template: template => note(shot.id, { template }),
+                  missing: problem => note(shot.id, { problem }),
+                  ratio: (ratio, position, count) => {
+                    const of = count > 1 ? ` (${position} of ${count})` : '';
+                    context.report?.progress(`Animating ${shot.id} in ${ratio}${of}...`);
+                  },
+                });
               },
               message => note(shot.id, { problem: `clip failed: ${message}` })
             );

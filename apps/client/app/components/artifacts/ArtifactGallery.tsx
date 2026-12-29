@@ -49,7 +49,7 @@ import { toast } from 'sonner';
 import { type ArtifactWithContent } from './types';
 import { useUser } from '@client/app/contexts/UserContext';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
-import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
+import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { buildArtifactPublishWiring } from '@client/app/utils/publishApi';
 
 // Types
@@ -159,15 +159,7 @@ export const ArtifactGallery: React.FC<ArtifactGalleryProps> = ({
   // Publish-and-share: render an artifact to a hosted static bundle (/p/u/... or, in a Team
   // account context, an org-scoped /p/o/...).
   const currentUser = useUser(s => s.currentUser);
-  // Active account-switcher org (null in personal context). Enables the dialog's Team option
-  // and org-scoped publishing; the server re-validates membership before trusting it.
-  const selectedAccount = useSelectedAccount(s => s.selectedAccount);
-  const activeOrg = selectedAccount && !selectedAccount.personal ? selectedAccount : null;
-  // Only offer Team for the org the server will accept: checkScopePermission gates org publishing
-  // on user.organizationId, so a multi-org member who selected a different (still valid) org would
-  // be offered Team but 403 on publish. Gate the option on the match so the UI never invites a
-  // rejected action.
-  const teamOrg = activeOrg && String(activeOrg.id) === String(currentUser?.organizationId) ? activeOrg : null;
+  const teamOrg = useTeamOrg();
   const { publishAndShare, modal: publishShareModal } = usePublishShare();
   // Guard re-entrant clicks racing two hydrations onto the single dialog/editor slot. Refs, not
   // state: the check must be synchronous and must not re-render.

@@ -17,7 +17,8 @@ make_workspace() {
   root=$(mktemp -d)
 
   mkdir -p "$root/.changeset" "$root/b4m-core/common" "$root/b4m-core/auth" \
-    "$root/b4m-core/legacy" "$root/apps/client" "$root/b4m-core/local-models" "$root/packages/cli"
+    "$root/b4m-core/legacy" "$root/apps/client" "$root/b4m-core/local-models" "$root/b4m-core/mcp-server" \
+    "$root/packages/cli"
 
   cat >"$root/.changeset/config.json" <<'EOF'
 { "ignore": ["@bike4mind/legacy"] }
@@ -36,6 +37,9 @@ EOF
 EOF
   cat >"$root/b4m-core/local-models/package.json" <<'EOF'
 { "name": "@bike4mind/local-models", "private": true }
+EOF
+  cat >"$root/b4m-core/mcp-server/package.json" <<'EOF'
+{ "name": "@bike4mind/mcp-server", "private": true }
 EOF
   cat >"$root/packages/cli/package.json" <<'EOF'
 { "name": "@bike4mind/cli", "publishConfig": { "access": "public" } }
@@ -148,6 +152,11 @@ expect 'a curated catalog change bumps the CLI that bundles it' \
 expect 'a change to the private package the CLI inlines bumps the CLI' \
   'local-models' \
   'b4m-core/local-models/src/curated.ts' \
+  '@bike4mind/cli'
+
+expect 'a change to the private MCP server the CLI inlines bumps the CLI' \
+  'mcp-server' \
+  'b4m-core/mcp-server/src/register.ts' \
   '@bike4mind/cli'
 
 expect 'a bundled input beside a CLI change resolves the CLI once' \
