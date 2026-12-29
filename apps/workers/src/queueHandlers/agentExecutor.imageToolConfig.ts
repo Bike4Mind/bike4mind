@@ -12,6 +12,7 @@ import type { Logger } from '@bike4mind/observability';
 import type { ImageToolConfig, ImageToolJobsResult } from '@bike4mind/services/llm/tools';
 import { createImageJobs, type CreateImageJobsInput } from '@bike4mind/services/imageJobs';
 import { BadRequestError, ForbiddenError } from '@bike4mind/utils';
+import { withJobOrigin, type RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { getCreateImageJobsDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import {
   limitJobsPerRun,
@@ -89,9 +90,13 @@ export async function buildAgentImageToolConfig(
   }
 }
 
-export function getAgentImageToolConfigDeps(logger: Logger): AgentImageToolConfigDeps {
+/** `origin` is where the run was started from, stored on each job it creates. */
+export function getAgentImageToolConfigDeps(logger: Logger, origin?: RequestOrigin): AgentImageToolConfigDeps {
   return {
-    createJobs: input => createImageJobs(input, getCreateImageJobsDeps()),
+    createJobs: input => {
+      const deps = getCreateImageJobsDeps();
+      return createImageJobs(input, origin ? { ...deps, repository: withJobOrigin(deps.repository, origin) } : deps);
+    },
     resolveImageLimit: resolveAgentRunLimit(AGENT_IMAGES_SETTING_KEY, logger),
     slots: questGenerationSlots('image'),
     logger,

@@ -1371,7 +1371,7 @@ describe('orchestrate mode in the chat shell', () => {
 
     const alert = el('chat-send-error');
     expect(alert.getAttribute('role')).toBe('alert');
-    expect(alert.textContent).toBe(error);
+    expect(alert.textContent).toContain(error);
     expect(el('orchestrator-dock').contains(alert)).toBe(true);
     const thread = el('chat-thread');
     expect(thread.contains(alert)).toBe(true);

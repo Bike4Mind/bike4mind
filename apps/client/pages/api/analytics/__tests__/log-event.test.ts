@@ -128,6 +128,7 @@ describe('POST /api/analytics/log-event', () => {
     ...Object.values(MfaEnrollmentEvents),
     ...Object.values(OrganizationEvents),
     ExploreEvents.EXPLORE_LISTING_CHANGED,
+    ExploreEvents.EXPLORE_SUGGESTION_ANSWERED,
   ])('refuses the server-only %s event', async type => {
     const { run } = call(
       { type, metadata: { paymentIntentId: 'pi_forged', amount: 999, credits: 500 } },

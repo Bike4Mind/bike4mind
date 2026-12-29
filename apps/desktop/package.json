@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/desktop",
-  "version": "0.2.36",
+  "version": "0.2.38",
   "private": true,
   "description": "Bike4Mind Electron desktop client",
   "author": "Bike4Mind",
@@ -75,6 +75,7 @@
     "jsdom": "^29.1.1",
     "katex": "0.18.10",
     "manifold-3d": "3.5.4",
+    "mediabunny": "1.66.8",
     "mermaid": "^11.16.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

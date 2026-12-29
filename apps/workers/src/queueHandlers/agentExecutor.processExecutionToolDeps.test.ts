@@ -121,6 +121,20 @@ vi.mock('./agentExecutor.musicToolConfig', async () => {
   };
 });
 
+vi.mock('./agentExecutor.imageToolConfig', async () => {
+  const actual = await vi.importActual<typeof import('./agentExecutor.imageToolConfig')>(
+    './agentExecutor.imageToolConfig'
+  );
+  return { ...actual, getAgentImageToolConfigDeps: vi.fn(actual.getAgentImageToolConfigDeps) };
+});
+
+vi.mock('@bike4mind/server-utils/callableFunctions/functionToolHost', async () => {
+  const actual = await vi.importActual<typeof import('@bike4mind/server-utils/callableFunctions/functionToolHost')>(
+    '@bike4mind/server-utils/callableFunctions/functionToolHost'
+  );
+  return { ...actual, functionAndConnectorToolHost: vi.fn(actual.functionAndConnectorToolHost) };
+});
+
 vi.mock('./agentExecutor.audioToolConfig', async () => {
   const actual = await vi.importActual<typeof import('./agentExecutor.audioToolConfig')>(
     './agentExecutor.audioToolConfig'
@@ -594,6 +608,31 @@ describe('processExecution tool deps', () => {
 
       expect(questRepository.addGenerationJobs).toHaveBeenCalledWith('q-run', [{ id: 'job-1', kind: 'music' }]);
     });
+  });
+
+  it.each([
+    ['a known client', { client: 'desktop' }],
+    ['an impersonated session', { client: 'web', impersonated: true }],
+  ] as const)('runs functions and creates media jobs under the origin of the run (%s)', async (_case, origin) => {
+    const { agentExecutionRepository } = await import('@bike4mind/database');
+    const { functionAndConnectorToolHost } = await import('@bike4mind/server-utils/callableFunctions/functionToolHost');
+    const { getAgentVideoToolConfigDeps } = await import('./agentExecutor.videoToolConfig');
+    const { getAgentMusicToolConfigDeps } = await import('./agentExecutor.musicToolConfig');
+    const { getAgentAudioToolJobsDeps } = await import('./agentExecutor.audioToolConfig');
+    const { getAgentImageToolConfigDeps } = await import('./agentExecutor.imageToolConfig');
+    vi.mocked(agentExecutionRepository.findById).mockResolvedValueOnce({ ...execDoc, ...origin } as never);
+
+    await runWithSession({ ...baseSession, disableUserIntegrations: false });
+
+    expect(functionAndConnectorToolHost).toHaveBeenCalledExactlyOnceWith('agent', origin);
+    for (const getDeps of [
+      getAgentVideoToolConfigDeps,
+      getAgentMusicToolConfigDeps,
+      getAgentAudioToolJobsDeps,
+      getAgentImageToolConfigDeps,
+    ]) {
+      expect(getDeps).toHaveBeenCalledExactlyOnceWith(expect.anything(), origin);
+    }
   });
 
   describe('music_generation wiring', () => {

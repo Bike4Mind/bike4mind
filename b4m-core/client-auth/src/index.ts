@@ -13,6 +13,7 @@ export {
   SessionRevokedError,
   SessionChangedError,
   type AuthenticatedApiClientOptions,
+  type RequestFailure,
   type ReauthMessages,
   type RefreshingOAuthClient,
 } from './AuthenticatedApiClient';

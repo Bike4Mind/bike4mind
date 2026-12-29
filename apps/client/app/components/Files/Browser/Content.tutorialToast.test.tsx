@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createInstance } from 'i18next';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -77,9 +77,19 @@ vi.mock('@client/app/contexts/LLMContext', () => ({
   useLLM: (selector: (s: { model: string }) => unknown) => selector({ model: 'gpt' }),
 }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
-  useSessions: () => ({ currentSessionId: mockSession.id, currentSession: mockSession.current }),
+  useSessions: () => ({
+    currentSessionId: mockSession.id,
+    currentSession: mockSession.current,
+    setCurrentSession: vi.fn(),
+  }),
   useWorkBenchFiles: (id: string) => workBenchBySession.get(id) ?? [],
-  useWorkBenchStore: { getState: () => ({ setWorkBenchFiles }) },
+  useWorkBenchStore: {
+    getState: () => ({
+      setWorkBenchFiles,
+      getWorkBenchFiles: (id: string) => workBenchBySession.get(id) ?? [],
+      isWorkBenchHydrated: () => true,
+    }),
+  },
 }));
 vi.mock('@client/app/contexts/WebsocketContext', () => ({
   useWebsocket: () => ({ subscribeToAction: () => () => {} }),
@@ -163,7 +173,14 @@ const addFile = (options?: Parameters<typeof renderBrowser>[0]) => {
 };
 
 async function finishSessionUpdate(requestedIds = ['f1'], savedIds = requestedIds) {
-  await waitFor(() => expect(sessionSave).toHaveBeenCalledExactlyOnceWith({ id: 's1', knowledgeIds: requestedIds }));
+  await waitFor(() =>
+    expect(sessionSave).toHaveBeenCalledExactlyOnceWith({
+      id: 's1',
+      knowledgeIds: requestedIds,
+      knowledgeIdsMode: 'add',
+      propagateToProjects: true,
+    })
+  );
   await act(async () => saved(savedIds));
 }
 
@@ -191,6 +208,11 @@ describe('FileBrowserContent add toast', () => {
     mockSession.id = 's1';
     testFile.fileName = 'File 1';
     language = 'en';
+  });
+
+  // Writes of one file queue behind each other across tests, so a save left pending would block the next test.
+  afterEach(async () => {
+    if (sessionSave.mock.calls.length > 0) await act(async () => saved());
   });
 
   it('raises the add toast at the top during a tour, off the Send button the next step names', () => {

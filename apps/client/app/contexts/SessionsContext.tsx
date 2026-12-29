@@ -1,7 +1,7 @@
 import { useUser } from '@client/app/contexts/UserContext';
 import { updateUserToServer } from '@client/app/utils/userAPICalls';
 import { getFabFilesFromServerByIds } from '@client/app/utils/filesAPICalls';
-import { pushChatMessage, updateSessionToServer } from '@client/app/utils/sessionsAPICalls';
+import { pushChatMessage } from '@client/app/utils/sessionsAPICalls';
 import { getOrFetchSession } from '@client/app/hooks/data/sessions';
 import { isOptimisticId } from '@client/app/utils/llm';
 import { formatSessionTitle } from '@client/app/utils/sessionTitle';
@@ -42,15 +42,8 @@ export interface SessionsContextProps {
   changeSession: (sessionId: string) => Promise<void>;
 
   currentSession: ISessionDocument | null;
+  /** Local state only; attachments are saved through useNotebookContextFiles. */
   setCurrentSession: Dispatch<SetStateAction<ISessionDocument | null>>;
-  /**
-   * Updates currentSession WITHOUT the knowledgeIds auto-persist that
-   * `setCurrentSession` performs. For callers that have already written to the
-   * server themselves - going through `setCurrentSession` instead would fire a
-   * second, redundant PUT that carries none of the first one's options
-   * (`propagateToProjects`, notably), silently undoing them.
-   */
-  setCurrentSessionRaw: Dispatch<SetStateAction<ISessionDocument | null>>;
 
   addMessageToSession: (message: IChatHistoryItem) => Promise<void>;
 
@@ -91,9 +84,8 @@ interface SessionWorkBenchstate {
   workBenchFiles: IFabFileDocument[];
   fabFiles: IFabFileDocument[];
   /**
-   * True once workBenchFiles holds the session's persisted knowledgeIds. Writers that send
-   * the bucket as a full-replace knowledgeIds list must wait for it - before hydration an
-   * empty bucket would erase every existing pin (see useNotebookContextFiles).
+   * True once workBenchFiles holds the session's persisted knowledgeIds; before that an absent
+   * file may still be attached (see useNotebookContextFiles).
    */
   hydrated: boolean;
 }
@@ -505,8 +497,7 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
       }
 
       // Return in knowledgeIds order. Concatenating local-then-fetched reordered the
-      // workbench, and knowledgeIds is rewritten from workbench order on the next write,
-      // so the shuffle got persisted. Ids that resolve to nothing are dropped.
+      // workbench on every hydration. Ids that resolve to nothing are dropped.
       const byId = new Map([...localFiles, ...fetchedFilesResults].map(file => [file.id, file]));
       return knowledgeIds
         .map(id => byId.get(id))
@@ -516,22 +507,6 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
 
     []
   );
-
-  // Persist session knowledgeIds to the backend
-  const persistSessionKnowledgeIds = useCallback(async (sessionId: string, knowledgeIds: string[]) => {
-    try {
-      await updateSessionToServer({
-        id: sessionId,
-        knowledgeIds: knowledgeIds,
-      });
-    } catch (error) {
-      // Don't throw - callers treat this as a background operation. But it must not be
-      // silent: a dropped knowledgeIds write is invisible in the UI and looks exactly
-      // like the file was never attached. Callers that can surface it should use
-      // useNotebookContextFiles instead, which rolls back and tells the user.
-      console.error('Failed to persist session knowledgeIds', error);
-    }
-  }, []);
 
   const saveSessionDataToFile = useCallback(async (session: ISessionDocument) => {
     const quests = await dexie.quests.where('sessionId').equals(session.id).toArray();
@@ -552,45 +527,6 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
     link.setAttribute('download', `${title}.txt`);
     link.click();
   }, []);
-
-  // Enhanced setCurrentSession that automatically persists knowledgeIds
-  const setCurrentSessionWithPersistence = useCallback(
-    (session: ISessionDocument | null | ((prev: ISessionDocument | null) => ISessionDocument | null)) => {
-      if (typeof session === 'function') {
-        setCurrentSession(prev => {
-          const newSession = session(prev);
-
-          // If knowledgeIds changed, persist them
-          if (
-            newSession &&
-            prev &&
-            JSON.stringify(newSession.knowledgeIds || []) !== JSON.stringify(prev.knowledgeIds || [])
-          ) {
-            // Persist in background (don't await to avoid blocking UI)
-            persistSessionKnowledgeIds(newSession.id, newSession.knowledgeIds || []);
-          }
-
-          return newSession;
-        });
-      } else {
-        // Direct session object or null
-        setCurrentSession(prev => {
-          // If knowledgeIds changed, persist them
-          if (
-            session &&
-            prev &&
-            JSON.stringify(session.knowledgeIds || []) !== JSON.stringify(prev.knowledgeIds || [])
-          ) {
-            // Persist in background (don't await to avoid blocking UI)
-            persistSessionKnowledgeIds(session.id, session.knowledgeIds || []);
-          }
-
-          return session;
-        });
-      }
-    },
-    [persistSessionKnowledgeIds]
-  );
 
   const changeSession = useCallback(
     async (sessionId: string) => {
@@ -680,8 +616,7 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
   useEffect(() => {
     // Every run claims a generation. A fetch that resolves after a newer run started is
     // carrying an older knowledgeIds set, and writing it would drop whatever the newer
-    // one added - which the next knowledgeIds write then persists, turning a stale
-    // render into real data loss. The same guard covers a session switch mid-fetch.
+    // one added. The same guard covers a session switch mid-fetch.
     const seq = ++hydrationSeqRef.current;
 
     if (currentSession?.knowledgeIds?.length && currentSessionId) {
@@ -692,9 +627,9 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
           setWorkBenchFiles(sessionId, fetched);
           setWorkBenchHydrated(sessionId, true);
         })
-        // A failed fetch leaves the bucket unhydrated on purpose: adds stay refused rather
-        // than persisting a partial list over the real one. The viewer's restoring state waits on
-        // that hydration, so end it here and let the pane fall back to its normal empty copy.
+        // A failed fetch leaves the bucket unhydrated: it does not hold the stored list. The viewer's
+        // restoring state waits on that hydration, so end it here and let the pane fall back to its
+        // normal empty copy.
         .catch(error => {
           console.error(error);
           if (seq === hydrationSeqRef.current) setSessionLayout({ layoutRestoredOnLoad: false });
@@ -777,8 +712,7 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
     () => ({
       changeSession,
       currentSession,
-      setCurrentSession: setCurrentSessionWithPersistence, // Use enhanced version
-      setCurrentSessionRaw: setCurrentSession,
+      setCurrentSession,
       addMessageToSession,
       currentSessionId,
       setCurrentSessionId,
@@ -799,7 +733,7 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
       sessionsMetaDataVersion,
       filesMetaDataVersion,
       saveSessionDataToFile,
-      setCurrentSessionWithPersistence,
+      setCurrentSession,
     ]
   );
 

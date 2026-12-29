@@ -14,7 +14,7 @@ import {
   sandboxPlanFor,
   takeSandboxPlan,
 } from './sandboxRouting';
-import type { ShellScan } from './shellScan';
+import { scanShell, type ShellScan } from './shellScan';
 
 const scanOf = (texts: string[], extra: Partial<ShellScan> = {}): ShellScan =>
   ({
@@ -201,6 +201,24 @@ describe('nestingReason', () => {
     expect(nestingReason(scanOf('$PROGRAM build', '"$X" run'))).toBeNull();
     expect(nestingReason(scanOf())).toBeNull();
   });
+
+  it('keeps the guard when the scan is incomplete', () => {
+    const scan = scanOf('swift build');
+    expect(nestingReason({ ...scan, unread: true })).toBeNull();
+    expect(nestingReason({ ...scan, unreadCode: true })).toBeNull();
+  });
+
+  it.each([
+    ['[ -f x || ./other ]; swift build', null],
+    ['[ a > f ]; swift build', null],
+    ['unset X; swift build', null],
+    ['[ -f a ] && swift build', 'swift'],
+    ['case a in a) swift build;; esac', 'swift'],
+  ])('reads the other shell forms in %s', async (command, expected) => {
+    const scan = await scanShell(command, process.cwd(), [process.cwd()]);
+    expect(scan?.commands.map(entry => entry.text)).toEqual(['swift build']);
+    expect(scan && nestingReason(scan)).toBe(expected);
+  });
 });
 
 describe('nixDaemonCall', () => {
@@ -235,6 +253,16 @@ describe('nixDaemonCall', () => {
   it('never grants a call the scan could not read in full', () => {
     expect(nixDaemonCall(scanOf(['nix shell nixpkgs#hello -c hello'], { unread: true }))).toBe(false);
     expect(nixDaemonCall(scanOf(['nix shell nixpkgs#hello -c hello'], { unreadCode: true }))).toBe(false);
+  });
+
+  it.each([
+    'unset PATH; nix run nixpkgs#hello',
+    '[ -f a ] && nix run nixpkgs#hello',
+    'case a in a) nix run nixpkgs#hello;; esac',
+  ])('never marks a call with another shell form beside the nix call: %s', async command => {
+    const scan = await scanShell(command, process.cwd(), [process.cwd()]);
+    expect(scan?.commands).toHaveLength(1);
+    expect(scan && nixDaemonCall(scan)).toBe(false);
   });
 
   it('is read once for the run its approval marked, and cleared when the plan is recorded again', () => {

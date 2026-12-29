@@ -12,6 +12,7 @@ type MockRes = { status: (code: number) => { json: (body: unknown) => unknown } 
 
 const mocks = vi.hoisted(() => ({
   createCutoutJob: vi.fn(),
+  createJob: vi.fn(),
   getCreateImageJobsDeps: vi.fn(),
   resolveMediaBillingOrgId: vi.fn(),
   assertAiAccessAllowed: vi.fn(),
@@ -58,6 +59,9 @@ vi.mock('@bike4mind/server-utils/middlewares/studioFeatureFlag', () => ({
 vi.mock('@bike4mind/services/imageJobs', () => ({ createCutoutJob: mocks.createCutoutJob }));
 vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({
   getCreateImageJobsDeps: mocks.getCreateImageJobsDeps,
+}));
+vi.mock('@bike4mind/database/models/ai/GenerationJobModel', () => ({
+  generationJobRepository: { createJob: mocks.createJob },
 }));
 vi.mock('@server/billing/resolveMediaBillingOrgId', () => ({
   resolveMediaBillingOrgId: mocks.resolveMediaBillingOrgId,
@@ -120,8 +124,13 @@ describe('POST /api/studio/image-jobs/cutouts', () => {
         source: 'studio',
         idempotencyKey: 'studio:image-cutout:user-1:k1',
       },
-      DEPS
+      expect.objectContaining(DEPS)
     );
+    const { repository } = mocks.createCutoutJob.mock.calls[0][1] as {
+      repository: { createJob: (job: unknown) => unknown };
+    };
+    await repository.createJob({ kind: 'image' });
+    expect(mocks.createJob).toHaveBeenCalledWith({ kind: 'image', client: 'web' });
     expect(body.job).toMatchObject({ id: 'j1', purpose: 'cutout', state: 'pending', output: null });
     expect(JSON.stringify(body)).not.toContain('creditHold');
   });

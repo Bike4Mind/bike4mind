@@ -17,6 +17,9 @@ import { loadLinkedAgentContext } from '@bike4mind/server-utils/deepAgent/missio
 import { bridgeWakeToSession } from '@bike4mind/server-utils/deepAgent/missionSessionBridge';
 import { userAiAccessDenial } from '@bike4mind/server-utils/deepAgent/wakeMetering';
 import { resolveThinkingVisibilityForUserId } from '@bike4mind/server-utils/utils/thinkingVisibility';
+import { createTurnFeatureReporter } from '@bike4mind/server-utils/analytics/featureOperations';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 
 /**
  * POST /api/deep-agent/spin  (admin/dev only)
@@ -96,12 +99,20 @@ const handler = baseApi({ auth: 'jwtOnly' })
       // 2. Run one wake cycle synchronously (deps assembled inline - see imports note).
       const resolved = await resolveDeepAgentBackend(input.modelId ?? DEFAULT_WAKE_MODEL_ID, logger);
       if (!resolved) return res.status(500).json({ error: 'could not resolve wake model' });
+      const startedBy = { userId: ownerUserId, ...requestOrigin(req) };
+      const toolFeatures = createTurnFeatureReporter(startedBy, logger);
       const runAct = input.enableTools
         ? createReActRunAct({
             llm: resolved.llm,
             model: resolved.modelId,
             logger,
-            buildTools: createDeepAgentToolMaterializer({ llm: resolved.llm, model: resolved.modelId, logger }),
+            buildTools: createDeepAgentToolMaterializer({
+              llm: resolved.llm,
+              model: resolved.modelId,
+              logger,
+              onFeatureUsed: toolFeatures.onFeatureUsed,
+              startedBy,
+            }),
             loadLinkedAgent: loadLinkedAgentContext,
             resolveThinkingVisibility: resolveThinkingVisibilityForUserId,
           })
@@ -112,8 +123,9 @@ const handler = baseApi({ auth: 'jwtOnly' })
         newEpisodeId: () => randomUUID(),
         logger,
       };
-      const outcome = await runWakeCycle(agentId, deps);
+      const outcome = await runWakeCycle(agentId, deps).finally(toolFeatures.flush);
       void bridgeWakeToSession(outcome, logger);
+      await recordRequestFeatureUsed(req, 'deep_agent_run');
 
       return res.json({
         agentId,

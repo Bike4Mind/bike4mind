@@ -27,10 +27,15 @@ import { ResearchTaskStatus } from '@bike4mind/common';
 import { fileTagRepository } from '@bike4mind/database';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
 import { Logger } from '@bike4mind/observability';
-import { researchTaskJobs } from '@bike4mind/server-utils/utils/researchTasks';
+import { recordFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+import {
+  researchTaskJobs,
+  type DeepResearchIntoQuestJob,
+  type ResearchTaskStarter,
+} from '@bike4mind/server-utils/utils/researchTasks';
 import { OperationsModelService } from '@bike4mind/server-utils/services/operationsModelService';
 import { assertOwnerCanAfford, createCompletionMeter } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
-import { isTerminalCreditRefusal, type IUserDocument } from '@bike4mind/common';
+import { CLIENT_SURFACES, isTerminalCreditRefusal, type IUserDocument } from '@bike4mind/common';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
 
@@ -59,6 +64,8 @@ const researchEngineQueuePayload = z.union([
     payload: z.object({
       id: z.string(),
       userId: z.string(),
+      // Absent on a run the task scheduler queued.
+      startedBy: z.object({ client: z.enum(CLIENT_SURFACES).optional() }).optional(),
     }),
   }),
   z.object({
@@ -68,6 +75,7 @@ const researchEngineQueuePayload = z.union([
       sessionId: z.string(),
       userId: z.string(),
       topic: z.string().min(1).max(2000),
+      client: z.enum(CLIENT_SURFACES).optional(),
     }),
   }),
 ]);
@@ -101,8 +109,8 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   }
 });
 
-const process = async (parameters: { id: string; userId: string }, logger: Logger) => {
-  const { id: researchTaskId, userId } = parameters;
+const process = async (parameters: { id: string; userId: string; startedBy?: ResearchTaskStarter }, logger: Logger) => {
+  const { id: researchTaskId, userId, startedBy } = parameters;
 
   logger.updateMetadata({ handler: 'researchEngineQueue', userId, researchTaskId });
   logger.log('====================================');
@@ -118,7 +126,7 @@ const process = async (parameters: { id: string; userId: string }, logger: Logge
       }
       const llm = await meteredOperationsLlm(user as IUserDocument, logger);
 
-      await researchTaskService.process(
+      const { completedDeepResearch } = await researchTaskService.process(
         user as any,
         { id: researchTaskId },
         {
@@ -176,6 +184,9 @@ const process = async (parameters: { id: string; userId: string }, logger: Logge
           },
         }
       );
+      if (completedDeepResearch && startedBy) {
+        await recordFeatureUsed({ ...startedBy, feature: 'deep_research', userId }, logger);
+      }
     } catch (processingError) {
       const err = processingError as Record<string, unknown>;
       logger.error(`Failed to process research task ${researchTaskId}`, {
@@ -326,11 +337,7 @@ const downloadRelevantLinks = async (parameters: { id: string; userId: string },
   logger.log('====================================');
 };
 
-const deepResearchIntoQuestJob = async (
-  job: { questId: string; sessionId: string; userId: string; topic: string },
-  receiveCount: number,
-  logger: Logger
-) => {
+const deepResearchIntoQuestJob = async (job: DeepResearchIntoQuestJob, receiveCount: number, logger: Logger) => {
   logger.updateMetadata({ handler: 'researchEngineQueue', action: 'deepResearchIntoQuest', questId: job.questId });
   const settleFailed = (reply: string) =>
     questRepository.settleIfUnfinished(job.questId, { status: 'done', type: 'error', reply, replies: [reply] });
@@ -365,7 +372,7 @@ const deepResearchIntoQuestJob = async (
     organizations: organizationRepository,
   };
   const noStorage = { upload: async () => '', getSignedUrl: async () => '', getPublicUrl: () => '' };
-  await researchTaskService.deepResearchIntoQuest(
+  const completed = await researchTaskService.deepResearchIntoQuest(
     { questId: job.questId, topic: job.topic },
     {
       quests: questRepository as never,
@@ -389,4 +396,10 @@ const deepResearchIntoQuestJob = async (
       logger,
     }
   );
+  if (completed) {
+    await recordFeatureUsed(
+      { feature: 'deep_research', userId: job.userId, ...(job.client && { client: job.client }) },
+      logger
+    );
+  }
 };

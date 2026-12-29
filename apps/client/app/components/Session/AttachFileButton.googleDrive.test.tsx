@@ -26,12 +26,10 @@ vi.mock('react-google-drive-picker', () => ({ default: () => [hoisted.openPicker
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => vi.fn() }));
 vi.mock('@client/app/hooks/data/sessions', () => ({
   useCreateNewSession: () => vi.fn(),
-  useUpdateSession: () => vi.fn(),
 }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ workBenchAgents: [], currentSessionId: undefined }),
-  useWorkBenchActions: () => ({ setWorkBenchFiles: vi.fn() }),
 }));
 vi.mock('@client/app/hooks/useSessionLayout', () => ({ setSessionLayout: vi.fn() }));
 vi.mock('@client/app/hooks/data/agents', () => ({ useGetSessionAgents: () => ({ data: [] }) }));
@@ -69,7 +67,7 @@ describe('AttachFileButton Google Drive upload', () => {
     const imageList = { pages: [{ data: [], total: 0 }], pageParams: [{ page: 1 }] };
     queryClient.setQueryData(listKey, { data: [], total: 0 });
     queryClient.setQueryData(imagesKey, imageList);
-    const onAddFromGoogleDrive = vi.fn();
+    const onAddFromGoogleDrive = vi.fn().mockResolvedValue(true);
     render(
       <QueryClientProvider client={queryClient}>
         <CssVarsProvider theme={theme}>

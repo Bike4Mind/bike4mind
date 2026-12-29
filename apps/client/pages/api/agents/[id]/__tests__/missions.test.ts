@@ -51,6 +51,13 @@ vi.mock('@bike4mind/server-utils/deepAgent/missions', () => ({
 vi.mock('@bike4mind/server-utils/deepAgent/store', () => ({ MongoDeepAgentStore: class MongoDeepAgentStore {} }));
 const runMissionFirstWake = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/deepAgent/firstWake', () => ({ runMissionFirstWake }));
+const recordRequestFeatureUsed = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed }));
+const onFeatureUsed = vi.hoisted(() => vi.fn());
+const createTurnFeatureReporter = vi.hoisted(() =>
+  vi.fn((_origin: unknown, _logger: unknown) => ({ onFeatureUsed, flush: async () => {} }))
+);
+vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({ createTurnFeatureReporter }));
 
 vi.mock('@server/agents/agentScopes', async importOriginal => {
   const actual = await importOriginal<typeof import('@server/agents/agentScopes')>();
@@ -182,6 +189,16 @@ describe('POST /api/agents/[id]/missions', () => {
       expect.objectContaining({ callerIsAdmin: true }),
       expect.anything()
     );
+    // Counted for the admin who started it, not the agent's owner.
+    expect(recordRequestFeatureUsed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ user: { id: 'admin', isAdmin: true } }),
+      'deep_agent_run'
+    );
+    expect(createTurnFeatureReporter).toHaveBeenCalledWith({ userId: 'admin', client: 'web' }, expect.anything());
+    expect(runMissionFirstWake).toHaveBeenCalledWith(
+      'm1',
+      expect.objectContaining({ onFeatureUsed, startedBy: { userId: 'admin', client: 'web' } })
+    );
   });
 
   it.each([
@@ -224,6 +241,7 @@ describe('POST /api/agents/[id]/missions', () => {
     await run();
     expect(discardEnrolledMission).toHaveBeenCalledWith('m1');
     expect(res._getStatusCode()).toBe(500);
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
   });
 
   it('keeps the first-wake error when discarding the mission also fails', async () => {

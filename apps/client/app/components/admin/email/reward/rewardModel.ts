@@ -84,6 +84,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const isRunning = (status: CampaignBonusStatus) => status === 'active' || status === 'paused';
 
+/**
+ * The status the admin can act on. A running bonus past its claim-by keeps its stored status, but no one
+ * can claim it and the server refuses to extend it (updateGearPromotion), so it is as good as ended.
+ */
+export const effectiveStatus = (
+  bonus: Pick<CampaignBonus, 'status' | 'claimBy'>,
+  now: Date = new Date()
+): CampaignBonusStatus => (isRunning(bonus.status) && now >= new Date(bonus.claimBy) ? 'ended' : bonus.status);
+
 const wallTimeOf = (iso: string, timeZone: string) =>
   Number.isNaN(new Date(iso).getTime()) ? '' : isoToZonedWallTime(iso, timeZone);
 
@@ -170,6 +179,8 @@ export function maxSpendOf(form: BonusForm, recipients: number, alreadyPaid = 0)
   return {
     amount,
     people,
+    /** Priced as one person, as the server does, until the campaign has recipients. */
+    noRecipients: recipients === 0,
     limitedByFirstN: firstN !== null && firstN < recipients,
     /** A running bonus never caps below what it already paid (updateGearPromotion keeps that floor). */
     flooredAtPaid: alreadyPaid > offered,
@@ -180,10 +191,15 @@ export function maxSpendOf(form: BonusForm, recipients: number, alreadyPaid = 0)
 /** The "= ..." working shown after a max spend. */
 export function maxSpendWorking(live: ReturnType<typeof maxSpendOf>): string {
   if (live.flooredAtPaid) return '= already paid out';
+  if (live.noRecipients) return `= 1 person x ${formatNumber(live.amount)}, no recipients counted yet`;
   return live.limitedByFirstN
     ? `= first ${formatNumber(live.people)} people x ${formatNumber(live.amount)}`
     : `= ${formatNumber(live.people)} recipients x ${formatNumber(live.amount)}`;
 }
+
+/** Why a bonus may not start or grow to this max spend; the same words as the server's refusal. */
+export const overSpendLimitText = (maxSpend: number, limit: number) =>
+  `This bonus could spend ${formatNumber(maxSpend)}; the platform limit is ${formatNumber(limit)}.`;
 
 function triggerOf(form: BonusForm) {
   const params: Record<string, unknown> = {};

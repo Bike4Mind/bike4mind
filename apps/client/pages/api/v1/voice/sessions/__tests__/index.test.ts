@@ -133,6 +133,7 @@ const run = (apiKeyInfo?: {
   const json = vi.fn();
   const req = {
     validated: {},
+    headers: {},
     user: { id: 'owner-1', isAdmin: true, organizationId: 'home-org' },
     apiKeyInfo,
     logger: { error: vi.fn(), warn: vi.fn() },
@@ -397,7 +398,7 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
   const start = (validated: Record<string, unknown> = {}, currentCredits = 1000) => {
     logger = { error: vi.fn(), warn: vi.fn() };
     return (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(
-      { validated, user: { id: 'owner-1', organizationId: 'home-org', currentCredits }, logger },
+      { validated, headers: {}, user: { id: 'owner-1', organizationId: 'home-org', currentCredits }, logger },
       { status: () => ({ json: vi.fn() }) }
     );
   };

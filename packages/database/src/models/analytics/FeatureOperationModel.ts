@@ -11,7 +11,11 @@ import {
   type IMongoDocument,
 } from '@bike4mind/common';
 
-export type IFeatureOperationDocument = IFeatureOperation & IMongoDocument;
+export type IFeatureOperationDocument = IFeatureOperation &
+  IMongoDocument & {
+    /** The request was dispatched by an MCP tool call, which counts itself as the API request. */
+    countedByCaller?: boolean;
+  };
 
 /** One row per user operation (feature + quest id): its attempts and final outcome, for adoption reporting. */
 const FeatureOperationSchema = new Schema<IFeatureOperationDocument>(
@@ -28,6 +32,7 @@ const FeatureOperationSchema = new Schema<IFeatureOperationDocument>(
     outcome: { type: String, required: false, enum: [...FEATURE_OPERATION_OUTCOMES] },
     outcomeReason: { type: String, required: false },
     outcomeAt: { type: Date, required: false },
+    countedByCaller: { type: Boolean, required: false },
   },
   { timestamps: true, collection: 'feature_operations' }
 );
@@ -69,8 +74,8 @@ export const FeatureOperationCoverage: IFeatureOperationCoverageModel =
   );
 
 export type FeatureAttemptInput = Pick<
-  IFeatureOperation,
-  'feature' | 'operationId' | 'userId' | 'client' | 'outcomeSource' | 'registryVersion'
+  IFeatureOperationDocument,
+  'feature' | 'operationId' | 'userId' | 'client' | 'outcomeSource' | 'registryVersion' | 'countedByCaller'
 > & { at: Date };
 
 /** A retry of the same operation adds an attempt and clears the previous outcome until the retry settles. */

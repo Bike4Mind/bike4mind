@@ -23,6 +23,7 @@ import {
   Menu,
   MenuButton,
   MenuItem,
+  useTheme,
 } from '@mui/joy';
 import AddIcon from '@mui/icons-material/Add';
 import { useState } from 'react';
@@ -31,7 +32,7 @@ import { useTranslation } from 'react-i18next';
 import { styled } from '@mui/system';
 import SectionContainer from '../SectionContainer';
 import { cardSurfaceSx, tableHeaderSx } from '../settingsStyles';
-import { green } from '@client/app/utils/themes/colors';
+import { green, statusGreenText } from '@client/app/utils/themes/colors';
 
 const StyledTab = styled(Tab)(({ theme }) => ({
   borderBottomLeftRadius: '0',
@@ -56,6 +57,8 @@ const SpeechTabContent = () => {
   const { mutate: deleteVoice } = useDeleteVoice();
   const voiceQuery = useGetAllVoice();
   const { t } = useTranslation('common');
+  const theme = useTheme();
+  const activeTextColor = statusGreenText(theme.palette.mode);
 
   return (
     <Box
@@ -132,7 +135,10 @@ const SpeechTabContent = () => {
                         Activate
                       </Button>
                     ) : (
-                      <Box sx={{ color: green[800], fontSize: '14px', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                      <Box
+                        data-testid="api-keys-current-voice-label"
+                        sx={{ color: activeTextColor, fontSize: '14px', fontWeight: 600, whiteSpace: 'nowrap' }}
+                      >
                         Current Voice
                       </Box>
                     )}
@@ -316,6 +322,8 @@ const ProviderContainer = ({
   onDelete: (id: string) => void;
 }) => {
   const { mutate: setActive } = useSetActiveApiKey(type);
+  const theme = useTheme();
+  const activeTextColor = statusGreenText(theme.palette.mode);
 
   return (
     <Box
@@ -423,7 +431,10 @@ const ProviderContainer = ({
                             Activate
                           </Button>
                         ) : (
-                          <Box sx={{ color: green[800], fontSize: '14px', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                          <Box
+                            data-testid="api-keys-active-label"
+                            sx={{ color: activeTextColor, fontSize: '14px', fontWeight: 600, whiteSpace: 'nowrap' }}
+                          >
                             Active
                           </Box>
                         )}

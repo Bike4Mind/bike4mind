@@ -1,14 +1,26 @@
-import { IResearchTask, IResearchTaskJobs } from '@bike4mind/common';
+import { IResearchTask, IResearchTaskJobs, type ClientSurface } from '@bike4mind/common';
 import { sendToQueue } from './sqs';
 import { sendToClient } from '../websocket/utils';
 import { Resource } from 'sst';
 import { Logger } from '@bike4mind/observability';
 
-export type DeepResearchIntoQuestJob = { questId: string; sessionId: string; userId: string; topic: string };
+export type DeepResearchIntoQuestJob = {
+  questId: string;
+  sessionId: string;
+  userId: string;
+  topic: string;
+  /** The client the research was started from; omit when unknown. */
+  client?: ClientSurface;
+};
+
+/** Marks a run a person started, as opposed to one the task scheduler queued. */
+export type ResearchTaskStarter = { client?: ClientSurface };
 
 // Read the directly linked queue resource, not the sourceQueueUrls registry: that Linkable is linked only on
 // the web function, so the research worker could not enqueue its own next step through it.
 class ResearchTaskJobs implements IResearchTaskJobs {
+  constructor(private readonly startedBy?: ResearchTaskStarter) {}
+
   async process(id: string, userId: string): Promise<void> {
     try {
       await sendToQueue(Resource.researchEngineQueue.url, {
@@ -16,6 +28,7 @@ class ResearchTaskJobs implements IResearchTaskJobs {
         payload: {
           id,
           userId,
+          ...(this.startedBy && { startedBy: this.startedBy }),
         },
       });
       Logger.info(`[QUEUE_SUCCESS] Successfully queued research task ${id}`);
@@ -64,3 +77,10 @@ class ResearchTaskJobs implements IResearchTaskJobs {
 }
 
 export const researchTaskJobs = new ResearchTaskJobs();
+
+/** The jobs for a task started from a request; an impersonated session does not count as the user's own start. */
+export const researchTaskJobsStartedFrom = (origin: {
+  client?: ClientSurface;
+  impersonated?: boolean;
+}): IResearchTaskJobs =>
+  new ResearchTaskJobs(origin.impersonated ? undefined : { ...(origin.client && { client: origin.client }) });

@@ -280,7 +280,7 @@ import { sceneAuthoringFor } from './productions/localGeneration/sceneContext';
 import type { ProductionMediaForScope } from './productions/ProductionMediaStore';
 import { rendersLocalScenes } from './productions/localGeneration/keyFrameBackend';
 import { usableLocalModes } from './productions/localGeneration/registry';
-import { localDirectSteps } from '@shared/directSteps';
+import { localDirectSteps, usesLocalTools } from '@shared/directSteps';
 import { normalizeProductionId } from './SessionStore';
 import { currentTurnTypedText, userTypedText } from './typedUserText';
 import { RUN_HERE_PREAMBLE } from '@shared/runHere';
@@ -862,7 +862,10 @@ export interface ChatServiceDeps {
    */
   videoJobs?: VideoJobScheduler;
   /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
-  directModes?: Pick<DirectModeStore, 'read'> & Partial<Pick<DirectModeStore, 'readVoice'>>;
+  directModes?: Pick<DirectModeStore, 'read'> &
+    Partial<Pick<DirectModeStore, 'readVoice'>> & {
+      rememberBrief?(scope: string, productionId: string, brief: string): Promise<void>;
+    };
   /** Where local Direct steps keep their results. Absent in tests, which then cannot keep local media. */
   productionMedia?: ProductionMediaForScope;
   /**
@@ -1949,9 +1952,15 @@ export class ChatService {
   }
 
   /** A Chat session that directs a Studio production; see ChatSession.productionId. */
-  async createDirectedSession(productionId: string, title: string): Promise<ChatSessionSummary> {
+  async createDirectedSession(
+    productionId: string,
+    title: string,
+    assertCurrent: () => void
+  ): Promise<ChatSessionSummary> {
     const catalog = await this.listModels();
-    return this.deps.store.create(await this.startModel(catalog.models), { productionId, title });
+    const model = await this.startModel(catalog.models);
+    assertCurrent();
+    return this.deps.store.create(model, { productionId, title });
   }
 
   /** The model createDirectedSession would start on now, with its catalog entry, for the Direct estimate. */
@@ -6141,20 +6150,23 @@ export class ChatService {
         : undefined;
       const media = api ? this.buildMediaContext(api, sessionId, mediaRun) : undefined;
       const productionId = normalizeProductionId(session.productionId);
-      const directModes =
+      const savedDirectModes =
         api && productionId && this.deps.directModes
-          ? await this.deps.directModes
-              .read(productionId)
-              .then(modes => usableLocalModes(modes))
-              .catch((error: unknown) => {
-                this.deps.logger.warn(`DIRECT: could not read the step choices for ${productionId}: ${String(error)}`);
-                return {};
-              })
+          ? await this.deps.directModes.read(productionId).catch((error: unknown) => {
+              this.deps.logger.warn(`DIRECT: could not read the step choices for ${productionId}: ${String(error)}`);
+              return {};
+            })
           : {};
-      const localSteps = localDirectSteps(directModes);
+      const availableModes = await usableLocalModes(savedDirectModes).catch((error: unknown) => {
+        this.deps.logger.warn(`DIRECT: could not check the local generators: ${String(error)}`);
+        return {};
+      });
+      // Explicit Local tools never routes an unavailable generator to a paid cloud tool.
+      const directModes = usesLocalTools(savedDirectModes) ? savedDirectModes : availableModes;
+      const localSteps = localDirectSteps(availableModes);
       const localScenes = await rendersLocalScenes(localSteps);
       const directVoice =
-        productionId && localSteps.includes('voiceover') && this.deps.directModes?.readVoice
+        productionId && localDirectSteps(directModes).includes('voiceover') && this.deps.directModes?.readVoice
           ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
           : undefined;
       const mediaStore = turnScope ? this.deps.productionMedia?.(turnScope) : undefined;
@@ -6176,7 +6188,14 @@ export class ChatService {
           ? {
               compositionId: productionId,
               client: productionClient,
-              ...(localSteps.length > 0
+              briefSaved: async summary => {
+                try {
+                  if (turnScope) await this.deps.directModes?.rememberBrief?.(turnScope, productionId, summary);
+                } catch (error) {
+                  this.deps.logger.warn(`DIRECT: could not remember the storyboard brief: ${String(error)}`);
+                }
+              },
+              ...(localDirectSteps(directModes).length > 0
                 ? {
                     local: localProductionContext(
                       api,

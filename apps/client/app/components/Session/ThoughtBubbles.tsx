@@ -7,13 +7,14 @@ import DownloadMenu from '../common/DownloadMenu';
 import MenuIcon from '@mui/icons-material/Menu';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 import { toast } from 'sonner';
-import { useSessions, useWorkBenchActions, useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
+import { useSessions } from '@client/app/contexts/SessionsContext';
+import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import SaveIcon from '@mui/icons-material/Save';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { detectChatContentType } from '@client/app/utils/contentTypes';
-import { saveToFileAndWorkbench } from '@client/app/utils/fabFileUtils';
+import { saveContentAsFile } from '@client/app/utils/fabFileUtils';
 
 interface ThoughtBubblesProps {
   content: string;
@@ -75,9 +76,8 @@ const ThoughtBubbles = React.memo(({ content, isStreaming, defaultFolded = false
   const [isFolded, setIsFolded] = useState(defaultFolded);
   const isMobile = useIsMobile();
 
-  const { currentSession, setCurrentSession, currentSessionId } = useSessions();
-  const workBenchFiles = useWorkBenchFiles(currentSessionId);
-  const { setWorkBenchFiles } = useWorkBenchActions();
+  const { currentSessionId } = useSessions();
+  const { addFilesToNotebookContext } = useNotebookContextFiles();
   const { handleCopyToClipboard } = useCopyToClipboard();
 
   const handleSaveThoughtsAsFile = useCallback(
@@ -89,30 +89,17 @@ const ThoughtBubbles = React.memo(({ content, isStreaming, defaultFolded = false
       try {
         const fileName = `thoughts_${Date.now()}.${contentType === 'Markdown' ? 'md' : 'txt'}`;
 
-        const newWorkBenchFiles = await saveToFileAndWorkbench(
-          contentType,
-          fileName,
-          thoughtsContent,
-          workBenchFiles,
-          currentSessionId,
-          currentSession
-        );
+        const fabFile = await saveContentAsFile(contentType, fileName, thoughtsContent);
+        // The save itself succeeded; the hook reports a failed attach on its own.
+        addFilesToNotebookContext(currentSessionId, [fabFile]).catch(() => {});
 
-        setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles);
-
-        if (currentSession) {
-          const knowledgeIds = newWorkBenchFiles.map(f => f.id);
-          const updatedSession = { ...currentSession, knowledgeIds };
-          setCurrentSession(updatedSession);
-        }
-
-        // Toast is shown by saveToFileAndWorkbench with the renamed filename
+        // Toast is shown by saveContentAsFile with the renamed filename
       } catch (error) {
         console.error('Error saving file:', error);
         toast.error('Failed to save file');
       }
     },
-    [workBenchFiles, setWorkBenchFiles, currentSession, setCurrentSession, currentSessionId]
+    [addFilesToNotebookContext, currentSessionId]
   );
 
   useEffect(() => {

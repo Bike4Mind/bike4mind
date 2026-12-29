@@ -128,15 +128,28 @@ function htmlProblems(html: string, assets: ReadonlySet<string>): string[] {
   return found;
 }
 
-const timelineScript = (script: string): string =>
+/** What a scene's script reads to lay itself out for the size being rendered. */
+interface ShotFrame {
+  aspectRatio: string;
+  width: number;
+  height: number;
+  /** px at the bottom that the captions cover. */
+  captionSpace: number;
+}
+
+const timelineBody = (script: string): string =>
   `const tl = gsap.timeline({ paused: true });\n${script}\nwindow.__timelines['${SCENE_COMPOSITION_ID}'] = tl;`;
+
+// An existing scene may already have a local variable named shotFrame.
+const timelineScript = (script: string, frame: ShotFrame): string =>
+  `((shotFrame) => { {\n${timelineBody(script)}\n} })(${JSON.stringify(frame)});`;
 
 function scriptProblems(script: string): string[] {
   const found = SCRIPT_RULES.filter(([rule]) => rule.test(script)).map(([, message]) => `script: ${message}.`);
   if (/<\/script|<!--/i.test(script)) found.push('script: "</script" and "<!--" are not allowed.');
   try {
     // Compiled only, never run here.
-    new Script(timelineScript(script));
+    new Script(timelineBody(script));
   } catch (error) {
     found.push(`script: it does not parse: ${error instanceof Error ? error.message : String(error)}.`);
   }
@@ -184,8 +197,11 @@ export function buildAuthoredHtml(input: {
   sharedCss: string;
   size: { width: number; height: number };
   durationSeconds: number;
+  aspectRatio?: string;
+  captionFraction?: number;
 }): string {
-  const { scene, sharedCss, size } = input;
+  const { scene, sharedCss, size, aspectRatio = '' } = input;
+  const captionSpace = Math.round(size.height * (input.captionFraction ?? 0));
   const seconds = Number(input.durationSeconds.toFixed(3));
   return `<!doctype html>
 <html lang="en">
@@ -199,19 +215,19 @@ export function buildAuthoredHtml(input: {
 * { box-sizing: border-box; }
 html, body { margin: 0; }
 #root { position: relative; width: 100%; height: 100%; overflow: hidden; }
-#scene { position: absolute; inset: 0; overflow: hidden; }
+#scene { position: absolute; inset: 0; overflow: hidden; --caption-space: ${captionSpace}px; }
 ${sharedCss}
 ${scene.css}
 </style>
 </head>
 <body>
 <div id="root" data-composition-id="${SCENE_COMPOSITION_ID}" data-start="0" data-width="${size.width}" data-height="${size.height}" data-duration="${seconds}" data-fps="${SCENE_FPS}">
-<section id="scene" class="clip" data-start="0" data-duration="${seconds}" data-track-index="0">
+<section id="scene" class="clip" data-aspect="${aspectRatio}" data-start="0" data-duration="${seconds}" data-track-index="0">
 ${scene.html}
 </section>
 </div>
 <script>
-${timelineScript(scene.script)}
+${timelineScript(scene.script, { aspectRatio, ...size, captionSpace })}
 </script>
 </body>
 </html>

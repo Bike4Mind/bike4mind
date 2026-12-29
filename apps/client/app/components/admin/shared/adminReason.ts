@@ -199,6 +199,7 @@ export const ADMIN_REASON_PRESETS = {
     'Third-party feed disagrees with the vendor page',
     'Still in use; migration not ready',
   ],
+  fileRepairRetry: ['Cause is fixed', 'Support request', 'Testing a fix'],
   dlqDiscard: ['Account refused', 'Job obsolete', 'Fixed with no replay needed', 'Bad payload', 'Other'],
   // Moderation review reasons name the review step, never what the image shows.
   moderationNoAction: ['Reviewed against the content policy', 'Agreed with the second reviewer'],

@@ -223,6 +223,18 @@ describe('startAgentExecution', () => {
     expect(mockCreateExecution.mock.calls.at(-1)?.[0]?.publicLakeScope).toBe(expected);
   });
 
+  it('stores the client and the impersonation mark, and leaves both absent when not given', async () => {
+    await startAgentExecution(input({ userId: 'client-run', client: 'desktop', impersonated: true }), logger);
+    expect(mockCreateExecution).toHaveBeenLastCalledWith(
+      expect.objectContaining({ client: 'desktop', impersonated: true })
+    );
+
+    await startAgentExecution(input({ userId: 'clientless-run' }), logger);
+    const created = mockCreateExecution.mock.calls.at(-1)?.[0];
+    expect(created).not.toHaveProperty('client');
+    expect(created).not.toHaveProperty('impersonated');
+  });
+
   it('leaves signed-in starts outside the API-key quota', async () => {
     await startAgentExecution(input({ userId: 'signed-in-quota' }), logger);
     expect(mockAdmitApiKeyCompletion).not.toHaveBeenCalled();

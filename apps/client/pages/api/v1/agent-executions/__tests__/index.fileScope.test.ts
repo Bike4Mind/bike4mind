@@ -48,6 +48,7 @@ import '../index';
 
 const request = (scopes: string[] | null, files: Record<string, string[]>) => ({
   user: { id: 'u1' },
+  headers: {},
   ...(scopes && { apiKeyInfo: { keyId: 'k1', scopes } }),
   validated: { session_id: 's1', message: 'hi', model: 'test-model', ...files },
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },

@@ -11,18 +11,27 @@ import WarningIcon from '@mui/icons-material/Warning';
 interface HtmlArtifactViewerProps {
   artifact: HtmlArtifact;
   onError?: (error: string) => void;
+  /** The artifact was handed to the sandbox to draw. */
+  onReady?: () => void;
   /** Drop the Preview/Code strip, for a host that has its own source toggle. */
   chromeless?: boolean;
+  /**
+   * Runs the markup as it was written, event-handler attributes included, as its published page does. For a look
+   * before publishing, which must not hide anything. The sandbox iframe and its route CSP hold it, as they already
+   * hold the scripts of every artifact.
+   */
+  asWritten?: boolean;
 }
 
-// Generate sanitized HTML for safe rendering. Delegates to the shared
+// Generate the HTML the sandbox runs. Delegates to the shared
 // sanitizer (see utils/htmlSanitizer.ts). The full-panel viewer opts into
 // scripts (`allowScripts`) so interactive artifacts run; the iframe sandbox
 // + the /api/artifact-sandbox route CSP are the security boundary.
-const generateSanitizedHTML = (htmlContent: string) => {
-  const { cleanHtml, isCompleteDocument } = sanitizeHtmlForIframe(absolutizeBlessedScripts(htmlContent), {
-    allowScripts: true,
-  });
+const generateSandboxHTML = (htmlContent: string, asWritten: boolean) => {
+  const source = absolutizeBlessedScripts(htmlContent);
+  const { cleanHtml, isCompleteDocument } = asWritten
+    ? { cleanHtml: source, isCompleteDocument: /<!doctype|<html/i.test(source) }
+    : sanitizeHtmlForIframe(source, { allowScripts: true });
 
   // Wrap in a complete HTML document if it's not already
   if (isCompleteDocument) {
@@ -53,7 +62,13 @@ const generateSanitizedHTML = (htmlContent: string) => {
 </html>`;
 };
 
-const HtmlArtifactViewer: React.FC<HtmlArtifactViewerProps> = ({ artifact, onError, chromeless = false }) => {
+const HtmlArtifactViewer: React.FC<HtmlArtifactViewerProps> = ({
+  artifact,
+  onError,
+  onReady,
+  chromeless = false,
+  asWritten = false,
+}) => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // loadCount drives iframe key - incrementing it remounts the iframe so the
@@ -61,15 +76,21 @@ const HtmlArtifactViewer: React.FC<HtmlArtifactViewerProps> = ({ artifact, onErr
   const [loadCount, setLoadCount] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const sanitizedHTMLRef = useRef<string | null>(null);
+  const onReadyRef = useRef(onReady);
+  useEffect(() => {
+    onReadyRef.current = onReady;
+  }, [onReady]);
 
   const validation = useMemo(() => {
+    // Publishing accepts a fragment and wraps it, so a look before publishing must draw one too.
+    if (asWritten) return { isValid: true, errors: [] };
     return validateArtifactContent(artifact.type, artifact.content);
-  }, [artifact.content, artifact.type]);
+  }, [artifact.content, artifact.type, asWritten]);
 
   const sanitizedHTML = useMemo(() => {
     if (!validation.isValid) return null;
-    return generateSanitizedHTML(artifact.content);
-  }, [artifact.content, validation.isValid]);
+    return generateSandboxHTML(artifact.content, asWritten);
+  }, [artifact.content, asWritten, validation.isValid]);
 
   useEffect(() => {
     if (!validation.isValid) {
@@ -101,6 +122,7 @@ const HtmlArtifactViewer: React.FC<HtmlArtifactViewerProps> = ({ artifact, onErr
       if (!sanitizedHTMLRef.current) return;
       iframeRef.current?.contentWindow?.postMessage({ type: 'artifact-html', content: sanitizedHTMLRef.current }, '*');
       setIsLoading(false);
+      onReadyRef.current?.();
     };
 
     window.addEventListener('message', handler);

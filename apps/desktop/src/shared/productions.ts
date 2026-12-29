@@ -13,6 +13,7 @@ import {
   type StudioCompositionTemplate,
   type StudioOutputAspectRatio,
 } from '@bike4mind/common';
+import type { ByAspectRatio } from './clipVariants';
 import {
   ProductionActionSchema,
   STUDIO_COMPOSITION_LIMITS,
@@ -95,11 +96,22 @@ export const productionRenderRequestSchema = z
   .object({
     id: productionIdSchema,
     outputIds: z.array(timelineIdSchema).min(1).max(8),
-    // Leave out the clips kept only on this computer instead of refusing the export.
-    skipLocalMedia: z.boolean().optional(),
+    // The user was told this export is free, so main refuses it if the timeline no longer renders here.
+    local: z.boolean().optional(),
   })
   .strict();
 export type ProductionRenderRequest = z.infer<typeof productionRenderRequestSchema>;
+
+export const LOCAL_EXPORT_ID = /^export_[a-f0-9]{32}$/;
+
+export const missingLocalClipsMessage = (labels: readonly string[]): string =>
+  `Not on this computer: ${labels.join(', ')}. Export from the computer that made them, or generate them again here.`;
+
+/** One export made on this computer. */
+export const productionLocalExportRefSchema = z
+  .object({ id: productionIdSchema, exportId: z.string().regex(LOCAL_EXPORT_ID) })
+  .strict();
+export type ProductionLocalExportRef = z.infer<typeof productionLocalExportRefSchema>;
 
 export const productionFileRefSchema = z.object({ fileId: productionIdSchema }).strict();
 export type ProductionFileRef = z.infer<typeof productionFileRefSchema>;
@@ -133,7 +145,7 @@ export interface ProductionClip {
   label: string;
   startMs: number;
   durationMs: number;
-  /** Kept only on the computer that made it; an export leaves it out. */
+  /** Kept only on the computer that made it. */
   localOnly?: boolean;
 }
 
@@ -157,8 +169,10 @@ export interface ProductionDetail extends ProductionSummary {
   videoTracks: ProductionVideoTrack[];
   /** Voice, music, sfx and caption clips, which this tab shows only as a count. */
   otherClipCount: number;
-  /** Labels of the enabled clips kept only on the computer that made them; an export leaves them out. */
+  /** Labels of the enabled clips kept only on the computer that made them; with any, exports are made there too. */
   localOnlyClips: string[];
+  /** The `localOnlyClips` whose file is not on this computer, each label once. */
+  missingLocalClips?: string[];
   brief: StudioCompositionBrief;
   brandKit: StudioBrandKit;
 }
@@ -171,7 +185,9 @@ export interface ProductionRenderJob {
   progress: number | null;
   output: ProductionOutput;
   errorMessage: string | null;
-  /** The finished MP4's FabFile, once stored. */
+  /** Made on this computer, with no charge and no upload. `url` plays the finished file; null once it was deleted. */
+  local?: { url: string | null };
+  /** The finished MP4's FabFile, once stored; always null for a local export. */
   fileId: string | null;
   durationSeconds: number | null;
   /** ISO 8601. */
@@ -209,12 +225,27 @@ export interface ProductionsApi extends ProductionsPlanningApi {
   reorder(request: ProductionReorder): Promise<ProductionsResult<ProductionDetail>>;
   /** The production's recent render jobs, newest first. */
   renders(ref: ProductionRef): Promise<ProductionsResult<ProductionRenderJob[]>>;
-  /** Start one render job per output, billed to the payer picked in the account switcher. */
+  /**
+   * Start one render job per output. A timeline that uses media kept on this computer renders here, free; any other
+   * renders on the server, billed to the payer picked in the account switcher.
+   */
   render(request: ProductionRenderRequest): Promise<ProductionsResult<ProductionRenderJob[]>>;
   /** Download a finished render into the media folder (cached for the app run). */
   media(ref: ProductionFileRef): Promise<ProductionsResult<ProductionMedia>>;
   /** Downloads a finished render if needed and shows it in the file manager. */
   reveal(ref: ProductionFileRef): Promise<ProductionsResult<null>>;
+  cancelLocalExport?(ref: ProductionLocalExportRef): Promise<ProductionsResult<null>>;
+  revealLocalExport?(ref: ProductionLocalExportRef): Promise<ProductionsResult<null>>;
+  /** Copies the export to where the user picks; false when they cancel the dialog. */
+  saveLocalExport?(ref: ProductionLocalExportRef): Promise<ProductionsResult<boolean>>;
+  /** A local export progressed or ended; returns the unsubscribe. */
+  onLocalExportChanged?(listener: (event: ProductionLocalExportEvent) => void): () => void;
+}
+
+export interface ProductionLocalExportEvent {
+  /** The production. */
+  id: string;
+  job: ProductionRenderJob;
 }
 
 export const RENDER_IN_FLIGHT_STATES: readonly GenerationJobState[] = ['pending', 'running', 'storing'];
@@ -234,10 +265,45 @@ export const directStepModesSchema = z
   })
   .strict();
 
+export const DIRECT_CONTEXT_IMAGE_LIMIT = STUDIO_COMPOSITION_LIMITS.brandProductFilesMax;
+export const DIRECT_CONTEXT_DOCUMENT_LIMIT = 50;
+
+/** A product context file as remembered on this computer. */
+export const productionContextFileSchema = z
+  .object({
+    fileId: productionIdSchema,
+    name: z.string().max(500),
+    image: z.boolean(),
+    /** Already put in the brand kit, so dropping it from there drops it here too. */
+    saved: z.boolean().optional(),
+  })
+  .strict();
+export type ProductionContextFile = z.infer<typeof productionContextFileSchema>;
+
+/** A change to the Direct fields made outside a run; only what is present is saved. */
+export const productionDirectSaveSchema = z
+  .object({
+    id: productionIdSchema,
+    brief: z.string().trim().max(STUDIO_COMPOSITION_LIMITS.briefSummaryMaxLength).optional(),
+    steps: DirectorStepsSchema.optional(),
+    modes: directStepModesSchema.optional(),
+    voice: z
+      .string()
+      .regex(/^[a-z]{2}_[a-z0-9]+$/)
+      .optional(),
+    files: z
+      .array(productionContextFileSchema)
+      .max(DIRECT_CONTEXT_IMAGE_LIMIT + DIRECT_CONTEXT_DOCUMENT_LIMIT)
+      .optional(),
+    removeProductId: productionIdSchema.optional(),
+  })
+  .strict();
+export type ProductionDirectSave = z.infer<typeof productionDirectSaveSchema>;
+
 export const productionDirectRequestSchema = z
   .object({
     id: productionIdSchema,
-    brief: z.string().trim().min(1).max(1000),
+    brief: z.string().trim().min(1).max(STUDIO_COMPOSITION_LIMITS.briefSummaryMaxLength),
     steps: DirectorStepsSchema.optional(),
     productFileId: productionIdSchema.optional(),
     /** Saved on this computer for the production; absent leaves the saved choice alone. */
@@ -247,8 +313,8 @@ export const productionDirectRequestSchema = z
       .string()
       .regex(/^[a-z]{2}_[a-z0-9]+$/)
       .optional(),
-    productFileIds: z.array(productionIdSchema).max(20).optional(),
-    contextFileIds: z.array(productionIdSchema).max(50).optional(),
+    productFileIds: z.array(productionIdSchema).max(DIRECT_CONTEXT_IMAGE_LIMIT).optional(),
+    contextFileIds: z.array(productionIdSchema).max(DIRECT_CONTEXT_DOCUMENT_LIMIT).optional(),
   })
   .strict();
 export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;
@@ -274,6 +340,10 @@ export interface ProductionDirectState {
   modes?: DirectStepModes;
   /** The saved Kokoro voice for a local voiceover. */
   voice?: string;
+  /** Product images saved on the production, from the brand kit and the brief. */
+  productFileIds?: string[];
+  /** The product context files remembered on this computer. */
+  files?: ProductionContextFile[];
   /** Which steps can run on this computer; absent when the build cannot tell, which offers no local choice. */
   local?: DirectLocalSteps;
 }
@@ -287,6 +357,7 @@ export interface ProductionDirectStart {
 export interface ProductionDirectApi {
   state(ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>>;
   start(request: ProductionDirectRequest): Promise<ProductionsResult<ProductionDirectStart>>;
+  save(request: ProductionDirectSave): Promise<ProductionsResult<null>>;
 }
 
 // Brief, brand kit and the Library image picker.
@@ -440,6 +511,8 @@ export interface ProductionAsset {
   url: string | null;
   /** Kept only on the computer that generated it, never uploaded. */
   localOnly?: boolean;
+  /** URLs of the same local clip laid out for other aspect ratios. */
+  variants?: ByAspectRatio<string>;
 }
 
 export interface ProductionSpeechScript {

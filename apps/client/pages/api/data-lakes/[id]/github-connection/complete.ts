@@ -1,3 +1,4 @@
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { assertLakePlanAllowed } from '@server/entitlements/lakePlanGate';
 import { baseApi } from '@server/middlewares/baseApi';
 import { DATA_LAKE_WRITE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -31,6 +32,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
   .post(async (req: Request, res) => {
     const { id } = req.query as { id: string };
     const { installationId, repositoryId } = parseOrBadRequest(Body, req.body);
+    let createdByConnect = false;
     const conn = await completeGitHubLakeConnection({
       config: requireGitHubLakeAppConfig(getGitHubLakeAppConfig()),
       user: req.user,
@@ -41,8 +43,12 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_WRITE_SCOPES })
       logger: req.logger,
       assertAllowed: owner =>
         assertLakePlanAllowed(req, owner.kind === 'organization' ? owner.organizationId : undefined),
+      onPendingLakeBound: () => {
+        createdByConnect = true;
+      },
     });
     clearStateNonce(res, NONCE_SLOT.githubLakeConnect);
+    if (createdByConnect) await recordRequestFeatureUsed(req, 'data_lake_created');
     // A connection minted just now has ingested nothing: its first sync is only enqueued.
     return res.status(201).json({ connection: await toGitHubLakeConnectionResponse(conn, 0) });
   });

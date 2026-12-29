@@ -13,6 +13,7 @@ import { InternalServerError, NotFoundError } from '@bike4mind/utils';
 import type { Request } from 'express';
 import { Resource } from 'sst';
 import { assertLakeResearchManage } from '@server/dataLakes/assertLakeResearchManage';
+import { assertJudgeModelAllowed } from '@server/dataLakes/research/assertJudgeModelAllowed';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { queueResearchRun } from '@bike4mind/server-utils/dataLakes/queueResearchRun';
 import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
@@ -68,6 +69,11 @@ export async function startLakeResearchRun(
     const queueUrl = Resource.dataLakeResearchQueue?.url;
     if (!queueUrl) {
       throw new InternalServerError('Research runs are not available on this deployment');
+    }
+
+    if (req.apiKeyInfo) {
+      const config = await dataLakeResearchConfigRepository.findByIdInLake(configId, lake.id);
+      await assertJudgeModelAllowed(req, lake, config?.model);
     }
 
     await admitRequestCompletion(req, { holdSlot: false });

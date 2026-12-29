@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
+
+const recordUse = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: recordUse }));
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 // createMongoServer is not exported from the package barrel / dist; deep-import the source.
@@ -488,5 +491,23 @@ describe('POST /api/data-lakes/github-connect', () => {
     const { dataLakeId } = second.json.mock.calls[0][0] as { dataLakeId: string };
     expect((await DataLakeModel.findById(dataLakeId).lean())?.slug).toBe('github-repo-1111bbbb');
     expect(suffixes).toHaveLength(0);
+  });
+});
+
+describe('POST /api/data-lakes/github-connect - feature use', () => {
+  beforeEach(() => recordUse.mockClear());
+
+  it('records nothing when a connect starts, for a new lake or a reused one', async () => {
+    await run(makeReq({}), makeRes().res);
+    await run(makeReq({}), makeRes().res);
+    expect(recordUse).not.toHaveBeenCalled();
+  });
+
+  it('records nothing when the connect fails', async () => {
+    h.createStateToken.mockImplementation(() => {
+      throw new Error('JWT secret missing');
+    });
+    await expect(run(makeReq({}), makeRes().res)).rejects.toThrow('JWT secret missing');
+    expect(recordUse).not.toHaveBeenCalled();
   });
 });

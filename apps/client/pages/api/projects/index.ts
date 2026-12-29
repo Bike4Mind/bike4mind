@@ -12,6 +12,7 @@ import { fabFileRepository } from '@bike4mind/database/models/content/FabFileMod
 import { Project, projectRepository } from '@bike4mind/database/models/content/ProjectModel';
 import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import * as projectService from '@bike4mind/services/projectService';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { baseApi } from '@server/middlewares/baseApi';
 import {
   assertProjectsReadScope,
@@ -118,6 +119,7 @@ const handler = baseApi({ requiredScopes: PROJECTS_READ_OR_WRITE_SCOPES })
         );
       }
 
+      await recordRequestFeatureUsed(req, 'project_created');
       return respond(res, projectResponseSchema, project);
     } catch (error) {
       // A typed error from the service already carries the right status - createProject raises

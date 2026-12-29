@@ -1,5 +1,6 @@
 import { CREDITS_PER_USD_COST, getTextModelCost, type IMessage, type ModelInfo } from '@bike4mind/common';
 import type { ICompletionBackend, ICompletionOptions, ICompletionOptionTools } from '@bike4mind/llm-adapters';
+import { estimatePdfTokens, isPdfBlock } from '@bike4mind/llm-adapters/pdfTokenEstimate';
 
 /**
  * Pre-flight tokens for one image, whatever its byte size. Providers bill an image by its pixel
@@ -8,6 +9,15 @@ import type { ICompletionBackend, ICompletionOptions, ICompletionOptionTools } f
  * detail below that. Sized at that ceiling so the hold stays conservative.
  */
 export const IMAGE_INPUT_TOKEN_ESTIMATE = 5_000;
+
+/**
+ * Pre-flight tokens for one PDF page: the upper end of Anthropic's 1.5K-3K of extracted text, plus
+ * the page image. Above the adapter's figure, which leans low to avoid dropping a PDF that fits.
+ */
+export const PDF_PAGE_HOLD_TOKEN_ESTIMATE = 5_000;
+
+/** For a PDF with no readable page objects: half the adapter's figure, so twice the pages. */
+const PDF_HOLD_BYTES_PER_PAGE_FALLBACK = 50_000;
 
 // Every dialect normalizeMultimodalMessages accepts; a tool result can nest them too.
 const IMAGE_PART_TYPES: ReadonlySet<unknown> = new Set(['image', 'image_url', 'input_image']);
@@ -20,21 +30,29 @@ function isImagePart(value: unknown): boolean {
  * Estimate input tokens from messages. Conservative pre-flight estimate at
  * 2.5 chars/token (code, JSON, and non-English tokenize less efficiently).
  * Images count IMAGE_INPUT_TOKEN_ESTIMATE each: their base64 read as text would
- * price a 1 MB screenshot at about 400K tokens.
+ * price a 1 MB screenshot at about 400K tokens. PDFs count by page for the same reason.
  */
 export function estimateInputTokens(messages: IMessage[]): number {
   let imageCount = 0;
-  const withoutImageBytes = (_key: string, value: unknown) => {
+  let pdfTokens = 0;
+  const withoutBinaryBytes = (_key: string, value: unknown) => {
+    if (isPdfBlock(value)) {
+      pdfTokens += estimatePdfTokens(value.source.data, {
+        tokensPerPage: PDF_PAGE_HOLD_TOKEN_ESTIMATE,
+        bytesPerPageFallback: PDF_HOLD_BYTES_PER_PAGE_FALLBACK,
+      });
+      return { ...value, source: { ...value.source, data: '' } };
+    }
     if (!isImagePart(value)) return value;
     imageCount++;
     return null;
   };
   const totalChars = messages.reduce((sum, msg) => {
     const contentLength =
-      typeof msg.content === 'string' ? msg.content.length : JSON.stringify(msg.content, withoutImageBytes).length;
+      typeof msg.content === 'string' ? msg.content.length : JSON.stringify(msg.content, withoutBinaryBytes).length;
     return sum + contentLength;
   }, 0);
-  return Math.ceil(totalChars / 2.5) + imageCount * IMAGE_INPUT_TOKEN_ESTIMATE;
+  return Math.ceil(totalChars / 2.5) + imageCount * IMAGE_INPUT_TOKEN_ESTIMATE + pdfTokens;
 }
 
 /**

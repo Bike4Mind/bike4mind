@@ -72,10 +72,18 @@ export const EMPTY_REPLY_NOTICE = 'The model finished without writing a reply. P
 /** A provider refusal that came with no text of its own. */
 export const EMPTY_REFUSAL_NOTICE = 'The model declined to answer this request. Try rephrasing it.';
 
+const turnUsedCredits = (credits: number) =>
+  `This turn used ${credits.toLocaleString('en-US')} ${credits === 1 ? 'credit' : 'credits'}.`;
+
 /** Appended to an empty turn that was charged. A stopped turn has no other server notice, so it says that too. */
 export function chargedEmptyTurnNotice(credits: number, stopped: boolean): string {
-  const charge = `This turn used ${credits.toLocaleString('en-US')} credits. Empty replies are free only up to a daily limit.`;
+  const charge = `${turnUsedCredits(credits)} Empty replies are free only up to a daily limit.`;
   return stopped ? `Stopped before the reply started. ${charge}` : charge;
+}
+
+/** Appended to the error reply of a turn that was charged. */
+export function chargedErroredTurnNotice(credits: number): string {
+  return `${turnUsedCredits(credits)} Replies that end in an error are free only up to a daily limit.`;
 }
 
 /** Cap on the tool error text shown in the failed-tool notice. */

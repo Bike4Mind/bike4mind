@@ -786,7 +786,15 @@ const ToolsSection = ({
           data-testid="tools-readonly-note"
           // Full strength: it is the way out of this state, so it must not read as dimmed content.
           // That is why the opacity sits on the blocks around it - a child cannot undo a parent's.
-          sx={{ color: brand[800], fontSize: '14px', fontWeight: '500', lineHeight: 1.4, mt: '-8px', mb: '20px' }}
+          sx={{
+            // brand[800] is under 4.5:1 as small text on a dark surface.
+            color: theme.palette.mode === 'dark' ? brand[500] : brand[800],
+            fontSize: '14px',
+            fontWeight: '500',
+            lineHeight: 1.4,
+            mt: '-8px',
+            mb: '20px',
+          }}
         >
           These are the tools this model supports. Use this model to adjust them.
         </Typography>

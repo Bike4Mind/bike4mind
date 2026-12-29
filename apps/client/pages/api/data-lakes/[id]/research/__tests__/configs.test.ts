@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
 }));
 
 // baseApi mock: callable chain routed by req.method (same shape as sibling endpoint tests).
+vi.mock('@server/dataLakes/research/assertJudgeModelAllowed', () => ({ assertJudgeModelAllowed: vi.fn() }));
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
     const routes: Record<string, (req: unknown, res: unknown) => unknown> = {};

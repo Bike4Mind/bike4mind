@@ -5,6 +5,8 @@
  * The real meterPlatformCompletion + reserveRequestCredits run; only the credit store is faked.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   outboundActionGate: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   assertOutboundActionAllowed: async () => undefined,
@@ -185,6 +187,7 @@ describe('POST /api/agents/create-from-context metering', () => {
       })
     );
     expect(m.settleHold).toHaveBeenCalledOnce();
+    expect(recordRequestFeatureUsed).toHaveBeenCalledWith(expect.anything(), 'agent_created');
   });
 
   it('refunds the hold when the provider throws', async () => {
@@ -193,6 +196,7 @@ describe('POST /api/agents/create-from-context metering', () => {
     const res = await call();
 
     expect(res.status).toHaveBeenCalledWith(500);
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
     expect(m.release).toHaveBeenCalledOnce();
     expect(m.settleHold).not.toHaveBeenCalled();
   });

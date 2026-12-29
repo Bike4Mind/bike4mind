@@ -4,6 +4,8 @@ import { PaginationQuerySchema } from '../../schemas/pagination';
 import {
   AppBundleFetchResponseSchema,
   InstallAppRequestSchema,
+  InstalledAppAvailabilityQuerySchema,
+  InstalledAppAvailabilitySchema,
   InstalledAppIdParamSchema,
   InstalledAppListResponseSchema,
 } from '../../installedApps/api';
@@ -34,7 +36,8 @@ export const installAppContract = defineEndpoint({
   description:
     'Installs one version of an HTML or React artifact as an app for the caller and builds its ' +
     'bundle. The install pins `artifact_version`; later versions never replace it without a new ' +
-    'consent. `grants` lists the capabilities the user approved, and each must be one the ' +
+    'consent. `name` and `icon` (a single emoji) override the artifact title and the default ' +
+    'initial. `grants` lists the capabilities the user approved, and each must be one the ' +
     "bundle's manifest requests, and every request left out is recorded as declined. An install " +
     "belongs to the caller's organization when the artifact does, and is personal otherwise. " +
     'Building the bundle happens inside this call: a version that cannot be built is a `422`, and ' +
@@ -146,9 +149,33 @@ export const getInstalledAppBundleContract = defineEndpoint({
   codeSample: { authToken: '<access_token>', streaming: false },
 });
 
+export const getInstalledAppAvailabilityContract = defineEndpoint({
+  method: 'get',
+  path: '/api/v1/installed-apps/availability',
+  operationId: 'getInstalledAppAvailability',
+  summary: 'Check whether an artifact can be installed',
+  description:
+    'Answers whether the installed apps setting lets the caller install this artifact, for the ' +
+    "scope the install would belong to (the artifact's organization for a member, otherwise the " +
+    'platform). An artifact the caller cannot read answers `false`. It does not check the ' +
+    'artifact type or existing installs, so an install can still be refused. ' +
+    JWT_ONLY_NOTE,
+  tags: ['Artifacts'],
+  auth: 'jwtOnly',
+  queryParams: InstalledAppAvailabilityQuerySchema,
+  responses: {
+    200: { description: 'Whether Install should be offered.', schema: InstalledAppAvailabilitySchema },
+    401: { description: 'Missing or invalid JWT.', schema: ApiErrorSchema },
+    422: { description: '`artifact_id` is missing or invalid.', schema: ApiErrorSchema },
+    429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
+  },
+  codeSample: { authToken: '<access_token>', streaming: false },
+});
+
 export const INSTALLED_APP_CONTRACTS = [
   installAppContract,
   listInstalledAppsContract,
   revokeInstalledAppContract,
   getInstalledAppBundleContract,
+  getInstalledAppAvailabilityContract,
 ] as const;

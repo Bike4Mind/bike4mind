@@ -18,14 +18,20 @@ export function useFieldAutosave<Value>(
   send: (value: Value) => Promise<ProductionsResult<ProductionDetail>>,
   /** Nothing is sent, not even on unmount: the director is changing the production. */
   paused = false
-): { value: Value; set: Dispatch<SetStateAction<Value>>; status: FieldSaveStatus } {
+): {
+  value: Value;
+  set: Dispatch<SetStateAction<Value>>;
+  status: FieldSaveStatus;
+  /** Sends a pending edit now and waits for it; resolves to why it was not saved, else null. */
+  flush: () => Promise<string | null>;
+} {
   const [value, setValue] = useState<Value>(initial);
   const [saved, setSaved] = useState<Value>(initial);
   const [failure, setFailure] = useState<{ value: Value; message: string } | null>(null);
   const [savingCount, setSavingCount] = useState(0);
   const sendRef = useRef(send);
   const sentRef = useRef<Value | null>(null);
-  const queueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const queueRef = useRef<Promise<ProductionsResult<ProductionDetail> | null>>(Promise.resolve(null));
 
   useEffect(() => {
     sendRef.current = send;
@@ -38,7 +44,8 @@ export function useFieldAutosave<Value>(
     return run;
   }, []);
 
-  const isDirty = value !== saved;
+  // Reverting to the saved value still needs a write if a different value is already queued.
+  const isDirty = value !== saved || (sentRef.current !== null && value !== sentRef.current);
   const isFailedDraft = failure !== null && failure.value === value;
 
   useEffect(() => {
@@ -64,6 +71,23 @@ export function useFieldAutosave<Value>(
   });
   useEffect(() => () => exitSaveRef.current?.(), []);
 
+  const flushRef = useRef<() => Promise<string | null>>(async () => null);
+  useEffect(() => {
+    flushRef.current = async () => {
+      const unsent = !paused && isDirty && value !== sentRef.current;
+      const result = await (unsent ? enqueue(value) : queueRef.current);
+      if (!isDirty) return null;
+      if (result && !result.ok) {
+        if (sentRef.current === value) sentRef.current = null;
+        setFailure({ value, message: result.error.message });
+        return result.error.message;
+      }
+      if (unsent) setSaved(value);
+      return null;
+    };
+  });
+  const flush = useCallback(() => flushRef.current(), []);
+
   const status: FieldSaveStatus =
     isFailedDraft && failure
       ? { kind: 'error', message: failure.message }
@@ -73,5 +97,5 @@ export function useFieldAutosave<Value>(
           ? { kind: 'pending' }
           : { kind: 'saved' };
 
-  return { value, set: setValue, status };
+  return { value, set: setValue, status, flush };
 }

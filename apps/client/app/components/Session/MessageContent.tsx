@@ -14,7 +14,8 @@ import UserPrompt from '@client/app/components/Session/UserPrompt';
 import PromptAuthor from './PromptAuthor';
 import ResearchModeResponseDisplay from '@client/app/components/Session/ResearchModeResponseDisplay';
 import { parametersForResult } from '@client/app/components/Session/researchModeResults';
-import { useSessions, useWorkBenchFiles, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
+import { useSessions } from '@client/app/contexts/SessionsContext';
+import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import { useUser } from '@client/app/contexts/UserContext';
 import {
   IChatHistoryItem,
@@ -99,7 +100,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { extractReplies } from '@bike4mind/server-utils/shared/replyUtils';
 import { detectChatContentType } from '@client/app/utils/contentTypes';
-import { saveToFileAndWorkbench } from '@client/app/utils/fabFileUtils';
+import { saveContentAsFile } from '@client/app/utils/fabFileUtils';
 import ToolsUsed from '@client/app/components/Session/ToolsUsed';
 import { useMessageEditMode } from '@client/app/hooks/useMessageEditMode';
 import { answeringModelLabel } from '@client/app/utils/answeringModel';
@@ -215,9 +216,8 @@ const MessageContent: React.FC<ContentProps> = memo(
     const [forkTarget, setForkTarget] = useState<WorkspaceSurface | null>(null);
     const snipSession = useSnipSession();
     const updateQuest = useUpdateQuest(queryClient);
-    const { currentSession, setCurrentSession } = useSessions();
-    const workBenchFiles = useWorkBenchFiles(sessionId);
-    const { setWorkBenchFiles } = useWorkBenchActions();
+    const { currentSession } = useSessions();
+    const { addFilesToNotebookContext } = useNotebookContextFiles();
     const [fetchQuestEnabled, setFetchQuestEnabled] = useState(false);
     const { data: fetchedQuest, isLoading: isFetchingQuest } = useGetQuest(
       sessionId,
@@ -261,30 +261,17 @@ const MessageContent: React.FC<ContentProps> = memo(
 
         try {
           const fileName = `saved_reply_${Date.now()}.${contentType === 'Markdown' ? 'md' : 'txt'}`;
-          const newWorkBenchFiles = await saveToFileAndWorkbench(
-            contentType,
-            fileName,
-            content,
-            workBenchFiles,
-            sessionId,
-            currentSession
-          );
+          const fabFile = await saveContentAsFile(contentType, fileName, content);
+          // The save itself succeeded; the hook reports a failed attach on its own.
+          addFilesToNotebookContext(sessionId, [fabFile]).catch(() => {});
 
-          setWorkBenchFiles(sessionId, newWorkBenchFiles);
-
-          if (currentSession) {
-            const knowledgeIds = newWorkBenchFiles.map(f => f.id);
-            const updatedSession = { ...currentSession, knowledgeIds };
-            setCurrentSession(updatedSession);
-          }
-
-          // Toast is shown by saveToFileAndWorkbench with the renamed filename
+          // Toast is shown by saveContentAsFile with the renamed filename
         } catch (error) {
           console.error('Error saving file:', error);
           toast.error('Failed to save file');
         }
       },
-      [workBenchFiles, setWorkBenchFiles, currentSession, setCurrentSession, sessionId]
+      [addFilesToNotebookContext, sessionId]
     );
 
     // Opens the app-level Send-to-Data-Lake modal (singleton in ProviderBundle) for one reply.

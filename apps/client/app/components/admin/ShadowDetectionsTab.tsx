@@ -1,5 +1,6 @@
 import { ReviewGroupGrantsButton } from './shared/ReviewGroupGrantsButton';
-import RateReviewOutlinedIcon from '@mui/icons-material/RateReviewOutlined';
+import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -7,16 +8,19 @@ import {
   Box,
   Button,
   Checkbox,
+  Dropdown,
   FormControl,
   FormLabel,
-  IconButton,
+  Menu,
+  MenuButton,
+  MenuItem,
   Radio,
   RadioGroup,
   Stack,
   Tooltip,
   Typography,
 } from '@mui/joy';
-import { Link } from '@tanstack/react-router';
+import { Link, useSearch } from '@tanstack/react-router';
 import {
   SHADOW_DETECTION_LIST_LIMIT,
   groupDetectionCases,
@@ -25,7 +29,6 @@ import {
   SELF_ASSESSED_SHADOW_DETECTORS,
   SHADOW_DETECTORS,
   hasAdminPermission,
-  shadowDetectionPrecision,
   shadowDetectionSignalTrip,
   type AccountCampaignIgnoredReason,
   type AccountCampaignRelationship,
@@ -36,13 +39,14 @@ import {
   type ShadowDetectionNetwork,
   type ShadowDetectionPayment,
   type ShadowDetectionSignal,
+  type DetectionCaseConclusion,
   type ShadowDetectionSignalRule,
-  type ShadowDetectionSummaryRow,
   type ShadowDetectionVerdict,
   type ShadowDetectionVerdictSource,
 } from '@bike4mind/common';
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
 import { useUser } from '@client/app/contexts/UserContext';
+import { canUseCampaignWatches } from '@client/app/hooks/data/campaignWatches';
 import { useAiAdvisory, type AiAbuseAdvisoryRow } from '@client/app/hooks/data/aiAdvisory';
 import {
   ACCEPTED_AI_REASON,
@@ -58,9 +62,8 @@ import {
   FilterBar,
   SegmentedControl,
   Kbd,
-  StatStrip,
-  StatTile,
   StatusChip,
+  ViewTabs,
   formatUtc,
   relativeTime,
   useAdminListUrlState,
@@ -70,15 +73,17 @@ import {
   type AiSuggestionData,
   type DataColumn,
   type DataTableGroup,
+  type DataTablePhoneLayout,
   type DataTableRowShortcut,
-  type DataTableSort,
 } from './shared';
 import { SameMailboxChip, sameMailboxCount } from './SameMailboxChip';
-import { ADMIN_REGION_GAP } from './shared/adminStyles';
+import { ADMIN_REGION_GAP, adminFocus } from './shared/adminStyles';
 import {
   ALL_VERDICTS_FILTER,
+  CAMPAIGN_WATCH_SEARCH_PARAM,
   SHADOW_DETECTION_SEARCH_KEYS,
   readShadowDetectionFilters,
+  resolveDetectionsView,
   toListQuery,
   type VerdictFilter,
 } from './shadowDetectionSearch';
@@ -105,6 +110,7 @@ import {
   accountHeaderSpending,
   accountSpending,
   caseSpending,
+  groupRowSpending,
   rowSpending,
   type SpendingNow,
   type SpentSinceDetection,
@@ -114,6 +120,8 @@ import {
   CASE_PREVIEW_COUNT,
   OPENED_CASE,
   detectionCaseGroup,
+  lastSeen,
+  totalCredits,
   type CaseAccountFacts,
   type CaseView,
   type DetectionCaseRow,
@@ -127,19 +135,16 @@ import {
 } from './DetectionBulkSuspend';
 import { ShadowDetectionAssessmentPanel } from './ShadowDetectionAssessmentPanel';
 import { signupCorroborationText } from './signupCorroborationText';
-import { CaseBriefSummary, DetectionCaseBriefSection, caseBriefReason } from './DetectionCaseBrief';
+import { DetectionCaseBriefSection, FlagReason, caseBriefReason } from './DetectionCaseBrief';
+import { CreditsLeftCell, WhoCell } from './DetectionRowParts';
 import { CaseBriefActionButton, CaseBriefActionDialog, caseBriefAccountAction } from './DetectionCaseBriefAction';
 import type { UsersBulkActionOutcome } from './Users/List/UsersBulkActionDialog';
 import { InterventionDecisionsPanel } from './InterventionHolds';
 import { WatchAccountsButton } from './CampaignWatches/WatchAccountsButton';
 import { CampaignWatchesPanel } from './CampaignWatches/CampaignWatchesPanel';
-import {
-  DetectionsIntro,
-  EnforceBarTile,
-  ReversibleTierBarTile,
-  TermHelp,
-  VERDICT_GUIDES,
-} from './shadowDetectionExplainer';
+import { DetectionsFirstVisitSteps, DetectionsGuideDialog } from './DetectionsGuide';
+import { DetectorAccuracyTable } from './DetectorAccuracyTable';
+import { TermHelp, VERDICT_GUIDES } from './shadowDetectionExplainer';
 import { VerdictEvalPanel } from './VerdictEvalPanel';
 import { DETECTOR_LABELS } from './shadowDetectorLabels';
 import { getErrorMessage } from '@client/app/utils/error';
@@ -242,6 +247,7 @@ export type DetectionContext = {
   campaignMembers: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
   listTruncated: boolean;
   keepActive: KeepActiveContext;
+  suspended: ReadonlySet<string>;
 };
 
 const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
@@ -249,8 +255,23 @@ const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
 const spendingNowKey = (detectionId: string, userId: string) => `${detectionId}:${userId}`;
 
 const spendingOnRow = (row: ShadowDetectionRow, userId: string, context: DetectionContext) => {
-  if (row.verdict) return undefined;
+  if (row.verdict || context.suspended.has(userId)) return undefined;
   return rowSpending(context.spendingNow && context.spendingNow.get(spendingNowKey(row.id, userId)));
+};
+
+/** The row's chip: its account's own spend, or how many of its accounts are spending. */
+const detectionSpending = (row: ShadowDetectionRow, context: DetectionContext) => {
+  const userIds = [...new Set(row.userIds)];
+  if (row.verdict || userIds.length <= 1) return userIds[0] ? spendingOnRow(row, userIds[0], context) : undefined;
+  const { spendingNow } = context;
+  const spending = new Map(
+    userIds.flatMap(userId => {
+      const spent = spendingNow ? spendingNow.get(spendingNowKey(row.id, userId)) : null;
+      return spent === undefined || (spent && spent.credits <= 0) ? [] : [[userId, spent] as const];
+    })
+  );
+  const suspended = new Set(userIds.filter(userId => context.accounts.get(userId)?.status === 'suspended'));
+  return groupRowSpending(userIds, spending, suspended);
 };
 
 /** The one account a row names, or undefined when it names none or several. */
@@ -505,13 +526,12 @@ const BurstPeersSummary: React.FC<{ rowId: string; peers: ShadowDetectionBurstPe
   );
 };
 
-const Actor: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = ({ row, context }) => {
+const RowAccounts: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = ({ row, context }) => {
   const hidden = row.userIds.slice(VISIBLE_USER_IDS);
-  const related = context.related.get(row.id) ?? EMPTY_RELATED;
-  const peers = context.burstPeers.get(row.id);
-  const sameMailbox = sameMailboxCount(row.userIds, context.accounts);
+  // A sole account's spending is already on the row, under Credits left.
+  const showSpending = row.userIds.length > 1;
   return (
-    <Stack gap={0.25} sx={{ minWidth: 0 }}>
+    <Stack gap={0.5} sx={{ minWidth: 0 }}>
       {row.userIds.slice(0, VISIBLE_USER_IDS).map(userId => (
         <AccountLine
           key={userId}
@@ -519,7 +539,7 @@ const Actor: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = 
           context={context}
           linkTestId={`shadow-detection-user-link-${row.id}-${userId}`}
           testId={`shadow-detection-account-${row.id}-${userId}`}
-          spending={spendingOnRow(row, userId, context)}
+          spending={showSpending ? spendingOnRow(row, userId, context) : undefined}
         />
       ))}
       {hidden.length > 0 && (
@@ -529,30 +549,149 @@ const Actor: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = 
           </Typography>
         </Tooltip>
       )}
-      {related.length > 0 && (
-        <Box>
-          <StatusChip
-            tone="warn"
-            label={countOf(related.length + (row.verdict ? 0 : 1), 'open detection')}
-            data-testid={`shadow-detection-related-${row.id}`}
-          />
-        </Box>
-      )}
-      {sameMailbox > 0 && (
-        <Box>
-          <SameMailboxChip count={sameMailbox} testId={`shadow-detection-same-mailbox-${row.id}`} />
-        </Box>
-      )}
-      {hasBurstPeers(peers) && <BurstPeersSummary rowId={row.id} peers={peers} />}
-      {row.network && (
-        <Typography level="body-xs" noWrap title={formatNetwork(row.network)} sx={muted}>
-          {formatNetwork(row.network)}
-        </Typography>
-      )}
-      {row.payment && <StripePaymentLink payment={row.payment} testId={`shadow-detection-stripe-link-${row.id}`} />}
-      {row.userIds.length === 0 && !row.network && !row.payment && <Dash />}
     </Stack>
   );
+};
+
+const DetailItem: React.FC<{ label: React.ReactNode; wide?: boolean; children: React.ReactNode }> = ({
+  label,
+  wide = false,
+  children,
+}) => (
+  <Box sx={{ minWidth: 0, gridColumn: wide ? '1 / -1' : undefined }}>
+    <Typography component="dt" level="body-xs" sx={muted}>
+      {label}
+    </Typography>
+    <Box component="dd" sx={{ m: 0, mt: 0.25, minWidth: 0, fontSize: 'sm', overflowWrap: 'anywhere' }}>
+      {children}
+    </Box>
+  </Box>
+);
+
+const rowPanelId = (row: ShadowDetectionRow) => `shadow-detection-details-${row.id}`;
+
+/** Everything the list knows about a detection beyond its row, opened under it. */
+const DetectionRowDetails: React.FC<{ row: ShadowDetectionRow; context: DetectionContext; now: number }> = ({
+  row,
+  context,
+  now,
+}) => {
+  const related = context.related.get(row.id) ?? EMPTY_RELATED;
+  const peers = context.burstPeers.get(row.id);
+  const sameMailbox = sameMailboxCount(row.userIds, context.accounts);
+  const corroboration = signupCorroborationText(row);
+  return (
+    <Box
+      component="dl"
+      id={rowPanelId(row)}
+      data-testid={rowPanelId(row)}
+      sx={{
+        m: 0,
+        py: 2,
+        pr: 2,
+        pl: 11,
+        display: 'grid',
+        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+        columnGap: 3,
+        rowGap: 1.5,
+        bgcolor: 'admin.surfaceSubtle',
+        whiteSpace: 'normal',
+        '@container (max-width: 40rem)': { pl: 2, gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
+      }}
+    >
+      <DetailItem label="What the detector saw" wide>
+        <Typography level="body-sm">{row.summary}</Typography>
+        <NonApiUsageNow row={row} context={context} testId={`shadow-detection-non-api-usage-${row.id}`} />
+        {corroboration && (
+          <Typography
+            level="body-xs"
+            sx={{ color: 'admin.ink' }}
+            data-testid={`shadow-detection-corroboration-${row.id}`}
+          >
+            {corroboration}
+          </Typography>
+        )}
+      </DetailItem>
+      {row.userIds.length > 0 && (
+        <DetailItem label={row.userIds.length === 1 ? 'Account' : 'Accounts'} wide>
+          <RowAccounts row={row} context={context} />
+        </DetailItem>
+      )}
+      <DetailItem label="Detector">
+        {DETECTOR_LABELS[row.detector]}, rules version {row.policyVersion}
+      </DetailItem>
+      <DetailItem label="Detected">
+        <Time iso={row.detectedAt} now={now} />
+      </DetailItem>
+      <DetailItem
+        label={
+          <Stack component="span" direction="row" alignItems="center" sx={{ '& button': { my: -1 } }}>
+            Suggested response
+            <TermHelp term="would" />
+          </Stack>
+        }
+      >
+        <StatusChip
+          tone={ACTION_DISPLAY[row.wouldAction].tone}
+          label={ACTION_DISPLAY[row.wouldAction].label}
+          data-testid={`shadow-detection-action-${row.id}`}
+        />
+      </DetailItem>
+      {row.network && <DetailItem label="Network">{formatNetwork(row.network)}</DetailItem>}
+      {row.payment && (
+        <DetailItem label="Payment in Stripe">
+          <StripePaymentLink payment={row.payment} testId={`shadow-detection-stripe-link-${row.id}`} />
+        </DetailItem>
+      )}
+      {(related.length > 0 || sameMailbox > 0) && (
+        <DetailItem label={row.userIds.length === 1 ? 'Also about this account' : 'Also about these accounts'}>
+          <Stack direction="row" gap={0.75} flexWrap="wrap">
+            {related.length > 0 && (
+              <StatusChip
+                tone="warn"
+                label={countOf(related.length + (row.verdict ? 0 : 1), 'open detection')}
+                data-testid={`shadow-detection-related-${row.id}`}
+              />
+            )}
+            {sameMailbox > 0 && (
+              <SameMailboxChip count={sameMailbox} testId={`shadow-detection-same-mailbox-${row.id}`} />
+            )}
+          </Stack>
+        </DetailItem>
+      )}
+      {hasBurstPeers(peers) && (
+        <DetailItem label="Other signups">
+          <BurstPeersSummary rowId={row.id} peers={peers} />
+        </DetailItem>
+      )}
+    </Box>
+  );
+};
+
+/** The account's masked address, how many accounts there are, or the address a detection without one came from. */
+const whoLabel = (row: ShadowDetectionRow, context: DetectionContext): string => {
+  const userIds = [...new Set(row.userIds)];
+  if (userIds.length === 0) return row.network?.ip ?? 'No account';
+  if (userIds.length > 1) return countOf(userIds.length, 'account');
+  return context.caseAccounts.get(userIds[0])?.maskedEmail ?? userIds[0];
+};
+
+/** An account that is no longer active changes what is left to do, so it stays on the row. */
+const InactiveChip: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = ({ row, context }) => {
+  const userIds = [...new Set(row.userIds)];
+  return (['suspended', 'deleted'] as const).map(status => {
+    const count = userIds.filter(userId => context.accounts.get(userId)?.status === status).length;
+    if (count === 0) return null;
+    const { label, tone } = ACCOUNT_STATUS_DISPLAY[status];
+    return (
+      <StatusChip
+        key={status}
+        tone={tone}
+        label={userIds.length === 1 ? label : `${count.toLocaleString()} ${status}`}
+        data-testid={`shadow-detection-${status}-${row.id}`}
+      />
+    );
+  });
 };
 
 /** An automation verdict reads as such, so it is never mistaken for an admin's judgment. */
@@ -603,25 +742,6 @@ const NonApiUsageNow: React.FC<{ row: ShadowDetectionRow; context: DetectionCont
       Usage outside the API now:{' '}
       {usage ? `${usage.events.toLocaleString()}${whenDetected}${latest}` : `could not be read${whenDetected}`}
     </Typography>
-  );
-};
-
-const DetectionSummaryCell: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = ({ row, context }) => {
-  const corroboration = signupCorroborationText(row);
-  return (
-    <Stack gap={0.5} sx={{ minWidth: 0 }}>
-      <CaseBriefSummary rowId={row.id} brief={context.briefs.get(row.id)} summary={row.summary} />
-      <NonApiUsageNow row={row} context={context} testId={`shadow-detection-non-api-usage-${row.id}`} />
-      {corroboration && (
-        <Typography
-          level="body-xs"
-          sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }}
-          data-testid={`shadow-detection-corroboration-${row.id}`}
-        >
-          {corroboration}
-        </Typography>
-      )}
-    </Stack>
   );
 };
 
@@ -760,83 +880,6 @@ const VerdictHistory: React.FC<{ row: ShadowDetectionRow; now: number; reviewers
           </Stack>
         ))
       )}
-    </Stack>
-  );
-};
-
-/** Precision as a whole percentage, or null when there is no conclusive verdict to divide by. */
-export const formatPrecision = (row: ShadowDetectionSummaryRow): { value: string; comparison: string } => {
-  const precision = shadowDetectionPrecision(row);
-  const conclusive = row.confirmedAbuse + row.legitimateHuman + row.legitimateAutomation;
-  if (precision === null) return { value: '-', comparison: 'No conclusive verdicts yet' };
-  return { value: `${Math.round(precision * 100)}%`, comparison: `of ${conclusive.toLocaleString()} conclusive` };
-};
-
-/**
- * Graded and precision count only admin verdicts on records that would have acted, with every record
- * of a review-only detector, or of one measured with no action (MEASURED_NO_ACTION_SHADOW_DETECTORS),
- * counted as if it would have (see shadowDetectionRepository.summarize);
- * `noAction` rows are listed only, and automation verdicts are counted apart.
- */
-const SummaryStrip: React.FC<{ row: ShadowDetectionSummaryRow }> = ({ row }) => {
-  const graded = row.confirmedAbuse + row.legitimateHuman + row.legitimateAutomation + row.insufficientEvidence;
-  const precision = formatPrecision(row);
-  const testId = `shadow-detection-summary-${row.detector}-v${row.policyVersion}`;
-  return (
-    <Stack gap={1} data-testid={testId}>
-      <Stack direction="row" alignItems="center" gap={0.25}>
-        <Typography level="title-sm" sx={{ color: 'admin.ink' }}>
-          {DETECTOR_LABELS[row.detector]}, policy v{row.policyVersion}
-        </Typography>
-        <Box sx={{ display: 'flex', my: -1, '& svg': { fontSize: 16 } }}>
-          <TermHelp term="policy" />
-        </Box>
-      </Stack>
-      <StatStrip aria-label={`${DETECTOR_LABELS[row.detector]} policy v${row.policyVersion}`}>
-        <StatTile
-          label="Recorded"
-          help={<TermHelp term="recorded" />}
-          value={row.recorded}
-          comparison={row.noAction > 0 ? `${row.noAction.toLocaleString()} would not act` : undefined}
-        />
-        <StatTile
-          label="Graded"
-          help={<TermHelp term="graded" />}
-          value={
-            <Box component="span" data-testid={`${testId}-graded`}>
-              {graded.toLocaleString()}
-            </Box>
-          }
-          comparison={`${(row.recorded - row.noAction - graded - row.automated).toLocaleString()} unreviewed`}
-        />
-        <StatTile
-          label="Automation"
-          value={
-            <Box component="span" data-testid={`${testId}-automated`}>
-              {row.automated.toLocaleString()}
-            </Box>
-          }
-          comparison="stale, insufficient evidence"
-        />
-        <StatTile
-          label="Precision"
-          help={<TermHelp term="precision" />}
-          value={
-            <Box component="span" data-testid={`${testId}-precision`}>
-              {precision.value}
-            </Box>
-          }
-          comparison={precision.comparison}
-        />
-        <StatTile
-          label="False positives"
-          help={<TermHelp term="falsePositives" />}
-          value={row.legitimateHuman + row.legitimateAutomation}
-          comparison={`${row.legitimateHuman.toLocaleString()} human, ${row.legitimateAutomation.toLocaleString()} automation`}
-        />
-        <EnforceBarTile row={row} testId={testId} />
-        <ReversibleTierBarTile row={row} testId={testId} />
-      </StatStrip>
     </Stack>
   );
 };
@@ -1241,7 +1284,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   const cascadeRows = forRow(briefFollowUpChoice) ? briefCascade : cascade;
   const applyCascade = verdict === 'confirmed_abuse' && cascadeRows.length > 0 && (forRow(applyCascadeChoice) ?? true);
   const alsoGraded = [...(applyRelated ? related : []), ...(applyCascade ? cascadeRows : [])];
-  const title = row.verdict ? 'View review' : 'Review evidence';
+  const title = row.verdict ? 'View review' : 'Review';
   const pending = single.isPending || bulk.isPending;
   const error = forRow(failureChoice) ?? single.error ?? bulk.error;
 
@@ -1596,6 +1639,86 @@ const DETECTION_GROUPINGS = [
 ] as const;
 type DetectionGrouping = (typeof DETECTION_GROUPINGS)[number]['value'];
 
+const DETECTION_SORTS = [
+  { value: 'urgent', label: 'Most urgent' },
+  { value: 'newest', label: 'Newest detected' },
+  { value: 'oldest', label: 'Oldest detected' },
+  { value: 'detector', label: 'Detector' },
+  { value: 'wouldAction', label: 'Suggested response' },
+  { value: 'verdict', label: 'Verdict' },
+] as const;
+type DetectionSort = (typeof DETECTION_SORTS)[number]['value'];
+
+const compareDetections: Record<
+  Exclude<DetectionSort, 'urgent'>,
+  (left: ShadowDetectionRow, right: ShadowDetectionRow) => number
+> = {
+  // The server already lists newest first.
+  newest: () => 0,
+  oldest: (left, right) => left.detectedAt.localeCompare(right.detectedAt),
+  detector: (left, right) => DETECTOR_LABELS[left.detector].localeCompare(DETECTOR_LABELS[right.detector]),
+  wouldAction: (left, right) =>
+    ACTION_DISPLAY[left.wouldAction].label.localeCompare(ACTION_DISPLAY[right.wouldAction].label),
+  verdict: (left, right) =>
+    (left.verdict ? VERDICT_DISPLAY[left.verdict].label : '').localeCompare(
+      right.verdict ? VERDICT_DISPLAY[right.verdict].label : ''
+    ),
+};
+
+const REVIEWED_URGENCY = 6;
+const NO_BRIEF_URGENCY = 4;
+/** The rank while spending; otherwise one is added. "Likely legitimate" comes after a detection with no brief. */
+const CONCLUSION_URGENCY: Record<DetectionCaseConclusion, number> = {
+  likely_abuse: 0,
+  needs_review: 2,
+  likely_legitimate: 5,
+};
+
+/** Lower is more urgent. Spending puts an open question ahead of others with the same conclusion. */
+const urgencyOf = (
+  row: ShadowDetectionRow,
+  briefs: DetectionContext['briefs'],
+  spending: SpendingNow | undefined
+): number => {
+  if (row.verdict) return REVIEWED_URGENCY;
+  const conclusion = briefs.get(row.id)?.conclusion;
+  if (!conclusion) return NO_BRIEF_URGENCY;
+  const urgency = CONCLUSION_URGENCY[conclusion];
+  return conclusion === 'likely_legitimate' || spending?.status === 'spending' ? urgency : urgency + 1;
+};
+
+const SortMenu: React.FC<{ value: DetectionSort; onChange: (value: DetectionSort) => void }> = ({
+  value,
+  onChange,
+}) => (
+  <Dropdown>
+    <MenuButton
+      variant="plain"
+      color="neutral"
+      size="sm"
+      endDecorator={<ExpandMoreIcon />}
+      sx={adminFocus}
+      data-testid="shadow-detection-sort"
+    >
+      Sort: {DETECTION_SORTS.find(option => option.value === value)?.label}
+    </MenuButton>
+    <Menu size="sm" placement="bottom-end" sx={{ zIndex: 1300 }} data-testid="shadow-detection-sort-menu">
+      {DETECTION_SORTS.map(option => (
+        <MenuItem
+          key={option.value}
+          role="menuitemradio"
+          aria-checked={option.value === value}
+          selected={option.value === value}
+          onClick={() => onChange(option.value)}
+          data-testid={`shadow-detection-sort-${option.value}`}
+        >
+          {option.label}
+        </MenuItem>
+      ))}
+    </Menu>
+  </Dropdown>
+);
+
 /** Open cases, keyed by detection id: a case's own id can change once its detections are graded and drop out. */
 type OpenCases = ReadonlyMap<string, CaseView>;
 
@@ -1616,7 +1739,20 @@ const withCaseView = (openCases: OpenCases, entry: DetectionCaseRow, view: CaseV
   return next;
 };
 
+const PHONE_LAYOUT: DataTablePhoneLayout = {
+  areas: '"select who who" "select reason reason" "select credits credits" "select verdict actions"',
+  columns: 'auto minmax(0, 1fr) auto',
+  labels: { credits: 'Credits left' },
+  hidden: ['lastSeen'],
+};
+
 const EMPTY_SELECTION: AdminSelection = { mode: 'explicit', ids: [] };
+
+const DETECTOR_FILTER = {
+  id: 'detector',
+  label: 'Detector',
+  options: SHADOW_DETECTORS.map(value => ({ value, label: DETECTOR_LABELS[value] })),
+};
 
 /**
  * Shadow detections: what an abuse detector would have done to an actor, recorded without acting.
@@ -1634,9 +1770,18 @@ export const ShadowDetectionsTab: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
   const [grouping, setGrouping] = useState<DetectionGrouping>('case');
   const [openCases, setOpenCases] = useState<OpenCases>(new Map());
-  const [sort, setSort] = useState<DataTableSort>();
+  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());
+  const [sort, setSort] = useState<DetectionSort>('urgent');
+  const [guideOpen, setGuideOpen] = useState(false);
   const [now] = useState(() => Date.now());
   const { currentUser } = useUser();
+  const search: Record<string, unknown> = useSearch({ strict: false });
+  const canWatch = canUseCampaignWatches(currentUser);
+  const activeView = resolveDetectionsView({
+    view: view.view,
+    watchId: search[CAMPAIGN_WATCH_SEARCH_PARAM],
+    canWatch,
+  });
   const canGrade = hasAdminPermission(currentUser, 'users:moderate');
   const stillActiveRead = useConfirmedStillActive();
   // After a failed recount the last answer may be stale, so nothing is claimed from it.
@@ -1696,6 +1841,10 @@ export const ShadowDetectionsTab: React.FC = () => {
   const accountPaid = detections.data?.accountPaid;
   const spendingNow = detections.data?.spendingNow;
   const campaignNests = useMemo(() => nestUnderCampaigns(listed ?? []), [listed]);
+  const suspended = useMemo(
+    () => new Set((accounts ?? []).flatMap(({ userId, status }) => (status === 'suspended' ? [userId] : []))),
+    [accounts]
+  );
   const context = useMemo<DetectionContext>(
     () => ({
       accounts: new Map((accounts ?? []).map(account => [account.userId, account])),
@@ -1712,6 +1861,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       campaignMembers: new Map(campaignNests.map(nest => [nest.campaign.id, nest.members])),
       listTruncated: !!detections.data?.truncated,
       keepActive,
+      suspended,
     }),
     [
       listed,
@@ -1726,38 +1876,11 @@ export const ShadowDetectionsTab: React.FC = () => {
       campaignNests,
       detections.data?.truncated,
       keepActive,
+      suspended,
     ]
   );
   const accountGroups = useMemo(() => (grouping === 'account' ? groupByAccount(listed ?? []) : []), [grouping, listed]);
   const cases = useMemo(() => (grouping === 'case' ? groupDetectionCases(listed ?? []) : []), [grouping, listed]);
-  // Keep this order shared with Save and next; account groups can span table pages.
-  const { rows, caseRows } = useMemo(() => {
-    const sortValue = (row: ShadowDetectionRow): string => {
-      switch (sort?.columnId) {
-        case 'detector':
-          return DETECTOR_LABELS[row.detector];
-        case 'wouldAction':
-          return ACTION_DISPLAY[row.wouldAction].label;
-        case 'verdict':
-          return row.verdict ? VERDICT_DISPLAY[row.verdict].label : '';
-        default:
-          return row.detectedAt;
-      }
-    };
-    const all = sort
-      ? [...(listed ?? [])].sort(
-          (left, right) => sortValue(left).localeCompare(sortValue(right)) * (sort.direction === 'desc' ? -1 : 1)
-        )
-      : (listed ?? []);
-    const inTableOrder = (members: readonly ShadowDetectionRow[]) => {
-      const ids = new Set(members.map(row => row.id));
-      return all.filter(row => ids.has(row.id));
-    };
-    const caseRows = cases.map(entry => inTableOrder(entry.detections));
-    const grouped = [...accountGroups.map(group => inTableOrder(group.rows)), ...caseRows].flat();
-    const groupedIds = new Set(grouped.map(row => row.id));
-    return { rows: [...grouped, ...all.filter(row => !groupedIds.has(row.id))], caseRows };
-  }, [listed, accountGroups, cases, sort]);
   const caseFacts = useMemo<CaseAccountFacts>(
     () => ({
       accounts: context.accounts,
@@ -1767,9 +1890,65 @@ export const ShadowDetectionsTab: React.FC = () => {
     [context.accounts, context.caseAccounts, accountPaid]
   );
   const mayHideDetections = !!detections.data?.truncated || narrowsCases(detector, verdict);
-  const spendingByAccount = useMemo(() => accountSpending(listed ?? [], spendingNow ?? null), [listed, spendingNow]);
+  const spendingByAccount = useMemo(
+    () => accountSpending(listed ?? [], spendingNow ?? null, suspended),
+    [listed, spendingNow, suspended]
+  );
+  // Keep this order shared with Save and next; account groups can span table pages.
+  const { rows, caseRows, caseOrder, orderedAccountGroups } = useMemo(() => {
+    const urgency = new Map(
+      (listed ?? []).map(row => [row.id, urgencyOf(row, context.briefs, detectionSpending(row, context))])
+    );
+    const byUrgency = (left: ShadowDetectionRow, right: ShadowDetectionRow) =>
+      (urgency.get(left.id) ?? 0) - (urgency.get(right.id) ?? 0);
+    const all = [...(listed ?? [])].sort(sort === 'urgent' ? byUrgency : compareDetections[sort]);
+    const inTableOrder = (members: readonly ShadowDetectionRow[]) => {
+      const ids = new Set(members.map(row => row.id));
+      return all.filter(row => ids.has(row.id));
+    };
+    const caseRows = cases.map(entry => inTableOrder(entry.detections));
+    if (grouping === 'case') {
+      const caseIndexOf = new Map(caseRows.flatMap((members, index) => members.map(row => [row.id, index] as const)));
+      // A case sits where its first detection in this order would, among the detections in no case.
+      const order = [...new Set(all.map(row => caseIndexOf.get(row.id) ?? row))];
+      if (sort === 'urgent') {
+        // A case ranks by its most urgent detection, counting spending on any of its accounts.
+        const rankOf = (item: number | ShadowDetectionRow) => {
+          if (typeof item !== 'number') return urgency.get(item.id) ?? 0;
+          const spending = caseSpending(cases[item].accounts, spendingByAccount, suspended, false);
+          return Math.min(...caseRows[item].map(row => urgencyOf(row, context.briefs, spending)));
+        };
+        const newestOf = (item: number | ShadowDetectionRow) =>
+          Math.max(...(typeof item === 'number' ? caseRows[item] : [item]).map(row => Date.parse(row.detectedAt)));
+        const keys = new Map(order.map(item => [item, { rank: rankOf(item), newest: newestOf(item) }]));
+        order.sort((left, right) => {
+          const [a, b] = [keys.get(left)!, keys.get(right)!];
+          return a.rank - b.rank || b.newest - a.newest;
+        });
+      }
+      return {
+        rows: order.flatMap(item => (typeof item === 'number' ? caseRows[item] : [item])),
+        caseRows,
+        caseOrder: order,
+        orderedAccountGroups: [],
+      };
+    }
+    const position = new Map(all.map((row, index) => [row.id, index]));
+    const firstPosition = (group: { rows: readonly ShadowDetectionRow[] }) => position.get(group.rows[0].id) ?? 0;
+    const orderedAccountGroups = accountGroups
+      .map(group => ({ ...group, rows: inTableOrder(group.rows) }))
+      .sort((left, right) => firstPosition(left) - firstPosition(right));
+    const grouped = orderedAccountGroups.flatMap(group => group.rows);
+    const groupedIds = new Set(grouped.map(row => row.id));
+    return {
+      rows: [...grouped, ...all.filter(row => !groupedIds.has(row.id))],
+      caseRows,
+      caseOrder: [],
+      orderedAccountGroups,
+    };
+  }, [listed, accountGroups, cases, grouping, sort, context, spendingByAccount, suspended]);
   const accountTableGroups = (): DataTableGroup[] =>
-    accountGroups.map(group => ({
+    orderedAccountGroups.map(group => ({
       id: group.userId,
       rowIds: group.rows.map(row => row.id),
       header: visibleCount => (
@@ -1790,20 +1969,24 @@ export const ShadowDetectionsTab: React.FC = () => {
       ),
     }));
   const caseTableGroups = (): DataTableGroup[] =>
-    cases.map((entry, index) =>
-      detectionCaseGroup({
+    caseOrder.map(item => {
+      if (typeof item !== 'number') return { id: `detection-${item.id}`, rowIds: [item.id] };
+      const entry = cases[item];
+      return detectionCaseGroup({
         entry,
-        rows: caseRows[index],
+        rows: caseRows[item],
         view: caseViewOf(openCases, entry),
         onViewChange: view => setOpenCases(current => withCaseView(current, entry, view)),
         facts: caseFacts,
-        spending: caseSpending(entry.accounts, spendingByAccount, mayHideDetections),
+        briefs: context.briefs,
+        detectorLabel: row => DETECTOR_LABELS[row.detector],
+        renderTime: at => <Time iso={at.toISOString()} now={now} />,
+        actions: caseActions(caseRows[item]),
+        spending: caseSpending(entry.accounts, spendingByAccount, suspended, mayHideDetections),
         now,
         mayHideDetections,
-      })
-    );
-  const tableGroups =
-    grouping === 'account' ? accountTableGroups() : grouping === 'case' ? caseTableGroups() : undefined;
+      });
+    });
   const selectedRows = selection.mode === 'allMatching' ? rows : rows.filter(row => selection.ids.includes(row.id));
   const suspendPlan = bulkSuspendPlan(selectedRows);
   // The bar counts only selected rows still listed: a row graded one by one or filtered out stays in
@@ -1833,55 +2016,80 @@ export const ShadowDetectionsTab: React.FC = () => {
     });
   };
   const nextAfterGrading = grading ? nextUnreviewed(grading.row, []) : undefined;
-  const summary = (detections.data?.summary ?? [])
+  // The summary ignores the filters, so the last one still holds while a new filter loads.
+  const [lastSummary, setLastSummary] = useState(detections.data?.summary);
+  if (detections.data && detections.data.summary !== lastSummary) setLastSummary(detections.data.summary);
+  const serverSummary = detections.data?.summary ?? lastSummary;
+  const summary = (serverSummary ?? [])
     .filter(row => !detector || row.detector === detector)
     .sort((a, b) => a.detector.localeCompare(b.detector) || b.policyVersion - a.policyVersion);
 
+  // From the server's summary, so neither the filters nor the list limit changes it.
+  const waitingCount = serverSummary?.reduce((total, row) => total + row.unreviewed, 0);
+
+  const toggleRowDetails = (id: string) =>
+    setOpenRows(current => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+
   const columns: readonly DataColumn<ShadowDetectionRow>[] = [
     {
-      id: 'detectedAt',
-      label: 'Detected',
-      render: row => <Time iso={row.detectedAt} now={now} />,
-      sortable: true,
-      width: '8rem',
-    },
-    {
-      id: 'detector',
-      label: 'Detector',
-      render: row => (
-        <Stack sx={{ minWidth: 0 }}>
-          <Typography level="body-sm" noWrap sx={{ color: 'admin.ink' }}>
-            {DETECTOR_LABELS[row.detector]}
-          </Typography>
-          <Typography level="body-xs" sx={muted}>
-            Policy v{row.policyVersion}
-          </Typography>
-        </Stack>
-      ),
-      sortable: true,
-      width: '11rem',
-    },
-    {
-      id: 'summary',
-      label: 'Summary',
+      id: 'who',
+      label: 'Who',
       wrap: true,
-      render: row => <DetectionSummaryCell row={row} context={context} />,
+      render: row => (
+        <WhoCell
+          who={whoLabel(row, context)}
+          flaggedBy={DETECTOR_LABELS[row.detector]}
+          lastSeen={<Time iso={lastSeen([row]).toISOString()} now={now} />}
+          open={openRows.has(row.id)}
+          onToggle={() => toggleRowDetails(row.id)}
+          panelId={rowPanelId(row)}
+          toggleTestId={`shadow-detection-details-btn-${row.id}`}
+        >
+          <InactiveChip row={row} context={context} />
+        </WhoCell>
+      ),
+      width: '12.75rem',
     },
     {
-      id: 'wouldAction',
-      label: 'Suggested response',
-      help: <TermHelp term="would" />,
+      id: 'reason',
+      label: 'Why it was flagged',
+      wrap: true,
       render: row => (
-        <StatusChip
-          tone={ACTION_DISPLAY[row.wouldAction].tone}
-          label={ACTION_DISPLAY[row.wouldAction].label}
-          data-testid={`shadow-detection-action-${row.id}`}
+        <FlagReason
+          rowId={row.id}
+          brief={context.briefs.get(row.id)}
+          summary={row.summary}
+          accountCount={new Set(row.userIds).size}
+          reviewed={!!row.verdict}
         />
       ),
-      sortable: true,
-      width: '11.5rem',
     },
-    { id: 'actor', label: 'Actor', render: row => <Actor row={row} context={context} />, width: '18rem', wrap: true },
+    {
+      id: 'credits',
+      label: 'Credits left',
+      numeric: true,
+      render: row => {
+        const userIds = [...new Set(row.userIds)];
+        return (
+          <CreditsLeftCell
+            credits={userIds.length > 0 ? totalCredits(userIds, context.accounts) : undefined}
+            spending={detectionSpending(row, context)}
+            testId={`shadow-detection-credits-${row.id}`}
+          />
+        );
+      },
+      width: '8.75rem',
+    },
+    {
+      id: 'lastSeen',
+      label: 'Last seen',
+      render: row => <Time iso={lastSeen([row]).toISOString()} now={now} />,
+      width: '7rem',
+    },
     {
       id: 'verdict',
       label: 'Verdict',
@@ -1890,11 +2098,17 @@ export const ShadowDetectionsTab: React.FC = () => {
         const activeCount = keepActive.activeByCase.get(row.id)?.size ?? 0;
         return (
           <Stack gap={0.25} alignItems="flex-start" sx={{ minWidth: 0 }}>
-            <VerdictChip
-              verdict={row.verdict}
-              automated={isAutomationVerdict(row)}
-              testId={`shadow-detection-verdict-${row.id}`}
-            />
+            {row.verdict ? (
+              <VerdictChip
+                verdict={row.verdict}
+                automated={isAutomationVerdict(row)}
+                testId={`shadow-detection-verdict-${row.id}`}
+              />
+            ) : (
+              <Typography level="body-sm" sx={muted} data-testid={`shadow-detection-verdict-${row.id}`}>
+                Not reviewed
+              </Typography>
+            )}
             {row.verdict === 'confirmed_abuse' && activeCount > 0 && (
               <StatusChip
                 tone="warn"
@@ -1913,30 +2127,44 @@ export const ShadowDetectionsTab: React.FC = () => {
           </Stack>
         );
       },
-      sortable: true,
-      width: '11rem',
+      width: '9rem',
       wrap: true,
     },
   ];
 
+  const reviewButton = (row: ShadowDetectionRow, testId: string) => (
+    <AdminPermissionAction requirement="users:moderate">
+      {disabled => (
+        <Button
+          size="sm"
+          variant="outlined"
+          color="neutral"
+          disabled={disabled}
+          data-testid={testId}
+          onClick={() => setGrading({ row })}
+          sx={{
+            ...adminFocus,
+            // The admin skin strips the outline from buttons in table rows; here it is the row's main step.
+            '&&&': {
+              borderColor: 'admin.borderStrong',
+              bgcolor: 'admin.surface',
+              '&:hover': { bgcolor: 'admin.hover' },
+            },
+          }}
+        >
+          {row.verdict ? 'View review' : 'Review'}
+        </Button>
+      )}
+    </AdminPermissionAction>
+  );
+  /** Starts a case at its first unreviewed detection in the shown order; Save and next carries on from there. */
+  const caseActions = (members: readonly ShadowDetectionRow[]) => {
+    const first = members.find(row => !row.verdict);
+    return first && reviewButton(first, `detection-case-review-btn-${first.id}`);
+  };
+
   const rowActions = (row: ShadowDetectionRow) => (
     <>
-      <AdminPermissionAction requirement="users:moderate">
-        {disabled => (
-          <IconButton
-            size="sm"
-            variant="plain"
-            color="neutral"
-            disabled={disabled}
-            aria-label={row.verdict ? 'View review' : 'Review evidence'}
-            title={row.verdict ? 'View review' : 'Review evidence'}
-            data-testid={`shadow-detection-grade-btn-${row.id}`}
-            onClick={() => setGrading({ row })}
-          >
-            <RateReviewOutlinedIcon />
-          </IconButton>
-        )}
-      </AdminPermissionAction>
       {(row.detector === 'accountCampaign' ||
         row.detector === 'completionSequence' ||
         row.detector === 'completionSynchrony') && (
@@ -1949,10 +2177,31 @@ export const ShadowDetectionsTab: React.FC = () => {
           incompleteHint={CAPPED_GROUP_HINT}
         />
       )}
+      {reviewButton(row, `shadow-detection-grade-btn-${row.id}`)}
     </>
   );
 
+  const tableGroups =
+    grouping === 'account' ? accountTableGroups() : grouping === 'case' ? caseTableGroups() : undefined;
   const filtered = detector !== undefined || verdict !== 'unreviewed';
+  // Says how the list relates to the Review tab's number, so only while the list is everything waiting.
+  const waitingLine = (() => {
+    if (!listed?.length) return null;
+    if (filtered || detections.data?.truncated || grouping !== 'case') return null;
+    return `${countOf(caseOrder.length, 'case')}, from ${countOf(listed.length, 'detection')} waiting for a verdict`;
+  })();
+  const activeAccounts = stillActive?.userIds.length;
+  const queueDone = {
+    title: activeAccounts === 0 ? 'All caught up' : 'No cases left to review',
+    description:
+      activeAccounts === undefined
+        ? 'Every detection has a verdict.'
+        : activeAccounts === 0
+          ? 'Every detection has a verdict, and no accounts are waiting to be suspended.'
+          : `Every detection has a verdict, but ${countOf(activeAccounts, 'confirmed account')} ${
+              activeAccounts === 1 ? 'is' : 'are'
+            } still active.${canGrade ? ` Suspend ${activeAccounts === 1 ? 'it' : 'them'} above.` : ''}`,
+  };
   const emptyTitle =
     verdict === ALL_VERDICTS_FILTER
       ? 'No detections recorded'
@@ -1970,34 +2219,25 @@ export const ShadowDetectionsTab: React.FC = () => {
     >
       <AdminPageHeader
         title="Detections"
-        // A truncated list is not the total: the summary tiles carry the real counts.
-        count={detections.data && !detections.data.truncated ? rows.length : undefined}
-        description="Review flagged activity, inspect the evidence, and keep account groups under watch while you investigate. Detector suggestions and recorded judgments do not change account access."
+        description="Decide which flagged accounts are abuse. A verdict does not change an account; suspending does."
+        actionsBesideTitle
+        actions={
+          <Button
+            size="sm"
+            variant="plain"
+            color="neutral"
+            aria-label="How this page works"
+            startDecorator={<HelpOutlineIcon />}
+            onClick={() => setGuideOpen(true)}
+            data-testid="shadow-detection-guide-btn"
+            sx={{ '--Button-gap': { xs: '0px', sm: '0.375rem' }, minWidth: { xs: '2.75rem', sm: 0 } }}
+          >
+            <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+              How this page works
+            </Box>
+          </Button>
+        }
       />
-      <DetectionsIntro />
-      {summary.length > 0 && (
-        <Stack gap={2} data-testid="shadow-detection-summary">
-          {summary.map(row => (
-            <SummaryStrip key={`${row.detector}-${row.policyVersion}`} row={row} />
-          ))}
-          <Typography level="body-xs" sx={muted} data-testid="shadow-detection-precision-note">
-            Precision is confirmed abuse over conclusive verdicts; insufficient evidence is left out. Automation
-            verdicts are counted apart from admin verdicts. Automation grades a stale signup burst or fast-key farming
-            detection as insufficient evidence unless the named account was suspended, reinstated or flagged by another
-            detector, or the latest AI advisory says abuse, or says legitimate automation when that account has spent
-            credits. A fast-key farming detection also stays ungraded while a link to other accounts, its spend or
-            sustained API-only use still backs it. Recall is estimated from the evaluation sets below, which label a
-            sample of the accounts the detectors did not flag.
-          </Typography>
-        </Stack>
-      )}
-      <VerdictEvalPanel />
-      {detections.data?.truncated && (
-        <Alert color="warning" data-testid="shadow-detection-truncated">
-          Showing the {SHADOW_DETECTION_LIST_LIMIT.toLocaleString()} most recent detections. Narrow the filters to see
-          older ones.
-        </Alert>
-      )}
       {notice && (
         <Alert
           color="warning"
@@ -2017,124 +2257,221 @@ export const ShadowDetectionsTab: React.FC = () => {
           {notice}
         </Alert>
       )}
-      <ConfirmedStillActiveAlert onReview={setBulkSuspend} />
-      <FilterBar
-        search={false}
-        state={{
-          ...view,
-          filters: { detector: detector ?? '', verdict: verdict === ALL_VERDICTS_FILTER ? '' : verdict },
-        }}
-        onChange={patch => {
-          if (!patch.filters) return;
-          // Clearing the verdict chip means every verdict; an absent value would mean the Unreviewed default.
-          updateView({
-            filters: { detector: patch.filters.detector ?? '', verdict: patch.filters.verdict || ALL_VERDICTS_FILTER },
-            view: '',
-          });
-          setSelection(EMPTY_SELECTION);
-        }}
-        filters={[
-          {
-            id: 'detector',
-            label: 'Detector',
-            options: SHADOW_DETECTORS.map(value => ({ value, label: DETECTOR_LABELS[value] })),
-          },
-          {
-            id: 'verdict',
-            label: 'Verdict',
-            options: (['unreviewed', ...SHADOW_DETECTION_VERDICTS, 'automated', ALL_VERDICTS_FILTER] as const).map(
-              value => ({
-                value,
-                label: VERDICT_FILTER_LABELS[value],
-              })
-            ),
-          },
+      <ViewTabs
+        aria-label="Detections views"
+        data-testid="shadow-detection-views"
+        views={[
+          { id: 'review', label: 'Review', count: waitingCount },
+          ...(canWatch ? [{ id: 'watching', label: 'Watching' }] : []),
+          { id: 'accuracy', label: 'Detector accuracy' },
         ]}
+        activeId={activeView}
+        onSelect={id => updateView({ view: id === 'review' ? '' : id })}
       />
-      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-        <Typography level="body-xs" aria-hidden sx={muted}>
-          Group by
-        </Typography>
-        <SegmentedControl
-          options={DETECTION_GROUPINGS}
-          value={grouping}
-          onChange={setGrouping}
-          aria-label="Group by"
-          data-testid="shadow-detection-group-by"
-        />
-      </Stack>
-      <DataTable
-        rows={rows}
-        columns={columns}
-        label="Shadow detections"
-        getRowId={row => row.id}
-        selection={selection}
-        onSelectionChange={setSelection}
-        groups={tableGroups}
-        pageResetKey={JSON.stringify([detector, verdict, grouping])}
-        sort={sort}
-        onSortChange={setSort}
-        testId="shadow-detection-table"
-        rowTestId={row => `shadow-detection-row-${row.id}`}
-        loading={detections.isPending}
-        error={detections.error ? "Couldn't load detections." : undefined}
-        onRetry={() => void detections.refetch()}
-        onRowActivate={row => setGrading({ row })}
-        rowActions={rowActions}
-        // Two icon buttons: Review evidence, and Watch on campaign rows.
-        actionsWidth="5.75rem"
-        rowShortcuts={decisions}
-        // Fixed-width columns (incl. the 2.75rem selection and 5.75rem row-action columns) total 68rem,
-        // leaving Summary a 12rem floor; keep in sync with the column widths above and in DataTable.
-        // Narrower screens scroll sideways.
-        minWidth="80rem"
-        empty={
-          <EmptyState
-            title={emptyTitle}
-            description={
-              verdict === 'unreviewed'
-                ? 'Every recorded detection has a verdict. New ones appear here as detectors fire.'
-                : undefined
+      {activeView === 'review' && (
+        <>
+          <DetectionsFirstVisitSteps onOpenGuide={() => setGuideOpen(true)} />
+          <ConfirmedStillActiveAlert onReview={setBulkSuspend} />
+          {detections.data?.truncated && (
+            <Alert color="warning" data-testid="shadow-detection-truncated">
+              Showing the {SHADOW_DETECTION_LIST_LIMIT.toLocaleString()} most recent detections. Narrow the filters to
+              see older ones.
+            </Alert>
+          )}
+          <Stack direction="row" gap={1} alignItems="center" justifyContent="space-between" flexWrap="wrap">
+            <FilterBar
+              search={false}
+              state={{
+                ...view,
+                filters: { detector: detector ?? '', verdict: verdict === ALL_VERDICTS_FILTER ? '' : verdict },
+              }}
+              onChange={patch => {
+                if (!patch.filters) return;
+                // Clearing the verdict chip means every verdict; an absent value would mean the Unreviewed default.
+                updateView({
+                  filters: {
+                    detector: patch.filters.detector ?? '',
+                    verdict: patch.filters.verdict || ALL_VERDICTS_FILTER,
+                  },
+                  view: '',
+                });
+                setSelection(EMPTY_SELECTION);
+              }}
+              filters={[
+                DETECTOR_FILTER,
+                {
+                  id: 'verdict',
+                  label: 'Verdict',
+                  options: (
+                    ['unreviewed', ...SHADOW_DETECTION_VERDICTS, 'automated', ALL_VERDICTS_FILTER] as const
+                  ).map(value => ({
+                    value,
+                    label: VERDICT_FILTER_LABELS[value],
+                  })),
+                },
+              ]}
+            />
+            <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+              <SortMenu value={sort} onChange={setSort} />
+              <Stack direction="row" gap={1} alignItems="center">
+                <Typography level="body-xs" aria-hidden sx={muted}>
+                  Group by
+                </Typography>
+                <SegmentedControl
+                  options={DETECTION_GROUPINGS}
+                  value={grouping}
+                  onChange={setGrouping}
+                  aria-label="Group by"
+                  data-testid="shadow-detection-group-by"
+                />
+              </Stack>
+            </Stack>
+          </Stack>
+          {waitingLine && (
+            <Typography level="body-sm" sx={muted} data-testid="shadow-detection-waiting-line">
+              {waitingLine}
+            </Typography>
+          )}
+          <DataTable
+            rows={rows}
+            columns={columns}
+            label="Shadow detections"
+            getRowId={row => row.id}
+            selection={selection}
+            onSelectionChange={setSelection}
+            groups={tableGroups}
+            pageResetKey={JSON.stringify([detector, verdict, grouping, sort])}
+            testId="shadow-detection-table"
+            rowTestId={row => `shadow-detection-row-${row.id}`}
+            loading={detections.isPending}
+            error={detections.error ? "Couldn't load detections." : undefined}
+            onRetry={() => void detections.refetch()}
+            onRowActivate={row => setGrading({ row })}
+            rowActions={rowActions}
+            alwaysShowRowActions
+            rowDetails={row =>
+              openRows.has(row.id) ? <DetectionRowDetails row={row} context={context} now={now} /> : undefined
             }
-            action={
-              <Button
-                variant="outlined"
-                data-testid="shadow-detection-reset-btn"
-                onClick={() => {
-                  if (filtered) updateView({ filters: {}, view: '' });
-                  else void detections.refetch();
-                }}
-              >
-                {filtered ? 'Clear filters' : 'Refresh'}
-              </Button>
+            // Watch on campaign rows, then "View review" at its widest.
+            actionsWidth="9.75rem"
+            rowShortcuts={decisions}
+            // Fixed-width columns (incl. the 2.75rem selection and 9.75rem row-action columns) total 50rem,
+            // leaving "Why it was flagged" a 17.75rem floor; keep in sync with the column widths above and in
+            // DataTable. Narrower screens scroll sideways; phones stack the rows (`phoneLayout`).
+            minWidth="67.75rem"
+            phoneLayout={PHONE_LAYOUT}
+            empty={
+              filtered ? (
+                <EmptyState
+                  title={emptyTitle}
+                  action={
+                    <Button
+                      variant="outlined"
+                      data-testid="shadow-detection-reset-btn"
+                      onClick={() => updateView({ filters: {}, view: '' })}
+                    >
+                      Clear filters
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  title={queueDone.title}
+                  description={queueDone.description}
+                  action={
+                    <Stack direction="row" gap={1} flexWrap="wrap" justifyContent="center">
+                      <Button
+                        variant="outlined"
+                        data-testid="shadow-detection-past-verdicts-btn"
+                        onClick={() => updateView({ filters: { verdict: ALL_VERDICTS_FILTER } })}
+                      >
+                        See past verdicts
+                      </Button>
+                      <Button
+                        variant="plain"
+                        color="neutral"
+                        loading={detections.isFetching || stillActiveRead.isFetching}
+                        data-testid="shadow-detection-refresh-btn"
+                        onClick={() => {
+                          void detections.refetch();
+                          void stillActiveRead.refetch();
+                        }}
+                      >
+                        Refresh
+                      </Button>
+                    </Stack>
+                  }
+                />
+              )
             }
           />
-        }
-      />
-      <CampaignWatchesPanel />
-      <BulkActionBar
-        selection={listedSelection}
-        totalMatching={rows.length}
-        selectAllLabel={detections.data?.truncated ? `Select all ${rows.length.toLocaleString()} loaded` : undefined}
-        onSelectAllMatching={() => setSelection({ mode: 'allMatching' })}
-        onClear={() => setSelection(EMPTY_SELECTION)}
-      >
-        <AdminPermissionAction requirement="users:moderate">
-          {disabled => (
-            <Button
-              size="sm"
-              disabled={disabled || selectedRows.length === 0}
-              onClick={() => {
-                if (selectedRows.length > 0) setBulkGrading([...selectedRows]);
-              }}
-              data-testid="shadow-detection-bulk-grade-btn"
-            >
-              Record verdict
-            </Button>
-          )}
-        </AdminPermissionAction>
-        <DetectionBulkSuspendButton plan={suspendPlan} onOpen={() => setBulkSuspend(suspendPlan)} />
-      </BulkActionBar>
+          <BulkActionBar
+            selection={listedSelection}
+            totalMatching={rows.length}
+            selectAllLabel={
+              detections.data?.truncated ? `Select all ${rows.length.toLocaleString()} loaded` : undefined
+            }
+            onSelectAllMatching={() => setSelection({ mode: 'allMatching' })}
+            onClear={() => setSelection(EMPTY_SELECTION)}
+          >
+            <AdminPermissionAction requirement="users:moderate">
+              {disabled => (
+                <Button
+                  size="sm"
+                  disabled={disabled || selectedRows.length === 0}
+                  onClick={() => {
+                    if (selectedRows.length > 0) setBulkGrading([...selectedRows]);
+                  }}
+                  data-testid="shadow-detection-bulk-grade-btn"
+                >
+                  Record verdict
+                </Button>
+              )}
+            </AdminPermissionAction>
+            <DetectionBulkSuspendButton plan={suspendPlan} onOpen={() => setBulkSuspend(suspendPlan)} />
+          </BulkActionBar>
+        </>
+      )}
+      {activeView === 'watching' && <CampaignWatchesPanel />}
+      {activeView === 'accuracy' && (
+        <>
+          <FilterBar
+            search={false}
+            state={{ ...view, filters: { detector: detector ?? '' } }}
+            // Only the detector is shown here, so the Review view's verdict filter is left alone.
+            onChange={patch => {
+              if (patch.filters)
+                updateView({ filters: { ...view.filters, detector: patch.filters.detector ?? '' }, view: 'accuracy' });
+            }}
+            filters={[DETECTOR_FILTER]}
+          />
+          <DetectorAccuracyTable
+            summary={summary}
+            loading={!serverSummary && detections.isPending}
+            error={detections.isError && summary.length === 0 ? "Couldn't load detector accuracy." : undefined}
+            onRetry={() => void detections.refetch()}
+            empty={
+              <EmptyState
+                title={detector ? 'No detections recorded for this detector' : 'No detections recorded yet'}
+                action={
+                  <Button
+                    variant="outlined"
+                    data-testid="shadow-detection-accuracy-reset-btn"
+                    onClick={() => {
+                      if (detector) updateView({ filters: { ...view.filters, detector: '' }, view: 'accuracy' });
+                      else void detections.refetch();
+                    }}
+                  >
+                    {detector ? 'Clear filters' : 'Refresh'}
+                  </Button>
+                }
+              />
+            }
+          />
+          <VerdictEvalPanel />
+        </>
+      )}
+      {guideOpen && <DetectionsGuideDialog onClose={() => setGuideOpen(false)} />}
       {grading && (
         <VerdictDialog
           row={grading.row}

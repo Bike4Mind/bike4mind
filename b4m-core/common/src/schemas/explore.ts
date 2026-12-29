@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { utcDayKey, type DailyViewBucket } from './publishedArtifact';
+import { ExploreAudienceSchema, utcDayKey, type DailyViewBucket } from './publishedArtifact';
 
 /**
  * Explore: the in-app gallery of published pages their owners chose to list (`listedInExplore`), and the
@@ -176,10 +176,81 @@ export const ExploreResponseSchema = z.object({
   rail: ExploreRailSchema.optional(),
   /** First page only: the caller's own listed pages that signed-out visitors cannot see. 0 while Explore is not open to them. */
   membersOnlyCount: z.number().int().nonnegative().optional(),
+  /** First page only: the caller's own public pages they could add to Explore. */
+  addableCount: z.number().int().nonnegative().optional(),
   /** Team tab only: the organization these pages belong to. Absent when the caller has no team. */
   teamId: z.string().optional(),
 });
 export type ExploreResponse = z.infer<typeof ExploreResponseSchema>;
+
+/** Most pages `GET /api/explore/my-pages` lists, and most `POST` adds in one request. */
+export const EXPLORE_ADD_PAGES_MAX = 500;
+/** The 409 `code` for an add whose stated audience is no longer the one Explore shows pages to. */
+export const EXPLORE_AUDIENCE_CHANGED = 'explore_audience_changed';
+
+/** One of the caller's own public pages that is not in Explore yet. */
+export const ExploreAddablePageSchema = ExploreItemSchema.pick({
+  publicId: true,
+  url: true,
+  title: true,
+  publishedAt: true,
+  viewCount: true,
+  thumbnailUrl: true,
+});
+export type ExploreAddablePage = z.infer<typeof ExploreAddablePageSchema>;
+
+export const ExploreAddablePagesResponseSchema = z.object({
+  /** Newest first. */
+  pages: z.array(ExploreAddablePageSchema),
+  /** Who would see an added page. Sent back with the add, which is refused if it has changed since. */
+  audience: ExploreAudienceSchema,
+});
+export type ExploreAddablePagesResponse = z.infer<typeof ExploreAddablePagesResponseSchema>;
+
+export const ExploreAddPagesRequestSchema = z.strictObject({
+  publicIds: z.array(z.string().min(1).max(64)).min(1).max(EXPLORE_ADD_PAGES_MAX),
+  audience: ExploreAudienceSchema,
+});
+export type ExploreAddPagesRequest = z.infer<typeof ExploreAddPagesRequestSchema>;
+
+/** Most suggestions `GET /api/explore/suggestions` answers with. */
+export const EXPLORE_SUGGESTIONS_MAX = 3;
+export const EXPLORE_SUGGESTION_TYPES = ['html', 'react'] as const;
+
+/** One of the caller's own private artifacts they may want to publish. Never sent to anyone else. */
+export const ExploreSuggestionSchema = z.object({
+  artifactId: z.string(),
+  type: z.enum(EXPLORE_SUGGESTION_TYPES),
+  title: z.string(),
+  /** How many times a saved version changed the content. Not the version number, which also counts repeats. */
+  editCount: z.number().int().nonnegative(),
+});
+export type ExploreSuggestion = z.infer<typeof ExploreSuggestionSchema>;
+
+export const ExploreSuggestionsResponseSchema = z.object({
+  suggestions: z.array(ExploreSuggestionSchema).max(EXPLORE_SUGGESTIONS_MAX),
+});
+export type ExploreSuggestionsResponse = z.infer<typeof ExploreSuggestionsResponseSchema>;
+
+/** `GET /api/explore/suggestions/[artifactId]`: exactly what the owner looks over, and would publish. */
+export const ExploreSuggestionReviewSchema = ExploreSuggestionSchema.pick({
+  artifactId: true,
+  type: true,
+  title: true,
+}).extend({
+  version: z.number().int().positive(),
+  content: z.string(),
+  /** React only: the packages the sandbox loads for the preview. */
+  dependencies: z.array(z.string()),
+  /** React only: the other files of its chat the app imports, by identifier. They are published with it. */
+  files: z.record(z.string(), z.string()).optional(),
+  /** Who would find the page in Explore. */
+  audience: ExploreAudienceSchema,
+});
+export type ExploreSuggestionReview = z.infer<typeof ExploreSuggestionReviewSchema>;
+
+export const ExploreSuggestionActionSchema = z.strictObject({ action: z.enum(['dismiss', 'undo', 'published']) });
+export type ExploreSuggestionAction = z.infer<typeof ExploreSuggestionActionSchema>['action'];
 
 /**
  * `GET /api/explore/public`: Explore as everyone sees it. The same for every caller, so nothing about the

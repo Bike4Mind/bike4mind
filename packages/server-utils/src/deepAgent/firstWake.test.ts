@@ -33,10 +33,32 @@ vi.mock('./wakeMetering', async importOriginal => ({
 }));
 
 import { runMissionFirstWake } from './firstWake';
+import { createDeepAgentToolMaterializer } from './toolMaterializer';
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.resolveBackend.mockResolvedValue(null);
+});
+
+describe('runMissionFirstWake feature use', () => {
+  it('hands the wake tools the feature callback and who started the wake', async () => {
+    mocks.owner = { id: 'owner-1' };
+    mocks.resolveBackend.mockResolvedValue({ llm: {}, modelId: 'wake-model' });
+    const onFeatureUsed = vi.fn();
+    const startedBy = { userId: 'owner-1', client: 'desktop' } as const;
+
+    // The stub store holds no handoff, so the cycle itself stops after the tools are wired.
+    await runMissionFirstWake('mission-1', {
+      logger: new Logger(),
+      enableTools: true,
+      onFeatureUsed,
+      startedBy,
+    }).catch(() => undefined);
+
+    expect(createDeepAgentToolMaterializer).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ onFeatureUsed, startedBy })
+    );
+  });
 });
 
 describe('runMissionFirstWake account standing', () => {

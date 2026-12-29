@@ -10,7 +10,8 @@ import {
   researchTaskRepository,
   taskScheduleRepository,
 } from '@bike4mind/database';
-import { researchTaskJobs } from '@bike4mind/server-utils/utils/researchTasks';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
+import { researchTaskJobsStartedFrom } from '@bike4mind/server-utils/utils/researchTasks';
 import { assertOwnerCanAfford } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
 import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { ResearchTaskType, ResearchTaskExecutionType } from '@bike4mind/common';
@@ -93,7 +94,7 @@ const handler = baseApi({
             taskSchedules: taskScheduleRepository,
           },
           jobs: {
-            researchTasks: researchTaskJobs,
+            researchTasks: researchTaskJobsStartedFrom(requestOrigin(req)),
           },
         }
       );

@@ -4,6 +4,7 @@ import {
   CALLABLE_FUNCTION_RESULT_OUTCOMES,
   CALLABLE_FUNCTION_RESULT_STATES,
   CALLABLE_FUNCTION_RESULT_TTL_SECONDS,
+  CLIENT_SURFACES,
   type ICallableFunctionResult,
   type ICallableFunctionResultDocument,
   type IMongoDocument,
@@ -23,6 +24,8 @@ const CallableFunctionResultSchema = new Schema<ICallableFunctionResultDocument>
     organizationId: { type: String },
     state: { type: String, enum: CALLABLE_FUNCTION_RESULT_STATES, required: true },
     input: { type: Schema.Types.Mixed },
+    client: { type: String, enum: CLIENT_SURFACES },
+    impersonated: { type: Boolean },
     outcome: { type: String, enum: CALLABLE_FUNCTION_RESULT_OUTCOMES },
     reason: { type: String, match: CODE },
     errorClass: { type: String, match: CLASS_NAME },
@@ -55,7 +58,7 @@ class CallableFunctionResultRepository extends BaseRepository<ICallableFunctionR
   async createQueued(
     row: Pick<
       ICallableFunctionResult,
-      'callId' | 'callerUserId' | 'functionId' | 'apiKeyId' | 'organizationId' | 'input'
+      'callId' | 'callerUserId' | 'functionId' | 'apiKeyId' | 'organizationId' | 'input' | 'client' | 'impersonated'
     >
   ): Promise<ICallableFunctionResultDocument> {
     return this.create({ ...row, state: 'queued' });

@@ -1,12 +1,13 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { ApiKeyType, IApiKeyDocument } from '@bike4mind/common';
 
 let apiKeys: Partial<IApiKeyDocument>[] = [];
 const setActiveCalls: string[] = [];
+let voices: { id: string; voiceId: string; isActive: boolean }[] = [];
 
 vi.mock('@client/app/hooks/data/apiKeys', () => ({
   useGetAllApiKeys: () => ({ data: apiKeys, isFetching: false }),
@@ -18,7 +19,7 @@ vi.mock('@client/app/hooks/data/apiKeys', () => ({
 }));
 
 vi.mock('@client/app/hooks/data/voice', () => ({
-  useGetAllVoice: () => ({ data: [], isLoading: false }),
+  useGetAllVoice: () => ({ data: voices, isLoading: false }),
   useSetVoice: () => ({ mutate: vi.fn() }),
   useDeleteVoice: () => ({ mutate: vi.fn() }),
 }));
@@ -35,9 +36,9 @@ import ApiKeysSection from './ApiKeysSection';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 
-const renderSection = () =>
+const renderSection = (mode: 'light' | 'dark' = 'light') =>
   render(
-    <CssVarsProvider theme={appTheme}>
+    <CssVarsProvider theme={appTheme} defaultMode={mode} modeStorageKey={`api-keys-section-test-${mode}`}>
       <ApiKeysSection />
     </CssVarsProvider>
   );
@@ -61,6 +62,7 @@ describe('ApiKeysSection', () => {
   beforeEach(() => {
     apiKeys = [];
     setActiveCalls.length = 0;
+    voices = [];
   });
 
   it.each(BYOK_TYPES)('exposes an add-key affordance for %s', type => {
@@ -102,5 +104,25 @@ describe('ApiKeysSection', () => {
 
     const openai = screen.getByTestId(`api-keys-provider-${ApiKeyType.openai}`);
     expect(openai.textContent).not.toContain('my anthropic key');
+  });
+});
+
+describe.each([
+  ['light', 'rgb(22, 114, 48)'],
+  ['dark', 'rgb(31, 184, 75)'],
+] as const)('ApiKeysSection status text in %s mode', (mode, color) => {
+  it('colours "Active" on the active provider key', () => {
+    apiKeys = [{ id: 'k1', type: ApiKeyType.openai, apiKey: 'placeholder', isActive: true }];
+    renderSection(mode);
+
+    expect(getComputedStyle(screen.getByTestId('api-keys-active-label')).color).toBe(color);
+  });
+
+  it('colours "Current Voice" on the active voice', () => {
+    voices = [{ id: 'v1', voiceId: 'voice-one', isActive: true }];
+    renderSection(mode);
+    fireEvent.click(screen.getByRole('tab', { name: 'Speech' }));
+
+    expect(getComputedStyle(screen.getByTestId('api-keys-current-voice-label')).color).toBe(color);
   });
 });

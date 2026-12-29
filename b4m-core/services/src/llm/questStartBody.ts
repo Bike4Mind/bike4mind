@@ -22,6 +22,7 @@ import {
   AudioGenerationToolCallSchema,
   PROMPT_TEXT_MAX,
   AuthOriginSchema,
+  CLIENT_SURFACES,
   CreditHolderType,
   type AuthOrigin,
   DEEP_RESEARCH_MAX_DEPTH,
@@ -91,6 +92,13 @@ export const QuestStartBodySchema = z
      * non-browser turn. Any string: the route has checked its shape, and analytics must not fail a turn.
      */
     visitId: z.string().optional(),
+    /**
+     * The client the turn was sent from (resolveClientSurface), for usage analytics only. Server-set like
+     * `visitId`; absent when the door does not know it.
+     */
+    client: z.enum(CLIENT_SURFACES).optional(),
+    /** An impersonated session sent the turn, so it is not the user's own use. Server-set like `client`. */
+    impersonated: z.boolean().optional(),
     /**
      * Server-set like `apiKeyId` (see requestPublicLakeScope): `all` turns off the follow filter on
      * unscoped lake reach for this turn. Absent keeps the follow filter (the web app's behaviour).

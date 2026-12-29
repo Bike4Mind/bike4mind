@@ -403,7 +403,8 @@ describe('a session whose host is not connected', () => {
 
     await open(REMOTE.title);
 
-    expect(find('chat-open-error')?.textContent).toBe('Could not open this conversation. session/get failed');
+    expect(find('chat-open-error')?.textContent).toContain('Could not open this conversation. session/get failed');
+    expect(find('chat-open-error')?.querySelector('[data-testid="report-this-btn"]')).not.toBeNull();
     expect(banners()).toHaveLength(0);
     expect(find('chat-thread-host-offline')).toBeNull();
     expect(composer().placeholder).toBe('This conversation could not be opened');

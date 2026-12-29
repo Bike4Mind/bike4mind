@@ -176,6 +176,7 @@ describe('shadowDetectionRepository summary of a detector measured with no actio
         detector: 'fastKeyFarming',
         policyVersion: 1,
         recorded: 3,
+        unreviewed: 1,
         noAction: 0,
         confirmedAbuse: 2,
         legitimateHuman: 0,

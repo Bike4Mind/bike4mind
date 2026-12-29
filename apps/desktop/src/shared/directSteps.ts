@@ -29,15 +29,15 @@ import {
 
 export type DirectStepKey = DirectorOptionalStep | 'storyboard' | 'images' | 'timeline';
 
-export const DIRECT_STEPS: readonly { key: DirectStepKey; label: string; detail: string }[] = [
-  { key: 'storyboard', label: 'Storyboard', detail: 'Shots with image prompts, lengths and lines' },
-  { key: 'images', label: 'Images', detail: 'A key frame for every shot' },
-  { key: 'clips', label: 'Animated clips', detail: 'Each key frame animated into a video clip' },
-  { key: 'voiceover', label: 'Voiceover', detail: "Each shot's line spoken over it" },
-  { key: 'music', label: 'Music', detail: 'An instrumental bed for the whole cut' },
-  { key: 'soundEffects', label: 'Sound effects', detail: 'A short effect at the start of a shot' },
-  { key: 'captions', label: 'Captions', detail: 'The lines as on-screen captions' },
-  { key: 'timeline', label: 'Timeline', detail: 'Everything placed on the timeline, ready to preview' },
+export const DIRECT_STEPS: readonly { key: DirectStepKey; label: string }[] = [
+  { key: 'storyboard', label: 'Storyboard' },
+  { key: 'images', label: 'Images' },
+  { key: 'clips', label: 'Animated clips' },
+  { key: 'voiceover', label: 'Voiceover' },
+  { key: 'music', label: 'Music' },
+  { key: 'soundEffects', label: 'Sound effects' },
+  { key: 'captions', label: 'Captions' },
+  { key: 'timeline', label: 'Timeline' },
 ];
 
 export const isOptionalDirectStep = (key: DirectStepKey): key is DirectorOptionalStep =>
@@ -52,6 +52,18 @@ export type DirectLocalStep = (typeof DIRECT_LOCAL_STEPS)[number];
 export type DirectStepMode = 'local' | 'cloud';
 /** Per step; an unset step runs in the cloud, as before local generation existed. */
 export type DirectStepModes = Partial<Record<DirectLocalStep, DirectStepMode>>;
+
+/** The single Local tools choice opts every media step out of cloud generation. */
+export const LOCAL_TOOLS_MODES: Readonly<DirectStepModes> = {
+  images: 'local',
+  clips: 'local',
+  voiceover: 'local',
+  music: 'local',
+  soundEffects: 'local',
+};
+
+export const usesLocalTools = (modes: DirectStepModes): boolean =>
+  DIRECT_LOCAL_STEPS.every(step => modes[step] === 'local');
 export interface DirectLocalAvailability {
   available: boolean;
   /** User-facing, when unavailable. */
@@ -82,6 +94,18 @@ export const usableDirectModes = (modes: DirectStepModes | undefined, local: Dir
     )
   );
 
+/** Every step this computer can run, set to local. */
+export const allLocalDirectModes = (local: DirectLocalSteps): DirectStepModes =>
+  Object.fromEntries(DIRECT_LOCAL_STEPS.filter(step => local[step]?.available).map(step => [step, 'local']));
+
+/** The choices with each optional step that cannot run here turned off, so local tools never pay for one. */
+export const localToolSteps = (steps: DirectorSteps, local: DirectLocalSteps): DirectorSteps => ({
+  ...steps,
+  ...Object.fromEntries(
+    DIRECT_LOCAL_STEPS.filter(step => isOptionalDirectStep(step) && !local[step]?.available).map(step => [step, false])
+  ),
+});
+
 /** The chat model a new directed session runs the director (storyboard and orchestration) on, read in main. */
 export interface DirectorPricing {
   model: string;
@@ -90,6 +114,8 @@ export interface DirectorPricing {
   holdCredits: number | null;
   /** Rough credits to study a linked project and write one shot's local scene; null or absent when unpriced. */
   sceneCredits?: number | null;
+  /** Rough credits each aspect ratio after the first adds to one shot's scene. */
+  sceneRatioCredits?: number | null;
 }
 
 /** What the account can make, read in main; a null list could not be read and counts as usable. */

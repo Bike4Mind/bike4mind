@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
-import AgentExecutionModel, { agentExecutionRepository } from './AgentExecutionModel';
+import AgentExecutionModel, { agentExecutionRepository, type IAgentExecution } from './AgentExecutionModel';
 import { setupMongoTest } from '../../__test__/utils';
 
 describe('agent execution profile provenance', () => {
@@ -9,7 +9,7 @@ describe('agent execution profile provenance', () => {
     vi.restoreAllMocks();
   });
 
-  async function createExecution() {
+  async function createExecution(over: Partial<IAgentExecution> = {}) {
     return agentExecutionRepository.create({
       userId: new mongoose.Types.ObjectId().toString(),
       sessionId: new mongoose.Types.ObjectId().toString(),
@@ -23,8 +23,18 @@ describe('agent execution profile provenance', () => {
       totalCreditsUsed: 0,
       lambdaInvocationCount: 1,
       childExecutionIds: [],
+      ...over,
     });
   }
+
+  it('round-trips the client and impersonation mark, and leaves both absent when unknown', async () => {
+    const known = await createExecution({ client: 'desktop', impersonated: true });
+    expect(await agentExecutionRepository.findById(known.id)).toMatchObject({ client: 'desktop', impersonated: true });
+
+    const unknown = await agentExecutionRepository.findById((await createExecution()).id);
+    expect(unknown?.client).toBeUndefined();
+    expect(unknown?.impersonated).toBeUndefined();
+  });
 
   it('leaves legacy provenance unknown rather than defaulting to unpinned', async () => {
     const execution = await createExecution();

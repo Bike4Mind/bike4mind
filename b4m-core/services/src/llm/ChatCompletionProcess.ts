@@ -26,6 +26,8 @@ import {
   getTextModelCost,
   getTurnsCost,
   turnPricingInstants,
+  CREDITS_PER_USD_COST,
+  type TurnUsage,
   PAID_PLAN_ENTITLEMENT_KEY,
   buildUsagePriceStamp,
   DEFAULT_PROMPT_CACHE_TTL,
@@ -189,9 +191,11 @@ import {
   type ICompletionOptionTools,
   convertOpenAIToolHistoryToCanonical,
   openAIEffortIncompatibleWithTools,
+  ThinkingMeter,
 } from '@bike4mind/llm-adapters';
 import { Logger } from '@bike4mind/observability';
-import { refusedUsageOf, timedOutAttemptUsageFields } from './timedOutAttemptUsage';
+import { AttemptCosts, type FailedAttempt } from './attemptCosts';
+import { refusedUsageOf, timedOutAttemptUsageFields, timedOutUsageOf } from './timedOutAttemptUsage';
 import { ToolCacheManager } from './tools/ToolCacheManager';
 import { ToolValidator } from './tools/ToolValidator';
 import { ToolBuilder } from './tools/ToolBuilder';
@@ -264,6 +268,7 @@ import {
   buildEarlyStopStamp,
   buildIncompleteAnswerNotice,
   chargedEmptyTurnNotice,
+  chargedErroredTurnNotice,
   usageEventStatusForFinish,
 } from './earlyStopStamp';
 import { logLlmUsageSettled } from './llmUsageSettledLog';
@@ -357,7 +362,7 @@ import {
 import { resolveFollowedLakeIds } from '../dataLakeService/resolveFollowedLakeIds';
 import { renderCallerPromptMessages } from './renderCallerPromptBlock';
 import { buildInsufficientCreditsMessage } from './insufficientCreditsMessage';
-import { claimEmptyTurnWaiver } from './emptyTurnWaiver';
+import { claimEmptyTurnWaiver, unchargedTurnAllowances, type UnchargedTurnAllowances } from './emptyTurnWaiver';
 import { openAdminAssistantBudget, resolveChatPayer, type ChatHoldRelease, type ChatPayer } from './chatPayer';
 import { ResearchModeService, researchConfigMaxTokens, type ResearchModeResult } from './ResearchModeService';
 import { assertInterventionSpendAllowed } from '../creditService';
@@ -1147,6 +1152,84 @@ export interface ReservationUsage {
   cacheWrite1hInputTokens?: number;
   /** When the usage ran, for a model with off-peak pricing; absent, it bills the list rate. */
   pricedAt?: readonly Date[];
+  /** Its cost already has a usage event, so this one records the charge alone. */
+  costRecorded?: boolean;
+  /** The part of outputTokens that is estimated thinking of a cut-off call (ThinkingMeter). */
+  estimatedThinkingTokens?: number;
+}
+
+type ReservationBasis = {
+  modelInfo: ModelInfo;
+  inputTokens: number;
+  cheapLaneModels?: readonly string[];
+  // The running attempt's provider-reported counts, when the adapter reported any before the abort.
+  reported?: ReportedUsage;
+  cacheTtl?: PromptCacheTtl;
+};
+
+type ReportedUsage = Partial<
+  Pick<
+    CompletionInfo,
+    'inputTokens' | 'outputTokens' | 'cacheReadInputTokens' | 'cacheCreationInputTokens' | 'cacheWrite1hInputTokens'
+  >
+> & { turnUsage?: readonly TurnUsage[] };
+
+/** An attempt that never settled: the reported input when it exceeds the estimate the hold was priced on, else that estimate. */
+function usageAgainstHold(
+  basis: ReservationBasis,
+  reported: ReportedUsage,
+  measuredOutputTokens: number,
+  estimatedThinkingTokens: number
+): ReservationUsage {
+  const outputTokens = measuredOutputTokens + estimatedThinkingTokens;
+  const estimate = estimatedThinkingTokens > 0 ? { estimatedThinkingTokens } : {};
+  const cacheReadInputTokens = reported.cacheReadInputTokens ?? 0;
+  const cacheCreationInputTokens = reported.cacheCreationInputTokens ?? 0;
+  const reportedInput = (reported.inputTokens ?? 0) + cacheReadInputTokens + cacheCreationInputTokens;
+  // Each reported turn ran at its own instants and output streamed past them ran until now; one
+  // untimed turn leaves the whole usage at the list rate.
+  const turnInstants = reported.turnUsage?.map(turn => turnPricingInstants(turn)) ?? [];
+  const pricedAt =
+    turnInstants.length > 0 && turnInstants.every(instants => instants.length > 0)
+      ? [...turnInstants.flat(), ...(outputTokens > (reported.outputTokens ?? 0) ? [new Date()] : [])]
+      : undefined;
+  return reportedInput > basis.inputTokens
+    ? {
+        modelInfo: basis.modelInfo,
+        inputTokens: reported.inputTokens ?? 0,
+        outputTokens,
+        cacheReadInputTokens,
+        cacheCreationInputTokens,
+        cacheWrite1hInputTokens: reported.turnUsage?.length
+          ? sumOneHourCacheWrites(reported.turnUsage)
+          : oneHourWritesOf(
+              cacheCreationInputTokens,
+              reported.cacheWrite1hInputTokens,
+              basis.cacheTtl ?? DEFAULT_PROMPT_CACHE_TTL
+            ),
+        ...(pricedAt ? { pricedAt } : {}),
+        ...estimate,
+      }
+    : {
+        modelInfo: basis.modelInfo,
+        inputTokens: basis.inputTokens,
+        outputTokens,
+        ...(pricedAt ? { pricedAt } : {}),
+        ...estimate,
+      };
+}
+
+function usageCostUsd(usage: ReservationUsage, pricedModel: ModelInfo): number {
+  return getTextModelCost(
+    pricedModel,
+    usage.inputTokens,
+    usage.outputTokens,
+    usage.cacheReadInputTokens ?? 0,
+    usage.cacheCreationInputTokens ?? 0,
+    undefined,
+    usage.cacheWrite1hInputTokens ?? 0,
+    usage.pricedAt
+  );
 }
 
 /**
@@ -1438,6 +1521,7 @@ export class ChatCompletionProcess {
   private onStatusUpdate?: IChatCompletionServiceOptions['onStatusUpdate'];
   private injectedClientMessageSender?: IChatCompletionServiceOptions['clientMessageSender'];
   private decide?: IChatCompletionServiceOptions['decide'];
+  public onFeatureUsed?: IChatCompletionServiceOptions['onFeatureUsed'];
   private resolveSlackAssistant?: IChatCompletionServiceOptions['resolveSlackAssistant'];
   private verbose: boolean = false;
   // Per-name queue of each tool call's reserved credits, in call order (see
@@ -1454,6 +1538,14 @@ export class ChatCompletionProcess {
   // Who the reservation was held against; settlement, refund and ledger rows bill the same payer.
   private reservedPayer: ChatPayer | null = null;
   private providerCallStarted = false;
+  // Read with the hold, so a turn is judged by the settings it started under.
+  private unchargedAllowances: UnchargedTurnAllowances = {
+    paid: 0,
+    free: 0,
+    newAccount: 0,
+    sharedEstablished: 0,
+    sharedNewAccounts: 0,
+  };
   private reservedCreditHolder: ICreditHolder | null = null;
   // Caps what the turn may spend at its hold plus the balance plus the overdraft allowance; null
   // while credits are not enforced and on Research mode turns (see chatCreditCap.ts).
@@ -1465,22 +1557,10 @@ export class ChatCompletionProcess {
   private turnProjectId: string | undefined;
   // What the reservation was priced on: a turn that ends on a thrown abort settles the tokens it
   // streamed against it (settleAbortedReservation) instead of refunding the whole hold.
-  private reservationBasis: {
-    modelInfo: ModelInfo;
-    inputTokens: number;
-    cheapLaneModels?: readonly string[];
-    // The running attempt's provider-reported counts, when the adapter reported any before the abort.
-    reported?: Pick<
-      CompletionInfo,
-      | 'inputTokens'
-      | 'outputTokens'
-      | 'cacheReadInputTokens'
-      | 'cacheCreationInputTokens'
-      | 'cacheWrite1hInputTokens'
-      | 'turnUsage'
-    >;
-    cacheTtl?: PromptCacheTtl;
-  } | null = null;
+  private reservationBasis: ReservationBasis | null = null;
+  // The turn's meter for thinking no reported usage covers. Not fed by Research mode, whose
+  // configurations run side by side.
+  private thinkingMeter: ThinkingMeter | null = null;
 
   // Phase 2: Tool state management
   private toolCacheManager: ToolCacheManager;
@@ -1531,6 +1611,7 @@ export class ChatCompletionProcess {
     this.onStatusUpdate = options.onStatusUpdate;
     this.injectedClientMessageSender = options.clientMessageSender;
     this.decide = options.decide;
+    this.onFeatureUsed = options.onFeatureUsed;
     this.resolveSlackAssistant = options.resolveSlackAssistant;
     this.statusManager = null;
     this.userAbility = null;
@@ -2226,6 +2307,8 @@ export class ChatCompletionProcess {
 
   /** Set when the turn failed because a reasoning model spent its whole output budget; the quest is already settled. */
   public terminalError: OutputBudgetExhaustedError | undefined;
+  /** Set when a turn that ended in an error was charged: the line its reply carries, for a route that writes its own error text. */
+  public errorChargeNotice: string | undefined;
   /** Pipeline phase durations from the most recent process() call. Available after process() resolves. */
   public pipelinePhases: Record<string, number> | null = null;
 
@@ -2463,6 +2546,8 @@ export class ChatCompletionProcess {
     quest.turnTiming = turnTiming.snapshot();
 
     const progress = new TurnProgress(processStartTime);
+    const attemptCosts = new AttemptCosts<ReservationUsage>();
+    this.errorChargeNotice = undefined;
     // Set once the turn can send streaming frames.
     let liveProgress: LiveTurnProgressReporter | undefined;
     let autoRetriesDeadStream = false;
@@ -4092,6 +4177,7 @@ export class ChatCompletionProcess {
         onToolPreamble: this.onToolPreamble,
         modelAdmission: this.modelAdmission,
         decide: this.decide,
+        onFeatureUsed: this.onFeatureUsed,
         slackAssistant: turnSlack.backend,
         toLedgerModel: id => (this.isSubstituteId(id) ? this.shadowSubstitution?.requested : undefined),
         ...(checkLaneToolSpend
@@ -5557,6 +5643,7 @@ export class ChatCompletionProcess {
         this.reservedCredits = requiredCredits;
         this.reservedPayer = payer;
         this.reservedCreditHolder = holderAfterReservation;
+        this.unchargedAllowances = unchargedTurnAllowances(defaultAdminSettings);
         this.reservationBasis = {
           modelInfo,
           inputTokens,
@@ -5794,6 +5881,7 @@ export class ChatCompletionProcess {
       const abortController = new AbortController();
       // Make the signal available to subagents via the closure captured by buildTools
       abortSignalHolder.signal = abortController.signal;
+      this.thinkingMeter = new ThinkingMeter({ signal: abortController.signal, promptTokens: inputTokens });
       // Plain abort(), not abort(reason): a custom reason would surface as a non-abort error.
       if (abortSignal?.aborted) abortController.abort();
       else abortSignal?.addEventListener('abort', () => abortController.abort(), { once: true });
@@ -6396,6 +6484,7 @@ export class ChatCompletionProcess {
             const attemptReasoning = chatReasoningOptionsFor(currentModel, options.reasoningEffort, options.thinking);
             urlProvenance.recordMessages(hopRequest.messages);
             this.providerCallStarted = true;
+            attemptCosts.start();
             summary.model = currentModel.id;
             summary.effort =
               attemptReasoning.reasoningEffort ?? (queryComplexity ? `auto:${queryComplexity}` : undefined);
@@ -6427,6 +6516,7 @@ export class ChatCompletionProcess {
                 _internal: {
                   ...options._internal,
                   turnTelemetry,
+                  thinkingMeter: this.thinkingMeter ?? undefined,
                   giveUpOnStreamSignal: giveUpOnAttempt.signal,
                   enableIdleTimeout,
                   enableRequestTimeout: enableIdleTimeout,
@@ -6539,6 +6629,7 @@ export class ChatCompletionProcess {
                 }
 
                 const streamedChars = streamedTexts.reduce((sum, text) => sum + (text?.length ?? 0), 0);
+                attemptCosts.recordStreamed(streamedChars);
                 if (!abortController.signal.aborted && creditLimiter?.recordStreamed(streamedChars)) {
                   logger.info('[CREDIT_CAP] Stream stopped: the answer reached what the balance can pay for', {
                     questId,
@@ -6625,6 +6716,8 @@ export class ChatCompletionProcess {
             }
             // Completion succeeded
             completionSuccess = true;
+            // Also a reply the degenerate-stream guard cut off: its thinking is deliberately left uncharged.
+            if (!abortController.signal.aborted) this.thinkingMeter?.callFinished();
             markModelDone();
             liveProgress?.update();
             logger.info(
@@ -6641,6 +6734,9 @@ export class ChatCompletionProcess {
             }
             progress.endAttempt();
             lastError = attemptError as Error;
+            if (attemptCosts.running) attemptCosts.fail(this.failedAttemptCost(lastError, attemptCosts.streamedChars));
+            // Costed above. An abort is settled later (settleAbortedReservation) and still needs the count.
+            if (!isAbortError(lastError)) this.thinkingMeter?.callFinished();
             // Same message and status, so the fallback classifiers below see the provider error unchanged.
             lastError = asUserApiKeyRejection(lastError, currentModel, apiKeyTable) ?? lastError;
             // Recoverable interruptions keep their stack at warn; unexpected failures page.
@@ -7461,12 +7557,12 @@ export class ChatCompletionProcess {
         // Calculate output tokens, in the units of the model that actually answered
         const answeringMultiplier = tokenEstimateMultiplier(currentModel.id);
         const outputTokenCalculationStartTime = Date.now();
-        const outputTokens = await withTokenEstimateMultiplier(this.tokenizer, answeringMultiplier).countTokens(
+        const streamedOutputTokens = await withTokenEstimateMultiplier(this.tokenizer, answeringMultiplier).countTokens(
           Object.values(replies),
           currentModel.id
         );
         logger.info(
-          `⏱️ [${Date.now() - processStartTime}ms] Output token calculation completed (${outputTokens} tokens) in ${
+          `⏱️ [${Date.now() - processStartTime}ms] Output token calculation completed (${streamedOutputTokens} tokens) in ${
             Date.now() - outputTokenCalculationStartTime
           }ms`
         );
@@ -7521,6 +7617,11 @@ export class ChatCompletionProcess {
           (actualTokenUsage?.cacheCreationInputTokens ?? 0);
         const hasProviderUsage = providerInputTokens > 0 && (actualTokenUsage?.outputTokens ?? 0) > 0;
         const settledBasis = hasProviderUsage ? ('provider' as const) : ('local' as const);
+        // Thinking of a call that was cut off before its usage arrived; 0 for a turn that finished.
+        // Withheld reasoning is not in the replies counted above, so it is not taken off the estimate.
+        const estimatedThinkingTokens =
+          this.thinkingMeter?.unreportedTokens(hasProviderUsage ? 0 : this.withheldReasoningChars) ?? 0;
+        const outputTokens = streamedOutputTokens + estimatedThinkingTokens;
         // inputTokens was counted in the requested model's units (estimateTokenizer). When a fallback that
         // tokenizes differently answered, restate it in that model's units before it prices or drift-checks.
         const requestedMultiplier = tokenEstimateMultiplier(modelInfo.id);
@@ -7529,7 +7630,9 @@ export class ChatCompletionProcess {
             ? inputTokens
             : Math.ceil((inputTokens * answeringMultiplier) / requestedMultiplier);
         const settledInputTokens = hasProviderUsage ? (actualTokenUsage.inputTokens ?? 0) : localInputTokens;
-        const settledOutputTokens = hasProviderUsage ? actualTokenUsage.outputTokens! : outputTokens;
+        const settledOutputTokens = hasProviderUsage
+          ? actualTokenUsage.outputTokens! + estimatedThinkingTokens
+          : outputTokens;
         const cacheReadInputTokens = hasProviderUsage
           ? (actualTokenUsage.cacheReadInputTokens ?? 0)
           : Math.min(actualTokenUsage?.cacheReadInputTokens ?? 0, localInputTokens);
@@ -7547,10 +7650,17 @@ export class ChatCompletionProcess {
               );
         // Aggregate usage carries no turn timestamps, so it prices at both ends of the inference.
         const inferenceSpan = [new Date(modelInferenceStartTime), new Date()];
+        const lastTurn = actualTokenUsage?.turnUsage?.at(-1);
+        const lastReportedPrompt =
+          (lastTurn?.inputTokens ?? 0) +
+          (lastTurn?.cacheReadInputTokens ?? 0) +
+          (lastTurn?.cacheCreationInputTokens ?? 0);
         const turnCostOn = (pricedModel: ModelInfo): number =>
           hasProviderUsage
             ? actualTokenUsage.turnUsage?.length
-              ? getTurnsCost(pricedModel, actualTokenUsage.turnUsage)
+              ? getTurnsCost(pricedModel, actualTokenUsage.turnUsage) +
+                // The turns that reported usage do not include the call that was cut off.
+                getTextModelCost(pricedModel, 0, estimatedThinkingTokens, 0, 0, lastReportedPrompt, 0, inferenceSpan)
               : getTextModelCost(
                   pricedModel,
                   settledInputTokens,
@@ -7579,7 +7689,7 @@ export class ChatCompletionProcess {
         // disagree about what was charged.
         const waivedShare =
           summary.deliveredNothing && adminSettingsEnforceCredits
-            ? await this.waiveEmptyTurn(logger, {
+            ? await this.waiveTurn(logger, 'empty', {
                 questId: quest.id,
                 model: currentModel.id,
                 costUsd: estimatedCost,
@@ -7596,10 +7706,12 @@ export class ChatCompletionProcess {
         quest.promptMeta!.tokenUsage = {
           ...quest.promptMeta!.tokenUsage,
           // Local-estimate counts stay in outputTokens/totalTokens (comparable
-          // across all rows); provider counts stay in actual*; settledBasis says
+          // across all rows; estimatedThinkingTokens is the part no text backs); provider
+          // counts stay in actual*; settledBasis says
           // which of the two priced this row.
           outputTokens,
           totalTokens: inputTokens + outputTokens,
+          estimatedThinkingTokens: estimatedThinkingTokens > 0 ? estimatedThinkingTokens : undefined,
           actualInputTokens: actualTokenUsage?.inputTokens,
           actualOutputTokens: actualTokenUsage?.outputTokens,
           cacheReadInputTokens: cacheReadInputTokens > 0 ? cacheReadInputTokens : undefined,
@@ -7828,8 +7940,8 @@ export class ChatCompletionProcess {
               // 'web' covers all callers of ChatCompletionProcess today (matches
               // the paired ledger writes below); no API-key auth on this path.
               source: 'web',
-              // inputTokens/outputTokens are ALWAYS the local estimate and the
-              // provider* fields ALWAYS the provider counts, so drift and invoice
+              // inputTokens/outputTokens are ALWAYS the local estimate (outputTokens plus any
+              // estimatedThinkingTokens) and the provider* fields ALWAYS the provider counts, so drift and invoice
               // reconciliation stay comparable across rows; settledBasis says
               // which basis priced costUsd/creditsCharged.
               inputTokens,
@@ -7865,6 +7977,7 @@ export class ChatCompletionProcess {
                     settledReasoning.thinking?.enabled && currentModel.can_think
                       ? settledReasoning.thinking.budget_tokens
                       : undefined,
+                  estimatedThinkingTokens,
                   functionCalls: quest.promptMeta?.functionCalls,
                   attachedFiles: quest.promptMeta?.context?.attachedFiles,
                   stopCause:
@@ -8375,7 +8488,8 @@ export class ChatCompletionProcess {
 
       // A Stop or disconnect that threw, or a later tool call refused for credits or account standing,
       // still bills what streamed and the tools already delivered; the rollback below then has nothing
-      // left to refund. Any other failure refunds the whole hold. Keyed on the basis, not the hold: a
+      // left to refund. Any other failure draws on the uncharged-turn allowance if an attempt cost
+      // anything (settleErroredTurn), and refunds the whole hold otherwise. Keyed on the basis, not the hold: a
       // hold the caller already released (a stuck turn) still bills the full actual.
       let emptyTurnSettled = false;
       if (
@@ -8395,6 +8509,18 @@ export class ChatCompletionProcess {
           return false;
         });
         emptyTurnSettled = settled && deliveredNothing;
+        if (emptyTurnSettled && quest.creditsUsed) {
+          this.errorChargeNotice = chargedEmptyTurnNotice(quest.creditsUsed, false);
+        }
+      } else {
+        // The provider call finished and a later step threw before settlement.
+        if (attemptCosts.running) attemptCosts.fail(this.failedAttemptCost(err, attemptCosts.streamedChars));
+        const chargedCredits = await this.settleErroredTurn(quest, attemptCosts, processStartTime, logger, {
+          stopCause: summary.stop?.cause ?? stopCauseForError(err),
+          reasoningEffort: summary.effort,
+          ...usageProgress(progress.snapshot()),
+        });
+        if (chargedCredits > 0) this.errorChargeNotice = chargedErroredTurnNotice(chargedCredits);
       }
 
       // Rollback reserved credits if we never completed reconciliation
@@ -8460,7 +8586,10 @@ export class ChatCompletionProcess {
         // earlier slot's block at all, leaking the raw JSON.
         const choicesStripped = stripChoicesFromReplies(narratedStripped.replies).replies;
         const visiblePartial = choicesStripped.map(r => visibleReplyText(r)).filter(text => text.length > 0);
-        const combined = [...visiblePartial, message];
+        const combined = [
+          ...visiblePartial,
+          this.errorChargeNotice ? `${message}\n\n${this.errorChargeNotice}` : message,
+        ];
         quest.replies = combined;
         quest.reply = combined.join('');
       };
@@ -8610,6 +8739,11 @@ export class ChatCompletionProcess {
           questId,
           ...err.details,
         });
+        return;
+      }
+      if (this.errorChargeNotice) {
+        // Settled and saved above. A rethrow would have a queue run the same turn, and charge it, again.
+        logger.error(`Chat completion failed for quest ${questId} after it was charged`, err);
         return;
       }
       throw err;
@@ -8783,20 +8917,9 @@ export class ChatCompletionProcess {
     this.reservedCredits = 0;
     this.reservationBasis = null;
     const costed = usages.map(usage => {
-      const costOn = (pricedModel: ModelInfo): number =>
-        getTextModelCost(
-          pricedModel,
-          usage.inputTokens,
-          usage.outputTokens,
-          usage.cacheReadInputTokens ?? 0,
-          usage.cacheCreationInputTokens ?? 0,
-          undefined,
-          usage.cacheWrite1hInputTokens ?? 0,
-          usage.pricedAt
-        );
-      const costUsd = costOn(usage.modelInfo);
+      const costUsd = usageCostUsd(usage, usage.modelInfo);
       const ledgerModelInfo = usage.ledgerModelInfo ?? this.ledgerModel(usage.modelInfo);
-      return { ...usage, ledgerModelInfo, costUsd, chargedUsd: costOn(ledgerModelInfo) };
+      return { ...usage, ledgerModelInfo, costUsd, chargedUsd: usageCostUsd(usage, ledgerModelInfo) };
     });
     const waivedShare = (await waiveCharge?.(costed.reduce((sum, usage) => sum + usage.costUsd, 0))) ?? 0;
     const priced = costed.map(({ chargedUsd, ...usage }) => ({
@@ -8884,7 +9007,7 @@ export class ChatCompletionProcess {
           outputTokens: usage.outputTokens,
           cachedInputTokens: usage.cacheReadInputTokens ?? 0,
           cacheWriteTokens: usage.cacheCreationInputTokens ?? 0,
-          costUsd: usage.costUsd,
+          costUsd: usage.costRecorded ? 0 : usage.costUsd,
           creditsCharged: payer.kind === 'platform' ? 0 : usage.credits,
           // getTextModelCost above tiered on inputTokens (its default basis).
           ...buildUsagePriceStamp(usage.modelInfo, {
@@ -8896,7 +9019,15 @@ export class ChatCompletionProcess {
           status,
           latencyMs: Date.now() - processStartTime,
           // The lane marker rides with the error path's meta, so neither replaces the other.
-          ...(cheapLane || requestMeta ? { requestMeta: { ...requestMeta, ...(cheapLane ? { cheapLane } : {}) } } : {}),
+          ...(cheapLane || requestMeta || usage.estimatedThinkingTokens
+            ? {
+                requestMeta: {
+                  ...requestMeta,
+                  ...(cheapLane ? { cheapLane } : {}),
+                  ...(usage.estimatedThinkingTokens ? { estimatedThinkingTokens: usage.estimatedThinkingTokens } : {}),
+                },
+              }
+            : {}),
         })
         .catch((usageEventError: unknown) => logger.warn('Failed to record usage event', usageEventError));
       // A zero-credit row still settles a platform hold, which would otherwise stay charged in full.
@@ -8936,12 +9067,13 @@ export class ChatCompletionProcess {
   /**
    * A turn ended by a thrown abort (a Stop, a disconnect) still spent what it streamed: settle the
    * reservation on the answering model, at the larger of the provider-reported counts and the input
-   * estimate plus the streamed replies, the same for every adapter, so a throwing adapter is billed
-   * like one that resolves on abort. Provider counts keep their cache split, priced and recorded as
-   * the main settlement does. Tools that already ran (image, audio, ...) bill their reserved charges
-   * (toolCreditsMap) as the main settlement does. A turn that delivered nothing goes through
-   * waiveEmptyTurn, like the main settlement. With no usage at all, only a requested stop after the
-   * provider call started is settled; for any other, the caller's rollback refunds the whole hold.
+   * estimate plus the streamed replies and the call's unreported thinking, the same for every adapter,
+   * so a throwing adapter is billed like one that resolves on abort. Provider counts keep their cache
+   * split, priced and recorded as the main settlement does. Tools that already ran (image, audio, ...)
+   * bill their reserved charges (toolCreditsMap) as the main settlement does. A turn that delivered
+   * nothing goes through waiveTurn, like the main settlement. With no output streamed or reported and
+   * no tool charged, only a requested stop after the provider call started is settled; for any other,
+   * the caller's rollback refunds the whole hold, unreported thinking included.
    * Returns whether the hold was settled.
    */
   private async settleAbortedReservation(
@@ -8960,9 +9092,6 @@ export class ChatCompletionProcess {
         0
       );
     const reported = basis.reported ?? {};
-    const cacheReadInputTokens = reported.cacheReadInputTokens ?? 0;
-    const cacheCreationInputTokens = reported.cacheCreationInputTokens ?? 0;
-    const reportedInput = (reported.inputTokens ?? 0) + cacheReadInputTokens + cacheCreationInputTokens;
     const outputTokens = Math.max(
       reported.outputTokens ?? 0,
       streamedChars > 0 ? estimateStreamedOutputTokens(streamedChars, basis.modelInfo.id) : 0
@@ -8971,48 +9100,9 @@ export class ChatCompletionProcess {
     const noUsage = outputTokens === 0 && toolCredits === 0;
     const stopRequested = !!ending.stopCause && REQUESTED_STOPS.has(ending.stopCause);
     if (noUsage && !(this.providerCallStarted && stopRequested)) return false;
-    // Each reported turn ran at its own instants and output streamed past them ran until now; one
-    // untimed turn leaves the whole usage at the list rate.
-    const turnInstants = reported.turnUsage?.map(turn => turnPricingInstants(turn)) ?? [];
-    const pricedAt =
-      turnInstants.length > 0 && turnInstants.every(instants => instants.length > 0)
-        ? [...turnInstants.flat(), ...(outputTokens > (reported.outputTokens ?? 0) ? [new Date()] : [])]
-        : undefined;
-    const usage: ReservationUsage =
-      reportedInput > basis.inputTokens
-        ? {
-            modelInfo: basis.modelInfo,
-            inputTokens: reported.inputTokens ?? 0,
-            outputTokens,
-            cacheReadInputTokens,
-            cacheCreationInputTokens,
-            cacheWrite1hInputTokens: reported.turnUsage?.length
-              ? sumOneHourCacheWrites(reported.turnUsage)
-              : oneHourWritesOf(
-                  cacheCreationInputTokens,
-                  reported.cacheWrite1hInputTokens,
-                  basis.cacheTtl ?? DEFAULT_PROMPT_CACHE_TTL
-                ),
-            ...(pricedAt ? { pricedAt } : {}),
-          }
-        : {
-            modelInfo: basis.modelInfo,
-            inputTokens: basis.inputTokens,
-            outputTokens,
-            ...(pricedAt ? { pricedAt } : {}),
-          };
-    if (quest.promptMeta) {
-      quest.promptMeta.functionCalls = settleToolCallCredits(
-        this.withReservedToolCalls(quest.promptMeta.functionCalls ?? []),
-        this.toolCreditsMap
-      );
-    }
-    const requestMeta = buildChatRequestMeta({
-      ...ending,
-      limiter: this.turnCreditLimiter,
-      functionCalls: quest.promptMeta?.functionCalls,
-      attachedFiles: quest.promptMeta?.context?.attachedFiles,
-    });
+    const usage = usageAgainstHold(basis, reported, outputTokens, this.thinkingMeter?.unreportedTokens() ?? 0);
+    this.stampToolCallCredits(quest);
+    const requestMeta = this.endedTurnRequestMeta(quest, ending);
     await this.settleReservation(
       quest,
       [usage],
@@ -9023,7 +9113,7 @@ export class ChatCompletionProcess {
       requestMeta,
       deliveredNothing
         ? costUsd =>
-            this.waiveEmptyTurn(logger, {
+            this.waiveTurn(logger, 'empty', {
               questId: quest.id,
               model: basis.modelInfo.id,
               costUsd,
@@ -9035,26 +9125,132 @@ export class ChatCompletionProcess {
   }
 
   /**
-   * The share of a turn that delivered nothing that goes uncharged (see claimEmptyTurnWaiver for the limits).
-   * A platform-paid turn debits the user nothing and must keep recording its cost, so it never is.
+   * What an attempt that threw `error` cost, or null when the provider billed nothing for it: a request
+   * it refused, or one that never produced any output or reported any usage.
    */
-  private async waiveEmptyTurn(
+  private failedAttemptCost(error: unknown, streamedChars: number): FailedAttempt<ReservationUsage> | null {
+    const basis = this.reservationBasis;
+    if (!basis) return null;
+    const billed = timedOutUsageOf(error) ?? refusedUsageOf(error);
+    const reported = billed ?? basis.reported ?? {};
+    const outputTokens = Math.max(
+      reported.outputTokens ?? 0,
+      streamedChars > 0 ? estimateStreamedOutputTokens(streamedChars, basis.modelInfo.id) : 0
+    );
+    // An error that carries its usage has a usage event already, and the two must agree.
+    const estimatedThinkingTokens = billed ? 0 : (this.thinkingMeter?.unreportedTokens() ?? 0);
+    const toolCredits = this.chargedToolCredits();
+    const reportedInput =
+      (reported.inputTokens ?? 0) + (reported.cacheReadInputTokens ?? 0) + (reported.cacheCreationInputTokens ?? 0);
+    const spent =
+      reportedInput > 0 ||
+      outputTokens > 0 ||
+      estimatedThinkingTokens > 0 ||
+      toolCredits > 0 ||
+      // Thrown only after the model ran, and not always with its usage.
+      isOutputBudgetExhaustedError(error) ||
+      isHiddenReasoningOnlyEmptyError(error);
+    if (!spent) return null;
+    const usage = usageAgainstHold(basis, reported, outputTokens, estimatedThinkingTokens);
+    const costUsd = usageCostUsd(usage, usage.modelInfo) + toolCredits / CREDITS_PER_USD_COST;
+    return costUsd > 0 ? { usage, costUsd, costRecorded: !!billed } : null;
+  }
+
+  /**
+   * Settle a turn that ended in an error after a provider attempt cost something. The cost of every
+   * attempt is claimed from the daily allowance (waiveTurn), and what it does not cover is charged, up to
+   * the cost of the last costly attempt. Returns the credits charged; a hold this leaves in place is
+   * refunded by the caller's rollback.
+   */
+  private async settleErroredTurn(
+    quest: IChatHistoryItemDocument,
+    attempts: AttemptCosts<ReservationUsage>,
+    processStartTime: number,
     logger: Logger,
+    ending: Pick<IUsageEventRequestMeta, 'stopCause' | 'reasoningEffort' | 'endedInPhase' | 'charsShown'>
+  ): Promise<number> {
+    const attempt = attempts.last;
+    if (!attempt || !this.reservationBasis || !this.reservedPayer || this.reservedPayer.kind === 'platform') return 0;
+    quest.creditsUsed = 0;
+    try {
+      const waivedShare = await this.waiveTurn(logger, 'errored', {
+        questId: quest.id,
+        model: attempt.usage.modelInfo.id,
+        costUsd: attempts.totalUsd,
+        stopCause: ending.stopCause,
+      });
+      const uncoveredUsd = Math.min(attempt.costUsd, attempts.totalUsd * (1 - waivedShare));
+      if (uncoveredUsd <= 0 && attempt.costRecorded) return 0;
+      const toolCredits = this.chargedToolCredits();
+      const chargedToolCredits = Math.min(toolCredits, Math.round(uncoveredUsd * CREDITS_PER_USD_COST));
+      const textUsd = attempt.costUsd - toolCredits / CREDITS_PER_USD_COST;
+      const uncoveredTextUsd = uncoveredUsd - chargedToolCredits / CREDITS_PER_USD_COST;
+      const textChargedShare = textUsd > 0 ? Math.min(1, Math.max(0, uncoveredTextUsd / textUsd)) : 0;
+      if (chargedToolCredits === toolCredits) this.stampToolCallCredits(quest);
+      await this.settleReservation(
+        quest,
+        [{ ...attempt.usage, costRecorded: attempt.costRecorded }],
+        processStartTime,
+        logger,
+        'error',
+        chargedToolCredits,
+        this.endedTurnRequestMeta(quest, ending),
+        async () => 1 - textChargedShare
+      );
+    } catch (settleError) {
+      logger.error(`Failed to settle the errored turn for quest ${quest.id}`, settleError);
+    }
+    // Read back rather than returned by the settlement, which can fail after the balance has moved.
+    return quest.creditsUsed ?? 0;
+  }
+
+  private stampToolCallCredits(quest: IChatHistoryItemDocument): void {
+    if (!quest.promptMeta) return;
+    quest.promptMeta.functionCalls = settleToolCallCredits(
+      this.withReservedToolCalls(quest.promptMeta.functionCalls ?? []),
+      this.toolCreditsMap
+    );
+  }
+
+  private endedTurnRequestMeta(
+    quest: IChatHistoryItemDocument,
+    ending: Pick<IUsageEventRequestMeta, 'stopCause' | 'reasoningEffort' | 'endedInPhase' | 'charsShown'>
+  ) {
+    return buildChatRequestMeta({
+      ...ending,
+      limiter: this.turnCreditLimiter,
+      functionCalls: quest.promptMeta?.functionCalls,
+      attachedFiles: quest.promptMeta?.context?.attachedFiles,
+    });
+  }
+
+  /**
+   * The share of a turn that delivered nothing, or ended in an error, that goes uncharged (see
+   * claimEmptyTurnWaiver for the limits). A platform-paid turn debits the user nothing and must keep
+   * recording its cost, so none of it is.
+   */
+  private async waiveTurn(
+    logger: Logger,
+    ending: 'empty' | 'errored',
     turn: { questId: string; model: string; costUsd: number; stopCause: TurnStopCause | undefined }
   ): Promise<number> {
     if (!this.reservedPayer || this.reservedPayer.kind === 'platform') return 0;
     const { keys, resolved } = await this.resolveEntitlementKeys();
     const waivedShare = await claimEmptyTurnWaiver(
-      { user: this.user, hasPaidPlan: resolved && keys.includes(PAID_PLAN_ENTITLEMENT_KEY), costUsd: turn.costUsd },
+      {
+        user: this.user,
+        hasPaidPlan: resolved && keys.includes(PAID_PLAN_ENTITLEMENT_KEY),
+        costUsd: turn.costUsd,
+        allowances: this.unchargedAllowances,
+      },
       { cache: this.db.caches, logger }
     );
+    const label = ending === 'empty' ? 'Empty' : 'Errored';
     logger.warn(
-      waivedShare === 1 ? '[UNCHARGED_TURN] Empty turn not charged' : '[EMPTY_TURN_CHARGED] Empty turn charged',
-      {
-        ...turn,
-        waivedShare,
-        userId: this.user.id,
-      }
+      waivedShare === 1
+        ? `[UNCHARGED_TURN] ${label} turn not charged`
+        : `[${ending.toUpperCase()}_TURN_CHARGED] ${label} turn charged`,
+      { ...turn, waivedShare, userId: this.user.id }
     );
     return waivedShare;
   }

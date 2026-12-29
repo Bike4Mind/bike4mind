@@ -1,5 +1,6 @@
 import { withRequestCompletionQuota } from '@server/utils/withRequestCompletionQuota';
 import { Request } from 'express';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { baseApi } from '@client/server/middlewares/baseApi';
 import { AGENTS_WRITE_SCOPES } from '@server/agents/agentScopes';
 import { assertAgentLimit } from '@server/agents/createAgent';
@@ -73,6 +74,7 @@ const handler = baseApi({ requiredScopes: AGENTS_WRITE_SCOPES }).post<
         sessionId,
       });
 
+      await recordRequestFeatureUsed(req, 'agent_created');
       return res.status(200).json({
         success: true,
         agent: savedAgent,

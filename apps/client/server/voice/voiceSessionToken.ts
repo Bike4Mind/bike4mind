@@ -1,6 +1,12 @@
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
-import { AuthOriginSchema, CreditHolderType, PublicLakeScopeSchema, type AuthOrigin } from '@bike4mind/common';
+import {
+  AuthOriginSchema,
+  CLIENT_SURFACES,
+  CreditHolderType,
+  PublicLakeScopeSchema,
+  type AuthOrigin,
+} from '@bike4mind/common';
 import { Config } from '@bike4mind/server-utils/utils/config';
 
 // Voice v2 session token - a short-lived signed JWT that binds an ElevenLabs
@@ -40,6 +46,10 @@ export const VoiceSessionContextSchema = z
     // Optional: tokens minted before the claim existed still verify until they expire.
     // Follow-up: make it required once one token TTL has passed after deploy, deleting the proxy's claimless branch.
     voiceHoldStartedAt: z.string().datetime().optional(),
+    // Where the call was started, for usage analytics only. An absent or unrecognized value reads as unknown and
+    // never rejects the token.
+    client: z.enum(CLIENT_SURFACES).optional().catch(undefined),
+    impersonated: z.boolean().optional().catch(undefined),
   })
   // A pre-claim token carried the key id alone: keep it a key turn, and fail anything else closed.
   .transform((ctx): typeof ctx & { authOrigin: AuthOrigin } => ({

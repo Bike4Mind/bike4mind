@@ -6,6 +6,8 @@
  * ../[id]/__tests__/authoring.scopes.integration.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   outboundActionGate: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   assertOutboundActionAllowed: async () => undefined,
@@ -243,6 +245,7 @@ describe('POST /api/v1/agents/from-context', () => {
     expect(res._getStatusCode()).toBe(201);
     expect(res._getJSONData()).toMatchObject({ id: AGENT_ID, name: 'Planner', is_owner: true });
     expect(mockFromContext.mock.calls[0][0]).toMatchObject({ agentName: 'Planner', sessionId: SESSION_ID });
+    expect(recordRequestFeatureUsed).toHaveBeenCalledWith(expect.anything(), 'agent_created');
   });
 
   it.each([
@@ -288,6 +291,7 @@ describe('POST /api/v1/agents/from-context', () => {
     const res = await fireFromContext();
     expect(res._getStatusCode()).toBe(502);
     expect(JSON.stringify(res._getJSONData())).not.toContain('sk-secret');
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
   });
 
   it('a typed error from the core keeps its own status', async () => {

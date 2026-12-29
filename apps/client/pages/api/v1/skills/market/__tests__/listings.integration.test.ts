@@ -7,6 +7,8 @@
  * scopes reach the gate, JWT still works, and every body renders as the contract's snake_case schema.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
 import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 
@@ -601,6 +603,7 @@ describe('/api/v1/skills/market wire shapes', () => {
     expect(ImportSkillListingResponseSchema.parse((await ROUTES.import())._getJSONData())).toEqual({
       skill: { id: 'copy-1', name: 'review-pr' },
     });
+    expect(recordRequestFeatureUsed).toHaveBeenCalledWith(expect.anything(), 'skill_installed');
   });
 
   it('a bodiless new-version POST is accepted', async () => {
@@ -646,6 +649,12 @@ describe('/api/v1/skills/market wire shapes', () => {
     expect(res._getJSONData()).not.toHaveProperty('code');
   });
 
+  it('records no install when the import fails', async () => {
+    h.importListing.mockRejectedValue(new ConflictError('name taken', { code: 'name_taken' }));
+    expect((await ROUTES.import())._getStatusCode()).toBe(409);
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
+  });
+
   it('import refreshing an earlier copy answers 200', async () => {
     h.importListing.mockResolvedValue({ skill: { id: 'copy-1', name: 'review-pr' }, created: false });
     const res = await fire(importHandler, {
@@ -662,6 +671,7 @@ describe('/api/v1/skills/market wire shapes', () => {
       overwrite: true,
       expectedVersionId: undefined,
     });
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
   });
 
   it("import publishes the shared logic's 409 `code` as `errorCode`", async () => {

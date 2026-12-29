@@ -54,7 +54,13 @@ describe('/api/v1/pending-actions/[questId]/{approve,deny}', () => {
     const res = await call(approve);
 
     expect(decidePendingAction).toHaveBeenCalledWith(
-      expect.objectContaining({ user: { id: 'user-1' }, questId: 'quest-1', pendingActionTs: 123, confirmed: true })
+      expect.objectContaining({
+        user: { id: 'user-1' },
+        questId: 'quest-1',
+        pendingActionTs: 123,
+        confirmed: true,
+        origin: { client: 'web' },
+      })
     );
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toEqual({ success: true, message: 'ok' });

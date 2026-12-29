@@ -691,8 +691,31 @@ function ProductionEditor({
         }
       }
     : undefined;
+  // Each restarts one planning panel from the saved production after the other place changed what it shows.
+  const [briefRevision, setBriefRevision] = useState(0);
+  const [kitRevision, setKitRevision] = useState(0);
+  const flushBrief = useRef<(() => Promise<string | null>) | null>(null);
+  const flushKit = useRef<(() => Promise<string | null>) | null>(null);
+  const [briefBusy, setBriefBusy] = useState(false);
+  const [refreshingDirectFields, setRefreshingDirectFields] = useState(false);
+  const directFieldsRefresh = useRef<Promise<void> | null>(null);
   const launcher = useDirectLauncher({
     productionId: id,
+    beforeOpen: async () => {
+      await directFieldsRefresh.current;
+      const [briefError, kitError] = await Promise.all([flushBrief.current?.(), flushKit.current?.()]);
+      return briefError ?? kitError ?? null;
+    },
+    onClosed: () => {
+      setRefreshingDirectFields(true);
+      directFieldsRefresh.current = refresh().then(next => {
+        directFieldsRefresh.current = null;
+        setRefreshingDirectFields(false);
+        if (!next) return;
+        setBriefRevision(value => value + 1);
+        setKitRevision(value => value + 1);
+      });
+    },
     onDirected: direct ?? (() => undefined),
     // The brand kit changed under the open panels, so their drafts start again from the saved copy.
     onProjectImported: next => {
@@ -700,6 +723,7 @@ function ProductionEditor({
       setRevision(value => value + 1);
     },
   });
+  const planningReadOnly = launcher.active || refreshingDirectFields;
   // Read from main's local store (no scan, no request), again whenever an import or director change lands.
   const [screens, setScreens] = useState<string[]>([]);
   const readScreens = api.projectScreens;
@@ -815,7 +839,7 @@ function ProductionEditor({
             {detail && direct && (
               <DirectButton
                 launcher={launcher}
-                disabled={production.saving || panelRunning}
+                disabled={production.saving || panelRunning || briefBusy}
                 open={directSessionId !== null}
                 onClose={closeDirect}
               />
@@ -896,20 +920,30 @@ function ProductionEditor({
             >
               {/* A disabled fieldset locks every control inside: the panels remount when the director's change
                   lands, so anything typed during the run would be thrown away. */}
-              <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
+              <fieldset disabled={planningPaused || planningReadOnly} style={PLANNING_FIELDSET_STYLE}>
                 <BriefPanel
-                  key={`brief-${revision}`}
+                  key={`brief-${revision}-${briefRevision}`}
                   api={api}
+                  directApi={window.b4m.productionDirect}
+                  flushRef={flushBrief}
+                  readOnly={planningReadOnly}
+                  onBusyChange={setBriefBusy}
+                  onKitChanged={async next => {
+                    if (next) plannedSave(next);
+                    else await refresh();
+                    setKitRevision(value => value + 1);
+                  }}
                   detail={detail}
                   onSaved={plannedSave}
                   paused={planningPaused}
                   onStatusChange={setBriefStatus}
                 />
               </fieldset>
-              <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
+              <fieldset disabled={planningPaused || planningReadOnly} style={PLANNING_FIELDSET_STYLE}>
                 <BrandKitPanel
-                  key={`kit-${revision}`}
+                  key={`kit-${revision}-${kitRevision}`}
                   api={api}
+                  flushRef={flushKit}
                   detail={detail}
                   onSaved={plannedSave}
                   paused={planningPaused}
@@ -921,6 +955,7 @@ function ProductionEditor({
         )}
         exportStage={<ExportPanel api={api} detail={detail} disabled={production.saving || editsUnsaved} />}
       />
+      {launcher.element}
       {leaving && <LeaveDialog onStay={() => setLeaving(false)} onDiscard={onBack} />}
     </Stack>
   );
@@ -939,7 +974,7 @@ function ProductionEditor({
         onProductionChanged={toolChanged}
         onClose={closeDirect}
         onOpenInChat={onOpenInChat}
-        onNewDirection={() => void launcher.open({ fresh: true })}
+        onNewDirection={briefBusy ? undefined : () => void launcher.open({ fresh: true })}
       />
     </Box>
   );

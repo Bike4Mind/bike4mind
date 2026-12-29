@@ -249,6 +249,15 @@ describe('Quest turn stop and diagnostics persistence', () => {
     expect(raw?.turnDiagnostics).toEqual(turnDiagnostics);
   });
 
+  it('keeps the estimated share of the output it was charged for', async () => {
+    const tokenUsage = { outputTokens: 1_300, estimatedThinkingTokens: 1_200 };
+    const quest = await makeQuest({ promptMeta: { session: { id: 's1', userId: 'u1' }, tokenUsage } });
+
+    const raw = await readRaw(quest._id.toString());
+
+    expect(raw?.promptMeta?.tokenUsage).toMatchObject(tokenUsage);
+  });
+
   it('records a voice cancel, readable by the running turn', async () => {
     const quest = await makeQuest({ status: 'running' });
 

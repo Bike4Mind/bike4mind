@@ -7,7 +7,8 @@ import {
   KnowledgeType,
   storageLimitToBytes,
 } from '@bike4mind/common';
-import { useSessions, useWorkBenchFiles, useWorkBenchStore } from '@client/app/contexts/SessionsContext';
+import { useSessions, useWorkBenchFiles } from '@client/app/contexts/SessionsContext';
+import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useLLM } from '@client/app/contexts/LLMContext';
 import {
@@ -19,7 +20,6 @@ import {
 } from '@client/app/hooks/data/fabFiles';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
-import { useUpdateSession } from '@client/app/hooks/data/sessions';
 import { formatSessionTitle } from '@client/app/utils/sessionTitle';
 import { useGetFileTags, useToggleTagToFiles, useCreateFileTag } from '@client/app/hooks/data/tag';
 import { useAddFilesToLake, useGetDataLakes } from '@client/app/hooks/data/dataLakes';
@@ -104,7 +104,7 @@ const FileBrowserContent = () => {
 
   const { currentSessionId, currentSession } = useSessions();
   const workBenchFiles = useWorkBenchFiles(currentSessionId);
-  const updateSession = useUpdateSession();
+  const { addFilesToNotebookContext } = useNotebookContextFiles();
   const [filter, setFilter] = useState<ISearchFabFilesParams>(() =>
     config.initialFilters ? { filters: toSearchFilters(config.initialFilters) } : {}
   );
@@ -293,8 +293,6 @@ const FileBrowserContent = () => {
       return;
     }
 
-    const { setWorkBenchFiles } = useWorkBenchStore.getState();
-
     const requestedFiles = selectedFiles.filter(f => !workBenchFiles.some(w => w.id === f.id));
 
     // Generated audio/video can be browsed and replayed but is never attachable to a chat: no model
@@ -346,49 +344,43 @@ const FileBrowserContent = () => {
     const fileNames = applicableFiles.map(f => f.fileName).join(', ');
     // A tour step after adding a file says "Press Send", and the default bottom-right toast sits on Send.
     const toastOptions = isCoreTutorialWalkActive() ? { position: 'top-center' as const } : undefined;
-    const newWorkBenchFiles = [...workBenchFiles, ...applicableFiles];
-    const knowledgeIds = newWorkBenchFiles.map(f => f.id);
 
-    // Optimistic update
-    setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles);
+    const sessionName =
+      currentSession && currentSession.id === currentSessionId ? formatSessionTitle(currentSession.name) : undefined;
+    const failedIds = new Set<string>();
+    const reportFailedFiles = (files: IFabFileDocument[]) => {
+      files.forEach(file => failedIds.add(file.id));
+      toast.error(
+        t('file_browser.add_to_session_error', {
+          fileNames: files.map(file => file.fileName).join(', '),
+          sessionName,
+          interpolation: { escapeValue: false },
+        }),
+        toastOptions
+      );
+    };
 
-    if (currentSession && currentSession.id === currentSessionId) {
-      const { id: sessionId, name } = currentSession;
-      const sessionName = formatSessionTitle(name);
-      const reportFailedFiles = (files: IFabFileDocument[]) => {
-        const failedIds = new Set(files.map(file => file.id));
-        setWorkBenchFiles(sessionId, current => current.filter(file => !failedIds.has(file.id)));
-        toast.error(
-          t('file_browser.add_to_session_error', {
-            fileNames: files.map(file => file.fileName).join(', '),
+    addFilesToNotebookContext(
+      currentSessionId,
+      applicableFiles,
+      sessionName ? { onFilesFailed: reportFailedFiles } : undefined
+    )
+      .then(added => {
+        if (!added || !sessionName) return;
+        toast.success(
+          t('file_browser.add_to_session_success', {
+            fileNames: applicableFiles
+              .filter(file => !failedIds.has(file.id))
+              .map(file => file.fileName)
+              .join(', '),
             sessionName,
             interpolation: { escapeValue: false },
           }),
           toastOptions
         );
-      };
-
-      // The modal unmounts before the save settles. The mutation promise outlives that observer.
-      void updateSession.mutateAsync({ id: sessionId, knowledgeIds }).then(
-        savedSession => {
-          const savedIds = new Set(savedSession.knowledgeIds?.map(id => id.toLowerCase()));
-          const addedFiles = applicableFiles.filter(file => savedIds.has(file.id.toLowerCase()));
-          const failedFiles = applicableFiles.filter(file => !savedIds.has(file.id.toLowerCase()));
-          if (addedFiles.length > 0) {
-            toast.success(
-              t('file_browser.add_to_session_success', {
-                fileNames: addedFiles.map(file => file.fileName).join(', '),
-                sessionName,
-                interpolation: { escapeValue: false },
-              }),
-              toastOptions
-            );
-          }
-          if (failedFiles.length > 0) reportFailedFiles(failedFiles);
-        },
-        () => reportFailedFiles(applicableFiles)
-      );
-    }
+      })
+      // The hook already rolled back and reported the failure.
+      .catch(() => {});
     toast.success(
       t('file_browser.add_file_success', { fileNames, interpolation: { escapeValue: false } }),
       toastOptions

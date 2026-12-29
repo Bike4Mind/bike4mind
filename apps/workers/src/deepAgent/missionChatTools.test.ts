@@ -6,7 +6,10 @@ const m = vi.hoisted(() => ({
   runMissionFirstWake: vi.fn(),
   assertOwnerCanAfford: vi.fn(),
   discardEnrolledMission: vi.fn(),
+  recordFeatureUsed: vi.fn(),
 }));
+
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordFeatureUsed: m.recordFeatureUsed }));
 
 vi.mock('@bike4mind/server-utils/deepAgent/missions', () => ({
   findAgentsByName: m.findAgentsByName,
@@ -20,11 +23,15 @@ vi.mock('@bike4mind/server-utils/deepAgent/firstWake', () => ({ runMissionFirstW
 vi.mock('@bike4mind/server-utils/deepAgent/wakeMetering', () => ({ assertOwnerCanFundWake: m.assertOwnerCanAfford }));
 
 import { insufficientCreditsError } from '@bike4mind/common';
-import { missionChatTools } from './missionChatTools';
+import { createMissionChatTools } from './missionChatTools';
 
-const run = (user: { id: string; isAdmin?: boolean; tags?: string[] }, authOrigin = 'session') =>
-  missionChatTools.create_mission
-    .implementation({ userId: user.id, user, authOrigin } as never)
+const run = (
+  user: { id: string; isAdmin?: boolean; tags?: string[] },
+  authOrigin = 'session',
+  origin: Parameters<typeof createMissionChatTools>[0] = {}
+) =>
+  createMissionChatTools(origin)
+    .create_mission.implementation({ userId: user.id, user, authOrigin } as never)
     .toolFn({ agentName: 'Cerebo', goal: 'Draft copy weekly' });
 
 describe('create_mission chat tool', () => {
@@ -80,5 +87,20 @@ describe('create_mission chat tool', () => {
     m.runMissionFirstWake.mockRejectedValueOnce(failure);
     await expect(run({ id: 'u1', tags: ['Developer'] })).rejects.toBe(failure);
     expect(m.discardEnrolledMission).toHaveBeenCalledWith('mission-1');
+    expect(m.recordFeatureUsed).not.toHaveBeenCalled();
+  });
+
+  it('counts the first wake for the caller under the client of the enclosing run', async () => {
+    await run({ id: 'u1', tags: ['Developer'] }, 'session', { client: 'desktop' });
+    expect(m.recordFeatureUsed).toHaveBeenCalledExactlyOnceWith(
+      { feature: 'deep_agent_run', userId: 'u1', client: 'desktop' },
+      expect.anything()
+    );
+  });
+
+  it('counts nothing for an impersonated run', async () => {
+    await run({ id: 'u1', tags: ['Developer'] }, 'session', { client: 'web', impersonated: true });
+    expect(m.runMissionFirstWake).toHaveBeenCalledOnce();
+    expect(m.recordFeatureUsed).not.toHaveBeenCalled();
   });
 });

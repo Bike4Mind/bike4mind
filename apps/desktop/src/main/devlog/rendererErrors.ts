@@ -87,9 +87,10 @@ export function createRendererErrorHandler(sink: DevLogSink, now: () => number =
     sink.publishError(() => ({ tags: ['renderer', ERRORS_TAG], message, fields: { source: 'renderer', ...fields } }));
 
   return {
-    report(input: unknown, senderUrl = ''): void {
+    /** Answers with the accepted report, or null for one that was malformed or over the limit. */
+    report(input: unknown, senderUrl = ''): DevLogErrorReport | null {
       const report = parseRendererErrorReport(input);
-      if (!report || !admit()) return;
+      if (!report || !admit()) return null;
       const where = route(senderUrl);
       publish(report.message, {
         kind: report.kind,
@@ -97,15 +98,17 @@ export function createRendererErrorHandler(sink: DevLogSink, now: () => number =
         ...(report.location ? { location: report.location } : {}),
         ...(where ? { route: where } : {}),
       });
+      return report;
     },
-    /** The stack and component stack stay in main's log file, not the record. */
-    render(report: RendererErrorReport): void {
-      if (!admit()) return;
+    /** The stack and component stack stay in main's log file, not the record. True when accepted. */
+    render(report: RendererErrorReport): boolean {
+      if (!admit()) return false;
       const where = report.route ? (route(report.route) ?? report.route.split('?')[0]) : undefined;
       publish(report.message.slice(0, MAX_INPUT_CHARS) || NO_MESSAGE, {
         kind: 'render',
         ...(where ? { route: where } : {}),
       });
+      return true;
     },
   };
 }

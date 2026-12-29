@@ -4,6 +4,7 @@ import { extname, join } from 'node:path';
 import { STUDIO_OUTPUT_DEFAULT_SIZES } from '@bike4mind/common';
 import type { LocalGenerationRequest, LocalGenerator, LocalGeneratorAvailability } from './LocalGenerator';
 import { imageSize } from '../../media/imageFile';
+import { requestCaptionFraction } from './captionSpace';
 import { fileSlug } from './fileSlug';
 import { readImageColor, shotImageColor, type ImageColorReader } from './imageColor';
 import { markSceneKeyFrame } from './sceneMark';
@@ -199,6 +200,7 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
       const screen = await readScreen(frameDir, screenFile, deps.screenPixels);
       const imageColor = await shotImageColor(brand.colors, screenFile && join(frameDir, screenFile), deps.imageColor);
       const seconds = sceneSeconds(request.durationSeconds);
+      const size = keyFrameSize(request.aspectRatio);
       const html = buildSceneHtml({
         template: pickSceneTemplate(shot, { screens: !!screenFile }),
         words: shot.text,
@@ -209,7 +211,8 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
         ...(screenFile && { screenFile }),
         ...screen,
         ...(brand.screensArePage && { screenIsPage: true }),
-        size: keyFrameSize(request.aspectRatio),
+        size,
+        captionFraction: requestCaptionFraction(request, size),
         durationSeconds: seconds,
       });
       await writeFile(join(frameDir, 'index.html'), html, 'utf8');

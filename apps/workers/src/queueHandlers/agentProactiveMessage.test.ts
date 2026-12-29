@@ -228,6 +228,17 @@ describe('agentProactiveMessage consumer', () => {
     }
   );
 
+  it('skips a message whose model is blocked for free API use', async () => {
+    h.generateAndSendProactiveMessage.mockRejectedValue(
+      new ForbiddenError('blocked', {
+        errorCode: 'model_requires_subscription',
+        reason: 'api_key_model_requires_subscription',
+      })
+    );
+    await expect(dispatch(makeEvent(payload), {}, logger)).resolves.toBeUndefined();
+    expect(h.sendToClient).not.toHaveBeenCalled();
+  });
+
   it('skips a message refused only as an API key call, and still retries other plan refusals', async () => {
     const refusal = (additionalInfo: object) =>
       new ForbiddenError('paid plan required', { errorCode: 'model_requires_subscription', ...additionalInfo });

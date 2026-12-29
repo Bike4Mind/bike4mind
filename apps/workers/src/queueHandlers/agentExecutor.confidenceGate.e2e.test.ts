@@ -4,7 +4,7 @@ vi.mock('@bike4mind/server-utils/utils/thinkingVisibility', () => ({
 }));
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
-import type { IMessage } from '@bike4mind/common';
+import type { ClientSurface, IMessage } from '@bike4mind/common';
 import type { CompletionInfo, ICompletionOptions } from '@bike4mind/llm-adapters';
 // createMongoServer is not exported from the package barrel / dist; deep-import the source.
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
@@ -36,6 +36,20 @@ const h = vi.hoisted(() => ({
   // Profile `confidenceGateMode` / `confidenceGateSelfReport`; undefined keeps the built-in default.
   gateMode: undefined as 'iteration' | 'answer' | 'both' | 'off' | undefined,
   selfReport: undefined as boolean | undefined,
+  // Every use handed to recordFeatureUsed.
+  featuresUsed: [] as Array<Record<string, unknown>>,
+  skillsPreamble: '',
+  // Runs inside each model turn; may throw or abort the run.
+  onLlmTurn: undefined as ((turn: number) => Promise<void>) | undefined,
+}));
+
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({
+  recordFeatureUsed: async (use: Record<string, unknown>) => {
+    h.featuresUsed.push(use);
+  },
+}));
+vi.mock('@workers/utils/getFirstIterationSkillsPreamble', () => ({
+  getFirstIterationSkillsPreamble: async () => h.skillsPreamble,
 }));
 
 vi.mock('./agentExecutor.orchestrationProfile', async () => {
@@ -111,6 +125,7 @@ vi.mock('@bike4mind/llm-adapters', async () => {
         callback: (text: (string | null | undefined)[], info?: CompletionInfo) => Promise<void>
       ) => {
         const turn = h.llmTurns++;
+        await h.onLlmTurn?.(turn);
         h.lastMessages = structuredClone(_messages);
         const probeTurn = turn < h.probeTurns;
         await callback([probeTurn ? 'Calling the probe' : FINAL_ANSWER], {
@@ -139,7 +154,7 @@ vi.mock('@bike4mind/services/llm', async () => {
     ...actual,
     resolveToolAvailability: vi.fn().mockResolvedValue({}),
     buildSharedTools: (
-      _deps: unknown,
+      deps: { onFeatureUsed?: (feature: 'data_lake_queried') => void },
       callbacks: {
         onStatusUpdate: (changes: Record<string, unknown>) => Promise<void>;
         onUiSideEffect: (effect: { type: string; payload: unknown }) => Promise<void>;
@@ -147,6 +162,7 @@ vi.mock('@bike4mind/services/llm', async () => {
     ) => [
       {
         toolFn: async () => {
+          deps.onFeatureUsed?.('data_lake_queried');
           await callbacks.onStatusUpdate({
             images: ['probe-image.png'],
             promptMeta: { retrieval: { attempted: true, outcome: 'hit', surfaces: [], dataLakeTags: [] } },
@@ -187,7 +203,7 @@ afterAll(async () => {
   await server.stop();
 });
 
-async function seedRun(confidenceOverrides: number[]) {
+async function seedRun(confidenceOverrides: number[], origin: { client?: ClientSurface; impersonated?: boolean } = {}) {
   const { agentExecutionRepository, User, Session } = await import('@bike4mind/database');
   const userId = new mongoose.Types.ObjectId();
   const sessionId = new mongoose.Types.ObjectId();
@@ -216,6 +232,7 @@ async function seedRun(confidenceOverrides: number[]) {
     lambdaInvocationCount: 1,
     childExecutionIds: [],
     confidenceOverrides,
+    ...origin,
   });
   return { executionId: execution.id, userId: userId.toString(), sessionId: sessionId.toString() };
 }
@@ -231,6 +248,97 @@ describe('confidence gate, end to end', () => {
     h.failCompletedSend = false;
     h.gateMode = undefined;
     h.selfReport = undefined;
+    h.featuresUsed.length = 0;
+    h.skillsPreamble = '';
+    h.onLlmTurn = undefined;
+  });
+
+  describe('feature use', () => {
+    async function start(confidences: number[], origin: Parameters<typeof seedRun>[1] = { client: 'desktop' }) {
+      h.probeTurns = confidences.length;
+      const run = await seedRun(confidences, origin);
+      const invoke = async () => {
+        const { handler } = await import('./agentExecutor');
+        await handler(
+          {
+            executionId: run.executionId,
+            userId: run.userId,
+            sessionId: run.sessionId,
+            query: 'Run the probe, then report',
+            model: 'test-model',
+            connectionId: 'conn-1',
+          } as never,
+          lambdaContext
+        );
+        const { agentExecutionRepository } = await import('@bike4mind/database');
+        return agentExecutionRepository.findById(run.executionId);
+      };
+      return { ...run, invoke };
+    }
+    const stop = async (executionId: string, userId: string) => {
+      const { handleGateResponse } = await import('@bike4mind/server-utils/agentExecution/gateResponse');
+      await handleGateResponse(
+        { executionId, decision: 'stop' },
+        userId,
+        'conn-1',
+        'https://ws.test/stage',
+        logger as never
+      );
+    };
+    const names = () => h.featuresUsed.map(use => use.feature);
+
+    it('counts the skill, the tool and the completed run under the stored client', async () => {
+      h.skillsPreamble = '\n\n[SKILL]';
+      const { userId, invoke } = await start([0.9]);
+      expect((await invoke())?.status).toBe('completed');
+      expect(h.featuresUsed).toEqual(
+        ['skill_used', 'data_lake_queried', 'agent_execution'].map(feature => ({ feature, userId, client: 'desktop' }))
+      );
+    });
+
+    it('counts nothing for an impersonated run', async () => {
+      h.skillsPreamble = '\n\n[SKILL]';
+      const { invoke } = await start([0.9], { client: 'web', impersonated: true });
+      expect((await invoke())?.status).toBe('completed');
+      expect(h.featuresUsed).toEqual([]);
+    });
+
+    it('does not count a failed run', async () => {
+      const { invoke } = await start([]);
+      h.onLlmTurn = async () => {
+        throw new Error('provider refused the request');
+      };
+      expect((await invoke())?.status).toBe('failed');
+      expect(names()).toEqual([]);
+    });
+
+    it('does not count a run cancelled during its last turn', async () => {
+      const { executionId, invoke } = await start([]);
+      h.onLlmTurn = async () => {
+        const { agentExecutionRepository } = await import('@bike4mind/database');
+        await agentExecutionRepository.setAbortFlag(executionId);
+      };
+      expect((await invoke())?.abortedAt).toBeInstanceOf(Date);
+      expect(names()).toEqual([]);
+    });
+
+    it('does not count a run stopped at the gate', async () => {
+      const { executionId, userId, invoke } = await start(Array(LOW_CONFIDENCE_STREAK_TO_PAUSE).fill(0.1));
+      expect((await invoke())?.status).toBe('paused');
+      await stop(executionId, userId);
+      expect(names()).not.toContain('agent_execution');
+    });
+
+    it('counts a held answer only once the user accepts it', async () => {
+      h.lowConfidenceMode = 'block';
+      const { executionId, userId, invoke } = await start([0.1]);
+      expect((await invoke())?.status).toBe('paused');
+      expect(names()).not.toContain('agent_execution');
+      await stop(executionId, userId);
+      expect(h.featuresUsed.filter(use => use.feature === 'agent_execution')).toEqual([
+        { feature: 'agent_execution', userId, client: 'desktop' },
+      ]);
+    });
   });
 
   it('pauses on a streak of low overrides, resumes through a gate response, and completes', async () => {

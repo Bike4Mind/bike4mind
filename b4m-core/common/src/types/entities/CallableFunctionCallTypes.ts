@@ -1,3 +1,4 @@
+import type { ClientSurface } from '../analytics';
 import type { CallableFunctionTrustLabel } from './CallableFunctionTypes';
 import { IMongoDocument } from './common';
 
@@ -151,6 +152,10 @@ export interface ICallableFunctionResult {
   organizationId?: string;
   state: CallableFunctionResultState;
   input?: Record<string, unknown>;
+  /** The client that queued the call; absent when unknown. */
+  client?: ClientSurface;
+  /** Queued from an impersonated session, so the run is not counted as the user's. */
+  impersonated?: boolean;
   outcome?: CallableFunctionResultOutcome;
   reason?: string;
   errorClass?: string;

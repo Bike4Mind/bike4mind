@@ -398,6 +398,7 @@ describe('resolveConnectableLake', () => {
       lakeId: 'lake1',
       owner: PERSONAL_OWNER,
       curated: false,
+      pendingGitHub: false,
     });
     expect(h.verifyOrgPermission).not.toHaveBeenCalled();
   });
@@ -436,6 +437,7 @@ describe('resolveConnectableLake', () => {
       lakeId: 'lake1',
       owner: ORG_A_OWNER,
       curated: true,
+      pendingGitHub: false,
     });
   });
 
@@ -478,6 +480,7 @@ describe('resolveConnectableLake', () => {
       lakeId: 'lake1',
       owner: ORG_A_OWNER,
       curated: false,
+      pendingGitHub: false,
     });
   });
 
@@ -486,6 +489,7 @@ describe('resolveConnectableLake', () => {
       lakeId: 'lake1',
       owner: ORG_A_OWNER,
       curated: false,
+      pendingGitHub: false,
     });
   });
 });
@@ -929,6 +933,27 @@ describe('completeGitHubLakeConnection', () => {
     h.ghConnCreate.mockRejectedValue(Object.assign(new Error('E11000 duplicate key error'), { code: 11000 }));
     await expect(completeGitHubLakeConnection(params())).rejects.toMatchObject({ statusCode: 409 });
     expect(h.dlRenameIfPlaceholder).not.toHaveBeenCalled();
+  });
+
+  it('reports binding a lake created by the connector-first flow, once', async () => {
+    h.dlFindById.mockResolvedValue({ ...ACTIVE_LAKE, pendingConnector: 'github' });
+    const onPendingLakeBound = vi.fn();
+    await completeGitHubLakeConnection({ ...params(), onPendingLakeBound });
+    expect(onPendingLakeBound).toHaveBeenCalledOnce();
+  });
+
+  it('reports nothing when the lake was not pending', async () => {
+    const onPendingLakeBound = vi.fn();
+    await completeGitHubLakeConnection({ ...params(), onPendingLakeBound });
+    expect(onPendingLakeBound).not.toHaveBeenCalled();
+  });
+
+  it('reports nothing when creating the connection fails', async () => {
+    h.dlFindById.mockResolvedValue({ ...ACTIVE_LAKE, pendingConnector: 'github' });
+    h.ghConnCreate.mockRejectedValue(new Error('write failed'));
+    const onPendingLakeBound = vi.fn();
+    await expect(completeGitHubLakeConnection({ ...params(), onPendingLakeBound })).rejects.toThrow('write failed');
+    expect(onPendingLakeBound).not.toHaveBeenCalled();
   });
 
   it('does not fail the connect when the rename rejects (best-effort, logged)', async () => {

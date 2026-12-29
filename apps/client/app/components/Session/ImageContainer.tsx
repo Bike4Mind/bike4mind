@@ -617,6 +617,7 @@ const ImageContainer: FC<ImageContainerProps> = ({
             {currentIndex > 0 && (
               <IconButton
                 onClick={() => handleNavigate(currentIndex - 1)}
+                aria-label="Previous image"
                 data-testid="image-nav-prev-btn"
                 sx={{
                   position: 'absolute',
@@ -648,6 +649,7 @@ const ImageContainer: FC<ImageContainerProps> = ({
             {currentIndex < totalImages - 1 && (
               <IconButton
                 onClick={() => handleNavigate(currentIndex + 1)}
+                aria-label="Next image"
                 data-testid="image-nav-next-btn"
                 sx={{
                   position: 'absolute',

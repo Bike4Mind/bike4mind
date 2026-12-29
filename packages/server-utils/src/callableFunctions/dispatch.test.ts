@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordFeatureUsed, recordRequestFeatureUsed } from '../analytics/featureUsed';
+vi.mock('../analytics/featureUsed', () => ({ recordFeatureUsed: vi.fn(), recordRequestFeatureUsed: vi.fn() }));
 import { createHash } from 'node:crypto';
 import {
   FUNCTION_CONTRACT_LIMITS,
@@ -158,6 +160,8 @@ const onlyRow = () => {
 
 beforeEach(() => {
   h.enabled = true;
+  vi.mocked(recordFeatureUsed).mockClear();
+  vi.mocked(recordRequestFeatureUsed).mockClear();
   h.fn = record();
   h.hostFn = record({ state: 'live', approval: 'default' });
   h.artifact = { id: 'artifact-1', version: 3, deletedAt: null };
@@ -1034,5 +1038,37 @@ describe('dispatchFunctionCall with declared MCP tools', () => {
     const runner = runnerOf(ok());
     await dispatchFunctionCall(call(), { runner });
     expect(runner.mock.calls[0]![0]).not.toHaveProperty('tools');
+  });
+});
+
+describe('function_run feature use', () => {
+  const rest = () => call({ surface: 'rest' });
+
+  it('records a successful run with no client when the caller gave none', async () => {
+    await dispatchFunctionCall(rest(), { runner: runnerOf(ok()) });
+    expect(recordFeatureUsed).toHaveBeenCalledExactlyOnceWith(
+      { feature: 'function_run', userId: OWNER.id },
+      expect.anything()
+    );
+  });
+
+  it('records through the request when the caller has one', async () => {
+    const req = { headers: {}, logger: Logger.globalInstance };
+    await dispatchFunctionCall(rest(), { runner: runnerOf(ok()), usage: { request: req } });
+    expect(recordRequestFeatureUsed).toHaveBeenCalledExactlyOnceWith(req, 'function_run');
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a test run', () => call({ surface: 'test' }), ok(), {}],
+    ['a failed run', rest, ok({ outcome: 'error', outputs: undefined }), {}],
+    ['invalid outputs', rest, ok({ outputs: {} }), {}],
+    ['invalid inputs', () => call({ surface: 'rest', args: {} }), ok(), {}],
+    ['an impersonated caller', rest, ok(), { impersonated: true }],
+    ['work left out of feature usage', rest, ok(), { notCounted: true }],
+  ])('records nothing for %s', async (_name, request, result, usage) => {
+    await dispatchFunctionCall(request(), { runner: runnerOf(result), usage });
+    expect(recordFeatureUsed).not.toHaveBeenCalled();
+    expect(recordRequestFeatureUsed).not.toHaveBeenCalled();
   });
 });

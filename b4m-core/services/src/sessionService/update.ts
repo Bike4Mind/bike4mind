@@ -30,11 +30,6 @@ import { z } from 'zod';
 // (it comes from the URL path there) - extend rather than fold it into the shared schema.
 const updateSessionParamtersSchema = SessionUpdateRequestSchema.extend({
   id: z.string(),
-  // Service-internal too. `add` treats `knowledgeIds` as ids to attach: only the accessible
-  // additions are written, atomically ($addToSet), and no stored id is ever removed. For automatic
-  // attach paths whose copy of the list may be stale - a full-list write would undo a concurrent
-  // detach. Absent means the ordinary replace semantics.
-  knowledgeIdsMode: z.literal('add').optional(),
 });
 
 type UpdateSessionParameters = z.infer<typeof updateSessionParamtersSchema>;
@@ -105,6 +100,11 @@ export const updateSession = async (
     throw new NotFoundError('Session not found');
   }
 
+  // Both modes write a delta atomically ($addToSet / $pull), so a caller holding a stale copy of the
+  // list cannot undo a concurrent attach or detach.
+  const addOnly = knowledgeIdsMode === 'add';
+  const removeOnly = knowledgeIdsMode === 'remove';
+
   // Propagate only what this write ADDS, never the whole list.
   //
   // Propagating the full list makes the propagateToProjects flag leak across writes: a
@@ -117,11 +117,10 @@ export const updateSession = async (
   // the whole stored list back, and dropping an unusable id from it makes the incoming list differ
   // from the stored one on EVERY such write. A changed-list test would then fire on a rename.
   const alreadyKnown = new Set((session.knowledgeIds ?? []).map(canonicalId));
-  const requestedAdded = usableIds?.filter(id => !alreadyKnown.has(canonicalId(id))) ?? [];
+  const requestedAdded = removeOnly ? [] : (usableIds?.filter(id => !alreadyKnown.has(canonicalId(id))) ?? []);
   // Only the added ids are access-checked, so a rename can never drop a stored file.
   const addedFileIds = await filterAccessibleKnowledgeIds(user, requestedAdded, adapters);
   const refused = new Set(requestedAdded.filter(id => !addedFileIds.includes(id)));
-  const addOnly = knowledgeIdsMode === 'add';
   const knowledgeIds = addOnly
     ? // The stored list is filtered too: the lake derivation casts these to ObjectIds. mergeIds skips
       // an addition already present ignoring hex case, so a stale read cannot append a second spelling.
@@ -166,7 +165,7 @@ export const updateSession = async (
     if (derived.length > 0) update.retrievalTags = derived;
   }
 
-  if (knowledgeIds && !addOnly) update.knowledgeIds = knowledgeIds;
+  if (knowledgeIds && !addOnly && !removeOnly) update.knowledgeIds = knowledgeIds;
   if (artifactIds) update.artifactIds = artifactIds;
   if (tags) update.tags = tags;
   if (lastUsedModel) update.lastUsedModel = lastUsedModel;
@@ -204,9 +203,22 @@ export const updateSession = async (
 
   // The read above authorizes; the write re-checks, since a share revocation or soft-delete can land
   // during lake derivation. Same arms as findUpdateAccessById (global write off).
-  const updated = addOnly
-    ? await db.sessions.addKnowledgeIdsWithUpdateAccess(user, update, addedFileIds)
-    : await db.sessions.updateWithUpdateAccess(user, update);
+  let updated: ISessionDocument | null;
+  if (addOnly) {
+    updated = await db.sessions.addKnowledgeIdsWithUpdateAccess(user, update, addedFileIds);
+  } else if (removeOnly) {
+    // From the raw request, so an unusable stored id can be detached too, plus the stored spelling of
+    // each: a row can hold an id in the other hex case, which $pull would not match.
+    const requested = new Set((requestedIds ?? []).map(canonicalId));
+    const storedSpellings = (session.knowledgeIds ?? []).filter(id => requested.has(canonicalId(id)));
+    updated = await db.sessions.removeKnowledgeIdsWithUpdateAccess(
+      user,
+      update,
+      uniq([...(requestedIds ?? []), ...storedSpellings])
+    );
+  } else {
+    updated = await db.sessions.updateWithUpdateAccess(user, update);
+  }
   if (!updated) {
     throw new NotFoundError('Session not found');
   }

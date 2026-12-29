@@ -323,6 +323,23 @@ describe('calling', () => {
     expect(agent).toHaveBeenCalledWith(expect.objectContaining({ surface: 'agent' }));
   });
 
+  it('hands the dispatcher the origin a run is credited to, with or without a deadline', async () => {
+    const origin = { client: 'desktop' as const, impersonated: true, notCounted: true };
+    const dispatch = vi.fn(async () => dispatched());
+    const host = createFunctionToolHost('chat', { dispatch }, origin);
+    const deadline = Date.now() + 60_000;
+
+    await call(host);
+    await call(host, { deadline });
+
+    expect(dispatch).toHaveBeenNthCalledWith(1, expect.anything(), { usage: origin });
+    expect(dispatch).toHaveBeenNthCalledWith(2, expect.anything(), {
+      deadline: deadline - FUNCTION_ANSWER_RESERVE_MS,
+      minWaitMs: FUNCTION_MIN_WAIT_MS,
+      usage: origin,
+    });
+  });
+
   it('reports a dispatcher refusal as an error with its reason and problems, and no structured result', async () => {
     const problems = [{ path: 'load', message: 'must be a number' }];
     const dispatch = vi.fn(async () => dispatched({ outcome: 'input_invalid', outputs: undefined, problems }));

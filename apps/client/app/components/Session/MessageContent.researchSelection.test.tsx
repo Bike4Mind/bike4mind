@@ -27,6 +27,9 @@ vi.mock('@client/app/contexts/UserContext', () => ({
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
   useUserSettings: () => ({ settings: { contextTelemetryLevel: 'basic' } }),
 }));
+vi.mock('@client/app/hooks/useNotebookContextFiles', () => ({
+  useNotebookContextFiles: () => ({ addFilesToNotebookContext: vi.fn().mockResolvedValue(true) }),
+}));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSession: null, setCurrentSession: vi.fn() }),
   useWorkBenchFiles: () => [],
@@ -90,7 +93,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
 }));
 vi.mock('@client/app/utils/fabFileUtils', () => ({
-  saveToFileAndWorkbench: vi.fn(),
+  saveContentAsFile: vi.fn(),
 }));
 vi.mock('@client/app/utils/publishApi', () => ({
   replyPublisher: vi.fn(() => vi.fn()),

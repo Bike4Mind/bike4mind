@@ -4767,6 +4767,17 @@ describe('KnowledgeRetrievalFeature access-event audit: supersession count + zer
     expect(record).not.toHaveBeenCalled();
   });
 
+  it('reports a data lake query only when lake content grounded the turn', async () => {
+    const onFeatureUsed = vi.fn();
+    const files = [generation('only', '2025-01-01')];
+    await run(Object.assign(makeCtx({ files, score: 0.1 }), { onFeatureUsed }), ['datalake:z']);
+    await run(Object.assign(makeCtx({ files: [{ ...files[0], tags: [] }] }), { onFeatureUsed }));
+    expect(onFeatureUsed).not.toHaveBeenCalled();
+
+    await run(Object.assign(makeCtx({ files }), { onFeatureUsed }), ['datalake:z']);
+    expect(onFeatureUsed.mock.calls).toEqual([['data_lake_queried']]);
+  });
+
   it('does not mark an ordinary grounded row as having served nothing', async () => {
     await run(makeCtx({ files: [generation('only', '2025-01-01')] }), ['datalake:z']);
     // The grounded write never mentions the flag at all, so key absence is the real assertion here.

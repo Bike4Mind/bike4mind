@@ -25,6 +25,8 @@ import {
   VECTORIZE_FAILURE_CAUSES,
   OWNER_ACTION_VECTORIZE_CAUSES,
   type VectorizeFailureCause,
+  type VectorRepairGroupCount,
+  MAX_VECTORIZE_REPAIR_ATTEMPTS,
   type VectorizeRetrySnapshot,
   VECTOR_REPAIR_MIN_AGE_MS,
   GENERATED_ASSET_LINEAGE_ROLES,
@@ -949,6 +951,47 @@ const mapBounded = async <T, R>(items: T[], limit: number, task: (item: T) => Pr
   }
   return results;
 };
+
+/** Evidence that a file's embedding run is over, as opposed to one still on its first pass. */
+const vectorRunOverClauses = (cutoff: Date) => [
+  { error: { $nin: [null, ''] } },
+  { vectorizeFailureCause: { $ne: null } },
+  { vectorizeEnqueueFailedAt: { $ne: null } },
+  { vectorsPendingSince: { $lt: cutoff } },
+  { vectorizeRepairAttemptedAt: { $lt: cutoff } },
+];
+
+/** Files short of vectors. The `$type` clause keeps it on the vectorsPendingSince partial index. */
+const unfinishedVectorFilter = {
+  vectorsPendingSince: { $type: 'date' as const },
+  chunkCount: { $gt: 0 },
+  deletedAt: null,
+  archivedAt: null,
+  chunkStallReason: null,
+  vectorized: { $ne: true },
+};
+
+/** A claim clears the cause and stamps the attempt. A newer hand-off failure ends that run. */
+const runningRepairExpression = (cutoff: Date) => ({
+  $and: [
+    { $eq: [{ $ifNull: ['$vectorizeFailureCause', null] }, null] },
+    { $gte: ['$vectorizeRepairAttemptedAt', cutoff] },
+    { $not: [{ $gt: ['$vectorizeEnqueueFailedAt', '$vectorizeRepairAttemptedAt'] }] },
+  ],
+});
+
+const retryableVectorFilter = (cutoff: Date) => ({
+  ...unfinishedVectorFilter,
+  isChunking: { $ne: true },
+  $or: vectorRunOverClauses(cutoff),
+  $nor: [{ $expr: runningRepairExpression(cutoff) }],
+});
+
+const vectorRepairGroupFilter = (cause: VectorizeFailureCause, cutoff: Date) => ({
+  ...retryableVectorFilter(cutoff),
+  // null also matches a file that never stored a cause.
+  vectorizeFailureCause: cause === 'stopped' ? { $in: [null, cause] } : cause,
+});
 
 /**
  * The write that puts a file into the failed state, shared by the first-failure CAS
@@ -2074,40 +2117,28 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     return previous?.error ?? null;
   }
 
-  async claimVectorizeRetry(fabFileId: string, attemptedAt: Date): Promise<VectorizeRetrySnapshot | null> {
+  async claimVectorizeRetry(
+    fabFileId: string,
+    attemptedAt: Date,
+    group?: { cause: VectorizeFailureCause; userId: string }
+  ): Promise<VectorizeRetrySnapshot | null> {
     const cutoff = new Date(attemptedAt.getTime() - VECTOR_REPAIR_MIN_AGE_MS);
+    if (group && OWNER_ACTION_VECTORIZE_CAUSES.includes(group.cause)) return null;
     // `error` stays set, so a repeat failure is not charged to the file's batch a second time.
     // update-validators-off: the pipeline writes only literals, nulls and dates.
     const previous = await this.fabFileModel.findOneAndUpdate(
-      {
-        _id: fabFileId,
-        chunkCount: { $gt: 0 },
-        deletedAt: null,
-        archivedAt: null,
-        isChunking: { $ne: true },
-        vectorized: { $ne: true },
-        $and: [
-          // A first run still in flight has nothing to retry.
-          {
-            $or: [
-              { error: { $nin: [null, ''] } },
-              { vectorizeFailureCause: { $ne: null } },
-              { vectorizeEnqueueFailedAt: { $ne: null } },
-              { vectorsPendingSince: { $lt: cutoff } },
-              { vectorizeRepairAttemptedAt: { $lt: cutoff } },
-            ],
+      group
+        ? { _id: fabFileId, userId: group.userId, ...vectorRepairGroupFilter(group.cause, cutoff) }
+        : {
+            _id: fabFileId,
+            chunkCount: { $gt: 0 },
+            deletedAt: null,
+            archivedAt: null,
+            isChunking: { $ne: true },
+            vectorized: { $ne: true },
+            $or: vectorRunOverClauses(cutoff),
+            $nor: [{ $expr: runningRepairExpression(cutoff) }],
           },
-          // Refuses a second click while the first Retry is still running.
-          {
-            $or: [
-              { vectorizeFailureCause: { $ne: null } },
-              // An old hand-off failure stays on the row for the worker to reconcile.
-              { $expr: { $gt: ['$vectorizeEnqueueFailedAt', '$vectorizeRepairAttemptedAt'] } },
-              { vectorizeRepairAttemptedAt: { $not: { $gte: cutoff } } },
-            ],
-          },
-        ],
-      },
       [
         {
           $set: {
@@ -2134,11 +2165,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     };
   }
 
-  async restoreVectorizeRetry(
-    fabFileId: string,
-    attemptedAt: Date,
-    previous: VectorizeRetrySnapshot
-  ): Promise<void> {
+  async restoreVectorizeRetry(fabFileId: string, attemptedAt: Date, previous: VectorizeRetrySnapshot): Promise<void> {
     await this.fabFileModel.updateOne(
       {
         _id: fabFileId,
@@ -2151,6 +2178,70 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
       },
       { $set: previous },
       { runValidators: true }
+    );
+  }
+
+  async countVectorRepairGroups(cutoff: Date): Promise<VectorRepairGroupCount[]> {
+    const rows = await this.fabFileModel.aggregate<{
+      _id: { cause: VectorizeFailureCause; running: boolean; gaveUp: boolean };
+      count: number;
+      oldestAt: Date;
+    }>([
+      {
+        $match: {
+          ...unfinishedVectorFilter,
+          $or: [
+            { $expr: runningRepairExpression(cutoff) },
+            { isChunking: { $ne: true }, $or: vectorRunOverClauses(cutoff) },
+          ],
+        },
+      },
+      {
+        $project: {
+          vectorsPendingSince: 1,
+          cause: { $ifNull: ['$vectorizeFailureCause', 'stopped'] },
+          running: runningRepairExpression(cutoff),
+          spent: {
+            $or: [
+              { $in: ['$vectorizeFailureCause', OWNER_ACTION_VECTORIZE_CAUSES] },
+              { $gte: ['$vectorizeRepairAttempts', MAX_VECTORIZE_REPAIR_ATTEMPTS] },
+            ],
+          },
+        },
+      },
+      {
+        $group: {
+          _id: { cause: '$cause', running: '$running', gaveUp: { $and: ['$spent', { $not: ['$running'] }] } },
+          count: { $sum: 1 },
+          oldestAt: { $min: '$vectorsPendingSince' },
+        },
+      },
+    ]);
+    return rows.map(({ _id, count, oldestAt }) => ({ ..._id, count, oldestAt }));
+  }
+
+  async findVectorRepairRetryCandidates(
+    cause: VectorizeFailureCause,
+    cutoff: Date,
+    limit: number
+  ): Promise<{ id: string; userId: string }[]> {
+    const files = await this.fabFileModel
+      .find(vectorRepairGroupFilter(cause, cutoff))
+      .sort({ vectorsPendingSince: 1 })
+      .limit(limit)
+      .select('_id userId')
+      .lean();
+    return files.map(file => ({ id: String(file._id), userId: String(file.userId) }));
+  }
+
+  async countGaveUpVectorRepairs(cutoff: Date, { limit }: { limit: number }): Promise<number> {
+    return this.fabFileModel.countDocuments(
+      {
+        ...retryableVectorFilter(cutoff),
+        vectorizeFailureCause: { $nin: OWNER_ACTION_VECTORIZE_CAUSES },
+        vectorizeRepairAttempts: { $gte: MAX_VECTORIZE_REPAIR_ATTEMPTS },
+      },
+      { limit }
     );
   }
 

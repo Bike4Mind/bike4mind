@@ -88,7 +88,8 @@ const audioJobs = vi.hoisted(() => ({
   readOutput: vi.fn(),
   cancel: vi.fn(),
 }));
-vi.mock('../generationJobs/audioJobWiring', () => ({ buildAudioToolJobs: () => audioJobs }));
+const buildAudioToolJobs = vi.hoisted(() => vi.fn());
+vi.mock('../generationJobs/audioJobWiring', () => ({ buildAudioToolJobs }));
 vi.mock('./resolveBackend', () => ({
   buildSystemApiKeyTable: vi.fn().mockResolvedValue({}),
 }));
@@ -135,6 +136,7 @@ const materialize = () => createDeepAgentToolMaterializer({ llm: fakeLlm, model:
 
 describe('createDeepAgentToolMaterializer', () => {
   beforeEach(() => {
+    buildAudioToolJobs.mockReset().mockReturnValue(audioJobs);
     getUserEntitlements.mockClear();
     resolveToolAvailabilityMock.mockReset();
     resolveToolAvailabilityMock.mockResolvedValue({});
@@ -158,6 +160,38 @@ describe('createDeepAgentToolMaterializer', () => {
     await expect(webFetch!.toolFn({ url: 'https://paper.test/a?d=secret' })).rejects.toThrow(
       URL_NOT_IN_CONVERSATION_MESSAGE
     );
+  });
+
+  it('hands the tools the feature callback only when the wake supplies one', async () => {
+    const onFeatureUsed = vi.fn();
+    const lastDeps = () => buildSharedToolsSpy.mock.lastCall?.[0] as ToolBuilderDeps;
+    await createDeepAgentToolMaterializer({
+      llm: fakeLlm,
+      model: 'fake-model',
+      logger: new Logger(),
+      onFeatureUsed,
+    })(['dice_roll'], 'owner-1');
+    expect(lastDeps().onFeatureUsed).toBe(onFeatureUsed);
+
+    await materialize()(['dice_roll'], 'owner-1');
+    expect(lastDeps().onFeatureUsed).toBeUndefined();
+  });
+
+  it.each([
+    ['the owner', { userId: 'owner-1', client: 'desktop' }, { client: 'desktop' }],
+    [
+      'an impersonated session',
+      { userId: 'owner-1', client: 'web', impersonated: true },
+      { client: 'web', impersonated: true },
+    ],
+    ['someone other than the owner', { userId: 'admin-1', client: 'web' }, { notCounted: true }],
+    ['the schedule', undefined, { notCounted: true }],
+  ] as const)('marks the jobs of a wake started by %s', async (_case, startedBy, origin) => {
+    await createDeepAgentToolMaterializer({ llm: fakeLlm, model: 'fake-model', logger: new Logger(), startedBy })(
+      ['audio_generation'],
+      'owner-1'
+    );
+    expect(buildAudioToolJobs).toHaveBeenCalledExactlyOnceWith(undefined, origin);
   });
 
   it('resolves current owner entitlements lazily without precomputed keys', async () => {
@@ -312,6 +346,7 @@ describe('deep agent media tools', () => {
   const EDIT = { model: 'image-model', n: 1 };
 
   beforeEach(() => {
+    buildAudioToolJobs.mockReset().mockReturnValue(audioJobs);
     resolveToolAvailabilityMock.mockResolvedValue({});
     billing.isCreditsEnforced.mockReset().mockImplementation(async () => billing.enforced);
     billing.estimate.mockReset().mockImplementation(() => billing.usd);

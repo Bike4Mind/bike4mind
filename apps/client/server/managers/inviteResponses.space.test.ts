@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+const recordUse = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: recordUse }));
+
 const h = vi.hoisted(() => {
   const state = {
     user: null as Record<string, unknown> | null,
@@ -192,5 +195,52 @@ describe('Space invites with EnableSpaces off', () => {
       { id: 'b', type: 'Project' },
     ];
     expect(await withoutDisabledSpaceInvites(list)).toEqual(list);
+  });
+});
+
+describe('acceptInviteForUser - feature use', () => {
+  const user = { id: 'joiner', email: 'joiner@example.com', emailVerified: true };
+  const space = (members: { userId: string; role: string }[]) => ({
+    id: 'space1',
+    ownerUserId: 'owner',
+    members,
+    removedUserIds: [],
+  });
+  const namedInvite = {
+    id: 'named1',
+    type: 'Space',
+    documentId: 'space1',
+    inviterId: 'minter',
+    remaining: 1,
+    recipients: { pending: ['joiner@example.com'], accepted: [], refused: [] },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.settings.EnableSpaces = true;
+    h.state.user = user;
+    h.state.invite = namedInvite;
+    h.state.space = space([{ userId: 'minter', role: 'admin' }]);
+    h.addMember.mockResolvedValue(h.state.space);
+    h.acceptRecipient.mockResolvedValue(namedInvite);
+  });
+
+  it('records space_joined when the person is added', async () => {
+    const req = { user, logger: undefined } as never;
+    expect((await acceptInviteForUser(req, 'named1')).outcome).toBe('accepted');
+    expect(recordUse).toHaveBeenCalledExactlyOnceWith(req, 'space_joined');
+  });
+
+  it('records nothing for someone already a member', async () => {
+    h.state.space = space([{ userId: 'joiner', role: 'member' }]);
+    const result = await acceptInviteForUser({ user, logger: undefined } as never, 'named1');
+    expect(result.outcome).toBe('already-member');
+    expect(recordUse).not.toHaveBeenCalled();
+  });
+
+  it('records nothing when the accept fails', async () => {
+    h.state.space = null;
+    await expect(acceptInviteForUser({ user, logger: undefined } as never, 'named1')).rejects.toThrow();
+    expect(recordUse).not.toHaveBeenCalled();
   });
 });

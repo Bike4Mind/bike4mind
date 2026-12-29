@@ -9,6 +9,13 @@ import type { StudioCaptionClip, StudioTimeline, StudioTimelineClip, StudioTimel
 export const isClipActiveAt = (clip: StudioTimelineClip, ms: number): boolean =>
   ms >= clip.startMs && ms < clip.startMs + clip.durationMs;
 
+/**
+ * The moment the preview draws for a clock at `ms`. Clips are half-open, so none is active at exactly `durationMs`;
+ * a clock stopped there holds the timeline's last frame instead of the bare background.
+ */
+export const previewFrameMs = ({ durationMs }: Pick<StudioTimeline, 'durationMs'>, ms: number): number =>
+  ms < durationMs ? ms : durationMs - 1;
+
 /** Linear fade envelope, 0..1: ramps up over fadeInMs and down over the last fadeOutMs. */
 export const clipFadeGain = (
   clip: { startMs: number; durationMs: number; fadeInMs: number; fadeOutMs: number },

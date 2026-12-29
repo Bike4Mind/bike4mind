@@ -236,11 +236,15 @@ export function createOpenAiSource(options: OpenAiSourceOptions = {}): Discovery
 
       return compact<DiscoverySourceOk>({
         ok: true,
-        records: mergeOpenAiPricing(withFacts(records, facts), pricing),
+        records: mergeOpenAiPricing(withFacts(records, facts), pricing?.rows),
         authoritativeFor: [ModelBackend.OpenAI],
         httpStatus: response.status,
-        // Set only when the parser ran, because comparing against a missing count
-        // would read as a 100% move. OBSERVABILITY ONLY: a detected shift logs and
+        // Set only when every page the prices need was read, a listed model's
+        // breakpoint page included: newPriceFlags.ts takes a missing count to mean
+        // this run's prices are incomplete. The row-shift check skips such a run,
+        // because a missing count would read as a 100% move.
+        //
+        // For prices that check is OBSERVABILITY ONLY: a detected shift logs and
         // raises DocsParserRowShift, and the runner feeds droppedDocsSources to
         // planLifecycleSignals alone - it never suppresses a price, from this
         // source or from anthropic. This source emits no lifecycle at all, so a
@@ -251,10 +255,16 @@ export function createOpenAiSource(options: OpenAiSourceOptions = {}): Discovery
         // The new-model leg is deliberately NOT reported here: its row count is
         // "how many models OpenAI shipped since the last run", which varies by
         // design, and detectParserRowShifts would read that as a restructure.
-        parserRows: pricing ? { pricing: pricing.length } : undefined,
+        parserRows: pricing?.complete ? { pricing: pricing.rows.length } : undefined,
       });
     },
   };
+}
+
+interface OpenAiPricing {
+  rows: OpenAiPriceRow[];
+  /** False when a model page a listed row needs was not read, which leaves that model unpriced. */
+  complete: boolean;
 }
 
 /**
@@ -265,7 +275,7 @@ export function createOpenAiSource(options: OpenAiSourceOptions = {}): Discovery
 async function readPricing(
   models: readonly DiscoveredModel[],
   ctx: DiscoveryFetchContext
-): Promise<OpenAiPriceRow[] | undefined> {
+): Promise<OpenAiPricing | undefined> {
   // The docs host redirects, and following is safe on a request that carries no
   // credential (see HttpRequest.followRedirects for what a redirect would replay).
   const response = await fetchText(
@@ -287,9 +297,10 @@ async function readPricing(
   const pending = parsed.rows.filter(
     row => listed.has(row.modelId) && row.longContext && row.longContextAboveTokens === undefined
   );
-  if (pending.length === 0) return parsed.rows;
+  if (pending.length === 0) return { rows: parsed.rows, complete: true };
 
   const resolved = new Map<string, number>();
+  let complete = true;
   let read = 0;
   for (const row of pending) {
     if (read >= OPENAI_MAX_MODEL_DOC_FETCHES || !hasTimeLeft(ctx)) {
@@ -299,20 +310,24 @@ async function readPricing(
         `[model-discovery] openai docs: stopped after ${read} model pages, ` +
           `${pending.length - read} long-context breakpoints unresolved`
       );
+      complete = false;
       break;
     }
     read += 1;
     const breakpoint = await readBreakpoint(row.modelId, ctx);
-    if (breakpoint !== undefined) resolved.set(row.modelId, breakpoint);
+    if (breakpoint === 'unread') complete = false;
+    else if (breakpoint !== undefined) resolved.set(row.modelId, breakpoint);
   }
 
-  return parsed.rows.map(row => {
+  const rows = parsed.rows.map(row => {
     const breakpoint = resolved.get(row.modelId);
     return breakpoint === undefined ? row : { ...row, longContextAboveTokens: breakpoint };
   });
+  return { rows, complete };
 }
 
-async function readBreakpoint(modelId: string, ctx: DiscoveryFetchContext): Promise<number | undefined> {
+/** Undefined when the page was read and states no breakpoint, which is no reason to distrust the run. */
+async function readBreakpoint(modelId: string, ctx: DiscoveryFetchContext): Promise<number | 'unread' | undefined> {
   const url = openAiModelDocUrl(modelId);
   const response = await fetchText(
     { url, headers: { accept: 'text/markdown, text/plain' }, followRedirects: true },
@@ -320,7 +335,7 @@ async function readBreakpoint(modelId: string, ctx: DiscoveryFetchContext): Prom
   );
   if (!response.ok || response.notModified) {
     ctx.logger.warn(`[model-discovery] openai docs ${url} unavailable`);
-    return undefined;
+    return 'unread';
   }
   // This request follows redirects, so a soft 404 or an index page answers 200
   // with somebody else's document - and the breakpoint parser takes the first
@@ -328,7 +343,7 @@ async function readBreakpoint(modelId: string, ctx: DiscoveryFetchContext): Prom
   // require it rather than trusting the URL we asked for.
   if (!response.text.includes(`Model ID: \`${modelId}\``)) {
     ctx.logger.warn(`[model-discovery] openai docs: ${url} did not answer with ${modelId}'s page`);
-    return undefined;
+    return 'unread';
   }
   const breakpoint = parseOpenAiLongContextBreakpoint(response.text);
   if (breakpoint === undefined) {

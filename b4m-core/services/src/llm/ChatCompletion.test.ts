@@ -1,4 +1,3 @@
-import { EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS, EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS } from './emptyTurnWaiver';
 import { logLlmUsageSettled } from './llmUsageSettledLog';
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 
@@ -63,6 +62,8 @@ import {
   MAX_FULL_TOOL_RESULT_CHARS,
   ResponsesStreamTruncatedError,
   createAnthropicStreamTimeoutError,
+  createAnthropicRequestTimeoutError,
+  SafetyRefusalError,
   OutputBudgetExhaustedError,
   StreamEndedWithoutFinishError,
   HiddenReasoningOnlyEmptyError,
@@ -71,6 +72,7 @@ import {
   type ICompletionOptions,
   federatedSharedKeyProviders,
   type ICompletionOptionTools,
+  type ThinkingMeter,
 } from '@bike4mind/llm-adapters';
 import {
   type FreeTierFeatureAccess,
@@ -1025,7 +1027,7 @@ describe('ChatCompletionProcess', () => {
         } as any); // any: minimal backend shape, as elsewhere in this file
         return { body, complete };
       };
-      const gateOn = async (featureRules?: FreeTierFeatureAccess) => {
+      const gateOn = async (featureRules?: FreeTierFeatureAccess, blockedModels?: string[]) => {
         const [requested] = (await mockedGetAvailableModels()) as unknown as Array<Record<string, unknown>>;
         mockedGetAvailableModels.mockResolvedValue([requested, gatedSuccessor] as never);
         vi.mocked(resolveDeprecatedModelId).mockImplementationOnce(() => ChatModels.GPT4_1);
@@ -1036,7 +1038,9 @@ describe('ChatCompletionProcess', () => {
               ? ['some-free-model']
               : key === 'freeTierFeatureAccess'
                 ? featureRules
-                : undefined) as typeof getSettingsValue);
+                : key === 'freeTierApiBlockedModels'
+                  ? blockedModels
+                  : undefined) as typeof getSettingsValue);
         onTestFinished(() => mockedGetSettingsValue.mockReset());
       };
 
@@ -1075,6 +1079,32 @@ describe('ChatCompletionProcess', () => {
           });
         }
       });
+
+      it.each([
+        ['session', undefined, true],
+        ['apiKey', 'key-1', false],
+      ] as const)(
+        'checks the API block list on the remapped model of a %s turn',
+        async (authOrigin, apiKeyId, admitted) => {
+          const { body, complete } = turn();
+          // The request names another id; only the model it is remapped to is on the block list.
+          await gateOn({ chat: { models: [ChatModels.GPT4_1] } }, [ChatModels.GPT4_1]);
+          expect(body.params.model).not.toBe(ChatModels.GPT4_1);
+          Object.assign(service, { getEntitlements: vi.fn().mockResolvedValue(['base']) });
+
+          const queued = QuestStartBodySchema.parse({ ...body, authOrigin, apiKeyId });
+          await service.process({ body: queued, logger: mockLogger }).catch(() => undefined);
+
+          if (admitted) expect(complete).toHaveBeenCalled();
+          else {
+            expect(complete).not.toHaveBeenCalled();
+            expect(mockDb.quests.update.mock.calls.at(-1)?.[0]).toMatchObject({
+              type: 'error',
+              reply: expect.stringContaining('is not available to free accounts through the API'),
+            });
+          }
+        }
+      );
 
       it('answers a failed entitlement read with a retryable error, not the upgrade prompt', async () => {
         const { body, complete } = turn();
@@ -6363,11 +6393,14 @@ describe('ChatCompletionProcess', () => {
     describe('a turn that delivered nothing', () => {
       type Chunk = (texts: string[], info?: Record<string, unknown>) => Promise<void>;
       const PRICED_INPUT = { pricing: { 200000: { input: 10 / 1_000_000, output: 30 / 1_000_000 } } };
-      const run = async (stream: (cb: Chunk, tools: ICompletionOptionTools[]) => Promise<void>) => {
-        const { complete } = reservationOrgSetup({ ...PRICED_INPUT, supportsTools: true });
-        complete.mockImplementation(
-          (_model: string, _messages: unknown, opts: { tools?: ICompletionOptionTools[] }, cb: Chunk) =>
-            stream(cb, opts.tools ?? [])
+      type TurnOptions = { tools?: ICompletionOptionTools[]; _internal: { thinkingMeter: ThinkingMeter } };
+      const run = async (
+        stream: (cb: Chunk, tools: ICompletionOptionTools[], meter: ThinkingMeter) => Promise<void>,
+        modelFields: Record<string, unknown> = {}
+      ) => {
+        const { complete } = reservationOrgSetup({ ...PRICED_INPUT, supportsTools: true, ...modelFields });
+        complete.mockImplementation((_model: string, _messages: unknown, opts: TurnOptions, cb: Chunk) =>
+          stream(cb, opts.tools ?? [], opts._internal.thinkingMeter)
         );
         fundedOrg();
         mockQuest.sessionId = 'session1';
@@ -6398,8 +6431,22 @@ describe('ChatCompletionProcess', () => {
         const user = service['user'] as { createdAt?: Date };
         const { createdAt } = user;
         user.createdAt = new Date('2020-01-01');
+        const previous = mockedGetSettingsValue.getMockImplementation();
+        const amounts: Record<string, number> = {
+          unchargedTurnPaidDailyCredits: 90_000,
+          unchargedTurnFreeDailyCredits: 8_000,
+          unchargedTurnNewAccountDailyCredits: 7,
+          unchargedTurnEstablishedSharedDailyCredits: 200_000,
+          unchargedTurnNewAccountsSharedDailyCredits: 40_000,
+        };
+        mockedGetSettingsValue.mockImplementation(
+          ((key: string, settings: Record<string, string>) =>
+            amounts[key] ?? previous?.(key as never, settings)) as typeof getSettingsValue
+        );
         return () => {
           user.createdAt = createdAt;
+          if (previous) mockedGetSettingsValue.mockImplementation(previous);
+          else mockedGetSettingsValue.mockReset();
         };
       });
 
@@ -6459,8 +6506,8 @@ describe('ChatCompletionProcess', () => {
       });
 
       it.each([
-        { plan: 'a paid plan', keys: [PAID_PLAN_ENTITLEMENT_KEY], limit: EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS },
-        { plan: 'no paid plan', keys: [], limit: EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS },
+        { plan: 'a paid plan', keys: [PAID_PLAN_ENTITLEMENT_KEY], limit: 90_000 },
+        { plan: 'no paid plan', keys: [], limit: 8_000 },
       ])('claims from the allowance of an established account with $plan', async ({ keys, limit }) => {
         const tryAdd = allowance(true);
         const entitlements = vi.spyOn(service, 'resolveEntitlementKeys').mockResolvedValue({ keys, resolved: true });
@@ -6657,6 +6704,469 @@ describe('ChatCompletionProcess', () => {
         );
 
         expect(finalQuest.reply).not.toMatch(CHARGE_LINE);
+      });
+
+      describe('cut off with thinking the provider never reported', () => {
+        const THOUGHT = 10_000;
+        const costOf = (inputTokens: number, outputTokens: number) =>
+          (inputTokens * 10 + outputTokens * 30) / 1_000_000;
+        const think = (meter: ThinkingMeter, tokens = THOUGHT) => {
+          meter.callStarted({});
+          meter.thinkingCounted(tokens);
+        };
+        const pressStop = async () => {
+          mockDb.quests.findByIdWithStatus.mockResolvedValue({ ...mockQuest, status: 'stopped' });
+          // One tick of the 500 ms cancellation watcher.
+          await new Promise(resolve => setTimeout(resolve, 700));
+        };
+        const endings = [
+          { ending: 'resolves', end: () => {} },
+          {
+            ending: 'throws',
+            end: () => {
+              throw abortError();
+            },
+          },
+        ];
+
+        it.each(endings)(
+          'claims it from the allowance when nothing was shown and the stop $ending',
+          async ({ end }) => {
+            const tryAdd = allowance(true);
+            const { net, usageEventsRecord } = await run(async (cb, _tools, meter) => {
+              think(meter);
+              await pressStop();
+              end();
+            });
+
+            expect(net).toBe(0);
+            const [event] = usageEventsRecord.mock.calls[0];
+            expect(event.outputTokens).toBeGreaterThanOrEqual(THOUGHT);
+            expect(event.costUsd).toBeCloseTo(costOf(event.inputTokens, event.outputTokens), 9);
+            expect(event.creditsCharged).toBe(0);
+            expect(event.requestMeta.estimatedThinkingTokens).toBe(THOUGHT);
+            expect(tryAdd.mock.calls[0][1]).toBeGreaterThanOrEqual(event.costUsd * CREDITS_PER_USD_COST);
+          }
+        );
+
+        it.each(endings)(
+          'charges it with a partial answer, the same in every record, when the stop $ending',
+          async row => {
+            const { net, usageEventsRecord, finalQuest } = await run(async (cb, _tools, meter) => {
+              think(meter);
+              await cb(['Hello']);
+              await pressStop();
+              row.end();
+            });
+
+            expect(usageEventsRecord).toHaveBeenCalledTimes(1);
+            const [event] = usageEventsRecord.mock.calls[0];
+            expect(event.outputTokens).toBeGreaterThan(THOUGHT);
+            expect(event.costUsd).toBeCloseTo(costOf(event.inputTokens, event.outputTokens), 9);
+            expect(event.requestMeta.estimatedThinkingTokens).toBe(THOUGHT);
+            expect(Math.abs(-net - event.costUsd * CREDITS_PER_USD_COST)).toBeLessThanOrEqual(1);
+            expect(event.creditsCharged).toBe(-net);
+            expect(finalQuest.creditsUsed).toBe(-net);
+            const [[, ledgerRow]] = mockDb.creditTransactions.createTransaction.mock.calls;
+            expect(Math.abs(ledgerRow.credits)).toBe(-net);
+            expect(ledgerRow.outputTokens).toBe(event.outputTokens);
+            const settled = vi.mocked(logLlmUsageSettled).mock.calls[0][0];
+            expect(settled).toMatchObject({ usd: event.costUsd, outputTokens: event.outputTokens });
+          }
+        );
+
+        it('keeps what the provider reported apart from the estimate on the quest', async () => {
+          const { usageEventsRecord, finalQuest } = await run(async (cb, _tools, meter) => {
+            await cb(['Looking'], { inputTokens: 50_000, outputTokens: 40, stopReason: 'aborted' });
+            think(meter);
+            await pressStop();
+          });
+
+          const [event] = usageEventsRecord.mock.calls[0];
+          expect(event).toMatchObject({ settledBasis: 'provider', providerOutputTokens: 40 });
+          expect(event.costUsd).toBeCloseTo(costOf(50_000, 40 + THOUGHT), 9);
+          expect(finalQuest.promptMeta.tokenUsage).toMatchObject({
+            actualOutputTokens: 40,
+            estimatedThinkingTokens: THOUGHT,
+            outputTokens: event.outputTokens,
+            estimatedCost: event.costUsd,
+            creditsUsed: event.creditsCharged,
+          });
+        });
+
+        it('adds the unfinished call to per-round provider usage at its own price', async () => {
+          const round = { inputTokens: 50_000, outputTokens: 40 };
+          const { usageEventsRecord } = await run(async (cb, _tools, meter) => {
+            await cb(['Looking'], { ...round, turnUsage: [round], stopReason: 'aborted' });
+            think(meter);
+            await pressStop();
+          });
+
+          expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(costOf(50_000, 40 + THOUGHT), 9);
+        });
+
+        it.each(endings)(
+          'marks the estimate when the provider reported more input than estimated and the stop $ending',
+          async ({ end }) => {
+            const { usageEventsRecord } = await run(async (cb, _tools, meter) => {
+              await cb(['Looking'], { inputTokens: 60_000, outputTokens: 40, stopReason: 'aborted' });
+              think(meter);
+              await pressStop();
+              end();
+            });
+
+            const [event] = usageEventsRecord.mock.calls[0];
+            expect(event.requestMeta.estimatedThinkingTokens).toBe(THOUGHT);
+            expect(event.costUsd).toBeCloseTo(costOf(60_000, 40 + THOUGHT), 9);
+          }
+        );
+
+        it('prices the unfinished call in the tier of the last prompt and at the current off-peak rate', async () => {
+          const round = { inputTokens: 50_000, outputTokens: 40, startedAt: Date.now() };
+          const { usageEventsRecord } = await run(
+            async (cb, _tools, meter) => {
+              await cb(['Looking'], { ...round, turnUsage: [round], stopReason: 'aborted' });
+              think(meter);
+              await pressStop();
+            },
+            {
+              pricing: {
+                1000: { input: 1 / 1_000_000, output: 3 / 1_000_000 },
+                200000: { input: 10 / 1_000_000, output: 30 / 1_000_000 },
+              },
+              // The only peak window is days away, so now is off-peak.
+              offPeak: {
+                multiplier: 0.5,
+                peakWindows: [{ days: [(new Date().getUTCDay() + 3) % 7], start: '00:00', end: '01:00' }],
+              },
+            }
+          );
+
+          expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(costOf(50_000, 40 + THOUGHT) / 2, 9);
+        });
+
+        it.each([
+          { basis: 'local', usage: undefined, estimate: THOUGHT },
+          { basis: 'provider', usage: { inputTokens: 50_000, outputTokens: 40 }, estimate: THOUGHT - 1_000 },
+        ])(
+          'takes streamed thinking text off a $basis-basis estimate only if it is counted as output',
+          async ({ usage, estimate }) => {
+            const visibility = vi.spyOn(service, 'resolveThinkingVisibility').mockResolvedValue('none');
+            onTestFinished(() => {
+              visibility.mockRestore();
+            });
+            const { usageEventsRecord } = await run(
+              async (cb, _tools, meter) => {
+                think(meter);
+                meter.thinkingText(2_500);
+                await cb(['x'.repeat(2_500)], { channel: 'reasoning' });
+                await cb(['Hello'], usage && { ...usage, stopReason: 'aborted' });
+                await pressStop();
+                // An adapter family whose reasoning is tagged, so hidden thinking can be held back.
+              },
+              { adapterFamily: 'anthropic-messages' }
+            );
+
+            expect(usageEventsRecord.mock.calls[0][0].requestMeta.estimatedThinkingTokens).toBe(estimate);
+          }
+        );
+
+        it('gives the meter the prompt size, which a timed estimate takes off the clock', async () => {
+          let promptTokens: number | undefined;
+          const { usageEventsRecord } = await run(async (cb, _tools, meter) => {
+            promptTokens = (meter as unknown as { options: { promptTokens?: number } }).options.promptTokens;
+            await cb(['Hello'], { stopReason: 'end_turn' });
+          });
+
+          expect(promptTokens).toBe(usageEventsRecord.mock.calls[0][0].inputTokens);
+          expect(promptTokens).toBeGreaterThanOrEqual(50_000);
+        });
+
+        it('adds nothing to a turn that finished, even when no usage was reported', async () => {
+          const { usageEventsRecord, finalQuest } = await run(async (cb, _tools, meter) => {
+            think(meter);
+            await cb(['Hello'], { stopReason: 'end_turn' });
+          });
+
+          const [event] = usageEventsRecord.mock.calls[0];
+          expect(event.outputTokens).toBeLessThan(THOUGHT);
+          expect(event.requestMeta.estimatedThinkingTokens).toBeUndefined();
+          expect(finalQuest.promptMeta.tokenUsage.estimatedThinkingTokens).toBeUndefined();
+        });
+
+        it('does not carry a failed attempt over to the one the user then stopped', async () => {
+          mockedIsOverloadedError.mockReturnValue(false);
+          mockedShouldTriggerFallback.mockReturnValue(true);
+          let attempts = 0;
+          const { usageEventsRecord } = await run(async (cb, _tools, meter) => {
+            attempts++;
+            if (attempts === 1) {
+              think(meter);
+              throw new HiddenReasoningOnlyEmptyError('Moonshot', 'kimi', 'returned only reasoning');
+            }
+            await cb(['Hello']);
+            await pressStop();
+          });
+
+          expect(attempts).toBe(2);
+          const [event] = usageEventsRecord.mock.calls.at(-1)!;
+          expect(event.outputTokens).toBeLessThan(THOUGHT);
+          expect(event.requestMeta.estimatedThinkingTokens).toBeUndefined();
+        });
+      });
+
+      describe('or ended in an error', () => {
+        const ERROR_CHARGE_LINE =
+          /This turn used [\d,]+ credits\. Replies that end in an error are free only up to a daily limit\./;
+        const usage = { inputTokens: 50_000, outputTokens: 900 };
+        const promptUsage = { inputTokens: 60_000, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
+        const fail = (error: Error) => async () => {
+          throw error;
+        };
+        /** Uncategorised errors are rethrown to the caller after the turn is settled. */
+        const runFailing = async (stream: Parameters<typeof run>[0]) => {
+          const process = service.process.bind(service);
+          const spy = vi.spyOn(service, 'process').mockImplementation(async args => {
+            await process(args).catch(() => undefined);
+          });
+          mockedGetLlmWithFallback.mockResolvedValue(null);
+          return run(stream).finally(() => spy.mockRestore());
+        };
+        const costly: [string, (cb: Chunk) => Promise<void>][] = [
+          [
+            'reasoning that used the whole output budget',
+            async cb => {
+              await cb(['<think>hidden'], usage);
+              throw new OutputBudgetExhaustedError('Moonshot', 'kimi');
+            },
+          ],
+          [
+            'an exhausted output budget with no usage reported',
+            fail(new OutputBudgetExhaustedError('Moonshot', 'kimi')),
+          ],
+          [
+            'an answer the provider cut off',
+            async cb => {
+              await cb(['Half an ans']);
+              throw new Error('upstream connection lost');
+            },
+          ],
+          ['a refusal that was billed', fail(new SafetyRefusalError('claude', promptUsage))],
+          [
+            'a stream timeout that was billed',
+            fail(createAnthropicStreamTimeoutError('stream_idle', 1_000, { keepalive: true, usage: promptUsage })),
+          ],
+        ];
+
+        it.each(costly)(
+          'within the allowance, returns the whole hold and records the cost once: %s',
+          async (_l, stream) => {
+            const tryAdd = allowance(true);
+            const { net, moves, usageEventsRecord, finalQuest } = await runFailing(stream);
+
+            expect(moves[0]).toBeLessThan(0);
+            expect(net).toBe(0);
+            expect(tryAdd.mock.calls.filter(([key]) => key === 'empty-turn-waiver:user1')).toHaveLength(1);
+            expect(usageEventsRecord).toHaveBeenCalledTimes(1);
+            expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeGreaterThan(0);
+            expect(usageEventsRecord.mock.calls[0][0].creditsCharged).toBe(0);
+            expect(finalQuest.reply).not.toMatch(/This turn used/);
+            expect(mockLogger.warn).toHaveBeenCalledWith(
+              expect.stringContaining('[UNCHARGED_TURN]'),
+              expect.objectContaining({ userId: 'user1' })
+            );
+          }
+        );
+
+        it.each(costly)('past the allowance, charges once and says so: %s', async (_label, stream) => {
+          allowance(false);
+          const { net, moves, usageEventsRecord, finalQuest } = await runFailing(stream);
+
+          expect(moves).toHaveLength(2);
+          expect(net).toBeLessThan(0);
+          const events = usageEventsRecord.mock.calls.map(([event]) => event);
+          expect(events.reduce((sum, event) => sum + event.creditsCharged, 0)).toBe(-net);
+          expect(events.filter(event => event.costUsd > 0)).toHaveLength(1);
+          expect(finalQuest.type).toBe('error');
+          expect(finalQuest.creditsUsed).toBe(-net);
+          expect(finalQuest.reply).toMatch(ERROR_CHARGE_LINE);
+          expect(finalQuest.reply).toContain((-net).toLocaleString('en-US'));
+          expect(mockLogger.warn).toHaveBeenCalledWith(
+            expect.stringContaining('[ERRORED_TURN_CHARGED]'),
+            expect.objectContaining({ userId: 'user1' })
+          );
+        });
+
+        it('includes counted thinking in an answer the provider cut off', async () => {
+          allowance(false);
+          const { net, usageEventsRecord } = await runFailing(async (cb, _tools, meter) => {
+            meter.callStarted({});
+            meter.thinkingCounted(10_000);
+            await cb(['Half an ans']);
+            throw new Error('upstream connection lost');
+          });
+
+          const [event] = usageEventsRecord.mock.calls[0];
+          expect(event.outputTokens).toBeGreaterThan(10_000);
+          expect(event.costUsd).toBeCloseTo((event.inputTokens * 10 + event.outputTokens * 30) / 1_000_000, 9);
+          expect(event.requestMeta.estimatedThinkingTokens).toBe(10_000);
+          expect(event.creditsCharged).toBe(-net);
+        });
+
+        it('costs an attempt that only got as far as counted thinking', async () => {
+          allowance(false);
+          const { net, usageEventsRecord } = await runFailing(async (_cb, _tools, meter) => {
+            meter.callStarted({});
+            meter.thinkingCounted(10_000);
+            throw new Error('upstream connection lost');
+          });
+
+          const [event] = usageEventsRecord.mock.calls[0];
+          expect(event.outputTokens).toBe(10_000);
+          expect(event.creditsCharged).toBe(-net);
+          expect(net).toBeLessThan(0);
+        });
+
+        it('adds nothing to a cost the error itself reported', async () => {
+          allowance(false);
+          const billed = createAnthropicStreamTimeoutError('stream_idle', 1_000, {
+            keepalive: true,
+            usage: promptUsage,
+          });
+          const { usageEventsRecord } = await runFailing(async (_cb, _tools, meter) => {
+            meter.callStarted({});
+            meter.thinkingCounted(10_000);
+            throw billed;
+          });
+
+          for (const [event] of usageEventsRecord.mock.calls) {
+            expect(event.outputTokens).toBeLessThan(10_000);
+          }
+        });
+
+        it.each([
+          ['a provider that refused the request', new Error('503 service unavailable')],
+          ['a request that never started streaming', createAnthropicRequestTimeoutError(1_000)],
+          ['a refusal that billed nothing', new SafetyRefusalError('claude')],
+        ])('returns the whole hold without using the allowance: %s', async (_label, error) => {
+          const tryAdd = allowance(false);
+          const { net, moves, finalQuest } = await runFailing(fail(error));
+
+          expect(moves[0]).toBeLessThan(0);
+          expect(net).toBe(0);
+          expect(tryAdd).not.toHaveBeenCalled();
+          expect(finalQuest.reply).not.toMatch(/This turn used/);
+        });
+
+        it.each([
+          { left: true, charged: false },
+          { left: false, charged: true },
+        ])('counts an attempt that cost money before one that did not (allowance left: $left)', async row => {
+          mockedIsOverloadedError.mockReturnValue(false);
+          mockedShouldTriggerFallback.mockReturnValue(true);
+          const tryAdd = allowance(row.left);
+          let attempts = 0;
+          const { net } = await runFailing(async cb => {
+            attempts++;
+            if (attempts > 1) throw new Error('503 service unavailable');
+            await cb(['<think>hidden'], usage);
+            throw new HiddenReasoningOnlyEmptyError('Moonshot', 'kimi', 'returned only reasoning');
+          });
+
+          expect(attempts).toBe(2);
+          expect(tryAdd.mock.calls.filter(([key]) => key === 'empty-turn-waiver:user1')).toHaveLength(1);
+          expect(net < 0).toBe(row.charged);
+        });
+
+        it('claims every failed attempt from the allowance but charges only the last one', async () => {
+          mockedIsOverloadedError.mockReturnValue(false);
+          mockedShouldTriggerFallback.mockReturnValue(true);
+          const tryAdd = allowance(false);
+          const { usageEventsRecord } = await runFailing(async cb => {
+            await cb(['<think>hidden'], usage);
+            throw new HiddenReasoningOnlyEmptyError('Moonshot', 'kimi', 'returned only reasoning');
+          });
+
+          expect(usageEventsRecord).toHaveBeenCalledTimes(1);
+          const oneAttempt = usageEventsRecord.mock.calls[0][0].costUsd * CREDITS_PER_USD_COST;
+          expect(tryAdd.mock.calls[0][1]).toBeGreaterThan(oneAttempt * 1.9);
+        });
+
+        it.each([
+          { room: 40, label: 'part of the last attempt' },
+          { room: 1_000_000, label: 'everything' },
+        ])('charges what the allowance has no room for (room for $label)', async ({ room }) => {
+          const tryAdd = allowance(true);
+          tryAdd.mockImplementationOnce(async (_key, amount: number, limit: number) => ({
+            success: amount <= room,
+            count: limit - room,
+            expiresAt: new Date(),
+          }));
+          const { net, usageEventsRecord, finalQuest } = await runFailing(async cb => {
+            await cb(['<think>hidden'], usage);
+            throw new OutputBudgetExhaustedError('Moonshot', 'kimi');
+          });
+
+          const [event] = usageEventsRecord.mock.calls[0];
+          const wholeCost = event.costUsd * CREDITS_PER_USD_COST;
+          expect(wholeCost).toBeGreaterThan(40);
+          expect(Math.abs(-net - Math.max(0, wholeCost - room))).toBeLessThanOrEqual(1);
+          expect(event.creditsCharged).toBe(net === 0 ? 0 : -net);
+          expect(ERROR_CHARGE_LINE.test(finalQuest.reply ?? '')).toBe(net < 0);
+        });
+
+        it('charges a tool before the text when the allowance covers part of the turn', async () => {
+          const tryAdd = allowance(true);
+          tryAdd.mockImplementationOnce(async (_key, _amount, limit: number) => ({
+            success: false,
+            count: limit - 40,
+            expiresAt: new Date(),
+          }));
+          const { net, usageEventsRecord, finalQuest } = await runFailing(async cb => {
+            (service as unknown as { toolCreditsMap: Map<string, number[]> }).toolCreditsMap.set(
+              'image_generation',
+              [400]
+            );
+            await cb([], usage);
+            throw new Error('upstream connection lost');
+          });
+
+          const [event] = usageEventsRecord.mock.calls[0];
+          const wholeCost = event.costUsd * CREDITS_PER_USD_COST + 400;
+          expect(Math.abs(-net - (wholeCost - 40))).toBeLessThanOrEqual(1);
+          expect(event.creditsCharged).toBe(-net - 400);
+          expect(finalQuest.creditsUsed).toBe(-net);
+        });
+
+        it('ends a charged turn there, so its caller does not run it again', async () => {
+          mockedGetLlmWithFallback.mockResolvedValue(null);
+          const cutOff = async (cb: Chunk) => {
+            await cb(['Half an ans']);
+            throw new Error('upstream connection lost');
+          };
+          allowance(false);
+          const { finalQuest } = await run(cutOff);
+          expect(finalQuest.type).toBe('error');
+
+          allowance(true);
+          await expect(run(cutOff)).rejects.toThrow('upstream connection lost');
+        });
+
+        it('counts and charges a tool that ran before the error', async () => {
+          const tryAdd = allowance(false);
+          const { net, finalQuest } = await runFailing(async cb => {
+            (service as unknown as { toolCreditsMap: Map<string, number[]> }).toolCreditsMap.set(
+              'image_generation',
+              [400]
+            );
+            await cb([], usage);
+            throw new Error('upstream connection lost');
+          });
+
+          expect(tryAdd.mock.calls[0][1]).toBeGreaterThan(400);
+          expect(-net).toBeGreaterThan(400);
+          expect(finalQuest.creditsUsed).toBe(-net);
+        });
       });
 
       it('shows a message instead of a blank reply, and still logs the turn as empty', async () => {
@@ -8147,6 +8657,13 @@ describe('ChatCompletionProcess', () => {
       mockedIsOverloadedError.mockReturnValue(false);
       mockedGetLlmWithFallback.mockResolvedValue(null);
       enableAdminFlags('enforceCredits');
+      setAdminSettingValues({
+        unchargedTurnNewAccountDailyCredits: '100000',
+        unchargedTurnNewAccountsSharedDailyCredits: '100000',
+      });
+      mockDb.caches = {
+        tryAddWithinLimitFixedWindow: vi.fn().mockResolvedValue({ success: true, count: 1, expiresAt: new Date() }),
+      };
       mockDb.users = {
         update: vi.fn(),
         findById: vi.fn().mockResolvedValue({ id: 'user1', currentCredits: 100_000 }),
