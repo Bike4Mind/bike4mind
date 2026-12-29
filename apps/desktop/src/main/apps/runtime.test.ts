@@ -81,13 +81,14 @@ async function harness(options: {
   };
 
   const sessions = new Map<string, AppSessionPort>();
+  const configureSession = vi.fn(async (): Promise<void> => undefined);
   const sessionFactory = new AppSessionFactory<AppSessionPort>({
     fromPartition: partition => {
       const session: AppSessionPort = { clearData: vi.fn(async () => undefined) };
       sessions.set(partition, session);
       return session;
     },
-    configure: async () => undefined,
+    configure: configureSession,
   });
 
   const identity = new AppIdentityRegistry();
@@ -155,6 +156,7 @@ async function harness(options: {
   });
 
   return {
+    configureSession,
     runtime,
     server,
     sessions,
@@ -480,6 +482,23 @@ describe('InstalledAppRuntime.open', () => {
 
     h.state.canOpenWindow = true;
     expect(await h.runtime.open('app-one')).toEqual({ status: 'opened' });
+  });
+
+  it('refuses an open when quit starts while the app session is being set up', async () => {
+    const h = await oneApp();
+    const configured = deferred<void>();
+    h.configureSession.mockReturnValueOnce(configured.promise);
+
+    const opening = h.runtime.open('app-one');
+    await vi.waitFor(() => expect(h.configureSession).toHaveBeenCalledOnce());
+    h.state.canOpenWindow = false;
+    configured.resolve();
+
+    expect(await opening).toEqual({
+      status: 'refused',
+      refusal: { reason: 'unavailable', detail: 'Desktop is quitting' },
+    });
+    expect(h.windowsByApp.size).toBe(0);
   });
 
   it("keeps a reopened app running when its old window's close is reported late", async () => {

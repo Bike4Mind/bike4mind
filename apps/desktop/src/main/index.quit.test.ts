@@ -515,6 +515,29 @@ describe('application quit', () => {
     for (const task of cleanupTasks) expect(task).toHaveBeenCalledOnce();
   });
 
+  it('tells installed apps to open windows only while no quit is under way', async () => {
+    const [{ canOpenWindow }] = harness.registerInstalledApps.mock.calls[0] as unknown as [
+      { canOpenWindow: () => boolean },
+    ];
+    expect(canOpenWindow()).toBe(true);
+
+    harness.background.runningCount.mockReturnValue(1);
+    const confirmation = Promise.withResolvers<{ response: number; checkboxChecked: boolean }>();
+    harness.showMessageBox.mockReturnValue(confirmation.promise);
+    requestQuit();
+    expect(canOpenWindow()).toBe(false);
+
+    confirmation.resolve({ response: 0, checkboxChecked: false });
+    await settlePromises(0);
+    expect(canOpenWindow()).toBe(true);
+
+    harness.mcp.shutdown.mockReturnValue(Promise.withResolvers<void>().promise);
+    harness.showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: false });
+    requestQuit();
+    await settlePromises(0);
+    expect(canOpenWindow()).toBe(false);
+  });
+
   it('opens linked apps and cleans up again after an update install fails', async () => {
     const deps = harness.registerUpdates.mock.calls[0][0];
     await deps.prepareQuit();
