@@ -88,6 +88,23 @@ describe('install', () => {
     expect((await installAs(ALICE, ART)).organization_id).toBeNull();
   });
 
+  it('uses the chosen name and icon, and the name in the manifest', async () => {
+    h.addArtifact({ id: ART, userId: ALICE, title: 'Pomodoro' });
+
+    const record = await install(
+      ALICE,
+      { artifact_id: ART, artifact_version: 1, grants: [], name: 'Focus', icon: '\u{1F680}' },
+      h.adapters
+    );
+
+    expect(record).toMatchObject({ name: 'Focus', icon: '\u{1F680}' });
+    expect(await h.installedApps.findByAppId(record.app_id)).toEqual(record);
+    const stored = h.installedAppBundles.bundles.get(
+      sourceKey({ ownerId: ALICE, artifactId: ART, artifactVersion: 1 })
+    );
+    expect(stored?.content.manifest.name).toBe('Focus');
+  });
+
   describe('who may install which artifact', () => {
     it('lets anyone install a public artifact and a reader install one shared with them', async () => {
       h.addArtifact({ id: 'pub', userId: BOB, visibility: 'public' });
