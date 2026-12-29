@@ -10607,6 +10607,9 @@ export class ChatService {
       const spent = this.spentInstructions.get(sessionId);
       return spent && turn && spent.messageId === turn.messageId ? spent.targets : new Set();
     };
+    // A newer message ends an instruction, and one still waiting is not stored yet. Read inside the decision, with
+    // no await before spendInstruction, so a message sent while the call was being checked counts too.
+    const newerMessageWaits = (): boolean => this.promoted.has(sessionId) || this.queuedMessages(sessionId).length > 0;
     const decideIn = (
       mode: ChatApprovalMode,
       currentRules: PermissionRuleSet | undefined,
@@ -10624,7 +10627,7 @@ export class ChatService {
         sessionId,
         optionIds: runnable.map(option => option.id),
         allowRules: !linkedShell,
-        turn,
+        turn: newerMessageWaits() ? null : turn,
         spentTargets: spentTargets(),
         place,
       });

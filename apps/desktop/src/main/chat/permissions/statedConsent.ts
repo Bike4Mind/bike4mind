@@ -205,30 +205,58 @@ const HEDGE =
   /\b(don'?t|do not|doesn'?t|not|never|no|without|unless|if|when|whenever|once|after|before|until|wait|stop|cancel|nope|hold|actually|later|tomorrow|should|shall|maybe|whether|instead)\b|n't\b/i;
 /** A request phrased as a question ("can you merge #12?") still asks for the action. */
 const POLITE_REQUEST = /^\s*(please\s+)?(can|could|would|will)\s+you\b/i;
+/** What may stand before the target of a merge sentence: an optional lead-in and the merge verb, from fixed lists. */
+const MERGE_LEAD = [
+  '^',
+  '(?:(?:ok(?:ay)?|yes|yep|sure|lgtm|looks good|great|thanks|now|then|and|please|go ahead(?: and)?)[,\\s]+)*',
+  '(?:(?:can|could|would|will) you\\s+(?:please\\s+)?)?',
+  '(?:go ahead and\\s+)?',
+  '(?:(?:squash|rebase)(?:\\s+and)?\\s+)?',
+  'merge\\s+',
+].join('');
+const MERGE_TAIL_WORDS = 'now|please|with (?:a )?(?:squash|rebase|merge commit)';
+
 /**
- * The one shape of sentence taken as an instruction to merge: an optional lead-in, the merge verb, one target
- * and an optional short tail, all from fixed lists. A sentence that only mentions a merge ("explain the merge
- * conflict in #12", "merge #12 looks risky") matches nothing and asks.
+ * The one shape of sentence taken as an instruction to merge one pull request: the lead-in, one target and an
+ * optional short tail. A sentence that only mentions a merge ("explain the merge conflict in #12", "merge #12
+ * looks risky") matches nothing and asks. For several pull requests see MERGE_LIST_SENTENCE.
  */
 const MERGE_SENTENCE = new RegExp(
   [
-    '^',
-    '(?:(?:ok(?:ay)?|yes|yep|sure|lgtm|looks good|great|thanks|now|then|and|please|go ahead(?: and)?)[,\\s]+)*',
-    '(?:(?:can|could|would|will) you\\s+(?:please\\s+)?)?',
-    '(?:go ahead and\\s+)?',
-    '(?:(?:squash|rebase)(?:\\s+and)?\\s+)?',
-    'merge\\s+',
+    MERGE_LEAD,
     '(?:',
     '#(?<hash>\\d+)',
     '|(?:pr|pull request)\\s*#?(?<pr>\\d+)',
     '|https?://github\\.com/(?<repo>[\\w.-]+/[\\w.-]+)/pull/(?<url>\\d+)/?',
     '|it|this|that|(?:this|that|the|my|our)\\s+(?:pr|pull request)',
     ')',
-    '(?:[,\\s]+(?:now|please|with (?:a )?(?:squash|rebase|merge commit)|and delete (?:the|its) branch))*',
+    `(?:[,\\s]+(?:${MERGE_TAIL_WORDS}|and delete (?:the|its) branch))*`,
     '\\s*[.!?]?$',
   ].join(''),
   'i'
 );
+
+const LISTED_PULL =
+  '(?:(?:(?:pr|pull request)\\s*)?#\\d+|(?:pr|pull request)\\s*\\d+|https?://github\\.com/[\\w.-]+/[\\w.-]+/pull/\\d+/?)';
+const LIST_SEPARATOR = '(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)';
+/**
+ * The same sentence naming two or more pull requests, joined only by commas and "and". Each one is named: no "it",
+ * no range, and a bare number only after "PRs". No branch deletion, as the sentence does not say whose branch.
+ */
+const MERGE_LIST_SENTENCE = new RegExp(
+  [
+    MERGE_LEAD,
+    '(?<list>',
+    `${LISTED_PULL}(?:${LIST_SEPARATOR}${LISTED_PULL})+`,
+    `|(?:prs|pull requests)\\s*#?\\d+(?:${LIST_SEPARATOR}#?\\d+)+`,
+    ')',
+    `(?:[,\\s]+(?:${MERGE_TAIL_WORDS}))*`,
+    '\\s*[.!?]?$',
+  ].join(''),
+  'i'
+);
+/** Reads the items of a matched list; the URL form comes first, so digits in a repository name are not an item. */
+const LISTED_NUMBER = /https?:\/\/github\.com\/(?<repo>[\w.-]+\/[\w.-]+)\/pull\/(?<url>\d+)|(?<number>\d+)/gi;
 
 /** Sentences of the text; a single line break is read as a space, so a wrapped "Do not\nmerge #12" stays whole. */
 function sentences(text: string): string[] {
@@ -257,27 +285,33 @@ export type ChatPlace = {
 };
 
 /**
- * Whether one sentence plainly asks to merge this pull request: a merge verb with exactly one PR number, this
- * one, or, with no number, "merge it" / "merge this PR" for the PR the app tracks for the chat.
+ * The pull requests of the chat's repository one sentence plainly asks to merge: those it names, or, for "merge it"
+ * / "merge this PR", the one the app tracks for the chat. Empty when it is no such request, or when any URL in it is
+ * of another repository, as the merges run in the chat's.
  */
-function asksToMerge(sentence: string, number: string, place: ChatPlace): boolean {
-  if (!isGoAhead(sentence)) return false;
+function pullsToMerge(sentence: string, place: ChatPlace): string[] {
+  if (!isGoAhead(sentence)) return [];
+  const list = MERGE_LIST_SENTENCE.exec(sentence)?.groups?.list;
+  if (list !== undefined) {
+    const items = [...list.matchAll(LISTED_NUMBER)].map(match => match.groups ?? {});
+    if (items.some(({ repo }) => repo !== undefined && repo.toLowerCase() !== place.repo)) return [];
+    return items.map(({ url, number }) => url ?? number);
+  }
   const groups = MERGE_SENTENCE.exec(sentence)?.groups;
-  if (!groups) return false;
-  // A URL must be of the chat's repository; the merge itself runs there.
-  if (groups.repo !== undefined && groups.repo.toLowerCase() !== place.repo) return false;
-  const named = groups.hash ?? groups.pr ?? groups.url;
-  return named !== undefined ? named === number : place.trackedPr === number;
+  if (!groups) return [];
+  if (groups.repo !== undefined && groups.repo.toLowerCase() !== place.repo) return [];
+  const named = groups.hash ?? groups.pr ?? groups.url ?? place.trackedPr;
+  return named === null ? [] : [named];
 }
 
 /**
- * Whether the user's text plainly asks to merge this pull request in the chat's repository: the message says only
- * that, one merge sentence with nothing before or after it but closers ("Thanks.", "LGTM!"). Any other sentence,
- * wherever it stands, may change what the merge sentence means, so the card stays.
+ * Whether the user's text plainly asks to merge this pull request in the chat's repository, alone or in a list: the
+ * message says only that, one merge sentence with nothing before or after it but closers ("Thanks.", "LGTM!"). Any
+ * other sentence, wherever it stands, may change what the merge sentence means, so the card stays.
  */
 export function instructsMerge(text: string, number: string, place: ChatPlace): boolean {
   const others = sentences(text).filter(sentence => !isCloser(sentence));
-  return others.length === 1 && asksToMerge(others[0], number, place);
+  return others.length === 1 && pullsToMerge(others[0], place).includes(number);
 }
 
 /**
@@ -411,7 +445,10 @@ const commandParts = (command: string): number =>
 const deletesBranch = (words: readonly string[] | undefined): boolean =>
   (words ?? []).some(word => word === '-d' || word === '--delete-branch');
 
-/** An instruction covers one PR merge in the chat's repository; a force-push needs a saved rule or the card. */
+/**
+ * An instruction covers one PR merge per call, in the chat's repository; each PR a list names is its own call,
+ * covered once. A force-push needs a saved rule or the card.
+ */
 function instructedCover(
   input: FloorCoverInput,
   targets: readonly ConsentTarget[],

@@ -8,6 +8,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { ChatService } from './ChatService';
+import { MessageQueue } from './MessageQueue';
 import { SessionStore } from './SessionStore';
 import type { ApprovalLogEntry } from './permissions/ApprovalLog';
 import { PermissionRuleSet, compileRule, parseRule, type CompiledRule } from './permissions/rules';
@@ -29,6 +30,8 @@ const MERGE = 'gh pr merge 12 --squash';
 const INSTRUCTED = 'merge #12';
 const KEY = 'pr-merge:acme/app#12';
 const PULL_URL = 'https://github.com/acme/app/pull/12';
+const MERGE_13 = 'gh pr merge 13 --squash';
+const LIST = 'merge #12 and #13';
 const FORCE_PUSH = 'git push --force origin main';
 
 function frame(payload: unknown): string {
@@ -53,6 +56,7 @@ describe('ChatService stated consent', () => {
   let rules: PermissionRuleSet;
   let logged: ApprovalLogEntry[];
   let runShell: MockInstance<typeof bashExecute.run>;
+  let queue: MessageQueue;
   let trackedPr: string | null;
   let trackedBoundAt: string;
 
@@ -75,8 +79,10 @@ describe('ChatService stated consent', () => {
       return Promise.resolve({ data: stream, status: 200 });
     });
     store = new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-consent-sessions-')), 'test-model');
+    queue = new MessageQueue(() => undefined);
     service = new ChatService({
       store,
+      queue,
       access: { list: async () => [root] } as unknown as AccessStore,
       approvals: new ApprovalGate(),
       permissions: { rulesFor: async () => rules, rememberAllows: async () => undefined, invalidate: vi.fn() },
@@ -326,6 +332,95 @@ describe('ChatService stated consent', () => {
     await ask('auto', 'force-push main to origin', { c1: FORCE_PUSH });
     await expectCard('c1');
     expect(runShell).not.toHaveBeenCalled();
+  });
+
+  const idle = (id: string) => vi.waitUntil(() => !service.isSessionBusy(id), { timeout: 5000, interval: 5 });
+
+  /** Ends the running reply with no further tool call. */
+  async function finish(id: string, stream: number): Promise<void> {
+    (await awaitStream(stream)).write(frame('[DONE]'));
+    await idle(id);
+  }
+
+  const type = (id: string, text: string) => service.send(id, text, [], { typedText: text });
+
+  it('runs each PR of a typed list once, and asks for a repeat and for one not named', async () => {
+    await ask('auto', LIST);
+    await awaitCall('c1', 'done');
+    useShell(await awaitStream(1), { c2: MERGE_13 });
+    const second = await awaitCall('c2', 'done');
+    expect(second.approval?.decidedBy).toMatchObject({ kind: 'instructed', targets: ['pr-merge:acme/app#13'] });
+    useShell(await awaitStream(2), { c3: MERGE, c4: 'gh pr merge 14 --squash' });
+    await expectCard('c3');
+    await expectCard('c4');
+    expect(calls('c1', 'awaiting-approval').length + calls('c2', 'awaiting-approval').length).toBe(0);
+    expect(runShell).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks for the rest of a list once the user has sent a newer message', async () => {
+    const id = await open('auto');
+    await type(id, LIST);
+    useShell(await awaitStream(0), { c1: MERGE });
+    await awaitCall('c1', 'done');
+    await finish(id, 1);
+    await type(id, 'stop, leave the other one');
+    useShell(await awaitStream(2), { c2: MERGE_13 });
+    await expectCard('c2');
+    expect(runShell).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the rest of a list while a newer message is still waiting in the queue', async () => {
+    const id = await open('auto');
+    await type(id, LIST);
+    useShell(await awaitStream(0), { c1: MERGE });
+    await awaitCall('c1', 'done');
+    // The next request is already out, so nothing takes the message before its call is decided.
+    const next = await awaitStream(1);
+    expect(await type(id, 'stop, leave the other one')).toMatchObject({ queued: true });
+    useShell(next, { c2: MERGE_13 });
+    await expectCard('c2');
+    expect(queue.list(id)).toHaveLength(1);
+    expect(runShell).toHaveBeenCalledTimes(1);
+  });
+
+  describe('in a sub-session', () => {
+    async function openChild(): Promise<string> {
+      const parent = await store.get(await open('auto'));
+      if (!parent) throw new Error('no parent session');
+      const child = await store.create('test-model', {
+        project: parent.project,
+        approvalMode: 'auto',
+        origin: { parentSessionId: parent.id, depth: 1, seedPrompt: INSTRUCTED },
+      });
+      return child.id;
+    }
+
+    it('runs an instruction the user typed there', async () => {
+      const id = await openChild();
+      await service.send(id, 'look at the open pull requests', [], { spawnSeed: true });
+      await finish(id, 0);
+      await type(id, INSTRUCTED);
+      useShell(await awaitStream(1), { c1: MERGE });
+      const done = await awaitCall('c1', 'done');
+      expect(done.approval?.decidedBy).toMatchObject({ kind: 'instructed', targets: [KEY] });
+      expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+    });
+
+    it('asks when only the brief says to merge', async () => {
+      const id = await openChild();
+      await service.send(id, INSTRUCTED, [], { spawnSeed: true, typedText: INSTRUCTED });
+      useShell(await awaitStream(0), { c1: MERGE });
+      await expectCard('c1');
+      expect(runShell).not.toHaveBeenCalled();
+    });
+
+    it('asks when a brief that never ran is sent from the composer it was handed back to', async () => {
+      const id = await openChild();
+      await type(id, INSTRUCTED);
+      useShell(await awaitStream(0), { c1: MERGE });
+      await expectCard('c1');
+      expect(runShell).not.toHaveBeenCalled();
+    });
   });
 
   it.each([

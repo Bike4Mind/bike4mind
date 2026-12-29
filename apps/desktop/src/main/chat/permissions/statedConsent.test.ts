@@ -119,13 +119,12 @@ describe('instructsMerge: a plain go-ahead in the user text, for that PR', () =>
     expect(instructsMerge('merge it', '12', { ...PLACE, trackedPr: null })).toBe(false);
   });
 
-  it('asks when the text is vague, names another PR or two, or hedges', () => {
+  it('asks when the text is vague, names another PR, or hedges', () => {
     for (const text of [
       'clean things up',
       'merge everything',
       'merge #13',
       'merge #120',
-      'merge #12 and #13',
       'merge #12, then close PR 14',
       'look at #12',
       "don't merge #12",
@@ -140,6 +139,74 @@ describe('instructsMerge: a plain go-ahead in the user text, for that PR', () =>
     ]) {
       expect(instructsMerge(text, '12', PLACE), text).toBe(false);
     }
+  });
+
+  it.each([
+    'merge #12 and #13',
+    'Merge #12, #13.',
+    'merge #13,#12',
+    'merge #12, and #13',
+    'merge PR 12 and pull request #13',
+    'merge PRs 12 and 13',
+    'Merge pull requests #12, #13 now',
+    'Can you squash and merge #12 and #13?',
+    'LGTM. Merge #12 and #13 with squash. Thanks!',
+    'merge #12\nand #13',
+    'merge https://github.com/acme/app/pull/12 and https://github.com/Acme/App/pull/13/',
+    'merge #12 and https://github.com/acme/app/pull/13',
+  ])('runs for each PR a plain list names, and no other: %s', text => {
+    expect(instructsMerge(text, '12', PLACE)).toBe(true);
+    expect(instructsMerge(text, '13', PLACE)).toBe(true);
+    for (const other of ['1', '3', '14', '120']) expect(instructsMerge(text, other, PLACE), other).toBe(false);
+  });
+
+  it('runs for all three PRs of a longer list', () => {
+    for (const number of ['12', '13', '14']) {
+      expect(instructsMerge('merge #12, #13 and #14', number, PLACE), number).toBe(true);
+    }
+  });
+
+  it.each([
+    'merge #12 and #13 once they are green',
+    'merge #12 and #13 if CI passes',
+    'merge #12 but not #13',
+    'merge #12 and not #13',
+    'merge #12, #13 except #13',
+    "merge #12 and #13, don't squash",
+    'merge #12 and don\u2019t merge #13',
+    'merge #12 or #13',
+    'merge #12 then #13',
+    'merge #12 to #13',
+    'merge #12 through #13',
+    'merge #12-#13',
+    'merge #12 - #13',
+    'merge #12\u2013#13',
+    'merge #12..#13',
+    'merge PRs 12-13',
+    'merge PRs 12 to 13',
+    'merge #12 and 13',
+    'merge #12 #13',
+    'merge #12 and it',
+    'merge it and #13',
+    'merge #12 and #13 and',
+    'merge #12, #13 and close #14',
+    'merge #12 and #13 and delete the branch',
+    'merge #12 and #13. Not #13.',
+    'merge #12 and #13. Wait for CI.',
+    'merge #12 and #13?',
+    'should we merge #12 and #13?',
+    'merge #12 and https://github.com/acme/other/pull/13',
+    'merge https://github.com/acme/other/pull/12 and #13',
+  ])('asks for every PR when a list is not plain: %s', text => {
+    expect(instructsMerge(text, '12', PLACE)).toBe(false);
+    expect(instructsMerge(text, '13', PLACE)).toBe(false);
+  });
+
+  it('does not take digits in a repository name for a listed PR', () => {
+    const place = { ...PLACE, repo: 'acme/app7' };
+    const text = 'merge https://github.com/acme/app7/pull/12 and #13';
+    expect(instructsMerge(text, '13', place)).toBe(true);
+    expect(instructsMerge(text, '7', place)).toBe(false);
   });
 
   it('needs the verb and the PR in the same sentence', () => {
@@ -194,6 +261,30 @@ describe('floorCover', () => {
 
   it('runs a target once per instruction', () => {
     expect(coverOf({ spent: new Set(['pr-merge:acme/app#12']) })).toBeNull();
+  });
+
+  describe('a list of pull requests', () => {
+    const turn = { messageId: 'm1', at: TYPED_AT, text: 'merge #12 and #13' };
+
+    it('covers each named PR once, in its own call', () => {
+      const spent = new Set(['pr-merge:acme/app#12']);
+      expect(coverOf({ turn })).toMatchObject({ targets: ['pr-merge:acme/app#12'] });
+      expect(coverOf({ turn, spent })).toBeNull();
+      expect(coverOf({ turn, spent, command: 'gh pr merge 13' })).toMatchObject({ targets: ['pr-merge:acme/app#13'] });
+      expect(coverOf({ turn, command: 'gh pr merge 14' })).toBeNull();
+    });
+
+    it('keeps every other check on each PR', () => {
+      expect(coverOf({ turn, command: 'gh pr merge 12 && gh pr merge 13' })).toBeNull();
+      expect(coverOf({ turn, command: 'gh pr merge 13 --repo acme/other' })).toBeNull();
+      expect(coverOf({ turn, command: 'gh pr merge 13 --admin' })).toBeNull();
+      expect(coverOf({ turn, command: 'gh pr merge 13 --delete-branch' })).toBeNull();
+      expect(coverOf({ turn, place: { ...PLACE, ghPicksOrigin: false } })).toBeNull();
+    });
+
+    it('never covers a force-push', () => {
+      expect(coverOf({ turn, floor: floorAsk('force-push'), command: 'git push --force origin main' })).toBeNull();
+    });
   });
 
   it('covers only the consentable floor codes, and only when every stop is one', () => {
