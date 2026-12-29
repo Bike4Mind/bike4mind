@@ -28,6 +28,11 @@ const m = vi.hoisted(() => ({
 }));
 
 const recordListing = vi.hoisted(() => vi.fn());
+vi.mock('@server/services/publish/formerAddress', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/formerAddress')>()),
+  findPostByFormerAddress: async () => null,
+  resolveAddressUse: async () => ({ kind: 'ordinary' }),
+}));
 vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
   recordExploreListingChange: recordListing,
 }));

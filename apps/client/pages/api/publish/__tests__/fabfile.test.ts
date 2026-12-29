@@ -38,7 +38,8 @@ vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
     findOne: (filter: unknown) => {
       mocks.publishedFindOne(filter);
-      return { sort: () => ({ lean: mocks.publishedFindOneLean }) };
+      // `select` is the lookup for a page converted into an official post.
+      return { sort: () => ({ lean: mocks.publishedFindOneLean, select: () => ({ lean: async () => null }) }) };
     },
     findOneAndUpdate: mocks.findOneAndUpdate,
   },
@@ -103,7 +104,11 @@ describe('POST /api/publish/fabfile - body sourcing (#722)', () => {
     vi.clearAllMocks();
     mocks.checkPublishQuota.mockResolvedValue({ ok: true });
     mocks.publishedFindOneLean.mockResolvedValue(null);
-    mocks.findOneAndUpdate.mockResolvedValue({ publicId: 'f-abc', slug: 'f-abc' });
+    mocks.findOneAndUpdate.mockImplementation(async (_filter: unknown, update: { $set: Record<string, unknown> }) => ({
+      ...update.$set,
+      publicId: 'f-abc',
+      slug: 'f-abc',
+    }));
   });
 
   it('sources a text file body from S3 (filePath), not the empty file.text', async () => {

@@ -1,8 +1,10 @@
+import type { PublishedAddress } from '@bike4mind/common';
 import { PublishedArtifact } from '@bike4mind/database';
 import { buildPublishUrlPath } from '@bike4mind/server-utils/services/publish/paths';
+import { convertedFromUserSpace } from '@server/services/publish/formerAddress';
 import { absolutePublishUrl, LATEST_PAGE_FIRST } from '@server/services/publish/publishedPageUrl';
 
-type PublishedPageRow = { slug: string; source?: { artifactId?: string } };
+type PublishedPageRow = PublishedAddress & { source?: { artifactId?: string } };
 
 /**
  * Resolves the caller's own published page URL for each artifact id in ONE query, so a list never
@@ -15,19 +17,18 @@ export async function loadPublishedUrls(userId: string, artifactIds: string[]): 
   const pages = await PublishedArtifact.find({
     'source.artifactId': { $in: artifactIds },
     ownerId: userId,
-    tier: 'user',
-    scopeId: userId,
     deletedAt: null,
+    $or: [{ tier: 'user', scopeId: userId }, convertedFromUserSpace(userId)],
   })
     .sort(LATEST_PAGE_FIRST)
-    .select('slug source.artifactId')
+    .select('tier scopeId slug source.artifactId')
     .lean<PublishedPageRow[]>();
 
   const urls = new Map<string, string>();
   for (const page of pages) {
     const artifactId = page.source?.artifactId;
     if (artifactId && !urls.has(artifactId)) {
-      urls.set(artifactId, absolutePublishUrl(buildPublishUrlPath('user', userId, page.slug)));
+      urls.set(artifactId, absolutePublishUrl(buildPublishUrlPath(page.tier, page.scopeId, page.slug)));
     }
   }
   return urls;

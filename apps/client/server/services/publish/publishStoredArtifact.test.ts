@@ -32,6 +32,11 @@ const query = (value: unknown) => ({
     Promise.resolve(value).then(resolve, reject),
 });
 
+vi.mock('@server/services/publish/formerAddress', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/formerAddress')>()),
+  findPostByFormerAddress: async () => null,
+  resolveAddressUse: async () => ({ kind: 'ordinary' }),
+}));
 vi.mock('@bike4mind/database', () => ({
   liveShareTokens: (page: { shareTokens?: unknown[] }) => page.shareTokens ?? [],
   mcpConfirmationRepository: { create: (...a: unknown[]) => m.createConfirmation(...a) },
@@ -86,6 +91,8 @@ const artifact = { id: 'art-1', type: 'code' as const, title: 'Signup flow', ver
 const oldSha = createHash('sha256').update('old').digest('hex');
 const previousPage = {
   publicId: 'abc123def456',
+  tier: 'user',
+  scopeId: 'user-1',
   slug: 'signup-flow',
   publishedAt: new Date('2026-10-01'),
   ownerId: 'user-1',
@@ -312,7 +319,7 @@ describe('republishStoredArtifact', () => {
     await republishStoredArtifact({ ...base, publicId: previousPage.publicId });
     expect(m.findOne.mock.calls[0][0]).toMatchObject({
       'source.artifactId': artifact.id,
-      tier: 'user',
+      ownerId: user.id,
       publicId: previousPage.publicId,
     });
   });

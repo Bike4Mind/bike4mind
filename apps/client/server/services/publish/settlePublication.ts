@@ -8,7 +8,7 @@ import {
   type PublishedArtifactShareToken,
 } from '@bike4mind/database';
 import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
-import { recordOfficialPostChange } from './officialPublication';
+import { assertMayPublishAsOrganization, officialMustBePublic, recordOfficialPostChange } from './officialPublication';
 import type { CitableSource, PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import { checkPublishQuota } from './checkPublishQuota';
 import { invalidatePublishCdn, toCacheTarget } from '@bike4mind/server-utils/services/publish/invalidatePublishCdn';
@@ -48,13 +48,29 @@ function newPublicId(): string {
   return randomUUID().replace(/-/g, '').slice(0, 12);
 }
 
+/** The owner's own page for this source, if it has since been converted into an official post. */
+function findConvertedPost(ownerId: string, kind: SettleSource['kind'], sourceKey: Record<string, string | undefined>) {
+  return PublishedArtifact.findOne({
+    ownerId,
+    publishedAs: 'organization',
+    'previousAddresses.0': { $exists: true },
+    'source.kind': kind,
+    ...sourceKey,
+    deletedAt: null,
+  })
+    .sort({ publishedAt: -1 })
+    .select('scopeId')
+    .lean<{ scopeId: string } | null>();
+}
+
 /**
  * Write a reply or file publication, shared by pages/api/publish/reply.ts and fabfile.ts.
  * One record per owner+source for a personal page, and one more per organization for an official post, so
- * neither ever rewrites the other. Within that, one record whatever scope it was first published into: a re-publish
- * (a Team <-> Private switch included) rewrites that record in place, so the /p/r or /p/f link
- * the owner already handed out is the one the new scope and visibility apply to. Owner-keyed, so
- * an admin publishing someone else's source never rewrites the owner's record. Afterwards purges
+ * neither ever rewrites the other. The exception is a personal page converted into a post: it stays the
+ * source's page, so publishing the source again updates the post. Otherwise one record whatever scope it was
+ * first published into: a re-publish (a Team <-> Private switch included) rewrites that record in place, so the
+ * /p/r or /p/f link the owner already handed out is the one the new scope and visibility apply to. Owner-keyed,
+ * so an admin publishing someone else's source never rewrites the owner's record. Afterwards purges
  * the CDN when a cached public copy can exist and narrows older duplicates
  * (restrictDuplicatePublications). Returns the saved record, or the status + body to answer with;
  * throws the 429 from consumePublishAction when the owner's daily publish allowance is used up.
@@ -87,6 +103,17 @@ export async function settlePublication(input: SettlePublicationInput) {
     } | null>();
 
   if (visibility !== 'private' || tier !== existing?.tier || scopeId !== existing.scopeId) assertNotOwnerOnly(existing);
+
+  if (!existing && !publishedAs) {
+    const converted = await findConvertedPost(ownerId, source.kind, sourceKey);
+    if (converted) {
+      if (visibility !== 'public') throw officialMustBePublic();
+      await assertMayPublishAsOrganization(converted.scopeId, ownerId);
+      const asPost = { ...input, tier: 'organization' as const, scopeId: converted.scopeId };
+      await assertPublicationPublicLink(asPost);
+      return settlePublication({ ...asPost, publishedAs: 'organization' });
+    }
+  }
 
   if (existing?.shareTokens?.length && liveShareTokens(existing).length > 0) await assertPublicationPublicLink(input);
   // A re-publish into another scope (tier/scopeId) records its org afresh rather than carrying the old one.

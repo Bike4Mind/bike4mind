@@ -48,6 +48,19 @@ describe('publishing as an organization', () => {
     expect((uploads[0] as { slug: string }).slug).toBe((uploads[1] as { slug: string }).slug);
   });
 
+  it('updates a converted post at the address it has now', async () => {
+    const publish = artifactBundlePublisher({
+      artifactId: 'a1',
+      type: 'html',
+      title: 'My post',
+      content: '<p>Hi</p>',
+      userId: 'me',
+    });
+    await publish('public', { mode: 'update', existingSlug: 'launch', officialOrgId: 'org-1' }).catch(() => {});
+    const upload = post.mock.calls.find(([url]) => String(url).endsWith('/upload-url'))![1];
+    expect(upload).toMatchObject({ ...OFFICIAL, slug: 'launch' });
+  });
+
   it('looks up the existing post at the same address the publish uses', async () => {
     const get = vi.mocked(api.get).mockResolvedValue({ data: { artifacts: [] } });
     const input = { artifactId: 'a1', type: 'html', title: 'My post', content: '<p>Hi</p>', userId: 'me' } as const;

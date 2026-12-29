@@ -28,7 +28,7 @@ describe('loadPublishedUrls', () => {
   });
 
   it('resolves every id in one query scoped to the caller', async () => {
-    stubPages([{ slug: 'signup-flow', source: { artifactId: 'a1' } }]);
+    stubPages([{ tier: 'user', scopeId: 'u1', slug: 'signup-flow', source: { artifactId: 'a1' } }]);
 
     const urls = await loadPublishedUrls('u1', ['a1', 'a2']);
 
@@ -38,16 +38,23 @@ describe('loadPublishedUrls', () => {
     expect(mockFind).toHaveBeenCalledWith({
       'source.artifactId': { $in: ['a1', 'a2'] },
       ownerId: 'u1',
-      tier: 'user',
-      scopeId: 'u1',
       deletedAt: null,
+      $or: [
+        { tier: 'user', scopeId: 'u1' },
+        { publishedAs: 'organization', previousAddresses: { $elemMatch: { tier: 'user', scopeId: 'u1' } } },
+      ],
     });
+  });
+
+  it('links an artifact whose page became an official post to the post', async () => {
+    stubPages([{ tier: 'organization', scopeId: 'org1', slug: 'hello', source: { artifactId: 'a1' } }]);
+    expect((await loadPublishedUrls('u1', ['a1'])).get('a1')).toBe('https://app.example.com/p/organization/org1/hello');
   });
 
   it('keeps the latest page when an artifact has several', async () => {
     stubPages([
-      { slug: 'newest', source: { artifactId: 'a1' } },
-      { slug: 'older', source: { artifactId: 'a1' } },
+      { tier: 'user', scopeId: 'u1', slug: 'newest', source: { artifactId: 'a1' } },
+      { tier: 'user', scopeId: 'u1', slug: 'older', source: { artifactId: 'a1' } },
     ]);
 
     const urls = await loadPublishedUrls('u1', ['a1']);

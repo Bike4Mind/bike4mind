@@ -47,7 +47,8 @@ vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
     findOne: (filter: unknown) => {
       dbMocks.publishedFindOne(filter);
-      return { sort: () => ({ lean: dbMocks.publishedFindOneLean }) };
+      // `select` is the lookup for a page converted into an official post.
+      return { sort: () => ({ lean: dbMocks.publishedFindOneLean, select: () => ({ lean: async () => null }) }) };
     },
     findOneAndUpdate: dbMocks.findOneAndUpdate,
   },
@@ -129,7 +130,13 @@ describe('POST /api/publish/reply - ownership', () => {
     dbMocks.questLean.mockResolvedValue({ _id: 'msg1', reply: 'Hello world' });
     dbMocks.sessionLean.mockResolvedValue({ _id: 'sess1', userId: OWNER });
     dbMocks.publishedFindOneLean.mockResolvedValue(null);
-    dbMocks.findOneAndUpdate.mockResolvedValue({ publicId: 'abc123', slug: 'r-abc123' });
+    dbMocks.findOneAndUpdate.mockImplementation(
+      async (_filter: unknown, update: { $set: Record<string, unknown> }) => ({
+        ...update.$set,
+        publicId: 'abc123',
+        slug: 'r-abc123',
+      })
+    );
   });
 
   it('lets a non-admin publish their OWN reply (session owner)', async () => {

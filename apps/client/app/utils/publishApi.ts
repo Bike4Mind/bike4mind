@@ -187,7 +187,7 @@ export async function fetchMyTagVocabulary(): Promise<TagSuggestion[]> {
 export async function findPublishedByArtifact(artifactId: string): Promise<ManagedArtifact | null> {
   try {
     const { data } = await api.get<{ artifacts: ManagedArtifact[] }>(
-      `/api/publish/artifacts?sourceArtifactId=${encodeURIComponent(artifactId)}`
+      `/api/publish/artifacts?sourceArtifactId=${encodeURIComponent(artifactId)}&includeConverted=true`
     );
     return data.artifacts?.[0] ?? null;
   } catch {
@@ -197,7 +197,10 @@ export async function findPublishedByArtifact(artifactId: string): Promise<Manag
   }
 }
 
-function toPublishResult(a: ManagedArtifact, url: string): PublishResult {
+/** A live page the share dialog opens onto; `publishedAs` is set when the page became an official post. */
+export type LivePublication = PublishResult & { publishedAs?: PublishedAs | null };
+
+function toPublishResult(a: ManagedArtifact, url: string): LivePublication {
   return {
     publicId: a.publicId,
     url,
@@ -206,6 +209,7 @@ function toPublishResult(a: ManagedArtifact, url: string): PublishResult {
     slug: a.slug,
     visibility: a.visibility,
     publishedAt: a.publishedAt ?? '',
+    ...(a.publishedAs ? { publishedAs: a.publishedAs } : {}),
   };
 }
 
@@ -214,10 +218,10 @@ function toPublishResult(a: ManagedArtifact, url: string): PublishResult {
  * so reopening Publish & Share on an answer lands on the live page. Owner-scoped server-side.
  * Returns null on no match or on failure - publishing must never block on this lookup.
  */
-export async function findPublishedByReply(messageId: string): Promise<PublishResult | null> {
+export async function findPublishedByReply(messageId: string): Promise<LivePublication | null> {
   try {
     const { data } = await api.get<{ artifacts: ManagedArtifact[] }>(
-      `/api/publish/artifacts?sourceMessageId=${encodeURIComponent(messageId)}&limit=1`
+      `/api/publish/artifacts?sourceMessageId=${encodeURIComponent(messageId)}&limit=1&includeConverted=true`
     );
     const a = data.artifacts?.[0];
     return a ? toPublishResult(a, `/p/r/${a.publicId}`) : null;
@@ -260,6 +264,15 @@ export async function fetchPublishedExport(viewerPath: string, format: PublishEx
     responseType: 'text',
     transformResponse: [(d: unknown) => (typeof d === 'string' ? d : String(d ?? ''))],
   });
+  return data;
+}
+
+/** Turn the caller's own page into an official post of the organization. One-way; the old address redirects. */
+export async function convertToOfficialPost(
+  publicId: string,
+  input: { organizationId: string; slug?: string }
+): Promise<PublishResult> {
+  const { data } = await api.post<PublishResult>(`/api/publish/${encodeURIComponent(publicId)}/make-official`, input);
   return data;
 }
 
@@ -818,9 +831,9 @@ export function artifactBundlePublisher(input: {
       ...orgTierFields(visibility, orgId, opts?.officialOrgId),
       // 'update' pins the existing slug so finalize appends a version; 'new' with a prior
       // publication forces a unique slug so it can't collide back onto ANY existing one.
-      // An official post takes neither: `existingSlug` is the user's personal page, and publishing the
+      // A new official post takes neither: `existingSlug` is then the user's personal page, and publishing the
       // same artifact as the org again should add a version to the org's post.
-      ...(opts?.officialOrgId || !opts?.existingSlug
+      ...(!opts?.existingSlug || (opts.officialOrgId && opts.mode === 'new')
         ? {}
         : opts.mode === 'update'
           ? { slug: opts.existingSlug }
@@ -859,7 +872,7 @@ export function buildArtifactPublishWiring(input: {
   reactFiles?: Record<string, string> | null;
 }): {
   resolveExisting: () => Promise<ManagedArtifact | null>;
-  resolvePublished: () => Promise<PublishResult | null>;
+  resolvePublished: () => Promise<LivePublication | null>;
   resolveOfficialPost: ResolveOfficialPost;
   publish: (visibility: PublishVisibility, opts?: ArtifactPublishOpts) => Promise<PublishResult>;
   incompleteWarning?: string;

@@ -200,8 +200,9 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
   const response: PublishResult = {
     publicId: saved.publicId,
     url: `/p/f/${saved.publicId}`,
-    tier,
-    scopeId,
+    // The saved page's own scope: a page converted into an official post is updated where it is now.
+    tier: saved.tier,
+    scopeId: saved.scopeId,
     slug,
     visibility: viz.visibility,
     publishedAt: publishedAt.toISOString(),

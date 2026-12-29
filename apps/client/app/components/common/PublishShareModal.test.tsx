@@ -3440,6 +3440,159 @@ describe('PublishShareModal - publish as an organization', () => {
     });
   });
 
+  describe('making a personal page official', () => {
+    const ORG_PAGE = {
+      publicId: 'page-1',
+      url: '/p/u/me/hello',
+      tier: 'user',
+      scopeId: 'me',
+      slug: 'hello',
+      visibility: 'private',
+    } as PublishResult;
+    const POST = { ...ORG_PAGE, url: '/p/o/org-1/hello', tier: 'organization', scopeId: 'org-1', visibility: 'public' };
+    const shared = async (page: Partial<PublishResult> = {}, props: Partial<ModalProps> = {}) => {
+      publish.mockResolvedValue({ ...ORG_PAGE, ...page });
+      render(dialog(props));
+      create();
+      await screen.findByText('Shared & ready');
+    };
+    const openDialog = () => fireEvent.click(screen.getByTestId('make-official-open-btn'));
+    const confirm = () => fireEvent.click(screen.getByTestId('make-official-confirm-btn'));
+    beforeEach(() => apiPost.mockReset().mockResolvedValue({ data: POST }));
+
+    it('is offered only to a publisher, and for a Team page only in its own team', async () => {
+      await shared({ tier: 'organization', scopeId: 'org-2' });
+      expect(screen.queryByTestId('make-official-row')).not.toBeInTheDocument();
+      cleanup();
+      publisherOrg.current = null;
+      await shared();
+      expect(screen.queryByTestId('make-official-row')).not.toBeInTheDocument();
+      cleanup();
+      publisherOrg.current = { id: 'org-1', name: 'Acme' };
+      await shared({ tier: 'organization', scopeId: 'org-1' });
+      expect(screen.getByTestId('make-official-row')).toBeInTheDocument();
+    });
+
+    it('says what changes before converting, then shows the post at its new link', async () => {
+      await shared();
+      openDialog();
+      const effects = screen.getByTestId('make-official-effects');
+      expect(effects).toHaveTextContent('It becomes public.');
+      expect(effects).toHaveTextContent('The old link redirects to the new one.');
+      expect(screen.getByTestId('make-official-dialog')).toHaveTextContent("You can't undo this.");
+      expect(apiPost).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByTestId('make-official-address'), { target: { value: 'launch' } });
+      confirm();
+      await screen.findByText('Published as Acme');
+      expect(apiPost).toHaveBeenCalledExactlyOnceWith('/api/publish/page-1/make-official', {
+        organizationId: 'org-1',
+        slug: 'launch',
+      });
+      expect(screen.queryByTestId('make-official-dialog')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('make-official-row')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('publish-share-visibility')).not.toBeInTheDocument();
+    });
+
+    it('changes nothing when cancelled', async () => {
+      await shared();
+      openDialog();
+      fireEvent.click(screen.getByTestId('make-official-cancel-btn'));
+      expect(screen.queryByTestId('make-official-dialog')).not.toBeInTheDocument();
+      expect(apiPost).not.toHaveBeenCalled();
+      expect(screen.getByTestId('make-official-row')).toBeInTheDocument();
+    });
+
+    it('asks for another address when the organization uses this one', async () => {
+      await shared();
+      openDialog();
+      apiPost.mockRejectedValueOnce(httpError(409, { error: 'taken', code: 'official_address_taken' }));
+      confirm();
+      expect(await screen.findByTestId('make-official-address-error')).toHaveTextContent('Acme already has a post');
+      expect(screen.getByTestId('make-official-confirm-btn')).toBeDisabled();
+      fireEvent.change(screen.getByTestId('make-official-address'), { target: { value: 'hello-2' } });
+      expect(screen.queryByTestId('make-official-address-error')).not.toBeInTheDocument();
+      expect(screen.getByTestId('make-official-confirm-btn')).toBeEnabled();
+      fireEvent.change(screen.getByTestId('make-official-address'), { target: { value: 'Not Valid' } });
+      expect(screen.getByTestId('make-official-confirm-btn')).toBeDisabled();
+    });
+
+    it.each([
+      [500, { error: 'boom' }, "Couldn't make this official. Your page hasn't changed."],
+      [403, { code: 'not_org_publisher' }, 'You can no longer publish as Acme. Ask the team owner.'],
+      [409, { error: 'The page changed.' }, 'The page changed.'],
+    ])('explains a %i and lets the user try again', async (status, data, message) => {
+      await shared();
+      openDialog();
+      apiPost.mockRejectedValueOnce(httpError(status, data));
+      confirm();
+      expect(await screen.findByTestId('make-official-error')).toHaveTextContent(message);
+      expect(screen.getByTestId('make-official-confirm-btn')).toBeEnabled();
+    });
+
+    it('does not claim the page is unchanged when no answer came back', async () => {
+      await shared();
+      openDialog();
+      apiPost.mockRejectedValueOnce(new AxiosError('Network Error'));
+      confirm();
+      expect(await screen.findByTestId('make-official-error')).toHaveTextContent("Couldn't confirm the change.");
+    });
+
+    it('keeps the link of a shared reply, so it asks for no address', async () => {
+      await shared({ url: '/p/r/page-1', slug: 'r-page-1' });
+      openDialog();
+      expect(screen.queryByTestId('make-official-address')).not.toBeInTheDocument();
+      expect(screen.getByTestId('make-official-effects')).not.toHaveTextContent('Its link changes');
+      confirm();
+      await screen.findByText('Published as Acme');
+      expect(apiPost).toHaveBeenCalledWith('/api/publish/page-1/make-official', { organizationId: 'org-1' });
+    });
+
+    it('reopens a converted page as an update of the post, never as a second one', async () => {
+      render(
+        dialog({
+          resolveExisting: () =>
+            Promise.resolve({
+              title: 'Hello',
+              versionsCount: 1,
+              slug: 'launch',
+              visibility: 'public',
+              commentPolicy: 'none',
+              discoverable: false,
+              publishedAs: 'organization',
+              scopeId: 'org-1',
+            }),
+        })
+      );
+      await screen.findByTestId('publish-share-mode-update');
+      expect(screen.queryByTestId('publish-share-visibility')).not.toBeInTheDocument();
+      create();
+      await screen.findByText('Published as Acme');
+      expect(publish).toHaveBeenCalledExactlyOnceWith('public', {
+        mode: 'update',
+        existingSlug: 'launch',
+        officialOrgId: 'org-1',
+      });
+      expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { commentPolicy: 'none' });
+      cleanup();
+      render(
+        dialog({
+          resolveExisting: () =>
+            Promise.resolve({
+              title: 'Hello',
+              versionsCount: 1,
+              slug: 'launch',
+              visibility: 'public',
+              publishedAs: 'organization',
+              scopeId: 'org-1',
+            }),
+        })
+      );
+      await screen.findByTestId('publish-share-mode-update');
+      fireEvent.click(radio('new')!);
+      expect(screen.queryByTestId('publish-share-as')).not.toBeInTheDocument();
+    });
+  });
+
   it('leaves a reopened dialog alone when an earlier publish finishes, and still saves its settings', async () => {
     let finish: (result: PublishResult) => void = () => undefined;
     publish.mockReturnValueOnce(new Promise<PublishResult>(resolve => (finish = resolve)));

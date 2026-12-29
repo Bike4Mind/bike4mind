@@ -10,6 +10,7 @@ import { teamListingAfterChange } from '@server/services/publish/teamListing';
 import { assertNotOwnerOnly } from '@server/services/publish/ownerOnlyPage';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { findPostByFormerAddress, resolveAddressUse } from './formerAddress';
 import {
   assertMayPublishAsOrganization,
   assertOfficialShape,
@@ -280,6 +281,34 @@ async function assertMayWriteAddress(
   assertSamePublisher(existing, target);
 }
 
+/**
+ * Where a publish must land. A page converted into an official post left its address behind: an update from the same
+ * source goes to the post, as the organization, and nothing else may take the address. The ordinary checks for an
+ * official post (its shape, and the right to publish it) then apply to the result.
+ */
+async function resolveBundleTarget<
+  T extends {
+    tier: PublishScopeTier;
+    scopeId: string;
+    slug: string;
+    publishedAs?: PublishedAs;
+    source?: { artifactId?: string };
+  },
+>(request: T, createOnly: boolean | undefined): Promise<T> {
+  const use = await resolveAddressUse(
+    { tier: request.tier, scopeId: request.scopeId, slug: request.slug },
+    request.source
+  );
+  if (use.kind === 'ordinary') return request;
+  if (createOnly) throw slugTaken();
+  if (use.kind === 'reserved') throw addressReserved();
+  const { tier, scopeId, slug } = use.post;
+  return { ...request, tier, scopeId, slug, publishedAs: 'organization' };
+}
+
+const addressReserved = () =>
+  slugOwnedByOther('This address belongs to an official post. Choose a different address.', ConflictError);
+
 export interface CreateBundleUploadInput extends UploadUrlRequest {
   user: BundlePublisher;
   logger: PublishLogger;
@@ -300,9 +329,9 @@ export interface CreateBundleUploadInput extends UploadUrlRequest {
  */
 export async function createBundleUpload(input: CreateBundleUploadInput): Promise<UploadUrlResponse> {
   const { user, logger, credential, keep = [], baseSha256Index, createOnly, fileSources, ...request } = input;
-  const body = { ...request, scopeId: officialScopeId(request) };
+  const requested = { ...request, scopeId: officialScopeId(request) };
   const sources = fileSources?.entries ?? [];
-  const allPaths = [...body.files, ...sources, ...keep].map(f => f.path);
+  const allPaths = [...requested.files, ...sources, ...keep].map(f => f.path);
 
   if (allPaths.length > PUBLISH_LIMITS.maxFiles) {
     throw new BadRequestError(`Too many files (max ${PUBLISH_LIMITS.maxFiles})`, {
@@ -311,7 +340,7 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
   }
   allPaths.forEach(assertBundlePath);
   let totalBytes = 0;
-  for (const f of body.files) {
+  for (const f of requested.files) {
     assertFileFits(f.path, f.size, f.mimeType);
     totalBytes += f.size;
   }
@@ -321,8 +350,9 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     });
   }
 
-  const official = body.publishedAs === 'organization';
-  if (!official) await assertScope(user, body.tier, body.scopeId);
+  const official = requested.publishedAs === 'organization';
+  if (!official) await assertScope(user, requested.tier, requested.scopeId);
+  const body = await resolveBundleTarget(requested, createOnly);
   const viz = assertVisibility(body.tier, body.visibility);
   assertOfficialShape({ ...body, visibility: viz.visibility });
 
@@ -555,6 +585,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
     });
   }
   if (manifest.publishedAs !== 'organization') await assertScope(user, manifest.tier, manifest.scopeId);
+  // Again here: the page may have been converted since the upload.
+  manifest = await resolveBundleTarget(manifest, manifest.createOnly);
   assertOfficialShape(manifest);
   const viz = resolveVisibility(manifest.tier, manifest.visibility);
   if (!viz.ok || viz.visibility !== manifest.visibility) {
@@ -598,6 +630,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
       listedInExplore?: boolean;
     } | null>();
 
+  // Asked after the lookup too, so a conversion that finished between the two cannot leave its old address looking free.
+  if (!previous && (await findPostByFormerAddress(manifest))) throw addressReserved();
   // Checked again here: another publish may have taken the address since the upload.
   if (previous && manifest.createOnly) throw slugTaken();
   await assertMayWriteAddress(previous, manifest, user);

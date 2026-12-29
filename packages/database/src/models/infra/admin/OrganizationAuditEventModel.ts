@@ -29,6 +29,7 @@ export const ORGANIZATION_AUDIT_ACTIONS = [
   'official_post.published',
   'official_post.updated',
   'official_post.unpublished',
+  'official_post.converted',
   'org_artifact.shared',
   'org_artifact.updated',
   'org_artifact.update_undone',

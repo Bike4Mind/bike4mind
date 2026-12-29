@@ -7,6 +7,7 @@ import { buildListVisibilityFilter } from './buildListFilter';
 import { buildListQuery, type ListQueryParams } from './buildListQuery';
 import { excludeNonLiveOwners } from './loadLiveOwner';
 import type { PublishUser } from './checkScopePermission';
+import { CONVERTED_PAGES } from './formerAddress';
 import { heldPublicationsFilter, ownerLivePublicationsFilter } from './publicationControl';
 import { finishPageRow, pageRowProjection } from './ownerPageRow';
 import { signOwnerThumbnailUrl } from './thumbnailUrl';
@@ -27,6 +28,8 @@ export interface ListPublishedPagesInput extends ListQueryParams {
   mine?: boolean;
   sourceArtifactId?: string;
   sourceMessageId?: string;
+  /** With a source: also the caller's page of it that became an official post, while they may publish it. */
+  includeConverted?: boolean;
   facets?: boolean;
   limit?: number;
   skip?: number;
@@ -90,11 +93,19 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
   const ownerScoped = Boolean(sourceArtifactId || sourceMessageId || mine);
   if (ownerScoped) {
     // Every owner-scoped lookup lists only pages the caller still holds. A by-source lookup finds the caller's
-    // own page to update, so it leaves official posts out; `mine` lists them, marked by `publishedAs`.
+    // own page to update, so it leaves official posts out unless the caller asks for converted ones; `mine` lists them, marked by `publishedAs`.
     Object.assign(
       scope,
       sourceArtifactId || sourceMessageId
-        ? await ownerLivePublicationsFilter(userId)
+        ? input.includeConverted
+          ? {
+              ownerId: userId,
+              $and: [
+                await heldPublicationsFilter(userId),
+                { $or: [{ publishedAs: { $ne: 'organization' } }, CONVERTED_PAGES] },
+              ],
+            }
+          : await ownerLivePublicationsFilter(userId)
         : { ownerId: userId, ...(await heldPublicationsFilter(userId)) }
     );
     if (sourceArtifactId) {

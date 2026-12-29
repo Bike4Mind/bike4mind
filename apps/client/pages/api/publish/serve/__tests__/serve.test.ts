@@ -121,6 +121,12 @@ vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   },
 }));
 
+const former = vi.hoisted(() => ({ find: vi.fn() }));
+vi.mock('@server/services/publish/formerAddress', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/formerAddress')>()),
+  findPostByFormerAddress: former.find,
+}));
+
 const officialPage = vi.hoisted(() => ({ byline: null as OfficialByline | null, load: vi.fn() }));
 vi.mock('@server/services/publish/officialByline', async importOriginal => ({
   ...(await importOriginal<typeof import('@server/services/publish/officialByline')>()),
@@ -225,6 +231,58 @@ beforeEach(() => {
   mockUserExists.mockReset().mockResolvedValue(null);
   mockUserFind.mockReset();
   officialPage.byline = null;
+  former.find.mockReset().mockResolvedValue(null);
+});
+
+describe('GET /api/publish/serve - former address of an official post', () => {
+  const ORG_ID = '65000000000000000000000a';
+  const post = { publicId: 'pub1', tier: 'organization', scopeId: ORG_ID, slug: 'launch', ownerId: 'owner1' };
+  const open = async (path: string[], query: Record<string, unknown> = {}, headers: Record<string, string> = {}) => {
+    const { req, res } = createMocks({
+      method: 'GET',
+      query: { path, ...query },
+      headers: { host: 'app.bike4mind.com', ...headers },
+    });
+    (req as Record<string, unknown>).logger = { error: vi.fn(), warn: vi.fn(), info: vi.fn() };
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(req, res);
+    return res;
+  };
+
+  it('redirects for good, keeping the asset path and every query value', async () => {
+    former.find.mockResolvedValue(post);
+    const res = await open(['u', 'scope123', 'my-slug', 'css', 'a b.css'], { v: 'x&y', tag: ['1', '2'] });
+    expect(res._getStatusCode()).toBe(301);
+    expect(res._getRedirectUrl()).toBe(`/p/o/${ORG_ID}/launch/css/a%20b.css?v=x%26y&tag=1&tag=2`);
+    expect(res.getHeader('Cache-Control')).toBe('no-store');
+    expect(former.find).toHaveBeenCalledWith(
+      expect.objectContaining({ tier: 'user', scopeId: 'scope123', slug: 'my-slug' })
+    );
+  });
+
+  it('adds no query of its own', async () => {
+    former.find.mockResolvedValue(post);
+    expect((await open(['u', 'scope123', 'my-slug']))._getRedirectUrl()).toBe(`/p/o/${ORG_ID}/launch`);
+  });
+
+  it('serves a live page at the address before looking for a former one', async () => {
+    mockArtifactFindOne.mockReturnValue(bundle());
+    mockDownload.mockResolvedValue(Buffer.from('<html></html>'));
+    expect((await open(['u', 'scope123', 'my-slug']))._getStatusCode()).toBe(200);
+    expect(former.find).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['is unpublished or taken down', { deletedAt: new Date() }, true],
+    ['has no live publisher', {}, false],
+  ])('answers the plain 404 when the post %s', async (_label, over, publisherLive) => {
+    const unknown = await open(['u', 'scope123', 'my-slug']);
+    former.find.mockResolvedValue({ ...post, ...over });
+    if (!publisherLive) mockUserFindById.mockResolvedValue(null);
+    const res = await open(['u', 'scope123', 'my-slug']);
+    expect(res._getStatusCode()).toBe(404);
+    expect(res._getData()).toBe(unknown._getData());
+    expect(res._getRedirectUrl()).toBe('');
+  });
 });
 
 describe('GET /api/publish/serve - owner check', () => {

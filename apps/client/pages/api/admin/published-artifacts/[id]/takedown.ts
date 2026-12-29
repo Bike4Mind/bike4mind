@@ -5,6 +5,8 @@ import { ApiKeyScope, assertCanActOnAdminTarget, isFullAdmin, NotFoundError } fr
 import { adminApi } from '@server/middlewares/adminApi';
 import { PublishedArtifact, PublishedArtifactReport, User, withTransaction } from '@bike4mind/database';
 import { invalidatePublishCdn, toCacheTarget } from '@server/services/publish';
+import { findPostByFormerAddress } from '@server/services/publish/formerAddress';
+import { ConflictError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest, userAuditTarget } from '@bike4mind/server-utils/utils/adminAudit';
 
 /**
@@ -123,6 +125,12 @@ const handler = adminApi({
     try {
       artifact = await withTransaction(async () => {
         const ownerFilter = await checkedOwnerFilter(req.user, publicId);
+        const page = await PublishedArtifact.findOne({ publicId, moderationStatus: 'taken_down' })
+          .select('tier scopeId slug')
+          .lean();
+        if (page && (await findPostByFormerAddress({ tier: page.tier, scopeId: page.scopeId, slug: page.slug }))) {
+          throw new ConflictError('Cannot restore - this URL now belongs to an official post.');
+        }
         // reportCount is intentionally NOT reset - it's an audit trail. A restored
         // page therefore re-appears (briefly) near the top of the `status=reported`
         // sort until its reports resolve organically; preferred over erasing history.

@@ -17,7 +17,9 @@ describe('findPublishedByReply', () => {
   it('queries the owner list by encoded source message id with a limit of one', async () => {
     mockGet.mockResolvedValue({ data: { artifacts: [] } });
     await findPublishedByReply('a b/c');
-    expect(mockGet).toHaveBeenCalledWith('/api/publish/artifacts?sourceMessageId=a%20b%2Fc&limit=1');
+    expect(mockGet).toHaveBeenCalledWith(
+      '/api/publish/artifacts?sourceMessageId=a%20b%2Fc&limit=1&includeConverted=true'
+    );
   });
 
   it('maps a hit to the share result with a reply viewer url', async () => {

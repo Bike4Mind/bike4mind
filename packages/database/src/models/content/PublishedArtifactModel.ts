@@ -216,6 +216,15 @@ const SourceSubSchema = new Schema(
   { _id: false }
 );
 
+const PublishedAddressSubSchema = new Schema(
+  {
+    tier: { type: String, required: true, enum: ['user', 'project', 'organization'] },
+    scopeId: { type: String, required: true },
+    slug: { type: String, required: true },
+  },
+  { _id: false }
+);
+
 const PublishedArtifactSchema = new Schema(
   {
     publicId: { type: String, required: true, unique: true },
@@ -226,6 +235,9 @@ const PublishedArtifactSchema = new Schema(
     slug: { type: String, required: true },
     // Set on an official post, absent otherwise; see PublishedAsSchema in @bike4mind/common.
     publishedAs: { type: String, enum: ['organization'] },
+    // Set by the conversion to an official post, and kept after a delete so the address stays reserved.
+    // Query through formerAddressFilter (apps/client/server/services/publish/formerAddress.ts).
+    previousAddresses: { type: [PublishedAddressSubSchema], default: undefined },
 
     title: { type: String, required: true, maxlength: 200 },
     description: { type: String, maxlength: 1000 },
@@ -411,6 +423,11 @@ const PublishedArtifactSchema = new Schema(
 PublishedArtifactSchema.index(
   { tier: 1, scopeId: 1, slug: 1 },
   { unique: true, partialFilterExpression: { deletedAt: null } }
+);
+// Former addresses, for the redirect and for refusing to reuse one. Not unique: a conversion is the only writer.
+PublishedArtifactSchema.index(
+  { 'previousAddresses.scopeId': 1, 'previousAddresses.slug': 1, 'previousAddresses.tier': 1 },
+  { partialFilterExpression: { 'previousAddresses.slug': { $type: 'string' } } }
 );
 // Unguessable share-token lookup for `/a/<shareToken>`. Partial-unique on string-typed
 // tokens only: a row with no links has an EMPTY array, so the `shareTokens.token` path does

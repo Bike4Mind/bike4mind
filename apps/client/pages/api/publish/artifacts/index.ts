@@ -14,6 +14,8 @@ import { publicationCredential } from '@server/publish/publicationCredential';
  * Query params (all optional):
  *   mine, sourceArtifactId  - scoping, as before
  *   sourceMessageId         - owner-scoped lookup of the caller's publication of one chat reply
+ *   includeConverted        - with a source: also the caller's page of it that became an official post, so the share
+ *                             dialog updates that post. Off by default: Unpublish leaves official posts alone.
  *   q                       - substring match on title + description (the STORED title; see
  *                             replyTitleBody below for how a reply row's displayed title can differ)
  *   kind, visibility, gate, comments, tag - facet filters
@@ -81,6 +83,7 @@ const handler = baseApi({
       user: req.user,
       sourceArtifactId: optionalString(query.sourceArtifactId),
       sourceMessageId: optionalString(query.sourceMessageId),
+      includeConverted: query.includeConverted === 'true',
       mine: query.mine === 'true' || query.mine === '1',
       facets: query.facets === 'true' || query.facets === '1',
       limit: optionalInt(query.limit),

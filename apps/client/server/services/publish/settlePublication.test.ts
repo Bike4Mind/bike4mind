@@ -21,7 +21,8 @@ vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
     findOne: (filter: unknown) => {
       mocks.findOne(filter);
-      return { sort: () => ({ lean: mocks.findOneLean }) };
+      // `select` is the lookup for a page converted into an official post (convertToOfficialPost.e2e.test.ts).
+      return { sort: () => ({ lean: mocks.findOneLean, select: () => ({ lean: async () => null }) }) };
     },
     findOneAndUpdate: mocks.findOneAndUpdate,
   },
