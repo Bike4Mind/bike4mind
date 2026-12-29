@@ -602,6 +602,14 @@ describe('InstalledAppRuntime.install', () => {
     return harness({ records: [], bundles: { 'app-one': bundle } });
   };
 
+  it('refuses an unusable name or icon without calling the server', async () => {
+    const h = await empty();
+    for (const choice of [{ name: ' ' }, { icon: 'A' }]) {
+      expect(await h.runtime.install({ ...request, ...choice })).toMatchObject({ reason: 'not_installable' });
+    }
+    expect(h.server.installApp).not.toHaveBeenCalled();
+  });
+
   it('sends a chosen name and icon and lists them', async () => {
     const h = await empty();
     await h.runtime.install({ ...request, name: 'Tips', icon: '\u{1F680}' });
