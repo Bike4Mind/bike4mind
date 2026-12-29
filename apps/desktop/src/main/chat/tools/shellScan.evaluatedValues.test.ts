@@ -155,6 +155,8 @@ describe('shell scan: values bash evaluates', () => {
     'x=1 | :; echo $((x))',
     'x=1 & echo $((x))',
     'x=1 true; echo $((x))',
+    'time A+=1 x=1 true; echo $((x))',
+    'coproc A=1 x=1 true; echo $((x))',
     '(( 0 && (x=1) )); echo $((x))',
     'x+=1; echo $((x))',
     'x[1]=1; echo $((x))',
@@ -777,6 +779,19 @@ describe('shell scan: values bash evaluates', () => {
     'x=$(cat g); coproc A=1 A[0]=1 declare -i y=x; wait',
     'x=$(cat g); o=-p; sleep 0 & wait -n $o "$x" $!',
     'x=$(cat g); sleep 0 & wait -np"$x" $!',
+    'x=$(cat g); set -x; time CFLAGS+=-O2 PS4="$x" ls',
+    'set -x; time A+=1 PS4="$(cat f)" ls',
+    'x=$(cat g); set -x; coproc A+=1 PS4="$x" ls; wait',
+    'x=$(cat g); set -x; coproc A=1 PS4="$x" ls; wait',
+    "x=$(cat g); export x; time A+=1 bash -c 'let x'",
+    "x=$(cat g); export x; time A+=1 env bash -c 'let x'",
+    'x=$(cat g); coproc foo_1=1 declare -i y=x; wait',
+    'x=$(cat g); coproc _a=1 declare -i y=x; wait',
+    'x=$(cat g); c=let; time A+=1 $c y=x',
+    'x=$(cat g); f() { sleep 0 & wait -n "$1y[x]" $!; }; f -p',
+    'x=$(cat g); for v in ok \'w[x]\'; do sleep 0 & wait -np"$v" $!; done',
+    "x=$(cat g); export x; time A+=1 /bin/bash -c 'let x'",
+    "x=$(cat g); export x; time A+=1 bash --norc -ec 'let x'",
   ])('does not call a script fully read that evaluates a value the scan cannot prove: %j', async command => {
     expect(await notFullyRead(command)).toBe(true);
   });
@@ -960,6 +975,12 @@ describe('shell scan: values bash evaluates', () => {
     'sleep 0 & v=done; wait -np"$v" $!',
     "declare -a b=({} 'cost $5')",
     'sleep 0 & wait "$!" "$1"',
+    'set -x; time A+=1 PS4="+ " ls',
+    'time A+=1 bash run.sh',
+    'time CXXFLAGS+=-O2 g++ x.cc',
+    'time CXXFLAGS+=-O2 clang++ a.cc',
+    'time A+=1 unalias ls',
+    'x=$(cat g); nohup A=1 declare -i y=x',
   ])('still reads a command whose words hold only known values: %j', async command => {
     expect(await notFullyRead(command)).toBe(false);
   });

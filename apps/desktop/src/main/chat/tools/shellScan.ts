@@ -1993,8 +1993,14 @@ export function scriptVariables(root: Node, evaluated = false): ScriptVariables 
         }
       }
       at = end;
-      // `coproc A=1 declare y`: the wrapper table lists no assignments for it, which the walk's reading keeps.
-      while (evaluated && word === 'coproc' && /^[A-Za-z_]\w*(\[[^]*\])?=/.test(list[at] ?? '')) at++;
+      // `coproc A=1 declare y`, `time A+=1 B=2 ls`: assignments the wrapper table does not list, which the walk's
+      // reading keeps.
+      while (evaluated && /^(coproc|time)$/.test(word) && /^[A-Za-z_]\w*(\[[^]*\])?\+?=/.test(list[at] ?? '')) {
+        prefixOf = node.startIndex;
+        named(list[at] ?? '', undefined);
+        prefixOf = undefined;
+        at++;
+      }
     }
     splits ||= splitString(list) !== null;
     const program = list[at] ?? '';
@@ -5084,16 +5090,20 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
   const functions = new Set(
     root.descendantsOfType('function_definition').map(node => node?.childForFieldName('name')?.text)
   );
-  const mayEvaluate = (program: string): boolean =>
-    !/^[\w./-]+$/.test(program) ||
+  const mayEvaluate = ({ program, args }: (typeof calls)[number]): boolean =>
+    !/^[\w./+-]+$/.test(program) ||
     EVALUATES_WORDS.test(program) ||
     DECLARES.test(program) ||
     /^(eval|source|\.|trap|alias)$/.test(program) ||
+    isWrapper(program) ||
+    (SHELL_PROGRAM.test(programName(program)) && args.some(word => SHELL_C.test(joined(word)))) ||
     functions.has(program);
-  const misreadsProgram = ({ node, before, program }: (typeof calls)[number]): boolean =>
-    before.some(word => word.includes('+=') && (mayEvaluate(program) || integers.has(word.split('+=', 1)[0] ?? ''))) ||
-    node.children.some((child, index) => {
-      const next = node.children[index + 1];
+  const misreadsProgram = (call: (typeof calls)[number]): boolean =>
+    call.before.some(
+      word => word.includes('+=') && (mayEvaluate(call) || integers.has(word.split('+=', 1)[0] ?? ''))
+    ) ||
+    call.node.children.some((child, index) => {
+      const next = call.node.children[index + 1];
       return (
         child?.type === 'variable_assignment' && child.endIndex === next?.startIndex && !next.type.endsWith('redirect')
       );
