@@ -11,10 +11,9 @@ import { laneMetadata, type LaneAccount } from './lane';
 import { pseudonymizeUserId } from './pseudonymize';
 import { stableEventId } from './signupEvents';
 
-// docs-site/docs/security/telemetry-data-classification.md describes this event and must stay in sync.
+// docs-site/docs/security/telemetry-data-classification.md describes these events and must stay in sync.
 
-export const FEATURE_USED_EVENT = 'feature_used';
-
+/** Each feature is sent as its own event name, so none may match another event the host sends. */
 export const FEATURE_USED_FEATURES = [
   'quest_master_session',
   'chat',
@@ -54,7 +53,6 @@ type DownloadPlatform = (typeof DOWNLOAD_PLATFORMS)[number];
 const EVERY_OCCURRENCE: ReadonlySet<FeatureUsedFeature> = new Set(['quest_master_session', 'desktop_download']);
 
 const METADATA_FIELDS = {
-  feature: z.enum(FEATURE_USED_FEATURES),
   client: z.enum(CLIENT_SURFACES),
   platform: z.enum(DOWNLOAD_PLATFORMS),
 } as const;
@@ -98,7 +96,7 @@ function featureEventId({ feature, client, occurrenceId }: FeatureUsedInput, pse
   const scope = EVERY_OCCURRENCE.has(feature)
     ? ['occurrence', occurrenceId ?? crypto.randomUUID()]
     : ['day', client ?? '', new Date().toISOString().slice(0, 10)];
-  return stableEventId(FEATURE_USED_EVENT, HOST_PRODUCT_ID, feature, pseudonym, ...scope);
+  return stableEventId(feature, HOST_PRODUCT_ID, pseudonym, ...scope);
 }
 
 function warnNotRecorded(logger: Logger, feature: FeatureUsedFeature, error: unknown): void {
@@ -132,12 +130,11 @@ async function sendFeatureUsed(
 
     await emitProductEvent({
       productId: HOST_PRODUCT_ID,
-      event: FEATURE_USED_EVENT,
+      event: feature,
       eventId,
       ...(userId && { userId }),
       ...(sessionId && { sessionId }),
       metadata: {
-        feature,
         ...(client && { client }),
         ...(platform && feature === 'desktop_download' && { platform }),
         ...laneMetadata(account),

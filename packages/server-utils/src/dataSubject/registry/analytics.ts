@@ -25,7 +25,7 @@ export const analyticsHolders = {
   },
   FeatureUsedClaim: {
     kind: 'pseudonymous',
-    note: 'Send-once marker for a feature_used event, keyed by a hash built from a salted HMAC of the user id; expires after 3 days.',
+    note: 'Send-once marker for a feature-use event, keyed by a hash built from a salted HMAC of the user id; expires after 3 days.',
   },
   // Admin-recorded launch and eligibility history; `note` is the admin's free text and is not scanned.
   FeatureRelease: {

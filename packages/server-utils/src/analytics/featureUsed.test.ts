@@ -59,17 +59,17 @@ afterEach(() => {
 });
 
 describe('recordFeatureUsed', () => {
-  it('sends one event per user, feature and client per day', async () => {
+  it('sends one event named after the feature per user, feature and client per day', async () => {
     const chat = { feature: 'chat', userId: 'u1', client: 'web', sessionId: 'visit-1' } as const;
     await recordFeatureUsed(chat, logger);
     await recordFeatureUsed(chat, logger);
     expect(sent()).toEqual([
       expect.objectContaining({
-        event: 'feature_used',
+        event: 'chat',
         productId: 'bike4mind',
         userId: pseudonymize('u1', 'salt'),
         sessionId: 'visit-1',
-        metadata: { feature: 'chat', client: 'web' },
+        metadata: { client: 'web' },
       }),
     ]);
     expect(findById).toHaveBeenCalledTimes(1);
@@ -78,7 +78,7 @@ describe('recordFeatureUsed', () => {
     await recordFeatureUsed({ ...chat, client: 'desktop' }, logger);
     await recordFeatureUsed({ ...chat, feature: 'voice' }, logger);
     await recordFeatureUsed({ ...chat, userId: 'u2' }, logger);
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(sent().map(event => event.event)).toEqual(['chat', 'chat', 'voice', 'chat']);
 
     vi.setSystemTime(new Date('2026-06-02T00:00:00.000Z'));
     await recordFeatureUsed(chat, logger);
@@ -101,7 +101,8 @@ describe('recordFeatureUsed', () => {
 
   it('leaves an unknown client out', async () => {
     await recordFeatureUsed({ feature: 'agent_execution', userId: 'u1' }, logger);
-    expect(sent()[0].metadata).toEqual({ feature: 'agent_execution' });
+    expect(sent()[0].event).toBe('agent_execution');
+    expect(sent()[0].metadata).toBeUndefined();
   });
 
   it('counts every occurrence of a quest master session, each once', async () => {
@@ -116,8 +117,9 @@ describe('recordFeatureUsed', () => {
   it('sends a signed-out download anonymously, without a user read', async () => {
     await recordFeatureUsed({ feature: 'desktop_download', occurrenceId: 'd1', platform: 'mac' }, logger);
     expect(sent()[0]).toMatchObject({
+      event: 'desktop_download',
       userId: OVERWATCH_ANONYMOUS_USER_ID,
-      metadata: { feature: 'desktop_download', platform: 'mac' },
+      metadata: { platform: 'mac' },
     });
     expect(findById).not.toHaveBeenCalled();
   });
@@ -129,7 +131,7 @@ describe('recordFeatureUsed', () => {
 
   it('sends the platform for a download only', async () => {
     await recordFeatureUsed({ feature: 'chat', userId: 'u1', platform: 'mac' }, logger);
-    expect(sent()[0].metadata).toEqual({ feature: 'chat' });
+    expect(sent()[0].metadata).toBeUndefined();
   });
 
   it.each([
@@ -139,7 +141,7 @@ describe('recordFeatureUsed', () => {
   ])('marks %s', async (_name, flags, marks) => {
     account.current = flags;
     await recordFeatureUsed({ feature: 'chat', userId: 'u1' }, logger);
-    expect(sent()[0].metadata).toEqual({ feature: 'chat', ...marks });
+    expect(sent()[0].metadata).toEqual(marks);
   });
 
   it.each([
@@ -199,7 +201,7 @@ describe('recordRequestFeatureUsed', () => {
     ['an OAuth grant', { user: { id: 'u1', oauthGrant: {} } }, 'api'],
   ])('attributes %s to its client without a user read', async (_name, over, client) => {
     await recordRequestFeatureUsed(request(over), 'chat');
-    expect(sent()[0].metadata).toEqual({ feature: 'chat', client });
+    expect(sent()[0].metadata).toEqual({ client });
     expect(findById).not.toHaveBeenCalled();
   });
 
@@ -219,14 +221,16 @@ describe('recordRequestFeatureUsed', () => {
       platform: 'linux',
     });
     expect(sent()[0]).toMatchObject({
+      event: 'desktop_download',
       userId: OVERWATCH_ANONYMOUS_USER_ID,
-      metadata: { feature: 'desktop_download', client: 'web', platform: 'linux' },
+      metadata: { client: 'web', platform: 'linux' },
     });
   });
 
   it('marks an admin whose API key withholds the admin role', async () => {
     const user = withholdAdminRole({ id: 'u1', isAdmin: true });
     await recordRequestFeatureUsed(request({ user, apiKeyInfo: { keyId: 'k1' } }), 'api_request');
-    expect(sent()[0].metadata).toEqual({ feature: 'api_request', client: 'api', internal: true });
+    expect(sent()[0].event).toBe('api_request');
+    expect(sent()[0].metadata).toEqual({ client: 'api', internal: true });
   });
 });

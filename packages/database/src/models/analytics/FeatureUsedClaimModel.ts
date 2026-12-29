@@ -5,7 +5,7 @@ import mongoose, { Model, Schema, model } from 'mongoose';
 export const FEATURE_USED_CLAIM_TTL_SECONDS = 3 * 24 * 60 * 60;
 
 /**
- * Marks one `feature_used` event as taken, so only one process sends it. Holds the event id, a salted
+ * Marks one feature-use event as taken, so only one process sends it. Holds the event id, a salted
  * hash, and nothing else about the user.
  */
 export interface IFeatureUsedClaim {
