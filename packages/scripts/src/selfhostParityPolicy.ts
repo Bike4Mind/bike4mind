@@ -164,7 +164,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   broker('queue:infra/statusPage.ts:statusTickDLQ', 'c74a0dcd0be7dfe4a366a2e86e577b0b9befb3f32abbb673372252414f5fd379'),
   wired(
     'schedule:infra/statusPage.ts:statusTick',
-    '75358f24b436e8b169aa5b1fc0776ff9e53561be3756d0a9b6fe1566797116c8',
+    '213c65fae8b36bab92fea52947a3b41feab1d352d29d1b2ee38e77a7be51d654',
     {
       source: 'apps/workers/src/selfhost/statusTick.ts',
       symbol: 'registerStatusTick',
@@ -394,7 +394,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'function:infra/agentExecutor.ts:AgentExecutor',
-    'bacd159292f781029d0d8cec37622788daa91f69ea80807d456dc63ad4489fb6',
+    '66f1b7d764ff388098527bda46c70eb244e60e9014aaa54156859f57e8ed36f1',
     [
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
@@ -541,7 +541,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'queue:infra/queues.ts:agentContinuationQueue',
-    'f69884b71ed0a62f2e9e150437eeb3bbf0e14d7b7f788bd2f60d24042cd4bead',
+    '78ae658637d445a0afcb8f53d479dbe0035ac7ad8d2baab10309394e7b222b73',
     [
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
@@ -833,7 +833,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/queues.ts:callableFunctionCallQueue',
-    'e6413e4f0414a629ff3393fec11e4b13a952b0b96e971817263298c6a413d32b',
+    '966a54dc4857ee5f37b7ea0b514e5f11c1bcd94dd365ed1122ad205762c80ee5',
     'Asynchronous function calls are not wired on self-host: the broker declares the queue but nothing consumes it, so an async invoke answers 503 and a synchronous call still runs.',
     ['lambda:InvokeFunction']
   ),
@@ -1457,7 +1457,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'service:infra/chatCompletion.ts:ChatCompletion',
-    'e31d11991849503a9c65b68d85c4c855c0d252f22ac586a5b86a546e3f3466f2',
+    '569e1748a5b2fbf4d927df90bb4cc9c42f6e9dd22d8cdb38e65e7d6825d596e5',
     [
       'bedrock:*',
       'cloudwatch:PutMetricData',
