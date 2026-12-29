@@ -353,11 +353,15 @@ const FileBrowserContent = () => {
     setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles);
 
     if (currentSession) {
-      updateSession.mutate(
-        { ...currentSession, knowledgeIds },
-        {
-          onSuccess: () => {
-            setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles);
+      // setOpen(false) below unmounts the modal, which drops the callbacks passed to the call itself,
+      // so the toast has to hang off the returned promise.
+      updateSession
+        .mutateAsync(
+          { ...currentSession, knowledgeIds },
+          { onSuccess: () => setWorkBenchFiles(currentSessionId ?? '', newWorkBenchFiles) }
+        )
+        .then(
+          () =>
             toast.success(
               t('file_browser.add_to_session_success', {
                 fileNames,
@@ -365,10 +369,9 @@ const FileBrowserContent = () => {
                 interpolation: { escapeValue: false },
               }),
               toastOptions
-            );
-          },
-        }
-      );
+            ),
+          () => {} // A failed save raises no toast here.
+        );
     }
     toast.success(
       t('file_browser.add_file_success', { fileNames, interpolation: { escapeValue: false } }),
