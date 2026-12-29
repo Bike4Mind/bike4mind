@@ -297,6 +297,8 @@ export const ROUTE_SCOPE_BASELINE: ScopeBaseline = {
   ],
   legacySeed: new Set(LEGACY_SEED.split(/\s+/).filter(Boolean)),
   reviewedUnscoped: {
+    '/api/analytics/desktop-download':
+      'Anonymous by design: optionalJwtAuth reads a Bearer JWT only to attribute the click, and never an API key.',
     '/api/publish/event':
       'Anonymous by design: optionalJwtAuth reads a Bearer JWT only to leave the owner out, and never an API key.',
   },
