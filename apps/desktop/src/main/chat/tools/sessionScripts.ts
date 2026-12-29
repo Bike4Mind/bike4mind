@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, readdir, readFile, stat } from 'node:fs/promises';
-import { basename, dirname, join, posix, relative, resolve } from 'node:path';
+import { access, open, readdir, readFile, stat } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import type { Node } from 'web-tree-sitter';
 import { parseWslPath, wslLocation } from '../../wsl/wslPath';
 import { directoryOptionValues } from './bashArity';
@@ -47,6 +48,8 @@ interface SessionWrites {
   trees: Map<string, number>;
   /** The `trees` that hold nothing new beyond `files` (`InPlaceWrites.restored`); see `ownRecord`. */
   restored: Set<string>;
+  /** Those of `restored` that only a script's contents restored, which never drop the note of another hooks write. */
+  restoredByContents: Set<string>;
   /** Repositories whose `.git` or `.husky` folder was written, so git there can run new hooks. */
   hooks: Map<string, number>;
   /**
@@ -84,6 +87,7 @@ export interface StoredSessionWrites {
   overflowed: boolean;
   /** Absent in a record kept before it existed, whose trees all count as the session's own. */
   restored?: string[];
+  restoredByContents?: string[];
   /** Absent when the folders of the forgotten files are not all known, as in a record kept before it existed. */
   forgottenIn?: string[];
 }
@@ -138,6 +142,7 @@ function forgottenRecord(): SessionWrites {
     files: new Map(),
     trees: new Map(),
     restored: new Set(),
+    restoredByContents: new Set(),
     hooks: new Map(),
     counted: new Map([[FORGOTTEN_CONFIG, 0]]),
     overflowed: true,
@@ -155,12 +160,13 @@ function fromStored(value: unknown): SessionWrites | null {
   const readable = files !== null && trees !== null && hooks !== null;
   const folders = stored.overflowed === false ? [] : stored.forgottenIn;
   const foldersKnown = readable && Array.isArray(folders) && folders.every(folder => typeof folder === 'string');
+  const folderSet = (value: unknown): Set<string> =>
+    new Set(Array.isArray(value) ? value.filter((tree): tree is string => typeof tree === 'string') : []);
   const record: SessionWrites = {
     files: new Map(files ?? []),
     trees: new Map(trees ?? []),
-    restored: new Set(
-      Array.isArray(stored.restored) ? stored.restored.filter((tree): tree is string => typeof tree === 'string') : []
-    ),
+    restored: folderSet(stored.restored),
+    restoredByContents: folderSet(stored.restoredByContents),
     hooks: new Map(hooks ?? []),
     counted: new Map(entries(stored.counted ?? []) ?? []),
     overflowed: stored.overflowed === true || !readable,
@@ -220,6 +226,7 @@ function save(sessionId: string, record: SessionWrites): Promise<void> {
       counted: [...record.counted],
       overflowed: record.overflowed,
       ...(record.restored.size > 0 ? { restored: [...record.restored] } : {}),
+      ...(record.restoredByContents.size > 0 ? { restoredByContents: [...record.restoredByContents] } : {}),
       ...(record.overflowed && record.forgottenIn ? { forgottenIn: [...record.forgottenIn] } : {}),
     })
   ).catch(() => undefined);
@@ -229,7 +236,11 @@ async function recordWrite(
   context: ToolContext,
   target: string,
   kind: 'files' | 'trees',
-  { plain = false, restored = false }: { plain?: boolean; restored?: boolean } = {}
+  {
+    plain = false,
+    restored = false,
+    fromContents = false,
+  }: { plain?: boolean; restored?: boolean; fromContents?: boolean } = {}
 ): Promise<void> {
   const id = context.sessionId;
   if (!id) return;
@@ -243,6 +254,7 @@ async function recordWrite(
             files: new Map(),
             trees: new Map(),
             restored: new Set(),
+            restoredByContents: new Set(),
             hooks: new Map(),
             counted: new Map(),
             overflowed: false,
@@ -253,8 +265,14 @@ async function recordWrite(
   const paths = record[kind];
   if (kind === 'trees') {
     if (!restored || GIT_DIR_PATH.test(physical)) record.restored.delete(physical);
-    else if (!paths.has(physical)) record.restored.add(physical);
+    else if (!paths.has(physical)) {
+      record.restored.add(physical);
+      if (fromContents) record.restoredByContents.add(physical);
+    }
+    if (!fromContents || !record.restored.has(physical)) record.restoredByContents.delete(physical);
   }
+  // `ownRecord` tells a note this restore makes from one of another write by its number.
+  const ownNote = record.hooks.get(physical) === paths.get(physical);
   paths.delete(physical);
   paths.set(physical, generation);
   if (kind === 'files' && !plain) {
@@ -266,6 +284,7 @@ async function recordWrite(
     paths.delete(oldest);
     if (kind === 'trees') {
       record.restored.delete(oldest);
+      record.restoredByContents.delete(oldest);
       record.counted.set(FORGOTTEN_CONFIG, 0);
       record.forgottenIn = null;
     } else {
@@ -282,7 +301,7 @@ async function recordWrite(
   if (/[\\/](\.gitconfig|\.config[\\/]git[\\/]config)$/.test(physical)) record.hooks.set('/', generation);
   // An archive extracted over a repository can bring its own `.git/hooks`.
   if (kind === 'trees' && (await stat(join(physical, '.git')).catch(() => null)))
-    record.hooks.set(physical, generation);
+    record.hooks.set(physical, ownNote ? generation : ++writes);
   await save(id, record);
 }
 
@@ -297,14 +316,15 @@ export function recordSessionWrite(
 
 /**
  * A folder whose contents a command may have rewritten, so any file under it counts as written. `restored`: it
- * holds nothing new beyond the files recorded, as after `git restore .` (see `ownRecord`).
+ * holds nothing new beyond the files recorded, as after `git restore .` (see `ownRecord`). `fromContents`: the
+ * contents of a script did it, not a typed command.
  */
 export function recordSessionTreeWrite(
   context: ToolContext,
   target: string,
-  options: { restored?: boolean } = {}
+  options: { restored?: boolean; fromContents?: boolean } = {}
 ): Promise<void> {
-  return recordWrite(context, target, 'trees', { restored: options.restored === true });
+  return recordWrite(context, target, 'trees', options);
 }
 
 /** The last folder of `diskGitDirs`, which every worktree of a repository shares, as a physical path. */
@@ -376,14 +396,37 @@ async function ownRecord(record: SessionWrites): Promise<SessionWrites> {
   const wrote = [...files.keys(), ...trees.keys()];
   const hooks = new Map(
     [...record.hooks].filter(
-      ([repository]) =>
+      ([repository, note]) =>
         !record.restored.has(repository) ||
+        (record.restoredByContents.has(repository) && record.trees.get(repository) !== note) ||
         record.overflowed ||
         [...trees.keys()].some(tree => isWithin(tree, repository)) ||
         wrote.some(path => isWithin(repository, path) && /[\\/]\.(git|husky)([\\/]|$)/.test(path))
     )
   );
-  return { ...record, files, trees, hooks, forgottenIn, restored: new Set() };
+  return { ...record, files, trees, hooks, forgottenIn, restored: new Set(), restoredByContents: new Set() };
+}
+
+/** Largest file `contentsHash` reads. */
+const HASH_LIMIT = 16 * 1024 * 1024;
+
+/** A hash of a file's bytes, or null for a path that is no regular file, is too big or cannot be read. */
+async function contentsHash(path: string): Promise<string | null> {
+  if (!isAbsolute(path)) return null;
+  // Without O_NONBLOCK (absent on Windows) opening a named pipe waits until something writes to it.
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)).catch(() => null);
+  if (!handle) return null;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > HASH_LIMIT) return null;
+    return createHash('sha256')
+      .update(await handle.readFile())
+      .digest('hex');
+  } catch {
+    return null;
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
 }
 
 export async function forgetSessionWrites(sessionId: string): Promise<void> {
@@ -800,7 +843,7 @@ export interface SessionScriptRun {
   configWrites: string[];
   /** True when some of the session's writes were forgotten, so the files may not be its own. */
   untracked: boolean;
-  /** Changes whenever one of those files is written again, so a remembered answer can lapse with it. */
+  /** Changes whenever one of those files is written again or holds other bytes, so a remembered answer lapses with it. */
   generation: string;
   /**
    * The session-written files the call runs as shell code, hooks git runs included, with the folders each runs from, so
@@ -858,9 +901,19 @@ export async function sessionScriptRun(
   if (found.size === 0 && hooks.size === 0 && configWrites.size === 0) return null;
   const stateChanged = await callChangesShellState(command);
   const runs = [...found.values()].filter(run => !run.hook);
-  // A file the record cannot date may have been rewritten by any write since, so its answer lapses with the next one;
-  // with no write left to date it by, the number never recurs.
+  // An answer holds only for the contents it was given for. A run with no file to read that the record cannot date
+  // may run any file written since, so its answer lapses with the next write; with none left to date it by, the number
+  // never recurs.
   const undated = (): number => Math.max(0, ...record.files.values(), ...record.trees.values()) || ++writes;
+  const generations = await Promise.all(
+    [...found]
+      .filter(([, run]) => !run.hook)
+      .map(async ([path, run]) => {
+        const hash = run.directories.size > 0 ? await contentsHash(path) : null;
+        if (run.generation !== '*') return `${run.generation}${hash === null ? '' : `:${hash}`}`;
+        return hash === null ? `*${undated()}` : `*:${hash}`;
+      })
+  );
   let read = { found, hooks, configWrites, notes };
   if (record.restored.size > 0) {
     read = {
@@ -877,11 +930,7 @@ export async function sessionScriptRun(
     hookWrites: [...hookWrites],
     configWrites: [...configWrites.keys()],
     untracked: runs.some(run => run.generation === '*'),
-    generation: [
-      ...runs.map(run => (run.generation === '*' ? `*${undated()}` : run.generation)),
-      ...hooks.values(),
-      ...configWrites.values(),
-    ].join(','),
+    generation: [...generations, ...hooks.values(), ...configWrites.values()].join(','),
     bodies: bodiesOf(read, own, stateChanged),
     stateChanged,
   };

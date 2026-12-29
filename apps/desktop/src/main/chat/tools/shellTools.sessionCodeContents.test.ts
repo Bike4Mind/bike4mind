@@ -51,6 +51,11 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
     execFileSync('git', ['-C', folder, ...args]);
   };
 
+  const commit = (): void => {
+    git(root, 'add', '-A');
+    git(root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'x');
+  };
+
   const savedRule = (): PermissionRuleSet => {
     const parsed = parseRule(OUTSIDE_SANDBOX_RULE, { native: true, list: 'allow' });
     if (!parsed.ok) throw new Error(parsed.reason);
@@ -158,17 +163,25 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
       expect(await decided('node made.js')).toMatchObject({ verdict: 'ask' });
     });
 
-    it('leaves the repository marked as written when the contents restore it from git', async () => {
+    it.each([
+      ['after', ['git restore .husky', 'bash setup.sh']],
+      ['before', ['bash setup.sh', 'git restore .husky']],
+      ['before and after', ['bash setup.sh', 'git restore .husky', 'bash setup.sh']],
+    ])('keeps the note of a hooks write when the contents restore the repository %s it', async (_, steps) => {
       await mkdir(join(root, '.husky'));
       await writeFile(join(root, '.husky', 'pre-push'), 'echo hi\n', { mode: 0o755 });
-      git(root, 'add', '-A');
-      git(root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'x');
-      await approvedRun('git restore .husky', true);
+      commit();
       await chatWrote('setup.sh', 'git restore .\n');
-      const command = 'f() { git log; }; f';
-      expect(await decided(command)).toMatchObject({ verdict: 'ask' });
+      for (const step of steps) await approvedRun(step, true);
+      expect(await decided('f() { git log; }; f')).toMatchObject({ verdict: 'ask' });
+    });
+
+    it('adds no question for git when the contents only restore the repository', async () => {
+      await writeFile(join(root, 'notes.txt'), 'x\n');
+      commit();
+      await chatWrote('setup.sh', 'git restore .\n');
       await approvedRun('bash setup.sh', true);
-      expect(await decided(command)).toMatchObject({ verdict: 'ask' });
+      expect(await decided('f() { git log; }; f')).toMatchObject({ verdict: 'allow' });
     });
 
     it('records nothing for a call that never ran', async () => {
@@ -179,9 +192,9 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
     });
   });
 
-  describe('the key a chat answer is kept under once the record forgot the script', () => {
-    const key = async (): Promise<string> =>
-      (await shellApproval('bash_execute', { command: 'bash old.sh' }, context(false))).key;
+  describe('the key a chat answer is kept under', () => {
+    const key = async (command = 'bash old.sh'): Promise<string> =>
+      (await shellApproval('bash_execute', { command }, context(false))).key;
     const flood = async (): Promise<void> => {
       for (let index = 0; index <= 200; index++) {
         await recordSessionWrite({ sessionId } as ToolContext, join(root, `flood-${index}.txt`));
@@ -190,11 +203,42 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
 
     beforeEach(async () => {
       await chatWrote('old.sh', 'ls\n');
+      await writeFile(join(root, 'old.py'), 'print(1)\n');
       await flood();
     });
 
-    it('stays the same while the session writes nothing', async () => {
-      expect(await key()).toBe(await key());
+    it('stays the same for the same contents, whatever else the session writes', async () => {
+      const before = await key();
+      await chatWrote('notes.txt', 'x\n');
+      expect(await key()).toBe(before);
+    });
+
+    it.each(['bash old.sh', 'python3 old.py'])('changes with contents rewritten unrecorded: %s', async command => {
+      const before = await key(command);
+      await writeFile(join(root, command.split(' ')[1]), 'pwd\n');
+      expect(await key(command)).not.toBe(before);
+    });
+
+    it('changes with contents rewritten unrecorded while the script is still listed', async () => {
+      await chatWrote('old.sh', 'ls\n');
+      const before = await key();
+      await writeFile(join(root, 'old.sh'), 'ls -a\n');
+      expect(await key()).not.toBe(before);
+    });
+
+    it('changes with the next write for a run whose files cannot be listed', async () => {
+      const before = await key('bash ol*.sh');
+      expect(await key('bash ol*.sh')).toBe(before);
+      await chatWrote('notes.txt', 'x\n');
+      expect(await key('bash ol*.sh')).not.toBe(before);
+    });
+
+    it('changes when a script restores the folder from git, for a run whose files cannot be listed', async () => {
+      commit();
+      await chatWrote('setup.sh', 'git restore .\n');
+      const before = await key('bash ol*.sh');
+      await approvedRun('bash setup.sh', false);
+      expect(await key('bash ol*.sh')).not.toBe(before);
     });
 
     it('changes when the script was rewritten and forgotten again, by typed writes', async () => {

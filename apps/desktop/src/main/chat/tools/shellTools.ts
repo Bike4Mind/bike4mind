@@ -1101,14 +1101,11 @@ async function sessionBodyReasons(
   return reasons;
 }
 
-/**
- * Records what the contents an approved call runs write, so a later call that runs one of those files sees it. A folder
- * they restore from git is left out: it brings no new code, and a `restored` mark is only for commands typed in full.
- */
+/** Records what the contents an approved call runs write, so a later call that runs one of those files sees it. */
 export async function recordContentWrites(context: ToolContext, key: PlanKey): Promise<void> {
   for (const { path, kind, plain } of takeContentWrites(key)) {
-    if (kind === 'tree') await recordSessionTreeWrite(context, path);
-    else if (kind === 'file') await recordSessionWrite(context, path, { plain });
+    if (kind === 'file') await recordSessionWrite(context, path, { plain });
+    else await recordSessionTreeWrite(context, path, { restored: kind === 'restored', fromContents: true });
   }
 }
 

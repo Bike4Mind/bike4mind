@@ -1018,6 +1018,23 @@ describe('session writes across a restart', () => {
     expect((await run('restored'))?.bodies.unlisted).toBe(true);
   });
 
+  it('keeps which folders the contents of a script restored', async () => {
+    const repo = join(root, 'content-restored');
+    execFileSync('git', ['init', '-q', repo]);
+    await writeFile(join(repo, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n', { mode: 0o755 });
+    const before = await relaunch();
+    const context = { sessionId: 'content-restored' } as ToolContext;
+    await before.recordSessionWrite(context, join(repo, 'setup.sh'));
+    await before.recordSessionTreeWrite(context, join(repo, '.husky'), { restored: true });
+    await before.recordSessionTreeWrite(context, repo, { restored: true, fromContents: true });
+    const command = 'f() { git push; }; f';
+    const unlisted = async () =>
+      (await (await relaunch()).sessionScriptRun(command, repo, 'content-restored'))?.bodies.unlisted;
+    expect(await unlisted()).toBe(true);
+    await before.recordSessionTreeWrite(context, repo, { restored: true });
+    expect(await unlisted()).toBe(false);
+  });
+
   it('removes the stored record when the session is deleted', async () => {
     const before = await relaunch();
     await before.recordSessionWrite({ sessionId: 'deleted' } as ToolContext, join(root, 'setup.sh'));
