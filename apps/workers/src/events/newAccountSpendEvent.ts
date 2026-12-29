@@ -154,6 +154,11 @@ const recentSignals = (stored: NewAccountSpendEvent | null, at: Date): NewAccoun
     Object.entries(stored?.signals ?? {}).filter(([, mark]) => at.getTime() - mark.at.getTime() < EVENT_MAX_MS)
   );
 
+const pageLevelMarks = ({ signals }: NewAccountSpendEvent) =>
+  (Object.keys(signals) as NewAccountSpendSignal[]).flatMap(signal =>
+    SIGNAL_LEVEL[signal] === 'page' ? (signals[signal] ?? []) : []
+  );
+
 /**
  * Whether the event paged, still owes the recovery of an earlier page, or saw a page-level signal
  * change without a page of its own.
@@ -161,14 +166,19 @@ const recentSignals = (stored: NewAccountSpendEvent | null, at: Date): NewAccoun
 const reachedPageLevel = (event: NewAccountSpendEvent): boolean =>
   (event.page ?? event.pending.page) !== undefined ||
   event.pageUnresolved === true ||
-  (Object.keys(event.signals) as NewAccountSpendSignal[]).some(signal => {
-    const mark = event.signals[signal];
-    return SIGNAL_LEVEL[signal] === 'page' && mark !== undefined && mark.at >= event.startedAt;
-  });
+  pageLevelMarks(event).some(mark => mark.at >= event.startedAt);
 
-/** The event a breach starts. It takes over a page recovery that `stored` never posted. */
+/**
+ * The event a breach starts. It takes over a page recovery that `stored` never posted, unless a page
+ * alarm is still red: recentSignals may drop that mark, and then a warning that clears would post the
+ * recovery too early. The OK of the red alarm posts it instead.
+ */
 function newEvent(stored: NewAccountSpendEvent | null, at: Date): NewAccountSpendEvent {
-  const owesRecovery = stored !== null && !stored.resolvedKey && reachedPageLevel(stored);
+  const owesRecovery =
+    stored !== null &&
+    !stored.resolvedKey &&
+    reachedPageLevel(stored) &&
+    !pageLevelMarks(stored).some(mark => mark.state === 'red');
   return {
     startedAt: at,
     signals: recentSignals(stored, at),
