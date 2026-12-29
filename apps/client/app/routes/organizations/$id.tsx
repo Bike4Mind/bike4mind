@@ -1,10 +1,4 @@
-import {
-  IOrganizationDocument,
-  WithId,
-  hasOrgPermission,
-  isOrgOwnerOrCurrentAdmin,
-  isOrgOwnerOrPlatformAdmin,
-} from '@bike4mind/common';
+import { IOrganizationDocument, WithId, hasOrgPermission, isOrgOwnerOrCurrentAdmin } from '@bike4mind/common';
 import { AdminPageHeader, SegmentedControl } from '@client/app/components/admin/shared';
 import Breadcrumbs from '@client/app/components/common/Breadcrumbs';
 import OrganizationMembers from '@client/app/components/organizations/Member';
@@ -243,8 +237,8 @@ const OrganizationPage: FC = () => {
   const canManageModelPolicy =
     !!currentUser && !!organization && hasOrgPermission(currentUser, organization, 'managePolicies');
 
-  // Only the billing owner or a platform admin may add or remove managers (admins route authz).
-  const canSetAdmins = !!currentUser && !!organization && isOrgOwnerOrPlatformAdmin(currentUser, organization);
+  // Mirrors the admins and publishers routes.
+  const canSetAdmins = !!currentUser && !!organization && hasOrgPermission(currentUser, organization, 'manageRoles');
 
   // A ?tab= deep link can ask for a tab this caller never gets rendered, so the request is sent
   // back through the same visibility rules the rail applies. Resolved during render rather than

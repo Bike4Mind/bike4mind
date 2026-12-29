@@ -41,11 +41,11 @@ const linkStatus = (link: OrgInviteLink): string => {
 
 interface InviteLinksPanelProps {
   organizationId: string;
-  /** isOrgOwnerOrPlatformAdmin: only the owner tier may mint a link above Viewer. */
-  isOwnerTier: boolean;
+  /** `manageRoles`: the right to mint a link above Viewer. */
+  canGrantAdmin: boolean;
 }
 
-const InviteLinksPanel: FC<InviteLinksPanelProps> = ({ organizationId, isOwnerTier }) => {
+const InviteLinksPanel: FC<InviteLinksPanelProps> = ({ organizationId, canGrantAdmin }) => {
   const [role, setRole] = useState<OrgInviteRole>('viewer');
   const [days, setDays] = useState<number>(7);
   const [cap, setCap] = useState('');
@@ -77,7 +77,7 @@ const InviteLinksPanel: FC<InviteLinksPanelProps> = ({ organizationId, isOwnerTi
     createLink.mutate(
       {
         // Only owners may mint Editor/Admin links; the server refuses them for anyone else.
-        permissions: [...ORG_INVITE_ROLES[isOwnerTier ? role : 'viewer']],
+        permissions: [...ORG_INVITE_ROLES[canGrantAdmin ? role : 'viewer']],
         expiresAt: new Date(Date.now() + days * DAY_MS).toISOString(),
         ...(capValue !== undefined && { available: capValue }),
         ...(allowedDomains.length > 0 && { allowedDomains }),
@@ -117,8 +117,8 @@ const InviteLinksPanel: FC<InviteLinksPanelProps> = ({ organizationId, isOwnerTi
         <OrgInviteRoleSelect
           value={role}
           onChange={setRole}
-          canGrantAdmin={isOwnerTier}
-          viewerOnly={!isOwnerTier}
+          canGrantAdmin={canGrantAdmin}
+          viewerOnly={!canGrantAdmin}
           testId="org-invite-link-role-select"
         />
         <FormControl size="sm">

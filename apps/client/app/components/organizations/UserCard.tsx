@@ -5,8 +5,8 @@ import {
   Permission,
   IOrganizationDocument,
   canAssignOrgRole,
+  canStepDownOrgRole,
   orgAclRowConfersMembership,
-  organizationMemberRole,
 } from '@bike4mind/common';
 import { useConfirmation } from '@client/app/hooks/useConfirmation';
 import { getAppFileUrl } from '@client/app/utils/s3';
@@ -36,6 +36,7 @@ import {
   useLeaveOrganization,
   useSetMemberCreditOverride,
   useSetOrganizationMemberRole,
+  useStepDownOrganizationRole,
 } from '@client/app/hooks/data/organizations';
 import { useNavigate } from '@tanstack/react-router';
 import { formatAccountAge, formatLastActiveTitle } from '@client/app/components/admin/Users/formatAccountAge';
@@ -119,8 +120,7 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
   const { id: organizationId } = organization;
   const avatarUrl = user.photoUrl ? getAppFileUrl({ key: user.photoUrl }) : '';
   const isOwner = user.role === 'owner';
-  // Derived from the org lists: the roster's server-side `role` cannot carry 'billingManager'.
-  const memberRole = organizationMemberRole(organization, user.id);
+  const memberRole = user.role;
   const isSelf = currentUser?.id === user.id;
   const { mutateAsync: leaveOrganization } = useLeaveOrganization();
 
@@ -142,10 +142,24 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
     });
   }, [confirm, organization.name, organizationId, leaveOrganization, navigate]);
 
+  const { mutateAsync: stepDown } = useStepDownOrganizationRole();
+  const handleStepDown = useCallback(() => {
+    confirm({
+      title: 'Step down to Member',
+      description: `You will stop being a ${t(`organization.roles.${memberRole}`)} of ${organization.name} and stay on the team as a Member. Only the owner or someone who manages roles can give it back.`,
+      okLabel: 'Step down',
+      keepOpenOnError: true,
+      onOk: async () => {
+        await stepDown({ organizationId, userId: user.id });
+      },
+    });
+  }, [confirm, memberRole, organization.name, organizationId, stepDown, t, user.id]);
+
   // The owner row is excluded from roster actions but not from budgets: the owner's own spend from
   // the pool is capped like anyone's. Your own row offers Leave team, never Remove member.
   const canRevoke = canRevokeMembers && !isOwner && !isSelf;
   const canLeave = !isOwner && isSelf;
+  const canStepDown = isSelf && !organization.personal && canStepDownOrgRole(organization, user.id);
   // Roles above Member need an active member row (setOrganizationMemberRole); moving to Member is
   // always allowed so a deactivated manager can still be demoted.
   const isAssignableRole = (role: AssignableOrgRole) =>
@@ -203,6 +217,7 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
     </>
   );
 
+  const managesTeam = memberRole === 'coOwner' || memberRole === 'manager';
   const roleChip =
     memberRole === 'billingManager' ? (
       <Chip size="sm" variant="outlined" color="success" data-testid="organization-user-card-billing-manager-chip">
@@ -212,12 +227,12 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
       <Chip
         size="sm"
         variant="soft"
-        color={isOwner ? 'primary' : memberRole === 'manager' ? 'success' : 'neutral'}
+        color={isOwner ? 'primary' : managesTeam ? 'success' : 'neutral'}
         // The neutral soft fill is close to the surface in both themes; one step up keeps the chip visible.
-        sx={!isOwner && memberRole !== 'manager' ? { bgcolor: 'neutral.softHoverBg' } : undefined}
-        data-testid={`organization-user-card-${user.role}-chip`}
+        sx={!isOwner && !managesTeam ? { bgcolor: 'neutral.softHoverBg' } : undefined}
+        data-testid={`organization-user-card-${memberRole}-chip`}
       >
-        {t(`organization.roles.${user.role}`)}
+        {t(`organization.roles.${memberRole}`)}
       </Chip>
     );
 
@@ -284,6 +299,11 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
           </MenuItem>
         )}
         {canLeave && hasOtherActions && <ListDivider data-testid="organization-user-card-leave-divider" />}
+        {canStepDown && (
+          <MenuItem onClick={handleStepDown} data-testid="organization-user-card-step-down">
+            Step down to Member
+          </MenuItem>
+        )}
         {canLeave && (
           <MenuItem color="danger" onClick={handleLeaveOrganization} data-testid="organization-user-card-leave">
             Leave team

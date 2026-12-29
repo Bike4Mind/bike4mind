@@ -1,6 +1,13 @@
 import { FC, useState, useMemo } from 'react';
 import { Card, Typography, Box, Button, Stack, Textarea, FormControl, FormLabel, FormHelperText } from '@mui/joy';
-import { IOrganizationDocument, orgAclRowConfersMembership, WithId } from '@bike4mind/common';
+import {
+  IOrganizationDocument,
+  orgAclRowConfersMembership,
+  orgMemberHasPermission,
+  organizationMemberRole,
+  type OrganizationMemberRole,
+  WithId,
+} from '@bike4mind/common';
 import { useTransferOrganizationOwnership, useUpdateOrganization } from '@client/app/hooks/data/organizations';
 import { useGetOrganizationUsers } from '@client/app/hooks/data/user';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -14,6 +21,9 @@ import OrganizationGeneralSection from './OrganizationGeneralSection';
 import { canManageOrgSettings, canViewOrgBilling } from '@client/app/routes/organizations/orgTabAccess';
 import { OrganizationSharingSettings } from './OrganizationSharingSettings';
 import OwnerOnlyNote from './OwnerOnlyNote';
+
+/** The roles transferOwnership accepts as the next owner. */
+const TRANSFERABLE_ROLES: readonly (OrganizationMemberRole | null)[] = ['coOwner', 'manager'];
 
 const MAX_SYSTEM_PROMPT_LENGTH = 10000; // ~2500 tokens
 
@@ -34,6 +44,8 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
   // The owner tier of organizationService.transferOwnership (a platform admin reaches it only if the
   // Settings tab is open to them); a personal org has no successor.
   const canTransferOwnership = canDeleteOrg && !organization.personal;
+  // No platform-admin arm, like the data-export routes.
+  const canExportData = !!currentUser && orgMemberHasPermission(organization, currentUser.id, 'exportData');
   const canEditProfile = canManageOrgSettings(currentUser, organization);
   const [transferOpen, setTransferOpen] = useState(false);
   const transferOwnership = useTransferOrganizationOwnership();
@@ -41,22 +53,20 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
     canTransferOwnership ? organization.id : null
   );
   const transferCandidates = useMemo<TransferCandidate[]>(() => {
-    const managerIds = new Set((organization.adminUserIds ?? []).map(String));
     // The same eligibility transferOwnership enforces, so the list never offers a target it refuses.
     const memberRows = new Map((organization.users ?? []).map(row => [String(row.userId), row]));
     return (members ?? [])
       .filter(member => {
         const row = memberRows.get(member.id);
         return (
-          member.id !== organization.userId &&
-          managerIds.has(member.id) &&
+          TRANSFERABLE_ROLES.includes(organizationMemberRole(organization, member.id)) &&
           !member.isBanned &&
           !!row &&
           orgAclRowConfersMembership(row)
         );
       })
       .map(member => ({ id: member.id, name: member.name, email: member.email }));
-  }, [members, organization.adminUserIds, organization.userId, organization.users]);
+  }, [members, organization]);
 
   const handleTransfer = async (newOwnerId: string) => {
     await transferOwnership.mutateAsync({ organizationId: organization.id, newOwnerId });
@@ -145,9 +155,7 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
       </Card>
 
       {/* Danger Zone */}
-      {currentUser?.id === organization.userId && (
-        <OrganizationExportSection key={organization.id} organizationId={organization.id} />
-      )}
+      {canExportData && <OrganizationExportSection key={organization.id} organizationId={organization.id} />}
       {canDeleteOrg && (
         <Card variant="outlined">
           <Typography level="title-sm" sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
@@ -157,7 +165,7 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
             {canTransferOwnership && (
               <Stack spacing={1} alignItems="flex-start">
                 <Typography level="body-sm">
-                  Hand this team, including its billing, to one of its managers. You stay on as a member and can then
+                  Hand this team, including its billing, to a co-owner or manager. You stay on as a member and can then
                   leave.
                 </Typography>
                 <Button
@@ -175,7 +183,7 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
                     sx={{ color: 'text.tertiary' }}
                     data-testid="organization-settings-transfer-hint"
                   >
-                    Make someone a manager from the Members tab first.
+                    Make someone a co-owner or manager from the Members tab first.
                   </Typography>
                 )}
               </Stack>
@@ -196,7 +204,7 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
       )}
       {!canDeleteOrg && (
         <OwnerOnlyNote testId="organization-settings-owner-only">
-          {t('organization.access_notice.settings_locked')}
+          {t(`organization.access_notice.${canExportData ? 'settings_locked_transfer' : 'settings_locked'}`)}
         </OwnerOnlyNote>
       )}
       <OrgFormSaveBar

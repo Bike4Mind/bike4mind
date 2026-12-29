@@ -73,7 +73,20 @@ const renderAs = (user: Partial<IUserDocument> | null, organization: IOrganizati
  * reach the tab is not shown a Delete button whose call would 403.
  */
 describe('OrganizationSettingsSection - Danger Zone visibility', () => {
-  it('shows exports only to the owner, never to a platform admin or member', () => {
+  it('gives a co-owner exports, but neither the transfer nor the delete', () => {
+    renderAs({ id: 'co', isAdmin: false }, {
+      ...org,
+      coOwnerUserIds: ['co'],
+      users: [{ userId: 'co', permissions: ['read'] }],
+    } as IOrganizationDocument);
+    expect(screen.getByTestId('organization-export-section')).toBeTruthy();
+    expect(screen.queryByTestId('organization-settings-delete-btn')).toBeNull();
+    expect(screen.queryByTestId('organization-settings-transfer-btn')).toBeNull();
+    expect(screen.getByTestId('organization-settings-owner-only').textContent).toContain(
+      'Not part of your role: Transferring ownership and deleting the team.'
+    );
+  });
+  it('shows exports only to people who may export, never to a platform admin or member', () => {
     const owner = renderAs({ id: OWNER_ID });
     expect(screen.getByTestId('organization-export-section')).toBeTruthy();
     owner.unmount();
@@ -124,7 +137,7 @@ describe('OrganizationSettingsSection - Danger Zone visibility', () => {
     renderAs({ id: 'member1', isAdmin: false });
 
     expect(screen.getByTestId('organization-settings-owner-only').textContent).toContain(
-      'Owner only: Exporting team data, transferring ownership and deleting the team. Ask the team owner'
+      'Not part of your role: Exporting team data, transferring ownership and deleting the team. Ask the team owner'
     );
   });
 
@@ -200,8 +213,18 @@ describe('OrganizationSettingsSection - Transfer ownership', () => {
     expect((screen.getByTestId('organization-settings-transfer-btn') as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('offers only managers, shows the billing note, and transfers to the chosen one', async () => {
-    renderAs({ id: OWNER_ID, isAdmin: false }, managedOrg);
+  it('offers co-owners and managers, shows the billing note, and transfers to the chosen one', async () => {
+    members.list = [...members.list, { id: 'co1', name: 'Cleo Co-owner' }, { id: 'bill1', name: 'Bill Billing' }];
+    renderAs({ id: OWNER_ID, isAdmin: false }, {
+      ...managedOrg,
+      coOwnerUserIds: ['co1'],
+      billingManagerUserIds: ['bill1'],
+      users: [
+        ...(managedOrg.users ?? []),
+        { userId: 'co1', permissions: ['read'] },
+        { userId: 'bill1', permissions: ['read'] },
+      ],
+    } as IOrganizationDocument);
     fireEvent.click(screen.getByTestId('organization-settings-transfer-btn'));
 
     expect(screen.getByTestId('transfer-ownership-billing-note').textContent).toContain('billing owner');
@@ -210,7 +233,7 @@ describe('OrganizationSettingsSection - Transfer ownership', () => {
 
     fireEvent.click(screen.getByTestId('transfer-ownership-select'));
     const options = await screen.findAllByTestId('transfer-ownership-option');
-    expect(options.map(option => option.textContent)).toEqual(['Adam Admin (adam@example.com)']);
+    expect(options.map(option => option.textContent)).toEqual(['Adam Admin (adam@example.com)', 'Cleo Co-owner']);
     fireEvent.click(options[0]);
 
     expect(screen.getByTestId('transfer-ownership-billing-note').textContent).toContain('Adam Admin becomes');

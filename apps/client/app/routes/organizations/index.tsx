@@ -77,14 +77,9 @@ const OrganizationCard: FC<{ organization: IOrganizationDocument }> = ({ organiz
                   {t('organization.roles.owner')}
                 </Chip>
               )}
-              {role === 'manager' && (
+              {!isOwner && role !== null && role !== 'member' && (
                 <Chip size="sm" variant="soft" color="primary">
-                  {t('organization.roles.manager')}
-                </Chip>
-              )}
-              {role === 'billingManager' && (
-                <Chip size="sm" variant="soft" color="primary">
-                  {t('organization.roles.billingManager')}
+                  {t(`organization.roles.${role}`)}
                 </Chip>
               )}
             </Box>

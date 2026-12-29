@@ -21,6 +21,7 @@ import {
   useSetMemberCreditDefault,
   useSetMemberCreditOverride,
   useSetOrganizationMemberRole,
+  useStepDownOrganizationRole,
   useTransferOrganizationOwnership,
 } from './organizations';
 
@@ -49,6 +50,30 @@ const seedInviteLinks = (queryClient: QueryClient) =>
     pages: [{ links: [], nextCursor: undefined }],
     pageParams: [undefined],
   });
+
+describe('useStepDownOrganizationRole', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('gives up the role, refreshes the team and says so', async () => {
+    put.mockResolvedValue({ data: { id: 'org1', name: 'Acme' } });
+    const { result, invalidateSpy } = renderWithClient(useStepDownOrganizationRole);
+
+    await result.current.mutateAsync({ organizationId: 'org1', userId: 'me' });
+
+    expect(put).toHaveBeenCalledWith('/api/organizations/org1/members/me/role', { role: 'member' });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['organizations'] });
+    expect(toast.success).toHaveBeenCalledWith('You are now a Member of Acme.');
+  });
+
+  it("shows the server's message and rejects on failure", async () => {
+    put.mockRejectedValue(new Error('Organization not found'));
+    const { result } = renderWithClient(useStepDownOrganizationRole);
+
+    await expect(result.current.mutateAsync({ organizationId: 'org1', userId: 'me' })).rejects.toThrow();
+
+    expect(toast.error).toHaveBeenCalledWith('Organization not found');
+  });
+});
 
 describe('credit budget mutations', () => {
   beforeEach(() => {

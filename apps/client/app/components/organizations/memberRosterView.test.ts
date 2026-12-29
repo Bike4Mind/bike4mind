@@ -23,11 +23,20 @@ const allFilters: RosterFilters = { search: '', role: 'all' };
 const ids = (members: RosterMember[]) => members.map(m => m.id);
 
 describe('getMemberRole', () => {
-  const org = { userId: 'owner', adminUserIds: ['mgr'] };
+  const org = {
+    userId: 'owner',
+    coOwnerUserIds: ['co'],
+    adminUserIds: ['mgr', 'former'],
+    billingManagerUserIds: ['bill'],
+    users: ['co', 'mgr', 'bill', 'a'].map(userId => ({ userId })),
+  };
 
   it.each([
     ['owner', 'owner'],
+    ['co', 'coOwner'],
     ['mgr', 'manager'],
+    ['bill', 'billingManager'],
+    ['former', 'member'],
     ['a', 'member'],
   ])('maps %s to %s', (userId, expected) => {
     expect(getMemberRole(org, userId)).toBe(expected);

@@ -13,6 +13,7 @@ import { MemberRole } from './memberRosterView';
 
 const setOverride = vi.fn();
 const setRole = vi.fn();
+const stepDown = vi.fn();
 const viewer = vi.hoisted(() => ({ id: 'viewer', isAdmin: false }));
 const hooks = vi.hoisted(() => ({
   confirm: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('@client/app/hooks/data/organizations', () => ({
   useLeaveOrganization: () => ({ mutateAsync: hooks.leave }),
   useSetMemberCreditOverride: () => ({ mutateAsync: setOverride, isPending: false }),
   useSetOrganizationMemberRole: () => ({ mutate: setRole, isPending: false }),
+  useStepDownOrganizationRole: () => ({ mutateAsync: stepDown }),
 }));
 vi.mock('@client/app/hooks/useConfirmation', () => ({ useConfirmation: () => hooks.confirm }));
 vi.mock('@client/app/contexts/UserContext', () => ({
@@ -54,7 +56,15 @@ const org = {
   maxCreditsPerMember: 500,
 } as unknown as IOrganizationDocument;
 
-const defaultRole = (id: string): MemberRole => (id === 'owner1' ? 'owner' : id === 'mgr' ? 'manager' : 'member');
+const ROLES_BY_ID: Record<string, MemberRole> = {
+  owner1: 'owner',
+  co: 'coOwner',
+  co2: 'coOwner',
+  mgr: 'manager',
+  viewerMgr: 'manager',
+  bill: 'billingManager',
+};
+const defaultRole = (id: string): MemberRole => ROLES_BY_ID[id] ?? 'member';
 
 const member = (id: string, creditUsage: MemberCreditUsage | null, role: MemberRole = defaultRole(id)) =>
   ({
@@ -220,12 +230,13 @@ describe('OrganizationUserCard roster actions', () => {
 });
 
 describe('OrganizationUserCard team role', () => {
-  const roster = ['a', 'mgr', 'mgr2', 'bill', 'viewer', 'viewerMgr'].map(userId => ({
+  const roster = ['a', 'co', 'co2', 'mgr', 'mgr2', 'bill', 'viewer', 'viewerMgr'].map(userId => ({
     userId,
     permissions: [Permission.read],
   }));
   const managedOrg = {
     ...org,
+    coOwnerUserIds: ['co', 'co2'],
     adminUserIds: ['mgr', 'mgr2', 'viewerMgr'],
     billingManagerUserIds: ['bill'],
     users: roster,
@@ -269,6 +280,76 @@ describe('OrganizationUserCard team role', () => {
     });
     expect(screen.getByTestId('organization-user-card-owner-chip').textContent).toBe('Owner');
     expect(screen.queryByTestId('organization-user-card-manager-chip')).toBeNull();
+  });
+
+  it('shows a Co-owner chip', () => {
+    renderCard(member('co', usage), false, false, { organization: managedOrg });
+    expect(screen.getByTestId('organization-user-card-coOwner-chip').textContent).toBe('Co-owner');
+  });
+
+  it('offers Co-owner first to the owner', () => {
+    renderCard(member('a', usage), false, false, { organization: managedOrg });
+    openSelect();
+    expect(screen.getAllByTestId(/^organization-user-card-role-option-/).map(entry => entry.textContent)).toEqual([
+      'Co-owner',
+      'Manager',
+      'Billing manager',
+      'Member',
+    ]);
+    fireEvent.click(option('coOwner'));
+    expect(setRole).toHaveBeenCalledWith({ organizationId: 'org1', userId: 'a', role: 'coOwner' });
+  });
+
+  it('lets a co-owner change a manager but not another co-owner', () => {
+    viewer.id = 'co';
+    const { unmount } = renderCard(member('mgr', usage), false, false, { organization: managedOrg });
+    openSelect();
+    expect(option('coOwner')).not.toHaveAttribute('aria-disabled', 'true');
+    unmount();
+    renderCard(member('co2', usage), false, false, { organization: managedOrg });
+    expect(screen.queryByTestId('organization-user-card-role-select')).toBeNull();
+  });
+
+  it.each([
+    ['co', 'Co-owner'],
+    ['mgr', 'Manager'],
+    ['bill', 'Billing manager'],
+  ])('lets %s step down on their own row, behind a confirmation', async (id, label) => {
+    viewer.id = id;
+    hooks.confirm.mockReset();
+    renderCard(member(id, usage), false, false, { organization: managedOrg });
+    openMenu();
+    const items = (await screen.findAllByRole('menuitem')).map(item => item.textContent);
+    expect(items).toEqual(['Step down to Member', 'Leave team']);
+    fireEvent.click(screen.getByTestId('organization-user-card-step-down'));
+
+    const args = hooks.confirm.mock.calls[0][0];
+    expect(args).toMatchObject({
+      title: 'Step down to Member',
+      okLabel: 'Step down',
+      keepOpenOnError: true,
+      description: `You will stop being a ${label} of Acme and stay on the team as a Member. Only the owner or someone who manages roles can give it back.`,
+    });
+    await args.onOk();
+    expect(stepDown).toHaveBeenCalledWith({ organizationId: 'org1', userId: id });
+  });
+
+  it.each([
+    ['a plain member', 'viewer', managedOrg],
+    ['a personal team', 'mgr', { ...managedOrg, personal: true } as IOrganizationDocument],
+  ])('offers no step down to %s', async (_label, id, organization) => {
+    viewer.id = id;
+    renderCard(member(id, usage), false, false, { organization });
+    openMenu();
+    expect(await screen.findByTestId('organization-user-card-leave')).toBeTruthy();
+    expect(screen.queryByTestId('organization-user-card-step-down')).toBeNull();
+  });
+
+  it('offers no step down on another role holder', () => {
+    viewer.id = 'co';
+    renderCard(member('mgr', usage), false, true, { organization: managedOrg });
+    openMenu();
+    expect(screen.queryByTestId('organization-user-card-step-down')).toBeNull();
   });
 
   it('lets the owner pick any of the three roles on a member', async () => {

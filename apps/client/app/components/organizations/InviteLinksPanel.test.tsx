@@ -50,8 +50,8 @@ const link = (overrides: Partial<OrgInviteLink> = {}): OrgInviteLink => ({
   ...overrides,
 });
 
-const renderPanel = (isOwnerTier = false) =>
-  render(<InviteLinksPanel organizationId="org1" isOwnerTier={isOwnerTier} />, { wrapper: TestWrapper });
+const renderPanel = (canGrantAdmin = false) =>
+  render(<InviteLinksPanel organizationId="org1" canGrantAdmin={canGrantAdmin} />, { wrapper: TestWrapper });
 
 describe('InviteLinksPanel', () => {
   beforeEach(() => {
@@ -159,11 +159,11 @@ describe('InviteLinksPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(mocks.refetch).toHaveBeenCalledOnce();
     mocks.links = [link()];
-    view.rerender(<InviteLinksPanel organizationId="org1" isOwnerTier={false} />);
+    view.rerender(<InviteLinksPanel organizationId="org1" canGrantAdmin={false} />);
     expect(screen.getByRole('alert').textContent).toContain('Showing saved results.');
     expect(screen.getByTestId('org-invite-link-revoke-l1')).toBeTruthy();
     mocks.isError = false;
-    view.rerender(<InviteLinksPanel organizationId="org1" isOwnerTier={false} />);
+    view.rerender(<InviteLinksPanel organizationId="org1" canGrantAdmin={false} />);
     expect(screen.queryByRole('alert')).toBeNull();
   });
 

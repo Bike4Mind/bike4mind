@@ -318,7 +318,7 @@ describe('organization detail page - ?tab= deep link', () => {
     expect(screen.queryByRole('tab', { name: 'Settings' })).toBeNull();
     expect(screen.queryByTestId('model-policy-editor')).toBeNull();
     expect(screen.getByTestId('organization-tab-denied-notice').textContent).toBe(
-      'Only the team owner and managers can open Settings. Ask the owner if you need it.'
+      'Your role in this team does not include Settings. Ask the owner if you need it.'
     );
   });
 
@@ -355,7 +355,7 @@ describe('organization detail page - ?tab= deep link', () => {
     renderThroughLoad();
 
     expect(screen.getByTestId('organization-tab-denied-notice').textContent).toBe(
-      'Only the team owner and managers can open Usage. Ask the owner if you need it.'
+      'Your role in this team does not include Usage. Ask the owner if you need it.'
     );
   });
 
@@ -368,7 +368,7 @@ describe('organization detail page - ?tab= deep link', () => {
     expect(selectedTabName()).toBe('Overview');
     expect(screen.queryByRole('tab', { name: 'Settings' })).toBeNull();
     expect(screen.getByTestId('organization-tab-denied-notice').textContent).toBe(
-      'Only the team owner and managers can open Settings. Ask the owner if you need it.'
+      'Your role in this team does not include Settings. Ask the owner if you need it.'
     );
     expect(searchParams.current).toEqual({ tab: 'settings' });
     expect(navigateSpy).not.toHaveBeenCalled();
@@ -381,7 +381,7 @@ describe('organization detail page - ?tab= deep link', () => {
     renderThroughLoad();
 
     expect(screen.getByTestId('organization-tab-denied-notice').textContent).toBe(
-      'Only the team owner can open Billing. Ask the owner if you need it.'
+      'Your role in this team does not include Billing. Ask the owner if you need it.'
     );
   });
 

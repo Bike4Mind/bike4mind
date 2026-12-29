@@ -1,15 +1,15 @@
-import { IOrganizationDocument } from '@bike4mind/common';
+import { ORG_ROLES, organizationMemberRole, type OrganizationMemberRole, type OrgRoleSubject } from '@bike4mind/common';
 import { MemberCreditUsage } from './memberCreditBudget';
 
-export type MemberRole = 'owner' | 'manager' | 'member';
+export type MemberRole = OrganizationMemberRole;
 export type RoleFilter = MemberRole | 'all';
 export type RosterSortKey = 'name' | 'role' | 'usage';
 export type SortDirection = 'asc' | 'desc';
 
 /** Team roles, most authority first; each is labelled by `organization.roles.<role>` in en.json. */
-export const MEMBER_ROLES: readonly MemberRole[] = ['owner', 'manager', 'member'];
+export const MEMBER_ROLES: readonly MemberRole[] = ORG_ROLES;
 
-const ROLE_RANK: Record<MemberRole, number> = { owner: 0, manager: 1, member: 2 };
+const roleRank = (role: MemberRole) => MEMBER_ROLES.indexOf(role);
 
 export const ROSTER_PAGE_SIZE = 50;
 
@@ -27,15 +27,9 @@ export interface RosterFilters {
   role: RoleFilter;
 }
 
-/** One team role per row; sharing permissions are not roles (see the settings-access chip in UserCard). */
-export function getMemberRole(
-  organization: Pick<IOrganizationDocument, 'userId' | 'adminUserIds'>,
-  userId: string
-): MemberRole {
-  if (userId === organization.userId) return 'owner';
-  if ((organization.adminUserIds ?? []).some(id => String(id) === userId)) return 'manager';
-  return 'member';
-}
+/** One team role per row; sharing permissions are not roles. */
+export const getMemberRole = (organization: OrgRoleSubject, userId: string): MemberRole =>
+  organizationMemberRole(organization, userId) ?? 'member';
 
 export function filterMembers<T extends RosterMember>(members: readonly T[], filters: RosterFilters): T[] {
   const term = filters.search.trim().toLowerCase();
@@ -57,7 +51,7 @@ export function sortMembers<T extends RosterMember>(
   const sign = direction === 'asc' ? 1 : -1;
   return [...members].sort((a, b) => {
     if (key === 'name') return sign * byName(a, b);
-    if (key === 'role') return sign * (ROLE_RANK[a.role] - ROLE_RANK[b.role]) || byName(a, b);
+    if (key === 'role') return sign * (roleRank(a.role) - roleRank(b.role)) || byName(a, b);
     const usedA = a.creditUsage?.used ?? null;
     const usedB = b.creditUsage?.used ?? null;
     if (usedA === null || usedB === null) {

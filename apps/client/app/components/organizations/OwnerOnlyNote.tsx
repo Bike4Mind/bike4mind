@@ -4,13 +4,13 @@ import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 
 interface OwnerOnlyNoteProps {
-  /** What only the owner can do, as a sentence fragment: "Changing the plan and seats". */
+  /** What the viewer's role does not cover, as a sentence fragment: "Changing the plan and seats". */
   children: string;
   testId: string;
 }
 
 /**
- * Stands in for an owner-only control a manager cannot use, so the section explains itself instead of
+ * Stands in for a control a manager's role does not include, so the section explains itself instead of
  * rendering nothing or offering an action that would fail.
  */
 const OwnerOnlyNote: FC<OwnerOnlyNoteProps> = ({ children, testId }) => {
