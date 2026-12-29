@@ -22,7 +22,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(outboundActionGate(), async (r
 
   try {
     const converted = await convertToOfficialPost({
-      user: { id: String(req.user.id), isAdmin: req.user.isAdmin, createdAt: req.user.createdAt },
+      user: { id: String(req.user.id), createdAt: req.user.createdAt },
       logger: req.logger,
       publicId: String(req.query.publicId ?? ''),
       ...parsed.data,

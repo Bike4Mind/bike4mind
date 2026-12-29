@@ -57,7 +57,8 @@ const LOCK_TTL_MS = 180_000;
 const COPY_CONCURRENCY = 8;
 
 export interface ConvertToOfficialPostInput {
-  user: PublishActor;
+  /** No admin flag: an admin converts under the same rules and publish limits as any other publisher. */
+  user: Pick<PublishActor, 'id' | 'createdAt'>;
   publicId: string;
   organizationId: string;
   /** The new address. Defaults to the page's current slug; ignored for a reply or file page. */
@@ -287,7 +288,6 @@ export async function convertToOfficialPost(input: ConvertToOfficialPostInput): 
     ownerId: userId,
     orgScopeId: organizationId,
     publishedAs: 'organization',
-    isAdmin: user.isAdmin ?? undefined,
     incoming: {
       bytes: page.size.totalBytes,
       fileCount: page.size.fileCount,

@@ -42,6 +42,12 @@ describe('POST /api/publish/[publicId]/make-official', () => {
     );
   });
 
+  it('passes no admin flag on, so an admin converts under the same rules as any other publisher', async () => {
+    const createdAt = new Date('2025-01-01');
+    await call({ organizationId: ORG }, { id: 'admin1', isAdmin: true, createdAt });
+    expect(h.convert.mock.calls[0][0].user).toEqual({ id: 'admin1', createdAt });
+  });
+
   it('refuses a request without a user or a valid organization', async () => {
     expect((await call({ organizationId: ORG }, null)).status).toBe(401);
     expect((await call({ organizationId: 'nope' })).status).toBe(400);

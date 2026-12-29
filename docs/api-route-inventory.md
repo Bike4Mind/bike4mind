@@ -1498,6 +1498,7 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/publish/[publicId]/make-official` | POST | jwt | - | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/[publicId]/restore` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/[publicId]/revise` | POST | jwt+key | - | - | no | - | 0 |
 | `/api/publish/[publicId]/share-token` | GET, POST, DELETE | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
