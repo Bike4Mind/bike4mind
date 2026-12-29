@@ -49800,7 +49800,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The artifact already has a page (use republish or unpublish it first), `slug` is used by another of your pages, or a concurrent request published this artifact first. */
+      /** @description The artifact already has a page (use republish or unpublish it first), `slug` is used by another of your pages or reserved by an official post, or a concurrent request published this artifact first. A page converted into an official post still counts as the page of its artifact; changing it needs the right to publish for that organization. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
