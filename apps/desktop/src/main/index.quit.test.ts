@@ -23,6 +23,7 @@ const harness = vi.hoisted(() => {
     disposeConnectors: vi.fn(),
     initialize: shutdown(),
     runLiveEvaluation: vi.fn(async () => undefined),
+    openInstalledApp: vi.fn(async (_appId: string) => ({ status: 'opened' as const })),
     quit: vi.fn(),
     exit: vi.fn(),
     windows: [] as EventEmitter[],
@@ -120,7 +121,7 @@ vi.mock('./chat/sessionScope', () => ({ sessionScopeFor: () => null, sessionScop
 vi.mock('./chat/browser/browserScope', () => ({ closeBrowsersOnScopeChange: vi.fn() }));
 vi.mock('./chat/tools/userPath', () => ({ resolveUserPath: vi.fn() }));
 vi.mock('./privilegedSchemes', () => ({ registerPrivilegedSchemes: vi.fn() }));
-vi.mock('./apps', () => ({ registerInstalledApps: vi.fn(async () => ({})) }));
+vi.mock('./apps', () => ({ registerInstalledApps: vi.fn(async () => ({ open: harness.openInstalledApp })) }));
 vi.mock('./mods', () => ({ registerSkins: vi.fn() }));
 vi.mock('./orchestrateMini', () => ({
   registerOrchestrateMini: () => ({
@@ -170,6 +171,7 @@ describe('application quit', () => {
     harness.initialize.mockReset().mockResolvedValue(undefined);
     harness.runLiveEvaluation.mockReset().mockResolvedValue(undefined);
     harness.windows.length = 0;
+    harness.openInstalledApp.mockClear();
     harness.installCaptureGrant.mockReset();
     harness.sessionStatuses.mockReset().mockReturnValue([]);
     harness.registerUpdates.mockReset();
@@ -210,6 +212,44 @@ describe('application quit', () => {
     expect(session).toBe(harness.defaultSession);
     expect(isAppRenderer(id)).toBe(true);
     expect(isAppRenderer(id + 100)).toBe(false);
+  });
+
+  it('opens a linked app only once authentication is restored', async () => {
+    const restore = Promise.withResolvers<void>();
+    vi.resetModules();
+    app.removeAllListeners();
+    harness.windows.length = 0;
+    harness.initialize.mockReturnValue(restore.promise);
+    await import('./index');
+    app.emit('open-url', { preventDefault: vi.fn() }, 'bike4mind://open-app/my-app');
+    await vi.waitFor(() => expect(harness.windows.length).toBeGreaterThan(0));
+    await settlePromises(0);
+    expect(harness.openInstalledApp).not.toHaveBeenCalled();
+
+    restore.resolve();
+    await vi.waitFor(() => expect(harness.openInstalledApp).toHaveBeenCalledExactlyOnceWith('my-app'));
+  });
+
+  it('logs why a linked app was refused', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    harness.openInstalledApp.mockResolvedValueOnce({
+      status: 'refused',
+      refusal: { reason: 'not_installed' },
+    } as never);
+    await settlePromises(0);
+    app.emit('open-url', { preventDefault: vi.fn() }, 'bike4mind://open-app/my-app');
+    await settlePromises(0);
+    expect(warn).toHaveBeenCalledWith('INSTALLED APPS: link refused: not_installed');
+  });
+
+  it('opens no linked app while a quit is under way', async () => {
+    harness.background.runningCount.mockReturnValue(1);
+    harness.showMessageBox.mockReturnValue(Promise.withResolvers<never>().promise);
+    await settlePromises(0);
+    requestQuit();
+    app.emit('open-url', { preventDefault: vi.fn() }, 'bike4mind://open-app/my-app');
+    await settlePromises(0);
+    expect(harness.openInstalledApp).not.toHaveBeenCalled();
   });
 
   it('logs why a helper process ended', () => {
