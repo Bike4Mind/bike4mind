@@ -234,7 +234,8 @@ first decider with an answer wins.
      to the repository's git config and no PR bound for the chat after the message was typed
      (`ChatService.chatPlace`); `--delete-branch` only when the message asks to delete the branch.
      Each named PR is its own call and runs once per message. Relay, automatic, loop, skill and seed
-     turns and earlier turns carry no instruction. A sub-agent's session reads only what the user typed
+     turns and earlier turns carry no instruction, and neither does a suggested next prompt sent
+     unedited (`ChatService.offeredSuggestions`; typing the same words asks too). A sub-agent's session reads only what the user typed
      in that session, never its brief or the root chat's text; if its brief was never stored as a turn,
      the brief is handed back to that composer, so nothing sent there counts
      (`typedUserText.ts` `currentTurnTypedText`). A message still being accepted, waiting in the queue, or promoted

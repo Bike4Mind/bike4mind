@@ -28,7 +28,7 @@ const coverOf = (overrides: Partial<FloorCoverInput>): ReturnType<typeof floorCo
   floorCover({
     floor: floorAsk('pr-merge'),
     command: 'gh pr merge 12 --squash',
-    parts: [overrides.command ?? 'gh pr merge 12 --squash'],
+    parts: unreadShellParts(overrides.command ?? 'gh pr merge 12 --squash'),
     unfollowed: false,
     flagged: [],
     irreversible: false,
@@ -211,8 +211,9 @@ describe('instructsMerge: a plain go-ahead in the user text, for that PR', () =>
 
   it('reads a repeated lead-in in linear time', () => {
     expect(instructsMerge('go ahead and merge #12', '12', PLACE)).toBe(true);
+    // Few enough repeats that an ambiguous lead-in, which doubles the time with each one, fails here, not hangs.
     const started = performance.now();
-    expect(instructsMerge(`${'go ahead and '.repeat(200)}look at #12`, '12', PLACE)).toBe(false);
+    expect(instructsMerge(`${'go ahead and '.repeat(28)}look at #12`, '12', PLACE)).toBe(false);
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
