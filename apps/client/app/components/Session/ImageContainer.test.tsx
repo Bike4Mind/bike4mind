@@ -141,6 +141,30 @@ describe('ImageContainer (alt text)', () => {
   });
 });
 
+describe('ImageContainer (lightbox navigation)', () => {
+  it('names the previous and next arrow buttons', () => {
+    render(
+      <TestWrapper>
+        <ImageContainer
+          {...baseProps}
+          totalImages={3}
+          images={['https://example.com/image.png', 'https://example.com/two.png', 'https://example.com/three.png']}
+          src="https://example.com/image.png"
+        />
+      </TestWrapper>
+    );
+    fireEvent.click(screen.getByTestId('image-thumbnail'));
+    const modal = within(screen.getByTestId('image-preview-modal'));
+
+    fireEvent.click(modal.getByRole('button', { name: 'Next image' }));
+    expect(modal.getByTestId('ai-response-image')).toHaveAttribute('alt', 'Generated image 2 of 3');
+    expect(modal.getByRole('button', { name: 'Next image' })).toBeInTheDocument();
+
+    fireEvent.click(modal.getByRole('button', { name: 'Previous image' }));
+    expect(modal.getByTestId('ai-response-image')).toHaveAttribute('alt', 'Generated image 1 of 3');
+  });
+});
+
 describe('ImageContainer (missing image)', () => {
   it('shows a no-longer-available state instead of a broken image when the image fails to load', () => {
     render(
