@@ -19,7 +19,7 @@ export async function loadPublishedUrls(userId: string, artifactIds: string[]): 
     'source.artifactId': { $in: artifactIds },
     ownerId: userId,
     deletedAt: null,
-    // The held filter drops a post the caller can no longer publish to, which is also one that is not served.
+    // As in the by-source lookups: a post the caller can no longer publish to is left out, served or not.
     $and: [
       await heldPublicationsFilter(userId),
       { $or: [{ tier: 'user', scopeId: userId }, convertedFromUserSpace(userId)] },
