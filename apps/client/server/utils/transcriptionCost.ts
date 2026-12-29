@@ -62,7 +62,7 @@ export async function holdTranscriptionCredits(
 ): Promise<PreflightCreditHold> {
   try {
     return await holdPreflightCredits({
-      req: { user, logger },
+      req: { user, headers: {}, logger },
       requiredCredits: estimatedCredits,
       featureLabel: 'transcription',
       billingOrganizationId: null,

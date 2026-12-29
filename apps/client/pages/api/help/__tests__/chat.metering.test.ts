@@ -246,6 +246,19 @@ describe('POST /api/help/chat metering', () => {
     expect(m.complete).not.toHaveBeenCalled();
   });
 
+  it('holds on personal credits, not the home org, when the web client has Personal selected', async () => {
+    const res = await call({
+      user: { id: 'u1', organizationId: 'home-org' },
+      headers: { 'x-billing-account': 'personal' },
+    });
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(m.hold).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'u1', organizationId: null }),
+      expect.anything()
+    );
+  });
+
   it('charges a funded caller the priced usage once', async () => {
     const res = await call();
 

@@ -76,7 +76,7 @@ const handler = baseApi().post(async (req, res) => {
   if (userId && req.user && (await isCreditsEnforced())) {
     try {
       hold = await holdPreflightCredits({
-        req: { user: req.user, apiKeyInfo: req.apiKeyInfo, logger: req.logger },
+        req: { user: req.user, apiKeyInfo: req.apiKeyInfo, headers: req.headers, logger: req.logger },
         requiredCredits: estimateTtsCreditCost('openai', TTS_MODEL, text.length),
         featureLabel: 'voice preview',
         billingOrganizationId,

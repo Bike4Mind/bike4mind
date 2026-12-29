@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { billingAccountHeaders } from '@client/app/components/Credits/billingAccountHeader';
 
 /**
  * Hard client-side latency budget for the classifier round-trip.
@@ -100,7 +101,7 @@ export function useIntentClassifier() {
             const { userId: _userId, ...body } = input;
             const res = await fetch('/api/ai/classify-intent', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', ...billingAccountHeaders() },
               body: JSON.stringify(body),
               signal: merged,
             });

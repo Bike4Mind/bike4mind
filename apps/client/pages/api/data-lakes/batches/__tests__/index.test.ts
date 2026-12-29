@@ -328,6 +328,22 @@ describe('POST /api/data-lakes/batches - taxonomy payer', () => {
       })
     );
   });
+
+  it.each([
+    ['personal', { 'x-billing-account': 'personal' }, null],
+    ['the home org when nothing is selected', {}, 'homeOrg'],
+  ])('stores %s as the payer of the tagging a web upload queues', async (_label, headers, organizationId) => {
+    const req = {
+      method: 'POST',
+      user: { id: 'u1', organizationId: 'homeOrg' },
+      headers,
+      logger: console,
+      body: { dataLakeId: 'lake1', totalFiles: 2, totalSizeBytes: 10, wantsTaxonomy: true },
+    };
+    await (handler as (req: unknown, res: unknown) => Promise<void>)(req, makeRes().res);
+
+    expect(h.batchCreate.mock.calls[0][0].taxonomyBilling).toMatchObject({ organizationId });
+  });
 });
 
 describe('POST /api/data-lakes/batches - uploader rung', () => {

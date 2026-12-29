@@ -1,4 +1,4 @@
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { shadowIdentityOptions } from '@bike4mind/services/llm/shadowTier';
 import { withRequestCompletionQuota } from '@server/utils/withRequestCompletionQuota';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -163,7 +163,7 @@ const handler = baseApi()
         const admission = await createModelAdmission(req.user, models, false, {
           feature: 'chat',
           viaApiKey: Boolean(req.apiKeyInfo),
-          organizationId: resolveRequestBillingOrgId(req),
+          organizationId: await resolveRequestPayer(req),
         });
         let modelInfo: ModelInfo | undefined;
         for (const candidate of candidates) {

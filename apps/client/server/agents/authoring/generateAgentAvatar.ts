@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { estimateImageCredits } from '@bike4mind/services/imageCost';
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { reserveRequestCredits } from '@bike4mind/server-utils/billing/reserveRequestCredits';
 import { usdToCreditsStochastic } from '@bike4mind/common';
 import { assertMediaModelAdmission } from '@bike4mind/server-utils/billing/assertMediaModelAdmission';
@@ -191,11 +191,12 @@ export async function generateAgentAvatar(
     imageBackend: imageModelInfo.backend,
   });
 
+  const payerRequest = billingRequest ?? { user, logger, headers: {} };
   await assertMediaModelAdmission(
     user,
     imageModelId,
     !user.isAdmin,
-    resolveRequestBillingOrgId(billingRequest ?? { user }, undefined),
+    await resolveRequestPayer(payerRequest),
     undefined,
     { feature: 'image', viaApiKey: Boolean(billingRequest?.apiKeyInfo) }
   );
@@ -312,7 +313,7 @@ export async function generateAgentAvatar(
     { names: ['enforceCredits'], skipCache: true }
   );
   const reservation = await reserveRequestCredits({
-    req: billingRequest ?? { user, logger },
+    req: payerRequest,
     requiredCredits,
     enforceCredits: getSettingsValue('enforceCredits', billingSettings),
     featureLabel: 'avatar generation',

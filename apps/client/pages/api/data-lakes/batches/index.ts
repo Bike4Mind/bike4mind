@@ -22,7 +22,7 @@ import { toAccessContext } from '@bike4mind/server-utils/dataLakes/toAccessConte
 import { recordReconcilerForcedTerminal } from '@bike4mind/server-utils/utils/cloudwatch';
 import { enqueueTaxonomyAnalysisIfWanted } from '@bike4mind/server-utils/dataLakes/dataLakeBatchProgress';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { resolveRequestUsageSource } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
 import { respond } from '@server/utils/respond';
 
@@ -98,6 +98,10 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     const accessContext = await toAccessContext(req);
     const grantDb = { dataLakeAccessGrants: dataLakeAccessGrantRepository };
 
+    // Resolved before the transaction, and only when AI tagging was asked for, so an upload that spends
+    // nothing is never refused over the selected account.
+    const taxonomyPayer = data.wantsTaxonomy ? ((await resolveRequestPayer(req)) ?? null) : null;
+
     // The gates and the create share one transaction so a grant revoke committing mid-request
     // collides on the lake doc and the retry re-reads live grants.
     const outcome = await withTransaction(async () => {
@@ -148,7 +152,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
         startedAt: new Date(),
         wantsTaxonomy: data.wantsTaxonomy ?? false,
         taxonomyBilling: {
-          organizationId: resolveRequestBillingOrgId(req) ?? null,
+          organizationId: taxonomyPayer,
           apiKeyId: req.apiKeyInfo?.keyId,
           source: req.apiKeyInfo ? resolveRequestUsageSource(req) : undefined,
         },

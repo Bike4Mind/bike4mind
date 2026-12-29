@@ -29,8 +29,9 @@ import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils'
 import { Logger } from '@bike4mind/observability';
 import { recordFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import {
-  researchTaskJobs,
+  researchTaskJobsBilledTo,
   type DeepResearchIntoQuestJob,
+  type ResearchTaskPayer,
   type ResearchTaskStarter,
 } from '@bike4mind/server-utils/utils/researchTasks';
 import { OperationsModelService } from '@bike4mind/server-utils/services/operationsModelService';
@@ -40,12 +41,12 @@ import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState'
 import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
 
 /**
- * The operations text model with every completion reserved and settled against the task owner's
- * billing owner (org seat when present). Scraping (Firecrawl) has no per-call price and is not billed,
+ * The operations text model with every completion reserved and settled against the account the
+ * task was started with, or the owner's org seat when none was recorded. Scraping (Firecrawl) has no per-call price and is not billed,
  * so an out-of-credits owner is refused up front, before the service scrapes anything.
  */
-async function meteredOperationsLlm(user: IUserDocument, logger: Logger) {
-  await assertOwnerCanAfford(user);
+async function meteredOperationsLlm(user: IUserDocument, logger: Logger, payer?: ResearchTaskPayer) {
+  await assertOwnerCanAfford(user, payer);
   const { modelId, llm, modelInfo } = await OperationsModelService.getOperationsTextModel({ endUserId: user.id });
   if (!llm) {
     throw new Error('No LLM found');
@@ -53,7 +54,7 @@ async function meteredOperationsLlm(user: IUserDocument, logger: Logger) {
   llm.currentModel = modelId;
   return meterCompletionBackend(
     llm,
-    createCompletionMeter(user, logger, 'research tasks', { systemModel: true }),
+    createCompletionMeter(user, logger, 'research tasks', { systemModel: true, organizationId: payer }),
     modelInfo
   );
 }
@@ -66,6 +67,8 @@ const researchEngineQueuePayload = z.union([
       userId: z.string(),
       // Absent on a run the task scheduler queued.
       startedBy: z.object({ client: z.enum(CLIENT_SURFACES).optional() }).optional(),
+      // The account selected when a person started the run; absent bills the owner's org seat.
+      billingOrganizationId: z.string().nullable().optional(),
     }),
   }),
   z.object({
@@ -109,8 +112,10 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   }
 });
 
-const process = async (parameters: { id: string; userId: string; startedBy?: ResearchTaskStarter }, logger: Logger) => {
-  const { id: researchTaskId, userId, startedBy } = parameters;
+type ResearchTaskJobPayload = { id: string; userId: string; billingOrganizationId?: ResearchTaskPayer };
+
+const process = async (parameters: ResearchTaskJobPayload & { startedBy?: ResearchTaskStarter }, logger: Logger) => {
+  const { id: researchTaskId, userId, startedBy, billingOrganizationId } = parameters;
 
   logger.updateMetadata({ handler: 'researchEngineQueue', userId, researchTaskId });
   logger.log('====================================');
@@ -124,7 +129,7 @@ const process = async (parameters: { id: string; userId: string; startedBy?: Res
       if (!user) {
         throw new Error('User not found');
       }
-      const llm = await meteredOperationsLlm(user as IUserDocument, logger);
+      const llm = await meteredOperationsLlm(user as IUserDocument, logger, billingOrganizationId);
 
       const { completedDeepResearch } = await researchTaskService.process(
         user as any,
@@ -180,7 +185,7 @@ const process = async (parameters: { id: string; userId: string; startedBy?: Res
           },
           logger,
           jobs: {
-            researchTasks: researchTaskJobs,
+            researchTasks: researchTaskJobsBilledTo(billingOrganizationId),
           },
         }
       );
@@ -234,8 +239,8 @@ const process = async (parameters: { id: string; userId: string; startedBy?: Res
   logger.log('====================================');
 };
 
-const processDiscoveredLinks = async (parameters: { id: string; userId: string }, logger: Logger) => {
-  const { id: researchTaskId, userId } = parameters;
+const processDiscoveredLinks = async (parameters: ResearchTaskJobPayload, logger: Logger) => {
+  const { id: researchTaskId, userId, billingOrganizationId } = parameters;
 
   logger.updateMetadata({ handler: 'researchEngineQueue', userId, researchTaskId });
   logger.log('====================================');
@@ -246,7 +251,7 @@ const processDiscoveredLinks = async (parameters: { id: string; userId: string }
   if (!user) throw new Error('User not found');
 
   try {
-    const llm = await meteredOperationsLlm(user as IUserDocument, logger);
+    const llm = await meteredOperationsLlm(user as IUserDocument, logger, billingOrganizationId);
     await researchTaskService.processDiscoveredLinks(
       {
         id: researchTaskId,
@@ -260,7 +265,7 @@ const processDiscoveredLinks = async (parameters: { id: string; userId: string }
         },
         logger,
         jobs: {
-          researchTasks: researchTaskJobs,
+          researchTasks: researchTaskJobsBilledTo(billingOrganizationId),
         },
         llm,
         storage: { download: path => getFilesStorage().download(path) },
@@ -284,8 +289,8 @@ const processDiscoveredLinks = async (parameters: { id: string; userId: string }
   logger.log('====================================');
 };
 
-const downloadRelevantLinks = async (parameters: { id: string; userId: string }, logger: Logger) => {
-  const { id: researchTaskId, userId } = parameters;
+const downloadRelevantLinks = async (parameters: ResearchTaskJobPayload, logger: Logger) => {
+  const { id: researchTaskId, userId, billingOrganizationId } = parameters;
 
   logger.updateMetadata({ handler: 'researchEngineQueue', researchTaskId, userId });
   logger.log('====================================');
@@ -327,7 +332,7 @@ const downloadRelevantLinks = async (parameters: { id: string; userId: string },
         },
       },
       jobs: {
-        researchTasks: researchTaskJobs,
+        researchTasks: researchTaskJobsBilledTo(billingOrganizationId),
       },
     }
   );

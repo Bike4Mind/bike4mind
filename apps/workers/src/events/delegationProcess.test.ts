@@ -365,7 +365,7 @@ describe('delegation.process handler', () => {
     await run();
 
     expect(mocks.billedWebFetch).toHaveBeenCalledWith(
-      { caller: { user: { id: 'u1' }, logger }, source: 'system' },
+      { caller: { user: { id: 'u1' }, headers: {}, logger }, source: 'system' },
       expect.objectContaining({ url: 'https://example.com/r' })
     );
     expect(mocks.findFile).toHaveBeenCalledWith('f1', 'u1');

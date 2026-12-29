@@ -13,6 +13,7 @@ import {
 import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { researchTaskJobsStartedFrom } from '@bike4mind/server-utils/utils/researchTasks';
 import { assertOwnerCanAfford } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
+import { resolveSelectedBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { ResearchTaskType, ResearchTaskExecutionType } from '@bike4mind/common';
 import * as z from 'zod';
@@ -78,11 +79,14 @@ const handler = baseApi({
       assertResearchWriteScope(req);
       const { id } = idParamSchema.parse(req.query);
       const body = taskCreateBodySchema.parse(req.body);
+      // Only an on-demand run starts now; scheduled runs are queued by the scheduler and bill the org seat.
+      let payer: string | null | undefined;
       if (body.executionType === ResearchTaskExecutionType.ON_DEMAND) {
         await admitRequestCompletion(req, { holdSlot: false });
+        payer = await resolveSelectedBillingOrgId(req);
       }
       // The task's LLM calls are billed per call in the research worker; refuse before enqueueing.
-      await assertOwnerCanAfford(req.user);
+      await assertOwnerCanAfford(req.user, payer);
       const result = await researchTaskService.create(
         req.user as any,
         { ...body, researchAgentId: id },
@@ -94,7 +98,7 @@ const handler = baseApi({
             taskSchedules: taskScheduleRepository,
           },
           jobs: {
-            researchTasks: researchTaskJobsStartedFrom(requestOrigin(req)),
+            researchTasks: researchTaskJobsStartedFrom(requestOrigin(req), payer),
           },
         }
       );

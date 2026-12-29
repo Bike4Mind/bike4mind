@@ -88,7 +88,7 @@ async function caller(currentCredits = 100) {
   await User.collection.insertOne({ _id: id, currentCredits });
   const user = { id: id.toHexString(), organizationId: null } as IUserDocument;
   return {
-    req: { user, logger },
+    req: { user, headers: {}, logger },
     balance: async () => (await User.collection.findOne({ _id: id }))?.currentCredits,
   };
 }
@@ -330,5 +330,78 @@ describe('delegation admission preserves the paid reservation transaction', () =
     await reservation.refund();
     await reservation.refund();
     expect(await balance()).toBe(100);
+  });
+});
+
+describe('the account a web request selects, against real balances', () => {
+  /** A user whose home org holds no credits, who also belongs to a funded second org. */
+  async function member() {
+    const userId = new Types.ObjectId();
+    const [homeOrgId, otherOrgId, foreignOrgId] = [new Types.ObjectId(), new Types.ObjectId(), new Types.ObjectId()];
+    const organization = (_id: Types.ObjectId, currentCredits: number, members: Types.ObjectId[]) => ({
+      _id,
+      name: `org-${_id.toHexString()}`,
+      userId: new Types.ObjectId().toHexString(),
+      currentCredits,
+      users: members.map(id => ({ userId: id.toHexString(), permissions: ['read'] })),
+      groups: [],
+    });
+    await Organization.collection.insertMany([
+      organization(homeOrgId, 0, [userId]),
+      organization(otherOrgId, 100, [userId]),
+      organization(foreignOrgId, 100, []),
+    ]);
+    await User.collection.insertOne({ _id: userId, currentCredits: 100, organizationId: homeOrgId.toHexString() });
+    const user = {
+      id: userId.toHexString(),
+      organizationId: homeOrgId.toHexString(),
+      groups: [],
+    } as unknown as IUserDocument;
+    return {
+      ids: { home: homeOrgId.toHexString(), other: otherOrgId.toHexString(), foreign: foreignOrgId.toHexString() },
+      balances: async () => {
+        const credits = async (id: Types.ObjectId) =>
+          (await Organization.collection.findOne({ _id: id }))?.currentCredits;
+        return {
+          personal: (await User.collection.findOne({ _id: userId }))?.currentCredits,
+          home: await credits(homeOrgId),
+          other: await credits(otherOrgId),
+          foreign: await credits(foreignOrgId),
+        };
+      },
+      spend: async (headers: Record<string, string>) => {
+        const reservation = await reserveRequestCredits({
+          req: { user, logger, headers },
+          requiredCredits: 30,
+          enforceCredits: true,
+          featureLabel: 'test',
+        });
+        await reservation.settle(10, ledger);
+      },
+    };
+  }
+
+  it('spends personal credits when Personal is selected and the home org has none', async () => {
+    const { spend, balances } = await member();
+    await spend({ 'x-billing-account': 'personal' });
+    expect(await balances()).toEqual({ personal: 90, home: 0, other: 100, foreign: 100 });
+  });
+
+  it('spends the selected non-home org', async () => {
+    const { spend, balances, ids } = await member();
+    await spend({ 'x-billing-account': ids.other });
+    expect(await balances()).toEqual({ personal: 100, home: 0, other: 90, foreign: 100 });
+  });
+
+  it('refuses an org the caller does not belong to and moves no balance', async () => {
+    const { spend, balances, ids } = await member();
+    await expect(spend({ 'x-billing-account': ids.foreign })).rejects.toMatchObject({ statusCode: 403 });
+    expect(await balances()).toEqual({ personal: 100, home: 0, other: 100, foreign: 100 });
+  });
+
+  it('still bills the home org when the request names no account, without switching payer on an empty one', async () => {
+    const { spend, balances } = await member();
+    await expect(spend({})).rejects.toMatchObject({ statusCode: 422 });
+    expect(await balances()).toEqual({ personal: 100, home: 0, other: 100, foreign: 100 });
   });
 });
