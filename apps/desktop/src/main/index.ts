@@ -430,6 +430,9 @@ void app.whenReady().then(async () => {
   const updates = registerUpdates({
     busy: busyReport,
     prepareQuit,
+    installFailed: () => {
+      if (quitState === 'ready') quitState = 'idle';
+    },
   });
 
   const requestQuit = async () => {

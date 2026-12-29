@@ -515,6 +515,19 @@ describe('application quit', () => {
     for (const task of cleanupTasks) expect(task).toHaveBeenCalledOnce();
   });
 
+  it('opens linked apps and cleans up again after an update install fails', async () => {
+    const deps = harness.registerUpdates.mock.calls[0][0];
+    await deps.prepareQuit();
+    deps.installFailed?.();
+    openLink();
+    await settlePromises(0);
+    expect(harness.openInstalledApp).toHaveBeenCalledExactlyOnceWith('my-app');
+
+    expect(requestQuit().preventDefault).toHaveBeenCalledOnce();
+    await settlePromises(0);
+    for (const task of cleanupTasks) expect(task).toHaveBeenCalledTimes(2);
+  });
+
   it('does not block process termination on a pending confirmation', async () => {
     harness.background.runningCount.mockReturnValue(1);
     const confirmation = Promise.withResolvers<{ response: number; checkboxChecked: boolean }>();

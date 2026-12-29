@@ -61,6 +61,8 @@ export interface RegisteredUpdates {
 export interface UpdateDeps {
   busy: () => UpdateBusyReport;
   prepareQuit: () => Promise<void>;
+  /** An install failed after `prepareQuit`, so the app stays open. */
+  installFailed?: () => void;
   /** Where the last-run and seen versions live; defaults to `<userData>/last-run-version.json`. */
   whatsNewMemory?: WhatsNewMemory;
 }
@@ -92,6 +94,7 @@ export function registerUpdates(deps: UpdateDeps): RegisteredUpdates {
     }
   };
 
+  let installing = false;
   let port: UpdaterPort | null = null;
   if (fakeVersion !== null) {
     port = {
@@ -120,7 +123,10 @@ export function registerUpdates(deps: UpdateDeps): RegisteredUpdates {
       },
       // Silent, so Windows applies the update without showing the assisted setup wizard. A silent
       // install only reopens the app when asked to, hence the second flag. macOS ignores both.
-      install: () => autoUpdater.quitAndInstall(true, true),
+      install: () => {
+        installing = true;
+        autoUpdater.quitAndInstall(true, true);
+      },
     };
   }
 
@@ -163,6 +169,11 @@ export function registerUpdates(deps: UpdateDeps): RegisteredUpdates {
     autoUpdater.on('error', () => {
       service.apply({ type: 'download-failed' });
       service.apply({ type: 'unreachable' });
+      // Squirrel and the Windows installer report here too, after the quit cleanup has run.
+      if (installing) {
+        installing = false;
+        deps.installFailed?.();
+      }
     });
   }
 
