@@ -460,14 +460,17 @@ describe('a command the scan could not read at all', () => {
 });
 
 describe('git aliases and file listings beside a value the scan cannot prove', () => {
+  let outside: string;
+  afterAll(() => rm(outside, { recursive: true, force: true }));
   beforeAll(async () => {
     // The scan lets commands reach the temp folder, so it must not contain the fixture.
     await mkdir(join(base, 'tmp'));
     vi.stubEnv('TMPDIR', join(base, 'tmp'));
     execFileSync('git', ['config', 'alias.pf', 'push --force'], { cwd: project });
     execFileSync('git', ['config', 'alias.cl', 'clean -fdx'], { cwd: project });
-    await mkdir(join(base, 'other'));
-    await writeFile(join(base, 'other', 'a'), '');
+    // The package folder: on Linux the fixture is under /tmp, where a delete is not outside the folders.
+    outside = await mkdtemp(join(process.cwd(), '.b4m-unread-outside-'));
+    await writeFile(join(outside, 'a'), '');
     await mkdir(join(project, '.claude'));
     await writeFile(join(project, '.claude', 'settings.json'), '{}');
   });
@@ -476,10 +479,10 @@ describe('git aliases and file listings beside a value the scan cannot prove', (
     ['[ $(git branch --show-current) = main ] && git pf', 'force-push'],
     ['v=$(jq -r .version package.json); [ $v = 1.2.3 ] && git pf', 'force-push'],
     ['[ -d $PWD/dist ] && git cl', 'git-clean'],
-    ['n=$(cat count.txt); [ $n -gt 3 ] && find ../other -type f | xargs rm -rf', 'delete-outside-folders'],
+    ['n=$(cat count.txt); [ $n -gt 3 ] && find @outside -type f | xargs rm -rf', 'delete-outside-folders'],
     ['declare -$o v=1; git pf', 'force-push'],
     ['read -p "- [$d] " x; git cl', 'git-clean'],
-    ['export "-$o" v; find ../other -type f | xargs rm -rf', 'delete-outside-folders'],
+    ['export "-$o" v; find @outside -type f | xargs rm -rf', 'delete-outside-folders'],
     ['printf "-{a,b}\\n" x; git ls-files -o | xargs rm -f', 'protected-location'],
     ['read -r$o x < count.txt; git pf', 'force-push'],
     ['readonly -$o v=1; echo x > ~/.claude/settings.json', 'protected-location'],
@@ -490,7 +493,8 @@ describe('git aliases and file listings beside a value the scan cannot prove', (
     ['printf -v a -v "$n" x; git pf', 'force-push'],
     ['builtin declare "-"\\n r=x; git pf', 'force-push'],
     ['v=$(jq -r .version package.json); echo $((v+1)); git ls-files -o | xargs rm -f', 'protected-location'],
-  ])('still reads what they stand for, and asks: %s', async (command, code) => {
+  ])('still reads what they stand for, and asks: %s', async (row, code) => {
+    const command = row.replace('@outside', `'${outside}'`);
     for (const mode of ['ask', 'auto', 'full'] as const) {
       const { verdict, codes } = await decided(command, 'guard', mode);
       expect([mode, verdict]).toEqual([mode, 'ask']);
