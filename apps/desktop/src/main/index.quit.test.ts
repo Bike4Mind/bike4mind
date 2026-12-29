@@ -25,6 +25,8 @@ const harness = vi.hoisted(() => {
     initialize: shutdown(),
     runLiveEvaluation: vi.fn(async () => undefined),
     openInstalledApp: vi.fn<(appId: string) => Promise<InstalledAppOpenResult>>(async () => ({ status: 'opened' })),
+    registerInstalledApps: vi.fn<() => Promise<unknown>>(),
+    whenReady: vi.fn<() => Promise<void>>(),
     quit: vi.fn(),
     exit: vi.fn(),
     windows: [] as EventEmitter[],
@@ -40,7 +42,7 @@ vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events');
   return {
     app: Object.assign(new EventEmitter(), {
-      whenReady: async () => undefined,
+      whenReady: harness.whenReady,
       getPath: () => '/unused',
       isPackaged: true,
       getVersion: () => '0.0.0',
@@ -122,7 +124,7 @@ vi.mock('./chat/sessionScope', () => ({ sessionScopeFor: () => null, sessionScop
 vi.mock('./chat/browser/browserScope', () => ({ closeBrowsersOnScopeChange: vi.fn() }));
 vi.mock('./chat/tools/userPath', () => ({ resolveUserPath: vi.fn() }));
 vi.mock('./privilegedSchemes', () => ({ registerPrivilegedSchemes: vi.fn() }));
-vi.mock('./apps', () => ({ registerInstalledApps: vi.fn(async () => ({ open: harness.openInstalledApp })) }));
+vi.mock('./apps', () => ({ registerInstalledApps: harness.registerInstalledApps }));
 vi.mock('./mods', () => ({ registerSkins: vi.fn() }));
 vi.mock('./orchestrateMini', () => ({
   registerOrchestrateMini: () => ({
@@ -173,6 +175,8 @@ describe('application quit', () => {
     harness.runLiveEvaluation.mockReset().mockResolvedValue(undefined);
     harness.windows.length = 0;
     harness.openInstalledApp.mockClear();
+    harness.registerInstalledApps.mockReset().mockResolvedValue({ open: harness.openInstalledApp });
+    harness.whenReady.mockReset().mockResolvedValue(undefined);
     harness.installCaptureGrant.mockReset();
     harness.sessionStatuses.mockReset().mockReturnValue([]);
     harness.registerUpdates.mockReset();
@@ -206,6 +210,18 @@ describe('application quit', () => {
     return event;
   }
 
+  /** A fresh import of main, for tests that must arrange start-up before it runs. */
+  async function relaunch() {
+    vi.resetModules();
+    app.removeAllListeners();
+    harness.windows.length = 0;
+    await import('./index');
+  }
+
+  function openLink() {
+    app.emit('open-url', { preventDefault: vi.fn() }, 'bike4mind://open-app/my-app');
+  }
+
   it('narrows microphone capture on the default session to the app windows', async () => {
     expect(harness.installCaptureGrant).toHaveBeenCalledOnce();
     const [session, isAppRenderer] = harness.installCaptureGrant.mock.calls[0];
@@ -217,18 +233,54 @@ describe('application quit', () => {
 
   it('opens a linked app only once authentication is restored', async () => {
     const restore = Promise.withResolvers<void>();
-    vi.resetModules();
-    app.removeAllListeners();
-    harness.windows.length = 0;
     harness.initialize.mockReturnValue(restore.promise);
-    await import('./index');
-    app.emit('open-url', { preventDefault: vi.fn() }, 'bike4mind://open-app/my-app');
+    await relaunch();
+    openLink();
     await vi.waitFor(() => expect(harness.windows.length).toBeGreaterThan(0));
     await settlePromises(0);
     expect(harness.openInstalledApp).not.toHaveBeenCalled();
 
     restore.resolve();
     await vi.waitFor(() => expect(harness.openInstalledApp).toHaveBeenCalledExactlyOnceWith('my-app'));
+  });
+
+  it('holds a link that arrives before the app is ready', async () => {
+    const ready = Promise.withResolvers<void>();
+    harness.whenReady.mockReturnValue(ready.promise);
+    await relaunch();
+    openLink();
+    ready.resolve();
+    await vi.waitFor(() => expect(harness.openInstalledApp).toHaveBeenCalledExactlyOnceWith('my-app'));
+  });
+
+  it('still hands a linked app to the runtime when restoring authentication fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    harness.initialize.mockRejectedValue(new Error('restore failed'));
+    await relaunch();
+    openLink();
+    await vi.waitFor(() => expect(harness.openInstalledApp).toHaveBeenCalledExactlyOnceWith('my-app'));
+  });
+
+  it('opens no linked app when installed apps fail to start', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failure = new Error('start-up failed');
+    harness.registerInstalledApps.mockRejectedValueOnce(failure);
+    await relaunch();
+    openLink();
+    await vi.waitFor(() => expect(harness.windows.length).toBeGreaterThan(0));
+    await settlePromises(0);
+    expect(error).toHaveBeenCalledWith('Installed apps failed to start', failure);
+    expect(harness.openInstalledApp).not.toHaveBeenCalled();
+  });
+
+  it('logs a linked app that could not be opened', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failure = new Error('disk full');
+    harness.openInstalledApp.mockRejectedValueOnce(failure);
+    await settlePromises(0);
+    openLink();
+    await settlePromises(0);
+    expect(error).toHaveBeenCalledWith('INSTALLED APPS: could not open a linked app', failure);
   });
 
   it('logs why a linked app was refused', async () => {
@@ -249,6 +301,15 @@ describe('application quit', () => {
     await settlePromises(0);
     requestQuit();
     app.emit('open-url', { preventDefault: vi.fn() }, 'bike4mind://open-app/my-app');
+    await settlePromises(0);
+    expect(harness.openInstalledApp).not.toHaveBeenCalled();
+  });
+
+  it('opens no linked app while quit cleanup is running', async () => {
+    harness.mcp.shutdown.mockReturnValue(Promise.withResolvers<void>().promise);
+    await settlePromises(0);
+    requestQuit();
+    openLink();
     await settlePromises(0);
     expect(harness.openInstalledApp).not.toHaveBeenCalled();
   });
