@@ -156,6 +156,7 @@ describe('GET /api/admin/shadow-detections', () => {
         detector: 'signupNetworkBurst',
         policyVersion: 1,
         recorded: 4,
+        unreviewed: 2,
         noAction: 0,
         confirmedAbuse: 1,
         legitimateHuman: 1,

@@ -241,6 +241,8 @@ export const shadowDetectionSummaryRowSchema = z.object({
   detector: z.enum(SHADOW_DETECTORS),
   policyVersion: z.number().int(),
   recorded: z.number(),
+  /** Every record without a verdict, `noAction` ones included: what is left in the review queue. */
+  unreviewed: z.number(),
   noAction: z.number(),
   confirmedAbuse: z.number(),
   legitimateHuman: z.number(),

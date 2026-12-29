@@ -7,7 +7,7 @@ import {
   type ShadowDetector,
 } from '@bike4mind/common';
 
-// The page has no free-text search; query and view are declared only because the list URL state needs them.
+// The page has no free-text search; query is declared only because the list URL state needs it.
 export const SHADOW_DETECTION_SEARCH_KEYS = {
   query: 'detectionQuery',
   view: 'detectionView',
@@ -15,9 +15,29 @@ export const SHADOW_DETECTION_SEARCH_KEYS = {
 } as const;
 export const CAMPAIGN_WATCH_SEARCH_PARAM = 'campaignWatch';
 export const SHADOW_DETECTION_TAB_PARAMS = [
+  SHADOW_DETECTION_SEARCH_KEYS.view,
   ...Object.values(SHADOW_DETECTION_SEARCH_KEYS.filters),
   CAMPAIGN_WATCH_SEARCH_PARAM,
 ] as const;
+
+export type DetectionsView = 'review' | 'watching' | 'accuracy';
+
+/**
+ * The view a Detections URL opens. Review is the default and is never written to the URL. The watch
+ * dialog is drawn by the Watching view, so a link that only names a watch opens that view.
+ */
+export function resolveDetectionsView({
+  view,
+  watchId,
+  canWatch,
+}: {
+  view: string;
+  watchId: unknown;
+  canWatch: boolean;
+}): DetectionsView {
+  if (canWatch && (watchId || view === 'watching')) return 'watching';
+  return view === 'accuracy' ? 'accuracy' : 'review';
+}
 
 /** The verdict filter value that lists every detection; an absent filter means Unreviewed. */
 export const ALL_VERDICTS_FILTER = 'all';

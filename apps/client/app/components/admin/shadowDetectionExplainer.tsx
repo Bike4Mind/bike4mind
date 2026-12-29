@@ -1,6 +1,5 @@
-import { useState, type ReactNode } from 'react';
-import { Alert, Box, Button, IconButton, LinearProgress, Stack, Typography } from '@mui/joy';
-import CloseIcon from '@mui/icons-material/Close';
+import type { ReactNode } from 'react';
+import { Box, LinearProgress } from '@mui/joy';
 import {
   REVERSIBLE_TIER_ENFORCE_BAR,
   SHADOW_DETECTION_ENFORCE_BAR,
@@ -14,108 +13,12 @@ import { AnalyticsTermHelp } from './EventMetrics/components/AnalyticsTermHelp';
 import { StatTile } from './shared';
 
 /**
- * The Detections page's explanations: what shadow mode is, what each term and verdict means, and how
- * far each detector version is from the enforce bars (SHADOW_DETECTION_ENFORCE_BAR and
- * REVERSIBLE_TIER_ENFORCE_BAR in common).
+ * The Detections page's term help: what each term and verdict means, and how far each detector
+ * version is from the enforce bars (SHADOW_DETECTION_ENFORCE_BAR and REVERSIBLE_TIER_ENFORCE_BAR in
+ * common). How the page works is in DetectionsGuide.
  */
 
-export const DETECTIONS_INTRO_DISMISSED_KEY = 'admin-shadow-detections-intro-dismissed';
-
-const readDismissed = (): boolean => {
-  try {
-    return window.localStorage.getItem(DETECTIONS_INTRO_DISMISSED_KEY) === 'true';
-  } catch {
-    return false;
-  }
-};
-
-const writeDismissed = (dismissed: boolean) => {
-  try {
-    if (dismissed) window.localStorage.setItem(DETECTIONS_INTRO_DISMISSED_KEY, 'true');
-    else window.localStorage.removeItem(DETECTIONS_INTRO_DISMISSED_KEY);
-  } catch {
-    // Best effort: the banner just shows again on the next visit.
-  }
-};
-
 const percent = (ratio: number) => `${Math.round(ratio * 100)}%`;
-
-/** How the page works; dismissed per browser, and reopened from a small link. */
-export function DetectionsIntro() {
-  const [dismissed, setDismissed] = useState(readDismissed);
-  const update = (next: boolean) => {
-    writeDismissed(next);
-    setDismissed(next);
-  };
-
-  if (dismissed) {
-    return (
-      <Box>
-        <Button
-          size="sm"
-          variant="plain"
-          color="neutral"
-          data-testid="shadow-detection-intro-show-btn"
-          onClick={() => update(false)}
-        >
-          How this page works
-        </Button>
-      </Box>
-    );
-  }
-  return (
-    <Alert
-      color="neutral"
-      variant="soft"
-      data-testid="shadow-detection-intro"
-      endDecorator={
-        <IconButton
-          size="sm"
-          variant="plain"
-          color="neutral"
-          aria-label="Hide how this page works"
-          data-testid="shadow-detection-intro-dismiss-btn"
-          onClick={() => update(true)}
-        >
-          <CloseIcon />
-        </IconButton>
-      }
-      sx={{ alignItems: 'flex-start' }}
-    >
-      <Stack gap={0.75}>
-        <Typography level="title-sm">How this page works</Typography>
-        <Typography level="body-sm">
-          1. Open Review evidence, then inspect the linked accounts and their activity.
-        </Typography>
-        <Typography level="body-sm">
-          2. If you need more time, watch the campaign. Its fixed account list stays available after the advisory
-          expires. Watches record manual follow-up; they do not enable automatic alerts or enforcement.
-        </Typography>
-        <Typography level="body-sm">
-          3. Record a judgment when the evidence supports one. Recording a judgment does not change account access;
-          suggested responses are not actions applied by this table.
-        </Typography>
-        <Typography level="body-sm">
-          In shadow mode, detectors record suggested responses without applying them. Separate account controls can act
-          when enforcement is enabled; reviewing this table does not change that configuration.
-        </Typography>
-        <Typography level="body-sm">
-          Grade each detection to measure its detector. A verdict changes nothing on the account. Once a detector
-          version has {SHADOW_DETECTION_ENFORCE_BAR.minConclusive} conclusive verdicts at{' '}
-          {percent(SHADOW_DETECTION_ENFORCE_BAR.minPrecision)} precision or better, an eligible detector can be
-          considered for enforcement. The reversible, auto-expiring responses (limiting spend or holding the signup
-          grant) have a lower bar: {REVERSIBLE_TIER_ENFORCE_BAR.minConclusive} conclusive verdicts at{' '}
-          {percent(REVERSIBLE_TIER_ENFORCE_BAR.minPrecision)}. Review-only coordination detectors cannot trigger
-          automatic containment.
-        </Typography>
-        <Typography level="body-sm">
-          Found real abuse? Act on the account&apos;s user page. Suspending it there with an abuse reason also grades
-          its open detections here.
-        </Typography>
-      </Stack>
-    </Alert>
-  );
-}
 
 const TERM_HELP = {
   would: {

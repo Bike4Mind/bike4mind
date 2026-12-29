@@ -1,4 +1,5 @@
 import { Box, Button, Stack, Typography } from '@mui/joy';
+import { useNavigate } from '@tanstack/react-router';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import {
   ADMIN_ACTION_COUNT_LABELS,
@@ -16,7 +17,15 @@ import { ErrorState, LoadingState } from '../shared';
 import { useAdminNotifications } from '../useAdminNotifications';
 import { ACTION_COUNT_TABS } from './dashboardNav';
 
-type AttentionItem = { id: string; count: string; label: string; tab: AdminTab; sortKey: number };
+type AttentionItem = {
+  id: string;
+  count: string;
+  label: string;
+  tab: AdminTab;
+  sortKey: number;
+  /** Replaces opening the tab, for an item that lands on one of its views. */
+  onOpen?: () => void;
+};
 
 const CAMPAIGN_WATCHES_SLUG = 'shadow-detections';
 
@@ -44,6 +53,7 @@ export function splitActionCounts(counts: AdminActionCounts, hiddenNotifications
 }
 
 function useOpenWatchItem(): AttentionItem | null {
+  const navigate = useNavigate();
   const { currentUser } = useUser();
   const watches = useCampaignWatches('open', canUseCampaignWatches(currentUser));
   const tab = adminTabFromSlug(CAMPAIGN_WATCHES_SLUG);
@@ -56,6 +66,7 @@ function useOpenWatchItem(): AttentionItem | null {
     label: count === 1 ? 'open campaign watch' : 'open campaign watches',
     tab,
     sortKey: count,
+    onOpen: () => void navigate({ to: '/admin', search: { tab: CAMPAIGN_WATCHES_SLUG, detectionView: 'watching' } }),
   };
 }
 
@@ -85,7 +96,7 @@ export function NeedsAttentionStrip({ onNavigate }: { onNavigate: (tab: AdminTab
               key={item.id}
               variant="outlined"
               color="neutral"
-              onClick={() => onNavigate(item.tab)}
+              onClick={item.onOpen ?? (() => onNavigate(item.tab))}
               data-testid={`admin-dashboard-attention-${item.id}`}
               sx={{ gap: 1, justifyContent: 'flex-start', fontWeight: 400 }}
             >
