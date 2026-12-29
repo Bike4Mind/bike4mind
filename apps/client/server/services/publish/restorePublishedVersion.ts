@@ -133,6 +133,7 @@ export async function restorePublishedVersion(input: RestorePublishedVersionInpu
     {
       publicId,
       deletedAt: null,
+      publishedAs: artifact.publishedAs ?? null,
       ...publishedContentSnapshotFilter(artifact),
       $or: [{ revisingAt: null }, { revisingAt: { $lt: new Date(lockNow.getTime() - RESTORE_LOCK_TTL_MS) } }],
     },

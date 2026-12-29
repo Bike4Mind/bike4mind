@@ -70,6 +70,7 @@ import { listPublishedPages } from './listPublishedPages';
 import { deletePublishedPage, updatePublishedPage } from './managePublishedPages';
 import { createBundleUpload, finalizeBundle } from './publishBundle';
 import { publishStoredArtifact, republishStoredArtifact, unpublishStoredArtifact } from './publishStoredArtifact';
+import { restorePublishedVersion } from './restorePublishedVersion';
 import { settlePublication } from './settlePublication';
 
 const OWNER = '650000000000000000000001';
@@ -582,6 +583,24 @@ describe('a publish that overlaps a conversion', () => {
     })) as unknown as typeof findOne);
     await expect(finalizeBundle({ user: actor(AUTHOR), logger, draftId })).rejects.toMatchObject({ statusCode: 409 });
     expect(await PublishedArtifact.countDocuments({})).toBe(1);
+  });
+});
+
+describe('a restore that overlaps a conversion', () => {
+  it('is refused, so the post keeps its content', async () => {
+    const team = { tier: 'organization', scopeId: ORG, visibility: 'organization' } as const;
+    await publish('one', team);
+    const { publicId } = await publish('two', team);
+    // The conversion lands after the restore has read the page, and before it takes the lock.
+    const findOneAndUpdate = PublishedArtifact.findOneAndUpdate.bind(PublishedArtifact);
+    vi.spyOn(PublishedArtifact, 'findOneAndUpdate').mockImplementationOnce(((
+      ...args: Parameters<typeof findOneAndUpdate>
+    ) => convert(publicId).then(() => findOneAndUpdate(...args))) as unknown as typeof findOneAndUpdate);
+    await expect(restorePublishedVersion({ user: actor(AUTHOR), logger, publicId })).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(await page(publicId)).toMatchObject({ publishedAs: 'organization', revisingAt: null });
+    expect(await servedHtml(publicId)).toContain('two');
   });
 });
 
