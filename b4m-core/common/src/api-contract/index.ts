@@ -303,6 +303,7 @@ export {
   listInstalledAppsContract,
   revokeInstalledAppContract,
   getInstalledAppBundleContract,
+  getInstalledAppAvailabilityContract,
   INSTALLED_APP_CONTRACTS,
 } from './contracts/installedApps.contract';
 export { CONTRACTS } from './contracts';
