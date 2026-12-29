@@ -3,11 +3,20 @@ import { paginatedResponseSchema } from '../schemas/pagination';
 import { APP_ID_MAX_LENGTH } from './appId';
 import { APP_BUNDLE_MAX_FILES, AppBundleDescriptorSchema } from './bundle';
 import { AppGrantedCapabilitySetSchema } from './capabilities';
-import { InstalledAppSchema } from './installRecord';
-import { AppBundlePathSchema } from './manifest';
-import { ArtifactIdStringSchema, ArtifactVersionNumberSchema, IsoTimestampSchema } from './primitives';
+import { APP_ICON_MAX_LENGTH, InstalledAppSchema } from './installRecord';
+import { APP_NAME_MAX_LENGTH, AppBundlePathSchema } from './manifest';
+import {
+  ArtifactIdStringSchema,
+  ArtifactVersionNumberSchema,
+  IsoTimestampSchema,
+  hasControlCharacter,
+} from './primitives';
 
 // Request and response bodies for the installed-apps endpoints (installedApps.contract.ts).
+
+// One emoji: a flag pair, or pictographs with variation selectors and skin tones joined by ZWJ.
+const SINGLE_EMOJI_PATTERN =
+  /^(?:\p{Regional_Indicator}{2}|\p{Extended_Pictographic}(?:\uFE0F|[\u{1F3FB}-\u{1F3FF}])*(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|[\u{1F3FB}-\u{1F3FF}])*)*)$/u;
 
 export const InstallAppRequestSchema = z.object({
   artifact_id: ArtifactIdStringSchema,
@@ -18,6 +27,21 @@ export const InstallAppRequestSchema = z.object({
    * the pinned bundle's manifest; the server records every other request as declined.
    */
   grants: AppGrantedCapabilitySetSchema,
+  /** The name the user chose; omitted, the app takes the artifact's title. */
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(APP_NAME_MAX_LENGTH)
+    .refine(name => !hasControlCharacter(name), 'Name must not contain control characters')
+    .optional(),
+  /** A single emoji; omitted, the app shows its initial. */
+  icon: z
+    .string()
+    .max(APP_ICON_MAX_LENGTH)
+    // Not .regex(): the spec generator writes the `u` flag into the published pattern, which matches nothing.
+    .refine(icon => SINGLE_EMOJI_PATTERN.test(icon), 'Icon must be a single emoji')
+    .optional(),
 });
 
 export type InstallAppRequest = z.infer<typeof InstallAppRequestSchema>;
