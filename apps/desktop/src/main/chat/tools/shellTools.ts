@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { constants } from 'node:fs';
 import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -27,6 +28,8 @@ import {
   recordSessionWrite,
   runsComputedCode,
   sessionScriptRun,
+  gitHooksFolders,
+  readsArguments,
   shellCommandRan,
   type SessionScriptBody,
   type SessionScriptRun,
@@ -770,7 +773,8 @@ const SHELL_SHEBANG = /^#!(?:\/bin\/(?:ba)?sh|\/usr\/bin\/env[ \t]+(?:ba)?sh)(?:
 
 /** A session script's contents as text bash would read, or null for a file that is too big, binary or not UTF-8. */
 async function sessionBodyText(path: string): Promise<string | null> {
-  const handle = await open(path, 'r').catch(() => null);
+  // Without O_NONBLOCK (absent on Windows) opening a named pipe waits until something writes to it.
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0)).catch(() => null);
   if (!handle) return null;
   try {
     const info = await handle.stat();
@@ -817,6 +821,36 @@ const LEAVES_CONTENTS = new Set([
 /** Leading words that run the rest of the command as it is, with `timeout` taking a number first. */
 const PASS_THROUGH = new Set(['command', 'nohup', 'nice']);
 
+/** The words of a typed command after any `PASS_THROUGH` ones. */
+function wordsRun(words: string): string[] {
+  const tokens = words.trim().replace(/\s*&$/, '').split(/\s+/);
+  for (;;) {
+    if (PASS_THROUGH.has(tokens[0] ?? '')) tokens.shift();
+    else if (tokens[0] === 'timeout' && /^\d+(\.\d+)?[smhd]?$/.test(tokens[1] ?? '')) tokens.splice(0, 2);
+    else return tokens;
+  }
+}
+
+/** A script's name as typed, without a leading `./`. */
+const plainName = (name: string): string => name.replace(/^(\.\/)+/, '');
+
+/** The words after the script when `tokens` run one of `names`, by name or through a shell or `source`; else null. */
+function argumentsTo(tokens: readonly string[], names: ReadonlySet<string>): string[] | null {
+  const [first = '', second = ''] = tokens;
+  if (names.has(plainName(first))) return tokens.slice(1);
+  const program = first.split(/[/\\]/).pop() ?? '';
+  return ['bash', 'sh', 'source', '.'].includes(program) && names.has(plainName(second)) ? tokens.slice(2) : null;
+}
+
+/** Whether a typed command runs `file` with arguments; redirects are none. */
+function passesArguments(typed: ShellScan, file: SessionScriptBody): boolean {
+  const names = new Set([plainName(file.name)]);
+  return typed.commands.some(entry => {
+    const rest = argumentsTo(wordsRun(entry.words), names)?.join(' ') ?? '';
+    return rest.replace(/(^|\s)(\d*|&)(>>|>\||>&|<&|<<<|<>|>|<)\s*[^\s(]+/g, '').trim() !== '';
+  });
+}
+
 /**
  * Whether every typed command other than the runs of the listed files leaves file contents alone: read-only by the
  * scan, or on `LEAVES_CONTENTS` by its bare name. A run may follow `PASS_THROUGH` words. Any other program (`find -exec`, xargs, a script that was there before the session,
@@ -826,21 +860,14 @@ const PASS_THROUGH = new Set(['command', 'nohup', 'nice']);
 function typedLeavesCodeAlone(typed: ShellScan, files: readonly SessionScriptBody[]): boolean {
   if (files.length === 0) return true;
   const onlyHooks = files.every(file => file.hook);
-  const plain = (name: string): string => name.replace(/^(\.\/)+/, '');
-  const names = new Set(files.map(file => plain(file.name)));
+  const names = new Set(files.map(file => plainName(file.name)));
   return typed.commands.every(entry => {
-    const tokens = entry.words.trim().replace(/\s*&$/, '').split(/\s+/);
-    for (;;) {
-      if (PASS_THROUGH.has(tokens[0] ?? '')) tokens.shift();
-      else if (tokens[0] === 'timeout' && /^\d+(\.\d+)?[smhd]?$/.test(tokens[1] ?? '')) tokens.splice(0, 2);
-      else break;
-    }
-    const [first = '', second = ''] = tokens;
+    const tokens = wordsRun(entry.words);
+    const [first = ''] = tokens;
     const program = first.split(/[/\\]/).pop() ?? '';
     // Only a bare name finds the builtin or system program; `./bin/touch` may be anything.
     if (entry.readOnly || LEAVES_CONTENTS.has(first)) return true;
-    if (names.has(plain(first))) return true;
-    if (['bash', 'sh', 'source', '.'].includes(program) && names.has(plain(second))) return true;
+    if (argumentsTo(tokens, names) !== null) return true;
     return (program === 'git' || program === 'gh') && onlyHooks;
   });
 }
@@ -887,6 +914,46 @@ async function scanFloorReasons(
   });
 }
 
+/** What one session script a call runs holds, and its scan from each folder the call runs it in. */
+interface ReadBody {
+  file: SessionScriptBody;
+  /** Null when the contents cannot be read as text. */
+  body: string | null;
+  scans: { directory: string; scan: ShellScan | null }[];
+}
+
+/** The contents of the session scripts a call runs, each read and scanned once for the reasons and the record alike. */
+async function readBodies(files: readonly SessionScriptBody[], roots: readonly string[]): Promise<ReadBody[]> {
+  const bodies: ReadBody[] = [];
+  for (const file of files) {
+    const body = await sessionBodyText(file.path);
+    const scans: ReadBody['scans'] = [];
+    for (const directory of body === null ? [] : file.directories) {
+      scans.push({ directory, scan: await scanShell(body ?? '', directory, roots).catch(() => null) });
+    }
+    bodies.push({ file, body, scans });
+  }
+  return bodies;
+}
+
+/** What the contents write, as far as the scan can place it, also where it could not follow all of them. */
+function contentWritesOf(bodies: readonly ReadBody[]): ContentWrite[] {
+  return bodies.flatMap(({ scans }) =>
+    scans.flatMap(({ scan }) => {
+      if (scan === null) return [];
+      const plain = gitWritesArePlain(scan.commands, scan);
+      return [
+        ...scan.writes.map(path => ({ path, kind: 'file' as const, plain })),
+        ...scan.writtenTrees.map(path => ({
+          path,
+          kind: scan.restoredTrees?.includes(path) ? ('restored' as const) : ('tree' as const),
+          plain,
+        })),
+      ];
+    })
+  );
+}
+
 /**
  * Why the session code a call runs outside the full sandbox still needs the user, with a saved OutsideSandbox rule:
  * the same scan a typed command gets, run on the contents of each session-written file the call runs as shell code.
@@ -894,11 +961,12 @@ async function scanFloorReasons(
  * script that runs further session code, and one that deletes recursively give `session-code-unchecked`, which no
  * saved rule covers (decideCall.ts `isOutsideSandboxShell`). Floor items and effects found in the contents are
  * reported under their own codes, as for the typed command. Contents are read at decision time: a background command
- * still running from an earlier call can rewrite a file after this read. `writes`: what the contents write, for the
- * run to record (`recordContentWrites`).
+ * still running from an earlier call can rewrite a file after this read.
  */
 async function sessionBodyReasons(
   script: SessionScriptRun | null,
+  /** The contents of `script`'s files. */
+  bodies: readonly ReadBody[],
   /** Code the call itself may change before it runs: a git program it supplies, or writes the scan cannot place. */
   callChangesCode: boolean,
   /** The scan of the typed call. */
@@ -908,7 +976,7 @@ async function sessionBodyReasons(
   context: ToolContext,
   protectedPaths: readonly string[],
   spellings: GuardSpellings
-): Promise<{ reasons: ShellReason[]; writes: ContentWrite[] }> {
+): Promise<ShellReason[]> {
   const reasons: ShellReason[] = [];
   // One sentence per code: the first file that gives it names it.
   const add = (reason: ShellReason): void => {
@@ -919,15 +987,26 @@ async function sessionBodyReasons(
   if (callChangesCode || !script || script.bodies.unlisted) checks(unread);
   const files = script?.bodies.files ?? [];
   // Contents are read before the call runs, so they hold only while nothing the call runs can write before them.
-  const bodyWrites: ContentWrite[] = [];
+  const hooksKnown = new Map<string, Promise<string[]>>();
+  const runFolders = [...new Set([...context.roots, ...files.flatMap(file => file.directories)])];
   const writesRunCode = async (written: string): Promise<boolean> => {
     // bash expands a pattern, brace, tilde or variable in a write target, so its spelling says nothing about the file.
     if (/[*?[\]{}~$`]/.test(written)) return true;
     // Through any symlink, as the run files are.
     const physical = await physicalTarget(written).catch(() => written);
-    return [written, physical].some(
-      path => files.some(file => isWithin(path, file.path)) || /(^|[/\\])(\.git|\.husky)([/\\]|$)/.test(path)
-    );
+    if (
+      [written, physical].some(
+        path => files.some(file => isWithin(path, file.path)) || /(^|[/\\])(\.git|\.husky)([/\\]|$)/.test(path)
+      )
+    ) {
+      return true;
+    }
+    // A repository may keep its hooks anywhere (`core.hooksPath`): the one written in, or one the call works in.
+    for (const place of [physical, ...runFolders]) {
+      const folders = await gitHooksFolders(place, hooksKnown);
+      if (folders.some(folder => isWithin(folder, physical) || isWithin(physical, folder))) return true;
+    }
+    return false;
   };
   const anyWritesRunCode = async (paths: readonly string[]): Promise<boolean> => {
     for (const path of paths) if (await writesRunCode(path)) return true;
@@ -936,8 +1015,7 @@ async function sessionBodyReasons(
   if (!typedLeavesCodeAlone(typed, files) || (await anyWritesRunCode([...typed.writes, ...typed.writtenTrees]))) {
     checks(unread);
   }
-  for (const file of files) {
-    const body = await sessionBodyText(file.path);
+  for (const { file, body, scans } of bodies) {
     const firstLine = body?.split('\n', 1)[0] ?? '';
     if (body === null || (file.runs === 'direct' && firstLine.startsWith('#!') && !SHELL_SHEBANG.test(firstLine))) {
       checks(unread);
@@ -952,22 +1030,13 @@ async function sessionBodyReasons(
       checks(unread);
       continue;
     }
-    for (const directory of file.directories) {
-      const scan = await scanShell(body, directory, context.roots).catch(() => null);
+    if (passesArguments(typed, file) && (await readsArguments(body))) checks(unread);
+    for (const { directory, scan } of scans) {
       if (scan === null || scanNotFullyRead(scan) || scanWritesUnread(scan)) {
         checks(unread);
         continue;
       }
       const writes = [...scan.writes, ...scan.writtenTrees];
-      const plain = gitWritesArePlain(scan.commands, scan);
-      bodyWrites.push(
-        ...scan.writes.map(path => ({ path, kind: 'file' as const, plain })),
-        ...scan.writtenTrees.map(path => ({
-          path,
-          kind: scan.restoredTrees?.includes(path) ? ('restored' as const) : ('tree' as const),
-          plain,
-        }))
-      );
       // With more than one file to run, an earlier one may change a later one in ways the scan does not report
       // (git rewriting the work tree), so each must only read. A file that writes code the call runs is not read.
       if ((files.length > 1 && !scan.readOnly) || (await anyWritesRunCode(writes))) checks(unread);
@@ -1016,15 +1085,16 @@ async function sessionBodyReasons(
     }
   }
   // A file the contents write that the call then runs, which was not session code before the call.
-  if (bodyWrites.length > 0) {
-    const again = await lookupAgain(bodyWrites.map(write => write.path)).catch(() => undefined);
+  const contentWrites = contentWritesOf(bodies);
+  if (contentWrites.length > 0) {
+    const again = await lookupAgain(contentWrites.map(write => write.path)).catch(() => undefined);
     const runs = (found: SessionScriptRun): string[] => [...found.names, ...found.hooks.map(([hook]) => hook)];
     const known = new Set(script ? runs(script) : []);
     if (again === undefined || (again && runs(again).some(name => !known.has(name)))) {
       checks(unread);
     }
   }
-  return { reasons, writes: bodyWrites };
+  return reasons;
 }
 
 /** Records what the contents an approved call runs write, so a later call that runs one of those files sees it. */
@@ -1538,11 +1608,15 @@ export async function shellApproval(
   }
   const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   const sessionCodeOutside = sessionCode && !containsSessionCode(launchPlan);
+  // Read wherever the call runs: what the contents write counts as session code for a later call outside the sandbox.
+  const bodies = await readBodies(script?.bodies.files ?? [], context.roots);
+  rememberContentWrites(planKey, contentWritesOf(bodies));
   // A failed check already asks and can only be allowed once.
-  const contents =
+  const sessionBody =
     sessionCodeOutside && !scriptCheckFailed
       ? await sessionBodyReasons(
           script,
+          bodies,
           ownGitProgram !== null || scanWritesUnread(scan) || writesToTilde(command),
           scan,
           assumed => sessionScriptRun(command, startDirectory, context.sessionId, scan.writes, assumed),
@@ -1550,9 +1624,7 @@ export async function shellApproval(
           protectedPaths,
           spellings
         )
-      : { reasons: [], writes: [] };
-  rememberContentWrites(planKey, contents.writes);
-  const sessionBody = contents.reasons;
+      : [];
   // A call holding the Nix daemon socket can fetch through the daemon and pass the socket to child processes.
   const contained = (sandboxed || sandboxOnly) && !gitUnread(scan) && !nixDaemon;
   const secret = readsSecret(scan, protectedPaths, spellings);

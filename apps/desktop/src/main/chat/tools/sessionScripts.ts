@@ -1016,6 +1016,42 @@ async function gitPlace(physical: string): Promise<GitPlace> {
 }
 
 /**
+ * The folders git may run hooks from in the repository that holds `path`, which need not exist: `core.hooksPath` where
+ * it is set, the common dir's `hooks` and `.husky`, as physical paths. `known` keeps the answer for each repository.
+ */
+export async function gitHooksFolders(path: string, known: Map<string, Promise<string[]>>): Promise<string[]> {
+  const physical = await hostPhysicalTarget(path).catch(() => path);
+  const repository = (await bareGitDir(physical)) ?? (await findRepositoryRoot(physical));
+  if (repository === null) return [];
+  let folders = known.get(repository);
+  if (!folders) known.set(repository, (folders = gitPlace(repository).then(place => place.hooksFolders)));
+  return folders;
+}
+
+/**
+ * Whether a script reads the arguments it was given: `$1`, `${2:-x}`, `$@`, `$*`, `${!name}` (which may name one), a
+ * `for` with no list, `getopts` or `BASH_ARGV`. An argument of one of its own functions counts too. True when the
+ * script cannot be parsed.
+ */
+export async function readsArguments(script: string): Promise<boolean> {
+  if (/BASH_ARGV|\$\{!|\bgetopts\b/.test(script)) return true;
+  const tree = await parseBash(script);
+  if (!tree) return true;
+  try {
+    const { rootNode } = tree;
+    return (
+      rootNode.hasError ||
+      rootNode
+        .descendantsOfType(['variable_name', 'special_variable_name'])
+        .some(name => name !== null && /^([1-9]\d*|[@*])$/.test(name.text)) ||
+      rootNode.descendantsOfType('for_statement').some(loop => loop !== null && !loop.childForFieldName('value'))
+    );
+  } finally {
+    tree.delete();
+  }
+}
+
+/**
  * Whether a script runs a program, or hands an interpreter or `source` a script, whose name is built at run time
  * (`bash "$(dirname "$0")/y.sh"`, `bash ./y*.sh`, `~/y.sh`), or that moves to the previous directory (`cd -`,
  * `~-`, `OLDPWD`), so the files it runs cannot be listed. Null when the script cannot be parsed.
