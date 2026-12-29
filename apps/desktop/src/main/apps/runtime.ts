@@ -104,6 +104,7 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
       apps.push({
         appId,
         name: entry.compatibility === 'supported' ? entry.record.name : entry.name,
+        icon: record?.icon ?? null,
         state: stateOfEntry(entry),
         supported: entry.compatibility === 'supported',
         runnable: isInstalledAppRunnable(entry),
@@ -142,12 +143,19 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     }
   }
 
-  async install({ artifactId, artifactVersion }: InstalledAppInstallRequest): Promise<InstalledAppInstallResult> {
+  async install({
+    artifactId,
+    artifactVersion,
+    name,
+    icon,
+  }: InstalledAppInstallRequest): Promise<InstalledAppInstallResult> {
     // Browser tier only: there is no consent UI for capabilities, so none is ever granted here.
     const request = InstallAppRequestSchema.safeParse({
       artifact_id: artifactId,
       artifact_version: artifactVersion,
       grants: [],
+      ...(name === undefined ? {} : { name }),
+      ...(icon === undefined ? {} : { icon }),
     });
     if (!request.success) return { status: 'failed', reason: 'not_found' };
     const scope = this.deps.signedInScope();
