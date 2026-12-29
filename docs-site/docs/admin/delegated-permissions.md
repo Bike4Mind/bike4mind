@@ -2,7 +2,7 @@
 title: Delegated Admin Permissions
 description: How delegated admin permissions work, their current coverage, and full-admin rules
 sidebar_position: 3
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-28
 tags: [admin, permissions, security]
 ---
 
@@ -33,6 +33,7 @@ The table gives examples of current route coverage. A permission does not automa
 | `status:manage` | Create, publish, update, resolve, reopen and annotate status page incidents, and pin or suppress a component's state or edit how it is shown. Changes to public output need a step-up verification that stays valid for an hour. Retracting an incident, correcting component history, lowering an incident's classification, and any public change to a security-classified incident need a full administrator. Also create, edit, publish and retire the products the status page reports on; setting or clearing where a product's probe traffic may go needs a full administrator. `support:read` can also read the status page and the product list, but not a product's probe settings, and not the drafts, internal notes or detection evidence of a security-classified incident |
 | `orgs:manage` | Create a plain organization, add an existing user to an organization directly (but not yourself), and manage any organization's roster: see its members, remove members including managers and billing managers, and create, rename and assign its groups. It does not assign roles, transfer a removed member's content, share projects into groups, manage domain claims, or cover billing, credits, seats, API keys, integrations, policies, the audit trail, or owner actions such as transferring ownership or deleting the team. Setting seats, a billing owner or a personal organization at creation, and changing a member's role from the admin console, need a full administrator. Also opens the Spaces admin page, which lists every Space with its owner and shows a Space's members with their email addresses, and lets you delete a Space or remove a member. Marked Sensitive |
 | `identity:manage`            | View identity providers, OAuth clients (list, stats and roles) and partner signup rules; edit an existing relying-party OAuth client's settings (redirect URIs, scopes, active state, rate limits) and rotate its secret; create and edit partner signup rules that grant no signup credits, subscription, grant package or organization. Creating or editing identity providers, registering an OAuth client, editing a first-party OAuth client or rotating its secret, setting or removing an OAuth client's federated identity provider, saving a partner signup rule that grants credits, a subscription, a grant package or an organization, and the partner rule backfill need full admin access. Deleting an identity provider or a partner signup rule, and editing an OAuth client's roles, need `settings:manage`. Marked Sensitive                                                                                                                                                                                                                                                                                                                                                                   |
+| `files:repair` | Retry groups of files that could not be made searchable, on the File repair page. The page shows counts by cause and age only, never file names or owners |
 | `credits:self_grant` | Add credits to an organization you belong to without a second admin approving (see [Credit grants to your own account](#credit-grants-to-your-own-account)). Grants to your own account still follow the [grant limits](#grant-limits). Super Admins hold it |
 | `credits:approve_self_grant` | Approve credits another admin adds to their own account, or an organization they belong to, and any grant above 100,000 credits in 24 hours; together with `credits:adjust`, grant other users up to 500,000 directly (see [Grant limits](#grant-limits)). Super Admins hold it |
 
@@ -128,6 +129,7 @@ Grant limits count the admin-granted credits a user received in any rolling 24 h
 | Retrieval, Webhook audit logs, Help analytics, Spend explorer, API key scopes, Legacy API keys, Spend monitor, Integration demand, Audit log, Approvals, Disputes, Detections, Analytics, Model metrics, Slack metrics, Security, Rapid reply, Roles, Models, Dead letters | `support:read` |
 | Dashboard, Revenue & payments, Credits | `analytics:read` |
 | Status page | `support:read` or `status:manage` |
+| File repair (retrying a group needs `files:repair` or `settings:manage`) | `support:read`, `files:repair` or `settings:manage` |
 | Tools, Gears, Stuck executions | `support:read` or `settings:manage` |
 | Subscriptions | `support:read` or `credits:adjust` |
 | Invite Center | `credits:adjust` or `identity:manage` |

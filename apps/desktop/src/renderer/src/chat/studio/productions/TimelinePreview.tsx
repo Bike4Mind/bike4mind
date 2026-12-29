@@ -4,25 +4,30 @@ import Stack from '@mui/joy/Stack';
 import { styled } from '@mui/system';
 import {
   STUDIO_FULL_FRAME_CROP,
+  isStudioLocalFileId,
   studioClipCropFor,
   studioCropShownRect,
   type StudioAudioClip,
-  type StudioCaptionClip,
   type StudioCropRect,
   type StudioPixelSize,
   type StudioTimeline,
   type StudioTimelineOutput,
   type StudioVideoClip,
 } from '@bike4mind/common';
+import { clipVariantFor } from '@shared/clipVariants';
 import { studioColor, studioRadius } from '../design/studioTokens';
+import { ClipBackdrop } from './ClipBackdrop';
+import { isSameShape, keepsWholePicture } from './clipFraming';
 import CropEditor from './CropEditor';
 import { aspectText } from './outputAspects';
+import { TimelineCaption } from './TimelineCaption';
 import {
   activeCaptionsAt,
   clipFadeGain,
   clipSourceSeconds,
   enabledTracks,
   isClipActiveAt,
+  previewFrameMs,
   previewVolume,
 } from './timelinePlayback';
 import type { TimelineFile } from './useProductionEditing';
@@ -31,9 +36,6 @@ import { usePlaybackTime, type PlaybackClock } from './usePlaybackClock';
 // An element further than this from the clock is re-seeked; closer, it plays on so playback stays smooth.
 const DRIFT_TOLERANCE_S = 0.25;
 const PAUSED_SEEK_TOLERANCE_S = 0.04;
-
-// Shapes closer than this (relative) need no reframing: the centre crop already shows the whole source.
-const SAME_SHAPE_TOLERANCE = 0.01;
 
 const Viewport = styled('div')({
   position: 'relative',
@@ -89,8 +91,16 @@ type PreviewProps = {
 
 const aspectOf = (size: StudioPixelSize): number => size.width / size.height;
 
-const isSameShape = (a: StudioPixelSize, b: StudioPixelSize): boolean =>
-  Math.abs(aspectOf(a) / aspectOf(b) - 1) < SAME_SHAPE_TOLERANCE;
+/** The clip's file with the URL this output shows: its variant for the shape, else its own. */
+const fileFor = (
+  clip: StudioVideoClip,
+  output: StudioTimelineOutput,
+  files: PreviewProps['files']
+): TimelineFile | undefined => {
+  const file = files.get(clip.fileId);
+  const url = clipVariantFor(clip, output.aspectRatio, file?.variants);
+  return file && url ? { ...file, url } : file;
+};
 
 const findVideoClip = (timeline: StudioTimeline, clipId: string | null | undefined): StudioVideoClip | undefined => {
   if (!clipId) return undefined;
@@ -102,15 +112,15 @@ const findVideoClip = (timeline: StudioTimeline, clipId: string | null | undefin
   return undefined;
 };
 
-/** Each source's decoded pixel size, as the media elements report it; the crop math needs it. */
+/** Each source's decoded pixel size by URL, as the media elements report it; the crop math needs it. */
 function useSourceSizes() {
   const [sizes, setSizes] = useState<ReadonlyMap<string, StudioPixelSize>>(new Map());
-  const report = useCallback((fileId: string, size: StudioPixelSize) => {
+  const report = useCallback((url: string, size: StudioPixelSize) => {
     if (size.width <= 0 || size.height <= 0) return;
     setSizes(current => {
-      const known = current.get(fileId);
+      const known = current.get(url);
       if (known?.width === size.width && known.height === size.height) return current;
-      return new Map(current).set(fileId, size);
+      return new Map(current).set(url, size);
     });
   }, []);
   return { sizes, report };
@@ -130,14 +140,15 @@ const TimelinePreview = ({
   selectedClipId,
   onCropChange,
 }: PreviewProps) => {
-  const timeMs = usePlaybackTime(clock);
+  const timeMs = previewFrameMs(timeline, usePlaybackTime(clock));
   const { isPlaying } = clock;
   const viewportRef = useRef<HTMLDivElement>(null);
   const sourceSizes = useSourceSizes();
   const [reframeClipId, setReframeClipId] = useState<string | null>(null);
 
   const selectedClip = findVideoClip(timeline, selectedClipId);
-  const selectedSize = selectedClip && sourceSizes.sizes.get(selectedClip.fileId);
+  const selectedBaseUrl = selectedClip && files.get(selectedClip.fileId)?.url;
+  const selectedSize = selectedBaseUrl ? sourceSizes.sizes.get(selectedBaseUrl) : undefined;
   const reframable =
     onCropChange && selectedClip?.fit === 'cover' && selectedSize && !isSameShape(selectedSize, output)
       ? { clip: selectedClip, sourceSize: selectedSize, onCropChange }
@@ -154,12 +165,30 @@ const TimelinePreview = ({
 
   const startReframe = (clip: StudioVideoClip) => {
     clock.pause();
-    if (!isClipActiveAt(clip, clock.getTimeMs())) clock.seek(clip.startMs);
+    if (!isClipActiveAt(clip, previewFrameMs(timeline, clock.getTimeMs()))) clock.seek(clip.startMs);
     setReframeClipId(clip.id);
   };
 
   return (
     <Viewport ref={viewportRef} data-testid="production-preview">
+      {onCropChange &&
+        selectedClip?.fit === 'cover' &&
+        selectedBaseUrl &&
+        !selectedSize &&
+        fileFor(selectedClip, output, files)?.url !== selectedBaseUrl && (
+          <video
+            hidden
+            data-testid="production-preview-reframe-source"
+            src={selectedBaseUrl}
+            preload="metadata"
+            onLoadedMetadata={({ currentTarget }) =>
+              sourceSizes.report(selectedBaseUrl, {
+                width: currentTarget.videoWidth,
+                height: currentTarget.videoHeight,
+              })
+            }
+          />
+        )}
       {(reframable || resettable) && (
         <ReframeControls direction="row" spacing={1}>
           {resettable && (
@@ -170,7 +199,7 @@ const TimelinePreview = ({
               data-testid="production-preview-reframe-reset"
               onClick={resettable}
             >
-              Centre
+              {selectedClip && isStudioLocalFileId(selectedClip.fileId) ? 'Show all' : 'Centre'}
             </Button>
           )}
           {reframable && (
@@ -194,19 +223,23 @@ const TimelinePreview = ({
       >
         {tracks.map(track =>
           track.kind === 'video'
-            ? track.clips.map(clip => (
-                <VisualClip
-                  key={clip.id}
-                  clip={clip}
-                  file={files.get(clip.fileId)}
-                  timeMs={timeMs}
-                  isPlaying={isPlaying}
-                  onSourceDuration={onSourceDuration}
-                  output={output}
-                  sourceSize={sourceSizes.sizes.get(clip.fileId)}
-                  onSourceSize={sourceSizes.report}
-                />
-              ))
+            ? track.clips.map(clip => {
+                const file = fileFor(clip, output, files);
+                return (
+                  <VisualClip
+                    // A new element per file, so switching sizes starts it at the clock's time.
+                    key={`${clip.id}:${file?.url ?? ''}`}
+                    clip={clip}
+                    file={file}
+                    timeMs={timeMs}
+                    isPlaying={isPlaying}
+                    onSourceDuration={onSourceDuration}
+                    output={output}
+                    sourceSize={file?.url ? sourceSizes.sizes.get(file.url) : undefined}
+                    onSourceSize={sourceSizes.report}
+                  />
+                );
+              })
             : track.kind === 'captions'
               ? null
               : track.clips.map(clip => (
@@ -221,7 +254,7 @@ const TimelinePreview = ({
                 ))
         )}
         {activeCaptionsAt(timeline, timeMs).map(clip => (
-          <Caption key={clip.id} clip={clip} />
+          <TimelineCaption key={clip.id} clip={clip} />
         ))}
         {reframing && (
           <ReframeLayer
@@ -328,7 +361,7 @@ const croppedFill = (shown: StudioCropRect): CSSProperties => ({
 type VisualClipProps = MediaClipProps<StudioVideoClip> & {
   output: StudioTimelineOutput;
   sourceSize: StudioPixelSize | undefined;
-  onSourceSize: (fileId: string, size: StudioPixelSize) => void;
+  onSourceSize: (url: string, size: StudioPixelSize) => void;
 };
 
 const VisualClip = ({
@@ -342,6 +375,7 @@ const VisualClip = ({
   onSourceSize,
 }: VisualClipProps) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
   useSyncedMedia(videoRef, clip, timeMs, isPlaying);
   const isActive = isClipActiveAt(clip, timeMs);
   const style: CSSProperties = {
@@ -358,16 +392,25 @@ const VisualClip = ({
   }
   const crop = studioClipCropFor(clip, output.aspectRatio);
   // Until the source reports its size, a cropped clip shows the centre crop rather than nothing.
-  const mediaStyle = crop && sourceSize ? croppedFill(studioCropShownRect(crop, sourceSize, output)) : fill(clip.fit);
+  const whole = keepsWholePicture(clip, output.aspectRatio) && !(sourceSize && isSameShape(sourceSize, output));
+  const mediaStyle: CSSProperties =
+    crop && sourceSize
+      ? croppedFill(studioCropShownRect(crop, sourceSize, output))
+      : { ...fill(whole ? 'contain' : clip.fit), position: 'relative' };
+  const { url } = file;
   return (
     <Layer style={style} data-testid={`production-preview-clip-${clip.id}`} data-active={isActive}>
+      {whole && sourceSize && (
+        <ClipBackdrop mediaRef={file.mediaKind === 'image' ? imageRef : videoRef} source={sourceSize} frame={output} />
+      )}
       {file.mediaKind === 'image' ? (
         <img
-          src={file.url}
+          ref={imageRef}
+          src={url}
           alt=""
           style={mediaStyle}
           onLoad={event =>
-            onSourceSize(clip.fileId, {
+            onSourceSize(url, {
               width: event.currentTarget.naturalWidth,
               height: event.currentTarget.naturalHeight,
             })
@@ -382,7 +425,7 @@ const VisualClip = ({
           style={mediaStyle}
           onLoadedMetadata={event => {
             reportDuration(clip.fileId, onSourceDuration)(event);
-            onSourceSize(clip.fileId, {
+            onSourceSize(url, {
               width: event.currentTarget.videoWidth,
               height: event.currentTarget.videoHeight,
             });
@@ -455,46 +498,6 @@ const AudioClip = ({ clip, file, timeMs, isPlaying, onSourceDuration }: MediaCli
       data-testid={`production-preview-clip-${clip.id}`}
       onLoadedMetadata={reportDuration(clip.fileId, onSourceDuration)}
     />
-  );
-};
-
-const CAPTION_INSET_PCT = 6;
-const CAPTION_JUSTIFY = { top: 'flex-start', center: 'center', bottom: 'flex-end' } as const;
-const CAPTION_ALIGN_ITEMS = { left: 'flex-start', center: 'center', right: 'flex-end' } as const;
-
-const Caption = ({ clip }: { clip: StudioCaptionClip }) => {
-  const { style } = clip;
-  return (
-    <Layer
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: CAPTION_JUSTIFY[style.position],
-        alignItems: CAPTION_ALIGN_ITEMS[style.align],
-        // Vertical inset only: the spec wraps at `maxWidthPct` of the full output width, so no side padding.
-        padding: `${CAPTION_INSET_PCT}cqh 0`,
-        pointerEvents: 'none',
-      }}
-    >
-      <span
-        data-testid={`production-preview-caption-${clip.id}`}
-        style={{
-          maxWidth: `${style.maxWidthPct}cqw`,
-          fontSize: `${style.fontSizePct}cqh`,
-          fontFamily: style.fontFamily,
-          color: style.color,
-          background: style.backgroundColor,
-          padding: style.backgroundColor ? '0.15em 0.4em' : undefined,
-          textAlign: style.align,
-          lineHeight: 1.25,
-          fontWeight: 700,
-          whiteSpace: 'pre-wrap',
-          textShadow: style.backgroundColor ? undefined : '0 0.05em 0.2em rgba(0, 0, 0, 0.6)',
-        }}
-      >
-        {clip.text}
-      </span>
-    </Layer>
   );
 };
 

@@ -1,13 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CREDITS_PER_USD_COST } from '@bike4mind/common';
-import {
-  claimEmptyTurnWaiver,
-  EMPTY_TURN_WAIVER_NEW_ACCOUNTS_SHARED_DAILY_CREDITS,
-  EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS,
-  EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS,
-  EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS,
-  EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS,
-} from './emptyTurnWaiver';
+import { claimEmptyTurnWaiver, unchargedTurnAllowances } from './emptyTurnWaiver';
 
 const NOW = new Date('2026-12-28T12:00:00Z');
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -32,22 +25,36 @@ const meter = () => {
 };
 const usdFor = (credits: number) => credits / CREDITS_PER_USD_COST;
 
-it('sets the daily allowances', () => {
-  expect([
-    EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS,
-    EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS,
-    EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS,
-  ]).toEqual([12_000, 2_000, 500]);
-  expect([
-    EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS,
-    EMPTY_TURN_WAIVER_NEW_ACCOUNTS_SHARED_DAILY_CREDITS,
-  ]).toEqual([200_000, 40_000]);
+const allowances = unchargedTurnAllowances({});
+
+describe('unchargedTurnAllowances', () => {
+  it('defaults to the shipped amounts', () => {
+    expect(allowances).toEqual({
+      paid: 12_000,
+      free: 2_000,
+      newAccount: 500,
+      sharedEstablished: 200_000,
+      sharedNewAccounts: 40_000,
+    });
+  });
+
+  it('reads the admin settings', () => {
+    expect(
+      unchargedTurnAllowances({
+        unchargedTurnPaidDailyCredits: '900',
+        unchargedTurnFreeDailyCredits: '80',
+        unchargedTurnNewAccountDailyCredits: '0',
+        unchargedTurnEstablishedSharedDailyCredits: '7000',
+        unchargedTurnNewAccountsSharedDailyCredits: '600',
+      })
+    ).toEqual({ paid: 900, free: 80, newAccount: 0, sharedEstablished: 7000, sharedNewAccounts: 600 });
+  });
 });
 
 describe('claimEmptyTurnWaiver', () => {
   const claim = (cache: ReturnType<typeof meter>, over: Partial<Parameters<typeof claimEmptyTurnWaiver>[0]> = {}) =>
     claimEmptyTurnWaiver(
-      { user: established, hasPaidPlan: true, costUsd: usdFor(2_000), now: NOW, ...over },
+      { user: established, hasPaidPlan: true, costUsd: usdFor(2_000), allowances, now: NOW, ...over },
       { cache, logger }
     );
 
@@ -73,13 +80,13 @@ describe('claimEmptyTurnWaiver', () => {
 
   it('covers a turn that costs more than the allowance only up to the allowance', async () => {
     const cache = meter();
-    expect(await claim(cache, { costUsd: usdFor(EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS * 4) })).toBe(0.25);
+    expect(await claim(cache, { costUsd: usdFor(allowances.paid * 4) })).toBe(0.25);
     expect(await claim(cache)).toBe(0);
   });
 
   it('covers the last turn with what is left of the allowance', async () => {
     const cache = meter();
-    await claim(cache, { costUsd: usdFor(EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS - 500) });
+    await claim(cache, { costUsd: usdFor(allowances.paid - 500) });
     expect(await claim(cache)).toBe(0.25);
     expect(await claim(cache)).toBe(0);
   });
@@ -88,9 +95,7 @@ describe('claimEmptyTurnWaiver', () => {
     const cache = meter();
     const cost = 5_000;
     const shares = await Promise.all(Array.from({ length: 20 }, () => claim(cache, { costUsd: usdFor(cost) })));
-    expect(shares.reduce((sum, share) => sum + share * cost, 0)).toBeLessThanOrEqual(
-      EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS
-    );
+    expect(shares.reduce((sum, share) => sum + share * cost, 0)).toBeLessThanOrEqual(allowances.paid);
   });
 
   describe('across all users', () => {
@@ -103,8 +108,8 @@ describe('claimEmptyTurnWaiver', () => {
 
     it('stops covering new accounts at their shared daily limit, and still covers established ones', async () => {
       const cache = meter();
-      const perAccount = EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS;
-      const accounts = EMPTY_TURN_WAIVER_NEW_ACCOUNTS_SHARED_DAILY_CREDITS / perAccount;
+      const perAccount = allowances.newAccount;
+      const accounts = allowances.sharedNewAccounts / perAccount;
       const over = (id: number) => ({ user: newAccount(id), costUsd: usdFor(perAccount) });
       expect(await spend(cache, accounts + 20, over)).toBe(accounts);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('[EMPTY_TURN_SHARED_LIMIT]'), expect.anything());
@@ -117,9 +122,15 @@ describe('claimEmptyTurnWaiver', () => {
       expect(cache.totals.get('empty-turn-waiver-shared:established')).toBe(50);
     });
 
+    it('covers nothing on a shared limit of 0, and leaves the user allowance as it was', async () => {
+      const cache = meter();
+      expect(await claim(cache, { allowances: { ...allowances, sharedEstablished: 0 } })).toBe(0);
+      expect(cache.totals.get('empty-turn-waiver:user1')).toBe(0);
+    });
+
     it('gives back the part of the user allowance that the shared limit did not cover', async () => {
       const cache = meter();
-      const limit = EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS;
+      const limit = allowances.sharedEstablished;
       cache.totals.set('empty-turn-waiver-shared:established', limit - 500);
       expect(await claim(cache)).toBe(0.25);
       expect(cache.totals.get('empty-turn-waiver:user1')).toBe(500);
@@ -129,23 +140,23 @@ describe('claimEmptyTurnWaiver', () => {
 
     it('stops covering established accounts at their shared daily limit', async () => {
       const cache = meter();
-      const perAccount = EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS;
-      const accounts = Math.ceil(EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS / perAccount);
+      const perAccount = allowances.paid;
+      const accounts = Math.ceil(allowances.sharedEstablished / perAccount);
       const over = (id: number) => ({ user: { ...established, id: `user${id}` }, costUsd: usdFor(perAccount) });
       const covered = await spend(cache, accounts + 5, over);
-      expect(covered * perAccount).toBeCloseTo(EMPTY_TURN_WAIVER_ESTABLISHED_SHARED_DAILY_CREDITS);
+      expect(covered * perAccount).toBeCloseTo(allowances.sharedEstablished);
     });
   });
 
   it.each([
-    ['an established paid account', EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS, {}],
-    ['an established account with no paid plan', EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS, { hasPaidPlan: false }],
+    ['an established paid account', allowances.paid, {}],
+    ['an established account with no paid plan', allowances.free, { hasPaidPlan: false }],
     [
       'a new account on a paid plan',
-      EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS,
+      allowances.newAccount,
       { user: { id: 'user1', createdAt: new Date(NOW.getTime() - DAY_MS) } },
     ],
-    ['an account with no known age', EMPTY_TURN_WAIVER_NEW_ACCOUNT_DAILY_CREDITS, { user: { id: 'user1' } }],
+    ['an account with no known age', allowances.newAccount, { user: { id: 'user1' } }],
   ])('gives %s its own allowance of %i', async (_label, limit, over) => {
     const cache = meter();
     expect(await claim(cache, { ...over, costUsd: usdFor(limit * 2) })).toBe(0.5);
@@ -160,7 +171,7 @@ describe('claimEmptyTurnWaiver', () => {
 
   it('keeps one allowance per user', async () => {
     const cache = meter();
-    await claim(cache, { costUsd: usdFor(EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS) });
+    await claim(cache, { costUsd: usdFor(allowances.paid) });
     expect(await claim(cache)).toBe(0);
     expect(await claim(cache, { user: { ...established, id: 'user2' } })).toBe(1);
   });
@@ -168,9 +179,18 @@ describe('claimEmptyTurnWaiver', () => {
   it('charges the turn when the allowance cannot be read', async () => {
     const cache = { ...meter(), tryAddWithinLimitFixedWindow: vi.fn().mockRejectedValue(new Error('db down')) };
     await expect(
-      claimEmptyTurnWaiver({ user: established, hasPaidPlan: true, costUsd: 0.1, now: NOW }, { cache, logger })
+      claimEmptyTurnWaiver(
+        { user: established, hasPaidPlan: true, costUsd: 0.1, allowances, now: NOW },
+        { cache, logger }
+      )
     ).resolves.toBe(0);
     expect(logger.warn).toHaveBeenCalled();
+  });
+
+  it.each([0, Number.NaN])('waives nothing on an allowance of %s', async paid => {
+    const cache = meter();
+    expect(await claim(cache, { costUsd: 0, allowances: { ...allowances, paid } })).toBe(0);
+    expect(cache.tryAddWithinLimitFixedWindow).not.toHaveBeenCalled();
   });
 
   it.each([Number.NaN, Number.POSITIVE_INFINITY])('refuses a cost it cannot price: %s', async costUsd => {

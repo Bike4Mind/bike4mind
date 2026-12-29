@@ -372,6 +372,9 @@ export const GEAR_DEFAULTS: Array<{ key: GearKey; kind: GearKind; credits: numbe
   credits: g.credits,
 }));
 
+/** Each gear's kind, by key. */
+export const GEAR_KINDS = Object.fromEntries(GEARS.map(g => [g.key, g.kind])) as Record<GearKey, GearKind>;
+
 export interface GearEvaluation {
   def: GearDef;
   unlocked: boolean;
@@ -408,6 +411,8 @@ export async function evaluateGears(
   evaluations: GearEvaluation[];
   overrides: Awaited<ReturnType<typeof gearOverrideRepository.byKey>>;
   minAccountAgeDays: number;
+  /** Every GearStamp key of the user, as read for the checks. */
+  stamps: ReadonlySet<string>;
 }> {
   // Admin overrides (Manage Gears) layer over the code defaults: disabled
   // gears vanish (no card, no payout).
@@ -474,5 +479,5 @@ export async function evaluateGears(
       };
     })
   );
-  return { evaluations, overrides, minAccountAgeDays };
+  return { evaluations, overrides, minAccountAgeDays, stamps: facts.stamps };
 }

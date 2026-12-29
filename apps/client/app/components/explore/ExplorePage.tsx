@@ -1,16 +1,21 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Box, Input, Tab, TabList, Tabs, Typography, tabClasses } from '@mui/joy';
+import { Box, Button, Input, Tab, TabList, Tabs, Typography, tabClasses } from '@mui/joy';
+import AddIcon from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/Search';
 import type { ExploreView } from '@bike4mind/common';
 import { EXPLORE_SEARCH_MAX_LENGTH } from '@bike4mind/common';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
+import { useAddablePagesCount } from '@client/app/hooks/data/explore';
 import { useSlashToFocus } from '@client/app/hooks/useSlashToFocus';
 import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
+import { ExploreAddPagesDialog } from './ExploreAddPagesDialog';
 import { ExploreDiscover } from './ExploreDiscover';
 import { ExploreList } from './ExploreList';
+import type { AddablePages } from './ExploreOwnerCallout';
 import { useExploreVisitor } from './exploreVisitor';
 import { EXPLORE_CONTAINER, ROW_QUERY, visuallyHiddenSx } from './exploreLayout';
+import { useAddPagesDialog } from './useAddPagesDialog';
 import { useExploreTracking } from './useExploreTracking';
 import { resolveExploreView, type ExploreSearch } from './exploreSearch';
 
@@ -67,9 +72,52 @@ type HeaderProps = {
   onViewChange: (view: ExploreView) => void;
   text: string;
   onTextChange: (value: string) => void;
+  /** Absent while there is nothing of the viewer's to add. */
+  onAddPages?: AddablePages['onChoose'];
+  headingRef: React.Ref<HTMLHeadingElement>;
+  addButtonRef: React.Ref<HTMLButtonElement>;
 };
 
-function ExploreHeader({ view, hasTeam, onViewChange, text, onTextChange }: HeaderProps) {
+type AddPagesButtonProps = { onClick: AddablePages['onChoose']; buttonRef: React.Ref<HTMLButtonElement> };
+
+function AddPagesButton({ onClick, buttonRef }: AddPagesButtonProps) {
+  return (
+    <Button
+      ref={buttonRef}
+      variant="outlined"
+      color="neutral"
+      aria-label="Add pages"
+      onClick={onClick}
+      data-testid="explore-add-pages-btn"
+      sx={{
+        // A round icon beside the search box on a phone, the full button after it otherwise.
+        order: -1,
+        flex: 'none',
+        width: '2.5rem',
+        height: '2.5rem',
+        p: 0,
+        borderRadius: 'xl',
+        [ROW_QUERY]: { order: 0, width: 'auto', px: 2, gap: 0.75 },
+      }}
+    >
+      <AddIcon />
+      <Box component="span" sx={{ display: 'none', [ROW_QUERY]: { display: 'inline' } }}>
+        Add pages
+      </Box>
+    </Button>
+  );
+}
+
+function ExploreHeader({
+  view,
+  hasTeam,
+  onViewChange,
+  text,
+  onTextChange,
+  onAddPages,
+  headingRef,
+  addButtonRef,
+}: HeaderProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   useSlashToFocus(inputRef);
   return (
@@ -85,11 +133,15 @@ function ExploreHeader({ view, hasTeam, onViewChange, text, onTextChange }: Head
       }}
     >
       <Typography
+        ref={headingRef}
         component="h1"
+        // Takes focus when the picker closes and the button that opened it is gone.
+        tabIndex={-1}
         textColor="text.primary"
         sx={{
           // On a phone the app's own bar already names the page.
           ...visuallyHiddenSx,
+          outline: 'none',
           fontSize: '1.75rem',
           fontWeight: 800,
           letterSpacing: '-0.02em',
@@ -102,7 +154,13 @@ function ExploreHeader({ view, hasTeam, onViewChange, text, onTextChange }: Head
         value={view}
         onChange={(_event, value) => value !== null && onViewChange(value as ExploreView)}
         aria-label="Explore views"
-        sx={{ bgcolor: 'transparent', minWidth: 0, maxWidth: '100%' }}
+        sx={{
+          bgcolor: 'transparent',
+          flex: '1 1 100%',
+          minWidth: 0,
+          maxWidth: '100%',
+          [ROW_QUERY]: { flex: '0 1 auto' },
+        }}
       >
         <TabList
           disableUnderline
@@ -156,9 +214,10 @@ function ExploreHeader({ view, hasTeam, onViewChange, text, onTextChange }: Head
         onChange={event => onTextChange(event.target.value)}
         sx={{
           order: -1,
-          width: '100%',
+          flex: '1 1 0',
+          minWidth: 0,
           borderRadius: 'xl',
-          [ROW_QUERY]: { order: 0, flex: '1 1 14rem', width: 'auto', maxWidth: '20rem', ml: 'auto' },
+          [ROW_QUERY]: { order: 0, flex: '1 1 14rem', maxWidth: '20rem', ml: 'auto' },
         }}
         slotProps={{
           input: {
@@ -170,6 +229,7 @@ function ExploreHeader({ view, hasTeam, onViewChange, text, onTextChange }: Head
           },
         }}
       />
+      {onAddPages && <AddPagesButton onClick={onAddPages} buttonRef={addButtonRef} />}
     </Box>
   );
 }
@@ -187,6 +247,9 @@ export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePagePr
   const view = resolveExploreView(search);
   const { value: text, setValue: setText } = useSearchText(search, onSearchChange);
   const { trackQuickLook, trackPageOpened } = useExploreTracking(view);
+  const addableCount = useAddablePagesCount();
+  const addPages = useAddPagesDialog();
+  const addable = { count: visitor ? 0 : addableCount, onChoose: addPages.open };
 
   return (
     <Box
@@ -213,10 +276,14 @@ export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePagePr
         onViewChange={next => onSearchChange(next === 'discover' ? {} : { ...search, tab: next })}
         text={text}
         onTextChange={setText}
+        onAddPages={addable.count > 0 ? addable.onChoose : undefined}
+        headingRef={addPages.headingRef}
+        addButtonRef={addPages.addButtonRef}
       />
       {view === 'discover' ? (
         <ExploreDiscover
           team={team}
+          addable={addable}
           onSearchChange={onSearchChange}
           onQuickLook={trackQuickLook}
           onPageOpened={trackPageOpened}
@@ -225,9 +292,17 @@ export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePagePr
         <ExploreList
           search={{ ...search, tab: view }}
           team={view === 'team' ? team : null}
+          addable={addable}
           onSearchChange={onSearchChange}
           onQuickLook={trackQuickLook}
           onPageOpened={trackPageOpened}
+        />
+      )}
+      {addPages.isOpen && (
+        <ExploreAddPagesDialog
+          onClose={addPages.close}
+          onAdded={addPages.added}
+          onSeeAdded={() => onSearchChange({ tab: 'new' })}
         />
       )}
     </Box>

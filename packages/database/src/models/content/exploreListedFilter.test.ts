@@ -4,6 +4,7 @@ import { createMongoServer } from '../../__test__/createMongoServer';
 import { PublishedArtifact } from './PublishedArtifactModel';
 import {
   EXPLORE_HIDE_REPORT_COUNT,
+  exploreAddableFilter,
   exploreListedFilter,
   explorePublicFilter,
   teamListedFilter,
@@ -94,6 +95,24 @@ describe('exploreListedFilter', () => {
       { $unset: { moderationStatus: 1, reportCount: 1, accessGate: 1 } }
     );
     expect(await listedSlugs()).toEqual(['legacy']);
+  });
+});
+
+describe('exploreAddableFilter', () => {
+  it('matches the pages that only the listing choice keeps out of Explore', async () => {
+    const unlisted = { listedInExplore: false };
+    await make('ok', unlisted);
+    await make('listed');
+    await make('private', { ...unlisted, visibility: 'private' });
+    await make('passphrase', { ...unlisted, accessGate: { kind: 'passphrase', passphraseHash: 'x' } });
+    await make('deleted', { ...unlisted, deletedAt: new Date() });
+    await make('taken-down', { ...unlisted, moderationStatus: 'taken_down' });
+    await make('reported', { ...unlisted, moderationStatus: 'reported', reportCount: EXPLORE_HIDE_REPORT_COUNT });
+    const legacy = await make('before-listing-existed', unlisted);
+    await PublishedArtifact.collection.updateOne({ _id: legacy._id }, { $unset: { listedInExplore: 1 } });
+
+    const pages = await PublishedArtifact.find(exploreAddableFilter()).select('slug').lean();
+    expect(pages.map(page => page.slug).sort()).toEqual(['before-listing-existed', 'ok']);
   });
 });
 

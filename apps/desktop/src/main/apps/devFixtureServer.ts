@@ -50,7 +50,8 @@ export async function createDevFixtureServer(directory: string): Promise<Install
         artifact_id: installed.get(fixture.appId)?.artifact_id ?? DEV_OBJECT_ID,
         artifact_version: installed.get(fixture.appId)?.artifact_version ?? 1,
         bundle_hash: fixture.descriptor.hash,
-        name: fixture.descriptor.manifest.name,
+        name: installed.get(fixture.appId)?.name ?? fixture.descriptor.manifest.name,
+        ...(installed.get(fixture.appId)?.icon ? { icon: installed.get(fixture.appId)?.icon } : {}),
         grants: [],
         declined: [],
         status: revoked.has(fixture.appId)

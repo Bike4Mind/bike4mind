@@ -104,6 +104,7 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
       apps.push({
         appId,
         name: entry.compatibility === 'supported' ? entry.record.name : entry.name,
+        icon: record?.icon ?? null,
         state: stateOfEntry(entry),
         supported: entry.compatibility === 'supported',
         runnable: isInstalledAppRunnable(entry),
@@ -142,14 +143,26 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     }
   }
 
-  async install({ artifactId, artifactVersion }: InstalledAppInstallRequest): Promise<InstalledAppInstallResult> {
+  async install({
+    artifactId,
+    artifactVersion,
+    name,
+    icon,
+  }: InstalledAppInstallRequest): Promise<InstalledAppInstallResult> {
     // Browser tier only: there is no consent UI for capabilities, so none is ever granted here.
     const request = InstallAppRequestSchema.safeParse({
       artifact_id: artifactId,
       artifact_version: artifactVersion,
       grants: [],
+      ...(name === undefined ? {} : { name }),
+      ...(icon === undefined ? {} : { icon }),
     });
-    if (!request.success) return { status: 'failed', reason: 'not_found' };
+    if (!request.success) {
+      const badChoice = request.error.issues.some(issue => issue.path[0] === 'name' || issue.path[0] === 'icon');
+      return badChoice
+        ? { status: 'failed', reason: 'not_installable', detail: 'That name or icon cannot be used.' }
+        : { status: 'failed', reason: 'not_found' };
+    }
     const scope = this.deps.signedInScope();
     const generation = this.generation;
     if (scope === null) return { status: 'failed', reason: 'signed_out' };

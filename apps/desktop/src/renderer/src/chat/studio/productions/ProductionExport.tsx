@@ -9,15 +9,18 @@ import Typography from '@mui/joy/Typography';
 import type { GenerationJobState } from '@bike4mind/common';
 import {
   isRenderInFlight,
+  missingLocalClipsMessage,
   type ProductionDetail,
   type ProductionOutput,
   type ProductionRenderJob,
   type ProductionsApi,
+  type ProductionsResult,
 } from '@shared/productions';
+import { REVEAL_LABEL } from '../../ImageContextMenu';
 import { ChevronIcon, CloseIcon, FolderIcon, PlayIcon, ReloadIcon } from '../../icons';
 import { studioColor, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
 import { AspectLabel, aspectText, aspectTooltip } from './outputAspects';
-import { useRenderMedia } from './useProductions';
+import { call, useRenderMedia } from './useProductions';
 import { useRenderJobs } from './useRenderJobs';
 
 const STATE_LABEL: Record<GenerationJobState, string> = {
@@ -183,7 +186,139 @@ function RenderPlayer({ api, fileId }: { api: Pick<ProductionsApi, 'media'>; fil
   );
 }
 
-export type ExportApi = Pick<ProductionsApi, 'renders' | 'render' | 'media'> & Partial<Pick<ProductionsApi, 'reveal'>>;
+export type ExportApi = Pick<ProductionsApi, 'renders' | 'render' | 'media'> &
+  Partial<
+    Pick<
+      ProductionsApi,
+      'reveal' | 'cancelLocalExport' | 'revealLocalExport' | 'saveLocalExport' | 'onLocalExportChanged'
+    >
+  >;
+
+function RowLabel({ output }: { output: SizedOutput }) {
+  return (
+    <Tooltip title={outputTooltip(output)} size="sm">
+      <Typography
+        level="body-sm"
+        component="span"
+        sx={{
+          flex: 1,
+          minWidth: 0,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+          color: studioColor('text-strong'),
+        }}
+      >
+        <AspectLabel ratio={output.aspectRatio} named={false} />
+      </Typography>
+    </Tooltip>
+  );
+}
+
+const DELETED_FILE = 'This file is no longer on this computer. Export again to make a new one.';
+
+/** An export made on this computer: its file is already here, so it plays, shows and copies without a download. */
+function LocalRenderRow({
+  job,
+  url,
+  productionId,
+  api,
+  playing,
+  onPlay,
+  onStale,
+}: {
+  job: ProductionRenderJob;
+  url: string | null;
+  productionId: string;
+  api: ExportApi;
+  playing: boolean;
+  onPlay: () => void;
+  /** An action found the file gone, so the list should be read again. */
+  onStale: () => void;
+}) {
+  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
+  const ref = { id: productionId, exportId: job.id };
+  const act = async <T,>(send: (() => Promise<ProductionsResult<T>>) | undefined, done?: (value: T) => void) => {
+    if (!send) return;
+    setNote(null);
+    const result = await call(send);
+    if (result.ok) return done?.(result.value);
+    setNote({ text: result.error.message, error: true });
+    onStale();
+  };
+  const action = (label: string, name: string, onClick: () => void) => (
+    <Button
+      size="sm"
+      variant="plain"
+      color="neutral"
+      onClick={onClick}
+      sx={{ minHeight: 28, px: 1, flexShrink: 0 }}
+      data-testid={`studio-production-render-${name}-${job.id}`}
+    >
+      {label}
+    </Button>
+  );
+  const finished = job.state === 'succeeded';
+  const { cancelLocalExport, revealLocalExport, saveLocalExport } = api;
+  const problem = finished && !url ? DELETED_FILE : job.errorMessage;
+  return (
+    <Stack spacing={0.75} data-testid={`studio-production-render-${job.id}`}>
+      <Stack direction="row" alignItems="center" useFlexGap flexWrap="wrap" sx={{ minHeight: 32, columnGap: 1 }}>
+        <RowLabel output={job.output} />
+        <RowStatus job={job} />
+        {(job.state === 'pending' || job.state === 'running') &&
+          action('Cancel', 'cancel', () => void act(cancelLocalExport && (() => cancelLocalExport(ref))))}
+        {finished && url && (
+          <>
+            {action(playing ? 'Hide' : 'Play', 'play', onPlay)}
+            {action(REVEAL_LABEL, 'reveal', () => void act(revealLocalExport && (() => revealLocalExport(ref))))}
+            {action(
+              'Save a copy',
+              'save',
+              () =>
+                void act(saveLocalExport && (() => saveLocalExport(ref)), saved => {
+                  if (saved) setNote({ text: 'Copy saved.', error: false });
+                })
+            )}
+          </>
+        )}
+      </Stack>
+      {problem && (
+        <Typography
+          level="body-xs"
+          sx={{ color: studioColor('danger') }}
+          data-testid={`studio-production-render-problem-${job.id}`}
+        >
+          {problem}
+        </Typography>
+      )}
+      {note && !problem && (
+        <Typography
+          level="body-xs"
+          role="status"
+          sx={{ color: studioColor(note.error ? 'danger' : 'text-muted') }}
+          data-testid={`studio-production-render-note-${job.id}`}
+        >
+          {note.text}
+        </Typography>
+      )}
+      {playing && url && (
+        <Box
+          component="video"
+          src={url}
+          controls
+          autoPlay
+          onError={() => {
+            setNote({ text: 'The file could not be played.', error: true });
+            onStale();
+          }}
+          sx={{ width: '100%', maxHeight: '26rem', borderRadius: studioRadius('md'), bgcolor: '#000' }}
+          data-testid="studio-production-render-video"
+        />
+      )}
+    </Stack>
+  );
+}
 
 function RenderRow({
   job,
@@ -211,22 +346,7 @@ function RenderRow({
   return (
     <Stack spacing={0.75} data-testid={`studio-production-render-${job.id}`}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ minHeight: 32, minWidth: 0 }}>
-        <Tooltip title={outputTooltip(job.output)} size="sm">
-          <Typography
-            level="body-sm"
-            component="span"
-            sx={{
-              flex: 1,
-              minWidth: 0,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              color: studioColor('text-strong'),
-            }}
-          >
-            <AspectLabel ratio={job.output.aspectRatio} named={false} />
-          </Typography>
-        </Tooltip>
+        <RowLabel output={job.output} />
         <RowStatus job={job} />
         {ready && (
           <IconAction
@@ -239,7 +359,7 @@ function RenderRow({
         )}
         {ready && reveal && (
           <IconAction
-            label="Show in folder"
+            label={REVEAL_LABEL}
             onClick={() => job.fileId && void show(job.fileId)}
             testId={`studio-production-render-reveal-${job.id}`}
           >
@@ -264,18 +384,18 @@ export function ExportPanel({
   disabled,
 }: {
   api: ExportApi;
-  detail: Pick<ProductionDetail, 'id' | 'outputs' | 'videoTracks'> & Partial<Pick<ProductionDetail, 'localOnlyClips'>>;
+  detail: Pick<ProductionDetail, 'id' | 'outputs' | 'videoTracks'> &
+    Partial<Pick<ProductionDetail, 'localOnlyClips' | 'missingLocalClips'>>;
   disabled: boolean;
 }) {
   const renders = useRenderJobs(api, detail.id);
-  const localOnly = detail.localOnlyClips ?? [];
+  const local = (detail.localOnlyClips ?? []).length > 0;
+  const missing = detail.missingLocalClips ?? [];
   const [selected, setSelected] = useState<string[]>(() => detail.outputs.map(output => output.id));
   const [startError, setStartError] = useState<string | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const [showEarlier, setShowEarlier] = useState(false);
-  const hasClips = detail.videoTracks.some(track => track.enabled && track.clips.some(clip => !clip.localOnly));
-  const onlyLocalPicture =
-    !hasClips && detail.videoTracks.some(track => track.enabled && track.clips.some(clip => clip.localOnly));
+  const hasClips = local || detail.videoTracks.some(track => track.enabled && track.clips.length > 0);
 
   const grouped = new Map<string, ProductionRenderJob[]>();
   for (const job of renders.jobs) grouped.set(job.groupId, [...(grouped.get(job.groupId) ?? []), job]);
@@ -287,7 +407,7 @@ export function ExportPanel({
   const chosen = selected.filter(id => detail.outputs.some(output => output.id === id));
   const start = async () => {
     setStartError(null);
-    const result = await renders.start(chosen, localOnly.length > 0);
+    const result = await renders.start(chosen, local);
     if (!result.ok) setStartError(result.message);
   };
   const toggle = (id: string) =>
@@ -298,15 +418,19 @@ export function ExportPanel({
       : `Export ${chosen.length} ${chosen.length === 1 ? 'size' : 'sizes'}`;
 
   const batchRows = (jobs: ProductionRenderJob[]) =>
-    jobs.map(job => (
-      <RenderRow
-        key={job.id}
-        job={job}
-        api={api}
-        playing={playing === job.id}
-        onPlay={() => setPlaying(current => (current === job.id ? null : job.id))}
-      />
-    ));
+    jobs.map(job => {
+      const row = {
+        job,
+        api,
+        playing: playing === job.id,
+        onPlay: () => setPlaying(current => (current === job.id ? null : job.id)),
+      };
+      return job.local ? (
+        <LocalRenderRow key={job.id} {...row} url={job.local.url} productionId={detail.id} onStale={renders.refresh} />
+      ) : (
+        <RenderRow key={job.id} {...row} />
+      );
+    });
   const batch = (jobs: ProductionRenderJob[]) => (
     <Box key={jobs[0].groupId} sx={{ pt: 0.75 }}>
       <Typography level="body-xs" sx={captionSx}>
@@ -361,7 +485,7 @@ export function ExportPanel({
               <Button
                 size="sm"
                 aria-label={exportTitle}
-                disabled={disabled || !hasClips || selected.length === 0}
+                disabled={disabled || !hasClips || chosen.length === 0 || missing.length > 0}
                 loading={renders.starting}
                 onClick={() => void start()}
                 sx={{ bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
@@ -372,18 +496,22 @@ export function ExportPanel({
             </Box>
           </Tooltip>
         </Stack>
-        <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-          Billed per second of output. Refunded if an export fails.
+        <Typography
+          level="body-xs"
+          sx={{ color: studioColor('text-muted') }}
+          data-testid="studio-production-export-cost"
+        >
+          {local
+            ? 'Made on this computer. Free, and nothing is uploaded.'
+            : 'Billed per second of output. Refunded if an export fails.'}
         </Typography>
-        {localOnly.length > 0 && (
+        {missing.length > 0 && (
           <Typography
             level="body-sm"
             sx={{ color: studioColor('warning') }}
-            data-testid="studio-production-export-local-warning"
+            data-testid="studio-production-export-missing"
           >
-            {onlyLocalPicture
-              ? 'Every video clip is only on the computer that made it, so there is no picture to export yet.'
-              : `Left out of the export, because they are only on the computer that made them: ${localOnly.join(', ')}.`}
+            {missingLocalClipsMessage(missing)}
           </Typography>
         )}
         {startError && (
