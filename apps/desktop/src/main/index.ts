@@ -201,6 +201,7 @@ const openAppLinks = listenForAppLinks(app);
 
 void app.whenReady().then(async () => {
   let quitState: 'idle' | 'confirming' | 'cleaning-up' | 'ready' = 'idle';
+  const canOpenAppWindow = () => quitState === 'idle';
   // First, before anything that touches the profile. After ready rather than at import: taken
   // before ready while a previous instance is still quitting, the lock can leave macOS never
   // finishing this launch, so the app sits in the dock with no window. Here it waits for the old
@@ -231,7 +232,12 @@ void app.whenReady().then(async () => {
   const auth = registerAuth();
   registerSessionHandoff(auth, app.getPath('userData'));
   // Not awaited: its IPC waits for start-up itself, and no app window opens until asked for.
-  const installedApps = registerInstalledApps({ auth, userData: app.getPath('userData'), onAuthStateChanged });
+  const installedApps = registerInstalledApps({
+    auth,
+    userData: app.getPath('userData'),
+    onAuthStateChanged,
+    canOpenWindow: canOpenAppWindow,
+  });
   void installedApps.catch((error: unknown) => console.error('Installed apps failed to start', error));
   const attention = registerAttention({
     openWindow: createWindow,
@@ -565,7 +571,7 @@ void app.whenReady().then(async () => {
     .then(() => installedApps)
     .then(runtime =>
       openAppLinks(appId => {
-        if (quitState !== 'idle') return;
+        if (!canOpenAppWindow()) return;
         void runtime
           .open(appId)
           .then(result => {

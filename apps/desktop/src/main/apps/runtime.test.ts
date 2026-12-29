@@ -134,7 +134,7 @@ async function harness(options: {
     sinkFor: () => ({ update: async () => undefined }),
     forget: vi.fn(async (_slot: AppSlot) => undefined),
   };
-  const state = { scope: 'scope-a' as string | null, online: true };
+  const state = { scope: 'scope-a' as string | null, online: true, canOpenWindow: true };
   const onChange = vi.fn();
   const cache = new InstallCache(memoryFile());
   const bundleStore = new AppBundleStore(await mkdtemp(join(tmpdir(), 'app-runtime-')), server);
@@ -149,6 +149,7 @@ async function harness(options: {
     partitions,
     signedInScope: () => state.scope,
     isOnline: () => state.online,
+    canOpenWindow: () => state.canOpenWindow,
     workAreas: () => [],
     onChange,
   });
@@ -459,6 +460,26 @@ describe('InstalledAppRuntime.open', () => {
 
     expect(await opening).toEqual({ status: 'refused', refusal: { reason: 'signed_out' } });
     expect(h.windowsByApp.size).toBe(0);
+  });
+
+  it('refuses an in-flight open when quit starts and allows a retry if quit is canceled', async () => {
+    const h = await oneApp();
+    const partitionReady = deferred<undefined>();
+    h.partitions.cancel.mockReturnValueOnce(partitionReady.promise);
+
+    const opening = h.runtime.open('app-one');
+    await vi.waitFor(() => expect(h.partitions.cancel).toHaveBeenCalledOnce());
+    h.state.canOpenWindow = false;
+    partitionReady.resolve(undefined);
+
+    expect(await opening).toEqual({
+      status: 'refused',
+      refusal: { reason: 'unavailable', detail: 'Desktop is quitting' },
+    });
+    expect(h.windowsByApp.size).toBe(0);
+
+    h.state.canOpenWindow = true;
+    expect(await h.runtime.open('app-one')).toEqual({ status: 'opened' });
   });
 
   it("keeps a reopened app running when its old window's close is reported late", async () => {

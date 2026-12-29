@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setTimeout as settlePromises } from 'node:timers/promises';
 import type { EventEmitter } from 'node:events';
 import type { ChatSessionStatusEvent } from '@shared/chat';
+import type { InstalledAppOpenResult } from '@shared/installedApps';
 import type { UpdateDeps } from './update';
 
 const harness = vi.hoisted(() => {
@@ -23,7 +24,7 @@ const harness = vi.hoisted(() => {
     disposeConnectors: vi.fn(),
     initialize: shutdown(),
     runLiveEvaluation: vi.fn(async () => undefined),
-    openInstalledApp: vi.fn(async (_appId: string) => ({ status: 'opened' as const })),
+    openInstalledApp: vi.fn<(appId: string) => Promise<InstalledAppOpenResult>>(async () => ({ status: 'opened' })),
     quit: vi.fn(),
     exit: vi.fn(),
     windows: [] as EventEmitter[],
@@ -235,7 +236,7 @@ describe('application quit', () => {
     harness.openInstalledApp.mockResolvedValueOnce({
       status: 'refused',
       refusal: { reason: 'not_installed' },
-    } as never);
+    });
     await settlePromises(0);
     app.emit('open-url', { preventDefault: vi.fn() }, 'bike4mind://open-app/my-app');
     await settlePromises(0);

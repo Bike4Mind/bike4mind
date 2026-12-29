@@ -42,6 +42,7 @@ type InstalledAppsOptions = {
   auth: AuthService;
   userData: string;
   onAuthStateChanged(listener: (state: AuthState) => void): () => void;
+  canOpenWindow(): boolean;
 };
 
 /**
@@ -120,6 +121,7 @@ async function startInstalledApps(
     partitions,
     signedInScope,
     isOnline: () => net.isOnline(),
+    canOpenWindow: options.canOpenWindow,
     workAreas: () => screen.getAllDisplays().map(display => display.workArea),
     onChange: snapshot => {
       for (const window of appWindows()) window.webContents.send(IPC_CHANNELS.installedAppsChanged, snapshot);
