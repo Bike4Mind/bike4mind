@@ -2,6 +2,7 @@ import { askUser } from './askUserTool';
 import { applyPatch, usesApplyPatch } from './applyPatchTool';
 import { bashBackground, bashKill, bashList, bashOutput } from './backgroundTools';
 import { BOB_TOOLS } from './bobTools';
+import { LIBRARY_TOOLS } from './libraryTools';
 import { BROWSER_TOOLS } from './browserTools';
 import { exploreTool } from './exploreTool';
 import { fileRead, globFiles, grepSearch } from './fileTools';
@@ -181,6 +182,7 @@ const BY_NAME = new Map(
     ...WEB_TOOLS,
     ...SLACK_TOOLS,
     ...BOB_TOOLS,
+    ...LIBRARY_TOOLS,
     ...PRODUCTION_TOOLS,
     ...SCENE_TOOLS,
   ].map(tool => [tool.schema.name, tool])
@@ -285,6 +287,8 @@ export function toolsForRequest(options: {
   slack?: boolean;
   /** Bob is served and available on the signed-in server; see BobContext. */
   bob?: boolean;
+  /** A signed-in session to read the user's own artifacts, lakes and Files through; see LibraryContext. */
+  library?: boolean;
   /**
    * A user is present to answer a card: every turn of a main conversation, and a turn the user
    * typed into a spawned one.
@@ -349,6 +353,7 @@ export function toolsForRequest(options: {
     ...(options.web ? WEB_TOOLS : []),
     ...(options.slack ? SLACK_TOOLS : []),
     ...(options.bob ? BOB_TOOLS : []),
+    ...(options.library ? LIBRARY_TOOLS : []),
     ...(options.mcpServers ? MCP_READ_TOOLS : []),
     ...(options.host ? SHARED_HOST_TOOLS : []),
   ];

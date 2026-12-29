@@ -90,6 +90,7 @@ import {
   ModerationThrottleError,
   hasChunkContent,
   SLACK_ASSISTANT_READ_TOOL_NAMES,
+  ARTIFACT_READ_TOOL_NAMES,
   type AuthOrigin,
   type SlackAssistantBackend,
   type ITurnDiagnostics,
@@ -398,10 +399,12 @@ import {
 import {
   resolveStickyAutoAddedTools,
   shouldOfferBlogTools,
+  shouldOfferArtifactTools,
   shouldOfferDataLakeTools,
   shouldOfferDelegation,
   shouldOfferSkillTool,
 } from './autoAddedToolGating';
+import { hasArtifactToolDb } from './tools/implementation/artifacts/adapters';
 import { mementoRequestForSession, resolveMementoGates } from './mementoGating';
 import { resolveAdminAssistantTools } from './adminAssistantGate';
 import { withAdminAssistantPrompt } from './adminAssistantPrompt';
@@ -1046,6 +1049,7 @@ export const AUTO_ADDED_TOOL_NAMES = [
   'skill',
   ...DATA_LAKE_TOOL_NAMES,
   ...SLACK_ASSISTANT_READ_TOOL_NAMES,
+  ...ARTIFACT_READ_TOOL_NAMES,
 ];
 
 /**
@@ -3834,6 +3838,12 @@ export class ChatCompletionProcess {
           DATA_LAKE_TOOL_NAMES.forEach(trigger);
         }
 
+        // Only a signed-in user's own turn: buildSharedTools withholds them from any other origin.
+        const hasArtifactReader = parsedBody.authOrigin === 'session' && hasArtifactToolDb(this.db);
+        if (shouldOfferArtifactTools({ message, priorToolNames, hasArtifactReader })) {
+          ARTIFACT_READ_TOOL_NAMES.forEach(trigger);
+        }
+
         const sticky = await resolveStickyAutoAddedTools({
           persisted: session.autoAddedTools,
           triggered,
@@ -3841,6 +3851,7 @@ export class ChatCompletionProcess {
             isAdmin: Boolean(this.user.isAdmin),
             hasBlogIntegration: Boolean(this.user.blogIntegration),
             hasSkillRepository: Boolean(this.db.skills),
+            hasArtifactReader,
             dataLakesEnabled,
           },
         });
@@ -4750,6 +4761,7 @@ export class ChatCompletionProcess {
         // A/B driven by clearing the setting readable straight off the fold.
         hasKnowledgeBase: knowledgeToolOffered || guidanceTools.has('search_knowledge_base'),
         knowledgeBaseGuidance,
+        hasArtifactTools: offeredToolNames.includes('list_artifacts') || guidanceTools.has('list_artifacts'),
         userTimezone,
         mcpTools: directMcpTools,
         hasCustomMcpTools: directMcpTools.some(tool => customMcpToolNames.has(tool.name)),

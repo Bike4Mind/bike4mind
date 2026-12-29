@@ -30,6 +30,9 @@ import {
   rapidReplyResultRepository,
   cacheRepository,
   mementoRepository,
+  artifactContentRepository,
+  artifactRepository,
+  artifactVersionRepository,
   dataLakeAccessGrantRepository,
   dataLakeRepository,
   fallbackLakeSettingsRepository,
@@ -42,6 +45,7 @@ import {
   generationJobRepository,
 } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
+import { artifactSourceReader } from '@server/services/artifacts/artifactListReaders';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { chatCreditHolds } from '@bike4mind/server-utils/billing/chatCreditHolds';
 import { newAccountSpendCapAdaptersWithAlert } from '@bike4mind/server-utils/billing/newAccountSpendCapWithAlert';
@@ -207,6 +211,11 @@ export const getStaticOptions = () => {
       lakeAccessEvents: lakeAccessEventRepository,
       lakeFollows: lakeFollowRepository,
       scopedSettings: scopedSettingsRepository,
+      // list_artifacts / get_artifact read through artifactService with these, as the artifact routes do.
+      artifacts: artifactRepository,
+      artifactContents: artifactContentRepository,
+      artifactVersions: artifactVersionRepository,
+      artifactSources: artifactSourceReader,
       ...lakeWriteToolDb,
     },
     storage: getFilesStorage(),

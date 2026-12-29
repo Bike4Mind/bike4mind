@@ -106,9 +106,9 @@ export type ArtifactLibraryQuery = {
   countArtifactsByType(filter: Record<string, unknown>): Promise<Record<string, number>>;
 };
 
-interface ListArtifactsAdapters {
+export interface ListArtifactsAdapters {
   db: {
-    artifacts: IArtifactRepository;
+    artifacts: Pick<IArtifactRepository, 'find' | 'count'>;
   };
   liveState: ArtifactLiveStateReader;
   sources: ArtifactSourceReader;
@@ -273,7 +273,7 @@ function applyLiveFilter(
 
 /** `byType` drops the type filter as well, so each type chip shows what selecting it would return. */
 async function countFacets(
-  artifacts: IArtifactRepository,
+  artifacts: Pick<IArtifactRepository, 'find' | 'count'>,
   library: ArtifactLibraryQuery,
   baseFilter: Record<string, unknown>,
   untypedFilter: Record<string, unknown>,

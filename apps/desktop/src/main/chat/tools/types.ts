@@ -45,6 +45,7 @@ import type { MemoryStore } from '../project/memory';
 import type { BranchReservation } from '../project/workspace';
 import type { MediaApiClient } from '../media/MediaApiClient';
 import type { BobApiClient } from '../../bob/BobApiClient';
+import type { LibraryApiClient } from '../../library/LibraryApiClient';
 import type { BillingPayer } from '@shared/account';
 import type { MediaStore } from '../media/MediaStore';
 import type { VideoJobScheduler } from '../media/VideoJobScheduler';
@@ -153,6 +154,21 @@ export interface BobContext {
   baseUrl: string;
   payer(): Promise<BillingPayer>;
   sleep(ms: number, signal: AbortSignal): Promise<void>;
+}
+
+/** The library tools' door: the user's artifacts, lakes and Files over the app's signed-in session; see libraryTools.ts. */
+export interface LibraryContext {
+  client: Pick<
+    LibraryApiClient,
+    | 'listArtifacts'
+    | 'searchArtifacts'
+    | 'getArtifact'
+    | 'listLakes'
+    | 'searchLake'
+    | 'listFiles'
+    | 'getFile'
+    | 'download'
+  >;
 }
 
 /**
@@ -533,6 +549,8 @@ export interface ToolContext {
   slack?: SlackContext;
   /** Absent when signed out or when this server has no Bob; the Bob tools are then not declared at all. */
   bob?: BobContext;
+  /** Absent when signed out; the library tools are then not declared, and refuse if called. */
+  library?: LibraryContext;
   /** Absent outside a Code session; the browser tools are then not declared at all. */
   browser?: BrowserContext;
   /** Absent in a build without desktopCapturer; screen_capture is then not declared at all. */
