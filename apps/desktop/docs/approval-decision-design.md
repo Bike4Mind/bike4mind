@@ -237,7 +237,7 @@ first decider with an answer wins.
      turns and earlier turns carry no instruction. A sub-agent's session reads only what the user typed
      in that session, never its brief or the root chat's text; if its brief was never stored as a turn,
      the brief is handed back to that composer, so nothing sent there counts
-     (`typedUserText.ts` `currentTurnTypedText`). A message still waiting in the queue, or promoted
+     (`typedUserText.ts` `currentTurnTypedText`). A message still being accepted, waiting in the queue, or promoted
      with "send now", already ends the instruction. A force-push is never covered by an instruction.
    The repeat-call guard still asks first, a deny or ask rule on any part still wins, and every other
    effect of the call is decided as usual.

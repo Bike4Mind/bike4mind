@@ -383,6 +383,29 @@ describe('ChatService stated consent', () => {
     expect(runShell).toHaveBeenCalledTimes(1);
   });
 
+  it('asks for the rest of a list while a newer message is still being accepted', async () => {
+    const id = await open('auto');
+    await type(id, LIST);
+    useShell(await awaitStream(0), { c1: MERGE });
+    await awaitCall('c1', 'done');
+    const next = await awaitStream(1);
+    let release = () => {};
+    const held = new Promise<void>(resolve => (release = resolve));
+    const read = store.get.bind(store);
+    const get = vi.spyOn(store, 'get').mockImplementationOnce(async sessionId => {
+      await held;
+      return read(sessionId);
+    });
+    const sent = type(id, 'stop, leave the other one');
+    await vi.waitUntil(() => get.mock.calls.length > 0, { timeout: 5000, interval: 5 });
+    expect(queue.list(id)).toHaveLength(0);
+    useShell(next, { c2: MERGE_13 });
+    await expectCard('c2');
+    release();
+    await sent;
+    expect(runShell).toHaveBeenCalledTimes(1);
+  });
+
   describe('in a sub-session', () => {
     async function openChild(): Promise<string> {
       const parent = await store.get(await open('auto'));

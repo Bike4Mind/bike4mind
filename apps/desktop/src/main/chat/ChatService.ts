@@ -10607,9 +10607,11 @@ export class ChatService {
       const spent = this.spentInstructions.get(sessionId);
       return spent && turn && spent.messageId === turn.messageId ? spent.targets : new Set();
     };
-    // A newer message ends an instruction, and one still waiting is not stored yet. Read inside the decision, with
-    // no await before spendInstruction, so a message sent while the call was being checked counts too.
-    const newerMessageWaits = (): boolean => this.promoted.has(sessionId) || this.queuedMessages(sessionId).length > 0;
+    // A newer message ends an instruction, and one still being accepted or waiting is not stored yet. Read inside
+    // the decision, with no await before spendInstruction, so one sent while the call was being checked counts too.
+    // The send that opened this turn has already left `sending`: it settles as soon as the reply starts.
+    const newerMessageWaits = (): boolean =>
+      this.sending.has(sessionId) || this.promoted.has(sessionId) || this.queuedMessages(sessionId).length > 0;
     const decideIn = (
       mode: ChatApprovalMode,
       currentRules: PermissionRuleSet | undefined,

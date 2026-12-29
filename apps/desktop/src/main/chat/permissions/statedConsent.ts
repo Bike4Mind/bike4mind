@@ -208,7 +208,7 @@ const POLITE_REQUEST = /^\s*(please\s+)?(can|could|would|will)\s+you\b/i;
 /** What may stand before the target of a merge sentence: an optional lead-in and the merge verb, from fixed lists. */
 const MERGE_LEAD = [
   '^',
-  '(?:(?:ok(?:ay)?|yes|yep|sure|lgtm|looks good|great|thanks|now|then|and|please|go ahead(?: and)?)[,\\s]+)*',
+  '(?:(?:ok(?:ay)?|yes|yep|sure|lgtm|looks good|great|thanks|now|then|and|please|go ahead)[,\\s]+)*',
   '(?:(?:can|could|would|will) you\\s+(?:please\\s+)?)?',
   '(?:go ahead and\\s+)?',
   '(?:(?:squash|rebase)(?:\\s+and)?\\s+)?',
@@ -248,7 +248,8 @@ const MERGE_LIST_SENTENCE = new RegExp(
     MERGE_LEAD,
     '(?<list>',
     `${LISTED_PULL}(?:${LIST_SEPARATOR}${LISTED_PULL})+`,
-    `|(?:prs|pull requests)\\s*#?\\d+(?:${LIST_SEPARATOR}#?\\d+)+`,
+    // A comma directly before a digit is a thousands separator ("PRs 1,234"), not a list.
+    `|(?:prs|pull requests)\\s*#?\\d+(?:(?!,\\d)${LIST_SEPARATOR}#?\\d+)+`,
     ')',
     `(?:[,\\s]+(?:${MERGE_TAIL_WORDS}))*`,
     '\\s*[.!?]?$',

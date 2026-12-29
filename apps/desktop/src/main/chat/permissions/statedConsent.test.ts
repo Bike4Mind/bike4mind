@@ -202,6 +202,20 @@ describe('instructsMerge: a plain go-ahead in the user text, for that PR', () =>
     expect(instructsMerge(text, '13', PLACE)).toBe(false);
   });
 
+  it('does not read a thousands separator as a list', () => {
+    for (const text of ['merge PRs 1,234', 'merge PRs 1,234 and 5']) {
+      for (const number of ['1', '234', '5']) expect(instructsMerge(text, number, PLACE), text).toBe(false);
+    }
+    expect(instructsMerge('merge PRs 1, 234 and 5', '234', PLACE)).toBe(true);
+  });
+
+  it('reads a repeated lead-in in linear time', () => {
+    expect(instructsMerge('go ahead and merge #12', '12', PLACE)).toBe(true);
+    const started = performance.now();
+    expect(instructsMerge(`${'go ahead and '.repeat(200)}look at #12`, '12', PLACE)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   it('does not take digits in a repository name for a listed PR', () => {
     const place = { ...PLACE, repo: 'acme/app7' };
     const text = 'merge https://github.com/acme/app7/pull/12 and #13';
