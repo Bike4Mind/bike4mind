@@ -89,8 +89,34 @@ export const caseSpending = (
   suspended: ReadonlySet<string>,
   mayHideDetections: boolean
 ): SpendingNow | undefined => {
-  const counted = accounts.filter(({ userId }) => !suspended.has(userId));
-  const found = counted.map(({ userId }) => spending.get(userId));
+  const userIds = accounts.map(({ userId }) => userId);
+  return sharedSpending(userIds, spending, suspended, {
+    noun: 'linked account',
+    since: spenders => `after ${spenders === 1 ? 'its' : 'their'} first unreviewed detection`,
+    mayHideDetections,
+  });
+};
+
+/** For one unreviewed detection naming several accounts; `spending` holds each account's spend since it. */
+export const groupRowSpending = (
+  userIds: readonly string[],
+  spending: AccountSpending,
+  suspended: ReadonlySet<string>
+): SpendingNow | undefined =>
+  sharedSpending(userIds, spending, suspended, {
+    noun: 'account',
+    since: () => 'after this detection',
+    mayHideDetections: false,
+  });
+
+const sharedSpending = (
+  userIds: readonly string[],
+  spending: AccountSpending,
+  suspended: ReadonlySet<string>,
+  { noun, since, mayHideDetections }: { noun: string; since: (spenders: number) => string; mayHideDetections: boolean }
+): SpendingNow | undefined => {
+  const counted = userIds.filter(userId => !suspended.has(userId));
+  const found = counted.map(userId => spending.get(userId));
   if (found.includes(null)) return { status: 'unknown' };
   const spenders = found.filter(spent => !!spent);
   if (spenders.length === 0) return undefined;
@@ -101,9 +127,9 @@ export const caseSpending = (
   return {
     status: 'spending',
     explanation:
-      `${mayHideDetections ? 'At least ' : ''}${spenders.length.toLocaleString()} of ${countOf(counted.length, 'linked account')} ` +
-      `used ${creditsText(total.credits)} after ${spenders.length === 1 ? 'its' : 'their'} first unreviewed detection.` +
-      `${organizationText(total)}${suspendedText(accounts.length - counted.length)}${mayHideDetections ? MAY_BE_HIGHER : ''}`,
+      `${mayHideDetections ? 'At least ' : ''}${spenders.length.toLocaleString()} of ${countOf(counted.length, noun)} ` +
+      `used ${creditsText(total.credits)} ${since(spenders.length)}.` +
+      `${organizationText(total)}${suspendedText(userIds.length - counted.length)}${mayHideDetections ? MAY_BE_HIGHER : ''}`,
   };
 };
 
