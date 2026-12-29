@@ -272,7 +272,7 @@ Select several rows to use **Approve accounts** or **Suspend accounts** on all o
 
 ## Detections and watches
 
-In **Detections**, open a row with **Review evidence** (it reads **View review** once the row has a verdict), and check the linked accounts and their Activity before you record a verdict. Recording a verdict needs `users:moderate`. **Group detections by account** puts a single account's rows together, and **Save and next** moves through the rows in the order shown. The **How this page works** guide explains the page; hide it with its close button and bring it back with the **How this page works** link. The choice is kept in your browser.
+In **Detections**, open a row with **Review** (it reads **View review** once the row has a verdict), and check the linked accounts and their Activity before you record a verdict. Recording a verdict needs `users:moderate`. **Group detections by account** puts a single account's rows together, and **Save and next** moves through the rows in the order shown. The **How this page works** guide explains the page; hide it with its close button and bring it back with the **How this page works** link. The choice is kept in your browser.
 
 ### Accounts still active in confirmed cases
 
