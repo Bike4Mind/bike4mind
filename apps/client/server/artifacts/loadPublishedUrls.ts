@@ -2,6 +2,7 @@ import type { PublishedAddress } from '@bike4mind/common';
 import { PublishedArtifact } from '@bike4mind/database';
 import { buildPublishUrlPath } from '@bike4mind/server-utils/services/publish/paths';
 import { convertedFromUserSpace } from '@server/services/publish/formerAddress';
+import { heldPublicationsFilter } from '@server/services/publish/publicationControl';
 import { absolutePublishUrl, LATEST_PAGE_FIRST } from '@server/services/publish/publishedPageUrl';
 
 type PublishedPageRow = PublishedAddress & { source?: { artifactId?: string } };
@@ -18,7 +19,11 @@ export async function loadPublishedUrls(userId: string, artifactIds: string[]): 
     'source.artifactId': { $in: artifactIds },
     ownerId: userId,
     deletedAt: null,
-    $or: [{ tier: 'user', scopeId: userId }, convertedFromUserSpace(userId)],
+    // The held filter drops a post the caller can no longer publish to, which is also one that is not served.
+    $and: [
+      await heldPublicationsFilter(userId),
+      { $or: [{ tier: 'user', scopeId: userId }, convertedFromUserSpace(userId)] },
+    ],
   })
     .sort(LATEST_PAGE_FIRST)
     .select('tier scopeId slug source.artifactId')

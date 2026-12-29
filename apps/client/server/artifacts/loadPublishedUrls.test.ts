@@ -11,6 +11,10 @@ vi.mock('@server/services/publish/publishedPageUrl', () => ({
   LATEST_PAGE_FIRST: { publishedAt: -1, _id: -1 },
 }));
 
+vi.mock('@server/services/publish/publicationControl', () => ({
+  heldPublicationsFilter: async () => ({ $or: ['held'] }),
+}));
+
 import { loadPublishedUrls } from './loadPublishedUrls';
 
 function stubPages(pages: unknown[]) {
@@ -39,9 +43,14 @@ describe('loadPublishedUrls', () => {
       'source.artifactId': { $in: ['a1', 'a2'] },
       ownerId: 'u1',
       deletedAt: null,
-      $or: [
-        { tier: 'user', scopeId: 'u1' },
-        { publishedAs: 'organization', previousAddresses: { $elemMatch: { tier: 'user', scopeId: 'u1' } } },
+      $and: [
+        { $or: ['held'] },
+        {
+          $or: [
+            { tier: 'user', scopeId: 'u1' },
+            { publishedAs: 'organization', previousAddresses: { $elemMatch: { tier: 'user', scopeId: 'u1' } } },
+          ],
+        },
       ],
     });
   });
