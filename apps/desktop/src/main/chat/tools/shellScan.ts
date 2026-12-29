@@ -611,11 +611,14 @@ function redirectOperator(node: Node): string | undefined {
 /** A whole `${name}`: the only brace expansion a split redirect target is joined across. */
 const PLAIN_EXPANSION = /^\$\{\w+\}$/;
 
+/** A `$` that begins none of `$name`, `$1`, `${name}` or `$(`. */
+const OTHER_DOLLAR = /\$(?![A-Za-z0-9_(]|\{\w+\})/;
+
 /** A blank or operator character, unescaped, in a plain `word` node. */
 const WORD_BREAK = /[ \t\n;&|<>()]/;
 
-/** Whether `node`, part of `redirect`, is a piece of a target whose joined text the scan reads as bash would. */
-function joinable(node: Node, redirect: Node): boolean {
+/** Whether `node` is a part of a redirect target whose joined text the scan reads as bash would. */
+function joinable(node: Node): boolean {
   switch (node.type) {
     case 'word':
       return !WORD_BREAK.test(node.text.replace(/\\[^]/g, ''));
@@ -624,31 +627,39 @@ function joinable(node: Node, redirect: Node): boolean {
     case 'raw_string':
     case 'simple_expansion':
     case 'command_substitution':
+    case '$':
       return true;
-    case '$': {
-      // A `$` the parser left on its own is joined only to what completes a `$name`, or to nothing.
-      const next = redirect.text.charAt(node.endIndex - redirect.startIndex);
-      return next === '' || /[A-Za-z0-9_ \t\n]/.test(next);
-    }
     case 'expansion':
       return PLAIN_EXPANSION.test(node.text);
     case 'concatenation':
-      return node.children.every(child => child !== null && joinable(child, redirect));
+      return node.children.every(child => child !== null && joinable(child));
     default:
       return false;
   }
 }
 
+/** `redirect`'s source with each single-quoted part emptied, where a `$` is only a character. */
+function unquotedText(redirect: Node): string {
+  return redirect
+    .descendantsOfType('raw_string')
+    .filter((node): node is Node => node !== null)
+    .reduceRight(
+      (text, node) =>
+        `${text.slice(0, node.startIndex - redirect.startIndex)}''${text.slice(node.endIndex - redirect.startIndex)}`,
+      redirect.text
+    );
+}
+
 /**
  * The words bash reads among a redirect's `destination` nodes, the first being its target. The parser splits one word
- * (`a-$1.log`) into touching nodes. They are joined only when every part is of a kind read as one word here; otherwise
- * each node counts as a word of its own, so the redirect is held.
+ * (`a-$1.log`) into touching nodes. They are joined only when every part is of a kind read as one word here and every
+ * `$` outside single quotes begins a form the parser reads; otherwise each node counts as a word of its own, so the redirect is held.
  */
 function redirectWords(redirect: Node): string[] {
   const nodes = redirect.childrenForFieldName('destination').filter((node): node is Node => node !== null);
   const parsed = nodes.map(node => node.text);
   const continued = redirect.text.includes('\\\n');
-  if (continued || !nodes.every(node => joinable(node, redirect)) || /\$['"]/.test(parsed.join(''))) return parsed;
+  if (continued || !nodes.every(joinable) || OTHER_DOLLAR.test(unquotedText(redirect))) return parsed;
   const words: string[] = [];
   nodes.forEach((node, at) => {
     if (node.startIndex === nodes[at - 1]?.endIndex) words[words.length - 1] += node.text;
