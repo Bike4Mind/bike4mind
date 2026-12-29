@@ -73,6 +73,7 @@ import {
   type AiSuggestionData,
   type DataColumn,
   type DataTableGroup,
+  type DataTablePhoneLayout,
   type DataTableRowShortcut,
 } from './shared';
 import { SameMailboxChip, sameMailboxCount } from './SameMailboxChip';
@@ -1738,6 +1739,13 @@ const withCaseView = (openCases: OpenCases, entry: DetectionCaseRow, view: CaseV
   return next;
 };
 
+const PHONE_LAYOUT: DataTablePhoneLayout = {
+  areas: '"select who who" "select reason reason" "select credits credits" "select verdict actions"',
+  columns: 'auto minmax(0, 1fr) auto',
+  labels: { credits: 'Credits left' },
+  hidden: ['lastSeen'],
+};
+
 const EMPTY_SELECTION: AdminSelection = { mode: 'explicit', ids: [] };
 
 const DETECTOR_FILTER = {
@@ -2035,6 +2043,7 @@ export const ShadowDetectionsTab: React.FC = () => {
         <WhoCell
           who={whoLabel(row, context)}
           flaggedBy={DETECTOR_LABELS[row.detector]}
+          lastSeen={<Time iso={lastSeen([row]).toISOString()} now={now} />}
           open={openRows.has(row.id)}
           onToggle={() => toggleRowDetails(row.id)}
           panelId={rowPanelId(row)}
@@ -2043,7 +2052,7 @@ export const ShadowDetectionsTab: React.FC = () => {
           <InactiveChip row={row} context={context} />
         </WhoCell>
       ),
-      width: '13.5rem',
+      width: '12.75rem',
     },
     {
       id: 'reason',
@@ -2073,13 +2082,13 @@ export const ShadowDetectionsTab: React.FC = () => {
           />
         );
       },
-      width: '9.5rem',
+      width: '8.75rem',
     },
     {
       id: 'lastSeen',
       label: 'Last seen',
       render: row => <Time iso={lastSeen([row]).toISOString()} now={now} />,
-      width: '7.25rem',
+      width: '7rem',
     },
     {
       id: 'verdict',
@@ -2118,7 +2127,7 @@ export const ShadowDetectionsTab: React.FC = () => {
           </Stack>
         );
       },
-      width: '9.25rem',
+      width: '9rem',
       wrap: true,
     },
   ];
@@ -2211,16 +2220,21 @@ export const ShadowDetectionsTab: React.FC = () => {
       <AdminPageHeader
         title="Detections"
         description="Decide which flagged accounts are abuse. A verdict does not change an account; suspending does."
+        actionsBesideTitle
         actions={
           <Button
             size="sm"
             variant="plain"
             color="neutral"
+            aria-label="How this page works"
             startDecorator={<HelpOutlineIcon />}
             onClick={() => setGuideOpen(true)}
             data-testid="shadow-detection-guide-btn"
+            sx={{ '--Button-gap': { xs: '0px', sm: '0.375rem' }, minWidth: { xs: '2.75rem', sm: 0 } }}
           >
-            How this page works
+            <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+              How this page works
+            </Box>
           </Button>
         }
       />
@@ -2299,16 +2313,18 @@ export const ShadowDetectionsTab: React.FC = () => {
             />
             <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
               <SortMenu value={sort} onChange={setSort} />
-              <Typography level="body-xs" aria-hidden sx={muted}>
-                Group by
-              </Typography>
-              <SegmentedControl
-                options={DETECTION_GROUPINGS}
-                value={grouping}
-                onChange={setGrouping}
-                aria-label="Group by"
-                data-testid="shadow-detection-group-by"
-              />
+              <Stack direction="row" gap={1} alignItems="center">
+                <Typography level="body-xs" aria-hidden sx={muted}>
+                  Group by
+                </Typography>
+                <SegmentedControl
+                  options={DETECTION_GROUPINGS}
+                  value={grouping}
+                  onChange={setGrouping}
+                  aria-label="Group by"
+                  data-testid="shadow-detection-group-by"
+                />
+              </Stack>
             </Stack>
           </Stack>
           {waitingLine && (
@@ -2343,6 +2359,7 @@ export const ShadowDetectionsTab: React.FC = () => {
             // leaving "Why it was flagged" a 15.75rem floor; keep in sync with the column widths above and in
             // DataTable. Narrower screens scroll sideways.
             minWidth="67.75rem"
+            phoneLayout={PHONE_LAYOUT}
             empty={
               filtered ? (
                 <EmptyState
