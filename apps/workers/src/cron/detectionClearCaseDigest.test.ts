@@ -242,7 +242,7 @@ describe('live spending read', () => {
       ...listed,
       { ...item, id: 'omitted', userIds: ['omitted-user'], detectedAt: older },
     ]);
-    m.creditsChargedInWindows.mockResolvedValueOnce({ 'included-user': 0.3 });
+    m.creditsChargedInWindows.mockResolvedValueOnce({ 'included-user': { credits: 0.3, organizationCredits: 0.3 } });
 
     const spending = await liveDeps(NOW).loadSpendingNow(since, NOW);
 

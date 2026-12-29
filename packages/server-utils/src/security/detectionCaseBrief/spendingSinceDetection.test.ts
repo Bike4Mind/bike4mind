@@ -7,7 +7,10 @@ const item = (id: string, userIds: string[], detectedAt: string, verdict: Shadow
 
 describe('spendingSinceDetection', () => {
   it('reads one window per account on each unreviewed detection and keeps the charged ones', async () => {
-    const charged = vi.fn(async () => ({ 'd1:u1': 40, 'd1:u2': 0 }));
+    const charged = vi.fn(async () => ({
+      'd1:u1': { credits: 40, organizationCredits: 15 },
+      'd1:u2': { credits: 0, organizationCredits: 0 },
+    }));
 
     const result = await spendingSinceDetection(
       [
@@ -21,13 +24,17 @@ describe('spendingSinceDetection', () => {
       { userId: 'u1', since: new Date('2026-10-01T00:00:00Z'), key: 'd1:u1' },
       { userId: 'u2', since: new Date('2026-10-01T00:00:00Z'), key: 'd1:u2' },
     ]);
-    expect(result).toEqual([{ detectionId: 'd1', userId: 'u1', credits: 40 }]);
+    expect(result).toEqual([{ detectionId: 'd1', userId: 'u1', credits: 40, organizationCredits: 15 }]);
   });
 });
 
 describe('spendingNowSince', () => {
   it('counts each account once, from its earliest detection but no earlier than the floor', async () => {
-    const charged = vi.fn(async () => ({ u1: 30, u2: 12.5, u3: 0 }));
+    const charged = vi.fn(async () => ({
+      u1: { credits: 30, organizationCredits: 30 },
+      u2: { credits: 12.5, organizationCredits: 0 },
+      u3: { credits: 0, organizationCredits: 0 },
+    }));
     const floor = new Date('2026-10-05T00:00:00Z');
 
     const result = await spendingNowSince(
