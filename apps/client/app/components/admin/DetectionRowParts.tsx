@@ -68,7 +68,7 @@ export const CreditsLeftCell: React.FC<{
   spending: SpendingNow | undefined;
   testId: string;
 }> = ({ credits, spending, testId }) => (
-  <Stack gap={0.375} alignItems="flex-start" sx={{ minWidth: 0 }}>
+  <Stack gap={0.375} alignItems="flex-end" sx={{ minWidth: 0 }}>
     <Typography level="body-sm" sx={credits === undefined ? muted : { color: 'admin.ink' }} data-testid={testId}>
       {credits === undefined ? '-' : credits === null ? 'Unknown' : credits.toLocaleString()}
     </Typography>

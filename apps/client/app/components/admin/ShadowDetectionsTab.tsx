@@ -568,7 +568,11 @@ const DetailItem: React.FC<{ label: React.ReactNode; wide?: boolean; children: R
 const rowPanelId = (row: ShadowDetectionRow) => `shadow-detection-details-${row.id}`;
 
 /** Everything the list knows about a detection beyond its row, opened under it. */
-const DetectionRowDetails: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = ({ row, context }) => {
+const DetectionRowDetails: React.FC<{ row: ShadowDetectionRow; context: DetectionContext; now: number }> = ({
+  row,
+  context,
+  now,
+}) => {
   const related = context.related.get(row.id) ?? EMPTY_RELATED;
   const peers = context.burstPeers.get(row.id);
   const sameMailbox = sameMailboxCount(row.userIds, context.accounts);
@@ -612,6 +616,9 @@ const DetectionRowDetails: React.FC<{ row: ShadowDetectionRow; context: Detectio
       )}
       <DetailItem label="Detector">
         {DETECTOR_LABELS[row.detector]}, rules version {row.policyVersion}
+      </DetailItem>
+      <DetailItem label="Detected">
+        <Time iso={row.detectedAt} now={now} />
       </DetailItem>
       <DetailItem
         label={
@@ -1274,7 +1281,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
   const cascadeRows = forRow(briefFollowUpChoice) ? briefCascade : cascade;
   const applyCascade = verdict === 'confirmed_abuse' && cascadeRows.length > 0 && (forRow(applyCascadeChoice) ?? true);
   const alsoGraded = [...(applyRelated ? related : []), ...(applyCascade ? cascadeRows : [])];
-  const title = row.verdict ? 'View review' : 'Review evidence';
+  const title = row.verdict ? 'View review' : 'Review';
   const pending = single.isPending || bulk.isPending;
   const error = forRow(failureChoice) ?? single.error ?? bulk.error;
 
@@ -1630,8 +1637,8 @@ const DETECTION_GROUPINGS = [
 type DetectionGrouping = (typeof DETECTION_GROUPINGS)[number]['value'];
 
 const DETECTION_SORTS = [
-  { value: 'newest', label: 'Newest' },
-  { value: 'oldest', label: 'Oldest' },
+  { value: 'newest', label: 'Newest detected' },
+  { value: 'oldest', label: 'Oldest detected' },
   { value: 'detector', label: 'Detector' },
   { value: 'wouldAction', label: 'Suggested response' },
   { value: 'verdict', label: 'Verdict' },
@@ -1971,13 +1978,14 @@ export const ShadowDetectionsTab: React.FC = () => {
           brief={context.briefs.get(row.id)}
           summary={row.summary}
           accountCount={new Set(row.userIds).size}
+          reviewed={!!row.verdict}
         />
       ),
     },
     {
       id: 'credits',
       label: 'Credits left',
-      wrap: true,
+      numeric: true,
       render: row => {
         const userIds = [...new Set(row.userIds)];
         return (
@@ -2238,7 +2246,9 @@ export const ShadowDetectionsTab: React.FC = () => {
             onRowActivate={row => setGrading({ row })}
             rowActions={rowActions}
             alwaysShowRowActions
-            rowDetails={row => (openRows.has(row.id) ? <DetectionRowDetails row={row} context={context} /> : undefined)}
+            rowDetails={row =>
+              openRows.has(row.id) ? <DetectionRowDetails row={row} context={context} now={now} /> : undefined
+            }
             // Watch on campaign rows, then "View review" at its widest.
             actionsWidth="9.75rem"
             rowShortcuts={decisions}
