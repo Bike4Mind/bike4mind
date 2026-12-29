@@ -1993,6 +1993,8 @@ export function scriptVariables(root: Node, evaluated = false): ScriptVariables 
         }
       }
       at = end;
+      // `coproc A=1 declare y`: the wrapper table lists no assignments for it, which the walk's reading keeps.
+      while (evaluated && word === 'coproc' && /^[A-Za-z_]\w*(\[[^]*\])?=/.test(list[at] ?? '')) at++;
     }
     splits ||= splitString(list) !== null;
     const program = list[at] ?? '';
@@ -5024,6 +5026,7 @@ const surelyAssigns = (text: string, name: string): boolean =>
 function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boolean {
   const variables = scriptVariables(root, true);
   if (variables.splitsString || setsUntoldName(variables.set)) return true;
+  const integers = new Set([...variables.integers, ...SHELL_INTEGERS]);
   const base = root.startIndex;
   const source = root.text;
   // Text bash does not read as shell is blanked, comments first: an apostrophe in one would open a quote.
@@ -5076,9 +5079,19 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
       };
     });
   // Where an assignment or the rest of one is taken for the program (`A=(1)z let y`, `time A+=1 let y`), what bash runs
-  // is not known.
-  const misreadsProgram = ({ node, before }: (typeof calls)[number]): boolean =>
-    before.some(word => word.includes('+=')) ||
+  // is not known. After a `+=` that matters only for a program that may evaluate words or the variable, or for an
+  // integer variable, whose value is evaluated.
+  const functions = new Set(
+    root.descendantsOfType('function_definition').map(node => node?.childForFieldName('name')?.text)
+  );
+  const mayEvaluate = (program: string): boolean =>
+    !/^[\w./-]+$/.test(program) ||
+    EVALUATES_WORDS.test(program) ||
+    DECLARES.test(program) ||
+    /^(eval|source|\.|trap|alias)$/.test(program) ||
+    functions.has(program);
+  const misreadsProgram = ({ node, before, program }: (typeof calls)[number]): boolean =>
+    before.some(word => word.includes('+=') && (mayEvaluate(program) || integers.has(word.split('+=', 1)[0] ?? ''))) ||
     node.children.some((child, index) => {
       const next = node.children[index + 1];
       return (
@@ -5561,7 +5574,9 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
       }
       const rereads = (pieces: readonly WordPiece[]): boolean => {
         const brace = pieces.findIndex(piece => 'char' in piece && piece.active && piece.char === '{');
-        return brace !== -1 && pieces.some(piece => 'expansion' in piece) && /,|\.\./.test(joined(pieces.slice(brace)));
+        // Quoted or escaped text (`'$(cmd)'`) counts too: the second reading has no quotes left.
+        const fills = pieces.some(piece => 'expansion' in piece || /[$`]/.test(piece.char));
+        return brace !== -1 && fills && /,|\.\./.test(joined(pieces.slice(brace)));
       };
       if (arrays.some(rereads)) return false;
     }
@@ -5654,13 +5669,18 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
         return !args.some(word => activeIn(word, '{*?[')) && provenCompletion(args, use);
       case 'wait':
         return args.every((word, index) => {
+          if (activeIn(word, '{*?') || word.some(piece => 'char' in piece && piece.char === '[')) return false;
+          const values = pieceValues(word, use, false);
           // Setting an element (`-p 'y[0]'`) makes an array no set shows.
-          if (activeIn(word, '{*?') || joined(word).includes('[')) return false;
-          const glued = /^-[a-z]*p([^]+)$/.exec(joined(word))?.[1];
-          if (glued !== undefined) return provenName(glued, use);
+          const plain = (value: string): boolean => !/[[$`]/.test(value);
+          if (/^-[a-z]*p[^]/.test(joined(word))) return values?.every(plain) === true;
+          // Expansions may give the `-p` and the name (`"$o$name"`).
+          const several = word.filter(piece => 'expansion' in piece).length > 1;
+          if (values === null ? several : values.some(value => /^-[a-z]*p/.test(value) && !plain(value))) return false;
           if (!splitsPlainly(word, use)) return false;
           const next = args[index + 1];
-          return next === undefined || !mayBeOption(word, 'p', use) || provenNameWord(next, use);
+          if (next === undefined || !mayBeOption(word, 'p', use)) return true;
+          return pieceValues(next, use, false)?.every(plain) === true;
         });
       case 'printf':
         return provenFormat(args, use);
@@ -5782,7 +5802,6 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
 
   // Bash evaluates what it fills into an integer variable (`declare -i REPLY; read`), which no set shows.
   if ([...variables.integers].some(name => SHELL_FILLED.test(name))) return true;
-  const integers = new Set([...variables.integers, ...SHELL_INTEGERS]);
   for (const [name, sets] of setsByName) {
     const mayBeArray =
       SHELL_ARRAYS.test(name) ||
