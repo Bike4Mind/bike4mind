@@ -57,7 +57,13 @@ export async function install(
   request: InstallAppRequest,
   adapters: InstallAppAdapters
 ): Promise<InstalledApp> {
-  const { artifact_id: artifactId, artifact_version: version, grants } = InstallAppRequestSchema.parse(request);
+  const {
+    artifact_id: artifactId,
+    artifact_version: version,
+    grants,
+    name,
+    icon,
+  } = InstallAppRequestSchema.parse(request);
   const memberOrgIds = await adapters.organizations.findMembershipOrgIds(userId);
   const artifact = await findReadableArtifact(userId, artifactId, adapters);
   const content = artifact && (await adapters.db.artifactContents.findByArtifactVersion(artifact.id, version));
@@ -80,7 +86,12 @@ export async function install(
   if (!kind) throw new UnprocessableEntityError(`A ${artifact.type} artifact cannot be installed as an app`);
 
   const source = { ownerId: userId, artifactId: artifact.id, artifactVersion: version };
-  const buildInput = { kind, source: content.content, title: artifact.title, description: artifact.description };
+  const buildInput = {
+    kind,
+    source: content.content,
+    title: name ?? artifact.title,
+    description: artifact.description,
+  };
   const bundle = await buildAppBundle(source, buildInput, adapters);
   let inserted: InstalledApp | null = null;
   try {
@@ -103,6 +114,7 @@ export async function install(
       ...(bundle.content.manifest.description === undefined
         ? {}
         : { description: bundle.content.manifest.description }),
+      ...(icon === undefined ? {} : { icon }),
       grants: consent.grants,
       declined: consent.declined,
       status: { state: 'active' },
