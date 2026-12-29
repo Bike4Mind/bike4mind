@@ -651,6 +651,18 @@ function unquotedText(redirect: Node): string {
 }
 
 /**
+ * Whether a descriptor number anywhere in the source is part of the word before it. Bash reads one only as a whole
+ * word, so the parser has then cut a word short, and no target in that source is joined.
+ */
+function cutsAWord(root: Node): boolean {
+  return root.descendantsOfType('file_descriptor').some(node => {
+    if (!node) return false;
+    const before = root.text.slice(0, node.startIndex - root.startIndex).replace(/(?:\\\n)+$/, '');
+    return !/(?:^|(?<!\\)(?:\\\\)*[ \t\n;&|<>(])$/.test(before);
+  });
+}
+
+/**
  * The words bash reads among a redirect's `destination` nodes, the first being its target. The parser splits one word
  * (`a-$1.log`) into touching nodes. They are joined only when every part is of a kind read as one word here and every
  * `$` outside single quotes begins a form the parser reads; otherwise each node counts as a word of its own, so the redirect is held.
@@ -660,6 +672,7 @@ function redirectWords(redirect: Node): string[] {
   const parsed = nodes.map(node => node.text);
   const continued = redirect.text.includes('\\\n');
   if (continued || !nodes.every(joinable) || OTHER_DOLLAR.test(unquotedText(redirect))) return parsed;
+  if (cutsAWord(redirect.tree.rootNode)) return parsed;
   const words: string[] = [];
   nodes.forEach((node, at) => {
     if (node.startIndex === nodes[at - 1]?.endIndex) words[words.length - 1] += node.text;
