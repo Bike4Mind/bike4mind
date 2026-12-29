@@ -9397,34 +9397,38 @@ const TEST_EXPRESSIONS = new Set([
 ]);
 
 /**
+ * The nodes under a test expression that are not themselves one, operators included, in source order. Iterative: the
+ * parse nests a `-a`, `-o`, `&&` or `! ! !` chain one level per term, too deep to recurse into.
+ */
+function testExpressionLeaves(root: Node): Node[] {
+  const found: Node[] = [];
+  const pending: Node[] = [root];
+  for (let top = pending.pop(); top !== undefined; top = pending.pop()) {
+    if (!TEST_EXPRESSIONS.has(top.type)) {
+      found.push(top);
+      continue;
+    }
+    const children = top.children;
+    for (let at = children.length - 1; at >= 0; at--) {
+      const child = children[at];
+      if (child) pending.push(child);
+    }
+  }
+  return found;
+}
+
+/**
  * The words of `node` bash brace-expands: a command's, a declaration's (`local x=...` too), an `unset`'s, a `[`
  * test's, an array's, a for or select loop's list and a redirect target. Not a plain assignment, a here-string, a
  * `case` word or pattern, or a `[[` test.
  */
 function braceExpandedWords(node: Node): Node[] {
   const named = node.namedChildren.filter((child): child is Node => child !== null && child.type !== 'comment');
-  // Iterative, in source order: a long `! ! ! x` or `-a` chain would overflow the stack if recursed.
-  const leaves = (root: Node): Node[] => {
-    const found: Node[] = [];
-    const pending: Node[] = [root];
-    for (let top = pending.pop(); top !== undefined; top = pending.pop()) {
-      if (!TEST_EXPRESSIONS.has(top.type)) {
-        found.push(top);
-        continue;
-      }
-      const children = top.namedChildren;
-      for (let at = children.length - 1; at >= 0; at--) {
-        const child = children[at];
-        if (child !== null && child !== undefined) pending.push(child);
-      }
-    }
-    return found;
-  };
   switch (node.type) {
     case 'command':
       return named.filter(child => child.type !== 'variable_assignment' && !child.type.endsWith('redirect'));
     case 'test_command':
-      return node.firstChild?.type === '[' ? named.flatMap(leaves) : [];
+      return node.firstChild?.type === '[' ? named.flatMap(testExpressionLeaves).filter(leaf => leaf.isNamed) : [];
     case 'declaration_command':
     case 'unset_command':
     case 'array':
@@ -13139,6 +13143,10 @@ export async function scanShell(
         }
         restore(saved);
         if (lastpipe && moved && node.type === 'pipeline') Object.assign(state, { lost: true, stackLost: true });
+        return;
+      }
+      if (TEST_EXPRESSIONS.has(node.type)) {
+        for (const leaf of testExpressionLeaves(node)) await visit(leaf);
         return;
       }
       for (const child of node.children) if (child) await visit(child);
