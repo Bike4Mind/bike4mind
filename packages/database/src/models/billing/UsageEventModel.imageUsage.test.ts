@@ -56,6 +56,7 @@ vi.mock('@bike4mind/utils', async original => ({
   },
 }));
 vi.mock('sst', () => ({ Resource: { websocket: { managementEndpoint: 'https://ws.example.test' } } }));
+vi.mock('../../../../../packages/server-utils/src/analytics/featureUsed', () => ({ recordFeatureUsed: vi.fn() }));
 vi.mock('../../../../../packages/server-utils/src/utils/storage/index', () => ({
   getFilesStorage: () => ({}),
   getGeneratedImageStorage: () => ({}),
