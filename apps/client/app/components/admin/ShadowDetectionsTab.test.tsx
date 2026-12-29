@@ -1360,6 +1360,12 @@ describe('ShadowDetectionsTab', () => {
         burstPeers: [{ detectionId: DETECTION_ID, userIds: [PEER], truncated: false }],
       });
 
+    /** triageList with ACTOR, suspended there, given `status`. */
+    const triageListWithActor = (status: 'active' | 'suspended') => {
+      const data = triageList();
+      return { ...data, accounts: data.accounts.map(entry => (entry.userId === ACTOR ? { ...entry, status } : entry)) };
+    };
+
     beforeEach(() => {
       m.useShadowDetections.mockReturnValue(queryResult(triageList()));
     });
@@ -1510,7 +1516,7 @@ describe('ShadowDetectionsTab', () => {
       it('marks an unreviewed row whose account was charged after detection, in the row and the dialog', async () => {
         m.useShadowDetections.mockReturnValue(
           queryResult({
-            ...triageList(),
+            ...triageListWithActor('active'),
             spendingNow: [
               { detectionId: DETECTION_ID, userId: ACTOR, credits: 1623, organizationCredits: 0 },
               { detectionId: SPEND_ID, userId: ACTOR, credits: 40, organizationCredits: 0 },
@@ -1531,7 +1537,7 @@ describe('ShadowDetectionsTab', () => {
       it('says spending is unknown on unreviewed rows and in the dialog when the read failed', async () => {
         m.useShadowDetections.mockReturnValue(
           queryResult({
-            ...triageList(),
+            ...triageListWithActor('active'),
             data: [burst, { ...burst, id: SPEND_ID, verdict: 'confirmed_abuse' }],
             spendingNow: null,
           })
@@ -1546,10 +1552,41 @@ describe('ShadowDetectionsTab', () => {
         ).toHaveTextContent('Spending unknown');
       });
 
+      it.each([
+        ['spending', [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 1623, organizationCredits: 0 }]],
+        ['unknown', null],
+      ])(
+        'shows no %s marker while the account is suspended, and shows it once reinstated',
+        async (_status, spendingNow) => {
+          const withStatus = (status: 'active' | 'suspended') =>
+            queryResult({ ...triageListWithActor(status), spendingNow });
+          m.useShadowDetections.mockReturnValue(withStatus('suspended'));
+          const suspendedTab = renderTab();
+          expect(screen.getByTestId(`${spendLine}-text`)).toBeTruthy();
+          expect(screen.queryByTestId(`${spendLine}-spending-now`)).toBeNull();
+          const dialog = await openDialog();
+          const dialogLine = `shadow-detection-dialog-account-${ACTOR}-spend`;
+          expect(within(dialog).getByTestId(dialogLine)).toBeTruthy();
+          expect(within(dialog).queryByTestId(`${dialogLine}-spending-now`)).toBeNull();
+          suspendedTab.unmount();
+
+          const groupedTab = renderTab();
+          fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
+          const headerLine = `shadow-detection-group-account-${ACTOR}-spend`;
+          expect(screen.getByTestId(headerLine)).toBeTruthy();
+          expect(screen.queryByTestId(`${headerLine}-spending-now`)).toBeNull();
+          groupedTab.unmount();
+
+          m.useShadowDetections.mockReturnValue(withStatus('active'));
+          renderTab();
+          expect(screen.getByTestId(`${spendLine}-spending-now`)).toBeTruthy();
+        }
+      );
+
       it('shows no spending marker on a reviewed row', () => {
         m.useShadowDetections.mockReturnValue(
           queryResult({
-            ...triageList(),
+            ...triageListWithActor('active'),
             data: [{ ...burst, verdict: 'confirmed_abuse' }],
             spendingNow: [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 1623, organizationCredits: 0 }],
           })
@@ -2055,7 +2092,7 @@ describe('ShadowDetectionsTab', () => {
     it('marks an account header with its spend since the earliest detection', async () => {
       m.useShadowDetections.mockReturnValue(
         queryResult({
-          ...triageList(),
+          ...triageListWithActor('active'),
           spendingNow: [
             { detectionId: DETECTION_ID, userId: ACTOR, credits: 1623, organizationCredits: 1623 },
             { detectionId: SPEND_ID, userId: ACTOR, credits: 40, organizationCredits: 40 },
@@ -2074,7 +2111,7 @@ describe('ShadowDetectionsTab', () => {
     it('says an account header total may be higher when the list was cut', async () => {
       m.useShadowDetections.mockReturnValue(
         queryResult({
-          ...triageList(),
+          ...triageListWithActor('active'),
           truncated: true,
           spendingNow: [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 40, organizationCredits: 0 }],
         })
@@ -3436,6 +3473,32 @@ describe('detection cases', () => {
     expect((await screen.findByRole('tooltip')).textContent).toBe(
       '2 of 3 linked accounts used 140 credits after their first unreviewed detection. An organization paid 100 credits of that.'
     );
+  });
+
+  it('counts only the unsuspended accounts of a mixed case', async () => {
+    const spent = { credits: 40, organizationCredits: 0 };
+    show(
+      caseList({
+        accounts: [account(A, 0, 'suspended'), account(B, 10), account(C, 10)],
+        spendingNow: [
+          { ...spent, detectionId: a1.id, userId: A },
+          { ...spent, detectionId: b1.id, userId: B },
+        ],
+      })
+    );
+    fireEvent.mouseOver(screen.getByTestId(`${testId}-spending-now`));
+    expect((await screen.findByRole('tooltip')).textContent).toBe(
+      '1 of 2 linked accounts used 40 credits after its first unreviewed detection. 1 suspended account is not counted.'
+    );
+  });
+
+  it.each([
+    ['spent', [{ detectionId: a1.id, userId: A, credits: 40, organizationCredits: 0 }]],
+    ['have unknown spending', null],
+  ])('shows no case chip when every account is suspended and some %s', (_label, spendingNow) => {
+    show(caseList({ accounts: [A, B, C].map(userId => account(userId, 0, 'suspended')), spendingNow }));
+    expect(screen.getByTestId(testId)).toBeTruthy();
+    expect(screen.queryByTestId(`${testId}-spending-now`)).toBeNull();
   });
 
   it('says a case count may be low when the list was cut', async () => {

@@ -27,11 +27,13 @@ export async function spendingSinceDetection(
 /**
  * The accounts on unreviewed detections whose own usage was charged since the later of their earliest
  * detection and `floor`, and those credits, whoever paid. An account on several detections counts once.
+ * Suspended accounts are left out, as in the page's "Spending now" chip (SpendingNowChip.tsx).
  */
 export async function spendingNowSince(
   items: readonly ShadowDetectionItem[],
   floor: Date,
-  creditsChargedInWindows: CreditsChargedInWindows
+  creditsChargedInWindows: CreditsChargedInWindows,
+  findSuspended: (userIds: string[]) => Promise<ReadonlySet<string>>
 ): Promise<{ accounts: number; credits: number }> {
   const sinceByUser = new Map<string, Date>();
   for (const item of unreviewed(items)) {
@@ -45,6 +47,9 @@ export async function spendingNowSince(
   const charged = await creditsChargedInWindows(
     [...sinceByUser].map(([userId, since]) => ({ key: userId, userId, since }))
   );
-  const spenders = Object.values(charged).filter(({ credits }) => credits > 0);
+  const charges = Object.entries(charged).filter(([, { credits }]) => credits > 0);
+  if (charges.length === 0) return { accounts: 0, credits: 0 };
+  const suspended = await findSuspended(charges.map(([userId]) => userId));
+  const spenders = charges.flatMap(([userId, spent]) => (suspended.has(userId) ? [] : [spent]));
   return { accounts: spenders.length, credits: spenders.reduce((sum, { credits }) => sum + credits, 0) };
 }
