@@ -68,6 +68,7 @@ import {
   inlineTypeFor,
   isStreamedFile,
 } from '@bike4mind/server-utils/services/publish/signedFiles';
+import { teamShareFields } from '@server/services/publish/teamShare';
 import { gateProofSecondsLeft, requestHasGateProof } from '@bike4mind/server-utils/services/publish/publishGateToken';
 import { makeBundleFileSigner } from '@server/services/publish/resolveBundleDownload';
 import { renderPassphraseShell } from '@server/services/publish/renderPassphraseShell';
@@ -556,6 +557,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     ...artifact,
     accessGate: artifact.accessGate ?? null,
     organizationId: artifact.organizationId ?? null,
+    ...teamShareFields(artifact),
   };
   const access = isShare
     ? await checkShareGrant(gateArtifact, { user: req.user as PublishUser | undefined, passphraseVerified })
@@ -1781,6 +1783,9 @@ interface PublishedArtifactLean {
   accessGate?: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
   /** The org an organization-visible user or project page is shared with (organizationAudience.ts). */
   organizationId?: string | null;
+  /** The team the owner shows this personal page to (teamShare.ts). */
+  listedForTeam?: boolean;
+  teamOrganizationId?: string | null;
   /** External https origins allowed to frame this artifact (open-public only).
    *  Appended to frame-ancestors on both the wrapper and the isolated bundle. */
   embedOrigins?: string[];

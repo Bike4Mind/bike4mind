@@ -134,5 +134,11 @@ export async function runExploreScores(
     now,
     (_page, reactions) => ({ reactionCounts: reactions?.counts ?? zeroCounts() })
   );
-  return { updated: listed + team };
+  const personal = await rewritePages(
+    { listedForTeam: true, visibility: 'public', deletedAt: null, ...only },
+    { teamOrganizationId: 1, publishedAt: -1, publicId: 1 },
+    now,
+    (_page, reactions) => ({ reactionCounts: reactions?.counts ?? zeroCounts() })
+  );
+  return { updated: listed + team + personal };
 }

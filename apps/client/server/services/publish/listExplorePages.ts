@@ -24,6 +24,7 @@ import {
   explorePublicFilter,
   teamListedFilter,
 } from '@bike4mind/database/models/content/exploreListedFilter';
+import { organizationMemberIds } from './publicationControl';
 import { PublishedArtifactReaction } from '@bike4mind/database/models/content/PublishedArtifactReactionModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import { getBrandName } from '@client/config/general';
@@ -53,12 +54,13 @@ type ExplorePageDoc = {
   ownerId: string;
   sha256Index?: string | null;
   thumbnail?: { key?: string; versionId?: string } | null;
+  accessGate?: { kind?: string } | null;
   exploreStats?: ExploreStats;
   reactionCounts?: ExploreReactionCounts;
 };
 
 const ITEM_FIELDS =
-  'publicId tier scopeId slug title description tags source.kind renderedBody publishedAt viewCount dailyViews ownerId sha256Index thumbnail exploreStats reactionCounts';
+  'publicId tier scopeId slug accessGate.kind title description tags source.kind renderedBody publishedAt viewCount dailyViews ownerId sha256Index thumbnail exploreStats reactionCounts';
 
 const NO_REACTIONS: ExploreReactionCounts = { hot: 0, useful: 0, beautiful: 0, mindblown: 0 };
 const EMPTY_PERIOD: ExplorePeriodStats = { views: 0, score: 0, hot: 0, useful: 0, beautiful: 0, mindblown: 0 };
@@ -295,7 +297,7 @@ export async function listExplorePages(input: {
   const onTeamTab = query.tab === 'team';
   if (onTeamTab && !teamId) return { items: [], nextSkip: null };
   const { pages, hasMore, names, rail } = await queryListedPages(
-    onTeamTab && teamId ? teamListedFilter(teamId) : exploreListedFilter(),
+    onTeamTab && teamId ? teamListedFilter(teamId, await organizationMemberIds(teamId)) : exploreListedFilter(),
     viewerId,
     query,
     { withRail: !onTeamTab }
@@ -311,6 +313,7 @@ export async function listExplorePages(input: {
       myReactions: myReactions.get(page.publicId) ?? [],
       isOwn: page.ownerId === viewerId,
       publisher: publisher(page.ownerId),
+      ...(onTeamTab && page.accessGate?.kind === 'passphrase' ? { passphraseProtected: true } : {}),
     }))
   );
   return {

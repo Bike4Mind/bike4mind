@@ -37,7 +37,7 @@ export interface ManagedArtifact {
   discoverable?: boolean;
   /** Owner opt-in to the in-app Explore gallery; the server keeps it only while the page is public and ungated. */
   listedInExplore?: boolean;
-  /** Shown to the page's team in Explore; the server keeps it only on a page published to a team. */
+  /** Shown to a team in Explore; the server keeps it only on a Team page or a public personal page. */
   listedForTeam?: boolean;
   /** Who the listing is shown to; absent means signed-in people only. */
   exploreAudience?: ExploreAudience;
@@ -431,8 +431,8 @@ export async function updatePublishedListedInExplore(
 }
 
 /**
- * Show a page published to a team in that team's Explore tab, or take it out. The server turns it on for a
- * new Team page; only the signed-in owner can turn it back on, and anyone who can manage it can turn it off.
+ * Show a page in a team's Explore tab, or take it out: the team it was published to, or for a personal page
+ * the one its owner is working in. The server turns it on for a new Team page; only the signed-in owner can turn it back on, and anyone who can manage it can turn it off.
  */
 export async function updatePublishedListedForTeam(publicId: string, listedForTeam: boolean): Promise<void> {
   await api.patch(`/api/publish/artifacts/${publicId}`, { listedForTeam });
@@ -495,6 +495,8 @@ export interface PublishedManageState {
   discoverable: boolean;
   listedInExplore: boolean;
   listedForTeam: boolean;
+  /** The team a personal page is shown to while `listedForTeam` is on. */
+  teamOrganizationId: string | null;
   exploreAudience: ExploreAudience;
   /** Who owns the page: only they can turn the Explore listing on. Null when the record did not say. */
   ownerId: string | null;
@@ -516,6 +518,7 @@ export async function getPublishedManageState(publicId: string): Promise<Publish
     discoverable: a.discoverable ?? false,
     listedInExplore: a.listedInExplore ?? false,
     listedForTeam: a.listedForTeam ?? false,
+    teamOrganizationId: a.teamOrganizationId ?? null,
     exploreAudience: a.exploreAudience ?? 'members',
     ownerId: a.ownerId ?? null,
     agentUpdatePermission: a.agentUpdatePermission ?? null,

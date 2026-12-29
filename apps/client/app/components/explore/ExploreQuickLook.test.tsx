@@ -6,12 +6,13 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { ExploreItem } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 
-const h = vi.hoisted(() => ({ navigate: vi.fn(), copy: vi.fn(), mutate: vi.fn() }));
+const h = vi.hoisted(() => ({ navigate: vi.fn(), copy: vi.fn(), mutate: vi.fn(), post: vi.fn() }));
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => h.navigate,
   createLink: (component: unknown) => component,
 }));
+vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: h.post } }));
 vi.mock('@client/app/utils/copyToClipboard', () => ({ copyTextWithToast: h.copy }));
 vi.mock('@client/app/hooks/data/explore', () => ({ useToggleReaction: () => ({ mutate: h.mutate }) }));
 
@@ -58,6 +59,25 @@ describe('ExploreQuickLook', () => {
   it('renders nothing while closed', () => {
     renderQuickLook(null);
     expect(screen.queryByTestId('explore-quicklook')).toBeNull();
+  });
+
+  it.each([
+    ['granted', () => Promise.resolve({ status: 204 })],
+    ['refused', () => Promise.reject(new Error('403'))],
+  ])('asks for team access before framing a passphrase page (%s)', async (_name, answer) => {
+    let release = () => {};
+    h.post.mockReturnValue(new Promise<void>(resolve => (release = resolve)).then(answer));
+    renderQuickLook(0, [item('a', { passphraseProtected: true })]);
+    expect(h.post).toHaveBeenCalledWith('/api/publish/gate/owner', { path: '/p/u/owner/a' });
+    expect(screen.queryByTestId('explore-quicklook-frame')).toBeNull();
+    release();
+    expect((await screen.findByTestId('explore-quicklook-frame')).getAttribute('src')).toBe('/p/u/owner/a');
+  });
+
+  it('frames any other page straight away, asking for nothing', () => {
+    renderQuickLook(0);
+    expect(screen.getByTestId('explore-quicklook-frame')).toBeTruthy();
+    expect(h.post).not.toHaveBeenCalled();
   });
 
   it('is a labelled dialog framing the plain page URL in the sandbox, with header, reactions and tags', () => {

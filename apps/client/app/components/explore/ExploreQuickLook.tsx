@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Box,
   Button,
@@ -23,6 +23,7 @@ import { useNavigate } from '@tanstack/react-router';
 import type { ExploreItem, ExplorePublisher } from '@bike4mind/common';
 import { PUBLISH_ACCESS_META } from '@client/app/components/common/PublishAccessBadge';
 import { formatRelativeDate } from '@client/app/components/artifacts/library/artifactLibraryFormat';
+import { api } from '@client/app/contexts/ApiContext';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { copyTextWithToast } from '@client/app/utils/copyToClipboard';
 import { ExplorePublisherAvatar, NEW_TAB_LINK } from './ExploreCard';
@@ -164,7 +165,29 @@ function QuickLookHeader({ item, teamOnly, onPageOpened }: QuickLookHeaderProps)
   );
 }
 
+/**
+ * Gets a team member past the passphrase before the page is framed: the prompt can only do that in its own
+ * tab. Settles even when refused, so the frame then shows the prompt's own explanation.
+ */
+function useTeamAccess(item: ExploreItem): boolean {
+  const [settledId, setSettledId] = useState<string | null>(null);
+  const { publicId, url, passphraseProtected } = item;
+  useEffect(() => {
+    if (!passphraseProtected) return;
+    let current = true;
+    const settle = () => {
+      if (current) setSettledId(publicId);
+    };
+    api.post('/api/publish/gate/owner', { path: url }).then(settle, settle);
+    return () => {
+      current = false;
+    };
+  }, [publicId, url, passphraseProtected]);
+  return !passphraseProtected || settledId === publicId;
+}
+
 function QuickLookFrame({ item }: { item: ExploreItem }) {
+  const ready = useTeamAccess(item);
   // Keyed by page, so stepping to the next one shows the skeleton again until it loads.
   const [loadedId, setLoadedId] = useState<string | null>(null);
   const loaded = loadedId === item.publicId;
@@ -177,16 +200,18 @@ function QuickLookFrame({ item }: { item: ExploreItem }) {
           data-testid="explore-quicklook-skeleton"
         />
       )}
-      <Box
-        component="iframe"
-        key={item.publicId}
-        src={item.url}
-        title={item.title}
-        sandbox={QUICK_LOOK_SANDBOX}
-        onLoad={() => setLoadedId(item.publicId)}
-        data-testid="explore-quicklook-frame"
-        sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }}
-      />
+      {ready && (
+        <Box
+          component="iframe"
+          key={item.publicId}
+          src={item.url}
+          title={item.title}
+          sandbox={QUICK_LOOK_SANDBOX}
+          onLoad={() => setLoadedId(item.publicId)}
+          data-testid="explore-quicklook-frame"
+          sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }}
+        />
+      )}
     </Box>
   );
 }

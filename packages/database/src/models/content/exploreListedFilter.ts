@@ -58,18 +58,25 @@ export function explorePublicFilter(): Record<string, unknown> {
 }
 
 /**
- * The Team pages Explore may show to members of one organization. `organizationId` must be the viewer's
- * current organization as stored on their account, never a value from the request: that makes this the
- * same rule checkVisibility opens the page by. An access gate does not matter, since members open the
- * page without it. Pair it with excludeNonLiveOwners, as exploreListedFilter says.
+ * The pages Explore may show to members of one organization: its Team pages, and the personal pages its
+ * current members (`memberIds`) chose to show it. `organizationId` must be the viewer's current organization
+ * as stored on their account, never a value from the request: that makes this the same rule checkVisibility
+ * opens the page by. An access gate does not matter, since members open the page without it. Pair it with
+ * excludeNonLiveOwners, as exploreListedFilter says.
  */
-export function teamListedFilter(organizationId: string): Record<string, unknown> {
+export function teamListedFilter(organizationId: string, memberIds: readonly string[]): Record<string, unknown> {
+  // Each arm repeats the shared terms so it can use its own partial index.
+  const listed = { listedForTeam: true, deletedAt: null, ...NOT_MODERATED_OUT };
   return {
-    listedForTeam: true,
-    tier: 'organization',
-    visibility: 'organization',
-    scopeId: organizationId,
-    deletedAt: null,
-    ...NOT_MODERATED_OUT,
+    $or: [
+      { ...listed, tier: 'organization', visibility: 'organization', scopeId: organizationId },
+      {
+        ...listed,
+        tier: 'user',
+        visibility: 'public',
+        teamOrganizationId: organizationId,
+        ownerId: { $in: [...memberIds] },
+      },
+    ],
   };
 }

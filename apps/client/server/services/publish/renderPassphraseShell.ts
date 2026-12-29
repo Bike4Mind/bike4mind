@@ -120,8 +120,8 @@ export function renderPassphraseShell(): string {
 
   b4mExchangeSession(function (token) {
     if (!token) { revealForm(); return; }
-    // Ask the server to mint the proof cookie on identity alone. It says yes only to the owner
-    // and to an admin - exactly who checkAccessGate already admits ahead of any proof check.
+    // Ask the server to mint the proof cookie on identity alone. It says yes only to the owner,
+    // an admin, or a member of the team the page is shown to - exactly who checkVisibility admits.
     // On success we RELOAD rather than rendering here: the reload passes the gate server-side
     // and the artifact comes back through the ordinary serve path, with the ordinary wrapper
     // and CSP. Rendering in place would mean rebuilding the sandboxed-iframe pipeline inside a
@@ -142,13 +142,13 @@ export function renderPassphraseShell(): string {
           // so two transient failures put this response past the 1500ms budget by construction.
           settled = true;
           clearTimeout(revealTimer);
-          if (hint) hint.textContent = 'Opening your artifact...';
+          if (hint) hint.textContent = 'Opening the page...';
           try { sessionStorage.setItem(SENTINEL, String(Date.now())); } catch (e) {}
           location.reload();
           return;
         }
         // 401/403/404 all mean "this viewer must supply the passphrase", which is every
-        // viewer who is not the owner - the overwhelmingly common case for a shared link.
+        // viewer it does not admit - the overwhelmingly common case for a shared link.
         revealForm();
       })
       .catch(function () { revealForm(); });

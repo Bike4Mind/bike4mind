@@ -68,13 +68,21 @@ vi.mock('@server/services/publish/parsePublishPath', () => ({
     mocks.parse(...a) ?? { kind: 'bundle', tier: 'user', scopeId: 'scope', slug: 'slug', assetPath: null },
 }));
 vi.mock('@bike4mind/server-utils/services/publish/publishGateToken', () => ({
+  GATE_TOKEN_TTL_SECONDS: 7200,
+  TEAM_GATE_TOKEN_TTL_SECONDS: 900,
   setGateProofCookie: (...a: unknown[]) => mocks.setCookie(...a),
 }));
 
 import handler from '../owner';
 
 type Principal =
-  | { id: string; isAdmin?: boolean; mfaPending?: boolean; oauthGrant?: { scopes: string[]; clientId: string } }
+  | {
+      id: string;
+      isAdmin?: boolean;
+      mfaPending?: boolean;
+      oauthGrant?: { scopes: string[]; clientId: string };
+      organizationId?: string;
+    }
   | undefined;
 
 const run = (body: unknown, user: Principal) => {
@@ -100,7 +108,7 @@ describe('POST /api/publish/gate/owner - who is admitted', () => {
     await promise;
 
     expect(res._getStatusCode()).toBe(204);
-    expect(mocks.setCookie).toHaveBeenCalledWith(expect.anything(), 'pub1');
+    expect(mocks.setCookie).toHaveBeenCalledWith(expect.anything(), 'pub1', 7200);
   });
 
   it('mints for an admin who is not the owner', async () => {
@@ -195,7 +203,7 @@ describe('POST /api/publish/gate/owner - who is admitted', () => {
     await promise;
 
     expect(res._getStatusCode()).toBe(204);
-    expect(mocks.setCookie).toHaveBeenCalledWith(expect.anything(), 'pub1');
+    expect(mocks.setCookie).toHaveBeenCalledWith(expect.anything(), 'pub1', 7200);
     expect(mocks.findOne.mock.calls[0][0]).toEqual({ __shareFilterFor: 'tok123', deletedAt: null });
   });
 
@@ -236,6 +244,53 @@ describe('POST /api/publish/gate/owner - org-tier pages', () => {
     await promise;
 
     expect(res._getStatusCode()).toBe(204);
+  });
+});
+
+describe('POST /api/publish/gate/owner - a page shown to a team', () => {
+  const team = 'c'.repeat(24);
+  const mate = { id: 'mate', organizationId: team };
+  const shared = (over: Record<string, unknown> = {}) =>
+    gated({ tier: 'user', visibility: 'public', listedForTeam: true, teamOrganizationId: team, ...over });
+  const roster = (...ids: string[]) =>
+    mocks.org.mockResolvedValue({ userId: 'boss', users: ids.map(userId => ({ userId })) });
+  const status = async (user: Principal) => {
+    const { res, promise } = run({ path: '/p/u/scope/slug' }, user);
+    await promise;
+    return res._getStatusCode();
+  };
+
+  it('mints a short-lived proof for a member', async () => {
+    shared();
+    roster('owner1', 'mate');
+    expect(await status(mate)).toBe(204);
+    expect(mocks.setCookie).toHaveBeenCalledWith(expect.anything(), 'pub1', 900);
+  });
+
+  it.each([
+    ['a former member', {}, ['owner1'], mate],
+    ['a member of another team', {}, ['owner1', 'mate'], { id: 'mate', organizationId: 'd'.repeat(24) }],
+    ['a member once the owner has left', {}, ['mate'], mate],
+    ['a member while the owner has it off', { listedForTeam: false }, ['owner1', 'mate'], mate],
+    ['a member when the page is not public', { visibility: 'private' }, ['owner1', 'mate'], mate],
+  ])('403s %s', async (_who, page, members, user) => {
+    shared(page);
+    roster(...members);
+    expect(await status(user)).toBe(403);
+    expect(mocks.setCookie).not.toHaveBeenCalled();
+  });
+
+  it('403s a member on a share link, which keeps its own gate', async () => {
+    mocks.parse.mockReturnValue({ kind: 'share', shareToken: 'tok123', assetPath: null });
+    shared();
+    roster('owner1', 'mate');
+    expect(await status(mate)).toBe(403);
+  });
+
+  it('401s a pre-MFA member', async () => {
+    shared();
+    roster('owner1', 'mate');
+    expect(await status({ ...mate, mfaPending: true })).toBe(401);
   });
 });
 
