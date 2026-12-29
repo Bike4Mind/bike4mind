@@ -1063,6 +1063,20 @@ describe('ShadowDetectionsTab', () => {
     expect(screen.queryByTestId(`shadow-detection-corroboration-${V2_ID}`)).toBeNull();
   });
 
+  it('keeps the guide button named when a phone shows only its icon', () => {
+    m.useShadowDetections.mockReturnValue(queryResult(list()));
+    renderTab();
+    expect(screen.getByTestId('shadow-detection-guide-btn')).toHaveAttribute('aria-label', 'How this page works');
+  });
+
+  it('puts when a detection was last seen beside its detector for phones', () => {
+    m.useShadowDetections.mockReturnValue(queryResult(list()));
+    renderTab();
+    const phone = screen.getByTestId(`shadow-detection-details-btn-${DETECTION_ID}-last-seen`);
+    const column = screen.getByTestId(`shadow-detection-row-${DETECTION_ID}`).querySelector('[data-phone-hidden] time');
+    expect(phone.querySelector('time')?.dateTime).toBe(column?.getAttribute('datetime'));
+  });
+
   describe('with nothing left to review', () => {
     const NAMED = 'b'.repeat(24);
     const emptyState = (stillActive: typeof m.stillActive) => {

@@ -179,11 +179,11 @@ A dashboard is a list page whose body is a `StatStrip` and chart cards in a 2-co
 
 Check every page at 1440, 768 and 375 px wide, in both themes. At every width:
 
-- **Tables** keep their columns and scroll sideways inside the `DataTable` container (`minWidth`, default 40rem). Columns never crush, headers never truncate to "Do..", and an ID never wraps over several lines: it truncates, with a copy button.
+- **Tables** keep their columns and scroll sideways inside the `DataTable` container (`minWidth`, default 40rem). Columns never crush, headers never truncate to "Do..", and an ID never wraps over several lines: it truncates, with a copy button. The exception is a work queue read top to bottom, such as Detections: `phoneLayout` stacks each row's cells below 600 px.
 - **Stat strips** wrap whole tiles onto a new row, and a short last row stretches to the full width (`StatStrip` does this). Never a grid that leaves an empty cell beside an orphaned tile.
 - **Tab strips** stay on one line and scroll sideways inside their own container. A tab label never wraps or drops to a second line, and tabs carry no icons.
 - **Toolbars and filter bars** wrap as a whole onto extra lines, search first and at least 240 px wide. A control never shrinks to an icon, clips its label or overlaps its neighbour.
-- **Header actions** drop below the title and wrap (`AdminPageHeader` does this).
+- **Header actions** drop below the title and wrap (`AdminPageHeader` does this). A lone help button may stay beside the title as an icon (`actionsBesideTitle`).
 - **Grids** of section cards become one column below 900 px; grids of many small cards use `repeat(auto-fill, minmax(280px, 1fr))`, not a fixed column count.
 - **Fixed overlays** (the AI chat pill, `BulkActionBar`) never cover the last row or the pager; the frame's bottom padding leaves room for them.
 

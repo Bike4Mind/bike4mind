@@ -70,6 +70,17 @@ export type DataTableGroup = {
   /** A full-width row after the group's shown rows, such as a control that shows the rest. */
   footer?: ReactNode;
 };
+/** One card-like block per row on a phone, instead of a table that scrolls sideways. */
+export type DataTablePhoneLayout = {
+  /** `grid-template-areas` naming column ids, plus `select` for the checkbox and `actions` for the row actions. */
+  areas: string;
+  /** `grid-template-columns` for those areas. */
+  columns: string;
+  /** By column id: text before a cell whose value is unclear without its header, which phones do not show. */
+  labels?: Readonly<Record<string, string>>;
+  /** Column ids left out on phones, for a value another cell shows there. Leave them out of `areas` too. */
+  hidden?: readonly string[];
+};
 export type DataTableProps<Row> = {
   rows: readonly Row[];
   columns: readonly DataColumn<Row>[];
@@ -114,6 +125,8 @@ export type DataTableProps<Row> = {
   actionsWidth?: string;
   /** Below this width the table scrolls sideways instead of squeezing columns. */
   minWidth?: string;
+  /** Without it, a phone scrolls the table sideways, which is the default for admin lists (DESIGN_GUIDE.md, Narrow screens). */
+  phoneLayout?: DataTablePhoneLayout;
   /** Cap with an inner scroll; `none` lets the page scroll instead. */
   maxHeight?: string;
   /** Show the scrollbar thumb all the time instead of only on hover. */
@@ -131,6 +144,48 @@ export const ROW_ACTIONS_WIDTH = '3.5rem';
 /** Sized for an en-US `toLocaleString()` value at its longest character count (`12/28/2026, 12:58:58 PM`) plus the cell's 12 px padding on each side; locales with a longer rendering still ellipsize. */
 export const DATETIME_COLUMN_WIDTH = '13.5rem';
 const CELL_CONTROLS = 'button, input, a, [role="checkbox"], [role="menu"], [role="menuitem"]';
+
+/** Joy's `sm`, the width where `AdminPageHeader` also stacks. */
+const PHONE = '@media (max-width: 599.95px)';
+
+const phoneRows = ({ areas, columns }: DataTablePhoneLayout) => ({
+  [PHONE]: {
+    '&&&, &&& tbody, &&& tbody tr, &&& tbody td': { display: 'block' },
+    '&&& thead': { display: 'none' },
+    '&&& tbody tr': { borderBottom: '1px solid var(--joy-palette-admin-border)' },
+    '&&& tbody tr:last-of-type': { borderBottom: 0 },
+    // Joy sets a fixed cell height, which a table treats as a minimum but a block does not.
+    '&&& tbody td': { border: 0, height: 'auto' },
+    '&&& tbody tr[data-row-id], &&& tbody tr[data-group-row]': {
+      display: 'grid',
+      gridTemplateAreas: areas,
+      gridTemplateColumns: columns,
+      rowGap: '0.375rem',
+      alignItems: 'center',
+      padding: '0.75rem',
+    },
+    '&&& tbody tr[data-row-id] > td, &&& tbody tr[data-group-row] > td': { height: 'auto', padding: 0 },
+    '&&& tbody tr[data-row-id] > td[data-selection-cell]': {
+      alignSelf: 'start',
+      paddingTop: '0.125rem',
+      paddingRight: '0.625rem',
+    },
+    '&&& tbody tr[data-row-id] > td button, &&& tbody tr[data-group-row] > td button': {
+      minWidth: '2.75rem',
+      minHeight: '2.75rem',
+    },
+    '&&& tbody tr[data-row-id] > td:empty, &&& tbody tr[data-group-row] > td:empty': { display: 'none' },
+    '&&& tbody tr > td[data-phone-hidden]': { display: 'none' },
+    '&&& tbody td[data-phone-label]': { display: 'flex', alignItems: 'center', gap: '0.375rem' },
+    '&&& tbody td[data-phone-label]::before': {
+      flexShrink: 0,
+      content: 'attr(data-phone-label)',
+      color: 'var(--joy-palette-admin-inkMuted)',
+      fontSize: '0.75rem',
+    },
+    '&&& tbody tr[data-skeleton-row] > td:not(:first-of-type)': { display: 'none' },
+  },
+});
 
 function nextDirection(current: DataTableSort | undefined, columnId: string): DataTableSort {
   return { columnId, direction: current?.columnId === columnId && current.direction === 'asc' ? 'desc' : 'asc' };
@@ -167,6 +222,7 @@ export function DataTable<Row>({
   isRowMuted,
   actionsWidth = ROW_ACTIONS_WIDTH,
   minWidth = '40rem',
+  phoneLayout,
   maxHeight = '65vh',
   alwaysShowScrollbar = false,
   framed = true,
@@ -376,8 +432,9 @@ export function DataTable<Row>({
           ...adminFocus,
           overflowX: 'auto',
           ...(foldable || rowDetails ? { containerType: 'inline-size' } : {}),
-          maxHeight: maxHeight === 'none' ? undefined : maxHeight,
+          maxHeight: maxHeight === 'none' ? undefined : phoneLayout ? { xs: 'none', sm: maxHeight } : maxHeight,
           ...adminScrollGutter,
+          ...(phoneLayout && { [PHONE]: { scrollbarGutter: 'auto' } }),
           ...(alwaysShowScrollbar ? adminScrollbarVisible : {}),
         }}
       >
@@ -390,7 +447,7 @@ export function DataTable<Row>({
           aria-busy={loading || undefined}
           data-testid={testId}
           sx={{
-            minWidth,
+            minWidth: phoneLayout ? { xs: 0, sm: minWidth } : minWidth,
             '--TableCell-selectedBackground': 'var(--joy-palette-admin-selection-background)',
             '--TableRow-hoverBackground': 'var(--joy-palette-admin-surfaceSubtle)',
             '--TableCell-headBackground': 'var(--joy-palette-admin-surfaceSubtle)',
@@ -423,6 +480,7 @@ export function DataTable<Row>({
             '@media (hover: none)': { '& [data-row-actions]': { opacity: 1 } },
             '& tr[data-row-muted] > td': { color: 'admin.inkMuted' },
             '& tr[data-row-muted] > td *': { color: 'inherit' },
+            ...(phoneLayout && phoneRows(phoneLayout)),
           }}
         >
           <thead>
@@ -502,7 +560,7 @@ export function DataTable<Row>({
           <tbody ref={bodyRef}>
             {loading
               ? Array.from({ length: pagination ? Math.min(pageSize, 8) : 5 }, (_, index) => (
-                  <tr key={index} data-testid="admin-table-skeleton-row">
+                  <tr key={index} data-skeleton-row data-testid="admin-table-skeleton-row">
                     {Array.from({ length: columnCount }, (_, cell) => (
                       <td key={cell} style={{ height: 56 }}>
                         <Skeleton variant="text" />
@@ -519,19 +577,23 @@ export function DataTable<Row>({
                         onClick={event => onRowClick(event, section.groupRow?.onActivate)}
                         style={{ cursor: section.groupRow.onActivate ? 'pointer' : undefined }}
                       >
-                        {selectable && <td />}
+                        {selectable && <td style={{ gridArea: 'select' }} />}
                         {columns.map(column => (
                           <td
                             key={column.id}
                             data-cell-wrap={column.wrap ? '' : undefined}
                             data-cell-numeric={column.numeric ? '' : undefined}
-                            style={{ textAlign: column.numeric ? 'right' : 'left' }}
+                            data-phone-label={phoneLayout?.labels?.[column.id]}
+                            data-phone-hidden={phoneLayout?.hidden?.includes(column.id) ? '' : undefined}
+                            style={{ gridArea: column.id, textAlign: column.numeric ? 'right' : 'left' }}
                           >
                             {section.groupRow?.cells[column.id]}
                           </td>
                         ))}
                         {rowActions && (
-                          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{section.groupRow.actions}</td>
+                          <td style={{ gridArea: 'actions', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                            {section.groupRow.actions}
+                          </td>
                         )}
                       </tr>
                     )}
@@ -560,7 +622,7 @@ export function DataTable<Row>({
                             style={{ cursor: onRowActivate ? 'pointer' : undefined }}
                           >
                             {selectable && (
-                              <td data-selection-cell>
+                              <td data-selection-cell style={{ gridArea: 'select' }}>
                                 <Checkbox
                                   size="sm"
                                   aria-label={`Select ${id}`}
@@ -584,7 +646,10 @@ export function DataTable<Row>({
                                 data-cell-wrap={column.wrap && !column.numeric ? '' : undefined}
                                 data-cell-numeric={column.numeric ? '' : undefined}
                                 onMouseEnter={column.wrap || column.numeric ? undefined : titleClippedText}
+                                data-phone-label={phoneLayout?.labels?.[column.id]}
+                                data-phone-hidden={phoneLayout?.hidden?.includes(column.id) ? '' : undefined}
                                 style={{
+                                  gridArea: column.id,
                                   textAlign: column.numeric ? 'right' : 'left',
                                   fontVariantNumeric: column.numeric ? 'tabular-nums' : undefined,
                                 }}
@@ -594,7 +659,7 @@ export function DataTable<Row>({
                             ))}
                             {rowActions && (
                               <td
-                                style={{ textAlign: 'right', whiteSpace: 'nowrap' }}
+                                style={{ gridArea: 'actions', textAlign: 'right', whiteSpace: 'nowrap' }}
                                 data-testid="admin-table-row-actions"
                               >
                                 <Box data-row-actions sx={{ display: 'inline-flex', gap: 0.5 }}>
