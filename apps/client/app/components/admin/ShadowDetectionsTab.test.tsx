@@ -1188,7 +1188,7 @@ describe('ShadowDetectionsTab', () => {
         activeApiKeys: 0,
         sameMailboxAccounts: 0,
       })),
-      spendingNow: [{ detectionId: DETECTION_ID, userId: direct3, credits: 30 }],
+      spendingNow: [{ detectionId: DETECTION_ID, userId: direct3, credits: 30, organizationCredits: 0 }],
     });
 
     expect(within(evidence).getByTestId(`shadow-detection-dialog-account-${direct3}-spend-spending-now`)).toBeVisible();
@@ -1360,6 +1360,12 @@ describe('ShadowDetectionsTab', () => {
         burstPeers: [{ detectionId: DETECTION_ID, userIds: [PEER], truncated: false }],
       });
 
+    /** triageList with ACTOR, suspended there, given `status`. */
+    const triageListWithActor = (status: 'active' | 'suspended') => {
+      const data = triageList();
+      return { ...data, accounts: data.accounts.map(entry => (entry.userId === ACTOR ? { ...entry, status } : entry)) };
+    };
+
     beforeEach(() => {
       m.useShadowDetections.mockReturnValue(queryResult(triageList()));
     });
@@ -1510,10 +1516,10 @@ describe('ShadowDetectionsTab', () => {
       it('marks an unreviewed row whose account was charged after detection, in the row and the dialog', async () => {
         m.useShadowDetections.mockReturnValue(
           queryResult({
-            ...triageList(),
+            ...triageListWithActor('active'),
             spendingNow: [
-              { detectionId: DETECTION_ID, userId: ACTOR, credits: 1623 },
-              { detectionId: SPEND_ID, userId: ACTOR, credits: 40 },
+              { detectionId: DETECTION_ID, userId: ACTOR, credits: 1623, organizationCredits: 0 },
+              { detectionId: SPEND_ID, userId: ACTOR, credits: 40, organizationCredits: 0 },
             ],
           })
         );
@@ -1528,12 +1534,61 @@ describe('ShadowDetectionsTab', () => {
         expect(within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-spend-spending-now`)).toBeTruthy();
       });
 
+      it('says spending is unknown on unreviewed rows and in the dialog when the read failed', async () => {
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageListWithActor('active'),
+            data: [burst, { ...burst, id: SPEND_ID, verdict: 'confirmed_abuse' }],
+            spendingNow: null,
+          })
+        );
+        renderTab();
+
+        expect(screen.getByTestId(`${spendLine}-spending-now`)).toHaveTextContent('Spending unknown');
+        expect(screen.queryByTestId(`shadow-detection-account-${SPEND_ID}-${ACTOR}-spend-spending-now`)).toBeNull();
+        const dialog = await openDialog();
+        expect(
+          within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-spend-spending-now`)
+        ).toHaveTextContent('Spending unknown');
+      });
+
+      it.each([
+        ['spending', [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 1623, organizationCredits: 0 }]],
+        ['unknown', null],
+      ])(
+        'shows no %s marker while the account is suspended, and shows it once reinstated',
+        async (_status, spendingNow) => {
+          const withStatus = (status: 'active' | 'suspended') =>
+            queryResult({ ...triageListWithActor(status), spendingNow });
+          m.useShadowDetections.mockReturnValue(withStatus('suspended'));
+          const suspendedTab = renderTab();
+          expect(screen.getByTestId(`${spendLine}-text`)).toBeTruthy();
+          expect(screen.queryByTestId(`${spendLine}-spending-now`)).toBeNull();
+          const dialog = await openDialog();
+          const dialogLine = `shadow-detection-dialog-account-${ACTOR}-spend`;
+          expect(within(dialog).getByTestId(dialogLine)).toBeTruthy();
+          expect(within(dialog).queryByTestId(`${dialogLine}-spending-now`)).toBeNull();
+          suspendedTab.unmount();
+
+          const groupedTab = renderTab();
+          fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
+          const headerLine = `shadow-detection-group-account-${ACTOR}-spend`;
+          expect(screen.getByTestId(headerLine)).toBeTruthy();
+          expect(screen.queryByTestId(`${headerLine}-spending-now`)).toBeNull();
+          groupedTab.unmount();
+
+          m.useShadowDetections.mockReturnValue(withStatus('active'));
+          renderTab();
+          expect(screen.getByTestId(`${spendLine}-spending-now`)).toBeTruthy();
+        }
+      );
+
       it('shows no spending marker on a reviewed row', () => {
         m.useShadowDetections.mockReturnValue(
           queryResult({
-            ...triageList(),
+            ...triageListWithActor('active'),
             data: [{ ...burst, verdict: 'confirmed_abuse' }],
-            spendingNow: [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 1623 }],
+            spendingNow: [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 1623, organizationCredits: 0 }],
           })
         );
         renderTab();
@@ -2032,6 +2087,42 @@ describe('ShadowDetectionsTab', () => {
       );
       fireEvent.click(screen.getByTestId('admin-table-next-btn'));
       expect(screen.getByTestId(`admin-table-group-${ACTOR}`).textContent).toContain('5 of 30 detections on this page');
+    });
+
+    it('marks an account header with its spend since the earliest detection', async () => {
+      m.useShadowDetections.mockReturnValue(
+        queryResult({
+          ...triageListWithActor('active'),
+          spendingNow: [
+            { detectionId: DETECTION_ID, userId: ACTOR, credits: 1623, organizationCredits: 1623 },
+            { detectionId: SPEND_ID, userId: ACTOR, credits: 40, organizationCredits: 40 },
+          ],
+        })
+      );
+      renderTab();
+      fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
+
+      fireEvent.mouseOver(screen.getByTestId(`shadow-detection-group-account-${ACTOR}-spend-spending-now`));
+      expect((await screen.findByRole('tooltip')).textContent).toBe(
+        'This account used 1,623 credits after its first unreviewed detection. An organization paid for all of it.'
+      );
+    });
+
+    it('says an account header total may be higher when the list was cut', async () => {
+      m.useShadowDetections.mockReturnValue(
+        queryResult({
+          ...triageListWithActor('active'),
+          truncated: true,
+          spendingNow: [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 40, organizationCredits: 0 }],
+        })
+      );
+      renderTab();
+      fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
+
+      fireEvent.mouseOver(screen.getByTestId(`shadow-detection-group-account-${ACTOR}-spend-spending-now`));
+      expect((await screen.findByRole('tooltip')).textContent).toBe(
+        'This account used 40 credits after its first unreviewed detection. The total may be higher: some detections may be hidden by the filters or the list limit.'
+      );
     });
 
     it("groups an account's detections together under its account line", () => {
@@ -3361,6 +3452,72 @@ describe('detection cases', () => {
     expect(toggle()).toHaveAttribute('aria-expanded', 'false');
     expect(rowOrder()).toEqual([loner.id]);
     expect(within(screen.getByTestId(testId)).queryByRole('checkbox')).toBeNull();
+  });
+
+  it('marks a collapsed case with accounts still spending, and says how many', async () => {
+    const spent = { credits: 40, organizationCredits: 0 };
+    show(
+      caseList({
+        spendingNow: [
+          { ...spent, detectionId: a1.id, userId: A },
+          { ...spent, detectionId: CORE, userId: A, credits: 100, organizationCredits: 100 },
+          { ...spent, detectionId: b1.id, userId: B },
+          { ...spent, detectionId: loner.id, userId: '5'.repeat(24) },
+        ],
+      })
+    );
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    const chip = screen.getByTestId(`${testId}-spending-now`);
+    expect(chip).toHaveTextContent('Spending now');
+    fireEvent.mouseOver(chip);
+    expect((await screen.findByRole('tooltip')).textContent).toBe(
+      '2 of 3 linked accounts used 140 credits after their first unreviewed detection. An organization paid 100 credits of that.'
+    );
+  });
+
+  it('counts only the unsuspended accounts of a mixed case', async () => {
+    const spent = { credits: 40, organizationCredits: 0 };
+    show(
+      caseList({
+        accounts: [account(A, 0, 'suspended'), account(B, 10), account(C, 10)],
+        spendingNow: [
+          { ...spent, detectionId: a1.id, userId: A },
+          { ...spent, detectionId: b1.id, userId: B },
+        ],
+      })
+    );
+    fireEvent.mouseOver(screen.getByTestId(`${testId}-spending-now`));
+    expect((await screen.findByRole('tooltip')).textContent).toBe(
+      '1 of 2 linked accounts used 40 credits after its first unreviewed detection. 1 suspended account is not counted.'
+    );
+  });
+
+  it.each([
+    ['spent', [{ detectionId: a1.id, userId: A, credits: 40, organizationCredits: 0 }]],
+    ['have unknown spending', null],
+  ])('shows no case chip when every account is suspended and some %s', (_label, spendingNow) => {
+    show(caseList({ accounts: [A, B, C].map(userId => account(userId, 0, 'suspended')), spendingNow }));
+    expect(screen.getByTestId(testId)).toBeTruthy();
+    expect(screen.queryByTestId(`${testId}-spending-now`)).toBeNull();
+  });
+
+  it('says a case count may be low when the list was cut', async () => {
+    show(
+      caseList({
+        truncated: true,
+        spendingNow: [{ detectionId: a1.id, userId: A, credits: 40, organizationCredits: 0 }],
+      })
+    );
+    fireEvent.mouseOver(screen.getByTestId(`${testId}-spending-now`));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/^At least 1 of 3 linked accounts used 40 credits/);
+  });
+
+  it('marks case spending as unknown when it could not be read, and shows no chip when nobody is spending', () => {
+    const { unmount } = show(caseList({ spendingNow: null }));
+    expect(screen.getByTestId(`${testId}-spending-now`)).toHaveTextContent('Spending unknown');
+    unmount();
+    show();
+    expect(screen.queryByTestId(`${testId}-spending-now`)).toBeNull();
   });
 
   it('keeps focus on the toggle and points it at the panel it opens', () => {

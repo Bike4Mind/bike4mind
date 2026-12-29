@@ -53,6 +53,27 @@ describe('the Orchestrate mini window preload', () => {
   });
 });
 
+describe('the local export window preload', () => {
+  it('spells each channel exactly as IPC_CHANNELS does', async () => {
+    const { PRODUCTION_EXPORT_CHANNELS } = await import('./productionExport');
+    for (const [name, channel] of Object.entries(PRODUCTION_EXPORT_CHANNELS)) {
+      expect(IPC_CHANNELS[name as keyof typeof IPC_CHANNELS]).toBe(channel);
+    }
+  });
+
+  it('exposes only the narrow b4mProductionExport bridge', async () => {
+    await import('./productionExport');
+    expect([...exposed.keys()]).toEqual(['b4mProductionExport']);
+    expect(Object.keys(exposed.get('b4mProductionExport') as object).sort()).toEqual([
+      'finish',
+      'job',
+      'progress',
+      'read',
+      'write',
+    ]);
+  });
+});
+
 describe('the main preload Town bridge', () => {
   it('exposes only the channels the page needs and unsubscribes its pushes', async () => {
     await import('./index');

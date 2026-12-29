@@ -12,6 +12,8 @@ export type InstalledAppsServer = {
   installApp(request: InstallAppRequest): Promise<unknown>;
   /** `GET /api/settings/fetch`: the settings rows this user may read. */
   fetchSettings(): Promise<unknown>;
+  /** `GET /api/v1/installed-apps/availability`: whether the setting lets this user install the artifact. */
+  fetchAvailability(artifactId: string): Promise<unknown>;
   /** `DELETE /api/v1/installed-apps/{appId}`: revoke the install for every device. */
   revokeInstalledApp(appId: AppId): Promise<unknown>;
   /** `GET /api/v1/installed-apps/{appId}/bundle`: the descriptor plus short-lived download URLs. */

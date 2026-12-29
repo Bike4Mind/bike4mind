@@ -184,6 +184,8 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/feedback/[id]/reporter` | GET | jwt | - | GET: `support:read` or `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
 | `/api/admin/feedback/[id]/status` | PATCH | jwt | - | PATCH: `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
 | `/api/admin/feedback/routing` | GET, POST, DELETE | jwt | - | GET: `users:moderate`; POST: `users:moderate`; DELETE: `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
+| `/api/admin/file-repair` | GET | jwt | - | GET: `support:read` or `files:repair` or `settings:manage` | no | - | 1: `hooks/data/fileRepair.ts` |
+| `/api/admin/file-repair/retry-group` | POST | jwt | `admin:*` | POST: `files:repair` or `settings:manage` | no | - | 1: `hooks/data/fileRepair.ts` |
 | `/api/admin/gear-promotions` | GET, POST | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
 | `/api/admin/gear-promotions/[id]` | PATCH, DELETE | jwt | `admin:*` | PATCH: `settings:manage` or `email:manage`; DELETE: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
 | `/api/admin/gear-promotions/[id]/activate` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
@@ -909,7 +911,9 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/explore` | GET | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 | `/api/explore/audience` | POST | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
+| `/api/explore/my-pages` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 | `/api/explore/public` | GET | handler | - | - | no | - | 1: `hooks/data/explore.ts` |
+| `/api/explore/public-event` | POST | handler | - | - | no | - | 1: `utils/explorePublicBeacon.ts` |
 
 ### external-image
 
@@ -998,6 +1002,7 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/gears/claim` | POST | jwt | - | - | no | - | 1: `hooks/useGearsStatus.ts` |
 | `/api/gears/stamp` | POST | jwt+key | - | - | no | - | 1: `hooks/useGearCta.ts` |
+| `/api/gears/start` | POST | jwt | - | - | no | - | 1: `hooks/useGearCta.ts` |
 | `/api/gears/status` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 1: `hooks/useGearsStatus.ts` |
 
 ### generated-content
@@ -2036,6 +2041,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/v1/installed-apps` | GET, POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/installed-apps/[appId]` | DELETE | jwt | - | - | yes | - | 0 |
 | `/api/v1/installed-apps/[appId]/bundle` | GET | jwt | - | - | yes | - | 0 |
+| `/api/v1/installed-apps/availability` | GET | jwt | - | - | yes | - | 0 |
 | `/api/v1/mcp-confirmations/[id]` | GET, DELETE | jwt+key | `ai:chat`, `ai:generate`, `artifacts:publish`, `datalake:write`, `functions:author` | - | yes | - | 1: `hooks/data/mcpConfirmations.ts` |
 | `/api/v1/mcp-confirmations/[id]/approve` | POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/mcp-confirmations/[id]/deny` | POST | jwt | - | - | yes | - | 0 |

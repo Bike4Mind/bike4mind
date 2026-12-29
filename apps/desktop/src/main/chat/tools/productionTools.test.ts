@@ -46,6 +46,7 @@ function fakeLocal(modes: DirectStepModes, fail: (request: LocalGenerationReques
       if (options?.standIn) standIns.add(id);
       return id;
     }),
+    keepVariants: vi.fn(async () => undefined),
     locate: vi.fn(async (fileId: string) => `/data/production-media/${fileId}`),
     isStandIn: vi.fn(async (fileId: string) => standIns.has(fileId)),
     keyFrame: vi.fn(async (fileId: string): Promise<{ path?: string; note?: string }> => ({

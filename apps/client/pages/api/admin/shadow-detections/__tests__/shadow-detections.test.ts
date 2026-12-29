@@ -409,13 +409,13 @@ describe('GET /api/admin/shadow-detections', () => {
         caseAccounts: [],
         briefs: [],
       }).spendingNow
-    ).toEqual([]);
+    ).toBeNull();
   });
 
   it('returns the credits charged since each unreviewed detection, for charged accounts only', async () => {
     const reviewed = item({ id: 'c'.repeat(24), userIds: ['u3'], verdict: 'confirmed_abuse' });
     h.list.mockResolvedValue({ data: [item({ userIds: ['u1', 'u2'] }), reviewed], truncated: false });
-    h.chargedInWindows.mockResolvedValue({ [`${DETECTION_ID}:u1`]: 1623 });
+    h.chargedInWindows.mockResolvedValue({ [`${DETECTION_ID}:u1`]: { credits: 1623, organizationCredits: 800 } });
     const { req, res } = request('GET');
 
     await h.handlers.list.get(req, res);
@@ -424,10 +424,12 @@ describe('GET /api/admin/shadow-detections', () => {
       { userId: 'u1', since: item().detectedAt, key: `${DETECTION_ID}:u1` },
       { userId: 'u2', since: item().detectedAt, key: `${DETECTION_ID}:u2` },
     ]);
-    expect(res._getJSONData().spendingNow).toEqual([{ detectionId: DETECTION_ID, userId: 'u1', credits: 1623 }]);
+    expect(res._getJSONData().spendingNow).toEqual([
+      { detectionId: DETECTION_ID, userId: 'u1', credits: 1623, organizationCredits: 800 },
+    ]);
   });
 
-  it('lists the detections without spend since detection when that read fails', async () => {
+  it('marks spend since detection as unknown, not empty, when that read fails', async () => {
     h.list.mockResolvedValue({ data: [item()], truncated: false });
     h.chargedInWindows.mockRejectedValue(new Error('aggregate timed out'));
     const { req, res } = request('GET');
@@ -435,7 +437,7 @@ describe('GET /api/admin/shadow-detections', () => {
     await h.handlers.list.get(req, res);
 
     expect(res._getStatusCode()).toBe(200);
-    expect(res._getJSONData()).toMatchObject({ data: [{ id: DETECTION_ID }], spendingNow: [] });
+    expect(res._getJSONData()).toMatchObject({ data: [{ id: DETECTION_ID }], spendingNow: null });
   });
 
   it('still lists the detections without account activity when that read fails', async () => {

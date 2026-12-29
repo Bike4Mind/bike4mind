@@ -435,6 +435,9 @@ export type IUserSpendProfile = {
 
 export type IUserSpendWindow = { key: string; userId: string; since: Date };
 
+/** Credits charged for an account's own usage; `organizationCredits` is the part an organization paid. */
+export type IUserSpendInWindow = { credits: number; organizationCredits: number };
+
 export class UsageEventRepository extends BaseRepository<IUsageEventDocument> implements IUsageEventRepository {
   /** `loadFundingSnapshot` is omitted only by tests that do not exercise the funding stamp. */
   constructor(
@@ -691,13 +694,14 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
   }
 
   /**
-   * Credits debited from each personal account in [since, until), keyed by window key.
-   * Windows with no debit are absent.
+   * Credits charged in [since, until) for each account's own usage, whoever paid, keyed by window key.
+   * Usage by other members of a paying organization is not counted. Windows with no charge are absent.
+   * Served by {userId, createdAt}.
    */
   async creditsChargedInWindows(
     windows: readonly IUserSpendWindow[],
     until = new Date()
-  ): Promise<Record<string, number>> {
+  ): Promise<Record<string, IUserSpendInWindow>> {
     const startsByUser = new Map<string, Map<number, string[]>>();
     for (const { userId, since, key } of windows) {
       if (since >= until) continue;
@@ -725,7 +729,7 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
     const database = this.model.db.db;
     if (!database) throw new Error('Usage event database is not connected');
     const rows = await database
-      .aggregate<{ index: number; credits: number }>(
+      .aggregate<{ index: number } & IUserSpendInWindow>(
         [
           {
             $documents: {
@@ -739,10 +743,9 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
               pipeline: [
                 {
                   $match: {
-                    ownerType: CreditHolderType.User,
                     $expr: {
                       $and: [
-                        { $eq: ['$ownerId', '$$userId'] },
+                        { $eq: ['$userId', '$$userId'] },
                         { $gte: ['$createdAt', '$$since'] },
                         { $lt: ['$createdAt', '$$until'] },
                       ],
@@ -750,28 +753,48 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
                   },
                 },
                 {
+                  $project: {
+                    ownerType: 1,
+                    credits: { $subtract: ['$creditsCharged', { $ifNull: ['$writtenOffCredits', 0] }] },
+                  },
+                },
+                {
                   $group: {
                     _id: null,
-                    credits: { $sum: { $subtract: ['$creditsCharged', { $ifNull: ['$writtenOffCredits', 0] }] } },
+                    credits: { $sum: '$credits' },
+                    organizationCredits: {
+                      $sum: { $cond: [{ $eq: ['$ownerType', CreditHolderType.Organization] }, '$credits', 0] },
+                    },
                   },
                 },
               ],
               as: 'debit',
             },
           },
-          { $project: { index: 1, credits: { $ifNull: [{ $first: '$debit.credits' }, 0] } } },
+          {
+            $project: {
+              index: 1,
+              credits: { $ifNull: [{ $first: '$debit.credits' }, 0] },
+              organizationCredits: { $ifNull: [{ $first: '$debit.organizationCredits' }, 0] },
+            },
+          },
         ],
         { maxTimeMS: 2000 }
       )
       .toArray();
 
-    const debitByPeriod = new Map(rows.map(({ index, credits }) => [index, credits]));
-    const runningTotals = new Map<string, number>();
-    const result = new Map<string, number>();
+    const debitByPeriod = new Map(rows.map(row => [row.index, row]));
+    const runningTotals = new Map<string, IUserSpendInWindow>();
+    const result = new Map<string, IUserSpendInWindow>();
     periods.forEach(({ userId, keys }, index) => {
-      const credits = (runningTotals.get(userId) ?? 0) + (debitByPeriod.get(index) ?? 0);
-      runningTotals.set(userId, credits);
-      if (credits > 0) keys.forEach(key => result.set(key, credits));
+      const later = runningTotals.get(userId);
+      const debit = debitByPeriod.get(index);
+      const total = {
+        credits: (later?.credits ?? 0) + (debit?.credits ?? 0),
+        organizationCredits: (later?.organizationCredits ?? 0) + (debit?.organizationCredits ?? 0),
+      };
+      runningTotals.set(userId, total);
+      if (total.credits > 0) keys.forEach(key => result.set(key, total));
     });
     return Object.fromEntries(result);
   }

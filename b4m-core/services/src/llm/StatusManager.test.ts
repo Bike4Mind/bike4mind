@@ -95,6 +95,20 @@ describe('StatusManager minimal payload', () => {
   });
 });
 
+describe('StatusManager prompt', () => {
+  it('is not repeated inside promptMeta', async () => {
+    const { manager, sendToClient } = setup();
+    const promptMeta = { prompt: 'Hello', warnings: ['kept'] } as unknown as IChatHistoryItemDocument['promptMeta'];
+    const quest = makeQuest({ prompt: 'Hello', promptMeta });
+    await manager.sendStatusUpdate(quest, null, { skipPayloadOptimization: true });
+
+    const sent = sendToClient.mock.calls[0][2].quest;
+    expect(sent.prompt).toBe('Hello');
+    expect(sent.promptMeta).toEqual({ warnings: ['kept'] });
+    expect(quest.promptMeta).toEqual({ prompt: 'Hello', warnings: ['kept'] });
+  });
+});
+
 describe('StatusManager live tool steps', () => {
   const step = { id: 't1', name: 'web_search', parameters: { query: 'lakes' }, status: 'running' as const };
   const stored = [{ name: 'web_search', parameters: { query: 'lakes' }, returnValue: 'private result', success: true }];

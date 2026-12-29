@@ -41,8 +41,8 @@ export async function signOwnerThumbnailUrl(publicId: string, key: string): Prom
 /**
  * Link to a listed page's thumbnail for Explore. The CALLER must have matched the page with
  * exploreListedFilter (public, ungated, listed by its owner), or with teamListedFilter for a team the
- * viewer is a member of, since that is what lets the image leave the owner's own listing. Undefined when
- * the image shows an older version than the live one.
+ * viewer is a member of, since that is what lets the image leave the owner's own listing; or the requester
+ * must be the page's owner. Undefined when the image shows an older version than the live one.
  */
 export async function signExploreThumbnailUrl(page: {
   publicId: string;

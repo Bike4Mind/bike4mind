@@ -8,6 +8,7 @@ import {
   embeddingBackendForModel,
 } from '@bike4mind/utils/embeddingProviders';
 import type { NewAccountSpendCapAdapters } from '../creditService/newAccountSpendCap';
+import type { ChatCreditHolds } from './chatCreditHold';
 import type {
   CheapLaneExecutionOptions,
   ISpendFreezeRepository,
@@ -257,6 +258,8 @@ interface DatabaseAdapters {
   mcpServers: IMcpServerRepository;
   /** Read at the personal credit reservation; see creditService/newAccountSpendCap.ts. */
   newAccountSpendCap: NewAccountSpendCapAdapters;
+  /** Stores each turn's credit hold, so one whose reply or process was lost is still returned. */
+  chatCreditHolds: ChatCreditHolds;
   /** Required so every construction site wires the freeze check; the turn is refused before any reservation. */
   spendFreezes: Pick<ISpendFreezeRepository, 'findActiveForSubject'>;
   /**

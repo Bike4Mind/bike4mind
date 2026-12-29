@@ -101,6 +101,14 @@ import {
   type KeepActiveContext,
 } from './ConfirmedStillActive';
 import { AccountSpendLine } from './AccountSpendLine';
+import {
+  accountHeaderSpending,
+  accountSpending,
+  caseSpending,
+  rowSpending,
+  type SpendingNow,
+  type SpentSinceDetection,
+} from './SpendingNowChip';
 import { ACCOUNT_STATUS_DISPLAY, UserLink, countOf } from './detectionAccountDisplay';
 import {
   CASE_PREVIEW_COUNT,
@@ -229,19 +237,22 @@ export type DetectionContext = {
   caseAccounts: ReadonlyMap<string, DetectionCaseAccountRow>;
   activity: ReadonlyMap<string, DetectionAccountActivityRow>;
   nonApiUsage: ReadonlyMap<string, DetectionNonApiUsageRow>;
-  /** Credits charged since an unreviewed detection, keyed by spendingNowKey. */
-  spendingNow: ReadonlyMap<string, number>;
+  /** Credits charged since an unreviewed detection, keyed by spendingNowKey; null when they could not be read. */
+  spendingNow: ReadonlyMap<string, SpentSinceDetection> | null;
   campaignMembers: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
   listTruncated: boolean;
   keepActive: KeepActiveContext;
+  suspended: ReadonlySet<string>;
 };
 
 const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
 
 const spendingNowKey = (detectionId: string, userId: string) => `${detectionId}:${userId}`;
 
-const spentSinceDetection = (row: ShadowDetectionRow, userId: string, context: DetectionContext) =>
-  row.verdict ? undefined : context.spendingNow.get(spendingNowKey(row.id, userId));
+const spendingOnRow = (row: ShadowDetectionRow, userId: string, context: DetectionContext) => {
+  if (row.verdict || context.suspended.has(userId)) return undefined;
+  return rowSpending(context.spendingNow && context.spendingNow.get(spendingNowKey(row.id, userId)));
+};
 
 /** The one account a row names, or undefined when it names none or several. */
 const soleAccount = (row: ShadowDetectionRow): string | undefined => {
@@ -432,8 +443,8 @@ const AccountLine: React.FC<{
   context: AccountLineContext;
   linkTestId: string;
   testId: string;
-  spentSinceDetection?: number;
-}> = ({ userId, context, linkTestId, testId, spentSinceDetection }) => {
+  spending?: SpendingNow;
+}> = ({ userId, context, linkTestId, testId, spending }) => {
   const account = context.accounts.get(userId);
   return (
     <Stack gap={0.125} sx={{ minWidth: 0 }} data-testid={testId}>
@@ -457,7 +468,7 @@ const AccountLine: React.FC<{
           balance={account.currentCredits}
           spent30d={context.caseAccounts.get(userId)?.spent30d}
           activity={context.activity.get(userId)}
-          spentSinceDetection={spentSinceDetection}
+          spending={spending}
           testId={`${testId}-spend`}
         />
       )}
@@ -509,7 +520,7 @@ const Actor: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = 
           context={context}
           linkTestId={`shadow-detection-user-link-${row.id}-${userId}`}
           testId={`shadow-detection-account-${row.id}-${userId}`}
-          spentSinceDetection={spentSinceDetection(row, userId, context)}
+          spending={spendingOnRow(row, userId, context)}
         />
       ))}
       {hidden.length > 0 && (
@@ -866,7 +877,7 @@ const CampaignGroupEvidence: React.FC<{
               context={context}
               linkTestId={`shadow-detection-dialog-user-link-${member.userId}`}
               testId={`shadow-detection-dialog-account-${member.userId}`}
-              spentSinceDetection={spentSinceDetection(detection, member.userId, context)}
+              spending={spendingOnRow(detection, member.userId, context)}
             />
             <Box component="span" data-testid={`shadow-detection-campaign-membership-${member.userId}`}>
               <StatusChip
@@ -964,7 +975,7 @@ const DialogActors: React.FC<{ row: ShadowDetectionRow; now: number; context: De
               context={context}
               linkTestId={`shadow-detection-dialog-user-link-${userId}`}
               testId={`shadow-detection-dialog-account-${userId}`}
-              spentSinceDetection={spentSinceDetection(row, userId, context)}
+              spending={spendingOnRow(row, userId, context)}
             />
             {row.verdict === 'confirmed_abuse' && (
               <KeepActiveControl detectionId={row.id} userId={userId} context={context.keepActive} />
@@ -1686,6 +1697,10 @@ export const ShadowDetectionsTab: React.FC = () => {
   const accountPaid = detections.data?.accountPaid;
   const spendingNow = detections.data?.spendingNow;
   const campaignNests = useMemo(() => nestUnderCampaigns(listed ?? []), [listed]);
+  const suspended = useMemo(
+    () => new Set((accounts ?? []).flatMap(({ userId, status }) => (status === 'suspended' ? [userId] : []))),
+    [accounts]
+  );
   const context = useMemo<DetectionContext>(
     () => ({
       accounts: new Map((accounts ?? []).map(account => [account.userId, account])),
@@ -1696,12 +1711,13 @@ export const ShadowDetectionsTab: React.FC = () => {
       caseAccounts: new Map((caseAccounts ?? []).map(account => [account.userId, account])),
       activity: new Map((accountActivity ?? []).map(entry => [entry.userId, entry])),
       nonApiUsage: new Map((nonApiUsage ?? []).map(entry => [entry.userId, entry])),
-      spendingNow: new Map(
-        (spendingNow ?? []).map(entry => [spendingNowKey(entry.detectionId, entry.userId), entry.credits])
-      ),
+      spendingNow: spendingNow
+        ? new Map(spendingNow.map(entry => [spendingNowKey(entry.detectionId, entry.userId), entry]))
+        : null,
       campaignMembers: new Map(campaignNests.map(nest => [nest.campaign.id, nest.members])),
       listTruncated: !!detections.data?.truncated,
       keepActive,
+      suspended,
     }),
     [
       listed,
@@ -1716,6 +1732,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       campaignNests,
       detections.data?.truncated,
       keepActive,
+      suspended,
     ]
   );
   const accountGroups = useMemo(() => (grouping === 'account' ? groupByAccount(listed ?? []) : []), [grouping, listed]);
@@ -1757,6 +1774,10 @@ export const ShadowDetectionsTab: React.FC = () => {
     [context.accounts, context.caseAccounts, accountPaid]
   );
   const mayHideDetections = !!detections.data?.truncated || narrowsCases(detector, verdict);
+  const spendingByAccount = useMemo(
+    () => accountSpending(listed ?? [], spendingNow ?? null, suspended),
+    [listed, spendingNow, suspended]
+  );
   const accountTableGroups = (): DataTableGroup[] =>
     accountGroups.map(group => ({
       id: group.userId,
@@ -1768,6 +1789,7 @@ export const ShadowDetectionsTab: React.FC = () => {
             context={context}
             linkTestId={`shadow-detection-group-user-link-${group.userId}`}
             testId={`shadow-detection-group-account-${group.userId}`}
+            spending={accountHeaderSpending(group.userId, spendingByAccount, mayHideDetections)}
           />
           <Typography level="body-xs" sx={muted}>
             {visibleCount === group.rows.length
@@ -1785,6 +1807,7 @@ export const ShadowDetectionsTab: React.FC = () => {
         view: caseViewOf(openCases, entry),
         onViewChange: view => setOpenCases(current => withCaseView(current, entry, view)),
         facts: caseFacts,
+        spending: caseSpending(entry.accounts, spendingByAccount, suspended, mayHideDetections),
         now,
         mayHideDetections,
       })

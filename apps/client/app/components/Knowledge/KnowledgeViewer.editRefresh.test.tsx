@@ -282,7 +282,8 @@ describe('KnowledgeViewer after an AI edit that moves the file', () => {
       }
     });
 
-    it('copies the new text when the link is not ready for a moment', async () => {
+    it('retries copy through the new link when the viewer could not read the old one', async () => {
+      h.readText.mockRejectedValue(new Error('Initial download failed'));
       await openMarkdown();
       h.fetchFile.mockResolvedValue({ ...markdown, fileUrl: NEW_URL });
       h.readText.mockImplementation(async ({ fileUrl }: { fileUrl: string }) => {
@@ -311,13 +312,13 @@ describe('KnowledgeViewer after an AI edit that moves the file', () => {
       expect(toast.success).not.toHaveBeenCalled();
     });
 
-    it('reports a copy only once the text has been read', async () => {
+    it('reports a copy only once the clipboard write succeeds', async () => {
       await openMarkdown();
-      const text = Promise.withResolvers<string>();
-      h.readText.mockReturnValue(text.promise);
+      const write = Promise.withResolvers<boolean>();
+      vi.mocked(copyToClipboard).mockReturnValueOnce(write.promise);
       await click('knowledgeviewer-copy-btn');
       expect(screen.queryByTestId('CheckIcon')).toBeNull();
-      await act(async () => text.resolve('text'));
+      await act(async () => write.resolve(true));
       expect(screen.getByTestId('CheckIcon')).toBeTruthy();
     });
 

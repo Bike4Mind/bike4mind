@@ -982,7 +982,7 @@ export interface paths {
     put?: never;
     /**
      * Install an artifact as an app
-     * @description Installs one version of an HTML or React artifact as an app for the caller and builds its bundle. The install pins `artifact_version`; later versions never replace it without a new consent. `grants` lists the capabilities the user approved, and each must be one the bundle's manifest requests, and every request left out is recorded as declined. An install belongs to the caller's organization when the artifact does, and is personal otherwise. Building the bundle happens inside this call: a version that cannot be built is a `422`, and a build that fails for a server-side reason is a `500`. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     * @description Installs one version of an HTML or React artifact as an app for the caller and builds its bundle. The install pins `artifact_version`; later versions never replace it without a new consent. `name` and `icon` (a single emoji) override the artifact title and the default initial. `grants` lists the capabilities the user approved, and each must be one the bundle's manifest requests, and every request left out is recorded as declined. An install belongs to the caller's organization when the artifact does, and is personal otherwise. Building the bundle happens inside this call: a version that cannot be built is a `422`, and a build that fails for a server-side reason is a `500`. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
      */
     post: operations['installApp'];
     delete?: never;
@@ -1023,6 +1023,26 @@ export interface paths {
      * @description Returns the immutable bundle the install pins: its descriptor (manifest, per-file hashes) and short-lived download URLs for its files. The URLs serve bytes as attachments, not pages; verify each file against its hash and serve it with its descriptor content type. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
      */
     get: operations['getInstalledAppBundle'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/installed-apps/availability': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Check whether an artifact can be installed
+     * @description Answers whether the installed apps setting lets the caller install this artifact, for the scope the install would belong to (the artifact's organization for a member, otherwise the platform). An artifact the caller cannot read answers `false`. It does not check the artifact type or existing installs, so an install can still be refused. Authenticate with a JWT access token only: installing and running apps is a signed-in desktop feature, and API keys cannot call it.
+     */
+    get: operations['getInstalledAppAvailability'];
     put?: never;
     post?: never;
     delete?: never;
@@ -9213,6 +9233,7 @@ export interface components {
       bundle_hash: string;
       name: string;
       description?: string;
+      icon?: string;
       grants: {
         capability:
           | {
@@ -9428,6 +9449,8 @@ export interface components {
             }[];
           }
       )[];
+      name?: string;
+      icon?: string;
     };
     listInstalledAppsResponse200: {
       data: {
@@ -9439,6 +9462,7 @@ export interface components {
         bundle_hash: string;
         name: string;
         description?: string;
+        icon?: string;
         grants: {
           capability:
             | {
@@ -9610,6 +9634,7 @@ export interface components {
       bundle_hash: string;
       name: string;
       description?: string;
+      icon?: string;
       grants: {
         capability:
           | {
@@ -9836,6 +9861,9 @@ export interface components {
       }[];
       /** Format: date-time */
       expires_at: string;
+    };
+    getInstalledAppAvailabilityResponse200: {
+      available: boolean;
     };
     registerRemoteHostResponse403: {
       error: string;
@@ -31425,6 +31453,98 @@ export interface operations {
         };
       };
       /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The request declared a client build (`X-Client-Name` + `X-Client-Version`) older than the minimum this API still serves for that client. Upgrade to `minimum_version` or later. Never sent to a request that omits either header. */
+      426: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UpgradeRequiredResponse'];
+        };
+      };
+      /** @description Per-user rate limit exceeded. */
+      429: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+    };
+  };
+  getInstalledAppAvailability: {
+    parameters: {
+      query: {
+        artifact_id: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Whether Install should be offered. */
+      200: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['getInstalledAppAvailabilityResponse200'];
+        };
+      };
+      /** @description Missing or invalid JWT. */
+      401: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The account is suspended (`errorCode: account_suspended`). */
+      403: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ScopeForbiddenResponse'];
+        };
+      };
+      /** @description The path does not serve this HTTP method. */
+      405: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description The methods this path serves. GET implies HEAD. */
+          Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description `artifact_id` is missing or invalid. */
       422: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

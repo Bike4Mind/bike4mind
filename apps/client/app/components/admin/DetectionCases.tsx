@@ -8,6 +8,7 @@ import type { DetectionCaseAccountRow, ShadowDetectionRow } from '@client/app/ho
 import { StatusChip, relativeTime, type DataTableGroup } from './shared';
 import { adminFocus } from './shared/adminStyles';
 import { ACCOUNT_STATUS_DISPLAY, UserLink, countOf } from './detectionAccountDisplay';
+import { SpendingNowChip, type SpendingNow } from './SpendingNowChip';
 
 export type DetectionCaseRow = DetectionCase<ShadowDetectionRow>;
 
@@ -233,9 +234,10 @@ const CaseHeader: React.FC<{
   view: CaseView | undefined;
   onViewChange: (view: CaseView | undefined) => void;
   facts: CaseAccountFacts;
+  spending: SpendingNow | undefined;
   now: number;
   mayHideDetections: boolean;
-}> = ({ entry, view, onViewChange, facts, now, mayHideDetections }) => {
+}> = ({ entry, view, onViewChange, facts, spending, now, mayHideDetections }) => {
   const toReview = entry.detections.filter(row => !row.verdict).length;
   const testId = `detection-case-${entry.id}`;
   const panelId = `${testId}-panel`;
@@ -264,6 +266,7 @@ const CaseHeader: React.FC<{
               label={toReview > 0 ? `${toReview.toLocaleString()} to review` : 'All reviewed'}
               data-testid={`${testId}-status`}
             />
+            {spending && <SpendingNowChip spending={spending} testId={`${testId}-spending-now`} />}
           </Stack>
           <Typography level="body-xs" sx={{ ...muted, mt: 0.5, whiteSpace: 'normal' }} data-testid={`${testId}-meta`}>
             {caseMetaText(entry, facts, now, mayHideDetections)}
@@ -347,6 +350,7 @@ export const detectionCaseGroup = ({
   view: CaseView | undefined;
   onViewChange: (view: CaseView | undefined) => void;
   facts: CaseAccountFacts;
+  spending: SpendingNow | undefined;
   now: number;
   mayHideDetections: boolean;
 }): DataTableGroup => {

@@ -7,6 +7,7 @@ import {
   directorPricing,
   directorSceneCredits,
   readDirectPricing,
+  withSceneRatios,
 } from './directPricing';
 
 const opus: ChatModelOption = {
@@ -57,6 +58,25 @@ describe('directorSceneCredits', () => {
   });
 });
 
+describe('withSceneRatios', () => {
+  const base = { imageCredits: null, videoModelIds: null, musicModelIds: null };
+  const pricing = { ...base, director: directorPricing(opus.id, opus) };
+  const scene = (count: number) => withSceneRatios(pricing, count).director!.sceneCredits!;
+
+  it('adds the same for each ratio after the first, well under a second scene', () => {
+    expect(scene(1)).toBe(directorSceneCredits(opus));
+    expect(scene(3) - scene(1)).toBeCloseTo(2 * (scene(2) - scene(1)));
+    expect(scene(2)).toBeGreaterThan(scene(1));
+    expect(scene(2)).toBeLessThan(1.5 * scene(1));
+  });
+
+  it('leaves an unpriced or absent director as it is', () => {
+    expect(withSceneRatios(base, 3)).toEqual(base);
+    const unpriced = { ...base, director: directorPricing(opus.id, undefined) };
+    expect(withSceneRatios(unpriced, 3)).toEqual(unpriced);
+  });
+});
+
 describe('directorPricing', () => {
   it('prices a local director at 0', () => {
     expect(directorPricing('local:qwen3:8b', undefined)).toEqual({
@@ -64,6 +84,7 @@ describe('directorPricing', () => {
       local: true,
       holdCredits: 0,
       sceneCredits: 0,
+      sceneRatioCredits: 0,
     });
   });
 

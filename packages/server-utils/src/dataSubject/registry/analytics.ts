@@ -10,6 +10,10 @@ export const analyticsHolders = {
     kind: 'pseudonymous',
     note: "Cross-product click record keyed by a random hop id, visit ids and the source product's visitor hash; no user id. A signup bound to it records the hop on the User document.",
   },
+  ExploreDailyTotal: {
+    kind: 'noUserData',
+    note: 'Daily counts of signed-out Explore visits, page opens and Sign up clicks; aggregate only.',
+  },
   // One row per user-facing operation attempt and its outcome, for adoption measurement.
   FeatureOperation: {
     kind: 'holder',

@@ -58,6 +58,7 @@ async function harness(options: {
     fetchSettings: vi.fn<InstalledAppsServer['fetchSettings']>(async () => [
       { settingName: 'EnableInstalledApps', settingValue: 'true' },
     ]),
+    fetchAvailability: vi.fn<InstalledAppsServer['fetchAvailability']>(async () => ({ available: true })),
     revokeInstalledApp: vi.fn<InstalledAppsServer['revokeInstalledApp']>(async id => {
       records = records.map(record =>
         (record as { app_id: string }).app_id === id ? { ...(record as object), status: REVOKED_STATUS } : record
@@ -602,6 +603,21 @@ describe('InstalledAppRuntime.install', () => {
     return harness({ records: [], bundles: { 'app-one': bundle } });
   };
 
+  it('refuses an unusable name or icon without calling the server', async () => {
+    const h = await empty();
+    for (const choice of [{ name: ' ' }, { icon: 'A' }]) {
+      expect(await h.runtime.install({ ...request, ...choice })).toMatchObject({ reason: 'not_installable' });
+    }
+    expect(h.server.installApp).not.toHaveBeenCalled();
+  });
+
+  it('sends a chosen name and icon and lists them', async () => {
+    const h = await empty();
+    await h.runtime.install({ ...request, name: 'Tips', icon: '\u{1F680}' });
+    expect(h.server.installApp).toHaveBeenCalledWith(expect.objectContaining({ name: 'Tips', icon: '\u{1F680}' }));
+    expect(h.runtime.snapshot().apps).toEqual([expect.objectContaining({ icon: '\u{1F680}' })]);
+  });
+
   it('installs with no grants and lists the new app with what it was granted', async () => {
     const h = await empty();
     expect(await h.runtime.install(request)).toEqual({ status: 'installed', appId: 'app-one' });
@@ -710,6 +726,39 @@ describe('InstalledAppRuntime.available', () => {
     warn.mockRestore();
     h.state.scope = null;
     expect(await h.runtime.available()).toBe(false);
+  });
+});
+
+describe('InstalledAppRuntime.available for one artifact', () => {
+  const httpError = (status: number) => new InstalledAppsServerError({ kind: 'http', status, message: 'refused' });
+
+  it("takes the server's answer over the platform setting", async () => {
+    const h = await oneApp();
+    h.server.fetchSettings.mockResolvedValue([]);
+    expect(await h.runtime.available('art-1')).toBe(true);
+    expect(h.server.fetchAvailability).toHaveBeenCalledWith('art-1');
+    h.server.fetchAvailability.mockResolvedValueOnce({ available: false });
+    expect(await h.runtime.available('art-1')).toBe(false);
+  });
+
+  it.each([404, 405])('follows the platform setting on a server without the route (%i)', async status => {
+    const h = await oneApp();
+    h.server.fetchAvailability.mockRejectedValue(httpError(status));
+    expect(await h.runtime.available('art-1')).toBe(true);
+    h.server.fetchSettings.mockResolvedValueOnce([]);
+    expect(await h.runtime.available('art-1')).toBe(false);
+  });
+
+  it('reads any other failure or an unrecognized answer as off', async () => {
+    const h = await oneApp();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    h.server.fetchAvailability.mockRejectedValueOnce(httpError(500));
+    expect(await h.runtime.available('art-1')).toBe(false);
+    h.server.fetchAvailability.mockResolvedValueOnce({});
+    expect(await h.runtime.available('art-1')).toBe(false);
+    warn.mockRestore();
+    h.state.scope = null;
+    expect(await h.runtime.available('art-1')).toBe(false);
   });
 });
 

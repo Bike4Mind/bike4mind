@@ -46,7 +46,7 @@ import { useElementWidth } from '../sessionPanelState';
 import { AccessStatus, accessHelp, StatusDot } from './artifactLive';
 import { relativeAge, shortLiveUrl, viewsLabel } from './artifactFormat';
 import { InstallAppDialog } from './InstallAppDialog';
-import { isInstallableType, openApp, type InstalledApps } from './installedApps';
+import { isInstallableType, useInstallAvailability, openApp, type InstalledApps } from './installedApps';
 import { toTarget, type ArtifactActions, type ArtifactTarget } from './useArtifactActions';
 import type { ArtifactsApi, CardBody } from './useArtifactsFeed';
 import { useMenuDismiss } from './useMenuDismiss';
@@ -57,9 +57,7 @@ type VersionList =
   { state: 'loading' } | { state: 'ready'; versions: ChatArtifactVersionSummary[] } | { state: 'error' };
 
 type VersionBody =
-  | { state: 'loading' }
-  | { state: 'ready'; content: string; version: number }
-  | { state: 'error'; error: string };
+  { state: 'loading' } | { state: 'ready'; content: string; version: number } | { state: 'error'; error: string };
 
 function useVersionList(api: Pick<ArtifactsApi, 'listArtifactVersions'>, id: string): VersionList {
   const [list, setList] = useState<VersionList>({ state: 'loading' });
@@ -528,6 +526,11 @@ export function ArtifactDetailPane({
   const moreButton = useRef<HTMLButtonElement>(null);
   const moreMenuList = useRef<HTMLDivElement>(null);
   useMenuDismiss(menuOpen, () => setMenuOpen(false), moreButton, moreMenuList);
+  const installedApp = installed.apps.find(app => app.artifactId === summary.id);
+  const installOffered = useInstallAvailability(
+    installed,
+    !installedApp && isInstallableType(summary.type) ? summary.id : null
+  );
   const versions = useVersionList(api, summary.id);
   const versionBody = useVersionBody(api, summary.id, selectedVersion);
 
@@ -588,7 +591,6 @@ export function ArtifactDetailPane({
     setPublishOpen(open => !open);
   };
 
-  const installedApp = installed.apps.find(app => app.artifactId === summary.id);
   const shownVersion = shown?.version;
   const openInstalled = async (appId: string) => {
     const failure = installed.api ? await openApp(installed.api, appId) : null;
@@ -606,7 +608,7 @@ export function ArtifactDetailPane({
         Open app
       </MenuItem>
     );
-  } else if (installed.available && isInstallableType(summary.type)) {
+  } else if (installOffered) {
     appItem = (
       <MenuItem
         disabled={shownVersion === undefined || settling}

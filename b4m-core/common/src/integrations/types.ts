@@ -64,11 +64,12 @@ export type IntegrationAudience = 'admin' | 'tavern';
 /**
  * A hosted MCP server a catalog entry connects to as a preset. `url` is the one server address a
  * connection created from the preset may use: the policy's `presets_only` mode admits exactly its
- * host. `auth` is how the user signs in; only an API key is wired today.
+ * host. `auth` is how the user signs in. An `oauth` preset works only on a deployment with a client
+ * saved for it (the `customMcpPresetClients` setting); elsewhere `withPresetAvailability` shows it as planned.
  */
 export interface IntegrationRemoteMcp {
   url: string;
-  auth: 'api_key';
+  auth: 'api_key' | 'oauth';
 }
 
 export interface IntegrationDefinition {

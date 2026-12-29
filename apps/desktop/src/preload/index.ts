@@ -261,6 +261,14 @@ const api: DesktopApi = {
     render: request => ipcRenderer.invoke(IPC_CHANNELS.productionsRender, request),
     media: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsMedia, ref),
     reveal: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsReveal, ref),
+    cancelLocalExport: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsCancelLocalExport, ref),
+    revealLocalExport: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsRevealLocalExport, ref),
+    saveLocalExport: ref => ipcRenderer.invoke(IPC_CHANNELS.productionsSaveLocalExport, ref),
+    onLocalExportChanged: listener => {
+      const handler = (_event: unknown, event: Parameters<typeof listener>[0]) => listener(event);
+      ipcRenderer.on(IPC_CHANNELS.productionsLocalExportChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.productionsLocalExportChanged, handler);
+    },
     updateBrief: request => ipcRenderer.invoke(IPC_CHANNELS.productionsUpdateBrief, request),
     updateBrandKit: request => ipcRenderer.invoke(IPC_CHANNELS.productionsUpdateBrandKit, request),
     libraryImages: request => ipcRenderer.invoke(IPC_CHANNELS.productionsLibraryImages, request),
@@ -395,7 +403,7 @@ const api: DesktopApi = {
   installedApps: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsList),
     refresh: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsRefresh),
-    available: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsAvailable),
+    available: (artifactId?: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsAvailable, artifactId),
     install: (request: InstalledAppInstallRequest) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsInstall, request),
     open: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsOpen, appId),
     uninstall: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsUninstall, appId),

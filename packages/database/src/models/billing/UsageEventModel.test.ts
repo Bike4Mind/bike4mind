@@ -434,7 +434,7 @@ describe('UsageEventRepository', () => {
     const backdate = (requestId: string, createdAt: Date) =>
       UsageEvent.collection.updateOne({ requestId }, { $set: { createdAt } });
 
-    it('sums personal debits across overlapping windows using the billing owner and both time bounds', async () => {
+    it('sums the own usage of an account across overlapping windows, whoever paid, within both time bounds', async () => {
       const first = new Date('2026-10-01T00:00:00Z');
       const second = new Date('2026-10-04T00:00:00Z');
       const until = new Date('2026-10-07T00:00:00Z');
@@ -444,16 +444,18 @@ describe('UsageEventRepository', () => {
       await record({ ...personal, requestId: 'before', creditsCharged: 99 });
       await record({ ...personal, requestId: 'after', creditsCharged: 99 });
       await record({ ...personal, requestId: 'at-end', creditsCharged: 99 });
-      await record({ ...personal, requestId: 'org', ownerType: CreditHolderType.Organization, creditsCharged: 99 });
-      await record({ ...personal, requestId: 'other-owner', ownerId: 'other', creditsCharged: 99 });
-      await record({ ...personal, requestId: 'other-actor', userId: 'other', creditsCharged: 2 });
+      const organization = { ownerId: 'org-1', ownerType: CreditHolderType.Organization };
+      await record({ userId: 'u1', ...organization, requestId: 'org', creditsCharged: 12 });
+      await record({ userId: 'member', ...organization, requestId: 'org-member', creditsCharged: 99 });
+      await record({ ...personal, requestId: 'other-owner', ownerId: 'other', creditsCharged: 3 });
+      await record({ ...personal, requestId: 'other-actor', userId: 'other', creditsCharged: 99 });
       await record({ requestId: 'write-off', userId: 'u2', ownerId: 'u2', creditsCharged: 7, writtenOffCredits: 7 });
       await backdate('early', first);
       await backdate('boundary', second);
       await backdate('before', new Date('2026-09-30T00:00:00Z'));
       await backdate('after', new Date('2026-10-08T00:00:00Z'));
       await backdate('at-end', until);
-      for (const requestId of ['org', 'other-owner', 'other-actor', 'write-off']) {
+      for (const requestId of ['org', 'org-member', 'other-owner', 'other-actor', 'write-off']) {
         await backdate(requestId, new Date('2026-10-05T00:00:00Z'));
       }
 
@@ -469,7 +471,12 @@ describe('UsageEventRepository', () => {
         until
       );
 
-      expect(charged).toEqual({ early: 47, late: 42, 'same-start': 42 });
+      // 'org' and 'other-owner' are u1's own usage; 'org-member' and 'other-actor' are someone else's.
+      expect(charged).toEqual({
+        early: { credits: 60, organizationCredits: 12 },
+        late: { credits: 55, organizationCredits: 12 },
+        'same-start': { credits: 55, organizationCredits: 12 },
+      });
     });
 
     it('reads nothing for no windows', async () => {

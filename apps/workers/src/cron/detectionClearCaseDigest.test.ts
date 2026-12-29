@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
   loadUnreviewedCaseBriefs: vi.fn(),
   listUnreviewedSince: vi.fn<() => Promise<UnreviewedCaseBriefs['cases'][number]['item'][]>>(async () => []),
   creditsChargedInWindows: vi.fn(async () => ({})),
+  findSuspended: vi.fn(async () => new Set<string>()),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -14,6 +15,7 @@ vi.mock('@bike4mind/database', () => ({
   shadowDetectionRepository: {
     findConfirmedStillActive: async () => ({ userIds: [], cases: [], kept: [] }),
     listUnreviewedSince: m.listUnreviewedSince,
+    findSuspended: m.findSuspended,
   },
   usageEventRepository: { creditsChargedInWindows: m.creditsChargedInWindows },
 }));
@@ -242,7 +244,7 @@ describe('live spending read', () => {
       ...listed,
       { ...item, id: 'omitted', userIds: ['omitted-user'], detectedAt: older },
     ]);
-    m.creditsChargedInWindows.mockResolvedValueOnce({ 'included-user': 0.3 });
+    m.creditsChargedInWindows.mockResolvedValueOnce({ 'included-user': { credits: 0.3, organizationCredits: 0.3 } });
 
     const spending = await liveDeps(NOW).loadSpendingNow(since, NOW);
 
@@ -254,6 +256,21 @@ describe('live spending read', () => {
       NOW
     );
     expect(spending).toEqual({ accounts: 1, credits: 0.3, truncated: true });
+  });
+
+  it('leaves suspended accounts out of the total', async () => {
+    const [{ item }] = briefs('needs_review').cases;
+    m.listUnreviewedSince.mockResolvedValueOnce([{ ...item, userIds: ['active-user', 'suspended-user'] }]);
+    m.creditsChargedInWindows.mockResolvedValueOnce({
+      'active-user': { credits: 5, organizationCredits: 0 },
+      'suspended-user': { credits: 100, organizationCredits: 0 },
+    });
+    m.findSuspended.mockResolvedValueOnce(new Set(['suspended-user']));
+
+    const spending = await liveDeps(NOW).loadSpendingNow(new Date('2026-12-01T15:00:00Z'), NOW);
+
+    expect(m.findSuspended).toHaveBeenLastCalledWith(['active-user', 'suspended-user']);
+    expect(spending).toEqual({ accounts: 1, credits: 5, truncated: false });
   });
 });
 

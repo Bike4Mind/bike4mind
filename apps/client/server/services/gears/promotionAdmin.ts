@@ -432,7 +432,10 @@ export async function removeGearPromotion(id: string): Promise<IGearPromotionDoc
 
 function assertWithinSafetyCeiling(maxCredits: number, maxPool: number | null) {
   if (maxPool !== null && maxCredits > maxPool) {
-    throw fieldError('maxSpend', `This bonus could spend ${maxCredits}; the platform limit is ${maxPool}.`);
+    throw fieldError(
+      'maxSpend',
+      `This bonus could spend ${maxCredits.toLocaleString('en-US')}; the platform limit is ${maxPool.toLocaleString('en-US')}.`
+    );
   }
 }
 

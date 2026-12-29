@@ -340,6 +340,15 @@ export const IPC_CHANNELS = {
   productionsRender: 'productions:render',
   productionsMedia: 'productions:media',
   productionsReveal: 'productions:reveal',
+  productionsCancelLocalExport: 'productions:cancel-local-export',
+  productionsRevealLocalExport: 'productions:reveal-local-export',
+  productionsSaveLocalExport: 'productions:save-local-export',
+  productionsLocalExportChanged: 'productions:local-export-changed',
+  productionExportJob: 'productionexport:job',
+  productionExportRead: 'productionexport:read',
+  productionExportWrite: 'productionexport:write',
+  productionExportProgress: 'productionexport:progress',
+  productionExportFinish: 'productionexport:finish',
   productionsDirectState: 'productions:direct-state',
   productionsDirectStart: 'productions:direct-start',
   productionsUpdateBrief: 'productions:update-brief',
@@ -1142,8 +1151,8 @@ export interface DesktopApi {
     list(): Promise<InstalledAppsSnapshot>;
     /** Re-read the install records from the server, then the list. */
     refresh(): Promise<InstalledAppsSnapshot>;
-    /** Whether the server offers installs to this account. */
-    available(): Promise<boolean>;
+    /** Whether to offer installs: of one artifact, or without one by the platform setting. */
+    available(artifactId?: string): Promise<boolean>;
     install(request: InstalledAppInstallRequest): Promise<InstalledAppInstallResult>;
     open(appId: string): Promise<InstalledAppOpenResult>;
     uninstall(appId: string): Promise<InstalledAppUninstallResult>;

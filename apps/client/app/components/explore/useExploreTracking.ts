@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { ExploreItem, ExploreOpenSource, ExploreView } from '@bike4mind/common';
 import { ExploreEvents } from '@bike4mind/common';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
+import { countExplorePublicEvent, countExplorePublicVisit } from '@client/app/utils/explorePublicBeacon';
 import { useExploreVisitor } from './exploreVisitor';
 
 /** Coming back to a tab hidden for this long is a new visit. */
@@ -9,7 +10,7 @@ export const NEW_VISIT_AFTER_MS = 30 * 60 * 1000;
 
 export type TrackPageOpened = (item: ExploreItem, source: ExploreOpenSource) => void;
 
-/** Logs Explore events. A signed-out visitor sends nothing: the events route needs a session. */
+/** Logs Explore events of signed-in people. Signed-out visitors only add to daily totals, sent apart from these. */
 function useExploreLog() {
   const { mutate } = useLogEvent();
   const isSignedOut = useExploreVisitor() !== null;
@@ -39,9 +40,13 @@ export function useExploreSearchTracking(query: string | undefined, resultCount:
   }, [query, resultCount, logEvent]);
 }
 
-/** Records visits, Quick look and page opens. The viewer's own pages are left out. */
+/**
+ * Records visits, Quick look and page opens. The viewer's own pages are left out. For a signed-out visitor
+ * it counts one visit per page load and page opens, nothing else.
+ */
 export function useExploreTracking(tab: ExploreView) {
   const logEvent = useExploreLog();
+  const isSignedOut = useExploreVisitor() !== null;
 
   const tabRef = useRef(tab);
   useEffect(() => {
@@ -50,6 +55,10 @@ export function useExploreTracking(tab: ExploreView) {
 
   const visitLogged = useRef(false);
   useEffect(() => {
+    if (isSignedOut) {
+      countExplorePublicVisit();
+      return;
+    }
     const logVisit = () => logEvent({ type: ExploreEvents.EXPLORE_VIEWED, metadata: { tab: tabRef.current } });
     if (!visitLogged.current) {
       visitLogged.current = true;
@@ -66,7 +75,7 @@ export function useExploreTracking(tab: ExploreView) {
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, [logEvent]);
+  }, [logEvent, isSignedOut]);
 
   const trackQuickLook = useCallback(
     (item: ExploreItem) => {
@@ -79,9 +88,13 @@ export function useExploreTracking(tab: ExploreView) {
   const trackPageOpened = useCallback<TrackPageOpened>(
     (item, source) => {
       if (item.isOwn) return;
+      if (isSignedOut) {
+        countExplorePublicEvent('page_open');
+        return;
+      }
       logEvent({ type: ExploreEvents.EXPLORE_PAGE_OPENED, metadata: { publicId: item.publicId, tab, source } });
     },
-    [logEvent, tab]
+    [logEvent, isSignedOut, tab]
   );
 
   return { trackQuickLook, trackPageOpened };

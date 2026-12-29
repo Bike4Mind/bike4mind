@@ -8,6 +8,7 @@ import type { ChatArtifactSummary } from '@shared/chat';
 import type { InstalledAppsSnapshot, InstalledAppSummary } from '@shared/installedApps';
 import { ArtifactsMain, DEFAULT_ARTIFACTS_FILTER } from './ArtifactsPlace';
 import type { InstalledAppsApi } from './installedApps';
+import { InstalledAppsList } from './InstalledAppsList';
 import type { ArtifactsApi } from './useArtifactsFeed';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -67,6 +68,7 @@ const summary = (type: string): ChatArtifactSummary => ({
 const app = (extra: Partial<InstalledAppSummary> = {}): InstalledAppSummary => ({
   appId: 'app-one',
   name: 'Tip calculator',
+  icon: null,
   state: 'active',
   supported: true,
   runnable: true,
@@ -94,9 +96,10 @@ async function mount(
   appsApi: InstalledAppsApi,
   type = 'html',
   versions: number[] = [],
-  contentVersion: number | null = 2
+  contentVersion: number | null = 2,
+  title?: string
 ) {
-  const item = summary(type);
+  const item = { ...summary(type), ...(title === undefined ? {} : { title }) };
   const artifacts = {
     listArtifacts: vi.fn(async () => ({ artifacts: [item], total: 1, hasMore: false })),
     artifactCounts: vi.fn(async () => ({ all: 1, desktop: 0, web: 1 })),
@@ -161,6 +164,62 @@ describe('Install as app', () => {
     expect(byTestId('install-app-dialog')).toBeNull();
   });
 
+  const typeName = async (value: string) => {
+    const input = byTestId('install-app-name-input') as HTMLInputElement;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setValue.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+
+  it('cuts a long title to the name limit and leaves it unsent when unchanged', async () => {
+    const apps = fakeApps();
+    await mount(apps, 'html', [], 2, 'a'.repeat(120));
+    await openMenu();
+    await click('artifacts-place-install-app-btn');
+
+    expect((byTestId('install-app-name-input') as HTMLInputElement).value).toBe('a'.repeat(80));
+    await click('install-app-confirm-btn');
+    expect(apps.install).toHaveBeenCalledWith({ artifactId: 'art-1', artifactVersion: 2 });
+  });
+
+  it('cuts a pasted name to the limit without splitting an emoji', async () => {
+    await mount(fakeApps());
+    await openMenu();
+    await click('artifacts-place-install-app-btn');
+
+    await typeName(`${'a'.repeat(79)}\u{1F680}b`);
+    expect((byTestId('install-app-name-input') as HTMLInputElement).value).toBe('a'.repeat(79));
+  });
+
+  it('does not install a name changed to blank', async () => {
+    await mount(fakeApps());
+    await openMenu();
+    await click('artifacts-place-install-app-btn');
+    await typeName('   ');
+    expect((byTestId('install-app-confirm-btn') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('sends a changed name and chosen icon', async () => {
+    const apps = fakeApps();
+    await mount(apps);
+    await openMenu();
+    await click('artifacts-place-install-app-btn');
+
+    await typeName('Tips');
+    await click('install-app-icon-1-btn');
+    expect(byTestId('install-app-name')?.textContent).toBe('Tips');
+
+    await click('install-app-confirm-btn');
+    expect(apps.install).toHaveBeenCalledWith({
+      artifactId: 'art-1',
+      artifactVersion: 2,
+      name: 'Tips',
+      icon: '\u{1F680}',
+    });
+  });
+
   it('keeps the dialog open with the server sentence when refused', async () => {
     const apps = fakeApps();
     apps.install.mockResolvedValueOnce({
@@ -184,6 +243,18 @@ describe('Install as app', () => {
     await mount(fakeApps([], available), type);
     await openMenu();
     expect(byTestId('artifacts-place-install-app-btn')).toBeNull();
+  });
+
+  it.each([
+    ['offered when only the server allows this artifact', false, true],
+    ['not offered when the server refuses this artifact', true, false],
+  ])('is %s, whatever the platform setting says', async (_label, platform, artifact) => {
+    const apps = fakeApps();
+    apps.available.mockImplementation((async (id?: string) => (id === undefined ? platform : artifact)) as never);
+    await mount(apps);
+    await openMenu();
+    expect(apps.available).toHaveBeenCalledWith('art-1');
+    expect(byTestId('artifacts-place-install-app-btn') !== null).toBe(artifact);
   });
 
   it('offers Open app instead for an installed artifact', async () => {
@@ -316,5 +387,21 @@ describe('Installed list', () => {
     await click('uninstall-app-confirm-btn');
     expect(apps.uninstall).toHaveBeenCalledWith('app-one');
     expect(byTestId('uninstall-app-dialog')).toBeNull();
+  });
+});
+
+describe('the installed app icon', () => {
+  it('shows the chosen emoji in the list', () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() =>
+      root?.render(
+        <CssVarsProvider>
+          <InstalledAppsList apps={[app({ icon: '\u{1F680}' })]} api={fakeApps()} />
+        </CssVarsProvider>
+      )
+    );
+    expect(byTestId('installed-app-app-one')?.textContent).toContain('\u{1F680}');
   });
 });

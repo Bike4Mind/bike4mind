@@ -1,4 +1,3 @@
-import { EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS, EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS } from './emptyTurnWaiver';
 import { logLlmUsageSettled } from './llmUsageSettledLog';
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 
@@ -30,6 +29,7 @@ import {
 } from './ChatCompletionProcess';
 import { outOfCreditsNotice } from './chatCreditCap';
 import { resolveChatPayer, type ChatPayer } from './chatPayer';
+import { fakeChatCreditHolds } from './__tests__/fakeChatCreditHolds';
 import {
   buildAndSortMessages,
   calculateTotalTokenLength,
@@ -62,6 +62,8 @@ import {
   MAX_FULL_TOOL_RESULT_CHARS,
   ResponsesStreamTruncatedError,
   createAnthropicStreamTimeoutError,
+  createAnthropicRequestTimeoutError,
+  SafetyRefusalError,
   OutputBudgetExhaustedError,
   StreamEndedWithoutFinishError,
   HiddenReasoningOnlyEmptyError,
@@ -387,6 +389,7 @@ describe('ChatCompletionProcess', () => {
         adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
         personalSpendSince: async () => [],
       },
+      chatCreditHolds: fakeChatCreditHolds(),
       fabfiles: {},
       fabfilechunks: {},
       adminSettings: {},
@@ -3742,18 +3745,75 @@ describe('ChatCompletionProcess', () => {
         expect(incrementCredits).toHaveBeenNthCalledWith(1, 'user1', -50);
         expect(incrementCredits).toHaveBeenNthCalledWith(2, 'user1', 50);
       });
+
+      it.each(['user', 'organization'] as const)(
+        'returns a %s hold that was applied but whose reply never arrived',
+        async payerKind => {
+          enableAdminFlags('enforceCredits');
+          mockedUsdToCredits.mockReturnValue(50);
+          let balance = 550;
+          mockDb.chatCreditHolds.loseNextReply();
+          const incrementCredits = vi.fn(async (_id: string, delta: number) => {
+            balance += delta;
+            return { id: 'payer', currentCredits: balance };
+          });
+          mockDb.users = {
+            update: vi.fn(),
+            findById: vi.fn().mockResolvedValue({ id: 'user1', currentCredits: 550 }),
+            incrementCredits,
+          };
+          mockDb.creditTransactions = { createTransaction: vi.fn().mockResolvedValue(undefined) };
+          const { body, complete } = arrangeTurn({ pricing: { 200_000: { input: 1e-6, output: 2e-6 } } });
+          if (payerKind === 'organization') {
+            mockDb.organizations.incrementCredits = incrementCredits;
+            mockDb.organizations.findById = vi
+              .fn()
+              .mockResolvedValue({ id: 'org1', name: 'Org', currentCredits: 550, userDetails: [] });
+            (body as { organizationId?: string }).organizationId = 'org1';
+          }
+
+          await service.process({ body, logger: mockLogger }).catch(() => {});
+
+          expect(incrementCredits.mock.calls[0]).toEqual([payerKind === 'user' ? 'user1' : 'org1', -50]);
+          expect(complete).not.toHaveBeenCalled();
+          expect(incrementCredits).toHaveBeenCalledTimes(2);
+          expect(balance).toBe(550);
+        }
+      );
+
+      it('refunds nothing when the hold never applied', async () => {
+        enableAdminFlags('enforceCredits');
+        mockedUsdToCredits.mockReturnValue(50);
+        const incrementCredits = vi.fn().mockRejectedValue(new Error('connection timed out'));
+        mockDb.users = {
+          update: vi.fn(),
+          findById: vi.fn().mockResolvedValue({ id: 'user1', currentCredits: 550 }),
+          incrementCredits,
+        };
+        mockDb.creditTransactions = { createTransaction: vi.fn().mockResolvedValue(undefined) };
+        const { body, complete } = arrangeTurn({ pricing: { 200_000: { input: 1e-6, output: 2e-6 } } });
+
+        await service.process({ body, logger: mockLogger }).catch(() => {});
+
+        expect(complete).not.toHaveBeenCalled();
+        expect(incrementCredits.mock.calls).toEqual([['user1', -50]]);
+      });
     });
 
     describe('releaseReservedCredits', () => {
       type ReservationFields = { reservedCredits: number; reservedPayer: ChatPayer | null };
       // A user payer on the current mockDb.users, as the turn's reservation would leave it.
-      const holdAgainst = (fields: ReservationFields, ownerId: string) => {
+      const holdAgainst = async (fields: ReservationFields, ownerId: string) => {
+        const { incrementCredits } = mockDb.users;
+        mockDb.users.incrementCredits = async () => ({ id: ownerId, currentCredits: 0 });
         fields.reservedPayer = resolveChatPayer({
           user: { id: ownerId } as IUserDocument,
           organization: null,
           db: mockDb,
           logger: mockLogger,
         });
+        await fields.reservedPayer.holdCredits(fields.reservedCredits);
+        mockDb.users.incrementCredits = incrementCredits;
       };
 
       it('refunds once under concurrent calls', async () => {
@@ -3766,7 +3826,7 @@ describe('ChatCompletionProcess', () => {
           })
         );
         mockDb.users = { ...mockDb.users, incrementCredits };
-        holdAgainst(fields, 'owner-id');
+        await holdAgainst(fields, 'owner-id');
 
         const first = service.releaseReservedCredits('q1', mockLogger, 'abandoned');
         const second = service.releaseReservedCredits('q1', mockLogger, 'abandoned');
@@ -3795,7 +3855,7 @@ describe('ChatCompletionProcess', () => {
         fields.reservedCreditHolder = { currentCredits: 10 };
         const incrementCredits = vi.fn().mockResolvedValue({ id: 'owner-id', currentCredits: 60 });
         mockDb.users = { ...mockDb.users, incrementCredits };
-        holdAgainst(fields, 'owner-id');
+        await holdAgainst(fields, 'owner-id');
 
         await service.releaseReservedCredits('q1', mockLogger, 'abandoned');
 
@@ -3819,7 +3879,7 @@ describe('ChatCompletionProcess', () => {
         fields.reservedCredits = 50;
         const incrementCredits = vi.fn().mockRejectedValue(new Error('db down'));
         mockDb.users = { ...mockDb.users, incrementCredits };
-        holdAgainst(fields, 'owner-id');
+        await holdAgainst(fields, 'owner-id');
 
         await expect(service.releaseReservedCredits('q1', mockLogger, 'abandoned')).resolves.toBeUndefined();
         // The claim zeroed the counter even though the write failed, so a retry cannot double-refund.
@@ -3836,7 +3896,7 @@ describe('ChatCompletionProcess', () => {
         fields.reservedCredits = 50;
         fields.reservedCreditHolder = { currentCredits: 10 };
         mockDb.users = { ...mockDb.users, incrementCredits: vi.fn().mockRejectedValue(new Error('db down')) };
-        holdAgainst(fields, 'owner-id');
+        await holdAgainst(fields, 'owner-id');
 
         await service.releaseReservedCredits('q1', mockLogger, 'abandoned');
 
@@ -6339,8 +6399,22 @@ describe('ChatCompletionProcess', () => {
         const user = service['user'] as { createdAt?: Date };
         const { createdAt } = user;
         user.createdAt = new Date('2020-01-01');
+        const previous = mockedGetSettingsValue.getMockImplementation();
+        const amounts: Record<string, number> = {
+          unchargedTurnPaidDailyCredits: 90_000,
+          unchargedTurnFreeDailyCredits: 8_000,
+          unchargedTurnNewAccountDailyCredits: 7,
+          unchargedTurnEstablishedSharedDailyCredits: 200_000,
+          unchargedTurnNewAccountsSharedDailyCredits: 40_000,
+        };
+        mockedGetSettingsValue.mockImplementation(
+          ((key: string, settings: Record<string, string>) =>
+            amounts[key] ?? previous?.(key as never, settings)) as typeof getSettingsValue
+        );
         return () => {
           user.createdAt = createdAt;
+          if (previous) mockedGetSettingsValue.mockImplementation(previous);
+          else mockedGetSettingsValue.mockReset();
         };
       });
 
@@ -6400,8 +6474,8 @@ describe('ChatCompletionProcess', () => {
       });
 
       it.each([
-        { plan: 'a paid plan', keys: [PAID_PLAN_ENTITLEMENT_KEY], limit: EMPTY_TURN_WAIVER_PAID_DAILY_CREDITS },
-        { plan: 'no paid plan', keys: [], limit: EMPTY_TURN_WAIVER_FREE_DAILY_CREDITS },
+        { plan: 'a paid plan', keys: [PAID_PLAN_ENTITLEMENT_KEY], limit: 90_000 },
+        { plan: 'no paid plan', keys: [], limit: 8_000 },
       ])('claims from the allowance of an established account with $plan', async ({ keys, limit }) => {
         const tryAdd = allowance(true);
         const entitlements = vi.spyOn(service, 'resolveEntitlementKeys').mockResolvedValue({ keys, resolved: true });
@@ -6598,6 +6672,213 @@ describe('ChatCompletionProcess', () => {
         );
 
         expect(finalQuest.reply).not.toMatch(CHARGE_LINE);
+      });
+
+      describe('or ended in an error', () => {
+        const ERROR_CHARGE_LINE =
+          /This turn used [\d,]+ credits\. Replies that end in an error are free only up to a daily limit\./;
+        const usage = { inputTokens: 50_000, outputTokens: 900 };
+        const promptUsage = { inputTokens: 60_000, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 };
+        const fail = (error: Error) => async () => {
+          throw error;
+        };
+        /** Uncategorised errors are rethrown to the caller after the turn is settled. */
+        const runFailing = async (stream: Parameters<typeof run>[0]) => {
+          const process = service.process.bind(service);
+          const spy = vi.spyOn(service, 'process').mockImplementation(async args => {
+            await process(args).catch(() => undefined);
+          });
+          mockedGetLlmWithFallback.mockResolvedValue(null);
+          return run(stream).finally(() => spy.mockRestore());
+        };
+        const costly: [string, (cb: Chunk) => Promise<void>][] = [
+          [
+            'reasoning that used the whole output budget',
+            async cb => {
+              await cb(['<think>hidden'], usage);
+              throw new OutputBudgetExhaustedError('Moonshot', 'kimi');
+            },
+          ],
+          [
+            'an exhausted output budget with no usage reported',
+            fail(new OutputBudgetExhaustedError('Moonshot', 'kimi')),
+          ],
+          [
+            'an answer the provider cut off',
+            async cb => {
+              await cb(['Half an ans']);
+              throw new Error('upstream connection lost');
+            },
+          ],
+          ['a refusal that was billed', fail(new SafetyRefusalError('claude', promptUsage))],
+          [
+            'a stream timeout that was billed',
+            fail(createAnthropicStreamTimeoutError('stream_idle', 1_000, { keepalive: true, usage: promptUsage })),
+          ],
+        ];
+
+        it.each(costly)(
+          'within the allowance, returns the whole hold and records the cost once: %s',
+          async (_l, stream) => {
+            const tryAdd = allowance(true);
+            const { net, moves, usageEventsRecord, finalQuest } = await runFailing(stream);
+
+            expect(moves[0]).toBeLessThan(0);
+            expect(net).toBe(0);
+            expect(tryAdd.mock.calls.filter(([key]) => key === 'empty-turn-waiver:user1')).toHaveLength(1);
+            expect(usageEventsRecord).toHaveBeenCalledTimes(1);
+            expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeGreaterThan(0);
+            expect(usageEventsRecord.mock.calls[0][0].creditsCharged).toBe(0);
+            expect(finalQuest.reply).not.toMatch(/This turn used/);
+            expect(mockLogger.warn).toHaveBeenCalledWith(
+              expect.stringContaining('[UNCHARGED_TURN]'),
+              expect.objectContaining({ userId: 'user1' })
+            );
+          }
+        );
+
+        it.each(costly)('past the allowance, charges once and says so: %s', async (_label, stream) => {
+          allowance(false);
+          const { net, moves, usageEventsRecord, finalQuest } = await runFailing(stream);
+
+          expect(moves).toHaveLength(2);
+          expect(net).toBeLessThan(0);
+          const events = usageEventsRecord.mock.calls.map(([event]) => event);
+          expect(events.reduce((sum, event) => sum + event.creditsCharged, 0)).toBe(-net);
+          expect(events.filter(event => event.costUsd > 0)).toHaveLength(1);
+          expect(finalQuest.type).toBe('error');
+          expect(finalQuest.creditsUsed).toBe(-net);
+          expect(finalQuest.reply).toMatch(ERROR_CHARGE_LINE);
+          expect(finalQuest.reply).toContain((-net).toLocaleString('en-US'));
+          expect(mockLogger.warn).toHaveBeenCalledWith(
+            expect.stringContaining('[ERRORED_TURN_CHARGED]'),
+            expect.objectContaining({ userId: 'user1' })
+          );
+        });
+
+        it.each([
+          ['a provider that refused the request', new Error('503 service unavailable')],
+          ['a request that never started streaming', createAnthropicRequestTimeoutError(1_000)],
+          ['a refusal that billed nothing', new SafetyRefusalError('claude')],
+        ])('returns the whole hold without using the allowance: %s', async (_label, error) => {
+          const tryAdd = allowance(false);
+          const { net, moves, finalQuest } = await runFailing(fail(error));
+
+          expect(moves[0]).toBeLessThan(0);
+          expect(net).toBe(0);
+          expect(tryAdd).not.toHaveBeenCalled();
+          expect(finalQuest.reply).not.toMatch(/This turn used/);
+        });
+
+        it.each([
+          { left: true, charged: false },
+          { left: false, charged: true },
+        ])('counts an attempt that cost money before one that did not (allowance left: $left)', async row => {
+          mockedIsOverloadedError.mockReturnValue(false);
+          mockedShouldTriggerFallback.mockReturnValue(true);
+          const tryAdd = allowance(row.left);
+          let attempts = 0;
+          const { net } = await runFailing(async cb => {
+            attempts++;
+            if (attempts > 1) throw new Error('503 service unavailable');
+            await cb(['<think>hidden'], usage);
+            throw new HiddenReasoningOnlyEmptyError('Moonshot', 'kimi', 'returned only reasoning');
+          });
+
+          expect(attempts).toBe(2);
+          expect(tryAdd.mock.calls.filter(([key]) => key === 'empty-turn-waiver:user1')).toHaveLength(1);
+          expect(net < 0).toBe(row.charged);
+        });
+
+        it('claims every failed attempt from the allowance but charges only the last one', async () => {
+          mockedIsOverloadedError.mockReturnValue(false);
+          mockedShouldTriggerFallback.mockReturnValue(true);
+          const tryAdd = allowance(false);
+          const { usageEventsRecord } = await runFailing(async cb => {
+            await cb(['<think>hidden'], usage);
+            throw new HiddenReasoningOnlyEmptyError('Moonshot', 'kimi', 'returned only reasoning');
+          });
+
+          expect(usageEventsRecord).toHaveBeenCalledTimes(1);
+          const oneAttempt = usageEventsRecord.mock.calls[0][0].costUsd * CREDITS_PER_USD_COST;
+          expect(tryAdd.mock.calls[0][1]).toBeGreaterThan(oneAttempt * 1.9);
+        });
+
+        it.each([
+          { room: 40, label: 'part of the last attempt' },
+          { room: 1_000_000, label: 'everything' },
+        ])('charges what the allowance has no room for (room for $label)', async ({ room }) => {
+          const tryAdd = allowance(true);
+          tryAdd.mockImplementationOnce(async (_key, amount: number, limit: number) => ({
+            success: amount <= room,
+            count: limit - room,
+            expiresAt: new Date(),
+          }));
+          const { net, usageEventsRecord, finalQuest } = await runFailing(async cb => {
+            await cb(['<think>hidden'], usage);
+            throw new OutputBudgetExhaustedError('Moonshot', 'kimi');
+          });
+
+          const [event] = usageEventsRecord.mock.calls[0];
+          const wholeCost = event.costUsd * CREDITS_PER_USD_COST;
+          expect(wholeCost).toBeGreaterThan(40);
+          expect(Math.abs(-net - Math.max(0, wholeCost - room))).toBeLessThanOrEqual(1);
+          expect(event.creditsCharged).toBe(net === 0 ? 0 : -net);
+          expect(ERROR_CHARGE_LINE.test(finalQuest.reply ?? '')).toBe(net < 0);
+        });
+
+        it('charges a tool before the text when the allowance covers part of the turn', async () => {
+          const tryAdd = allowance(true);
+          tryAdd.mockImplementationOnce(async (_key, _amount, limit: number) => ({
+            success: false,
+            count: limit - 40,
+            expiresAt: new Date(),
+          }));
+          const { net, usageEventsRecord, finalQuest } = await runFailing(async cb => {
+            (service as unknown as { toolCreditsMap: Map<string, number[]> }).toolCreditsMap.set(
+              'image_generation',
+              [400]
+            );
+            await cb([], usage);
+            throw new Error('upstream connection lost');
+          });
+
+          const [event] = usageEventsRecord.mock.calls[0];
+          const wholeCost = event.costUsd * CREDITS_PER_USD_COST + 400;
+          expect(Math.abs(-net - (wholeCost - 40))).toBeLessThanOrEqual(1);
+          expect(event.creditsCharged).toBe(-net - 400);
+          expect(finalQuest.creditsUsed).toBe(-net);
+        });
+
+        it('ends a charged turn there, so its caller does not run it again', async () => {
+          mockedGetLlmWithFallback.mockResolvedValue(null);
+          const cutOff = async (cb: Chunk) => {
+            await cb(['Half an ans']);
+            throw new Error('upstream connection lost');
+          };
+          allowance(false);
+          const { finalQuest } = await run(cutOff);
+          expect(finalQuest.type).toBe('error');
+
+          allowance(true);
+          await expect(run(cutOff)).rejects.toThrow('upstream connection lost');
+        });
+
+        it('counts and charges a tool that ran before the error', async () => {
+          const tryAdd = allowance(false);
+          const { net, finalQuest } = await runFailing(async cb => {
+            (service as unknown as { toolCreditsMap: Map<string, number[]> }).toolCreditsMap.set(
+              'image_generation',
+              [400]
+            );
+            await cb([], usage);
+            throw new Error('upstream connection lost');
+          });
+
+          expect(tryAdd.mock.calls[0][1]).toBeGreaterThan(400);
+          expect(-net).toBeGreaterThan(400);
+          expect(finalQuest.creditsUsed).toBe(-net);
+        });
       });
 
       it('shows a message instead of a blank reply, and still logs the turn as empty', async () => {
@@ -8088,6 +8369,13 @@ describe('ChatCompletionProcess', () => {
       mockedIsOverloadedError.mockReturnValue(false);
       mockedGetLlmWithFallback.mockResolvedValue(null);
       enableAdminFlags('enforceCredits');
+      setAdminSettingValues({
+        unchargedTurnNewAccountDailyCredits: '100000',
+        unchargedTurnNewAccountsSharedDailyCredits: '100000',
+      });
+      mockDb.caches = {
+        tryAddWithinLimitFixedWindow: vi.fn().mockResolvedValue({ success: true, count: 1, expiresAt: new Date() }),
+      };
       mockDb.users = {
         update: vi.fn(),
         findById: vi.fn().mockResolvedValue({ id: 'user1', currentCredits: 100_000 }),
@@ -8780,6 +9068,84 @@ describe('ChatCompletionProcess', () => {
         await service.process({ body: personalBody(), logger: mockLogger });
 
         expect(state.balance).toBe(BALANCE - used);
+      });
+
+      describe('closing the credit hold', () => {
+        const HOLD = 50;
+        const setupHold = (complete: ReturnType<typeof vi.fn>, incrementCredits: ReturnType<typeof vi.fn>) => {
+          setupPersonalTurn(incrementCredits, complete);
+          mockedUsdToCredits.mockReturnValue(HOLD);
+          mockedUsdToCreditsStochastic.mockReturnValue(HOLD);
+          mockQuest.sessionId = 'session1';
+        };
+        const answer = async (
+          _m: unknown,
+          _ms: unknown,
+          _o: unknown,
+          cb: (texts: string[], usage: { inputTokens: number; outputTokens: number }) => Promise<void>
+        ) => {
+          await cb(['An answer'], { inputTokens: 10, outputTokens: 10 });
+        };
+
+        it.each([
+          { ending: 'a completed turn', complete: answer },
+          {
+            ending: 'a thrown abort',
+            complete: async (...args: Parameters<typeof answer>) => {
+              await answer(...args);
+              throw abortError();
+            },
+          },
+        ])('closes it when $ending used exactly what was held', async ({ complete }) => {
+          const { state, incrementCredits } = fakeBalance(BALANCE);
+          setupHold(vi.fn().mockImplementation(complete), incrementCredits);
+
+          await service.process({ body: personalBody(), logger: mockLogger });
+
+          expect(incrementCredits.mock.calls).toEqual([['user1', -HOLD]]);
+          expect(state.balance).toBe(BALANCE - HOLD);
+          expect(mockDb.chatCreditHolds.openCount()).toBe(0);
+        });
+
+        it('leaves the held credits as the charge when a served turn fails to settle', async () => {
+          const { state, incrementCredits } = fakeBalance(BALANCE);
+          setupHold(vi.fn().mockImplementation(answer), incrementCredits);
+          mockedUsdToCreditsStochastic.mockReturnValue(HOLD - 20);
+          const move = incrementCredits.getMockImplementation()!;
+          incrementCredits.mockImplementationOnce(move).mockRejectedValueOnce(new Error('write failed'));
+
+          await service.process({ body: personalBody(), logger: mockLogger });
+
+          expect(incrementCredits.mock.calls).toEqual([
+            ['user1', -HOLD],
+            ['user1', 20],
+          ]);
+          expect(state.balance).toBe(BALANCE - HOLD);
+          expect(mockDb.chatCreditHolds.openCount()).toBe(0);
+        });
+
+        it('returns it when an intervention that landed after the debit refuses the turn', async () => {
+          const { state, incrementCredits } = fakeBalance(BALANCE);
+          const complete = vi.fn();
+          setupHold(complete, incrementCredits);
+          mockDb.users.findById = vi.fn(async () => ({
+            id: 'user1',
+            currentCredits: state.balance,
+            interventionHolds:
+              state.balance < BALANCE
+                ? [{ tier: 'verify', releasedAt: null, expiresAt: new Date(Date.now() + 3_600_000) }]
+                : [],
+          }));
+
+          await service.process({ body: personalBody(), logger: mockLogger }).catch(() => {});
+
+          expect(complete).not.toHaveBeenCalled();
+          expect(incrementCredits.mock.calls).toEqual([
+            ['user1', -HOLD],
+            ['user1', HOLD],
+          ]);
+          expect(mockDb.chatCreditHolds.openCount()).toBe(0);
+        });
       });
 
       it('stops a later lane prompt and marks the completed round in both billing records', async () => {

@@ -10,6 +10,7 @@ import {
   type StudioTimeline,
   type StudioTimelineReferenceContext,
 } from '@bike4mind/common';
+import type { ByAspectRatio } from '@shared/clipVariants';
 import type { ProductionAsset, ProductionEditorState, ProductionsEditingApi } from '@shared/productions';
 import { call, type ProductionsError } from './useProductions';
 
@@ -144,6 +145,8 @@ export type TimelineFile = {
   url: string | undefined;
   /** Kept only on the computer that made it; with no url, it is not on this one. */
   localOnly?: boolean;
+  /** URLs of the clip laid out for other aspect ratios. */
+  variants?: ByAspectRatio<string>;
 };
 
 /**
@@ -165,6 +168,7 @@ export function useTimelineFiles(timeline: StudioTimeline, assets: ReadonlyMap<s
           mediaKind: asset.mediaKind,
           url: asset.url ?? undefined,
           ...(asset.localOnly ? { localOnly: true } : {}),
+          ...(asset.variants ? { variants: asset.variants } : {}),
         });
       }
     }

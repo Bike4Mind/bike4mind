@@ -151,7 +151,8 @@ use to build a typed client). They are deliberately not repeated here, so the tw
   \`/api/v1/artifacts/types\`, \`/api/v1/artifacts/{id}/publish\` (publish, unpublish),
   \`/api/v1/artifacts/{id}/republish\`
 - Installed apps (desktop, JWT only): \`/api/v1/installed-apps\` (install, list),
-  \`/api/v1/installed-apps/{appId}\` (revoke), \`/api/v1/installed-apps/{appId}/bundle\`
+  \`/api/v1/installed-apps/{appId}\` (revoke), \`/api/v1/installed-apps/{appId}/bundle\`,
+  \`/api/v1/installed-apps/availability\`
 - Published pages: \`/api/v1/published-pages\` (list), \`/api/v1/published-pages/uploads\` and
   \`.../uploads/{draft_id}/finalize\` (publish a bundle), \`/api/v1/published-pages/{public_id}\` (get, update,
   delete), \`.../{public_id}/share-links[/{link_id}]\`, \`.../{public_id}/restore\`,
@@ -218,7 +219,7 @@ Real-time updates are delivered via WebSocket. Connect to the WebSocket endpoint
 
 | Action | Direction | Description |
 |--------|-----------|-------------|
-| \`streamed_chat_completion\` | Server -> Client | Streamed chat reply: the quest's partial or final \`reply\`, its \`status\` and, on failure, \`type: "error"\` |
+| \`streamed_chat_completion\` | Server -> Client | Streamed chat reply: the quest's partial or final \`reply\`, its \`status\` and, on failure, \`type: "error"\`. Frames leave out a prompt the connection already has |
 | \`generation_job_updated\` | Server -> Client | A generation job's \`state\`, \`progress\` and \`output\` changed |
 | \`update_file_chunk_vector_status\` | Server -> Client | A file's chunking / vectorizing status changed (\`ongoing\`, \`complete\`, \`failed\`) |
 
