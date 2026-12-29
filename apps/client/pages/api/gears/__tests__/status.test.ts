@@ -16,6 +16,8 @@ const { mocks } = vi.hoisted(() => ({
     apiKeyExists: vi.fn(),
     usageDistinct: vi.fn(),
     stampedKeys: vi.fn(),
+    stamp: vi.fn(),
+    emitGearUnlocked: vi.fn(),
     miscExists: vi.fn(),
     miscFindOne: vi.fn(),
     importFindOne: vi.fn(),
@@ -100,7 +102,11 @@ vi.mock('@bike4mind/database/models/billing/HeldCreditRewardModel', () => ({
 vi.mock('@bike4mind/database/models/content/GearStampModel', () => ({
   gearStampRepository: {
     stampedKeys: (...a: unknown[]) => mocks.stampedKeys(...a),
+    stamp: (...a: unknown[]) => mocks.stamp(...a),
   },
+}));
+vi.mock('@server/analytics/gearEvents', () => ({
+  emitGearUnlocked: (...a: unknown[]) => mocks.emitGearUnlocked(...a),
 }));
 vi.mock('@bike4mind/database/models/content/GearOverrideModel', () => ({
   gearOverrideRepository: { byKey: (...a: unknown[]) => mocks.overridesByKey(...a) },
@@ -155,7 +161,7 @@ import { GEAR_DEFAULTS, GEAR_KEYS } from '@server/services/gears/catalog';
 import { GEAR_PRESENTATION } from '@client/lib/gears/presentation';
 import { groupGearsByTab } from '@client/lib/gears/tabs';
 
-const run = (user?: { id: string }) => {
+const run = (user?: { id: string; impersonatedBy?: string }) => {
   const { req, res } = createMocks({ method: 'GET' });
   if (user) (req as Record<string, unknown>).user = user;
   return {
@@ -175,6 +181,8 @@ const lockEverything = () => {
   mocks.apiKeyExists.mockResolvedValue(null);
   mocks.usageDistinct.mockResolvedValue([]);
   mocks.stampedKeys.mockResolvedValue(new Set());
+  mocks.stamp.mockResolvedValue(true);
+  mocks.emitGearUnlocked.mockResolvedValue(undefined);
   mocks.miscExists.mockResolvedValue(null);
   mocks.miscFindOne.mockResolvedValue(null);
   mocks.importFindOne.mockResolvedValue(null);
@@ -544,6 +552,110 @@ describe('GET /api/gears/status - stamp-backed gears', () => {
     const byKey = Object.fromEntries(body.gears.map(g => [g.key, g]));
     expect(byKey.forknotebook.unlocked).toBe(true);
     expect(byKey.downloadnotebook.unlocked).toBe(false);
+  });
+});
+
+describe('GET /api/gears/status - first-seen unlocks', () => {
+  const unlockProjects = () =>
+    mocks.projectExists.mockImplementation((q: { $or?: unknown }) => Promise.resolve(q.$or ? { _id: 'p1' } : null));
+  const stampedKeys = () => mocks.stamp.mock.calls.map(([userId, key]) => `${userId} ${key}`);
+
+  it('records what a user already has on their first read, and sends nothing for it', async () => {
+    unlockProjects();
+    const { promise } = run({ id: 'u1' });
+    await promise;
+    expect(stampedKeys()).toEqual(['u1 unlocked:projects', 'u1 unlocked:baseline']);
+    expect(mocks.emitGearUnlocked).not.toHaveBeenCalled();
+  });
+
+  it('writes the baseline for a user with nothing unlocked, so their first unlock counts', async () => {
+    const { promise } = run({ id: 'u1' });
+    await promise;
+    expect(stampedKeys()).toEqual(['u1 unlocked:baseline']);
+  });
+
+  it('sends the unlock the first time it is seen after the baseline', async () => {
+    unlockProjects();
+    mocks.stampedKeys.mockResolvedValue(new Set(['unlocked:baseline']));
+    const { res, promise } = run({ id: 'u1' });
+    await promise;
+    expect(res._getStatusCode()).toBe(200);
+    expect(stampedKeys()).toEqual(['u1 unlocked:projects']);
+    expect(mocks.emitGearUnlocked).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ user: { id: 'u1' } }),
+      'projects',
+      'destination'
+    );
+  });
+
+  it('writes and sends nothing once the unlock is recorded', async () => {
+    unlockProjects();
+    mocks.stampedKeys.mockResolvedValue(new Set(['unlocked:baseline', 'unlocked:projects']));
+    const { promise } = run({ id: 'u1' });
+    await promise;
+    expect(mocks.stamp).not.toHaveBeenCalled();
+    expect(mocks.emitGearUnlocked).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when another read recorded the unlock first', async () => {
+    unlockProjects();
+    mocks.stampedKeys.mockResolvedValue(new Set(['unlocked:baseline']));
+    mocks.stamp.mockResolvedValue(false);
+    const { promise } = run({ id: 'u1' });
+    await promise;
+    expect(mocks.emitGearUnlocked).not.toHaveBeenCalled();
+  });
+
+  it('records a gear that is already claimed without an event', async () => {
+    unlockProjects();
+    mocks.stampedKeys.mockResolvedValue(new Set(['unlocked:baseline']));
+    mocks.txFind.mockResolvedValue([{ transactionId: 'gear-unlock:u1:projects' }]);
+    const { promise } = run({ id: 'u1' });
+    await promise;
+    expect(stampedKeys()).toEqual(['u1 unlocked:projects']);
+    expect(mocks.emitGearUnlocked).not.toHaveBeenCalled();
+  });
+
+  it('records and sends nothing for a support session', async () => {
+    unlockProjects();
+    mocks.stampedKeys.mockResolvedValue(new Set(['unlocked:baseline']));
+    const { res, promise } = run({ id: 'u1', impersonatedBy: 'admin1' });
+    await promise;
+    expect(res._getStatusCode()).toBe(200);
+    expect(mocks.stamp).not.toHaveBeenCalled();
+    expect(mocks.emitGearUnlocked).not.toHaveBeenCalled();
+  });
+
+  it('never reads its own rows as an unlock', async () => {
+    mocks.stampedKeys.mockResolvedValue(new Set(['unlocked:baseline', 'unlocked:forknotebook']));
+    const { res, promise } = run({ id: 'u1' });
+    await promise;
+    const body = res._getJSONData() as { gears: Array<{ key: string; unlocked: boolean }> };
+    expect(body.gears.find(g => g.key === 'forknotebook')!.unlocked).toBe(false);
+  });
+
+  it('still answers when the rows cannot be written, and leaves the baseline for the next read', async () => {
+    unlockProjects();
+    mocks.stamp.mockRejectedValue(new Error('db down'));
+    const { res, promise } = run({ id: 'u1' });
+    await promise;
+    expect(res._getStatusCode()).toBe(200);
+    expect(stampedKeys()).toEqual(['u1 unlocked:projects']);
+  });
+
+  it('finishes the other writes before answering when one fails', async () => {
+    unlockProjects();
+    mocks.hearthHasAnyChannel.mockResolvedValue(true);
+    let slowWriteDone = false;
+    mocks.stamp.mockImplementation(async (_userId: string, key: string) => {
+      if (key === 'unlocked:projects') throw new Error('db down');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      slowWriteDone = true;
+      return true;
+    });
+    const { promise } = run({ id: 'u1' });
+    await promise;
+    expect(slowWriteDone).toBe(true);
   });
 });
 
