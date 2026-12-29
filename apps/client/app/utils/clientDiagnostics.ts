@@ -1,4 +1,4 @@
-import { FEEDBACK_DIAGNOSTICS_LIMITS, parseFeedbackDiagnostics } from '@bike4mind/common';
+import { FEEDBACK_DIAGNOSTICS_LIMITS, parseFeedbackDiagnostics, toRouteTemplate } from '@bike4mind/common';
 import type { FeedbackDiagnosticEntry } from '@bike4mind/common';
 
 /**
@@ -13,23 +13,10 @@ import type { FeedbackDiagnosticEntry } from '@bike4mind/common';
 
 const buffer: FeedbackDiagnosticEntry[] = [];
 
-const OPAQUE_SEGMENT =
-  /^(?:[0-9a-f]{24}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d+|(?=.*\d)[A-Za-z0-9_-]{20,})$/i;
+/** Below the report's own cap, which also leaves room for the context entries other clients send. */
+const MAX_BUFFERED = 20;
 
-/** `/api/sessions/65f...c1/quests?x=1` -> `/api/sessions/:redacted/quests`. Same placeholder as the server's sanitizeFeedbackPagePath. */
-export function toRouteTemplate(url: string): string {
-  let pathname: string;
-  try {
-    pathname = new URL(url, 'http://placeholder.invalid').pathname;
-  } catch {
-    pathname = url.split(/[?#]/, 1)[0] ?? '';
-  }
-  return pathname
-    .split('/')
-    .map(segment => (OPAQUE_SEGMENT.test(segment) ? ':redacted' : segment))
-    .join('/')
-    .slice(0, FEEDBACK_DIAGNOSTICS_LIMITS.route);
-}
+export { toRouteTemplate };
 
 // An absolute URL, or a path that starts a word. Plain prose with a "?" or a "/" inside a word
 // ("Why? because", "and/or", "1/2") does not match.
@@ -42,9 +29,7 @@ function describeMessage(value: unknown): string {
 
 export function recordClientDiagnostic(entry: Omit<FeedbackDiagnosticEntry, 'at'> & { at?: number }): void {
   buffer.push({ at: Date.now(), ...entry });
-  if (buffer.length > FEEDBACK_DIAGNOSTICS_LIMITS.maxEntries) {
-    buffer.splice(0, buffer.length - FEEDBACK_DIAGNOSTICS_LIMITS.maxEntries);
-  }
+  if (buffer.length > MAX_BUFFERED) buffer.splice(0, buffer.length - MAX_BUFFERED);
 }
 
 export type FailedRequestInput = { method?: string; url?: string; status?: number; requestId?: unknown };

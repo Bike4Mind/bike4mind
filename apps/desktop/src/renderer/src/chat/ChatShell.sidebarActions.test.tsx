@@ -12,6 +12,7 @@ import { ChatShell } from './ChatShell';
 import { clearLastSession } from './lastSession';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 import { isMac } from './platform';
+import { useFeedbackStore } from '../feedback/feedbackStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -302,6 +303,12 @@ describe('deleting the open session from the sidebar', () => {
     expect(el('chat-session-title-text').textContent).toBe(OPEN.title);
     expect(el('chat-session-title').textContent).toBe(OPEN.title);
     expect(el('delete-session-failure').textContent).toContain('Worktree is locked');
+    await act(async () => el('report-this-btn').click());
+    expect(useFeedbackStore.getState().request?.error).toEqual({
+      kind: 'app_error',
+      message: 'Worktree is locked',
+      source: 'delete chat',
+    });
     await act(async () => el('delete-session-retry-btn').click());
     expect(el('delete-session-worktree-checkbox').querySelector('input')?.checked).toBe(false);
     await act(async () => el('delete-session-confirm-btn').click());

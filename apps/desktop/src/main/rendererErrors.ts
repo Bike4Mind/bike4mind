@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron';
 import { rendererErrorReportSchema } from '@shared/appShell';
 import { IPC_CHANNELS } from '@shared/ipc';
+import { feedbackDiagnostics } from './diagnostics';
 import { rendererErrorLog } from './devlog/rendererErrors';
 
 /**
@@ -14,8 +15,8 @@ export function registerRendererErrorLog(): void {
       console.warn('RENDERER: dropped a malformed error report');
       return;
     }
-    rendererErrorLog.render(report.data);
     const { message, stack, componentStack, route } = report.data;
+    if (rendererErrorLog.render(report.data)) feedbackDiagnostics().recordRendererError({ kind: 'error', message });
     console.error(
       `RENDERER: render error${route ? ` on ${route}` : ''}: ${message}`,
       ...(stack ? [`\n${stack}`] : []),
