@@ -654,12 +654,31 @@ function unquotedText(redirect: Node): string {
  * Whether a descriptor number anywhere in the source is part of the word before it. Bash reads one only as a whole
  * word, so the parser has then cut a word short, and no target in that source is joined.
  */
-function cutsAWord(root: Node): boolean {
-  return root.descendantsOfType('file_descriptor').some(node => {
-    if (!node) return false;
-    const before = root.text.slice(0, node.startIndex - root.startIndex).replace(/(?:\\\n)+$/, '');
-    return !/(?:^|(?<!\\)(?:\\\\)*[ \t\n;&|<>(])$/.test(before);
-  });
+function cutsAWord(tree: Node['tree']): boolean {
+  let cut = cutTrees.get(tree);
+  if (cut === undefined) {
+    const root = tree.rootNode;
+    const source = root.text;
+    cut = root
+      .descendantsOfType('file_descriptor')
+      .some(node => node !== null && !startsWord(source, node.startIndex - root.startIndex));
+    cutTrees.set(tree, cut);
+  }
+  return cut;
+}
+
+/** Computed once per parsed source: every redirect in it asks. */
+const cutTrees = new WeakMap<Node['tree'], boolean>();
+
+/** Whether a word can begin at `index`: nothing but line continuations since the start or an unescaped word break. */
+function startsWord(source: string, index: number): boolean {
+  let end = index;
+  while (end >= 2 && source.startsWith('\\\n', end - 2)) end -= 2;
+  if (end <= 0) return true;
+  if (!' \t\n;&|<>('.includes(source.charAt(end - 1))) return false;
+  let escapes = 0;
+  while (source.charAt(end - 2 - escapes) === '\\') escapes += 1;
+  return escapes % 2 === 0;
 }
 
 /**
@@ -672,7 +691,7 @@ function redirectWords(redirect: Node): string[] {
   const parsed = nodes.map(node => node.text);
   const continued = redirect.text.includes('\\\n');
   if (continued || !nodes.every(joinable) || OTHER_DOLLAR.test(unquotedText(redirect))) return parsed;
-  if (cutsAWord(redirect.tree.rootNode)) return parsed;
+  if (cutsAWord(redirect.tree)) return parsed;
   const words: string[] = [];
   nodes.forEach((node, at) => {
     if (node.startIndex === nodes[at - 1]?.endIndex) words[words.length - 1] += node.text;

@@ -276,4 +276,16 @@ describe('arguments written after a redirect', () => {
       expect((await held(command)).auto).toBe(true);
     }
   );
+
+  // The word-boundary check is computed once per source, so the scan time grows with the script, not with its square.
+  it.each([
+    ['many lines', Array.from({ length: 1600 }, () => 'a 2>e').join('\n')],
+    ['one command', `echo k${' 2>e'.repeat(2700)}`],
+  ])('scans hundreds of descriptor redirects well inside the deadline: %s', async (_, redirects) => {
+    const command = `${redirects}\npnpm test > a$x$1>> $a-$b.log`;
+    const started = performance.now();
+    const scan = await scanShell(command, proj, [proj]);
+    expect(performance.now() - started).toBeLessThan(2500);
+    expect(scan?.argumentsAfterRedirect).toBe(true);
+  });
 });
