@@ -8,6 +8,7 @@ import {
   EmailJobStatus,
   ForbiddenError,
   NotFoundError,
+  isInternalStaffEmail,
   isValidTimeZone,
 } from '@bike4mind/common';
 import {
@@ -145,22 +146,28 @@ const SEND_FINISHED: ReadonlySet<string> = new Set([
  * Who could claim a bonus on the campaign: the signed-in users it reached once the send finished,
  * the eligible users of its audience before that. Mid-send it takes the larger of the two, so a bonus
  * activated then is not capped at a partial count; the completion recount (campaignPools.ts) lowers it.
- * Subscribers without an account cannot claim, so are not counted.
+ * Subscribers without an account cannot claim, so are not counted. `staff` is how many of `recipients`
+ * are on a staff domain, always from the same source as `recipients`.
  */
-export async function campaignRecipientCount(ref: CampaignRef): Promise<number> {
+export async function campaignRecipientCount(ref: CampaignRef): Promise<{ recipients: number; staff: number }> {
+  const staffDomains = configuredInternalStaffDomains();
   const job = await emailJobRepository.findById(ref.id);
   const delivered = (await emailSendAttemptRepository.hasDeliveredToRealRecipients(ref.id))
-    ? await emailSendAttemptRepository.countDeliveredUsers(ref.id)
+    ? await emailSendAttemptRepository.countDeliveredUsers(ref.id, staffDomains)
     : null;
   if (delivered !== null && (!job || SEND_FINISHED.has(job.status))) return delivered;
-  if (!job?.recipientFilter) return delivered ?? 0;
-  const recipients = await resolveEligibleRecipients({
+  if (!job?.recipientFilter) return delivered ?? { recipients: 0, staff: 0 };
+  const audience = await resolveEligibleRecipients({
     filter: job.recipientFilter,
     category: job.category,
-    staffDomains: configuredInternalStaffDomains(),
+    staffDomains,
   });
-  const estimate = recipients.filter(recipient => recipient.type === 'user').length;
-  return Math.max(estimate, delivered ?? 0);
+  const users = audience.filter(recipient => recipient.type === 'user');
+  if (delivered !== null && delivered.recipients >= users.length) return delivered;
+  return {
+    recipients: users.length,
+    staff: users.filter(user => isInternalStaffEmail(user.email, staffDomains)).length,
+  };
 }
 
 /** Checks the trigger names a registered action with valid params, filling the voice default. */
@@ -233,7 +240,7 @@ export async function createGearPromotion(
   const key = input.key ?? (await generateKey(trigger, campaign.date));
   await assertKeyFree(key);
 
-  const recipients = await campaignRecipientCount(campaign.ref);
+  const { recipients, staff } = await campaignRecipientCount(campaign.ref);
   const draft = { reward: input.reward, pool: { maxClaims: input.firstN ?? null } };
   // The model, not the repository's create: its input type wants the whole mongoose Document.
   const created = await GearPromotion.create({
@@ -241,7 +248,12 @@ export async function createGearPromotion(
     campaignRef: campaign.ref,
     trigger,
     reward: input.reward,
-    pool: { ...draft.pool, recipients, maxCredits: poolMaxCreditsFor(draft, recipients) },
+    pool: {
+      ...draft.pool,
+      recipients,
+      recipientsStaff: staff,
+      maxCredits: poolMaxCreditsFor(draft, recipients),
+    },
     granted: { credits: 0, claims: 0 },
     startsAt,
     endsAt: input.endsAt,
@@ -367,7 +379,8 @@ export async function updateGearPromotion(
       reward: (set.reward as IGearPromotionDocument['reward'] | undefined) ?? before.reward,
       pool: { maxClaims: patch.firstN !== undefined ? patch.firstN : before.pool.maxClaims },
     };
-    const recipients = running ? (before.pool.recipients ?? 0) : await campaignRecipientCount(before.campaignRef);
+    const counted = running ? null : await campaignRecipientCount(before.campaignRef);
+    const recipients = counted?.recipients ?? before.pool.recipients ?? 0;
     const maxCredits = Math.max(poolMaxCreditsFor(next, recipients), before.granted.credits);
     if (running && maxCredits > (before.pool.maxCredits ?? 0)) {
       if (sender.actor !== 'session') {
@@ -384,7 +397,10 @@ export async function updateGearPromotion(
       assertWithinSafetyCeiling(maxCredits, limits.maxPool);
       raisedMaxSpend = true;
     }
-    set['pool.recipients'] = recipients;
+    if (counted) {
+      set['pool.recipients'] = counted.recipients;
+      set['pool.recipientsStaff'] = counted.staff;
+    }
     set['pool.maxCredits'] = maxCredits;
     // A person set this running cap, so the completion recount may not take it above it (setPoolCap).
     if (running) set['pool.confirmedMaxCredits'] = maxCredits;
@@ -392,8 +408,8 @@ export async function updateGearPromotion(
 
   if (Object.keys(set).length === 0) return { before, after: before, raisedMaxSpend: false };
   // The status filter keeps an edit from landing on a bonus that changed status since it was read. An
-  // edit that re-validated the cap also needs the pool and grants it checked to be unchanged: a claim
-  // committing in between would otherwise leave first N or the cap below what was already granted.
+  // edit that re-validated the cap needs the same audience and grants: a recount can change the
+  // audience without changing the cap, and a concurrent claim can make the new cap too low.
   const validatedPool = patch.reward || patch.firstN !== undefined ? before : undefined;
   const write = async (): Promise<UpdateResult> => {
     const after = await gearPromotionRepository.transition(id, [before.status], before.status, set, validatedPool);
@@ -496,7 +512,7 @@ async function activationChecks(promotion: IGearPromotionDocument, confirmMaxSpe
   const limits = await loadGearPromotionLimits();
   const amount = creditsOf(promotion);
   await assertAmountWithinLimits(promotion.campaignRef, amount, limits.maxCreditsPerPerson);
-  const recipients = await campaignRecipientCount(promotion.campaignRef);
+  const { recipients, staff } = await campaignRecipientCount(promotion.campaignRef);
   const maxCredits = poolMaxCreditsFor(promotion, recipients);
   assertWithinSafetyCeiling(maxCredits, limits.maxPool);
   if (confirmMaxSpend !== maxCredits) {
@@ -504,9 +520,15 @@ async function activationChecks(promotion: IGearPromotionDocument, confirmMaxSpe
       field: 'confirmMaxSpend',
       maxSpend: maxCredits,
       recipients,
+      recipientsStaff: staff,
     });
   }
-  return { 'pool.recipients': recipients, 'pool.maxCredits': maxCredits, 'pool.confirmedMaxCredits': maxCredits };
+  return {
+    'pool.recipients': recipients,
+    'pool.recipientsStaff': staff,
+    'pool.maxCredits': maxCredits,
+    'pool.confirmedMaxCredits': maxCredits,
+  };
 }
 
 export type RecountRequest = {
@@ -541,7 +563,7 @@ export async function recountGearPromotion(request: RecountRequest): Promise<Pro
     throw new ConflictError('Only an active or paused bonus can be re-counted.', { status: before.status });
   }
   const limits = await loadGearPromotionLimits();
-  const recipients = await campaignRecipientCount(before.campaignRef);
+  const { recipients, staff } = await campaignRecipientCount(before.campaignRef);
   const maxCredits = Math.max(poolMaxCreditsFor(before, recipients), before.granted.credits);
   assertWithinSafetyCeiling(maxCredits, limits.maxPool);
   if (request.confirmMaxSpend !== maxCredits) {
@@ -551,7 +573,12 @@ export async function recountGearPromotion(request: RecountRequest): Promise<Pro
       recipients,
     });
   }
-  const set = { 'pool.recipients': recipients, 'pool.maxCredits': maxCredits, 'pool.confirmedMaxCredits': maxCredits };
+  const set = {
+    'pool.recipients': recipients,
+    'pool.recipientsStaff': staff,
+    'pool.maxCredits': maxCredits,
+    'pool.confirmedMaxCredits': maxCredits,
+  };
   return withTransaction(async () => {
     // Checked against `before`: a claim or edit committing meanwhile refuses this rather than confirming a stale figure.
     const after = await gearPromotionRepository.transition(id, [before.status], before.status, set, before);
@@ -579,12 +606,16 @@ export async function setCampaignCeiling(ref: CampaignRef, perPersonMaxCredits: 
   return { before, after: perPersonMaxCredits };
 }
 
+/** The `Staff` figures are the share of their total on a staff domain (claims: at claim time). */
 export type GearPromotionStats = {
   recipients: number;
+  recipientsStaff: number;
   clicks: number;
   claims: number;
+  claimsStaff: number;
   queued: number;
   paidCredits: number;
+  paidCreditsStaff: number;
   maxSpend: number;
   fullyClaimed: boolean;
 };
@@ -646,7 +677,10 @@ function isFullyClaimed(promotion: Pick<IGearPromotionDocument, 'status' | 'pool
   );
 }
 
-async function statsFor(promotion: IGearPromotionDocument, recipients: number): Promise<GearPromotionStats> {
+async function statsFor(
+  promotion: IGearPromotionDocument,
+  { recipients, staff }: { recipients: number; staff: number }
+): Promise<GearPromotionStats> {
   const linkPattern = new RegExp(`[?&]gear=${escapeRegExp(encodeURIComponent(promotion.key))}(&|#|$)`);
   const [clicks, queued] = await Promise.all([
     emailSendAttemptRepository.countClickersOfLink(promotion.campaignRef.id, linkPattern),
@@ -654,10 +688,13 @@ async function statsFor(promotion: IGearPromotionDocument, recipients: number): 
   ]);
   return {
     recipients,
+    recipientsStaff: staff,
     clicks,
     claims: promotion.granted.claims,
+    claimsStaff: promotion.granted.staffClaims ?? 0,
     queued,
     paidCredits: promotion.granted.credits,
+    paidCreditsStaff: promotion.granted.staffCredits ?? 0,
     maxSpend: promotion.pool.maxCredits ?? 0,
     fullyClaimed: isFullyClaimed(promotion),
   };
@@ -695,11 +732,15 @@ export async function listCampaignPromotions(ref: CampaignRef): Promise<Campaign
     gearPromotionCampaignRepository.findByCampaign(ref),
     emailSendAttemptRepository.hasDeliveredToRealRecipients(ref.id),
   ]);
-  const delivered = sent ? await emailSendAttemptRepository.countDeliveredUsers(ref.id) : null;
+  const delivered = sent
+    ? await emailSendAttemptRepository.countDeliveredUsers(ref.id, configuredInternalStaffDomains())
+    : null;
   const bonuses = await Promise.all(
-    promotions.map(async promotion =>
-      toAdminView(promotion, await statsFor(promotion, delivered ?? promotion.pool.recipients ?? 0))
-    )
+    promotions.map(async promotion => {
+      const { recipients, recipientsStaff } = promotion.pool;
+      const audience = delivered ?? { recipients: recipients ?? 0, staff: recipientsStaff ?? 0 };
+      return toAdminView(promotion, await statsFor(promotion, audience));
+    })
   );
   const live = bonuses.filter(bonus => bonus.status === 'active' || bonus.status === 'paused');
   const sum = (list: GearPromotionAdminView[]) => list.reduce((total, bonus) => total + bonus.stats.maxSpend, 0);
@@ -711,7 +752,7 @@ export async function listCampaignPromotions(ref: CampaignRef): Promise<Campaign
       bonuses: bonuses.length,
       active: bonuses.filter(bonus => bonus.status === 'active').length,
       drafts: bonuses.filter(bonus => bonus.status === 'draft').length,
-      recipients: delivered ?? Math.max(0, ...bonuses.map(bonus => bonus.stats.recipients)),
+      recipients: delivered?.recipients ?? Math.max(0, ...bonuses.map(bonus => bonus.stats.recipients)),
       totalMaxCredits: sum(bonuses),
       activeMaxCredits: sum(live),
       perPersonMaxCredits: campaignRow?.perPersonMaxCredits ?? null,
