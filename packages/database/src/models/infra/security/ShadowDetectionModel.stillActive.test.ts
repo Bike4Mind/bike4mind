@@ -131,6 +131,17 @@ describe('shadowDetectionRepository still-active accounts', () => {
     expect(await shadowDetectionRepository.listSuspensionConfirmedStillActive(daysAgo(2), 10)).toEqual([]);
   });
 
+  it('finds the suspended accounts among the named ones, leaving out deleted and unknown ones', async () => {
+    const [suspended, active] = [await createSuspended(), await createUser()];
+    const deleted = await createUser({ isBanned: true, deletedAt: daysAgo(1) });
+    const missing = new Types.ObjectId().toString();
+
+    const found = await shadowDetectionRepository.findSuspended([suspended, active, deleted, missing, 'not-an-id']);
+
+    expect(found).toEqual(new Set([suspended]));
+    expect(await shadowDetectionRepository.findSuspended([])).toEqual(new Set());
+  });
+
   it('never returns a transitive member', async () => {
     const [suspended, active, transitive] = [await createSuspended(), await createUser(), await createUser()];
     await shadowDetectionRepository.recordCampaignGroup(

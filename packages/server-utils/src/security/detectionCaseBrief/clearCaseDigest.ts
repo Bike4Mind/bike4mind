@@ -30,7 +30,7 @@ export type ClearCaseDigestInput = {
   windowHours: number;
   /** Accounts still active in confirmed abuse cases, whenever those were detected; not bound to the window. */
   stillActiveCount: number;
-  /** Accounts on unreviewed detections whose own usage was charged since detection within the window, whoever paid. */
+  /** Unsuspended accounts on unreviewed detections whose own usage was charged since detection within the window, whoever paid. */
   spendingNow: { accounts: number; credits: number; truncated: boolean };
   /** Absolute app URL for a path, or null when the app URL is unknown (lines then carry no link). */
   toAppUrl: (path: string) => string | null;

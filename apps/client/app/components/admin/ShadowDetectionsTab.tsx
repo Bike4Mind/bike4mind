@@ -249,7 +249,7 @@ const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
 const spendingNowKey = (detectionId: string, userId: string) => `${detectionId}:${userId}`;
 
 const spendingOnRow = (row: ShadowDetectionRow, userId: string, context: DetectionContext) => {
-  if (row.verdict) return undefined;
+  if (row.verdict || context.accounts.get(userId)?.status === 'suspended') return undefined;
   return rowSpending(context.spendingNow && context.spendingNow.get(spendingNowKey(row.id, userId)));
 };
 
@@ -1767,7 +1767,14 @@ export const ShadowDetectionsTab: React.FC = () => {
     [context.accounts, context.caseAccounts, accountPaid]
   );
   const mayHideDetections = !!detections.data?.truncated || narrowsCases(detector, verdict);
-  const spendingByAccount = useMemo(() => accountSpending(listed ?? [], spendingNow ?? null), [listed, spendingNow]);
+  const suspended = useMemo(
+    () => new Set((accounts ?? []).flatMap(({ userId, status }) => (status === 'suspended' ? [userId] : []))),
+    [accounts]
+  );
+  const spendingByAccount = useMemo(
+    () => accountSpending(listed ?? [], spendingNow ?? null, suspended),
+    [listed, spendingNow, suspended]
+  );
   const accountTableGroups = (): DataTableGroup[] =>
     accountGroups.map(group => ({
       id: group.userId,
@@ -1797,7 +1804,7 @@ export const ShadowDetectionsTab: React.FC = () => {
         view: caseViewOf(openCases, entry),
         onViewChange: view => setOpenCases(current => withCaseView(current, entry, view)),
         facts: caseFacts,
-        spending: caseSpending(entry.accounts, spendingByAccount, mayHideDetections),
+        spending: caseSpending(entry.accounts, spendingByAccount, suspended, mayHideDetections),
         now,
         mayHideDetections,
       })

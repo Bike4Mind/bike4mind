@@ -844,6 +844,16 @@ class ShadowDetectionRepository {
       .map(toItem);
   }
 
+  /** The named accounts whose accountStatus is suspended. */
+  async findSuspended(userIds: string[]): Promise<Set<string>> {
+    const ids = [...new Set(userIds)].filter(id => Types.ObjectId.isValid(id));
+    if (ids.length === 0) return new Set();
+    const users = await User.find({ _id: { $in: ids }, isBanned: true, deletedAt: null }, { _id: 1 }).lean<
+      { _id: Types.ObjectId }[]
+    >();
+    return new Set(users.map(user => user._id.toString()));
+  }
+
   /** The named accounts that are neither suspended nor deleted (accountStatus), split by "Keep active". */
   private async splitStillActive(
     userIds: string[]
