@@ -34,7 +34,8 @@ export const installAppContract = defineEndpoint({
   description:
     'Installs one version of an HTML or React artifact as an app for the caller and builds its ' +
     'bundle. The install pins `artifact_version`; later versions never replace it without a new ' +
-    'consent. `grants` lists the capabilities the user approved, and each must be one the ' +
+    'consent. `name` and `icon` (a single emoji) override the artifact title and the default ' +
+    'initial. `grants` lists the capabilities the user approved, and each must be one the ' +
     "bundle's manifest requests, and every request left out is recorded as declined. An install " +
     "belongs to the caller's organization when the artifact does, and is personal otherwise. " +
     'Building the bundle happens inside this call: a version that cannot be built is a `422`, and ' +
