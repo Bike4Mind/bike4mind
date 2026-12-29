@@ -614,8 +614,8 @@ const PLAIN_EXPANSION = /^\$\{\w+\}$/;
 /** A blank or operator character, unescaped, in a plain `word` node. */
 const WORD_BREAK = /[ \t\n;&|<>()]/;
 
-/** Whether `node` is a part of a redirect target whose joined text the scan reads as bash would. */
-function joinable(node: Node): boolean {
+/** Whether `node`, part of `redirect`, is a piece of a target whose joined text the scan reads as bash would. */
+function joinable(node: Node, redirect: Node): boolean {
   switch (node.type) {
     case 'word':
       return !WORD_BREAK.test(node.text.replace(/\\[^]/g, ''));
@@ -624,12 +624,16 @@ function joinable(node: Node): boolean {
     case 'raw_string':
     case 'simple_expansion':
     case 'command_substitution':
-    case '$':
       return true;
+    case '$': {
+      // A `$` the parser left on its own is joined only to what completes a `$name`, or to nothing.
+      const next = redirect.text.charAt(node.endIndex - redirect.startIndex);
+      return next === '' || /[A-Za-z0-9_ \t\n]/.test(next);
+    }
     case 'expansion':
       return PLAIN_EXPANSION.test(node.text);
     case 'concatenation':
-      return node.children.every(child => child !== null && joinable(child));
+      return node.children.every(child => child !== null && joinable(child, redirect));
     default:
       return false;
   }
@@ -643,7 +647,8 @@ function joinable(node: Node): boolean {
 function redirectWords(redirect: Node): string[] {
   const nodes = redirect.childrenForFieldName('destination').filter((node): node is Node => node !== null);
   const parsed = nodes.map(node => node.text);
-  if (!nodes.every(joinable) || /\$['"]/.test(parsed.join(''))) return parsed;
+  const continued = redirect.text.includes('\\\n');
+  if (continued || !nodes.every(node => joinable(node, redirect)) || /\$['"]/.test(parsed.join(''))) return parsed;
   const words: string[] = [];
   nodes.forEach((node, at) => {
     if (node.startIndex === nodes[at - 1]?.endIndex) words[words.length - 1] += node.text;

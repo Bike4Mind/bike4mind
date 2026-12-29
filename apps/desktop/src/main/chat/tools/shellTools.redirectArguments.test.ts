@@ -237,6 +237,8 @@ describe('arguments written after a redirect', () => {
   it.each([
     "pnpm test > $S/x$$'y'",
     'pnpm test > [ {$$',
+    'pnpm test > $S/x$${a}',
+    "pnpm test > $S/a-$1$\\\n'y'",
     "pnpm test > $S/b$1$''",
     'pnpm test > "&x"`echo a`"b"',
     'pnpm test > $S/a-$1$"b"',
