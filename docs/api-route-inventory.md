@@ -1518,7 +1518,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/publish/event` | POST | optional | - | - | no | - | 0 |
 | `/api/publish/fabfile` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/feed/[...path]` | GET | handler | - | - | no | - | 0 |
-| `/api/publish/gate/owner` | POST | optional | - | - | no | - | 0 |
+| `/api/publish/gate/owner` | POST | optional | - | - | no | - | 1: `components/explore/ExploreQuickLook.tsx` |
 | `/api/publish/gate/passphrase` | POST | handler | - | - | no | - | 0 |
 | `/api/publish/policy` | GET | jwt | - | - | no | - | 1: `components/common/PublishShareModal.tsx` |
 | `/api/publish/reply` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |

@@ -497,7 +497,10 @@ describe('a personal page shown to the team', () => {
   it('never reaches a public tab or the signed-out list while it is gated', async () => {
     const { mate } = await shared();
     for (const tab of ['new', 'trending']) expect(ids(await openTab(mate, { tab }))).toEqual([]);
-    expect(ids(await listPublicExplorePages(ExplorePublicQuerySchema.parse({ tab: 'new' })))).toEqual([]);
+    const visitor = await listPublicExplorePages({
+      query: ExplorePublicQuerySchema.parse({ tab: 'new' }) as ExploreQuery,
+    });
+    expect(ids(visitor)).toEqual([]);
   });
 
   it('ends for a member who leaves', async () => {
@@ -598,9 +601,9 @@ describe('a personal page shown to the team', () => {
 
   it('can be reacted to by a member only', async () => {
     const { team, mate, publicId } = await shared();
-    const react = (viewerId: string, teamId: string | null) =>
-      addExploreReaction({ viewerId, teamId, publicId, type: EXPLORE_REACTION_TYPES[0] } as never);
-    await expect(react(mate, team)).resolves.toBeDefined();
-    await expect(react(await makeUser(), null)).rejects.toMatchObject({ statusCode: 404 });
+    const react = (userId: string, teamId: string | null) =>
+      addExploreReaction({ userId, teamId, publicId, type: EXPLORE_REACTION_TYPES[0] });
+    expect(await react(mate, team)).toMatchObject({ status: 'ok', myReactions: [EXPLORE_REACTION_TYPES[0]] });
+    expect(await react(await makeUser(), null)).toEqual({ status: 'not_found' });
   });
 });

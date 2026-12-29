@@ -86,7 +86,7 @@ describe('publishedArtifactRepository.transferOrgTierOwnership', () => {
 
     await publishedArtifactRepository.transferOrgTierOwnership('org1', 'leaver', 'owner');
 
-    const [listed] = await PublishedArtifact.find(teamListedFilter('org1')).lean();
+    const [listed] = await PublishedArtifact.find(teamListedFilter('org1', ['owner'])).lean();
     expect(listed).toMatchObject({ publicId: page.publicId, ownerId: 'owner' });
   });
 });
