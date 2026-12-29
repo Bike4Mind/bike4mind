@@ -39,6 +39,7 @@ import {
   type ShadowDetectionNetwork,
   type ShadowDetectionPayment,
   type ShadowDetectionSignal,
+  type DetectionCaseConclusion,
   type ShadowDetectionSignalRule,
   type ShadowDetectionVerdict,
   type ShadowDetectionVerdictSource,
@@ -117,6 +118,7 @@ import { ACCOUNT_STATUS_DISPLAY, UserLink, countOf } from './detectionAccountDis
 import {
   CASE_PREVIEW_COUNT,
   OPENED_CASE,
+  caseReasonDetection,
   detectionCaseGroup,
   lastSeen,
   totalCredits,
@@ -1638,6 +1640,7 @@ const DETECTION_GROUPINGS = [
 type DetectionGrouping = (typeof DETECTION_GROUPINGS)[number]['value'];
 
 const DETECTION_SORTS = [
+  { value: 'urgent', label: 'Most urgent' },
   { value: 'newest', label: 'Newest detected' },
   { value: 'oldest', label: 'Oldest detected' },
   { value: 'detector', label: 'Detector' },
@@ -1646,7 +1649,10 @@ const DETECTION_SORTS = [
 ] as const;
 type DetectionSort = (typeof DETECTION_SORTS)[number]['value'];
 
-const compareDetections: Record<DetectionSort, (left: ShadowDetectionRow, right: ShadowDetectionRow) => number> = {
+const compareDetections: Record<
+  Exclude<DetectionSort, 'urgent'>,
+  (left: ShadowDetectionRow, right: ShadowDetectionRow) => number
+> = {
   // The server already lists newest first.
   newest: () => 0,
   oldest: (left, right) => left.detectedAt.localeCompare(right.detectedAt),
@@ -1657,6 +1663,28 @@ const compareDetections: Record<DetectionSort, (left: ShadowDetectionRow, right:
     (left.verdict ? VERDICT_DISPLAY[left.verdict].label : '').localeCompare(
       right.verdict ? VERDICT_DISPLAY[right.verdict].label : ''
     ),
+};
+
+const REVIEWED_URGENCY = 6;
+const NO_BRIEF_URGENCY = 4;
+/** The rank while spending; one lower otherwise. "Likely legitimate" comes after a detection with no brief. */
+const CONCLUSION_URGENCY: Record<DetectionCaseConclusion, number> = {
+  likely_abuse: 0,
+  needs_review: 2,
+  likely_legitimate: 5,
+};
+
+/** Lower is more urgent. Spending puts an open question ahead of others with the same conclusion. */
+const urgencyOf = (
+  row: ShadowDetectionRow,
+  briefs: DetectionContext['briefs'],
+  spending: SpendingNow | undefined
+): number => {
+  if (row.verdict) return REVIEWED_URGENCY;
+  const conclusion = briefs.get(row.id)?.conclusion;
+  if (!conclusion) return NO_BRIEF_URGENCY;
+  const urgency = CONCLUSION_URGENCY[conclusion];
+  return conclusion === 'likely_legitimate' || spending?.status === 'spending' ? urgency : urgency + 1;
 };
 
 const SortMenu: React.FC<{ value: DetectionSort; onChange: (value: DetectionSort) => void }> = ({
@@ -1736,7 +1764,7 @@ export const ShadowDetectionsTab: React.FC = () => {
   const [grouping, setGrouping] = useState<DetectionGrouping>('case');
   const [openCases, setOpenCases] = useState<OpenCases>(new Map());
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());
-  const [sort, setSort] = useState<DetectionSort>('newest');
+  const [sort, setSort] = useState<DetectionSort>('urgent');
   const [guideOpen, setGuideOpen] = useState(false);
   const [now] = useState(() => Date.now());
   const { currentUser } = useUser();
@@ -1846,18 +1874,6 @@ export const ShadowDetectionsTab: React.FC = () => {
   );
   const accountGroups = useMemo(() => (grouping === 'account' ? groupByAccount(listed ?? []) : []), [grouping, listed]);
   const cases = useMemo(() => (grouping === 'case' ? groupDetectionCases(listed ?? []) : []), [grouping, listed]);
-  // Keep this order shared with Save and next; account groups can span table pages.
-  const { rows, caseRows } = useMemo(() => {
-    const all = [...(listed ?? [])].sort(compareDetections[sort]);
-    const inTableOrder = (members: readonly ShadowDetectionRow[]) => {
-      const ids = new Set(members.map(row => row.id));
-      return all.filter(row => ids.has(row.id));
-    };
-    const caseRows = cases.map(entry => inTableOrder(entry.detections));
-    const grouped = [...accountGroups.map(group => inTableOrder(group.rows)), ...caseRows].flat();
-    const groupedIds = new Set(grouped.map(row => row.id));
-    return { rows: [...grouped, ...all.filter(row => !groupedIds.has(row.id))], caseRows };
-  }, [listed, accountGroups, cases, sort]);
   const caseFacts = useMemo<CaseAccountFacts>(
     () => ({
       accounts: context.accounts,
@@ -1871,6 +1887,46 @@ export const ShadowDetectionsTab: React.FC = () => {
     () => accountSpending(listed ?? [], spendingNow ?? null, suspended),
     [listed, spendingNow, suspended]
   );
+  // Keep this order shared with Save and next; account groups can span table pages.
+  const { rows, caseRows, caseOrder } = useMemo(() => {
+    const urgency = new Map(
+      (listed ?? []).map(row => [row.id, urgencyOf(row, context.briefs, detectionSpending(row, context))])
+    );
+    const byUrgency = (left: ShadowDetectionRow, right: ShadowDetectionRow) =>
+      (urgency.get(left.id) ?? 0) - (urgency.get(right.id) ?? 0);
+    const all = [...(listed ?? [])].sort(sort === 'urgent' ? byUrgency : compareDetections[sort]);
+    const inTableOrder = (members: readonly ShadowDetectionRow[]) => {
+      const ids = new Set(members.map(row => row.id));
+      return all.filter(row => ids.has(row.id));
+    };
+    const caseRows = cases.map(entry => inTableOrder(entry.detections));
+    if (grouping === 'case') {
+      const caseIndexOf = new Map(caseRows.flatMap((members, index) => members.map(row => [row.id, index] as const)));
+      // A case sits where its first detection in this order would, among the detections in no case.
+      const order = [...new Set(all.map(row => caseIndexOf.get(row.id) ?? row))];
+      if (sort === 'urgent') {
+        const rank = (item: number | ShadowDetectionRow) =>
+          typeof item === 'number'
+            ? urgencyOf(
+                caseReasonDetection(cases[item].detections, context.briefs),
+                context.briefs,
+                caseSpending(cases[item].accounts, spendingByAccount, suspended, false)
+              )
+            : (urgency.get(item.id) ?? 0);
+        const newest = (item: number | ShadowDetectionRow) =>
+          Math.max(...(typeof item === 'number' ? caseRows[item] : [item]).map(row => Date.parse(row.detectedAt)));
+        order.sort((left, right) => rank(left) - rank(right) || newest(right) - newest(left));
+      }
+      return {
+        rows: order.flatMap(item => (typeof item === 'number' ? caseRows[item] : [item])),
+        caseRows,
+        caseOrder: order,
+      };
+    }
+    const grouped = accountGroups.flatMap(group => inTableOrder(group.rows));
+    const groupedIds = new Set(grouped.map(row => row.id));
+    return { rows: [...grouped, ...all.filter(row => !groupedIds.has(row.id))], caseRows, caseOrder: [] };
+  }, [listed, accountGroups, cases, grouping, sort, context, spendingByAccount, suspended]);
   const accountTableGroups = (): DataTableGroup[] =>
     accountGroups.map(group => ({
       id: group.userId,
@@ -1893,22 +1949,24 @@ export const ShadowDetectionsTab: React.FC = () => {
       ),
     }));
   const caseTableGroups = (): DataTableGroup[] =>
-    cases.map((entry, index) =>
-      detectionCaseGroup({
+    caseOrder.map(item => {
+      if (typeof item !== 'number') return { id: `detection-${item.id}`, rowIds: [item.id] };
+      const entry = cases[item];
+      return detectionCaseGroup({
         entry,
-        rows: caseRows[index],
+        rows: caseRows[item],
         view: caseViewOf(openCases, entry),
         onViewChange: view => setOpenCases(current => withCaseView(current, entry, view)),
         facts: caseFacts,
         briefs: context.briefs,
         detectorLabel: row => DETECTOR_LABELS[row.detector],
         renderTime: at => <Time iso={at.toISOString()} now={now} />,
-        actions: caseActions(caseRows[index]),
+        actions: caseActions(caseRows[item]),
         spending: caseSpending(entry.accounts, spendingByAccount, suspended, mayHideDetections),
         now,
         mayHideDetections,
-      })
-    );
+      });
+    });
   const selectedRows = selection.mode === 'allMatching' ? rows : rows.filter(row => selection.ids.includes(row.id));
   const suspendPlan = bulkSuspendPlan(selectedRows);
   // The bar counts only selected rows still listed: a row graded one by one or filtered out stays in
@@ -2109,10 +2167,20 @@ export const ShadowDetectionsTab: React.FC = () => {
   const waitingLine = (() => {
     if (!listed?.length) return null;
     if (filtered || detections.data?.truncated || grouping !== 'case') return null;
-    const inCases = new Set(cases.flatMap(entry => entry.detections.map(row => row.id)));
-    const caseCount = cases.length + listed.filter(row => !inCases.has(row.id)).length;
-    return `${countOf(caseCount, 'case')}, from ${countOf(listed.length, 'detection')} waiting for a verdict`;
+    return `${countOf(caseOrder.length, 'case')}, from ${countOf(listed.length, 'detection')} waiting for a verdict`;
   })();
+  const activeAccounts = stillActive?.userIds.length;
+  const queueDone = {
+    title: activeAccounts === 0 ? 'All caught up' : 'No cases left to review',
+    description:
+      activeAccounts === undefined
+        ? 'Every detection has a verdict.'
+        : activeAccounts === 0
+          ? 'Every detection has a verdict, and no confirmed abuser is still active. New cases appear here on their own.'
+          : `Every detection has a verdict, but ${countOf(activeAccounts, 'confirmed account')} ${
+              activeAccounts === 1 ? 'is still active. Suspend it' : 'are still active. Suspend them'
+            } above.`,
+  };
   const emptyTitle =
     verdict === ALL_VERDICTS_FILTER
       ? 'No detections recorded'
@@ -2264,26 +2332,34 @@ export const ShadowDetectionsTab: React.FC = () => {
             // DataTable. Narrower screens scroll sideways.
             minWidth="67.75rem"
             empty={
-              <EmptyState
-                title={emptyTitle}
-                description={
-                  verdict === 'unreviewed'
-                    ? 'Every recorded detection has a verdict. New ones appear here as detectors fire.'
-                    : undefined
-                }
-                action={
-                  <Button
-                    variant="outlined"
-                    data-testid="shadow-detection-reset-btn"
-                    onClick={() => {
-                      if (filtered) updateView({ filters: {}, view: '' });
-                      else void detections.refetch();
-                    }}
-                  >
-                    {filtered ? 'Clear filters' : 'Refresh'}
-                  </Button>
-                }
-              />
+              filtered ? (
+                <EmptyState
+                  title={emptyTitle}
+                  action={
+                    <Button
+                      variant="outlined"
+                      data-testid="shadow-detection-reset-btn"
+                      onClick={() => updateView({ filters: {}, view: '' })}
+                    >
+                      Clear filters
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  title={queueDone.title}
+                  description={queueDone.description}
+                  action={
+                    <Button
+                      variant="outlined"
+                      data-testid="shadow-detection-past-verdicts-btn"
+                      onClick={() => updateView({ filters: { verdict: ALL_VERDICTS_FILTER } })}
+                    >
+                      See past verdicts
+                    </Button>
+                  }
+                />
+              )
             }
           />
           <BulkActionBar

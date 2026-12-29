@@ -282,7 +282,7 @@ describe('ShadowDetectionsTab', () => {
       renderTab();
       expect(alert()).toHaveAttribute('role', 'status');
       expect(alert()).toHaveTextContent('2 accounts in confirmed abuse cases are still active');
-      expect(alert()).toHaveTextContent('Grading a case does not suspend its accounts.');
+      expect(alert()).toHaveTextContent('Recording a verdict does not suspend them.');
 
       fireEvent.click(screen.getByTestId('shadow-detection-still-active-review-btn'));
       expect(m.bulkDialogProps).not.toHaveBeenCalled();
@@ -1063,10 +1063,48 @@ describe('ShadowDetectionsTab', () => {
     expect(screen.queryByTestId(`shadow-detection-corroboration-${V2_ID}`)).toBeNull();
   });
 
-  it('shows the empty state for the unreviewed filter', () => {
-    m.useShadowDetections.mockReturnValue(queryResult(list({ data: [], summary: [] })));
-    renderTab();
-    expect(screen.getByText('No unreviewed detections')).toBeTruthy();
+  describe('with nothing left to review', () => {
+    const NAMED = 'b'.repeat(24);
+    const emptyState = (stillActive: typeof m.stillActive) => {
+      m.stillActive = stillActive;
+      m.useShadowDetections.mockReturnValue(queryResult(list({ data: [], summary: [] })));
+      renderTab();
+    };
+    const active = (userIds: string[]) => ({ data: { userIds, cases: [], kept: [] }, isError: false });
+
+    it('says all is caught up when no confirmed account is still active, and links to past verdicts', async () => {
+      emptyState(active([]));
+      expect(screen.getByText('All caught up')).toBeTruthy();
+      expect(
+        screen.getByText(
+          'Every detection has a verdict, and no confirmed abuser is still active. New cases appear here on their own.'
+        )
+      ).toBeTruthy();
+      fireEvent.click(screen.getByTestId('shadow-detection-past-verdicts-btn'));
+      await waitFor(() => expect(m.navigate).toHaveBeenCalled());
+      expect(lastSearchPatch()).toMatchObject({ detectionVerdict: 'all' });
+    });
+
+    it.each([
+      [[NAMED], 'Every detection has a verdict, but 1 confirmed account is still active. Suspend it above.'],
+      [
+        [NAMED, 'c'.repeat(24)],
+        'Every detection has a verdict, but 2 confirmed accounts are still active. Suspend them above.',
+      ],
+    ])('points at the confirmed accounts still active (%#)', (userIds, text) => {
+      emptyState(active(userIds));
+      expect(screen.getByText('No cases left to review')).toBeTruthy();
+      expect(screen.getByText(text)).toBeTruthy();
+    });
+
+    it.each([
+      ['has not loaded', { data: undefined, isError: false }],
+      ['failed', { ...active([]), isError: true }],
+    ])('claims nothing about active accounts when that check %s', (_state, stillActive) => {
+      emptyState(stillActive);
+      expect(screen.getByText('No cases left to review')).toBeTruthy();
+      expect(screen.getByText('Every detection has a verdict.')).toBeTruthy();
+    });
   });
 
   it('shows the truncated notice when the list was cut', () => {
@@ -1227,17 +1265,6 @@ describe('ShadowDetectionsTab', () => {
     const patch = lastSearchPatch();
     expect(patch.detectionDetector).toBeUndefined();
     expect(patch.detectionVerdict).toBeUndefined();
-  });
-
-  it('refreshes from the unfiltered empty state', () => {
-    const query = { ...queryResult(list({ data: [], summary: [] })) };
-    m.useShadowDetections.mockReturnValue(query);
-    renderTab();
-    const reset = screen.getByTestId('shadow-detection-reset-btn');
-    expect(reset.textContent).toBe('Refresh');
-    fireEvent.click(reset);
-    expect(query.refetch).toHaveBeenCalledTimes(1);
-    expect(m.navigate).not.toHaveBeenCalled();
   });
 
   it('shows the load error with a retry', () => {
@@ -4072,6 +4099,90 @@ describe('detection cases', () => {
   it('falls back to a detector summary, with no conclusion, when no detection has a brief', () => {
     show();
     expect(reason().textContent).toBe(core.summary);
+  });
+
+  describe('the most urgent order', () => {
+    const hour = (value: number) => `2026-10-30T${String(value).padStart(2, '0')}:00:00.000Z`;
+    const one = (id: string, digit: string, at: number, over: Partial<ShadowDetectionRow> = {}) => ({
+      ...single(id, `9${digit}`.repeat(12)),
+      detectedAt: hour(at),
+      ...over,
+    });
+    const spent = (row: ShadowDetectionRow, userId = row.userIds[0]) => ({
+      detectionId: row.id,
+      userId,
+      credits: 40,
+      organizationCredits: 0,
+    });
+    const legitimate = one('e1', '1', 23);
+    const unknown = one('e2', '2', 22);
+    const doubt = one('e3', '3', 21);
+    const olderDoubt = one('e4', '4', 20);
+    const spendingDoubt = one('e5', '5', 19);
+    const abuse = one('e6', '6', 18);
+    const spendingAbuse = one('e7', '7', 17);
+    const done = one('e8', '8', 23, { verdict: 'confirmed_abuse' });
+    const oldCore = { ...core, detectedAt: hour(2) };
+    const oldSync = { ...sync, detectedAt: hour(1) };
+    const data = [done, legitimate, unknown, doubt, olderDoubt, spendingDoubt, abuse, spendingAbuse, oldCore, oldSync];
+    const urgentList = (over: Partial<ShadowDetectionListResponse> = {}) =>
+      list({
+        data,
+        briefs: [
+          { detectionId: done.id, brief: briefFor('likely_abuse', 'Graded') },
+          { detectionId: legitimate.id, brief: briefFor('likely_legitimate', 'Fine') },
+          { detectionId: doubt.id, brief: briefFor('needs_review', 'Doubt') },
+          { detectionId: olderDoubt.id, brief: briefFor('needs_review', 'Doubt') },
+          { detectionId: spendingDoubt.id, brief: briefFor('needs_review', 'Doubt') },
+          { detectionId: abuse.id, brief: briefFor('likely_abuse', 'Abuse') },
+          { detectionId: spendingAbuse.id, brief: briefFor('likely_abuse', 'Abuse') },
+          { detectionId: CORE, brief: briefFor('needs_review', 'Doubt') },
+          { detectionId: SYNC, brief: briefFor('likely_abuse', 'Abuse') },
+        ],
+        spendingNow: [spent(spendingDoubt), spent(spendingAbuse)],
+        ...over,
+      });
+    /** Case and single rows top to bottom, by detection id. */
+    const shown = () =>
+      screen
+        .getAllByTestId(/^(shadow-detection-row|detection-case)-[0-9a-f]{24}$/)
+        .map(row => row.dataset.testid?.slice(-24));
+    const ids = (...rows: ShadowDetectionRow[]) => rows.map(row => row.id);
+
+    beforeEach(() => {
+      m.search = { detectionVerdict: 'all' };
+    });
+
+    it('is the default, and places cases among single detections by their strongest reason', () => {
+      show(urgentList());
+      expect(screen.getByTestId('shadow-detection-sort')).toHaveTextContent('Sort: Most urgent');
+      expect(shown()).toEqual(
+        ids(spendingAbuse, abuse, oldCore, spendingDoubt, doubt, olderDoubt, unknown, legitimate, done)
+      );
+    });
+
+    it('raises a case above others once any of its accounts is spending', () => {
+      show(urgentList({ spendingNow: [spent(oldCore, A)] }));
+      expect(shown()[0]).toBe(CORE);
+    });
+
+    it('mixes cases with single detections in the time orders too', () => {
+      show(urgentList());
+      const pick = (sort: string) => {
+        fireEvent.click(screen.getByTestId('shadow-detection-sort'));
+        fireEvent.click(screen.getByTestId(`shadow-detection-sort-${sort}`));
+      };
+      pick('oldest');
+      expect(shown().slice(0, 2)).toEqual(ids(oldCore, spendingAbuse));
+      pick('newest');
+      expect(shown().slice(-2)).toEqual(ids(spendingAbuse, oldCore));
+    });
+
+    it('orders single detections the same way when nothing is grouped', () => {
+      show(urgentList());
+      fireEvent.click(screen.getByTestId('shadow-detection-group-by-none'));
+      expect(shown().slice(0, 4)).toEqual(ids(spendingAbuse, abuse, oldSync, spendingDoubt));
+    });
   });
 
   it('reviews a closed case from its first unreviewed detection in the shown order', async () => {
