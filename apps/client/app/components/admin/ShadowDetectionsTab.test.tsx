@@ -1077,6 +1077,35 @@ describe('ShadowDetectionsTab', () => {
       fireEvent.click(screen.getByTestId('shadow-detection-summary-reset-btn'));
       expect(query.refetch).toHaveBeenCalledTimes(1);
     });
+
+    it('clears only the detector when it is what emptied the statistics', () => {
+      m.search = { detectionDetector: 'paymentRisk', detectionVerdict: 'confirmed_abuse' };
+      const query = queryResult(list({ summary: [summaryRow()] }));
+      m.useShadowDetections.mockReturnValue(query);
+      renderAccuracy();
+      expect(screen.getByText('No statistics for this detector')).toBeTruthy();
+      fireEvent.click(screen.getByTestId('shadow-detection-summary-reset-btn'));
+      const { search } = m.navigate.mock.calls.at(-1)![0];
+      const next = search(m.search);
+      expect(next).toMatchObject({ detectionVerdict: 'confirmed_abuse', detectionView: 'accuracy' });
+      expect(next.detectionDetector).toBeUndefined();
+      expect(query.refetch).not.toHaveBeenCalled();
+    });
+
+    it('keeps the loaded statistics while a later load is pending or has failed', () => {
+      const { rerender } = renderAccuracy();
+      const rerenderWith = (over: object) => {
+        m.useShadowDetections.mockReturnValue({ ...queryResult(list()), data: undefined, ...over });
+        rerender(
+          <CssVarsProvider theme={appTheme}>
+            <ShadowDetectionsTab />
+          </CssVarsProvider>
+        );
+        expect(screen.getByTestId('shadow-detection-summary')).toBeTruthy();
+      };
+      rerenderWith({ isPending: true });
+      rerenderWith({ error: new Error('boom') });
+    });
   });
 
   // The URL patch the last navigate wrote, applied to an empty search.

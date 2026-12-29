@@ -2201,7 +2201,7 @@ export const ShadowDetectionsTab: React.FC = () => {
             />
           ) : summary.length === 0 ? (
             <EmptyState
-              title="No detector statistics yet"
+              title={detector ? 'No statistics for this detector' : 'No detector statistics yet'}
               action={
                 <Button
                   variant="outlined"
