@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import OrganizationUserCard, { OrganizationRosterRow } from './UserCard';
 import {
+  byRoleName,
   filterMembers,
   MEMBER_ROLES,
   paginate,
@@ -74,7 +75,7 @@ const MemberRoster: FC<MemberRosterProps> = ({
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [roleChoice, setRole] = useState<RoleFilter>('all');
-  const customRoles = organization.customRoles ?? [];
+  const customRoles = useMemo(() => byRoleName(organization.customRoles), [organization.customRoles]);
   // A custom role can be deleted while it is the filter; show everyone rather than an empty list.
   const role =
     roleChoice === 'all' ||

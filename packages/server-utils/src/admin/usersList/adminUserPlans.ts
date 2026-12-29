@@ -27,6 +27,7 @@ type PlanOrg = {
   _id: unknown;
   userId?: unknown;
   users?: { userId?: unknown; permissions?: string[] | null }[];
+  coOwnerUserIds?: unknown[];
   adminUserIds?: unknown[];
 };
 export type PlanUserIds = Record<Exclude<AdminUserPlan, 'free'>, string[]>;
@@ -35,7 +36,7 @@ export type PlanUserIds = Record<Exclude<AdminUserPlan, 'free'>, string[]>;
 // `_id: { $nin }` over both lists, which no index serves: that list and its count scan every user.
 export const PLAN_USERS_MAX = 50_000;
 
-const ORG_PLAN_FIELDS = 'userId users.userId users.permissions adminUserIds';
+const ORG_PLAN_FIELDS = 'userId users.userId users.permissions coOwnerUserIds adminUserIds';
 const TERMINAL: string[] = [...TERMINAL_SUBSCRIPTION_STATUSES];
 
 function planOfRow(row: PlanRow): Exclude<AdminUserPlan, 'free'> | null {
@@ -47,6 +48,7 @@ function planOfRow(row: PlanRow): Exclude<AdminUserPlan, 'free'> | null {
 const planHolders = (org: PlanOrg): string[] => [
   ...(org.userId ? [String(org.userId)] : []),
   ...(org.users ?? []).filter(orgAclRowConfersMembership).map(row => String(row.userId)),
+  ...(org.coOwnerUserIds ?? []).map(String),
   ...(org.adminUserIds ?? []).map(String),
 ];
 
@@ -65,7 +67,7 @@ function plansFrom(rows: readonly PlanRow[], orgs: readonly PlanOrg[]): Map<stri
 
 /**
  * The Plan of one page of users. Indexed and bounded by the page: organizations by the
- * { userId }, { 'users.userId' } and { adminUserIds } indexes, subscriptions by { ownerType, ownerId, status }.
+ * { userId }, { 'users.userId' }, { coOwnerUserIds } and { adminUserIds } indexes, subscriptions by { ownerType, ownerId, status }.
  */
 export async function adminUserPlans(userIds: string[], maxTimeMS: number): Promise<Map<string, AdminUserPlan>> {
   if (userIds.length === 0) return new Map();
@@ -75,6 +77,7 @@ export async function adminUserPlans(userIds: string[], maxTimeMS: number): Prom
       {
         users: { $elemMatch: { userId: { $in: userIds }, permissions: { $in: [...ORG_MEMBERSHIP_ACL_PERMISSIONS] } } },
       },
+      { coOwnerUserIds: { $in: userIds } },
       { adminUserIds: { $in: userIds } },
     ],
   })

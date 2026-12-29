@@ -78,10 +78,10 @@ import {
   canManageOrgApiKeys,
   canManageOrgConnectors,
   canManageOrgDomains,
-  canManageOrgGroups,
   canManageOrgIntegrations,
   canManageOrgRoles,
-  canManageOrgSettings,
+  canOpenOrgGroups,
+  canOpenOrgSettings,
   canViewOrgAnalysis,
   canViewOrgBilling,
   canViewOrgAudit,
@@ -231,11 +231,11 @@ const OrganizationPage: FC = () => {
   // section asks the org permission its routes check - see orgTabAccess.ts for each rule.
   const access = useMemo<OrgTabAccess>(
     () => ({
-      canManageOrg: canManageOrgSettings(currentUser, organization),
+      canManageOrg: canOpenOrgSettings(currentUser, organization),
       canViewUsage: canViewOrgUsage(currentUser, organization),
       canViewAnalysis: canViewOrgAnalysis(currentUser, organization),
       canManageIntegrations: canManageOrgIntegrations(currentUser, organization),
-      canManageGroups: canManageOrgGroups(currentUser, organization),
+      canManageGroups: canOpenOrgGroups(currentUser, organization),
       canViewBilling: canViewOrgBilling(currentUser, organization),
       canManageConnectors: canManageOrgConnectors(currentUser, organization),
       canManageApiKeys: canManageOrgApiKeys(currentUser, organization),

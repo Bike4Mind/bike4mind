@@ -115,44 +115,48 @@ const OrganizationSettingsSection: FC<{ organization: WithId<IOrganizationDocume
 
   return (
     <Stack spacing={3} className="organization-settings-container">
-      <OrganizationGeneralSection organization={organization} canEditProfile={canEditProfile} />
-      <OrganizationSharingSettings organization={organization} />
-      {/* Team System Prompt */}
-      <Card variant="outlined">
-        <Typography level="title-sm" sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
-          Team System Prompt
-        </Typography>
-        <Stack spacing={2} sx={{ p: 2 }}>
-          <FormControl disabled={!canEditProfile || updateOrganization.isPending}>
-            <FormLabel>Team-wide AI Context</FormLabel>
-            <Textarea
-              value={systemPrompt}
-              disabled={!canEditProfile || updateOrganization.isPending}
-              onChange={e => setSystemPrompt(e.target.value)}
-              placeholder="Enter custom context that will be included in all AI conversations for team members. For example: 'Our company specializes in lunar space elevators, not Earth-based ones. Always focus on lunar applications when discussing space elevator technology.'"
-              minRows={4}
-              maxRows={12}
-              slotProps={{
-                textarea: {
-                  maxLength: MAX_SYSTEM_PROMPT_LENGTH,
-                  'data-testid': 'organization-settings-system-prompt-input',
-                },
-              }}
-              sx={{
-                minHeight: '120px',
-              }}
-            />
-            <FormHelperText>
-              {systemPrompt.length.toLocaleString()} / {MAX_SYSTEM_PROMPT_LENGTH.toLocaleString()} characters (~
-              {Math.round(systemPrompt.length / 4).toLocaleString()} tokens)
-            </FormHelperText>
-          </FormControl>
-          <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
-            This prompt is automatically injected into every AI conversation for all team members. Use it to provide
-            domain-specific context, correct model biases, or establish organizational guidelines.
-          </Typography>
-        </Stack>
-      </Card>
+      {canEditProfile && (
+        <>
+          <OrganizationGeneralSection organization={organization} canEditProfile={canEditProfile} />
+          <OrganizationSharingSettings organization={organization} />
+          {/* Team System Prompt */}
+          <Card variant="outlined">
+            <Typography level="title-sm" sx={{ p: 2, borderBottom: '1px solid', borderColor: 'divider' }}>
+              Team System Prompt
+            </Typography>
+            <Stack spacing={2} sx={{ p: 2 }}>
+              <FormControl disabled={!canEditProfile || updateOrganization.isPending}>
+                <FormLabel>Team-wide AI Context</FormLabel>
+                <Textarea
+                  value={systemPrompt}
+                  disabled={!canEditProfile || updateOrganization.isPending}
+                  onChange={e => setSystemPrompt(e.target.value)}
+                  placeholder="Enter custom context that will be included in all AI conversations for team members. For example: 'Our company specializes in lunar space elevators, not Earth-based ones. Always focus on lunar applications when discussing space elevator technology.'"
+                  minRows={4}
+                  maxRows={12}
+                  slotProps={{
+                    textarea: {
+                      maxLength: MAX_SYSTEM_PROMPT_LENGTH,
+                      'data-testid': 'organization-settings-system-prompt-input',
+                    },
+                  }}
+                  sx={{
+                    minHeight: '120px',
+                  }}
+                />
+                <FormHelperText>
+                  {systemPrompt.length.toLocaleString()} / {MAX_SYSTEM_PROMPT_LENGTH.toLocaleString()} characters (~
+                  {Math.round(systemPrompt.length / 4).toLocaleString()} tokens)
+                </FormHelperText>
+              </FormControl>
+              <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
+                This prompt is automatically injected into every AI conversation for all team members. Use it to provide
+                domain-specific context, correct model biases, or establish organizational guidelines.
+              </Typography>
+            </Stack>
+          </Card>
+        </>
+      )}
 
       {/* Danger Zone */}
       {canExportData && <OrganizationExportSection key={organization.id} organizationId={organization.id} />}

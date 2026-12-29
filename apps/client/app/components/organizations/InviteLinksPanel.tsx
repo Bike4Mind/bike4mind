@@ -76,7 +76,7 @@ const InviteLinksPanel: FC<InviteLinksPanelProps> = ({ organizationId, canGrantA
     if (capInvalid || domainsInvalid) return;
     createLink.mutate(
       {
-        // Only owners may mint Editor/Admin links; the server refuses them for anyone else.
+        // Editor/Admin links take `manageRoles`; the server refuses them for anyone else.
         permissions: [...ORG_INVITE_ROLES[canGrantAdmin ? role : 'viewer']],
         expiresAt: new Date(Date.now() + days * DAY_MS).toISOString(),
         ...(capValue !== undefined && { available: capValue }),

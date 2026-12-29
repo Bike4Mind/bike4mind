@@ -65,4 +65,4 @@ A Team manager is not a Bike4Mind platform admin. The **Admin** access level on 
 
 The Team owner, co-owners and Team managers see an **Audit** tab. It lists Team activity, filters it by actor, event type and UTC date range, and exports a date range as CSV. Platform admins do not see this tab.
 
-Only the Team owner and co-owners see **Export organization data** on the **Settings** tab. People who manage Team policies see a **Member MFA** card on the Members tab, with **Require MFA**. Your personal two-factor authentication and signed-in devices are on the **Security** tab of your profile, and **Download your data** is in your profile settings; see [Profile & Settings](./profile-settings.md).
+Only the Team owner, co-owners and people whose custom role includes **Export data** see **Export organization data** on the **Settings** tab. People who manage Team policies see a **Member MFA** card on the Members tab, with **Require MFA**. Your personal two-factor authentication and signed-in devices are on the **Security** tab of your profile, and **Download your data** is in your profile settings; see [Profile & Settings](./profile-settings.md).

@@ -4,6 +4,7 @@ import {
   canReadOrganizationAudit,
   hasOrgPermission,
   hasTeamOrgPermission,
+  orgMemberHasPermission,
   isOrgMember,
   type OrgPermission,
   type OrgPermissionActor,
@@ -72,6 +73,14 @@ const permissionGate =
  */
 export const canManageOrgSettings = permissionGate('managePolicies');
 
+/**
+ * Who sees the Settings tab: whoever edits it, plus whoever may export the team's data, whose card is there.
+ * Exporting has no platform-admin arm (the data-export routes).
+ */
+export const canOpenOrgSettings = (currentUser: TabViewer, organization: TabOrg): boolean =>
+  canManageOrgSettings(currentUser, organization) ||
+  (!!currentUser && !!organization && orgMemberHasPermission(organization, currentUser.id, 'exportData'));
+
 /** Analysis: the feedback-report routes (`manageContent`). */
 export const canViewOrgAnalysis = permissionGate('manageContent');
 
@@ -91,6 +100,12 @@ export const canManageOrgGroups = (
   currentUser: TabViewer,
   organization: (OrgRoleSubject & { personal?: boolean }) | null | undefined
 ): boolean => !!organization && !organization.personal && permissionGate('manageMembers')(currentUser, organization);
+
+/** Who sees the Groups tab: whoever manages groups, plus whoever picks the managers and publishers edited there. */
+export const canOpenOrgGroups = (
+  currentUser: TabViewer,
+  organization: (OrgRoleSubject & { personal?: boolean }) | null | undefined
+): boolean => canManageOrgGroups(currentUser, organization) || canManageOrgRoles(currentUser, organization);
 
 /** Roles: `organizations/[id]/roles/*` (`manageRoles`). Personal orgs have no roles. */
 export const canManageOrgRoles = (

@@ -109,10 +109,20 @@ describe('OrganizationSettingsSection - Danger Zone visibility', () => {
     expect(updateOrg).not.toHaveBeenCalled();
   });
 
-  it('keeps the system prompt read-only for a member holding update on the sharing ACL', () => {
+  it('shows no settings form to a member holding update on the sharing ACL', () => {
     renderAs({ id: 'member1', isAdmin: false });
 
-    expect(screen.getByTestId('organization-settings-system-prompt-input')).toBeDisabled();
+    expect(screen.queryByTestId('organization-settings-system-prompt-input')).toBeNull();
+  });
+
+  it('shows a custom role with only Export data the export and nothing to edit', () => {
+    renderAs({ id: 'member1' }, {
+      ...org,
+      customRoles: [{ id: 'r', name: 'Exporter', permissions: ['exportData'], memberUserIds: ['member1'] }],
+    } as unknown as IOrganizationDocument);
+    expect(screen.getByTestId('organization-export-section')).toBeTruthy();
+    expect(screen.queryByTestId('organization-settings-system-prompt-input')).toBeNull();
+    expect(screen.queryByTestId('organization-sharing-save-btn')).toBeNull();
   });
 
   it('shows Delete Team to the billing owner', () => {

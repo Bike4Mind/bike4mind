@@ -469,8 +469,8 @@ describe('plan from live subscriptions', () => {
     await seedSubscription('User', compedPayer);
     await idOf('legacyPaid', { level: 'PaidUser' });
 
-    const [seatOwner, seatMember, seatManager, noAccess] = await Promise.all(
-      ['seatOwner', 'seatMember', 'seatManager', 'noAccess'].map(name => idOf(name))
+    const [seatOwner, seatMember, seatCoOwner, seatManager, noAccess] = await Promise.all(
+      ['seatOwner', 'seatMember', 'seatCoOwner', 'seatManager', 'noAccess'].map(name => idOf(name))
     );
     const team = await Organization.create({
       name: 'Team',
@@ -479,6 +479,7 @@ describe('plan from live subscriptions', () => {
         { userId: seatMember, permissions: [Permission.read] },
         { userId: noAccess, permissions: [] },
       ],
+      coOwnerUserIds: [seatCoOwner],
       adminUserIds: [seatManager],
     });
     await seedSubscription('Organization', String(team._id));
@@ -511,6 +512,7 @@ describe('plan from live subscriptions', () => {
       dunning: 'paid',
       seatOwner: 'paid',
       seatMember: 'paid',
+      seatCoOwner: 'paid',
       seatManager: 'paid',
       compedPayer: 'paid',
       comped: 'comped',

@@ -19,7 +19,7 @@ import MoreVertIcon from '@mui/icons-material/MoreVert';
 import {
   BUILT_IN_ORG_ROLE_NAMES,
   canManageOrgCustomRole,
-  hasOrgPermission,
+  hasTeamOrgPermission,
   ORG_CUSTOM_ROLE_LIMIT,
   ORG_PERMISSIONS,
   type IOrganizationDocument,
@@ -28,6 +28,7 @@ import { useTranslation } from 'react-i18next';
 import { AdminPageHeader } from '@client/app/components/admin/shared';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useOrgRoles, type OrgCustomRoleRow } from '@client/app/hooks/data/orgRoles';
+import { byRoleName } from './memberRosterView';
 import OrgRoleDeleteDialog from './OrgRoleDeleteDialog';
 import OrgRoleFormDialog, { type OrgRoleFormMode } from './OrgRoleFormDialog';
 import { BUILT_IN_ROLE_ROWS, builtInRoleTemplate, isDuplicableBuiltInRole, pluralPeople } from './orgRolesModel';
@@ -146,8 +147,9 @@ const OrganizationRoles: FC<{ organization: IOrganizationDocument }> = ({ organi
   const createButton = useRef<HTMLButtonElement>(null);
 
   const actor = currentUser ?? { id: '' };
-  const grantable = ORG_PERMISSIONS.filter(permission => hasOrgPermission(actor, organization, permission));
-  const customRoles = data?.customRoles ?? [];
+  // The team-only check, like canManageOrgCustomRole: a platform roster delegate's reach is not theirs to give out.
+  const grantable = ORG_PERMISSIONS.filter(permission => hasTeamOrgPermission(actor, organization, permission));
+  const customRoles = byRoleName(data?.customRoles);
   const atLimit = customRoles.length >= ORG_CUSTOM_ROLE_LIMIT;
 
   const openDialog = (dialog: OpenDialog, from: HTMLElement | null) => {

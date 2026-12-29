@@ -27,7 +27,7 @@ const MyOrgNotificationPrefsCard: FC<{ organizationId: string }> = ({ organizati
           <Typography level="body-sm" sx={{ color: 'text.secondary' }}>
             {prefs.role === 'owner'
               ? 'As the owner you get every alert by email and in your Inbox unless you turn it off.'
-              : 'Managers get no alerts until they turn them on. Alerts arrive by email and in your Inbox.'}
+              : 'You get no alerts until you turn them on. Alerts arrive by email and in your Inbox.'}
           </Typography>
         </Stack>
         {ORG_ALERT_KINDS.map(kind => (

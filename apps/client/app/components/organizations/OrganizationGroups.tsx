@@ -13,6 +13,7 @@ import { useGetOrganizationUsers } from '@client/app/hooks/data/user';
 import { setOrganizationAdmins, setOrganizationPublishers } from '@client/app/utils/groupsAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
 import { useUser } from '@client/app/contexts/UserContext';
+import { canManageOrgGroups } from '@client/app/routes/organizations/orgTabAccess';
 import { OrganizationGroupsList } from './OrganizationGroupsList';
 import OrgPublishersEditor from './OrgPublishersEditor';
 import OrgFormSaveBar from './OrgFormSaveBar';
@@ -25,9 +26,9 @@ interface OrganizationGroupsProps {
 }
 
 /**
- * Customer-side group management (org-groups #1172, Phase 5). Rendered only for `manageMembers`
- * holders (the route gates the tab). Lets those with `manageRoles` appoint org managers, and manage group members via the shared
- * OrganizationGroupsList. Assignment is scoped to org members; the write-path invariant is enforced
+ * Customer-side group management (org-groups #1172, Phase 5). The route opens the tab for `manageRoles`,
+ * which appoints managers and publishers, and for `manageMembers`, which manages the groups through the
+ * shared OrganizationGroupsList; each sees only its own part. Assignment is scoped to org members; the write-path invariant is enforced
  * server-side.
  */
 const OrganizationGroups: FC<OrganizationGroupsProps> = ({ organization, canSetAdmins }) => {
@@ -137,7 +138,7 @@ const OrganizationGroups: FC<OrganizationGroupsProps> = ({ organization, canSetA
         />
       )}
 
-      <OrganizationGroupsList organization={organization} />
+      {canManageOrgGroups(currentUser, organization) && <OrganizationGroupsList organization={organization} />}
     </Stack>
   );
 };

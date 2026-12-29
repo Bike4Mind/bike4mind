@@ -51,6 +51,7 @@ On the **Members** tab:
 
 - The **Seats** card shows how many seats are in use, for example "3 of 10 seats used". Pending invites hold a seat until they are accepted or cancelled.
 - The Team owner, Team managers and platform admins see each member's email address. Other members see names only.
+- Wherever this list names Team managers, a custom role with **Manage members** can do the same with members who hold no role.
 - The Team owner and Team managers who are on the Team's roster can invite people and cancel pending invites. The Team owner, Team managers and platform admins can remove members. Only the owner, co-owners and platform admins can remove a Team manager or a billing manager, and only the owner and platform admins can remove a co-owner. Click **Add Member**, type at least 3 characters, select a person and add them. The search finds people you already share a Team or project with by name, or anyone by their full email address. Pick an access level in the **Role** menu first: **Viewer** (the default), **Editor**, or **Admin** (only the owner, co-owners and platform admins can offer Admin). They receive an invite and appear in the **Pending invitations** table until they accept; **Bulk invite** sends many invites at once.
 - If every seat is taken, **Add Member** is disabled. People who can open the Billing tab see "All seats are in use." with an **Add seats** link to it; others see "All seats are in use. Ask the team owner to add seats."
 - Use the three-dot menu on a member's row to choose **Set monthly limit** or **Remove member**. On your own row the menu offers **Leave team** (the owner cannot leave), and **Step down to Member** if you hold a role. Each option appears only to people who are allowed to use it.
@@ -156,7 +157,7 @@ Good to know:
 - A role that someone holds cannot be deleted. Give those people another role first.
 - A copy does not follow the role it came from; later changes to one do not reach the other.
 - A Team can have up to 20 custom roles. You cannot invite someone straight into one; give it to them once they have joined.
-- Everyone on the Team can see the names of its roles. Only people who manage members or roles see what a role allows and who holds it on the Roles tab.
+- Everyone on the Team can see the names of its roles. Only people who manage members or roles can see what a role allows and who holds it.
 - Personal teams have no roles.
 
 ### Step down to Member
@@ -167,7 +168,7 @@ Each role change is recorded in the Team's audit trail. Ownership is not a role 
 
 ### Access levels
 
-- **Viewer**, **Editor** and **Admin:** the access level an invite carries, shown in the **Role** column of **Pending invitations**. Viewer is the default. These labels do not decide who manages the roster: the Team owner, Team managers and platform admins do.
+- **Viewer**, **Editor** and **Admin:** the access level an invite carries, shown in the **Role** column of **Pending invitations**. Viewer is the default. These labels do not decide who manages the roster: the Team owner, co-owners, Team managers, custom roles with **Manage members** and platform admins do.
 
 ## Billing tab (owner, co-owners, billing managers and platform admins)
 

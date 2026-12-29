@@ -115,6 +115,7 @@ describe('resolvePaidScopes', () => {
       {
         id: 'team',
         userId: 'owner',
+        coOwnerUserIds: ['co-owner'],
         adminUserIds: ['manager'],
         billingManagerUserIds: ['billing-manager', 'manager', 'billing-manager'],
         users: [
@@ -131,6 +132,7 @@ describe('resolvePaidScopes', () => {
     );
     const ids = [
       'owner',
+      'co-owner',
       'manager',
       'billing-manager',
       'reader',
@@ -142,7 +144,7 @@ describe('resolvePaidScopes', () => {
       'pointer-only',
     ];
     expect(await resolvePaidScopes(ids.map(userKey), scopeDeps, paidDeps)).toEqual(
-      new Set(['User:owner', 'User:manager', 'User:billing-manager', 'User:reader', 'User:writer'])
+      new Set(['User:owner', 'User:co-owner', 'User:manager', 'User:billing-manager', 'User:reader', 'User:writer'])
     );
     expect(paidDeps.findPlanHolderOrganizations).toHaveBeenCalledExactlyOnceWith(ids);
     expect(paidDeps.findActiveSubscriptionsByOwners).toHaveBeenCalledWith(SubscriptionOwnerType.Organization, [
@@ -172,12 +174,13 @@ describe('defaultPaidScopeDeps', () => {
       $or: [
         { userId: { $in: ['owner', 'member'] } },
         { users: { $elemMatch: { userId: { $in: ['owner', 'member'] }, permissions: { $in: ['read', 'write'] } } } },
+        { coOwnerUserIds: { $in: ['owner', 'member'] } },
         { adminUserIds: { $in: ['owner', 'member'] } },
         { billingManagerUserIds: { $in: ['owner', 'member'] } },
       ],
     });
     expect(queryMocks.select).toHaveBeenCalledWith(
-      'userId users.userId users.permissions adminUserIds billingManagerUserIds'
+      'userId users.userId users.permissions coOwnerUserIds adminUserIds billingManagerUserIds'
     );
     expect(queryMocks.lean).toHaveBeenCalledOnce();
   });

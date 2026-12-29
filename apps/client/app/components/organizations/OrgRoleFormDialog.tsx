@@ -292,28 +292,49 @@ const OrgRoleFormDialog: FC<OrgRoleFormDialogProps> = ({ organizationId, form, c
             })}
           </Stack>
         </Stack>
-        {errorAlert}
-        <Stack direction="row" gap={1} alignItems="center" justifyContent="flex-end" flexWrap="wrap">
-          {!readOnly && hint && (
-            <Typography level="body-sm" sx={{ mr: 'auto', color: 'text.secondary' }} data-testid="org-role-form-hint">
-              {hint}
-            </Typography>
-          )}
-          <Button
-            type="button"
-            variant="plain"
-            color="neutral"
-            disabled={busy}
-            onClick={onClose}
-            data-testid="org-role-form-cancel-btn"
-          >
-            {readOnly ? 'Close' : 'Cancel'}
-          </Button>
-          {!readOnly && (
-            <Button type="submit" disabled={!!hint || nameTaken} loading={busy} data-testid="org-role-form-save-btn">
-              {!editing ? 'Create role' : needsReview ? 'Review changes' : 'Save changes'}
+        {/* Pinned over the shell's padding, so an error and Save stay in view while the permissions scroll. */}
+        <Stack
+          gap={1}
+          sx={{
+            position: 'sticky',
+            bottom: { xs: '-1rem', sm: '-1.5rem' },
+            zIndex: 1,
+            mx: { xs: -2, sm: -3 },
+            mb: { xs: -2, sm: -3 },
+            px: { xs: 2, sm: 3 },
+            py: 2,
+            bgcolor: 'background.surface',
+            borderTop: '1px solid',
+            borderColor: 'divider',
+          }}
+        >
+          {errorAlert}
+          <Stack direction="row" gap={1} alignItems="center" justifyContent="flex-end" flexWrap="wrap">
+            {!readOnly && hint && (
+              <Typography
+                level="body-sm"
+                sx={{ mr: 'auto', flexBasis: { xs: '100%', sm: 'auto' }, color: 'text.secondary' }}
+                data-testid="org-role-form-hint"
+              >
+                {hint}
+              </Typography>
+            )}
+            <Button
+              type="button"
+              variant="plain"
+              color="neutral"
+              disabled={busy}
+              onClick={onClose}
+              data-testid="org-role-form-cancel-btn"
+            >
+              {readOnly ? 'Close' : 'Cancel'}
             </Button>
-          )}
+            {!readOnly && (
+              <Button type="submit" disabled={!!hint || nameTaken} loading={busy} data-testid="org-role-form-save-btn">
+                {!editing ? 'Create role' : needsReview ? 'Review changes' : 'Save changes'}
+              </Button>
+            )}
+          </Stack>
         </Stack>
       </Stack>
     </OrgRoleDialogShell>

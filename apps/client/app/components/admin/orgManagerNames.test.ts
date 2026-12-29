@@ -19,6 +19,18 @@ describe('orgManagerNames', () => {
     expect(orgManagerNames({ ...base, adminUserIds: ['m1', 'gone'] })).toEqual(['Manager One']);
   });
 
+  it('names co-owners and custom-role holders who manage members', () => {
+    const customRoles = [
+      { id: 'r1', name: 'Lead', permissions: ['manageMembers' as const], memberUserIds: ['m2'] },
+      { id: 'r2', name: 'Auditor', permissions: ['viewAudit' as const], memberUserIds: ['m3'] },
+    ];
+    const users = [...base.users, { userId: 'm3' }];
+    expect(orgManagerNames({ ...base, users, coOwnerUserIds: ['m1'], customRoles })).toEqual([
+      'Manager One',
+      'm2@example.com',
+    ]);
+  });
+
   it('never lists the owner or ordinary members', () => {
     expect(orgManagerNames({ ...base, adminUserIds: ['owner'] })).toEqual([]);
   });

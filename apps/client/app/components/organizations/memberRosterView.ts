@@ -57,6 +57,10 @@ export const getMemberRole = (
     : { role, customRole: null };
 };
 
+/** Custom roles in the order every list and menu shows them. */
+export const byRoleName = <R extends { name: string }>(roles: readonly R[] | null | undefined): R[] =>
+  [...(roles ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+
 /** What to call the row's role: a custom role by its name, a built-in through `label`. */
 export const memberRoleName = (
   { role, customRole }: Pick<RosterMember, 'role' | 'customRole'>,

@@ -43,7 +43,7 @@ import { formatAccountAge, formatLastActiveTitle } from '@client/app/components/
 import CreditLimitModal from './CreditLimitModal';
 import OffboardMemberDialog from './OffboardMemberDialog';
 import { formatMemberCredits, formatMemberCreditUsage } from './memberCreditBudget';
-import { memberRoleName, RosterMember, rosterGridColumns, ROSTER_TABLE_QUERY } from './memberRosterView';
+import { byRoleName, memberRoleName, RosterMember, rosterGridColumns, ROSTER_TABLE_QUERY } from './memberRosterView';
 
 /** A roster row: the safe user shape plus its org standing. Pending invites are not rows (PendingInvitationsTable). */
 export type OrganizationRosterRow = IUserDocument & RosterMember & { permissions: Permission[] };
@@ -167,7 +167,7 @@ const OrganizationUserCard: FC<OrganizationUserCardProps> = ({
     canAssignOrgRole(currentUser ?? { id: '' }, organization, user.id, role) &&
     (role === 'member' || (!user.isBanned && orgAclRowConfersMembership(user)));
   const selectableRoles = ASSIGNABLE_ORG_ROLES.filter(role => role !== memberRole && isAssignableRole(role));
-  const customRoles = organization.customRoles ?? [];
+  const customRoles = byRoleName(organization.customRoles);
   const currentCustomRoleId = memberRole === 'custom' ? user.customRole?.id : undefined;
   const selectableCustomRoles = customRoles.filter(({ id }) => id !== currentCustomRoleId && isAssignableRole(id));
   const canChangeRole = !isOwner && !organization.personal && selectableRoles.length + selectableCustomRoles.length > 0;

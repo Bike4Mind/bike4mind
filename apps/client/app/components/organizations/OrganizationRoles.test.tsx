@@ -128,6 +128,12 @@ describe('OrganizationRoles', () => {
     expect(await actionsOf('manager')).toEqual(['View', 'Duplicate']);
   });
 
+  it('lists custom roles by name', async () => {
+    await renderRoles([auditor, heldRole]);
+    const rows = within(screen.getByTestId('org-roles-custom')).getAllByRole('listitem');
+    expect(rows.map(row => row.dataset.testid)).toEqual(['org-role-row-analyst', 'org-role-row-auditor']);
+  });
+
   it('shows the empty state', async () => {
     await renderRoles([]);
     expect(screen.getByTestId('org-roles-empty').textContent).toBe(
