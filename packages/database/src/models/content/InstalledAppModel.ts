@@ -24,6 +24,7 @@ export type IInstalledAppDocument = {
   bundle_hash: string;
   name: string;
   description?: string;
+  icon?: string;
   grants: unknown[];
   declined: unknown[];
   status: { state: InstalledAppState } & Record<string, unknown>;
@@ -72,6 +73,7 @@ const schema = new Schema<IInstalledAppDocument>(
     bundle_hash: { type: String, required: true },
     name: { type: String, required: true },
     description: { type: String },
+    icon: { type: String },
     grants: { type: [grantSchema], default: [] },
     declined: { type: [Schema.Types.Mixed], default: [] },
     status: { type: statusSchema, required: true },
@@ -111,6 +113,7 @@ function toInstalledApp(document: LeanInstalledApp): InstalledApp {
     bundle_hash: document.bundle_hash,
     name: document.name,
     ...(document.description === undefined ? {} : { description: document.description }),
+    ...(document.icon === undefined ? {} : { icon: document.icon }),
     grants: document.grants,
     declined: document.declined,
     status: document.status,

@@ -169,6 +169,8 @@ async function payGearAlone(
     throw err;
   }
   if (gear.outcome === 'blocked') return { status: 403, body: { error: 'account_blocked' } };
+  // Paid by a concurrent claim, as in the catch above: that claim reports the completion.
+  if (gear.outcome === 'duplicate') return refusal;
   const creditsAwarded = gear.outcome === 'paid' ? gear.creditsAdded : 0;
   const queued = gear.outcome === 'queued';
   return {

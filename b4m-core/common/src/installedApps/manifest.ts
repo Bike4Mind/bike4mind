@@ -41,13 +41,16 @@ export const AppBundlePathSchema = z
 
 export type AppBundlePath = z.infer<typeof AppBundlePathSchema>;
 
+/** Longest app name, in UTF-16 units. */
+export const APP_NAME_MAX_LENGTH = 80;
+
 const NonBlankStringSchema = (max: number) => z.string().max(max).regex(/\S/, 'Must not be blank');
 
 /** An app's manifest, built into its bundle from a pinned artifact version. */
 export const AppManifestSchema = z.object({
   manifest_version: z.literal(APP_MANIFEST_VERSION),
   api_version: AppBridgeApiVersionSchema,
-  name: NonBlankStringSchema(80),
+  name: NonBlankStringSchema(APP_NAME_MAX_LENGTH),
   description: NonBlankStringSchema(500).optional(),
   /** Bundle-relative path to the app icon (SVG or PNG); absent means the host draws a default. */
   icon: AppBundlePathSchema.optional(),

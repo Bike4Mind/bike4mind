@@ -370,6 +370,8 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'ops.sre.tracking_rerun': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'ops.sre.tracking_retried': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'ops.dlq.replayed': { category: 'support', severity: 'notice', write: 'bestEffort' },
+  'ops.file_repair.group_retry_requested': { category: 'support', severity: 'notice', write: 'strict' },
+  'ops.file_repair.group_retried': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'ops.dlq.discarded': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'ops.dlq.triage.dismissed': { category: 'support', severity: 'notice', write: 'strict' },
   'ops.dlq.triage.accepted': { category: 'support', severity: 'notice', write: 'strict' },

@@ -181,13 +181,13 @@ export class ProductionsClient {
     }
   }
 
-  async render(id: string, outputIds: string[], skipLocalMedia?: boolean): Promise<StudioRenderJob[]> {
+  async render(id: string, outputIds: string[]): Promise<StudioRenderJob[]> {
     try {
       // Null is stated, never omitted: an omitted payer bills the active organization, not the Personal pick.
       const { organization_id } = await this.getPayer();
       const response = await this.api.post<unknown>(
         `${itemPath(id)}/renders`,
-        { outputIds, organization_id, ...(skipLocalMedia ? { skipLocalMedia: true } : {}) },
+        { outputIds, organization_id },
         { timeout: TIMEOUT_MS.write }
       );
       return StudioRenderCreateResponseSchema.parse(response).jobs;

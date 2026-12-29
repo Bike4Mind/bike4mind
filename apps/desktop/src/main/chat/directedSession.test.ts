@@ -104,11 +104,16 @@ describe('directed session', () => {
     const get = vi.fn(async () => ({
       template: 'short_film',
       brief: { tone: 'tense' },
-      timeline: { durationMs: 30_000 },
+      timeline: { durationMs: 30_000, outputs: [{ aspectRatio: '9:16' }, { aspectRatio: '1:1' }] },
     }));
     const briefing = await loadDirectorBriefing({ compositionId: ID, client: { get } } as never, () => undefined);
     expect(get).toHaveBeenCalledWith(ID);
-    expect(briefing).toMatchObject({ template: 'short_film', tone: 'tense', durationMs: 30_000 });
+    expect(briefing).toMatchObject({
+      template: 'short_film',
+      tone: 'tense',
+      durationMs: 30_000,
+      aspectRatios: ['9:16', '1:1'],
+    });
   });
 
   it('directs as an ad when the production cannot be read', async () => {
@@ -146,8 +151,17 @@ describe('a director that writes its own scenes', () => {
   it('asks for a call to action only in an ad, and for caption room only with captions on', () => {
     expect(authoredScenesRule(false, true)).toContain('call to action');
     expect(authoredScenesRule(true, true)).not.toContain('call to action');
-    expect(content('ad_campaign')).toContain('bottom 22%');
-    expect(content('ad_campaign', false)).not.toContain('bottom 22%');
+    expect(content('ad_campaign')).toContain('Captions cover the bottom');
+    expect(content('ad_campaign', false)).not.toContain('Captions cover the bottom');
+  });
+
+  it('asks for one scene that fits every shape, with the caption area of each', () => {
+    const rule = authoredScenesRule(false, true, ['16:9', '9:16', '1:1']);
+    for (const size of ['16:9 (1920x1080)', '9:16 (1080x1920)', '1:1 (1080x1080)']) expect(rule).toContain(size);
+    expect(rule).toMatch(/never cropped/);
+    const covered = (ratio: string) => Number(new RegExp(`(\\d+)% of the height in ${ratio}`).exec(rule)![1]);
+    expect(covered('9:16')).toBeGreaterThan(covered('16:9'));
+    expect(authoredScenesRule(false, true, ['16:9'])).not.toMatch(/never cropped/);
   });
 
   it('names no particular product', () => {

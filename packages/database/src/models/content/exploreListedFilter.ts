@@ -27,6 +27,9 @@ const NOT_MODERATED_OUT = {
   ],
 };
 
+/** What a page must be for Explore to show it, apart from its owner's choice to list it. */
+const EXPLORE_ELIGIBLE = { visibility: 'public', deletedAt: null, accessGate: null, ...NOT_MODERATED_OUT };
+
 /**
  * The PublishedArtifact query for pages Explore may show. It re-checks visibility and gate rather than
  * trusting the flag alone. The owner's account is not checked here: pair it with excludeNonLiveOwners
@@ -34,7 +37,15 @@ const NOT_MODERATED_OUT = {
  * the partial Explore index.
  */
 export function exploreListedFilter(): Record<string, unknown> {
-  return { listedInExplore: true, visibility: 'public', deletedAt: null, accessGate: null, ...NOT_MODERATED_OUT };
+  return { listedInExplore: true, ...EXPLORE_ELIGIBLE };
+}
+
+/**
+ * Pages Explore could show if their owner listed them. Pair it with ownerLivePublicationsFilter
+ * (apps/client/server/services/publish/publicationControl.ts): only the owner may list a page.
+ */
+export function exploreAddableFilter(): Record<string, unknown> {
+  return { listedInExplore: { $ne: true }, ...EXPLORE_ELIGIBLE };
 }
 
 /**

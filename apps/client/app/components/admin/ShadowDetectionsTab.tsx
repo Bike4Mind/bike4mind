@@ -246,6 +246,7 @@ export type DetectionContext = {
   campaignMembers: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
   listTruncated: boolean;
   keepActive: KeepActiveContext;
+  suspended: ReadonlySet<string>;
 };
 
 const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
@@ -253,7 +254,7 @@ const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
 const spendingNowKey = (detectionId: string, userId: string) => `${detectionId}:${userId}`;
 
 const spendingOnRow = (row: ShadowDetectionRow, userId: string, context: DetectionContext) => {
-  if (row.verdict || context.accounts.get(userId)?.status === 'suspended') return undefined;
+  if (row.verdict || context.suspended.has(userId)) return undefined;
   return rowSpending(context.spendingNow && context.spendingNow.get(spendingNowKey(row.id, userId)));
 };
 
@@ -1832,6 +1833,10 @@ export const ShadowDetectionsTab: React.FC = () => {
   const accountPaid = detections.data?.accountPaid;
   const spendingNow = detections.data?.spendingNow;
   const campaignNests = useMemo(() => nestUnderCampaigns(listed ?? []), [listed]);
+  const suspended = useMemo(
+    () => new Set((accounts ?? []).flatMap(({ userId, status }) => (status === 'suspended' ? [userId] : []))),
+    [accounts]
+  );
   const context = useMemo<DetectionContext>(
     () => ({
       accounts: new Map((accounts ?? []).map(account => [account.userId, account])),
@@ -1848,6 +1853,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       campaignMembers: new Map(campaignNests.map(nest => [nest.campaign.id, nest.members])),
       listTruncated: !!detections.data?.truncated,
       keepActive,
+      suspended,
     }),
     [
       listed,
@@ -1862,6 +1868,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       campaignNests,
       detections.data?.truncated,
       keepActive,
+      suspended,
     ]
   );
   const accountGroups = useMemo(() => (grouping === 'account' ? groupByAccount(listed ?? []) : []), [grouping, listed]);
@@ -1875,10 +1882,6 @@ export const ShadowDetectionsTab: React.FC = () => {
     [context.accounts, context.caseAccounts, accountPaid]
   );
   const mayHideDetections = !!detections.data?.truncated || narrowsCases(detector, verdict);
-  const suspended = useMemo(
-    () => new Set((accounts ?? []).flatMap(({ userId, status }) => (status === 'suspended' ? [userId] : []))),
-    [accounts]
-  );
   const spendingByAccount = useMemo(
     () => accountSpending(listed ?? [], spendingNow ?? null, suspended),
     [listed, spendingNow, suspended]
