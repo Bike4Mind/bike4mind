@@ -201,6 +201,19 @@ describe('checkFreeTierFeatureDailyLimit', () => {
     await expect(check()).rejects.toMatchObject({ statusCode: 429 });
   });
 
+  // The rows ChatCompletionProcess writes for a turn its uncharged-turn allowance covers in full, in part or not at all.
+  it('counts an empty or errored chat turn at what it was charged, not at what it cost', async () => {
+    store({ chat: { dailyLimit: 30 } });
+    await spend('chat', 0, { costUsd: 5 });
+    await spend('chat', 0, { costUsd: 5, status: 'error' });
+    await expect(check()).resolves.toBeUndefined();
+
+    await spend('chat', 29, { costUsd: 5, status: 'error' });
+    await expect(check()).resolves.toBeUndefined();
+    await spend('chat', 1, { costUsd: 5 });
+    await expect(check()).rejects.toMatchObject({ statusCode: 429 });
+  });
+
   it('does not count other features, org-billed work, or an earlier day', async () => {
     store({ chat: { dailyLimit: 1 }, image: { dailyLimit: 1 } });
     await spend('video_generation', 50);
