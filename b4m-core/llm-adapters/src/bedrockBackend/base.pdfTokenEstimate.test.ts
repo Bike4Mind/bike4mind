@@ -1,3 +1,4 @@
+import { deflateSync } from 'node:zlib';
 import { describe, it, expect } from 'vitest';
 import { ChatModels, type IMessage } from '@bike4mind/common';
 import AnthropicBedrockBackend from './anthropic';
@@ -7,6 +8,20 @@ const pdf = (pageObjects: number, paddingBytes = 3_000_000): string =>
   Buffer.from(
     '%PDF-1.4\n<< /Type /Pages /Count 1 >>\n' + '<< /Type /Page >>\n'.repeat(pageObjects) + 'x'.repeat(paddingBytes)
   ).toString('base64');
+
+const PAGE_OBJECT = '<< /Type /Page >>\n';
+
+// PDF 1.5+ layout: page objects deflated inside object streams, optionally with some saved in plain form.
+const compressedPdf = (streams: string[], plainPages = 0): string =>
+  Buffer.concat([
+    Buffer.from('%PDF-1.5\n'),
+    ...streams.flatMap(content => [
+      Buffer.from('<< /Type /ObjStm /Filter /FlateDecode >>\nstream\n'),
+      deflateSync(content),
+      Buffer.from('\nendstream\n'),
+    ]),
+    Buffer.from(PAGE_OBJECT.repeat(plainPages)),
+  ]).toString('base64');
 
 const pdfBlock = (data: string) => ({
   type: 'document',
@@ -70,6 +85,26 @@ describe('Bedrock context pre-flight with PDF documents', () => {
 
     expect(tokens).toBeGreaterThanOrEqual(33_000);
     expect(tokens).toBeLessThan(33_100);
+  });
+
+  it.each([
+    ['in one object stream', compressedPdf([PAGE_OBJECT.repeat(40)])],
+    ['across object streams', compressedPdf([PAGE_OBJECT.repeat(25), PAGE_OBJECT.repeat(15)])],
+    ['with one page also saved in plain form', compressedPdf([PAGE_OBJECT.repeat(40)], 1)],
+  ])('counts compressed pages %s', (_name, data) => {
+    const tokens = estimate(pdfBlock(data));
+
+    expect(tokens).toBeGreaterThanOrEqual(120_000);
+    expect(tokens).toBeLessThan(120_100);
+  });
+
+  it('stops inflating at the byte limit and keeps the pages already counted', () => {
+    const oversized = PAGE_OBJECT + ' '.repeat(20_000_000);
+
+    const tokens = estimate(pdfBlock(compressedPdf([PAGE_OBJECT.repeat(10), oversized])));
+
+    expect(tokens).toBeGreaterThanOrEqual(30_000);
+    expect(tokens).toBeLessThan(30_100);
   });
 
   it('still counts a plain-text document source as text', () => {

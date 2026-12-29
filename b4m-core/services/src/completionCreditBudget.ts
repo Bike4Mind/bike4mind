@@ -16,7 +16,7 @@ export const IMAGE_INPUT_TOKEN_ESTIMATE = 5_000;
  */
 export const PDF_PAGE_HOLD_TOKEN_ESTIMATE = 5_000;
 
-/** For a PDF whose page objects are compressed: half the adapter's figure, so twice the pages. */
+/** For a PDF with no readable page objects: half the adapter's figure, so twice the pages. */
 const PDF_HOLD_BYTES_PER_PAGE_FALLBACK = 50_000;
 
 // Every dialect normalizeMultimodalMessages accepts; a tool result can nest them too.
