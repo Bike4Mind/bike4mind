@@ -62,6 +62,7 @@ import {
   listInstalledAppsContract,
   revokeInstalledAppContract,
   getInstalledAppBundleContract,
+  getInstalledAppAvailabilityContract,
 } from './installedApps.contract';
 import {
   registerRemoteHostContract,
@@ -359,6 +360,7 @@ export const CONTRACTS: readonly EndpointContract[] = [
   listInstalledAppsContract,
   revokeInstalledAppContract,
   getInstalledAppBundleContract,
+  getInstalledAppAvailabilityContract,
   registerRemoteHostContract,
   listRemoteHostsContract,
   deleteRemoteHostContract,

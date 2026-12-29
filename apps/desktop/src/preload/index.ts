@@ -403,7 +403,7 @@ const api: DesktopApi = {
   installedApps: {
     list: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsList),
     refresh: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsRefresh),
-    available: () => ipcRenderer.invoke(IPC_CHANNELS.installedAppsAvailable),
+    available: (artifactId?: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsAvailable, artifactId),
     install: (request: InstalledAppInstallRequest) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsInstall, request),
     open: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsOpen, appId),
     uninstall: (appId: string) => ipcRenderer.invoke(IPC_CHANNELS.installedAppsUninstall, appId),

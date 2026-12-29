@@ -33,7 +33,9 @@ export function registerInstalledAppsIpc<S extends AppSessionPort>(deps: Install
 
   deps.handle(IPC_CHANNELS.installedAppsList, async (): Promise<InstalledAppsSnapshot> => (await runtime()).snapshot());
   deps.handle(IPC_CHANNELS.installedAppsRefresh, async () => (await runtime()).refresh());
-  deps.handle(IPC_CHANNELS.installedAppsAvailable, async () => (await runtime()).available());
+  deps.handle(IPC_CHANNELS.installedAppsAvailable, async (_event, artifactId) =>
+    (await runtime()).available(typeof artifactId === 'string' ? artifactId : undefined)
+  );
   deps.handle(IPC_CHANNELS.installedAppsInstall, async (_event, request) => {
     const { artifactId, artifactVersion, name, icon } = (request ?? {}) as Record<string, unknown>;
     return (await runtime()).install({

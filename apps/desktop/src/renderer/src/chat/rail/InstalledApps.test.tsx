@@ -245,6 +245,18 @@ describe('Install as app', () => {
     expect(byTestId('artifacts-place-install-app-btn')).toBeNull();
   });
 
+  it.each([
+    ['offered when only the server allows this artifact', false, true],
+    ['not offered when the server refuses this artifact', true, false],
+  ])('is %s, whatever the platform setting says', async (_label, platform, artifact) => {
+    const apps = fakeApps();
+    apps.available.mockImplementation((async (id?: string) => (id === undefined ? platform : artifact)) as never);
+    await mount(apps);
+    await openMenu();
+    expect(apps.available).toHaveBeenCalledWith('art-1');
+    expect(byTestId('artifacts-place-install-app-btn') !== null).toBe(artifact);
+  });
+
   it('offers Open app instead for an installed artifact', async () => {
     const apps = fakeApps([app()]);
     await mount(apps);

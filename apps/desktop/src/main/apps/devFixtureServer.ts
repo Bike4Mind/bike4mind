@@ -80,6 +80,7 @@ export async function createDevFixtureServer(directory: string): Promise<Install
       return listPage().data.find(record => record.app_id === appId);
     },
     fetchSettings: async () => [{ settingName: 'EnableInstalledApps', settingValue: true }],
+    fetchAvailability: async () => ({ available: true }),
 
     revokeInstalledApp: async appId => {
       if (!fixtures.has(appId)) throw new InstalledAppsServerError({ kind: 'http', status: 404, message: 'Not found' });
