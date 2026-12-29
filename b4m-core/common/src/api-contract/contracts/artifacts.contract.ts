@@ -491,7 +491,7 @@ export const publishArtifactContract = defineEndpoint({
     202: NEEDS_CONFIRMATION_202,
     409: {
       description:
-        'The artifact already has a page (use republish or unpublish it first), `slug` is used by another of your pages, or a concurrent request published this artifact first.',
+        'The artifact already has a page (use republish or unpublish it first), `slug` is used by another of your pages or reserved by an official post, or a concurrent request published this artifact first. A page converted into an official post still counts as the page of its artifact; changing it needs the right to publish for that organization.',
       schema: ApiErrorSchema,
     },
   },

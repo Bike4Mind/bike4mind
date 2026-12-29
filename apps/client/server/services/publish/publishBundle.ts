@@ -640,7 +640,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
       listedInExplore?: boolean;
     } | null>();
 
-  // Asked after the lookup too, so a conversion that finished between the two cannot leave its old address looking free.
+  // Asked after the lookup too, so a conversion that finished between the two cannot leave its old address looking
+  // free.
   if (!previous && (await findPostByFormerAddress(manifest))) throw addressReserved();
   // Checked again here: another publish may have taken the address since the upload.
   if (previous && manifest.createOnly) throw slugTaken();
@@ -1000,7 +1001,13 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
   // match a competing publisher's row. The unique live-slug index rejects that insert instead.
   // update-validators-off: moved verbatim from the finalize handler; publish-time validation is done above
   const saved = await PublishedArtifact.findOneAndUpdate(
-    { ...scope, publicId, ...(previous ? { ...publishedContentSnapshotFilter(previous), revisingAt: null } : {}) },
+    {
+      ...scope,
+      publicId,
+      ...(previous
+        ? { ...publishedContentSnapshotFilter(previous), publishedAs: previous.publishedAs ?? null, revisingAt: null }
+        : {}),
+    },
     { ...update, ...(previous ? { $unset: { indexObjectPath: 1, ...v1MarkerUnset } } : {}) },
     { upsert: !previous, returnDocument: 'after' }
   ).catch((err: unknown) => {

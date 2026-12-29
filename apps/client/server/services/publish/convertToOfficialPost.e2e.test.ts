@@ -16,11 +16,18 @@ const h = vi.hoisted(() => ({
   invalidate: vi.fn(),
   invalidateMany: vi.fn(),
   invalidateOrg: vi.fn(),
+  /** Runs before a storage upload, to interleave another request. */
+  onUpload: null as null | ((key: string) => Promise<void>),
+  publicLink: vi.fn(),
+  quota: vi.fn(),
+  consume: vi.fn(),
+  refund: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getPublishedArtifactsStorage: () => ({
     upload: async (data: Buffer | string, key: string) => {
+      await h.onUpload?.(key);
       if (h.failOn?.('upload', key)) throw new Error('storage down');
       h.objects.set(key, Buffer.from(data));
       return key;
@@ -51,12 +58,9 @@ vi.mock('@bike4mind/server-utils/services/publish/invalidatePublishCdn', () => (
   invalidateOrganizationPagesCdn: h.invalidateOrg,
   toCacheTarget: (page: { source: { kind: string } }) => ({ ...page, sourceKind: page.source.kind }),
 }));
-vi.mock('./organizationPolicy', () => ({ assertPublicationPublicLink: vi.fn() }));
-vi.mock('./checkPublishQuota', () => ({
-  archivedVersionBytes: () => 0,
-  checkPublishQuota: async () => ({ ok: true }),
-}));
-vi.mock('./publishRateLimit', () => ({ consumePublishAction: async () => ({ refund: vi.fn() }) }));
+vi.mock('./organizationPolicy', () => ({ assertPublicationPublicLink: h.publicLink }));
+vi.mock('./checkPublishQuota', () => ({ archivedVersionBytes: () => 0, checkPublishQuota: h.quota }));
+vi.mock('./publishRateLimit', () => ({ consumePublishAction: h.consume }));
 
 import { SLUG_OWNED_BY_OTHER } from '@bike4mind/common';
 import { convertToOfficialPost, type ConvertToOfficialPostInput } from './convertToOfficialPost';
@@ -82,6 +86,7 @@ const actor = (id: string, isAdmin = false) => ({
   createdAt: new Date('2025-01-01'),
 });
 const html = (body: string) => `<!doctype html><html><head></head><body>${body}</body></html>`;
+const ASSET = 'body { color: black; }';
 
 let mongo: Awaited<ReturnType<typeof createMongoServer>>;
 beforeAll(async () => {
@@ -97,6 +102,10 @@ beforeEach(async () => {
   vi.clearAllMocks();
   h.objects.clear();
   h.failOn = null;
+  h.onUpload = null;
+  h.publicLink.mockReset();
+  h.quota.mockReset().mockResolvedValue({ ok: true });
+  h.consume.mockReset().mockResolvedValue({ refund: h.refund });
   await Promise.all([
     User.deleteMany({}),
     PublishedArtifact.deleteMany({}),
@@ -135,10 +144,14 @@ async function publish(body: string, over: Record<string, unknown> = {}, userId 
     title: 'Hello',
     visibility: 'public',
     source: { kind: 'bundle', artifactId: 'artifact-1' },
-    files: [{ path: 'index.html', size: content.length, mimeType: 'text/html' }],
+    files: [
+      { path: 'index.html', size: content.length, mimeType: 'text/html' },
+      { path: 'style.css', size: ASSET.length, mimeType: 'text/css' },
+    ],
     ...over,
   } as Parameters<typeof createBundleUpload>[0]);
   h.objects.set(`drafts/${draftId}/index.html`, Buffer.from(content));
+  h.objects.set(`drafts/${draftId}/style.css`, Buffer.from(ASSET));
   return finalizeBundle({ user: actor(userId), logger, draftId });
 }
 
@@ -179,6 +192,7 @@ describe('converting a personal page', () => {
     const archives = (prefix: string) => keysUnder(`${prefix}versions/`).map(key => key.slice(prefix.length));
     const archived = archives(`user/${AUTHOR}/hello/`);
     expect(archived).toHaveLength(1);
+    h.invalidate.mockClear();
 
     const result = await convert(publicId, { slug: 'launch' });
 
@@ -200,6 +214,11 @@ describe('converting a personal page', () => {
     expect(after.versions).toEqual(before.versions);
     expect(await servedHtml(publicId)).toContain('two');
     expect(keysUnder(`user/${AUTHOR}/hello/`)).toEqual([]);
+    expect(h.objects.get(`organization/${ORG}/launch/style.css`)?.toString()).toBe(ASSET);
+    expect(h.invalidate.mock.calls.map(([target]) => target)).toMatchObject([
+      PERSONAL,
+      { ...OFFICIAL, slug: 'launch' },
+    ]);
     expect(archives(`organization/${ORG}/launch/`)).toEqual(archived);
     expect(await auditActions()).toEqual(['official_post.converted']);
     expect(await PublishedArtifact.countDocuments({})).toBe(1);
@@ -249,14 +268,20 @@ describe('converting a personal page', () => {
     const publicId = await personalPage();
     await convert(publicId);
     for (const organizationId of [ORG, OTHER_ORG]) {
-      await expect(convert(publicId, { organizationId })).rejects.toMatchObject({ statusCode: 409 });
+      await expect(convert(publicId, { organizationId })).rejects.toMatchObject({
+        statusCode: 409,
+        additionalInfo: { errorCode: 'already_official' },
+      });
     }
     expect(await page(publicId)).toMatchObject(OFFICIAL);
   });
 
   it('keeps a Team page to its own organization and lets it keep its address', async () => {
     const { publicId } = await publish('team', { tier: 'organization', scopeId: ORG, visibility: 'organization' });
-    await expect(convert(publicId, { organizationId: OTHER_ORG })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(convert(publicId, { organizationId: OTHER_ORG })).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { errorCode: 'other_organization' },
+    });
     await convert(publicId);
     expect(await page(publicId)).toMatchObject({ ...OFFICIAL, publishedAs: 'organization', visibility: 'public' });
     expect(await servedHtml(publicId)).toContain('team');
@@ -301,6 +326,83 @@ describe('a conversion that fails part-way', () => {
       expect(await page(publicId)).toMatchObject(OFFICIAL);
     }
   );
+
+  it.each([
+    ["the organization's public link policy", () => h.publicLink.mockRejectedValueOnce(new Error('not allowed'))],
+    ['the storage quota', () => h.quota.mockResolvedValueOnce({ ok: false, status: 413, error: 'not allowed' })],
+    ['the daily publish allowance', () => h.consume.mockRejectedValueOnce(new Error('not allowed'))],
+  ])('is refused by %s, leaving the page and its files alone', async (_label, refuse) => {
+    const publicId = await personalPage();
+    const files = keysUnder('user/').sort();
+    refuse();
+    await expect(convert(publicId)).rejects.toThrow('not allowed');
+    await expectUntouched(publicId, files);
+  });
+
+  it('hands the publish action back once when a file copy fails', async () => {
+    const publicId = await personalPage();
+    h.refund.mockClear();
+    h.failOn = () => true;
+    await expect(convert(publicId)).rejects.toThrow('storage down');
+    expect(h.refund).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses files that no longer match the manifest', async () => {
+    const publicId = await personalPage();
+    const { storageKeyPrefix, indexObjectPath } = await page(publicId);
+    h.objects.set(`${storageKeyPrefix}${indexObjectPath ?? 'index.html'}`, Buffer.from('tampered'));
+    await expect(convert(publicId)).rejects.toMatchObject({
+      statusCode: 409,
+      additionalInfo: { errorCode: 'page_files_unavailable' },
+    });
+    expect(await page(publicId)).toMatchObject({ ...PERSONAL, revisingAt: null });
+    expect(keysUnder('organization/')).toEqual([]);
+  });
+
+  it("keeps the other page's files when it takes the address during the copy", async () => {
+    const publicId = await personalPage();
+    const files = keysUnder('user/').sort();
+    const winner = `organization/${ORG}/hello/`;
+    h.onUpload = async key => {
+      if (!key.startsWith(winner)) return;
+      h.onUpload = null;
+      await PublishedArtifact.collection.insertOne({ ...OFFICIAL, publicId: 'winner', deletedAt: null });
+      h.objects.set(`${winner}style.css`, Buffer.from('theirs'));
+    };
+    await expect(convert(publicId)).rejects.toMatchObject({
+      additionalInfo: { errorCode: 'official_address_taken' },
+    });
+    expect(await page(publicId)).toMatchObject({ ...PERSONAL, revisingAt: null });
+    expect(keysUnder('user/').sort()).toEqual(files);
+    // Ours alone is removed; the shared keys under the prefix are now the other page's.
+    expect(keysUnder(`${winner}revisions/`)).toEqual([]);
+    expect(h.objects.has(`${winner}style.css`)).toBe(true);
+  });
+
+  it('keeps both copies of the files when the switch cannot be confirmed', async () => {
+    const publicId = await personalPage();
+    const files = keysUnder('user/').sort();
+    const updateOne = PublishedArtifact.updateOne.bind(PublishedArtifact);
+    let lost = false;
+    vi.spyOn(PublishedArtifact, 'updateOne').mockImplementation(((...args: Parameters<typeof updateOne>) => {
+      const isSwitch = JSON.stringify(args[1] ?? {}).includes('previousAddresses');
+      if (!isSwitch && !lost) return updateOne(...args);
+      return (async () => {
+        if (isSwitch) await updateOne(...args);
+        lost = true;
+        throw new Error('connection lost');
+      })();
+    }) as typeof updateOne);
+    await expect(convert(publicId)).rejects.toThrow('connection lost');
+    expect(keysUnder('user/').sort()).toEqual(files);
+    expect(await servedHtml(publicId)).toContain('two');
+  });
+
+  it('takes over a lock left behind by an earlier request', async () => {
+    const publicId = await personalPage({ revisingAt: new Date(Date.now() - 10 * 60_000) });
+    await convert(publicId);
+    expect(await page(publicId)).toMatchObject({ ...OFFICIAL, revisingAt: null });
+  });
 
   const failSwitch = (landed: boolean) => {
     const updateOne = PublishedArtifact.updateOne.bind(PublishedArtifact);
@@ -354,6 +456,68 @@ describe('a settings change that overlaps a conversion', () => {
       updatePublishedPage({ user: actor(AUTHOR) as never, logger, publicId, patch: { visibility: 'private' } })
     ).rejects.toMatchObject({ statusCode: 409 });
     expect(await page(publicId)).toMatchObject({ ...OFFICIAL, visibility: 'public' });
+  });
+});
+
+describe('an unpublish that overlaps a conversion', () => {
+  it.each([
+    ['the publish page', (publicId: string) => deletePublishedPage({ user: actor(AUTHOR), publicId, logger })],
+    ['the v1 path', () => unpublishStoredArtifact({ user: actor(AUTHOR), artifactId: 'artifact-1', logger })],
+  ])('through %s is refused, so no post comes down unrecorded', async (_label, unpublish) => {
+    const publicId = await personalPage();
+    const save = PublishedArtifact.prototype.save;
+    vi.spyOn(PublishedArtifact.prototype, 'save').mockImplementationOnce(async function (
+      this: InstanceType<typeof PublishedArtifact>
+    ) {
+      await convert(publicId);
+      return save.call(this);
+    });
+    await expect(unpublish(publicId)).rejects.toMatchObject({ statusCode: 409 });
+    expect((await page(publicId)).deletedAt ?? null).toBeNull();
+    expect(await auditActions()).toEqual(['official_post.converted']);
+  });
+});
+
+describe('a publish that overlaps a conversion', () => {
+  it('does not take a converted Team page back to its team', async () => {
+    const team = { tier: 'organization', scopeId: ORG, visibility: 'organization' } as const;
+    const { publicId } = await publish('one', team);
+    h.onUpload = async key => {
+      if (key.startsWith('drafts/')) return;
+      h.onUpload = null;
+      await convert(publicId);
+    };
+    await expect(publish('two', team)).rejects.toMatchObject({ statusCode: 409 });
+    expect(await page(publicId)).toMatchObject({ publishedAs: 'organization', visibility: 'public' });
+  });
+
+  it('refuses a draft whose address was vacated while it was being finalized', async () => {
+    const publicId = await personalPage();
+    const content = html('late');
+    const { draftId } = await createBundleUpload({
+      user: actor(AUTHOR),
+      logger,
+      ...PERSONAL,
+      title: 'Hello',
+      visibility: 'public',
+      source: { kind: 'bundle', artifactId: 'artifact-2' },
+      files: [{ path: 'index.html', size: content.length, mimeType: 'text/html' }],
+    } as Parameters<typeof createBundleUpload>[0]);
+    h.objects.set(`drafts/${draftId}/index.html`, Buffer.from(content));
+    // Lands between the first address check and the lookup of the page at the address.
+    const findOne = PublishedArtifact.findOne.bind(PublishedArtifact);
+    vi.spyOn(PublishedArtifact, 'findOne').mockImplementationOnce(((...args: Parameters<typeof findOne>) => ({
+      select: (fields: string) => ({
+        lean: async () => {
+          await convert(publicId);
+          return findOne(...args)
+            .select(fields)
+            .lean();
+        },
+      }),
+    })) as unknown as typeof findOne);
+    await expect(finalizeBundle({ user: actor(AUTHOR), logger, draftId })).rejects.toMatchObject({ statusCode: 409 });
+    expect(await PublishedArtifact.countDocuments({})).toBe(1);
   });
 });
 
@@ -485,6 +649,43 @@ describe('later updates from the source', () => {
     expect((await page(publicId)).deletedAt ?? null).toBeNull();
   });
 
+  it('refuse a first v1 publish at the address the post left', async () => {
+    const publicId = await personalPage();
+    await convert(publicId, { slug: 'launch' });
+    const other = { ...stored, artifact: { ...artifact, id: 'artifact-2' } };
+    await expect(publishStoredArtifact({ ...other, visibility: 'public', slug: 'hello' })).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(await PublishedArtifact.countDocuments({})).toBe(1);
+  });
+
+  it('refuse a v1 unpublish once the author may no longer publish', async () => {
+    const publicId = await personalPage();
+    await convert(publicId);
+    await setOrg({ publisherUserIds: [] });
+    await expect(
+      unpublishStoredArtifact({ user: actor(AUTHOR), artifactId: artifact.id, logger })
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect((await page(publicId)).deletedAt ?? null).toBeNull();
+  });
+
+  it("are found by another publisher at the address another author's Team page left", async () => {
+    await setOrg({ publisherUserIds: [AUTHOR, MEMBER] });
+    const { publicId } = await publish('team', { tier: 'organization', scopeId: ORG, visibility: 'organization' });
+    await convert(publicId, { slug: 'renamed' });
+    const source = { slug: 'hello', artifactId: 'artifact-1' };
+    expect(await findOfficialPost({ organizationId: ORG, userId: MEMBER, source })).toMatchObject({ publicId });
+  });
+
+  it('stay on a post already at the derived address, not on the converted one', async () => {
+    const publicId = await personalPage();
+    await convert(publicId, { slug: 'launch' });
+    const at = { ...OFFICIAL, slug: 'derived', publishedAs: 'organization' };
+    const { publicId: held } = await publish('held', { ...at, source: { kind: 'bundle', artifactId: 'artifact-2' } });
+    expect((await publish('mine', at)).publicId).toBe(held);
+    expect(await servedHtml(publicId)).toContain('two');
+  });
+
   it('must stay public', async () => {
     const publicId = await personalPage();
     await convert(publicId);
@@ -542,6 +743,22 @@ describe('a shared reply', () => {
     await setOrg({ publisherUserIds: [] });
     await expect(reply({ renderedBody: 'third' })).rejects.toMatchObject({ statusCode: 403 });
     expect(await page(publicId)).toMatchObject({ renderedBody: 'second' });
+  });
+
+  it('is not overwritten by a re-publish that was already in flight', async () => {
+    const { publicId } = await settle();
+    h.consume.mockImplementationOnce(async () => {
+      await convert(publicId);
+      return { refund: h.refund };
+    });
+    expect(await reply({ visibility: 'private' })).toMatchObject({ ok: false, status: 409 });
+    expect(await page(publicId)).toMatchObject({ tier: 'organization', visibility: 'public' });
+  });
+
+  it('keeps the link of a shared file too', async () => {
+    const { publicId } = await settle({ source: { kind: 'fabfile', fabFileId: 'f1' } });
+    expect(await convert(publicId)).toMatchObject({ url: `/p/f/${publicId}` });
+    expect(await page(publicId)).toMatchObject({ publishedAs: 'organization', scopeId: ORG });
   });
 
   it('is refused when the organization already has a post of it', async () => {

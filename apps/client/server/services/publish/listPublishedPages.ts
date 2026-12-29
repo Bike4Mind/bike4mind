@@ -93,7 +93,8 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
   const ownerScoped = Boolean(sourceArtifactId || sourceMessageId || mine);
   if (ownerScoped) {
     // Every owner-scoped lookup lists only pages the caller still holds. A by-source lookup finds the caller's
-    // own page to update, so it leaves official posts out unless the caller asks for converted ones; `mine` lists them, marked by `publishedAs`.
+    // own page to update, so it leaves official posts out unless the caller asks for converted
+    // ones; `mine` lists them, marked by `publishedAs`.
     Object.assign(
       scope,
       sourceArtifactId || sourceMessageId

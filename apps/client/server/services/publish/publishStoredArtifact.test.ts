@@ -17,7 +17,7 @@ const m = vi.hoisted(() => ({
   invalidatePublishCdn: vi.fn(),
   enqueuePublishThumbnail: vi.fn(),
   deletePublishThumbnails: vi.fn(),
-  softDelete: vi.fn(),
+  softDelete: vi.fn().mockResolvedValue(undefined),
   recordListing: vi.fn(),
   buildReactArtifactBundle: vi.fn(),
   createConfirmation: vi.fn(),

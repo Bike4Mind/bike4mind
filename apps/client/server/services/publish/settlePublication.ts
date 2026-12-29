@@ -19,6 +19,7 @@ import { assertPublicationPublicLink } from './organizationPolicy';
 import { organizationAudience } from './organizationAudience';
 import { teamListingAfterChange } from './teamListing';
 import { assertNotOwnerOnly } from './ownerOnlyPage';
+import { CONVERTED_PAGES } from './formerAddress';
 
 export type SettleSource =
   { kind: 'reply'; sessionId: string; messageId: string } | { kind: 'fabfile'; fabFileId: string };
@@ -52,8 +53,7 @@ function newPublicId(): string {
 function findConvertedPost(ownerId: string, kind: SettleSource['kind'], sourceKey: Record<string, string | undefined>) {
   return PublishedArtifact.findOne({
     ownerId,
-    publishedAs: 'organization',
-    'previousAddresses.0': { $exists: true },
+    ...CONVERTED_PAGES,
     'source.kind': kind,
     ...sourceKey,
     deletedAt: null,
@@ -95,6 +95,7 @@ export async function settlePublication(input: SettlePublicationInput) {
       slug: string;
       tier: PublishScopeTier;
       scopeId: string;
+      publishedAs?: PublishedAs | null;
       visibility: PublishVisibility;
       organizationId?: string | null;
       shareTokens?: PublishedArtifactShareToken[];
@@ -160,7 +161,9 @@ export async function settlePublication(input: SettlePublicationInput) {
 
   const publishedAt = new Date();
   const saved = await PublishedArtifact.findOneAndUpdate(
-    existing ? { _id: existing._id, ownerId, deletedAt: null } : { tier, scopeId, slug, deletedAt: null },
+    existing
+      ? { _id: existing._id, ownerId, deletedAt: null, publishedAs: existing.publishedAs ?? null }
+      : { tier, scopeId, slug, deletedAt: null },
     {
       $set: {
         ...input.extraSet,
@@ -197,7 +200,7 @@ export async function settlePublication(input: SettlePublicationInput) {
     return {
       ok: false as const,
       status: 409,
-      body: { error: 'This page was removed while it was being updated. Please try again.' },
+      body: { error: 'This page changed while it was being updated. Please try again.' },
     };
   }
 

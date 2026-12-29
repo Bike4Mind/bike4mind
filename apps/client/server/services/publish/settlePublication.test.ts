@@ -196,7 +196,7 @@ describe('settlePublication - re-publish rewrites the existing record in place',
     expect(result).toMatchObject({ ok: true, slug: 'r-live1' });
     expect(mocks.findOneAndUpdate).toHaveBeenCalledTimes(1);
     const [filter, update, opts] = writeCall();
-    expect(filter).toEqual({ _id: 'row1', ownerId: OWNER, deletedAt: null });
+    expect(filter).toEqual({ _id: 'row1', ownerId: OWNER, deletedAt: null, publishedAs: null });
     expect(update.$set).toMatchObject({ publicId: 'live1', tier: 'user', scopeId: OWNER, visibility: 'private' });
     expect(opts.upsert).toBe(false);
   });

@@ -204,7 +204,7 @@ function contentState(artifact: StoredArtifactToPublish, content: string) {
 }
 
 /** The caller's pages for an artifact: those in their own space, and official posts converted from there. */
-export const ownedArtifactPages = (userId: string) => ({
+const ownedArtifactPages = (userId: string) => ({
   ownerId: userId,
   deletedAt: null,
   $or: [{ tier: 'user' as const, scopeId: userId }, convertedFromUserSpace(userId)],
@@ -447,7 +447,11 @@ export async function publishStoredArtifact(
     PublishedArtifact.exists({ tier: 'user', scopeId: user.id, slug, deletedAt: null }),
   ]);
   if (previous) {
-    throw new ConflictError('This artifact already has a page. Republish it, or unpublish it first.');
+    throw new ConflictError(
+      isOfficialPost(previous)
+        ? 'This artifact already has an official post. Only a publisher of that organization can change it.'
+        : 'This artifact already has a page. Republish it, or unpublish it first.'
+    );
   }
   if (slugTaken) {
     throw new ConflictError('This slug is used by another of your pages');
@@ -543,7 +547,14 @@ export async function unpublishStoredArtifact(input: {
     frozen: { params: { artifactId }, publicId: page.publicId },
   });
   const wasPublic = page.visibility === 'public';
-  await page.softDelete(user.id);
+  // As in deletePublishedPage: never delete a page that became a post after it was loaded.
+  page.$where = { publishedAs: page.publishedAs ?? null };
+  await page.softDelete(user.id).catch((err: unknown) => {
+    if (err instanceof Error && err.name === 'DocumentNotFoundError') {
+      throw new ConflictError('The published page changed. Reload it before unpublishing.');
+    }
+    throw err;
+  });
   await recordOfficialPostChange('unpublished', page, user.id);
   if (page.listedInExplore) {
     await recordExploreListingChange({

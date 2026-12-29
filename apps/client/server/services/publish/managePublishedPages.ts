@@ -621,7 +621,14 @@ export async function deletePublishedPage(input: DeletePublishedPageInput): Prom
     frozen: { params: {} },
   });
   const wasPublic = artifact.visibility === 'public';
-  await artifact.softDelete(String(user.id));
+  // A page converted since it was loaded is a post now: deleting it unguarded would skip the post's audit entry.
+  artifact.$where = { publishedAs: artifact.publishedAs ?? null };
+  await artifact.softDelete(String(user.id)).catch((err: unknown) => {
+    if (err instanceof Error && err.name === 'DocumentNotFoundError') {
+      fail(ConflictError, 'page_changed', 'This page changed while it was being updated. Please try again.');
+    }
+    throw err;
+  });
   await recordOfficialPostChange('unpublished', artifact, String(user.id));
   if (artifact.listedInExplore) {
     await recordExploreListingChange({

@@ -48,7 +48,10 @@ export const convertedFromUserSpace = (userId: string) => ({
 /** Pages converted from any address of the owner's. Pair it with `ownerId` and the source. */
 export const CONVERTED_PAGES = { publishedAs: 'organization', 'previousAddresses.0': { $exists: true } } as const;
 
-/** The live post the owner converted from this artifact, wherever it moved to. A conversion allows one per organization. */
+/**
+ * The live post the owner converted from this artifact, wherever it moved to. A conversion allows one per
+ * organization.
+ */
 export function findConvertedPostOfArtifact(input: {
   organizationId: string;
   ownerId: string;

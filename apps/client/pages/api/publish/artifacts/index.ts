@@ -25,8 +25,8 @@ import { publicationCredential } from '@server/publish/publicationCredential';
  *                             group-bys with no allowDiskUse over the caller's whole scope, the
  *                             existence check the profile screen makes (limit=1) has no use for
  *                             them, and the only caller that wants them is owner-scoped anyway.
- *   officialOrgId           - with `slug` (plus `sourceArtifactId`) or `sourceMessageId`: only the official post that publishing that
- *                             source as this organization would update, as { publicId, commentPolicy,
+ *   officialOrgId           - with `slug` (plus `sourceArtifactId`) or `sourceMessageId`: only the official post that
+ *                             publishing that source as this organization would update, as { publicId, commentPolicy,
  *                             discoverable } (findOfficialPost). Empty for a caller who may not publish
  *                             as it. Every other param is ignored.
  *   limit, skip             - paging. `limit` defaults to LIST_DEFAULT_LIMIT so callers written
