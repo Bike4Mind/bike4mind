@@ -20,12 +20,25 @@ import {
   useUndoToast,
 } from '../../../shared';
 import { useAdminUserOrgMembership, type OrgMemberRoleChoice } from './useAdminUserOrgMembership';
-import { ORGANIZATION_ROLE_LABELS, displayName, type AdminUserProfile } from '../userProfileModel';
+import {
+  ORGANIZATION_ROLE_LABELS,
+  displayName,
+  organizationRoleLabel,
+  type AdminUserProfile,
+} from '../userProfileModel';
 
 /** The slice of an organization the membership dialogs read. */
 export type MembershipOrg = Pick<
   IOrganizationDocument,
-  'id' | 'name' | 'userId' | 'users' | 'coOwnerUserIds' | 'adminUserIds' | 'billingManagerUserIds' | 'seats'
+  | 'id'
+  | 'name'
+  | 'userId'
+  | 'users'
+  | 'coOwnerUserIds'
+  | 'adminUserIds'
+  | 'billingManagerUserIds'
+  | 'customRoles'
+  | 'seats'
 >;
 
 type DialogProps = { user: AdminUserProfile; onClose: () => void; onAudit?: () => void };
@@ -132,12 +145,19 @@ export const ChangeOrgRoleDialog: React.FC<DialogProps & { org: MembershipOrg }>
   const membership = useAdminUserOrgMembership(user.id);
   const showUndo = useUndoToast();
   const current: OrganizationMemberRole | null = organizationMemberRole(org, user.id);
-  const [next, setNext] = useState<OrgMemberRoleChoice>(current === null || current === 'owner' ? 'member' : current);
+  const [next, setNext] = useState<OrgMemberRoleChoice>(
+    current === null || current === 'owner' || current === 'custom' ? 'member' : current
+  );
 
   const handleConfirm = async (reason: string) => {
     if (current === null || current === 'owner') return;
     await membership.setRole(org.id, next, reason);
     onClose();
+    // This route assigns built-in roles only, so it cannot put a custom role back.
+    if (current === 'custom') {
+      toast.success(`${ORGANIZATION_ROLE_LABELS[next]} of ${org.name}`);
+      return;
+    }
     showUndo({
       message: `${ORGANIZATION_ROLE_LABELS[next]} of ${org.name}`,
       onUndo: () => membership.setRole(org.id, current, undoAdminReason(reason)),
@@ -174,7 +194,7 @@ export const ChangeOrgRoleDialog: React.FC<DialogProps & { org: MembershipOrg }>
         data-testid="org-role-dialog-role"
       />
       <ChangePreview
-        before={current ? ORGANIZATION_ROLE_LABELS[current] : '-'}
+        before={current ? organizationRoleLabel(org, user.id) : '-'}
         after={ORGANIZATION_ROLE_LABELS[next]}
         data-testid="org-role-dialog-preview"
       />
@@ -212,6 +232,7 @@ export const RemoveFromOrganizationDialog: React.FC<DialogProps & { org: Members
         role === 'coOwner' && 'Their co-owner rights are removed.',
         role === 'manager' && 'Their manager rights are removed.',
         role === 'billingManager' && 'Their billing manager rights are removed.',
+        role === 'custom' && `Their ${organizationRoleLabel(org, user.id)} role is removed.`,
         isActive && 'It is their home org, so that is cleared too.',
         'Adding them back does not restore what was shared with them.',
       ]

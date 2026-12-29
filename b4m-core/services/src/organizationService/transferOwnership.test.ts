@@ -168,6 +168,15 @@ describe('organizationService - transferOwnership', () => {
     expect(adapters.db.organizations.update.mock.calls[0][0].adminUserIds).toEqual(['admin2']);
   });
 
+  it('takes the new owner off a custom role that still lists them', async () => {
+    const role = { id: 'r1', name: 'Auditor', description: '', permissions: ['viewAudit' as const] };
+    org = freshOrg({ customRoles: [{ ...role, memberUserIds: ['admin1', 'other'] }] });
+    await run(owner);
+    expect(adapters.db.organizations.update.mock.calls[0][0].customRoles).toEqual([
+      { ...role, memberUserIds: ['other'] },
+    ]);
+  });
+
   it('leaves a null billing contact alone', async () => {
     org = freshOrg({ billingContact: null as unknown as string });
     const result = await run(owner);

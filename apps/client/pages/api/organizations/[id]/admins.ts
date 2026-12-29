@@ -14,6 +14,8 @@ import {
   isOrgOwnerOrPlatformAdmin,
   listedOrgRole,
   orgAclRowConfersMembership,
+  orgCustomRoleOf,
+  withoutOrgCustomRoleHolders,
 } from '@bike4mind/common';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { z } from 'zod';
@@ -31,7 +33,7 @@ const handler = baseApi().put(
 
     // One transaction from read to write: the billing list is rewritten from this read, so a concurrent
     // role change must force a retry rather than be overwritten.
-    const { organization, billingManagerUserIds, updated } = await withTransaction(async () => {
+    const { organization, billingManagerUserIds, leftCustomRoles, updated } = await withTransaction(async () => {
       const organization = await organizationRepository.findById(organizationId);
       if (!organization) throw new NotFoundError('Organization not found');
 
@@ -83,11 +85,21 @@ const handler = baseApi().put(
       }
 
       // Keep in sync with OrganizationRepository.setMemberRole, which also keeps the role lists disjoint.
-      // A user holds one role: appointing a billing manager as manager moves them off the billing list.
+      // A user holds one role: appointing a billing manager, or a custom role's holder, takes them off it.
       const appointed = new Set(adminUserIds);
       const billingManagerUserIds = (organization.billingManagerUserIds ?? []).filter(userId => !appointed.has(userId));
-      const updated = await organizationRepository.update({ id: organizationId, adminUserIds, billingManagerUserIds });
-      return { organization, billingManagerUserIds, updated };
+      const leftCustomRoles = adminUserIds.flatMap(userId => {
+        const role = orgCustomRoleOf(organization, userId);
+        return role ? [{ userId, role: role.name }] : [];
+      });
+      const customRoles = withoutOrgCustomRoleHolders(organization.customRoles, adminUserIds);
+      const updated = await organizationRepository.update({
+        id: organizationId,
+        adminUserIds,
+        billingManagerUserIds,
+        ...(customRoles.length > 0 && { customRoles }),
+      });
+      return { organization, billingManagerUserIds, leftCustomRoles, updated };
     });
 
     // "Who appointed the person who can reach confidential groups" - the same legal question the
@@ -109,6 +121,7 @@ const handler = baseApi().put(
               },
             ]
           : []),
+        ...(leftCustomRoles.length > 0 ? [{ field: 'customRoles', before: leftCustomRoles, after: [] }] : []),
       ],
     });
 

@@ -1,4 +1,5 @@
 import {
+  ORGANIZATION_CUSTOM_ROLE_DETAIL_FIELDS,
   CHAT_MESSAGE_WITHHELD_FIELDS,
   ORGANIZATION_ADMINISTRATOR_ONLY_FIELDS,
   ORGANIZATION_MEMBER_CONTACT_FIELDS,
@@ -43,7 +44,9 @@ import {
  * per-document, so it can only be stricter: billingContact is kept only for a platform admin; the
  * administrator-only fields, member credit details and member emails are kept only for a platform admin, or an
  * owner/manager whose query is pinned to their verified org. Every other subscriber, including a
- * member who may edit the team profile, gets the member view.
+ * member who may edit the team profile, gets the member view. A custom role's description, permissions and
+ * holders follow canViewOrgRoleDetails instead, so someone who only reads usage gets the names; a holder reads
+ * their own role's permissions over REST.
  *
  * invites: the subscription matches both invites addressed to the caller and every invite on a
  * project the caller may share, so a raw document carries co-recipients' addresses and addresses
@@ -94,6 +97,8 @@ export type FieldLimitOptions = {
   isPlatformAdmin?: boolean;
   /** The query is pinned to a verified org owned or managed by the caller. */
   isPrivilegedOrgSubscriber?: boolean;
+  /** The query is pinned to a verified org whose members or roles the caller manages (canViewOrgRoleDetails). */
+  canViewRoleDetails?: boolean;
   /** Caller holds the settings:manage admin permission. */
   canManageSettings?: boolean;
 };
@@ -109,6 +114,7 @@ export function resolveFieldLimits(
     isQuestOwner = false,
     isPlatformAdmin = false,
     isPrivilegedOrgSubscriber = false,
+    canViewRoleDetails = false,
     canManageSettings = false,
   }: FieldLimitOptions
 ): Record<string, boolean> | undefined {
@@ -144,6 +150,7 @@ export function resolveFieldLimits(
             ...ORGANIZATION_MEMBER_CREDIT_FIELDS,
             ...ORGANIZATION_MEMBER_CONTACT_FIELDS,
           ]),
+      ...(isPlatformAdmin || canViewRoleDetails ? [] : ORGANIZATION_CUSTOM_ROLE_DETAIL_FIELDS),
     ];
     return Object.fromEntries(excluded.map(field => [field, false]));
   }

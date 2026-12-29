@@ -152,7 +152,7 @@ const orgMembershipSentence = (entry: AuditEntry): string | null => {
       if (after === 'manager') return `Made a manager of ${org}`;
       if (after === 'billingManager') return `Made a billing manager of ${org}`;
       if (after === 'member') return `Made a member of ${org}`;
-      return `Changed role in ${org}`;
+      return typeof after === 'string' && after ? `Gave them the ${after} role in ${org}` : `Changed role in ${org}`;
     }
     default:
       return null;

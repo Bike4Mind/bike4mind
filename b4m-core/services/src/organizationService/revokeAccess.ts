@@ -108,6 +108,7 @@ export const revokeAccess = async (
   organization.coOwnerUserIds = purged.coOwnerUserIds;
   organization.adminUserIds = purged.adminUserIds;
   organization.billingManagerUserIds = purged.billingManagerUserIds;
+  organization.customRoles = purged.customRoles;
   organization.publisherUserIds = purged.publisherUserIds;
 
   await adapters.db.organizations.removeMember(organization.id, userId, { block: true });

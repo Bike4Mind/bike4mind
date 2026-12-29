@@ -1,4 +1,10 @@
-import { IGroupRepository, IUserApiKeyRepository, IUserRepository } from '@bike4mind/common';
+import {
+  IGroupRepository,
+  IUserApiKeyRepository,
+  IUserRepository,
+  withoutOrgCustomRoleHolders,
+  type OrgCustomRole,
+} from '@bike4mind/common';
 import {
   lapseDepartedMemberLakeAccess,
   type LakeAccessLapseTrigger,
@@ -39,6 +45,7 @@ export interface PurgedOrgMembershipFields {
   coOwnerUserIds: string[];
   adminUserIds: string[];
   billingManagerUserIds: string[];
+  customRoles: OrgCustomRole[];
   publisherUserIds: string[];
   /** Keys billed to this org that the purge disabled; the member's personal keys are never touched. */
   revokedOrgBilledApiKeyIds: string[];
@@ -65,7 +72,8 @@ export const ORG_MEMBERSHIP_ENDED_REVOKE_REASON = 'org-membership-ended';
  *     `ownerId` alone (a real DB write),
  *   - delete their roles on the organization's artifacts, so rejoining does not bring them back (a real DB
  *     write; `adminUpdateUser` and `deleteOrganization` do the same on their own paths), AND
- *   - compute `coOwnerUserIds`, `adminUserIds`, `billingManagerUserIds` and `publisherUserIds` with the member removed and RETURN them.
+ *   - compute `coOwnerUserIds`, `adminUserIds`, `billingManagerUserIds`, `customRoles` and
+ *     `publisherUserIds` with the member removed and RETURN them.
  *
  * Neither `user.groups[]` nor `adminUserIds` carries an org qualifier, so a member who keeps them
  * after removal retains both group-shared data access and org-admin authority. (`assertCanManageOrgGroups`
@@ -105,6 +113,7 @@ export async function purgeOrgMembershipArtifacts(
     coOwnerUserIds?: string[];
     adminUserIds?: string[];
     billingManagerUserIds?: string[];
+    customRoles?: OrgCustomRole[];
     publisherUserIds?: string[];
   },
   triggeredBy: LakeAccessLapseTrigger,
@@ -137,6 +146,7 @@ export async function purgeOrgMembershipArtifacts(
     coOwnerUserIds: (organization.coOwnerUserIds ?? []).filter(id => id !== targetUserId),
     adminUserIds: (organization.adminUserIds ?? []).filter(id => id !== targetUserId),
     billingManagerUserIds: (organization.billingManagerUserIds ?? []).filter(id => id !== targetUserId),
+    customRoles: withoutOrgCustomRoleHolders(organization.customRoles, [targetUserId]),
     publisherUserIds: (organization.publisherUserIds ?? []).filter(id => id !== targetUserId),
     revokedOrgBilledApiKeyIds,
     transferredPageCount,

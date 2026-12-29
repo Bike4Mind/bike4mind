@@ -2,15 +2,18 @@ import '../../../registerMongoosePlugins';
 import {
   ACCOUNT_SEGMENTS,
   type AccountSegment,
-  type AssignableOrgRole,
   getMemberCreditPeriodStart,
   IOrganizationDocument,
   IOrganizationRepository,
   IUserShare,
   ORGANIZATION_SUBSCRIPTION_MAX_SEATS,
   ORG_MEMBERSHIP_ACL_PERMISSIONS,
+  ORG_CUSTOM_ROLE_LIMIT,
   ORG_ROLE_LIST_FIELDS,
+  type OrgCustomRole,
   type OrgPermission,
+  type OrgRoleRef,
+  isAssignableBuiltInOrgRole,
   orgRoleHasPermission,
   OrgMemberPopulation,
   orgAclRowConfersMembership,
@@ -109,8 +112,39 @@ const orgPermissionFilter = (userId: string, permission: OrgPermission): Record<
       [field]: userId,
       'users.userId': userId,
     })),
+    {
+      customRoles: { $elemMatch: { memberUserIds: userId, permissions: permission } },
+      'users.userId': userId,
+    },
   ],
 });
+
+/** Pipeline expression: `customRoles` with `userId` holding `roleId` and no other custom role (none for null). */
+const customRolesWithHolder = (userId: string, roleId: string | null) => {
+  const others = {
+    $filter: {
+      input: { $ifNull: ['$$role.memberUserIds', []] },
+      as: 'holder',
+      cond: { $ne: [{ $toString: '$$holder' }, userId] },
+    },
+  };
+  return {
+    $map: {
+      input: { $ifNull: ['$customRoles', []] },
+      as: 'role',
+      in: {
+        $mergeObjects: [
+          '$$role',
+          {
+            memberUserIds: roleId
+              ? { $cond: [{ $eq: ['$$role.id', { $literal: roleId }] }, { $concatArrays: [others, [userId]] }, others] }
+              : others,
+          },
+        ],
+      },
+    },
+  };
+};
 
 const OrganizationSchema = new Schema<IOrganizationDocument>(
   {
@@ -149,6 +183,23 @@ const OrganizationSchema = new Schema<IOrganizationDocument>(
     // Co-owners and billing managers (orgRoles.ts). Same users[]-row requirement.
     coOwnerUserIds: { type: [String], default: [] },
     billingManagerUserIds: { type: [String], default: [] },
+    // The team's own roles (orgCustomRoles.ts). `permissions` has no enum: one retired from ORG_PERMISSIONS
+    // must not make the org unsaveable, and readers ignore it (customRolePermissions).
+    customRoles: {
+      type: [
+        new Schema<OrgCustomRole>(
+          {
+            id: { type: String, required: true },
+            name: { type: String, required: true },
+            description: { type: String, default: '' },
+            permissions: { type: [String], default: [] },
+            memberUserIds: { type: [String], default: [] },
+          },
+          { _id: false, id: false }
+        ),
+      ],
+      default: [],
+    },
     // See IOrganization.slug. No default: orgs without one are left out of the partial unique index.
     slug: { type: String, required: false },
     officialPublishing: {
@@ -340,6 +391,8 @@ OrganizationSchema.index({ adminUserIds: 1 });
 OrganizationSchema.index({ coOwnerUserIds: 1 });
 // Keeps the account-erasure `$or` (purgeAccountContent) index-unioned now that it has a billing-manager arm.
 OrganizationSchema.index({ billingManagerUserIds: 1 });
+// Backs the custom-role arm of `orgPermissionFilter`, and of the account-erasure `$or`.
+OrganizationSchema.index({ 'customRoles.memberUserIds': 1 });
 // One feed address per org. Partial on string type so the many orgs without a slug do not collide on null.
 OrganizationSchema.index(
   { slug: 1 },
@@ -811,6 +864,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
             users: without('users', '$$this.userId'),
             userDetails: without('userDetails', '$$this.id'),
             ...Object.fromEntries(ORG_ROLE_LISTS.map(([, field]) => [field, without(field, '$$this')])),
+            customRoles: customRolesWithHolder(userId, null),
             publisherUserIds: without('publisherUserIds', '$$this'),
             ...(options.block && {
               removedUserIds: { $setUnion: [{ $ifNull: ['$removedUserIds', []] }, [userId]] },
@@ -831,35 +885,101 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
   }
 
   /**
-   * Give one member one assignable role: drop them from every role list, then add them to the list the
-   * role is stored in, in a single pipeline update, so the lists stay disjoint and two concurrent edits
-   * of different members both survive. Pipelines for the same reasons as `removeMember`: a stored `null`
+   * Give one member one role, a built-in or a custom role's id: drop them from every role list, then add
+   * them to the list the role is stored in, in a single pipeline update, so the lists stay disjoint and two
+   * concurrent edits of different members both survive. Pipelines for the same reasons as `removeMember`: a stored `null`
    * breaks `$addToSet`/`$pull`, and ids compare via `$toString` so a legacy ObjectId entry still matches.
    * For any role above Member the filter re-checks that the member's row confers membership
    * (MEMBER_PERMISSIONS, as `orgMembershipFilter`), so a row downgraded after the caller's read refuses
-   * the appointment. Returns false when nothing matched.
+   * the appointment; a custom role must still exist. Returns false when nothing matched.
    */
-  async setMemberRole(organizationId: string, userId: string, role: AssignableOrgRole): Promise<boolean> {
+  async setMemberRole(organizationId: string, userId: string, role: OrgRoleRef): Promise<boolean> {
     const listWithRole = (field: string, holds: boolean) => {
       const without = {
         $filter: { input: { $ifNull: [`$${field}`, []] }, cond: { $ne: [{ $toString: '$$this' }, userId] } },
       };
       return holds ? { $concatArrays: [without, [userId]] } : without;
     };
-    const filter =
-      role === 'member'
-        ? { _id: organizationId }
-        : { _id: organizationId, users: { $elemMatch: { userId, permissions: { $in: MEMBER_PERMISSIONS } } } };
+    const customRoleId = isAssignableBuiltInOrgRole(role) ? null : role;
+    const filter = {
+      _id: organizationId,
+      ...(role !== 'member' && { users: { $elemMatch: { userId, permissions: { $in: MEMBER_PERMISSIONS } } } }),
+      ...(customRoleId !== null && { 'customRoles.id': customRoleId }),
+    };
     const result = await this.organizationModel.updateOne(
       filter,
       [
         {
-          $set: Object.fromEntries(
-            ORG_ROLE_LISTS.map(([listed, field]) => [field, listWithRole(field, role === listed)])
-          ),
+          $set: {
+            ...Object.fromEntries(
+              ORG_ROLE_LISTS.map(([listed, field]) => [field, listWithRole(field, role === listed)])
+            ),
+            customRoles: customRolesWithHolder(userId, customRoleId),
+          },
         },
       ],
       { updatePipeline: true }
+    );
+    return result.matchedCount > 0;
+  }
+
+  async addCustomRole(organizationId: string, role: OrgCustomRole): Promise<boolean> {
+    const result = await this.organizationModel.updateOne(
+      { _id: organizationId, [`customRoles.${ORG_CUSTOM_ROLE_LIMIT - 1}`]: { $exists: false } },
+      { $push: { customRoles: role } },
+      { runValidators: true }
+    );
+    return result.matchedCount > 0;
+  }
+
+  async updateCustomRole(
+    organizationId: string,
+    { id, name, description, permissions }: Pick<OrgCustomRole, 'id' | 'name' | 'description' | 'permissions'>
+  ): Promise<boolean> {
+    const result = await this.organizationModel.updateOne(
+      { _id: organizationId, 'customRoles.id': id },
+      {
+        $set: {
+          'customRoles.$.name': name,
+          'customRoles.$.description': description,
+          'customRoles.$.permissions': permissions,
+        },
+      },
+      { runValidators: true }
+    );
+    return result.matchedCount > 0;
+  }
+
+  /**
+   * The holder check is part of the filter, so a role given to someone after the caller's read survives.
+   * It ignores an id with no `users[]` row, as the role resolution does.
+   */
+  async deleteCustomRole(organizationId: string, roleId: string): Promise<boolean> {
+    const asStrings = (input: unknown, path: string) => ({
+      $map: { input: { $ifNull: [input, []] }, in: { $toString: path } },
+    });
+    const listedIds = {
+      $reduce: {
+        input: {
+          $filter: { input: { $ifNull: ['$customRoles', []] }, cond: { $eq: ['$$this.id', { $literal: roleId }] } },
+        },
+        initialValue: [],
+        in: { $concatArrays: ['$$value', { $ifNull: ['$$this.memberUserIds', []] }] },
+      },
+    };
+    const result = await this.organizationModel.updateOne(
+      {
+        _id: organizationId,
+        'customRoles.id': roleId,
+        $expr: {
+          $eq: [
+            { $size: { $setIntersection: [asStrings(listedIds, '$$this'), asStrings('$users', '$$this.userId')] } },
+            0,
+          ],
+        },
+      },
+      { $pull: { customRoles: { id: roleId } } },
+      { runValidators: true }
     );
     return result.matchedCount > 0;
   }

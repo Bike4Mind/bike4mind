@@ -7,7 +7,9 @@ import {
   ICreditHolderMethods,
 } from './CreditHolderTypes';
 import { IModelConfig } from './ModelConfigTypes';
-import type { AssignableOrgRole, OrgPermission } from '../../constants/orgRoles';
+import type { OrgRoleRef } from '../../constants/organization';
+import type { OrgCustomRole } from '../../constants/orgCustomRoles';
+import type { OrgPermission } from '../../constants/orgRoles';
 import type { OrganizationRetentionPolicy } from './OrganizationRetention';
 import type { OrganizationSharingPolicy } from '../../organizationSharingPolicy';
 import type { IOrgBudgetAlerts } from './OrgAlertTypes';
@@ -54,6 +56,8 @@ export interface IOrganization extends ICreditHolder, IModelConfig {
    * control. Like `adminUserIds`, an entry counts only with a `users[]` row; Manager wins on overlap.
    */
   billingManagerUserIds?: string[];
+  /** The team's own roles (constants/orgCustomRoles.ts), at most ORG_CUSTOM_ROLE_LIMIT. */
+  customRoles?: OrgCustomRole[];
   /** URL address of the org's official feed (/o/{slug}); unique across orgs, absent until first enabled. */
   slug?: string;
   /** Set by a platform admin. Turning it off hides official posts without deleting them. */
@@ -324,11 +328,24 @@ export interface IOrganizationRepository
   clearRemovedMember(organizationId: string, userId: string): Promise<void>;
 
   /**
-   * Give one member one assignable role, keeping the role lists (ORG_ROLE_LIST_FIELDS) disjoint
+   * Give one member one role, a built-in or a custom role's id, keeping every role's holder list disjoint
    * (one atomic update; idempotent). Roles above Member match only while the user holds a
-   * `users[]` row that confers membership. Returns false when nothing matched.
+   * `users[]` row that confers membership, and a custom role only while it exists. Returns false when
+   * nothing matched.
    */
-  setMemberRole(organizationId: string, userId: string, role: AssignableOrgRole): Promise<boolean>;
+  setMemberRole(organizationId: string, userId: string, role: OrgRoleRef): Promise<boolean>;
+
+  /** Append a custom role. Returns false when the org already has ORG_CUSTOM_ROLE_LIMIT of them, or is gone. */
+  addCustomRole(organizationId: string, role: OrgCustomRole): Promise<boolean>;
+
+  /** Replace a custom role's name, description and permissions, leaving its holders. False when it is gone. */
+  updateCustomRole(
+    organizationId: string,
+    role: Pick<OrgCustomRole, 'id' | 'name' | 'description' | 'permissions'>
+  ): Promise<boolean>;
+
+  /** Delete a custom role. False when it is gone or someone on the roster still holds it. */
+  deleteCustomRole(organizationId: string, roleId: string): Promise<boolean>;
 
   /**
    * Set one member's monthly credit budget override (`userDetails[].maxCredits`; null inherits the

@@ -14,7 +14,7 @@ import {
 } from '../actions/orgMembershipDialogs';
 import { useAdminHomeOrg } from '../actions/useAdminUserOrgMembership';
 import {
-  ORGANIZATION_ROLE_LABELS,
+  organizationRoleLabel,
   activeOrganizationId,
   organizationName,
   type AdminUserProfile,
@@ -150,7 +150,7 @@ export const OrganizationsCard: React.FC<{ user: AdminUserProfile; onAudit?: () 
                 <OrgLink id={org.id} name={org.name} />
                 <StatusChip
                   tone={role === 'owner' ? 'info' : 'neutral'}
-                  label={ORGANIZATION_ROLE_LABELS[role]}
+                  label={organizationRoleLabel(org, user.id)}
                   data-testid={`user-profile-org-${org.id}-role`}
                 />
                 {org.id === activeId && (

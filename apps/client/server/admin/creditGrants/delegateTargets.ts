@@ -16,6 +16,7 @@ type CreditedOrganization = {
   coOwnerUserIds?: readonly string[] | null;
   adminUserIds?: readonly string[] | null;
   billingManagerUserIds?: readonly string[] | null;
+  customRoles?: readonly { memberUserIds?: readonly string[] | null }[] | null;
   users?: readonly { userId?: string | null }[] | null;
 };
 
@@ -49,6 +50,7 @@ export const organizationMemberIds = (organization: CreditedOrganization): strin
     ...(organization.coOwnerUserIds ?? []),
     ...(organization.adminUserIds ?? []),
     ...(organization.billingManagerUserIds ?? []),
+    ...(organization.customRoles ?? []).flatMap(role => role.memberUserIds ?? []),
     ...(organization.users ?? []).map(member => member.userId),
   ].filter((id): id is string => typeof id === 'string' && id.length > 0);
 

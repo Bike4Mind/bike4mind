@@ -89,12 +89,18 @@ function defineAbilitiesFor(user: IUserDocument | undefined) {
     applySharedShareableRules(allow, user, [Session, FabFile, Project]);
     applyOrganizationShareableRules(allow, user, Organization);
 
-    // Read and update the orgs the user administers as co-owner or manager (but not billing-related fields).
+    // Read and update the orgs the user administers as co-owner, manager or through a custom role with
+    // `manageMembers` (but not billing-related fields).
     // Needs a roster row too, like canAdministerOrganization: a bare role-list entry is not a member.
     // Must stay in sync with ORG_ROLE_PERMISSIONS (b4m-core/common orgRoles.ts).
     // One rule per list: CASL's in-memory matcher does not evaluate `$or`.
-    for (const field of [ORG_ROLE_LIST_FIELDS.coOwner, ORG_ROLE_LIST_FIELDS.manager]) {
-      const administers: MongoQuery = { [field]: user.id, users: { $elemMatch: { userId: user.id } } };
+    const administrators: MongoQuery[] = [
+      { [ORG_ROLE_LIST_FIELDS.coOwner]: user.id },
+      { [ORG_ROLE_LIST_FIELDS.manager]: user.id },
+      { customRoles: { $elemMatch: { memberUserIds: user.id, permissions: 'manageMembers' } } },
+    ];
+    for (const holdsRole of administrators) {
+      const administers: MongoQuery = { ...holdsRole, users: { $elemMatch: { userId: user.id } } };
       allow(Permission.read, Organization, administers);
       allow(Permission.update, Organization, administers);
       allow('addUser', Organization, administers);

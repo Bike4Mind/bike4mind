@@ -10,6 +10,7 @@ import {
   OrganizationEvents,
   orgHoldsMemberRow,
   organizationMemberRole,
+  orgCustomRoleOf,
 } from '@bike4mind/common';
 import {
   dataLakeAccessGrantRepository,
@@ -110,7 +111,7 @@ const handler = adminApi({
         reason,
         details: {
           organizationName: organization.name,
-          role,
+          role: orgCustomRoleOf(organization, userId)?.name ?? role,
           revokedOrgBilledKeys: revokedOrgBilledApiKeyIds.length,
           transferredPages: transferredPageCount,
         },
@@ -156,7 +157,7 @@ const handler = adminApi({
         organizationId,
         summary: `changed organization role in ${organization.name} to ${next}`,
         reason,
-        changes: [{ field: 'role', before: role, after: next }],
+        changes: [{ field: 'role', before: orgCustomRoleOf(organization, userId)?.name ?? role, after: next }],
         details: { organizationName: organization.name },
       });
     });

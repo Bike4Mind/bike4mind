@@ -37,7 +37,10 @@ type OwnedOrganizations = {
 // The owner is not a `users[]` row, so any row or role-list entry that is not the owner is another person.
 // Deliberately counts rows that do not confer membership: refusing is safe, deleting someone's org is not.
 const hasOtherMembers = (
-  org: Pick<IOrganizationDocument, 'userId' | 'users' | 'coOwnerUserIds' | 'adminUserIds' | 'billingManagerUserIds'>,
+  org: Pick<
+    IOrganizationDocument,
+    'userId' | 'users' | 'coOwnerUserIds' | 'adminUserIds' | 'billingManagerUserIds' | 'customRoles'
+  >,
   ownerId: string
 ): boolean =>
   (org.users ?? []).some(row => String(row.userId) !== ownerId) ||

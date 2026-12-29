@@ -13,7 +13,7 @@ import { isEffectiveOwner, resolveEffectiveOwnerIds, type LakeGrant, type Manage
 import { loadActiveLakeGrants } from './authorizeLakeManage';
 import { isFallbackLake } from './assertLakeAccess';
 
-type RoleFields = 'userId' | 'coOwnerUserIds' | 'adminUserIds' | 'users';
+type RoleFields = 'userId' | 'coOwnerUserIds' | 'adminUserIds' | 'customRoles' | 'users';
 
 /**
  * Every user id the owning organization makes eligible to RECEIVE ownership: the billing owner, the

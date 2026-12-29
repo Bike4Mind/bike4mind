@@ -6,6 +6,7 @@ import {
   Permission,
   isOrgOwnerOrPlatformAdmin,
   orgAclRowConfersMembership,
+  withoutOrgCustomRoleHolders,
 } from '@bike4mind/common';
 import { BadRequestError, NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
@@ -93,6 +94,7 @@ export async function transferOwnership(
   const adminUserIds = (organization.adminUserIds ?? []).filter(id => String(id) !== newOwnerId);
   // The owner holds every permission; a leftover role entry would only outlive a later transfer away.
   const billingManagerUserIds = (organization.billingManagerUserIds ?? []).filter(id => String(id) !== newOwnerId);
+  const customRoles = withoutOrgCustomRoleHolders(organization.customRoles, [newOwnerId]);
   // The new owner holds publishing implicitly; the old owner is not added, so they lose it with ownership.
   const publisherUserIds = (organization.publisherUserIds ?? []).filter(id => String(id) !== newOwnerId);
 
@@ -109,6 +111,7 @@ export async function transferOwnership(
     coOwnerUserIds,
     adminUserIds,
     billingManagerUserIds,
+    customRoles,
     publisherUserIds,
     ...(billingContactChanged ? { billingContact } : {}),
   });

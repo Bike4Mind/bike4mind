@@ -51,4 +51,23 @@ describe('Organization read scope', () => {
   it.each(['coOwnerUserIds', 'adminUserIds'])('refuses a bare %s entry', field => {
     expect(defineAbilitiesFor(user).can('read', org({ [field]: ['u1'] } as never))).toBe(false);
   });
+
+  const customRole = (permissions: string[], memberUserIds = ['u1']) => ({
+    customRoles: [{ id: 'r1', name: 'Ops', permissions, memberUserIds }],
+  });
+  const row = { users: [{ userId: 'u1', permissions: [] }] };
+
+  it('lets a custom role with manageMembers read and update', () => {
+    const managed = org({ ...customRole(['viewUsage', 'manageMembers']), ...row } as never);
+    expect(defineAbilitiesFor(user).can('read', managed)).toBe(true);
+    expect(defineAbilitiesFor(user).can('update', managed)).toBe(true);
+  });
+
+  it.each([
+    ['without manageMembers', { ...customRole(['viewUsage']), ...row }],
+    ['held by someone else', { ...customRole(['manageMembers'], ['u2']), ...row }],
+    ['of a former member', customRole(['manageMembers'])],
+  ])('refuses a custom role %s', (_label, fields) => {
+    expect(defineAbilitiesFor(user).can('update', org(fields as never))).toBe(false);
+  });
 });

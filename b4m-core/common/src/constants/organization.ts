@@ -1,14 +1,18 @@
 import {
+  ASSIGNABLE_ORG_ROLES,
   ORG_ROLE_PERMISSIONS,
+  customRolePermissions,
   hasOrgPermission,
   hasTeamOrgPermission,
   isPlatformRosterAdmin,
   listedOrgRole,
+  listedOrgRolePermissions,
   orgMemberHasPermission,
   organizationMemberRole,
   type AssignableOrgRole,
+  type OrgCustomRoleSubject,
+  type OrgPermission,
   type OrgPermissionActor,
-  type OrganizationMemberRole,
   type OrgRoleSubject,
 } from './orgRoles';
 
@@ -181,16 +185,52 @@ export function canChangeOrgRoleHolder(
   const listed = listedOrgRole(organization, targetUserId);
   if (listed === null || listed === 'coOwner') return false;
   return (
-    hasTeamOrgPermission(actor, organization, 'manageRoles') && holdsOrgRolePermissions(actor, organization, listed)
+    hasTeamOrgPermission(actor, organization, 'manageRoles') &&
+    holdsOrgPermissions(actor, organization, listedOrgRolePermissions(organization, targetUserId))
   );
 }
 
-const holdsOrgRolePermissions = (
+/** Nobody gives out, or edits a role that carries, a permission their own team role lacks; a full admin holds all. */
+const holdsOrgPermissions = (
   actor: OrgAuthorityActor,
   organization: AdministrableOrg,
-  role: OrganizationMemberRole
+  permissions: readonly OrgPermission[]
+): boolean => permissions.every(permission => hasTeamOrgPermission(actor, organization, permission));
+
+/** An assignable built-in role, or the id of one of the team's custom roles. */
+export type OrgRoleRef = AssignableOrgRole | (string & {});
+
+export const isAssignableBuiltInOrgRole = (role: string): role is AssignableOrgRole =>
+  (ASSIGNABLE_ORG_ROLES as readonly string[]).includes(role);
+
+/** What giving out `role` would grant, or null when the team has no such role. */
+const assignableRolePermissions = (
+  organization: AdministrableOrg,
+  role: OrgRoleRef
+): readonly OrgPermission[] | null => {
+  if (isAssignableBuiltInOrgRole(role)) return ORG_ROLE_PERMISSIONS[role];
+  const customRole = (organization.customRoles ?? []).find(({ id }) => id === role);
+  return customRole ? customRolePermissions(customRole) : null;
+};
+
+/**
+ * May this actor create a custom role with `permissions`, or change one that has them? `manageRoles`, and
+ * every one of the permissions. An edit asks this for the stored role and again for the new permissions.
+ */
+export const canManageOrgCustomRole = (
+  actor: OrgAuthorityActor,
+  organization: AdministrableOrg,
+  role: Pick<OrgCustomRoleSubject, 'permissions'>
 ): boolean =>
-  ORG_ROLE_PERMISSIONS[role].every(permission => orgMemberHasPermission(organization, actor.id, permission));
+  hasTeamOrgPermission(actor, organization, 'manageRoles') &&
+  holdsOrgPermissions(actor, organization, customRolePermissions(role));
+
+/**
+ * May this actor read a custom role's description, permissions and holders? Whoever manages members or
+ * roles. Everyone else on the team sees names only (toSafeOrganization, dataSubscribeFieldLimits).
+ */
+export const canViewOrgRoleDetails = (actor: OrgAuthorityActor, organization: AdministrableOrg): boolean =>
+  hasOrgPermission(actor, organization, 'manageMembers') || hasOrgPermission(actor, organization, 'manageRoles');
 
 /**
  * May this actor remove `targetUserId` from the organization? `manageMembers` for a plain member or an
@@ -213,7 +253,7 @@ export function canRevokeOrgMember(
 }
 
 /**
- * May this actor give `targetUserId` the role `role`? The single rule behind the Members tab's role
+ * May this actor give `targetUserId` the role `role` (a built-in, or a custom role's id)? The single rule behind the Members tab's role
  * menu and `organizationService.setOrganizationMemberRole`. Stepping down is separate: canStepDownOrgRole.
  *
  * - The target must be on the roster (an invitee has no role yet) and must not be the owner: Owner
@@ -228,12 +268,14 @@ export function canAssignOrgRole(
   actor: OrgAuthorityActor,
   organization: AdministrableOrg,
   targetUserId: string,
-  role: AssignableOrgRole
+  role: OrgRoleRef
 ): boolean {
+  const granted = assignableRolePermissions(organization, role);
+  if (granted === null) return false;
   const currentRole = organizationMemberRole(organization, targetUserId);
   if (currentRole === null || currentRole === 'owner') return false;
   if (isOrgOwnerOrPlatformAdmin(actor, organization)) return true;
-  if (!holdsOrgRolePermissions(actor, organization, role)) return false;
+  if (!holdsOrgPermissions(actor, organization, granted)) return false;
   if (currentRole !== 'member') return canChangeOrgRoleHolder(actor, organization, targetUserId);
   return (
     hasTeamOrgPermission(actor, organization, 'manageRoles') ||

@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { setOrganizationMemberRole } from './setOrganizationMemberRole';
-import { type AssignableOrgRole, IOrganizationDocument, IUserDocument, Permission } from '@bike4mind/common';
+import {
+  type OrgPermission,
+  type OrgRoleRef,
+  IOrganizationDocument,
+  IUserDocument,
+  Permission,
+} from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/utils';
 
 describe('organizationService - setOrganizationMemberRole', () => {
@@ -10,6 +16,15 @@ describe('organizationService - setOrganizationMemberRole', () => {
   const billingManager = { id: 'billing1', isAdmin: false } as IUserDocument;
   const plainMember = { id: 'user2', isAdmin: false } as IUserDocument;
   const platformAdmin = { id: 'staff1', isAdmin: true } as IUserDocument;
+
+  const builtIn = (role: string) => ({ ref: role, name: role });
+  const customRole = (id: string, name: string, permissions: OrgPermission[], memberUserIds: string[]) => ({
+    id,
+    name,
+    description: '',
+    permissions,
+    memberUserIds,
+  });
 
   const freshOrg = (over: Partial<IOrganizationDocument> = {}) =>
     ({
@@ -38,7 +53,7 @@ describe('organizationService - setOrganizationMemberRole', () => {
     db: {
       organizations: {
         findById: vi.fn(async (): Promise<IOrganizationDocument | null> => org),
-        setMemberRole: vi.fn(async (_orgId: string, userId: string, role: AssignableOrgRole) => {
+        setMemberRole: vi.fn(async (_orgId: string, userId: string, role: OrgRoleRef) => {
           const without = (ids: string[] = []) => ids.filter(id => id !== userId);
           org = {
             ...org,
@@ -48,6 +63,11 @@ describe('organizationService - setOrganizationMemberRole', () => {
               role === 'billingManager'
                 ? [...without(org.billingManagerUserIds), userId]
                 : without(org.billingManagerUserIds),
+            customRoles: org.customRoles?.map(custom => ({
+              ...custom,
+              memberUserIds:
+                custom.id === role ? [...without(custom.memberUserIds), userId] : without(custom.memberUserIds),
+            })),
           } as IOrganizationDocument;
           return true;
         }),
@@ -61,21 +81,21 @@ describe('organizationService - setOrganizationMemberRole', () => {
     adapters = buildAdapters();
   });
 
-  const run = (actor: IUserDocument, userId: string, role: AssignableOrgRole) =>
+  const run = (actor: IUserDocument, userId: string, role: OrgRoleRef) =>
     setOrganizationMemberRole(actor, { organizationId: 'org1', userId, role }, adapters);
 
   it('lets the owner make a member a billing manager', async () => {
     const change = await run(owner, 'user2', 'billingManager');
 
     expect(adapters.db.organizations.setMemberRole).toHaveBeenCalledWith('org1', 'user2', 'billingManager');
-    expect(change).toMatchObject({ previousRole: 'member', role: 'billingManager', changed: true });
+    expect(change).toMatchObject({ previousRole: builtIn('member'), role: builtIn('billingManager'), changed: true });
     expect(change.organization.billingManagerUserIds).toEqual(['billing1', 'user2']);
   });
 
   it('lets the owner move a manager to member', async () => {
     const change = await run(owner, 'admin1', 'member');
 
-    expect(change).toMatchObject({ previousRole: 'manager', role: 'member', changed: true });
+    expect(change).toMatchObject({ previousRole: builtIn('manager'), role: builtIn('member'), changed: true });
     expect(change.organization.adminUserIds).toEqual([]);
   });
 
@@ -84,7 +104,7 @@ describe('organizationService - setOrganizationMemberRole', () => {
   });
 
   it('lets a manager make a member a manager', async () => {
-    await expect(run(manager, 'user2', 'manager')).resolves.toMatchObject({ role: 'manager', changed: true });
+    await expect(run(manager, 'user2', 'manager')).resolves.toMatchObject({ role: builtIn('manager'), changed: true });
   });
 
   it.each([
@@ -111,7 +131,7 @@ describe('organizationService - setOrganizationMemberRole', () => {
     ['admin1', 'member'],
     ['billing1', 'manager'],
   ] as const)('lets a co-owner give %s the role %s', async (target, role) => {
-    await expect(run(coOwner, target, role)).resolves.toMatchObject({ role, changed: true });
+    await expect(run(coOwner, target, role)).resolves.toMatchObject({ role: builtIn(role), changed: true });
   });
 
   it.each(['manager', 'member', 'coOwner'] as const)(
@@ -126,7 +146,10 @@ describe('organizationService - setOrganizationMemberRole', () => {
     ['the owner', owner],
     ['a platform admin', platformAdmin],
   ])('lets %s remove the co-owner role', async (_label, actor) => {
-    await expect(run(actor, 'co2', 'member')).resolves.toMatchObject({ previousRole: 'coOwner', changed: true });
+    await expect(run(actor, 'co2', 'member')).resolves.toMatchObject({
+      previousRole: builtIn('coOwner'),
+      changed: true,
+    });
   });
 
   it('refuses a manager making anyone a co-owner', async () => {
@@ -145,8 +168,8 @@ describe('organizationService - setOrganizationMemberRole', () => {
     ['billing manager', billingManager, 'billingManager'],
   ] as const)('lets a %s step down to member, and nothing more', async (_label, actor, previousRole) => {
     await expect(run(actor, actor.id, 'member')).resolves.toMatchObject({
-      previousRole,
-      role: 'member',
+      previousRole: builtIn(previousRole),
+      role: builtIn('member'),
       changed: true,
     });
     // Now a plain member, so the way back needs someone who manages roles.
@@ -191,5 +214,78 @@ describe('organizationService - setOrganizationMemberRole', () => {
   it('answers a missing org with NotFoundError', async () => {
     adapters.db.organizations.findById.mockResolvedValueOnce(null);
     await expect(run(owner, 'user2', 'manager')).rejects.toThrow(NotFoundError);
+  });
+
+  describe('custom roles', () => {
+    const lead = { id: 'lead1', isAdmin: false } as IUserDocument;
+    const row = (userId: string) => ({ userId, permissions: [Permission.read] });
+
+    beforeEach(() => {
+      const base = freshOrg();
+      org = freshOrg({
+        users: [...base.users, row('lead1'), row('billingLead1'), row('auditor1')],
+        customRoles: [
+          customRole('r-lead', 'Team lead', ['manageMembers', 'manageRoles', 'viewUsage'], ['lead1', 'former1']),
+          customRole('r-billing', 'Billing lead', ['manageBilling', 'manageRoles'], ['billingLead1']),
+          customRole('r-audit', 'Auditor', ['viewAudit'], ['auditor1']),
+          customRole('r-usage', 'Usage reader', ['viewUsage'], []),
+        ],
+      });
+    });
+
+    it('gives a custom role in place of the previous one, and names both', async () => {
+      const change = await run(owner, 'admin1', 'r-audit');
+      expect(change).toMatchObject({
+        previousRole: builtIn('manager'),
+        role: { ref: 'r-audit', name: 'Auditor' },
+        changed: true,
+      });
+      expect(change.organization.adminUserIds).toEqual([]);
+      const next = await run(owner, 'admin1', 'r-usage');
+      expect(next.previousRole).toEqual({ ref: 'r-audit', name: 'Auditor' });
+    });
+
+    it('treats the same custom role as a no-op, and another custom role as a change', async () => {
+      await expect(run(owner, 'auditor1', 'r-audit')).resolves.toMatchObject({ changed: false });
+      await expect(run(owner, 'auditor1', 'r-usage')).resolves.toMatchObject({ changed: true });
+    });
+
+    it('lets a manager give a member a role whose permissions they hold', async () => {
+      await expect(run(manager, 'user2', 'r-usage')).resolves.toMatchObject({ changed: true });
+    });
+
+    it.each([
+      ['a manager', manager, 'user2', 'r-billing'],
+      ['a manager on another role holder', manager, 'auditor1', 'r-usage'],
+      ['a custom role holder', lead, 'user2', 'r-billing'],
+      ['a custom role holder', lead, 'user2', 'manager'],
+      ['a custom role holder', lead, 'user2', 'coOwner'],
+      ['a holder on someone with a permission they lack', lead, 'auditor1', 'member'],
+      ['a holder on someone with a permission they lack', lead, 'billingLead1', 'r-usage'],
+      ['a holder on a co-owner', lead, 'co1', 'member'],
+    ] as const)('refuses %s giving %s the role %s', async (_label, actor, target, role) => {
+      await expect(run(actor, target, role)).rejects.toThrow(ForbiddenError);
+      expect(adapters.db.organizations.setMemberRole).not.toHaveBeenCalled();
+    });
+
+    it('refuses a role that does not exist', async () => {
+      await expect(run(owner, 'user2', 'r-gone')).rejects.toThrow('That role no longer exists');
+      await expect(run(owner, 'user2', 'owner')).rejects.toThrow(BadRequestError);
+    });
+
+    it.each([
+      ['a holder without manageMembers or manageRoles', { id: 'auditor1' }],
+      ['a former member still on the holder list', { id: 'former1' }],
+    ])('answers %s like a missing org', async (_label, actor) => {
+      await expect(run(actor as IUserDocument, 'user2', 'r-usage')).rejects.toThrow(NotFoundError);
+    });
+
+    it('lets any custom role holder step down', async () => {
+      const auditor = { id: 'auditor1', isAdmin: false } as IUserDocument;
+      await expect(run(auditor, 'auditor1', 'member')).resolves.toMatchObject({
+        previousRole: { ref: 'r-audit', name: 'Auditor' },
+        role: builtIn('member'),
+      });
+    });
   });
 });

@@ -25,6 +25,7 @@ import {
   type IUser,
   type IUserApiKeyRepository,
   type IUserRepository,
+  orgMemberIdsWithPermission,
 } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import { subtractCreditsWithLedgerRow } from '../creditService/subtractCredits';
@@ -144,12 +145,24 @@ async function findTargetUsers(
 async function orgOwnerIds(userIds: string[], { db }: BulkAbuseCohortAdapters): Promise<Set<string>> {
   if (userIds.length === 0) return new Set();
   const orgs = await db.organizations.find({
-    $or: [{ userId: { $in: userIds } }, { coOwnerUserIds: { $in: userIds } }, { adminUserIds: { $in: userIds } }],
+    $or: [
+      { userId: { $in: userIds } },
+      { coOwnerUserIds: { $in: userIds } },
+      { adminUserIds: { $in: userIds } },
+      { 'customRoles.memberUserIds': { $in: userIds } },
+    ],
   });
   const candidates = new Set(userIds);
   const owners = new Set<string>();
   for (const org of orgs) {
-    for (const id of [org.userId, ...(org.coOwnerUserIds ?? []), ...(org.adminUserIds ?? [])]) {
+    // A custom role counts when it runs the team, like Manager; one that only reads usage, say, does not.
+    const administrators = [
+      org.userId,
+      ...(org.coOwnerUserIds ?? []),
+      ...(org.adminUserIds ?? []),
+      ...orgMemberIdsWithPermission(org, 'manageMembers'),
+    ];
+    for (const id of administrators) {
       if (id && candidates.has(id)) owners.add(id);
     }
   }

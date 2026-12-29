@@ -17,6 +17,7 @@ import { transferOwnership } from './transferOwnership';
 import type { TransferOwnershipResult } from './transferOwnership';
 import { setOrganizationMemberRole } from './setOrganizationMemberRole';
 import type { OrganizationMemberRoleChange } from './setOrganizationMemberRole';
+import { createCustomRole, deleteCustomRole, getOrganizationToManageRoles, updateCustomRole } from './customRoles';
 import { clearActiveOrganization } from './clearActiveOrganization';
 import { setOrganizationGroupTypes } from './setOrganizationGroupTypes';
 import { createStandardGroup } from './createStandardGroup';
@@ -67,6 +68,10 @@ export {
   leave,
   transferOwnership,
   setOrganizationMemberRole,
+  getOrganizationToManageRoles,
+  createCustomRole,
+  updateCustomRole,
+  deleteCustomRole,
   clearActiveOrganization,
   setOrganizationGroupTypes,
   createStandardGroup,

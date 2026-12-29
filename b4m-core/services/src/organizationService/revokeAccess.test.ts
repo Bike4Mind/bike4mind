@@ -119,11 +119,28 @@ describe('organizationService - revokeAccess', () => {
       coOwnerUserIds: [], // purge normalizes every role list (none appointed here)
       adminUserIds: [],
       billingManagerUserIds: [],
+      customRoles: [],
       publisherUserIds: [], // purge normalizes publisherUserIds too
     };
 
     expect(result).toEqual(expectedUpdatedOrg);
     expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1', { block: true });
+  });
+
+  it('drops the removed member from their custom role', async () => {
+    const role = { id: 'r1', name: 'Auditor', description: '', permissions: ['viewAudit' as const] };
+    mockAdapters.db.organizations.findById.mockResolvedValue({
+      ...existingOrganization,
+      customRoles: [{ ...role, memberUserIds: ['user1', 'user2'] }],
+    });
+
+    const { organization: result } = await revokeAccess(
+      mockOwnerUser as IUserDocument,
+      { id: 'org1', userId: 'user1' },
+      mockAdapters
+    );
+
+    expect(result.customRoles).toEqual([{ ...role, memberUserIds: ['user2'] }]);
   });
 
   it('drops the removed member from publisherUserIds', async () => {

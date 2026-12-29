@@ -59,6 +59,7 @@ export const create = async (user: IUserDocument, params: CreateParameters, adap
     coOwnerUserIds: [],
     adminUserIds: [],
     billingManagerUserIds: [],
+    customRoles: [],
     users: [],
     seats: validatedParams.seats,
     // Records the acting caller's email (the human who issued the create), deliberately NOT the

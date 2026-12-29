@@ -6,13 +6,16 @@ import {
   hasDeveloperUserTag,
   isFullAdmin,
   missingAdminPermissionMessage,
+  orgCustomRoleOf,
+  organizationMemberRole,
   type AdminPermissionId,
   type AccountDeletionSource,
   type ClientSurface,
   type UserSignIn,
   type UserSignInsPage,
   type IUserDocument,
-  type OrganizationMemberRole,
+  type BuiltInOrgRole,
+  type OrgRoleSubject,
 } from '@bike4mind/common';
 export { isManagedTag } from '@client/lib/entitlements/managedUserTags';
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
@@ -105,12 +108,18 @@ export const activeOrganizationId = (user: Pick<AdminUserListItem, 'organization
   return org && typeof org === 'object' && 'id' in org && typeof org.id === 'string' ? org.id : null;
 };
 
-export const ORGANIZATION_ROLE_LABELS: Readonly<Record<OrganizationMemberRole, string>> = {
+export const ORGANIZATION_ROLE_LABELS: Readonly<Record<BuiltInOrgRole, string>> = {
   owner: 'Owner',
   coOwner: 'Co-owner',
   manager: 'Manager',
   billingManager: 'Billing manager',
   member: 'Member',
+};
+
+/** What the user is in the organization: a built-in role, or the name of one of its custom roles. */
+export const organizationRoleLabel = (org: OrgRoleSubject, userId: string): string => {
+  const role = organizationMemberRole(org, userId) ?? 'member';
+  return role === 'custom' ? (orgCustomRoleOf(org, userId)?.name ?? 'Custom role') : ORGANIZATION_ROLE_LABELS[role];
 };
 
 export const LEVEL_LABELS: Readonly<Record<string, string>> = {

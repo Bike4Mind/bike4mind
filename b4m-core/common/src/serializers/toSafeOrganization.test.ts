@@ -274,6 +274,46 @@ describe('toSafeOrganization', () => {
     expect('billingContact' in out[0]).toBe(false);
   });
 
+  describe('custom roles', () => {
+    const withRoles = {
+      ...fullOrg,
+      users: [...fullOrg.users, { userId: 'auditor4', permissions: ['read'] }],
+      customRoles: [
+        {
+          id: 'r1',
+          name: 'Auditor',
+          description: 'Reads the log',
+          permissions: ['viewAudit'],
+          memberUserIds: ['auditor4', 'former5'],
+        },
+        { id: 'r2', name: 'Usage', description: '', permissions: ['viewUsage'], memberUserIds: [] },
+      ],
+    } as unknown as Parameters<typeof toSafeOrganization>[0];
+    const rolesFor = (viewer: Parameters<typeof toSafeOrganization>[1]) =>
+      toSafeOrganization(withRoles, viewer)?.customRoles;
+    const namesOnly = [
+      { id: 'r1', name: 'Auditor' },
+      { id: 'r2', name: 'Usage' },
+    ];
+
+    it('gives the owner, a manager and a site admin everything', () => {
+      for (const viewer of [{ userId: 'owner1' }, { userId: 'manager1' }, { userId: 'staff', isAdmin: true }]) {
+        expect(rolesFor(viewer)).toEqual((withRoles as { customRoles: unknown }).customRoles);
+      }
+    });
+
+    it('gives members names only, including one who may edit the profile and a former holder', () => {
+      for (const userId of ['member2', 'editor3', 'former5']) expect(rolesFor({ userId })).toEqual(namesOnly);
+    });
+
+    it("gives a holder their own role's permissions and no one else's membership", () => {
+      expect(rolesFor({ userId: 'auditor4' })).toEqual([
+        { id: 'r1', name: 'Auditor', permissions: ['viewAudit'], memberUserIds: ['auditor4'] },
+        { id: 'r2', name: 'Usage' },
+      ]);
+    });
+  });
+
   describe('orgs:manage delegate', () => {
     const delegate = { id: 'delegate1', isAdmin: false, adminPermissions: ['orgs:manage'] };
 

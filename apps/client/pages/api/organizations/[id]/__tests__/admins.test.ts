@@ -83,6 +83,29 @@ describe('PUT /api/organizations/[id]/admins - appointee eligibility', () => {
     expect(res._getStatusCode()).toBe(200);
   });
 
+  it('takes an appointed manager off their custom role, and audits it', async () => {
+    const role = { id: 'r1', name: 'Auditor', description: '', permissions: ['viewAudit'] };
+    findById.mockResolvedValue({
+      ...org([
+        { userId: 'member1', permissions: ['read'] },
+        { userId: 'member2', permissions: ['read'] },
+      ]),
+      customRoles: [{ ...role, memberUserIds: ['member1', 'member2'] }],
+    });
+    await put(['member1']).run();
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({ adminUserIds: ['member1'], customRoles: [{ ...role, memberUserIds: ['member2'] }] })
+    );
+    expect(recordAdminActionFromRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        changes: expect.arrayContaining([
+          { field: 'customRoles', before: [{ userId: 'member1', role: 'Auditor' }], after: [] },
+        ]),
+      })
+    );
+  });
+
   it('moves an appointed billing manager off the billing list, keeping the others', async () => {
     const depthAt = { read: -1, write: -1 };
     findById.mockImplementation(async () => {

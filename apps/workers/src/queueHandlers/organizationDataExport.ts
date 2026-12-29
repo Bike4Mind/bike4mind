@@ -6,6 +6,7 @@ import archiver from 'archiver';
 import {
   CreditHolderType,
   organizationMemberRole,
+  orgCustomRoleOf,
   orgAclRowConfersMembership,
   SettingScopeLevel,
   settingsMap,
@@ -246,7 +247,7 @@ export async function buildOrganizationDataExport(
       ]);
       const members = [...memberIds].map(memberId => ({
         userId: memberId,
-        role: organizationMemberRole(org, memberId),
+        role: orgCustomRoleOf(org, memberId)?.name ?? organizationMemberRole(org, memberId),
         maxCredits: org.userDetails?.find(row => row.id === memberId)?.maxCredits,
       }));
       appendCsv(Readable.from(members), ['userId', 'role', 'maxCredits'], 'members.csv');

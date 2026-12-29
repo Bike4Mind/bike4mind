@@ -947,6 +947,15 @@ describe('adminUpdateUser - org move membership row', () => {
             adminUserIds: ['other-1', TARGET_ID],
             billingManagerUserIds: [TARGET_ID, 'other-2'],
             publisherUserIds: ['other-3', TARGET_ID],
+            customRoles: [
+              {
+                id: 'r1',
+                name: 'Auditor',
+                description: '',
+                permissions: ['viewAudit'],
+                memberUserIds: [TARGET_ID, 'other-5'],
+              },
+            ],
           }
         : { id, userId: 'owner-2', users: [] }
     );
@@ -960,6 +969,9 @@ describe('adminUpdateUser - org move membership row', () => {
       adminUserIds: ['other-1'],
       billingManagerUserIds: ['other-2'],
       publisherUserIds: ['other-3'],
+      customRoles: [
+        { id: 'r1', name: 'Auditor', description: '', permissions: ['viewAudit'], memberUserIds: ['other-5'] },
+      ],
     });
   });
 

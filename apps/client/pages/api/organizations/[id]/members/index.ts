@@ -27,7 +27,8 @@ import {
   orgViewerOf,
   toSafeOrganization,
   safeUserResponseSchema,
-  safeUsersResponseSchema,
+  organizationRosterResponseSchema,
+  orgCustomRoleOf,
 } from '@bike4mind/common';
 import { respond } from '@server/utils/respond';
 import { recordOrganizationRead } from '@server/utils/orgReadAudit';
@@ -61,7 +62,11 @@ const handler = baseApi()
     );
     await recordOrganizationRead(req, [organization], { view: 'roster' });
 
-    return respond(res, safeUsersResponseSchema, toSafeUsers(users, organizationRosterScope(req.user, organization)));
+    const roster = toSafeUsers(users, organizationRosterScope(req.user, organization)).map(user => {
+      const role = orgCustomRoleOf(organization, user.id);
+      return { ...user, customRole: role && { id: role.id, name: role.name } };
+    });
+    return respond(res, organizationRosterResponseSchema, roster);
   })
   .post(
     outboundActionGate(),
