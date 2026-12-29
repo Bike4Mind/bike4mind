@@ -1,5 +1,5 @@
 // Vendors, for key resolution, billing and metrics. Each provider PR appends its id here.
-export const DECISION_PROVIDER_IDS = ['test', 'openai', 'typesafe'] as const;
+export const DECISION_PROVIDER_IDS = ['test', 'openai', 'typesafe', 'subq'] as const;
 export type DecisionProviderId = (typeof DECISION_PROVIDER_IDS)[number];
 
 // Adapters are keyed by wire protocol, not vendor: one protocol can front several vendors (e.g. one
@@ -22,6 +22,8 @@ export type DecisionModelLimits = {
 export type DecisionModelPricing = {
   usdPerMillionInputTokens: number;
   usdPerMillionOutputTokens: number;
+  /** Rate for the input tokens the vendor reports as image tokens; absent means images bill at the input rate. */
+  usdPerMillionImageInputTokens?: number;
 };
 
 export type DecisionModelCapabilities = {

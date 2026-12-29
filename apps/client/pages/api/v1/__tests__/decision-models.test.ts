@@ -36,7 +36,7 @@ const listModels = async () => ListDecisionModelsResponseSchema.parse((await cal
 describe('GET /api/v1/decision-models', () => {
   beforeEach(() => {
     registeredModels.value = ['gpt-6-luna'];
-    callableProviders.value = ['openai', 'typesafe', 'test'];
+    callableProviders.value = ['openai', 'typesafe', 'subq', 'test'];
     vi.mocked(resolveCallableDecisionProviders).mockClear();
   });
 
@@ -66,6 +66,29 @@ describe('GET /api/v1/decision-models', () => {
       alias_of: 'jev-1.13.0',
       supports_images: false,
     });
+  });
+
+  it('exposes the subq-snap-latest alias target, image support, its window and its text input rate', async () => {
+    registeredModels.value = ['subq-snap-latest'];
+    const [model] = (await listModels()).models;
+    expect(model).toMatchObject({
+      id: 'subq-snap-latest',
+      provider: 'subq',
+      alias_of: 'subq-snap-1.3',
+      supports_images: true,
+      limits: { max_input_tokens: 393_216, max_images: 8 },
+      pricing: { usd_per_million_input_tokens: 0.02, usd_per_million_output_tokens: 0 },
+    });
+  });
+
+  it('asks for the subq key once alongside the others', async () => {
+    registeredModels.value = ['gpt-6-luna', 'jev-latest', 'subq-snap-1.3', 'subq-snap-latest'];
+    await listModels();
+    expect(resolveCallableDecisionProviders).toHaveBeenLastCalledWith(
+      'user-1',
+      ['openai', 'typesafe', 'subq'],
+      expect.anything()
+    );
   });
 
   it('lists only the registered models, in the public wire shape', async () => {

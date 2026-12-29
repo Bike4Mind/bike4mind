@@ -23,7 +23,14 @@ const PLATFORM_CAPS: Omit<DecisionModelLimits, 'maxInputTokens' | 'maxImageDimen
 
 // Adding a model: append its id here, then TypeScript forces a declaration in DECISION_MODEL_CATALOG. Every entry must
 // be a real decision model: a chat model asked for a probability returns uncalibrated numbers.
-export const DECISION_MODEL_IDS = ['test-decisions', 'gpt-6-luna', 'jev-1.13.0', 'jev-latest'] as const;
+export const DECISION_MODEL_IDS = [
+  'test-decisions',
+  'gpt-6-luna',
+  'jev-1.13.0',
+  'jev-latest',
+  'subq-snap-1.3',
+  'subq-snap-latest',
+] as const;
 export type DecisionModelId = (typeof DECISION_MODEL_IDS)[number];
 
 export const DECISION_MODEL_CATALOG: Record<DecisionModelId, DecisionModelCapabilities> = {
@@ -61,6 +68,28 @@ export const DECISION_MODEL_CATALOG: Record<DecisionModelId, DecisionModelCapabi
     aliasOf: 'jev-1.13.0',
     limits: { ...PLATFORM_CAPS, maxImages: 0, maxInputTokens: 32_000, maxImageDimension: 0 },
     pricing: { usdPerMillionInputTokens: 0.042, usdPerMillionOutputTokens: 0 },
+  },
+  // Text and images. docs.subq.ai/endpoints/decisions-api: a 384K (393,216) token window, and Snap's own caps (16
+  // images, 256 questions, 2,500 choices) are all looser than the platform's, so the platform caps apply.
+  // Images: SubQ prices by resolution and says to downscale above ~1.6 MP (docs.subq.ai/using-the-api/
+  // documents-and-images), so the longest edge is capped at the side of a 1.6 MP square; that also keeps a PNG or
+  // JPEG far below SubQ's 4 MiB per-image cap. List prices (docs.subq.ai/using-the-api/models): $0.02/M text input,
+  // $0.04/M image input, output free.
+  'subq-snap-1.3': {
+    provider: 'subq',
+    protocol: 'systemOne',
+    displayName: 'SubQ Snap 1.3',
+    limits: { ...PLATFORM_CAPS, maxInputTokens: 393_216, maxImageDimension: 1264 },
+    pricing: { usdPerMillionInputTokens: 0.02, usdPerMillionOutputTokens: 0, usdPerMillionImageInputTokens: 0.04 },
+  },
+  // aliasOf from docs.subq.ai/using-the-api/models: SubQ answers with the alias itself, not the version behind it.
+  'subq-snap-latest': {
+    provider: 'subq',
+    protocol: 'systemOne',
+    displayName: 'SubQ Snap (latest)',
+    aliasOf: 'subq-snap-1.3',
+    limits: { ...PLATFORM_CAPS, maxInputTokens: 393_216, maxImageDimension: 1264 },
+    pricing: { usdPerMillionInputTokens: 0.02, usdPerMillionOutputTokens: 0, usdPerMillionImageInputTokens: 0.04 },
   },
 };
 

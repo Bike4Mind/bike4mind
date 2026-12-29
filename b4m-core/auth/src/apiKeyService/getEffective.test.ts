@@ -65,6 +65,24 @@ describe('getEffectiveLLMApiKeys', () => {
     expect(names).toContain('EnableOllama');
     expect(names).toContain('ollamaBackend');
     expect(names).toContain('typesafeApiKey');
+    expect(names).toContain('subqApiKey');
+  });
+
+  it('resolves the SubQ key from the user key, then the admin setting', async () => {
+    const userKey = { type: ApiKeyType.subq, apiKey: 'subq-user' } as IApiKeyDocument;
+    const withUserKey = await getEffectiveLLMApiKeys('user-123', {
+      db: { apiKeys: makeApiKeyRepo([userKey]), adminSettings: makeAdminSettingsRepo() },
+      getSettingsByNames: makeGetSettingsByNames({ subqApiKey: 'subq-admin' }),
+    });
+    expect(withUserKey.subq).toBe('subq-user');
+    expect(userKeyProviders(withUserKey).has('subq')).toBe(true);
+
+    const adminOnly = await getEffectiveLLMApiKeys('user-123', {
+      db: { apiKeys: makeApiKeyRepo(), adminSettings: makeAdminSettingsRepo() },
+      getSettingsByNames: makeGetSettingsByNames({ subqApiKey: 'subq-admin' }),
+    });
+    expect(adminOnly.subq).toBe('subq-admin');
+    expect(userKeyProviders(adminOnly).has('subq')).toBe(false);
   });
 
   it('resolves the TypeSafe key from the user key, then the admin setting', async () => {
@@ -232,6 +250,7 @@ describe('getEffectiveLLMApiKeys', () => {
         'kimi',
         'ollama',
         'openai',
+        'subq',
         'typesafe',
         'voyageai',
         'xai',
@@ -339,6 +358,7 @@ describe('getEffectiveLLMApiKeys', () => {
           XAI_API_KEY: 'xai-env',
           BFL_API_KEY: 'bfl-env',
           TYPESAFE_API_KEY: 'ts-env',
+          SUBQ_API_KEY: 'subq-env',
         },
         async () => {
           const result = await getEffectiveLLMApiKeys(null, {
@@ -352,6 +372,7 @@ describe('getEffectiveLLMApiKeys', () => {
           expect(result.xai).toBe('xai-env');
           expect(result.bfl).toBe('bfl-env');
           expect(result.typesafe).toBe('ts-env');
+          expect(result.subq).toBe('subq-env');
           // Only the documented .env.selfhost provider keys get the fallback.
           expect(result.voyageai).toBeNull();
         }

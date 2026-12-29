@@ -26,20 +26,29 @@ describe('buildDecisionProviders', () => {
     'laya.example.com:8000',
     'ftp://laya.example.com',
     'https://laya.example.com/?a=b',
-  ])('drops only the systemOne adapter, with an error log, when SYSTEMONE_BASE_URL is %s', value => {
+  ])('disables only the Jev models, with an error log, when SYSTEMONE_BASE_URL is %s', value => {
     const logger = { error: vi.fn() } as unknown as Logger;
     const providers = buildDecisionProviders({ SYSTEMONE_BASE_URL: value }, logger);
-    expect(providers.map(provider => provider.id)).toEqual(['openaiDecisions']);
+    expect(providers.map(provider => provider.id)).toEqual(['openaiDecisions', 'systemOne']);
+    const systemOne = providers.find(provider => provider.id === 'systemOne');
+    expect(systemOne?.models).toEqual(['subq-snap-1.3', 'subq-snap-latest']);
+    expect(systemOne?.disabledModels).toEqual(['jev-1.13.0', 'jev-latest']);
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('SYSTEMONE_BASE_URL'));
+  });
+
+  it('serves Jev and SubQ Snap from the one systemOne adapter', () => {
+    const systemOne = buildDecisionProviders({}).find(provider => provider.id === 'systemOne');
+    expect(systemOne?.models).toEqual(['jev-1.13.0', 'jev-latest', 'subq-snap-1.3', 'subq-snap-latest']);
   });
 });
 
 describe('selectDecisionProviderKey', () => {
-  const keys = { openai: 'sk-openai', typesafe: 'ts-key' } as unknown as Keys;
+  const keys = { openai: 'sk-openai', typesafe: 'ts-key', subq: 'subq-key' } as unknown as Keys;
 
   it('maps each vendor to its own key', () => {
     expect(selectDecisionProviderKey('openai', keys)).toBe('sk-openai');
     expect(selectDecisionProviderKey('typesafe', keys)).toBe('ts-key');
+    expect(selectDecisionProviderKey('subq', keys)).toBe('subq-key');
     expect(selectDecisionProviderKey('test', keys)).toBe('test-key');
   });
 });

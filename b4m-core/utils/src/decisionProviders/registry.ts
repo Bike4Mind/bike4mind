@@ -15,8 +15,18 @@ const assertModelsMatchCatalog = (provider: DecisionProvider): void => {
       throw new Error(`decision provider ${provider.id} lists ${model}, which the catalog assigns to ${owner}`);
     }
   }
+  const disabled = provider.disabledModels ?? [];
+  for (const model of disabled) {
+    if (provider.models.includes(model)) {
+      throw new Error(`decision provider ${provider.id} lists ${model} as both served and disabled`);
+    }
+    if (DECISION_MODEL_CATALOG[model].protocol !== provider.id) {
+      throw new Error(`decision provider ${provider.id} disables ${model}, which the catalog assigns elsewhere`);
+    }
+  }
+  // A deliberately disabled model is accounted for; a model the adapter simply forgot is drift.
   const missing = DECISION_MODEL_IDS.filter(
-    id => DECISION_MODEL_CATALOG[id].protocol === provider.id && !provider.models.includes(id)
+    id => DECISION_MODEL_CATALOG[id].protocol === provider.id && !provider.models.includes(id) && !disabled.includes(id)
   );
   if (missing.length > 0) {
     throw new Error(`decision provider ${provider.id} does not list catalog models: ${missing.join(', ')}`);
