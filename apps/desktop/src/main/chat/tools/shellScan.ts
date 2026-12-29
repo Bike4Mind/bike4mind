@@ -2051,8 +2051,21 @@ export function scriptVariables(root: Node, evaluated = false): ScriptVariables 
             )
           )
         : new Set<string>();
+    // A quoted one (`declare 'y=x' y=1`) is no such child, even beside one of the same name.
+    const parsed = new Set(node.namedChildren.map(child => (child?.type === 'variable_assignment' ? child.text : '')));
+    const unparsed = new Set(
+      evaluated && assigned.size > 0
+        ? rejoinedWords(node)
+            .filter(word => !parsed.has(word))
+            .map(wordValue)
+        : []
+    );
     for (const value of operands) {
-      if (/^[A-Za-z_]\w*\+?=/.test(value) && assigned.has(value.slice(0, value.indexOf('=')).replace(/\+$/, ''))) {
+      if (
+        /^[A-Za-z_]\w*\+?=/.test(value) &&
+        assigned.has(value.slice(0, value.indexOf('=')).replace(/\+$/, '')) &&
+        !unparsed.has(value)
+      ) {
         continue;
       }
       named(value, runtime ? null : undefined, nameref);
@@ -5038,16 +5051,18 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
       let text = textOf(node);
       // A redirect may stand before the builtin or between its words.
       for (const child of text === null || node.type === 'test_command' ? [] : node.children) {
-        if (text === null || !child?.type.endsWith('redirect')) continue;
+        const assigns = node.type === 'command' && child?.type === 'variable_assignment';
+        if (text === null || !child || !(assigns || child.type.endsWith('redirect'))) continue;
         const [from, to] = [child.startIndex - node.startIndex, child.endIndex - node.startIndex];
-        text = text.slice(0, from) + ' '.repeat(to - from) + text.slice(to);
+        // An assignment before the program may hold blanks: `A=(1 2) let y`, `A[ 0 ]=1 let y`.
+        text = text.slice(0, from) + (assigns ? 'A=' : '').padEnd(to - from) + text.slice(to);
       }
       const given = node.type === 'test_command' ? [] : pieceWords(text ?? node.text);
       let at = 0;
       for (; at < given.length; at++) {
         const word = joined(given[at] ?? []);
         // An assignment may also follow a leader (`time A=1 let y`).
-        if (/^[A-Za-z_]\w*(\[[^]*\])?\+?=/.test(word)) continue;
+        if (/^[A-Za-z_]\w*\+?=/.test(word)) continue;
         if (!BUILTIN_LEADERS.has(word) && !(at > 0 && word.startsWith('-'))) break;
       }
       const word = given[at] ?? [];
@@ -5060,6 +5075,17 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
         args: given.slice(at + 1),
       };
     });
+  // Where an assignment or the rest of one is taken for the program (`A=(1)z let y`, `time A+=1 let y`), what bash runs
+  // is not known.
+  const misreadsProgram = ({ node, before }: (typeof calls)[number]): boolean =>
+    before.some(word => word.includes('+=')) ||
+    node.children.some((child, index) => {
+      const next = node.children[index + 1];
+      return (
+        child?.type === 'variable_assignment' && child.endIndex === next?.startIndex && !next.type.endsWith('redirect')
+      );
+    });
+  if (calls.some(misreadsProgram)) return true;
   const programs = new Set(calls.map(call => call.program));
   // Such a script may set any name through text the gate does not read.
   const runsText = ['eval', 'source', '.'].some(program => programs.has(program));
@@ -5527,15 +5553,23 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
       const integer = args.slice(0, firstArray).some(word => /^-\w*i/.test(joined(word)));
       // `readonly -i` and `export -i` evaluate the elements of an array, though they make no integer variable.
       if (/^(readonly|export)$/.test(program) && integer) return false;
-      // Around a brace, bash 3.2 may read the elements a second time, after filling in their expansions.
-      const filled = args.some(word => word.some(piece => 'expansion' in piece));
-      if (filled && args.some(word => activeIn(word, '{'))) return false;
+      // Where a brace expands, bash 3.2 may read an array's elements a second time, after filling in their expansions.
+      const arrays: WordPiece[][] = [];
+      for (const word of args) {
+        if (opensArray(word)) arrays.push([...word]);
+        else arrays.at(-1)?.push(...word);
+      }
+      const rereads = (pieces: readonly WordPiece[]): boolean => {
+        const brace = pieces.findIndex(piece => 'char' in piece && piece.active && piece.char === '{');
+        return brace !== -1 && pieces.some(piece => 'expansion' in piece) && /,|\.\./.test(joined(pieces.slice(brace)));
+      };
+      if (arrays.some(rereads)) return false;
     }
     let inArray = false;
     return args.every(word => {
       // The elements of an array written out (`m=([a]=1 [b]=2)`) name nothing. The array itself is read below.
       const element = inArray;
-      inArray = (inArray || opensArray(word)) && !activeIn(word.slice(-1), ')');
+      inArray = (inArray || opensArray(word)) && !activeIn(word, ')');
       if (element) return true;
       const sign = word.find(piece => !('char' in piece) || !piece.active || piece.char === '=');
       const equals = word.findIndex(piece => 'char' in piece && piece.active && piece.char === '=');
@@ -5620,7 +5654,8 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
         return !args.some(word => activeIn(word, '{*?[')) && provenCompletion(args, use);
       case 'wait':
         return args.every((word, index) => {
-          if (activeIn(word, '{*?[')) return false;
+          // Setting an element (`-p 'y[0]'`) makes an array no set shows.
+          if (activeIn(word, '{*?') || joined(word).includes('[')) return false;
           const glued = /^-[a-z]*p([^]+)$/.exec(joined(word))?.[1];
           if (glued !== undefined) return provenName(glued, use);
           if (!splitsPlainly(word, use)) return false;
@@ -5637,6 +5672,9 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
         return args.every(word => !mayGlobName(word) && provenOption(word, use) && !/^-t*[C{$`]/.test(joined(word)));
       case 'getopts':
         return provenGetopts(args, use);
+      case 'eval':
+        // Behind `builtin --` its text is not scanned as a script of its own.
+        return !before.includes('--');
       default:
         return true;
     }
@@ -5754,7 +5792,8 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
           raw?.startsWith('(') ||
           written.includes('[') ||
           node.childForFieldName('name')?.type === 'subscript' ||
-          (node.type === 'command' && /\bread\b[^]*\s-\w*a|\b(mapfile|readarray)\b/.test(node.text))
+          (node.type === 'command' &&
+            /\bread\b[^]*\s-\w*a|\b(mapfile|readarray)\b/.test(node.text.replace(/["'\\]/g, '')))
       );
     for (const set of sets) {
       const use = set.node.startIndex;
@@ -5776,7 +5815,9 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
         (node.type === 'command' && typeof set.value === 'string');
       if (declares && node.childForFieldName('value')?.type !== 'array') {
         const values = setValues(set);
-        if (values === null ? mayBeArray : values.some(value => /^\s*\(/.test(value))) return true;
+        // For a name not seen to be an array, only text that could lead to evaluation counts: `PS1='(venv) '` does not.
+        const elements = mayBeArray ? /^\s*\(/ : /^\s*\([^]*([[$`]|[<>]\()/;
+        if (values === null ? mayBeArray : values.some(value => elements.test(value))) return true;
       }
     }
   }
