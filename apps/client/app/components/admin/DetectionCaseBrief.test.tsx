@@ -30,6 +30,7 @@ import {
   PREFILL_REASON_MAX_LENGTH,
   caseBriefReason,
   recommendationText,
+  suggestionText,
 } from './DetectionCaseBrief';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -348,6 +349,29 @@ describe('recommendationText', () => {
         recommendedAction: { kind: 'none' },
       })
     ).toBe('Recommended: Legitimate human -> no account action');
+  });
+});
+
+describe('suggestionText', () => {
+  const undecided = { ...brief, conclusion: 'needs_review' as const, recommendedVerdict: null };
+
+  it.each([
+    [1, 'Suggested: check the account before deciding'],
+    [3, 'Suggested: check the accounts before deciding'],
+  ])('asks for a check when the brief gives no verdict (%d account(s))', (accountCount, text) => {
+    expect(suggestionText(undecided, accountCount)).toBe(text);
+  });
+
+  it('names the recommended action', () => {
+    expect(suggestionText(brief, 2)).toMatch(/^Suggested: block mailinator\.com and suspend/);
+  });
+
+  it('gives the verdict when there is no account action', () => {
+    const none = { ...brief, recommendedAction: { kind: 'none' as const } };
+    expect(suggestionText(none, 2)).toMatch(/^Suggested: mark as confirmed abuse, no account action/);
+    expect(suggestionText({ ...none, recommendedVerdict: 'legitimate_human' }, 1)).toMatch(
+      /^Suggested: mark as legitimate, no account action/
+    );
   });
 });
 

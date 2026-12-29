@@ -45,10 +45,20 @@ export type DataTablePagination = {
   onPageChange: (page: number) => void;
   onPageSizeChange: (pageSize: number) => void;
 };
-/** A header row followed by its rows. Rows in no group render last, without a header. */
+/** A group's own row, with its cells under the table's columns. It is not a record, so it has no checkbox. */
+export type DataTableGroupRow = {
+  /** Cell content by column id. */
+  cells: Readonly<Record<string, ReactNode>>;
+  actions?: ReactNode;
+  /** A click on the row outside its controls. Give the same action a button in a cell for keyboard users. */
+  onActivate?: () => void;
+  testId?: string;
+};
+/** A group row, a full-width header, or both, followed by its rows. Rows in no group render last, without a header. */
 export type DataTableGroup = {
   id: string;
-  header: ReactNode | ((visibleCount: number) => ReactNode);
+  groupRow?: DataTableGroupRow;
+  header?: ReactNode | ((visibleCount: number) => ReactNode);
   rowIds: readonly string[];
   /**
    * How many of its rows to show, 0 for the header alone; the rest are left out of the table until this
@@ -91,6 +101,10 @@ export type DataTableProps<Row> = {
   groups?: readonly DataTableGroup[];
   /** Ghost controls in a trailing cell, shown while the row is hovered or holds focus. */
   rowActions?: (row: Row) => ReactNode;
+  /** Keeps the row actions visible, for a row whose main step is one of them. */
+  alwaysShowRowActions?: boolean;
+  /** Full-width content under a row, as wide as the visible table; nothing for a closed row. */
+  rowDetails?: (row: Row) => ReactNode;
   /** Renders the row in muted ink, for a row kept for the record that no longer needs attention. */
   isRowMuted?: (row: Row) => boolean;
   /**
@@ -148,6 +162,8 @@ export function DataTable<Row>({
   pagination: paginationProp,
   groups,
   rowActions,
+  alwaysShowRowActions = false,
+  rowDetails,
   isRowMuted,
   actionsWidth = ROW_ACTIONS_WIDTH,
   minWidth = '40rem',
@@ -276,7 +292,7 @@ export function DataTable<Row>({
     ];
     return keys.length ? keys.join(' ') : undefined;
   };
-  const onRowClick = (event: MouseEvent<HTMLTableRowElement>, row: Row) => {
+  const onRowClick = (event: MouseEvent<HTMLTableRowElement>, activate: (() => void) | undefined) => {
     const target = event.target as HTMLElement;
     // Portalled cell content (a menu, a popover) bubbles here through React but sits outside the row.
     if (!event.currentTarget.contains(target) || target.closest(CELL_CONTROLS)) return;
@@ -285,7 +301,7 @@ export function DataTable<Row>({
     // Drag-selecting cell text to copy it ends in a click; that must not open the row.
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return;
-    onRowActivate?.(row);
+    activate?.();
   };
 
   const columnCount = columns.length + (selectable ? 1 : 0) + (rowActions ? 1 : 0);
@@ -359,7 +375,7 @@ export function DataTable<Row>({
         sx={{
           ...adminFocus,
           overflowX: 'auto',
-          ...(foldable ? { containerType: 'inline-size' } : {}),
+          ...(foldable || rowDetails ? { containerType: 'inline-size' } : {}),
           maxHeight: maxHeight === 'none' ? undefined : maxHeight,
           ...adminScrollGutter,
           ...(alwaysShowScrollbar ? adminScrollbarVisible : {}),
@@ -382,7 +398,11 @@ export function DataTable<Row>({
             '& th, & td': { borderColor: 'admin.border', color: 'admin.ink', verticalAlign: 'middle' },
             // No block padding: a sortable header's 32 px skinned `sm` button would otherwise push the row to 42.
             '& thead th': { height: 38, py: 0, color: 'admin.inkMuted', fontSize: 12, fontWeight: 500 },
-            '& tbody tr[data-row-id] td': { height: 56, minWidth: 0, overflow: 'hidden' },
+            '& tbody tr[data-row-id] td, & tbody tr[data-group-row] td': {
+              height: 56,
+              minWidth: 0,
+              overflow: 'hidden',
+            },
             // A text-overflow ellipsis only shows on the box that clips, so a Typography child clips too.
             '& tbody td[data-cell-truncate], & tbody td[data-cell-truncate] > .MuiTypography-root': {
               whiteSpace: 'nowrap',
@@ -398,7 +418,7 @@ export function DataTable<Row>({
             },
             // Tripled so the open row keeps its fill under the pointer, where the skin paints the hover fill.
             '&&& tbody tr[aria-current="true"] > td': { backgroundColor: 'var(--TableCell-selectedBackground)' },
-            '& [data-row-actions]': { opacity: 0, transition: 'opacity 120ms' },
+            '& [data-row-actions]': { opacity: alwaysShowRowActions ? 1 : 0, transition: 'opacity 120ms' },
             '& tr:hover [data-row-actions], & tr:focus-within [data-row-actions]': { opacity: 1 },
             '@media (hover: none)': { '& [data-row-actions]': { opacity: 1 } },
             '& tr[data-row-muted] > td': { color: 'admin.inkMuted' },
@@ -492,6 +512,29 @@ export function DataTable<Row>({
                 ))
               : sections.map(section => (
                   <Fragment key={section.id}>
+                    {section.groupRow && (
+                      <tr
+                        data-group-row
+                        data-testid={section.groupRow.testId ?? `admin-table-group-row-${section.id}`}
+                        onClick={event => onRowClick(event, section.groupRow?.onActivate)}
+                        style={{ cursor: section.groupRow.onActivate ? 'pointer' : undefined }}
+                      >
+                        {selectable && <td />}
+                        {columns.map(column => (
+                          <td
+                            key={column.id}
+                            data-cell-wrap={column.wrap ? '' : undefined}
+                            data-cell-numeric={column.numeric ? '' : undefined}
+                            style={{ textAlign: column.numeric ? 'right' : 'left' }}
+                          >
+                            {section.groupRow?.cells[column.id]}
+                          </td>
+                        ))}
+                        {rowActions && (
+                          <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{section.groupRow.actions}</td>
+                        )}
+                      </tr>
+                    )}
                     {section.header !== undefined && (
                       <tr data-testid={`admin-table-group-${section.id}`}>
                         <td colSpan={columnCount} style={{ padding: 0 }}>
@@ -501,64 +544,75 @@ export function DataTable<Row>({
                     )}
                     {section.rows.map(row => {
                       const id = getRowId(row);
+                      const details = rowDetails?.(row);
                       return (
-                        <tr
-                          key={id}
-                          data-row-id={id}
-                          data-row-muted={isRowMuted?.(row) ? '' : undefined}
-                          tabIndex={onRowActivate || selectable || rowShortcuts ? 0 : undefined}
-                          aria-keyshortcuts={rowKeyShortcuts(row)}
-                          aria-current={activeRowId === id ? true : undefined}
-                          aria-selected={selectable ? isSelected(id) : activeRowId === id}
-                          data-testid={rowTestId?.(row) ?? `admin-table-row-${id}`}
-                          onClick={event => onRowClick(event, row)}
-                          onKeyDown={event => onRowKeyDown(event, row, id)}
-                          style={{ cursor: onRowActivate ? 'pointer' : undefined }}
-                        >
-                          {selectable && (
-                            <td data-selection-cell>
-                              <Checkbox
-                                size="sm"
-                                aria-label={`Select ${id}`}
-                                data-testid={`admin-table-select-${id}`}
-                                checked={isSelected(id)}
-                                disabled={selectionDisabled || (isRowSelectable ? !isRowSelectable(row) : false)}
-                                onChange={event =>
-                                  toggleRow(
-                                    id,
-                                    event.target.checked,
-                                    (event.nativeEvent as globalThis.MouseEvent).shiftKey
-                                  )
-                                }
-                              />
-                            </td>
+                        <Fragment key={id}>
+                          <tr
+                            data-row-id={id}
+                            data-row-muted={isRowMuted?.(row) ? '' : undefined}
+                            tabIndex={onRowActivate || selectable || rowShortcuts ? 0 : undefined}
+                            aria-keyshortcuts={rowKeyShortcuts(row)}
+                            aria-current={activeRowId === id ? true : undefined}
+                            aria-selected={selectable ? isSelected(id) : activeRowId === id}
+                            data-testid={rowTestId?.(row) ?? `admin-table-row-${id}`}
+                            onClick={event => onRowClick(event, onRowActivate && (() => onRowActivate(row)))}
+                            onKeyDown={event => onRowKeyDown(event, row, id)}
+                            style={{ cursor: onRowActivate ? 'pointer' : undefined }}
+                          >
+                            {selectable && (
+                              <td data-selection-cell>
+                                <Checkbox
+                                  size="sm"
+                                  aria-label={`Select ${id}`}
+                                  data-testid={`admin-table-select-${id}`}
+                                  checked={isSelected(id)}
+                                  disabled={selectionDisabled || (isRowSelectable ? !isRowSelectable(row) : false)}
+                                  onChange={event =>
+                                    toggleRow(
+                                      id,
+                                      event.target.checked,
+                                      (event.nativeEvent as globalThis.MouseEvent).shiftKey
+                                    )
+                                  }
+                                />
+                              </td>
+                            )}
+                            {columns.map(column => (
+                              <td
+                                key={column.id}
+                                data-cell-truncate={column.wrap || column.numeric ? undefined : ''}
+                                data-cell-wrap={column.wrap && !column.numeric ? '' : undefined}
+                                data-cell-numeric={column.numeric ? '' : undefined}
+                                onMouseEnter={column.wrap || column.numeric ? undefined : titleClippedText}
+                                style={{
+                                  textAlign: column.numeric ? 'right' : 'left',
+                                  fontVariantNumeric: column.numeric ? 'tabular-nums' : undefined,
+                                }}
+                              >
+                                {column.render(row)}
+                              </td>
+                            ))}
+                            {rowActions && (
+                              <td
+                                style={{ textAlign: 'right', whiteSpace: 'nowrap' }}
+                                data-testid="admin-table-row-actions"
+                              >
+                                <Box data-row-actions sx={{ display: 'inline-flex', gap: 0.5 }}>
+                                  {rowActions(row)}
+                                </Box>
+                              </td>
+                            )}
+                          </tr>
+                          {details && (
+                            <tr data-testid={`admin-table-row-details-${id}`}>
+                              <td colSpan={columnCount} style={{ padding: 0 }}>
+                                <Box sx={{ position: 'sticky', left: 0, width: '100cqw', boxSizing: 'border-box' }}>
+                                  {details}
+                                </Box>
+                              </td>
+                            </tr>
                           )}
-                          {columns.map(column => (
-                            <td
-                              key={column.id}
-                              data-cell-truncate={column.wrap || column.numeric ? undefined : ''}
-                              data-cell-wrap={column.wrap && !column.numeric ? '' : undefined}
-                              data-cell-numeric={column.numeric ? '' : undefined}
-                              onMouseEnter={column.wrap || column.numeric ? undefined : titleClippedText}
-                              style={{
-                                textAlign: column.numeric ? 'right' : 'left',
-                                fontVariantNumeric: column.numeric ? 'tabular-nums' : undefined,
-                              }}
-                            >
-                              {column.render(row)}
-                            </td>
-                          ))}
-                          {rowActions && (
-                            <td
-                              style={{ textAlign: 'right', whiteSpace: 'nowrap' }}
-                              data-testid="admin-table-row-actions"
-                            >
-                              <Box data-row-actions sx={{ display: 'inline-flex', gap: 0.5 }}>
-                                {rowActions(row)}
-                              </Box>
-                            </td>
-                          )}
-                        </tr>
+                        </Fragment>
                       );
                     })}
                     {section.footer !== undefined && (
@@ -657,7 +711,11 @@ function titleClippedText(event: MouseEvent<HTMLTableCellElement>) {
   else cell.removeAttribute('title');
 }
 
-type Section<Row> = Pick<DataTableGroup, 'shownRows' | 'footer'> & { id: string; header?: ReactNode; rows: Row[] };
+type Section<Row> = Pick<DataTableGroup, 'groupRow' | 'shownRows' | 'footer'> & {
+  id: string;
+  header?: ReactNode;
+  rows: Row[];
+};
 
 const UNGROUPED = 'ungrouped';
 
@@ -707,6 +765,7 @@ function groupSections<Row>(
     if (groupRows.length > 0) {
       sections.push({
         id: group.id,
+        groupRow: group.groupRow,
         header: typeof group.header === 'function' ? group.header(groupRows.length) : group.header,
         rows: groupRows,
         shownRows: group.shownRows,

@@ -121,7 +121,7 @@ export function DetectionsGuideDialog({ onClose }: { onClose: () => void }) {
             ordered
             items={[
               'Start at the top of the list and open a case.',
-              'Choose Review evidence to see why it was flagged and what the linked accounts did.',
+              'Choose Review to see why it was flagged and what the linked accounts did.',
               'Pick a verdict when the evidence supports one. If you need more time, watch the group instead: its account list stays available, but a watch does not turn on alerts or enforcement.',
               'If it is abuse, suspend the accounts from the review or from their user pages. Suspending with an abuse reason also records the verdict on their open detections.',
             ]}

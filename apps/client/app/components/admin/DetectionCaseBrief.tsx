@@ -75,6 +75,17 @@ export const recommendationText = (brief: DetectionCaseBrief): string =>
     ? 'Recommended: review the accounts below before grading'
     : `Recommended: ${VERDICT_LABELS[brief.recommendedVerdict]} -> ${actionText(brief.recommendedAction, excludedFromAction(brief).length)}`;
 
+/** The brief's next step in one line, for a row in the list. */
+export const suggestionText = (brief: DetectionCaseBrief, accountCount: number): string => {
+  if (brief.recommendedVerdict === null)
+    return `Suggested: check the ${accountCount === 1 ? 'account' : 'accounts'} before deciding`;
+  const action = actionText(brief.recommendedAction, excludedFromAction(brief).length);
+  if (brief.recommendedVerdict === 'legitimate_human') return `Suggested: mark as legitimate, ${action}`;
+  return brief.recommendedAction.kind === 'none'
+    ? `Suggested: mark as confirmed abuse, ${action}`
+    : `Suggested: ${action}`;
+};
+
 export const EXCLUSION_REASON_TEXT: Record<DetectionCaseExclusionReason, string> = {
   not_device_linked: 'Not on the shared device; in this case by signup network or timing only',
   no_own_evidence: 'On the shared device, but no farming marker of its own and its grant is not drained',
@@ -108,33 +119,25 @@ export const CaseBriefChip: React.FC<{ brief: DetectionCaseBrief; testId: string
   />
 );
 
-/** The row's Summary cell: the brief's chip and line, with the detector's own summary under it. */
-export const CaseBriefSummary: React.FC<{ rowId: string; brief: DetectionCaseBrief | undefined; summary: string }> = ({
-  rowId,
-  brief,
-  summary,
-}) => (
-  <Stack gap={0.5} sx={{ minWidth: 0 }}>
+/** Why a row was flagged: the brief's line, conclusion and next step, or the detector's own summary without a brief. */
+export const FlagReason: React.FC<{
+  rowId: string;
+  brief: DetectionCaseBrief | undefined;
+  summary: string;
+  accountCount: number;
+}> = ({ rowId, brief, summary, accountCount }) => (
+  <Stack gap={0.375} sx={{ minWidth: 0 }} data-testid={`shadow-detection-reason-${rowId}`}>
+    <Typography level="body-sm" sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }}>
+      {brief?.headline ?? summary}
+    </Typography>
     {brief && (
-      <Stack
-        direction="row"
-        gap={1}
-        alignItems="center"
-        flexWrap="wrap"
-        data-testid={`detection-case-brief-row-${rowId}`}
-      >
+      <Stack direction="row" columnGap={1} rowGap={0.5} alignItems="center" flexWrap="wrap">
         <CaseBriefChip brief={brief} testId={`detection-case-brief-chip-${rowId}`} />
-        <Typography level="body-sm" sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }}>
-          {brief.headline}
+        <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+          {suggestionText(brief, accountCount)}
         </Typography>
       </Stack>
     )}
-    <Typography
-      level={brief ? 'body-xs' : 'body-sm'}
-      sx={{ color: brief ? 'admin.inkMuted' : 'admin.ink', overflowWrap: 'anywhere' }}
-    >
-      {summary}
-    </Typography>
   </Stack>
 );
 

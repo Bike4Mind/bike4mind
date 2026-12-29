@@ -219,6 +219,13 @@ vi.mock('./Users/List/UsersBulkActionDialog', () => ({
   ),
 }));
 
+/** Opens the details of every listed detection. */
+const openDetails = () => {
+  for (const button of screen.getAllByTestId(/^shadow-detection-details-btn-/)) {
+    if (button.getAttribute('aria-expanded') === 'false') fireEvent.click(button);
+  }
+};
+
 describe('ShadowDetectionsTab', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -732,14 +739,18 @@ describe('ShadowDetectionsTab', () => {
   it('defaults to unreviewed detections and renders the rows', () => {
     renderTab();
 
-    expect(screen.getByText('Suggested response')).toBeInTheDocument();
-
     expect(m.useShadowDetections).toHaveBeenCalledWith({ detector: undefined, verdict: 'unreviewed' });
     const row = screen.getByTestId(`shadow-detection-row-${DETECTION_ID}`);
     expect(within(row).getByText('3 signups from one IP in 180 minutes')).toBeTruthy();
-    expect(within(row).getByText('Contain')).toBeTruthy();
-    expect(within(row).getByText('Unreviewed')).toBeTruthy();
-    expect(within(row).getByText('203.0.113.7 / Example Hosting / NL / Hosting')).toBeTruthy();
+    expect(within(row).getByText('Not reviewed')).toBeTruthy();
+    expect(screen.queryByTestId(`shadow-detection-details-${DETECTION_ID}`)).toBeNull();
+
+    openDetails();
+    const details = within(screen.getByTestId(`shadow-detection-details-${DETECTION_ID}`));
+    expect(details.getByText('Suggested response')).toBeTruthy();
+    expect(details.getByText('Contain')).toBeTruthy();
+    expect(details.getByText('Signup network burst, rules version 1')).toBeTruthy();
+    expect(details.getByText('203.0.113.7 / Example Hosting / NL / Hosting')).toBeTruthy();
     expect(
       screen.getByTestId(`shadow-detection-user-link-${DETECTION_ID}-bbbbbbbbbbbbbbbbbbbbbbbb`).getAttribute('href')
     ).toBe('/admin/users/bbbbbbbbbbbbbbbbbbbbbbbb');
@@ -815,6 +826,7 @@ describe('ShadowDetectionsTab', () => {
     const show = (nonApiUsage: ShadowDetectionListResponse['nonApiUsage'], row = fastKey) => {
       m.useShadowDetections.mockReturnValue(queryResult(list({ data: [row], nonApiUsage })));
       renderTab();
+      openDetails();
     };
 
     it('shows the current count and latest time beside the recorded count, in the row and the dialog', async () => {
@@ -851,7 +863,8 @@ describe('ShadowDetectionsTab', () => {
       )
     );
     const { unmount } = renderTab();
-    expect(within(screen.getByTestId(`shadow-detection-row-${DETECTION_ID}`)).getByText('None')).toBeTruthy();
+    openDetails();
+    expect(within(screen.getByTestId(`shadow-detection-details-${DETECTION_ID}`)).getByText('None')).toBeTruthy();
     unmount();
 
     renderAccuracy();
@@ -932,6 +945,7 @@ describe('ShadowDetectionsTab', () => {
     );
     renderTab();
     showCaseDetections();
+    openDetails();
     expect(screen.getByTestId(`shadow-detection-corroboration-${BLOCKED_ID}`).textContent).toBe(
       'Corroborated by: an earlier signup on this IP is banned, suspended or dispute-locked'
     );
@@ -1114,7 +1128,7 @@ describe('ShadowDetectionsTab', () => {
   it('opens the verdict dialog from a row click and labels the review action', async () => {
     m.useShadowDetections.mockReturnValue(queryResult(list({ data: [detection()] })));
     renderTab();
-    expect(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`)).toHaveAccessibleName('Review evidence');
+    expect(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`)).toHaveAccessibleName('Review');
     fireEvent.click(within(screen.getByTestId(`shadow-detection-row-${DETECTION_ID}`)).getByText(detection().summary));
     expect(await screen.findByTestId('shadow-detection-signals')).toBeTruthy();
   });
@@ -1123,8 +1137,9 @@ describe('ShadowDetectionsTab', () => {
     const userIds = ['b', 'c', 'd', 'e'].map(char => char.repeat(24));
     m.useShadowDetections.mockReturnValue(queryResult(list({ data: [detection({ userIds })] })));
     renderTab();
-    const row = screen.getByTestId(`shadow-detection-row-${DETECTION_ID}`);
-    expect(within(row).getByText('+2 more')).toBeTruthy();
+    openDetails();
+    const details = screen.getByTestId(`shadow-detection-details-${DETECTION_ID}`);
+    expect(within(details).getByText('+2 more')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
     const actors = await screen.findByTestId('shadow-detection-dialog-actors');
@@ -1156,9 +1171,10 @@ describe('ShadowDetectionsTab', () => {
       )
     );
     renderTab();
+    openDetails();
     const row = screen.getByTestId(`shadow-detection-row-${DETECTION_ID}`);
     expect(within(row).getByText('Payment risk')).toBeTruthy();
-    expect(within(row).getByTestId(`shadow-detection-stripe-link-${DETECTION_ID}`).getAttribute('href')).toBe(
+    expect(screen.getByTestId(`shadow-detection-stripe-link-${DETECTION_ID}`).getAttribute('href')).toBe(
       'https://dashboard.stripe.com/test/payments/pi_123'
     );
 
@@ -1191,8 +1207,8 @@ describe('ShadowDetectionsTab', () => {
       )
     );
     renderTab();
-    const row = screen.getByTestId(`shadow-detection-row-${DETECTION_ID}`);
-    expect(within(row).getByTestId(`shadow-detection-stripe-link-${DETECTION_ID}`).getAttribute('href')).toBe(
+    openDetails();
+    expect(screen.getByTestId(`shadow-detection-stripe-link-${DETECTION_ID}`).getAttribute('href')).toBe(
       'https://dashboard.stripe.com/payments/pi_123'
     );
   });
@@ -1483,6 +1499,7 @@ describe('ShadowDetectionsTab', () => {
 
     it("shows each account's status, signup method, balance and API keys in the row and the dialog", async () => {
       renderTab();
+      openDetails();
       const account = `shadow-detection-account-${DETECTION_ID}-${ACTOR}`;
       expect(screen.getByTestId(`${account}-status`).textContent).toBe('Suspended');
       expect(screen.getByTestId(`${account}-facts`).textContent).toBe('google / 1 API key');
@@ -1513,6 +1530,7 @@ describe('ShadowDetectionsTab', () => {
         )
       );
       renderTab();
+      openDetails();
       const chip = screen.getByTestId(`shadow-detection-same-mailbox-${DETECTION_ID}`);
       expect(chip.textContent).toBe('Same mailbox as 1 account');
       expect(chip.closest('[tabindex="0"]')?.getAttribute('aria-label')).toBe('Same mailbox as 1 account');
@@ -1525,11 +1543,13 @@ describe('ShadowDetectionsTab', () => {
 
     it('shows no mailbox chip when no named account shares its mailbox', () => {
       renderTab();
+      openDetails();
       expect(screen.queryByTestId(`shadow-detection-same-mailbox-${DETECTION_ID}`)).toBeNull();
     });
 
     it("lists a burst's other signups in the row and the dialog", async () => {
       renderTab();
+      openDetails();
       const peers = screen.getByTestId(`shadow-detection-burst-peers-${DETECTION_ID}`);
       expect(peers.textContent).toContain('1 other account');
       expect(
@@ -1578,6 +1598,7 @@ describe('ShadowDetectionsTab', () => {
           })
         );
         renderTab();
+        openDetails();
 
         expect(screen.getByTestId(`${spendLine}-text`).textContent).toBe(
           'balance 0 credits | spent 1,623 in 30d | key used 4 minutes ago'
@@ -1600,6 +1621,7 @@ describe('ShadowDetectionsTab', () => {
           })
         );
         renderTab();
+        openDetails();
 
         expect(screen.getByTestId(`${spendLine}-text`).textContent).toBe(
           'balance 0 credits | spent 0 in 30d | key never used'
@@ -1615,6 +1637,7 @@ describe('ShadowDetectionsTab', () => {
           })
         );
         renderTab();
+        openDetails();
 
         expect(screen.queryByTestId(`${spendLine}-no-grant`)).toBeNull();
       });
@@ -1631,11 +1654,11 @@ describe('ShadowDetectionsTab', () => {
         );
         renderTab();
 
-        expect(screen.getByTestId(`${spendLine}-spending-now`).textContent).toBe('Spending now');
-        expect(screen.getByTestId(`shadow-detection-account-${SPEND_ID}-${ACTOR}-spend-spending-now`)).toBeTruthy();
-        expect(
-          screen.queryByTestId(`shadow-detection-account-${OTHER_ID}-dddddddddddddddddddddddd-spend-spending-now`)
-        ).toBeNull();
+        expect(screen.getByTestId(`shadow-detection-credits-${DETECTION_ID}-spending-now`).textContent).toBe(
+          'Spending now'
+        );
+        expect(screen.getByTestId(`shadow-detection-credits-${SPEND_ID}-spending-now`)).toBeTruthy();
+        expect(screen.queryByTestId(`shadow-detection-credits-${OTHER_ID}-spending-now`)).toBeNull();
         const dialog = await openDialog();
         expect(within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-spend-spending-now`)).toBeTruthy();
       });
@@ -1650,8 +1673,10 @@ describe('ShadowDetectionsTab', () => {
         );
         renderTab();
 
-        expect(screen.getByTestId(`${spendLine}-spending-now`)).toHaveTextContent('Spending unknown');
-        expect(screen.queryByTestId(`shadow-detection-account-${SPEND_ID}-${ACTOR}-spend-spending-now`)).toBeNull();
+        expect(screen.getByTestId(`shadow-detection-credits-${DETECTION_ID}-spending-now`)).toHaveTextContent(
+          'Spending unknown'
+        );
+        expect(screen.queryByTestId(`shadow-detection-credits-${SPEND_ID}-spending-now`)).toBeNull();
         const dialog = await openDialog();
         expect(
           within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-spend-spending-now`)
@@ -1668,8 +1693,8 @@ describe('ShadowDetectionsTab', () => {
             queryResult({ ...triageListWithActor(status), spendingNow });
           m.useShadowDetections.mockReturnValue(withStatus('suspended'));
           const suspendedTab = renderTab();
-          expect(screen.getByTestId(`${spendLine}-text`)).toBeTruthy();
-          expect(screen.queryByTestId(`${spendLine}-spending-now`)).toBeNull();
+          expect(screen.getByTestId(`shadow-detection-credits-${DETECTION_ID}`)).toBeTruthy();
+          expect(screen.queryByTestId(`shadow-detection-credits-${DETECTION_ID}-spending-now`)).toBeNull();
           const dialog = await openDialog();
           const dialogLine = `shadow-detection-dialog-account-${ACTOR}-spend`;
           expect(within(dialog).getByTestId(dialogLine)).toBeTruthy();
@@ -1685,7 +1710,7 @@ describe('ShadowDetectionsTab', () => {
 
           m.useShadowDetections.mockReturnValue(withStatus('active'));
           renderTab();
-          expect(screen.getByTestId(`${spendLine}-spending-now`)).toBeTruthy();
+          expect(screen.getByTestId(`shadow-detection-credits-${DETECTION_ID}-spending-now`)).toBeTruthy();
         }
       );
 
@@ -1699,11 +1724,12 @@ describe('ShadowDetectionsTab', () => {
         );
         renderTab();
 
-        expect(screen.queryByTestId(`${spendLine}-spending-now`)).toBeNull();
+        expect(screen.queryByTestId(`shadow-detection-credits-${DETECTION_ID}-spending-now`)).toBeNull();
       });
 
       it('falls back to the balance alone when the spend and activity reads came back empty', () => {
         renderTab();
+        openDetails();
 
         expect(screen.getByTestId(`${spendLine}-text`).textContent).toBe('balance 0 credits');
         expect(screen.queryByTestId(`${spendLine}-key`)).toBeNull();
@@ -1795,6 +1821,7 @@ describe('ShadowDetectionsTab', () => {
     it("badges an account's open detections and grades them together by default", async () => {
       m.bulkMutateAsync.mockResolvedValue({ graded: [burst, spend], conflicts: [], missing: [], failed: [] });
       renderTab();
+      openDetails();
       expect(screen.getByTestId(`shadow-detection-related-${DETECTION_ID}`).textContent).toBe('2 open detections');
       expect(screen.queryByTestId(`shadow-detection-related-${OTHER_ID}`)).toBeNull();
 
@@ -1847,6 +1874,7 @@ describe('ShadowDetectionsTab', () => {
         queryResult({ ...triageList(), data: [{ ...burst, verdict: 'legitimate_human' }, spend, other] })
       );
       renderTab();
+      openDetails();
       expect(screen.getByTestId(`shadow-detection-related-${DETECTION_ID}`).textContent).toBe('1 open detection');
     });
 
@@ -1855,6 +1883,7 @@ describe('ShadowDetectionsTab', () => {
         queryResult({ ...triageList(), burstPeers: [{ detectionId: DETECTION_ID, userIds: [], truncated: true }] })
       );
       renderTab();
+      openDetails();
       expect(screen.getByTestId(`shadow-detection-burst-peers-${DETECTION_ID}`).textContent).toContain('0+ other');
     });
 
@@ -2160,7 +2189,9 @@ describe('ShadowDetectionsTab', () => {
       );
       m.mutateAsync.mockResolvedValueOnce({ status: 'recorded', item: other });
       renderTab();
-      fireEvent.click(screen.getByTestId('admin-table-sort-detectedAt-btn'));
+      fireEvent.click(screen.getByTestId('shadow-detection-sort'));
+      fireEvent.click(screen.getByTestId('shadow-detection-sort-oldest'));
+      expect(screen.getByTestId('shadow-detection-sort')).toHaveTextContent('Sort: Oldest');
       expect(screen.getAllByTestId(/^shadow-detection-row-/).map(row => row.dataset.testid)).toEqual([
         `shadow-detection-row-${OTHER_ID}`,
         `shadow-detection-row-${SPEND_ID}`,
@@ -2297,8 +2328,9 @@ describe('ShadowDetectionsTab explanations', () => {
     }
   });
 
-  it('defines the Suggested response column', () => {
+  it('defines the Suggested response term in the details', () => {
     renderTab();
+    openDetails();
     expect(screen.getByTestId('shadow-detection-help-would')).toBeTruthy();
   });
 
@@ -2497,13 +2529,14 @@ describe('ShadowDetectionsTab case brief', () => {
     m.assessments = [];
   });
 
-  it('shows the conclusion and one-line brief in the row Summary', () => {
+  it('shows the conclusion and one-line brief and next step on the row', () => {
     m.useShadowDetections.mockReturnValue(queryResult(withBrief(abuseBrief)));
     renderTab();
     expect(screen.getByTestId(`detection-case-brief-chip-${DETECTION_ID}`).textContent).toBe('Likely abuse');
-    expect(screen.getByTestId(`detection-case-brief-row-${DETECTION_ID}`).textContent).toContain(
+    expect(screen.getByTestId(`shadow-detection-reason-${DETECTION_ID}`).textContent).toContain(
       '2 accounts on one device; random plus-tag on 2 accounts'
     );
+    expect(screen.getByTestId(`shadow-detection-reason-${DETECTION_ID}`)).toHaveTextContent('Suggested: suspend');
   });
 
   it('opens the dialog with the brief on top, no verdict picked and an empty reason', async () => {
@@ -3256,11 +3289,11 @@ describe('campaign nesting', () => {
     const order = () => screen.getAllByTestId(/^shadow-detection-row-/).map(row => row.dataset.testid);
     const rowIds = (ids: string[]) => ids.map(id => `shadow-detection-row-${id}`);
 
-    expect(screen.getByTestId(`admin-table-group-case-${campaignId}`)).toBeTruthy();
+    expect(screen.getByTestId(`detection-case-${campaignId}`)).toBeTruthy();
     expect(order()).toEqual(rowIds([rows[0].id]));
 
     fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
-    expect(screen.queryByTestId(`admin-table-group-case-${campaignId}`)).toBeNull();
+    expect(screen.queryByTestId(`detection-case-${campaignId}`)).toBeNull();
     expect(screen.getByTestId(`admin-table-group-${memberA}`)).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('shadow-detection-group-by-none'));
@@ -3268,7 +3301,7 @@ describe('campaign nesting', () => {
     expect(order()).toEqual(rowIds(rows.map(row => row.id)));
 
     fireEvent.click(screen.getByTestId('shadow-detection-group-by-case'));
-    expect(screen.getByTestId(`admin-table-group-case-${campaignId}`)).toBeTruthy();
+    expect(screen.getByTestId(`detection-case-${campaignId}`)).toBeTruthy();
   });
 
   it('cascades only to open detections of direct members', () => {
@@ -3500,7 +3533,7 @@ describe('campaign nesting', () => {
   it('shows no case when a campaign has no other detection listed', () => {
     m.useShadowDetections.mockReturnValue(queryResult(list({ data: [campaign(), single('d1', outsider)] })));
     renderTab();
-    expect(screen.queryByTestId(`admin-table-group-case-${campaignId}`)).toBeNull();
+    expect(screen.queryByTestId(`detection-case-${campaignId}`)).toBeNull();
   });
 });
 
@@ -3562,7 +3595,7 @@ describe('detection cases', () => {
     show();
     expect(within(screen.getByTestId(testId)).getByRole('heading', { name: '3 linked accounts' })).toBeTruthy();
     expect(screen.getByTestId(`${testId}-status`).textContent).toBe('4 to review');
-    expect(toggle()).toHaveTextContent('Show accounts');
+    expect(toggle()).toHaveAccessibleName('Show details for 3 linked accounts');
     expect(toggle()).toHaveAttribute('aria-expanded', 'false');
     expect(rowOrder()).toEqual([loner.id]);
     expect(within(screen.getByTestId(testId)).queryByRole('checkbox')).toBeNull();
@@ -3581,7 +3614,7 @@ describe('detection cases', () => {
       })
     );
     expect(toggle()).toHaveAttribute('aria-expanded', 'false');
-    const chip = screen.getByTestId(`${testId}-spending-now`);
+    const chip = screen.getByTestId(`${testId}-credits-spending-now`);
     expect(chip).toHaveTextContent('Spending now');
     fireEvent.mouseOver(chip);
     expect((await screen.findByRole('tooltip')).textContent).toBe(
@@ -3600,7 +3633,7 @@ describe('detection cases', () => {
         ],
       })
     );
-    fireEvent.mouseOver(screen.getByTestId(`${testId}-spending-now`));
+    fireEvent.mouseOver(screen.getByTestId(`${testId}-credits-spending-now`));
     expect((await screen.findByRole('tooltip')).textContent).toBe(
       '1 of 2 linked accounts used 40 credits after its first unreviewed detection. 1 suspended account is not counted.'
     );
@@ -3612,7 +3645,7 @@ describe('detection cases', () => {
   ])('shows no case chip when every account is suspended and some %s', (_label, spendingNow) => {
     show(caseList({ accounts: [A, B, C].map(userId => account(userId, 0, 'suspended')), spendingNow }));
     expect(screen.getByTestId(testId)).toBeTruthy();
-    expect(screen.queryByTestId(`${testId}-spending-now`)).toBeNull();
+    expect(screen.queryByTestId(`${testId}-credits-spending-now`)).toBeNull();
   });
 
   it('says a case count may be low when the list was cut', async () => {
@@ -3622,30 +3655,30 @@ describe('detection cases', () => {
         spendingNow: [{ detectionId: a1.id, userId: A, credits: 40, organizationCredits: 0 }],
       })
     );
-    fireEvent.mouseOver(screen.getByTestId(`${testId}-spending-now`));
+    fireEvent.mouseOver(screen.getByTestId(`${testId}-credits-spending-now`));
     expect(await screen.findByRole('tooltip')).toHaveTextContent(/^At least 1 of 3 linked accounts used 40 credits/);
   });
 
   it('marks case spending as unknown when it could not be read, and shows no chip when nobody is spending', () => {
     const { unmount } = show(caseList({ spendingNow: null }));
-    expect(screen.getByTestId(`${testId}-spending-now`)).toHaveTextContent('Spending unknown');
+    expect(screen.getByTestId(`${testId}-credits-spending-now`)).toHaveTextContent('Spending unknown');
     unmount();
     show();
-    expect(screen.queryByTestId(`${testId}-spending-now`)).toBeNull();
+    expect(screen.queryByTestId(`${testId}-credits-spending-now`)).toBeNull();
   });
 
   it('keeps focus on the toggle and points it at the panel it opens', () => {
     show();
-    const panel = document.getElementById(toggle().getAttribute('aria-controls') ?? '');
-    expect(panel).not.toBeVisible();
+    const panel = () => screen.queryByTestId(`${testId}-panel`);
+    expect(panel()).toBeNull();
     toggle().focus();
     fireEvent.click(toggle());
     expect(toggle()).toHaveFocus();
     expect(toggle()).toHaveAttribute('aria-expanded', 'true');
-    expect(toggle()).toHaveTextContent('Hide accounts');
-    expect(panel).toBeVisible();
+    expect(toggle()).toHaveAccessibleName('Hide details for 3 linked accounts');
+    expect(toggle()).toHaveAttribute('aria-controls', panel()?.id);
     fireEvent.click(toggle());
-    expect(panel).not.toBeVisible();
+    expect(panel()).toBeNull();
     expect(rowOrder()).toEqual([loner.id]);
   });
 
@@ -3702,10 +3735,11 @@ describe('detection cases', () => {
         ],
       })
     );
+    expect(screen.getByTestId(`${testId}-credits`)).toHaveTextContent('1,205');
+    fireEvent.click(toggle());
     expect(screen.getByTestId(`${testId}-meta`)).toHaveTextContent(
       '4 detections from 3 detectors. 1,205 credits left.'
     );
-    fireEvent.click(toggle());
     fireEvent.click(screen.getByTestId(`${testId}-accounts-show-more-btn`));
     const cells = (userId: string) =>
       within(screen.getByTestId(`${testId}-accounts-${userId}`))
@@ -3720,6 +3754,8 @@ describe('detection cases', () => {
 
   it('gives no credit total when one balance is unknown', () => {
     show(caseList({ accounts: [account(A, 1200), account(B, null), account(C, 5)] }));
+    expect(screen.getByTestId(`${testId}-credits`)).toHaveTextContent('Unknown');
+    fireEvent.click(toggle());
     expect(screen.getByTestId(`${testId}-meta`)).toHaveTextContent('Unknown credits left.');
   });
 
@@ -3739,11 +3775,117 @@ describe('detection cases', () => {
   ])('says detections may be hidden with %s', (_label, search, truncated, said) => {
     m.search = search;
     show(caseList({ truncated }));
+    fireEvent.click(toggle());
     expect(
       screen
         .getByTestId(`${testId}-meta`)
         .textContent?.includes('Some detections may be hidden by the filters or the list limit.')
     ).toBe(said);
+  });
+
+  const briefFor = (conclusion: DetectionCaseBrief['conclusion'], headline: string): DetectionCaseBrief => ({
+    conclusion,
+    headline,
+    recommendedVerdict: conclusion === 'likely_legitimate' ? 'legitimate_human' : null,
+    recommendedAction: { kind: 'none' },
+    reasons: [],
+    members: [],
+    excludedFromAction: [],
+  });
+  const reason = () => screen.getByTestId(`shadow-detection-reason-case-${CORE}`);
+
+  it('gives the strongest unreviewed reason on the case row, and the newest of equals', () => {
+    show(
+      caseList({
+        data: [loner, { ...b1, verdict: 'confirmed_abuse' }, a1, core, sync],
+        briefs: [
+          { detectionId: b1.id, brief: briefFor('likely_abuse', 'Already graded') },
+          { detectionId: CORE, brief: briefFor('needs_review', 'Newer doubt') },
+          { detectionId: SYNC, brief: briefFor('needs_review', 'Older doubt') },
+          { detectionId: a1.id, brief: briefFor('likely_legitimate', 'Looks fine') },
+        ],
+      })
+    );
+    expect(reason()).toHaveTextContent('Newer doubt');
+    expect(reason()).toHaveTextContent('Needs review');
+    expect(reason()).toHaveTextContent('Suggested: check the accounts before deciding');
+  });
+
+  it('falls back to a detector summary, with no conclusion, when no detection has a brief', () => {
+    show();
+    expect(reason().textContent).toBe(core.summary);
+  });
+
+  it('reviews a closed case from its first unreviewed detection in the shown order', async () => {
+    show(caseList({ data: [loner, { ...a1, verdict: 'legitimate_human' }, core, b1, sync] }));
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(within(screen.getByTestId(testId)).getByRole('button', { name: 'Review' }));
+    const dialog = await screen.findByTestId('shadow-detection-verdict-dialog');
+    expect(within(dialog).getByText(core.summary)).toBeTruthy();
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('offers no review on a case with nothing left to review', () => {
+    m.search = { detectionVerdict: 'all' };
+    show(list({ data: [core, a1].map(row => ({ ...row, verdict: 'confirmed_abuse' as const })) }));
+    expect(within(screen.getByTestId(testId)).queryByRole('button', { name: 'Review' })).toBeNull();
+  });
+
+  it('opens and closes on a click anywhere on its row, but not on a control', () => {
+    show();
+    fireEvent.click(reason());
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(reason());
+    expect(toggle()).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('opens a detection row in place without opening its review', () => {
+    show();
+    const button = screen.getByTestId(`shadow-detection-details-btn-${loner.id}`);
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'true');
+    expect(button).toHaveAttribute('aria-controls', screen.getByTestId(`shadow-detection-details-${loner.id}`).id);
+    expect(screen.queryByTestId('shadow-detection-verdict-dialog')).toBeNull();
+    fireEvent.click(button);
+    expect(screen.queryByTestId(`shadow-detection-details-${loner.id}`)).toBeNull();
+  });
+
+  it('adds up the credits and spending of a row that names several accounts', async () => {
+    const spent = { credits: 40, organizationCredits: 0 };
+    show(
+      caseList({
+        data: [core],
+        accounts: [account(A, 5), account(B, 10), account(C, 1, 'suspended')],
+        spendingNow: [
+          { ...spent, detectionId: CORE, userId: A },
+          { ...spent, detectionId: CORE, userId: C },
+        ],
+      })
+    );
+    expect(screen.getByTestId(`shadow-detection-credits-${CORE}`)).toHaveTextContent('16');
+    expect(screen.getByTestId(`shadow-detection-suspended-${CORE}`)).toHaveTextContent('1 suspended');
+    fireEvent.mouseOver(screen.getByTestId(`shadow-detection-credits-${CORE}-spending-now`));
+    expect((await screen.findByRole('tooltip')).textContent).toBe(
+      '1 of 2 accounts used 40 credits after this detection. 1 suspended account is not counted.'
+    );
+  });
+
+  it('says how the listed cases relate to the waiting detections, only while the list shows them all', () => {
+    const line = () => screen.queryByTestId('shadow-detection-waiting-line');
+    const { unmount } = show();
+    expect(line()?.textContent).toBe('2 cases, from 5 detections waiting for a verdict');
+    fireEvent.click(screen.getByTestId('shadow-detection-group-by-none'));
+    expect(line()).toBeNull();
+    unmount();
+    const cut = show(caseList({ truncated: true }));
+    expect(line()).toBeNull();
+    cut.unmount();
+    m.search = { detectionDetector: 'accountCampaign' };
+    show();
+    expect(line()).toBeNull();
   });
 
   it('selects and grades detections inside an open case', async () => {
@@ -3803,7 +3945,7 @@ describe('detection cases', () => {
     );
     // The next one is third in its case, past the two a case lists at first.
     expect(screen.getByTestId(`shadow-detection-row-${OLDER}`)).toBeTruthy();
-    expect(screen.getByTestId(`detection-case-${OLDER}`)).toHaveTextContent('Hide accounts');
+    expect(olderToggle()).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('stays open when a refresh drops the detection the case was built on', () => {
