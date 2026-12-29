@@ -12,6 +12,7 @@ import {
   buildArtifactPublishWiring,
   fabFilePublisher,
   findOfficialPost,
+  isNotOrgPublisherError,
   replyPublisher,
 } from './publishApi';
 
@@ -81,5 +82,14 @@ describe('publishing as an organization', () => {
   it('sends no publisher for an ordinary page', async () => {
     await replyPublisher({ reply: { sessionId: 's', messageId: 'm' } })('public', { mode: 'new' });
     expect(post.mock.calls[0][1]).not.toHaveProperty('publishedAs');
+  });
+});
+
+describe('isNotOrgPublisherError', () => {
+  const refusal = (data: object) => Object.assign(new Error('refused'), { isAxiosError: true, response: { data } });
+
+  it.each(['code', 'errorCode'])('reads the refusal from `%s`', field => {
+    expect(isNotOrgPublisherError(refusal({ [field]: 'not_org_publisher' }))).toBe(true);
+    expect(isNotOrgPublisherError(refusal({ [field]: 'forbidden' }))).toBe(false);
   });
 });

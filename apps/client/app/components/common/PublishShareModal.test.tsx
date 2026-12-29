@@ -9,6 +9,7 @@ import { useSelectedAccount } from '@client/app/components/Credits/selectedAccou
 import type { PublishedManageState } from '@client/app/utils/publishApi';
 import { PublishShareModal } from './PublishShareModal';
 import { AccessGateEditor } from './AccessGateEditor';
+import { MakeOfficialPost } from './MakeOfficialPost';
 import { PUBLISH_ACCESS_META, type PublishAccess } from './PublishAccessBadge';
 import type { PublishResult, PublishVisibility } from '@bike4mind/common';
 import { toast } from 'sonner';
@@ -3492,6 +3493,45 @@ describe('PublishShareModal - publish as an organization', () => {
       expect(screen.queryByTestId('make-official-row')).not.toBeInTheDocument();
       expect(screen.getByText('Published as Acme')).toHaveFocus();
       expect(screen.queryByTestId('publish-share-visibility')).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['passphrase', 'Its passphrase is removed.'],
+      ['domain', 'Its domain limit is removed.'],
+      [undefined, 'Any passphrase or domain limit is removed.'],
+    ] as const)('says what happens to a %s limit', (gate, sentence) => {
+      render(
+        <Wrapper>
+          <MakeOfficialPost
+            page={ORG_PAGE}
+            organization={{ id: 'org-1', name: 'Acme' }}
+            gate={gate}
+            disabled={false}
+            onConverted={vi.fn()}
+          />
+        </Wrapper>
+      );
+      openDialog();
+      expect(screen.getByTestId('make-official-effects')).toHaveTextContent(sentence);
+    });
+
+    it("titles a separate page published after converting as the user's own", async () => {
+      render(
+        dialog({
+          resolveExisting: () => Promise.resolve({ title: 'Hello', versionsCount: 1, ...ORG_PAGE }),
+          resolvePublished: () => Promise.resolve(ORG_PAGE),
+        } as Partial<ModalProps>)
+      );
+      await screen.findByTestId('make-official-row');
+      openDialog();
+      confirm();
+      await screen.findByText('Published as Acme');
+      publish.mockResolvedValue({ ...ORG_PAGE, publicId: 'page-2', slug: 'hello-2', url: '/p/u/me/hello-2' });
+      fireEvent.click(screen.getByTestId('publish-share-republish'));
+      fireEvent.click(radio('new')!);
+      create();
+      await screen.findByText('Shared & ready');
+      expect(screen.queryByText('Published as Acme')).not.toBeInTheDocument();
     });
 
     it('changes nothing when cancelled', async () => {

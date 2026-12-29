@@ -1071,6 +1071,7 @@ export function PublishShareModal({
       }
       // This is a page of the user's own, even when made next to one that became an official post.
       setConvertedOrgId(null);
+      setPublishedAsOrg(null);
       setResult(r);
     } catch (err) {
       const message = errorMessage(err);

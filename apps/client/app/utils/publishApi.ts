@@ -198,8 +198,11 @@ export async function findPublishedByArtifact(artifactId: string): Promise<Manag
 }
 
 /** True when the server refused because the caller may not publish as the organization (any more). */
-export const isNotOrgPublisherError = (error: unknown): boolean =>
-  isAxiosError<{ errorCode?: string }>(error) && error.response?.data?.errorCode === 'not_org_publisher';
+export const isNotOrgPublisherError = (error: unknown): boolean => {
+  if (!isAxiosError<{ code?: string; errorCode?: string }>(error)) return false;
+  const body = error.response?.data;
+  return body?.errorCode === 'not_org_publisher' || body?.code === 'not_org_publisher';
+};
 
 /** A live page the share dialog opens onto; `publishedAs` is set when the page became an official post. */
 export type LivePublication = PublishResult & { publishedAs?: PublishedAs | null };
