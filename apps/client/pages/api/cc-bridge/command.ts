@@ -3,7 +3,7 @@ import { CcAgentCommandAction, CcAgentCommandPayload } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/utils';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
-import { ensureTavernAccess } from '@bike4mind/server-utils/utils/errors';
+import { assertTavernProductAccess } from '@bike4mind/server-utils/entitlements/tavernAccess';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { sendToConnection } from '@bike4mind/server-utils/websocket/utils';
 import { randomUUID } from 'node:crypto';
@@ -37,7 +37,7 @@ const handler = baseApi({ auth: true })
 
       const userId = req.user?.id;
       if (!userId) throw new BadRequestError('Missing authenticated user');
-      ensureTavernAccess(req.user);
+      await assertTavernProductAccess(req);
 
       const parsed = RequestBody.safeParse(req.body);
       if (!parsed.success) {

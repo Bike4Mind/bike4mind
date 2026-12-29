@@ -136,7 +136,7 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
 
   // Tavern access gate: a valid bridge identity isn't enough - the owning user
   // must be allowed to reach the Tavern (admin, developer, or 'tavern' tag), the same
-  // predicate the HTTP surface enforces via ensureTavernAccess.
+  // predicate the HTTP surface enforces via assertTavernProductAccess.
   if (!(await connectionUserCanAccessTavern(userId))) {
     logger.warn(`[CC_AGENT_REGISTER] User ${userId} lacks Tavern access - rejecting register for ${instanceId}`);
     return { statusCode: 403 };

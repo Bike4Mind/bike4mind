@@ -11,10 +11,11 @@ import {
   __registryRows,
 } from '@bike4mind/server-utils/lib/entitlements/registry';
 
-const { mockUserFind, mockSubs, mockPartnerKeys } = vi.hoisted(() => ({
+const { mockUserFind, mockSubs, mockPartnerKeys, mockOrgProducts } = vi.hoisted(() => ({
   mockUserFind: vi.fn(),
   mockSubs: vi.fn(),
   mockPartnerKeys: vi.fn(),
+  mockOrgProducts: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -57,6 +58,10 @@ vi.mock('@bike4mind/server-utils/entitlements/partnerRules', () => ({
   partnerEntitlementsForEmail: (...a: unknown[]) => mockPartnerKeys(...a),
 }));
 
+vi.mock('@bike4mind/server-utils/entitlements/organizationProducts', () => ({
+  getOrganizationProductsForUser: (...a: unknown[]) => mockOrgProducts(...a),
+}));
+
 import handler from '../entitlements';
 
 const ADMIN = { id: 'admin1', isAdmin: true };
@@ -71,6 +76,7 @@ beforeEach(() => {
   mockUserFind.mockReset();
   mockSubs.mockReset().mockResolvedValue([]);
   mockPartnerKeys.mockReset().mockResolvedValue(new Set());
+  mockOrgProducts.mockReset().mockResolvedValue([]);
 });
 
 describe('GET /api/admin/users/:userId/entitlements', () => {
@@ -114,6 +120,30 @@ describe('GET /api/admin/users/:userId/entitlements', () => {
     expect(row.held).toBe(true);
     expect(row.grantTag).toBe(grantTag);
     expect(row.sources).toEqual([{ type: 'tag', detail: grantTag }]);
+  });
+
+  it('names each organization that grants the key, including a key this deployment does not know', async () => {
+    const key = allKnownEntitlementKeys()[0];
+    mockOrgProducts.mockResolvedValue([
+      { organizationId: 'o1', organizationName: 'Acme', keys: [key] },
+      { organizationId: 'o2', organizationName: 'Northwind', keys: [key, 'retired:pro'] },
+    ]);
+    mockUserFind.mockResolvedValue({ id: 'u1', tags: [], isAdmin: false, email: null, emailVerified: false });
+    const { res, promise } = run({ user: ADMIN });
+    await promise;
+
+    const rows: { key: string; held: boolean; sources: unknown[] }[] = res._getJSONData().entitlements;
+    expect(rows.find(row => row.key === key)).toMatchObject({
+      held: true,
+      sources: [
+        { type: 'organization', detail: 'Acme' },
+        { type: 'organization', detail: 'Northwind' },
+      ],
+    });
+    expect(rows.find(row => row.key === 'retired:pro')).toMatchObject({
+      held: true,
+      sources: [{ type: 'organization', detail: 'Northwind' }],
+    });
   });
 
   it('a key with no tag-based grant path reports grantTag: undefined', async () => {

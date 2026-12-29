@@ -53,9 +53,9 @@ export function ensureAdmin(isAdmin?: boolean | null): void {
 }
 
 /**
- * Ensure the current user may access the Tavern (admin, developer, or 'tavern'-tagged).
- * Throws ForbiddenError if not. Shares the `canAccessTavern` predicate with the
- * client route/tab guard so server and UI authorization can never diverge.
+ * Ensure the current user may access the Tavern by role or tag (admin, developer, or 'tavern'-tagged).
+ * Throws ForbiddenError if not. Synchronous, so it cannot see `tavern:pro` from a plan or organization:
+ * request handlers use `assertTavernProductAccess` (entitlements/tavernAccess.ts).
  *
  * @param user - The req.user object (carries isAdmin + tags)
  * @throws ForbiddenError if the user cannot access the Tavern

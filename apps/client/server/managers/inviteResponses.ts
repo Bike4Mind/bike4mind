@@ -23,6 +23,7 @@ import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/feat
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { sendToClient } from '@bike4mind/server-utils/websocket/utils';
 import { payOrgInviteBonus } from '@server/credits/orgInviteBonus';
+import { refreshSeatEntitlements } from '@server/organizations/refreshSeatEntitlements';
 import type { Request } from 'express';
 import { Resource } from 'sst';
 import { Logger } from '@bike4mind/observability';
@@ -113,6 +114,8 @@ export async function acceptInviteForUser(req: InviteResponder, id: string) {
       }
     )
   );
+
+  if (invite.type === InviteType.Organization) await refreshSeatEntitlements(user.id);
 
   // The bonus is JWT-only; an API-key acceptance can recover later through the eligibility check.
   if (invite.type === InviteType.Organization && !req.apiKeyInfo) {

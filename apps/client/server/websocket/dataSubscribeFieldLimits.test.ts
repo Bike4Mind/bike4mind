@@ -27,6 +27,7 @@ const memberOrganizationLimits = {
   stripeCustomerId: false,
   signupGrantUnlockCount: false,
   signupInviteBonusCount: false,
+  grantedEntitlements: false,
   billingContact: false,
   ...Object.fromEntries(ORGANIZATION_ADMINISTRATOR_ONLY_FIELDS.map(field => [field, false])),
   'userDetails.usedCredits': false,
@@ -307,6 +308,7 @@ describe('resolveFieldLimits', () => {
       stripeCustomerId: false,
       signupGrantUnlockCount: false,
       signupInviteBonusCount: false,
+      grantedEntitlements: false,
       billingContact: false,
     });
   });
@@ -341,6 +343,7 @@ describe('resolveFieldLimits', () => {
       stripeCustomerId: false,
       signupGrantUnlockCount: false,
       signupInviteBonusCount: false,
+      grantedEntitlements: false,
     });
   });
 

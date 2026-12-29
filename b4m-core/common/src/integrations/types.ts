@@ -57,7 +57,7 @@ export interface IntegrationCapability {
 
 /**
  * Who may see an entry at all, beyond flags: `admin` mirrors a surface that only renders
- * for admins, `tavern` mirrors `canAccessTavern` (the Tavern-gated Claude Code bridge).
+ * for admins, `tavern` mirrors `userCanAccessTavern` (the Tavern-gated Claude Code bridge).
  */
 export type IntegrationAudience = 'admin' | 'tavern';
 

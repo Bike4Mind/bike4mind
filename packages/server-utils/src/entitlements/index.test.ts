@@ -29,9 +29,15 @@ vi.mock('../models/Subscription', () => ({
   },
 }));
 
-const { findPlanHolderOrgIds } = vi.hoisted(() => ({ findPlanHolderOrgIds: vi.fn(async (): Promise<string[]> => []) }));
+const { findPlanHolderOrgIds, findPlanHolderEntitlementGrants, getEntitlementGrants } = vi.hoisted(() => ({
+  findPlanHolderOrgIds: vi.fn(async (): Promise<string[]> => []),
+  findPlanHolderEntitlementGrants: vi.fn(
+    async (): Promise<{ organizationId: string; organizationName: string; keys: string[] }[]> => []
+  ),
+  getEntitlementGrants: vi.fn(async (): Promise<{ key: string }[]> => []),
+}));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
-  organizationRepository: { findPlanHolderOrgIds },
+  organizationRepository: { findPlanHolderOrgIds, findPlanHolderEntitlementGrants, getEntitlementGrants },
 }));
 vi.mock('@bike4mind/observability', () => ({ Logger: { globalInstance: { warn: vi.fn() } } }));
 
@@ -568,5 +574,39 @@ describe('getCompleteRequestEntitlements for audit classification', () => {
   it('returns no entitlements for an unauthenticated request without reads', async () => {
     await expect(getCompleteRequestEntitlements({})).resolves.toEqual([]);
     expect(findActive).not.toHaveBeenCalled();
+  });
+});
+
+describe('organization product access', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPartnerEntitlements.mockResolvedValue(new Set<string>());
+    findPlanHolderOrgIds.mockResolvedValue([]);
+    findActive.mockResolvedValue([]);
+    findActiveByOwners.mockResolvedValue([]);
+    findPlanHolderEntitlementGrants.mockResolvedValue([]);
+  });
+
+  it('unions the products of every organization the user belongs to, with no tag or plan', async () => {
+    findPlanHolderEntitlementGrants.mockResolvedValue([
+      { organizationId: 'o1', organizationName: 'First', keys: ['alpha:pro'] },
+      { organizationId: 'o2', organizationName: 'Second', keys: ['beta:pro'] },
+    ]);
+    expect(await getUserEntitlements({ id: 'u1', tags: [] })).toEqual(
+      expect.arrayContaining(['alpha:pro', 'beta:pro'])
+    );
+  });
+
+  it('degrades on a failed read, but not for a caller that needs the complete set', async () => {
+    findPlanHolderEntitlementGrants.mockRejectedValue(new Error('db down'));
+    await expect(getUserEntitlements({ id: 'u1', tags: ['kept'] })).resolves.toContain('kept');
+    await expect(getUserEntitlements({ id: 'u1', tags: [] }, [], { requireComplete: true })).rejects.toThrow('db down');
+  });
+
+  it("gives a service account its own organization's products", async () => {
+    getEntitlementGrants.mockResolvedValue([{ key: 'alpha:pro' }]);
+    expect(await getUserEntitlements({ id: 'sa', serviceAccountOrganizationId: 'o1' })).toContain('alpha:pro');
+    expect(getEntitlementGrants).toHaveBeenCalledWith('o1');
+    expect(findPlanHolderEntitlementGrants).not.toHaveBeenCalled();
   });
 });

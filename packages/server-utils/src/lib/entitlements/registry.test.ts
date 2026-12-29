@@ -32,7 +32,10 @@ import {
   EMBED_WHITELABEL_ENTITLEMENT_KEY,
   IMPLIED_ENTITLEMENTS,
   applyImpliedEntitlements,
+  isReservedContributionKey,
+  ORGANIZATION_GRANTABLE_ENTITLEMENT_KEYS,
 } from './registry';
+import { PAID_PLAN_ENTITLEMENT_KEY } from '@bike4mind/common';
 import { SUBSCRIBER_ENTITLEMENT_KEYS } from '../../entitlements/paidStanding';
 
 // Behavior tests are table-driven over the real registry rows (no product
@@ -718,5 +721,17 @@ describe('the contribution this build generated', () => {
     for (const row of merged.signupCreditRows) {
       expect(Number.isInteger(row.credits) && row.credits > 0, `credit for '${row.key}'`).toBe(true);
     }
+  });
+});
+
+describe('ORGANIZATION_GRANTABLE_ENTITLEMENT_KEYS', () => {
+  it('is every known key except the reserved ones', () => {
+    expect([...ORGANIZATION_GRANTABLE_ENTITLEMENT_KEYS].sort()).toEqual(
+      allKnownEntitlementKeys()
+        .filter(key => !isReservedContributionKey(key))
+        .sort()
+    );
+    expect(ORGANIZATION_GRANTABLE_ENTITLEMENT_KEYS).toContain('tavern:pro');
+    expect(ORGANIZATION_GRANTABLE_ENTITLEMENT_KEYS).not.toContain(PAID_PLAN_ENTITLEMENT_KEY);
   });
 });

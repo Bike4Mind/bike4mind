@@ -15,7 +15,8 @@
  * Owner scope: the user's own subscriptions plus those of every org they are a
  * member of (`getActiveSubscriptionsForUser`) - an org seat confers the org
  * plan's price-derived keys exactly as an owned subscription would. The same
- * row set feeds the rate tier and `/api/v1/me`.
+ * row set feeds the rate tier and `/api/v1/me`. Those same orgs also give their members the products a
+ * platform admin granted the org (`organizationProducts.ts`), which confer keys only: no plan, seat or credits.
  *
  * Note the webhook invalidation fan-out for seats is still separate work: the Stripe handler
  * (`apps/workers/src/events/stripe/customerSubscriptionUpdated.ts`) skips org owners, so the
@@ -34,6 +35,7 @@ import {
   getRequestActiveSubscriptions,
   type ActiveSubscriptionsRequest,
 } from './activeSubscriptions';
+import { getOrganizationProductKeys, getOrganizationProductsForUser } from './organizationProducts';
 import { partnerEntitlementsForEmail } from './partnerRules';
 import { resolvePaidStanding } from './paidStanding';
 import { PAID_PLAN_ENTITLEMENT_KEY, hasDeveloperUserTag, type IUserDocument } from '@bike4mind/common';
@@ -103,8 +105,8 @@ export async function getUserEntitlements(
   // An org service account holds its organization's plan (the same rule as getRequestActiveSubscriptions,
   // strict on failure) and no partner grants: its address is a synthetic one, not a person's.
   const serviceAccountOrgId = user.serviceAccountOrganizationId;
-  // Both reads are independent - run them together to avoid serializing two round-trips.
-  const [activeSubscriptions, partnerKeys] = await Promise.all([
+  // The reads are independent - run them together to avoid serializing round-trips.
+  const [activeSubscriptions, partnerKeys, organizationKeys] = await Promise.all([
     preloadedActiveSubscriptions ??
       (serviceAccountOrgId
         ? getActiveSubscriptionsForOrganization(serviceAccountOrgId)
@@ -116,6 +118,11 @@ export async function getUserEntitlements(
       : options?.requireComplete
         ? partnerEntitlementsForEmail(user.email, user.emailVerified, { strict: true })
         : partnerEntitlementsForEmail(user.email, user.emailVerified),
+    serviceAccountOrgId
+      ? getOrganizationProductKeys(serviceAccountOrgId)
+      : getOrganizationProductsForUser(user.id, { strict: options?.requireComplete }).then(grants =>
+          grants.flatMap(grant => grant.keys)
+        ),
   ]);
   // DB-backed partner rules (issue #293) union with the pure registry grants
   // (subscription + tag + env-domain). Additive so an env-configured domain
@@ -129,6 +136,9 @@ export async function getUserEntitlements(
     })
   );
   for (const key of partnerKeys) {
+    keys.add(key);
+  }
+  for (const key of organizationKeys) {
     keys.add(key);
   }
   const paidStanding = resolvePaidStanding(user, activeSubscriptions);
@@ -154,13 +164,13 @@ export async function getUserEntitlements(
 }
 
 /**
- * The entitlement keys an organization's own principal holds: those its active plan confers, with no
- * tags, email or bypass. The mint-time twin of `getRequestEntitlements` for an org service account
+ * The entitlement keys an organization's own principal holds: those its active plan and its product access
+ * confer, with no tags, email or bypass. The mint-time twin of `getRequestEntitlements` for an org service account
  * (getRequestActiveSubscriptions resolves that account's rows from its org), so a product scope the
  * org key picker offers is the one its routes later admit.
  */
 export async function getOrganizationEntitlements(organizationId: string): Promise<EntitlementKey[]> {
-  return getUserEntitlements({ id: organizationId }, await getActiveSubscriptionsForOrganization(organizationId));
+  return getUserEntitlements({ id: organizationId, serviceAccountOrganizationId: organizationId });
 }
 
 /**

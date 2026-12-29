@@ -44,7 +44,7 @@ vi.mock('@server/middlewares/perUserRateLimit', () => ({ blockedAtZeroTierLimit:
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
   rateLimit: () => (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock('@bike4mind/server-utils/utils/errors', () => ({ ensureTavernAccess: vi.fn() }));
+vi.mock('@bike4mind/server-utils/entitlements/tavernAccess', () => ({ assertTavernProductAccess: vi.fn() }));
 vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({ assertAiAccessAllowed: vi.fn() }));
 vi.mock('@bike4mind/database', async () => ({
   ...(await import('@bike4mind/server-utils/__tests__/pendingCreditHoldFake')).pendingCreditHoldFake,

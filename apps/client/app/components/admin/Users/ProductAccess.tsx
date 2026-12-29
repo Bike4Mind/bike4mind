@@ -20,6 +20,7 @@ const SOURCE_LABEL: Record<EntitlementSourceType, string> = {
   tag: 'Tag',
   domain: 'Email domain',
   subscription: 'Subscription',
+  organization: 'Organization',
   implied: 'Implied',
   'admin-bypass': 'Super Admin',
   'developer-bypass': 'Developer tag',
@@ -29,7 +30,7 @@ const SOURCE_LABEL: Record<EntitlementSourceType, string> = {
  * Per-user "why does this person have (or lack) product access" panel - the
  * fix for phantom-access visibility (admin-roles-product-access-redesign
  * M2+M4). Shows every known product entitlement with EVERY contributing
- * source (tag / domain / subscription / implied / bypass), and lets an admin grant or
+ * source (tag / domain / subscription / organization / implied / bypass), and lets an admin grant or
  * revoke the tag-based grant.
  *
  * Single source of truth for `tags`: grant/revoke stages into the shared
@@ -38,7 +39,7 @@ const SOURCE_LABEL: Record<EntitlementSourceType, string> = {
  * live `user` (formState) prop - NOT a separate immediate mutation - avoids the
  * split-brain where two independent writers to `tags` clobber each other or a
  * pending Role edit. The read-only source chips (domain / subscription /
- * admin- or developer-bypass) come from the server resolver, which reflects
+ * organization / admin- or developer-bypass) come from the server resolver, which reflects
  * SAVED state - those axes are not editable here (domain grant is env/DB config;
  * a subscription is managed in the Subscription section; bypass follows Role).
  * The `implied` chips are recomputed here from the LIVE literal holds (staged

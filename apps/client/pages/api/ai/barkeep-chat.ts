@@ -1,7 +1,7 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { blockedAtZeroTierLimit } from '@server/middlewares/perUserRateLimit';
-import { ensureTavernAccess } from '@bike4mind/server-utils/utils/errors';
+import { assertTavernProductAccess } from '@bike4mind/server-utils/entitlements/tavernAccess';
 import { OperationsModelService } from '@bike4mind/server-utils/services/operationsModelService';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { HTTPError } from '@bike4mind/common';
@@ -31,7 +31,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
   )
   .post(async (req: any, res) => {
     assertAiAccessAllowed(req.user);
-    ensureTavernAccess(req.user);
+    await assertTavernProductAccess(req);
 
     const { userMessage, history = [] }: BarkeepChatRequest = req.body;
 

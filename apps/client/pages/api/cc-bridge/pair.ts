@@ -5,7 +5,7 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { assertNotOrgServiceAccount } from '@server/auth/assertNotOrgServiceAccount';
 import { csrfProtection } from '@server/middlewares/csrfProtection';
 import { CcBridgeDeviceLabelSchema } from '@server/utils/ccBridgeDeviceLabel';
-import { ensureTavernAccess } from '@bike4mind/server-utils/utils/errors';
+import { assertTavernProductAccess } from '@bike4mind/server-utils/entitlements/tavernAccess';
 import bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
 import { z } from 'zod';
@@ -37,7 +37,7 @@ const handler = baseApi({ auth: true })
       if (!userId) {
         throw new BadRequestError('Missing authenticated user');
       }
-      ensureTavernAccess(req.user);
+      await assertTavernProductAccess(req);
       assertNotOrgServiceAccount(req.user);
 
       const parsed = PairRequestSchema.safeParse(req.body ?? {});

@@ -45,6 +45,9 @@ vi.mock('@bike4mind/database/infra', () => ({ organizationRepository: { findById
 vi.mock('@bike4mind/database/auth', () => ({ userRepository: {} }));
 vi.mock('@bike4mind/database', () => ({ withTransaction: (fn: any) => fn() }));
 
+const refreshSeatEntitlements = vi.hoisted(() => vi.fn());
+vi.mock('@server/organizations/refreshSeatEntitlements', () => ({ refreshSeatEntitlements }));
+
 import '@pages/api/organizations/[id]/addUser';
 
 describe('POST /api/organizations/[id]/addUser', () => {
@@ -63,6 +66,7 @@ describe('POST /api/organizations/[id]/addUser', () => {
       { organizationId: 'org1', userId: 'u1' },
       expect.objectContaining({ db: expect.any(Object) })
     );
+    expect(refreshSeatEntitlements).toHaveBeenCalledWith('u1');
     expect(res._getStatusCode()).toBe(200);
   });
 

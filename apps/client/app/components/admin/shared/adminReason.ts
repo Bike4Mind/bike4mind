@@ -88,6 +88,7 @@ export const ADMIN_REASON_PRESETS = {
     'Internal testing',
   ],
   organizationGrant: ['Pilot or partner access', 'Sales-approved trial', 'Internal testing'],
+  orgProductAccess: ['Internal organization', 'Partner agreement', 'Pilot or trial', 'Access no longer needed'],
   grantPackage: [
     'Pilot or partner access',
     'Sales-approved campaign',

@@ -46,7 +46,8 @@ vi.mock('./useIntegrationConnections', async importOriginal => ({
 }));
 vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsTablet: () => compact }));
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: h.logEvent }) }));
-vi.mock('@client/app/premium-generated/premiumRoutes.generated', () => ({ premiumRoutes: [] }));
+const tavernAccess = vi.hoisted(() => ({ value: false }));
+vi.mock('@client/app/hooks/data/tavern', () => ({ useTavernAccess: () => tavernAccess.value }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => h.navigate }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 vi.mock('@client/app/hooks/useConfirmation', () => ({ useConfirmation: () => vi.fn() }));
@@ -101,6 +102,7 @@ const pick = async (filter: string, option: string) => {
 };
 
 beforeEach(() => {
+  tavernAccess.value = false;
   vi.clearAllMocks();
   state = { currentUser: { id: 'u1', tags: [] }, isAdmin: false };
   flags = new Set<SettingKey>(['EnableMCPServer', 'EnableDataLakes']);
@@ -187,6 +189,12 @@ describe('IntegrationsGallery', () => {
     renderGallery();
     expect(screen.queryByTestId('integrations-row-blog')).toBeNull();
     expect(screen.queryByTestId('integrations-row-claude-code')).toBeNull();
+  });
+
+  it('shows the Tavern-only entry to someone who may open the Tavern', () => {
+    tavernAccess.value = true;
+    renderGallery();
+    expect(screen.getByTestId('integrations-row-claude-code')).toBeInTheDocument();
   });
 
   it('shows a flagged-off entry to admins as Beta with the admin-only note, and as Coming soon to others', async () => {

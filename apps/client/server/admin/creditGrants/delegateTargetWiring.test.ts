@@ -75,6 +75,10 @@ const cases = [
     guard: 'assertDelegateCanCreditOrganization',
   },
   {
+    path: 'pages/api/admin/organizations/[id]/product-access.ts',
+    guard: 'assertDelegateCanCreditOrganization',
+  },
+  {
     path: 'pages/api/admin/organizations/[id]/revoke.ts',
     guard: 'assertDelegateCanCreditOrganization',
   },

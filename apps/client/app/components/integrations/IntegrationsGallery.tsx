@@ -8,7 +8,6 @@ import {
   MODEL_PROVIDERS,
   MODEL_PROVIDER_KIND_LABELS,
   buildIntegrationsSearchMetadata,
-  canAccessTavern,
   normalizeIntegrationsSearchQuery,
   type DerivedIntegration,
   type DerivedIntegrationStatus,
@@ -25,7 +24,7 @@ import { useIsTablet } from '@client/app/hooks/useIsMobile';
 import { useIntegrationRequests } from '@client/app/hooks/data/integrationRequests';
 import { useLogEvent } from '@client/app/hooks/data/analytics';
 import { PageTab, pageTabListSx } from '@client/app/components/common/pageTabs';
-import { premiumRoutes } from '@client/app/premium-generated/premiumRoutes.generated';
+import { useTavernAccess } from '@client/app/hooks/data/tavern';
 import IntegrationLogo from './IntegrationLogo';
 import IntegrationDrawer from './IntegrationDrawer';
 import SharedFunctionsSection from './customMcp/SharedFunctionsSection';
@@ -342,7 +341,6 @@ const IntegrationsGallery = ({
   source?: IntegrationsPageSource;
   showHeading?: boolean;
 }) => {
-  const currentUser = useUser(s => s.currentUser);
   const isAdmin = useUser(s => s.isAdmin);
   const {
     isFeatureEnabled,
@@ -354,12 +352,11 @@ const IntegrationsGallery = ({
   // default, which would draw wrong statuses and then re-sort the page; show placeholders instead.
   const flagsReady = !settingsLoading && (authedSettingsLoaded || !!settingsError);
   const compact = useIsTablet();
-  // /tavern is a codegen-mounted premium route; the same two-part gate as SidenavNav's Tavern row.
-  const tavernRouteExists = premiumRoutes.some(route => route.path.startsWith('/tavern'));
+  const canOpenTavern = useTavernAccess();
   const viewer: GalleryViewer = {
     isFlagOn: key => isFeatureEnabled(key),
     isAdmin,
-    canAccessTavern: tavernRouteExists && canAccessTavern(currentUser),
+    canAccessTavern: canOpenTavern,
   };
 
   const connections = useIntegrationConnections();

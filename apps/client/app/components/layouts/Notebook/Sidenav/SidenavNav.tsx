@@ -18,8 +18,7 @@ import PermMediaOutlinedIcon from '@mui/icons-material/PermMediaOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
-import { canAccessTavern, FirstRunEvents } from '@bike4mind/common';
-import { premiumRoutes } from '@client/app/premium-generated/premiumRoutes.generated';
+import { FirstRunEvents } from '@bike4mind/common';
 import { premiumNavItems } from '@client/app/premium-generated/premiumNavItems.generated';
 import { filterVisiblePremiumNavItems } from '@client/app/utils/premiumNav';
 import { useEntitlements } from '@client/app/hooks/data/entitlements';
@@ -30,6 +29,7 @@ import { userIsDeveloper } from '@client/app/utils/user';
 import { isUnderRoutePrefix, useVisibleWorkspaces } from '@client/app/hooks/data/workspaceAccess';
 import { WorkspaceIcon } from '@client/app/components/Session/workspaceIcons';
 import { useMeetingsAccess } from '@client/app/hooks/data/meetings';
+import { useTavernAccess } from '@client/app/hooks/data/tavern';
 import { useCallableFunctionsEnabled } from '@client/app/hooks/data/callableFunctions';
 import { useExploreEnabled } from '@client/app/hooks/useExploreEnabled';
 import { useFileBrowser } from '@client/app/components/Files/Browser';
@@ -137,10 +137,7 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
   const isMeetingsEnabled = useMeetingsAccess();
   const callableFunctionsEnabled = useCallableFunctionsEnabled();
   const { enabled: exploreEnabled } = useExploreEnabled();
-  // /tavern is a codegen-mounted premium route; builds without the overlay
-  // (open core) have no such route, so the entry must hide or it dead-ends.
-  const tavernRouteExists = premiumRoutes.some(route => route.path.startsWith('/tavern'));
-  const isTavernEnabled = tavernRouteExists && canAccessTavern(currentUser);
+  const isTavernEnabled = useTavernAccess();
   // Bob (premium overlay) is a codegen-mounted `/bob` route contributed as a
   // premium nav item. Surface it in the main sidebar only when the overlay contributes it
   // AND filterVisiblePremiumNavItems shows it (the same gate as ProfileMenu); open-core builds

@@ -612,6 +612,8 @@ export const infraHolders = {
       { path: 'publisherUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'removedUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'userDetails.id', matchBy: 'userId', action: 'pullFromArray' },
+      // The granting admin; the grant itself belongs to the organization and stays.
+      { path: 'grantedEntitlements.grantedBy', matchBy: 'userId', action: 'anonymize' },
     ],
     unrelatedPaths: [
       'userDetails.email',

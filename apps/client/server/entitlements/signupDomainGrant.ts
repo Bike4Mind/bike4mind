@@ -294,11 +294,12 @@ export async function applySignupDomainGrant(params: {
   }
 
   // A tag can itself be an entitlement key (getUserEntitlements reads user.tags) and a subscription's
-  // price can map to entitlement keys, so both wake the cache too.
+  // price can map to entitlement keys, and an organization can grant products, so they wake the cache too.
   if (
     domainGrantKeys.size > 0 ||
     result.tagsApplied.length > 0 ||
     result.subscriptionGranted ||
+    result.joinedOrganizationId != null ||
     orgDomainJoinedId !== null
   ) {
     await pushEntitlementInvalidation(userId, logger);

@@ -2,7 +2,7 @@
 title: Organizations
 description: Find organizations and personal workspaces, open their profiles and members, and create, grant, top up or revoke organizations
 sidebar_position: 11
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-30
 tags: [admin, organizations, teams]
 ---
 
@@ -14,7 +14,7 @@ The **Organizations** page, under **People** in the admin sidebar, lists every o
 
 - Full administrators can open the page and use every action on it.
 - A delegated admin with the `orgs:manage` permission can open the page, list organizations, view members and create a plain organization. Controls that need another permission are disabled, with a tooltip that names what is missing.
-- Credit and grant actions (**Top up credits**, **Adjust seats**, **Convert to paid**, **Revoke grant** and the **Grant Free Org** option) need the `credits:adjust` permission. A delegated admin cannot use them on an organization they belong to or one whose owner has admin access, and cannot grant an organization to themselves or to an account with admin access.
+- Credit and grant actions (**Top up credits**, **Adjust seats**, **Convert to paid**, **Revoke grant**, **Product access** and the **Grant Free Org** option) need the `credits:adjust` permission. A delegated admin cannot use them on an organization they belong to or one whose owner has admin access, and cannot grant an organization to themselves or to an account with admin access.
 - The **Granted** chip and the grant-only actions appear only when you can read credit data (`support:read` or `credits:adjust`).
 
 ## Search and filters
@@ -52,18 +52,27 @@ Click a row to open its profile. Each row also has an actions menu:
 | -------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | **Edit profile**     | Every row                                     | Opens the **Organization profile** dialog.                                                                                |
 | **View members**     | Every row                                     | Opens the organization's members in a dialog.                                                                             |
+| **Product access**   | Organizations (not personal)                  | Chooses the products every member gets. See [Product access](#product-access).                                            |
 | **Top up credits**   | Every row                                     | Adds credits to the organization's balance (50,000 by default, at most 10,000,000 per top-up). The dialog previews the balance before and after. A top-up that would take the balance over the platform's balance cap is refused. |
 | **View subscription** | Granted organizations                        | Opens the grant's subscription page.                                                                                      |
 | **Adjust seats**     | Granted organizations                         | Changes the seat count. See [Adjust seats](#adjust-seats).                                                                |
 | **Sync from Stripe** | Organizations without a grant (not personal) | Opens the **Subscriptions** page searched for this organization's billing customer ID (or the organization ID when it has none).                  |
 | **Convert to paid**  | Granted organizations                         | Creates a Stripe checkout link for the organization's current seat count. See [Convert to paid](#convert-to-paid).        |
-| **Revoke grant**     | Granted organizations                         | Marks the organization's active grant as canceled. Credits already granted stay on the balance, and members keep access until you remove them. |
+| **Revoke grant**     | Granted organizations                         | Marks the organization's active grant as canceled. Credits already granted stay on the balance, and members keep access until you remove them. [Product access](#product-access) stays on. |
 
-Top up credits, Adjust seats, Convert to paid and Revoke grant each ask for a reason of 5 to 500 characters before they run, and each is recorded in the admin audit log.
+Product access, Top up credits, Adjust seats, Convert to paid and Revoke grant each ask for a reason of 5 to 500 characters before they run, and each is recorded in the admin audit log.
 
 ### Organization profile
 
 **Edit profile**, or clicking the row, opens the **Organization profile** dialog. The open organization is kept in the page URL as `orgId`, so reloading or sharing the link reopens it. If the organization no longer exists, you see "That organization could not be found." and the dialog closes. The list refreshes when you close the dialog.
+
+### Product access
+
+Check a product to give it to every member of the organization, or clear it to take it away. Members hold the product while they belong to the organization: people who join later get it, and people who leave or are removed lose it. This does not add a plan, seats or credits, and it works with or without a plan.
+
+A note under a product says when it is already included in the organization's plan, or when it is not available in this deployment, in which case you can only remove it. Before you save, the dialog shows how many members the change affects. After a change, a toast offers to undo it. If someone else changed the organization's products while the dialog was open, nothing is saved and you are asked to reopen it.
+
+Revoking a grant or converting it to paid does not change product access. A user's **Product access** panel shows **Organization** as the source of a product they hold this way.
 
 ### Adjust seats
 

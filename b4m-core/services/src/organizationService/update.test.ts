@@ -151,6 +151,16 @@ describe('organizationService - update', () => {
     expect(persisted).not.toHaveProperty('currentCredits');
   });
 
+  it('never writes product access, even for an admin', async () => {
+    const updateParams = { id: 'org1', name: 'Renamed', grantedEntitlements: [{ key: 'alpha:pro' }] };
+
+    await update(mockAdminUser as IUserDocument, updateParams, mockAdapters);
+
+    const persisted = mockAdapters.db.organizations.update.mock.calls[0][0];
+    expect(persisted.name).toBe('Renamed');
+    expect(persisted).not.toHaveProperty('grantedEntitlements');
+  });
+
   it('should not update currentCredits when provided by non-admin user', async () => {
     const updateParams = {
       id: 'org1',
