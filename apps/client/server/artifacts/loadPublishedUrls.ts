@@ -8,10 +8,9 @@ import { absolutePublishUrl, LATEST_PAGE_FIRST } from '@server/services/publish/
 type PublishedPageRow = PublishedAddress & { source?: { artifactId?: string } };
 
 /**
- * Resolves the caller's own published page URL for each artifact id in ONE query, so a list never
- * N+1s. Only pages the caller owns count (the same predicate as the publish route's previous-page
- * lookup), so a sharee never learns another owner's page URL. Ids with no page are absent. When an
- * artifact has several pages the latest wins, the same one republish and unpublish act on.
+ * Resolves the caller's own published page URL for each artifact id with one page query per call, so a
+ * list never N+1s. Only pages the caller owns count, so a sharee never learns another owner's page URL.
+ * Ids with no page are absent. When an artifact has several pages the latest wins.
  */
 export async function loadPublishedUrls(userId: string, artifactIds: string[]): Promise<Map<string, string>> {
   if (artifactIds.length === 0) return new Map();
