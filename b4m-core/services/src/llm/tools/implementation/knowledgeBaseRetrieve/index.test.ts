@@ -1333,6 +1333,25 @@ describe('retrieve_knowledge_content access-event audit', () => {
     expect(record).toHaveBeenCalledWith(expect.objectContaining({ resolvedLakeIds: ['lake-x'] }));
   });
 
+  it('reports a data lake query only when the retrieved content came from a lake', async () => {
+    const onFeatureUsed = vi.fn();
+    const retrieve = async (tags: Array<{ name: string }>, chunks = [{ id: 'c1', text: 'chunk body' }]) => {
+      const ctx = auditContext({ onFeatureUsed });
+      ctx.db.fabfilechunks = pagedTextChunkRepo(chunks) as never;
+      (ctx.db.fabfiles!.findByIdAndUserId as ReturnType<typeof vi.fn>).mockResolvedValue(
+        makeFile({ fileName: 'Clean.pdf', tags })
+      );
+      await runById(ctx);
+    };
+
+    await retrieve([]);
+    await retrieve([{ name: 'datalake:x' }], []);
+    expect(onFeatureUsed).not.toHaveBeenCalled();
+
+    await retrieve([{ name: 'datalake:x' }]);
+    expect(onFeatureUsed.mock.calls).toEqual([['data_lake_queried']]);
+  });
+
   it('records a chat-kb-retrieve event attributed to the tag-matched lake', async () => {
     const ctx = auditContext({ user: { id: 'u1', groups: [], organizationId: 'org1' } as never });
     (ctx.db.fabfiles!.findByIdAndUserId as ReturnType<typeof vi.fn>).mockResolvedValue(

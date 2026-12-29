@@ -614,6 +614,13 @@ describe('POST /api/ai/llm (integration - ai:chat scope enforcement)', () => {
       expect(invokedVisit()).toBeUndefined();
     });
 
+    it('hands invoke() the client the request came from, never one from the body', async () => {
+      const { req, res } = fire({ apiKey: null, body: { client: 'cli', impersonated: true } });
+      await handler(req, res);
+      expect(mockInvoke.mock.calls[0][0]).toMatchObject({ client: 'web' });
+      expect(mockInvoke.mock.calls[0][0]).not.toHaveProperty('impersonated');
+    });
+
     it('ignores a client-supplied visitId in the body', async () => {
       const { req, res } = fire({ apiKey: null, body: { visitId } });
       await handler(req, res);

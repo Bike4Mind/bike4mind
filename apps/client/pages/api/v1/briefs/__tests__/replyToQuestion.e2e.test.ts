@@ -130,6 +130,7 @@ describe('POST /api/v1/briefs/[id]/decisions/[decisionId]/reply', () => {
       query: 'The garden, please.',
       model: 'model-x',
       apiKeyInfo: undefined,
+      client: 'web',
     });
     const quest = await Quest.findById(questId).lean<{ suggestedChoices: { selectedIndex: number } }>();
     expect(quest?.suggestedChoices.selectedIndex).toBe(1);

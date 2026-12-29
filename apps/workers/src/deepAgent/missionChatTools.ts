@@ -12,6 +12,8 @@ import { canCreateMissions } from '@bike4mind/server-utils/deepAgent/missionAcce
 import { MongoDeepAgentStore } from '@bike4mind/server-utils/deepAgent/store';
 import { runMissionFirstWake } from '@bike4mind/server-utils/deepAgent/firstWake';
 import { assertOwnerCanFundWake } from '@bike4mind/server-utils/deepAgent/wakeMetering';
+import { recordFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+import type { RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 
 /**
  * Chat-native missions - injected as externalTools into the agent executor so
@@ -61,7 +63,8 @@ async function resolveAgentByName(callerUserId: string, agentName: string): Prom
   return { agent: matches[0] };
 }
 
-export const missionChatTools: Record<string, ToolDefinition> = {
+/** `origin` is where the enclosing run was started from, so a mission's first wake is counted under that client. */
+export const createMissionChatTools = (origin: RequestOrigin): Record<string, ToolDefinition> => ({
   create_mission: {
     name: 'create_mission',
     implementation: context => ({
@@ -108,6 +111,12 @@ export const missionChatTools: Record<string, ToolDefinition> = {
           );
           throw error;
         });
+        if (!origin.impersonated) {
+          await recordFeatureUsed(
+            { feature: 'deep_agent_run', userId: context.userId, ...(origin.client && { client: origin.client }) },
+            logger
+          );
+        }
         return [
           `🚀 Mission launched for **${agent.name}**.`,
           '',
@@ -166,7 +175,7 @@ export const missionChatTools: Record<string, ToolDefinition> = {
       },
     }),
   },
-};
+});
 
-/** Tool names to append to enabledTools wherever missionChatTools are injected. */
-export const MISSION_CHAT_TOOL_NAMES = Object.keys(missionChatTools);
+/** Tool names to append to enabledTools wherever the mission chat tools are injected. */
+export const MISSION_CHAT_TOOL_NAMES = Object.keys(createMissionChatTools({}));

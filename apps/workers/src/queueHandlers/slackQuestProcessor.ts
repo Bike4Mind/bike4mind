@@ -44,6 +44,7 @@ import {
 import { chatCreditHolds } from '@bike4mind/server-utils/billing/chatCreditHolds';
 import { newAccountSpendCapAdaptersWithAlert } from '@bike4mind/server-utils/billing/newAccountSpendCapWithAlert';
 import { recordUserLimitEvent } from '@bike4mind/server-utils/billing/userLimitEvents';
+import { createTurnFeatureReporter } from '@bike4mind/server-utils/analytics/featureOperations';
 import { imageModerationIncidents } from '@bike4mind/server-utils/moderation/imageModerationIncidents';
 import { lakeWriteToolDb } from '@bike4mind/server-utils/dataLakes/lakeWriteToolDb';
 import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
@@ -465,6 +466,8 @@ export const handler = withEventContext(async (event, logger) => {
 
   const optionsStartTime = Date.now();
   const staticOptions = getStaticOptions();
+  // Slack is not one of the counted clients, so its uses are recorded without one.
+  const turnFeatures = createTurnFeatureReporter({ userId: params.userId }, logger);
   const chatCompletion = new ChatCompletionProcess({
     ...staticOptions,
     logger,
@@ -472,6 +475,7 @@ export const handler = withEventContext(async (event, logger) => {
     sessionId: params.sessionId,
     user,
     audioToolJobs: buildAudioToolJobs(),
+    onFeatureUsed: turnFeatures.onFeatureUsed,
   });
   logger.info(`[TIMING] ChatCompletionProcess instantiation: ${Date.now() - optionsStartTime}ms`);
 
@@ -529,6 +533,8 @@ export const handler = withEventContext(async (event, logger) => {
     // The notice already tells the user; consume the event rather than retrying into the DLQ.
     if (isExpectedRefusal) return;
     throw processError;
+  } finally {
+    await turnFeatures.flush();
   }
 
   // Inline Slack notification delivery - edits the status message with the final AI response

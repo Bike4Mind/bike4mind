@@ -8,6 +8,7 @@
 import type { AudioToolJobs } from '@bike4mind/services/llm/tools';
 import type { Logger } from '@bike4mind/observability';
 import { buildAudioToolJobs } from '@bike4mind/server-utils/generationJobs/audioJobWiring';
+import type { RequestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import {
   limitJobsPerRun,
   questGenerationSlots,
@@ -125,9 +126,10 @@ export async function buildAgentAudioToolJobs(
   });
 }
 
-export function getAgentAudioToolJobsDeps(logger: Logger): AgentAudioToolJobsDeps {
+/** `origin` is where the run was started from, stored on each job it creates. */
+export function getAgentAudioToolJobsDeps(logger: Logger, origin?: RequestOrigin): AgentAudioToolJobsDeps {
   return {
-    buildBaseJobs: buildAudioToolJobs,
+    buildBaseJobs: () => buildAudioToolJobs(undefined, origin),
     resolveSpeechLimit: resolveAgentRunLimit(AGENT_SPEECH_CLIPS_SETTING_KEY, logger),
     resolveSoundEffectLimit: resolveAgentRunLimit(AGENT_SOUND_EFFECTS_SETTING_KEY, logger),
     speechSlots: questGenerationSlots('speech'),

@@ -18,6 +18,7 @@ import {
   reserveRequestCredits,
   resolveRequestBillingOrgId,
 } from '@bike4mind/server-utils/billing/reserveRequestCredits';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { providerBusyHttpError } from '@server/utils/providerBusyHttpError';
 import { saveGeneratedAssetToFiles } from '@bike4mind/server-utils/utils/saveGeneratedAssetToFiles';
@@ -192,6 +193,8 @@ const handler = nextRouteForContract(generateMusicContract).post(async (req, res
   });
 
   recordUsage('ok', creditsCharged, usdCost);
+  // This route runs no generation job, so the job engine's own hook never sees it.
+  await recordRequestFeatureUsed(req, 'music_generation');
 
   // Best-effort browsable copy, skipped only for a throwaway `preview` call: a
   // save failure never blocks returning audio the caller was already charged for.

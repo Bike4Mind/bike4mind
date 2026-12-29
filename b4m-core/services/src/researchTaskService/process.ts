@@ -129,11 +129,12 @@ interface ResearchTaskProcessAdapters {
   };
 }
 
+/** `completedDeepResearch` is true only when this run finished a deep research task; a scrape is always false. */
 export const process = async (
   user: IUserDocument,
   parameters: ResearchTaskProcessParameters,
   adapters: ResearchTaskProcessAdapters
-) => {
+): Promise<{ completedDeepResearch: boolean }> => {
   const { db, logger } = adapters;
 
   let researchTask = await db.researchTasks.findByIdAndUserId(parameters.id, user.id);
@@ -270,6 +271,11 @@ export const process = async (
       }
     }
   }
+
+  return {
+    completedDeepResearch:
+      researchTask.type === ResearchTaskType.DEEP_RESEARCH && researchTask.status === ResearchTaskStatus.COMPLETED,
+  };
 };
 
 export const getNextProcessDate = (frequency: ResearchTaskPeriodicFrequencyType) => {

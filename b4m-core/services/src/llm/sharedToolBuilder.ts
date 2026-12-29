@@ -112,6 +112,8 @@ export interface ToolBuilderDeps {
   onToolLlmUsage?: ToolContext['onToolLlmUsage'];
   /** The `decide` tool's execution seam, forwarded to the tool context (see ToolContext.decide). */
   decide?: ToolContext['decide'];
+  /** Forwarded to the tool context (see ToolContext.onFeatureUsed). */
+  onFeatureUsed?: ToolContext['onFeatureUsed'];
   /** The Slack tools' backend, forwarded to the tool context (see ToolContext.slackAssistant). */
   slackAssistant?: ToolContext['slackAssistant'];
   /** Maps a restricted-tier substitute id to the id recorded in usage events (see ToolContext.toLedgerModel). */
@@ -478,6 +480,7 @@ export function buildSharedTools(
       slackDestination: callbacks.slackDestination,
       numberCitables: callbacks.numberCitables,
       decide: deps.decide,
+      onFeatureUsed: deps.onFeatureUsed,
       slackAssistant: deps.slackAssistant,
       toLedgerModel: deps.toLedgerModel,
       getAbortSignal,

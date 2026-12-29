@@ -46,6 +46,7 @@ import { recordInsufficientCredits } from '../billing/userLimitEvents';
 import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/index';
 import { resolveApiKeyOrTest, withTestAudioFallback } from './audioTestFallback';
 import { checkDailySpendCap } from './dailySpendCap';
+import { withJobOrigin, type RequestOrigin } from './requestOrigin';
 import {
   checkStorageFor,
   enqueueGenerationJob,
@@ -246,10 +247,15 @@ export const getSoundEffectJobDeps = (): SoundEffectJobDeps => {
   return soundEffectJobDeps;
 };
 
-export function getCreateSpeechJobDeps(featureAdminRoleWithheld?: boolean): CreateSpeechJobDeps {
+/** `origin` is stored on the created job; omit it when no request is at hand. */
+export function getCreateSpeechJobDeps(
+  featureAdminRoleWithheld?: boolean,
+  origin?: RequestOrigin
+): CreateSpeechJobDeps {
   const admission = mediaModelAdmissionFor('tts', featureAdminRoleWithheld);
   return {
     ...getSpeechJobDeps(),
+    ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
     assertModelAdmission: admission.assert,
     isModelAdmitted: admission.isAdmitted,
     checkDailySpendCap,
@@ -258,9 +264,14 @@ export function getCreateSpeechJobDeps(featureAdminRoleWithheld?: boolean): Crea
   };
 }
 
-export function getCreateSoundEffectJobDeps(featureAdminRoleWithheld?: boolean): CreateSoundEffectJobDeps {
+/** `origin` as in getCreateSpeechJobDeps. */
+export function getCreateSoundEffectJobDeps(
+  featureAdminRoleWithheld?: boolean,
+  origin?: RequestOrigin
+): CreateSoundEffectJobDeps {
   return {
     ...getSoundEffectJobDeps(),
+    ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
     assertModelAdmission: mediaModelAdmissionFor('soundEffects', featureAdminRoleWithheld).assert,
     checkDailySpendCap,
     engine: getGenerationJobEngine(),
@@ -297,10 +308,14 @@ export const readAudioJobOutput = (output: AudioJobOutput): Promise<Buffer> =>
     ? getFilesStorage().download(output.s3Key)
     : getGeneratedImageStorage().download(output.s3Key);
 
-/** The audio_generation tool's job functions (ChatCompletionProcess `audioToolJobs`, agent tool config). */
-export const buildAudioToolJobs = (featureAdminRoleWithheld?: boolean): AudioToolJobs => ({
-  createSpeechJob: input => createSpeechJob(input, getCreateSpeechJobDeps(featureAdminRoleWithheld)),
-  createSoundEffectJob: input => createSoundEffectJob(input, getCreateSoundEffectJobDeps(featureAdminRoleWithheld)),
+/**
+ * The audio_generation tool's job functions (ChatCompletionProcess `audioToolJobs`, agent tool config). `origin` as in
+ * getCreateSpeechJobDeps.
+ */
+export const buildAudioToolJobs = (featureAdminRoleWithheld?: boolean, origin?: RequestOrigin): AudioToolJobs => ({
+  createSpeechJob: input => createSpeechJob(input, getCreateSpeechJobDeps(featureAdminRoleWithheld, origin)),
+  createSoundEffectJob: input =>
+    createSoundEffectJob(input, getCreateSoundEffectJobDeps(featureAdminRoleWithheld, origin)),
   runInline: runAudioJobInline,
   readOutput: readAudioJobOutput,
   cancel: cancelAudioJobById,

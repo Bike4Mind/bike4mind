@@ -175,6 +175,7 @@ const mockRecordUsageEvent = vi.fn().mockResolvedValue(undefined);
 const mockAddGenerationJobs = vi.fn().mockResolvedValue(undefined);
 const mockPublishJobs = vi.fn().mockResolvedValue(undefined);
 let rootOverrides: Record<string, unknown> = {};
+let childOverrides: Record<string, unknown> = {};
 
 vi.mock('./agentExecutor.generationJobs', async () => {
   const actual = await vi.importActual<typeof import('./agentExecutor.generationJobs')>(
@@ -193,7 +194,7 @@ vi.mock('@bike4mind/database', async () => {
     async id =>
       (id === 'parent-1'
         ? { ...childDoc, id: 'parent-1', parentExecutionId: undefined, subagentConfig: undefined, ...rootOverrides }
-        : childDoc) as never
+        : { ...childDoc, ...childOverrides }) as never
   );
   vi.spyOn(actual.questRepository, 'addGenerationJobs').mockImplementation((...args) => mockAddGenerationJobs(...args));
   vi.spyOn(actual.agentExecutionRepository, 'claimExecution').mockResolvedValue(true as never);
@@ -268,6 +269,7 @@ describe('processSubagentDispatch generated-media billing', () => {
     vi.clearAllMocks();
     capturedCallbacks = undefined;
     rootOverrides = {};
+    childOverrides = {};
     delegateBehavior = async () => completedResult;
     remainingMs = 600_000;
     deductCreditsWithOrgSupportMock.mockResolvedValue(undefined);
@@ -332,6 +334,24 @@ describe('processSubagentDispatch generated-media billing', () => {
         enabledTools: ['music_generation', 'video_generation', 'image_generation'],
       })
     );
+  });
+
+  it('creates media jobs under the client and impersonation mark the child inherited', async () => {
+    childOverrides = { client: 'desktop', impersonated: true };
+    const { handler } = await import('./agentExecutor');
+    const { getAgentMusicToolConfigDeps } = await import('./agentExecutor.musicToolConfig');
+    const { getAgentVideoToolConfigDeps } = await import('./agentExecutor.videoToolConfig');
+    const { getAgentAudioToolJobsDeps } = await import('./agentExecutor.audioToolConfig');
+    const { getAgentImageToolConfigDeps } = await import('./agentExecutor.imageToolConfig');
+    await handler(dagNodeDispatchEvent(), lambdaContext);
+    for (const getDeps of [
+      getAgentMusicToolConfigDeps,
+      getAgentVideoToolConfigDeps,
+      getAgentAudioToolJobsDeps,
+      getAgentImageToolConfigDeps,
+    ]) {
+      expect(getDeps).toHaveBeenCalledExactlyOnceWith(expect.anything(), { client: 'desktop', impersonated: true });
+    }
   });
 
   it('threads the root API key to the existing media exclusion builders', async () => {

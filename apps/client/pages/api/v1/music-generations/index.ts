@@ -20,6 +20,7 @@ import { createMusicJob, type CreateMusicJobResult } from '@bike4mind/services/m
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
+import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { getCreateMusicJobDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import { listOwnGenerationJobs } from '@server/generations/listOwnGenerationJobs';
 import { dailyLimitError } from '@server/generations/dailyLimitError';
@@ -83,7 +84,7 @@ const createRouter = nextRouteForContract(createMusicGenerationContract, {
       ...(paidRun && { run: paidRun.attribution }),
       ...(idempotencyKey && { idempotencyKey: `${source}:${req.user.id}:${idempotencyKey}` }),
     },
-    getCreateMusicJobDeps()
+    getCreateMusicJobDeps(requestOrigin(req))
   );
   if (!result.ok) throw toHttpError(result);
   return res.status(202).json(await toPublicGenerationJob(result.job, mapperDeps, MUSIC_GENERATION_PROJECTION));

@@ -632,6 +632,31 @@ describe('makeDagDispatcher artifact opt-out inheritance', () => {
     expect(Object.keys(createMock.mock.calls[1][0] as Record<string, unknown>)).not.toContain('adminRoleWithheld');
   });
 
+  it('carries the client and impersonation mark onto the node row, and omits the keys otherwise', async () => {
+    createMock.mockClear();
+    const make = (origin: { client?: 'desktop'; impersonated?: boolean }) =>
+      makeDagDispatcher({
+        connectionId: 'c1',
+        parentExecutionId: 'p1',
+        nodeDefaults: { ...nodeDefaultsBase, ...origin },
+        logger: silentLogger,
+      });
+    const args = {
+      parentExecutionId: 'p1',
+      node,
+      thoroughness: 'quick' as const,
+      agentName: 'worker',
+      model: 'm1',
+      maxIterations: 3,
+    };
+    await make({ client: 'desktop', impersonated: true }).createNode(args);
+    expect(createMock).toHaveBeenLastCalledWith(expect.objectContaining({ client: 'desktop', impersonated: true }));
+    await make({}).createNode(args);
+    const keys = Object.keys(createMock.mock.calls[1][0] as Record<string, unknown>);
+    expect(keys).not.toContain('client');
+    expect(keys).not.toContain('impersonated');
+  });
+
   it('carries run isolation onto the node row, and omits the key otherwise', async () => {
     createMock.mockClear();
     const make = (disableUserIntegrations?: boolean) =>

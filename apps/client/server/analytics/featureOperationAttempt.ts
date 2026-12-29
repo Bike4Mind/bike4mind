@@ -5,6 +5,7 @@ import {
   settleFeatureOperationFromJobs,
   settleFeatureOperationFromQuest,
 } from '@bike4mind/server-utils/analytics/featureOperations';
+import { isInProcessDispatch } from '@bike4mind/server-utils/auth/dispatchMarker';
 
 type AttemptUser = Pick<IUserDocument, 'id' | 'isSystem'> & { impersonatedBy?: string; oauthGrant?: unknown };
 
@@ -26,7 +27,14 @@ export async function recordRequestFeatureAttempt(
   });
   const { feature, operationId, outcomeSource } = input;
   await recordFeatureOperationAttempt(
-    { feature, operationId, outcomeSource, userId: user.id, client: surface },
+    {
+      feature,
+      operationId,
+      outcomeSource,
+      userId: user.id,
+      client: surface,
+      ...(isInProcessDispatch(req) && { countedByCaller: true }),
+    },
     req.logger
   );
   if (input.outcomeSource === 'quest') await settleFeatureOperationFromQuest(operationId, req.logger);

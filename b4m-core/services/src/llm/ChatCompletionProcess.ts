@@ -1521,6 +1521,7 @@ export class ChatCompletionProcess {
   private onStatusUpdate?: IChatCompletionServiceOptions['onStatusUpdate'];
   private injectedClientMessageSender?: IChatCompletionServiceOptions['clientMessageSender'];
   private decide?: IChatCompletionServiceOptions['decide'];
+  public onFeatureUsed?: IChatCompletionServiceOptions['onFeatureUsed'];
   private resolveSlackAssistant?: IChatCompletionServiceOptions['resolveSlackAssistant'];
   private verbose: boolean = false;
   // Per-name queue of each tool call's reserved credits, in call order (see
@@ -1610,6 +1611,7 @@ export class ChatCompletionProcess {
     this.onStatusUpdate = options.onStatusUpdate;
     this.injectedClientMessageSender = options.clientMessageSender;
     this.decide = options.decide;
+    this.onFeatureUsed = options.onFeatureUsed;
     this.resolveSlackAssistant = options.resolveSlackAssistant;
     this.statusManager = null;
     this.userAbility = null;
@@ -4175,6 +4177,7 @@ export class ChatCompletionProcess {
         onToolPreamble: this.onToolPreamble,
         modelAdmission: this.modelAdmission,
         decide: this.decide,
+        onFeatureUsed: this.onFeatureUsed,
         slackAssistant: turnSlack.backend,
         toLedgerModel: id => (this.isSubstituteId(id) ? this.shadowSubstitution?.requested : undefined),
         ...(checkLaneToolSpend

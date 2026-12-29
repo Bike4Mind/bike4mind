@@ -488,6 +488,7 @@ describe('createSessionTurn', () => {
       sessionId: SESSION_ID,
       publicLakes: 'followed',
       visitId: 'v-1',
+      requestOrigin: { client: 'api' },
     });
     expect(m.invoke).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -496,6 +497,7 @@ describe('createSessionTurn', () => {
         apiKeyId: 'key-1',
         publicLakeScope: 'followed',
         visitId: 'v-1',
+        client: 'api',
         fileInputsAllowed: false,
       })
     );

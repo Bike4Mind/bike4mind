@@ -8,6 +8,7 @@
 import { createProjectContract, HTTPError, listProjectsContract, ProjectEvents } from '@bike4mind/common';
 import { fabFileRepository, projectRepository, sessionRepository } from '@bike4mind/database';
 import { projectService } from '@bike4mind/services';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
@@ -64,7 +65,9 @@ const createRoute = nextRouteForContract(createProjectContract, {
 
   await logProjectCreated(req.user.id, project, { ability: req.ability }, req.logger);
 
-  return res.status(201).json(await toPublicProjectFor(req.user, project));
+  const created = await toPublicProjectFor(req.user, project);
+  await recordRequestFeatureUsed(req, 'project_created');
+  return res.status(201).json(created);
 });
 
 /** Same analytics events POST /api/projects emits, so API-created projects are not invisible. */

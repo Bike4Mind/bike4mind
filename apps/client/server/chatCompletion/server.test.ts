@@ -31,6 +31,7 @@ vi.mock('@server/queueHandlers/questProcessor', () => ({ processQuest: mockProce
 const mockSettleFeatureOperation = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
   settleFeatureOperationFromQuest: mockSettleFeatureOperation,
+  recordCompletionUsed: vi.fn(async () => undefined),
 }));
 
 // The session turns route has its own suite (external/turnsRoute.test.ts); its import chain builds

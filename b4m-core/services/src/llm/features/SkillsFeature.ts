@@ -9,6 +9,7 @@ import {
   renderInvokedSkill,
 } from '@bike4mind/common';
 import { ChatCompletionFeature, ChatCompletionContext } from '../ChatCompletionFeatures';
+import { reportFeatureUsed } from '../reportFeatureUsed';
 
 /**
  * Cap on how many user skills are listed in the per-turn "Available Skills"
@@ -140,6 +141,7 @@ export class SkillsFeature implements ChatCompletionFeature {
         content: renderInvokedSkill(skill, rawArgs, userId),
       });
     }
+    if (invocations.length > 0) reportFeatureUsed(this.service, 'skill_used');
 
     return messages;
   }

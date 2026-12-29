@@ -1,12 +1,15 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { DESKTOP_RELEASE_QUERY_KEY } from '@client/app/hooks/data/desktopRelease';
 import { DESKTOP_INSTALL_COMMAND, DESKTOP_RELEASES_PAGE_URL } from '@client/app/utils/desktopReleases';
 import DesktopDownloadPage from './desktop';
+
+const { mockResolveConsent } = vi.hoisted(() => ({ mockResolveConsent: vi.fn() }));
+vi.mock('@client/app/utils/consentRegion', () => ({ resolveConsent: mockResolveConsent }));
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, children, ...rest }: { to: string; children: React.ReactNode }) => (
@@ -63,6 +66,7 @@ const fetchMock = vi.fn();
 beforeEach(() => {
   fetchMock.mockResolvedValue({ ok: true, json: async () => RELEASE });
   vi.stubGlobal('fetch', fetchMock);
+  mockResolveConsent.mockReturnValue('granted');
 });
 
 afterEach(() => {
@@ -205,6 +209,96 @@ describe('DesktopDownloadPage', () => {
     setUserAgent(UA.linux);
     renderPage();
     expect(document.title).toBe('Bike4Mind desktop app');
+  });
+
+  describe('download click reporting', () => {
+    const beacons = () =>
+      fetchMock.mock.calls
+        .filter(([url]) => url === '/api/analytics/desktop-download')
+        .map(([, init]) => (JSON.parse(init.body) as { platform: string }).platform);
+
+    /** Returns whether the page itself blocked the navigation; jsdom cannot perform it either way. */
+    function clickLink(element: HTMLElement) {
+      let blocked: boolean | undefined;
+      const stop = (event: Event) => {
+        blocked = event.defaultPrevented;
+        event.preventDefault();
+      };
+      window.addEventListener('click', stop);
+      fireEvent.click(element);
+      window.removeEventListener('click', stop);
+      return blocked;
+    }
+
+    const otherLink = (platform: string) =>
+      within(screen.getByTestId(`desktop-download-platform-${platform}`)).getByRole('link');
+
+    it.each([
+      [UA.mac, 'mac', 'desktop-download-dmg-link'],
+      [UA.linux, 'linux', 'desktop-download-appimage-link'],
+      [UA.windows, 'windows', 'desktop-download-exe-link'],
+    ])('reports the main button once as %#: %s', (userAgent, platform, testId) => {
+      setUserAgent(userAgent);
+      renderPage();
+
+      expect(clickLink(screen.getByTestId(testId))).toBe(false);
+      expect(beacons()).toEqual([platform]);
+    });
+
+    it.each([
+      [UA.mac, 'linux-x64', 'linux'],
+      [UA.mac, 'windows', 'windows'],
+      [UA.linux, 'mac-arm64', 'mac'],
+    ])('reports the platform being downloaded from the other platforms list %#', (userAgent, row, platform) => {
+      setUserAgent(userAgent);
+      renderPage();
+
+      expect(clickLink(otherLink(row))).toBe(false);
+      expect(beacons()).toEqual([platform]);
+    });
+
+    it.each([
+      [UA.mac, 'mac'],
+      [UA.linux, 'linux'],
+    ])('reports copying the install command %#', (userAgent, platform) => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(window.navigator, 'clipboard', { value: { writeText }, configurable: true });
+      setUserAgent(userAgent);
+      renderPage();
+
+      fireEvent.click(screen.getByTestId('desktop-download-copy-btn'));
+
+      expect(writeText).toHaveBeenCalledWith(DESKTOP_INSTALL_COMMAND);
+      expect(beacons()).toEqual([platform]);
+    });
+
+    it('does not report the release notes or all releases links', () => {
+      setUserAgent(UA.mac);
+      renderPage();
+
+      clickLink(screen.getByTestId('desktop-download-release-notes-link'));
+      clickLink(screen.getByTestId('desktop-download-all-releases-link'));
+
+      expect(beacons()).toEqual([]);
+    });
+
+    it('reports nothing without consent and leaves the link working', () => {
+      mockResolveConsent.mockReturnValue('unset');
+      setUserAgent(UA.windows);
+      renderPage();
+
+      expect(clickLink(screen.getByTestId('desktop-download-exe-link'))).toBe(false);
+      expect(beacons()).toEqual([]);
+    });
+
+    it('leaves the download working when the report fails', () => {
+      fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+      setUserAgent(UA.windows);
+      renderPage();
+
+      expect(clickLink(screen.getByTestId('desktop-download-exe-link'))).toBe(false);
+      expect(beacons()).toEqual(['windows']);
+    });
   });
 
   it('never sends credentials to the GitHub API', async () => {

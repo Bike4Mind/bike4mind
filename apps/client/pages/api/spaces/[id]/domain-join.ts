@@ -12,6 +12,7 @@ import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featu
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { baseApi } from '@server/middlewares/baseApi';
 import { isDomainJoinable } from '@server/organizations/orgDomainClaims';
 
@@ -35,6 +36,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
           }
         )
       );
+      await recordRequestFeatureUsed(req, 'space_joined');
       res.status(204).end();
     })
   );

@@ -365,6 +365,17 @@ describe('finalizeBundle', () => {
     expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
   });
 
+  it('reports a first publish when no page holds the address', async () => {
+    setDraft(manifest());
+    expect((await run()).firstPublish).toBe(true);
+  });
+
+  it('reports an overwrite of an existing page', async () => {
+    setDraft(manifest());
+    m.findOne.mockReturnValue({ publicId: 'p', ownerId: 'owner1', publishedAt: new Date(), size: {} });
+    expect((await run()).firstPublish).toBe(false);
+  });
+
   it.each([
     ['user-bound', { tier: 'user', scopeId: 'owner1' }],
     ['tier-bound', { tier: 'organization', scopeId: 'org1' }],

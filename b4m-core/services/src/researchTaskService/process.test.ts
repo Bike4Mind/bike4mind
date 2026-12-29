@@ -193,7 +193,7 @@ describe('researchTaskService - process', () => {
       data: { findings: [], finalAnalysisPrompt: '', completedSteps: 1, totalSteps: 1 },
     });
 
-    await process(mockUser, { id: task.id }, adapters);
+    await expect(process(mockUser, { id: task.id }, adapters)).resolves.toEqual({ completedDeepResearch: true });
 
     expect(performDeepResearch).toHaveBeenCalledOnce();
     const [context, , config] = vi.mocked(performDeepResearch).mock.calls[0];
@@ -446,7 +446,7 @@ describe('researchTaskService - process', () => {
     (fabFilesService.createFabFile as Mock).mockResolvedValue(mockFabFile);
     (adapters.scraper.fetch as Mock).mockResolvedValue({ rawHtml: mockMarkdownContent, metadata: {} });
     // Act
-    await process(mockUser, { id: taskId }, adapters);
+    await expect(process(mockUser, { id: taskId }, adapters)).resolves.toEqual({ completedDeepResearch: false });
 
     // Assert
     // Check that discoveredLinks is an empty array when canDiscoverLinks is false

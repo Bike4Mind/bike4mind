@@ -218,7 +218,11 @@ export function createArenaService(deps: ArenaServiceDeps) {
     return { creditsAwarded: row.creditsAwarded, ...(owed?.queued ? { queued: true as const } : {}) };
   }
 
-  async function submitVote(userId: string, request: ArenaVoteRequest): Promise<ArenaVoteResponse> {
+  async function submitVote(
+    userId: string,
+    request: ArenaVoteRequest,
+    onNewVote?: () => void
+  ): Promise<ArenaVoteResponse> {
     const settings = await deps.loadSettings();
     if (await ineligibleReason(userId, settings)) throw new ForbiddenError('Preference arena is not available');
 
@@ -266,6 +270,7 @@ export function createArenaService(deps: ArenaServiceDeps) {
         credited: true,
         creditsAwarded: owedEarlier.credits,
       });
+      if (recorded) onNewVote?.();
       return {
         creditsAwarded: recorded?.creditsAwarded ?? owedEarlier.credits,
         ...(owedEarlier.queued ? { queued: true as const } : {}),
@@ -324,7 +329,10 @@ export function createArenaService(deps: ArenaServiceDeps) {
       goldCorrect,
       ...outcome,
     });
-    if (recorded) return { creditsAwarded: recorded.creditsAwarded, ...(queued ? { queued: true as const } : {}) };
+    if (recorded) {
+      onNewVote?.();
+      return { creditsAwarded: recorded.creditsAwarded, ...(queued ? { queued: true as const } : {}) };
+    }
     // Only a stale-claim takeover gets here; both claimants share the vote's transaction id, so the
     // ledger paid once.
     logger.error('[preference-arena] vote claim was taken over before recording', undefined, {

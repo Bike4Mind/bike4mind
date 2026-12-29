@@ -16,6 +16,8 @@ import {
   type AuthOrigin,
   AuthOriginSchema,
   type PromptMeta,
+  CLIENT_SURFACES,
+  type ClientSurface,
   CONFIDENCE_GATE_MODES,
   type ConfidenceGateMode,
   PUBLIC_LAKE_SCOPES,
@@ -423,6 +425,10 @@ export interface IAgentExecution {
    * Absent means not withheld, matching QuestStartBodySchema.adminRoleWithheld.
    */
   adminRoleWithheld?: boolean;
+  /** The client that started the run, for usage analytics; absent when unknown. Inherited by child and DAG-node runs. */
+  client?: ClientSurface;
+  /** Started from an impersonated session, so the run is not counted as the user's own use. Inherited like `client`. */
+  impersonated?: boolean;
   /**
    * Resolved at creation from the credential and `public_lakes` (requestPublicLakeScope): `all` turns
    * off the follow filter on unscoped lake reach. Inherited by child and DAG-node runs; absent on a
@@ -859,6 +865,8 @@ const AgentExecutionSchema = new mongoose.Schema(
     oauthClientId: { type: String },
     authOrigin: { type: String, enum: AuthOriginSchema.options },
     adminRoleWithheld: { type: Boolean },
+    client: { type: String, enum: CLIENT_SURFACES },
+    impersonated: { type: Boolean },
     usedMementoIds: [{ type: String }],
     // Memory gates resolved once at execution start and persisted so read/write/
     // stop-at-gate all agree even if the underlying flags flip mid-run. Typed

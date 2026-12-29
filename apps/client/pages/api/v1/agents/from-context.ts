@@ -5,6 +5,7 @@
  */
 import { assertSessionNotTemporary, createAgentFromContextContract, isTerminalCreditRefusal } from '@bike4mind/common';
 import { sessionRepository } from '@bike4mind/database';
+import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
@@ -42,6 +43,7 @@ const handler = nextRouteForContract(createAgentFromContextContract, {
         agentName,
         sessionId,
       });
+      await recordRequestFeatureUsed(req, 'agent_created');
       return res.status(201).json(toPublicAgent(agent, req.user.id));
     } catch (error) {
       if (!isTerminalCreditRefusal(error)) req.logger.error('Error creating agent from context:', error);
