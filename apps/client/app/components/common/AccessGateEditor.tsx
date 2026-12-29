@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Box, Button, FormLabel, IconButton, Input, Radio, Sheet, Textarea, Tooltip, Typography } from '@mui/joy';
 import LockOpenIcon from '@mui/icons-material/LockOpen';
 import KeyIcon from '@mui/icons-material/Key';
@@ -12,9 +12,13 @@ import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CheckIcon from '@mui/icons-material/Check';
 import {
   ClearGateConfirmModal,
+  OpenPageConfirmModal,
+  removeGateLabel,
   StoredGateNote,
+  UnsavedAccessNote,
   STORED_GATE_CLEARED_MESSAGE,
 } from '@client/app/components/common/StoredGateClear';
+import { goToSetting } from '@client/app/utils/goToSetting';
 import { generatePassphrase } from '@client/app/utils/generatePassphrase';
 import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
@@ -34,10 +38,22 @@ export interface AccessGateEditorProps {
   initialGate: PublishAccessGateRead;
   /** Notified after a successful apply so the parent can react (e.g. hide embed). */
   onGateChange?: (gate: PublishAccessGateRead) => void;
+  /** Notified when an access choice is picked, which saves nothing by itself. */
+  onPickedChange?: (picked: AccessGateChoice) => void;
+  /** Where focus goes once a public page's gate is removed, as the button that removed it is gone. */
+  focusAfterOpenRef?: React.RefObject<HTMLInputElement | null>;
+  ref?: React.Ref<AccessGateEditorHandle>;
   testIdPrefix?: string;
 }
 
-type GateKind = 'none' | 'passphrase' | 'domain';
+export type AccessGateChoice = 'none' | 'passphrase' | 'domain';
+type GateKind = AccessGateChoice;
+
+export interface AccessGateEditorHandle {
+  /** Takes the user to the picked choice, or to the button that saves it when open access is picked but not saved. */
+  goToAccess: () => void;
+}
+
 const GATE_OPTIONS: Array<{ value: GateKind; label: string; icon: React.ReactNode }> = [
   { value: 'none', label: 'Anyone with the link', icon: <PublicIcon sx={{ fontSize: 16 }} /> },
   { value: 'passphrase', label: 'Passphrase', icon: <KeyIcon sx={{ fontSize: 16 }} /> },
@@ -69,6 +85,9 @@ export function AccessGateEditor({
   visibility,
   initialGate,
   onGateChange,
+  onPickedChange,
+  focusAfterOpenRef,
+  ref,
   testIdPrefix = 'manage-gate',
 }: AccessGateEditorProps) {
   const [kind, setKind] = useState<GateKind>(initialGate?.kind ?? 'none');
@@ -89,6 +108,10 @@ export function AccessGateEditor({
    *  it will "Replace" a live passphrase. */
   const [liveGateKind, setLiveGateKind] = useState<GateKind>(initialGate?.kind ?? 'none');
   const [confirmingClear, setConfirmingClear] = useState(false);
+  const [confirmingOpen, setConfirmingOpen] = useState(false);
+  const choicesRef = useRef<HTMLDivElement>(null);
+  const applyRef = useRef<HTMLButtonElement>(null);
+  const focusAfterOpen = useRef(false);
   const hintRef = useRef<HTMLParagraphElement>(null);
   /** Set by a successful Clear. The button that opened the confirmation is gone by then, so the
    *  modal's focus restore has nowhere to go; focus lands on the hint that replaces the editor. */
@@ -100,6 +123,8 @@ export function AccessGateEditor({
   const showEditor = isPublic || hasPrivateLinkGate;
   // "Anyone with the link" is the Clear action on a non-public item, not a card to pick.
   const gateOptions = isPublic ? GATE_OPTIONS : GATE_OPTIONS.filter(o => o.value !== 'none');
+  const unsaved = kind !== liveGateKind;
+  const applyLabel = kind === 'none' && liveGateKind !== 'none' ? removeGateLabel(liveGateKind) : 'Apply';
   /** A passphrase is already in force, so generating another REVOKES it for existing holders. */
   const hasLiveGate = liveGateKind === 'passphrase';
 
@@ -109,6 +134,20 @@ export function AccessGateEditor({
     focusHintAfterClear.current = false;
     hintRef.current?.focus();
   }, [confirmingClear, showEditor]);
+
+  const pickedCard = () => choicesRef.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? null;
+
+  useEffect(() => {
+    if (!focusAfterOpen.current || confirmingOpen) return;
+    focusAfterOpen.current = false;
+    const next = focusAfterOpenRef?.current;
+    // Absent while Explore is off, and disabled for someone who does not own the page.
+    (next && !next.disabled ? next : pickedCard())?.focus();
+  }, [confirmingOpen, focusAfterOpenRef]);
+
+  useImperativeHandle(ref, () => ({
+    goToAccess: () => goToSetting(kind === 'none' ? (applyRef.current ?? pickedCard()) : pickedCard()),
+  }));
 
   const copyJustSet = async () => {
     if (!justSet) return;
@@ -128,6 +167,7 @@ export function AccessGateEditor({
    *  to another gate - and switching also removes the input, the only other thing that clears it. */
   const chooseKind = (next: GateKind) => {
     setKind(next);
+    onPickedChange?.(next);
     setJustSet(null);
   };
 
@@ -190,7 +230,7 @@ export function AccessGateEditor({
       toast.success(
         gate === null
           ? isPublic
-            ? 'Gate removed - open to anyone with the link'
+            ? `${liveGateKind === 'domain' ? 'Domain limit' : 'Passphrase'} removed - open to anyone with the link`
             : STORED_GATE_CLEARED_MESSAGE
           : gate.kind === 'passphrase'
             ? 'Passphrase set - share it with your viewers'
@@ -209,7 +249,16 @@ export function AccessGateEditor({
     if (busy) return;
     const gate = buildInput();
     if (gate === 'invalid') return;
+    if (gate === null) {
+      setConfirmingOpen(true);
+      return;
+    }
     await commit(gate);
+  };
+
+  const openPage = async () => {
+    focusAfterOpen.current = await commit(null);
+    setConfirmingOpen(false);
   };
 
   const clearGate = async () => {
@@ -219,6 +268,7 @@ export function AccessGateEditor({
     if (!cleared) return;
     // The stored gate is gone, so drop the draft that was seeded from it as well.
     setKind('none');
+    onPickedChange?.('none');
     setDomainsText('');
   };
 
@@ -254,6 +304,7 @@ export function AccessGateEditor({
               is a read-only visual indicator with pointer-events disabled so it never
               eats the tap. role/aria + keyboard make it an accessible radio group. */}
           <Box
+            ref={choicesRef}
             role="radiogroup"
             aria-label="Who can view"
             sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 1, mb: 1 }}
@@ -423,19 +474,29 @@ export function AccessGateEditor({
               sx={{ mb: 1, fontFamily: 'monospace', fontSize: '13px' }}
             />
           )}
+          {/* Public only: off it, a gate guards the private links alone, which the note above explains. */}
+          {isPublic && unsaved && (
+            <UnsavedAccessNote
+              stored={liveGateKind === 'none' ? null : liveGateKind}
+              saveLabel={applyLabel}
+              data-testid={`${testIdPrefix}-unsaved-note`}
+            />
+          )}
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
             {/* A draft of 'none' survives a public -> non-public switch with no card left to show
-                it; there Apply would be an unconfirmed Remove gate, so only Clear gate removes. */}
-            {(isPublic || kind !== 'none') && (
+                it; there Apply would remove the gate, so only Clear gate does. With open
+                access both picked and stored there is nothing to save. */}
+            {(kind !== 'none' || (isPublic && unsaved)) && (
               <Button
+                ref={applyRef}
                 size="sm"
-                variant="outlined"
-                color="neutral"
+                variant={unsaved ? 'solid' : 'outlined'}
+                color={unsaved ? 'primary' : 'neutral'}
                 loading={busy}
                 onClick={() => void apply()}
                 data-testid={`${testIdPrefix}-apply`}
               >
-                {kind === 'none' ? 'Remove gate' : 'Apply'}
+                {applyLabel}
               </Button>
             )}
             {hasPrivateLinkGate && (
@@ -453,6 +514,13 @@ export function AccessGateEditor({
           </Box>
         </>
       )}
+      <OpenPageConfirmModal
+        open={confirmingOpen}
+        onClose={() => setConfirmingOpen(false)}
+        onConfirm={openPage}
+        loading={busy}
+        kind={liveGateKind === 'none' ? null : liveGateKind}
+      />
       <ClearGateConfirmModal
         open={confirmingClear}
         onClose={() => setConfirmingClear(false)}

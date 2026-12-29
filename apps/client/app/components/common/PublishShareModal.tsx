@@ -41,6 +41,7 @@ import type {
 } from '@bike4mind/common';
 import { ELISION_PUBLISH_TITLE } from '@bike4mind/common';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
+import { goToSetting } from '@client/app/utils/goToSetting';
 import { getValidationViolationsMessage } from '@client/app/utils/error';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -52,8 +53,16 @@ import { PublishAsPicker, type PublishAsChoice } from './PublishAsPicker';
 import { ShareActions } from './ShareActions';
 import { EmbedAllowlistEditor } from './EmbedAllowlistEditor';
 import { PersonalTeamShareToggle } from './PersonalTeamShareToggle';
+import { exploreListingBlocker } from './ExploreListingSteps';
 import { ExploreListingToggle, EXPLORE_LISTING_COPY } from './ExploreListingToggle';
-import { ClearGateConfirmModal, StoredGateNote, STORED_GATE_CLEARED_MESSAGE } from './StoredGateClear';
+import {
+  ClearGateConfirmModal,
+  OpenPageConfirmModal,
+  removeGateLabel,
+  StoredGateNote,
+  STORED_GATE_CLEARED_MESSAGE,
+  UnsavedAccessNote,
+} from './StoredGateClear';
 import { getPublishAccess, LIGHT_WARNING_TEXT, PUBLISH_ACCESS_META, type PublishAccess } from './PublishAccessBadge';
 import {
   toShareUrl,
@@ -246,6 +255,8 @@ function privateLinkHintNote(storedGate: StoredGate | null | undefined): string 
   if (storedGate === undefined) return 'Private-link access depends on its access settings.';
   return `Private links open only for viewers ${GATED_VIEWERS_WHO[storedGate]}.`;
 }
+
+const checkedInput = (choices: HTMLElement | null) => choices?.querySelector<HTMLInputElement>('input:checked') ?? null;
 
 /** The PublishAccessBadge chip's text color, including its light-mode warning shade. */
 const softTextColor = (color: ColorPaletteProp, mode: 'light' | 'dark') =>
@@ -497,6 +508,12 @@ export function PublishShareModal({
   const [gatePassphrase, setGatePassphrase] = useState('');
   const [gateDomainsText, setGateDomainsText] = useState('');
   const [gateTouched, setGateTouched] = useState(false);
+  const [confirmingOpen, setConfirmingOpen] = useState(false);
+  const focusAfterOpen = useRef(false);
+  const visibilityChoicesRef = useRef<HTMLDivElement>(null);
+  const gateChoicesRef = useRef<HTMLDivElement>(null);
+  const gateApplyRef = useRef<HTMLButtonElement>(null);
+  const exploreSwitchRef = useRef<HTMLInputElement>(null);
   // The gate live on the published item, seeded from the record. Drives whether the embed editor is
   // offered (embedding is open-public only) and what the private-link note promises.
   const [storedAccess, setStoredAccess] = useState<StoredAccess>({ status: 'unknown' });
@@ -557,6 +574,7 @@ export function PublishShareModal({
       gateRevision.current += 1;
       setStoredAccess({ status: 'unknown' });
       setConfirmingClear(false);
+      setConfirmingOpen(false);
       setIncompleteAck(false);
       setReopened(false);
       setPublishAs('user');
@@ -733,8 +751,16 @@ export function PublishShareModal({
   };
   const url = result ? toShareUrl(result) : '';
   const isPublic = visibility === 'public';
-  const exploreEligible =
-    isPublic && (phase === 'shared' && storedGate !== undefined ? storedGate === null : gateKind === 'none');
+  const pickedGate = gateKind === 'none' ? null : gateKind;
+  const gateIsStored = phase === 'shared' && storedGate !== undefined;
+  const accessUnsaved = gateIsStored && storedGate !== pickedGate;
+  const accessSaveLabel = gateKind === 'none' && storedGate ? removeGateLabel(storedGate) : 'Update access';
+  const listingBlocker = exploreListingBlocker({
+    visibility,
+    gate: gateIsStored ? storedGate : pickedGate,
+    picked: gateKind,
+  });
+  const exploreEligible = listingBlocker === null;
   const isTeamPage = visibility === 'organization' && (result ? result.tier === 'organization' : !!orgOption);
   // What publishing as a Team page stores unless told otherwise (teamListingAfterChange on the server).
   const teamDefault = (mode === 'update' ? existing?.teamListed : undefined) ?? exploreIsOwner;
@@ -1301,10 +1327,10 @@ export function PublishShareModal({
 
   // Phase 2 -> apply the staged access gate to the live item (explicit button,
   // since passphrase/domains need typing before they're applyable).
-  const applyGateLive = async () => {
-    if (!result || busy) return;
+  const applyGateLive = async (): Promise<boolean> => {
+    if (!result || busy) return false;
     const gate = buildGateInput();
-    if (gate === 'invalid') return;
+    if (gate === 'invalid') return false;
     setBusy(true);
     try {
       await updatePublishedAccessGate(result.publicId, gate);
@@ -1325,11 +1351,36 @@ export function PublishShareModal({
             ? 'Passphrase set - share it with your viewers'
             : 'Domain restriction applied'
       );
+      return true;
     } catch (err) {
       toast.error(errorMessage(err));
+      return false;
     } finally {
       setBusy(false);
     }
+  };
+
+  const openPageLive = async () => {
+    focusAfterOpen.current = await applyGateLive();
+    setConfirmingOpen(false);
+  };
+
+  // Waits for the confirmation to close as well, like the revoke focus above.
+  useEffect(() => {
+    if (!focusAfterOpen.current || confirmingOpen) return;
+    focusAfterOpen.current = false;
+    const next = exploreSwitchRef.current;
+    // Absent while Explore is off, and disabled for someone who does not own the page.
+    (next && !next.disabled ? next : checkedInput(gateChoicesRef.current))?.focus();
+  }, [confirmingOpen]);
+
+  const goToListingBlocker = () => {
+    if (isPublic && listingBlocker?.kind === 'unsaved') {
+      goToSetting(gateApplyRef.current);
+      return;
+    }
+    const input = checkedInput(isPublic ? gateChoicesRef.current : visibilityChoicesRef.current);
+    goToSetting(input?.closest<HTMLElement>('[data-choice]') ?? null, input);
   };
 
   const onPickGate = (next: GateKind) => {
@@ -1464,6 +1515,7 @@ export function PublishShareModal({
             <RadioGroup
               value={visibility}
               onChange={e => onPick(e.target.value as PublishVisibility)}
+              ref={visibilityChoicesRef}
               data-testid="publish-share-visibility"
               sx={{ gap: 1 }}
             >
@@ -1474,6 +1526,7 @@ export function PublishShareModal({
                   <Box
                     key={o.value}
                     onClick={() => onPick(o.value)}
+                    data-choice={o.value}
                     data-testid={`publish-share-visibility-${o.value}`}
                     sx={{
                       display: 'flex',
@@ -1548,6 +1601,7 @@ export function PublishShareModal({
             <RadioGroup
               value={gateKind}
               onChange={e => onPickGate(e.target.value as GateKind)}
+              ref={gateChoicesRef}
               data-testid="publish-share-gate"
               sx={{ gap: 0.75 }}
             >
@@ -1557,6 +1611,7 @@ export function PublishShareModal({
                   <Box
                     key={o.value}
                     onClick={() => onPickGate(o.value)}
+                    data-choice={o.value}
                     sx={{
                       display: 'flex',
                       alignItems: 'center',
@@ -1627,18 +1682,33 @@ export function PublishShareModal({
                 </Typography>
               </Box>
             )}
-            {phase === 'shared' && gateTouched && (
+            {accessUnsaved && (
+              <UnsavedAccessNote
+                stored={storedGate ?? null}
+                saveLabel={accessSaveLabel}
+                data-testid="publish-share-gate-unsaved-note"
+              />
+            )}
+            {phase === 'shared' && gateTouched && !(gateKind === 'none' && storedGate === null) && (
               <Button
+                ref={gateApplyRef}
                 size="sm"
-                variant="outlined"
-                onClick={() => void applyGateLive()}
+                variant={accessUnsaved ? 'solid' : 'outlined'}
+                onClick={() => (gateKind === 'none' ? setConfirmingOpen(true) : void applyGateLive())}
                 loading={busy}
                 sx={{ mt: 1, alignSelf: 'flex-start' }}
                 data-testid="publish-share-gate-apply"
               >
-                Update access
+                {accessSaveLabel}
               </Button>
             )}
+            <OpenPageConfirmModal
+              open={confirmingOpen}
+              onClose={() => setConfirmingOpen(false)}
+              onConfirm={openPageLive}
+              loading={busy}
+              kind={storedGate ?? null}
+            />
           </FormControl>
         )}
 
@@ -1697,7 +1767,9 @@ export function PublishShareModal({
               onListedChange={isTeamPage ? setTeamChoice : onExploreChange}
               audience={exploreAudience}
               onAudienceChange={onExploreAudienceChange}
-              eligible={exploreEligible || isTeamPage}
+              blocker={isTeamPage ? null : listingBlocker}
+              onGoToBlocker={goToListingBlocker}
+              switchRef={exploreSwitchRef}
               team={isTeamPage ? { name: teamName } : undefined}
               teamOffered={
                 visibility === 'private' && visibilityOptions.some(option => option.value === 'organization')
@@ -1713,10 +1785,9 @@ export function PublishShareModal({
                   publicId={result?.publicId}
                   listed={teamShareOn}
                   onListedChange={onTeamShareChange}
-                  isPublic={isPublic}
-                  gate={
-                    phase === 'shared' && storedGate !== undefined ? storedGate : gateKind === 'none' ? null : gateKind
-                  }
+                  visibility={visibility}
+                  onGoToBlocker={goToListingBlocker}
+                  gate={gateIsStored ? storedGate : pickedGate}
                   teamOrganizationId={shareTeamId}
                   isOwner={exploreIsOwner}
                   disabled={busy}

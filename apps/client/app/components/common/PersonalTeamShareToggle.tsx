@@ -1,12 +1,13 @@
 import React from 'react';
 import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
+import { exploreListingBlocker } from './ExploreListingSteps';
 import { ExploreListingToggle, type ExploreListingToggleProps } from './ExploreListingToggle';
 
 export interface PersonalTeamShareToggleProps extends Pick<
   ExploreListingToggleProps,
-  'publicId' | 'listed' | 'onListedChange' | 'isOwner' | 'disabled'
+  'publicId' | 'listed' | 'onListedChange' | 'isOwner' | 'disabled' | 'onGoToBlocker'
 > {
-  isPublic: boolean;
+  visibility: string;
   /** The page's access gate, which members of the team skip. */
   gate: 'passphrase' | 'domain' | null;
   /** The team the page is stored as shown to. Null when it is not shown to one. */
@@ -22,7 +23,7 @@ const noAudienceChange = () => undefined;
  * team there is nothing to offer, only a listing to turn off.
  */
 export function PersonalTeamShareToggle({
-  isPublic,
+  visibility,
   gate,
   teamOrganizationId,
   listed,
@@ -37,7 +38,8 @@ export function PersonalTeamShareToggle({
       listed={listed}
       audience="members"
       onAudienceChange={noAudienceChange}
-      eligible={isPublic}
+      // Its gate does not matter here: members of the team skip it.
+      blocker={exploreListingBlocker({ visibility, gate: null })}
       team={{ name: sharedElsewhere ? 'the team you chose' : teamOrg?.name, personalGate: gate }}
     />
   );

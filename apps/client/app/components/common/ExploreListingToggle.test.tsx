@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ExploreAudience } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 import { getBrandName } from '@client/config/general';
 import { ExploreListingToggle, EXPLORE_LISTING_COPY } from './ExploreListingToggle';
+import type { ExploreListingBlocker } from './ExploreListingSteps';
 
 const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true, publicOpen: false }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
@@ -36,7 +37,7 @@ function Harness({ initialListed = false, initialAudience = 'members', onChangeS
   return (
     <ExploreListingToggle
       publicId="pub-1"
-      eligible
+      blocker={null}
       isOwner
       {...props}
       listed={listed}
@@ -152,25 +153,72 @@ describe('ExploreListingToggle', () => {
     expect(toastMock.success).not.toHaveBeenCalled();
   });
 
-  it('stays visible but disabled at 55% opacity on a private or gated page, with the swapped helper', () => {
-    renderToggle({ eligible: false });
-    expect(toggle().disabled).toBe(true);
+  it.each([
+    [{ kind: 'private' }, "This page is private, so it can't be shown in Explore.", 'Private', false],
+    [{ kind: 'not-public' }, "This page isn't public, so it can't be shown in Explore.", 'Not public', false],
+    [
+      { kind: 'passphrase' },
+      "This page has a passphrase, so it can't be shown to everyone in Explore.",
+      'Passphrase on',
+      true,
+    ],
+    [
+      { kind: 'domain' },
+      "Only certain email domains can open this page, so it can't be shown to everyone in Explore.",
+      'Email domain only',
+      true,
+    ],
+    [
+      { kind: 'unsaved', saveLabel: 'Remove passphrase' },
+      'Not saved yet. Click Remove passphrase above to finish.',
+      'Not saved yet',
+      true,
+    ],
+  ] satisfies [ExploreListingBlocker, string, string, boolean][])(
+    'stays visible but locked for %o, naming the reason and the step in the way',
+    (blocker, helper, step, isPublic) => {
+      renderToggle({ blocker, onGoToBlocker: vi.fn() });
+      expect(toggle().disabled).toBe(true);
+      expect(toggle().checked).toBe(false);
+      expect(screen.getByTestId('explore-listing-lock')).toBeInTheDocument();
+      expect(screen.getByTestId('explore-listing-helper').textContent).toBe(helper);
+      expect(screen.getByRole('button', { name: `${step}. Go to this setting` })).toBeInTheDocument();
+      const steps = screen.getByTestId('explore-listing-steps');
+      expect(steps.querySelector('[aria-current="step"]')).toHaveTextContent(step);
+      expect(within(steps).queryByText('Public') !== null).toBe(isPublic);
+    }
+  );
+
+  it('goes to the setting from the blocking step and from the locked switch, and saves nothing', () => {
+    const onGoToBlocker = vi.fn();
+    renderToggle({ blocker: { kind: 'passphrase' }, onGoToBlocker });
+    fireEvent.click(screen.getByTestId('explore-listing-blocking-step'));
+    expect(onGoToBlocker).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('explore-listing-switch-area'));
+    expect(onGoToBlocker).toHaveBeenCalledTimes(2);
     expect(toggle().checked).toBe(false);
-    expect(screen.getByText(EXPLORE_LISTING_COPY.ineligibleHelper)).toBeInTheDocument();
-    expect(screen.queryByText(EXPLORE_LISTING_COPY.helper)).toBeNull();
-    expect(getComputedStyle(screen.getByTestId('explore-listing-control')).opacity).toBe('0.55');
+    expect(apiPatch).not.toHaveBeenCalled();
+  });
+
+  it('shows no lock, steps or jump once the page can be listed', () => {
+    const onGoToBlocker = vi.fn();
+    renderToggle({ onGoToBlocker });
+    expect(screen.queryByTestId('explore-listing-lock')).toBeNull();
+    expect(screen.queryByTestId('explore-listing-steps')).toBeNull();
+    fireEvent.click(screen.getByTestId('explore-listing-switch-area'));
+    expect(onGoToBlocker).not.toHaveBeenCalled();
   });
 
   it('drops a held choice once the page stops being eligible', () => {
     const onChangeSpy = vi.fn();
-    renderToggle({ publicId: undefined, initialListed: true, eligible: false, onChangeSpy });
+    renderToggle({ publicId: undefined, initialListed: true, blocker: { kind: 'passphrase' }, onChangeSpy });
     expect(onChangeSpy).toHaveBeenCalledWith(false);
     expect(toggle().checked).toBe(false);
   });
 
   it('shows a saved listing as off while ineligible, but leaves clearing it to the parent', () => {
     const onChangeSpy = vi.fn();
-    renderToggle({ initialListed: true, eligible: false, onChangeSpy });
+    renderToggle({ initialListed: true, blocker: { kind: 'passphrase' }, onChangeSpy });
     expect(toggle().checked).toBe(false);
     expect(onChangeSpy).not.toHaveBeenCalled();
     expect(apiPatch).not.toHaveBeenCalled();
@@ -180,6 +228,15 @@ describe('ExploreListingToggle', () => {
     renderToggle({ isOwner: false });
     expect(toggle().disabled).toBe(true);
     expect(screen.getByText(EXPLORE_LISTING_COPY.ownerOnlyHelper)).toBeInTheDocument();
+  });
+
+  it('tells a non-owner only that, even when the page is also blocked', () => {
+    const onGoToBlocker = vi.fn();
+    renderToggle({ isOwner: false, blocker: { kind: 'passphrase' }, onGoToBlocker });
+    expect(screen.getByText(EXPLORE_LISTING_COPY.ownerOnlyHelper)).toBeInTheDocument();
+    expect(screen.queryByTestId('explore-listing-steps')).toBeNull();
+    fireEvent.click(screen.getByTestId('explore-listing-switch-area'));
+    expect(onGoToBlocker).not.toHaveBeenCalled();
   });
 
   it('lets someone else who manages the page turn a listing off', async () => {
@@ -287,9 +344,9 @@ describe('ExploreListingToggle once Explore is open to signed-out visitors', () 
   });
 
   it('shows no note on a page that cannot be listed', () => {
-    renderToggle({ initialListed: true, eligible: false });
+    renderToggle({ initialListed: true, blocker: { kind: 'passphrase' } });
     expect(note()).toBeNull();
-    expect(helper()).toBe(EXPLORE_LISTING_COPY.ineligibleHelper);
+    expect(helper()).toBe(EXPLORE_LISTING_COPY.blockedHelper({ kind: 'passphrase' }));
   });
 });
 
@@ -332,7 +389,7 @@ describe('ExploreListingToggle on a Team page', () => {
   it('lets someone else who manages the page turn it off but not on', () => {
     renderToggle({ team: { name: 'Acme' }, isOwner: false });
     expect(toggle().disabled).toBe(true);
-    expect(helper()).toBe("Only the page's owner can show it in Explore.");
+    expect(helper()).toBe("Only the page's owner can add it, because the card shows their name.");
   });
 
   it('never offers a wider audience', () => {
@@ -347,9 +404,7 @@ describe('ExploreListingToggle on a Team page', () => {
   });
 
   it('names Team as a way in on a private page that can be shared with the team', () => {
-    renderToggle({ eligible: false, teamOffered: true });
-    expect(helper()).toBe(
-      'Share the page with your team, or make it public with no passphrase, to show it in Explore.'
-    );
+    renderToggle({ blocker: { kind: 'private' }, teamOffered: true });
+    expect(helper()).toBe('This page is private. Share it with your team or make it public to show it in Explore.');
   });
 });

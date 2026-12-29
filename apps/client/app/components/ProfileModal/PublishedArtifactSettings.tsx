@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Autocomplete, Box, Chip, IconButton, Option, Select, Switch, Tooltip, Typography } from '@mui/joy';
 import CodeIcon from '@mui/icons-material/Code';
 import NotesIcon from '@mui/icons-material/Notes';
@@ -18,6 +18,7 @@ import {
   type PublishVisibility,
 } from '@bike4mind/common';
 import { canRefreshFromSource, type ManagedArtifact, type PublishAccessGateRead } from '@client/app/utils/publishApi';
+import { goToSetting } from '@client/app/utils/goToSetting';
 import { supportsExport } from '@client/app/utils/publishExport';
 import { ManageSharingPanel } from '@client/app/components/common/ManageSharingPanel';
 import { PUBLISH_ACCESS_META, isPublishAccess } from '@client/app/components/common/PublishAccessBadge';
@@ -92,6 +93,7 @@ export function PublishedArtifactSettings({
   onRestore,
   onDelete,
 }: PublishedArtifactSettingsProps) {
+  const visibilityButtonRef = useRef<HTMLButtonElement>(null);
   const isBundle = a.source.kind === 'bundle';
   const canRefresh = canRefreshFromSource(a);
   const hasPrevious = Boolean(a.previousVersionMeta?.sha256Index);
@@ -168,6 +170,7 @@ export function PublishedArtifactSettings({
             value={a.visibility}
             disabled={busy}
             onChange={(_e, val) => val && val !== a.visibility && onVisibilityChange(val)}
+            slotProps={{ button: { ref: visibilityButtonRef } }}
             data-testid={`published-artifact-visibility-${a.publicId}`}
             sx={{ minWidth: 110 }}
           >
@@ -351,6 +354,9 @@ export function PublishedArtifactSettings({
             shareUrl={url}
             visibility={a.visibility}
             onGateChange={onGateChange}
+            onGoToVisibility={() =>
+              goToSetting(visibilityButtonRef.current?.parentElement ?? null, visibilityButtonRef.current)
+            }
           />
         </Box>
       )}

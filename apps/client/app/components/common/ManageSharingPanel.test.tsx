@@ -107,8 +107,28 @@ describe('ManageSharingPanel', () => {
       await renderPanel({ ...openPublic, accessGate: { kind: 'passphrase' } });
       expect(exploreToggle().disabled).toBe(true);
       expect(screen.getByTestId('manage-explore-listing-helper').textContent).toBe(
-        'Make the page public with no passphrase to show it in Explore.'
+        "This page has a passphrase, so it can't be shown to everyone in Explore."
       );
+    });
+
+    it('unlocks once the passphrase is removed, and waits for the owner to turn it on', async () => {
+      await renderPanel({ ...openPublic, accessGate: { kind: 'passphrase' } });
+      const helper = () => screen.getByTestId('manage-explore-listing-helper').textContent;
+      fireEvent.click(screen.getByTestId('manage-explore-listing-blocking-step'));
+      expect(document.activeElement).toBe(screen.getByTestId('manage-gate-passphrase'));
+
+      fireEvent.click(screen.getByTestId('manage-gate-none'));
+      expect(helper()).toBe('Not saved yet. Click Remove passphrase above to finish.');
+      expect(exploreToggle().disabled).toBe(true);
+      fireEvent.click(screen.getByTestId('manage-explore-listing-blocking-step'));
+      expect(document.activeElement).toBe(screen.getByTestId('manage-gate-apply'));
+      expect(api.patch).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('manage-gate-apply'));
+      fireEvent.click(screen.getByTestId('confirmation-confirm-btn'));
+      await waitFor(() => expect(exploreToggle().disabled).toBe(false));
+      expect(exploreToggle().checked).toBe(false);
+      expect(vi.mocked(api.patch).mock.calls).toEqual([['/api/publish/artifacts/pub-1', { accessGate: null }]]);
     });
 
     it('stays visible but disabled on a private page', async () => {
@@ -224,12 +244,12 @@ describe('ManageSharingPanel', () => {
       it('has no team listing on a personal page shared with an organization', async () => {
         await renderPanel({ ...teamPage, tier: 'user', scopeId: 'u1', listedForTeam: true }, 'organization');
         expect(exploreToggle().disabled).toBe(true);
-        expect(helper()).toBe('Make the page public with no passphrase to show it in Explore.');
+        expect(helper()).toBe("This page isn't public, so it can't be shown in Explore.");
       });
 
       it('names Team as a way in while the page is private', async () => {
         await renderPanel({ ...teamPage, visibility: 'private' }, 'private');
-        expect(helper()).toContain('Share the page with your team');
+        expect(helper()).toContain('Share it with your team');
       });
 
       it('turns on when its owner shares the page with the team, and off again as public', async () => {

@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Box, CircularProgress, Divider } from '@mui/joy';
 import type { ExploreAudience } from '@bike4mind/common';
 import { ShareActions } from './ShareActions';
-import { AccessGateEditor } from './AccessGateEditor';
+import { AccessGateEditor, type AccessGateChoice, type AccessGateEditorHandle } from './AccessGateEditor';
 import { EmbedAllowlistEditor } from './EmbedAllowlistEditor';
 import { DiscoverableToggle } from './DiscoverableToggle';
+import { exploreListingBlocker } from './ExploreListingSteps';
 import { ExploreListingToggle } from './ExploreListingToggle';
 import { PersonalTeamShareToggle } from './PersonalTeamShareToggle';
 import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
@@ -20,6 +21,8 @@ export interface ManageSharingPanelProps {
   visibility: string;
   /** Called after a gate change lands, so the row's access badge can follow it. */
   onGateChange?: (gate: PublishAccessGateRead) => void;
+  /** Takes the user to the Visibility control, which the surrounding settings own. */
+  onGoToVisibility?: () => void;
 }
 
 /**
@@ -28,9 +31,20 @@ export interface ManageSharingPanelProps {
  * Seeds the gate + embed list from the live record on mount; the gate and
  * visibility together decide whether the embed editor is offered (open-public only).
  */
-export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGateChange }: ManageSharingPanelProps) {
+export function ManageSharingPanel({
+  publicId,
+  title,
+  shareUrl,
+  visibility,
+  onGateChange,
+  onGoToVisibility,
+}: ManageSharingPanelProps) {
   const [loading, setLoading] = useState(true);
   const [gate, setGate] = useState<PublishAccessGateRead>(null);
+  /** The access choice picked in the editor, saved or not. Null until one is picked. */
+  const [pickedAccess, setPickedAccess] = useState<AccessGateChoice | null>(null);
+  const accessEditorRef = useRef<AccessGateEditorHandle>(null);
+  const exploreSwitchRef = useRef<HTMLInputElement>(null);
   const [initialOrigins, setInitialOrigins] = useState<string[]>([]);
   const [initialDiscoverable, setInitialDiscoverable] = useState(false);
   const [scope, setScope] = useState<{ tier: string | null; scopeId: string | null }>({ tier: null, scopeId: null });
@@ -49,6 +63,7 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
       .then(state => {
         if (!active) return;
         setGate(state.accessGate);
+        setPickedAccess(null);
         setInitialOrigins(state.embedOrigins);
         setInitialDiscoverable(state.discoverable);
         setListedInExplore(state.listedInExplore);
@@ -78,6 +93,11 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
     setListedForTeam(isTeamPage && isOwner);
   }
 
+  const goToBlocker = () => {
+    if (visibility === 'public') accessEditorRef.current?.goToAccess();
+    else onGoToVisibility?.();
+  };
+
   if (loading) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }} data-testid="manage-sharing-loading">
@@ -91,6 +111,9 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
       <ShareActions title={title} url={shareUrl} />
       <Divider />
       <AccessGateEditor
+        ref={accessEditorRef}
+        onPickedChange={setPickedAccess}
+        focusAfterOpenRef={exploreSwitchRef}
         publicId={publicId}
         visibility={visibility}
         initialGate={gate}
@@ -115,7 +138,13 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
         onListedChange={isTeamPage ? setListedForTeam : setListedInExplore}
         audience={exploreAudience}
         onAudienceChange={setExploreAudience}
-        eligible={isOpenPublic || isTeamPage}
+        blocker={
+          isTeamPage
+            ? null
+            : exploreListingBlocker({ visibility, gate: gate?.kind ?? null, picked: pickedAccess ?? undefined })
+        }
+        onGoToBlocker={goToBlocker}
+        switchRef={exploreSwitchRef}
         team={isTeamPage ? { name: teamOrg && teamOrg.id === scope.scopeId ? teamOrg.name : undefined } : undefined}
         teamOffered={scope.tier === 'organization' && visibility === 'private'}
         isOwner={isOwner}
@@ -130,7 +159,8 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
             // The server records the team the owner is working in.
             if (next) setTeamOrganizationId(teamOrg?.id ?? null);
           }}
-          isPublic={visibility === 'public'}
+          visibility={visibility}
+          onGoToBlocker={goToBlocker}
           gate={gate?.kind ?? null}
           teamOrganizationId={teamOrganizationId}
           isOwner={isOwner}

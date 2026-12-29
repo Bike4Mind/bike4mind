@@ -402,6 +402,7 @@ describe('PublishShareModal - immediate stored gate updates before readback', ()
     fireEvent.click(radio('passphrase')!);
     fireEvent.click(radio('none')!);
     fireEvent.click(screen.getByTestId('publish-share-gate-apply'));
+    fireEvent.click(screen.getByTestId('confirmation-confirm-btn'));
     await waitFor(() =>
       expect(screen.getByTestId('publish-share-token-warning').textContent).toBe(
         'Anyone with this link can view without signing in.'
@@ -1660,6 +1661,7 @@ describe('PublishShareModal - access options match the Live Artifacts badge', ()
     expect(screen.queryByTestId('publish-share-embed-section')).toBeNull();
     fireEvent.click(radio('none')!);
     fireEvent.click(screen.getByTestId('publish-share-gate-apply'));
+    fireEvent.click(screen.getByTestId('confirmation-confirm-btn'));
     await waitFor(() =>
       expect(screen.getByTestId('publish-share-token-warning').getAttribute('data-access')).toBe('public')
     );
@@ -2612,7 +2614,7 @@ describe('PublishShareModal - Show in Explore', () => {
   it('stays visible but disabled for a private page, saying what would make it eligible', () => {
     renderModal({ defaultVisibility: 'private' });
     expect(exploreToggle().disabled).toBe(true);
-    expect(helper()).toBe('Make the page public with no passphrase to show it in Explore.');
+    expect(helper()).toBe("This page is private, so it can't be shown in Explore.");
   });
 
   it('holds the choice until publishing, then lists the page', async () => {
@@ -2884,7 +2886,7 @@ describe('PublishShareModal - Show in Explore', () => {
   it("cannot be turned on from someone else's page", async () => {
     reopen({ ...openPublic, listedInExplore: false, ownerId: 'someone-else' });
     await screen.findByTestId('publish-share-url');
-    await waitFor(() => expect(helper()).toBe("Only the page's owner can show it in Explore."));
+    await waitFor(() => expect(helper()).toBe("Only the page's owner can add it, because the card shows their name."));
     expect(exploreToggle().disabled).toBe(true);
   });
 
@@ -2916,7 +2918,7 @@ describe('PublishShareModal - Show in Explore', () => {
           ownerId: 'someone-else',
         }),
     });
-    await waitFor(() => expect(helper()).toBe("Only the page's owner can show it in Explore."));
+    await waitFor(() => expect(helper()).toBe("Only the page's owner can add it, because the card shows their name."));
     expect(exploreToggle().disabled).toBe(true);
   });
 
@@ -2924,6 +2926,30 @@ describe('PublishShareModal - Show in Explore', () => {
     reopen({ ...openPublic, accessGate: { kind: 'passphrase' }, ownerId: 'me' });
     await screen.findByTestId('publish-share-url');
     await waitFor(() => expect(exploreToggle().disabled).toBe(true));
+  });
+
+  it('goes to the save button for an unsaved pick, and unlocks only after the confirmation', async () => {
+    reopen({ ...openPublic, accessGate: { kind: 'passphrase' }, ownerId: 'me' });
+    await screen.findByTestId('publish-share-url');
+    await waitFor(() => expect(radio('passphrase')?.checked).toBe(true));
+    apiPatch.mockClear();
+
+    fireEvent.click(radio('none')!);
+    expect(screen.getByTestId('publish-share-gate-unsaved-note')).toBeInTheDocument();
+    expect(helper()).toBe('Not saved yet. Click Remove passphrase above to finish.');
+    fireEvent.click(screen.getByRole('button', { name: 'Not saved yet. Go to this setting' }));
+    expect(document.activeElement).toBe(screen.getByTestId('publish-share-gate-apply'));
+
+    fireEvent.click(screen.getByTestId('publish-share-gate-apply'));
+    fireEvent.click(screen.getByTestId('confirmation-cancel-btn'));
+    expect(apiPatch).not.toHaveBeenCalled();
+    expect(exploreToggle().disabled).toBe(true);
+
+    fireEvent.click(screen.getByTestId('publish-share-gate-apply'));
+    fireEvent.click(screen.getByTestId('confirmation-confirm-btn'));
+    await waitFor(() => expect(exploreToggle().disabled).toBe(false));
+    expect(exploreToggle().checked).toBe(false);
+    expect(apiPatch).toHaveBeenCalledTimes(1);
   });
 
   // "Publish as new" can be picked while the reopen lookup is still out; it then moves the dialog to the manage view.
@@ -3182,7 +3208,9 @@ describe('PublishShareModal - Show in Explore', () => {
 
     it("someone else's page cannot be turned on", async () => {
       renderTeam({ resolveExisting: teamExisting({ listedForTeam: false, ownerId: 'someone-else' }) });
-      await waitFor(() => expect(helper()).toBe("Only the page's owner can show it in Explore."));
+      await waitFor(() =>
+        expect(helper()).toBe("Only the page's owner can add it, because the card shows their name.")
+      );
       expect(exploreToggle().disabled).toBe(true);
     });
 
@@ -3199,7 +3227,7 @@ describe('PublishShareModal - Show in Explore', () => {
       fireEvent.click(exploreToggle());
       await create();
       pick('private');
-      await waitFor(() => expect(helper()).toContain('Share the page with your team'));
+      await waitFor(() => expect(helper()).toContain('Share it with your team'));
       expect(exploreToggle().checked).toBe(false);
       pick('organization');
       await waitFor(() => expect(exploreToggle().checked).toBe(true));
@@ -3220,9 +3248,7 @@ describe('PublishShareModal - Show in Explore', () => {
 
     it('names Team as a way in for a private page', () => {
       renderTeam({ defaultVisibility: 'private' });
-      expect(helper()).toBe(
-        'Share the page with your team, or make it public with no passphrase, to show it in Explore.'
-      );
+      expect(helper()).toBe('This page is private. Share it with your team or make it public to show it in Explore.');
     });
 
     it('reopening seeds the switch from the record', async () => {
