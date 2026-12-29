@@ -164,7 +164,12 @@ const phoneRows = ({ areas, columns }: DataTablePhoneLayout) => ({
       alignItems: 'center',
       padding: '0.75rem',
     },
-    '&&& tbody tr[data-row-id] > td, &&& tbody tr[data-group-row] > td': { height: 'auto', padding: 0 },
+    // Without cell padding, a clipping cell would cut off its buttons' focus rings.
+    '&&& tbody tr[data-row-id] > td, &&& tbody tr[data-group-row] > td': {
+      height: 'auto',
+      padding: 0,
+      overflow: 'visible',
+    },
     '&&& tbody tr[data-row-id] > td[data-selection-cell]': {
       alignSelf: 'start',
       paddingTop: '0.125rem',
