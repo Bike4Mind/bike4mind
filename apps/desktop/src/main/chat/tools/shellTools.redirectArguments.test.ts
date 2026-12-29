@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Node } from 'web-tree-sitter';
 import { hardFloor } from '../permissions/hardFloor';
 import { resolveSubject } from '../permissions/resolveSubject';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
@@ -277,15 +278,28 @@ describe('arguments written after a redirect', () => {
     }
   );
 
-  // The word-boundary check is computed once per source, so the scan time grows with the script, not with its square.
-  it.each([
-    ['many lines', Array.from({ length: 1600 }, () => 'a 2>e').join('\n')],
-    ['one command', `echo k${' 2>e'.repeat(2700)}`],
-  ])('scans hundreds of descriptor redirects well inside the deadline: %s', async (_, redirects) => {
-    const command = `${redirects}\npnpm test > a$x$1>> $a-$b.log`;
-    const started = performance.now();
-    const scan = await scanShell(command, proj, [proj]);
-    expect(performance.now() - started).toBeLessThan(2500);
+  // Costs are asserted as parser calls, not time, so a slow machine cannot fail them.
+  it('checks for cut words once however many split targets a source has', async () => {
+    const lines = Array.from({ length: 300 }, () => 'a > $a-$b.log 2>e').join('\n');
+    const searches = vi.spyOn(Node.prototype, 'descendantsOfType');
+    const scan = await scanShell(`${lines}\npnpm test > a$x$1>> $a-$b.log`, proj, [proj], 60_000);
+    expect(searches.mock.calls.filter(([type]) => type === 'file_descriptor')).toHaveLength(1);
     expect(scan?.argumentsAfterRedirect).toBe(true);
+    searches.mockRestore();
+  });
+
+  it('reads each nested redirect once and does not walk up the tree for each command', async () => {
+    const levels = 200;
+    let command = 'a';
+    for (let level = 0; level < levels; level++) command = `a > $v-$1$(${command})`;
+    const reads = vi.spyOn(Node.prototype, 'childrenForFieldName');
+    const climbs = vi.spyOn(Node.prototype, 'parent', 'get');
+    const scan = await scanShell(command, proj, [proj], 60_000);
+    expect(reads.mock.calls.length).toBeLessThan(levels * 3);
+    expect(climbs.mock.calls.length).toBeLessThan(levels * 20);
+    expect(scan).not.toBeNull();
+    expect(scan?.argumentsAfterRedirect).toBeUndefined();
+    reads.mockRestore();
+    climbs.mockRestore();
   });
 });

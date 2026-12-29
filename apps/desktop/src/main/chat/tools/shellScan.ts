@@ -640,14 +640,16 @@ function joinable(node: Node): boolean {
 
 /** `redirect`'s source with each single-quoted part emptied, where a `$` is only a character. */
 function unquotedText(redirect: Node): string {
-  return redirect
-    .descendantsOfType('raw_string')
-    .filter((node): node is Node => node !== null)
-    .reduceRight(
-      (text, node) =>
-        `${text.slice(0, node.startIndex - redirect.startIndex)}''${text.slice(node.endIndex - redirect.startIndex)}`,
-      redirect.text
-    );
+  const source = redirect.text;
+  const kept: string[] = [];
+  let from = 0;
+  for (const raw of redirect.descendantsOfType('raw_string')) {
+    if (!raw) continue;
+    kept.push(source.slice(from, raw.startIndex - redirect.startIndex), "''");
+    from = raw.endIndex - redirect.startIndex;
+  }
+  kept.push(source.slice(from));
+  return kept.join('');
 }
 
 /**
@@ -681,21 +683,34 @@ function startsWord(source: string, index: number): boolean {
   return escapes % 2 === 0;
 }
 
+function redirectWords(redirect: Node): string[] {
+  let known = treeRedirectWords.get(redirect.tree);
+  if (!known) treeRedirectWords.set(redirect.tree, (known = new Map()));
+  let words = known.get(redirect.id);
+  if (!words) known.set(redirect.id, (words = readRedirectWords(redirect)));
+  return words;
+}
+
+/** Kept per redirect of a parsed source: each redirect around a nested one asks for its words again. */
+const treeRedirectWords = new WeakMap<Node['tree'], Map<number, string[]>>();
+
 /**
  * The words bash reads among a redirect's `destination` nodes, the first being its target. The parser splits one word
  * (`a-$1.log`) into touching nodes. They are joined only when every part is of a kind read as one word here and every
  * `$` outside single quotes begins a form the parser reads; otherwise each node counts as a word of its own, so the redirect is held.
  */
-function redirectWords(redirect: Node): string[] {
+function readRedirectWords(redirect: Node): string[] {
   const nodes = redirect.childrenForFieldName('destination').filter((node): node is Node => node !== null);
   const parsed = nodes.map(node => node.text);
+  const touches = nodes.map((node, at) => at > 0 && node.startIndex === nodes[at - 1]?.endIndex);
+  if (!touches.includes(true)) return parsed;
   const continued = redirect.text.includes('\\\n');
   if (continued || !nodes.every(joinable) || OTHER_DOLLAR.test(unquotedText(redirect))) return parsed;
   if (cutsAWord(redirect.tree)) return parsed;
   const words: string[] = [];
-  nodes.forEach((node, at) => {
-    if (node.startIndex === nodes[at - 1]?.endIndex) words[words.length - 1] += node.text;
-    else words.push(node.text);
+  parsed.forEach((text, at) => {
+    if (touches[at]) words[words.length - 1] += text;
+    else words.push(text);
   });
   const [first = ''] = words;
   const closing = ['>&', '<&'].includes(redirectOperator(redirect) ?? '') && first.startsWith('-');
@@ -7179,14 +7194,27 @@ function holdsWordsAfterTarget(redirect: Node): boolean {
 
 /** The redirected statement around `node` one of whose redirects holds words after its target, if any. */
 function statementWithWordsAfterRedirect(node: Node): Node | null {
-  for (let at: Node | null = node.parent; at; at = at.parent) {
-    if (at.type !== 'redirected_statement') continue;
-    const body = at.childForFieldName('body');
-    if (at.namedChildren.some(child => child !== null && child.id !== body?.id && holdsWordsAfterTarget(child))) {
-      return at;
-    }
-  }
-  return null;
+  // Found by position: every `parent` read walks down from the root, too slow to repeat for each command.
+  let held = heldStatements.get(node.tree);
+  if (!held) heldStatements.set(node.tree, (held = readHeldStatements(node.tree)));
+  const around = held.findLast(at => at.start <= node.startIndex && at.end >= node.endIndex && at.node.id !== node.id);
+  return around?.node ?? null;
+}
+
+/** Each parsed source's statements with words after a redirect target, outermost first. */
+const heldStatements = new WeakMap<Node['tree'], HeldStatement[]>();
+
+type HeldStatement = { node: Node; start: number; end: number };
+
+function readHeldStatements(tree: Node['tree']): HeldStatement[] {
+  return tree.rootNode
+    .descendantsOfType('redirected_statement')
+    .filter((node): node is Node => node !== null)
+    .filter(node => {
+      const body = node.childForFieldName('body');
+      return node.namedChildren.some(child => child !== null && child.id !== body?.id && holdsWordsAfterTarget(child));
+    })
+    .map(node => ({ node, start: node.startIndex, end: node.endIndex }));
 }
 
 /** Shells whose `-c` string the scan reads as bash; any other shell's string stays unread. */
