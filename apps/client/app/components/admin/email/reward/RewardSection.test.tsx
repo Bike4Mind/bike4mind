@@ -387,6 +387,15 @@ describe('RewardSection', () => {
     );
   });
 
+  it('shows no spend limit for a running bonus when the edit leaves first N alone', async () => {
+    settings.rows = [{ settingName: 'gearPromotionMaxPool', settingValue: 1_000 }];
+    // The stored max spend can sit below recipients x amount after the send's recount.
+    renderSection(listing([{ ...activeBonus, stats: { ...activeBonus.stats, maxSpend: 60_000 } }]));
+    const card = await openBonus('b1');
+    typeInto('email-job-reward-blurb-input', 'New card text', card);
+    expect(within(card).queryByTestId('email-job-reward-bonus-b1-max-spend-error')).not.toBeInTheDocument();
+  });
+
   it.each([
     ['it is off', { isAdmin: true, adminPermissions: [] }, 0],
     ['the admin cannot read it', { isAdmin: false, adminPermissions: ['email:manage', 'email:send'] }, 1_000],

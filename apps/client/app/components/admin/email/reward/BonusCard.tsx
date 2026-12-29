@@ -167,8 +167,10 @@ export function BonusCard({
   // A saved bonus shows the server's cap until its inputs change; then the form's live figure.
   const live = maxSpendOf(form, bonus?.stats.recipients ?? recipients, bonus?.stats.paidCredits ?? 0);
   const maxSpend = bonus && !dirty ? bonus.stats.maxSpend : live.maxSpend;
-  // The server checks its limit when a bonus starts, and when an edit raises a running one's max spend.
-  const limitApplies = status === 'draft' || (isRunning(status) && maxSpend > (bonus?.stats.maxSpend ?? 0));
+  // The server checks its limit when a bonus starts, and when a new first N raises a running one's max spend.
+  const firstNChanged = form.firstN.trim() !== String(bonus?.firstN ?? '');
+  const limitApplies =
+    status === 'draft' || (isRunning(status) && firstNChanged && maxSpend > (bonus?.stats.maxSpend ?? 0));
   const maxSpendError =
     errors.maxSpend ??
     (limitApplies && live.amount > 0 && maxPool !== null && maxSpend > maxPool
