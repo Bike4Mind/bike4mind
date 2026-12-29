@@ -2355,9 +2355,9 @@ export const ShadowDetectionsTab: React.FC = () => {
             // Watch on campaign rows, then "View review" at its widest.
             actionsWidth="9.75rem"
             rowShortcuts={decisions}
-            // Fixed-width columns (incl. the 2.75rem selection and 9.75rem row-action columns) total 52rem,
-            // leaving "Why it was flagged" a 15.75rem floor; keep in sync with the column widths above and in
-            // DataTable. Narrower screens scroll sideways.
+            // Fixed-width columns (incl. the 2.75rem selection and 9.75rem row-action columns) total 50rem,
+            // leaving "Why it was flagged" a 17.75rem floor; keep in sync with the column widths above and in
+            // DataTable. Narrower screens scroll sideways; phones stack the rows (`phoneLayout`).
             minWidth="67.75rem"
             phoneLayout={PHONE_LAYOUT}
             empty={
