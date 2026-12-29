@@ -157,7 +157,12 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
       ...(name === undefined ? {} : { name }),
       ...(icon === undefined ? {} : { icon }),
     });
-    if (!request.success) return { status: 'failed', reason: 'not_found' };
+    if (!request.success) {
+      const badChoice = request.error.issues.some(issue => issue.path[0] === 'name' || issue.path[0] === 'icon');
+      return badChoice
+        ? { status: 'failed', reason: 'not_installable', detail: 'That name or icon cannot be used.' }
+        : { status: 'failed', reason: 'not_found' };
+    }
     const scope = this.deps.signedInScope();
     const generation = this.generation;
     if (scope === null) return { status: 'failed', reason: 'signed_out' };
