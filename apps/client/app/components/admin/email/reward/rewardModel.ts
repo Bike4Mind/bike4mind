@@ -84,6 +84,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const isRunning = (status: CampaignBonusStatus) => status === 'active' || status === 'paused';
 
+/**
+ * The status the admin can act on. A running bonus past its claim-by keeps its stored status, but no one
+ * can claim it and the server refuses to extend it (updateGearPromotion), so it is as good as ended.
+ */
+export const effectiveStatus = (
+  bonus: Pick<CampaignBonus, 'status' | 'claimBy'>,
+  now: Date = new Date()
+): CampaignBonusStatus => (isRunning(bonus.status) && now >= new Date(bonus.claimBy) ? 'ended' : bonus.status);
+
 const wallTimeOf = (iso: string, timeZone: string) =>
   Number.isNaN(new Date(iso).getTime()) ? '' : isoToZonedWallTime(iso, timeZone);
 

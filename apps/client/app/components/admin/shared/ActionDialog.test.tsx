@@ -74,6 +74,33 @@ describe('ActionDialog', () => {
     await waitFor(() => expect(screen.getByTestId('opener-btn')).toHaveFocus());
   });
 
+  it.each([
+    { typedAutoFocus: true, focused: 'adjust-dialog-typed-input' },
+    { typedAutoFocus: undefined, focused: 'adjust-dialog' },
+  ])('opens a typed confirm with focus on $focused, and Esc cancels', async ({ typedAutoFocus, focused }) => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <StrictMode>
+        <Harness
+          reasonRequired={false}
+          typedConfirm={{ expected: '5000', noun: 'max spend' }}
+          typedAutoFocus={typedAutoFocus}
+          onConfirm={onConfirm}
+          onClose={onClose}
+        />
+      </StrictMode>,
+      { wrapper: TestWrapper }
+    );
+    await user.click(screen.getByTestId('opener-btn'));
+    expect(screen.getByTestId(focused)).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByTestId('opener-btn')).toHaveFocus());
+  });
+
   it('still gates a reason-free command on typed confirmation', () => {
     const confirm = openDialog({ reasonRequired: false, typedConfirm: { expected: 'queue', noun: 'queue name' } });
     expect(confirm).toBeDisabled();

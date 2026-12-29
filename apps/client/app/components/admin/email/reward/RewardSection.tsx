@@ -22,7 +22,9 @@ import {
   EMAIL_CAMPAIGNS_MANAGE,
   formatCampaignDeadline,
   formatCampaignShort,
+  hasAdminPermission,
   meetsAdminPermissionRequirement,
+  settingsMap,
 } from '@bike4mind/common';
 import { useUser } from '@client/app/contexts/UserContext';
 import { getErrorMessage } from '@client/app/utils/error';
@@ -36,11 +38,13 @@ import {
   type CampaignBonus,
   type CampaignRef,
 } from '@client/app/hooks/data/gearPromotions';
+import { useSettingsFromServer } from '@client/app/hooks/data/settings';
 import { ActionDialog, ErrorState, LoadingState, StatusChip, useUndoToast } from '../../shared';
 import { BonusCard, SEND_PERMISSION_REASON } from './BonusCard';
 import {
   actionCopy,
   createBody,
+  effectiveStatus,
   formFieldOf,
   formFromBonus,
   formatCredits,
@@ -76,6 +80,19 @@ function serverErrorOf(error: unknown): {
   const data: unknown = isAxiosError(error) ? error.response?.data : undefined;
   const body = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : {};
   return { message: getErrorMessage(error), field: body.field, code: body.errorCode, body };
+}
+
+/**
+ * The most credits one bonus can pay a person, or null while unknown. The settings read leaves the row
+ * out for an admin without `settings:manage`, so its default must not be shown to them as the limit.
+ */
+function useMaxBonusCredits(): number | null {
+  const { currentUser } = useUser();
+  const { data: settings } = useSettingsFromServer();
+  if (!settings || !hasAdminPermission(currentUser, 'settings:manage')) return null;
+  const stored = settings.find(setting => setting.settingName === 'gearPromotionMaxCredits')?.settingValue;
+  const limit = Number(stored ?? settingsMap.gearPromotionMaxCredits.defaultValue);
+  return Number.isFinite(limit) && limit > 0 ? limit : null;
 }
 
 const ceilingText = (value: number | null) => (value === null ? '' : String(value));
@@ -128,6 +145,8 @@ export function RewardSection({
   const canManage = meetsAdminPermissionRequirement(currentUser, EMAIL_CAMPAIGNS_MANAGE);
   const canSend = meetsAdminPermissionRequirement(currentUser, EMAIL_CAMPAIGNS_BROAD_SEND);
 
+  const maxAmount = useMaxBonusCredits();
+
   const [edits, setEdits] = useState<Record<string, BonusForm>>({});
   // Each edited bonus's form as it was when editing began. Save sends what changed since then, so a
   // field another admin changed meanwhile is not sent back as its stale value.
@@ -152,11 +171,13 @@ export function RewardSection({
   const campaignRecipients = data?.summary.recipients || recipientEstimate;
   const actions = useMemo(() => data?.actions.map(entry => entry.action) ?? [], [data]);
 
-  const formOf = useCallback((bonus: CampaignBonus) => edits[bonus.id] ?? formFromBonus(bonus), [edits]);
-  const isDirtyBonus = useCallback(
-    (bonus: CampaignBonus) => Boolean(edits[bonus.id]) && !sameForm(edits[bonus.id], formFromBonus(bonus)),
+  // An edit left on a bonus that has since ended can be neither saved nor changed back, so it is ignored.
+  const editOf = useCallback(
+    (bonus: CampaignBonus): BonusForm | undefined => (effectiveStatus(bonus) === 'ended' ? undefined : edits[bonus.id]),
     [edits]
   );
+  const formOf = useCallback((bonus: CampaignBonus) => editOf(bonus) ?? formFromBonus(bonus), [editOf]);
+  const isDirtyBonus = useCallback((bonus: CampaignBonus) => !sameForm(formOf(bonus), formFromBonus(bonus)), [formOf]);
   const ceilingDirty = ceiling !== null && ceiling.trim() !== savedCeiling;
   const dirty = drafts.length > 0 || ceilingDirty || bonuses.some(isDirtyBonus);
 
@@ -325,6 +346,16 @@ export function RewardSection({
     }
   };
 
+  const removeDraft = (draft: NewDraft) => {
+    const index = drafts.findIndex(candidate => candidate.tempId === draft.tempId);
+    setDrafts(current => current.filter(candidate => candidate.tempId !== draft.tempId));
+    clearErrors(draft.tempId);
+    showUndoToast({
+      message: 'Bonus removed.',
+      onUndo: () => setDrafts(current => [...current.slice(0, index), draft, ...current.slice(index)]),
+    });
+  };
+
   const confirmTransition = async () => {
     if (!confirm) return;
     setConfirmError(null);
@@ -363,8 +394,8 @@ export function RewardSection({
   ].filter(row => row.maxSpend > 0);
   const total = rows.reduce((sum, row) => sum + row.maxSpend, 0);
   const count = bonuses.length + drafts.length;
-  const active = bonuses.filter(bonus => bonus.status === 'active').length;
-  const paused = bonuses.filter(bonus => bonus.status === 'paused').length;
+  const active = bonuses.filter(bonus => effectiveStatus(bonus) === 'active').length;
+  const paused = bonuses.filter(bonus => effectiveStatus(bonus) === 'paused').length;
   const draftCount = bonuses.filter(bonus => bonus.status === 'draft').length + drafts.length;
 
   const renderBody = () => {
@@ -502,6 +533,7 @@ export function RewardSection({
             error={bonusErrors[bonus.id]}
             recipients={campaignRecipients}
             actions={actions}
+            maxAmount={maxAmount}
             readOnly={!canManage}
             sendBlockedReason={canSend ? null : SEND_PERMISSION_REASON}
             pending={transition.isPending || removeBonus.isPending}
@@ -535,6 +567,7 @@ export function RewardSection({
             error={bonusErrors[draft.tempId]}
             recipients={campaignRecipients}
             actions={actions}
+            maxAmount={maxAmount}
             readOnly={!canManage}
             sendBlockedReason={canSend ? null : SEND_PERMISSION_REASON}
             pending={false}
@@ -543,10 +576,7 @@ export function RewardSection({
             onPause={() => {}}
             onResume={() => {}}
             onEnd={() => {}}
-            onRemove={() => {
-              setDrafts(current => current.filter(candidate => candidate.tempId !== draft.tempId));
-              clearErrors(draft.tempId);
-            }}
+            onRemove={() => removeDraft(draft)}
           />
         ))}
         {addButton}
@@ -670,6 +700,7 @@ function BonusConfirmDialog({
       description={`Recipients of this campaign who ${copy.describe(bonus.trigger.params)} by ${formatCampaignDeadline(bonus.endsAt, bonus.timeZone ?? DEFAULT_CAMPAIGN_TIME_ZONE)} can claim ${formatNumber(reward.amount)} credits each. At most ${formatNumber(stats.maxSpend)} credits ${who}.`}
       reasonPresets={[]}
       reasonRequired={false}
+      typedAutoFocus
       confirmLabel="Activate bonus"
       typedConfirm={{ expected: String(stats.maxSpend), noun: 'max spend', lead: 'Credits paid cannot be taken back.' }}
       pending={pending}

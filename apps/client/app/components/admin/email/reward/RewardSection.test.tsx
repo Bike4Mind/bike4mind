@@ -1,6 +1,6 @@
 import { createRef, type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { AxiosError, AxiosHeaders } from 'axios';
@@ -18,6 +18,11 @@ vi.mock('@bike4mind/common', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/common')>()),
   browserTimeZone: () => zone.browser,
 }));
+
+const settings = vi.hoisted(() => ({
+  rows: undefined as { settingName: string; settingValue: unknown }[] | undefined,
+}));
+vi.mock('@client/app/hooks/data/settings', () => ({ useSettingsFromServer: () => ({ data: settings.rows }) }));
 
 import { UndoToastProvider } from '../../shared';
 import { RewardSection, type RewardSectionHandle } from './RewardSection';
@@ -147,6 +152,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-12-20T12:00:00.000Z'));
   user.current = { isAdmin: true, adminPermissions: [] };
+  settings.rows = [];
   api.post.mockResolvedValue({ data: { id: 'b9', key: 'voice-b9', status: 'active', maxSpend: 0 } });
   api.patch.mockResolvedValue({ data: {} });
   api.put.mockResolvedValue({ data: {} });
@@ -294,6 +300,71 @@ describe('RewardSection', () => {
     expect(within(done).getByTestId('email-job-reward-stat-claims')).toHaveTextContent('214');
   });
 
+  it.each(['active', 'paused'] as const)('makes an %s bonus read-only once its claim-by has passed', async status => {
+    renderSection(
+      listing([{ ...activeBonus, status, endsAt: '2026-12-12T12:00:00.000Z', claimBy: '2026-12-19T12:00:00.000Z' }])
+    );
+    const card = await openBonus('b1');
+
+    expect(within(card).getByTestId('email-job-reward-bonus-b1-status')).toHaveTextContent('Ended');
+    expect(within(card).getByTestId('email-job-reward-bonus-b1-ended-note')).toBeInTheDocument();
+    for (const field of ['first-n', 'ends', 'claim-grace', 'blurb'])
+      expect(within(card).getByTestId(`email-job-reward-${field}-input`)).toBeDisabled();
+    for (const action of ['pause', 'resume', 'end'])
+      expect(within(card).queryByTestId(`email-job-reward-${action}-btn`)).not.toBeInTheDocument();
+    expect(within(card).getByTestId('email-job-reward-stat-claims')).toHaveTextContent('214');
+    expect(screen.queryByTestId(`email-job-reward-${status}-chip`)).not.toBeInTheDocument();
+  });
+
+  it('keeps a bonus in its claim period editable, since the server still extends it', async () => {
+    renderSection(listing([{ ...activeBonus, endsAt: '2026-12-19T12:00:00.000Z' }]));
+    const card = await openBonus('b1');
+    expect(within(card).getByTestId('email-job-reward-bonus-b1-status')).toHaveTextContent('Claims open');
+    expect(within(card).getByTestId('email-job-reward-ends-input')).toBeEnabled();
+    expect(within(card).getByTestId('email-job-reward-end-btn')).toBeEnabled();
+  });
+
+  it('drops an unsaved edit when the claim-by passes while the page is open', async () => {
+    const { ref, onDirtyChange } = renderSection(listing([activeBonus, draftBonus]));
+    const card = await openBonus('b1');
+    typeInto('email-job-reward-first-n-input', '3000', card);
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
+
+    vi.setSystemTime(new Date('2027-01-02T00:00:00.000Z'));
+    await openBonus('b2');
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+    await act(async () => expect(await ref.current?.save()).toBe(true));
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  it('shows the platform limit under the amount of a draft, before any save', async () => {
+    settings.rows = [{ settingName: 'gearPromotionMaxCredits', settingValue: 2_500 }];
+    renderSection(listing([activeBonus, draftBonus]));
+    expect(within(await openBonus('b2')).getByTestId('email-job-reward-amount-helper')).toHaveTextContent(
+      'Up to 2,500 credits.'
+    );
+    expect(within(await openBonus('b1')).getByTestId('email-job-reward-amount-helper')).toHaveTextContent(
+      'Locked while the bonus is active.'
+    );
+  });
+
+  it('shows the default limit when none is stored, and none while the settings load', async () => {
+    renderSection(listing([draftBonus]));
+    expect(within(await openBonus('b2')).getByTestId('email-job-reward-amount-helper')).toHaveTextContent(
+      'Up to 10,000 credits.'
+    );
+    cleanup();
+    settings.rows = undefined;
+    renderSection(listing([draftBonus]));
+    expect(within(await openBonus('b2')).queryByTestId('email-job-reward-amount-helper')).not.toBeInTheDocument();
+  });
+
+  it('shows no limit to an admin the server hides the setting from, instead of its default', async () => {
+    user.current = { isAdmin: false, adminPermissions: ['email:manage', 'email:send'] };
+    renderSection(listing([draftBonus]));
+    expect(within(await openBonus('b2')).queryByTestId('email-job-reward-amount-helper')).not.toBeInTheDocument();
+  });
+
   it('disables Activate, Pause and End with the reason when the admin lacks email:send', async () => {
     user.current = { isAdmin: false, adminPermissions: ['email:manage'] };
     renderSection(listing([activeBonus, draftBonus]));
@@ -343,6 +414,7 @@ describe('RewardSection', () => {
     expect(dialog).toHaveTextContent('Recipients of "December newsletter", staff excluded');
     expect(dialog).toHaveTextContent('50,000 credits (first 500 people x 100)');
     expect(dialog).toHaveTextContent('650,000 credits across 2 bonuses');
+    expect(within(dialog).getByTestId('email-job-reward-activate-dialog-typed-input')).toHaveFocus();
     const confirm = within(dialog).getByTestId('email-job-reward-activate-dialog-confirm-btn');
     expect(confirm).toBeDisabled();
 
@@ -435,6 +507,30 @@ describe('RewardSection', () => {
         })
       )
     );
+  });
+
+  it('removes an unsaved draft with an Undo that puts it back in place as typed', async () => {
+    renderSection(listing([]));
+    fireEvent.click(await screen.findByTestId('email-job-reward-add-bonus'));
+    typeInto('email-job-reward-amount-input', '100');
+    fireEvent.click(screen.getByTestId('email-job-reward-add-bonus'));
+    fireEvent.change(screen.getAllByTestId('email-job-reward-amount-input')[1], { target: { value: '200' } });
+
+    fireEvent.click(screen.getAllByTestId('email-job-reward-remove-btn')[0]);
+    expect(screen.getAllByTestId('email-job-reward-amount-input').map(input => input.getAttribute('value'))).toEqual([
+      '200',
+    ]);
+    expect(await screen.findByTestId('undo-toast-message')).toHaveTextContent('Bonus removed.');
+
+    fireEvent.click(screen.getByTestId('undo-toast-undo-btn'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('email-job-reward-amount-input').map(input => input.getAttribute('value'))).toEqual([
+        '100',
+        '200',
+      ])
+    );
+    expect(api.delete).not.toHaveBeenCalled();
+    expect(api.post).not.toHaveBeenCalled();
   });
 
   it('saves only the fields a running bonus can change', async () => {

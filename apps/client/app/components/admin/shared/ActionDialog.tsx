@@ -1,4 +1,4 @@
-import React, { useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Button, DialogContent, FormControl, FormLabel, Input, Stack, Typography } from '@mui/joy';
 import { AdminDialog, AdminDialogFooter } from './AdminDialog';
 import {
@@ -57,6 +57,8 @@ export type ActionDialogProps = {
   blockedReason?: string | null;
   /** Irreversible commands: the admin types `expected` before the commit unlocks. */
   typedConfirm?: TypedConfirm;
+  /** Opens with focus in the typed-confirm input, for a dialog with no reason or other field before it. */
+  typedAutoFocus?: boolean;
   pending?: boolean;
   /**
    * A second commit beside the primary one, gated the same way, e.g. "Save and next" in a review queue.
@@ -87,6 +89,66 @@ export type ActionDialogProps = {
   testIds?: Partial<Record<'reason' | 'confirm' | 'typed', string>>;
 };
 
+type TypedConfirmFieldProps = {
+  typedConfirm: TypedConfirm;
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  autoFocus?: boolean;
+  expectedTestId: string;
+  requiredTestId: string;
+  'data-testid': string;
+};
+
+function TypedConfirmField({
+  typedConfirm,
+  value,
+  onChange,
+  disabled,
+  autoFocus,
+  expectedTestId,
+  requiredTestId,
+  'data-testid': testId,
+}: TypedConfirmFieldProps) {
+  const inputId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  // An effect and not the native autoFocus, for the reason given in ReasonPicker.
+  useEffect(() => {
+    if (autoFocus) inputRef.current?.focus();
+  }, [autoFocus]);
+  return (
+    <FormControl required>
+      {/* One inline span: FormLabel is a flex row, which drops bare space text nodes around the code and
+        wraps its own required star onto a line of its own after a long name. Typography renders as a
+        block, so the code is forced inline, and the star is drawn here on a non-breaking space. */}
+      <FormLabel htmlFor={inputId} slotProps={{ asterisk: { sx: { display: 'none' } } }}>
+        <span>
+          {typedConfirm.lead ?? 'This cannot be undone.'} Type{' '}
+          <Typography component="code" fontFamily="code" sx={{ display: 'inline' }} data-testid={expectedTestId}>
+            {collapseWhitespace(typedConfirm.expected)}
+          </Typography>{' '}
+          to confirm.
+          <Typography
+            component="span"
+            aria-hidden="true"
+            sx={{ display: 'inline', color: 'var(--FormLabel-asteriskColor)' }}
+            data-testid={requiredTestId}
+          >
+            {'\u00a0*'}
+          </Typography>
+        </span>
+      </FormLabel>
+      <Input
+        disabled={disabled}
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        autoComplete="off"
+        slotProps={{ input: { ref: inputRef, id: inputId, 'data-testid': testId } }}
+      />
+    </FormControl>
+  );
+}
+
 /**
  * The one dialog for audited admin writes (DESIGN_GUIDE.md section 4), built on the AdminDialog
  * shell, which supplies the focus trap, Esc to close and focus return to the opener.
@@ -115,6 +177,7 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
   tone = 'neutral',
   blockedReason = null,
   typedConfirm,
+  typedAutoFocus,
   pending = false,
   secondaryAction,
   cancelStopsWrite = false,
@@ -124,7 +187,6 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
   testIds = {},
 }) => {
   const hintId = useId();
-  const typedInputId = useId();
   const [reason, setReason] = useState<AdminReasonDraft>(initialReason);
   const [typedValue, setTypedValue] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -216,40 +278,16 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
             />
           )}
           {typedConfirm && (
-            <FormControl required>
-              {/* One inline span: FormLabel is a flex row, which drops bare space text nodes around the code and
-                wraps its own required star onto a line of its own after a long name. Typography renders as a
-                block, so the code is forced inline, and the star is drawn here on a non-breaking space. */}
-              <FormLabel htmlFor={typedInputId} slotProps={{ asterisk: { sx: { display: 'none' } } }}>
-                <span>
-                  {typedConfirm.lead ?? 'This cannot be undone.'} Type{' '}
-                  <Typography
-                    component="code"
-                    fontFamily="code"
-                    sx={{ display: 'inline' }}
-                    data-testid={`${testId}-typed-expected`}
-                  >
-                    {collapseWhitespace(typedConfirm.expected)}
-                  </Typography>{' '}
-                  to confirm.
-                  <Typography
-                    component="span"
-                    aria-hidden="true"
-                    sx={{ display: 'inline', color: 'var(--FormLabel-asteriskColor)' }}
-                    data-testid={`${testId}-typed-required`}
-                  >
-                    {'\u00a0*'}
-                  </Typography>
-                </span>
-              </FormLabel>
-              <Input
-                disabled={busy}
-                value={typedValue}
-                onChange={event => setTypedValue(event.target.value)}
-                autoComplete="off"
-                slotProps={{ input: { id: typedInputId, 'data-testid': testIds.typed ?? `${testId}-typed-input` } }}
-              />
-            </FormControl>
+            <TypedConfirmField
+              typedConfirm={typedConfirm}
+              value={typedValue}
+              onChange={setTypedValue}
+              disabled={busy}
+              autoFocus={typedAutoFocus}
+              expectedTestId={`${testId}-typed-expected`}
+              requiredTestId={`${testId}-typed-required`}
+              data-testid={testIds.typed ?? `${testId}-typed-input`}
+            />
           )}
         </DialogContent>
         <AdminDialogFooter>

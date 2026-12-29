@@ -205,6 +205,24 @@ describe('GearPromotionsList', () => {
     }
   });
 
+  it.each(['active', 'paused'] as const)('offers no changes for an %s bonus past its claim-by', async status => {
+    const over = { status, endsAt: '2026-12-12T12:00:00.000Z' };
+    listReturns([
+      row({ id: 'p9', key: 'voice-over', ...over, claimBy: '2026-12-20T12:00:00.000Z' }),
+      row({ id: 'p10', key: 'voice-claimable', ...over, claimBy: '2026-12-20T12:00:01.000Z' }),
+    ]);
+    renderList();
+
+    await openMenu('voice-over');
+    expect(await screen.findByTestId('manage-gears-promotion-open-voice-over')).toBeInTheDocument();
+    for (const action of ['pause', 'resume', 'end'])
+      expect(screen.queryByTestId(`manage-gears-promotion-${action}-voice-over`)).not.toBeInTheDocument();
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await openMenu('voice-claimable');
+    expect(await screen.findByTestId('manage-gears-promotion-end-voice-claimable')).toBeInTheDocument();
+  });
+
   it('ends a bonus only after the confirm dialog, and shows a refusal in it', async () => {
     listReturns([ACTIVE]);
     api.post.mockRejectedValueOnce(new Error('That bonus already ended.'));
