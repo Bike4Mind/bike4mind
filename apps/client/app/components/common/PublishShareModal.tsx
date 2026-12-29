@@ -1639,6 +1639,7 @@ export function PublishShareModal({
         {!isOfficial && (
           <Box sx={{ mb: 2 }}>
             <ExploreListingToggle
+              key={result?.publicId}
               publicId={result?.publicId}
               listed={isTeamPage ? teamOn : exploreOn}
               onListedChange={isTeamPage ? setTeamChoice : onExploreChange}

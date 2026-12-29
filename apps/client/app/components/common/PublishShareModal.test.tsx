@@ -6,6 +6,7 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 import { useSelectedAccount } from '@client/app/components/Credits/selectedAccountStore';
+import type { PublishedManageState } from '@client/app/utils/publishApi';
 import { PublishShareModal } from './PublishShareModal';
 import { AccessGateEditor } from './AccessGateEditor';
 import { PUBLISH_ACCESS_META, type PublishAccess } from './PublishAccessBadge';
@@ -1322,32 +1323,45 @@ describe('PublishShareModal - reopening an already-published reply', () => {
     expect(publish).not.toHaveBeenCalled();
   });
 
-  it('closing mid-lookup does not hold the create button on the next open without a lookup', async () => {
+  it('ignores an old page lookup that completes after dismissing and opening a different artifact', async () => {
+    const details = Promise.withResolvers<{ data: { artifact: Partial<PublishedManageState> } }>();
+    const shareLink = Promise.withResolvers<{ data: { shareToken: null } }>();
+    apiGet
+      .mockReset()
+      .mockImplementation((url: string) => (url.endsWith('/share-token') ? shareLink.promise : details.promise));
     const publish = vi.fn();
-    const { rerender } = render(
+    const resolvePublished = () => Promise.resolve(live);
+    const view = (open: boolean, previousArtifact: boolean) => (
       <Wrapper>
         <PublishShareModal
-          open
+          open={open}
           onClose={() => {}}
           publish={publish}
-          title="An answer"
-          resolvePublished={() => new Promise<PublishResult | null>(() => {})}
+          title={previousArtifact ? 'An answer' : 'A private artifact'}
+          defaultVisibility={previousArtifact ? 'public' : 'private'}
+          resolvePublished={previousArtifact ? resolvePublished : undefined}
         />
       </Wrapper>
     );
-    expect((screen.getByTestId('publish-share-create') as HTMLButtonElement).disabled).toBe(true);
-    rerender(
-      <Wrapper>
-        <PublishShareModal open={false} onClose={() => {}} publish={publish} title="An answer" />
-      </Wrapper>
-    );
-    rerender(
-      <Wrapper>
-        <PublishShareModal open onClose={() => {}} publish={publish} title="An artifact" />
-      </Wrapper>
-    );
-    await waitFor(() => expect((screen.getByTestId('publish-share-create') as HTMLButtonElement).disabled).toBe(false));
-    expect(screen.getByTestId('publish-share-intro').textContent).not.toContain('Checking');
+
+    const { rerender } = render(view(true, true));
+    expect(screen.getByTestId('publish-share-create')).toBeDisabled();
+    await waitFor(() => expect(apiGet).toHaveBeenCalledWith('/api/publish/live-1/share-token'));
+
+    rerender(view(false, true));
+    expect(screen.queryByTestId('publish-share-modal')).toBeNull();
+    rerender(view(true, false));
+    expect(screen.getByTestId('publish-share-create')).toBeEnabled();
+
+    await act(async () => {
+      shareLink.resolve({ data: { shareToken: null } });
+      details.resolve({ data: { artifact: { visibility: 'public', listedInExplore: true } } });
+    });
+    expect(screen.queryByTestId('publish-share-url')).toBeNull();
+    expect(radio('private')).toBeChecked();
+    expect(screen.getByTestId('publish-share-explore-listing-toggle')).not.toBeChecked();
+    expect(screen.getByTestId('publish-share-create')).toBeEnabled();
+    expect(publish).not.toHaveBeenCalled();
   });
 });
 
@@ -2858,7 +2872,7 @@ describe('PublishShareModal - Show in Explore', () => {
       ...props,
     });
   };
-  const openPublic = { visibility: 'public', accessGate: null, commentPolicy: 'none', discoverable: false };
+  const openPublic = { visibility: 'public', accessGate: null, commentPolicy: 'none', discoverable: false } as const;
 
   it('reopening seeds the switch from the record', async () => {
     reopen({ ...openPublic, listedInExplore: true, ownerId: 'me' });
@@ -2914,7 +2928,7 @@ describe('PublishShareModal - Show in Explore', () => {
 
   // "Publish as new" can be picked while the reopen lookup is still out; it then moves the dialog to the manage view.
   const pickNewThenReopen = async (
-    stored: Record<string, unknown>,
+    stored: Partial<PublishedManageState> & { visibility: PublishVisibility },
     props: Partial<React.ComponentProps<typeof PublishShareModal>> = {}
   ) => {
     apiGet.mockImplementation((url: string) =>
@@ -2929,7 +2943,17 @@ describe('PublishShareModal - Show in Explore', () => {
     await screen.findByTestId('publish-share-mode-new');
     fireEvent.click(radio('new')!);
     expect(radio('new')!.checked).toBe(true);
-    lookup.resolve({ publicId: 'pub-old', url: '/p/u/me/s', tier: 'user', visibility: stored.visibility } as never);
+    const tier = stored.tier ?? 'user';
+    const scopeId = stored.scopeId ?? 'me';
+    lookup.resolve({
+      publicId: 'pub-old',
+      slug: 's',
+      tier,
+      scopeId,
+      visibility: stored.visibility,
+      url: `/p/${tier === 'organization' ? 'o' : 'u'}/${scopeId}/s`,
+      publishedAt: '2026-01-01T00:00:00.000Z',
+    });
     fireEvent.click(await screen.findByTestId('publish-share-republish'));
     return publish;
   };
@@ -2940,6 +2964,30 @@ describe('PublishShareModal - Show in Explore', () => {
 
     fireEvent.click(screen.getByTestId('publish-share-create'));
     await screen.findByTestId('publish-share-url');
+    expect(publish).toHaveBeenCalledWith('public', { mode: 'new', existingSlug: 's' });
+    expect(apiPatch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ listedInExplore: true }));
+  });
+
+  it('does not restore the old listing onto a new page when a manage-view save fails late', async () => {
+    const save = Promise.withResolvers<{ data: object }>();
+    apiPatch.mockImplementation((_url: string, body: Record<string, unknown>) =>
+      'listedInExplore' in body ? save.promise : Promise.resolve({ data: {} })
+    );
+    const publish = vi.fn().mockResolvedValue({ publicId: 'pub-new', url: '/p/u/me/new', tier: 'user' });
+    reopen({ ...openPublic, listedInExplore: true, ownerId: 'me' }, { resolveExisting: listedExisting(), publish });
+    await waitFor(() => expect(exploreToggle()).toBeChecked());
+    fireEvent.click(exploreToggle());
+    await waitFor(() => listedPatch(false));
+
+    fireEvent.click(screen.getByTestId('publish-share-republish'));
+    fireEvent.click(radio('new')!);
+    expect(exploreToggle()).not.toBeChecked();
+
+    await act(async () => save.reject(new Error('Could not save old listing')));
+    expect(exploreToggle()).not.toBeChecked();
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    const link = (await screen.findByTestId('publish-share-url')) as HTMLInputElement;
+    expect(link.value).toContain('/p/u/me/new');
     expect(publish).toHaveBeenCalledWith('public', { mode: 'new', existingSlug: 's' });
     expect(apiPatch).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ listedInExplore: true }));
   });
