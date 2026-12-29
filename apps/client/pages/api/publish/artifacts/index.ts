@@ -25,7 +25,7 @@ import { publicationCredential } from '@server/publish/publicationCredential';
  *                             group-bys with no allowDiskUse over the caller's whole scope, the
  *                             existence check the profile screen makes (limit=1) has no use for
  *                             them, and the only caller that wants them is owner-scoped anyway.
- *   officialOrgId           - with `slug` or `sourceMessageId`: only the official post that publishing that
+ *   officialOrgId           - with `slug` (plus `sourceArtifactId`) or `sourceMessageId`: only the official post that publishing that
  *                             source as this organization would update, as { publicId, commentPolicy,
  *                             discoverable } (findOfficialPost). Empty for a caller who may not publish
  *                             as it. Every other param is ignored.
@@ -75,7 +75,7 @@ const handler = baseApi({
       const post = await findOfficialPost({
         organizationId: officialOrgId,
         userId: String(req.user.id),
-        source: slug ? { slug } : { messageId: messageId! },
+        source: slug ? { slug, artifactId: optionalString(query.sourceArtifactId) } : { messageId: messageId! },
       });
       return res.status(200).json({ artifacts: post ? [post] : [] });
     }

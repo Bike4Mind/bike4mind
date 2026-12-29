@@ -69,7 +69,7 @@ describe('publishing as an organization', () => {
     await wiring.publish('public', { mode: 'new', officialOrgId: 'org-1' }).catch(() => {});
     const upload = post.mock.calls.find(([url]) => String(url).endsWith('/upload-url'))![1] as { slug: string };
     expect(get).toHaveBeenCalledWith('/api/publish/artifacts', {
-      params: { officialOrgId: 'org-1', slug: upload.slug },
+      params: { officialOrgId: 'org-1', slug: upload.slug, sourceArtifactId: 'a1' },
     });
   });
 

@@ -63,7 +63,7 @@ import { convertToOfficialPost, type ConvertToOfficialPostInput } from './conver
 import { findPostByFormerAddress } from './formerAddress';
 import { findOfficialPost } from './findOfficialPost';
 import { listPublishedPages } from './listPublishedPages';
-import { deletePublishedPage } from './managePublishedPages';
+import { deletePublishedPage, updatePublishedPage } from './managePublishedPages';
 import { createBundleUpload, finalizeBundle } from './publishBundle';
 import { publishStoredArtifact, republishStoredArtifact, unpublishStoredArtifact } from './publishStoredArtifact';
 import { settlePublication } from './settlePublication';
@@ -340,6 +340,23 @@ describe('a conversion that fails part-way', () => {
   });
 });
 
+describe('a settings change that overlaps a conversion', () => {
+  it('is refused, so the post stays public', async () => {
+    const publicId = await personalPage();
+    const save = PublishedArtifact.prototype.save;
+    vi.spyOn(PublishedArtifact.prototype, 'save').mockImplementationOnce(async function (
+      this: InstanceType<typeof PublishedArtifact>
+    ) {
+      await convert(publicId);
+      return save.call(this);
+    });
+    await expect(
+      updatePublishedPage({ user: actor(AUTHOR) as never, logger, publicId, patch: { visibility: 'private' } })
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(await page(publicId)).toMatchObject({ ...OFFICIAL, visibility: 'public' });
+  });
+});
+
 describe('the former address', () => {
   it('names the post, and stays reserved after the post is unpublished', async () => {
     const publicId = await personalPage();
@@ -430,6 +447,42 @@ describe('later updates from the source', () => {
     await expect(republishStoredArtifact(stored)).rejects.toMatchObject({ statusCode: 403 });
     expect(await servedHtml(publicId)).toContain('two');
     expect(await PublishedArtifact.countDocuments({})).toBe(1);
+  });
+
+  it('land on the post when published as the organization at another address', async () => {
+    const publicId = await personalPage();
+    await convert(publicId, { slug: 'launch' });
+    const { publicId: another } = await publish('separate', { slug: 'another' });
+    expect(another).not.toBe(publicId);
+    const source = { slug: 'derived', artifactId: 'artifact-1' };
+    expect(await findOfficialPost({ organizationId: ORG, userId: AUTHOR, source })).toMatchObject({ publicId });
+    const updated = await publish('three', { ...OFFICIAL, slug: 'derived', publishedAs: 'organization' });
+    expect(updated).toMatchObject({ publicId, slug: 'launch' });
+
+    await expect(convert(another)).rejects.toMatchObject({
+      additionalInfo: { errorCode: 'official_post_exists' },
+    });
+    expect(await PublishedArtifact.countDocuments({ publishedAs: 'organization' })).toBe(1);
+  });
+
+  it('go by the address when the page has no artifact', async () => {
+    const unsourced = { slug: 'report', source: { kind: 'bundle' } };
+    const { publicId } = await publish('one', unsourced);
+    await convert(publicId);
+    expect((await publish('two', unsourced)).publicId).toBe(publicId);
+    await setOrg({ publisherUserIds: [] });
+    await expect(publish('three', unsourced)).rejects.toMatchObject({ statusCode: 403 });
+    expect(await servedHtml(publicId)).toContain('two');
+  });
+
+  it('leave the post up when the v1 path unpublishes a personal page of the same artifact', async () => {
+    const { publicId: personal } = await publish('old', { slug: 'another' });
+    const publicId = await personalPage();
+    await convert(publicId);
+    await PublishedArtifact.collection.updateOne({ publicId }, { $set: { publishedAt: new Date() } });
+    await unpublishStoredArtifact({ user: actor(AUTHOR), artifactId: artifact.id, logger });
+    expect((await page(personal)).deletedAt).toBeInstanceOf(Date);
+    expect((await page(publicId)).deletedAt ?? null).toBeNull();
   });
 
   it('must stay public', async () => {

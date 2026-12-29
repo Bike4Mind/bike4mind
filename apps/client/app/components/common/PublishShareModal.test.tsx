@@ -3285,7 +3285,7 @@ describe('PublishShareModal - publish as an organization', () => {
   });
 
   it.each([
-    [403, { code: 'not_org_publisher' }, 'You can no longer publish as Acme. Ask the team owner.'],
+    [403, { errorCode: 'not_org_publisher' }, 'You can no longer publish as Acme. Ask the team owner.'],
     [422, { error: 'That page has a script we do not allow.' }, 'That page has a script we do not allow.'],
     [500, { error: 'boom' }, "Couldn't publish as Acme. Try again."],
   ])('explains a %i and stays on the form', async (status, data, message) => {
@@ -3490,6 +3490,7 @@ describe('PublishShareModal - publish as an organization', () => {
       });
       expect(screen.queryByTestId('make-official-dialog')).not.toBeInTheDocument();
       expect(screen.queryByTestId('make-official-row')).not.toBeInTheDocument();
+      expect(screen.getByText('Published as Acme')).toHaveFocus();
       expect(screen.queryByTestId('publish-share-visibility')).not.toBeInTheDocument();
     });
 
@@ -3518,7 +3519,7 @@ describe('PublishShareModal - publish as an organization', () => {
 
     it.each([
       [500, { error: 'boom' }, "Couldn't make this official. Your page hasn't changed."],
-      [403, { code: 'not_org_publisher' }, 'You can no longer publish as Acme. Ask the team owner.'],
+      [403, { errorCode: 'not_org_publisher' }, 'You can no longer publish as Acme. Ask the team owner.'],
       [409, { error: 'The page changed.' }, 'The page changed.'],
     ])('explains a %i and lets the user try again', async (status, data, message) => {
       await shared();
@@ -3590,6 +3591,50 @@ describe('PublishShareModal - publish as an organization', () => {
       await screen.findByTestId('publish-share-mode-update');
       fireEvent.click(radio('new')!);
       expect(screen.queryByTestId('publish-share-as')).not.toBeInTheDocument();
+      publish.mockResolvedValue(ORG_PAGE);
+      create();
+      await screen.findByText('Shared & ready');
+      expect(screen.getByTestId('publish-share-visibility')).toBeInTheDocument();
+    });
+
+    it('keeps settings changed on the reopened post when a new version is published', async () => {
+      const found = { ...POST, commentPolicy: 'open', discoverable: true, publishedAs: 'organization' };
+      const apiGet = vi.mocked(api.get);
+      apiGet.mockImplementation((url: string) =>
+        url.endsWith('/artifacts/page-1')
+          ? Promise.resolve({ data: { artifact: found } })
+          : Promise.reject(new Error('404'))
+      );
+      render(
+        dialog({
+          resolveExisting: () => Promise.resolve({ title: 'Hello', versionsCount: 1, ...found }),
+          resolvePublished: () => Promise.resolve(found as PublishResult),
+        } as Partial<ModalProps>)
+      );
+      await screen.findByText('Published as Acme');
+      for (const setting of ['comments', 'discoverable']) {
+        const toggle = () => screen.getByTestId(`publish-share-${setting}-toggle`);
+        await waitFor(() => expect(toggle()).toBeEnabled());
+        expect(toggle()).toBeChecked();
+        fireEvent.click(toggle());
+        await waitFor(() => expect(toggle()).not.toBeChecked());
+        await waitFor(() => expect(toggle()).toBeEnabled());
+      }
+      apiPatch.mockClear();
+      fireEvent.click(screen.getByTestId('publish-share-republish'));
+      create();
+      await screen.findByText('Published as Acme');
+      await waitFor(() => expect(apiPatch).toHaveBeenCalledWith(expect.anything(), { commentPolicy: 'none' }));
+      expect(apiPatch).toHaveBeenCalledWith(expect.anything(), { discoverable: false });
+      apiGet.mockReset();
+    });
+
+    it('says the link changes on a Team page only once it gets another address', async () => {
+      await shared({ tier: 'organization', scopeId: 'org-1', url: '/p/o/org-1/hello' });
+      openDialog();
+      expect(screen.getByTestId('make-official-effects')).not.toHaveTextContent('Its link changes');
+      fireEvent.change(screen.getByTestId('make-official-address'), { target: { value: 'launch' } });
+      expect(screen.getByTestId('make-official-effects')).toHaveTextContent('Its link changes');
     });
   });
 

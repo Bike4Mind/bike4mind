@@ -781,9 +781,13 @@ describe('GET /api/publish/artifacts?officialOrgId', () => {
   it('answers with the official post alone, looked up as the caller', async () => {
     const post = { publicId: 'p1', commentPolicy: 'restricted', discoverable: false };
     findOfficialPost.mockResolvedValue(post);
-    const res = await run({ officialOrgId: 'org-1', slug: 'hello' });
+    const res = await run({ officialOrgId: 'org-1', slug: 'hello', sourceArtifactId: 'a1' });
     expect(res._getJSONData()).toEqual({ artifacts: [post] });
-    expect(findOfficialPost).toHaveBeenCalledWith({ organizationId: 'org-1', userId: USER, source: { slug: 'hello' } });
+    expect(findOfficialPost).toHaveBeenCalledWith({
+      organizationId: 'org-1',
+      userId: USER,
+      source: { slug: 'hello', artifactId: 'a1' },
+    });
     expect(aggregate).not.toHaveBeenCalled();
   });
 

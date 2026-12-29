@@ -10,7 +10,7 @@ import { teamListingAfterChange } from '@server/services/publish/teamListing';
 import { assertNotOwnerOnly } from '@server/services/publish/ownerOnlyPage';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { findPostByFormerAddress, resolveAddressUse } from './formerAddress';
+import { findConvertedPostOfArtifact, findPostByFormerAddress, resolveAddressUse } from './formerAddress';
 import {
   assertMayPublishAsOrganization,
   assertOfficialShape,
@@ -285,6 +285,9 @@ async function assertMayWriteAddress(
  * Where a publish must land. A page converted into an official post left its address behind: an update from the same
  * source goes to the post, as the organization, and nothing else may take the address. The ordinary checks for an
  * official post (its shape, and the right to publish it) then apply to the result.
+ *
+ * Publishing the source as the organization at an unused address also goes to its converted post, which need not be at
+ * the address the caller derived. Must match findOfficialPost.
  */
 async function resolveBundleTarget<
   T extends {
@@ -294,12 +297,19 @@ async function resolveBundleTarget<
     publishedAs?: PublishedAs;
     source?: { artifactId?: string };
   },
->(request: T, createOnly: boolean | undefined): Promise<T> {
+>(request: T, userId: string, createOnly: boolean | undefined): Promise<T> {
   const use = await resolveAddressUse(
     { tier: request.tier, scopeId: request.scopeId, slug: request.slug },
     request.source
   );
-  if (use.kind === 'ordinary') return request;
+  if (use.kind === 'ordinary') {
+    const artifactId = request.source?.artifactId;
+    if (createOnly || request.publishedAs !== 'organization' || !artifactId) return request;
+    const { tier, scopeId, slug } = request;
+    if (await PublishedArtifact.exists({ tier, scopeId, slug, deletedAt: null })) return request;
+    const post = await findConvertedPostOfArtifact({ organizationId: scopeId, ownerId: userId, artifactId });
+    return post ? { ...request, slug: post.slug } : request;
+  }
   if (createOnly) throw slugTaken();
   if (use.kind === 'reserved') throw addressReserved();
   const { tier, scopeId, slug } = use.post;
@@ -352,7 +362,7 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
 
   const official = requested.publishedAs === 'organization';
   if (!official) await assertScope(user, requested.tier, requested.scopeId);
-  const body = await resolveBundleTarget(requested, createOnly);
+  const body = await resolveBundleTarget(requested, user.id, createOnly);
   const viz = assertVisibility(body.tier, body.visibility);
   assertOfficialShape({ ...body, visibility: viz.visibility });
 
@@ -586,7 +596,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
   }
   if (manifest.publishedAs !== 'organization') await assertScope(user, manifest.tier, manifest.scopeId);
   // Again here: the page may have been converted since the upload.
-  manifest = await resolveBundleTarget(manifest, manifest.createOnly);
+  manifest = await resolveBundleTarget(manifest, user.id, manifest.createOnly);
   assertOfficialShape(manifest);
   const viz = resolveVisibility(manifest.tier, manifest.visibility);
   if (!viz.ok || viz.visibility !== manifest.visibility) {

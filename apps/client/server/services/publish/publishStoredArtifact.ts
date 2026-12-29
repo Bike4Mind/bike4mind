@@ -528,7 +528,8 @@ export async function unpublishStoredArtifact(input: {
   const page = await PublishedArtifact.findOne({
     'source.artifactId': artifactId,
     ...ownedArtifactPages(user.id),
-  }).sort(LATEST_PAGE_FIRST);
+    // A page of the caller's own goes first: an organization's post comes down only when it is the only page.
+  }).sort({ publishedAs: 1, ...LATEST_PAGE_FIRST });
   if (!page) throw new NotFoundError('Artifact is not published');
   if (isOfficialPost(page) && !(await mayUnpublishPublication(page, user))) {
     throw new ForbiddenError('You can no longer manage posts of this organization');

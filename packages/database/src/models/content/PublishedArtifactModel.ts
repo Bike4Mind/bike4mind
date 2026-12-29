@@ -236,7 +236,7 @@ const PublishedArtifactSchema = new Schema(
     // Set on an official post, absent otherwise; see PublishedAsSchema in @bike4mind/common.
     publishedAs: { type: String, enum: ['organization'] },
     // Set by the conversion to an official post, and kept after a delete so the address stays reserved.
-    // Query through formerAddressFilter (apps/client/server/services/publish/formerAddress.ts).
+    // Query through apps/client/server/services/publish/formerAddress.ts.
     previousAddresses: { type: [PublishedAddressSubSchema], default: undefined },
 
     title: { type: String, required: true, maxlength: 200 },

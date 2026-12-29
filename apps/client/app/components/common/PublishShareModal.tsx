@@ -64,6 +64,7 @@ import {
   regenerateShareToken,
   revokeShareToken,
   updatePublishedVisibility,
+  isNotOrgPublisherError,
   updatePublishedCommentPolicy,
   updatePublishedDiscoverable,
   updatePublishedListedForTeam,
@@ -344,14 +345,9 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : 'Failed to publish';
 }
 
-/** The server's code for someone who lost the right to publish as the organization while the dialog was open. */
-const NOT_ORG_PUBLISHER = 'not_org_publisher';
-
 function officialErrorMessage(err: unknown, organizationName: string): string {
-  if (isAxiosError<{ code?: string }>(err)) {
-    if (err.response?.data?.code === NOT_ORG_PUBLISHER) {
-      return `You can no longer publish as ${organizationName}. Ask the team owner.`;
-    }
+  if (isNotOrgPublisherError(err)) return `You can no longer publish as ${organizationName}. Ask the team owner.`;
+  if (isAxiosError(err)) {
     // A refusal says what to fix (content rules, limits, policy); anything else is worth another try.
     if (err.response && err.response.status < 500) return errorMessage(err);
   }
@@ -481,6 +477,14 @@ export function PublishShareModal({
   const [mode, setMode] = useState<PublishMode>('new');
   // The organization a found page became an official post of. It need not be the selected team.
   const [convertedOrgId, setConvertedOrgId] = useState<string | null>(null);
+  // Converting removes the button that opened its dialog, so focus moves to the title, which names the result.
+  const titleRef = useRef<HTMLDivElement>(null);
+  const focusTitleAfterConvert = useRef(false);
+  useEffect(() => {
+    if (!focusTitleAfterConvert.current) return;
+    focusTitleAfterConvert.current = false;
+    titleRef.current?.focus();
+  }, [publishedAsOrg]);
   const knownConvertedOrg = useOfficialPublisherOrg(open && !!convertedOrgId, convertedOrgId);
   const convertedOrg = useMemo<OfficialPublisherOrg | null>(
     () => (convertedOrgId ? (knownConvertedOrg ?? { id: convertedOrgId, name: 'your organization' }) : null),
@@ -941,11 +945,13 @@ export function PublishShareModal({
     setConvertedOrgId(organization.id);
     setExisting(current => (current ? { ...current, slug: post.slug } : current));
     setResult(post);
+    focusTitleAfterConvert.current = true;
     for (const queryKey of [
       ['artifact-library'],
       ['artifact-live-pages'],
       ['published-artifacts', 'mine'],
       ['explore'],
+      ['official-post-count', organization.id],
     ]) {
       void queryClient.invalidateQueries({ queryKey });
     }
@@ -1063,6 +1069,8 @@ export function PublishShareModal({
         setTeamChoice(stored);
         void queryClient.invalidateQueries({ queryKey: ['explore'] });
       }
+      // This is a page of the user's own, even when made next to one that became an official post.
+      setConvertedOrgId(null);
       setResult(r);
     } catch (err) {
       const message = errorMessage(err);
@@ -1082,10 +1090,13 @@ export function PublishShareModal({
       return;
     }
     const prev = commentsOn;
+    const commentPolicy: CommentPolicy = next ? 'open' : 'none';
     setCommentsOn(next);
     setBusy(true);
     try {
-      await updatePublishedCommentPolicy(result.publicId, next ? 'open' : 'none');
+      await updatePublishedCommentPolicy(result.publicId, commentPolicy);
+      // "Publish new version" writes the stored settings back, so they must follow a change made here.
+      setExisting(current => (current ? { ...current, commentPolicy } : current));
       toast.success(next ? 'Comments enabled' : 'Comments turned off');
     } catch {
       setCommentsOn(prev);
@@ -1108,6 +1119,7 @@ export function PublishShareModal({
     setBusy(true);
     try {
       await updatePublishedDiscoverable(result.publicId, next);
+      setExisting(current => (current ? { ...current, discoverable: next } : current));
       toast.success(
         next
           ? 'Search engines may now list this page'
@@ -1359,7 +1371,7 @@ export function PublishShareModal({
         data-testid="publish-share-modal"
       >
         <ModalClose />
-        <Typography level="title-lg" sx={{ mb: 0.5 }}>
+        <Typography ref={titleRef} tabIndex={-1} level="title-lg" sx={{ mb: 0.5, outline: 'none' }}>
           {officialPostOrg
             ? `Published as ${officialPostOrg.name}`
             : phase === 'shared'

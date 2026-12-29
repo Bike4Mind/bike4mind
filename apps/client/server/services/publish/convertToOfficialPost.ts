@@ -7,7 +7,7 @@ import {
   type PublishResult,
   type PublishSource,
 } from '@bike4mind/common';
-import { PublishedArtifact } from '@bike4mind/database';
+import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
 import {
   currentPublishedIndexKey,
@@ -143,16 +143,21 @@ async function assertAddressFree(address: PublishedAddress, publicId: string): P
   if (live || former) throw addressTaken();
 }
 
-/** A reply or file has one post per organization (settlePublication.ts), so a second would never be updated again. */
+/** One post per source and organization: publishing the source again updates that post, so a second would go stale. */
 async function assertNoPostForSource(page: ConvertiblePage, organizationId: string): Promise<void> {
   const { source } = page;
+  if (source.kind === 'bundle' && !source.artifactId) return;
   const post = await PublishedArtifact.exists({
     ownerId: page.ownerId,
     publishedAs: 'organization',
     scopeId: organizationId,
     deletedAt: null,
     'source.kind': source.kind,
-    ...(source.kind === 'reply' ? { 'source.messageId': source.messageId } : { 'source.fabFileId': source.fabFileId }),
+    ...(source.kind === 'bundle'
+      ? { 'source.artifactId': source.artifactId }
+      : source.kind === 'reply'
+        ? { 'source.messageId': source.messageId }
+        : { 'source.fabFileId': source.fabFileId }),
   });
   if (post) {
     throw new PublishServiceError(
@@ -276,7 +281,7 @@ export async function convertToOfficialPost(input: ConvertToOfficialPostInput): 
 
   await assertPublicationPublicLink({ ...target, source: page.source, ownerId: userId });
   if (isBundle(page)) await assertAddressFree(target, publicId);
-  else await assertNoPostForSource(page, organizationId);
+  await assertNoPostForSource(page, organizationId);
 
   const quota = await checkPublishQuota({
     ownerId: userId,

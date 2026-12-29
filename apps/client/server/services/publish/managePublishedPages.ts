@@ -486,10 +486,14 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
   // One widening PATCH is one publish action, however many of the flags above it flips.
   const action = widensExposure ? await consumePublishAction(user) : undefined;
+  // A page converted since it was loaded is an official post now, which other rules apply to.
+  const samePublisher = { publishedAs: artifact.publishedAs ?? null };
+  artifact.$where = samePublisher;
   if (widensExplore && isOpenPublicNow) {
     // Save only onto the state checked above: the page may have been narrowed, gated or handed to
     // another owner since it was loaded.
     artifact.$where = {
+      ...samePublisher,
       ownerId: artifact.ownerId,
       visibility: before.visibility,
       ...(turnsOnExplore ? {} : { listedInExplore: true }),
@@ -498,7 +502,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
   if (turnsOnTeamListing) {
     // The same for a team listing, which only the page's owner may start.
-    artifact.$where = { ownerId: artifact.ownerId, visibility: before.visibility };
+    artifact.$where = { ...samePublisher, ownerId: artifact.ownerId, visibility: before.visibility };
   }
   try {
     await artifact.save();

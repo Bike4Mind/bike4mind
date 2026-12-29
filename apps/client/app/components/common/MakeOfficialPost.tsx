@@ -20,7 +20,7 @@ import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import { SlugSchema, type PublishResult } from '@bike4mind/common';
 import type { OfficialPublisherOrg } from '@client/app/hooks/useOfficialPublisherOrg';
-import { convertToOfficialPost, toArtifactSharePath } from '@client/app/utils/publishApi';
+import { convertToOfficialPost, isNotOrgPublisherError, toArtifactSharePath } from '@client/app/utils/publishApi';
 
 /** Must match CONVERT_ERROR_CODES.addressTaken on the server. */
 const ADDRESS_TAKEN = 'official_address_taken';
@@ -43,15 +43,13 @@ function gateSentence(gate: CurrentGate): string {
 }
 
 function convertErrorMessage(error: unknown, organizationName: string): string {
-  if (!isAxiosError<{ error?: string; code?: string }>(error)) {
+  if (!isAxiosError<{ error?: string }>(error)) {
     return "Couldn't make this official. Your page hasn't changed.";
   }
   // Without an answer the change may still have landed, so do not claim either way.
   if (!error.response) return "Couldn't confirm the change. Close this and open sharing again to check.";
+  if (isNotOrgPublisherError(error)) return `You can no longer publish as ${organizationName}. Ask the team owner.`;
   const { status, data } = error.response;
-  if (data?.code === 'not_org_publisher') {
-    return `You can no longer publish as ${organizationName}. Ask the team owner.`;
-  }
   if (status < 500 && data?.error) return data.error;
   return "Couldn't make this official. Your page hasn't changed.";
 }
@@ -110,6 +108,8 @@ const MakeOfficialDialog: FC<MakeOfficialPostProps & { onClose: () => void }> = 
   const hasAddress = page.url === toArtifactSharePath(page.tier, page.scopeId, page.slug);
   const [slug, setSlug] = useState(page.slug);
   const [takenSlug, setTakenSlug] = useState<string | null>(null);
+  // A Team page is already at the organization's address, unless it is given a new one.
+  const linkChanges = hasAddress && !(page.tier === 'organization' && slug.trim() === page.slug);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -168,7 +168,7 @@ const MakeOfficialDialog: FC<MakeOfficialPostProps & { onClose: () => void }> = 
                 It <strong>{`belongs to ${organization.name}`}</strong>. You stay credited as the author.
               </span>
             </ListItem>
-            {hasAddress && (
+            {linkChanges && (
               <ListItem>
                 <span>
                   Its link changes. <strong>The old link redirects</strong> to the new one.

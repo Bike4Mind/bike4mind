@@ -197,6 +197,10 @@ export async function findPublishedByArtifact(artifactId: string): Promise<Manag
   }
 }
 
+/** True when the server refused because the caller may not publish as the organization (any more). */
+export const isNotOrgPublisherError = (error: unknown): boolean =>
+  isAxiosError<{ errorCode?: string }>(error) && error.response?.data?.errorCode === 'not_org_publisher';
+
 /** A live page the share dialog opens onto; `publishedAs` is set when the page became an official post. */
 export type LivePublication = PublishResult & { publishedAs?: PublishedAs | null };
 
@@ -237,7 +241,7 @@ export async function findPublishedByReply(messageId: string): Promise<LivePubli
  */
 export async function findOfficialPost(
   organizationId: string,
-  source: { slug: string } | { sourceMessageId: string }
+  source: { slug: string; sourceArtifactId: string } | { sourceMessageId: string }
 ): Promise<OfficialPostSettings | null> {
   const { data } = await api.get<{ artifacts: OfficialPostSettings[] }>('/api/publish/artifacts', {
     params: { officialOrgId: organizationId, ...source },
@@ -889,7 +893,10 @@ export function buildArtifactPublishWiring(input: {
       return a ? toPublishResult(a, toArtifactSharePath(a.tier, a.scopeId, a.slug)) : null;
     },
     resolveOfficialPost: async organizationId =>
-      findOfficialPost(organizationId, { slug: await deriveArtifactPublishSlug(input.title, input.artifactId) }),
+      findOfficialPost(organizationId, {
+        slug: await deriveArtifactPublishSlug(input.title, input.artifactId),
+        sourceArtifactId: input.artifactId,
+      }),
     publish: artifactBundlePublisher(input),
     // A /p/ link is the point of no return: it can be handed to a client before anyone
     // notices the artifact's buttons are inert. Computed here rather than in the dialog so
