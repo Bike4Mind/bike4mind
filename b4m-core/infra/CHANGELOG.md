@@ -1,5 +1,11 @@
 # @bike4mind/infra
 
+## 8.10.0
+
+### Minor Changes
+
+- [#11147](https://github.com/Bike4Mind/bike4mind/pull/11147) [`4e294c3`](https://github.com/Bike4Mind/bike4mind/commit/4e294c3a7dfe97af91e3dc638b5a0e03fb264519) Thanks [@onoya](https://github.com/onoya)! - add temporary admin settings that go back by themselves
+
 ## 8.9.0
 
 ### Minor Changes

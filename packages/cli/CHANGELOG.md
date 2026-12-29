@@ -1,5 +1,21 @@
 # @bike4mind/cli
 
+## 5.13.0
+
+### Minor Changes
+
+- [#11123](https://github.com/Bike4Mind/bike4mind/pull/11123) [`7815f5f`](https://github.com/Bike4Mind/bike4mind/commit/7815f5f77b7e0d072de69aacc6525fa32e09034f) Thanks [@onoya](https://github.com/onoya)! - offer the Slack read tools in Desktop and CLI coding sessions
+
+### Patch Changes
+
+- [#10993](https://github.com/Bike4Mind/bike4mind/pull/10993) [`b34f217`](https://github.com/Bike4Mind/bike4mind/commit/b34f217379d7221387286fee0b4952667e0f12bb) Thanks [@onoya](https://github.com/onoya)! - save 'Allow always' trust for module and plugin tools under their source
+
+- [#11092](https://github.com/Bike4Mind/bike4mind/pull/11092) [`a64e21c`](https://github.com/Bike4Mind/bike4mind/commit/a64e21cfd9fb2483209acd7d84eca58e152fe05d) Thanks [@jjmarfa](https://github.com/jjmarfa)! - make messages and options match what the CLI does
+
+- [#11126](https://github.com/Bike4Mind/bike4mind/pull/11126) [`3c35971`](https://github.com/Bike4Mind/bike4mind/commit/3c35971da02f171f07e5daeccc1b6af61353987b) Thanks [@choyno](https://github.com/choyno)! - hide session and always options for tools blocked by config
+
+- [#11131](https://github.com/Bike4Mind/bike4mind/pull/11131) [`096a11a`](https://github.com/Bike4Mind/bike4mind/commit/096a11af2e158c328c03ff1033547438265aa5b0) Thanks [@choyno](https://github.com/choyno)! - pass the Linux seccomp profile to bwrap as a file descriptor
+
 ## 5.12.3
 
 ### Patch Changes
