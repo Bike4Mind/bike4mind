@@ -584,7 +584,7 @@ const needsTakes = (shot: StudioShot, plan: Pick<ShotPlan, 'retake'>) =>
 // Credits animation runs on the server, which cannot read a take kept on this computer.
 const LOCAL_TAKE_ON_CREDITS =
   'clip not started: the chosen take is only on this computer, so it cannot be animated with credits. ' +
-  'Set Animated clips to Generate locally, or make the take with credits.';
+  'Use Direct with Local tools selected, or make the take with credits.';
 
 // A local retake can fail and leave the shot's current take in place, so only a take already known to be local
 // is left out of the credit count.
