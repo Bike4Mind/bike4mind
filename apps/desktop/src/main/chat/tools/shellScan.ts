@@ -5044,9 +5044,10 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
       }
       const given = node.type === 'test_command' ? [] : pieceWords(text ?? node.text);
       let at = 0;
-      while (at < given.length && /^[A-Za-z_]\w*(\[[^]*\])?\+?=/.test(joined(given[at] ?? []))) at++;
       for (; at < given.length; at++) {
         const word = joined(given[at] ?? []);
+        // An assignment may also follow a leader (`time A=1 let y`).
+        if (/^[A-Za-z_]\w*(\[[^]*\])?\+?=/.test(word)) continue;
         if (!BUILTIN_LEADERS.has(word) && !(at > 0 && word.startsWith('-'))) break;
       }
       const word = given[at] ?? [];
@@ -5509,13 +5510,33 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
     !splits(word) ||
     splitValues(word, use)?.every(value => !/\s/.test(value)) === true;
 
+  /** Whether the word starts an array written out: `NAME=(`. */
+  const opensArray = (word: readonly WordPiece[]): boolean => {
+    const equals = word.findIndex(piece => 'char' in piece && piece.char === '=');
+    return equals !== -1 && activeIn(word.slice(equals + 1, equals + 2), '(');
+  };
+
   /**
    * Whether a declaring builtin is given no value that bash splits into more names to set. It leaves one whole only in
    * a word written as an assignment, to a builtin named directly.
    */
-  const provenDeclaration = ({ node, before, args }: (typeof calls)[number]): boolean => {
+  const provenDeclaration = ({ node, before, program, args }: (typeof calls)[number]): boolean => {
     const direct = !before.some(word => /^(builtin|command)$|=/.test(word));
+    const firstArray = args.findIndex(opensArray);
+    if (firstArray !== -1) {
+      const integer = args.slice(0, firstArray).some(word => /^-\w*i/.test(joined(word)));
+      // `readonly -i` and `export -i` evaluate the elements of an array, though they make no integer variable.
+      if (/^(readonly|export)$/.test(program) && integer) return false;
+      // Around a brace, bash 3.2 may read the elements a second time, after filling in their expansions.
+      const filled = args.some(word => word.some(piece => 'expansion' in piece));
+      if (filled && args.some(word => activeIn(word, '{'))) return false;
+    }
+    let inArray = false;
     return args.every(word => {
+      // The elements of an array written out (`m=([a]=1 [b]=2)`) name nothing. The array itself is read below.
+      const element = inArray;
+      inArray = (inArray || opensArray(word)) && !activeIn(word.slice(-1), ')');
+      if (element) return true;
       const sign = word.find(piece => !('char' in piece) || !piece.active || piece.char === '=');
       const equals = word.findIndex(piece => 'char' in piece && piece.active && piece.char === '=');
       // A pattern may match a file named as another variable, or as an option.
@@ -5612,8 +5633,8 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
         return args.every(word => !mayGlobName(word) && provenOption(word, use));
       case 'mapfile':
       case 'readarray':
-        // An option letter an expansion or a brace gives may be `-C`, whose command bash runs.
-        return args.every(word => !mayGlobName(word) && provenOption(word, use) && !/^-t*[{$`]/.test(joined(word)));
+        // Bash runs the command of `-C`, which an expansion or a brace may also give.
+        return args.every(word => !mayGlobName(word) && provenOption(word, use) && !/^-t*[C{$`]/.test(joined(word)));
       case 'getopts':
         return provenGetopts(args, use);
       default:
@@ -5635,6 +5656,7 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
     }
     if (node.type === 'pipeline') {
       if (node.children.some(child => child?.type === '|&')) return false;
+      if (children.slice(0, -1).some(printsPastPipe)) return false;
       const last = children.at(-1);
       const cleaned = last ? words(last) : [];
       // `wc -l | tr -d ' '` and `wc -l | xargs` only strip the blanks macOS pads a count with.
@@ -5653,7 +5675,9 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
         redirect =>
           /^2>\s*\/dev\/null$/.test(redirect.text) ||
           // Around a pipeline, it replaces what the last command reads.
-          (inner?.type !== 'pipeline' && (redirect.type === 'herestring_redirect' || /^<(?![&<(])/.test(redirect.text)))
+          (inner?.type !== 'pipeline' &&
+            inner?.namedChildren.at(-1)?.type !== 'pipeline' &&
+            (redirect.type === 'herestring_redirect' || /^<(?![&<(])/.test(redirect.text)))
       );
       return plain && inner !== undefined && numberFrom(inner, use);
     }
@@ -5701,6 +5725,16 @@ function evaluatesUnproven(root: Node, gateText: string, nested: boolean): boole
             fixedWords([file])?.every(name => provenArithmetic(`Binary file ${name} matches grep binary`, use)) === true
         )
       : false;
+  };
+
+  /**
+   * Whether a member of a pipeline holds a list whose earlier part prints past the pipe. After a redirect,
+   * `a || b 2>/dev/null | wc -l` parses as `(a || b 2>/dev/null) | wc -l`, but bash pipes only `b`.
+   */
+  const printsPastPipe = (node: Node): boolean => {
+    const children = node.namedChildren.filter((child): child is Node => child !== null);
+    if (node.type === 'list' && !children.slice(0, -1).every(idle)) return true;
+    return ['list', 'pipeline', 'redirected_statement'].includes(node.type) && children.some(printsPastPipe);
   };
 
   const idle = (node: Node): boolean => {
