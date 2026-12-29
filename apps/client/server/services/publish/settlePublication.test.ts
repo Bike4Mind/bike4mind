@@ -121,11 +121,13 @@ describe('settlePublication - lookup', () => {
 });
 
 describe('settlePublication - owner-only page', () => {
-  it.each([
-    ['a wider visibility', { visibility: 'public' as const }],
-    ['another scope', { tier: 'organization' as const, scopeId: 'org1' }],
-  ])('refuses a re-publish into %s and writes nothing', async (_name, over) => {
-    mocks.findOneLean.mockResolvedValue(existingRow({ ownerOnly: true }));
+  it.each<[string, Record<string, unknown>, Partial<SettlePublicationInput>]>([
+    ['public visibility', {}, { visibility: 'public' }],
+    ['organization visibility', {}, { visibility: 'organization' }],
+    ['another tier', {}, { tier: 'project' }],
+    ['another organization', { tier: 'organization', scopeId: 'org1' }, { tier: 'organization', scopeId: 'org2' }],
+  ])('refuses a re-publish into %s and writes nothing', async (_name, row, over) => {
+    mocks.findOneLean.mockResolvedValue(existingRow({ ownerOnly: true, ...row }));
     await expect(settlePublication(input(over))).rejects.toMatchObject({
       statusCode: 400,
       additionalInfo: { errorCode: 'page_owner_only' },

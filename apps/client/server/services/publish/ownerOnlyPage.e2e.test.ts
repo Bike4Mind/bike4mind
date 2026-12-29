@@ -117,6 +117,12 @@ describe('an owner-only page', () => {
     await expect(patch({ accessGate: null })).rejects.toMatchObject(REFUSAL);
   });
 
+  it('accepts an update that sends no gate for an ungated page', async () => {
+    await makePage({ ownerOnly: true });
+    await patch({ title: 'Renamed', accessGate: null });
+    expect((await stored()).title).toBe('Renamed');
+  });
+
   it('does not take the marker from an update', async () => {
     await makePage({ ownerOnly: true });
     await patch({ title: 'Renamed', visibility: 'private', ownerOnly: false } as PublishedPagePatch);
