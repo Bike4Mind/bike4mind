@@ -1,6 +1,7 @@
 import { promises as fs } from 'fs';
 import { homedir } from 'os';
 import path from 'path';
+import { API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE } from '@bike4mind/common';
 import type {
   Message,
   Session,
@@ -665,6 +666,8 @@ export function isLlmUnavailableError(error: unknown): boolean {
   const message = error.message;
   return (
     message.includes('Rate limit exceeded') ||
+    // The daily limit has more than one wording; ServerLlmBackend appends the errorCode to all of them.
+    message.includes(API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE) ||
     message.includes('Authentication expired') ||
     message.includes('Authentication failed') ||
     message.includes('Cannot connect to Bike4Mind server') ||

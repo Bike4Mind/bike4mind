@@ -89,6 +89,21 @@ describe('apiKeyAuth subscription trust', () => {
     expect(findSubscriptions).toHaveBeenCalledOnce();
   });
 
+  it('marks the key when the unpaid daily limit is the one in force and only paying lifts it', async () => {
+    settingsMap.mockResolvedValue({ apiKeyAccountAgeTrustsKeys: 'false', apiKeyUntrustedRequestsPerDay: '7' });
+    const request = {
+      headers: { 'x-api-key': 'b4m_live_0123456789abcdef0123456789abcdef' },
+      method: 'GET',
+      originalUrl: '/api/v1/sessions',
+    } as unknown as Request;
+    const response = { once: vi.fn(), setHeader: vi.fn(), statusCode: 200 } as unknown as Response;
+
+    await apiKeyAuth()(request, response, vi.fn());
+
+    expect(request.apiKeyInfo?.rateLimit.requestsPerDay).toBe(7);
+    expect(request.apiKeyInfo?.unpaidDailyLimit).toEqual({ emailVerified: true });
+  });
+
   it('retains admin owner trust when the key cannot exercise the admin role', async () => {
     findUser.mockResolvedValue({
       id: 'user-1',

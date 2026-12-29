@@ -245,6 +245,18 @@ describe('connectorGrantAuth', () => {
     );
   });
 
+  it('does not carry the unpaid daily limit wording, which is about a key the user does not hold', async () => {
+    const limits = { rateLimit: { requestsPerMinute: 5, requestsPerDay: 7 }, ownerUntrusted: true };
+    (h.resolveUntrustedKeyLimits as Mock).mockResolvedValueOnce({
+      ...limits,
+      unpaidDailyLimit: { emailVerified: true },
+    });
+    const req = request(`Bearer ${TOKEN}`);
+    await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }), req);
+    expect(req.apiKeyInfo).toMatchObject(limits);
+    expect(req.apiKeyInfo).not.toHaveProperty('unpaidDailyLimit');
+  });
+
   it('fails closed, never admitting the grant, when the access tier cannot be read', async () => {
     (h.resolveApiKeyAccessTier as Mock).mockRejectedValueOnce(new Error('db down'));
     const req = request(`Bearer ${TOKEN}`);

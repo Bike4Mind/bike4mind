@@ -674,7 +674,8 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
         });
       }
 
-      // Rate limits: per-key always; per-session additionally on the token path.
+      // Rate limits: per-key always; per-session additionally on the token path. No unpaidDailyLimit is
+      // passed: the reader is an anonymous visitor, not the key's owner who could pay.
       const keyRl = await checkApiKeyRateLimit(ctx.keyId, ctx.rateLimit, {
         userId: ctx.userId,
         endpoint: EMBED_CHAT_ENDPOINT,

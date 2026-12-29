@@ -107,7 +107,7 @@ export const API_ERROR_CODES = [
   CONCURRENCY_LIMIT_EXCEEDED_ERROR_CODE,
   /** The key used up its requests-per-minute allowance; a 429 with Retry-After. */
   API_KEY_RATE_LIMIT_EXCEEDED_ERROR_CODE,
-  /** The key used up its requests-per-day allowance; a 429 with Retry-After. */
+  /** The key used up its requests-per-day allowance; a 429 with Retry-After, and upgradeUrl when paying lifts it. */
   API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE,
   /** A reasoning model spent the caller's whole `max_tokens` thinking; remediation is raising it or omitting it. */
   OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE,

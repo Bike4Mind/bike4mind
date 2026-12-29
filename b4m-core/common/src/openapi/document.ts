@@ -80,6 +80,9 @@ export function infoDescription(scopes: readonly string[] = PUBLIC_DOC_API_KEY_S
     'Reset values are Unix epoch seconds. Exceeding a ceiling returns `429` with a `Retry-After` header; wait ' +
       'that long before retrying. This includes `POST /api/ai/v1/completions`, which rate-limits before it ' +
       'opens its event stream. ' +
+      "Accounts that haven't paid can have a lower per-day ceiling; when that ceiling refuses a request, the `429` " +
+      '(`errorCode: "api_key_daily_limit_exceeded"`) can also carry `upgradeUrl`, where the account owner can buy ' +
+      'credits or subscribe. ' +
       '`GET /api/v1/me`, `GET /api/v1/credits`, `GET /api/v1/models`, `GET /api/v1/image-models`, ' +
       '`GET /api/v1/video-models`, ' +
       '`GET /api/v1/music-models`, the `GET` list endpoints for `/api/v1/sessions`, `/api/v1/video-generations`, ' +

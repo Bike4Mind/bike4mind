@@ -165,6 +165,27 @@ describe('apiKeyRateLimit refusal body', () => {
       windowSeconds: 86_400,
     });
   });
+
+  it('explains the unpaid daily limit when the key carries it', async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.com');
+    try {
+      exhaustDailyQuota();
+      const { req: base, res } = patchRequest();
+      const req = { ...base, apiKeyInfo: { ...base.apiKeyInfo, unpaidDailyLimit: { emailVerified: true } } };
+
+      const err = await run(apiKeyRateLimit(), req, res);
+
+      expect((err as TooManyRequestsError).message).toMatch(/^Daily limit reached: accounts that haven't paid/);
+      expect((err as TooManyRequestsError).additionalInfo).toEqual({
+        errorCode: 'api_key_daily_limit_exceeded',
+        limit: rateLimit.requestsPerDay,
+        windowSeconds: 86_400,
+        upgradeUrl: 'https://app.example.com/billing/plans',
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('apiKeyRateLimit response headers', () => {

@@ -89,6 +89,8 @@ An API key has a per-minute and a per-day request limit, 60 and 1000 unless you 
 - `errorCode: "api_key_rate_limit_exceeded"` is the per-minute limit, so the wait is at most a minute.
 - `errorCode: "api_key_daily_limit_exceeded"` is the per-day limit, so the wait can be hours. Stop or reschedule the work instead of sleeping.
 
+Accounts that haven't paid can have a lower per-day limit. When that lower limit refuses a request, the body can also carry `upgradeUrl`, a link to the page where the account owner can buy credits or subscribe, and `error` explains how to get the key's full limit. The status, `errorCode` and headers are the same either way.
+
 Most responses to an API key show where you stand, in `X-RateLimit-Limit-Minute`, `X-RateLimit-Remaining-Minute` and `X-RateLimit-Reset-Minute`, and the same three ending in `-Day`. The reset values are Unix times in seconds. The streaming completions endpoint sends them only on a key's `429`.
 
 Some endpoints have further limits. Those `429` responses can have another `errorCode` or none, so use `Retry-After` when it is there and a growing delay when it is not.

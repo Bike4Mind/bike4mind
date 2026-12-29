@@ -565,6 +565,19 @@ describe('POST /api/embed/chat', () => {
     expect(mockExecuteCompletion).not.toHaveBeenCalled();
   });
 
+  it('never asks for the unpaid-account wording, even when the key carries it', async () => {
+    const info = await mockVerifyEmbedApiKey();
+    mockVerifyEmbedApiKey.mockResolvedValue({ ...info, unpaidDailyLimit: { emailVerified: true } });
+    const error = 'Rate limit exceeded: 7 requests per day. Try again in 30 seconds.';
+    mockCheckApiKeyRateLimit.mockResolvedValue({ allowed: false, retryAfter: 30, error });
+
+    const res = await post(CHAT);
+
+    expect(await res.json()).toEqual({ error: 'rate_limited', error_description: error });
+    const [, , , options] = mockCheckApiKeyRateLimit.mock.calls.at(-1)!;
+    expect(options?.unpaidDailyLimit).toBeUndefined();
+  });
+
   it('accepts the session-token path and applies the per-session rate limit', async () => {
     mockVerifyEmbedSessionToken.mockReturnValue({
       keyId: 'key-1',
