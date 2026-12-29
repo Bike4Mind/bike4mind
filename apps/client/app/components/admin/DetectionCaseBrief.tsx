@@ -119,7 +119,10 @@ export const CaseBriefChip: React.FC<{ brief: DetectionCaseBrief; testId: string
   />
 );
 
-/** Why a row was flagged: the brief's line, conclusion and next step, or the detector's own summary without a brief. */
+/**
+ * Why a row was flagged: the brief's headline (the detector's summary without a brief or for a lone account),
+ * its conclusion, and the next step until reviewed.
+ */
 export const FlagReason: React.FC<{
   rowId: string;
   brief: DetectionCaseBrief | undefined;

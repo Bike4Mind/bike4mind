@@ -1996,7 +1996,7 @@ export const ShadowDetectionsTab: React.FC = () => {
           />
         );
       },
-      width: '7.75rem',
+      width: '9.5rem',
     },
     {
       id: 'lastSeen',
@@ -2252,10 +2252,10 @@ export const ShadowDetectionsTab: React.FC = () => {
             // Watch on campaign rows, then "View review" at its widest.
             actionsWidth="9.75rem"
             rowShortcuts={decisions}
-            // Fixed-width columns (incl. the 2.75rem selection and 9.75rem row-action columns) total 50.25rem,
+            // Fixed-width columns (incl. the 2.75rem selection and 9.75rem row-action columns) total 52rem,
             // leaving "Why it was flagged" a 15.75rem floor; keep in sync with the column widths above and in
             // DataTable. Narrower screens scroll sideways.
-            minWidth="66rem"
+            minWidth="67.75rem"
             empty={
               <EmptyState
                 title={emptyTitle}
