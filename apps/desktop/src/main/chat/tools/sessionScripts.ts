@@ -858,6 +858,9 @@ export async function sessionScriptRun(
   if (found.size === 0 && hooks.size === 0 && configWrites.size === 0) return null;
   const stateChanged = await callChangesShellState(command);
   const runs = [...found.values()].filter(run => !run.hook);
+  // A file the record cannot date may have been rewritten by any write since, so its answer lapses with the next one;
+  // with no write left to date it by, the number never recurs.
+  const undated = (): number => Math.max(0, ...record.files.values(), ...record.trees.values()) || ++writes;
   let read = { found, hooks, configWrites, notes };
   if (record.restored.size > 0) {
     read = {
@@ -874,7 +877,11 @@ export async function sessionScriptRun(
     hookWrites: [...hookWrites],
     configWrites: [...configWrites.keys()],
     untracked: runs.some(run => run.generation === '*'),
-    generation: [...runs.map(run => run.generation), ...hooks.values(), ...configWrites.values()].join(','),
+    generation: [
+      ...runs.map(run => (run.generation === '*' ? `*${undated()}` : run.generation)),
+      ...hooks.values(),
+      ...configWrites.values(),
+    ].join(','),
     bodies: bodiesOf(read, own, stateChanged),
     stateChanged,
   };
@@ -1017,34 +1024,47 @@ async function gitPlace(physical: string): Promise<GitPlace> {
 
 /**
  * The folders git may run hooks from in the repository that holds `path`, which need not exist: `core.hooksPath` where
- * it is set, the common dir's `hooks` and `.husky`, as physical paths. `known` keeps the answer for each repository.
+ * it is set, the common dir's `hooks` and `.husky`, as physical paths. The whole repository when git could not name the
+ * folder. `known` keeps the answer for each repository.
  */
 export async function gitHooksFolders(path: string, known: Map<string, Promise<string[]>>): Promise<string[]> {
   const physical = await hostPhysicalTarget(path).catch(() => path);
   const repository = (await bareGitDir(physical)) ?? (await findRepositoryRoot(physical));
   if (repository === null) return [];
   let folders = known.get(repository);
-  if (!folders) known.set(repository, (folders = gitPlace(repository).then(place => place.hooksFolders)));
+  if (!folders) {
+    folders = gitPlace(repository).then(({ hooksFolders, resolved }) =>
+      resolved ? hooksFolders : [...hooksFolders, repository]
+    );
+    known.set(repository, folders);
+  }
   return folders;
 }
 
 /**
  * Whether a script reads the arguments it was given: `$1`, `${2:-x}`, `$@`, `$*`, `${!name}` (which may name one), a
- * `for` with no list, `getopts` or `BASH_ARGV`. An argument of one of its own functions counts too. True when the
- * script cannot be parsed.
+ * `for` with no list, `getopts`, `BASH_ARGV`, or any of them in a script that uses `eval`. Inside one of its own
+ * functions these name what the script passed it, so they do not count. True when the script cannot be parsed.
  */
 export async function readsArguments(script: string): Promise<boolean> {
   if (/BASH_ARGV|\$\{!|\bgetopts\b/.test(script)) return true;
+  if (/\beval\b/.test(script) && /\$\{?(0*[1-9]|[@*])/.test(script)) return true;
   const tree = await parseBash(script);
   if (!tree) return true;
+  const inFunction = (node: Node): boolean => {
+    for (let at = node.parent; at; at = at.parent) if (at.type === 'function_definition') return true;
+    return false;
+  };
   try {
     const { rootNode } = tree;
     return (
       rootNode.hasError ||
       rootNode
         .descendantsOfType(['variable_name', 'special_variable_name'])
-        .some(name => name !== null && /^([1-9]\d*|[@*])$/.test(name.text)) ||
-      rootNode.descendantsOfType('for_statement').some(loop => loop !== null && !loop.childForFieldName('value'))
+        .some(name => name !== null && /^(0*[1-9]\d*|[@*])$/.test(name.text) && !inFunction(name)) ||
+      rootNode
+        .descendantsOfType('for_statement')
+        .some(loop => loop !== null && !loop.childForFieldName('value') && !inFunction(loop))
     );
   } finally {
     tree.delete();

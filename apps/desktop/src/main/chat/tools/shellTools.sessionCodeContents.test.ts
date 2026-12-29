@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
@@ -114,6 +114,21 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
       });
     });
 
+    it.skipIf(process.platform === 'win32')('asks for a hook that is a link to a file elsewhere', async () => {
+      await mkdir(join(root, 'tools', 'hooks'), { recursive: true });
+      await writeFile(join(root, 'shared.sh'), 'ls\n');
+      await symlink('../../shared.sh', join(root, 'tools', 'hooks', 'pre-commit'));
+      git(root, 'config', 'core.hooksPath', 'tools/hooks');
+      await chatWrote('setup.sh', 'echo ls > tools/hooks/pre-commit\n');
+      expect(await decided('bash setup.sh')).toMatchObject({ verdict: 'ask' });
+    });
+
+    it('asks for any write in a repository whose hooks folder git cannot name', async () => {
+      git(root, 'config', 'core.hooksPath', '');
+      await chatWrote('setup.sh', 'echo ls > notes.txt\n');
+      expect(await decided('bash setup.sh')).toMatchObject({ verdict: 'ask' });
+    });
+
     it('asks for the hooks folder of another repository the script writes in', async () => {
       const other = join(root, 'packages', 'other');
       await mkdir(join(other, 'tools', 'hooks'), { recursive: true });
@@ -143,11 +158,58 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
       expect(await decided('node made.js')).toMatchObject({ verdict: 'ask' });
     });
 
+    it('leaves the repository marked as written when the contents restore it from git', async () => {
+      await mkdir(join(root, '.husky'));
+      await writeFile(join(root, '.husky', 'pre-push'), 'echo hi\n', { mode: 0o755 });
+      git(root, 'add', '-A');
+      git(root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'x');
+      await approvedRun('git restore .husky', true);
+      await chatWrote('setup.sh', 'git restore .\n');
+      const command = 'f() { git log; }; f';
+      expect(await decided(command)).toMatchObject({ verdict: 'ask' });
+      await approvedRun('bash setup.sh', true);
+      expect(await decided(command)).toMatchObject({ verdict: 'ask' });
+    });
+
     it('records nothing for a call that never ran', async () => {
       await chatWrote('setup.sh', 'echo 1 > made.js\n');
       await shellApproval('bash_execute', { command: 'bash setup.sh' }, context(true));
       await writeFile(join(root, 'made.js'), '1\n');
       expect(await decided('node made.js')).toMatchObject({ verdict: 'allow' });
+    });
+  });
+
+  describe('the key a chat answer is kept under once the record forgot the script', () => {
+    const key = async (): Promise<string> =>
+      (await shellApproval('bash_execute', { command: 'bash old.sh' }, context(false))).key;
+    const flood = async (): Promise<void> => {
+      for (let index = 0; index <= 200; index++) {
+        await recordSessionWrite({ sessionId } as ToolContext, join(root, `flood-${index}.txt`));
+      }
+    };
+
+    beforeEach(async () => {
+      await chatWrote('old.sh', 'ls\n');
+      await flood();
+    });
+
+    it('stays the same while the session writes nothing', async () => {
+      expect(await key()).toBe(await key());
+    });
+
+    it('changes when the script was rewritten and forgotten again, by typed writes', async () => {
+      const before = await key();
+      await chatWrote('old.sh', 'ls -a\n');
+      await flood();
+      expect(await key()).not.toBe(before);
+    });
+
+    it('changes when the writes that push it out come from the contents of a script', async () => {
+      const before = await key();
+      await chatWrote('old.sh', 'ls -a\n');
+      await chatWrote('many.sh', Array.from({ length: 201 }, (_, index) => `echo 1 > out-${index}.txt\n`).join(''));
+      await approvedRun('bash many.sh', true);
+      expect(await key()).not.toBe(before);
     });
   });
 
@@ -162,6 +224,9 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
       ['for a; do gh pr "$a" 5; done\n', 'bash setup.sh view'],
       ['gh pr "$1" 5\n', 'bash setup.sh view > log.txt'],
       ['gh pr "$1" 5\n', 'bash setup.sh ">view"'],
+      ['gh pr ${01} 5\n', 'bash setup.sh view'],
+      ["eval 'gh pr $1 5'\n", 'bash setup.sh view'],
+      ['f() { gh pr "$1" 5; }\nf "$1"\n', 'bash setup.sh view'],
     ])('asks when the contents use them: %j run by %j', async (body, command) => {
       await chatWrote('setup.sh', body);
       expect(await decided(command)).toMatchObject({ verdict: 'ask', codes: expect.arrayContaining([UNCHECKED]) });
@@ -173,6 +238,8 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
       ['gh pr "$1" 5\n', 'bash setup.sh'],
       ['gh pr "$1" 5\n', 'bash setup.sh > log.txt'],
       ['gh pr "$1" 5\n', 'bash setup.sh 2>&1'],
+      ['gh pr "$1" 5\n', 'bash setup.sh > "log file.txt"'],
+      ['f() { echo "$1"; }\nf a\n', 'bash setup.sh x'],
     ])('runs when there are none or the contents ignore them: %j run by %j', async (body, command) => {
       await chatWrote('setup.sh', body);
       expect(await decided(command)).toMatchObject({ verdict: 'allow' });

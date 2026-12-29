@@ -847,7 +847,7 @@ function passesArguments(typed: ShellScan, file: SessionScriptBody): boolean {
   const names = new Set([plainName(file.name)]);
   return typed.commands.some(entry => {
     const rest = argumentsTo(wordsRun(entry.words), names)?.join(' ') ?? '';
-    return rest.replace(/(^|\s)(\d*|&)(>>|>\||>&|<&|<<<|<>|>|<)\s*[^\s(]+/g, '').trim() !== '';
+    return rest.replace(/(^|\s)(\d*|&)(>>|>\||>&|<&|<<<|<>|>|<)\s*("[^"]*"|'[^']*'|[^\s("'])+/g, '').trim() !== '';
   });
 }
 
@@ -1001,10 +1001,14 @@ async function sessionBodyReasons(
     ) {
       return true;
     }
+    // The name written, which may be a link in a hooks folder to a file elsewhere.
+    const named = join(await physicalTarget(dirname(written)).catch(() => dirname(written)), basename(written));
     // A repository may keep its hooks anywhere (`core.hooksPath`): the one written in, or one the call works in.
-    for (const place of [physical, ...runFolders]) {
+    for (const place of [physical, named, ...runFolders]) {
       const folders = await gitHooksFolders(place, hooksKnown);
-      if (folders.some(folder => isWithin(folder, physical) || isWithin(physical, folder))) return true;
+      if (folders.some(folder => isWithin(folder, physical) || isWithin(physical, folder) || isWithin(folder, named))) {
+        return true;
+      }
     }
     return false;
   };
@@ -1097,11 +1101,14 @@ async function sessionBodyReasons(
   return reasons;
 }
 
-/** Records what the contents an approved call runs write, so a later call that runs one of those files sees it. */
+/**
+ * Records what the contents an approved call runs write, so a later call that runs one of those files sees it. A folder
+ * they restore from git is left out: it brings no new code, and a `restored` mark is only for commands typed in full.
+ */
 export async function recordContentWrites(context: ToolContext, key: PlanKey): Promise<void> {
   for (const { path, kind, plain } of takeContentWrites(key)) {
-    if (kind !== 'file') await recordSessionTreeWrite(context, path, { restored: kind === 'restored' });
-    else await recordSessionWrite(context, path, { plain });
+    if (kind === 'tree') await recordSessionTreeWrite(context, path);
+    else if (kind === 'file') await recordSessionWrite(context, path, { plain });
   }
 }
 
