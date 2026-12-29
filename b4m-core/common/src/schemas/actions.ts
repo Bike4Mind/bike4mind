@@ -1187,6 +1187,10 @@ export const CcAgentCommandAction = z.object({
 });
 export type ICcAgentCommandAction = z.infer<typeof CcAgentCommandAction>;
 
+/** The bridge messages a rate limit can refuse. */
+export const CcAgentRefusableAction = z.enum(['cc_agent_register', 'cc_agent_event', 'cc_agent_disconnect']);
+export type ICcAgentRefusableAction = z.infer<typeof CcAgentRefusableAction>;
+
 /**
  * Server -> Bridge: a register, event or disconnect message was refused by a rate limit, and why.
  * The refused message is dropped, not queued.
@@ -1195,6 +1199,8 @@ export const CcAgentErrorAction = z.object({
   action: z.literal('cc_agent_error'),
   /** The session the refused message was about. */
   instanceId: z.string(),
+  /** Which message was refused, so the bridge can retry a register without re-registering on every refused event. */
+  refusedAction: CcAgentRefusableAction.optional(),
   message: z.string(),
   errorCode: z.string().optional(),
   ...RateLimitRefusalShape,

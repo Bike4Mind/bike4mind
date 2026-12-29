@@ -1,4 +1,4 @@
-import { TooManyRequestsError } from '@bike4mind/common';
+import { TooManyRequestsError, type ICcAgentRefusableAction } from '@bike4mind/common';
 import { Connection } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import {
@@ -49,8 +49,8 @@ export async function resolveBridgeWsAuth(params: {
   connectionId: string;
   /** Where a frame for this socket is posted. */
   managementEndpoint: string;
-  /** Names this action in the rate-limit log. */
-  endpoint: string;
+  /** The message's action: names it in the rate-limit log, and in the refusal so the bridge knows what was dropped. */
+  action: ICcAgentRefusableAction;
   /** The session the message is about, so the bridge can tell which one was refused. */
   instanceId: string;
   logger: Logger;
@@ -59,7 +59,7 @@ export async function resolveBridgeWsAuth(params: {
    *  is; the event and disconnect stream that follows is the daemon reporting, so it is not. */
   recordKeyUse: boolean;
 }): Promise<BridgeAuthResult> {
-  const { accessToken, connectionId, managementEndpoint, endpoint, instanceId, logger, handlerName, recordKeyUse } =
+  const { accessToken, connectionId, managementEndpoint, action, instanceId, logger, handlerName, recordKeyUse } =
     params;
 
   const refuseRateLimited = async (error: TooManyRequestsError): Promise<BridgeAuthResult> => {
@@ -68,6 +68,7 @@ export async function resolveBridgeWsAuth(params: {
       await sendToConnection(connectionId, managementEndpoint, {
         action: 'cc_agent_error' as const,
         instanceId,
+        refusedAction: action,
         message: error.message,
         ...rateLimitRefusalFields(error),
       });
@@ -89,7 +90,7 @@ export async function resolveBridgeWsAuth(params: {
     );
     await checkApiKeyRateLimitOrThrow(apiKeyInfo, {
       userId: apiKeyInfo.userId,
-      endpoint,
+      endpoint: `ws/${action}`,
       method: 'WS',
     });
     userId = apiKeyInfo.userId;

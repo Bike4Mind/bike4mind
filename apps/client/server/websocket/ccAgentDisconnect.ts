@@ -38,7 +38,7 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     accessToken,
     connectionId,
     managementEndpoint: endpoint,
-    endpoint: 'ws/cc_agent_disconnect',
+    action: 'cc_agent_disconnect',
     instanceId,
     logger,
     handlerName: 'CC_AGENT_DISCONNECT',

@@ -35,7 +35,7 @@ const resolve = (recordKeyUse = false) =>
     accessToken: 'jwt-token',
     connectionId: 'conn-1',
     managementEndpoint: 'https://example.test/test',
-    endpoint: 'ws/test',
+    action: 'cc_agent_register',
     instanceId: 'inst-1',
     logger,
     handlerName: 'TEST',
@@ -123,10 +123,16 @@ describe('resolveBridgeWsAuth API-key check outcome', () => {
     expect(sendToConnection).toHaveBeenCalledExactlyOnceWith('conn-1', 'https://example.test/test', {
       action: 'cc_agent_error',
       instanceId: 'inst-1',
+      refusedAction: 'cc_agent_register',
       message: 'Daily limit reached',
       errorCode: 'api_key_daily_limit_exceeded',
       upgradeUrl: 'https://app.example.test/billing/plans',
       retryAfter: 60,
+    });
+    expect(checkApiKeyRateLimitOrThrow).toHaveBeenCalledWith(expect.anything(), {
+      userId: 'u1',
+      endpoint: 'ws/cc_agent_register',
+      method: 'WS',
     });
     expect(verifyJwtToken).not.toHaveBeenCalled();
   });
@@ -141,7 +147,12 @@ describe('resolveBridgeWsAuth API-key check outcome', () => {
     expect(sendToConnection).toHaveBeenCalledExactlyOnceWith(
       'conn-1',
       'https://example.test/test',
-      expect.objectContaining({ action: 'cc_agent_error', message: 'Rate limit exceeded', retryAfter: 60 })
+      expect.objectContaining({
+        action: 'cc_agent_error',
+        refusedAction: 'cc_agent_register',
+        message: 'Rate limit exceeded',
+        retryAfter: 60,
+      })
     );
   });
 

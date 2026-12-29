@@ -619,7 +619,11 @@ describe('bridge auth refusal', () => {
 
     await expect(func(makeEvent(body), {}, makeLogger())).resolves.toEqual({ statusCode });
     expect(resolveBridgeWsAuthMock).toHaveBeenCalledWith(
-      expect.objectContaining({ managementEndpoint: 'https://ws.example.com/dev', instanceId: INSTANCE })
+      expect.objectContaining({
+        managementEndpoint: 'https://ws.example.com/dev',
+        action: body.action,
+        instanceId: INSTANCE,
+      })
     );
     expect(canAccessTavernMock).not.toHaveBeenCalled();
     expect(sendToClientMock).not.toHaveBeenCalled();

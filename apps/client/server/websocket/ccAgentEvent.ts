@@ -43,7 +43,7 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     accessToken,
     connectionId,
     managementEndpoint: endpoint,
-    endpoint: 'ws/cc_agent_event',
+    action: 'cc_agent_event',
     instanceId,
     logger,
     handlerName: 'CC_AGENT_EVENT',
