@@ -15,6 +15,7 @@ import {
 } from './organizationPolicy';
 import { assertNotOwnerOnly } from './ownerOnlyPage';
 import { PublishServiceError } from './publishServiceError';
+import { checkOwnerOnlyRead } from './checkVisibility';
 import { mayManagePublication } from './publicationControl';
 import { consumePublishAction, type PublishActor } from './publishRateLimit';
 import { enforceExposureCeiling } from './exposureCeiling';
@@ -278,6 +279,10 @@ export async function listShareLinks(input: {
   publicId: string;
 }): Promise<ShareLinkView[]> {
   const artifact = await loadOwnedArtifact(input.user, input.publicId);
+  if (artifact.ownerOnly === true) {
+    const access = await checkOwnerOnlyRead(artifact, input.user);
+    if (!access.ok) throw new PublishServiceError(access.status, access.error);
+  }
   return liveLinkViews(artifact);
 }
 

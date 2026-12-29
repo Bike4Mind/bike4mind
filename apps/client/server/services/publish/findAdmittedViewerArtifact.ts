@@ -10,6 +10,7 @@ import { parsePublishPath, segmentsFromViewerPathname } from './parsePublishPath
 export type AdmittedViewerArtifact = {
   publicId: string;
   ownerId: string;
+  ownerOnly?: boolean;
   tier: PublishScopeTier;
   scopeId: string;
   publishedAs: PublishedAs | null | undefined;
@@ -19,7 +20,7 @@ export type AdmittedViewerArtifact = {
 };
 
 const ADMISSION_FIELDS =
-  'publicId ownerId tier scopeId organizationId publishedAs visibility accessGate.kind accessGate.allowedDomains';
+  'publicId ownerId tier scopeId organizationId publishedAs visibility ownerOnly accessGate.kind accessGate.allowedDomains';
 
 /**
  * Resolve a viewer page path (/p/..., /uc/..., /a/<token>) to its live artifact and re-run the
@@ -51,6 +52,7 @@ export async function findAdmittedViewerArtifact<T extends AdmittedViewerArtifac
 
   const gateArtifact = {
     ...artifact,
+    ownerOnly: artifact.ownerOnly === true,
     accessGate: artifact.accessGate ?? null,
     organizationId: artifact.organizationId ?? null,
   };

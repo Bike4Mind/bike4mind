@@ -33,6 +33,7 @@ interface ArtifactGateLean {
   scopeId: string;
   publishedAs: PublishedAs | null | undefined;
   commentPolicy: CommentPolicy;
+  ownerOnly: boolean;
   // Required (explicit null) to match VisibilityCheckArtifact; a lean read of a
   // pre-gate doc may omit it, so it's coerced `?? null` at the call below.
   accessGate: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
@@ -50,9 +51,10 @@ const handler = baseApi({ auth: false })
     if (!publicId) return res.status(400).json({ error: 'Missing publicId' });
 
     const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-      .select('publicId visibility ownerId tier scopeId organizationId publishedAs commentPolicy accessGate')
+      .select('publicId visibility ownerId tier scopeId organizationId publishedAs ownerOnly commentPolicy accessGate')
       .lean<
-        Omit<ArtifactGateLean, 'accessGate' | 'organizationId'> & {
+        Omit<ArtifactGateLean, 'ownerOnly' | 'accessGate' | 'organizationId'> & {
+          ownerOnly?: boolean;
           accessGate?: ArtifactGateLean['accessGate'];
           organizationId?: string | null;
         }
@@ -61,6 +63,7 @@ const handler = baseApi({ auth: false })
     if (!doc || !(await loadLivePublisher(doc))) return res.status(404).json({ error: 'Not found' });
     const artifact: ArtifactGateLean = {
       ...doc,
+      ownerOnly: doc.ownerOnly === true,
       accessGate: doc.accessGate ?? null,
       organizationId: doc.organizationId ?? null,
     };

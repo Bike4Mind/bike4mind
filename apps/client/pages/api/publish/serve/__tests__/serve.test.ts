@@ -367,6 +367,31 @@ describe('GET /api/publish/serve - owner check', () => {
   });
 });
 
+describe('GET /api/publish/serve - owner-only pages', () => {
+  const path = ['u', 'scope123', 'my-slug'];
+
+  it('refuses a non-owner admin before downloading the bundle', async () => {
+    mockArtifactFindOne.mockReturnValue(bundle({ ownerOnly: true, visibility: 'private' }));
+    const { res, promise } = run(path, { raw: true, user: { id: 'admin1', isAdmin: true } });
+    await promise;
+
+    expect(res._getStatusCode()).toBe(403);
+    expect(mockDownload).not.toHaveBeenCalled();
+  });
+
+  it('serves the owner with private response headers', async () => {
+    mockArtifactFindOne.mockReturnValue(bundle({ ownerOnly: true, discoverable: true }));
+    mockDownload.mockResolvedValue(Buffer.from('<p>Sample owner report</p>'));
+    const { res, promise } = run(path, { user: { id: 'owner1' } });
+    await promise;
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getData()).toContain('Sample owner report');
+    expect(res.getHeader('Cache-Control')).toContain('no-store');
+    expect(res.getHeader('X-Robots-Tag')).toBe('noindex, nofollow');
+  });
+});
+
 describe('GET /api/publish/serve - sandboxed bundle', () => {
   it('app host returns a wrapper embedding the CROSS-ORIGIN isolated iframe (Approach B)', async () => {
     mockArtifactFindOne.mockReturnValue(bundle());

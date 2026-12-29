@@ -127,7 +127,7 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
       userOrganizationId: user.organizationId ? String(user.organizationId) : null,
       userProjectIds: projects.map(p => String(p._id)),
     });
-    if (visibilityFilter) scope.$and = [visibilityFilter];
+    scope.$and = [visibilityFilter];
   }
 
   const limit = Math.min(LIST_MAX_LIMIT, Math.max(1, input.limit ?? LIST_DEFAULT_LIMIT));

@@ -52,6 +52,7 @@ describe('exploreListedFilter', () => {
 
   it('matches only listed, public, ungated, live pages', async () => {
     await make('ok');
+    await make('owner-only', { ownerOnly: true });
     await make('unlisted', { listedInExplore: false });
     await make('private', { visibility: 'private' });
     await make('project', { visibility: 'project' });
@@ -164,6 +165,7 @@ describe('teamListedFilter', () => {
 
   it("matches only that team's own listed, live pages", async () => {
     await make('ok', teamPage);
+    await make('owner-only', { ...teamPage, ownerOnly: true });
     await make('unlisted', { ...teamPage, listedForTeam: false });
     await make('other-team', { ...teamPage, scopeId: 'org2' });
     await make('private', { ...teamPage, visibility: 'private' });

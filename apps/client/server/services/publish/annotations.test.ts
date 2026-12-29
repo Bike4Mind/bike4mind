@@ -32,13 +32,13 @@ vi.mock('@bike4mind/database', () => ({
   },
   // Drops the gate's fields the query does not select, so a field dropped from the projection fails a test.
   PublishedArtifact: {
-    findOne: () => ({
+    findOne: (query: { ownerOnly?: boolean }) => ({
       select: (fields: string) => ({
         lean: async () => {
           const doc = (await db.artifact()) as Record<string, unknown> | null;
-          if (!doc) return doc;
+          if (!doc || (query.ownerOnly === true && doc.ownerOnly !== true)) return null;
           const selected = new Set(fields.split(/\s+/));
-          const gated = ['ownerId', 'visibility', 'shareTokens', 'agentUpdatePermission'];
+          const gated = ['ownerId', 'ownerOnly', 'visibility', 'shareTokens', 'agentUpdatePermission'];
           return Object.fromEntries(Object.entries(doc).filter(([k]) => !gated.includes(k) || selected.has(k)));
         },
       }),
@@ -414,6 +414,20 @@ describe('annotation services', () => {
       ).toMatchObject({ statusCode: 403, additionalInfo: { errorCode: 'author_only' } });
       const dto = await updateAnnotation({ user: expressUser(viewer), publicId: 'pub1', id, input: { body: 'new' } });
       expect(dto.body).toBe('new');
+    });
+
+    it('requires the owner to update and read an annotation on a marked page', async () => {
+      db.artifact.mockResolvedValue({ ...artifactDoc, ownerOnly: true });
+      const ann = row('u-viewer');
+      db.findOne.mockResolvedValue(ann);
+
+      await expect(
+        updateAnnotation({ user: expressUser(admin), publicId: 'pub1', id, input: { resolved: true } })
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(ann.save).not.toHaveBeenCalled();
+      await expect(
+        updateAnnotation({ user: expressUser(owner), publicId: 'pub1', id, input: { resolved: true } })
+      ).resolves.toMatchObject({ id });
     });
 
     it('lets the artifact owner resolve but not an unrelated viewer', async () => {

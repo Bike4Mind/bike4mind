@@ -53,6 +53,7 @@ const FEED_POST_QUERY = {
   tier: 'organization',
   publishedAs: 'organization',
   visibility: 'public',
+  ownerOnly: { $ne: true },
   accessGate: null,
   deletedAt: null,
   moderationStatus: { $ne: 'taken_down' },

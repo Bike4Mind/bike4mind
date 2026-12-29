@@ -88,6 +88,7 @@ describe('loadOfficialFeed', () => {
   it('shows only posts anyone can open, and never a page that is not official', async () => {
     await post('shown');
     await post('unlisted-in-search', { discoverable: false });
+    await post('owner-only', { ownerOnly: true });
     await post('private', { visibility: 'private' });
     await post('team-only', { visibility: 'organization' });
     await post('gated', { accessGate: { kind: 'passphrase', passphraseHash: 'x' } });
@@ -140,6 +141,7 @@ describe('listOfficialFeedEntries', () => {
     await post('old');
     const newest = await post('new');
     await post('hidden', { visibility: 'private' });
+    await post('owner-only', { ownerOnly: true });
     expect(await listOfficialFeedEntries()).toEqual([{ path: '/o/acme', lastmod: newest.publishedAt }]);
   });
 });

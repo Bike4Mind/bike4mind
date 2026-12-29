@@ -66,6 +66,7 @@ describe('listSearchListedPublishedArtifacts', () => {
     await make('org', { visibility: 'organization' });
     await make('project', { visibility: 'project' });
     await make('gated', { accessGate: { kind: 'passphrase', passphraseHash: 'x' } });
+    await make('owner-only', { ownerOnly: true });
     await make('not-discoverable', { discoverable: false });
     await make('default-discoverable', { discoverable: undefined });
     await make('deleted', { deletedAt: new Date() });
