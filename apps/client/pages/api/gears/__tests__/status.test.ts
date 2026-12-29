@@ -161,7 +161,7 @@ import { GEAR_DEFAULTS, GEAR_KEYS } from '@server/services/gears/catalog';
 import { GEAR_PRESENTATION } from '@client/lib/gears/presentation';
 import { groupGearsByTab } from '@client/lib/gears/tabs';
 
-const run = (user?: { id: string }) => {
+const run = (user?: { id: string; impersonatedBy?: string }) => {
   const { req, res } = createMocks({ method: 'GET' });
   if (user) (req as Record<string, unknown>).user = user;
   return {
@@ -616,6 +616,16 @@ describe('GET /api/gears/status - first-seen unlocks', () => {
     expect(mocks.emitGearUnlocked).not.toHaveBeenCalled();
   });
 
+  it('records and sends nothing for a support session', async () => {
+    unlockProjects();
+    mocks.stampedKeys.mockResolvedValue(new Set(['unlocked:baseline']));
+    const { res, promise } = run({ id: 'u1', impersonatedBy: 'admin1' });
+    await promise;
+    expect(res._getStatusCode()).toBe(200);
+    expect(mocks.stamp).not.toHaveBeenCalled();
+    expect(mocks.emitGearUnlocked).not.toHaveBeenCalled();
+  });
+
   it('never reads its own rows as an unlock', async () => {
     mocks.stampedKeys.mockResolvedValue(new Set(['unlocked:baseline', 'unlocked:forknotebook']));
     const { res, promise } = run({ id: 'u1' });
@@ -631,6 +641,21 @@ describe('GET /api/gears/status - first-seen unlocks', () => {
     await promise;
     expect(res._getStatusCode()).toBe(200);
     expect(stampedKeys()).toEqual(['u1 unlocked:projects']);
+  });
+
+  it('finishes the other writes before answering when one fails', async () => {
+    unlockProjects();
+    mocks.hearthHasAnyChannel.mockResolvedValue(true);
+    let slowWriteDone = false;
+    mocks.stamp.mockImplementation(async (_userId: string, key: string) => {
+      if (key === 'unlocked:projects') throw new Error('db down');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      slowWriteDone = true;
+      return true;
+    });
+    const { promise } = run({ id: 'u1' });
+    await promise;
+    expect(slowWriteDone).toBe(true);
   });
 });
 

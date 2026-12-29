@@ -18,6 +18,11 @@ const UNLOCKS_BASELINE = `${UNLOCK_SEEN_PREFIX}baseline`;
  * read only records what they already have: those unlocks happened at some earlier time and would
  * all be dated today. A gear already claimed is recorded without an event for the same reason.
  *
+ * The baseline is per user, not per gear: a gear that a user's first read did not evaluate (disabled
+ * at the time, or added to the catalog later) is reported as new when first seen unlocked.
+ *
+ * A support session (impersonatedBy) records and sends nothing: the unlock belongs to the user's own read.
+ *
  * `stamps` is the set evaluateGears read, so a call with nothing new costs no query. Two reads at
  * once can both find an unlock new; only the one that writes its row sends the event. Never throws.
  */
@@ -27,6 +32,7 @@ export async function reportNewUnlocks(
   evaluations: GearEvaluation[],
   stamps: ReadonlySet<string>
 ): Promise<void> {
+  if (req.user?.impersonatedBy) return;
   const unseen = evaluations.filter(e => e.unlocked && !stamps.has(UNLOCK_SEEN_PREFIX + e.def.key));
   const hasBaseline = stamps.has(UNLOCKS_BASELINE);
   if (hasBaseline && unseen.length === 0) return;
