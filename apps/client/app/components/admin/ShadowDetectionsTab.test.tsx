@@ -797,10 +797,11 @@ describe('ShadowDetectionsTab', () => {
     labels.forEach((label, index) => expect(headers[index]).toHaveTextContent(label));
   });
 
-  it('names the rules version on a review row', () => {
+  it('names the rules version in the row details', () => {
     renderTab();
     showCaseDetections();
-    expect(screen.getByTestId(`shadow-detection-row-${DETECTION_ID}`)).toHaveTextContent('Rules version 1');
+    fireEvent.click(screen.getByTestId(`shadow-detection-details-btn-${DETECTION_ID}`));
+    expect(screen.getByTestId(`shadow-detection-details-${DETECTION_ID}`)).toHaveTextContent('rules version 1');
   });
 
   it('gives each detector its own row and older-versions toggle', () => {
