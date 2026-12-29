@@ -30,6 +30,7 @@ import {
   Modal,
   ModalDialog,
   ModalClose,
+  useTheme,
 } from '@mui/joy';
 import CloseIcon from '@mui/icons-material/Close';
 import SearchIcon from '@mui/icons-material/Search';
@@ -138,6 +139,9 @@ export default function AdvancedSearchDrawer({ metadata, isLoading = false }: Ad
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const [activeTab, setActiveTab] = useState<'filters' | 'zenGarden'>('filters');
   const isAdmin = !!currentUser?.isAdmin;
+  // green[800] text is under AA contrast on the drawer's light surfaces.
+  const theme = useTheme();
+  const greenText = theme.palette.mode === 'dark' ? green[800] : green[950];
 
   // Zen Garden operation controls
   const [isDryRun, setIsDryRun] = useState(true); // Default to dry-run for safety
@@ -1095,10 +1099,11 @@ export default function AdvancedSearchDrawer({ metadata, isLoading = false }: Ad
                       data-testid="rerank-toggle"
                       startDecorator={
                         <LowPriorityOutlinedIcon
+                          data-testid="rerank-toggle-icon"
                           sx={{
                             fontSize: 15,
                             opacity: semanticSearch.useReRanking ? 1 : 0.5,
-                            color: semanticSearch.useReRanking ? green[800] : undefined,
+                            color: semanticSearch.useReRanking ? greenText : undefined,
                           }}
                         />
                       }
@@ -1109,7 +1114,7 @@ export default function AdvancedSearchDrawer({ metadata, isLoading = false }: Ad
                         gap: '4px',
                         fontSize: '13px',
                         borderRadius: '60px',
-                        color: semanticSearch.useReRanking ? green[800] : 'text.primary',
+                        color: semanticSearch.useReRanking ? greenText : 'text.primary',
                         borderColor: semanticSearch.useReRanking
                           ? green[800]
                           : theme.palette.mode === 'dark'
@@ -1142,10 +1147,11 @@ export default function AdvancedSearchDrawer({ metadata, isLoading = false }: Ad
                       data-testid="similarity-toggle"
                       startDecorator={
                         <TuneIcon
+                          data-testid="similarity-toggle-icon"
                           sx={{
                             fontSize: 15,
                             opacity: minSimilarity !== 0.5 ? 1 : 0.5,
-                            color: minSimilarity !== 0.5 ? green[800] : undefined,
+                            color: minSimilarity !== 0.5 ? greenText : undefined,
                           }}
                         />
                       }
@@ -1156,7 +1162,7 @@ export default function AdvancedSearchDrawer({ metadata, isLoading = false }: Ad
                         gap: '4px',
                         fontSize: '13px',
                         borderRadius: '60px',
-                        color: minSimilarity !== 0.5 ? green[800] : 'text.primary',
+                        color: minSimilarity !== 0.5 ? greenText : 'text.primary',
                         borderColor:
                           minSimilarity !== 0.5
                             ? green[800]
@@ -1209,7 +1215,11 @@ export default function AdvancedSearchDrawer({ metadata, isLoading = false }: Ad
                           >
                             Min Similarity
                           </Typography>
-                          <Typography level="body-xs" sx={{ color: green[800], fontWeight: 'lg' }}>
+                          <Typography
+                            level="body-xs"
+                            data-testid="similarity-value-label"
+                            sx={{ color: greenText, fontWeight: 'lg' }}
+                          >
                             {getSimilarityLabel(minSimilarity)} — {(minSimilarity * 100).toFixed(0)}%
                           </Typography>
                         </Box>
@@ -1752,7 +1762,10 @@ export default function AdvancedSearchDrawer({ metadata, isLoading = false }: Ad
                         Message Counts
                       </Typography>
                     </Box>
-                    <Typography sx={{ fontSize: '13px', fontWeight: 600, color: green[800] }}>
+                    <Typography
+                      data-testid="spider-result-message-count"
+                      sx={{ fontSize: '13px', fontWeight: 600, color: greenText }}
+                    >
                       {spiderProgress.dryRun ? '→ ' : '✓ '}
                       {spiderProgress.stats.messageCountsUpdated} updated
                     </Typography>
@@ -1791,7 +1804,10 @@ export default function AdvancedSearchDrawer({ metadata, isLoading = false }: Ad
                         Curation
                       </Typography>
                     </Box>
-                    <Typography sx={{ fontSize: '13px', fontWeight: 600, color: green[800] }}>
+                    <Typography
+                      data-testid="spider-result-curation"
+                      sx={{ fontSize: '13px', fontWeight: 600, color: greenText }}
+                    >
                       {spiderProgress.dryRun ? '→ ' : '✓ '}
                       {spiderProgress.stats.notebooksCurated} curated
                     </Typography>
@@ -1830,7 +1846,10 @@ export default function AdvancedSearchDrawer({ metadata, isLoading = false }: Ad
                         Summarization
                       </Typography>
                     </Box>
-                    <Typography sx={{ fontSize: '13px', fontWeight: 600, color: green[800] }}>
+                    <Typography
+                      data-testid="spider-result-summarize"
+                      sx={{ fontSize: '13px', fontWeight: 600, color: greenText }}
+                    >
                       {spiderProgress.dryRun ? '→ ' : '✓ '}
                       {spiderProgress.stats.notebooksSummarized} summarized
                     </Typography>
@@ -1869,7 +1888,10 @@ export default function AdvancedSearchDrawer({ metadata, isLoading = false }: Ad
                         Auto-Tagging
                       </Typography>
                     </Box>
-                    <Typography sx={{ fontSize: '13px', fontWeight: 600, color: green[800] }}>
+                    <Typography
+                      data-testid="spider-result-tags"
+                      sx={{ fontSize: '13px', fontWeight: 600, color: greenText }}
+                    >
                       {spiderProgress.dryRun ? '→ ' : '✓ '}
                       {spiderProgress.stats.notebooksTagged} tagged
                     </Typography>
@@ -1911,7 +1933,10 @@ export default function AdvancedSearchDrawer({ metadata, isLoading = false }: Ad
                           Semantic Embeddings
                         </Typography>
                       </Box>
-                      <Typography sx={{ fontSize: '13px', fontWeight: 600, color: green[800] }}>
+                      <Typography
+                        data-testid="spider-result-embeddings"
+                        sx={{ fontSize: '13px', fontWeight: 600, color: greenText }}
+                      >
                         {spiderProgress.dryRun ? '→ ' : '✓ '}
                         {spiderProgress.stats.messagesEmbedded} embedded
                       </Typography>
