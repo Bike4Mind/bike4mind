@@ -18,9 +18,7 @@ vi.mock('sst', () => ({
   },
 }));
 
-const { researchTaskJobsBilledTo, researchTaskJobsStartedFrom } = await import('./researchTasks');
-const researchTaskJobs = researchTaskJobsBilledTo(undefined);
-
+const { researchTaskJobs, researchTaskJobsBilledTo, researchTaskJobsStartedFrom } = await import('./researchTasks');
 const QUEUE = 'http://sqs:9324/000000000000/researchEngineQueue';
 
 describe('researchTaskJobs enqueue', () => {
@@ -51,10 +49,16 @@ describe('researchTaskJobs enqueue', () => {
     await researchTaskJobsStartedFrom({ client: 'web' }, payer).process('r1', 'u1');
     await researchTaskJobsBilledTo(payer).processDiscoveredLinks('r1', 'u1');
     await researchTaskJobsBilledTo(payer).downloadRelevantLinks('r1', 'u1');
+    await researchTaskJobsBilledTo(payer).deepResearchIntoQuest({
+      questId: 'q1',
+      sessionId: 's1',
+      userId: 'u1',
+      topic: 'topic',
+    });
     for (const [, message] of sendToQueueMock.mock.calls) {
       expect(message.payload).toMatchObject({ billingOrganizationId: payer });
     }
-    expect(sendToQueueMock).toHaveBeenCalledTimes(3);
+    expect(sendToQueueMock).toHaveBeenCalledTimes(4);
   });
 
   it('processDiscoveredLinks() enqueues to the research queue', async () => {

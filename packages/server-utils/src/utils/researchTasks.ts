@@ -74,7 +74,10 @@ class ResearchTaskJobs implements IResearchTaskJobs {
   }
 
   async deepResearchIntoQuest(job: DeepResearchIntoQuestJob): Promise<void> {
-    await sendToQueue(Resource.researchEngineQueue.url, { action: 'deepResearchIntoQuest', payload: job });
+    await sendToQueue(Resource.researchEngineQueue.url, {
+      action: 'deepResearchIntoQuest',
+      payload: { ...job, ...this.billing },
+    });
   }
 
   async sendToClient(
@@ -92,7 +95,10 @@ class ResearchTaskJobs implements IResearchTaskJobs {
   }
 }
 
-/** Jobs queued by a run already in the worker, billed to the account that run was started with. */
+/** Jobs billed by the home org rule. Imported by packages outside this repo. */
+export const researchTaskJobs = new ResearchTaskJobs();
+
+/** Jobs billed to `billingOrganizationId`: the account the request, or the run queuing them, was started with. */
 export const researchTaskJobsBilledTo = (billingOrganizationId: ResearchTaskPayer): ResearchTaskJobs =>
   new ResearchTaskJobs(undefined, billingOrganizationId);
 

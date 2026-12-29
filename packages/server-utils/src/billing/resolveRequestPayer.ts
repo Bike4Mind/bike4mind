@@ -16,6 +16,7 @@ type SelectingRequest = {
 export type PayerRequest = SelectingRequest & { headers: IncomingHttpHeaders };
 
 const resolvedSelections = new WeakMap<object, Promise<string | null>>();
+const settledPayers = new WeakMap<object, { organizationId: string | undefined }>();
 
 /**
  * The account a session caller selected in the web client (BILLING_ACCOUNT_HEADER): a validated
@@ -23,8 +24,9 @@ const resolvedSelections = new WeakMap<object, Promise<string | null>>();
  * the caller does not belong to throws rather than falling back to another payer. Always `undefined` for an
  * API key, whose payer is fixed on the key.
  *
- * `audit: false` is for lookups that spend nothing. Otherwise the answer is kept per request, so the
- * several checks of one paid call read the same payer and write at most one admin audit entry.
+ * `audit: false` is for lookups that spend nothing: an organization the caller can no longer use reads as
+ * no selection, so a list still loads while the client replaces it. Otherwise the answer is kept per
+ * request, so the several checks of one paid call read the same payer and write at most one admin audit entry.
  */
 export async function resolveSelectedBillingOrgId(
   req: SelectingRequest,
@@ -35,13 +37,24 @@ export async function resolveSelectedBillingOrgId(
   const selected = (Array.isArray(header) ? header.join(',') : header)?.trim();
   if (!selected) return undefined;
   if (selected === PERSONAL_BILLING_ACCOUNT) return null;
-  if (!audit) return resolveBillingOrgId(req, selected);
+  if (!audit) return resolveOrgForLookup(req, selected);
 
   const known = resolvedSelections.get(req);
   if (known) return known;
   const resolving = resolveAuditedOrg(req, selected);
   resolvedSelections.set(req, resolving);
   return resolving;
+}
+
+async function resolveOrgForLookup(req: SelectingRequest, selected: string): Promise<string | null | undefined> {
+  try {
+    return await resolveBillingOrgId(req, selected);
+  } catch (error) {
+    // By name, as resolveBillingOrgId does: the error classes are not identity-equal across packages.
+    const name = error instanceof Error ? error.name : undefined;
+    if (name === 'ForbiddenError' || name === 'NotFoundError') return undefined;
+    throw error;
+  }
 }
 
 async function resolveAuditedOrg(req: SelectingRequest, selected: string): Promise<string | null> {
@@ -65,5 +78,19 @@ export async function resolveRequestPayer(
   organizationId?: string | null
 ): Promise<string | undefined> {
   const chosen = organizationId === undefined ? await resolveSelectedBillingOrgId(req) : organizationId;
-  return resolveRequestBillingOrgId(req, chosen);
+  const payer = resolveRequestBillingOrgId(req, chosen);
+  if (organizationId === undefined) settledPayers.set(req, { organizationId: payer });
+  return payer;
+}
+
+/**
+ * The payer an earlier resolveRequestPayer (or assertRequestCanAfford) settled on this same request object,
+ * else the rule without a selection. Only for synchronous callers outside this repo; use resolveRequestPayer.
+ */
+export function settledRequestPayer(
+  req: Parameters<typeof resolveRequestBillingOrgId>[0],
+  organizationId?: string | null
+): string | undefined {
+  const settled = organizationId === undefined ? settledPayers.get(req) : undefined;
+  return settled ? settled.organizationId : resolveRequestBillingOrgId(req, organizationId);
 }

@@ -42,8 +42,8 @@ import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpace
 
 /**
  * The operations text model with every completion reserved and settled against the account the
- * task was started with, or the owner's org seat when none was recorded. Scraping (Firecrawl) has no per-call price and is not billed,
- * so an out-of-credits owner is refused up front, before the service scrapes anything.
+ * task was started with, or the owner's org seat when none was recorded. Scraping (Firecrawl) has no
+ * per-call price and is not billed, so an out-of-credits owner is refused before anything is scraped.
  */
 async function meteredOperationsLlm(user: IUserDocument, logger: Logger, payer?: ResearchTaskPayer) {
   await assertOwnerCanAfford(user, payer);
@@ -79,6 +79,7 @@ const researchEngineQueuePayload = z.union([
       userId: z.string(),
       topic: z.string().min(1).max(2000),
       client: z.enum(CLIENT_SURFACES).optional(),
+      billingOrganizationId: z.string().nullable().optional(),
     }),
   }),
 ]);
@@ -342,7 +343,11 @@ const downloadRelevantLinks = async (parameters: ResearchTaskJobPayload, logger:
   logger.log('====================================');
 };
 
-const deepResearchIntoQuestJob = async (job: DeepResearchIntoQuestJob, receiveCount: number, logger: Logger) => {
+const deepResearchIntoQuestJob = async (
+  job: DeepResearchIntoQuestJob & { billingOrganizationId?: ResearchTaskPayer },
+  receiveCount: number,
+  logger: Logger
+) => {
   logger.updateMetadata({ handler: 'researchEngineQueue', action: 'deepResearchIntoQuest', questId: job.questId });
   const settleFailed = (reply: string) =>
     questRepository.settleIfUnfinished(job.questId, { status: 'done', type: 'error', reply, replies: [reply] });
@@ -359,7 +364,7 @@ const deepResearchIntoQuestJob = async (job: DeepResearchIntoQuestJob, receiveCo
 
   let llm;
   try {
-    llm = await meteredOperationsLlm(user as IUserDocument, logger);
+    llm = await meteredOperationsLlm(user as IUserDocument, logger, job.billingOrganizationId);
   } catch (err) {
     if (!isTerminalCreditRefusal(err) && !isAiAccessRefusal(err)) throw err;
     await settleFailed(err instanceof Error ? err.message : 'Not enough credits');

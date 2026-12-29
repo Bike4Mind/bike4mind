@@ -366,6 +366,12 @@ describe('deepResearchIntoQuest action', () => {
     expect(adapters.llm.complete).not.toBe(h.complete);
   });
 
+  it.each([['org-2'], [null], [undefined]])('checks the job against the payer %s it was queued with', async payer => {
+    await dispatch(researchEvent({ ...job, billingOrganizationId: payer }), {} as never, logger as never);
+    expect(h.afford).toHaveBeenCalledWith(expect.anything(), payer);
+    expect(h.createCompletionMeter.mock.calls[0][3]).toMatchObject({ organizationId: payer });
+  });
+
   it("hands the research tools the owner's follow set, resolved for the job's user", async () => {
     h.resolveFollowedLakeIds.mockResolvedValue(['lake-1']);
     await dispatch(researchEvent(job), {} as never, logger as never);

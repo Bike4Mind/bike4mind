@@ -10,7 +10,7 @@ vi.mock('../utils/orgBillingAudit', async importOriginal => ({
   recordAdminNonMemberBilling: h.audit,
 }));
 
-import { resolveRequestPayer, resolveSelectedBillingOrgId } from './resolveRequestPayer';
+import { resolveRequestPayer, resolveSelectedBillingOrgId, settledRequestPayer } from './resolveRequestPayer';
 
 const HOME = 'a'.repeat(24);
 const OTHER = 'b'.repeat(24);
@@ -68,6 +68,24 @@ describe('resolveRequestPayer', () => {
     await Promise.all([resolveRequestPayer(req), resolveRequestPayer(req)]);
     await resolveRequestPayer(req);
     expect(h.findAccessibleById).toHaveBeenCalledOnce();
+  });
+
+  it('reads an org the caller can no longer use as no selection in a lookup, but surfaces a failed read', async () => {
+    h.findAccessibleById.mockResolvedValue(null);
+    await expect(resolveSelectedBillingOrgId(request(OTHER), { audit: false })).resolves.toBeUndefined();
+    h.findAccessibleById.mockRejectedValue(new Error('db down'));
+    await expect(resolveSelectedBillingOrgId(request(OTHER), { audit: false })).rejects.toThrow('db down');
+  });
+
+  it.each([
+    ['personal', undefined],
+    [OTHER, OTHER],
+    [undefined, HOME],
+  ])('settledRequestPayer repeats the payer settled for the selection %s', async (account, expected) => {
+    const req = request(account);
+    await resolveRequestPayer(req);
+    expect(settledRequestPayer(req)).toBe(expected);
+    expect(settledRequestPayer(req, null)).toBeUndefined();
   });
 
   it('audits an admin once per request, and not for a lookup that spends nothing', async () => {

@@ -40,6 +40,8 @@ import { observeCreditHold, recordSettlementAfterSweep } from './creditHoldTelem
 import { claimPaidCallRunBudget, releaseRunBudgetClaim } from './runBudgetClaim';
 import type { ApiKeyInfo } from '../cli/auth';
 
+// Imported by packages outside this repo, after assertRequestCanAfford has settled the payer.
+export { settledRequestPayer as resolveRequestBillingOrgId } from './resolveRequestPayer';
 export type { CreditLedgerEntry };
 
 /**
