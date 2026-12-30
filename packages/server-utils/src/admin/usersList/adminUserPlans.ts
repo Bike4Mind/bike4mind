@@ -19,7 +19,8 @@ import { OBJECT_ID } from './adminUsersQuery';
  * The users list's Plan: Paid when a Stripe row Revenue counts (active or past due) reaches the user,
  * Comped when only a live admin grant does, else Free. Same rows as the Subscriptions page's Paying and
  * Comped views (subscriptionViewConditions.ts). An org row reaches its plan holders as entitlements
- * resolve them (findPlanHolderOrgIds in OrganizationModel.ts): owner, users[] members, adminUserIds.
+ * resolve them (findPlanHolderOrgIds in OrganizationModel.ts): owner, users[] members,
+ * coOwnerUserIds, adminUserIds.
  */
 
 type PlanRow = { ownerType: string; ownerId: string; source?: string | null; status: string };

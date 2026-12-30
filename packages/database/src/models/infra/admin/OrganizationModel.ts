@@ -785,13 +785,18 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
   }
 
   /**
-   * Membership (owner + users[] ACL) widened with adminUserIds, so an org manager without a member
-   * row still resolves the org plan. Plan resolution only: deliberately a
+   * Membership (owner + users[] ACL) widened with coOwnerUserIds and adminUserIds, so a co-owner or
+   * manager without a member row still resolves the org plan. Plan resolution only: deliberately a
    * separate method so `findMembershipOrgIds` (data access) does not widen. Every arm is indexed.
    */
   async findPlanHolderOrgIds(userId: string): Promise<string[]> {
     const docs = await this.organizationModel
-      .find({ $or: [...(orgMembershipFilter(userId).$or as object[]), { adminUserIds: userId }] }, { _id: 1 })
+      .find(
+        {
+          $or: [...(orgMembershipFilter(userId).$or as object[]), { coOwnerUserIds: userId }, { adminUserIds: userId }],
+        },
+        { _id: 1 }
+      )
       .lean();
     return docs.map(d => String(d._id));
   }

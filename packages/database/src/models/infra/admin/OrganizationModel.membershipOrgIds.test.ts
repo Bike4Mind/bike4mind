@@ -49,6 +49,13 @@ describe('OrganizationRepository.findMembershipOrgIds', () => {
 describe('OrganizationRepository.findPlanHolderOrgIds', () => {
   setupMongoTest();
 
+  it('adds co-owned orgs without a member row, while findMembershipOrgIds stays narrow', async () => {
+    const coOwned = await makeOrg('co-owned', { coOwnerUserIds: ['u1'] });
+    await makeOrg('unrelated', { coOwnerUserIds: ['u3'] });
+    expect(await organizationRepository.findPlanHolderOrgIds('u1')).toEqual([String(coOwned._id)]);
+    expect(await organizationRepository.findMembershipOrgIds('u1')).toEqual([]);
+  });
+
   it('adds admin orgs without a member row, while findMembershipOrgIds stays narrow', async () => {
     const owned = await makeOrg('owned', { userId: 'u1' });
     const member = await makeOrg('member', { users: [{ userId: 'u1', permissions: ['read'] }] });
