@@ -962,22 +962,30 @@ describe('ModelSelection locked (paid-only) models', () => {
     locked.noAccessibleModels = false;
   });
 
-  it('renders a locked row that cannot select the model', () => {
+  it('opens the billing plans from a locked row without selecting the model', () => {
     const setModel = vi.fn();
     const onSelectionComplete = vi.fn();
     renderSelection({ setModel, onSelectionComplete });
 
     const row = screen.getByTestId(`locked-model-row-${paidModel.id}`);
-    expect(within(row).getByText('(requires a paid plan)')).toBeInTheDocument();
     expect(within(row).getByText('Paid Text Model')).toBeInTheDocument();
-    expect(within(row).queryByRole('button')).toBeNull();
     // Not offered as a selectable card anywhere in the picker either.
     expect(screen.queryByTestId(`model-card-${paidModel.id}`)).toBeNull();
 
-    fireEvent.click(row);
+    fireEvent.click(within(row).getByRole('button'));
 
+    expect(locked.openView).toHaveBeenCalledWith('plans');
+    expect(onSelectionComplete).toHaveBeenCalledOnce();
     expect(setModel).not.toHaveBeenCalled();
-    expect(onSelectionComplete).not.toHaveBeenCalled();
+  });
+
+  it('estimates the answers a month Professional buys on a priced locked model', () => {
+    locked.models = [{ ...paidModel, pricing: { 200000: { input: 0.000005, output: 0.000025 } } }];
+    renderSelection({});
+
+    expect(screen.getByTestId(`locked-model-row-${paidModel.id}-estimate`).textContent).toMatch(
+      /^About [\d,]+ answers a month$/
+    );
   });
 
   it('opens the billing plans and closes the picker from the upgrade CTA', () => {
@@ -998,6 +1006,9 @@ describe('ModelSelection locked (paid-only) models', () => {
 
     expect(screen.getByTestId('locked-models-section')).toBeInTheDocument();
     expect(screen.queryByTestId('locked-models-upgrade-btn')).toBeNull();
+    const row = screen.getByTestId(`locked-model-row-${paidModel.id}`);
+    expect(within(row).getByText('(requires a paid plan)')).toBeInTheDocument();
+    expect(within(row).queryByRole('button')).toBeNull();
   });
 
   it('renders no locked group when the caller has no locked models', () => {

@@ -38,7 +38,8 @@ import { adminTabToSlug } from '@client/app/components/admin/adminTabSlugs';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useBillingView } from '@client/app/components/subscription/BillingDeepLinkModals';
-import LockedModelsSection from './LockedModelsSection';
+import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
+import LockedModelsSection, { type LockedModelsPlan } from './LockedModelsSection';
 import { useAccessibleModels } from '@client/app/hooks/useAccessibleModels';
 import FilterAltIcon from '@mui/icons-material/FilterAlt';
 import {
@@ -76,6 +77,10 @@ import { menuSurfaceSx, selectListboxSx } from '@client/app/components/layouts/N
 // Add any model IDs you want to hide here
 const emptyRecord: Record<string, number> = {};
 const emptyIds: string[] = [];
+
+const PRO_PLAN = SUBSCRIPTION_PLANS.find(plan => plan.name === 'Professional');
+// Without the plan the rows still open the plans page; they only lose their estimates.
+const LOCKED_MODELS_PLAN: LockedModelsPlan = { name: 'Professional', monthlyCredits: PRO_PLAN?.credits ?? 0 };
 
 const EXCLUDED_MODEL_IDS: ModelName[] = [
   // Now handled in admin settings
@@ -1606,7 +1611,11 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
         </Box>
       )}
 
-      <LockedModelsSection models={lockedPickerModels} onUpgrade={isBillingEnabled ? handleUpgrade : undefined} />
+      <LockedModelsSection
+        models={lockedPickerModels}
+        onUpgrade={isBillingEnabled ? handleUpgrade : undefined}
+        plan={LOCKED_MODELS_PLAN}
+      />
     </Box>
   );
 };

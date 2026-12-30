@@ -25,6 +25,8 @@ export interface UpsellParams {
   trigger?: string;
   /** The plan the prompt offers, if any. */
   plan?: string;
+  /** The model id the prompt was about, when it was about one. */
+  model?: string;
 }
 
 // Set from the signed-in user (UserContext). Synthetic test personas never reach funnel metrics.
@@ -66,6 +68,7 @@ export function trackUpsell(action: UpsellAction, params: UpsellParams): boolean
     surface: params.surface,
     ...(params.trigger && { trigger: params.trigger }),
     ...(params.plan && { plan: params.plan }),
+    ...(params.model && { model: params.model }),
   });
 }
 
