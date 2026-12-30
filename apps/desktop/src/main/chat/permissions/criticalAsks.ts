@@ -37,6 +37,7 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'settings-write-unfollowable': 'critical',
   'redirect-arguments': 'critical',
   'protected-unresolved': 'critical',
+  'scan-unfinished': 'critical',
   'wsl-distro-outside-project': 'critical',
   'wsl-unnamed-distro': 'critical',
   'wsl-system-distro': 'critical',

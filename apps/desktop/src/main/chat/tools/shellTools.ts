@@ -971,7 +971,12 @@ export async function shellApproval(
       };
     }
   }
-  const scanned = await scanShell(command, startDirectory, context.roots).catch(() => null);
+  // A scan that runs out of time or throws says nothing about what the command does, unlike one that does not parse.
+  let unfinished = false;
+  const scanned = await scanShell(command, startDirectory, context.roots).catch(() => {
+    unfinished = true;
+    return null;
+  });
   // A read-only command whose only outside paths are places linked from the shared folders is inside them.
   const scan = await withLinkedRoots(scanned, command, startDirectory, context);
   if (scan) {
@@ -1025,6 +1030,7 @@ export async function shellApproval(
     const unreadSessionCode = unreadScript !== null && !containsSessionCode(plan);
     const lead: { sentence: string; code: ApprovalReasonCode }[] = [
       ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
+      ...(unfinished ? [{ sentence: UNFINISHED_SCAN_SENTENCE, code: 'scan-unfinished' as const }] : []),
       ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
       ...floorSentences.map(([code, sentence]) => ({ sentence, code })),
       ...(deletesByText ? [{ sentence: DELETE_SENTENCE, code: 'recursive-delete' as const }] : []),
@@ -1043,7 +1049,7 @@ export async function shellApproval(
             reasonCodes: [...lead.map(entry => entry.code), ...(unread.reasonCodes ?? [])],
             effects: [
               ...(escapeSentence ? ['escape' as const] : []),
-              ...(settingsSentence ? ['protected' as const] : []),
+              ...(unfinished || settingsSentence ? ['protected' as const] : []),
               ...(unreadWrite ? ['unread-write' as const] : []),
               ...(unreadSessionCode ? ['session-code-outside' as const] : []),
               ...(unread.effects ?? []),
@@ -1701,6 +1707,8 @@ function shellEffects(
     .filter((effect): effect is Effect => effect !== null);
   return { commands: guardBesideEffects(own, vouched), call };
 }
+
+const UNFINISHED_SCAN_SENTENCE = 'Desktop could not finish checking this command, so it asks each time.';
 
 /** The card's reason for `unread-write`. */
 const UNREAD_WRITE_SENTENCE = 'Desktop cannot read everything this command runs, and it is not running in the sandbox.';
