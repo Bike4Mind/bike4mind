@@ -223,6 +223,29 @@ describe('createDeepAgentToolMaterializer', () => {
     expect(opts.orgToolPolicy).toMatchObject({ allowedTools: ['dice_roll'] });
   });
 
+  it.each([
+    ['org-2', 'org-2'],
+    [null, null],
+    [undefined, 'org-1'],
+  ])('uses the stored payer %s for the tool policy and media charges', async (stored, payer) => {
+    vi.mocked(organizationRepository.findById).mockClear();
+    vi.mocked(userRepository.findById).mockResolvedValue({ id: 'owner-1', organizationId: 'org-1' } as never);
+    billing.reserve.mockClear();
+    try {
+      await materialize()(['edit_image'], 'owner-1', [], undefined, stored);
+      if (payer) expect(organizationRepository.findById).toHaveBeenCalledWith(payer);
+      else expect(organizationRepository.findById).not.toHaveBeenCalled();
+      const callbacks = buildSharedToolsSpy.mock.calls.at(-1)?.[1] as {
+        onToolFinish: (name: string, data: unknown) => Promise<void>;
+      };
+      billing.estimate.mockReturnValue(0.04);
+      await callbacks.onToolFinish('edit_image', { model: 'image-model' });
+      expect(billing.reserve.mock.calls[0][3]).toEqual({ organizationId: payer });
+    } finally {
+      vi.mocked(userRepository.findById).mockResolvedValue({ _id: 'owner-1', id: 'owner-1' } as never);
+    }
+  });
+
   it('resolves availability for the OWNER, fail-closed', async () => {
     // The api-key table this path builds belongs to the 'system' identity and backs only the model;
     // the tools resolve their own keys as the owner, so asking about 'system' would gate on keys the

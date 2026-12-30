@@ -75,6 +75,15 @@ describe('enrollMissionForAgent', () => {
     expect(await create()).toBeUndefined();
   });
 
+  it.each(['org-1', null, undefined])('passes the chosen payer %s through to the charter', async payer => {
+    findById.mockResolvedValue(CEREBO);
+    const { charter } = await enrollMissionForAgent(
+      { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', goal: 'g', billingOrganizationId: payer },
+      new FakeStore()
+    );
+    expect(charter.billingOrganizationId).toBe(payer);
+  });
+
   it("rejects creating a mission on someone else's agent (non-admin)", async () => {
     findById.mockResolvedValue(CEREBO);
     await expect(

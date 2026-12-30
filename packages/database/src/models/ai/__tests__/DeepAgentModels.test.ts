@@ -67,6 +67,25 @@ describe('deep agent persistence', () => {
       }
     );
 
+    it.each(['org-1', null, undefined])(
+      'keeps the stored payer (%s) through a wake, including one saved by an older worker',
+      async billingOrganizationId => {
+        const agentId = 'mission-payer';
+        await deepAgentCharterRepository.saveVersioned(
+          deserializeCharter({
+            ...serializeCharter({ ...charterInput(agentId), updatedAt: new Date() } as never),
+            billingOrganizationId,
+          })
+        );
+        const loaded = serializeCharter((await deepAgentCharterRepository.findByAgentId(agentId))!);
+        expect(loaded.billingOrganizationId).toBe(billingOrganizationId);
+        expect('billingOrganizationId' in loaded).toBe(billingOrganizationId !== undefined);
+        const olderWrite = deserializeCharter({ ...loaded, billingOrganizationId: undefined, version: 1 });
+        const saved = await deepAgentCharterRepository.saveVersioned(olderWrite);
+        expect(saved.billingOrganizationId).toBe(billingOrganizationId);
+      }
+    );
+
     it('creates and finds a charter by agentId', async () => {
       await deepAgentCharterRepository.create(charterInput('agent-charter-1'));
       const found = await deepAgentCharterRepository.findByAgentId('agent-charter-1');

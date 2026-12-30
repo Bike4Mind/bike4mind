@@ -148,6 +148,11 @@ export const CharterSchema = z.object({
   identity: CharterIdentitySchema,
   /** When a key enrolled the mission, its wakes use this context for model admission. */
   apiKeyModelAdmission: ApiKeyModelAdmissionSchema.optional(),
+  /**
+   * The payer chosen when the mission was created: an organization id, or null for the owner's personal credits.
+   * Absent on a mission created without a choice, which bills the owner's home organization.
+   */
+  billingOrganizationId: z.string().min(1).nullable().optional(),
   goal: CharterGoalSchema,
   /** Current drive vector (decayed at wake time before policy step). */
   drives: DriveVectorSchema,
@@ -181,6 +186,7 @@ export const CharterSchema = z.object({
 export type Charter = {
   identity: CharterIdentity;
   apiKeyModelAdmission?: ApiKeyModelAdmission;
+  billingOrganizationId?: string | null;
   goal: CharterGoal;
   drives: DriveVector;
   subgoals: Subgoal[];

@@ -5,6 +5,7 @@ import { agentRepository, userRepository } from '@bike4mind/database';
 import { isSpendFrozenError, type IUserDocument } from '@bike4mind/common';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { isModelRequiresSubscriptionError } from '@bike4mind/services/llm/modelAdmission';
+import { resolveSelectedBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { assertOwnerCanFundWake, isInsufficientCredits } from '@bike4mind/server-utils/deepAgent/wakeMetering';
 import { ForbiddenError, NotFoundError } from '@bike4mind/utils';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
@@ -120,9 +121,12 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
     }
 
     // Refuse before enrolling: a first wake refused for credits would leave an orphan charter behind.
-    const owner = agent!.userId && agent!.userId !== userId ? await userRepository.findById(agent!.userId) : req.user!;
+    const forAnotherOwner = Boolean(agent!.userId) && agent!.userId !== userId;
+    const owner = forAnotherOwner ? await userRepository.findById(agent!.userId!) : req.user!;
+    // The mission bills its owner, so an admin creating one for someone else does not choose the account.
+    const billingOrganizationId = forAnotherOwner ? undefined : await resolveSelectedBillingOrgId(req);
     const logger = new Logger({ metadata: { component: 'agent-missions', b4mAgentId } });
-    if (owner) await assertOwnerCanFundWake(owner as IUserDocument, logger);
+    if (owner) await assertOwnerCanFundWake(owner as IUserDocument, logger, billingOrganizationId);
 
     const t0 = Date.now();
 
@@ -136,6 +140,7 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
           apiKeyModelAdmission: req.apiKeyInfo
             ? { adminRoleWithheld: adminRoleWithheldFor(req.apiKeyInfo) }
             : undefined,
+          billingOrganizationId,
           goal: input.goal,
           role: input.role,
           successCriteria: input.successCriteria,

@@ -58,6 +58,7 @@ export function serializeCharter(doc: IDeepAgentCharter): SerializedCharter {
   return {
     identity: serializeIdentity(doc.identity),
     ...(doc.apiKeyModelAdmission && { apiKeyModelAdmission: doc.apiKeyModelAdmission }),
+    ...(doc.billingOrganizationId !== undefined && { billingOrganizationId: doc.billingOrganizationId }),
     goal: serializeGoal(doc.goal),
     drives: doc.drives,
     subgoals: doc.subgoals,
@@ -78,6 +79,7 @@ export function deserializeCharter(charter: SerializedCharter): Omit<IDeepAgentC
   return {
     identity: { ...charter.identity, instantiatedAt: new Date(charter.identity.instantiatedAt) },
     ...(charter.apiKeyModelAdmission && { apiKeyModelAdmission: charter.apiKeyModelAdmission }),
+    ...(charter.billingOrganizationId !== undefined && { billingOrganizationId: charter.billingOrganizationId }),
     goal: {
       description: charter.goal.description,
       successCriteria: charter.goal.successCriteria,

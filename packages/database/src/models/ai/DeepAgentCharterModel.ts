@@ -58,6 +58,7 @@ export interface ISemanticMemoryEntry {
 export interface IDeepAgentCharter extends IMongoDocument {
   identity: ICharterIdentity;
   apiKeyModelAdmission?: ApiKeyModelAdmission;
+  billingOrganizationId?: string | null;
   goal: ICharterGoal;
   drives: IDriveVector;
   subgoals: ISubgoal[];
@@ -131,6 +132,8 @@ const DeepAgentCharterSchema = new Schema<IDeepAgentCharter>(
       type: new Schema<ApiKeyModelAdmission>({ adminRoleWithheld: { type: Boolean, required: true } }, { _id: false }),
       immutable: true,
     },
+    // Outside identity for the same reason. No default: null (personal credits) and absent mean different payers.
+    billingOrganizationId: { type: String, immutable: true },
     goal: { type: GoalSchema, required: true },
     drives: { type: driveVectorSchemaDef, required: true, _id: false },
     subgoals: { type: [SubgoalSchema], default: [] },

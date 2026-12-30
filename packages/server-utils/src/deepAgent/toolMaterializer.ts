@@ -70,7 +70,7 @@ const MEDIA_TOOLS: ReadonlySet<string> = new Set(['image_generation', 'edit_imag
 
 interface MediaBillingContext {
   ownerUserId: string;
-  billingOrgId: string | null | undefined;
+  billingOrgId: string | null;
   models: ModelInfo[];
   logger: Logger;
 }
@@ -100,12 +100,9 @@ async function assertMediaOwnerStanding(ownerUserId: string): Promise<void> {
 async function gateMediaToolStart(toolName: string, data: unknown, ctx: MediaBillingContext): Promise<void> {
   const owner = (await userRepository.findById(ctx.ownerUserId)) as IUserDocument | null;
   if (!owner) throw new ForbiddenError(`deep agent tools: owner user ${ctx.ownerUserId} not found`);
-  await spendFreezeService.assertSpendNotFrozen(
-    spendFreezeSubjectForRequest({ user: owner }, ctx.billingOrgId ?? null),
-    {
-      db: { spendFreezes: spendFreezeRepository },
-    }
-  );
+  await spendFreezeService.assertSpendNotFrozen(spendFreezeSubjectForRequest({ user: owner }, ctx.billingOrgId), {
+    db: { spendFreezes: spendFreezeRepository },
+  });
   if (!(await isCreditsEnforced())) return;
   const usd = estimateMediaUsd(toolName, data, ctx);
   if (usd <= 0) return;
@@ -142,7 +139,7 @@ function gateMediaTools(tools: ICompletionOptionTools[], ownerUserId: string): I
 }
 
 /**
- * Charges a delivered image or clip to the owner (their org seat when present). Media tools call onToolFinish
+ * Charges a delivered image or clip to the mission's payer. Media tools call onToolFinish
  * only on delivery, so a failed call is never billed; a refusal here is logged, never thrown, since the
  * media already exists.
  */
@@ -219,7 +216,8 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
     enabledToolNames: string[],
     ownerUserId: string,
     trustedText: string[] = [],
-    apiKeyModelAdmission?: ApiKeyModelAdmission
+    apiKeyModelAdmission?: ApiKeyModelAdmission,
+    billingOrganizationId?: string | null
   ) => {
     if (enabledToolNames.length === 0) return [];
 
@@ -234,8 +232,9 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
     // time, which is `toolDeps.userId` = ownerUserId below - so resolving as 'system' here would
     // gate on keys the tools never use. Fail-closed: a deep agent runs headless, with nobody to
     // add a missing key mid-wake. Never rejects, so it is safe in this Promise.all.
-    // Wakes bill the owner's org seat (missionWakeMeter), so that org's tool policy governs the toolbelt.
-    const billingOrgId = resolveRequestBillingOrgId({ user: owner });
+    // The same payer as missionWakeMeter, so that org's tool policy governs the toolbelt. Null, not undefined, for
+    // personal credits: the media charges below read undefined as the owner's home org.
+    const billingOrgId = resolveRequestBillingOrgId({ user: owner }, billingOrganizationId) ?? null;
     const [models, toolAvailability, billingOrg] = await Promise.all([
       getAvailableModels(apiKeyTable as ApiKeyTable),
       resolveToolAvailability(

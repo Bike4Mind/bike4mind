@@ -40,6 +40,9 @@ vi.mock('@bike4mind/server-utils/deepAgent/wakeMetering', () => ({
   isInsufficientCredits: () => false,
 }));
 
+const resolveSelectedBillingOrgId = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/billing/resolveRequestPayer', () => ({ resolveSelectedBillingOrgId }));
+
 const enrollMissionForAgent = vi.hoisted(() => vi.fn());
 const listMissionsForAgent = vi.hoisted(() => vi.fn());
 const discardEnrolledMission = vi.hoisted(() => vi.fn());
@@ -218,6 +221,35 @@ describe('POST /api/agents/[id]/missions', () => {
     );
   });
 
+  it.each(['org-1', null, undefined])(
+    "checks and stores the caller's selected account %s for their own agent",
+    async selected => {
+      resolveSelectedBillingOrgId.mockResolvedValue(selected);
+      enrollMissionForAgent.mockRejectedValue(new Error('no agent x'));
+      const { req, run } = invoke('POST', developer);
+      await run();
+      expect(resolveSelectedBillingOrgId).toHaveBeenCalledExactlyOnceWith(req);
+      expect(assertOwnerCanAfford).toHaveBeenCalledWith(developer, expect.anything(), selected);
+      expect(enrollMissionForAgent.mock.calls[0][0].billingOrganizationId).toBe(selected);
+    }
+  );
+
+  it("does not apply an admin's selected account to a mission for someone else's agent", async () => {
+    agentFindById.mockResolvedValue(SHARED_AGENT);
+    userFindById.mockResolvedValue({ id: 'owner' });
+    resolveSelectedBillingOrgId.mockResolvedValue('admin-org');
+    enrollMissionForAgent.mockRejectedValue(new Error('no agent x'));
+    await invoke('POST', { id: 'admin', isAdmin: true }).run();
+    expect(resolveSelectedBillingOrgId).not.toHaveBeenCalled();
+    expect(enrollMissionForAgent.mock.calls[0][0].billingOrganizationId).toBeUndefined();
+  });
+
+  it('refuses a selected organization the caller cannot use before enrolling', async () => {
+    resolveSelectedBillingOrgId.mockRejectedValueOnce(new ForbiddenError('not a member'));
+    await expect(invoke('POST', developer).run()).rejects.toBeInstanceOf(ForbiddenError);
+    expect(enrollMissionForAgent).not.toHaveBeenCalled();
+  });
+
   it('asserts the agents:write scope with the request', async () => {
     enrollMissionForAgent.mockRejectedValue(new Error('no agent x'));
     const { req, run } = invoke('POST', developer);
@@ -302,7 +334,7 @@ describe('POST /api/agents/[id]/missions', () => {
     assertOwnerCanAfford.mockRejectedValueOnce(Object.assign(new Error('Insufficient credits'), { statusCode: 422 }));
     const { run } = invoke('POST', { id: 'admin', isAdmin: true });
     await expect(run()).rejects.toMatchObject({ statusCode: 422 });
-    expect(assertOwnerCanAfford).toHaveBeenCalledWith({ id: 'owner' }, expect.anything());
+    expect(assertOwnerCanAfford).toHaveBeenCalledWith({ id: 'owner' }, expect.anything(), undefined);
     expect(enrollMissionForAgent).not.toHaveBeenCalled();
     expect(runMissionFirstWake).not.toHaveBeenCalled();
   });

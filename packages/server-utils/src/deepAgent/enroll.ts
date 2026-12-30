@@ -28,6 +28,8 @@ export interface EnrollDeepAgentInput {
   linkedAgentId?: string;
   /** Model admission for a key-driven enrollment. Derive from server-side authentication. */
   apiKeyModelAdmission?: Charter['apiKeyModelAdmission'];
+  /** The account that pays for the mission; see Charter.billingOrganizationId. Validate membership first. */
+  billingOrganizationId?: Charter['billingOrganizationId'];
   name: string;
   /** Archetype; selects the toolbelt profile (e.g. 'paper-repro'). */
   role: string;
@@ -70,6 +72,7 @@ export async function enrollDeepAgent(
   // Validate at the boundary - a malformed enrollment fails here, not mid-wake.
   const charter: Charter = CharterSchema.parse({
     ...(input.apiKeyModelAdmission && { apiKeyModelAdmission: input.apiKeyModelAdmission }),
+    ...(input.billingOrganizationId !== undefined && { billingOrganizationId: input.billingOrganizationId }),
     identity: {
       agentId,
       ownerUserId: input.ownerUserId,

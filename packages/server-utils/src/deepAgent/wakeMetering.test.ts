@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Charter, DeepAgentStore } from '@bike4mind/agents';
-import { ForbiddenError, spendFrozenError, type FreeTierFeatureAccess, type ModelInfo } from '@bike4mind/common';
+import {
+  ForbiddenError,
+  NotFoundError,
+  spendFrozenError,
+  type FreeTierFeatureAccess,
+  type ModelInfo,
+} from '@bike4mind/common';
 import { AI_ACCESS_PENDING_REVIEW_MESSAGE } from '@bike4mind/services/userService/accountState';
 import { Logger } from '@bike4mind/observability';
+import { DEFAULT_WAKE_MODEL_ID } from './resolveBackend';
 
 const state = vi.hoisted(() => ({
   disabled: false,
@@ -11,10 +18,16 @@ const state = vi.hoisted(() => ({
   failure: undefined as Error | undefined,
   featureRules: undefined as FreeTierFeatureAccess | undefined,
   apiBlockedModels: undefined as string[] | undefined,
+  meterOptions: vi.fn(),
+  resolveActiveOrg: vi.fn(),
+  orgFindById: vi.fn(),
 }));
+vi.mock('../utils/resolveActiveOrg', () => ({ resolveActiveOrg: state.resolveActiveOrg }));
 vi.mock('@bike4mind/database', () => ({
-  organizationRepository: {},
-  userRepository: { findById: async () => ({ id: 'owner', tags: [], isAdmin: state.ownerIsAdmin }) },
+  organizationRepository: { findById: state.orgFindById },
+  userRepository: {
+    findById: async () => ({ id: 'owner', tags: [], isAdmin: state.ownerIsAdmin, organizationId: 'home' }),
+  },
 }));
 vi.mock('../billing/meterPlatformCompletion', async () => {
   const { createModelAdmission } = await import('@bike4mind/services/llm/modelAdmission');
@@ -27,9 +40,10 @@ vi.mock('../billing/meterPlatformCompletion', async () => {
         owner: { tags: string[]; isAdmin: boolean },
         _logger: unknown,
         _label: string,
-        opts?: { viaApiKey?: boolean; featureAdminRoleWithheld?: boolean }
+        opts?: { viaApiKey?: boolean; featureAdminRoleWithheld?: boolean; organizationId?: string | null }
       ) =>
       async (model: ModelInfo) => {
+        state.meterOptions(opts);
         if (state.failure) throw state.failure;
         const admission = createModelAdmission({
           user: owner,
@@ -50,7 +64,22 @@ vi.mock('../billing/meterPlatformCompletion', async () => {
   };
 });
 
-import { missionWakeMeter, MissionModelRefusedError } from './wakeMetering';
+import { assertOwnerCanAfford, completionCeilingUsd, isCreditsEnforced } from '../billing/meterPlatformCompletion';
+import {
+  assertOwnerCanFundWake,
+  missionWakeMeter,
+  MissionModelRefusedError,
+  MissionPayerLostError,
+} from './wakeMetering';
+
+vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/llm-adapters')>()),
+  getAvailableModels: async () => [{ id: DEFAULT_WAKE_MODEL_ID }],
+}));
+vi.mock('./resolveBackend', async importOriginal => ({
+  ...(await importOriginal<typeof import('./resolveBackend')>()),
+  buildSystemApiKeyTable: async () => ({}),
+}));
 
 const store = {
   loadCharter: async () => ({ identity: { ownerUserId: 'owner' } }),
@@ -64,6 +93,71 @@ beforeEach(() => {
   state.failure = undefined;
   state.featureRules = undefined;
   state.apiBlockedModels = undefined;
+});
+
+describe('mission payer', () => {
+  const wake = async (billingOrganizationId?: string | null) => {
+    const missionStore = {
+      loadCharter: async () => ({ identity: { ownerUserId: 'owner' }, billingOrganizationId }),
+    } as unknown as DeepAgentStore;
+    return (await missionWakeMeter(missionStore, 'mission', new Logger()))(model, [], 100);
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.resolveActiveOrg.mockResolvedValue('org-1');
+  });
+
+  it.each(['org-1', null, undefined])('bills a wake to the stored payer %s', async payer => {
+    await wake(payer);
+    expect(state.meterOptions).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ organizationId: payer }));
+  });
+
+  it('checks the owner still belongs to the stored organization, and only then', async () => {
+    await wake('org-1');
+    expect(state.resolveActiveOrg).toHaveBeenCalledExactlyOnceWith(
+      { user: expect.objectContaining({ id: 'owner' }) },
+      'org-1'
+    );
+    await wake(null);
+    await wake();
+    expect(state.resolveActiveOrg).toHaveBeenCalledOnce();
+  });
+
+  it.each([new ForbiddenError('not a member'), new NotFoundError('gone')])(
+    'refuses the wake when the organization is lost (%s)',
+    async error => {
+      state.resolveActiveOrg.mockRejectedValue(error);
+      await expect(wake('org-1')).rejects.toBeInstanceOf(MissionPayerLostError);
+      expect(state.meterOptions).not.toHaveBeenCalled();
+    }
+  );
+
+  it('leaves a failed membership lookup retryable', async () => {
+    const error = new Error('database unavailable');
+    state.resolveActiveOrg.mockRejectedValue(error);
+    await expect(wake('org-1')).rejects.toBe(error);
+  });
+
+  it.each([
+    ['org-1', 'org-1'],
+    [undefined, 'home'],
+    [null, null],
+  ])('checks that payer %s can fund the first wake', async (payer, lookedUp) => {
+    vi.mocked(isCreditsEnforced).mockResolvedValue(true);
+    vi.mocked(completionCeilingUsd).mockReturnValue(0.01);
+    state.orgFindById.mockResolvedValue({ id: 'org', currentCredits: 1_000_000 });
+    const owner = { id: 'owner', organizationId: 'home', currentCredits: 0 } as never;
+    const check = assertOwnerCanFundWake(owner, new Logger(), payer);
+    if (lookedUp) {
+      await expect(check).resolves.toBeUndefined();
+      expect(state.orgFindById).toHaveBeenCalledExactlyOnceWith(lookedUp);
+    } else {
+      await expect(check).rejects.toMatchObject({ statusCode: 422 });
+      expect(state.orgFindById).not.toHaveBeenCalled();
+    }
+    expect(assertOwnerCanAfford).toHaveBeenCalledExactlyOnceWith(owner, payer);
+  });
 });
 
 describe('missionWakeMeter API key signal', () => {

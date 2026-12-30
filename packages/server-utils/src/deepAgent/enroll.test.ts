@@ -94,6 +94,17 @@ describe('enrollDeepAgent', () => {
     expect(viaSession.charter).not.toHaveProperty('apiKeyModelAdmission');
   });
 
+  it.each(['org-1', null])(
+    'records the chosen payer %s, telling personal credits apart from no choice',
+    async payer => {
+      const { d } = deps();
+      const chosen = await enrollDeepAgent({ ...baseInput, billingOrganizationId: payer }, d);
+      expect(chosen.charter.billingOrganizationId).toBe(payer);
+      const unchosen = await enrollDeepAgent(baseInput, d);
+      expect(unchosen.charter).not.toHaveProperty('billingOrganizationId');
+    }
+  );
+
   it('rejects a malformed enrollment (empty name) before saving', async () => {
     const { d, saved, enqueued } = deps();
     await expect(enrollDeepAgent({ ...baseInput, name: '' }, d)).rejects.toThrow();

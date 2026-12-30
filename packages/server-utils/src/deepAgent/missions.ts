@@ -36,6 +36,8 @@ export interface CreateMissionInput {
   callerIsAdmin?: boolean;
   /** See EnrollDeepAgentInput.apiKeyModelAdmission. */
   apiKeyModelAdmission?: Charter['apiKeyModelAdmission'];
+  /** See EnrollDeepAgentInput.billingOrganizationId. */
+  billingOrganizationId?: Charter['billingOrganizationId'];
   goal: string;
   /** Toolbelt profile; defaults to 'default'. */
   role?: string;
@@ -74,6 +76,7 @@ export async function enrollMissionForAgent(
       ownerUserId,
       linkedAgentId: agent.id,
       apiKeyModelAdmission: input.apiKeyModelAdmission,
+      billingOrganizationId: input.billingOrganizationId,
       name: agent.name,
       role: input.role ?? 'default',
       goal: { description: input.goal, successCriteria: input.successCriteria },

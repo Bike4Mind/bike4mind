@@ -308,6 +308,7 @@ describe('createReActRunAct sandbox wiring', () => {
       expect.any(Array),
       actContext().charter.identity.ownerUserId,
       [actContext().charter.goal.description],
+      undefined,
       undefined
     );
   });
@@ -324,6 +325,20 @@ describe('createReActRunAct sandbox wiring', () => {
     })(ctx);
 
     expect(buildTools.mock.calls[0][3]).toEqual({ adminRoleWithheld: true });
+  });
+
+  it.each(['org-1', null])('hands the tool materializer the stored payer %s', async payer => {
+    const ctx = actContext();
+    ctx.charter.billingOrganizationId = payer;
+    const buildTools = vi.fn<ToolMaterializer>(async () => []);
+    await createReActRunAct({
+      llm: {} as never,
+      model: 'global.anthropic.claude-sonnet-4-6',
+      logger: logger as unknown as Logger,
+      buildTools,
+    })(ctx);
+
+    expect(buildTools.mock.calls[0][4]).toBe(payer);
   });
 
   it('materializes the names an addition appended to the role', async () => {
@@ -343,6 +358,7 @@ describe('createReActRunAct sandbox wiring', () => {
       [...TOOLBELT_PROFILES[DEFAULT_TOOLBELT_ROLE].enabledToolNames, 'extra_tool'],
       ctx.charter.identity.ownerUserId,
       expect.any(Array),
+      undefined,
       undefined
     );
   });

@@ -20,6 +20,8 @@ import {
   createCompletionMeter,
   isCreditsEnforced,
 } from '../billing/meterPlatformCompletion';
+import { resolveRequestBillingOrgId } from '../billing/resolveRequestBillingOrgId';
+import { resolveActiveOrg } from '../utils/resolveActiveOrg';
 import { buildSystemApiKeyTable, DEFAULT_WAKE_MODEL_ID } from './resolveBackend';
 
 // No resume path exists: pauseMission clears the interval and nothing restores it after a top-up.
@@ -27,6 +29,8 @@ export const MISSION_NEEDS_CREDITS_BLOCKER =
   'stopped: the mission owner ran out of credits. Topping up does not restart it; start a new mission to continue';
 export const MISSION_MODEL_REFUSED_BLOCKER =
   'stopped: the mission model is not available to its owner. Start a new mission once it is available';
+export const MISSION_PAYER_LOST_BLOCKER =
+  'stopped: the mission owner can no longer use the organization that pays for it. Start a new mission with another account';
 
 // Every account-standing refusal and a spend freeze can be lifted (dispute resolved, suspension or moderation
 // lifted, deletion cancelled, review approved, spending resumed), so the mission waits and rechecks instead of pausing.
@@ -42,10 +46,26 @@ export const ACCOUNT_HOLD_RECHECK_MS = 60 * 60 * 1000;
 /** A model-admission refusal during a wake, as opposed to any other ForbiddenError. */
 export class MissionModelRefusedError extends ForbiddenError {}
 
+/** The owner can no longer bill the organization stored on the mission. */
+export class MissionPayerLostError extends ForbiddenError {}
+
 /** Largest max_tokens any single wake LLM call requests (see llmSteps). */
 const WAKE_MAX_OUTPUT_TOKENS = 8000;
 
-/** Bills each wake LLM call to the mission owner (their org seat when present). */
+/** Refuses a stored organization the owner has since left, so a mission never moves to another payer. */
+async function assertMissionPayer(owner: IUserDocument, billingOrganizationId: string | null | undefined) {
+  if (!billingOrganizationId) return;
+  try {
+    await resolveActiveOrg({ user: owner }, billingOrganizationId);
+  } catch (err) {
+    // By name: the error classes are not identity-equal across packages. Anything else is a failed lookup, to retry.
+    const name = err instanceof Error ? err.name : undefined;
+    if (name === 'ForbiddenError' || name === 'NotFoundError') throw new MissionPayerLostError((err as Error).message);
+    throw err;
+  }
+}
+
+/** Bills each wake LLM call to the mission's stored payer, else to the owner (their org seat when present). */
 export async function missionWakeMeter(
   store: DeepAgentStore,
   agentId: string,
@@ -55,7 +75,9 @@ export async function missionWakeMeter(
   if (!charter) throw new Error(`deep agent wake: no charter for ${agentId}`);
   const owner = (await userRepository.findById(charter.identity.ownerUserId)) as IUserDocument | null;
   if (!owner) throw new Error(`deep agent wake: owner ${charter.identity.ownerUserId} not found`);
+  await assertMissionPayer(owner, charter.billingOrganizationId);
   const meter = createCompletionMeter(owner, logger, 'mission wake', {
+    organizationId: charter.billingOrganizationId,
     viaApiKey: Boolean(charter.apiKeyModelAdmission),
     featureAdminRoleWithheld: charter.apiKeyModelAdmission?.adminRoleWithheld,
   });
@@ -80,15 +102,21 @@ export async function missionWakeMeter(
 /**
  * Pre-enrollment gate: the first wake reserves a full call ceiling, so refuse an owner who cannot
  * fund one (a bare balance > 0 check would enroll a charter whose first wake is then refused).
+ * `payer` is the mission's Charter.billingOrganizationId.
  */
-export async function assertOwnerCanFundWake(owner: IUserDocument, logger: Logger): Promise<void> {
-  await assertOwnerCanAfford(owner);
+export async function assertOwnerCanFundWake(
+  owner: IUserDocument,
+  logger: Logger,
+  payer?: string | null
+): Promise<void> {
+  await assertOwnerCanAfford(owner, payer);
   if (!(await isCreditsEnforced())) return;
   const models = await getAvailableModels(await buildSystemApiKeyTable(logger));
   const modelInfo = models.find(m => m.id === DEFAULT_WAKE_MODEL_ID);
   if (!modelInfo) return;
   const requiredCredits = usdToCredits(completionCeilingUsd(modelInfo, [], WAKE_MAX_OUTPUT_TOKENS));
-  const org = owner.organizationId ? await organizationRepository.findById(String(owner.organizationId)) : null;
+  const payerOrgId = resolveRequestBillingOrgId({ user: owner }, payer);
+  const org = payerOrgId ? await organizationRepository.findById(payerOrgId) : null;
   assertOwnerHasCredits(org ?? owner, { requiredCredits });
 }
 
