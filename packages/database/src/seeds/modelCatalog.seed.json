@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-29T23:01:07.792Z",
-  "notice": "Fallback defaults last maintained on 2026-12-29. Models and pricing live-update at runtime; this seed only bootstraps empty databases and covers feed outages.",
+  "generatedAt": "2026-12-30T12:10:56.260Z",
+  "notice": "Fallback defaults last maintained on 2026-12-30. Models and pricing live-update at runtime; this seed only bootstraps empty databases and covers feed outages.",
   "entries": [
     {
       "modelId": "claude-fable-5",
@@ -3899,7 +3899,7 @@
           "status": "active"
         },
         "description": "SubQ Savant 1.4 (preview), the long-context model: up to 4M tokens in one request, and it always reasons before it answers. Vision input, tools and structured outputs.",
-        "releaseDate": "2026-10-01"
+        "releaseDate": "2026-12-02"
       }
     },
     {
@@ -3931,7 +3931,7 @@
           "status": "active"
         },
         "description": "SubQ Savant 1.5 (early access). Reads up to 4M tokens in one request and always reasons before it answers, with low, high or max effort. Vision input, tools and structured outputs.",
-        "releaseDate": "2026-11-01"
+        "releaseDate": "2026-12-21"
       }
     },
     {

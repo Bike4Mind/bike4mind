@@ -1,5 +1,6 @@
 import {
   isClaudeModelId,
+  ModelBackend,
   OPENAI_XHIGH_REASONING_EFFORT_MODELS,
   REASONING_SUPPORTED_MODELS,
   type ModelInfo,
@@ -50,7 +51,17 @@ export function reasoningEffortOptionsFor(
       XHIGH_OPTION,
     ];
   }
-  if (!modelInfo || modelInfo.id !== model || !isClaudeModelId(model)) return [];
+  if (!modelInfo || modelInfo.id !== model) return [];
+  if (modelInfo.backend === ModelBackend.SubQ) {
+    return [
+      AUTO_OPTION,
+      ...chatReasoningEffortsFor(modelInfo).map(level => ({
+        value: level,
+        label: level === 'xhigh' ? 'Max' : CLAUDE_EFFORT_LABELS[level],
+      })),
+    ];
+  }
+  if (!isClaudeModelId(model)) return [];
   const levels = chatReasoningEffortsFor(modelInfo);
   if (levels.length === 0) return [];
   return [AUTO_OPTION, ...levels.map(level => ({ value: level, label: CLAUDE_EFFORT_LABELS[level] }))];

@@ -63,6 +63,17 @@ describe('reasoningEffortOptionsFor', () => {
     expect(values(ChatModels.CLAUDE_5_5_HAIKU, opus)).toEqual([]);
   });
 
+  it('shows the three distinct Savant efforts on both versions', () => {
+    for (const model of [ChatModels.SUBQ_SAVANT_1_4, ChatModels.SUBQ_SAVANT_1_5]) {
+      expect(reasoningEffortOptionsFor(model, info(model, ModelBackend.SubQ, { can_think: true }))).toEqual([
+        { value: 'auto', label: 'Auto' },
+        { value: 'low', label: 'Low (Fast)' },
+        { value: 'high', label: 'High' },
+        { value: 'xhigh', label: 'Max' },
+      ]);
+    }
+  });
+
   it('hides it on a non-Claude, non-OpenAI-reasoning model, as before', () => {
     const gemini = info(ChatModels.GEMINI_3_1_PRO_PREVIEW, ModelBackend.Gemini, { can_think: true });
     expect(values(ChatModels.GEMINI_3_1_PRO_PREVIEW, gemini)).toEqual([]);

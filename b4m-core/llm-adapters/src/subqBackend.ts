@@ -9,6 +9,7 @@ import {
   stripToolArtifactMarkup,
   type CacheUsageStats,
   type ModelInfo,
+  type TurnUsage,
 } from '@bike4mind/common';
 import { stripToolDependentMessages } from './toolPairingUtils';
 import {
@@ -16,10 +17,10 @@ import {
   OutputBudgetExhaustedError,
   StreamEndedWithoutFinishError,
 } from './llmEmptyTurnErrors';
-import { appendCacheInclusiveTurn, cachedTokensFromUsage, splitCacheInclusiveInput } from './cacheInclusiveUsage';
+import { splitCacheInclusiveInput } from './cacheInclusiveUsage';
 import OpenAI from 'openai';
 import { providerFetchOptions } from './providerDispatcher';
-import { ChatCompletionChunk, ChatCompletionCreateParams } from 'openai/resources';
+import type { ChatCompletionCreateParams, CompletionUsage } from 'openai/resources';
 import { Stream } from 'openai/streaming';
 import { Logger } from '@bike4mind/observability';
 import { executeToolsBatch, shouldEndTurnAfterTools, toolFailureLogLevel } from './executeToolsBatch';
@@ -42,7 +43,6 @@ import {
 import { getCachingAdapter, logCacheStats } from './caching/adapters';
 import {
   isSubqEncryptedReasoning,
-  subqMaxTokens,
   subqReasoningParams,
   subqSamplingParams,
   subqStopSequences,
@@ -57,14 +57,59 @@ import {
 import { normalizeOpenAIFinishReason } from './stopReason';
 import { addReasoningTokens, reasoningTokensField, reasoningTokensFromUsage } from './reasoningTokens';
 
-type ToolRoundResult = { tool: IChoiceEndToolUse['tool']; result: string };
+type ToolCall = { id: string; name: string; parameters: string };
+type ToolRoundResult = { tool: ToolCall; result: string };
+
+function completionUsage(
+  prior: TurnUsage[] | undefined,
+  priorReasoning: number | undefined,
+  usage: CompletionUsage | null | undefined
+): CompletionInfo {
+  let turnUsage = prior;
+  if (usage) {
+    const details:
+      | (NonNullable<CompletionUsage['prompt_tokens_details']> & {
+          multimodal_tokens?: { image?: unknown };
+        })
+      | undefined = usage.prompt_tokens_details ?? undefined;
+    const input = splitCacheInclusiveInput(usage.prompt_tokens, details?.cached_tokens ?? 0);
+    const image = details?.multimodal_tokens?.image;
+    // The provider's image count is part of the prompt total. Charge the cached subset once.
+    const imageInputTokens =
+      typeof image === 'number' && Number.isSafeInteger(image) ? Math.min(image, input.inputTokens) : 0;
+    turnUsage = [
+      ...(prior ?? []),
+      { ...input, outputTokens: usage.completion_tokens, ...(imageInputTokens > 0 ? { imageInputTokens } : {}) },
+    ];
+  }
+  if (!turnUsage?.length) return {};
+  const totals = { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0 };
+  for (const turn of turnUsage) {
+    totals.inputTokens += turn.inputTokens;
+    totals.outputTokens += turn.outputTokens;
+    totals.cacheReadInputTokens += turn.cacheReadInputTokens ?? 0;
+  }
+  return {
+    ...totals,
+    turnUsage,
+    ...reasoningTokensField(addReasoningTokens(priorReasoning, reasoningTokensFromUsage(usage ?? undefined))),
+  };
+}
 
 /** SubQ's window, from docs.subq.ai/using-the-api/models ("4M tokens"), in the binary sense its 384K Snap window uses. */
 export const SUBQ_CONTEXT_WINDOW = 4_194_304;
 
-/** List prices, docs.subq.ai/using-the-api/models. Reasoning bills as output. */
+/** Standard USD rates, excluding SubQ's introductory promotion. Reasoning bills as output.
+ * @see https://subq.ai/pricing
+ * @see https://docs.subq.ai/using-the-api/models/
+ */
 const SUBQ_PRICING = {
-  [SUBQ_CONTEXT_WINDOW]: { input: 0.05 / 1_000_000, output: 0.25 / 1_000_000, cache_read: 0.005 / 1_000_000 },
+  [SUBQ_CONTEXT_WINDOW]: {
+    input: 0.1 / 1_000_000,
+    output: 0.5 / 1_000_000,
+    cache_read: 0.01 / 1_000_000,
+    image_input: 0.2 / 1_000_000,
+  },
 };
 
 /**
@@ -82,9 +127,9 @@ function doneProbingFetch(probe: { sawDone: boolean }): typeof fetch {
     const watcher = new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
         const text = tail + decoder.decode(chunk, { stream: true });
-        if (/(^|\n)data: ?\[DONE\]/.test(text)) probe.sawDone = true;
-        // Enough to catch a sentinel split across two chunks.
-        tail = text.slice(-16);
+        if (/(^|\n)data: ?\[DONE\]\r?\n\r?\n/.test(text)) probe.sawDone = true;
+        // Keep enough for a full sentinel and its SSE delimiters across chunk boundaries.
+        tail = text.slice(-24);
         controller.enqueue(chunk);
       },
     });
@@ -116,8 +161,9 @@ function inlineOnlyImages(messages: IMessage[], logger: Logger): IMessage[] {
     if (!Array.isArray(message.content)) return message;
     let changed = false;
     const content = (message.content as unknown[]).map(part => {
-      const url = (part as { type?: string; image_url?: { url?: unknown } })?.image_url?.url;
-      if ((part as { type?: string }).type === 'image_url' && typeof url === 'string' && /^https?:/i.test(url)) {
+      const image = part as { type?: string; image_url?: { url?: unknown } } | null;
+      const url = image?.image_url?.url;
+      if (image?.type === 'image_url' && (typeof url !== 'string' || !/^data:image\/[a-z0-9.+-]+;base64,/i.test(url))) {
         changed = true;
         dropped += 1;
         return { type: 'text', text: '[An image link was omitted: this model accepts uploaded images only.]' };
@@ -141,7 +187,7 @@ function inlineOnlyImages(messages: IMessage[], logger: Logger): IMessage[] {
  *    is kept only to be replayed unchanged as `reasoning` on the assistant message of a tool round,
  *    which is how the model picks its earlier reasoning back up.
  * 2. Temperature is fixed at 1, reasoning cannot be turned off, the budget is `max_tokens` (shared
- *    with reasoning, never below 16,000) and `tool_choice` takes only auto/none; see subqParams.
+ *    with reasoning) and `tool_choice` takes only auto/none; see subqParams.
  * 3. A stream that closes without `data: [DONE]` has failed, so the stream is watched for it.
  *
  * Retries on 429 (honoring Retry-After), 5xx and 529 come from the OpenAI SDK's own policy. SubQ
@@ -187,7 +233,7 @@ export class SubqBackend implements ICompletionBackend {
         ...shared,
         id: ChatModels.SUBQ_SAVANT_1_5,
         name: 'SubQ Savant 1.5',
-        releaseDate: '2026-11-01',
+        releaseDate: '2026-12-21',
         description:
           'SubQ Savant 1.5 (early access). Reads up to 4M tokens in one request and always reasons before it answers, with low, high or max effort. Vision input, tools and structured outputs.',
       },
@@ -195,11 +241,24 @@ export class SubqBackend implements ICompletionBackend {
         ...shared,
         id: ChatModels.SUBQ_SAVANT_1_4,
         name: 'SubQ Savant 1.4',
-        releaseDate: '2026-10-01',
+        releaseDate: '2026-12-02',
         description:
           'SubQ Savant 1.4 (preview), the long-context model: up to 4M tokens in one request, and it always reasons before it answers. Vision input, tools and structured outputs.',
       },
     ];
+  }
+
+  /** The Models API describes the effective key, so deployment-wide discovery cannot answer this. */
+  async getAvailableModelInfo(timeout: number): Promise<ModelInfo[]> {
+    try {
+      const { data } = await this._api.models.list({ timeout, maxRetries: 0 });
+      const available = new Set(data.map(model => model.id));
+      return (await this.getModelInfo()).filter(model => available.has(model.id));
+    } catch (error) {
+      // The provider's error body may have credential details. The listing only needs its status.
+      const status = error instanceof OpenAI.APIError ? error.status : undefined;
+      throw new Error(`SubQ model listing failed${status ? ` (HTTP ${status})` : ''}`);
+    }
   }
 
   async complete(
@@ -214,13 +273,8 @@ export class SubqBackend implements ICompletionBackend {
 
     const toolCallCount = options._internal?.toolCallCount ?? 0;
 
-    // Multi-turn token accumulators: each SubQ call (every tool round-trip) is billed on its own,
-    // and consumers assign rather than add, so the terminal turn carries the whole chain.
-    const accumInputTokens = options._internal?.accumInputTokens ?? 0;
-    const accumOutputTokens = options._internal?.accumOutputTokens ?? 0;
-    const accumCacheReadTokens = options._internal?.accumCacheReadTokens ?? 0;
-    const accumTurnUsage = options._internal?.accumTurnUsage;
-    const accumReasoningTokens = options._internal?.accumReasoningTokens;
+    const priorTurns = options._internal?.accumTurnUsage;
+    const priorReasoningTokens = options._internal?.accumReasoningTokens;
 
     const maxToolCalls = options._internal?.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS;
     if (toolCallCount >= maxToolCalls && options.tools?.length) {
@@ -241,7 +295,7 @@ export class SubqBackend implements ICompletionBackend {
       : rawTools
         ? [rawTools as ICompletionOptionTools]
         : undefined;
-    options.tools = normalizedTools;
+    options = { ...options, tools: normalizedTools };
 
     const useStreaming = Boolean(options.stream);
 
@@ -252,7 +306,7 @@ export class SubqBackend implements ICompletionBackend {
 
     const promptCacheKey = subqPromptCacheKey(options.cacheStrategy?.promptCacheKey);
     Object.assign(parameters, {
-      // Never temperature, logprobs, logit_bias, n, web_search_options or functions: each is a 400.
+      // The adapter uses one choice and sends only the sampling fields Savant accepts.
       ...subqSamplingParams({
         topP: options.topP,
         presencePenalty: options.presencePenalty,
@@ -261,8 +315,8 @@ export class SubqBackend implements ICompletionBackend {
       ...subqReasoningParams(model, { thinking: options.thinking, reasoningEffort: options.reasoningEffort }),
       stop: subqStopSequences(options.stop),
       stream: useStreaming,
-      // `max_tokens`, not `max_completion_tokens`, and never below SubQ's recommended 16,000.
-      max_tokens: subqMaxTokens(options.maxTokens),
+      // SubQ recommends larger budgets, but a caller's context or credit ceiling still applies.
+      max_tokens: options.maxTokens,
       ...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {}),
       ...(useStreaming && { stream_options: { include_usage: true } }),
     });
@@ -304,291 +358,168 @@ export class SubqBackend implements ICompletionBackend {
           ...(options.retryMode === 'single-attempt' ? { maxAttempts: 1 } : {}),
         })
       : await create();
-    let inputTokens = 0;
-    let outputTokens = 0;
-
     if (!(response instanceof Stream)) {
-      const turnReasoningTokens = reasoningTokensFromUsage(response.usage);
-      const totalReasoningTokens = addReasoningTokens(accumReasoningTokens, turnReasoningTokens);
-      if (retrySignal?.aborted) {
-        const usage = response.usage;
-        const turnUsage = usage
-          ? appendCacheInclusiveTurn(
-              undefined,
-              usage.prompt_tokens,
-              cachedTokensFromUsage(usage as unknown as Record<string, unknown>),
-              usage.completion_tokens
-            )
-          : undefined;
-        await reportUsageOnAbort(retrySignal, callback, turnUsage ? { ...turnUsage[0], turnUsage } : undefined);
+      const info = completionUsage(priorTurns, priorReasoningTokens, response.usage);
+      if (options.abortSignal?.aborted) {
+        await reportUsageOnAbort(options.abortSignal, callback, info.turnUsage ? info : undefined);
       }
-      const streamedText: string[] = [];
-      let sawProse = false;
-      let sawReasoning = false;
-
-      if (!response.choices || response.choices.length === 0) {
-        throw new Error('No choices returned from the SubQ API');
-      }
-
-      const turnCacheReadTokens = cachedTokensFromUsage(response.usage as Record<string, unknown> | undefined);
-
-      for (const c of response.choices) {
-        if (!c.message) continue;
-
-        // Encrypted, opaque, and never shown: kept only to replay on a tool round. Read but not
-        // returned early, because a turn that reasons and calls a tool carries both.
-        const rawReasoning = (c.message as unknown as { reasoning?: unknown }).reasoning;
-        const reasoning = isSubqEncryptedReasoning(rawReasoning) ? rawReasoning : undefined;
-        if (reasoning) sawReasoning = true;
-
-        if (!retrySignal && c.message.tool_calls && c.message.tool_calls.length > 0) {
-          for (const toolCall of c.message.tool_calls) {
-            if (toolCall.type !== 'function') continue;
-            if (toolCall.function.arguments) {
-              toolsUsed.push({ name: toolCall.function.name, arguments: toolCall.function.arguments, id: toolCall.id });
-            }
-          }
-
-          if (options.executeTools !== false) {
-            const calls = c.message.tool_calls.flatMap(toolCall =>
-              toolCall.type === 'function'
-                ? [{ id: toolCall.id, name: toolCall.function.name, parameters: toolCall.function.arguments || '{}' }]
+      const choice = response.choices?.[0];
+      const message = choice?.message;
+      const finish = choice?.finish_reason;
+      const rawReasoning = (message as { reasoning?: unknown } | undefined)?.reasoning;
+      const reasoning = isSubqEncryptedReasoning(rawReasoning) ? rawReasoning : undefined;
+      const calls =
+        !retrySignal && finish === 'tool_calls'
+          ? (message?.tool_calls?.flatMap(call =>
+              call.type === 'function'
+                ? [{ id: call.id, name: call.function.name, parameters: call.function.arguments || '{}' }]
                 : []
-            );
-            const roundUsage = {
-              inputTokens: response.usage?.prompt_tokens || 0,
-              outputTokens: response.usage?.completion_tokens || 0,
-              cacheReadTokens: turnCacheReadTokens,
-              reasoningTokens: turnReasoningTokens,
-            };
-            await this.runToolRound({
-              model,
-              messages,
-              options,
-              callback,
-              toolsUsed,
-              calls,
-              reasoning,
-              assistantText: c.message.content || '',
-              textAlreadyStreamed: false,
-              roundUsage,
-            });
-            return;
-          } else {
-            this.logger.debug(`[Tool Execution] executeTools=false, passing tool calls to callback`);
-            await callback([null], {
-              ...splitCacheInclusiveInput(
-                accumInputTokens + (response.usage?.prompt_tokens || 0),
-                accumCacheReadTokens + turnCacheReadTokens
-              ),
-              outputTokens: accumOutputTokens + (response.usage?.completion_tokens || 0),
-              turnUsage: appendCacheInclusiveTurn(
-                accumTurnUsage,
-                response.usage?.prompt_tokens || 0,
-                turnCacheReadTokens,
-                response.usage?.completion_tokens || 0
-              ),
-              ...reasoningTokensField(totalReasoningTokens),
-              toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
-              // No `thinking`: the encrypted string never leaves this adapter. A caller-run tool loop
-              // (CLI, Desktop, the completions API) would splice a bare string into message content,
-              // where the server turns it into a text block the model reads as its own words. SubQ
-              // accepts a tool round replayed without its reasoning; it only loses that context.
-            });
-            return;
-          }
-        } else {
-          const prose = c.message.content || '';
-          if (prose) sawProse = true;
-          streamedText[c.index] = prose;
-        }
+            ) ?? [])
+          : [];
+      if (calls.length) {
+        await this.dispatchToolRound({
+          model,
+          messages,
+          options,
+          callback,
+          toolsUsed,
+          calls,
+          reasoning,
+          assistantText: message?.content ?? '',
+          textAlreadyStreamed: false,
+          info,
+        });
+        return;
       }
 
-      if (!sawProse && toolsUsed.length === 0) {
-        const finish = response.choices[0]?.finish_reason;
-        // Reasoning and answer share max_tokens: a 200 with content null and finish 'length' means
-        // the budget ran out before the answer began. Billed, nothing visible.
-        if (finish === 'length') throw new OutputBudgetExhaustedError('SubQ', model);
-        if (sawReasoning && finish !== undefined && toolCallCount < maxToolCalls) {
-          throw new HiddenReasoningOnlyEmptyError(
-            'SubQ',
-            model,
-            `SubQ returned only reasoning for ${model}, with no displayed text and no tool call (finish_reason: ${finish}).`
-          );
-        }
-        throw new Error(`SubQ returned no content for ${model} (finish_reason: ${finish ?? 'unknown'}).`);
+      if (!message?.content || finish === 'tool_calls') {
+        if (info.turnUsage) await callback([], info);
+        this.throwEmptyTurn(model, finish, Boolean(reasoning));
       }
 
-      let cacheStats: CacheUsageStats | undefined;
-      if (cacheStrategy?.enableCaching && response.usage) {
-        cacheStats = getCachingAdapter(ModelBackend.SubQ).extractCacheStats(
-          response as unknown as Record<string, unknown>,
-          model
-        );
-        if (cacheStats) logCacheStats(this.logger, cacheStats, { streaming: false });
-      }
-
-      const finishReason = normalizeOpenAIFinishReason(response.choices[0]?.finish_reason);
-      await callback(streamedText, {
-        ...splitCacheInclusiveInput(
-          accumInputTokens + (response.usage?.prompt_tokens || 0),
-          accumCacheReadTokens + turnCacheReadTokens
-        ),
-        outputTokens: accumOutputTokens + (response.usage?.completion_tokens || 0),
-        turnUsage: appendCacheInclusiveTurn(
-          accumTurnUsage,
-          response.usage?.prompt_tokens || 0,
-          turnCacheReadTokens,
-          response.usage?.completion_tokens || 0
-        ),
-        ...reasoningTokensField(totalReasoningTokens),
+      const cacheStats = cacheStrategy?.enableCaching
+        ? this.extractCacheStats(response.usage, model, false)
+        : undefined;
+      const stopReason = normalizeOpenAIFinishReason(finish);
+      await callback([message.content], {
+        ...info,
         toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
         cacheStats,
         ...(nativeFormat ? { responseFormatMode: 'native' as const } : {}),
-        ...(finishReason ? { stopReason: finishReason } : {}),
+        ...(stopReason ? { stopReason } : {}),
       });
       retrySignal?.throwIfAborted();
       return;
     }
 
-    const func: { name?: string; id?: string; parameters?: string }[] = [];
-    let cachedTokensFromStream = 0;
-    let turnReasoningTokens: number | undefined;
-    let streamFinishReason: string | undefined;
-    let sawProse = false;
-    // Answer text only, for shouldEndTurnAfterTools and the replayed tool-call message.
-    let streamedRoundText = '';
-    // The encrypted reasoning, which arrives whole in one delta. Replayed, never emitted.
-    let streamedReasoning: string | undefined;
+    const functionCalls = new Map<number, Partial<ToolCall>>();
+    let usage: CompletionUsage | undefined;
+    let info = completionUsage(priorTurns, priorReasoningTokens, usage);
+    let finish: string | undefined;
+    let streamedText = '';
+    let reasoning: string | undefined;
 
     for await (const chunk of response) {
-      const streamedText: string[] = [];
       if (chunk.usage) {
-        inputTokens = Math.max(inputTokens, chunk.usage?.prompt_tokens || 0);
-        outputTokens += chunk.usage?.completion_tokens || 0;
-        const chunkCached = cachedTokensFromUsage(chunk.usage as unknown as Record<string, unknown>);
-        if (chunkCached > 0) cachedTokensFromStream = chunkCached;
-        turnReasoningTokens = reasoningTokensFromUsage(chunk.usage) ?? turnReasoningTokens;
+        // Each usage object is a snapshot of this request, even if the gateway repeats it.
+        usage = chunk.usage;
+        info = completionUsage(priorTurns, priorReasoningTokens, usage);
+      }
+      const choice = chunk.choices[0];
+      if (choice?.finish_reason) finish = choice.finish_reason;
+      const delta = choice?.delta;
+      const rawReasoning = (delta as { reasoning?: unknown } | undefined)?.reasoning;
+      if (isSubqEncryptedReasoning(rawReasoning)) reasoning = rawReasoning;
+      for (const tool of delta?.tool_calls ?? []) {
+        const call = functionCalls.get(tool.index) ?? {};
+        call.id ??= tool.id;
+        call.name ??= tool.function?.name;
+        call.parameters = (call.parameters ?? '') + (tool.function?.arguments ?? '');
+        functionCalls.set(tool.index, call);
       }
 
-      chunk?.choices.forEach((c: ChatCompletionChunk.Choice) => {
-        if (c.finish_reason) streamFinishReason = c.finish_reason;
-
-        const deltaReasoning = (c.delta as { reasoning?: unknown }).reasoning;
-        if (isSubqEncryptedReasoning(deltaReasoning)) streamedReasoning = deltaReasoning;
-
-        c.delta.tool_calls?.map((tool: ChatCompletionChunk.Choice.Delta.ToolCall) => {
-          func[tool.index] ||= {};
-          func[tool.index].name ||= tool.function?.name;
-          func[tool.index].id ||= tool.id;
-          func[tool.index].parameters ??= '';
-          func[tool.index].parameters += tool.function?.arguments || '';
-        });
-
-        if (c.delta.content) {
-          sawProse = true;
-          streamedRoundText += c.delta.content;
-          streamedText[c.index] = c.delta.content;
-        }
-      });
-
-      const normalizedFinishReason = normalizeOpenAIFinishReason(streamFinishReason);
-      await callback(streamedText, {
-        ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
-        outputTokens: accumOutputTokens + outputTokens,
-        turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
-        ...reasoningTokensField(addReasoningTokens(accumReasoningTokens, turnReasoningTokens)),
+      const text = delta?.content;
+      if (text) streamedText += text;
+      const stopReason = normalizeOpenAIFinishReason(finish);
+      await callback(text ? [text] : [], {
+        ...info,
         toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
-        ...(normalizedFinishReason ? { stopReason: normalizedFinishReason } : {}),
+        ...(stopReason ? { stopReason } : {}),
       });
     }
 
-    // SubQ closes a stream that fails after the first chunk without an error event; only the
-    // missing `[DONE]` says so. An aborted stream is a stop, not a failure to retry.
-    if (!doneProbe.sawDone && !options.abortSignal?.aborted) {
-      throw new StreamEndedWithoutFinishError('SubQ', model);
-    }
+    options.abortSignal?.throwIfAborted();
+    if (!doneProbe.sawDone) throw new StreamEndedWithoutFinishError('SubQ', model);
 
-    if (!sawProse && func.length === 0 && toolsUsed.length === 0) {
-      if (streamFinishReason === 'length') throw new OutputBudgetExhaustedError('SubQ', model);
-      if (streamFinishReason === undefined && !options.abortSignal?.aborted) {
-        throw new StreamEndedWithoutFinishError('SubQ', model);
-      }
-      if (streamedReasoning && streamFinishReason !== undefined && toolCallCount < maxToolCalls) {
-        throw new HiddenReasoningOnlyEmptyError(
-          'SubQ',
-          model,
-          `SubQ returned only reasoning for ${model}, with no displayed text and no tool call (finish_reason: ${streamFinishReason}).`
+    if (finish === 'tool_calls') {
+      const calls = [...functionCalls.entries()]
+        .sort(([left], [right]) => left - right)
+        .flatMap(([, call]) =>
+          call.id && call.name ? [{ id: call.id, name: call.name, parameters: call.parameters || '{}' }] : []
         );
+      if (calls.length === 0 || calls.length !== functionCalls.size) {
+        throw new Error(`SubQ returned incomplete tool calls for ${model}.`);
       }
-      throw new Error(`SubQ returned no content for ${model} (finish_reason: ${streamFinishReason ?? 'unknown'}).`);
-    }
-
-    let cacheStats: CacheUsageStats | undefined;
-    if (cacheStrategy?.enableCaching && inputTokens > 0) {
-      cacheStats = getCachingAdapter(ModelBackend.SubQ).extractCacheStats(
-        {
-          usage: {
-            prompt_tokens: inputTokens,
-            completion_tokens: outputTokens,
-            prompt_tokens_details: { cached_tokens: cachedTokensFromStream },
-          },
-        },
-        model
-      );
-      if (cacheStats) logCacheStats(this.logger, cacheStats, { streaming: true });
-    }
-
-    if (nativeFormat && func.length === 0) {
-      await callback([], {
-        ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
-        outputTokens: accumOutputTokens + outputTokens,
-        turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
-        ...reasoningTokensField(addReasoningTokens(accumReasoningTokens, turnReasoningTokens)),
-        toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
-        responseFormatMode: 'native',
-        cacheStats,
-      });
-    }
-
-    if (func.length === 0) return;
-
-    for (const tool of func) {
-      if (tool.name) toolsUsed.push({ name: tool.name, arguments: tool.parameters || '{}', id: tool.id });
-    }
-
-    if (options.executeTools === false) {
-      this.logger.debug(`[Tool Execution] executeTools=false, passing tool calls to callback`);
-      await callback([null], {
-        ...splitCacheInclusiveInput(accumInputTokens + inputTokens, accumCacheReadTokens + cachedTokensFromStream),
-        outputTokens: accumOutputTokens + outputTokens,
-        turnUsage: appendCacheInclusiveTurn(accumTurnUsage, inputTokens, cachedTokensFromStream, outputTokens),
-        ...reasoningTokensField(addReasoningTokens(accumReasoningTokens, turnReasoningTokens)),
-        toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
-        // No `thinking`, for the same reason as the non-streaming path.
+      await this.dispatchToolRound({
+        model,
+        messages,
+        options,
+        callback,
+        toolsUsed,
+        calls,
+        reasoning,
+        assistantText: streamedText,
+        textAlreadyStreamed: true,
+        info,
       });
       return;
     }
 
-    await this.runToolRound({
-      model,
-      messages,
-      options,
-      callback,
-      toolsUsed,
-      calls: func.flatMap(tool =>
-        tool.id && tool.name ? [{ id: tool.id, name: tool.name, parameters: tool.parameters || '{}' }] : []
-      ),
-      reasoning: streamedReasoning,
-      assistantText: streamedRoundText,
-      textAlreadyStreamed: true,
-      roundUsage: {
-        inputTokens,
-        outputTokens,
-        cacheReadTokens: cachedTokensFromStream,
-        reasoningTokens: turnReasoningTokens,
-      },
-    });
+    if (!streamedText) this.throwEmptyTurn(model, finish, Boolean(reasoning));
+    if (finish === undefined) throw new StreamEndedWithoutFinishError('SubQ', model);
+    const cacheStats = cacheStrategy?.enableCaching ? this.extractCacheStats(usage, model, true) : undefined;
+    if (cacheStats || nativeFormat) {
+      await callback([], {
+        ...info,
+        toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
+        cacheStats,
+        ...(nativeFormat ? { responseFormatMode: 'native' as const } : {}),
+      });
+    }
+  }
+
+  private throwEmptyTurn(model: string, finish: string | undefined, sawReasoning: boolean): never {
+    if (finish === 'length') throw new OutputBudgetExhaustedError('SubQ', model);
+    if (finish === undefined) throw new StreamEndedWithoutFinishError('SubQ', model);
+    if (sawReasoning && finish !== 'tool_calls') {
+      throw new HiddenReasoningOnlyEmptyError('SubQ', model, `SubQ returned only reasoning for ${model}.`);
+    }
+    throw new Error(`SubQ returned no content for ${model} (finish_reason: ${finish}).`);
+  }
+
+  private extractCacheStats(
+    usage: CompletionUsage | undefined,
+    model: string,
+    streaming: boolean
+  ): CacheUsageStats | undefined {
+    const cacheStats = getCachingAdapter(ModelBackend.SubQ).extractCacheStats({ usage }, model);
+    if (cacheStats) logCacheStats(this.logger, cacheStats, { streaming });
+    return cacheStats;
+  }
+
+  private async dispatchToolRound(round: Parameters<SubqBackend['runToolRound']>[0]): Promise<void> {
+    const { options, calls, toolsUsed, callback, info } = round;
+    for (const { id, name, parameters } of calls) toolsUsed.push({ id, name, arguments: parameters });
+    if (options.executeTools === false) {
+      await callback([null], { ...info, toolsUsed, stopReason: 'tool_use' });
+      return;
+    }
+    if (!options.tools?.length) {
+      if (info.turnUsage) await callback([], info);
+      throw new Error(`SubQ returned tool calls with tools disabled for ${round.model}.`);
+    }
+    if (!round.textAlreadyStreamed && info.turnUsage) await callback([], info);
+    await this.runToolRound(round);
   }
 
   /**
@@ -601,48 +532,43 @@ export class SubqBackend implements ICompletionBackend {
     options: Partial<ICompletionOptions>;
     callback: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>;
     toolsUsed: Array<RecordableToolUse>;
-    calls: { id: string; name: string; parameters: string }[];
+    calls: ToolCall[];
     reasoning: string | undefined;
     assistantText: string;
     textAlreadyStreamed: boolean;
-    roundUsage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; reasoningTokens?: number };
+    info: CompletionInfo;
   }): Promise<void> {
-    const { model, messages, options, callback, toolsUsed, calls, reasoning, assistantText, roundUsage } = round;
+    const { model, messages, options, callback, toolsUsed, calls, reasoning, assistantText, info } = round;
     const internal = options._internal;
-    const accumInputTokens = (internal?.accumInputTokens ?? 0) + roundUsage.inputTokens;
-    const accumOutputTokens = (internal?.accumOutputTokens ?? 0) + roundUsage.outputTokens;
-    const accumCacheReadTokens = (internal?.accumCacheReadTokens ?? 0) + roundUsage.cacheReadTokens;
-    const accumTurnUsage = appendCacheInclusiveTurn(
-      internal?.accumTurnUsage,
-      roundUsage.inputTokens,
-      roundUsage.cacheReadTokens,
-      roundUsage.outputTokens
-    );
-    const accumReasoningTokens = addReasoningTokens(internal?.accumReasoningTokens, roundUsage.reasoningTokens);
 
-    type ResolvedTool = {
-      id: string;
-      name: string;
-      parameters: string;
+    type ResolvedTool = ToolCall & {
+      index: number;
       parsedParams: Record<string, unknown>;
       toolFn: (params: Record<string, unknown>) => Promise<{ toString(): string }>;
     };
     const resolvedTools: ResolvedTool[] = [];
-    for (const call of calls) {
+    const roundResults: ToolRoundResult[] = [];
+    for (const [index, call] of calls.entries()) {
       const toolFn = options.tools?.find(t => t.toolSchema.name === call.name)?.toolFn;
-      if (!toolFn) continue;
+      if (!toolFn) {
+        const result = 'Error: This tool is unavailable.';
+        recordToolResult(toolsUsed, call, result, false);
+        roundResults[index] = { tool: call, result };
+        continue;
+      }
       try {
-        resolvedTools.push({ ...call, parsedParams: JSON.parse(call.parameters), toolFn });
+        const parsedParams: unknown = JSON.parse(call.parameters);
+        if (!parsedParams || typeof parsedParams !== 'object' || Array.isArray(parsedParams)) {
+          throw new Error('Expected a JSON object');
+        }
+        resolvedTools.push({ ...call, index, parsedParams: parsedParams as Record<string, unknown>, toolFn });
       } catch {
-        this.logger.warn(`JSON parse error for ${call.name} arguments`);
-        const entry = toolsUsed.find(t => t.name === call.name && t.id === call.id);
+        this.logger.warn(`Invalid JSON arguments for ${call.name}`);
+        const entry = toolsUsed.find(tool => tool.id === call.id);
         if (entry) entry.arguments = '{}';
-        recordToolResult(
-          toolsUsed,
-          { id: call.id, name: call.name },
-          'Error: Tool arguments were malformed and could not be parsed.',
-          false
-        );
+        const result = 'Error: Tool arguments must be a JSON object.';
+        recordToolResult(toolsUsed, call, result, false);
+        roundResults[index] = { tool: { ...call, parameters: '{}' }, result };
       }
     }
 
@@ -664,7 +590,6 @@ export class SubqBackend implements ICompletionBackend {
     // Only the level that creates it flushes it.
     const inheritedArtifactGuard = internal?.artifactGuard;
     let artifactGuard = inheritedArtifactGuard;
-    const roundResults: ToolRoundResult[] = [];
     for (const [index, outcome] of batchOutcomes.entries()) {
       const tool = resolvedTools[index];
       if (outcome.ok) {
@@ -681,7 +606,7 @@ export class SubqBackend implements ICompletionBackend {
         );
         const resultStr = stripUnstreamedToolResult(tool.name, outcome.result.result.toString(), emitted);
         recordToolResult(toolsUsed, { id: tool.id, name: tool.name }, resultStr, true);
-        roundResults.push({ tool: { id: tool.id, name: tool.name, parameters: tool.parameters }, result: resultStr });
+        roundResults[tool.index] = { tool, result: resultStr };
       } else {
         if (outcome.error instanceof PermissionDeniedError) throw outcome.error;
         const errorMessage = outcome.error instanceof Error ? outcome.error.message : 'Unknown error';
@@ -694,10 +619,10 @@ export class SubqBackend implements ICompletionBackend {
           ARTIFACT_REMOVED_PLACEHOLDER
         );
         recordToolResult(toolsUsed, { id: tool.id, name: tool.name }, observation, false);
-        roundResults.push({ tool: { id: tool.id, name: tool.name, parameters: tool.parameters }, result: observation });
+        roundResults[tool.index] = { tool, result: observation };
       }
     }
-    this.pushToolRound(messages, roundResults, reasoning, assistantText);
+    options.abortSignal?.throwIfAborted();
 
     const requestedToolNames = calls.map(call => call.name);
     if (shouldEndTurnAfterTools(requestedToolNames, options.tools, assistantText)) {
@@ -708,29 +633,25 @@ export class SubqBackend implements ICompletionBackend {
       // Streamed text already reached the client; non-streamed text rides on the terminal frame.
       await (artifactGuard?.callback ?? callback)(round.textAlreadyStreamed ? [] : [assistantText], {
         toolsUsed,
-        ...splitCacheInclusiveInput(accumInputTokens, accumCacheReadTokens),
-        outputTokens: accumOutputTokens,
-        turnUsage: accumTurnUsage,
-        ...reasoningTokensField(accumReasoningTokens),
+        ...info,
         stopReason: 'tool_use',
       });
       if (!inheritedArtifactGuard && artifactGuard) await artifactGuard.flush();
       return;
     }
 
+    const replayMessages = [...messages];
+    this.pushToolRound(replayMessages, roundResults, reasoning, assistantText);
     await this.complete(
       model,
-      messages,
+      replayMessages,
       {
         ...options,
         _internal: {
           ...internal,
           toolCallCount: (internal?.toolCallCount ?? 0) + 1,
-          accumInputTokens,
-          accumOutputTokens,
-          accumCacheReadTokens,
-          accumTurnUsage,
-          accumReasoningTokens,
+          accumTurnUsage: info.turnUsage,
+          accumReasoningTokens: info.reasoningTokens,
           artifactGuard,
         },
       },

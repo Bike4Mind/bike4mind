@@ -9,6 +9,7 @@ import {
   MODEL_LIST_REVISION_MEMO_MS,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
+import { createHash } from 'node:crypto';
 import { backendForAdapterFamily } from './adapterFamilyDispatch';
 import { ANTHROPIC_FEDERATED_KEY, AnthropicBackend } from './anthropicBackend';
 import { AWSBackend } from './awsBackend';
@@ -397,6 +398,8 @@ function getModelCacheKey(
         if (k === ModelBackend.Anthropic && value === ANTHROPIC_FEDERATED_KEY) return `${k}:federated-symbol`;
         throw new TypeError('Unrecognized federated provider credential');
       }
+      // SubQ's list varies by credential, even between two keys that are both set.
+      if (value && k === ModelBackend.SubQ) return `${k}:#${createHash('sha256').update(value).digest('hex')}`;
       if (value && RUNTIME_DISCOVERED_BACKENDS.includes(k as ModelBackend)) return `${k}:#${hashKeyValue(value)}`;
       return `${k}:${value ? '1' : '0'}`;
     })
@@ -409,7 +412,7 @@ export interface GetAvailableModelsOptions {
    * Deadline for one backend's listing call, in ms. A backend that misses it
    * contributes nothing instead of holding up the whole fan-out. Omitted means no
    * deadline for static backends; runtime-discovered ones (RUNTIME_DISCOVERED_BACKENDS)
-   * then get RUNTIME_LISTING_DEFAULT_TIMEOUT_MS.
+   * and SubQ then get RUNTIME_LISTING_DEFAULT_TIMEOUT_MS.
    */
   perBackendTimeoutMs?: number;
   /**
@@ -598,10 +601,11 @@ async function buildModelList(
   const backendPromises = Object.entries(backends).map(async ([backendName, backend]) => {
     if (!backend) return { backendName, models: [] };
 
-    const live = RUNTIME_DISCOVERED_BACKENDS.includes(backendName as ModelBackend);
+    const live = backend instanceof SubqBackend || RUNTIME_DISCOVERED_BACKENDS.includes(backendName as ModelBackend);
     const timeoutMs = perBackendTimeoutMs || (live ? RUNTIME_LISTING_DEFAULT_TIMEOUT_MS : 0);
     try {
-      const listing = backend.getModelInfo();
+      const listing =
+        backend instanceof SubqBackend ? backend.getAvailableModelInfo(timeoutMs) : backend.getModelInfo();
       const models = await (timeoutMs ? withListingTimeout(listing, timeoutMs, backendName) : listing);
       return { backendName, models };
     } catch (error) {
@@ -645,7 +649,12 @@ async function buildModelList(
     }
   }
 
-  merged = await alignRouteTwinNames(merged);
+  // Catalog rows describe the deployment, while the SubQ list is scoped to this caller's key.
+  // Apply that boundary after the merge so a seeded row cannot reintroduce an unavailable version.
+  const allowedSubqIds = new Set(backendModels.filter(m => m.backend === ModelBackend.SubQ).map(m => m.id));
+  merged = await alignRouteTwinNames(
+    merged.filter(m => (m.backend !== ModelBackend.SubQ && m.adapterFamily !== 'subq') || allowedSubqIds.has(m.id))
+  );
 
   // Overlay versioned catalog prices when the app wired a provider.
   let priced = merged;

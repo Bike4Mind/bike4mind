@@ -8,7 +8,7 @@ import {
 } from '@bike4mind/common';
 import { deepseekReasoningParams } from './deepseekParams';
 import { kimiReasoningParams } from './kimiParams';
-import { subqReasoningParams } from './subqParams';
+import { isSubqModel, SUBQ_CHAT_REASONING_EFFORTS, subqReasoningParams } from './subqParams';
 import { supportsOpenAIReasoningEffort } from './openaiReasoning';
 import { planReasoningEffort } from './thinkingParams';
 
@@ -73,6 +73,9 @@ function claudeHonours(modelInfo: ModelInfo, effort: ReasoningEffort): boolean {
  * chat's own Thinking toggle. `minimal` is dropped there because Anthropic runs it as `low`.
  */
 export function chatReasoningEffortsFor(modelInfo: ModelInfo): ReasoningEffort[] {
+  if (modelInfo.backend === ModelBackend.SubQ && isSubqModel(modelInfo.id)) {
+    return [...SUBQ_CHAT_REASONING_EFFORTS];
+  }
   const levels = reasoningEffortsFor(modelInfo);
   if (!isClaudeModelId(modelInfo.id)) {
     return levels.length > 0 && OPENAI_XHIGH_REASONING_EFFORT_MODELS.has(modelInfo.id) ? [...levels, 'xhigh'] : levels;

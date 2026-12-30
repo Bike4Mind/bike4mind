@@ -1,4 +1,11 @@
-import { ChatModels, type IMessage } from '@bike4mind/common';
+import {
+  applyModelPriceCatalog,
+  buildUsagePriceStamp,
+  ChatModels,
+  getTurnsCost,
+  ModelPrice,
+  type IMessage,
+} from '@bike4mind/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SubqBackend, subqPromptCacheKey, SUBQ_CONTEXT_WINDOW } from './subqBackend';
 import type { CompletionInfo, ICompletionOptionTools } from './backend';
@@ -6,7 +13,7 @@ import { isOutputBudgetExhaustedError, isStreamEndedWithoutFinishError } from '.
 import { convertMessagesToOpenAIFormat } from './messageFormatConverter';
 
 const MODEL = ChatModels.SUBQ_SAVANT_1_5;
-const REASONING = 'rt1.prd1.mZ8qT3vLw0cR7yHn2KxP5sJd9fUb4QeAo6tGi1lVNc';
+const REASONING = 'rt1.synthetic-tool-round';
 
 type Frame = { text: (string | null | undefined)[]; info: CompletionInfo };
 
@@ -45,23 +52,24 @@ describe('SubqBackend model table', () => {
       expect(row).toMatchObject({ backend: 'subq', contextWindow: SUBQ_CONTEXT_WINDOW, supportsVision: true });
       expect(row.supportsTools).toBe(true);
       expect(row.pricing?.[SUBQ_CONTEXT_WINDOW]).toEqual({
-        input: 0.05 / 1_000_000,
-        output: 0.25 / 1_000_000,
-        cache_read: 0.005 / 1_000_000,
+        input: 0.1 / 1_000_000,
+        output: 0.5 / 1_000_000,
+        cache_read: 0.01 / 1_000_000,
+        image_input: 0.2 / 1_000_000,
       });
     }
   });
 });
 
 describe('SubqBackend request shape', () => {
-  it('sends max_tokens floored at 16,000, never temperature or max_completion_tokens', async () => {
+  it('honors a caller budget below the vendor recommendation and omits rejected parameters', async () => {
     const { backend, create } = backendReturning({
       choices: [{ index: 0, message: { content: 'ok' }, finish_reason: 'stop' }],
       usage: usage(),
     });
     await run(backend, { maxTokens: 2048, temperature: 0.2, n: 3 });
     const params = create.mock.calls[0][0];
-    expect(params.max_tokens).toBe(16_000);
+    expect(params.max_tokens).toBe(2048);
     expect(params).not.toHaveProperty('temperature');
     expect(params).not.toHaveProperty('max_completion_tokens');
     expect(params).not.toHaveProperty('n');
@@ -162,8 +170,10 @@ describe('SubqBackend encrypted reasoning', () => {
       }
     );
 
-    const { frames } = await run(backend, { tools: [tool] });
+    const messages = userMessages();
+    const { frames } = await run(backend, { tools: [tool] }, messages);
 
+    expect(messages).toEqual(userMessages());
     expect(toolFn).toHaveBeenCalledWith({ q: 'x' });
     const replayed = create.mock.calls[1][0].messages as Array<Record<string, unknown>>;
     const assistant = replayed.find(m => m.role === 'assistant');
@@ -190,14 +200,60 @@ describe('SubqBackend encrypted reasoning', () => {
   });
 });
 
+describe('SubqBackend usage', () => {
+  it('prices reported image, cached input, and reasoning-inclusive output on the same turn', async () => {
+    const { backend } = backendReturning({
+      choices: [{ message: { content: 'Image description' }, finish_reason: 'stop' }],
+      usage: usage({ prompt_tokens_details: { cached_tokens: 200, multimodal_tokens: { image: 300 } } }),
+    });
+    const { frames } = await run(backend);
+    const info = frames.at(-1)?.info;
+    expect(info).toMatchObject({
+      inputTokens: 800,
+      cacheReadInputTokens: 200,
+      outputTokens: 300,
+      reasoningTokens: 200,
+      turnUsage: [{ inputTokens: 800, imageInputTokens: 300, cacheReadInputTokens: 200, outputTokens: 300 }],
+    });
+    const [model] = await backend.getModelInfo();
+    const turns = info?.turnUsage ?? [];
+    expect(getTurnsCost(model, turns)).toBeCloseTo((500 * 0.1 + 300 * 0.2 + 200 * 0.01 + 300 * 0.5) / 1_000_000, 12);
+    const now = new Date();
+    const row = ModelPrice.parse({
+      modelId: model.id,
+      pricing: model.pricing,
+      effectiveFrom: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const [catalogModel] = applyModelPriceCatalog([model], [row], now);
+    expect(getTurnsCost(catalogModel, turns)).toBeCloseTo(getTurnsCost(model, turns), 12);
+    expect(buildUsagePriceStamp(catalogModel, { turns })).toMatchObject({
+      rates: { imageInput: 0.2 / 1_000_000 },
+      turnUsage: [{ imageInputTokens: 300 }],
+    });
+  });
+
+  it('leaves usage absent when a completed request has no usage report', async () => {
+    const { backend } = backendReturning({
+      choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }],
+    });
+    const { frames } = await run(backend);
+    expect(frames.at(-1)?.info.turnUsage).toBeUndefined();
+    expect(frames.at(-1)?.info.inputTokens).toBeUndefined();
+  });
+});
+
 describe('SubqBackend empty turns', () => {
   it('reports a budget spent on reasoning as OutputBudgetExhausted, not an empty answer', async () => {
     const { backend } = backendReturning({
       choices: [{ index: 0, message: { content: null, reasoning: REASONING }, finish_reason: 'length' }],
       usage: usage(),
     });
-    const error = await run(backend).catch((caught: unknown) => caught);
+    const callback = vi.fn();
+    const error = await backend.complete(MODEL, userMessages(), {}, callback).catch((caught: unknown) => caught);
     expect(isOutputBudgetExhaustedError(error)).toBe(true);
+    expect(callback).toHaveBeenCalledWith([], expect.objectContaining({ outputTokens: 300, reasoningTokens: 200 }));
   });
 });
 
@@ -229,11 +285,16 @@ describe('SubqBackend streaming', () => {
     ...extra,
   });
 
-  const streamTurn = async () => {
+  const streamTurn = async (options: Partial<ICompletionOptions> = {}) => {
     const frames: Frame[] = [];
-    await new SubqBackend('test-key').complete(MODEL, userMessages(), { stream: true }, async (text, info) => {
-      frames.push({ text, info });
-    });
+    await new SubqBackend('test-key').complete(
+      MODEL,
+      userMessages(),
+      { stream: true, ...options },
+      async (text, info) => {
+        frames.push({ text, info });
+      }
+    );
     return frames;
   };
 
@@ -244,6 +305,7 @@ describe('SubqBackend streaming', () => {
         chunk({ content: 'Hel', reasoning: REASONING }),
         chunk({ content: 'lo' }, 'stop'),
         { ...chunk({}, null), choices: [], usage: usage() },
+        { ...chunk({}, null), choices: [], usage: usage() },
       ],
       true
     );
@@ -251,6 +313,91 @@ describe('SubqBackend streaming', () => {
     const allText = frames.flatMap(f => f.text).join('');
     expect(allText).toBe('Hello');
     expect(allText).not.toContain('rt1.');
+    expect(frames.at(-1)?.info.outputTokens).toBe(300);
+  });
+
+  it('recognizes a complete sentinel split across response chunks', async () => {
+    const encoder = new TextEncoder();
+    const parts = [`data: ${JSON.stringify(chunk({ content: 'ok' }, 'stop'))}\r\n\r\n`, 'data: [DO', 'NE]\r\n', '\r\n'];
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const part of parts) controller.enqueue(encoder.encode(part));
+        controller.close();
+      },
+    });
+    globalThis.fetch = vi.fn(async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }));
+    const frames = await streamTurn();
+    expect(frames.flatMap(frame => frame.text)).toEqual(['ok']);
+  });
+
+  it('passes an opaque continuation through a completed streamed tool round', async () => {
+    const response = (events: unknown[]) =>
+      new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n', {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    const transport = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        response([
+          chunk({
+            reasoning: REASONING,
+            tool_calls: [
+              { index: 0, id: 'call_1', function: { name: 'lookup', arguments: '{"q"' } },
+              { index: 1, id: 'call_2', function: { name: 'unavailable', arguments: '{}' } },
+            ],
+          }),
+          chunk({ tool_calls: [{ index: 0, function: { arguments: ':"x"}' } }] }, 'tool_calls'),
+          { ...chunk({}, null), choices: [], usage: usage() },
+        ])
+      )
+      .mockResolvedValueOnce(
+        response([chunk({ content: 'Result ready.' }, 'stop'), { ...chunk({}, null), choices: [], usage: usage() }])
+      );
+    globalThis.fetch = transport;
+    const toolFn = vi.fn().mockResolvedValue('42');
+    const tools = [
+      { toolSchema: { name: 'lookup', description: '', parameters: {} }, toolFn },
+    ] as ICompletionOptionTools[];
+
+    const frames = await streamTurn({ tools });
+
+    expect(toolFn).toHaveBeenCalledExactlyOnceWith({ q: 'x' });
+    expect(transport).toHaveBeenCalledTimes(2);
+    const replay = JSON.parse(String(transport.mock.calls[1]?.[1]?.body)) as { messages: unknown[] };
+    expect(
+      replay.messages.filter(
+        message => typeof message === 'object' && message !== null && 'role' in message && message.role === 'tool'
+      )
+    ).toEqual([
+      expect.objectContaining({ tool_call_id: 'call_1' }),
+      expect.objectContaining({ tool_call_id: 'call_2' }),
+    ]);
+    expect(replay.messages).toContainEqual(
+      expect.objectContaining({
+        role: 'assistant',
+        reasoning: REASONING,
+        tool_calls: [expect.objectContaining({ id: 'call_1' }), expect.objectContaining({ id: 'call_2' })],
+      })
+    );
+    expect(frames.flatMap(frame => frame.text)).toEqual(['Result ready.']);
+    expect(frames.at(-1)?.info).toMatchObject({ outputTokens: 600, reasoningTokens: 400 });
+  });
+
+  it('does not execute partial tool calls when the output budget runs out', async () => {
+    const toolFn = vi.fn();
+    const tools = [
+      { toolSchema: { name: 'lookup', description: '', parameters: {} }, toolFn },
+    ] as ICompletionOptionTools[];
+    serveSse(
+      [
+        chunk({ tool_calls: [{ index: 0, id: 'call_1', function: { name: 'lookup', arguments: '{' } }] }),
+        chunk({}, 'length'),
+      ],
+      true
+    );
+    const error = await streamTurn({ tools }).catch((caught: unknown) => caught);
+    expect(isOutputBudgetExhaustedError(error)).toBe(true);
+    expect(toolFn).not.toHaveBeenCalled();
   });
 
   it('treats a stream that closes without [DONE] as failed', async () => {

@@ -30,7 +30,7 @@ export class SubqCachingAdapter implements ICachingAdapter {
       cacheWriteTokens: 0,
       uncachedTokens: Math.max(0, totalInputTokens - cachedTokens),
       cacheHitRate,
-      // A cached token costs $0.005/M against $0.05/M, a 90% saving on the cached portion.
+      // A cached text token costs one tenth of the uncached rate.
       costSavingsPercent: cacheHitRate * 0.9,
       estimatedLatencyReduction: cacheHitRate * 0.7,
       providerMetadata: { automatic: true },

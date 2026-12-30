@@ -20,15 +20,10 @@ export const SUBQ_MODELS: ReadonlySet<string> = new Set<string>([
 
 export const isSubqModel = (model: string): boolean => SUBQ_MODELS.has(model);
 
-/** SubQ's effort vocabulary. `minimal`, `medium` and `xhigh` are accepted aliases; these are the canonical three. */
-export const SUBQ_EFFORT_LEVELS = ['low', 'high', 'max'] as const;
-export type SubqEffort = (typeof SUBQ_EFFORT_LEVELS)[number];
+export type SubqEffort = 'low' | 'high' | 'max';
 
-/**
- * Reasoning and answer share `max_tokens`, so a small budget is spent on reasoning alone and the
- * turn returns `content: null` with `finish_reason: 'length'`. SubQ recommends at least 16,000.
- */
-export const SUBQ_MIN_MAX_TOKENS = 16_000;
+/** Bike4Mind values for the three distinct Savant effort levels. */
+export const SUBQ_CHAT_REASONING_EFFORTS = ['low', 'high', 'xhigh'] as const satisfies readonly ReasoningEffort[];
 
 /**
  * B4M's six-level effort onto SubQ's three. 'none' maps to 'low', not to omission: SubQ cannot
@@ -82,15 +77,6 @@ export function subqSamplingParams(input: {
   if (input.presencePenalty !== undefined) params.presence_penalty = input.presencePenalty;
   if (input.frequencyPenalty !== undefined) params.frequency_penalty = input.frequencyPenalty;
   return params;
-}
-
-/**
- * `max_tokens`, never below the 16,000 SubQ recommends. Undefined stays undefined: omitted, SubQ may
- * use the rest of the 4M window, which is its other documented recommendation.
- */
-export function subqMaxTokens(requested: number | undefined): number | undefined {
-  if (requested === undefined) return undefined;
-  return Math.max(requested, SUBQ_MIN_MAX_TOKENS);
 }
 
 export type SubqToolChoice = 'auto' | 'none' | 'required' | { type: 'function'; function: { name: string } };

@@ -71,9 +71,10 @@ Anthropic models are listed from both the Anthropic API and AWS Bedrock, except 
 
 ### SubQ Models (Savant)
 - **SubQ Savant 1.5** and **SubQ Savant 1.4** - 4M-token context window (direct API)
-- Savant always reasons before it answers. **Reasoning Effort** sets how much: Low, High (the default) or Max. Turning **Thinking** off runs it at Low effort.
-- The model's reasoning is encrypted by SubQ and is never shown in chat.
-- Images are supported as input. Tools are supported.
+- The picker shows the versions your effective SubQ key can access. Savant 1.5 is in early access. If it is missing, check which versions your key can use in the [SubQ Models API](https://docs.subq.ai/endpoints/models-api/).
+- Savant always reasons before answering. **Reasoning Effort** offers Low, High (the provider default), or Max. Reasoning shares the **Max Output Tokens** budget with the answer.
+- SubQ processes session content under its [Chat Completions data retention policy](https://docs.subq.ai/using-the-api/data-retention/). The provider's reasoning is not shown in chat.
+- Savant supports tools and uploaded images.
 
 ### Meta Llama Models (AWS Bedrock)
 - **Llama 4 Maverick 17B Instruct**

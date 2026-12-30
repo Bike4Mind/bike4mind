@@ -885,6 +885,7 @@ type PricingInfo = {
   output: number;
   cache_read?: number;
   cache_write?: number;
+  image_input?: number;
 };
 
 /** Anthropic-published default multipliers for prompt cache pricing. */
@@ -922,6 +923,8 @@ export const pricingTierForTokens = (model: Pick<ModelInfo, 'pricing'>, tokens: 
 export type TurnUsage = {
   inputTokens: number;
   outputTokens: number;
+  /** Image tokens included in inputTokens, excluding any tokens billed as cache reads. */
+  imageInputTokens?: number;
   cacheReadInputTokens?: number;
   cacheCreationInputTokens?: number;
   /** The part of cacheCreationInputTokens written with the 1-hour TTL, billed at CACHE_WRITE_1H_MULTIPLIER. */
@@ -989,7 +992,8 @@ export const resolveAppliedRates = (
   tierBasisTokens: number,
   at: Date | readonly Date[] = []
 ):
-  | (Required<Omit<AppliedRates, 'cacheWrite1h' | 'offPeakMultiplier'>> & Pick<AppliedRates, 'offPeakMultiplier'>)
+  | (Required<Omit<AppliedRates, 'cacheWrite1h' | 'offPeakMultiplier' | 'imageInput'>> &
+      Pick<AppliedRates, 'offPeakMultiplier' | 'imageInput'>)
   | null => {
   const tier = pricingTierForTokens(model, tierBasisTokens);
   // Guard against a malformed or non-tiered pricing map (e.g. a flat
@@ -1009,6 +1013,7 @@ export const resolveAppliedRates = (
           ? tierPricing.input
           : tierPricing.input * CACHE_READ_MULTIPLIER)) * scale,
     cacheWrite: (tierPricing.cache_write ?? tierPricing.input * CACHE_WRITE_MULTIPLIER) * scale,
+    ...(tierPricing.image_input !== undefined ? { imageInput: tierPricing.image_input * scale } : {}),
     ...(model.offPeak ? { offPeakMultiplier: scale } : {}),
   };
 };
@@ -1026,14 +1031,17 @@ const costAtTier = (
   cacheReadTokens: number,
   cacheCreationTokens: number,
   cacheWrite1hTokens = 0,
-  at: Date | readonly Date[] = []
+  at: Date | readonly Date[] = [],
+  imageInputTokens = 0
 ): number => {
   const rates = resolveAppliedRates(model, tierBasisTokens, at);
   if (!rates) return 0;
 
   const oneHourWrites = Math.min(Math.max(cacheWrite1hTokens, 0), cacheCreationTokens);
+  const imageTokens = Math.min(Math.max(imageInputTokens, 0), inputTokens);
   return (
-    rates.input * inputTokens +
+    rates.input * (inputTokens - imageTokens) +
+    (rates.imageInput ?? rates.input) * imageTokens +
     rates.output * outputTokens +
     rates.cacheRead * cacheReadTokens +
     rates.cacheWrite * (cacheCreationTokens - oneHourWrites) +
@@ -1100,7 +1108,8 @@ export const getTurnsCost = (model: ModelInfo, turns: readonly TurnUsage[]): num
       cacheRead,
       cacheCreation,
       turn.cacheWrite1hInputTokens ?? 0,
-      turnPricingInstants(turn)
+      turnPricingInstants(turn),
+      turn.imageInputTokens
     );
     if (turnCost === 0) unpricedUsage += turn.inputTokens + turn.outputTokens + cacheRead + cacheCreation;
     cost += turnCost;

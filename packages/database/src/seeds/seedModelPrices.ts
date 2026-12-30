@@ -34,6 +34,7 @@ const TIER_RATE_FIELDS = [
   'output',
   'cache_read',
   'cache_write',
+  'image_input',
   'audio_input',
   'audio_cache_read',
   'audio_output',

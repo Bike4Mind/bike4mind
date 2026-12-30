@@ -2,10 +2,8 @@ import { ChatModels, NO_TEMPERATURE_MODELS } from '@bike4mind/common';
 import { describe, expect, it } from 'vitest';
 import { SubqBackend } from './subqBackend';
 import {
-  SUBQ_MIN_MAX_TOKENS,
   SUBQ_MODELS,
   isSubqEncryptedReasoning,
-  subqMaxTokens,
   subqReasoningParams,
   subqSamplingParams,
   subqStopSequences,
@@ -81,18 +79,6 @@ describe('subqSamplingParams', () => {
     expect(params).toEqual({ top_p: 0.9, presence_penalty: 0.1, frequency_penalty: 0.2 });
     expect(params).not.toHaveProperty('temperature');
     expect(params).not.toHaveProperty('n');
-  });
-});
-
-describe('subqMaxTokens', () => {
-  it('raises a small budget to 16,000, since reasoning and answer share it', () => {
-    expect(subqMaxTokens(4096)).toBe(SUBQ_MIN_MAX_TOKENS);
-    expect(SUBQ_MIN_MAX_TOKENS).toBe(16_000);
-  });
-
-  it('keeps a larger budget and leaves an unset one unset', () => {
-    expect(subqMaxTokens(64_000)).toBe(64_000);
-    expect(subqMaxTokens(undefined)).toBeUndefined();
   });
 });
 

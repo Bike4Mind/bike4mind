@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T23:01:08.832Z",
+  "generatedAt": "2026-12-30T12:10:55.091Z",
   "entries": [
     {
       "modelId": "claude-fable-5",
@@ -1068,9 +1068,10 @@
       "unit": "per_token",
       "pricing": {
         "4194304": {
-          "input": 5.0000000000000004e-8,
-          "output": 2.5e-7,
-          "cache_read": 5e-9
+          "input": 1.0000000000000001e-7,
+          "output": 5e-7,
+          "cache_read": 1e-8,
+          "image_input": 2.0000000000000002e-7
         }
       }
     },
@@ -1079,9 +1080,10 @@
       "unit": "per_token",
       "pricing": {
         "4194304": {
-          "input": 5.0000000000000004e-8,
-          "output": 2.5e-7,
-          "cache_read": 5e-9
+          "input": 1.0000000000000001e-7,
+          "output": 5e-7,
+          "cache_read": 1e-8,
+          "image_input": 2.0000000000000002e-7
         }
       }
     },

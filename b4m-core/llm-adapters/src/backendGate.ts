@@ -163,7 +163,9 @@ export function resolveListingKey(backend: ModelBackend, ctx: BackendGateContext
     const envUrl = ctx.isSelfHost ? process.env.IMAGE_GEN_BASE_URL : undefined;
     return ctx.apiKeys?.[ModelBackend.LocalImage] || envUrl || null;
   }
-  return ctx.apiKeys?.[backend] || null;
+  const key = ctx.apiKeys?.[backend];
+  if (backend === ModelBackend.SubQ && key === 'expired') return null;
+  return key || null;
 }
 
 /**

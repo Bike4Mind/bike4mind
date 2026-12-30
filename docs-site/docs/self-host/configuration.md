@@ -40,7 +40,7 @@ To move a published port that is already taken on your host, set the matching `*
 
 Set keys for the providers you use. For each provider, the app uses the user's own key first, then a key stored in the admin settings, then the key in `.env.selfhost`. Users add their own provider keys under **More > API Keys** in the profile menu. For local inference, follow the Ollama setup below.
 
-`SUBQ_API_KEY` enables the SubQ Savant chat models and the SubQ Snap decision models in the Decisions API. Decision requests are sent with storage turned off, so SubQ keeps no copy of their inputs.
+`SUBQ_API_KEY` enables the SubQ Savant chat models and the SubQ Snap decision models in the Decisions API. Snap decision requests ask SubQ to skip storage. Savant chat follows SubQ's [Chat Completions data retention policy](https://docs.subq.ai/using-the-api/data-retention/).
 
 ## Local models with Ollama (no API keys)
 

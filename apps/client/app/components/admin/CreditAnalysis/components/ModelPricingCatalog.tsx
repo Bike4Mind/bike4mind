@@ -79,6 +79,7 @@ export const RATE_FIELDS = [
   'output',
   'cache_read',
   'cache_write',
+  'image_input',
   'audio_input',
   'audio_cache_read',
   'audio_output',
@@ -89,6 +90,7 @@ export const RATE_LABELS: Record<RateField, string> = {
   output: 'Output',
   cache_read: 'Cache read',
   cache_write: 'Cache write',
+  image_input: 'Image input',
   audio_input: 'Audio in',
   audio_cache_read: 'Audio cache',
   audio_output: 'Audio out',
@@ -833,6 +835,7 @@ export const ModelPricingCatalog: React.FC<ModelPricingCatalogProps> = ({
                     ) : (
                       <Typography level="body-xs" sx={numberCell}>
                         in {formatRate(row.unit, tier.input)} / out {formatRate(row.unit, tier.output)}
+                        {tier.image_input !== undefined && ` / image input ${formatRate(row.unit, tier.image_input)}`}
                         {tier.audio_input !== undefined &&
                           ` / audio in ${formatRate(row.unit, tier.audio_input)} / audio out ${formatRate(row.unit, tier.audio_output)}`}{' '}
                         ({UNIT_SUFFIX[row.unit] ?? row.unit})

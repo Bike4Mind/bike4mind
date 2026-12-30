@@ -6,8 +6,8 @@ import { expectDegradesOnFailure, makeContext, stubFetch } from './__fixtures__/
 import { createSubqSource, normalizeSubqModels, SUBQ_MODELS_URL } from './subq';
 
 describe('subq source normalization', () => {
-  it('keeps only the pinned Savant chat models from the live listing, sorted by id', () => {
-    // The live listing also carries every Snap decision model and both -latest aliases.
+  it('keeps only the pinned Savant chat models from a mixed listing, sorted by id', () => {
+    // The synthetic listing also includes Snap and both -latest aliases.
     expect(normalizeSubqModels(models).map(r => r.modelId)).toEqual(['subq-savant-1.4', 'subq-savant-1.5']);
   });
 
@@ -49,7 +49,7 @@ describe('subq source normalization', () => {
 describe('subq source fetch', () => {
   it('is configured only when a key is resolved', () => {
     const source = createSubqSource();
-    expect(source.isConfigured({ subq: 'sk-live' } as never, {})).toBe(true);
+    expect(source.isConfigured({ subq: 'test-subq' } as never, {})).toBe(true);
     expect(source.isConfigured({ subq: null } as never, {})).toBe(false);
   });
 
