@@ -47,15 +47,25 @@ beforeEach(async () => {
 });
 
 describe('model trial against a real database', () => {
-  it('grants exactly the allowance to parallel requests, then hides the offer', async () => {
-    const results = await Promise.allSettled(Array.from({ length: 20 }, () => admit('u1')));
-    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(3);
+  // admitModelTrial imports modelAdmission on demand, and overlapping imports of a mocked module can get the real
+  // one. So admits run one at a time here, and the count and the budget are what run in parallel.
+  it('takes exactly the allowance under parallel claims, then refuses a try and hides the offer', async () => {
+    const claims = await Promise.all(Array.from({ length: 20 }, () => modelTrialUseRepository.claim('u1', 3)));
+    expect(claims.filter(Boolean)).toHaveLength(3);
     expect(await modelTrialUseRepository.used('u1')).toBe(3);
+    await expect(admit('u1')).rejects.toMatchObject({ statusCode: 403 });
     await expect(getModelTrialOffer({ user: user('u1'), viaApiKey: false, logger })).resolves.toBeNull();
   });
 
+  it('counts each granted try against the allowance', async () => {
+    for (let i = 0; i < 3; i++) await admit('u2');
+    await expect(admit('u2')).rejects.toMatchObject({ statusCode: 403 });
+    expect(await modelTrialUseRepository.used('u2')).toBe(3);
+  });
+
   it('holds no more than the daily budget across parallel tries of different accounts', async () => {
-    const grants = await Promise.all(Array.from({ length: 10 }, (_, i) => admit(`b${i}`)));
+    const grants: Awaited<ReturnType<typeof admit>>[] = [];
+    for (let i = 0; i < 10; i++) grants.push(await admit(`b${i}`));
     const holds = await Promise.all(
       grants.map(g => g.processOptions.cheapLane.budget!.reserve({ preferredUsd: 0.3, minimumUsd: 0.3 }))
     );
