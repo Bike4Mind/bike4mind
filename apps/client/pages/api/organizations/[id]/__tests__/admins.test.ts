@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
+import { ORG_ROLE_PERMISSIONS } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 
 /**
@@ -285,6 +286,30 @@ describe('PUT /api/organizations/[id]/admins - appointee eligibility', () => {
     it('refuses a manager, who lacks manageRoles', async () => {
       await expect(put(['mgr', 'a'], { id: 'mgr', isAdmin: false }).run()).rejects.toThrow(ForbiddenError);
       expect(update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('from a custom role with manageRoles', () => {
+    const actor = { id: 'lead', isAdmin: false };
+    const teamWhereLeadHolds = (permissions: string[]) => ({
+      ...org(['lead', 'mgr', 'a'].map(userId => ({ userId, permissions: ['read'] }))),
+      adminUserIds: ['mgr'],
+      customRoles: [{ id: 'r1', name: 'Lead', description: '', permissions, memberUserIds: ['lead'] }],
+    });
+
+    it.each([
+      ['add', ['mgr', 'a']],
+      ['remove', []],
+    ])('refuses to %s a manager without the permissions a manager has', async (_label, adminUserIds) => {
+      findById.mockResolvedValue(teamWhereLeadHolds(['manageRoles']));
+      await expect(put(adminUserIds, actor).run()).rejects.toThrow(ForbiddenError);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('adds and removes managers with every permission a manager has', async () => {
+      findById.mockResolvedValue(teamWhereLeadHolds(['manageRoles', ...ORG_ROLE_PERMISSIONS.manager]));
+      await put(['a'], actor).run();
+      expect(update).toHaveBeenCalledWith(expect.objectContaining({ adminUserIds: ['a'] }));
     });
   });
 

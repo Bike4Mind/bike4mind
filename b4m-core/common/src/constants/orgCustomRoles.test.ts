@@ -94,6 +94,13 @@ describe('who may manage and assign custom roles', () => {
     expect(canAssignOrgRole(delegate, org, 'member', 'empty')).toBe(false);
   });
 
+  it('checks the permissions of the team role alone when the actor is also an orgs:manage delegate', () => {
+    const withNarrowLead = { ...org, customRoles: [role('narrow', ['manageRoles', 'viewUsage'], ['member'])] };
+    const actor = { id: 'member', adminPermissions: ['orgs:manage'] };
+    expect(canManageOrgCustomRole(actor, withNarrowLead, { permissions: ['viewUsage'] })).toBe(true);
+    expect(canManageOrgCustomRole(actor, withNarrowLead, { permissions: ['manageMembers'] })).toBe(false);
+  });
+
   it('refuses an unknown role for everyone, the owner included', () => {
     expect(canAssignOrgRole({ id: 'owner' }, org, 'member', 'gone')).toBe(false);
     expect(canAssignOrgRole({ id: 'x', isAdmin: true }, org, 'member', 'gone')).toBe(false);

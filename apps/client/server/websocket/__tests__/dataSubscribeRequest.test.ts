@@ -702,6 +702,35 @@ describe('dataSubscribeRequest WS handler - organization field scoping', () => {
   });
 
   it.each([
+    ['plain member', 'caller-1', true],
+    ['custom role without manageMembers or manageRoles', 'auditor-1', true],
+    ['custom role with manageRoles', 'lead-1', false],
+    ['co-owner', 'co-1', false],
+    ['owner', 'owner-1', false],
+  ])('scopes a %s subscription to the appropriate custom role fields', async (_role, id, withheld) => {
+    connectionRow = { userId: id };
+    (User.findById as ReturnType<typeof vi.fn>).mockResolvedValue({ id, _id: id });
+    (Organization.findById as ReturnType<typeof vi.fn>).mockResolvedValue({
+      userId: 'owner-1',
+      coOwnerUserIds: ['co-1'],
+      customRoles: [
+        { id: 'r1', permissions: ['viewAudit'], memberUserIds: ['auditor-1'] },
+        { id: 'r2', permissions: ['manageRoles'], memberUserIds: ['lead-1'] },
+      ],
+      users: ['co-1', 'auditor-1', 'lead-1', 'caller-1'].map(userId => ({ userId })),
+    });
+    await func(
+      organizationEvent({ _id: orgId }) as Parameters<typeof func>[0],
+      {} as Parameters<typeof func>[1],
+      noopLogger as Parameters<typeof func>[2]
+    );
+    const fields = find.mock.calls[0][1] as Record<string, boolean>;
+    for (const path of ['customRoles.description', 'customRoles.permissions', 'customRoles.memberUserIds']) {
+      expect(fields[path]).toBe(withheld ? false : undefined);
+    }
+  });
+
+  it.each([
     ['a non-existent organization', orgId, null],
     ['a malformed organization id', 'not-an-object-id', null],
   ])('fails closed for %s', async (_case, id, found) => {
