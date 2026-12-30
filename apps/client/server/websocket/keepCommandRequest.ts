@@ -1,10 +1,11 @@
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { isAuthInfraFailure } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
-import { KeepCommandRequestAction } from '@bike4mind/common';
+import { KeepCommandRequestAction, TooManyRequestsError } from '@bike4mind/common';
 import { verifyJwtToken, checkRateLimit } from '@bike4mind/server-utils/cli/auth';
 import { withWebSocketContext, sendToClient, sendToConnection } from '@bike4mind/server-utils/websocket/utils';
 import { APIGatewayProxyWebsocketEventV2 } from 'aws-lambda';
 import { recordUserActivity } from '@server/users/recordUserActivity';
+import { rateLimitRefusalFields } from './rateLimitRefusal';
 
 /**
  * WebSocket handler: Web HUD -> Keep (CLI) command relay
@@ -52,12 +53,14 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     userId = user.id;
     await checkRateLimit(userId, undefined, { bucket: 'ws' });
   } catch (error) {
+    const rateLimited = error instanceof TooManyRequestsError;
     await sendToConnection(connectionId, endpoint, {
       action: 'keep_command_result' as const,
       requestId,
       success: false,
+      ...(rateLimited && rateLimitRefusalFields(error)),
       error:
-        error instanceof ForbiddenError || isAuthInfraFailure(error)
+        rateLimited || error instanceof ForbiddenError || isAuthInfraFailure(error)
           ? error.message
           : 'Authentication failed. Sign in again and retry.',
     });

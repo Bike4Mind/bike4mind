@@ -20,6 +20,7 @@ const mockRecordUserActivity = vi.hoisted(() => vi.fn());
 vi.mock('@server/users/recordUserActivity', () => ({ recordUserActivity: mockRecordUserActivity }));
 
 import { func } from './keepCommandRequest';
+import { KeepCommandResultAction, TooManyRequestsError } from '@bike4mind/common';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
 
@@ -68,6 +69,27 @@ describe('keepCommandRequest websocket handler', () => {
       'https://example.test/test',
       expect.objectContaining({ action: 'keep_command_result', success: false })
     );
+  });
+
+  it('tells a rate-limited session when to retry instead of asking it to sign in again', async () => {
+    const message = 'Rate limit exceeded: 60 requests per minute. This limit resets in 42 seconds.';
+    vi.mocked(checkRateLimit).mockRejectedValueOnce(
+      new TooManyRequestsError(message, { errorCode: 'rate_limit_exceeded', retryAfter: 42, limit: 60 })
+    );
+
+    await run();
+
+    const frame = {
+      action: 'keep_command_result',
+      requestId: 'req-1',
+      success: false,
+      error: message,
+      errorCode: 'rate_limit_exceeded',
+      retryAfter: 42,
+    };
+    expect(sendToConnection).toHaveBeenCalledExactlyOnceWith('conn-1', 'https://example.test/test', frame);
+    expect(KeepCommandResultAction.parse(frame)).toEqual(frame);
+    expect(sendToClient).not.toHaveBeenCalled();
   });
 });
 
