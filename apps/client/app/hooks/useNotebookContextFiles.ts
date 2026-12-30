@@ -23,6 +23,11 @@ export interface AddToNotebookContextOptions {
    * whole notebook). Defaults to true, matching every deliberate user gesture.
    */
   propagateToProjects?: boolean;
+  /**
+   * Replaces the default failure toast. Receives the files that were not attached, already rolled back:
+   * all of them when the write fails, or only those the server refused.
+   */
+  onFilesFailed?: (files: IFabFileDocument[]) => void;
 }
 
 /**
@@ -104,8 +109,9 @@ export function useNotebookContextFiles() {
   );
 
   /**
-   * Attaches files, resolving true when any was added. Shows its own failure toast. Does not check
-   * image scans: use addToNotebookContext unless the caller's flow already accepts the file.
+   * Attaches files, resolving true when any was added. Shows its own failure toast unless given
+   * `onFilesFailed`. Does not check image scans: use addToNotebookContext unless the caller's flow
+   * already accepts the file.
    */
   const addFilesToNotebookContext = useCallback(
     async (
@@ -137,34 +143,55 @@ export function useNotebookContextFiles() {
       // could not be rolled back safely; the copy is then patched only once the write lands.
       const patchedEarly = isWorkBenchHydrated(sid);
       if (patchedEarly) patchSessionCopy(sid, 'add', ids);
+      const rollBack = (fileIds: string[]) => {
+        setWorkBenchFiles(sid, prev => prev.filter(f => !fileIds.includes(f.id)));
+        if (patchedEarly) patchSessionCopy(sid, 'remove', fileIds);
+      };
+      const reportFailed = (files: IFabFileDocument[]) => {
+        if (options?.onFilesFailed) return options.onFilesFailed(files);
+        const label = files.length === 1 ? `"${files[0].fileName}"` : `${files.length} files`;
+        toast.error(`Could not add ${label} to this notebook`);
+      };
+      // The server drops files the user may not attach and still answers 200, so read what it stored.
+      const refused = new Set<string>();
       try {
         await writeInFileOrder(
           sid,
           ids,
-          () =>
-            updateSession({
+          async () => {
+            const session = await updateSession({
               id: sid,
               knowledgeIds: ids,
               knowledgeIdsMode: 'add',
               propagateToProjects: options?.propagateToProjects ?? true,
-            }),
+            });
+            if (!session?.knowledgeIds) return;
+            const stored = new Set(session.knowledgeIds.map(id => id.toLowerCase()));
+            ids.filter(id => !stored.has(id.toLowerCase())).forEach(id => refused.add(id));
+          },
           (outcome, unclaimed) => {
-            if (outcome === 'saved') {
-              patchSessionCopy(sid, 'add', unclaimed);
+            if (outcome === 'failed') {
+              rollBack(unclaimed);
               return;
             }
-            setWorkBenchFiles(sid, prev => prev.filter(f => !unclaimed.includes(f.id)));
-            if (patchedEarly) patchSessionCopy(sid, 'remove', unclaimed);
+            patchSessionCopy(
+              sid,
+              'add',
+              unclaimed.filter(id => !refused.has(id))
+            );
+            const refusedUnclaimed = unclaimed.filter(id => refused.has(id));
+            if (refusedUnclaimed.length > 0) rollBack(refusedUnclaimed);
           }
         );
       } catch (error) {
-        const label = added.length === 1 ? `"${added[0].fileName}"` : `${added.length} files`;
-        toast.error(`Could not add ${label} to this notebook`);
+        reportFailed(added);
         throw error;
       } finally {
         markPending(ids, false);
       }
-      return true;
+      const failed = added.filter(f => refused.has(f.id));
+      if (failed.length > 0) reportFailed(failed);
+      return failed.length < added.length;
     },
     [markPending, patchSessionCopy, updateSession]
   );

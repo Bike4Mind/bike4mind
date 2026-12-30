@@ -32,7 +32,7 @@ const admittedCount = (claims: { admitted: boolean }[]) => claims.filter(claim =
 
 describe('claimVoiceCallSlot against the real cache store', () => {
   it('admits exactly the cap when more callers start at once than there are slots', async () => {
-    const limits = { maxConcurrentCalls: 3, paidReservedCalls: 0 };
+    const limits = { maxConcurrentCalls: 3, freeMaxConcurrentCalls: 3 };
     const claims = await Promise.all(
       Array.from({ length: 12 }, (_, i) => claimVoiceCallSlot(cacheRepository, `caller-${i}`, limits, false))
     );
@@ -40,7 +40,7 @@ describe('claimVoiceCallSlot against the real cache store', () => {
   });
 
   it('two callers racing for the last slot: one gets it', async () => {
-    const limits = { maxConcurrentCalls: 2, paidReservedCalls: 0 };
+    const limits = { maxConcurrentCalls: 2, freeMaxConcurrentCalls: 2 };
     expect((await claimVoiceCallSlot(cacheRepository, 'first', limits, false)).admitted).toBe(true);
     const claims = await Promise.all([
       claimVoiceCallSlot(cacheRepository, 'racer-a', limits, false),
@@ -50,7 +50,7 @@ describe('claimVoiceCallSlot against the real cache store', () => {
   });
 
   it('holds the free share under a burst of free callers, leaving the reserve for paid ones', async () => {
-    const limits = { maxConcurrentCalls: 4, paidReservedCalls: 2 };
+    const limits = { maxConcurrentCalls: 4, freeMaxConcurrentCalls: 2 };
     const free = await Promise.all(
       Array.from({ length: 8 }, (_, i) => claimVoiceCallSlot(cacheRepository, `free-${i}`, limits, true))
     );
@@ -64,7 +64,7 @@ describe('claimVoiceCallSlot against the real cache store', () => {
   it('keeps each call on its own lease: ending one of two simultaneous calls leaves the other its slot', async () => {
     const logger = { warn: vi.fn() } as unknown as Logger;
     const caller = { id: 'same-account' } as IUserDocument;
-    const limits = { maxConcurrentCalls: 2, paidReservedCalls: 0 };
+    const limits = { maxConcurrentCalls: 2, freeMaxConcurrentCalls: 2 };
     const args = { user: caller, limits, store: cacheRepository, logger, route: 'v2' as const };
     const [first, second] = await Promise.all([admitVoiceCall(args), admitVoiceCall(args)]);
     expect(first.slotId).not.toBe(second.slotId);

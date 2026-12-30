@@ -284,6 +284,9 @@ export async function reportImageJobs(
   notes: readonly string[] = []
 ): Promise<string> {
   if (!result.ok) {
+    if (result.code === 'daily_limit_reached') {
+      return `Error: ${result.message} Do not retry this image request until the daily limit resets.`;
+    }
     const reasons = result.code === 'unsupported_by_model' ? result.failures.map(failure => failure.reason) : [];
     return `${label} failed (${result.code}): ${reasons.length > 0 ? reasons.join(' ') : result.message}`;
   }

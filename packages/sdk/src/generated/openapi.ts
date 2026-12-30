@@ -6575,6 +6575,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6593,6 +6594,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6653,6 +6655,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6680,6 +6683,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6698,6 +6702,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6716,6 +6721,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6734,6 +6740,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6752,6 +6759,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -16102,7 +16110,12 @@ export interface components {
       request_id?: string;
       /** @enum {string} */
       errorCode?:
-        'account_suspended' | 'spend_frozen' | 'voice_user_limit' | 'voice_free_paused' | 'model_requires_subscription';
+        | 'account_suspended'
+        | 'spend_frozen'
+        | 'voice_user_limit'
+        | 'voice_free_paused'
+        | 'model_requires_subscription'
+        | 'org_model_not_allowed';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -23042,11 +23055,13 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. */
+      /** @description Rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`). */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -26237,11 +26252,13 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description The provider rate-limited the request. */
+      /** @description The API key or provider rate-limited the request, or the free account reached its overall or text-to-speech daily limit (`errorCode: "daily_free_limit_reached"`). */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -26587,7 +26604,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. `Retry-After` says when to try again; reserved credits are refunded. */
+      /** @description The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. Provider refusals refund reserved credits. A free account at its overall or music daily limit receives `errorCode: "daily_free_limit_reached"` before credits are reserved. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -26944,7 +26961,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. `Retry-After` says when to try again; reserved credits are refunded. */
+      /** @description The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. Provider refusals refund reserved credits. A free account at its overall or sound effect daily limit receives `errorCode: "daily_free_limit_reached"` before credits are reserved. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -29579,11 +29596,13 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. */
+      /** @description Per-user rate limit exceeded, or the free account reached its chat daily limit (`errorCode: "daily_free_limit_reached"`). The question stays open for another reply. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -32918,6 +32937,8 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint. */
           Deprecation?: string;
           /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 17 Feb 2027 00:00:00 GMT` on this endpoint. */
@@ -33154,6 +33175,8 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint. */
           Deprecation?: string;
           /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 17 Feb 2027 00:00:00 GMT` on this endpoint. */
@@ -33515,6 +33538,8 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -44480,6 +44505,8 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -45335,6 +45362,8 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -46571,7 +46600,7 @@ export interface operations {
           'application/json': components['schemas']['createVoiceSessionResponse200'];
         };
       };
-      /** @description No default voice agent is configured for this deployment. */
+      /** @description No default voice agent is configured for this deployment, or `reasoningModelId` is unavailable. */
       400: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -46605,7 +46634,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key does not hold `ai:generate`, Voice is not enabled on this deployment (`voiceV2Enabled` is off), or the caller already has the maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts until the voice plan's minutes reset; paid accounts are not affected. Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: "api_key_requires_subscription"` only a paid plan helps. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      /** @description The API key does not hold `ai:generate`, Voice is not enabled on this deployment (`voiceV2Enabled` is off), or the caller already has the maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts until the voice plan's minutes reset; paid accounts are not affected. Also `403` (`errorCode: "org_model_not_allowed"`) when the caller's organization policy does not allow the reasoning model. Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: "api_key_requires_subscription"` only a paid plan helps. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -46733,7 +46762,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Rate limit exceeded, or the account used up its tokens-per-minute allowance (`errorCode: "token_rate_limit_exceeded"`; `Retry-After` says when the window drains). Also `429` (`errorCode: "voice_free_daily_limit"`) for a free account that has used its voice minutes for the UTC day; `Retry-After` is the next UTC midnight. Paid accounts are not affected, nor is a reconnect (`isReconnect`) within five minutes of the call starting, unless the call was already ended. */
+      /** @description Rate limit exceeded, or the account used up its tokens-per-minute allowance (`errorCode: "token_rate_limit_exceeded"`; `Retry-After` says when the window drains). Also `429` (`errorCode: "voice_free_daily_limit"`) for a free account that has used its voice minutes for the UTC day, or (`errorCode: "daily_free_limit_reached"`) its daily chat allowance, which the turns of a call use; `Retry-After` is the next UTC midnight. Paid accounts are not affected, nor is a reconnect (`isReconnect`) within five minutes of the call starting, unless the call was already ended. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -57814,7 +57843,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded, or the account used up its tokens-per-minute or concurrent-request allowance (`errorCode: "token_rate_limit_exceeded"`, with a `Retry-After` for when the window drains, or `"concurrency_limit_exceeded"`). */
+      /** @description Per-user rate limit exceeded, or the account used up its tokens-per-minute or concurrent-request allowance (`errorCode: "token_rate_limit_exceeded"`, with a `Retry-After` for when the window drains, or `"concurrency_limit_exceeded"`). A free account at its overall or image daily limit receives `errorCode: "daily_free_limit_reached"`. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

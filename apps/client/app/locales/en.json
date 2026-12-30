@@ -819,6 +819,7 @@
     "count_file_one": "{{count}} file",
     "count_file_other": "{{count}} files",
     "add_to_session_success": "Adding file: {{fileNames}} to {{sessionName}}",
+    "add_to_session_error": "Could not add {{fileNames}} to {{sessionName}}",
     "add_file_success": "Adding file: {{fileNames}}",
     "browse_files": "Browse Files",
     "create_new_knowledge": "Create File",

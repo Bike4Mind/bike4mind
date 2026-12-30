@@ -345,19 +345,41 @@ const FileBrowserContent = () => {
     // A tour step after adding a file says "Press Send", and the default bottom-right toast sits on Send.
     const toastOptions = isCoreTutorialWalkActive() ? { position: 'top-center' as const } : undefined;
 
-    addFilesToNotebookContext(currentSessionId, applicableFiles)
+    const sessionName =
+      currentSession && currentSession.id === currentSessionId ? formatSessionTitle(currentSession.name) : undefined;
+    const failedIds = new Set<string>();
+    const reportFailedFiles = (files: IFabFileDocument[]) => {
+      files.forEach(file => failedIds.add(file.id));
+      toast.error(
+        t('file_browser.add_to_session_error', {
+          fileNames: files.map(file => file.fileName).join(', '),
+          sessionName,
+          interpolation: { escapeValue: false },
+        }),
+        toastOptions
+      );
+    };
+
+    addFilesToNotebookContext(
+      currentSessionId,
+      applicableFiles,
+      sessionName ? { onFilesFailed: reportFailedFiles } : undefined
+    )
       .then(added => {
-        if (!added || !currentSession) return;
+        if (!added || !sessionName) return;
         toast.success(
           t('file_browser.add_to_session_success', {
-            fileNames,
-            sessionName: formatSessionTitle(currentSession.name),
+            fileNames: applicableFiles
+              .filter(file => !failedIds.has(file.id))
+              .map(file => file.fileName)
+              .join(', '),
+            sessionName,
             interpolation: { escapeValue: false },
           }),
           toastOptions
         );
       })
-      // The hook already rolled back and told the user.
+      // The hook already rolled back and reported the failure.
       .catch(() => {});
     toast.success(
       t('file_browser.add_file_success', { fileNames, interpolation: { escapeValue: false } }),

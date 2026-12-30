@@ -20,6 +20,7 @@ import {
   IUserUsageActivity,
   INonApiUsage,
   IUsageMinute,
+  UsageEventFeature,
   IOwnerSpendDay,
   IOwnerSpendFeature,
   IOwnerSpendMember,
@@ -1628,6 +1629,28 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
         },
       },
       { $project: { _id: 0, total: 1 } },
+    ]);
+    return result?.total ?? 0;
+  }
+
+  /** findDailySpendByUser narrowed to `features`; the same index and cheap-lane filter apply. */
+  async findDailySpendByUserForFeatures(
+    userId: string,
+    since: Date,
+    features: readonly UsageEventFeature[],
+    options?: { cheapLane?: 'exclude' }
+  ): Promise<number> {
+    const [result] = await this.model.aggregate<{ total: number }>([
+      {
+        $match: {
+          ownerId: userId,
+          ownerType: 'User',
+          createdAt: { $gte: since },
+          feature: { $in: [...features] },
+          ...(options?.cheapLane === 'exclude' ? { 'requestMeta.cheapLane': { $ne: true } } : {}),
+        },
+      },
+      { $group: { _id: null, total: { $sum: '$creditsCharged' } } },
     ]);
     return result?.total ?? 0;
   }

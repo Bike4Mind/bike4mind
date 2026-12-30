@@ -116,6 +116,7 @@ import {
   cheapLaneProcessOption,
   type CheapLaneAdmission,
 } from '@bike4mind/server-utils/billing/cheapLane';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { imageModerationIncidents } from '@bike4mind/server-utils/moderation/imageModerationIncidents';
@@ -409,9 +410,9 @@ export async function processQuest(
   // Recheck the current policy against the door's admission. Legacy and internal turns keep ordinary caps.
   let cheapLane: CheapLaneAdmission | undefined;
   try {
-    // Every quest-creating surface (web app, public chat API, Slack, voice proxy) lands here, so this
-    // is the cap's backstop. A capped turn is the user's limit, not a processing failure: settle the
-    // quest with the reason instead of throwing into the route's generic-failure reply and metric.
+    // Web app and public chat API turns land here, so this is the caps' backstop for them. A capped turn is
+    // the user's limit, not a processing failure: settle the quest with the reason instead of throwing into
+    // the route's generic-failure reply and metric.
     try {
       // Ahead of the cap and the turn: a frozen subject is refused before any context is assembled.
       await assertSpendNotFrozen(
@@ -445,6 +446,13 @@ export async function processQuest(
         user: storedUser,
         billingOrganizationId: params.organizationId,
         usageEventRepository,
+        logger,
+        ...(cheapLane?.turn ? { cheapLane: cheapLane.turn } : {}),
+      });
+      await checkFreeTierFeatureDailyLimit({
+        user: storedUser,
+        feature: 'chat',
+        billingOrganizationId: params.organizationId,
         logger,
         ...(cheapLane?.turn ? { cheapLane: cheapLane.turn } : {}),
       });
