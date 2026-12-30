@@ -280,7 +280,7 @@ describe('arguments written after a redirect', () => {
 
   // Costs are asserted as parser calls, not time, so a slow machine cannot fail them.
   it('checks for cut words once however many split targets a source has', async () => {
-    const lines = Array.from({ length: 300 }, () => 'a > $a-$b.log 2>e').join('\n');
+    const lines = Array.from({ length: 80 }, () => 'a > $a-$b.log 2>e').join('\n');
     const searches = vi.spyOn(Node.prototype, 'descendantsOfType');
     const scan = await scanShell(`${lines}\npnpm test > a$x$1>> $a-$b.log`, proj, [proj], 60_000);
     expect(searches.mock.calls.filter(([type]) => type === 'file_descriptor')).toHaveLength(1);
@@ -289,7 +289,7 @@ describe('arguments written after a redirect', () => {
   });
 
   it('reads each nested redirect once and does not walk up the tree for each command', async () => {
-    const levels = 200;
+    const levels = 100;
     let command = 'a';
     for (let level = 0; level < levels; level++) command = `a > $v-$1$(${command})`;
     const reads = vi.spyOn(Node.prototype, 'childrenForFieldName');
@@ -301,5 +301,27 @@ describe('arguments written after a redirect', () => {
     expect(scan?.argumentsAfterRedirect).toBeUndefined();
     reads.mockRestore();
     climbs.mockRestore();
+  });
+
+  // Reading split targets together costs more the longer the source, so it stops at a fixed length.
+  it('reads split targets one parsed node at a time in a source past the length bound', async () => {
+    const short = 'pnpm test > $a-$b.log';
+    expect((await scanShell(short, proj, [proj]))?.argumentsAfterRedirect).toBeUndefined();
+    const long = `echo ${'k'.repeat(2048)}\n${short}`;
+    expect((await scanShell(long, proj, [proj]))?.argumentsAfterRedirect).toBe(true);
+  });
+
+  it('walks each nested brace target a fixed number of times past the length bound', async () => {
+    const levels = 200;
+    let command = 'a';
+    for (let level = 0; level < levels; level++) command = `a > {x,y}$1$(${command})`;
+    const walks = vi.spyOn(Node.prototype, 'children', 'get');
+    const searches = vi.spyOn(Node.prototype, 'descendantsOfType');
+    const scan = await scanShell(command, proj, [proj], 60_000);
+    expect(walks.mock.calls.length).toBeLessThan(levels * 100);
+    expect(searches.mock.calls.filter(([type]) => type === 'raw_string').length).toBeLessThan(levels / 10);
+    expect(scan?.argumentsAfterRedirect).toBe(true);
+    walks.mockRestore();
+    searches.mockRestore();
   });
 });

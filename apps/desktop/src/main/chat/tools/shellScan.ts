@@ -608,6 +608,16 @@ function redirectOperator(node: Node): string | undefined {
   return node.children.find(child => child && !child.isNamed)?.type;
 }
 
+/**
+ * The longest source in which the parser's pieces of a split redirect target are read together. The added work grows
+ * with the square of the length, so a longer source is read one parsed node at a time.
+ */
+const MAX_JOINED_SOURCE = 2048;
+
+function readsSplitTargets(tree: Node['tree']): boolean {
+  return tree.rootNode.endIndex <= MAX_JOINED_SOURCE;
+}
+
 /** A whole `${name}`: the only brace expansion a split redirect target is joined across. */
 const PLAIN_EXPANSION = /^\$\{\w+\}$/;
 
@@ -703,7 +713,7 @@ function readRedirectWords(redirect: Node): string[] {
   const nodes = redirect.childrenForFieldName('destination').filter((node): node is Node => node !== null);
   const parsed = nodes.map(node => node.text);
   const touches = nodes.map((node, at) => at > 0 && node.startIndex === nodes[at - 1]?.endIndex);
-  if (!touches.includes(true)) return parsed;
+  if (!touches.includes(true) || !readsSplitTargets(redirect.tree)) return parsed;
   const continued = redirect.text.includes('\\\n');
   if (continued || !nodes.every(joinable) || OTHER_DOLLAR.test(unquotedText(redirect))) return parsed;
   if (cutsAWord(redirect.tree)) return parsed;
@@ -8158,8 +8168,11 @@ function braceExpandedWords(node: Node): Node[] {
       return named;
     case 'for_statement':
       return node.childrenForFieldName('value').filter((child): child is Node => child !== null);
-    case 'file_redirect':
-      return node.childrenForFieldName('destination').filter((child): child is Node => child !== null);
+    case 'file_redirect': {
+      // Every piece of the target while they are read together, else the first.
+      const pieces = node.childrenForFieldName('destination').filter((child): child is Node => child !== null);
+      return readsSplitTargets(node.tree) ? pieces : pieces.slice(0, 1);
+    }
     default:
       return [];
   }
