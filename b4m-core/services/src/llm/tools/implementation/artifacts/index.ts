@@ -223,7 +223,7 @@ export const listArtifactsTool: ToolDefinition = {
       name: 'list_artifacts',
       description:
         "Lists the user's saved Bike4Mind artifacts (documents, code, diagrams, apps), newest first. q searches " +
-        'titles; type narrows a search. Pass next_cursor for the next page. Read one with get_artifact. ' +
+        'titles and descriptions, not content; type narrows a search. Pass next_cursor for the next page. Read one with get_artifact. ' +
         ARTIFACTS_UNTRUSTED_NOTE,
       parameters: {
         type: 'object',

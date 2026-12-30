@@ -100,6 +100,53 @@ export function frameLibraryContent(
 
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 
+const framedBytes = (body: string) => Buffer.byteLength(stripControl(body), 'utf8');
+const fitsBudget = (body: string) => framedBytes(body) <= RESULT_BUDGET;
+
+/** The longest start of `text` within `maxBytes` of UTF-8, never splitting a character. */
+function startWithinBytes(text: string, maxBytes: number): string {
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.length <= maxBytes) return text;
+  let end = Math.max(0, maxBytes);
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end -= 1;
+  return bytes.subarray(0, end).toString('utf8');
+}
+
+/**
+ * A summary followed by one document's text, with the text cut so both fit the budget. `summarize`
+ * is told whether that cut happened, so the flag the model reads covers it.
+ */
+function withFittedText(summarize: (cut: boolean) => object, label: string, text: string): string {
+  const compose = (cut: boolean, part: string) => `${json(summarize(cut))}\n\n${label}:\n${part}`;
+  const whole = compose(false, text);
+  if (fitsBudget(whole)) return whole;
+  return compose(true, startWithinBytes(stripControl(text), RESULT_BUDGET - framedBytes(compose(true, ''))));
+}
+
+type Page = { data: unknown[]; next_cursor: string | null };
+const MAX_PAGE_ATTEMPTS = 5;
+
+/**
+ * One page whose rows all fit the budget. Only the server can mint a cursor, so when a page is too
+ * long it is fetched again with the number of rows that fit: next_cursor then follows the last row
+ * shown, and no row is skipped. A lone row over the budget is left to the frame's cap.
+ */
+async function fittingPage(
+  limit: number,
+  fetchPage: (limit: number) => Promise<Page>,
+  render: (page: Page) => string
+): Promise<string> {
+  let size = limit;
+  for (let attempt = 0; attempt < MAX_PAGE_ATTEMPTS; attempt += 1) {
+    const page = await fetchPage(size);
+    const body = render(page);
+    if (page.data.length <= 1 || fitsBudget(body)) return body;
+    size = page.data.length - 1;
+    while (size > 1 && !fitsBudget(render({ ...page, data: page.data.slice(0, size) }))) size -= 1;
+  }
+  throw new Error('The page is too long to return whole. Ask again with a smaller limit.');
+}
+
 const BAD_CURSOR = 'The cursor is not valid for this tool. Omit cursor, or pass the exact next_cursor it returned.';
 
 /** A server refusal in words the model can act on; anything else keeps the client's own wording. */
@@ -140,7 +187,7 @@ export const listArtifactsTool: ToolDefinition = {
     name: 'list_artifacts',
     description:
       "Lists the signed-in user's own Bike4Mind artifacts (documents, pages, diagrams and the like made in Bike4Mind), newest first. " +
-      'With q, a full-text search over titles and content, e.g. q "2027 business plan"; type narrows a search. ' +
+      'With q, a full-text search over titles and descriptions, not content, e.g. q "2027 business plan"; type narrows a search. ' +
       'Artifacts shared with the user are not listed, though get_artifact reads them by id. Paginated; drop the cursor when q or type changes. ' +
       `Read one with get_artifact. ${UNTRUSTED_NOTE}`,
     parameters: {
@@ -164,15 +211,19 @@ export const listArtifactsTool: ToolDefinition = {
     if (type && !ArtifactTypeSchema.safeParse(type).success) throw new Error(`"${type}" is not an artifact type.`);
     if (type && !q) throw new Error('type narrows a search: pass q as well, or omit type to list everything.');
     const page = pagination(input);
-    const result = await guarded(
-      () =>
-        q
-          ? library.client.searchArtifacts({ q, ...(type ? { type } : {}), ...page }, context.signal)
-          : library.client.listArtifacts(page, context.signal),
-      { forbidden: ARTIFACTS_FORBIDDEN, badCursor: true }
+    const body = await fittingPage(
+      page.limit,
+      limit =>
+        guarded(
+          () =>
+            q
+              ? library.client.searchArtifacts({ q, ...(type ? { type } : {}), ...page, limit }, context.signal)
+              : library.client.listArtifacts({ ...page, limit }, context.signal),
+          { forbidden: ARTIFACTS_FORBIDDEN, badCursor: true }
+        ),
+      result => json({ artifacts: result.data.map(toArtifact), next_cursor: result.next_cursor })
     );
-    const body = { artifacts: result.data.map(toArtifact), next_cursor: result.next_cursor };
-    return frameLibraryContent(`Artifacts${q ? ` matching "${stripControl(q)}"` : ''}.`, json(body));
+    return frameLibraryContent(`Artifacts${q ? ` matching "${stripControl(q)}"` : ''}.`, body);
   },
 };
 
@@ -181,7 +232,7 @@ export const getArtifactTool: ToolDefinition = {
     name: 'get_artifact',
     description:
       'Reads one Bike4Mind artifact the user can open, with its content: the current version or the version named. ' +
-      `Content longer than max_chars (default ${DEFAULT_ARTIFACT_CHARS}, at most ${MAX_ARTIFACT_CHARS}) is cut and marked content_truncated. ${UNTRUSTED_NOTE}`,
+      `Content longer than max_chars (default ${DEFAULT_ARTIFACT_CHARS}, at most ${MAX_ARTIFACT_CHARS}) or than the result can hold is cut and marked content_truncated. ${UNTRUSTED_NOTE}`,
     parameters: {
       type: 'object',
       properties: {
@@ -212,22 +263,42 @@ export const getArtifactTool: ToolDefinition = {
       forbidden: ARTIFACTS_FORBIDDEN,
     });
     const content = strOrNull(a.content);
-    const summary = {
+    const summarize = (cut: boolean) => ({
       id,
       version: typeof a.version === 'number' ? a.version : (rawVersion ?? 0),
       version_tag: strOrNull(a.version_tag),
       artifact: rawVersion === undefined ? toArtifact(a) : null,
       untrusted_change_description: strOrNull(a.change_description),
-      content_truncated: content !== null && content.length > maxChars,
+      content_truncated: cut || (content !== null && content.length > maxChars),
       content_chars: content?.length ?? 0,
-    };
+    });
     const body =
-      content === null ? json(summary) : `${json(summary)}\n\nuntrusted_content:\n${content.slice(0, maxChars)}`;
+      content === null
+        ? json(summarize(false))
+        : withFittedText(summarize, 'untrusted_content', content.slice(0, maxChars));
     return frameLibraryContent(`Artifact ${stripControl(id)}.`, body);
   },
 };
 
 const LAKES_FORBIDDEN = 'Data lakes were refused by the server: Data Lakes may be off on this deployment.';
+
+function toLake(row: unknown) {
+  const l = asRecord(row);
+  return {
+    id: str(l.id),
+    slug: str(l.slug),
+    untrusted_name: str(l.name),
+    untrusted_description: strOrNull(l.description),
+    access_reason: str(l.access_reason),
+    organization_id: strOrNull(l.organization_id),
+    is_public: l.is_public === true,
+    built_in: l.built_in === true,
+    status: str(l.status),
+    file_count: num(l.file_count),
+    can_manage: l.can_manage === true,
+    ...(typeof l.is_followed === 'boolean' ? { is_followed: l.is_followed } : {}),
+  };
+}
 
 export const listLakesTool: ToolDefinition = {
   schema: {
@@ -255,32 +326,21 @@ export const listLakesTool: ToolDefinition = {
     if (publicLakes && !PublicLakeScopeSchema.safeParse(publicLakes).success) {
       throw new Error(`The "public_lakes" argument must be one of: ${PublicLakeScopeSchema.options.join(', ')}.`);
     }
-    const result = await guarded(
-      () =>
-        library.client.listLakes(
-          { ...pagination(input), ...(publicLakes ? { public_lakes: publicLakes } : {}) },
-          context.signal
+    const page = pagination(input);
+    const body = await fittingPage(
+      page.limit,
+      limit =>
+        guarded(
+          () =>
+            library.client.listLakes(
+              { ...page, limit, ...(publicLakes ? { public_lakes: publicLakes } : {}) },
+              context.signal
+            ),
+          { forbidden: LAKES_FORBIDDEN, badCursor: true }
         ),
-      { forbidden: LAKES_FORBIDDEN, badCursor: true }
+      result => json({ lakes: result.data.map(toLake), next_cursor: result.next_cursor })
     );
-    const lakes = result.data.map(row => {
-      const l = asRecord(row);
-      return {
-        id: str(l.id),
-        slug: str(l.slug),
-        untrusted_name: str(l.name),
-        untrusted_description: strOrNull(l.description),
-        access_reason: str(l.access_reason),
-        organization_id: strOrNull(l.organization_id),
-        is_public: l.is_public === true,
-        built_in: l.built_in === true,
-        status: str(l.status),
-        file_count: num(l.file_count),
-        can_manage: l.can_manage === true,
-        ...(typeof l.is_followed === 'boolean' ? { is_followed: l.is_followed } : {}),
-      };
-    });
-    return frameLibraryContent('Data lakes.', json({ lakes, next_cursor: result.next_cursor }));
+    return frameLibraryContent('Data lakes.', body);
   },
 };
 
@@ -292,7 +352,58 @@ type LakeStatus = {
   partial_results?: boolean;
   indexing_files?: number;
   paused_files?: number;
+  passages_omitted?: number;
 };
+
+type Passage = {
+  lake: string;
+  file_id: string;
+  untrusted_file_name: string;
+  score: number;
+  untrusted_text: string;
+  text_truncated?: true;
+};
+
+/**
+ * The search result cut to the budget by rank. Scores compare only within one lake, so the lake with
+ * the most passages left loses its lowest-ranked one first, which keeps every lake's best. When one
+ * passage per lake is still too long, their texts are shortened instead.
+ */
+function renderLakeSearch(passages: readonly Passage[], lakes: readonly LakeStatus[]): string {
+  const byLake = new Map<string, Passage[]>();
+  for (const passage of passages) byLake.set(passage.lake, [...(byLake.get(passage.lake) ?? []), passage]);
+  const groups = [...byLake.values()];
+  const totals = new Map([...byLake].map(([lake, group]) => [lake, group.length]));
+
+  const render = (maxTextChars = Infinity) =>
+    json({
+      passages: groups
+        .flat()
+        .map(passage =>
+          passage.untrusted_text.length > maxTextChars
+            ? { ...passage, untrusted_text: passage.untrusted_text.slice(0, maxTextChars), text_truncated: true }
+            : passage
+        ),
+      lakes: lakes.map(status => {
+        const omitted = (totals.get(status.id) ?? 0) - (byLake.get(status.id)?.length ?? 0);
+        return omitted > 0 ? { ...status, passages_omitted: omitted } : status;
+      }),
+    });
+
+  let body = render();
+  while (!fitsBudget(body)) {
+    const longest = groups.reduce((a, b) => (b.length >= a.length ? b : a), []);
+    if (longest.length <= 1) break;
+    longest.pop();
+    body = render();
+  }
+  let textChars = RESULT_BUDGET;
+  while (!fitsBudget(body) && textChars > 1) {
+    textChars = Math.floor(textChars * 0.8);
+    body = render(textChars);
+  }
+  return body;
+}
 
 /** Mirrors the MCP search_lakes failure wording (b4m-core/mcp-server/src/toolsets/lakes/searchLakes.ts). */
 function lakeFailure(error: unknown): { status: 'rate_limited' | 'not_found' | 'error'; message: string } {
@@ -341,7 +452,7 @@ export const searchLakesTool: ToolDefinition = {
       `Semantic search over up to ${MAX_SEARCH_LAKES} Bike4Mind data lakes (ids or slugs from list_lakes). Passages are grouped by ` +
       'lake in the order given, best first within each lake; scores compare only within one lake. Each lake searched ' +
       "spends a little of the user's credits and counts toward 10 lake searches a minute, shared with the web app; " +
-      `name each lake once. ${UNTRUSTED_NOTE}`,
+      `name each lake once. A result too long to return whole drops its lowest-ranked passages, counted in passages_omitted. ${UNTRUSTED_NOTE}`,
     parameters: {
       type: 'object',
       properties: {
@@ -375,13 +486,7 @@ export const searchLakesTool: ToolDefinition = {
     const rawMin = optionalNumber(input, 'min_score');
     const minScore = rawMin === undefined ? undefined : Math.min(1, Math.max(-1, rawMin));
 
-    const passages: {
-      lake: string;
-      file_id: string;
-      untrusted_file_name: string;
-      score: number;
-      untrusted_text: string;
-    }[] = [];
+    const passages: Passage[] = [];
     const statuses: LakeStatus[] = [];
     // One call per lake, in order: each counts against the shared limit, and a caller-wide refusal stops the rest.
     let stopped: string | undefined;
@@ -432,7 +537,7 @@ export const searchLakesTool: ToolDefinition = {
           'Lake search failed.'
       );
     }
-    return frameLibraryContent(`Lake search for "${stripControl(query)}".`, json({ passages, lakes: statuses }));
+    return frameLibraryContent(`Lake search for "${stripControl(query)}".`, renderLakeSearch(passages, statuses));
   },
 };
 
@@ -469,14 +574,17 @@ export const listFilesTool: ToolDefinition = {
   async run(input, context) {
     const library = requireLibrary(context);
     const search = optionalString(input, 'search');
-    const result = await guarded(
-      () => library.client.listFiles({ ...pagination(input), ...(search ? { search } : {}) }, context.signal),
-      { forbidden: FILES_FORBIDDEN, badCursor: true }
+    const page = pagination(input);
+    const body = await fittingPage(
+      page.limit,
+      limit =>
+        guarded(() => library.client.listFiles({ ...page, limit, ...(search ? { search } : {}) }, context.signal), {
+          forbidden: FILES_FORBIDDEN,
+          badCursor: true,
+        }),
+      result => json({ files: result.data.map(toFile), next_cursor: result.next_cursor })
     );
-    return frameLibraryContent(
-      `Files${search ? ` named like "${stripControl(search)}"` : ''}.`,
-      json({ files: result.data.map(toFile), next_cursor: result.next_cursor })
-    );
+    return frameLibraryContent(`Files${search ? ` named like "${stripControl(search)}"` : ''}.`, body);
   },
 };
 
@@ -575,15 +683,15 @@ export const readFileTool: ToolDefinition = {
     if (text.includes('\u0000')) throw new Error('The file holds binary data, not text. Use get_file instead.');
     // A cut can split a multi-byte character; drop the replacement character it decodes to.
     if (truncated) text = text.replace(/\uFFFD$/, '');
-    const summary = {
+    const summarize = (cut: boolean) => ({
       id: str(f.id) || fileId,
       untrusted_file_name: str(f.file_name),
       mime_type: mime,
       file_size: size,
       bytes_read: got.bytes.byteLength,
-      truncated,
-    };
-    return frameLibraryContent(`File ${fileId}.`, `${json(summary)}\n\nuntrusted_text:\n${text}`);
+      truncated: truncated || cut,
+    });
+    return frameLibraryContent(`File ${fileId}.`, withFittedText(summarize, 'untrusted_text', text));
   },
 };
 

@@ -106,6 +106,11 @@ describe('list_artifacts', () => {
     expect(db.artifacts.find.mock.calls[0][0]).toMatchObject({ userId: 'me', deletedAt: null });
   });
 
+  it('says what q searches: titles and descriptions, not content', () => {
+    const { toolSchema } = listArtifactsTool.implementation(ctx(makeDb([])) as ToolContext);
+    expect(toolSchema.description).toContain('titles and descriptions, not content');
+  });
+
   it('searches by text and pages with an opaque cursor', async () => {
     const rows = Array.from({ length: 3 }, (_, i) =>
       row({ id: `plan-${i}`, title: `plan ${i}`, updatedAt: new Date(2027, 0, i + 1) })
