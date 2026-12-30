@@ -8,7 +8,8 @@ import { firstQueryValue } from '@bike4mind/server-utils/dataLakes/firstQueryVal
 import { baseApi } from '@server/middlewares/baseApi';
 import { loadSpaceForMember } from '@server/spaces/spaceAccess';
 
-const spaceIdSchema = z.string().trim().min(1);
+// Space ids are lowercase hex; stored shares and Space reach compare the canonical string.
+const spaceIdSchema = z.string().trim().toLowerCase().min(1);
 const bodySchema = z.object({ spaceId: spaceIdSchema });
 
 type SpaceSharesQuery = { id?: string; spaceId?: string | string[] };

@@ -79,7 +79,7 @@ describe('/api/sessions/[id]/space-shares', () => {
       h.storedSpaces = [{ spaceId: 'space-1', permissions: ['read'] }];
       const res = await call('POST', { body: { spaceId: 'SPACE-1' } });
       expect(res._getStatusCode()).toBe(200);
-      expect(h.loadSpaceForMember).toHaveBeenCalledWith(expect.objectContaining({ id: 'sharer' }), 'SPACE-1');
+      expect(h.loadSpaceForMember).toHaveBeenCalledWith(expect.objectContaining({ id: 'sharer' }), 'space-1');
       expect(h.updateOne).toHaveBeenCalledWith(
         { _id: SESSION, 'spaces.spaceId': { $ne: 'space-1' } },
         { $push: { spaces: { spaceId: 'space-1', permissions: ['read'] } } },
@@ -123,6 +123,16 @@ describe('/api/sessions/[id]/space-shares', () => {
       h.findShareAccessById.mockResolvedValue({ id: SESSION });
       const res = await call('DELETE', { query: { spaceId: 'space-1' } });
       expect(res._getStatusCode()).toBe(200);
+      expect(h.updateOne).toHaveBeenCalledWith(
+        { _id: SESSION },
+        { $pull: { spaces: { spaceId: 'space-1' } } },
+        { runValidators: true }
+      );
+    });
+
+    it('removes a share named by a non-canonical id', async () => {
+      h.findShareAccessById.mockResolvedValue({ id: SESSION });
+      await call('DELETE', { query: { spaceId: ' SPACE-1 ' } });
       expect(h.updateOne).toHaveBeenCalledWith(
         { _id: SESSION },
         { $pull: { spaces: { spaceId: 'space-1' } } },
