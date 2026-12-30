@@ -245,6 +245,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
     return {
       detail: `${action} in the app started with \`${app.command}\`\n\nWhat the app shows goes to the model.`,
       key: driveKey(app),
+      appLaunchApproval: true,
       alwaysCovers: 'seeing, clicking and typing in this app until it closes',
       ...(observes ? { repeatSafe: true as const } : {}),
     };

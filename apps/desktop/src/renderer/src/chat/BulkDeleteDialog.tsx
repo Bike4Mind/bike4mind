@@ -124,7 +124,7 @@ export function BulkDeleteDialog({
 
   return (
     <Modal open onClose={onClose}>
-      <ModalDialog data-testid="bulk-delete-dialog" sx={{ maxWidth: 520 }}>
+      <ModalDialog role="alertdialog" data-testid="bulk-delete-dialog" sx={{ maxWidth: 520 }}>
         <DialogTitle>{removeOnly ? `Remove ${noun}?` : `Delete ${noun}?`}</DialogTitle>
         <DialogContent data-testid="bulk-delete-message">
           {webCount > 0 && localCount > 0

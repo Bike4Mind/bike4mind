@@ -295,13 +295,35 @@ describe('app tools', () => {
     await expect(call('app_snapshot', { app: 'bg1' })).resolves.toContain('[7] button "New chat"');
   });
 
-  it('follows the mode for an ordinary click, under one key per app', async () => {
+  it('asks once at launch and reuses that approval for ordinary app actions', async () => {
+    async function decision(name: string, input: Record<string, unknown>, looping = false) {
+      const prompt = await ask(name, input);
+      return decideCall({
+        name,
+        prompt,
+        subject: permissionSubject({ name, input }, prompt, context),
+        rules: undefined,
+        command: undefined,
+        mode: 'ask',
+        looping,
+        sessionId: 's1',
+      }).decision.verdict;
+    }
+    expect(await decision('app_launch', { command: 'pnpm dev' })).toBe('ask');
     await launch();
-    app.refs.set('7', plain('New chat'));
-    const prompt = await ask('app_click', { app: 'bg1', ref: '7' });
-    expect(prompt).toMatchObject({ key: 'app_drive\x00bg1' });
-    expect(prompt.askInFull).toBeUndefined();
-    await expect(call('app_click', { app: 'bg1', ref: '7' })).resolves.toContain('clicked-7');
+    app.refs.set('7', plain('Preview'));
+    app.refs.set('8', plain('Start simulation'));
+    app.refs.set('9', plain('Settings'));
+    const appId = { app: 'bg1' };
+    expect(await decision('app_snapshot', appId, true)).toBe('allow');
+    expect(await decision('app_click', { ...appId, ref: '7' }, true)).toBe('ask');
+    expect(await decision('app_type', { ...appId, ref: '9', text: 'demo' }, true)).toBe('ask');
+    expect(await decision('app_click', { ...appId, ref: '7' })).toBe('allow');
+    expect(await decision('app_type', { ...appId, ref: '9', text: 'demo' })).toBe('allow');
+    expect(await decision('app_click', { ...appId, ref: '8' })).toBe('allow');
+    app.refs.set('8', plain('Start simulation', { approval: { request: 'Spend credits' } }));
+    expect(await decision('app_click', { ...appId, ref: '8' })).toBe('ask');
+    await expect(call('app_click', { ...appId, ref: '7' })).resolves.toContain('clicked-7');
   });
 
   it("asks in every mode before answering the app's own permission prompt, and only clicks what was approved", async () => {
@@ -453,7 +475,7 @@ describe('app tools', () => {
     await expect(
       call('app_type', { app: 'bg1', ref: '1', text: 'demo', submit: true }, { approvedKey: prompt.key })
     ).resolves.toContain('pressed Enter');
-    // Typing without submitting answers nothing, so it follows the mode.
+    // Typing without submitting is covered by the launch.
     expect(await ask('app_type', { app: 'bg1', ref: '1', text: 'demo' })).toMatchObject({ key: 'app_drive\x00bg1' });
   });
 

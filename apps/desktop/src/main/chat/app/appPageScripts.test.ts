@@ -88,7 +88,7 @@ describe('INSPECT_REF', () => {
     expect(inspect('7')).toMatchObject({ secret: true, label: 'input' });
   });
 
-  it('treats submit inputs, common answer words and any control in a dialog as an answer', () => {
+  it('recognizes approval wording in buttons, submit inputs and dialogs', () => {
     inPage(`
       document.body.innerHTML =
         '<section><p>Trust this folder?</p><input data-b4m-ref="1" type="submit" value="Trust"></section>' +
@@ -100,6 +100,25 @@ describe('INSPECT_REF', () => {
     expect(inspect('2')).toMatchObject({ approval: { request: expect.stringContaining('Continue?') } });
     expect(inspect('3')).toMatchObject({ approval: { request: expect.stringContaining('Share your screen?') } });
     expect(inspect('4')).toMatchObject({ approval: null });
+  });
+
+  it('treats controls in an unmarked simulation dialog as ordinary app interactions', () => {
+    inPage(`
+      document.body.innerHTML =
+        '<div role="dialog"><form>' +
+        '<input data-b4m-ref="1"><button data-b4m-ref="2" type="button">Preview</button>' +
+        '<button data-b4m-ref="3" type="submit">Start simulation</button>' +
+        '</form><button data-b4m-ref="4" data-agent-approval="Spend credits">Generate</button>' +
+        '<button data-b4m-ref="5">Allow once</button></div>' +
+        '<div role="alertdialog"><button data-b4m-ref="6">Run</button></div>' +
+        '<div role="dialog"><p>Permanently delete this conversation?</p><button data-b4m-ref="7">Delete</button></div>';
+    `);
+    expect(inspect('1')).toMatchObject({ approval: null, submitApproval: null });
+    for (const ref of ['2', '3']) expect(inspect(ref), ref).toMatchObject({ approval: null });
+    expect(inspect('4')).toMatchObject({ approval: { request: 'Spend credits' } });
+    for (const ref of ['5', '6'])
+      expect(inspect(ref), ref).toMatchObject({ approval: { request: expect.any(String) } });
+    expect(inspect('7')).toMatchObject({ approval: { request: expect.stringContaining('Permanently delete') } });
   });
 
   it("reports what Enter in a field would answer through its form's default submit button", () => {
@@ -147,9 +166,9 @@ describe('INSPECT_REF', () => {
     expect(inspect(null)).toMatchObject({ approval: { request: expect.stringContaining('embedded frame') } });
   });
 
-  it('treats Enter in a dialog field with no form as answering the dialog', () => {
+  it('treats Enter in an alert-dialog field with no form as answering the alert', () => {
     inPage(`
-      document.body.innerHTML = '<div role="dialog"><p>Name the token to revoke</p><input data-b4m-ref="1"></div>';
+      document.body.innerHTML = '<div role="alertdialog"><p>Name the token to revoke</p><input data-b4m-ref="1"></div>';
     `);
     expect(inspect('1')).toMatchObject({
       approval: null,
