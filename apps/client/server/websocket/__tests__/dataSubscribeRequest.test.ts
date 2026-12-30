@@ -495,8 +495,7 @@ describe('dataSubscribeRequest WS handler - quest field scoping', () => {
     // The callback belongs to whichever API key armed it, possibly a collaborator's.
     expect(scopedFields).toEqual(serverOnlyQuestExclusions);
     expect(noopLogger.warn).not.toHaveBeenCalled();
-    // Nothing rescopes a subscription when Space access ends, so the scope must not use Space reach.
-    expect(mockWithSpaceReach).not.toHaveBeenCalled();
+    expect(mockWithSpaceReach).toHaveBeenCalledWith(expect.objectContaining({ id: 'caller-1' }));
   });
 
   it('still excludes returnValue/error when the caller only has a share on the requested session', async () => {

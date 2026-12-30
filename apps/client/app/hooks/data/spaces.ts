@@ -83,6 +83,31 @@ export function useSpaces(enabled = true) {
   });
 }
 
+export interface SessionSpaceShare {
+  spaceId: string;
+  permissions: string[];
+}
+
+const sessionSpaceSharesPath = (sessionId: string) => `/api/sessions/${encodeURIComponent(sessionId)}/space-shares`;
+
+/** Both calls answer with the notebook's full Space share list, so callers replace their copy from it. */
+export function useShareSessionWithSpace(sessionId: string) {
+  return useMutation({
+    mutationFn: async (spaceId: string) =>
+      (await api.post<{ spaces: SessionSpaceShare[] }>(sessionSpaceSharesPath(sessionId), { spaceId })).data.spaces,
+    onError: error => toast.error(getErrorMessage(error)),
+  });
+}
+
+export function useUnshareSessionFromSpace(sessionId: string) {
+  return useMutation({
+    mutationFn: async (spaceId: string) =>
+      (await api.delete<{ spaces: SessionSpaceShare[] }>(sessionSpaceSharesPath(sessionId), { params: { spaceId } }))
+        .data.spaces,
+    onError: error => toast.error(getErrorMessage(error)),
+  });
+}
+
 export function useSpace(id: string, enabled = true) {
   return useQuery({
     queryKey: spaceKey(id),

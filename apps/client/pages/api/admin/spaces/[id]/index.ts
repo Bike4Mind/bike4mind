@@ -14,6 +14,7 @@ import { withdrawSpaceListings } from '@bike4mind/server-utils/skillMarket/marke
 import { parseAdminActionReason, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { notifyOwnerSpaceDeletedByAdmin } from '@server/spaces/adminSpaces';
 import { toAdminSpaceView } from '@server/spaces/spaceAccess';
+import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 
 const readSpaceId = (req: Request): string => {
   const { id } = req.query;
@@ -75,6 +76,7 @@ const handler = adminApi({
     });
 
     // After the commit, so a retried transaction cannot notify twice.
+    await rescopeUserSubscriptions([deleted.ownerUserId, ...deleted.members.map(m => m.userId)], req.logger);
     await notifyOwnerSpaceDeletedByAdmin(deleted, req.logger);
     return res.json({ id: deleted.id });
   });

@@ -4,6 +4,7 @@ import { spaceService } from '@bike4mind/services';
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
+import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 
 const handler = baseApi({ auth: 'jwtOnly' })
   .use(requireFeatureEnabled('EnableSpaces'))
@@ -18,6 +19,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
           }
         )
       );
+      await rescopeUserSubscriptions([req.user!.id], req.logger);
       res.status(204).end();
     })
   );

@@ -11,6 +11,7 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { loadSpaceView } from '@server/spaces/spaceAccess';
+import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 import { z } from 'zod';
 
 const roleBodySchema = z.object({ role: z.enum(['admin', 'member']) });
@@ -35,6 +36,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
           }
         )
       );
+      await rescopeUserSubscriptions([req.query.userId ?? ''], req.logger);
       res.status(204).end();
     })
   )

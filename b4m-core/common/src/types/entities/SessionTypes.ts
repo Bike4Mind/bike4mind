@@ -915,6 +915,8 @@ export interface SessionTutorialMarker {
 export interface ISession {
   /** Space reader shares (packages/database SpaceShareableSchema). */
   spaces?: ISpaceShare[];
+  /** Set by the shared-notebooks list when the caller reaches this notebook only through that Space; never stored. */
+  sharedViaSpace?: { id: string; name: string };
   id: string;
   name: string;
   userId: string;

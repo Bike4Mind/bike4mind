@@ -9,6 +9,7 @@ import {
 } from '@bike4mind/database';
 import { spaceService } from '@bike4mind/services';
 import { adminApi } from '@server/middlewares/adminApi';
+import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 import {
   parseAdminActionReason,
   recordAdminActionFromRequest,
@@ -56,6 +57,7 @@ const handler = adminApi({
     });
   });
 
+  await rescopeUserSubscriptions([userId], req.logger);
   return res.json({ spaceId, userId });
 });
 

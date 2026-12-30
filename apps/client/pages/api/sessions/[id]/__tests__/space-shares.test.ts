@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   findShareAccessById: vi.fn(),
   findLiveById: vi.fn(),
   loadSpaceForMember: vi.fn(),
+  rescope: vi.fn(),
   updateOne: vi.fn(),
   exists: vi.fn(),
   storedSpaces: [] as { spaceId: string; permissions: string[] }[],
@@ -38,6 +39,7 @@ vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
 vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({
   spaceRepository: { findLiveById: h.findLiveById },
 }));
+vi.mock('@server/websocket/rescopeUserSubscriptions', () => ({ rescopeUserSubscriptions: h.rescope }));
 vi.mock('@server/spaces/spaceAccess', () => ({ loadSpaceForMember: h.loadSpaceForMember }));
 
 await import('../space-shares');
@@ -128,6 +130,22 @@ describe('/api/sessions/[id]/space-shares', () => {
         { $pull: { spaces: { spaceId: 'space-1' } } },
         { runValidators: true }
       );
+    });
+
+    it('rescopes the owner and every member of the Space once the share is removed', async () => {
+      h.findShareAccessById.mockResolvedValue({ id: SESSION });
+      h.findLiveById.mockResolvedValue(space({ members: [{ userId: 'm1' }, { userId: 'm2' }] }));
+      await call('DELETE', { query: { spaceId: 'space-1' } });
+      expect(h.rescope).toHaveBeenCalledExactlyOnceWith(['space-owner', 'm1', 'm2'], undefined);
+      expect(h.updateOne.mock.invocationCallOrder[0]).toBeLessThan(h.rescope.mock.invocationCallOrder[0]);
+    });
+
+    it('does not rescope when the removal is refused', async () => {
+      h.findShareAccessById.mockResolvedValue(null);
+      h.findLiveById.mockResolvedValue(space());
+      h.exists.mockResolvedValue(null);
+      await expect(call('DELETE', { query: { spaceId: 'space-1' } })).rejects.toThrow('Session not found');
+      expect(h.rescope).not.toHaveBeenCalled();
     });
 
     it('removes a share named by a non-canonical id', async () => {
