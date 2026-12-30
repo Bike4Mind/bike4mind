@@ -5,6 +5,7 @@ import React from 'react';
 
 import { useIntentClassifier, CLASSIFIER_TIMEOUT_MS } from './useIntentClassifier';
 import type { ClassifyIntentInput } from './useIntentClassifier';
+import { useSelectedAccount } from '@client/app/components/Credits/selectedAccountStore';
 
 /**
  * Tests for the M4 client-side wrapper. Focus: the four outcome
@@ -69,6 +70,16 @@ describe('useIntentClassifier', () => {
       expect(outcome.shadowMode).toBe(false);
     }
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the selected account as the payer', async () => {
+    const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }));
+    useSelectedAccount.setState({ selectedAccount: { id: 'org-1', name: 'Team', personal: false, credits: 5 } });
+    const { result } = renderHook(() => useIntentClassifier(), { wrapper: renderWithClient().wrapper });
+    await result.current(baseInput);
+    useSelectedAccount.setState({ selectedAccount: null });
+
+    expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get('X-Billing-Account')).toBe('org-1');
   });
 
   it('strips `userId` from the request body (server reads it from auth)', async () => {

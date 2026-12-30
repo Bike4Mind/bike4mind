@@ -1,11 +1,15 @@
 import { CreditHolderType } from '@bike4mind/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { resolveMediaBillingOrgId } = vi.hoisted(() => ({ resolveMediaBillingOrgId: vi.fn() }));
+const { resolveMediaBillingOrgId, resolveSelectedBillingOrgId } = vi.hoisted(() => ({
+  resolveMediaBillingOrgId: vi.fn(),
+  resolveSelectedBillingOrgId: vi.fn(),
+}));
 
 vi.mock('./resolveMediaBillingOrgId', () => ({
   resolveMediaBillingOrgId: (...a: unknown[]) => resolveMediaBillingOrgId(...a),
 }));
+vi.mock('@bike4mind/server-utils/billing/resolveRequestPayer', () => ({ resolveSelectedBillingOrgId }));
 vi.mock('@bike4mind/server-utils/utils/errors', () => ({
   ForbiddenError: class ForbiddenError extends Error {
     statusCode = 403;
@@ -33,6 +37,7 @@ const orgKey = (organizationId?: string | null) =>
 
 beforeEach(() => {
   resolveMediaBillingOrgId.mockReset();
+  resolveSelectedBillingOrgId.mockReset().mockResolvedValue(undefined);
   resolveMediaBillingOrgId.mockResolvedValue('resolvedOrg');
 });
 
@@ -40,6 +45,12 @@ describe('resolveAudioBillingOrgId', () => {
   it('bills the user without consulting the resolver when a user-default route gets nothing', async () => {
     expect(await resolveAudioBillingOrgId(jwtReq, undefined, 'user')).toBeNull();
     expect(resolveMediaBillingOrgId).not.toHaveBeenCalled();
+  });
+
+  it.each([['teamOrg'], [null]])('bills the selected account %s on a user-default route', async selected => {
+    resolveSelectedBillingOrgId.mockResolvedValue(selected);
+    expect(await resolveAudioBillingOrgId(jwtReq, undefined, 'user')).toBe(selected);
+    expect(resolveSelectedBillingOrgId).toHaveBeenCalledExactlyOnceWith(jwtReq);
   });
 
   it('delegates an omitted value on a home-org route, so a stale pointer degrades as before', async () => {
