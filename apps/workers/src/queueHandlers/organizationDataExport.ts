@@ -158,7 +158,7 @@ export async function buildOrganizationDataExport(
       await EmailEvents.Send.publish({
         to: email,
         subject: 'Your organization data export is ready',
-        body: `<p>Your organization metadata and CSV export is ready. Projects, notebooks and files are excluded.</p><p><a href="${escapeHtml(url)}">Download from organization settings</a></p><p>Sign in as the organization owner. The export expires at ${new Date(request.occurredAt.getTime() + ORGANIZATION_EXPORT_TTL_MS).toISOString()}.</p>`,
+        body: `<p>Your organization metadata and CSV export is ready. Projects, notebooks and files are excluded.</p><p><a href="${escapeHtml(url)}">Download from organization settings</a></p><p>Sign in with the account that requested it. The export expires at ${new Date(request.occurredAt.getTime() + ORGANIZATION_EXPORT_TTL_MS).toISOString()}.</p>`,
       });
     };
     const existing = await findOrganizationExportObject(storage, id, userId, exportJobId, request);
