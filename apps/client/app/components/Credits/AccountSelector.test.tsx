@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { useAccounts, useSelectedAccount } from './AccountSelector';
 
 const mockUseUser = vi.fn();
@@ -82,6 +82,35 @@ describe('useAccounts - active Team context survives reload', () => {
       expect(selected?.personal).toBe(true);
       expect(selected?.id).toBe('user-1');
     });
+  });
+});
+
+describe('useAccounts - LLM organizationId follows the selection', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockUseUser.mockReturnValue({ currentUser: { id: 'user-1', name: 'Owner', currentCredits: 10000 } });
+    mockUseGetUserOrgs.mockReturnValue({
+      data: [{ id: 'org-1', name: 'Acme', currentCredits: 500 }],
+      isSuccess: true,
+      refetch: vi.fn(),
+    });
+  });
+
+  it('restores the persisted Team on mount and clears it when Personal is picked', async () => {
+    useSelectedAccount.setState({
+      selectedAccount: { id: 'org-1', name: 'Acme', personal: false, credits: 500 },
+    });
+
+    const { result } = renderHook(() => useAccounts());
+    expect(mockSetLLM.mock.calls).toEqual([[{ organizationId: 'org-1' }]]);
+
+    const personal = result.current.accounts.find(account => account.personal)!;
+    act(() => result.current.setSelectedAccount(personal));
+    expect(mockSetLLM).toHaveBeenLastCalledWith({ organizationId: null });
+
+    const team = result.current.accounts.find(account => !account.personal)!;
+    act(() => result.current.setSelectedAccount(team));
+    expect(mockSetLLM).toHaveBeenLastCalledWith({ organizationId: 'org-1' });
   });
 });
 

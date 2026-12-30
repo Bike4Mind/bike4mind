@@ -93,9 +93,9 @@ export const useAccounts = () => {
   }, [accounts, selectedAccount, setSelectedAccount, orgsLoaded]);
 
   // Update selected account if it exists in accounts but data has changed
-  // (e.g. credits fluctuate, or the user renames their profile). Comparing
-  // name too keeps the collapsed account chip in sync after a profile
-  // rename - otherwise it shows the stale persisted name until credits change.
+  // (e.g. credits fluctuate, or the user or team is renamed). Comparing name too
+  // keeps the team name on the sidebar chip and in payer notes in sync after a
+  // rename - otherwise they show the stale persisted name until credits change.
   useEffect(() => {
     if (selectedAccount) {
       const updatedAccount = accounts.find(account => account.id === selectedAccount.id);

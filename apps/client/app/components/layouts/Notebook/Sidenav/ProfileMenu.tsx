@@ -183,7 +183,8 @@ type AccountCardProps = {
 
 /**
  * One choice in the account selector at the top of the profile menu: whose credits pay (personal or an
- * organization), and which organization's models and data lakes apply. State: useSelectedAccount.
+ * organization), which organization's models apply, and where a new data lake is created.
+ * State: useSelectedAccount.
  */
 export const AccountCard = ({ name, typeLabel, credits, selected, onSelect, bare, showCredits }: AccountCardProps) => (
   <Box
