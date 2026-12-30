@@ -23,6 +23,8 @@ export function LakeDigestLinkClear({ onDone }: { onDone: () => void }) {
   return null;
 }
 
+export const LAKE_DIGEST_CADENCE_LABEL: Record<LakeDigestCadence, string> = { daily: 'Daily', weekly: 'Weekly' };
+
 /** The ask shared by the More menu and the deep link: a Daily or Weekly choice, Daily preselected. */
 export function LakeDigestDialog({
   lakeName,

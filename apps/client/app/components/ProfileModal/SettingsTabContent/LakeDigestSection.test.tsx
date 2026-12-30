@@ -104,6 +104,32 @@ describe('LakeDigestSection', () => {
     expect(h.mutate).toHaveBeenCalledWith({ id: 'lake-b', name: undefined });
   });
 
+  it('disables the cadence select for a row with no readable name', () => {
+    h.rows = [
+      { dataLakeId: 'lake-a', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'daily' },
+      { dataLakeId: 'lake-b', name: null, subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'daily' },
+    ];
+    render(<LakeDigestSection />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('settings-lake-digest-cadence-lake-b')).toBeDisabled();
+    expect(screen.getByTestId('settings-lake-digest-cadence-lake-a')).not.toBeDisabled();
+  });
+
+  it('labels each cadence select with its lake', () => {
+    h.rows = [
+      { dataLakeId: 'lake-a', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'daily' },
+      { dataLakeId: 'lake-b', name: null, subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'daily' },
+    ];
+    render(<LakeDigestSection />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('settings-lake-digest-cadence-lake-a')).toHaveAttribute(
+      'aria-label',
+      'Digest frequency for Harbour notes'
+    );
+    expect(screen.getByTestId('settings-lake-digest-cadence-lake-b')).toHaveAttribute(
+      'aria-label',
+      'Digest frequency for A lake that is archived or no longer available to you'
+    );
+  });
+
   it('shows each lake cadence and switches it through the select', async () => {
     h.rows = [
       { dataLakeId: 'lake-a', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'weekly' },

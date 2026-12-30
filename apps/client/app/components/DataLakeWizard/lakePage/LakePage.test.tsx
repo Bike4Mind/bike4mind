@@ -592,7 +592,7 @@ describe('LakePage digest menu', () => {
     renderPage();
     const user = userEvent.setup({ delay: null });
     await user.click(await screen.findByTestId('lake-page-more-menu'));
-    await waitFor(() => expect(screen.getByTestId('lake-page-digest-current')).toHaveTextContent('weekly'));
+    await waitFor(() => expect(screen.getByTestId('lake-page-digest-current')).toHaveTextContent('Weekly'));
     expect(screen.getByTestId('lake-page-digest-switch')).toHaveTextContent('Switch to daily');
 
     await user.click(screen.getByTestId('lake-page-digest-switch'));

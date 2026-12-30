@@ -1,5 +1,6 @@
 import { Box, Button, CircularProgress, Option, Select, Typography } from '@mui/joy';
 import { LAKE_DIGEST_CADENCES } from '@bike4mind/common';
+import { LAKE_DIGEST_CADENCE_LABEL } from '@client/app/components/DataLakeWizard/lakePage/LakeDigestConfirm';
 import SectionContainer from '@client/app/components/ProfileModal/SectionContainer';
 import { cardSurfaceSx } from '@client/app/components/ProfileModal/settingsStyles';
 import {
@@ -64,18 +65,23 @@ const LakeDigestSection = () => {
               <Select
                 size="sm"
                 value={row.cadence}
-                disabled={subscribe.isPending && subscribe.variables?.id === row.dataLakeId}
+                disabled={row.name === null || (subscribe.isPending && subscribe.variables?.id === row.dataLakeId)}
                 onChange={(_event, value) => {
                   if (value && value !== row.cadence) {
                     subscribe.mutate({ id: row.dataLakeId, name: row.name ?? undefined, cadence: value });
                   }
                 }}
-                slotProps={{ button: { 'data-testid': `settings-lake-digest-cadence-${row.dataLakeId}` } }}
+                slotProps={{
+                  button: {
+                    'data-testid': `settings-lake-digest-cadence-${row.dataLakeId}`,
+                    'aria-label': `Digest frequency for ${row.name ?? NO_ACCESS_LABEL}`,
+                  },
+                }}
                 sx={{ minWidth: '7rem' }}
               >
                 {LAKE_DIGEST_CADENCES.map(option => (
                   <Option key={option} value={option} data-testid={`settings-lake-digest-cadence-option-${option}`}>
-                    {option === 'daily' ? 'Daily' : 'Weekly'}
+                    {LAKE_DIGEST_CADENCE_LABEL[option]}
                   </Option>
                 ))}
               </Select>

@@ -10,7 +10,7 @@ import {
 } from '@client/app/hooks/data/dataLakes';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { RowActionsMenu, RowMenuItem } from '@client/app/components/datalake/rowActionsMenu';
-import { LakeDigestDialog } from './LakeDigestConfirm';
+import { LAKE_DIGEST_CADENCE_LABEL, LakeDigestDialog } from './LakeDigestConfirm';
 
 /**
  * The lake page's More menu for the digest email. Unsubscribed: one item that opens the cadence
@@ -33,27 +33,30 @@ export default function LakeDigestMenu({ lakeId, lakeName }: { lakeId: string; l
     <>
       <RowActionsMenu testId="lake-page-more-menu" ariaLabel={`More options for ${lakeName}`}>
         {row ? (
-          <>
+          [
             <Typography
+              key="current"
               level="body-xs"
               data-testid="lake-page-digest-current"
               sx={{ px: 1, py: 0.5, color: 'text.tertiary' }}
             >
-              Digest email: {row.cadence}
-            </Typography>
+              Digest email: {LAKE_DIGEST_CADENCE_LABEL[row.cadence]}
+            </Typography>,
             <RowMenuItem
+              key="switch"
               testId="lake-page-digest-switch"
               icon={<SwapHorizIcon sx={{ fontSize: '1rem' }} />}
               label={`Switch to ${other}`}
               onClick={() => subscribe.mutate({ id: lakeId, name: lakeName, cadence: other })}
-            />
+            />,
             <RowMenuItem
+              key="toggle"
               testId="lake-page-digest-toggle"
               icon={<NotificationsOffOutlinedIcon sx={{ fontSize: '1rem' }} />}
               label="Turn off the digest"
               onClick={() => unsubscribe.mutate({ id: lakeId, name: lakeName })}
-            />
-          </>
+            />,
+          ]
         ) : (
           <RowMenuItem
             testId="lake-page-digest-toggle"

@@ -534,6 +534,8 @@ describe('runLakeDigest', () => {
       const seven = setup({ subs: [weekly('u1', 'A', TUESDAY, 7.9)], now: () => TUESDAY });
       await runLakeDigest(seven.deps);
       expect(seven.sendEmail).not.toHaveBeenCalled();
+      expect(seven.recordProcessed).not.toHaveBeenCalled();
+      expect(feed).not.toHaveBeenCalled();
       const eight = setup({ subs: [weekly('u1', 'A', TUESDAY, 8)], now: () => TUESDAY });
       feed.mockResolvedValue({ items: [fileAt('f', TUESDAY, 3)], hasMore: false });
       await runLakeDigest(eight.deps);

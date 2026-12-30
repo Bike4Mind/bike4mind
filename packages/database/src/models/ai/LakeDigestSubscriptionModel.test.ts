@@ -41,6 +41,10 @@ describe('LakeDigestSubscriptionRepository', () => {
     expect(daily.coveredThrough).toEqual(new Date('2026-12-05T10:00:00Z'));
   });
 
+  it('subscribe rejects a cadence outside the enum', async () => {
+    await expect(repo.subscribe('u1', 'lake-1', new Date('2026-12-01T10:00:00Z'), 'bogus' as never)).rejects.toThrow();
+  });
+
   it('subscribe without a cadence leaves a weekly row weekly', async () => {
     await repo.subscribe('u1', 'lake-1', new Date('2026-12-01T10:00:00Z'), 'weekly');
     const again = await repo.subscribe('u1', 'lake-1', new Date('2026-12-09T10:00:00Z'));
