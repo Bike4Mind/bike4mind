@@ -68,10 +68,21 @@ describe('resolveBridgeWsAuth JWT fallback', () => {
     expect(checkRateLimit).toHaveBeenCalledWith('u1', undefined, { bucket: 'ws' });
   });
 
-  it('answers 401 when the JWT rate limit rejects', async () => {
+  it('answers 401 without a frame when the JWT rate-limit check fails with a plain error', async () => {
     vi.mocked(checkRateLimit).mockRejectedValueOnce(new Error('Rate limit exceeded'));
 
     await expect(resolve()).resolves.toEqual({ ok: false, statusCode: 401 });
+    expect(sendToConnection).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['another user', { userId: 'u2' }],
+    ['no known user', null],
+  ])('answers 401 without a frame when the socket belongs to %s', async (_label, connection) => {
+    vi.mocked(Connection.findOne).mockReturnValue({ lean: () => Promise.resolve(connection) } as never);
+
+    await expect(resolve()).resolves.toEqual({ ok: false, statusCode: 401 });
+    expect(sendToConnection).not.toHaveBeenCalled();
   });
 });
 
@@ -105,6 +116,7 @@ describe('resolveBridgeWsAuth API-key check outcome', () => {
 
     await expect(resolve()).resolves.toEqual({ ok: false, statusCode: 401 });
     expect(verifyJwtToken).toHaveBeenCalled();
+    expect(sendToConnection).not.toHaveBeenCalled();
   });
 
   it('sends a rate-limited key its own refusal and answers 429, without trying the JWT', async () => {
