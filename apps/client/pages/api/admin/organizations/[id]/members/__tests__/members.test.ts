@@ -153,6 +153,12 @@ describe('admin org membership routes', () => {
     );
   });
 
+  it('refreshes the added member entitlements', async () => {
+    mocks.findById.mockResolvedValue(buildOrg({ users: [] }));
+    await call('POST', 'POST', { userId: USER, reason: 'Customer request' });
+    expect(mocks.refreshSeatEntitlements).toHaveBeenCalledExactlyOnceWith(USER);
+  });
+
   it('declares first-party JWT-only authentication behind orgs:manage', () => {
     expect(mocks.options.POST).toMatchObject({ auth: 'jwtOnly' });
     expect(mocks.options['DELETE,PATCH']).toMatchObject({ auth: 'jwtOnly' });

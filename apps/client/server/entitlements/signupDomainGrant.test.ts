@@ -217,6 +217,20 @@ describe('applySignupDomainGrant', () => {
     expect(mockPushInvalidation).toHaveBeenCalledWith('user-1', expect.anything());
   });
 
+  it('wakes the entitlement cache when only the org membership was applied', async () => {
+    mockPartnerGrant.mockResolvedValue({
+      matched: true,
+      entitlements: new Set(),
+      signupCredits: 0,
+      organizationId: 'org-1',
+      tags: [],
+    });
+
+    await run();
+
+    expect(mockPushInvalidation).toHaveBeenCalledWith('user-1', expect.anything());
+  });
+
   it('re-applies the same tags on a second run (the repository merge keeps it idempotent)', async () => {
     await run();
     await run();

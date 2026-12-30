@@ -83,6 +83,7 @@ beforeEach(() => {
     users: [
       { userId: 'owner', permissions: [Permission.read] },
       { userId: 'member', permissions: [Permission.read] },
+      { userId: 'not-a-member', permissions: [] },
     ],
   });
   repo.getEntitlementGrants.mockResolvedValue([grant('alpha:pro')]);
@@ -173,6 +174,20 @@ describe('/api/admin/organizations/[id]/product-access', () => {
     repo.findById.mockResolvedValue(null);
     await expect(put(['beta:pro'], ['alpha:pro'])).rejects.toMatchObject({ statusCode: 404 });
     expectNothingWritten();
+  });
+
+  it('takes first-party sessions only, and reads need a credits read permission', async () => {
+    expect(baseApiOptions.value).toMatchObject({ auth: 'jwtOnly' });
+    expect((await call('GET', undefined, delegate('support:read'))).statusCode).toBe(200);
+    await expect(call('GET', undefined, delegate('orgs:manage'))).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('records the real admin as the granter during impersonation', async () => {
+    const body = { entitlements: ['beta:pro'], expectedEntitlements: ['alpha:pro'], reason: REASON };
+    await call('PUT', body, { ...ADMIN, impersonatedBy: 'real-admin' });
+    expect(repo.setEntitlementGrants).toHaveBeenCalledWith('org-1', [
+      expect.objectContaining({ key: 'beta:pro', grantedBy: 'real-admin' }),
+    ]);
   });
 
   it('refuses a delegate who may not adjust credits', async () => {

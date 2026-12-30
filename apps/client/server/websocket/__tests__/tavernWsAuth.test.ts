@@ -44,6 +44,7 @@ describe('connectionUserCanAccessTavern - WS Tavern gate predicate', () => {
   });
 
   it('denies a missing / deleted user (fail-closed)', async () => {
+    getUserEntitlements.mockResolvedValue(['tavern:pro']);
     mockUserDoc(null);
     expect(await connectionUserCanAccessTavern('user-gone')).toBe(false);
   });

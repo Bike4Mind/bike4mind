@@ -9,7 +9,7 @@ import { createModelAdmission } from '@bike4mind/services/llm/modelAdmission';
 import { Subscription } from '../models/Subscription';
 import { SubscriptionSource } from '../lib/subscriptions/types';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
-import { getUserEntitlements, type EntitlementUser } from './index';
+import { getOrganizationEntitlements, getUserEntitlements, type EntitlementUser } from './index';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -116,6 +116,8 @@ describe('getUserEntitlements for an org service account', () => {
     expect(await getUserEntitlements({ id: 'sa-2', serviceAccountOrganizationId: paidOrgId })).not.toContain(
       'alpha:pro'
     );
+    expect(await getOrganizationEntitlements(planlessOrgId)).toContain('alpha:pro');
+    expect(await getOrganizationEntitlements(paidOrgId)).not.toContain('alpha:pro');
     expect(await getUserEntitlements({ id: 'planless-owner', tags: [] })).toContain('alpha:pro');
   });
 });
