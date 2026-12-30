@@ -1,5 +1,11 @@
 # @bike4mind/infra
 
+## 8.11.0
+
+### Minor Changes
+
+- [#11255](https://github.com/Bike4Mind/bike4mind/pull/11255) [`8444d30`](https://github.com/Bike4Mind/bike4mind/commit/8444d300aa0db140a7180ff7f54163c7e662a823) Thanks [@onoya](https://github.com/onoya)! - convert a personal page into an official post
+
 ## 8.10.0
 
 ### Minor Changes

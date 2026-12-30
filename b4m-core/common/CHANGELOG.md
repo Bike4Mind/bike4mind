@@ -1,5 +1,45 @@
 # @bike4mind/common
 
+## 35.21.0
+
+### Minor Changes
+
+- [#11090](https://github.com/Bike4Mind/bike4mind/pull/11090) [`60316b1`](https://github.com/Bike4Mind/bike4mind/commit/60316b1c5a430c6ea061e7d70da4537ce93af4ce) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - add daily limits per feature for free accounts
+
+- [#11119](https://github.com/Bike4Mind/bike4mind/pull/11119) [`9bb7355`](https://github.com/Bike4Mind/bike4mind/commit/9bb7355338a50f5e7fb6afaf8e1565849a259a4c) Thanks [@onoya](https://github.com/onoya)! - add a list of models blocked for free API use
+
+- [#11226](https://github.com/Bike4Mind/bike4mind/pull/11226) [`c3f8682`](https://github.com/Bike4Mind/bike4mind/commit/c3f8682eb7643cecd788b0f86ab4c03cf7b232fc) Thanks [@onoya](https://github.com/onoya)! - count the thinking of a chat turn that is cut off early
+
+- [#11230](https://github.com/Bike4Mind/bike4mind/pull/11230) [`a809b4e`](https://github.com/Bike4Mind/bike4mind/commit/a809b4ef6d124f24befc775a7243473e586a4d4f) Thanks [@jjmarfa](https://github.com/jjmarfa)! - let staff earn campaign bonuses and show staff counts
+
+- [#11231](https://github.com/Bike4Mind/bike4mind/pull/11231) [`fdd9045`](https://github.com/Bike4Mind/bike4mind/commit/fdd90457777d93719c9e49becbb0d9f370e567d6) Thanks [@jjmarfa](https://github.com/jjmarfa)! - add newsletter issue history
+
+- [#11232](https://github.com/Bike4Mind/bike4mind/pull/11232) [`84c2f88`](https://github.com/Bike4Mind/bike4mind/commit/84c2f88388ee8d5c1e51f28079a47b6c3b773dc0) Thanks [@jjmarfa](https://github.com/jjmarfa)! - alarm on new model price flags
+
+- [#11248](https://github.com/Bike4Mind/bike4mind/pull/11248) [`120881b`](https://github.com/Bike4Mind/bike4mind/commit/120881b4f6661ed97f0b60fed64486637964834a) Thanks [@onoya](https://github.com/onoya)! - open Detections on the review queue and split it into three views
+
+- [#11255](https://github.com/Bike4Mind/bike4mind/pull/11255) [`8444d30`](https://github.com/Bike4Mind/bike4mind/commit/8444d300aa0db140a7180ff7f54163c7e662a823) Thanks [@onoya](https://github.com/onoya)! - convert a personal page into an official post
+
+- [#11268](https://github.com/Bike4Mind/bike4mind/pull/11268) [`00e6fd4`](https://github.com/Bike4Mind/bike4mind/commit/00e6fd48c31d32aab749e6563d9b4682ddb8b61b) Thanks [@onoya](https://github.com/onoya)! - suggest private artifacts to publish and list
+
+- [#11272](https://github.com/Bike4Mind/bike4mind/pull/11272) [`9d62cdc`](https://github.com/Bike4Mind/bike4mind/commit/9d62cdc2ebdb4b02821eb4357d2fc099cfbb5657) Thanks [@jasonbdaro](https://github.com/jasonbdaro)! - send typed feedback with previewable diagnostics
+
+- [#11275](https://github.com/Bike4Mind/bike4mind/pull/11275) [`ee32040`](https://github.com/Bike4Mind/bike4mind/commit/ee3204001a5cf774f8ec54a68bee4e9ce9d4d749) Thanks [@vinchi777](https://github.com/vinchi777)! - add an owner-only marker to published pages
+
+- [#11277](https://github.com/Bike4Mind/bike4mind/pull/11277) [`3e831a5`](https://github.com/Bike4Mind/bike4mind/commit/3e831a5920085bdffe6c05c5bad6253588d1f0b0) Thanks [@vinchi777](https://github.com/vinchi777)! - record completed feature use with the client it came from
+
+- [#11309](https://github.com/Bike4Mind/bike4mind/pull/11309) [`b86fe43`](https://github.com/Bike4Mind/bike4mind/commit/b86fe4360418c595e33724fe060130c4e6b395df) Thanks [@erikbethke](https://github.com/erikbethke)! - artifact and library read tools for web chat and Desktop
+
+- [#11308](https://github.com/Bike4Mind/bike4mind/pull/11308) [`8c093d1`](https://github.com/Bike4Mind/bike4mind/commit/8c093d13843b36208f1269ef32f3ce3518b76391) Thanks [@erikbethke](https://github.com/erikbethke)! - add SubQ Snap (subq-snap-1.3, subq-snap-latest) as Decisions API models, with separate rates for text and reported image tokens, and add the shared SubQ API key
+
+### Patch Changes
+
+- [#11223](https://github.com/Bike4Mind/bike4mind/pull/11223) [`f30fa20`](https://github.com/Bike4Mind/bike4mind/commit/f30fa200d61ff3e85a2e08a28469841fa5943041) Thanks [@onoya](https://github.com/onoya)! - check the reasoning model against the model catalog
+
+- [#11264](https://github.com/Bike4Mind/bike4mind/pull/11264) [`f872de9`](https://github.com/Bike4Mind/bike4mind/commit/f872de9eb5dc7ac7c50c6cfe28e80b5bc9e8c604) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - follow the per-organization installed apps setting
+
+- [#11273](https://github.com/Bike4Mind/bike4mind/pull/11273) [`ccf6a1e`](https://github.com/Bike4Mind/bike4mind/commit/ccf6a1e2b2be44f69acefaa64af90eacfdcb0244) Thanks [@jasonbdaro](https://github.com/jasonbdaro)! - preserve notebook attachments across overlapping adds
+
 ## 35.20.0
 
 ### Minor Changes
