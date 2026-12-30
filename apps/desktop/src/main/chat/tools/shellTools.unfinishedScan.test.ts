@@ -6,7 +6,13 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { ChatApprovalMode } from '@shared/chat';
 import { decideCall } from '../permissions/decideCall';
 import { resolveSubject } from '../permissions/resolveSubject';
-import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
+import {
+  compileRule,
+  DESKTOP_USER_SOURCE_ID,
+  parseRule,
+  PermissionRuleSet,
+  type CompiledRule,
+} from '../permissions/rules';
 import { permissionSubject } from '../permissions/subject';
 import { permissionProtectedLocations } from '../protectedLocations';
 import type { ProtectedRoot } from '../permissions/protectedPlaces';
@@ -81,17 +87,27 @@ afterEach(() => {
   host.scan = 'finishes';
 });
 
-const allowEverything = (): PermissionRuleSet => {
-  const parsed = parseRule('Bash', { native: true });
+/** An allow rule the user saved in the app; the bare tool name allows everything. */
+const allowRule = (text = 'Bash'): PermissionRuleSet => {
+  const parsed = parseRule(text, { native: true });
   if (!parsed.ok) throw new Error(parsed.reason);
-  const rule = compileRule(parsed.rule, 'allow', { id: 'test', label: 'Test' }, { home, root: project, cwd: project });
+  const source = { id: DESKTOP_USER_SOURCE_ID, label: 'Test' };
+  const rule = compileRule(parsed.rule, 'allow', source, { home, root: project, cwd: project });
   return new PermissionRuleSet(rule ? [rule as CompiledRule] : [], () => []);
 };
 
-type Held = { saved?: boolean; gate?: ApprovalGate; looping?: boolean };
+type Held = {
+  tool?: 'bash_execute' | 'bash_background';
+  saved?: boolean | string;
+  /** What the user typed to open the turn, in a chat tracking pull request 12. */
+  typed?: string;
+  gate?: ApprovalGate;
+  looping?: boolean;
+};
 
 async function decided(command: string, profile: Profile, mode: ChatApprovalMode, held: Held = {}) {
   host.sandboxAvailable = profile !== 'none';
+  const tool = held.tool ?? 'bash_execute';
   const context: ToolContext = {
     roots: [project],
     workingDirectory: project,
@@ -101,20 +117,24 @@ async function decided(command: string, profile: Profile, mode: ChatApprovalMode
     uncoverablePaths: permissionRoots,
     ...(profile === 'full' ? { shellSandbox: true } : {}),
   };
-  const prompt = await shellApproval('bash_execute', { command }, context);
-  const subject = await resolveSubject(
-    permissionSubject({ name: 'bash_execute', input: { command } }, prompt, context)
-  );
+  const prompt = await shellApproval(tool, { command }, context);
+  const subject = await resolveSubject(permissionSubject({ name: tool, input: { command } }, prompt, context));
   const { decision } = decideCall({
-    name: 'bash_execute',
+    name: tool,
     prompt,
     subject,
-    rules: held.saved ? allowEverything() : undefined,
+    rules: held.saved ? allowRule(held.saved === true ? undefined : held.saved) : undefined,
     gate: held.gate,
     command,
     mode,
     looping: held.looping ?? false,
     sessionId: 's1',
+    ...(held.typed
+      ? {
+          turn: { messageId: 'm1', text: held.typed, at: new Date().toISOString() },
+          place: { repo: 'acme/app', trackedPr: '12', ghPicksOrigin: true },
+        }
+      : {}),
   });
   return { verdict: decision.verdict, codes: prompt.reasonCodes ?? [], prompt };
 }
@@ -132,6 +152,36 @@ describe.each(['times-out', 'throws'] as const)('a shell scan that %s', outcome 
       }
     }
   });
+});
+
+describe.each(['times-out', 'throws'] as const)('a merge the user asked for and a scan that %s', outcome => {
+  const cover: readonly [string, Held][] = [
+    ['a typed instruction', { typed: 'merge #12' }],
+    ['a saved rule naming the action', { saved: 'Bash(gh pr merge:*)' }],
+  ];
+  it.each(cover)('still asks with %s', async (_label, held) => {
+    for (const mode of ['auto', 'full'] as const) {
+      host.scan = 'finishes';
+      expect((await decided('gh pr merge 12', 'none', mode, held)).verdict).toBe('allow');
+      host.scan = outcome;
+      const { verdict, codes } = await decided('gh pr merge 12', 'none', mode, held);
+      expect(verdict).toBe('ask');
+      expect(codes).toEqual(expect.arrayContaining(['scan-unfinished', 'pr-merge']));
+    }
+  });
+});
+
+it.each(PROFILES)('asks for a background command under the %s profile', async profile => {
+  host.scan = 'throws';
+  for (const mode of MODES) {
+    const { verdict, codes, prompt } = await decided('echo hi', profile, mode, {
+      tool: 'bash_background',
+      saved: true,
+    });
+    expect(verdict).toBe('ask');
+    expect(codes).toContain('scan-unfinished');
+    expect(prompt.allowOnce).toBe(true);
+  }
 });
 
 /** Answers the card for `prompt` with "Allow in this chat", remembered on the terms ChatService sets. */

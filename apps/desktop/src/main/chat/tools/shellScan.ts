@@ -1141,7 +1141,7 @@ const REBINDS_HOME = /(^|[^$\w{])(HOME|PWD|OLDPWD|CDPATH)\b/;
 /** A longer script is not read at all. */
 const MAX_SCRIPT = 16384;
 
-/** How long a scan may take before the script counts as unread; a WSL folder answers through the VM. */
+/** How long a scan may take before it counts as unfinished; a WSL folder answers through the VM. */
 const SCAN_DEADLINE_MS = 5000;
 const WSL_SCAN_DEADLINE_MS = 15000;
 
