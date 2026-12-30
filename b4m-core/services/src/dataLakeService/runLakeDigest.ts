@@ -29,8 +29,12 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /** The newest `windowEnd` trails now, so a join event written a moment ago is never half-visible. */
 export const LAKE_DIGEST_WINDOW_LAG_MS = 5 * MINUTE_MS;
-/** A subscription that missed days is caught up once, never further back than this. */
+/** A daily subscription that missed days is caught up once, never further back than this. */
 export const LAKE_DIGEST_MAX_CATCH_UP_MS = 7 * DAY_MS;
+/** The same catch-up limit for a weekly subscription, whose slice is a week wide. */
+export const LAKE_DIGEST_MAX_WEEKLY_CATCH_UP_MS = 14 * DAY_MS;
+/** A weekly subscription not served on a Monday is due again once it has gone this long uncovered. */
+export const LAKE_DIGEST_WEEKLY_OVERDUE_MS = 8 * DAY_MS;
 export const LAKE_DIGEST_FEED_PAGE_SIZE = 50;
 export const LAKE_DIGEST_MAX_FEED_PAGES = 4;
 export const LAKE_DIGEST_DEFAULT_BUDGET_MS = 8 * MINUTE_MS;
@@ -97,13 +101,24 @@ type SubOutcome =
   | { kind: 'error' };
 
 const startOfSlice = (sub: ILakeDigestSubscription, windowEnd: number): number =>
-  Math.max(new Date(sub.coveredThrough).getTime(), windowEnd - LAKE_DIGEST_MAX_CATCH_UP_MS);
+  Math.max(
+    new Date(sub.coveredThrough).getTime(),
+    windowEnd - (sub.cadence === 'weekly' ? LAKE_DIGEST_MAX_WEEKLY_CATCH_UP_MS : LAKE_DIGEST_MAX_CATCH_UP_MS)
+  );
+
+/** Daily rows are always due. A weekly row is due on a UTC Monday, or when a missed Monday left it uncovered too long. */
+const isDue = (sub: ILakeDigestSubscription, startedAt: Date): boolean =>
+  sub.cadence === 'daily' ||
+  (sub.cadence === 'weekly' &&
+    (startedAt.getUTCDay() === 1 ||
+      startedAt.getTime() - new Date(sub.coveredThrough).getTime() >= LAKE_DIGEST_WEEKLY_OVERDUE_MS));
 
 const lastProcessed = (subs: ILakeDigestSubscription[]): number =>
   Math.min(...subs.map(sub => (sub.lastProcessedAt ? new Date(sub.lastProcessedAt).getTime() : -Infinity)));
 
 /**
- * The daily lake digest: one email per subscribed user, a section per lake that gained files.
+ * The lake digest: one email per subscribed user, a section per lake that gained files. Daily
+ * subscriptions are served every run and weekly ones on Mondays, all under the one daily claim.
  *
  * Access is checked per lake at send time as a member and a failure only skips that section, so a
  * transient fault delays items to the next run and never removes a subscription. A subscription's
@@ -121,7 +136,7 @@ export async function runLakeDigest(deps: RunLakeDigestDeps): Promise<LakeDigest
 
   const byUser = new Map<string, ILakeDigestSubscription[]>();
   for (const sub of await db.subscriptions.listAll()) {
-    if (sub.cadence !== 'daily') continue;
+    if (!isDue(sub, startedAt)) continue;
     const rows = byUser.get(sub.userId);
     if (rows) rows.push(sub);
     else byUser.set(sub.userId, [sub]);
@@ -243,7 +258,14 @@ export async function runLakeDigest(deps: RunLakeDigestDeps): Promise<LakeDigest
     if (files.length === 0) return { kind: 'empty' };
     return {
       kind: 'section',
-      section: { lakeId: lake.id, lakeName: lake.name, files, capped, researchFoundCount },
+      section: {
+        lakeId: lake.id,
+        lakeName: lake.name,
+        files,
+        capped,
+        researchFoundCount,
+        ...(sub.cadence === 'weekly' ? { since: new Date(start) } : {}),
+      },
       lake,
       grants,
     };
