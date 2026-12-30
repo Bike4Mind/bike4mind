@@ -21,9 +21,27 @@ const PLATFORM_CAPS: Omit<DecisionModelLimits, 'maxInputTokens' | 'maxImageDimen
   maxImages: DECISION_PLATFORM_LIMITS.maxImages,
 };
 
+// Snap's 384K context and image formats are documented at docs.subq.ai/endpoints/decisions-api. The question,
+// choice and image-count limits there exceed the platform's. Its image guide recommends downscaling above ~1.6 MP.
+// Standard rates from docs.subq.ai/using-the-api/release-notes#subq-snap-13.
+const SUBQ_SNAP_1_3 = {
+  provider: 'subq',
+  protocol: 'systemOne',
+  displayName: 'SubQ Snap 1.3',
+  limits: { ...PLATFORM_CAPS, maxInputTokens: 393_216, maxImageDimension: 1264 },
+  pricing: { usdPerMillionInputTokens: 0.04, usdPerMillionOutputTokens: 0, usdPerMillionImageInputTokens: 0.08 },
+} satisfies DecisionModelCapabilities;
+
 // Adding a model: append its id here, then TypeScript forces a declaration in DECISION_MODEL_CATALOG. Every entry must
 // be a real decision model: a chat model asked for a probability returns uncalibrated numbers.
-export const DECISION_MODEL_IDS = ['test-decisions', 'gpt-6-luna', 'jev-1.13.0', 'jev-latest'] as const;
+export const DECISION_MODEL_IDS = [
+  'test-decisions',
+  'gpt-6-luna',
+  'jev-1.13.0',
+  'jev-latest',
+  'subq-snap-1.3',
+  'subq-snap-latest',
+] as const;
 export type DecisionModelId = (typeof DECISION_MODEL_IDS)[number];
 
 export const DECISION_MODEL_CATALOG: Record<DecisionModelId, DecisionModelCapabilities> = {
@@ -61,6 +79,13 @@ export const DECISION_MODEL_CATALOG: Record<DecisionModelId, DecisionModelCapabi
     aliasOf: 'jev-1.13.0',
     limits: { ...PLATFORM_CAPS, maxImages: 0, maxInputTokens: 32_000, maxImageDimension: 0 },
     pricing: { usdPerMillionInputTokens: 0.042, usdPerMillionOutputTokens: 0 },
+  },
+  'subq-snap-1.3': SUBQ_SNAP_1_3,
+  // aliasOf from docs.subq.ai/using-the-api/models: SubQ answers with the alias itself.
+  'subq-snap-latest': {
+    ...SUBQ_SNAP_1_3,
+    displayName: 'SubQ Snap (latest)',
+    aliasOf: 'subq-snap-1.3',
   },
 };
 

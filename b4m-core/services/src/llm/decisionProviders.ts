@@ -42,6 +42,9 @@ export const selectDecisionProviderKey = (
       return keys.openai;
     case 'typesafe':
       return keys.typesafe;
+    // One SubQ key serves Snap (decisions) and Savant (chat).
+    case 'subq':
+      return keys.subq;
     default: {
       const unhandled: never = provider;
       throw new Error(`no key mapping for decision provider ${String(unhandled)}`);
@@ -71,20 +74,28 @@ const SystemOneBaseUrlSchema = z
     );
   });
 
-/** TypeSafe's hosted API unless SYSTEMONE_BASE_URL points at a self-hosted deployment. */
-const systemOneProviders = (env: NodeJS.ProcessEnv, logger: Logger): DecisionProvider[] => {
+/**
+ * TypeSafe's hosted API for Jev unless SYSTEMONE_BASE_URL points at a self-hosted deployment, and SubQ's for Snap.
+ * SYSTEMONE_BASE_URL is TypeSafe's override only: SubQ always goes to its own API.
+ */
+const typesafeBaseUrl = (env: NodeJS.ProcessEnv, logger: Logger): string | null | undefined => {
   const configured = env.SYSTEMONE_BASE_URL?.trim();
-  if (!configured) return [new SystemOneDecisionProvider()];
+  if (!configured) return undefined;
   const parsed = SystemOneBaseUrlSchema.safeParse(configured);
-  // Drop only the Jev models (they answer model_unavailable) so one bad self-host setting cannot take down every decisions model.
+  // Disable only the Jev models (they answer model_unavailable) so one bad self-host setting cannot take down every
+  // decisions model - SubQ Snap shares this adapter and keeps serving.
   if (!parsed.success) {
     logger.error(
       'SYSTEMONE_BASE_URL must be a valid absolute URL (e.g. https://laya.example.com); Jev models are disabled'
     );
-    return [];
+    return null;
   }
-  return [new SystemOneDecisionProvider(parsed.data.replace(/\/+$/, ''))];
+  return parsed.data.replace(/\/+$/, '');
 };
+
+const systemOneProviders = (env: NodeJS.ProcessEnv, logger: Logger): DecisionProvider[] => [
+  new SystemOneDecisionProvider({ typesafe: typesafeBaseUrl(env, logger) }),
+];
 
 /** The test provider is deterministic and free, so it is registered only on an explicit opt-in (never production). */
 export const buildDecisionProviders = (

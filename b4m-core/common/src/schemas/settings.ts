@@ -323,6 +323,7 @@ export const SettingKeySchema = z.enum([
   'deepseekApiKey',
   'voyageApiKey',
   'typesafeApiKey',
+  'subqApiKey',
   'FirecrawlApiKey',
   'FirecrawlApiUrl',
   'FirecrawlFetchCostUsd',
@@ -2740,6 +2741,13 @@ export const API_SERVICE_GROUPS = {
     icon: 'AutoAwesome',
     settings: [{ key: 'typesafeApiKey', order: 1 }],
   },
+  SUBQ: {
+    id: 'subqAPIService',
+    name: 'SubQ Service',
+    description: 'SubQ API integration settings',
+    icon: 'AutoAwesome',
+    settings: [{ key: 'subqApiKey', order: 1 }],
+  },
   WEATHER: {
     id: 'weatherAPIService',
     name: 'Weather Service',
@@ -3468,6 +3476,16 @@ export const settingsMap = {
     isSensitive: true,
     category: 'AI',
     group: API_SERVICE_GROUPS.TYPESAFE.id,
+    order: 1,
+  }),
+  subqApiKey: makeStringSetting({
+    key: 'subqApiKey',
+    name: 'SubQ API Key',
+    defaultValue: '',
+    description: 'SubQ API key, shared by the SubQ Snap decision models and the SubQ Savant chat models.',
+    isSensitive: true,
+    category: 'AI',
+    group: API_SERVICE_GROUPS.SUBQ.id,
     order: 1,
   }),
   anthropicDemoKey: makeStringSetting({

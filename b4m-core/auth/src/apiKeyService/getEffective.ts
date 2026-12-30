@@ -26,6 +26,7 @@ const DEMO_KEY_MAP: Partial<Record<ApiKeyType, IAdminSettings['settingName']>> =
   [ApiKeyType.bfl]: 'bflApiKey',
   [ApiKeyType.voyageai]: 'voyageApiKey',
   [ApiKeyType.typesafe]: 'typesafeApiKey',
+  [ApiKeyType.subq]: 'subqApiKey',
   // Admin-provisioned ElevenLabs key powers TTS for all users (same key the
   // Voice v2 sessions use), so no per-user key is required - matching how every
   // other provider falls back to its admin key.
@@ -48,6 +49,7 @@ const ENV_KEY_MAP: Partial<Record<ApiKeyType, string>> = {
   [ApiKeyType.kimi]: 'MOONSHOT_API_KEY',
   [ApiKeyType.deepseek]: 'DEEPSEEK_API_KEY',
   [ApiKeyType.typesafe]: 'TYPESAFE_API_KEY',
+  [ApiKeyType.subq]: 'SUBQ_API_KEY',
 };
 
 // Base type - used by getEffectiveApiKey (~15 callers, unchanged contract)
@@ -201,7 +203,7 @@ export const sharedAdminKeyProviders = (keys: object): SharedAdminKeyProviders |
 
 /** Providers getEffectiveLLMApiKeys can resolve from a user's own saved key. */
 export type UserKeyProvider =
-  'openai' | 'anthropic' | 'gemini' | 'bfl' | 'xai' | 'kimi' | 'deepseek' | 'voyageai' | 'typesafe';
+  'openai' | 'anthropic' | 'gemini' | 'bfl' | 'xai' | 'kimi' | 'deepseek' | 'voyageai' | 'typesafe' | 'subq';
 
 // Side channel like sharedAdminKeySources, so the returned key object keeps its shape.
 const userKeySources = new WeakMap<object, ReadonlySet<UserKeyProvider>>();
@@ -239,6 +241,7 @@ export const getEffectiveLLMApiKeys = async (
     'deepseekApiKey',
     'voyageApiKey',
     'typesafeApiKey',
+    'subqApiKey',
     'ollamaBackend',
     'EnableOllama',
   ];
@@ -260,6 +263,7 @@ export const getEffectiveLLMApiKeys = async (
             ApiKeyType.deepseek,
             ApiKeyType.voyageai,
             ApiKeyType.typesafe,
+            ApiKeyType.subq,
           ],
           adapters
         )
@@ -284,6 +288,7 @@ export const getEffectiveLLMApiKeys = async (
   const deepseekUserKey = userKeyMap.get(ApiKeyType.deepseek) || null;
   const voyageaiUserKey = userKeyMap.get(ApiKeyType.voyageai) || null;
   const typesafeUserKey = userKeyMap.get(ApiKeyType.typesafe) || null;
+  const subqUserKey = userKeyMap.get(ApiKeyType.subq) || null;
 
   // Extract individual settings for backward compatibility
   const openaiDemoKey = adminSettings['openaiDemoKey'];
@@ -295,6 +300,7 @@ export const getEffectiveLLMApiKeys = async (
   const deepseekDemoKey = adminSettings['deepseekApiKey'];
   const voyageaiDemoKey = adminSettings['voyageApiKey'];
   const typesafeDemoKey = adminSettings['typesafeApiKey'];
+  const subqDemoKey = adminSettings['subqApiKey'];
   const ollamaBackend = adminSettings['ollamaBackend'];
   const enableOllama = adminSettings['EnableOllama'];
 
@@ -325,6 +331,8 @@ export const getEffectiveLLMApiKeys = async (
     deepseek: keyOrExpired(deepseekUserKey) || deepseekDemoKey || envKey('DEEPSEEK_API_KEY'),
     voyageai: keyOrExpired(voyageaiUserKey) || voyageaiDemoKey || null,
     typesafe: keyOrExpired(typesafeUserKey) || typesafeDemoKey || envKey('TYPESAFE_API_KEY'),
+    // SUBQ_API_KEY is the name SubQ's own docs use. One key serves Snap (decisions) and Savant (chat).
+    subq: keyOrExpired(subqUserKey) || subqDemoKey || envKey('SUBQ_API_KEY'),
     // Self-host: when OLLAMA_BASE_URL is set in the environment, enable Ollama
     // pointed at that endpoint without requiring the DB admin settings
     // (EnableOllama / ollamaBackend). This is what makes local models work
@@ -350,6 +358,7 @@ export const getEffectiveLLMApiKeys = async (
     deepseek: deepseekUserKey,
     voyageai: voyageaiUserKey,
     typesafe: typesafeUserKey,
+    subq: subqUserKey,
   };
   userKeySources.set(
     keys,

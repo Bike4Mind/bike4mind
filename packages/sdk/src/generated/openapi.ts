@@ -1588,7 +1588,7 @@ export interface paths {
     put?: never;
     /**
      * Answer typed questions with probabilities
-     * @description Evaluates each question independently against the same `input` and returns calibrated probabilities - no generated text. Question types: `predicate` (probability a statement is true), `choice` (pick one value) and `score` (an ordered scale; `score` is the probability-weighted mean of 0-based level indices). `confidence` is computed by B4M with one published formula for every model. Answers come back in question order; a question the model declines is a `refusal` answer and does not fail the request. `input` is a string or a list of `text`, `json` and `image` parts; an image is a `file_id` you can read or a base64 `data:` URL (http(s) URLs are rejected). Platform ceilings: 50 questions, 64 choices, 2-10 levels and 8 images; each model's own caps are listed by `GET /api/v1/decision-models` and a request over one is a 422 naming the cap and `param`. Probabilities are not comparable across models: tune thresholds per model against labelled examples, and pin a versioned model id when you do. A busy provider is retried once on the same model, never another; after that the response is a 503 with `Retry-After`. Billed per input and output token at the model's rate, settled to the exact expected cost (most calls charge 0 credits, some 1). Authenticate with an API key (`b4m_live_`) carrying `ai:decide` or `ai:generate`, or a JWT.
+     * @description Evaluates each question independently against the same `input` and returns calibrated probabilities - no generated text. Question types: `predicate` (probability a statement is true), `choice` (pick one value) and `score` (an ordered scale; `score` is the probability-weighted mean of 0-based level indices). `confidence` is computed by B4M with one published formula for every model. Answers come back in question order; a question the model declines is a `refusal` answer and does not fail the request. `input` is a string or a list of `text`, `json` and `image` parts; an image is a `file_id` you can read or a base64 `data:` URL (http(s) URLs are rejected). SubQ Snap accepts PNG, JPEG and WebP, up to 4 MiB per prepared image and 23 MiB decoded for all prepared images. Platform ceilings: 50 questions, 64 choices, 2-10 levels and 8 images; each model's own caps are listed by `GET /api/v1/decision-models` and a request over one is a 422 naming the cap and `param`. Probabilities are not comparable across models: tune thresholds per model against labelled examples, and pin a versioned model id when you do. A busy provider is retried once on the same model, never another; after that the response is a 503 with `Retry-After`. Billed per input and output token at the model's rates, settled to the exact expected cost (most calls charge 0 credits, some 1). When the provider reports image tokens, a separate image rate applies if listed. Otherwise the default input rate applies. Authenticate with an API key (`b4m_live_`) carrying `ai:decide` or `ai:generate`, or a JWT.
      */
     post: operations['createDecision'];
     delete?: never;
@@ -11918,7 +11918,7 @@ export interface components {
       id: string;
       /** @enum {string} */
       object: 'decision';
-      /** @description The resolved model version. Pin it when you tune thresholds. */
+      /** @description The identifier returned by the provider. Request a versioned ID to pin a model. */
       model: string;
       /** @description One per question, in question order. */
       answers: (
@@ -12238,7 +12238,10 @@ export interface components {
           max_input_tokens: number;
         };
         pricing: {
+          /** @description The default input rate, including when no image token count is reported. */
           usd_per_million_input_tokens: number;
+          /** @description Applied to the reported image share of the input tokens. */
+          usd_per_million_image_input_tokens?: number;
           usd_per_million_output_tokens: number;
         };
       }[];

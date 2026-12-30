@@ -157,7 +157,7 @@ export const DecisionUsageSchema = z.object({
 export const DecisionResponseSchema = z.object({
   id: z.string().describe('Unique per decision.'),
   object: z.literal('decision'),
-  model: z.string().describe('The resolved model version. Pin it when you tune thresholds.'),
+  model: z.string().describe('The identifier returned by the provider. Request a versioned ID to pin a model.'),
   answers: z.array(DecisionAnswerSchema).describe('One per question, in question order.'),
   usage: DecisionUsageSchema,
 });
@@ -178,7 +178,13 @@ export const DecisionModelSchema = z.object({
     max_input_tokens: z.number().int(),
   }),
   pricing: z.object({
-    usd_per_million_input_tokens: z.number(),
+    usd_per_million_input_tokens: z
+      .number()
+      .describe('The default input rate, including when no image token count is reported.'),
+    usd_per_million_image_input_tokens: z
+      .number()
+      .optional()
+      .describe('Applied to the reported image share of the input tokens.'),
     usd_per_million_output_tokens: z.number(),
   }),
 });

@@ -377,6 +377,7 @@ describe('public settings projection (M2.5 security boundary)', () => {
         'geminiDemoKey',
         'voyageApiKey',
         'typesafeApiKey',
+        'subqApiKey',
       ]) {
         expect(keys).not.toContain(secret);
       }

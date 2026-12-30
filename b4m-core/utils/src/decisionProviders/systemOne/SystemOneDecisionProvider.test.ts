@@ -10,16 +10,24 @@ import type { DecisionProviderRequest } from '../types';
 import { SystemOneDecisionProvider, readSystemOneErrorMessage } from './SystemOneDecisionProvider';
 
 const URL_SYSTEMONE = 'https://api.typesafe.ai/v1/systemone';
+const URL_SUBQ = 'https://api.subq.ai/v1/systemone';
 
 // Bare vendor bodies from the recorder (systemOne/__fixtures__/record.ts), with their HTTP statuses in statuses.json.
 // Keys starting with '_' are metadata (e.g. `_provisional` while the files are hand-written).
 const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(new URL(`../__fixtures__/systemOne/${name}.json`, import.meta.url), 'utf8'));
 
-const statuses = Object.fromEntries(
-  Object.entries(z.record(z.string(), z.unknown()).parse(fixture('statuses'))).filter(([key]) => !key.startsWith('_'))
-);
+const readStatuses = (file: string) =>
+  Object.fromEntries(
+    Object.entries(z.record(z.string(), z.unknown()).parse(fixture(file))).filter(([key]) => !key.startsWith('_'))
+  );
+const statuses = readStatuses('statuses');
 const statusOf = (name: string): number => z.number().int().parse(statuses[name]);
+
+// SubQ Snap fixtures live in their own folder (record.ts --vendor subq).
+const subqStatuses = readStatuses('subq/statuses');
+const subqFixture = (name: string): unknown => fixture(`subq/${name}`);
+const subqStatusOf = (name: string): number => z.number().int().parse(subqStatuses[name]);
 
 const VendorAnswersSchema = z.object({
   answers: z.record(z.string(), z.object({ confidence: z.number().optional() }).loose()),
@@ -37,6 +45,9 @@ const respond =
   () =>
     server.use(http.post(url, () => HttpResponse.json(body as Record<string, unknown>, { status, headers })));
 const respondWithFixture = (name: string) => respond(fixture(name), statusOf(name));
+const respondWithSubqFixture = (name: string) => respond(subqFixture(name), subqStatusOf(name), {}, URL_SUBQ);
+const respondSubq = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  respond(body, status, headers, URL_SUBQ);
 
 const request = (
   questions: DecisionQuestion[],
@@ -270,11 +281,31 @@ describe('SystemOneDecisionProvider wire mapping', () => {
         return HttpResponse.json(fixture('noul') as Record<string, unknown>);
       })
     );
-    await new SystemOneDecisionProvider('https://laya.internal.example').decide(
-      request([predicate('is_urgent')]),
-      ctx()
-    );
+    const provider = new SystemOneDecisionProvider('https://laya.internal.example');
+    expect(provider.models).toEqual(['jev-1.13.0', 'jev-latest']);
+    await provider.decide(request([predicate('is_urgent')]), ctx());
     expect(posted).toEqual(['https://laya.internal.example/v1/systemone']);
+  });
+
+  it('serves only Jev when constructed without vendor options', () => {
+    expect(new SystemOneDecisionProvider().models).toEqual(['jev-1.13.0', 'jev-latest']);
+  });
+
+  it('ignores usage extensions on a Jev-compatible response', async () => {
+    respond({
+      model: 'jev-1.13.0',
+      answers: { p: { type: 'noul', noul: 0.9 } },
+      usage: { input_tokens: 120, output_tokens: 12, input_tokens_details: null },
+    })();
+    const decision = await new SystemOneDecisionProvider().decide(request([predicate('p')]), ctx());
+    expect(decision.usage).toEqual({ inputTokens: 120, outputTokens: 12 });
+  });
+
+  it('keeps a Jev 402 as an upstream failure', async () => {
+    respond({ detail: 'Payment required' }, 402)();
+    await expect(new SystemOneDecisionProvider().decide(request([predicate('p')]), ctx())).rejects.toMatchObject({
+      kind: 'upstream',
+    });
   });
 
   it.each([429, 529])('carries the vendor retry-after on a %i', async status => {
@@ -357,5 +388,320 @@ describe('SystemOneDecisionProvider wire mapping', () => {
     await expect(new SystemOneDecisionProvider().decide(request([TEAM]), ctx())).rejects.toMatchObject({
       kind: 'upstream',
     });
+  });
+
+  it('does not send store or images to TypeSafe', async () => {
+    const posted = capture('noul');
+    await new SystemOneDecisionProvider().decide(request([predicate('is_urgent')]), ctx());
+    expect(posted[0].body).not.toHaveProperty('store');
+    expect(posted[0].body).not.toHaveProperty('images');
+  });
+});
+
+// A 16x16 solid red PNG (record.ts posts the same bytes).
+const RED_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4nGP4z8BAEiJN9aiGUQ1DSgMAkPn/Afnh+ngAAAAASUVORK5CYII=';
+const RED_PNG = `data:image/png;base64,${RED_PNG_BASE64}`;
+
+const subqRequest = (
+  questions: DecisionQuestion[],
+  input: DecisionProviderRequest['input'] = 'Help, payouts failing.',
+  model: DecisionProviderRequest['model'] = 'subq-snap-1.3'
+): DecisionProviderRequest => ({ model, input, questions });
+
+describeDecisionProviderConformance('SubQ', {
+  provider: () => new SystemOneDecisionProvider({}),
+  answers: [
+    { label: 'a predicate', request: subqRequest([predicate('is_urgent')]), arm: respondWithSubqFixture('noul') },
+    {
+      label: 'one of each question type',
+      request: subqRequest([predicate('is_urgent'), TEAM, FRUSTRATION]),
+      arm: respondWithSubqFixture('multi'),
+      vendorConfidence: [
+        undefined,
+        vendorConfidence('subq/multi', 'team'),
+        vendorConfidence('subq/multi', 'frustration'),
+      ],
+    },
+    {
+      label: 'a choice with many options',
+      request: subqRequest([LANGUAGE]),
+      arm: respondWithSubqFixture('choice_many'),
+      vendorConfidence: [vendorConfidence('subq/choice_many', 'language')],
+    },
+    {
+      label: 'an ambiguous score',
+      request: subqRequest([score('severity', ['Cosmetic', 'Workaround available', 'Fully blocked'])]),
+      arm: respondWithSubqFixture('score_ambiguous'),
+      vendorConfidence: [vendorConfidence('subq/score_ambiguous', 'severity')],
+    },
+    {
+      label: 'an image with text',
+      request: subqRequest(
+        [predicate('mostly_red')],
+        [
+          { type: 'text', text: 'A product photo.' },
+          { type: 'image', dataUrl: RED_PNG },
+        ]
+      ),
+      arm: respondWithSubqFixture('image'),
+    },
+  ],
+  errors: [
+    { label: '529 overloaded', kind: 'overloaded', request: subqRequest([predicate('p')]), arm: respondSubq({}, 529) },
+    {
+      label: '429 rate limited',
+      kind: 'overloaded',
+      request: subqRequest([predicate('p')]),
+      arm: respondSubq({}, 429),
+    },
+    {
+      label: '401 rejected key',
+      kind: 'rejected_key',
+      request: subqRequest([predicate('p')]),
+      arm: respondWithSubqFixture('err_bad_key'),
+    },
+    {
+      label: 'a 422 bad question type',
+      kind: 'invalid_request',
+      request: subqRequest([predicate('p')]),
+      arm: respondWithSubqFixture('err_bad_type'),
+    },
+    {
+      label: 'a 422 invalid image',
+      kind: 'invalid_request',
+      request: subqRequest([predicate('p')]),
+      arm: respondWithSubqFixture('err_bad_image'),
+    },
+    {
+      label: 'a 422 too many choices',
+      kind: 'invalid_request',
+      request: subqRequest([predicate('p')]),
+      arm: respondWithSubqFixture('err_too_many_choices'),
+    },
+    {
+      label: 'a 422 not-a-decision-model (catalog drift)',
+      kind: 'upstream',
+      request: subqRequest([predicate('p')]),
+      arm: respondWithSubqFixture('err_not_decision_model'),
+    },
+  ],
+});
+
+describe('SystemOneDecisionProvider SubQ routing and wire mapping', () => {
+  const ctx = () => ({ apiKey: 'subq-test', logger: new Logger(), signal: AbortSignal.timeout(5_000) });
+
+  const captureSubq = (name: string) => {
+    const posted: Record<string, unknown>[] = [];
+    server.use(
+      http.post(URL_SUBQ, async ({ request: incoming }) => {
+        posted.push(z.record(z.string(), z.unknown()).parse(await incoming.json()));
+        return HttpResponse.json(subqFixture(name) as Record<string, unknown>, { status: subqStatusOf(name) });
+      })
+    );
+    return posted;
+  };
+
+  it('routes each model to its vendor by the catalog provider', async () => {
+    const authorizationByVendor: Record<string, string | null> = {};
+    server.use(
+      http.post(URL_SYSTEMONE, ({ request: incoming }) => {
+        authorizationByVendor.typesafe = incoming.headers.get('authorization');
+        return HttpResponse.json(fixture('noul') as Record<string, unknown>);
+      }),
+      http.post(URL_SUBQ, ({ request: incoming }) => {
+        authorizationByVendor.subq = incoming.headers.get('authorization');
+        return HttpResponse.json(subqFixture('noul') as Record<string, unknown>);
+      })
+    );
+    const provider = new SystemOneDecisionProvider({});
+    await provider.decide(request([predicate('is_urgent')]), { ...ctx(), apiKey: 'typesafe-test' });
+    await provider.decide(subqRequest([predicate('is_urgent')], 'x', 'subq-snap-latest'), ctx());
+    expect(authorizationByVendor).toEqual({ typesafe: 'Bearer typesafe-test', subq: 'Bearer subq-test' });
+  });
+
+  it('keeps SubQ on its own API when the TypeSafe base URL is overridden', async () => {
+    const posted = captureSubq('noul');
+    await new SystemOneDecisionProvider({ typesafe: 'https://laya.internal.example' }).decide(
+      subqRequest([predicate('is_urgent')]),
+      ctx()
+    );
+    expect(posted).toHaveLength(1);
+  });
+
+  it('lists all four systemOne models', () => {
+    expect(new SystemOneDecisionProvider({}).models).toEqual([
+      'jev-1.13.0',
+      'jev-latest',
+      'subq-snap-1.3',
+      'subq-snap-latest',
+    ]);
+  });
+
+  it('sends images as bare base64 with their media type, text parts as the state, and store: false', async () => {
+    const posted = captureSubq('image');
+    await new SystemOneDecisionProvider({}).decide(
+      subqRequest(
+        [predicate('mostly_red')],
+        [
+          { type: 'text', text: 'A product photo.' },
+          { type: 'image', dataUrl: RED_PNG },
+          { type: 'json', json: { listing: 'red mug' } },
+          { type: 'image', dataUrl: `data:image/webp;base64,UklGRg==` },
+        ]
+      ),
+      ctx()
+    );
+    expect(posted[0]).toEqual({
+      model: 'subq-snap-1.3',
+      state: ['A product photo.', '{"listing":"red mug"}'],
+      images: [
+        { mediaType: 'image/png', base64: RED_PNG_BASE64 },
+        { mediaType: 'image/webp', base64: 'UklGRg==' },
+      ],
+      questions: { mostly_red: { type: 'noul', instructions: 'Is it true?' } },
+      store: false,
+    });
+  });
+
+  it('sends a lone json object natively next to images', async () => {
+    const posted = captureSubq('image');
+    await new SystemOneDecisionProvider({}).decide(
+      subqRequest(
+        [predicate('mostly_red')],
+        [
+          { type: 'json', json: { listing: 'red mug' } },
+          { type: 'image', dataUrl: RED_PNG },
+        ]
+      ),
+      ctx()
+    );
+    expect(posted[0].state).toEqual({ listing: 'red mug' });
+  });
+
+  it('sends store: false and no images on a text request', async () => {
+    const posted = captureSubq('noul');
+    await new SystemOneDecisionProvider({}).decide(subqRequest([predicate('is_urgent')]), ctx());
+    expect(posted[0]).toMatchObject({ state: 'Help, payouts failing.', store: false });
+    expect(posted[0]).not.toHaveProperty('images');
+  });
+
+  // The documented breakdown (docs.subq.ai/endpoints/decisions-api#response). Live SubQ omitted it on every image
+  // request we recorded, so it is staged here rather than read from a fixture.
+  it('reports the image share of the input tokens when the vendor sends the breakdown', async () => {
+    respondSubq({
+      model: 'subq-snap-1.3',
+      answers: { mostly_red: { type: 'noul', noul: 0.99 } },
+      usage: { input_tokens: 512, output_tokens: 0, input_tokens_details: { multimodal_tokens: { image: 258 } } },
+    })();
+    const decision = await new SystemOneDecisionProvider({}).decide(
+      subqRequest([predicate('mostly_red')], [{ type: 'image', dataUrl: RED_PNG }]),
+      ctx()
+    );
+    expect(decision.usage).toEqual({ inputTokens: 512, outputTokens: 0, imageInputTokens: 258 });
+  });
+
+  it('omits imageInputTokens when the vendor leaves out the breakdown, as live SubQ does', async () => {
+    respondWithSubqFixture('image')();
+    const decision = await new SystemOneDecisionProvider({}).decide(
+      subqRequest([predicate('mostly_red')], [{ type: 'image', dataUrl: RED_PNG }]),
+      ctx()
+    );
+    expect(decision.usage).toEqual({ inputTokens: 156, outputTokens: 0 });
+  });
+
+  it.each([
+    ['a gif', [{ type: 'image' as const, dataUrl: 'data:image/gif;base64,R0lGODlh' }], /PNG, JPEG or WebP/],
+    ['a non-data URL', [{ type: 'image' as const, dataUrl: 'https://example.com/a.png' }], /data URLs/],
+    [
+      'an image over 4 MiB',
+      [
+        {
+          type: 'image' as const,
+          dataUrl: `data:image/webp;base64,${'A'.repeat(Math.ceil((4 * 1024 * 1024 + 3) / 3) * 4)}`,
+        },
+      ],
+      /4 MiB/,
+    ],
+    [
+      'more than 16 images',
+      Array.from({ length: 17 }, () => ({ type: 'image' as const, dataUrl: RED_PNG })),
+      /at most 16 images/,
+    ],
+  ])('rejects %s before calling the vendor', async (_label, input, message) => {
+    // No handler: onUnhandledRequest 'error' fails the test if the adapter posts.
+    await expect(
+      new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')], input), ctx())
+    ).rejects.toMatchObject({ kind: 'invalid_request', message: expect.stringMatching(message) });
+  });
+
+  it('rejects more than 23 MiB of decoded images before posting', async () => {
+    const dataUrl = 'data:image/png;base64,' + Buffer.alloc(4 * 1024 * 1024).toString('base64');
+    const input = Array.from({ length: 6 }, () => ({ type: 'image' as const, dataUrl }));
+    await expect(
+      new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')], input), ctx())
+    ).rejects.toMatchObject({ kind: 'invalid_request', message: expect.stringContaining('23 MiB') });
+  });
+
+  it.each([
+    [402, 'rejected_key'],
+    [403, 'rejected_key'],
+    [413, 'invalid_request'],
+    [404, 'upstream'],
+    [503, 'overloaded'],
+  ])('maps a SubQ %i to %s', async (status, kind) => {
+    respondSubq({ detail: { error_type: 'some_error', message: 'nope' } }, status)();
+    await expect(new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')]), ctx())).rejects.toMatchObject({
+      kind,
+      details: { status },
+    });
+  });
+
+  it('names SubQ, not TypeSafe, in its error messages', async () => {
+    respondSubq({ detail: 'Not Found' }, 404)();
+    await expect(new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')]), ctx())).rejects.toMatchObject({
+      message: 'SubQ returned 404',
+    });
+  });
+
+  it.each([429, 529])('carries the SubQ retry-after on a %i', async status => {
+    respondSubq({ detail: { error_type: 'rate_limit_error', message: 'slow down' } }, status, { 'retry-after': '2' })();
+    await expect(new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')]), ctx())).rejects.toMatchObject({
+      kind: 'overloaded',
+      details: { status, retryAfterMs: 2000 },
+    });
+  });
+
+  it.each([
+    [400, 'input is over the 393216 token limit', 'context_length'],
+    [400, 'input exceeds the context window', 'context_length'],
+    [400, 'questions/context: invalid criteria', 'invalid_request'],
+    [422, "Unknown model 'subq-snap-1.3'.", 'upstream'],
+    [422, "questions/team: invalid choice 'unknown model'", 'invalid_request'],
+  ])('classifies a SubQ %i with message %s as %s', async (status, message, kind) => {
+    respondSubq({ detail: { error_type: 'validation_error', message } }, status)();
+    await expect(new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')]), ctx())).rejects.toMatchObject({
+      kind,
+    });
+  });
+
+  it('logs the vendor and error type but not the vendor message', async () => {
+    respondWithSubqFixture('err_bad_type')();
+    const logger = new Logger();
+    const warn = vi.spyOn(logger, 'warn');
+    await expect(
+      new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')]), { ...ctx(), logger })
+    ).rejects.toMatchObject({ kind: 'invalid_request' });
+    expect(warn).toHaveBeenCalledWith(
+      'systemone_request_rejected',
+      expect.objectContaining({ vendor: 'subq', status: 422, errorType: 'validation_error', unknownModel: false })
+    );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('must be equal to');
+  });
+
+  it('refuses a model of a disabled vendor without calling it', async () => {
+    await expect(
+      new SystemOneDecisionProvider({ subq: null }).decide(subqRequest([predicate('p')]), ctx())
+    ).rejects.toMatchObject({ kind: 'upstream' });
   });
 });
