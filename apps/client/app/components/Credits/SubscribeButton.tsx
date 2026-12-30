@@ -1,5 +1,7 @@
 import { useCancelSubscription, useChangeSubscription, useSubscribePlan } from '@client/app/hooks/data/subscriptions';
 import { pickSubscriptionByPrice } from '@bike4mind/server-utils/lib/subscriptions/types';
+import { useUser } from '@client/app/contexts/UserContext';
+import { markUpgradeCheckoutStarted } from '@client/app/utils/upgradeReturn';
 import { trackUpsell, type UpsellSurface } from '@client/app/utils/funnelEvents';
 import { IUserSubscription } from '@bike4mind/server-utils/lib/userSubscriptions/types';
 import { isStandalonePlanPriceId } from '@bike4mind/server-utils/lib/userSubscriptions/utils';
@@ -62,6 +64,7 @@ const SubscribeButton = ({
           { priceId, callbackUrl: window.location.href, surface },
           {
             onSuccess: data => {
+              markUpgradeCheckoutStarted(useUser.getState().currentUser?.id);
               window.location.href = data.sessionUrl;
             },
           }

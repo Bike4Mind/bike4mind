@@ -21,6 +21,8 @@ vi.mock('@client/app/utils/sessionBootstrap', () => ({ bootstrapSession: mockBoo
 vi.mock('@client/app/hooks/useAccessToken', () => ({ useAccessToken: { getState: () => tokenState } }));
 
 import { consumeBillingCheckoutReturn } from '@client/app/utils/billingCheckoutReturn';
+import { markUpgradeCheckoutStarted, rememberUpgradeModel } from '@client/app/utils/upgradeReturn';
+import { useUpgradeReturnNote } from '@client/app/stores/useUpgradeReturnNote';
 import StripeCheckoutSuccessHandler, {
   CHECKOUT_RETURN_DELAY_MS,
   checkoutConfirmation,
@@ -64,6 +66,41 @@ describe('StripeCheckoutSuccessHandler', () => {
     returnTo('?billing=plans&subscription_success=true');
 
     expect(consumeBillingCheckoutReturn()).toBe(true);
+  });
+
+  describe('when this tab started the upgrade', () => {
+    const model = { id: 'opus', name: 'Opus', sessionId: 'chat-1' };
+    beforeEach(() => {
+      useUpgradeReturnNote.getState().clear();
+      rememberUpgradeModel('buyer', model);
+      markUpgradeCheckoutStarted('buyer');
+    });
+
+    it('goes back to the chat instead of the Billing modal, with the plan it bought', async () => {
+      const onPopState = vi.fn();
+      window.addEventListener('popstate', () => onPopState(window.location.search), { once: true });
+      window.history.replaceState({}, '', `/${CHECKOUT_RETURN}&billing=plans&tab=1`);
+      render(
+        <StrictMode>
+          <StripeCheckoutSuccessHandler />
+        </StrictMode>
+      );
+
+      expect(window.location.search).toBe('?tab=1');
+      expect(onPopState).toHaveBeenCalledWith('?tab=1');
+      expect(consumeBillingCheckoutReturn()).toBe(false);
+      expect(useUpgradeReturnNote.getState().current).toMatchObject({ userId: 'buyer', model });
+      await waitFor(() =>
+        expect(useUpgradeReturnNote.getState().current).toMatchObject({ planName: 'Professional', credits: 50000 })
+      );
+    });
+
+    it('starts no note for a cancelled checkout', () => {
+      returnTo('?billing=plans');
+
+      expect(useUpgradeReturnNote.getState().current).toBeNull();
+      expect(window.location.search).toBe('?billing=plans');
+    });
   });
 
   it('does not mark an ordinary subscription return', () => {

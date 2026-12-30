@@ -179,6 +179,8 @@ interface ModelSelectionProps {
   isModelSelectable?: (model: ModelInfo) => boolean;
   /** Hides the admin "Manage models" button, for embedded pickers whose host modal would stay open over /admin. */
   hideManageModels?: boolean;
+  /** Runs as a locked model, or the group's Upgrade button (no model), opens the plans. */
+  onUpgradeStart?: (model?: ModelInfo) => void;
 }
 
 export const SELF_HOSTED_BACKEND = SELF_HOSTED_PICKER_GROUP;
@@ -638,6 +640,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
   stickyHeader,
   isModelSelectable,
   hideManageModels,
+  onUpgradeStart,
 }) => {
   const { isLoading, error } = useModelInfo();
   const {
@@ -868,10 +871,14 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
 
   // lastUsedTextModel / lastUsedImageModel now ride along in buildModelSelectionPatch, which
   // setModel applies - see aiSettingsUtils.
-  const handleUpgrade = useCallback(() => {
-    onSelectionComplete?.();
-    openBillingView('plans');
-  }, [onSelectionComplete, openBillingView]);
+  const handleUpgrade = useCallback(
+    (lockedModel?: ModelInfo) => {
+      onUpgradeStart?.(lockedModel);
+      onSelectionComplete?.();
+      openBillingView('plans');
+    },
+    [onUpgradeStart, onSelectionComplete, openBillingView]
+  );
 
   // The free-tier gate locks every modality, so the locked group follows the type the list shows
   // (same choice as `availableModels` above).

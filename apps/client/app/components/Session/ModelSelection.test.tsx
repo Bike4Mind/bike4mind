@@ -144,6 +144,7 @@ type SelectionProps = {
   modelFilter?: 'all' | 'text' | 'image' | 'video';
   isModelSelectable?: (model: ModelInfo) => boolean;
   hideManageModels?: boolean;
+  onUpgradeStart?: (model?: ModelInfo) => void;
 };
 
 const selectionTree = (props: SelectionProps) => (
@@ -158,6 +159,7 @@ const selectionTree = (props: SelectionProps) => (
       onSettingsClick={props.onSettingsClick}
       isModelSelectable={props.isModelSelectable}
       hideManageModels={props.hideManageModels}
+      onUpgradeStart={props.onUpgradeStart}
     />
   </CssVarsProvider>
 );
@@ -965,7 +967,8 @@ describe('ModelSelection locked (paid-only) models', () => {
   it('opens the billing plans from a locked row without selecting the model', () => {
     const setModel = vi.fn();
     const onSelectionComplete = vi.fn();
-    renderSelection({ setModel, onSelectionComplete });
+    const onUpgradeStart = vi.fn();
+    renderSelection({ setModel, onSelectionComplete, onUpgradeStart });
 
     const row = screen.getByTestId(`locked-model-row-${paidModel.id}`);
     expect(within(row).getByText('Paid Text Model')).toBeInTheDocument();
@@ -974,6 +977,7 @@ describe('ModelSelection locked (paid-only) models', () => {
 
     fireEvent.click(within(row).getByRole('button'));
 
+    expect(onUpgradeStart).toHaveBeenCalledExactlyOnceWith(paidModel);
     expect(locked.openView).toHaveBeenCalledWith('plans');
     expect(onSelectionComplete).toHaveBeenCalledOnce();
     expect(setModel).not.toHaveBeenCalled();

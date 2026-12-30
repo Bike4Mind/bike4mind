@@ -104,6 +104,7 @@ import { useAffordableModelOffer } from '../useAffordableModelOffer';
 import { useContinuesWithoutCredits } from '@client/app/hooks/useContinuesWithoutCredits';
 import { DailyLimitHeadsUp } from '../DailyLimitHeadsUp';
 import { DailyLimitSwitchNotice } from '../DailyLimitSwitchNotice';
+import { UpgradeReturnNote } from '../UpgradeReturnNote';
 import { isModelLocked, isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 import { estimateNextInputTokens } from '@client/app/utils/creditEstimate';
 import { FirstRunEvents } from '@bike4mind/common';
@@ -671,6 +672,16 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
           data-testid="session-composer-notes"
           sx={[aboveBoxSx, { display: 'flex', flexDirection: 'column', gap: '8px', '&:not(:empty)': { mb: '8px' } }]}
         >
+          <UpgradeReturnNote
+            sessionId={currentSessionId}
+            sessionReady={!currentSessionId || currentSession?.id === currentSessionId}
+            selectedModelId={model}
+            accessibleModels={accessibleModels}
+            models={modelInfo}
+            history={chatHistory}
+            canSwitchModel={!isModelLocked(currentSession, adminAssistantPlatformPays)}
+            canSend={!creditUi.replaceComposer && !shouldShowStopButton}
+          />
           {affordableOffer.show && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
             <AffordableModelOffer
               enabled={singleModelTurn}
