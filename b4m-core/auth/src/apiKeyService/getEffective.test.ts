@@ -381,7 +381,12 @@ describe('getEffectiveLLMApiKeys', () => {
 
     it('ignores the env keys outside self-host (hosted resolution is unchanged)', async () => {
       await withEnv(
-        { B4M_SELF_HOST: undefined, ANTHROPIC_API_KEY: 'sk-ant-env', GEMINI_API_KEY: 'gm-env' },
+        {
+          B4M_SELF_HOST: undefined,
+          ANTHROPIC_API_KEY: 'sk-ant-env',
+          GEMINI_API_KEY: 'gm-env',
+          SUBQ_API_KEY: 'subq-env',
+        },
         async () => {
           const result = await getEffectiveLLMApiKeys(null, {
             db: { apiKeys: makeApiKeyRepo(), adminSettings: makeAdminSettingsRepo() },
@@ -390,18 +395,20 @@ describe('getEffectiveLLMApiKeys', () => {
 
           expect(result.anthropic).toBeNull();
           expect(result.gemini).toBeNull();
+          expect(result.subq).toBeNull();
         }
       );
     });
 
     it('keeps demo-key precedence over the env fallback in self-host', async () => {
-      await withEnv({ B4M_SELF_HOST: 'true', ANTHROPIC_API_KEY: 'sk-ant-env' }, async () => {
+      await withEnv({ B4M_SELF_HOST: 'true', ANTHROPIC_API_KEY: 'sk-ant-env', SUBQ_API_KEY: 'subq-env' }, async () => {
         const result = await getEffectiveLLMApiKeys(null, {
           db: { apiKeys: makeApiKeyRepo(), adminSettings: makeAdminSettingsRepo() },
-          getSettingsByNames: makeGetSettingsByNames({ anthropicDemoKey: 'sk-ant-demo' }),
+          getSettingsByNames: makeGetSettingsByNames({ anthropicDemoKey: 'sk-ant-demo', subqApiKey: 'subq-admin' }),
         });
 
         expect(result.anthropic).toBe('sk-ant-demo');
+        expect(result.subq).toBe('subq-admin');
       });
     });
 

@@ -29,7 +29,7 @@ type VendorProfile = {
   acceptsImages: boolean;
   /** Sends `store: false`, so the vendor keeps no copy of the caller's inputs or outputs. */
   optOutOfStorage: boolean;
-  /** The vendor answers a body over its size cap with 413; ours is sized under it, so a 413 is a caller's oversize. */
+  /** The vendor uses 413 for requests above its body size limit. */
   bodyTooLargeIsCallerError: boolean;
 };
 
@@ -92,13 +92,13 @@ const SystemOneResponseSchema = z.looseObject({
   usage: z.looseObject({
     input_tokens: TokenCountSchema,
     output_tokens: TokenCountSchema,
-    // SubQ only, and optional even on a request with images: the part of input_tokens that came from images. Live SubQ
-    // omitted it on every image request recorded so far, so those bill at the text rate until it starts sending it.
-    input_tokens_details: z
-      .looseObject({ multimodal_tokens: z.looseObject({ image: TokenCountSchema.optional() }).optional() })
-      .optional(),
   }),
 });
+
+// Even requests with images can omit this breakdown. The default input rate applies in that case.
+const SubqInputTokenDetailsSchema = z
+  .looseObject({ multimodal_tokens: z.looseObject({ image: TokenCountSchema.optional() }).optional() })
+  .optional();
 
 // Invalid requests come back as either `{ detail: { error_type, message } }` or `{ detail: string }`.
 const SystemOneErrorSchema = z.looseObject({
@@ -256,10 +256,10 @@ const toRawAnswer = (
   throw upstreamMismatch(label, `answer ${question.name} does not fit its question`);
 };
 
-// SubQ answers a model id that is not a decision model (a Savant id, a retired id) with a 422 naming it.
-const NOT_A_DECISION_MODEL = /not a decision model|unknown model|model .*not found/i;
-// SubQ answers input over the model's window with a 400 that names the token limit.
-const CONTEXT_OVERFLOW = /token|context/i;
+// Match model errors at the start of the message so a question or choice mentioned in a validation error cannot
+// be mistaken for a vendor model ID.
+const NOT_A_DECISION_MODEL = /^(?:unknown model|not a decision model|model\b.*(?:not a decision model|not found))\b/i;
+const CONTEXT_OVERFLOW = /\b(?:context (?:length|window|limit)|token limit|too many (?:input )?tokens)\b/i;
 
 /** True when the vendor says the model id itself is unknown: catalog drift on our side, never the caller's fault. */
 export const isUnknownModelRejection = (vendor: SystemOneVendor, body: unknown): boolean => {
@@ -273,7 +273,9 @@ const toProviderError = (vendor: SystemOneVendor, response: Response, body: unkn
   const status = response.status;
   const details = { status, retryAfterMs: parseRetryAfterMs(response.headers), raw: body };
   // 402 is an account with no credits: the configured credential cannot be used, as with a 401 or 403.
-  if (status === 402) return new DecisionProviderError('rejected_key', `${label} reports no credits (402)`, details);
+  if (vendor === 'subq' && status === 402) {
+    return new DecisionProviderError('rejected_key', 'SubQ reports no credits (402)', details);
+  }
   const kind = classifyStatus(status);
   if (kind !== 'client_error') return new DecisionProviderError(kind, `${label} returned ${status}`, details);
   const message = readSystemOneErrorMessage(body);
@@ -321,10 +323,13 @@ export class SystemOneDecisionProvider implements DecisionProvider {
   readonly disabledModels: readonly DecisionModelId[];
   private readonly baseUrls: Record<SystemOneVendor, string | null>;
 
-  constructor(baseUrls: SystemOneBaseUrls = {}) {
+  constructor(baseUrls: SystemOneBaseUrls | string = SYSTEMONE_VENDOR_PROFILES.typesafe.defaultBaseUrl) {
+    // The original constructor accepted only a TypeSafe URL. Those callers still use only TypeSafe models.
+    const overrides = typeof baseUrls === 'string' ? { typesafe: baseUrls, subq: null } : baseUrls;
     this.baseUrls = {
-      typesafe: baseUrls.typesafe === undefined ? SYSTEMONE_VENDOR_PROFILES.typesafe.defaultBaseUrl : baseUrls.typesafe,
-      subq: baseUrls.subq === undefined ? SYSTEMONE_VENDOR_PROFILES.subq.defaultBaseUrl : baseUrls.subq,
+      typesafe:
+        overrides.typesafe === undefined ? SYSTEMONE_VENDOR_PROFILES.typesafe.defaultBaseUrl : overrides.typesafe,
+      subq: overrides.subq === undefined ? SYSTEMONE_VENDOR_PROFILES.subq.defaultBaseUrl : overrides.subq,
     };
     this.models = SYSTEMONE_MODELS.filter(model => this.baseUrls[systemOneVendorOf(model)] !== null);
     this.disabledModels = SYSTEMONE_MODELS.filter(model => this.baseUrls[systemOneVendorOf(model)] === null);
@@ -355,7 +360,10 @@ export class SystemOneDecisionProvider implements DecisionProvider {
     const parsed = SystemOneResponseSchema.safeParse(responseBody);
     if (!parsed.success) throw upstreamMismatch(label, parsed.error.message);
     const { answers, model, usage } = parsed.data;
-    const imageInputTokens = usage.input_tokens_details?.multimodal_tokens?.image;
+    const imageUsage =
+      vendor === 'subq' && body.images ? SubqInputTokenDetailsSchema.safeParse(usage.input_tokens_details) : undefined;
+    if (imageUsage?.success === false) throw upstreamMismatch(label, imageUsage.error.message);
+    const imageInputTokens = imageUsage?.data?.multimodal_tokens?.image;
     return {
       model,
       answers: request.questions.map(question =>

@@ -281,11 +281,31 @@ describe('SystemOneDecisionProvider wire mapping', () => {
         return HttpResponse.json(fixture('noul') as Record<string, unknown>);
       })
     );
-    await new SystemOneDecisionProvider({ typesafe: 'https://laya.internal.example' }).decide(
-      request([predicate('is_urgent')]),
-      ctx()
-    );
+    const provider = new SystemOneDecisionProvider('https://laya.internal.example');
+    expect(provider.models).toEqual(['jev-1.13.0', 'jev-latest']);
+    await provider.decide(request([predicate('is_urgent')]), ctx());
     expect(posted).toEqual(['https://laya.internal.example/v1/systemone']);
+  });
+
+  it('serves only Jev when constructed without vendor options', () => {
+    expect(new SystemOneDecisionProvider().models).toEqual(['jev-1.13.0', 'jev-latest']);
+  });
+
+  it('ignores usage extensions on a Jev-compatible response', async () => {
+    respond({
+      model: 'jev-1.13.0',
+      answers: { p: { type: 'noul', noul: 0.9 } },
+      usage: { input_tokens: 120, output_tokens: 12, input_tokens_details: null },
+    })();
+    const decision = await new SystemOneDecisionProvider().decide(request([predicate('p')]), ctx());
+    expect(decision.usage).toEqual({ inputTokens: 120, outputTokens: 12 });
+  });
+
+  it('keeps a Jev 402 as an upstream failure', async () => {
+    respond({ detail: 'Payment required' }, 402)();
+    await expect(new SystemOneDecisionProvider().decide(request([predicate('p')]), ctx())).rejects.toMatchObject({
+      kind: 'upstream',
+    });
   });
 
   it.each([429, 529])('carries the vendor retry-after on a %i', async status => {
@@ -390,7 +410,7 @@ const subqRequest = (
 ): DecisionProviderRequest => ({ model, input, questions });
 
 describeDecisionProviderConformance('SubQ', {
-  provider: () => new SystemOneDecisionProvider(),
+  provider: () => new SystemOneDecisionProvider({}),
   answers: [
     { label: 'a predicate', request: subqRequest([predicate('is_urgent')]), arm: respondWithSubqFixture('noul') },
     {
@@ -483,21 +503,21 @@ describe('SystemOneDecisionProvider SubQ routing and wire mapping', () => {
   };
 
   it('routes each model to its vendor by the catalog provider', async () => {
-    const hits: string[] = [];
+    const authorizationByVendor: Record<string, string | null> = {};
     server.use(
-      http.post(URL_SYSTEMONE, () => {
-        hits.push('typesafe');
+      http.post(URL_SYSTEMONE, ({ request: incoming }) => {
+        authorizationByVendor.typesafe = incoming.headers.get('authorization');
         return HttpResponse.json(fixture('noul') as Record<string, unknown>);
       }),
-      http.post(URL_SUBQ, () => {
-        hits.push('subq');
+      http.post(URL_SUBQ, ({ request: incoming }) => {
+        authorizationByVendor.subq = incoming.headers.get('authorization');
         return HttpResponse.json(subqFixture('noul') as Record<string, unknown>);
       })
     );
-    const provider = new SystemOneDecisionProvider();
-    await provider.decide(request([predicate('is_urgent')]), ctx());
+    const provider = new SystemOneDecisionProvider({});
+    await provider.decide(request([predicate('is_urgent')]), { ...ctx(), apiKey: 'typesafe-test' });
     await provider.decide(subqRequest([predicate('is_urgent')], 'x', 'subq-snap-latest'), ctx());
-    expect(hits).toEqual(['typesafe', 'subq']);
+    expect(authorizationByVendor).toEqual({ typesafe: 'Bearer typesafe-test', subq: 'Bearer subq-test' });
   });
 
   it('keeps SubQ on its own API when the TypeSafe base URL is overridden', async () => {
@@ -510,7 +530,7 @@ describe('SystemOneDecisionProvider SubQ routing and wire mapping', () => {
   });
 
   it('lists all four systemOne models', () => {
-    expect(new SystemOneDecisionProvider().models).toEqual([
+    expect(new SystemOneDecisionProvider({}).models).toEqual([
       'jev-1.13.0',
       'jev-latest',
       'subq-snap-1.3',
@@ -520,7 +540,7 @@ describe('SystemOneDecisionProvider SubQ routing and wire mapping', () => {
 
   it('sends images as bare base64 with their media type, text parts as the state, and store: false', async () => {
     const posted = captureSubq('image');
-    await new SystemOneDecisionProvider().decide(
+    await new SystemOneDecisionProvider({}).decide(
       subqRequest(
         [predicate('mostly_red')],
         [
@@ -546,7 +566,7 @@ describe('SystemOneDecisionProvider SubQ routing and wire mapping', () => {
 
   it('sends a lone json object natively next to images', async () => {
     const posted = captureSubq('image');
-    await new SystemOneDecisionProvider().decide(
+    await new SystemOneDecisionProvider({}).decide(
       subqRequest(
         [predicate('mostly_red')],
         [
@@ -561,7 +581,7 @@ describe('SystemOneDecisionProvider SubQ routing and wire mapping', () => {
 
   it('sends store: false and no images on a text request', async () => {
     const posted = captureSubq('noul');
-    await new SystemOneDecisionProvider().decide(subqRequest([predicate('is_urgent')]), ctx());
+    await new SystemOneDecisionProvider({}).decide(subqRequest([predicate('is_urgent')]), ctx());
     expect(posted[0]).toMatchObject({ state: 'Help, payouts failing.', store: false });
     expect(posted[0]).not.toHaveProperty('images');
   });
@@ -574,7 +594,7 @@ describe('SystemOneDecisionProvider SubQ routing and wire mapping', () => {
       answers: { mostly_red: { type: 'noul', noul: 0.99 } },
       usage: { input_tokens: 512, output_tokens: 0, input_tokens_details: { multimodal_tokens: { image: 258 } } },
     })();
-    const decision = await new SystemOneDecisionProvider().decide(
+    const decision = await new SystemOneDecisionProvider({}).decide(
       subqRequest([predicate('mostly_red')], [{ type: 'image', dataUrl: RED_PNG }]),
       ctx()
     );
@@ -583,7 +603,7 @@ describe('SystemOneDecisionProvider SubQ routing and wire mapping', () => {
 
   it('omits imageInputTokens when the vendor leaves out the breakdown, as live SubQ does', async () => {
     respondWithSubqFixture('image')();
-    const decision = await new SystemOneDecisionProvider().decide(
+    const decision = await new SystemOneDecisionProvider({}).decide(
       subqRequest([predicate('mostly_red')], [{ type: 'image', dataUrl: RED_PNG }]),
       ctx()
     );
@@ -611,8 +631,16 @@ describe('SystemOneDecisionProvider SubQ routing and wire mapping', () => {
   ])('rejects %s before calling the vendor', async (_label, input, message) => {
     // No handler: onUnhandledRequest 'error' fails the test if the adapter posts.
     await expect(
-      new SystemOneDecisionProvider().decide(subqRequest([predicate('p')], input), ctx())
+      new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')], input), ctx())
     ).rejects.toMatchObject({ kind: 'invalid_request', message: expect.stringMatching(message) });
+  });
+
+  it('rejects more than 23 MiB of decoded images before posting', async () => {
+    const dataUrl = 'data:image/png;base64,' + Buffer.alloc(4 * 1024 * 1024).toString('base64');
+    const input = Array.from({ length: 6 }, () => ({ type: 'image' as const, dataUrl }));
+    await expect(
+      new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')], input), ctx())
+    ).rejects.toMatchObject({ kind: 'invalid_request', message: expect.stringContaining('23 MiB') });
   });
 
   it.each([
@@ -623,7 +651,7 @@ describe('SystemOneDecisionProvider SubQ routing and wire mapping', () => {
     [503, 'overloaded'],
   ])('maps a SubQ %i to %s', async (status, kind) => {
     respondSubq({ detail: { error_type: 'some_error', message: 'nope' } }, status)();
-    await expect(new SystemOneDecisionProvider().decide(subqRequest([predicate('p')]), ctx())).rejects.toMatchObject({
+    await expect(new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')]), ctx())).rejects.toMatchObject({
       kind,
       details: { status },
     });
@@ -631,26 +659,29 @@ describe('SystemOneDecisionProvider SubQ routing and wire mapping', () => {
 
   it('names SubQ, not TypeSafe, in its error messages', async () => {
     respondSubq({ detail: 'Not Found' }, 404)();
-    await expect(new SystemOneDecisionProvider().decide(subqRequest([predicate('p')]), ctx())).rejects.toMatchObject({
+    await expect(new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')]), ctx())).rejects.toMatchObject({
       message: 'SubQ returned 404',
     });
   });
 
   it.each([429, 529])('carries the SubQ retry-after on a %i', async status => {
     respondSubq({ detail: { error_type: 'rate_limit_error', message: 'slow down' } }, status, { 'retry-after': '2' })();
-    await expect(new SystemOneDecisionProvider().decide(subqRequest([predicate('p')]), ctx())).rejects.toMatchObject({
+    await expect(new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')]), ctx())).rejects.toMatchObject({
       kind: 'overloaded',
       details: { status, retryAfterMs: 2000 },
     });
   });
 
-  it('maps a SubQ 400 over the token limit to context_length', async () => {
-    respondSubq(
-      { detail: { error_type: 'invalid_request_error', message: 'input is over the 393216 token limit' } },
-      400
-    )();
-    await expect(new SystemOneDecisionProvider().decide(subqRequest([predicate('p')]), ctx())).rejects.toMatchObject({
-      kind: 'context_length',
+  it.each([
+    [400, 'input is over the 393216 token limit', 'context_length'],
+    [400, 'input exceeds the context window', 'context_length'],
+    [400, 'questions/context: invalid criteria', 'invalid_request'],
+    [422, "Unknown model 'subq-snap-1.3'.", 'upstream'],
+    [422, "questions/team: invalid choice 'unknown model'", 'invalid_request'],
+  ])('classifies a SubQ %i with message %s as %s', async (status, message, kind) => {
+    respondSubq({ detail: { error_type: 'validation_error', message } }, status)();
+    await expect(new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')]), ctx())).rejects.toMatchObject({
+      kind,
     });
   });
 
@@ -659,7 +690,7 @@ describe('SystemOneDecisionProvider SubQ routing and wire mapping', () => {
     const logger = new Logger();
     const warn = vi.spyOn(logger, 'warn');
     await expect(
-      new SystemOneDecisionProvider().decide(subqRequest([predicate('p')]), { ...ctx(), logger })
+      new SystemOneDecisionProvider({}).decide(subqRequest([predicate('p')]), { ...ctx(), logger })
     ).rejects.toMatchObject({ kind: 'invalid_request' });
     expect(warn).toHaveBeenCalledWith(
       'systemone_request_rejected',

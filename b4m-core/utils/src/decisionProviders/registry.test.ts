@@ -13,7 +13,7 @@ describe('createDecisionProviderRegistry', () => {
   });
 
   it('routes both Jev models and both SubQ Snap models to the one systemOne adapter', () => {
-    const registry = createDecisionProviderRegistry([new SystemOneDecisionProvider()]);
+    const registry = createDecisionProviderRegistry([new SystemOneDecisionProvider({})]);
     for (const model of ['jev-1.13.0', 'jev-latest', 'subq-snap-1.3', 'subq-snap-latest'] as const) {
       expect(registry.forModel(model)?.id).toBe('systemOne');
     }

@@ -337,22 +337,22 @@ describe('POST /api/v1/decisions', () => {
   describe('SubQ Snap models', () => {
     const SNAP_ANSWERS = [{ type: 'predicate', probability: 0.9 }];
 
-    it('returns the versioned model and settles at the SubQ text rate with provider subq', async () => {
+    it('passes through the SubQ alias and settles at the text rate with provider subq', async () => {
       registeredModels.value = ['subq-snap-latest'];
       providerSpy.mockResolvedValueOnce({
-        model: 'subq-snap-1.3',
+        model: 'subq-snap-latest',
         answers: SNAP_ANSWERS,
         usage: { inputTokens: 477, outputTokens: 0 },
       });
       const { status, body } = await run({ input: 'x', model: 'subq-snap-latest', questions: [QUESTIONS[0]] });
 
       expect(status).toBe(200);
-      expect(body.model).toBe('subq-snap-1.3');
+      expect(body.model).toBe('subq-snap-latest');
       expect(body.usage).toEqual({ input_tokens: 477, output_tokens: 0, total_tokens: 477 });
       expect(resolveKey).toHaveBeenCalledWith('u1', 'subq', expect.anything());
       const [event] = recordUsage.mock.calls[0];
       expect(event.provider).toBe('subq');
-      expect(event.costUsd).toBeCloseTo((477 * 0.02) / 1e6, 12);
+      expect(event.costUsd).toBeCloseTo((477 * 0.04) / 1e6, 12);
     });
 
     it('bills the reported image tokens at the image rate and the rest at the text rate', async () => {
@@ -367,14 +367,14 @@ describe('POST /api/v1/decisions', () => {
 
       expect(status).toBe(200);
       const [event] = recordUsage.mock.calls[0];
-      expect(event.costUsd).toBeCloseTo((254 * 0.02 + 258 * 0.04) / 1e6, 12);
+      expect(event.costUsd).toBeCloseTo((254 * 0.04 + 258 * 0.08) / 1e6, 12);
     });
 
     it('holds the whole window at the image rate before the call', async () => {
       registeredModels.value = ['subq-snap-1.3'];
       await run({ input: 'x', model: 'subq-snap-1.3', questions: [QUESTIONS[0]] });
       expect(reserve).toHaveBeenCalledWith(
-        expect.objectContaining({ requiredCredits: usdToCredits((393_216 * 0.04) / 1e6) })
+        expect.objectContaining({ requiredCredits: usdToCredits((393_216 * 0.08) / 1e6) })
       );
     });
 

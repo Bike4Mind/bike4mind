@@ -16,22 +16,22 @@ describe('decisionCostUsd', () => {
   it('bills the image share at the image rate and the rest at the text rate', () => {
     // docs.subq.ai example: 512 input tokens, 258 of them image.
     expect(decisionCostUsd(snap, { inputTokens: 512, outputTokens: 0, imageInputTokens: 258 })).toBeCloseTo(
-      (254 * 0.02 + 258 * 0.04) / 1e6,
+      (254 * 0.04 + 258 * 0.08) / 1e6,
       15
     );
   });
 
   it('bills all input at the text rate when the vendor reports no image share', () => {
-    expect(decisionCostUsd(snap, { inputTokens: 1_000_000, outputTokens: 0 })).toBeCloseTo(0.02, 12);
+    expect(decisionCostUsd(snap, { inputTokens: 1_000_000, outputTokens: 0 })).toBeCloseTo(0.04, 12);
   });
 
   it('clamps an image share larger than the input instead of crediting the caller', () => {
     expect(decisionCostUsd(snap, { inputTokens: 100, outputTokens: 0, imageInputTokens: 900 })).toBeCloseTo(
-      (100 * 0.04) / 1e6,
+      (100 * 0.08) / 1e6,
       15
     );
     expect(decisionCostUsd(snap, { inputTokens: 100, outputTokens: 0, imageInputTokens: -5 })).toBeCloseTo(
-      (100 * 0.02) / 1e6,
+      (100 * 0.04) / 1e6,
       15
     );
   });
@@ -39,7 +39,7 @@ describe('decisionCostUsd', () => {
 
 describe('maxDecisionCostUsd', () => {
   it('holds the whole window at the dearer image rate when images cost more', () => {
-    expect(maxDecisionCostUsd(snap)).toBeCloseTo((393_216 * 0.04) / 1e6, 15);
+    expect(maxDecisionCostUsd(snap)).toBeCloseTo((393_216 * 0.08) / 1e6, 15);
   });
 
   it('is unchanged for a model with no image rate', () => {

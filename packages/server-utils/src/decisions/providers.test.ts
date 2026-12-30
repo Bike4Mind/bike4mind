@@ -1,7 +1,13 @@
 import type { Logger } from '@bike4mind/observability';
 import { modelDiscoveryService } from '@bike4mind/services';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildDecisionProviders, resolveCallableDecisionProviders, selectDecisionProviderKey } from './providers';
+import {
+  buildDecisionProviders,
+  resolveCallableDecisionProviders,
+  resolveDecisionProviderKey,
+  resolvePlatformDecisionProviderKey,
+  selectDecisionProviderKey,
+} from './providers';
 
 const { getEffectiveLLMApiKeys } = vi.hoisted(() => ({ getEffectiveLLMApiKeys: vi.fn() }));
 vi.mock('@bike4mind/services', async importOriginal => {
@@ -74,6 +80,17 @@ describe('resolveCallableDecisionProviders', () => {
     });
     const callable = await resolveCallableDecisionProviders('user-1', ['openai', 'typesafe'], logger);
     expect([...callable]).toEqual(['typesafe']);
+  });
+
+  it('resolves SubQ separately for the caller and for platform-funded decisions', async () => {
+    getEffectiveLLMApiKeys
+      .mockResolvedValueOnce({ subq: 'subq-user', typesafe: 'typesafe-user' })
+      .mockResolvedValueOnce({ subq: 'subq-admin', typesafe: 'typesafe-admin' });
+
+    await expect(resolveDecisionProviderKey('user-1', 'subq', logger)).resolves.toBe('subq-user');
+    await expect(resolvePlatformDecisionProviderKey('subq', logger)).resolves.toBe('subq-admin');
+    expect(getEffectiveLLMApiKeys).toHaveBeenNthCalledWith(1, 'user-1', expect.anything(), { logger });
+    expect(getEffectiveLLMApiKeys).toHaveBeenNthCalledWith(2, null, expect.anything(), { logger });
   });
 
   it('always keeps the test provider and skips the key lookup when it is the only one', async () => {

@@ -30,6 +30,9 @@ const toDecisionModel = (id: DecisionModelId): DecisionModel => {
     },
     pricing: {
       usd_per_million_input_tokens: pricing.usdPerMillionInputTokens,
+      ...(pricing.usdPerMillionImageInputTokens === undefined
+        ? {}
+        : { usd_per_million_image_input_tokens: pricing.usdPerMillionImageInputTokens }),
       usd_per_million_output_tokens: pricing.usdPerMillionOutputTokens,
     },
   };
