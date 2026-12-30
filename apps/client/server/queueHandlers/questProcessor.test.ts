@@ -330,6 +330,22 @@ describe('processQuest', () => {
       }
     );
 
+    it('takes a free try from the in-process argument only, never from the quest body', async () => {
+      const { processQuest } = await import('./questProcessor');
+      const modelTrial = {
+        grantedModelId: model,
+        cheapLane: { turn: { model, webSession: true, laneModels: [model] } },
+      };
+
+      await processQuest({ ...params, modelTrial, grantedModelId: model } as never, logger as never);
+      expect(processOptions.mock.lastCall?.[0]).not.toHaveProperty('grantedModelId');
+      expect(processOptions.mock.lastCall?.[0]).not.toHaveProperty('cheapLane');
+
+      await processQuest(params as never, logger as never, { modelTrial: modelTrial as never });
+      expect(processOptions).toHaveBeenLastCalledWith(expect.objectContaining(modelTrial));
+      expect(mockCapCheck.mock.lastCall?.[0]).not.toHaveProperty('cheapLane');
+    });
+
     it('rechecks the matching door admission and passes its limits to the completion', async () => {
       const { processQuest } = await import('./questProcessor');
       const previousAdmission = { model, requestsPerMinute: 10 };

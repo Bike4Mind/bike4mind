@@ -318,6 +318,8 @@ The table below remains the literal-update inventory, not proof that all databas
 | MemoryPrincipalKey | `principalKind` | enum | `ai/MemoryPrincipalKeyModel.ts#MemoryPrincipalKeyRepository.getOrCreate` | schema | `runValidators` | update call passes runValidators |
 | ModelDiscoveryState | `suggestion.resolution` | enum | `ai/ModelDiscoveryStateModel.ts#ModelDiscoveryStateRepository.recordSuggestion` | route-schema | `b4m-core/services/src/modelDiscoveryService/runModelDiscovery.ts#recordSuggestions` | Sole caller builds the suggestion object with no resolution field |
 | ModelDiscoveryState | `suggestion.resolution` | enum | `ai/ModelDiscoveryStateModel.ts#ModelDiscoveryStateRepository.resolveSuggestion` | route-schema | `apps/client/pages/api/admin/model-deprecation-status.ts#resolveSuggestion` | Both callers pass literal 'dismissed' or 'accepted' |
+| ModelTrialUse | `used` | min | `billing/ModelTrialUseModel.ts#claim` | schema | `runValidators` | update call passes runValidators |
+| ModelTrialUse | `used` | min | `billing/ModelTrialUseModel.ts#giveBack` | schema | `runValidators` | update call passes runValidators |
 | OrgAlertNotification | `kind` | enum | `infra/admin/OrgAlertNotificationModel.ts#OrgAlertNotificationRepository.writeClaim` | route-schema | `packages/server-utils/src/organizations/orgAlertDispatcher.ts#dispatchOrgAlert` | Sole caller passes kind through; every dispatchOrgAlert caller passes a literal OrgAlertKind |
 | LiveDocument | `everyoneRole` | enum | `content/OrgArtifactRoleModel.ts#endForDeletedOrganization` | schema | `runValidators` | writes null |
 | LiveDocumentRole | `role` | enum | `content/LiveDocumentRoleModel.ts#setForMember` | schema | `runValidators` | update call passes runValidators |

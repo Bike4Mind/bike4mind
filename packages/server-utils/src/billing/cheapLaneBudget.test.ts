@@ -11,13 +11,14 @@ vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
       if (success) windows.set(key, count + amount);
       return { success, count: windows.get(key) ?? 0, expiresAt: new Date(0) };
     }),
+    findByKey: vi.fn(async (key: string) => (windows.has(key) ? { result: { count: windows.get(key) } } : null)),
     releaseFromFixedWindow: vi.fn(async (key: string, amount: number) => {
       windows.set(key, Math.max(0, (windows.get(key) ?? 0) - amount));
     }),
   },
 }));
 
-import { createCheapLaneBudget } from './cheapLaneBudget';
+import { createCheapLaneBudget, createModelTrialBudget, modelTrialBudgetHasRoom } from './cheapLaneBudget';
 
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
 const DAY = '2026-12-28';
@@ -87,5 +88,31 @@ describe('createCheapLaneBudget', () => {
     expect(windows.get(platformKey)).toBe(500_000);
     await (await held(budget({ userId: 'u2' }))).settle(usage(Number.NaN));
     expect(windows.get(platformKey)).toBe(1_000_000);
+  });
+});
+
+describe('createModelTrialBudget', () => {
+  const now = () => new Date(`${DAY}T12:00:00Z`);
+  const trial = (userId: string) => createModelTrialBudget({ userId, dailyUsd: 1, logger, now });
+
+  it('shares one daily window across accounts, apart from the cheap lane', async () => {
+    const amounts = { preferredUsd: 0.5, minimumUsd: 0.5 };
+    const first = await trial('u1').reserve(amounts);
+    await trial('u2').reserve(amounts);
+    expect([...windows]).toEqual([[`modelTrial:${DAY}:platform`, 1_000_000]]);
+    await expect(modelTrialBudgetHasRoom(1, now())).resolves.toBe(false);
+    await expect(trial('u3').reserve(amounts)).resolves.toMatchObject({
+      refused: true,
+      refusal: { code: 'spend_cap_exceeded' },
+    });
+
+    if (first.refused) throw new Error('expected a hold');
+    await first.settle(usage(0.02));
+    expect(windows.get(`modelTrial:${DAY}:platform`)).toBe(520_000);
+    await expect(modelTrialBudgetHasRoom(1, now())).resolves.toBe(true);
+  });
+
+  it('has room on a day nothing was spent', async () => {
+    await expect(modelTrialBudgetHasRoom(1, now())).resolves.toBe(true);
   });
 });

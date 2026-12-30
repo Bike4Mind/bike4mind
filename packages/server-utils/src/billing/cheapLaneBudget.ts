@@ -1,13 +1,12 @@
 import { CREDITS_PER_USD_COST } from '@bike4mind/common';
 import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
 import type { ILogger } from '@bike4mind/observability';
-import type { CheapLaneBudget, PlatformBudgetHold } from '@bike4mind/services/llm';
+import type { ChatPayerRefusal, CheapLaneBudget, PlatformBudgetHold } from '@bike4mind/services/llm';
 
 /**
- * The platform's daily budget for cheap-lane turns of accounts that are out of credits. Every turn holds its
- * cost against two UTC-day windows first, the account's and the platform's, and settles to the actual cost after.
- * These turns charge no credits, so the lane ceiling that counts charged credits (freeTierDailyCapGate.ts) cannot
- * see them; the account window here applies the same amount instead.
+ * Daily budgets for turns the platform pays for: cheap-lane turns of accounts that are out of credits, and free tries
+ * of the trial model (modelTrial.ts). Every turn holds its cost against UTC-day windows first and settles to the
+ * actual cost after.
  */
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -17,7 +16,7 @@ const OUTSIDE_TXN = { outsideTransaction: true } as const;
 const toMicroUsd = (usd: number) => Math.ceil(usd * 1_000_000);
 
 type Grant = { key: string; amount: number; expiresAt: Date };
-type Window = { key: string; limit: number; message: string };
+type Window = { key: string; limit: number; message: string; code?: ChatPayerRefusal['code'] };
 
 // A failed release leaves spend over-counted, which can only refuse turns early.
 const release = (grants: Grant[]) =>
@@ -27,12 +26,18 @@ const release = (grants: Grant[]) =>
       .map(grant => cacheRepository.releaseFromFixedWindow(grant.key, grant.amount, grant.expiresAt, OUTSIDE_TXN))
   );
 
+const utcDay = (at: Date) => at.toISOString().slice(0, 10);
+
+/**
+ * These turns charge no credits, so the lane ceiling that counts charged credits (freeTierDailyCapGate.ts) cannot see
+ * them; the account window here applies the same amount instead.
+ */
 export function createCheapLaneBudget({
   userId,
   platformDailyUsd,
   accountDailyCredits,
   logger,
-  now = () => new Date(),
+  now,
 }: {
   userId: string;
   platformDailyUsd: number;
@@ -40,13 +45,12 @@ export function createCheapLaneBudget({
   logger: ILogger;
   now?: () => Date;
 }): CheapLaneBudget {
-  const claim = async (maxCostUsd: number): Promise<{ grants: Grant[]; hold: number } | { refusedBy: Window }> => {
-    const at = now();
-    const day = at.toISOString().slice(0, 10);
-    // An hour past midnight, so the window outlives the day its key names.
-    const ttlMs = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate() + 1) - at.getTime() + HOUR_MS;
-    const hold = Math.max(1, toMicroUsd(maxCostUsd));
-    const windows: Window[] = [
+  return createDailyBudget({
+    userId,
+    logger,
+    now,
+    refusedLog: '[CHEAP_LANE] Out-of-credits turn refused by a daily budget',
+    windowsFor: day => [
       {
         key: `cheapLane:outOfCredits:${day}:account:${userId}`,
         limit: toMicroUsd(accountDailyCredits / CREDITS_PER_USD_COST),
@@ -58,7 +62,68 @@ export function createCheapLaneBudget({
         limit: toMicroUsd(platformDailyUsd),
         message: 'You are out of credits. Add credits to keep going, or try again tomorrow.',
       },
-    ];
+    ],
+  });
+}
+
+const modelTrialKey = (day: string) => `modelTrial:${day}:platform`;
+
+/** One window across all accounts; the tries per account are counted by modelTrialUseRepository. */
+export function createModelTrialBudget({
+  userId,
+  dailyUsd,
+  logger,
+  now,
+}: {
+  userId: string;
+  dailyUsd: number;
+  logger: ILogger;
+  now?: () => Date;
+}): CheapLaneBudget {
+  return createDailyBudget({
+    userId,
+    logger,
+    now,
+    refusedLog: '[MODEL_TRIAL] Try refused by the daily budget',
+    windowsFor: day => [
+      {
+        key: modelTrialKey(day),
+        limit: toMicroUsd(dailyUsd),
+        message: "Today's free tries have all been used. This one was not counted; try again tomorrow.",
+        // Not insufficient_credits, which would tell the user to top up a balance this turn never touched.
+        code: 'spend_cap_exceeded',
+      },
+    ],
+  });
+}
+
+/** Whether today's trial budget has anything left. Advisory: the hold a turn takes is what enforces it. */
+export async function modelTrialBudgetHasRoom(dailyUsd: number, at = new Date()): Promise<boolean> {
+  const window = await cacheRepository.findByKey(modelTrialKey(utcDay(at)));
+  const spent = (window?.result as { count?: unknown } | undefined)?.count;
+  return (typeof spent === 'number' ? spent : 0) < toMicroUsd(dailyUsd);
+}
+
+function createDailyBudget({
+  userId,
+  logger,
+  now = () => new Date(),
+  refusedLog,
+  windowsFor,
+}: {
+  userId: string;
+  logger: ILogger;
+  now?: () => Date;
+  refusedLog: string;
+  /** Claimed in order; `day` is the UTC date the keys must name. */
+  windowsFor: (day: string) => Window[];
+}): CheapLaneBudget {
+  const claim = async (maxCostUsd: number): Promise<{ grants: Grant[]; hold: number } | { refusedBy: Window }> => {
+    const at = now();
+    // An hour past midnight, so the window outlives the day its key names.
+    const ttlMs = Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate() + 1) - at.getTime() + HOUR_MS;
+    const hold = Math.max(1, toMicroUsd(maxCostUsd));
+    const windows = windowsFor(utcDay(at));
     const grants: Grant[] = [];
     try {
       for (const window of windows) {
@@ -91,11 +156,12 @@ export function createCheapLaneBudget({
         claimed = await claim(minimumUsd);
       }
       if ('refusedBy' in claimed) {
-        logger.info('[CHEAP_LANE] Out-of-credits turn refused by a daily budget', {
+        logger.info(refusedLog, {
           userId,
           window: claimed.refusedBy.key,
         });
-        return { refused: true, refusal: { message: claimed.refusedBy.message, code: 'insufficient_credits' } };
+        const { message, code = 'insufficient_credits' } = claimed.refusedBy;
+        return { refused: true, refusal: { message, code } };
       }
       return holdFor(claimed.grants, claimed.hold, holdUsd);
     },

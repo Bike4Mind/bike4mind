@@ -555,6 +555,8 @@ export interface IChatCompletionServiceOptions {
     /** Set when the account is out of credits: the platform pays for the turn out of this budget. */
     budget?: CheapLaneBudget;
   };
+  /** See ModelAdmissionInput.grantedModelId. Set with a `cheapLane` that carries the budget paying for the turn. */
+  grantedModelId?: string;
   /**
    * Resolve a session-activatable registry prompt's CURRENT content by id (e.g. 'triage_router').
    * Injected so the core takes no dependency on the app-layer prompt registry; the injector also

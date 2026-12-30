@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   serverSettings: [] as Array<{ settingName: string; settingValue: unknown }>,
   sessionFeedback: [] as Array<{ questId?: string }>,
   sessionFeedbackLoading: false,
+  sourceSession: undefined as Record<string, unknown> | undefined,
 }));
 
 // --- context / data hooks -------------------------------------------------
@@ -66,7 +67,7 @@ vi.mock('@client/app/hooks/useWorkspaceTargets', () => ({
   useWorkspaceTargets: () => workspaceTargets.value,
 }));
 vi.mock('@client/app/hooks/data/sessions', () => ({
-  useGetSession: () => ({ data: undefined }),
+  useGetSession: () => ({ data: mocks.sourceSession }),
   useForkSession: () => ({ mutateAsync: forkFlow.mutateAsync, isPending: false }),
   useSnipSession: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
@@ -133,6 +134,9 @@ vi.mock('sonner', () => ({
 vi.mock('@client/app/utils/copyToClipboard', () => ({ copyTextWithToast: vi.fn() }));
 
 // --- heavy child components (not under test) --------------------------------
+vi.mock('@client/app/components/Session/ModelTrialAction', () => ({
+  ModelTrialAction: () => <div data-testid="model-trial-action" />,
+}));
 vi.mock('@client/app/components/Session/PromptReplies', () => ({ default: () => null }));
 vi.mock('@client/app/components/Session/UserPrompt', () => ({ default: () => null }));
 vi.mock('@client/app/components/Session/CopyTextButton', () => ({ default: () => null }));
@@ -1037,5 +1041,39 @@ describe('MessageContent actions menu - copy turn ID', () => {
     fireEvent.click(screen.getByTestId('message-actions-menu-btn'));
 
     expect(screen.queryByTestId('message-copy-turn-id-btn')).not.toBeInTheDocument();
+  });
+});
+
+describe('MessageContent - free model try', () => {
+  const owned = { id: 'session-1', userId: 'user-1', users: [], groups: [] };
+  const shown = () => screen.queryByTestId('model-trial-action') !== null;
+  afterEach(() => {
+    mocks.sourceSession = undefined;
+  });
+
+  it('sits under the last saved reply of a private notebook the user owns', () => {
+    mocks.sourceSession = owned;
+    renderMessageContent(messageData, undefined, { isLastMessage: true });
+    expect(shown()).toBe(true);
+  });
+
+  it.each<[string, Record<string, unknown> | undefined, { isLastMessage?: boolean; readOnly?: boolean }]>([
+    ['an earlier reply', owned, { isLastMessage: false }],
+    ['a read-only view', owned, { isLastMessage: true, readOnly: true }],
+    ['a notebook that has not loaded', undefined, { isLastMessage: true }],
+    ["another user's notebook", { ...owned, userId: 'user-2' }, { isLastMessage: true }],
+    ['a notebook shared with people', { ...owned, users: [{ userId: 'user-2' }] }, { isLastMessage: true }],
+    ['a notebook shared with a group', { ...owned, groups: [{ groupId: 'g' }] }, { isLastMessage: true }],
+    ['a public notebook', { ...owned, isGlobalRead: true }, { isLastMessage: true }],
+  ])('is not under %s', (_label, session, options) => {
+    mocks.sourceSession = session;
+    renderMessageContent(messageData, undefined, options);
+    expect(shown()).toBe(false);
+  });
+
+  it('is not under a reply that is still streaming', () => {
+    mocks.sourceSession = owned;
+    renderMessageContent({ ...messageData, status: 'running' } as IChatHistoryItem, undefined, { isLastMessage: true });
+    expect(shown()).toBe(false);
   });
 });

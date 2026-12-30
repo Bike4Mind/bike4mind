@@ -903,6 +903,19 @@ describe('ChatCompletionInvoke.invoke - deprecated model redirect', () => {
     expect(pinnedModels()).toEqual([{ id: 'session-1', lastUsedModel: SUCCESSOR_ID }]);
   });
 
+  it('leaves the session on its own model when the turn runs on a granted one', async () => {
+    mockedGetAvailableModels.mockResolvedValue([successor] as never);
+
+    await makeInvoke({ grantedModelId: SUCCESSOR_ID }).invoke({
+      body: bodyFor(SUCCESSOR_ID),
+      userId: OWNER_ID,
+      authOrigin: 'session',
+    });
+
+    expect(invokeLambda).toHaveBeenCalledTimes(1);
+    expect(pinnedModels()).toHaveLength(0);
+  });
+
   it('skips the pin write when the session is already on the resolved model', async () => {
     mockedGetAvailableModels.mockResolvedValue([successor] as any);
     mockDb.sessions.findById.mockResolvedValue({

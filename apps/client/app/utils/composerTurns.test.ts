@@ -43,6 +43,11 @@ const sse = (...frames: string[]) =>
   );
 
 describe('buildComposerTurnBody', () => {
+  it('asks for a free try only when told to', () => {
+    expect(buildComposerTurnBody(payload, 's-1').composer).not.toHaveProperty('modelTrial');
+    expect(buildComposerTurnBody(payload, 's-1', { modelTrial: true }).composer).toMatchObject({ modelTrial: true });
+  });
+
   it('moves the public fields to the top level and the rest under composer', () => {
     const body = buildComposerTurnBody(payload, 's-1');
     expect(body).toMatchObject({
