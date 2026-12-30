@@ -37,7 +37,6 @@ import { BadRequestError, UnauthorizedError } from '@bike4mind/server-utils/util
 import crypto from 'crypto';
 import pickBy from 'lodash/pickBy';
 import ability from '@bike4mind/server-utils/auth/ability';
-import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { APIGatewayProxyWebsocketEventV2 } from 'aws-lambda';
 import { Resource } from 'sst';
 import { findWithheldFilterPaths, resolveFieldLimits } from './dataSubscribeFieldLimits';
@@ -128,9 +127,8 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     throw new UnauthorizedError('Connection is not registered to this user');
   }
 
-  // Live quests follow the notebook read rule, Space shares included. Only the quest subscription
-  // opts in: the session subscription feeds the caller's own notebook list.
-  if (collectionName === Quest.collection.collectionName) await withSpaceReach(user);
+  // No subscription honors Space shares yet: no Space path (share removal, leave, member removal,
+  // Space delete) calls rescopeUserSubscriptions, so a Space reader refreshes instead.
   const userAbility = ability(user);
 
   const requestedOrgId =

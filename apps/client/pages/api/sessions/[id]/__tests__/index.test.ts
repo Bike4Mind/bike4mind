@@ -21,7 +21,8 @@ import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 
 const mockRescope = vi.hoisted(() => vi.fn());
-vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async (u: unknown) => u }));
+const mockWithSpaceReach = vi.hoisted(() => vi.fn(async (u: unknown) => u));
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: mockWithSpaceReach }));
 
 vi.mock('@server/websocket/rescopeUserSubscriptions', () => ({ rescopeUserSubscriptions: mockRescope }));
 
@@ -242,6 +243,7 @@ describe('/api/sessions/[id] (integration - dispatcher + contract wiring)', () =
       await runGet(req, res);
       expect(res._getStatusCode()).toBe(200);
       expect(mockGetSession).toHaveBeenCalledWith('user-1', { id: sessionId }, expect.anything(), expect.anything());
+      expect(mockWithSpaceReach).toHaveBeenCalledWith(expect.objectContaining({ id: 'user-1' }));
       expect(res._getJSONData()).not.toHaveProperty('systemPromptText');
     });
 

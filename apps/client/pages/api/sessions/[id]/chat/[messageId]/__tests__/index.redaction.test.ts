@@ -67,13 +67,15 @@ vi.mock('@bike4mind/database', () => ({
     // Skips the DELETE route's pre-delete take-down, which messageId.delete.test.ts covers.
     findByIdAndUserId: async () => null,
     update: (...args: unknown[]) => mockSessionUpdate(...args),
-    shareable: { findUpdateAccessById: async () => ({ id: 'sess-1' }) },
+    shareable: { findUpdateAccessById: async () => ({ id: 'sess-1' }), findAccessibleById: async () => null },
   },
   questRepository: {
     findBySessionIdAndId: (...a: any[]) => mockQuestFindBySessionIdAndId(...a),
     updateInSession: (...a: any[]) => mockQuestUpdate(...a),
   },
 }));
+
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async (u: unknown) => u }));
 
 vi.mock('@bike4mind/services', () => ({
   sessionService: { deleteSessionMessage: vi.fn() },

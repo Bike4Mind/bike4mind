@@ -1629,6 +1629,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/sessions/[id]/files` | ? | handler | - | - | no | - | 1: `hooks/data/fabFileQueries.ts` |
 | `/api/sessions/[id]/generated-media` | GET | jwt | - | - | no | - | 1: `hooks/data/generatedMedia.ts` |
 | `/api/sessions/[id]/member-permissions` | PATCH | jwt | - | - | no | - | 1: `utils/sharingApi.ts` |
+| `/api/sessions/[id]/space-shares` | POST, DELETE | jwt | - | - | no | - | 0 |
 | `/api/sessions/[id]/summary` | POST | jwt+key | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 | `/api/sessions/[id]/surface` | PATCH | jwt+key | `notebooks:write` | - | no | - | 1: `utils/sessionsAPICalls.ts` |
 | `/api/sessions/[id]/tag` | POST | jwt+key | - | - | no | - | 1: `utils/sessionsAPICalls.ts` |

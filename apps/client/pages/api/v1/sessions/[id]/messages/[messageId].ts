@@ -11,6 +11,7 @@ import {
   type IChatHistoryItem,
 } from '@bike4mind/common';
 import { canAccessSession } from '@bike4mind/server-utils/utils/sessionAccess';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
@@ -28,7 +29,11 @@ const getHandler = nextRouteForContract(getSessionMessageContract, { exemptReads
     if (!session) throw new NotFoundError('Session not found');
     const sessionId = session.id;
 
-    if (!canAccessSession(session, userId)) throw new ForbiddenError('Not authorized to access this session');
+    // Same read rule as the chat and quests routes (groups and Space shares included).
+    const canRead =
+      canAccessSession(session, userId) ||
+      !!(await sessionRepository.shareable.findAccessibleById(await withSpaceReach(req.user), sessionId));
+    if (!canRead) throw new ForbiddenError('Not authorized to access this session');
 
     // Bound to sessionId, not a bare findById(messageId): the access check above only proves the caller
     // belongs to the session in the URL, not that messageId is one of ITS quests. A bare lookup would let

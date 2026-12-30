@@ -2,10 +2,11 @@ import { z } from 'zod';
 import { Request } from 'express';
 import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { spaceRepository } from '@bike4mind/database/models/infra/admin/SpaceModel';
-import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { firstQueryValue } from '@bike4mind/server-utils/dataLakes/firstQueryValue';
 import { baseApi } from '@server/middlewares/baseApi';
+import { loadSpaceForMember } from '@server/spaces/spaceAccess';
 
 const spaceIdSchema = z.string().trim().min(1);
 const bodySchema = z.object({ spaceId: spaceIdSchema });
@@ -42,18 +43,15 @@ const handler = baseApi({ auth: 'jwtOnly' })
     const session = await sessionRepository.shareable.findShareAccessById(req.user!, id);
     if (!session) throw new NotFoundError('Session not found');
 
-    const space = await spaceRepository.findLiveById(spaceId);
-    if (!space) throw new BadRequestError('That Space no longer exists');
-    const isMember = space.ownerUserId === req.user!.id || space.members.some(m => m.userId === req.user!.id);
-    if (!isMember) throw new ForbiddenError('You can only share a notebook with a Space you belong to');
+    const space = await loadSpaceForMember(req.user!, spaceId);
     if (session.organizationId && space.parentOrganizationId !== session.organizationId) {
       throw new BadRequestError("An organization's notebook can only be shared with a Space inside that organization");
     }
 
-    // The $ne guard makes a repeat share a no-op instead of a second row.
+    // The $ne guard makes a repeat share a no-op instead of a second row. space.id is canonical; reach compares it.
     await Session.updateOne(
-      { _id: id, 'spaces.spaceId': { $ne: spaceId } },
-      { $push: { spaces: { spaceId, permissions: ['read'] } } },
+      { _id: id, 'spaces.spaceId': { $ne: space.id } },
+      { $push: { spaces: { spaceId: space.id, permissions: ['read'] } } },
       { runValidators: true }
     );
     return res.json({ spaces: await spacesOf(id) });

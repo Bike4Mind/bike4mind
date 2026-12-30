@@ -13,7 +13,8 @@ const { mockFindAccessibleById, mockFindPageAfter, baseApiOptions } = vi.hoisted
   baseApiOptions: [] as Array<Record<string, unknown> | undefined>,
 }));
 
-vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async (u: unknown) => u }));
+const mockWithSpaceReach = vi.hoisted(() => vi.fn(async (u: unknown) => u));
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: mockWithSpaceReach }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: (options?: Record<string, unknown>) => {
@@ -156,6 +157,7 @@ describe('GET /api/v1/sessions/{id}/quests', () => {
     expect(logger.warn).not.toHaveBeenCalled();
     expect(body.data.map((quest: { id: string }) => quest.id)).toEqual(QUESTS.map(q => q.id));
     expect(body.next_cursor).toBeNull();
+    expect(mockWithSpaceReach).toHaveBeenCalledWith(expect.objectContaining({ id: OWNER_ID }));
     expect(body.data[0]).toEqual({
       id: QUESTS[0].id,
       prompt: `prompt ${QUESTS[0].id}`,

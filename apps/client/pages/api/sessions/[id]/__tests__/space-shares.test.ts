@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   middleware: [] as unknown[],
   findShareAccessById: vi.fn(),
   findLiveById: vi.fn(),
+  loadSpaceForMember: vi.fn(),
   updateOne: vi.fn(),
   exists: vi.fn(),
   storedSpaces: [] as { spaceId: string; permissions: string[] }[],
@@ -37,6 +38,7 @@ vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
 vi.mock('@bike4mind/database/models/infra/admin/SpaceModel', () => ({
   spaceRepository: { findLiveById: h.findLiveById },
 }));
+vi.mock('@server/spaces/spaceAccess', () => ({ loadSpaceForMember: h.loadSpaceForMember }));
 
 await import('../space-shares');
 
@@ -71,12 +73,13 @@ describe('/api/sessions/[id]/space-shares', () => {
   });
 
   describe('POST', () => {
-    it('shares a personal notebook read-only with a Space the sharer belongs to', async () => {
+    it('shares a personal notebook read-only under the canonical Space id', async () => {
       h.findShareAccessById.mockResolvedValue({ id: SESSION });
-      h.findLiveById.mockResolvedValue(space());
+      h.loadSpaceForMember.mockResolvedValue(space());
       h.storedSpaces = [{ spaceId: 'space-1', permissions: ['read'] }];
-      const res = await call('POST', { body: { spaceId: 'space-1' } });
+      const res = await call('POST', { body: { spaceId: 'SPACE-1' } });
       expect(res._getStatusCode()).toBe(200);
+      expect(h.loadSpaceForMember).toHaveBeenCalledWith(expect.objectContaining({ id: 'sharer' }), 'SPACE-1');
       expect(h.updateOne).toHaveBeenCalledWith(
         { _id: SESSION, 'spaces.spaceId': { $ne: 'space-1' } },
         { $push: { spaces: { spaceId: 'space-1', permissions: ['read'] } } },
@@ -88,31 +91,24 @@ describe('/api/sessions/[id]/space-shares', () => {
     it('refuses a caller without share access with the same 404 as a missing notebook', async () => {
       h.findShareAccessById.mockResolvedValue(null);
       await expect(call('POST', { body: { spaceId: 'space-1' } })).rejects.toThrow('Session not found');
+      expect(h.loadSpaceForMember).not.toHaveBeenCalled();
       expect(h.updateOne).not.toHaveBeenCalled();
     });
 
-    it('refuses a deleted Space and a Space the sharer is not in', async () => {
+    it('writes nothing when the Space lookup refuses (missing, deleted or not a member)', async () => {
       h.findShareAccessById.mockResolvedValue({ id: SESSION });
-      h.findLiveById.mockResolvedValue(null);
-      await expect(call('POST', { body: { spaceId: 'space-1' } })).rejects.toThrow('no longer exists');
-      h.findLiveById.mockResolvedValue(space({ members: [] }));
-      await expect(call('POST', { body: { spaceId: 'space-1' } })).rejects.toThrow('Space you belong to');
+      h.loadSpaceForMember.mockRejectedValue(new Error('Space not found'));
+      await expect(call('POST', { body: { spaceId: 'space-1' } })).rejects.toThrow('Space not found');
       expect(h.updateOne).not.toHaveBeenCalled();
-    });
-
-    it('lets the Space owner share, who is never a members row', async () => {
-      h.findShareAccessById.mockResolvedValue({ id: SESSION });
-      h.findLiveById.mockResolvedValue(space({ ownerUserId: 'sharer', members: [] }));
-      expect((await call('POST', { body: { spaceId: 'space-1' } }))._getStatusCode()).toBe(200);
     });
 
     it('keeps an org notebook inside its org', async () => {
       h.findShareAccessById.mockResolvedValue({ id: SESSION, organizationId: 'org-1' });
-      h.findLiveById.mockResolvedValue(space({ parentOrganizationId: 'org-2' }));
+      h.loadSpaceForMember.mockResolvedValue(space({ parentOrganizationId: 'org-2' }));
       await expect(call('POST', { body: { spaceId: 'space-1' } })).rejects.toThrow('inside that organization');
-      h.findLiveById.mockResolvedValue(space());
+      h.loadSpaceForMember.mockResolvedValue(space());
       await expect(call('POST', { body: { spaceId: 'space-1' } })).rejects.toThrow('inside that organization');
-      h.findLiveById.mockResolvedValue(space({ parentOrganizationId: 'org-1' }));
+      h.loadSpaceForMember.mockResolvedValue(space({ parentOrganizationId: 'org-1' }));
       expect((await call('POST', { body: { spaceId: 'space-1' } }))._getStatusCode()).toBe(200);
     });
 

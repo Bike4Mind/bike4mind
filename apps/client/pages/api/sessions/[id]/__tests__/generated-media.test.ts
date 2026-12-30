@@ -15,7 +15,8 @@ const mockRefs = vi.hoisted(() => ({
   getHandler: null as null | ((req: unknown, res: unknown) => Promise<unknown>),
 }));
 
-vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async (u: unknown) => u }));
+const mockWithSpaceReach = vi.hoisted(() => vi.fn(async (u: unknown) => u));
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: mockWithSpaceReach }));
 
 vi.mock('@server/middlewares/baseApi', () => {
   const chain = {
@@ -75,6 +76,7 @@ describe('GET /api/sessions/[id]/generated-media', () => {
     });
     expect(Date.parse(body.expiresAt)).toBeGreaterThanOrEqual(before + 3600 * 1000);
     expect(getSignedUrl).toHaveBeenCalledWith('a.png', 'get', { expiresIn: 3600, audience: 'browser' });
+    expect(mockWithSpaceReach).toHaveBeenCalledWith(USER);
   });
 
   it('accepts a single key as a bare string (one ?keys= occurrence)', async () => {
