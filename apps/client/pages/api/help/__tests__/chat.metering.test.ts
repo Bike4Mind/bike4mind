@@ -30,7 +30,6 @@ const m = vi.hoisted(() => ({
   search: vi.fn(),
   recordOperationalUsage: vi.fn(),
   findOrg: vi.fn(),
-  admission: vi.fn(),
   substitute: vi.fn(async (..._args: unknown[]): Promise<unknown> => undefined),
   getLlm: vi.fn(),
 }));
@@ -92,6 +91,9 @@ vi.mock('@bike4mind/utils/settings', async importOriginal => ({
   getSettingsValue: (name: string) => (name === 'enforceCredits' ? m.enforce : undefined),
 }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: m.findOrg },
+}));
 vi.mock('@bike4mind/services', async () => ({
   ...(await import('@bike4mind/services/billing/completionMeter')),
   creditService: {
@@ -107,10 +109,7 @@ vi.mock('@bike4mind/services', async () => ({
 vi.mock('@bike4mind/services/llm/modelAdmission', () => ({
   loadModelConfigurations: async () => [],
   loadFreeTierAllowedModels: async () => undefined,
-  createModelAdmission: (...args: unknown[]) => {
-    m.admission(...args);
-    return { admits: async () => true, assert: async () => undefined };
-  },
+  createModelAdmission: () => ({ admits: async () => true, assert: async () => undefined }),
 }));
 vi.mock('@bike4mind/services/cliCompletions', () => ({ estimateInputTokens: () => 1000 }));
 vi.mock('@bike4mind/server-utils/entitlements/index', () => ({ getUserEntitlements: vi.fn() }));
@@ -261,8 +260,8 @@ describe('POST /api/help/chat metering', () => {
       expect.objectContaining({ userId: 'u1', organizationId: null }),
       expect.anything()
     );
-    expect(m.admission).toHaveBeenCalled();
-    for (const [, , , options] of m.admission.mock.calls) expect(options).toMatchObject({ organizationId: null });
+    // Model admission loads the policy of whichever org it is given.
+    expect(m.findOrg).not.toHaveBeenCalled();
   });
 
   it('charges a funded caller the priced usage once', async () => {
