@@ -41,6 +41,13 @@ describe('rateLimitMessage', () => {
     const error = 'Daily limit reached: subscribe at https://app.example.com/plans. This limit resets in 7200 seconds.';
     const body = { ...daily, error, upgradeUrl: 'https://app.example.com/plans' };
     expect(rateLimitMessage(refused(body, '7200'))).toBe(error);
+    expect(rateLimitMessage(refused({ ...body, error: 'Subscribe to lift this limit!' }))).toBe(
+      'Subscribe to lift this limit!'
+    );
+  });
+
+  it.each([null, '', 5])('ignores an upgradeUrl of %j', upgradeUrl => {
+    expect(rateLimitMessage(refused({ ...daily, upgradeUrl }, '7200'))).toMatch(/^This key has reached its daily/);
   });
 
   it('falls back to its own daily text when upgradeUrl comes without a message', () => {
@@ -61,6 +68,8 @@ describe('parseRetryAfter', () => {
   it('reads seconds or an HTTP date, and answers null otherwise', () => {
     expect(parseRetryAfter({ 'retry-after': '12' })).toBe(12);
     expect(parseRetryAfter({ 'retry-after': new Date(30_000).toUTCString() }, 0)).toBe(30);
+    expect(parseRetryAfter({ 'retry-after': '0' })).toBe(1);
+    expect(parseRetryAfter({ 'retry-after': new Date(30_000).toUTCString() }, 60_000)).toBe(1);
     expect(parseRetryAfter({})).toBeNull();
     expect(parseRetryAfter({ 'retry-after': 'soon' })).toBeNull();
   });

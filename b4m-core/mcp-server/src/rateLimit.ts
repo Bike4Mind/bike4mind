@@ -24,8 +24,8 @@ function roughDuration(seconds: number): string {
  */
 export function rateLimitMessage(res: TransportResponse): string {
   const body = (res.json ?? {}) as { error?: unknown; errorCode?: unknown; upgradeUrl?: unknown };
-  const error = typeof body.error === 'string' ? body.error.trim().replace(/\.+$/, '') : '';
-  if (error && typeof body.upgradeUrl === 'string' && body.upgradeUrl) return `${error}.`;
+  const message = typeof body.error === 'string' ? body.error.trim() : '';
+  if (message && typeof body.upgradeUrl === 'string' && body.upgradeUrl) return message;
 
   const seconds = parseRetryAfter(res.headers);
   const reset = `It resets in ${seconds === null ? 'up to a day' : `about ${roughDuration(seconds)}`}; retrying sooner will not help.`;
@@ -33,6 +33,6 @@ export function rateLimitMessage(res: TransportResponse): string {
     return `This key has reached its daily request limit. ${reset}`;
   // Which daily allowance ran out (free tier, or the low-cost models only) is known only from the server's message.
   if (body.errorCode === DAILY_FREE_LIMIT_REACHED_ERROR_CODE)
-    return `${error || 'The daily free allowance is used up'}. ${reset}`;
+    return `${message.replace(/\.+$/, '') || 'The daily free allowance is used up'}. ${reset}`;
   return 'Rate limited. Wait a minute, then try again.';
 }
