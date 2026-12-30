@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -31,6 +31,51 @@ describe('DirectModeStore', () => {
     expect(await reread.readVoice(A)).toBe('bf_emma');
     expect(await reread.read(A)).toEqual({ voiceover: 'local' });
     expect(await reread.readVoice(B)).toBeUndefined();
+  });
+
+  it('keeps the look across instances and other writes, until null clears it', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'b4m-direct-modes-')), 'modes.json');
+    const store = new DirectModeStore(path);
+    await store.writeLook(A, 'cinematic');
+    await store.write(A, { clips: 'local' });
+    const reread = new DirectModeStore(path);
+    expect(await reread.readLook(A)).toBe('cinematic');
+    await reread.writeLook(A, null);
+    expect(await new DirectModeStore(path).readLook(A)).toBeUndefined();
+    expect(await new DirectModeStore(path).read(A)).toEqual({ clips: 'local' });
+    await writeFile(path, JSON.stringify({ [A]: { look: 'no-such-look' } }));
+    expect(await new DirectModeStore(path).readLook(A)).toBeUndefined();
+  });
+
+  it('does not publish a template change if writing it fails and can retry it', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'b4m-direct-modes-'));
+    const path = join(dir, 'modes.json');
+    try {
+      const store = new DirectModeStore(path);
+      await store.writeLook(A, 'cinematic');
+      await mkdir(`${path}.tmp`);
+      await expect(store.writeLook(A, null)).rejects.toThrow();
+      expect(await store.readLook(A)).toBe('cinematic');
+      await rm(`${path}.tmp`, { recursive: true });
+      await store.writeLook(A, null);
+      expect(await new DirectModeStore(path).readLook(A)).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports an unreadable saved template file without overwriting it', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'b4m-direct-modes-'));
+    const path = join(dir, 'modes.json');
+    try {
+      await writeFile(path, '{');
+      const store = new DirectModeStore(path);
+      await expect(store.readLook(A)).rejects.toThrow('Saved video templates');
+      await expect(store.writeLook(A, 'cinematic')).rejects.toThrow('Saved video templates');
+      expect(await readFile(path, 'utf8')).toBe('{');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('drops malformed entries and survives an unreadable file', async () => {

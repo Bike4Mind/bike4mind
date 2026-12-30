@@ -277,6 +277,19 @@ describe('LocalExports', () => {
     expect(await store.readExports(PRODUCTION)).toBe('{incomplete');
   });
 
+  it('plays and exports a production made from a retired template, leaving its saved choices alone', async () => {
+    const { store, clip, render, start, settled, folder } = await setup();
+    const choices = '{"version":1,"choices":{"templateId":"paper-collage"}}';
+    await writeFile(join(folder, 'template.json'), choices);
+    await store.writeVariants(PRODUCTION, clip, { '16:9': clip });
+    expect(await store.locate(PRODUCTION, clip)).toMatchObject({ mimeType: 'video/mp4' });
+    expect(await store.variants(PRODUCTION, clip)).toEqual({ '16:9': clip });
+    const [job] = await start();
+    await settled(job.id, 'succeeded');
+    expect(render).toHaveBeenCalledOnce();
+    expect(await readFile(join(folder, 'template.json'), 'utf8')).toBe(choices);
+  });
+
   it('clears work left by a run the app did not finish', async () => {
     const { store, create, folder } = await setup();
     await store.createExportWorkDirectory(PRODUCTION);

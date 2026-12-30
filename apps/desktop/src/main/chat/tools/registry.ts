@@ -35,7 +35,7 @@ import { loopTool } from './loopTool';
 import { memoryDelete, memoryRead, memoryWrite } from './memoryTools';
 import { orchestratorLabelTool } from './orchestratorLabelTool';
 import { PRODUCTION_TOOLS } from './productionTools';
-import { SCENE_TOOLS } from './sceneTools';
+import { SCENE_TOOLS, TEMPLATE_TOOLS } from './sceneTools';
 import { setSessionPullRequest } from './pullRequestTool';
 import { requestDirectory } from './requestDirectoryTool';
 import { APP_TOOLS } from './appTools';
@@ -325,6 +325,8 @@ export function toolsForRequest(options: {
   production?: boolean;
   /** The directed production has local clips and a linked project folder; see LocalProductionContext.scenes. */
   scenes?: boolean;
+  /** The directed production has a look, which its scenes are written in. */
+  look?: boolean;
 }): { toolSchema: ToolSchema }[] {
   if (options.studio) return studioTools(options);
   // Shared families first and per-session ones last, so a spawned worker's list is a prefix of
@@ -366,7 +368,9 @@ export function toolsForRequest(options: {
     ...(options.pullRequest ? [setSessionPullRequest] : []),
     ...(options.mcpServers && options.ask ? MCP_MANAGE_TOOLS : []),
     ...(options.production ? PRODUCTION_TOOLS : []),
-    ...(options.production && options.scenes ? SCENE_TOOLS : []),
+    ...(options.production && options.scenes
+      ? SCENE_TOOLS.filter(tool => options.look || !TEMPLATE_TOOLS.includes(tool))
+      : []),
   ];
   const schemaOf = (tool: ToolDefinition): ToolSchema =>
     tool === sessionSpawn && options.delegates

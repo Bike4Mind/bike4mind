@@ -692,7 +692,7 @@ export const productionGenerateShotTool: ToolDefinition = {
           ...entry,
           ...(patch.pending ? { pending: [...(entry.pending ?? []), patch.pending] } : {}),
           ...(patch.problem ? { problem: patch.problem } : {}),
-          ...(patch.template ? { template: `drawn from a plain template: ${patch.template}` } : {}),
+          ...(patch.template ? { template: `drawn from a plain layout: ${patch.template}` } : {}),
         });
       };
 
@@ -850,7 +850,7 @@ export const productionGenerateShotTool: ToolDefinition = {
             'arguments to wait for them. Do not end the turn or ask the user.'
           : 'Call production_add_audio, then production_assemble, in this same turn.' +
             (summary.some(shot => shot.template)
-              ? ' Tell the user at the end which shots were drawn from a plain template, and why.'
+              ? ' Tell the user at the end which shots were drawn from a plain layout, and why.'
               : ''),
       });
     }),

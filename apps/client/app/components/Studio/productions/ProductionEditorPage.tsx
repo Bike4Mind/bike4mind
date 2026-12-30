@@ -35,17 +35,12 @@ const useStoredDirectSession = (compositionId: string, storedSessionId: string |
  * /studio/productions/$compositionId: one production in the timeline editor, with a Direct chat beside it: the one
  * `directSessionId` (the `direct` search param) names, or else the production's stored one.
  */
-const ProductionEditorPage = ({
-  compositionId,
-  directSessionId,
-}: {
-  compositionId: string;
-  directSessionId?: string;
-}) => {
+const ProductionVisit = ({ compositionId, directSessionId }: ProductionEditorPageProps) => {
   const navigate = useNavigate();
   const composition = useStudioComposition(compositionId);
-  // A save from a previous visit may still be in flight; the editor starts its draft from this data once, so it
-  // waits for that save to land in the cache. Latched, so the editor's own saves never unmount it.
+  // The editor starts its draft from this data once, so it waits for a copy fetched for this visit (the cached one
+  // may predate an edit made elsewhere) and for any save still in flight from a previous visit. Latched, so later
+  // saves and refetches, failed ones included, never unmount it.
   const savesInFlight = useIsMutating({ mutationKey: studioCompositionKeys.update(compositionId) });
   const [isReady, setIsReady] = useState(false);
   const { isLocked: isDirecting } = useDirectedProductionRun(compositionId);
@@ -56,7 +51,8 @@ const ProductionEditorPage = ({
     () => ({ ...actions, ...(isDirecting && { blockedReason: 'Direct is editing this production' }) }),
     [actions, isDirecting]
   );
-  if (!isReady && savesInFlight === 0 && composition.data) setIsReady(true);
+  const isFresh = composition.isFetchedAfterMount && !composition.isFetching && !composition.isError;
+  if (!isReady && savesInFlight === 0 && composition.data && isFresh) setIsReady(true);
   // The editor's drafts read their data once, so it remounts on each server version that lands while locked (the
   // agent's writes). Only once it has rendered locked: an editor unmounting before then would send its draft on the
   // way out. Unlocked, it follows its own saves without remounting.
@@ -106,7 +102,7 @@ const ProductionEditorPage = ({
   return (
     <StudioV2Frame area="productions" testId="production-editor-page">
       {/* Once the editor shows, its header carries the way back. */}
-      {(composition.isPending || composition.isError || !isReady) && (
+      {!isReady && (
         <Button
           component={Link}
           to="/studio/productions"
@@ -129,9 +125,7 @@ const ProductionEditorPage = ({
           Open Direct chat
         </Button>
       )}
-      {composition.isPending || (composition.data && !isReady) ? (
-        <CircularProgress size="sm" data-testid="production-editor-loading" />
-      ) : composition.isError ? (
+      {!isReady && composition.isError ? (
         <StudioPanel testId="production-editor-error">
           <Typography level="body-sm">
             {isAxiosError(composition.error) && composition.error.response?.status === 404
@@ -139,6 +133,8 @@ const ProductionEditorPage = ({
               : compositionErrorMessage(composition.error)}
           </Typography>
         </StudioPanel>
+      ) : !isReady || !composition.data ? (
+        <CircularProgress size="sm" data-testid="production-editor-loading" />
       ) : (
         <Box
           sx={{ display: 'flex', flexDirection: { xs: 'column', lg: 'row' }, alignItems: { lg: 'flex-start' }, gap: 2 }}
@@ -177,5 +173,12 @@ const ProductionEditorPage = ({
     </StudioV2Frame>
   );
 };
+
+type ProductionEditorPageProps = { compositionId: string; directSessionId?: string };
+
+// The route reuses this component across productions; the key makes each one a new visit.
+const ProductionEditorPage = (props: ProductionEditorPageProps) => (
+  <ProductionVisit key={props.compositionId} {...props} />
+);
 
 export default ProductionEditorPage;

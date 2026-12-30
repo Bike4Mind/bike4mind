@@ -172,7 +172,9 @@ const ShotRow = memo(function ShotRow({
   onAction,
 }: ShotRowProps) {
   const testId = `production-shot-${shot.id}`;
-  const takeIndex = shot.chosenFileId ? shot.fileIds.indexOf(shot.chosenFileId) : -1;
+  const shownFileId = shot.chosenFileId ?? shot.clipFileId;
+  const takeIndex = shownFileId ? shot.fileIds.indexOf(shownFileId) : -1;
+  const takeCount = shot.fileIds.length;
   const patch = (fields: StudioShotPatch) => onEdit(shots => updateShot(shots, shot.id, fields));
   const step = (offset: -1 | 1) => {
     const next = shot.fileIds[takeIndex + offset];
@@ -206,7 +208,11 @@ const ShotRow = memo(function ShotRow({
             <ArrowUpIcon />
           </IconButton>
           <Typography level="body-xs" sx={{ color: studioColor('text-muted') }} data-testid={`${testId}-take-label`}>
-            {shot.fileIds.length === 0 ? 'No takes' : `Take ${takeIndex + 1} of ${shot.fileIds.length}`}
+            {takeCount === 0
+              ? 'No takes'
+              : takeIndex < 0
+                ? `${takeCount} ${takeCount === 1 ? 'take' : 'takes'}`
+                : `Take ${takeIndex + 1} of ${takeCount}`}
           </Typography>
           <IconButton
             size="sm"

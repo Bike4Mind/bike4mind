@@ -38,8 +38,9 @@ export function useStudioCompositions() {
   });
 }
 
-export function useStudioComposition(id: string) {
+export function useStudioComposition(id: string, { enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
+    enabled,
     queryKey: studioCompositionKeys.detail(id),
     queryFn: async () => parseComposition((await api.get(`${COMPOSITIONS_URL}/${id}`)).data),
     // The editor holds the draft; a background refetch must not swap the timeline out from under it.
@@ -102,7 +103,9 @@ export function useUpdateStudioComposition(id: string) {
     mutationKey: studioCompositionKeys.update(id),
     mutationFn: async (body: StudioCompositionUpdateBody) =>
       parseComposition((await api.patch(`${COMPOSITIONS_URL}/${id}`, body)).data),
-    onSuccess: composition => {
+    onSuccess: async composition => {
+      // A fetch already in flight may have read the production before this save; it must not land on top.
+      await queryClient.cancelQueries({ queryKey: studioCompositionKeys.detail(id) });
       queryClient.setQueryData(studioCompositionKeys.detail(id), composition);
       void queryClient.invalidateQueries({ queryKey: studioCompositionKeys.list });
     },

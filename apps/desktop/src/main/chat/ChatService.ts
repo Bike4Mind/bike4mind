@@ -86,6 +86,7 @@ import type {
   ChatRelayOrigin,
   ChatReplyRound,
   ChatReplyStats,
+  ChatSentImages,
   ChatSentRound,
   ChatSettledCharge,
   ChatSession,
@@ -276,11 +277,14 @@ import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { localProductionContext } from './productions/localGeneration/localContext';
+import { scenesInOtherLooks } from './productions/localGeneration/sceneAuthoring';
 import { sceneAuthoringFor } from './productions/localGeneration/sceneContext';
+import { sceneLookFor } from './productions/localGeneration/sceneLook';
 import type { ProductionMediaForScope } from './productions/ProductionMediaStore';
 import { rendersLocalScenes } from './productions/localGeneration/keyFrameBackend';
-import { usableLocalModes } from './productions/localGeneration/registry';
+import { localToolsOff, usableLocalModes } from './productions/localGeneration/registry';
 import { localDirectSteps, usesLocalTools } from '@shared/directSteps';
+import type { ProductionContextFile } from '@shared/productions';
 import { normalizeProductionId } from './SessionStore';
 import { currentTurnTypedText, userTypedText } from './typedUserText';
 import { RUN_HERE_PREAMBLE } from '@shared/runHere';
@@ -332,6 +336,7 @@ import {
 import type { LocalHistory } from './LocalHistory';
 import type { LocalHistoryResult } from '@shared/history';
 import { findStaleResults, historyRounds, sentHistory, toolResultContent } from './contextPruning';
+import { BATCHED_IMAGES, dropOldImages, LATEST_IMAGES, toolImageTurn, type ToolImagePolicy } from './toolImageTurns';
 import { stalePlanReminder, unfinishedPlanReminder } from './planReminder';
 import { buildExploreContext, shouldOfferExplore } from './explore';
 import { MediaApiClient, type MediaRun } from './media/MediaApiClient';
@@ -341,6 +346,7 @@ import { bobSleep } from './tools/bobTools';
 import type { BillingPayer } from '@shared/account';
 import { currentBillingPayer } from '../account/billingPayer';
 import { type MediaStore, parseMediaUrl } from './media/MediaStore';
+import { SCENE_TOOLS } from './tools/sceneTools';
 import { fitToolImage, MAX_TOOL_IMAGE_INPUT_BYTES, sniffImageType } from './tools/toolImages';
 import { withLateDenialNotes } from './tools/sandboxDenialRecord';
 import type { VideoJobScheduler } from './media/VideoJobScheduler';
@@ -863,8 +869,10 @@ export interface ChatServiceDeps {
   videoJobs?: VideoJobScheduler;
   /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
   directModes?: Pick<DirectModeStore, 'read'> &
-    Partial<Pick<DirectModeStore, 'readVoice'>> & {
+    Partial<Pick<DirectModeStore, 'readVoice' | 'readLook'>> & {
       rememberBrief?(scope: string, productionId: string, brief: string): Promise<void>;
+      /** The product context files of a production, kept per account. */
+      readContextFiles?(scope: string, productionId: string): Promise<ProductionContextFile[]>;
     };
   /** Where local Direct steps keep their results. Absent in tests, which then cannot keep local media. */
   productionMedia?: ProductionMediaForScope;
@@ -6169,6 +6177,15 @@ export class ChatService {
         productionId && localDirectSteps(directModes).includes('voiceover') && this.deps.directModes?.readVoice
           ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
           : undefined;
+      let lookUnread = false;
+      const look =
+        api && productionId
+          ? await this.deps.directModes?.readLook?.(productionId).catch((error: unknown) => {
+              this.deps.logger.warn(`DIRECT: could not read the look for ${productionId}: ${String(error)}`);
+              lookUnread = true;
+              return undefined;
+            })
+          : undefined;
       const mediaStore = turnScope ? this.deps.productionMedia?.(turnScope) : undefined;
       const productionClient = api && productionId ? new ProductionsClient(api) : undefined;
       // Read per turn, so a brief or step change made in the editor reaches the next turn.
@@ -6180,8 +6197,42 @@ export class ChatService {
           : undefined;
       const authoring =
         productionId && localSteps.length > 0
-          ? await sceneAuthoringFor(productionId, localSteps, directorBriefing, mediaStore)
+          ? await sceneAuthoringFor(
+              productionId,
+              localSteps,
+              directorBriefing,
+              mediaStore,
+              undefined,
+              look && api && productionClient
+                ? await sceneLookFor(productionId, look, {
+                    client: productionClient,
+                    files: new MediaApiClient(api),
+                    contextFiles: async () =>
+                      turnScope
+                        ? ((await this.deps.directModes?.readContextFiles?.(turnScope, productionId)) ?? [])
+                        : [],
+                    store: mediaStore,
+                    warn: line => this.deps.logger.warn(line),
+                  })
+                : undefined
+            )
           : {};
+      const directorLook = look
+        ? {
+            id: look,
+            scenesOff: authoring.scenesOff,
+            localOff: await localToolsOff(savedDirectModes, localSteps),
+          }
+        : undefined;
+      // An unreadable look must not be reported to the director as cleared.
+      const otherLooks =
+        !lookUnread && productionId && mediaStore && directorBriefing?.shots
+          ? scenesInOtherLooks(
+              await mediaStore.readScenes(productionId).catch(() => null),
+              directorBriefing.shots,
+              look
+            )
+          : [];
       const authoredScenes = !!authoring.scenes;
       const production: ProductionToolContext | undefined =
         api && productionId && productionClient
@@ -6413,6 +6464,7 @@ export class ChatService {
               pullRequest: session.mode === 'code' && !!this.deps.pullRequests,
               production: !!production,
               scenes: authoredScenes,
+              look: !!look,
             });
       const toolsFor = (granted: readonly string[]) =>
         modelOption?.supportsTools === false ? [] : filterEvaluationTools(offeredTools(granted));
@@ -6487,6 +6539,16 @@ export class ChatService {
               new Set(start)
             )
           : toolsFor(roots);
+      // Replayed only where the prompt cache is marked: elsewhere old images are pure cost.
+      const replaysImages = cacheable && vision && !!this.deps.media;
+      const replayedImageCalls = new Set<string>();
+      const readToolImages = replaysImages
+        ? async (sent: ChatSentImages) => {
+            const images = await this.readSentImages(sent);
+            if (images) sent.items.forEach(item => replayedImageCalls.add(item.callId));
+            return images;
+          }
+        : undefined;
       let liveState: ChatToolState | undefined;
       let wire: CompletionMessage[];
       if (deferred) {
@@ -6503,7 +6565,7 @@ export class ChatService {
         const marks: ToolStateMark[] = [];
         const deferredReplies = new Set<number>();
         const replayed = insertToolChanges(
-          await toCompletionMessages(session, readAttachment, marks, deferredReplies),
+          await toCompletionMessages(session, readAttachment, marks, deferredReplies, readToolImages),
           marks,
           declarable,
           start,
@@ -6515,11 +6577,11 @@ export class ChatService {
         replayed.referenced.forEach(name => referenced.add(name));
         tools = requestTools();
       } else {
-        wire = await toCompletionMessages(session, readAttachment);
+        wire = await toCompletionMessages(session, readAttachment, undefined, undefined, readToolImages);
       }
       if (!resume && images?.vision) {
-        // Replayed images exist only on this turn's wire, so next turn the cached prefix changes at this user message and the rest is re-written to the cache once (accepted).
-        prependToPrompt(wire, await this.previousReplyImages(session, images));
+        // Re-shown images exist only on this turn's wire, so next turn the cached prefix changes at this user message and the rest is re-written to the cache once (accepted).
+        prependToPrompt(wire, await this.previousReplyImages(session, images, replayedImageCalls));
       }
       // A Studio session is offered the generation tools alone (see toolsForRequest), so the prompt
       // describes only those: naming a family it cannot call teaches the model to keep trying it.
@@ -6553,7 +6615,9 @@ export class ChatService {
           production && toolsSupported ? getLinkedFolder(production.compositionId) : null,
           projectKit,
           localScenes,
-          authoredScenes
+          authoredScenes,
+          directorLook,
+          otherLooks
         );
       wire.unshift(
         deferred
@@ -6565,7 +6629,9 @@ export class ChatService {
               production ? getLinkedFolder(production.compositionId) : null,
               projectKit,
               localScenes,
-              authoredScenes
+              authoredScenes,
+              directorLook,
+              otherLooks
             )
           : systemMessage()
       );
@@ -6670,9 +6736,6 @@ export class ChatService {
         });
       };
 
-      // Wire positions of the screenshot messages this turn added, oldest first; see pruneScreenshots.
-      const screenshotTurns: number[] = [];
-
       for (let roundIndex = 0; roundIndex < roundCeiling; roundIndex++) {
         if (controller.signal.aborted) break;
         if (liveState && roundIndex > 0) {
@@ -6696,6 +6759,13 @@ export class ChatService {
         const splitThinking = createThinkFilter();
 
         await this.clearStaleResults(session, toolCalls, produced, wire, replyId);
+        await this.clearOldImages(
+          session,
+          [...(resume?.rounds ?? []), ...produced],
+          wire,
+          cacheable ? BATCHED_IMAGES : LATEST_IMAGES,
+          replyId
+        );
 
         const system = typeof wire[0].content === 'string' ? wire[0].content : '';
         const key = system + JSON.stringify(tools);
@@ -7098,24 +7168,19 @@ export class ChatService {
             dropped > 0
               ? ` ${dropped} more were left out to keep the request under the provider's size limit; read or capture them in smaller batches.`
               : '';
-          // Its own user turn, not blocks beside the tool results: the OpenAI conversion keeps only
-          // the tool_result blocks of such a turn and would drop the image silently.
-          wire.push({
-            role: 'user',
-            content: [
-              {
-                type: 'text',
-                text: `${kept.length === 1 ? 'Image' : 'Images'} from the ${from} call${calls === 1 ? '' : 's'} above.${left}`,
-              },
-              ...kept.map(({ image }) => ({
-                type: 'image',
-                source: { type: 'base64', media_type: image.mediaType, data: image.data },
-              })),
-            ],
-            continuesTurn: true,
-          });
-          screenshotTurns.push(wire.length - 1);
-          pruneScreenshots(wire, screenshotTurns);
+          const label = `${kept.length === 1 ? 'Image' : 'Images'} from the ${from} call${calls === 1 ? '' : 's'} above.${left}`;
+          wire.push(
+            toolImageTurn(
+              label,
+              kept.map(entry => entry.image)
+            )
+          );
+          // Project frames may contain files from a link the user later removes. Keep those frames on this turn's wire.
+          const readsLinkedFolder =
+            authoring.readsLinkedFolder &&
+            kept.some(({ call }) => SCENE_TOOLS.some(tool => tool.schema.name === call.name));
+          const items = replaysImages && !readsLinkedFolder ? await this.keepSentImages(sessionId, kept) : undefined;
+          if (items) round.sent.images = { label, items };
         }
 
         if (budgetStop.error) throw budgetStop.error;
@@ -7351,6 +7416,69 @@ export class ChatService {
         this.deps.logger.warn(`CHAT: could not store cleared tool results: ${String(err)}`);
       }
     }
+  }
+
+  /** Apply an image batch, when one is due, to the wire and the stored rounds it came from. */
+  private async clearOldImages(
+    session: ChatSession,
+    rounds: readonly { sent?: ChatSentRound }[],
+    wire: CompletionMessage[],
+    policy: ToolImagePolicy,
+    replyId: string
+  ): Promise<void> {
+    const ids = dropOldImages(wire, policy);
+    if (ids.size === 0) return;
+    this.deps.logger.debug(`CHAT: dropped the images of ${ids.size} earlier tool calls`);
+
+    const clear = ({ sent }: { sent?: ChatSentRound }): boolean => {
+      if (!sent?.images || sent.images.cleared || !sent.images.items.some(item => ids.has(item.callId))) return false;
+      sent.images.cleared = true;
+      return true;
+    };
+    rounds.forEach(clear);
+    // As in clearStaleResults: the reply in flight is stored whole when it settles.
+    for (const message of session.messages) {
+      const changed = (message.rounds ?? []).filter(clear).length > 0;
+      if (!changed || message.id === replyId) continue;
+      try {
+        await this.deps.store.updateMessage(session.id, message.id, { rounds: message.rounds });
+      } catch (err) {
+        this.deps.logger.warn(`CHAT: could not store dropped tool images: ${String(err)}`);
+      }
+    }
+  }
+
+  /** Keep the images a round sent so a later turn can replay them; undefined when any could not be kept. */
+  private async keepSentImages(
+    sessionId: string,
+    shown: readonly { call: ChatToolCall; image: { mediaType: string; data: string } }[]
+  ): Promise<ChatSentImages['items'] | undefined> {
+    const store = this.deps.media;
+    if (!store) return undefined;
+    try {
+      return await Promise.all(
+        shown.map(async ({ call, image }) => {
+          const bytes = Buffer.from(image.data, 'base64');
+          const { url } = await store.saveForContent(sessionId, bytes, bytes, image.mediaType);
+          return { callId: call.id, mediaType: image.mediaType, url };
+        })
+      );
+    } catch (error) {
+      this.deps.logger.warn(`CHAT: could not keep the tool images of a round: ${String(error)}`);
+      return undefined;
+    }
+  }
+
+  /** The bytes behind a round's sent images, or null when any is gone. */
+  private async readSentImages(sent: ChatSentImages): Promise<{ mediaType: string; data: string }[] | null> {
+    const images: { mediaType: string; data: string }[] = [];
+    for (const { url, mediaType } of sent.items) {
+      const location = parseMediaUrl(url);
+      const stored = location ? await this.deps.media?.read(location.sessionId, location.name) : null;
+      if (!stored) return null;
+      images.push({ mediaType, data: stored.bytes.toString('base64') });
+    }
+    return images;
   }
 
   /**
@@ -7633,10 +7761,14 @@ export class ChatService {
 
   /**
    * Content blocks re-showing the images generate_image made in the reply just before this prompt.
-   * A tool's image turn is never replayed (see sentRounds), so without this the model cannot see
-   * the picture a "turn this into a 3D model" refers to. Only that one reply, to bound the cost.
+   * Without this the model cannot see the picture a "turn this into a 3D model" refers to when the
+   * reply's own image turn is not replayed (see sentRounds). Only that one reply, to bound the cost.
    */
-  private async previousReplyImages(session: ChatSession, images: ImageContext): Promise<unknown[]> {
+  private async previousReplyImages(
+    session: ChatSession,
+    images: ImageContext,
+    replayedImageCalls: ReadonlySet<string>
+  ): Promise<unknown[]> {
     const store = this.deps.media;
     if (!store) return [];
     const history = sentHistory(session.messages);
@@ -7647,7 +7779,7 @@ export class ChatService {
     }
     const generated = reply
       .flatMap(message => message.toolCalls ?? [])
-      .filter(call => call.name === GENERATED_IMAGE_TOOL && call.status === 'done')
+      .filter(call => call.name === GENERATED_IMAGE_TOOL && call.status === 'done' && !replayedImageCalls.has(call.id))
       .flatMap(call => (call.media ?? []).filter(item => item.kind === 'image'));
 
     const shown: { image: { mediaType: string; data: string } }[] = [];
@@ -12236,13 +12368,7 @@ function pickSecrets(typed: unknown, keys: readonly string[]): Record<string, st
  * the USER, not into the conversation - a model that has just "generated an image" will
  * otherwise describe what is in it, which it cannot possibly know.
  */
-/** Only the latest screenshots stay as pixels; each one is resent every round until the turn ends. */
-const KEPT_SCREENSHOTS = 2;
-
-/**
- * What one round's image turn may carry. KEPT_SCREENSHOTS such turns are resent every round, and
- * the providers refuse a request body over about 32 MB, base64 included.
- */
+/** What one round's image turn may carry; toolImageTurns.ts bounds the turns together. */
 const MAX_ROUND_IMAGES = 8;
 const MAX_ROUND_IMAGE_CHARS = 10 * 1024 * 1024;
 
@@ -12256,18 +12382,6 @@ function withinImageBudget<T extends { image: { data: string } }>(shown: readonl
     chars += entry.image.data.length;
   }
   return { kept, dropped: shown.length - kept.length };
-}
-
-function pruneScreenshots(wire: CompletionMessage[], turns: number[]): void {
-  while (turns.length > KEPT_SCREENSHOTS) {
-    const index = turns.shift();
-    if (index === undefined) break;
-    wire[index] = {
-      role: 'user',
-      content: [{ type: 'text', text: '[An earlier image was here. Capture or read it again if you need to see it.]' }],
-      continuesTurn: true,
-    };
-  }
 }
 
 /** todo_write is declared in every conversation, folder or not; see toolsForRequest. */
@@ -13291,7 +13405,9 @@ async function toCompletionMessages(
   /** Deferred-tools turns only: tool-state reminders are rendered and each one's position is pushed here. */
   toolStateMarks?: ToolStateMark[],
   /** Deferred-tools turns only: the wire index of every assistant message a deferred turn sent. */
-  deferredReplies?: Set<number>
+  deferredReplies?: Set<number>,
+  /** Set when the image turns of earlier replies are replayed. */
+  readToolImages?: ToolImagesReader
 ): Promise<CompletionMessage[]> {
   const wire: CompletionMessage[] = [];
   // A record whose guidance matches the last one sent changes only tools, which its tool change
@@ -13340,7 +13456,7 @@ async function toCompletionMessages(
     }
 
     const from = wire.length;
-    const asSent = sentRounds(message);
+    const asSent = await sentRounds(message, readToolImages);
     if (asSent) {
       wire.push(...asSent);
     } else {
@@ -13376,10 +13492,13 @@ function toolResultBlock(call: ChatToolCall, note = ''): Record<string, unknown>
 /**
  * A tool turn as its rounds sent it: each round's assistant message and tool results, then the
  * answer as its own assistant message, so the next turn reads the entry the last round cached.
- * Not exact for a round that attached tool images: that user turn is not replayed, so the next turn
- * misses that round's cache entry. Must stay in step with the round loop in runReply. Undefined when a round predates `sent`.
+ * Tool image turns are replayed only with `readToolImages`. Must stay in step with the round loop in
+ * runReply. Undefined when a round predates `sent`.
  */
-function sentRounds(message: ChatMessage): CompletionMessage[] | undefined {
+async function sentRounds(
+  message: ChatMessage,
+  readToolImages?: ToolImagesReader
+): Promise<CompletionMessage[] | undefined> {
   const rounds = message.rounds;
   if (!rounds?.length || rounds.some(round => !round.sent)) return undefined;
   const byId = new Map((message.toolCalls ?? []).map(call => [call.id, call]));
@@ -13406,6 +13525,9 @@ function sentRounds(message: ChatMessage): CompletionMessage[] | undefined {
         toolResultBlock(call, index === calls.length - 1 ? (sent.resultNote ?? '') : '')
       ),
     });
+    if (sent.images && readToolImages) {
+      out.push(toolImageTurn(sent.images.label, sent.images.cleared ? null : await readToolImages(sent.images)));
+    }
   }
   return out;
 }
@@ -13605,6 +13727,9 @@ function automaticDisplay(automatic: ChatAutomaticOrigin): string {
 function imageLocationNote(attachment: ChatAttachment, path: string): string {
   return `<attached-image-file name="${attachment.name}" media-type="${attachment.mediaType}" path="${path}" />`;
 }
+
+/** Reads a round's sent images back; null when any is gone. */
+type ToolImagesReader = (sent: ChatSentImages) => Promise<{ mediaType: string; data: string }[] | null>;
 
 /** Reads one attachment's stored content; null when the file is gone or, for a PDF, unreadable. */
 interface AttachmentReader {
