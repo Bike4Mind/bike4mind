@@ -185,26 +185,25 @@ describe('the look on the Direct dialog', () => {
     expect(directApi.start).toHaveBeenCalledWith({ id: ID, brief: 'A shoe ad', steps: {}, look: 'cinematic' });
   });
 
-  it('shows the saved look and clears it before starting without one', async () => {
+  it('shows the saved look and clears it as part of starting without one', async () => {
     const directApi = api(state({ brief: 'A shoe ad', look: 'cinematic' }));
     await render(directApi);
     await click('studio-production-direct-btn');
     expect(pressed('cinematic')).toBe('true');
     await click('studio-production-direct-look-none');
     await click('studio-production-direct-submit-btn');
-    expect(directApi.save).toHaveBeenCalledWith({ id: ID, look: null });
-    expect(directApi.save.mock.invocationCallOrder[0]).toBeLessThan(directApi.start.mock.invocationCallOrder[0]!);
-    expect(directApi.start).toHaveBeenCalledWith({ id: ID, brief: 'A shoe ad', steps: {} });
+    expect(directApi.save).not.toHaveBeenCalled();
+    expect(directApi.start).toHaveBeenCalledWith({ id: ID, brief: 'A shoe ad', steps: {}, look: null });
   });
 
-  it('does not start when the look cannot be cleared', async () => {
+  it('keeps the draft available when starting with no template fails', async () => {
     const directApi = api(state({ brief: 'A shoe ad', look: 'cinematic' }));
-    directApi.save.mockRejectedValueOnce(new Error('Save refused'));
+    directApi.start.mockRejectedValueOnce(new Error('Save refused'));
     await render(directApi);
     await click('studio-production-direct-btn');
     await click('studio-production-direct-look-none');
     await click('studio-production-direct-submit-btn');
-    expect(directApi.start).not.toHaveBeenCalled();
+    expect(pressed('none')).toBe('true');
     expect(byTestId('studio-production-direct-error')?.textContent).toBe('Save refused');
   });
 
@@ -357,7 +356,13 @@ describe('DirectButton', () => {
   });
 
   it('turns an unavailable local step off rather than paying for it, and gives the choice back', async () => {
-    const directApi = api(state({ brief: 'A shoe ad', local: localAvailability('clips') }));
+    const directApi = api(
+      state({
+        brief: 'A shoe ad',
+        local: localAvailability('clips'),
+        pricing: { ...state().pricing, director: { model: 'Local', local: true, holdCredits: 0, priceScale: 0 } },
+      })
+    );
     await render(directApi);
     await click('studio-production-direct-btn');
     await click('studio-production-direct-source-local-radio');

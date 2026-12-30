@@ -35,7 +35,7 @@ export async function sceneAuthoringFor(
   store: Pick<ProductionMediaStore, 'readScenes' | 'writeScenes'> | undefined,
   runner: AuthoredSceneRunner = authoredSceneRunner,
   look?: SceneLookContext
-): Promise<{ scenes?: SceneAuthoring; scenesOff?: string }> {
+): Promise<{ scenes?: SceneAuthoring; scenesOff?: string; readsLinkedFolder?: true }> {
   // A step keeps its local mode while it is off, and the Direct dialog then says no project files are read.
   const makesClips = localSteps.includes('clips') && !!briefing && directorStepOn(briefing.steps, 'clips');
   if (!makesClips) return { scenesOff: 'animated clips are not set to be made on this computer.' };
@@ -47,6 +47,7 @@ export async function sceneAuthoringFor(
   const { available, reason } = await runner.probe();
   if (!available) return { scenesOff: reason ?? 'scenes cannot be rendered on this computer.' };
   return {
+    ...(folder ? { readsLinkedFolder: true } : {}),
     scenes: createSceneAuthoring({
       runner,
       openProject: async () => (folder ? openProjectDiscovery(folder) : null),

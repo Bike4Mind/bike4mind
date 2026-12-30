@@ -249,7 +249,8 @@ async function copyAssets(
   project: ProjectDiscovery | null,
   images: ProductImages | undefined,
   wanted: readonly SceneAssetRequest[],
-  dir: string
+  dir: string,
+  source: 'attached' | 'saved' = 'attached'
 ): Promise<SceneAsset[]> {
   if (wanted.length > MAX_SCENE_ASSETS) throw new Error(`one scene takes at most ${MAX_SCENE_ASSETS} assets.`);
   await rm(dir, { recursive: true, force: true });
@@ -257,7 +258,7 @@ async function copyAssets(
   const copied: SceneAsset[] = [];
   let total = 0;
   for (const { path, name } of wanted) {
-    const attached = isProductImagePath(path) ? ((await images?.locate(path)) ?? null) : null;
+    const attached = isProductImagePath(path) ? ((await images?.locate(path, source)) ?? null) : null;
     if (!attached && !project) throw new Error(`${path} cannot be used: no project folder is linked.`);
     const real = attached ?? (await project?.locate(path));
     if (!real) throw new Error(`${path} is not one of the listed project files.`);
@@ -518,7 +519,7 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
         const authored: AuthoredShot = {
           scene: { html: saved.html, css: saved.css, script: saved.script },
           sharedCss: saved.sharedCss,
-          assets: await copyAssets(folder, images, saved.assets, join(workDir, 'scene-files')),
+          assets: await copyAssets(folder, images, saved.assets, join(workDir, 'scene-files'), 'saved'),
           ...shape,
           durationSeconds: saved.durationMs / 1000,
           ...lookFor(saved.look, shape.size, saved.durationMs / 1000),

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProductionCard } from './ProductionCard';
+import type { ProductionMedia } from '@shared/productions';
 
 // jsdom ships no matchMedia, and Joy's colour-scheme provider asks for one on mount.
 window.matchMedia ??= ((query: string) => ({
@@ -27,10 +28,10 @@ afterEach(() => {
   host?.remove();
 });
 
-async function mount() {
+async function mount(poster: ProductionMedia | null = null) {
   const onOpen = vi.fn();
   const onDelete = vi.fn();
-  const api = { poster: vi.fn(async () => ({ ok: true as const, value: null })) };
+  const api = { poster: vi.fn(async () => ({ ok: true as const, value: poster })) };
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -72,6 +73,13 @@ describe('ProductionCard', () => {
     await act(async () => button.click());
     expect(onDelete).toHaveBeenCalledTimes(1);
     expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('shows the placeholder if the poster cannot be loaded', async () => {
+    await mount({ url: 'b4m-test://fixture/poster.png', mimeType: 'image/png' });
+    await act(async () => el(`studio-productions-poster-img-${ID}`).dispatchEvent(new Event('error')));
+    expect(el(`studio-productions-poster-placeholder-${ID}`)).toBeTruthy();
+    expect(document.querySelector('img')).toBeNull();
   });
 
   it('shows the placeholder when there is no poster', async () => {

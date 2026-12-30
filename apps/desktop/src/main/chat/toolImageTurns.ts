@@ -72,8 +72,8 @@ export function toolImageTurn(
 }
 
 /**
- * Drop the oldest tool images when the wire passes a maximum of `policy`, in place. The newest
- * image turn always stays. Returns the ids of the calls whose image turns were dropped.
+ * Drop the oldest tool images when the wire passes a maximum of `policy`, in place. Keep the
+ * newest image turn if it fits alongside attachments. Returns the ids of the calls whose image turns were dropped.
  */
 export function dropOldImages(wire: CompletionMessage[], policy: ToolImagePolicy): Set<string> {
   const turns: { index: number; images: number; chars: number }[] = [];
@@ -104,7 +104,9 @@ export function dropOldImages(wire: CompletionMessage[], policy: ToolImagePolicy
   for (const turn of [...turns].reverse()) {
     keptImages += turn.images;
     keptChars += turn.chars;
-    if (kept > 0 && (kept >= policy.keepTurns || keptImages > keepImages || keptChars > keepChars)) break;
+    const roomImages = kept === 0 ? policy.maxImages - fixed.images : keepImages;
+    const roomChars = kept === 0 ? policy.maxChars - fixed.chars : keepChars;
+    if (kept >= policy.keepTurns || keptImages > roomImages || keptChars > roomChars) break;
     kept++;
   }
 

@@ -8,6 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService, type ChatServiceDeps } from './ChatService';
 import { MediaStore } from './media/MediaStore';
 import type { ModelCatalog } from './ModelCatalog';
+import * as localGenerators from './productions/localGeneration/registry';
+import type { SceneAuthoring } from './productions/localGeneration/sceneAuthoring';
+import * as sceneContext from './productions/localGeneration/sceneContext';
 import { SessionStore } from './SessionStore';
 import { TITLE_INSTRUCTION } from './sessionTitle';
 import { BATCHED_IMAGES } from './toolImageTurns';
@@ -253,6 +256,40 @@ describe('ChatService tool images and the prompt-cache prefix', () => {
     expect(next.messages.slice(0, last.messages.length)).toEqual(last.messages);
     expect(next.images).toBe(last.images);
   }, 120_000);
+
+  it.each([true, false])('replays scene images according to whether a linked folder was used (%s)', async linked => {
+    const local = vi.spyOn(localGenerators, 'usableLocalModes').mockResolvedValue({ clips: 'local' });
+    const scenes = { look: vi.fn(async () => PNG_SIGNATURE) } as unknown as SceneAuthoring;
+    const authoring = vi.spyOn(sceneContext, 'sceneAuthoringFor').mockResolvedValue({
+      scenes,
+      ...(linked ? { readsLinkedFolder: true } : {}),
+    });
+    try {
+      const service = start('anthropic', { directModes: { read: async () => ({ clips: 'local' }) } });
+      const { id } = await service.createDirectedSession('e'.repeat(24), 'Template test', () => undefined);
+      await service.send(id, 'Review the synthetic art');
+      await waitForRequest(1);
+      requests[0].stream.write(
+        frame({
+          type: 'tool_use',
+          tools: [{ id: 'fixture-art', name: 'studio_look', arguments: JSON.stringify({ paths: ['fixture.png'] }) }],
+        })
+      );
+      requests[0].stream.write(frame('[DONE]'));
+      await waitForRequest(2);
+      expect(requests[1].newestImages).toBe(1);
+      await finish();
+      await vi.waitUntil(() => !service.isSessionBusy(id), { timeout: 10_000, interval: 2 });
+
+      await service.send(id, 'Thanks');
+      await waitForRequest(3);
+      expect(requests[2].images).toBe(linked ? 0 : 1);
+      await finish();
+    } finally {
+      local.mockRestore();
+      authoring.mockRestore();
+    }
+  });
 
   it('rebuilds the same wire when a stopped reply is continued', async () => {
     const service = start('anthropic', { turnLimits: { rounds: 3 } });

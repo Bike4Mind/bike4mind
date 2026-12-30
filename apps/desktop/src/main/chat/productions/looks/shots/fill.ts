@@ -29,7 +29,7 @@ class Reader {
 
   text(from: Fields, key: string, at: string, limit?: { words: number; chars: number }, required = false) {
     const value = from[key];
-    if (value === undefined || value === null || value === '') {
+    if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
       if (required) this.problems.push(`${at}${key} is missing.`);
       return undefined;
     }

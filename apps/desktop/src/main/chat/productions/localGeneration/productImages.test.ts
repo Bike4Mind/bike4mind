@@ -45,9 +45,13 @@ describe('product images', () => {
     expect(await readdir(dir)).toHaveLength(2);
   });
 
-  it('finds a copy again after the image is taken off the production', async () => {
+  it('keeps a detached image for saved scenes only', async () => {
     await setup().images.list();
-    expect(await setup([]).images.locate(`product-images/${CART}.png`)).toBe(join(dir, `${CART}.png`));
+    const { images, fetchGenerated } = setup([REFS[0]!]);
+    const path = `product-images/${CART}.png`;
+    expect(await images.locate(path)).toBeNull();
+    expect(await images.locate(path, 'saved')).toBe(join(dir, `${CART}.png`));
+    expect(fetchGenerated).not.toHaveBeenCalled();
   });
 
   it('opens nothing but its own images', async () => {

@@ -52,7 +52,12 @@ describe('estimateDirectCredits with local steps', () => {
   });
 
   it('prices a local step with no usable cloud model, rather than calling it partial or unavailable', () => {
-    const pricing = { imageCredits: 10, videoModelIds: [], musicModelIds: [] };
+    const pricing = {
+      imageCredits: 10,
+      videoModelIds: [],
+      musicModelIds: [],
+      director: { model: 'Local', local: true, holdCredits: 0, priceScale: 0 },
+    };
     const cloud = directEstimate(pricing, plan, {});
     expect([...cloud.unavailable].sort()).toEqual(['clips', 'music']);
     const local = directEstimate(pricing, plan, {}, { clips: 'local', music: 'local' });
@@ -82,6 +87,11 @@ describe('the director in the estimate', () => {
   it('calls the estimate partial when the cloud director is unpriced', () => {
     const unpriced = { ...cloud, priceScale: null };
     expect(estimateDirectCredits({ ...base, steps: {}, modes: ALL_LOCAL, director: unpriced })?.partial).toBe(true);
+  });
+
+  it('marks a run as partially priced when the director lookup failed', () => {
+    const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null };
+    expect(directEstimate(pricing, plan, {}, ALL_LOCAL).estimate).toEqual({ credits: 0, partial: true });
   });
 
   it('carries the director from the pricing', () => {

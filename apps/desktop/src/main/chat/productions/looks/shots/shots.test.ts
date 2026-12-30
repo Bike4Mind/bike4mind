@@ -85,6 +85,18 @@ describe('template layouts', () => {
 });
 
 describe('reading a fill', () => {
+  it('requires nonblank headlines, screen names and block text', () => {
+    const result = read({
+      headline: ' \t ',
+      visuals: [{ ...screen, screen: ' ', blocks: [{ type: 'bar', text: ' ' }, ...screen.blocks.slice(1)] }],
+    });
+    expect(result.fill).toBeUndefined();
+    expect(result.problems).toEqual([
+      'headline is missing.',
+      'visuals[0].screen is missing.',
+      'visuals[0].blocks[0].text is missing.',
+    ]);
+  });
   it('refuses a middle shot without the product, but not an end shot', () => {
     expect(read({ visuals: [] }).problems).toContain(NEEDS_PRODUCT);
     expect(read({ visuals: undefined }).problems).toContain(NEEDS_PRODUCT);
@@ -128,7 +140,8 @@ describe('composing', () => {
   it('escapes words and marks what is pressed', () => {
     const { html } = compose('app-launch', layout, screen, 1).scene;
     expect(html).toContain('Make it &lt;shorter&gt;');
-    expect(html).toMatch(/class="b button" data-tap/);
+    expect(html).toMatch(/class="b button" data-tap data-keep/);
+    expect(html).toContain('class="b reply late" data-keep');
     expect(html).toContain('data-product="Chat"');
   });
 

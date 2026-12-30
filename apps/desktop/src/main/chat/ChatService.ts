@@ -346,6 +346,7 @@ import { bobSleep } from './tools/bobTools';
 import type { BillingPayer } from '@shared/account';
 import { currentBillingPayer } from '../account/billingPayer';
 import { type MediaStore, parseMediaUrl } from './media/MediaStore';
+import { SCENE_TOOLS } from './tools/sceneTools';
 import { fitToolImage, MAX_TOOL_IMAGE_INPUT_BYTES, sniffImageType } from './tools/toolImages';
 import { withLateDenialNotes } from './tools/sandboxDenialRecord';
 import type { VideoJobScheduler } from './media/VideoJobScheduler';
@@ -6540,7 +6541,14 @@ export class ChatService {
           : toolsFor(roots);
       // Replayed only where the prompt cache is marked: elsewhere old images are pure cost.
       const replaysImages = cacheable && vision && !!this.deps.media;
-      const readToolImages = replaysImages ? (sent: ChatSentImages) => this.readSentImages(sent) : undefined;
+      const replayedImageCalls = new Set<string>();
+      const readToolImages = replaysImages
+        ? async (sent: ChatSentImages) => {
+            const images = await this.readSentImages(sent);
+            if (images) sent.items.forEach(item => replayedImageCalls.add(item.callId));
+            return images;
+          }
+        : undefined;
       let liveState: ChatToolState | undefined;
       let wire: CompletionMessage[];
       if (deferred) {
@@ -6573,7 +6581,7 @@ export class ChatService {
       }
       if (!resume && images?.vision) {
         // Re-shown images exist only on this turn's wire, so next turn the cached prefix changes at this user message and the rest is re-written to the cache once (accepted).
-        prependToPrompt(wire, await this.previousReplyImages(session, images, replaysImages));
+        prependToPrompt(wire, await this.previousReplyImages(session, images, replayedImageCalls));
       }
       // A Studio session is offered the generation tools alone (see toolsForRequest), so the prompt
       // describes only those: naming a family it cannot call teaches the model to keep trying it.
@@ -7167,7 +7175,11 @@ export class ChatService {
               kept.map(entry => entry.image)
             )
           );
-          const items = replaysImages ? await this.keepSentImages(sessionId, kept) : undefined;
+          // Project frames may contain files from a link the user later removes. Keep those frames on this turn's wire.
+          const readsLinkedFolder =
+            authoring.readsLinkedFolder &&
+            kept.some(({ call }) => SCENE_TOOLS.some(tool => tool.schema.name === call.name));
+          const items = replaysImages && !readsLinkedFolder ? await this.keepSentImages(sessionId, kept) : undefined;
           if (items) round.sent.images = { label, items };
         }
 
@@ -7755,7 +7767,7 @@ export class ChatService {
   private async previousReplyImages(
     session: ChatSession,
     images: ImageContext,
-    replaysImages: boolean
+    replayedImageCalls: ReadonlySet<string>
   ): Promise<unknown[]> {
     const store = this.deps.media;
     if (!store) return [];
@@ -7765,15 +7777,9 @@ export class ChatService {
     for (let index = history.length - 2; index >= 0 && history[index].role === 'assistant'; index--) {
       reply.unshift(history[index]);
     }
-    const replayed = new Set(
-      reply
-        .flatMap(message => (replaysImages ? (message.rounds ?? []) : []))
-        .flatMap(({ sent }) => (sent?.images && !sent.images.cleared ? sent.images.items : []))
-        .map(item => item.callId)
-    );
     const generated = reply
       .flatMap(message => message.toolCalls ?? [])
-      .filter(call => call.name === GENERATED_IMAGE_TOOL && call.status === 'done' && !replayed.has(call.id))
+      .filter(call => call.name === GENERATED_IMAGE_TOOL && call.status === 'done' && !replayedImageCalls.has(call.id))
       .flatMap(call => (call.media ?? []).filter(item => item.kind === 'image'));
 
     const shown: { image: { mediaType: string; data: string } }[] = [];

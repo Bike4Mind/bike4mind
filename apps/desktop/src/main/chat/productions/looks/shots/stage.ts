@@ -74,16 +74,22 @@ const fitScreen = (el, w, h) => {
   const ui = el.querySelector('.ui'), blocks = q('.b', ui);
   el.style.width = w + 'px';
   blocks.forEach(block => { block.style.display = ''; });
+  delete ui.dataset.compact;
   const least = phone ? 34 : wide ? 27 : 31;
-  const fit = () => largest(Math.min(60, Math.round(w / 13)), least, size => { ui.style.fontSize = size + 'px'; return el.offsetHeight <= h; });
+  const fit = (minimum = least) => largest(Math.min(60, Math.round(w / 13)), minimum, size => { ui.style.fontSize = size + 'px'; return el.offsetHeight <= h; });
   fit();
-  // Better a shorter screen than one whose last line is cut off; what the tap changes goes last.
-  const spare = blocks.filter(block => !('keep' in block.dataset)).reverse(), late = block => block.classList.contains('late');
-  for (const block of [...spare.filter(block => !late(block)), ...spare.filter(late)]) {
+  if (el.offsetHeight > h) {
+    ui.dataset.compact = '';
+    fit();
+  }
+  // Drop supporting rows first. Keep the inputs, action and result of the interaction.
+  for (const block of blocks.filter(block => !('keep' in block.dataset)).reverse()) {
     if (el.offsetHeight <= h) break;
     block.style.display = 'none';
     fit();
   }
+  if (el.offsetHeight > h) fit(24);
+  return el.offsetHeight <= h;
 };
 const fitFragment = (el, w, h) => {
   const part = el.querySelector('.fragment'), pad = padding(el);
@@ -94,8 +100,11 @@ const fitFragment = (el, w, h) => {
 };
 const fitVisual = el => {
   const hold = el.closest('.hold'), w = hold.clientWidth, h = hold.clientHeight;
-  if (!w || !h) return;
-  (el.querySelector('.pic') ? fitPicture : el.querySelector('.ui') ? fitScreen : fitFragment)(el, w, h);
+  if (!w || !h) return true;
+  if (el.querySelector('.ui')) return fitScreen(el, w, h);
+  if (el.querySelector('.pic')) fitPicture(el, w, h);
+  else fitFragment(el, w, h);
+  return true;
 };
 const fitTag = el => { largest(phone ? 44 : 40, 26, size => { el.style.fontSize = size + 'px'; return el.offsetWidth <= el.parentElement.clientWidth; }); };
 // A logo drawn for another background gets a plate it can be read on.
@@ -115,14 +124,17 @@ const plate = img => {
     if (seen && lost / seen > 0.25) img.parentElement.dataset.plate = light / seen > 0.5 ? 'dark' : 'light';
   } catch { /* An unreadable picture stays as it is. */ }
 };
-const settle = () => {
+const settle = (validate = false) => {
   q('.say').forEach(fitWords);
   q('.tag, .cta, .url').forEach(fitTag);
-  q('.v').forEach(fitVisual);
+  const fits = q('.v').map(fitVisual);
   // The ones lying on a picture are as wide as that picture allows.
   q('.over > .tag').forEach(fitTag);
   q('.logo > img').forEach(plate);
   if (look.redraw) look.redraw();
+  if (validate && fits.includes(false)) {
+    throw new Error('A rebuilt screen does not fit this aspect ratio. Use a layout with more room or simplify the screen.');
+  }
 };
 const drift = (target, from = 1, to = 1.035) => { const list = typeof target === 'string' ? q(target) : [target]; list.forEach(el => el.setAttribute('data-layout-allow-overflow', '')); if (list.length) tl.fromTo(list, { scale: from }, { scale: to, duration: seconds, ease: 'none' }, 0); };
 const free = (target, what = 'overflow') => q(target).forEach(el => el.setAttribute('data-layout-allow-' + what, ''));
@@ -187,6 +199,9 @@ export const STAGE_CSS = `.stage { display: grid; gap: 44px 56px; }
 .button { justify-content: center; padding: 0.6em 1em; background: var(--ui-accent); color: var(--ui-on-accent); font-weight: 800; }
 .stat { align-items: baseline; padding: 0.1em 0.2em; font-weight: 900; font-size: 1.9em; }
 .stat .d { font-size: 0.5em; font-weight: 600; }
+.ui[data-compact] { gap: 0.3em; padding-block: 0.5em; }
+.ui[data-compact] .b { padding-block: 0.22em; }
+.ui[data-compact] .field { min-height: 1.9em; }
 .logo { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
 .logo > img { display: block; max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; }
 .logo[data-plate] { padding: 3% 5%; border-radius: 28px; }

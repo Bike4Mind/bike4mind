@@ -520,11 +520,17 @@ export const studioTemplateShotsTool: ToolDefinition = {
           colors: template.colors,
           first: position === 0,
         });
-        const result = await scenes.submit(
-          { shot, aspectRatios, captions, scene, assets, middle: role === 'middle', selfContained: true },
-          context.signal,
-          ratio => context.report?.progress(`Checking ${shotId} in ${ratio}...`)
-        );
+        const result = await scenes
+          .submit(
+            { shot, aspectRatios, captions, scene, assets, middle: role === 'middle', selfContained: true },
+            context.signal,
+            ratio => context.report?.progress(`Checking ${shotId} in ${ratio}...`)
+          )
+          .catch((error: unknown) => {
+            if (context.signal.aborted) throw error;
+            return { error: errorText(error) };
+          });
+        if ('error' in result) return { shotId, status: 'rejected', errors: [result.error] };
         frames.set(index, result.sheets);
         // The other findings are about the layout, which the director cannot change.
         const warnings = result.warnings.filter(warning => warning === BARE_END);

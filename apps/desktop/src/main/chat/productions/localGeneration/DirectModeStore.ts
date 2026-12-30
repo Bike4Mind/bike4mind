@@ -87,7 +87,9 @@ export class DirectModeStore {
   }
 
   async readLook(productionId: string): Promise<ProductionTemplateId | undefined> {
-    return (await this.load()).get(productionId)?.look;
+    const entries = await this.load();
+    this.requireReadableLook();
+    return entries.get(productionId)?.look;
   }
 
   async readFiles(productionId: string): Promise<ProductionContextFile[]> {
@@ -120,12 +122,22 @@ export class DirectModeStore {
     await this.update(productionId, { directedBrief });
   }
 
+  private requireReadableLook(): void {
+    if (this.unreadable) throw new Error('Saved video templates could not be read on this computer.');
+  }
+
   private async update(productionId: string, patch: Partial<Entry>): Promise<void> {
-    const map = await this.load();
-    const entry: Entry = { modes: {}, ...map.get(productionId), ...patch };
-    map.delete(productionId);
-    if (!isEmpty(entry)) map.set(productionId, entry);
-    await this.persist(map);
+    const next = this.writing.then(async () => {
+      const entries = new Map(await this.load());
+      if (Object.hasOwn(patch, 'look')) this.requireReadableLook();
+      const entry: Entry = { modes: {}, ...entries.get(productionId), ...patch };
+      entries.delete(productionId);
+      if (!isEmpty(entry)) entries.set(productionId, entry);
+      await this.persist(entries);
+      this.loading = Promise.resolve(entries);
+    });
+    this.writing = next.catch(() => undefined);
+    await next;
   }
 
   private async persist(map: Map<string, Entry>): Promise<void> {
@@ -139,12 +151,8 @@ export class DirectModeStore {
     const snapshot = JSON.stringify(
       Object.fromEntries([...map].map(([id, { modes, ...rest }]) => [id, { ...modes, ...rest }]))
     );
-    const next = this.writing.then(async () => {
-      await mkdir(dirname(this.path), { recursive: true });
-      await writeFile(`${this.path}.tmp`, snapshot, 'utf8');
-      await rename(`${this.path}.tmp`, this.path);
-    });
-    this.writing = next.catch(() => undefined);
-    await next;
+    await mkdir(dirname(this.path), { recursive: true });
+    await writeFile(`${this.path}.tmp`, snapshot, 'utf8');
+    await rename(`${this.path}.tmp`, this.path);
   }
 }

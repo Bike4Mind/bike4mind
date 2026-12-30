@@ -318,8 +318,8 @@ export const productionDirectRequestSchema = z
       .optional(),
     productFileIds: z.array(productionIdSchema).max(DIRECT_CONTEXT_IMAGE_LIMIT).optional(),
     contextFileIds: z.array(productionIdSchema).max(DIRECT_CONTEXT_DOCUMENT_LIMIT).optional(),
-    /** The look every shot is made in, saved on this computer for the production; absent keeps the saved one. */
-    look: z.enum(PRODUCTION_TEMPLATE_IDS).optional(),
+    /** Null clears the saved look; omitting it keeps the production's current one. */
+    look: z.enum(PRODUCTION_TEMPLATE_IDS).nullable().optional(),
   })
   .strict();
 export type ProductionDirectRequest = z.infer<typeof productionDirectRequestSchema>;

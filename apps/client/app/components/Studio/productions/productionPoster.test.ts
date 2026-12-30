@@ -54,5 +54,7 @@ describe('posterFileId', () => {
     const shots = [shot('1', LOCAL), shot('2', TAKE_B)];
     expect(posterFileId(production({ shots }, [LOCAL]))).toBe(TAKE_B);
     expect(posterFileId(production({ shots: [shot('1', LOCAL)] }, [LOCAL]))).toBeNull();
+    const brandKit = { colors: [], productFileIds: [LOCAL, KIT] };
+    expect(posterFileId(production({ shots: [shot('1', LOCAL)], brandKit }, [LOCAL]))).toBe(KIT);
   });
 });

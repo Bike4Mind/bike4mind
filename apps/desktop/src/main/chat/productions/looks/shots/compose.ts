@@ -60,7 +60,7 @@ function blockHtml({ type, text, detail, after, late, tap }: UiBlock): string {
   const words = changes && !detail ? swapped(text, after) : escapeHtml(text);
   const typed = type === 'field' && !(changes && !detail);
   const end = detail ? `<span class="d">${changes ? swapped(detail, after) : escapeHtml(detail)}</span>` : '';
-  const marks = `${tap ? ' data-tap' : ''}${tap || changes || type === 'bar' || type === 'field' ? ' data-keep' : ''}`;
+  const marks = `${tap ? ' data-tap' : ''}${tap || changes || late || type === 'bar' || type === 'field' ? ' data-keep' : ''}`;
   return `<div class="b ${type}${late ? ' late' : ''}"${marks}><span${typed ? ' class="typed"' : ''}>${words}</span>${end}</div>`;
 }
 
@@ -156,7 +156,7 @@ export function composeShot(
         shapes(
           `${STAGE_CSS}${themeCss(theme)}${dress.css}${layout.css ?? ''}\n.fragment [data-tap] { outline: 5px solid transparent; }\n`
         ) + fill.visuals.map(fragmentCss).join(''),
-      script: `const ACCENT = '${theme.accent}';\n${STAGE_SCRIPT}\nsettle();\ndocument.fonts.ready.then(settle);\nwindow.addEventListener('load', settle);\n${layout.script(parts)}`,
+      script: `const ACCENT = '${theme.accent}';\n${STAGE_SCRIPT}\nsettle();\ndocument.fonts.ready.then(() => settle(true));\nwindow.addEventListener('load', () => settle());\n${layout.script(parts)}`,
     },
   };
 }

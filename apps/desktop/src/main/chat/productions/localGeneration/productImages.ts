@@ -28,8 +28,8 @@ export interface ProductImageRef {
 export interface ProductImages {
   /** `missing` says which could not be copied here and why. */
   list(): Promise<{ items: { path: string; name: string }[]; missing: string[] }>;
-  /** The local copy, or null for a path that is not one of these images. */
-  locate(path: string): Promise<string | null>;
+  /** Saved scenes may still render their local copies after an image is detached. */
+  locate(path: string, source?: 'attached' | 'saved'): Promise<string | null>;
 }
 
 export const isProductImagePath = (path: string): boolean => path.startsWith(FOLDER);
@@ -94,15 +94,17 @@ export function createProductImages(
       return { items: items.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name)), missing };
     },
 
-    async locate(path) {
+    async locate(path, source = 'attached') {
       const match = IMAGE_PATH.exec(path);
       if (!match) return null;
       const name = path.slice(FOLDER.length);
-      const dir = await directory();
-      // A saved scene keeps its picture after the image is taken off the production.
-      if ((await readdir(dir)).includes(name)) return join(dir, name);
       const ref = wanted.get(match[2]!);
-      return ref && stemOf(ref) === match[1] && (await local(ref)) === name ? join(dir, name) : null;
+      if (ref && stemOf(ref) === match[1]) {
+        return (await local(ref)) === name ? join(await directory(), name) : null;
+      }
+      if (source !== 'saved') return null;
+      const dir = await directory();
+      return (await readdir(dir)).includes(name) ? join(dir, name) : null;
     },
   };
 }

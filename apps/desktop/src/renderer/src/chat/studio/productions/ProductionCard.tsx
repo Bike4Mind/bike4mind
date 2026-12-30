@@ -34,6 +34,8 @@ function useNearViewport<T extends Element>() {
 function ProductionPoster({ api, id }: { api: Pick<ProductionsApi, 'poster'>; id: string }) {
   const { ref, near } = useNearViewport<HTMLDivElement>();
   const poster = useProductionPoster(api, id, near);
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const posterUrl = poster.status === 'ready' ? poster.media.url : undefined;
   return (
     <Box
       ref={ref}
@@ -52,16 +54,17 @@ function ProductionPoster({ api, id }: { api: Pick<ProductionsApi, 'poster'>; id
       }}
       data-testid={`studio-productions-poster-${id}`}
     >
-      {poster.status === 'ready' ? (
+      {posterUrl && posterUrl !== failedUrl ? (
         <Box
           component="img"
-          src={poster.media.url}
+          src={posterUrl}
           alt=""
+          onError={() => setFailedUrl(posterUrl)}
           // Out of flow, so the picture's own size can never stretch the 16:9 frame.
           sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           data-testid={`studio-productions-poster-img-${id}`}
         />
-      ) : poster.status === 'none' ? (
+      ) : poster.status !== 'loading' ? (
         <Box component="span" sx={{ display: 'flex' }} data-testid={`studio-productions-poster-placeholder-${id}`}>
           <VideoIcon />
         </Box>

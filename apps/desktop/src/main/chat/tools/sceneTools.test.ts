@@ -204,6 +204,19 @@ describe('scene tools', () => {
       expect(submit).toHaveBeenCalledTimes(1);
     });
 
+    it('reports a failed submission for its own shot and completes the others', async () => {
+      const { context, submit, overview } = fillSetup();
+      submit.mockRejectedValueOnce(new Error('Temporary render directory unavailable'));
+      const said = await fill([open, middle, close], context);
+      expect(said.shots).toMatchObject([
+        { shotId: 'shot-1', status: 'rejected', errors: ['Temporary render directory unavailable'] },
+        { shotId: 'shot-2', status: 'saved' },
+        { shotId: 'shot-3', status: 'saved' },
+      ]);
+      expect(said.next).toMatch(/Send only shot-1 again/);
+      expect(overview).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps the saved shots when their frames cannot be drawn', async () => {
       const { context, overview } = fillSetup();
       overview.mockRejectedValue(new Error('no browser'));

@@ -167,7 +167,7 @@ export function createDirect(deps: DirectDeps) {
             deps.pricing(),
             deps.readModes?.(ref.id).catch(warned('read the saved step choices', {})),
             deps.readVoice?.(ref.id).catch(warned('read the saved voice', undefined)),
-            deps.readLook?.(ref.id).catch(warned('read the saved look', undefined)),
+            deps.readLook?.(ref.id),
             deps.probeLocal?.().catch(warned('check the local generators', undefined)),
             deps.localImageBackend?.().catch(() => null),
             deps.readFiles?.(ref.id).catch(warned('read the saved context files', [])),
@@ -239,7 +239,7 @@ export function createDirect(deps: DirectDeps) {
           deps.assertCurrent?.();
           if (modes) await deps.saveModes?.(composition.id, modes);
           if (request.voice && deps.saveVoice) await deps.saveVoice(composition.id, request.voice);
-          if (request.look) await deps.saveLook?.(composition.id, request.look);
+          if (request.look !== undefined) await deps.saveLook?.(composition.id, request.look);
         };
         await Promise.all([saveRemote(), saveLocal()]);
         deps.assertCurrent?.();

@@ -317,20 +317,18 @@ export function directEstimate(
   const unavailable = new Set<DirectorOptionalStep>();
   if (pricing.videoModelIds && !videoModel && !runsLocally(modes, 'clips')) unavailable.add('clips');
   if (pricing.musicModelIds && !musicModel && !runsLocally(modes, 'music')) unavailable.add('music');
-  return {
-    unavailable,
-    estimate: estimateDirectCredits({
-      plan,
-      steps,
-      imageCredits: pricing.imageCredits,
-      videoModel,
-      musicModel,
-      modes,
-      ...(pricing.director ? { director: pricing.director } : {}),
-      scenes,
-      ratios: pricing.ratios,
-    }),
-  };
+  const estimate = estimateDirectCredits({
+    plan,
+    steps,
+    imageCredits: pricing.imageCredits,
+    videoModel,
+    musicModel,
+    modes,
+    director: pricing.director,
+    scenes,
+    ratios: pricing.ratios,
+  });
+  return { unavailable, estimate: estimate && !pricing.director ? { ...estimate, partial: true } : estimate };
 }
 
 export type DirectBalanceWarning = {

@@ -73,7 +73,7 @@ function CostLines({
   return (
     <Stack spacing={0.75}>
       <Typography level="body-sm" data-testid="studio-production-direct-estimate">
-        {estimate === null
+        {estimate === null || (estimate.credits === 0 && estimate.partial)
           ? 'Cost estimate unavailable'
           : `Estimated cost: about ${formatDirectCredits(estimate.credits)} credits` +
             (estimate.partial ? ' (some steps could not be priced)' : '')}
@@ -244,8 +244,6 @@ export function useDirectLauncher({
     setStarting(true);
     setError(null);
     try {
-      // Start only ever sets a look, so clearing one is a save that has to land first.
-      if (!look && state.look) void saver.save({ look: null });
       const failure = await saver.settled();
       if (failure) {
         setError(failure);
@@ -259,7 +257,7 @@ export function useDirectLauncher({
         steps: run.runSteps,
         ...(state.local || state.modes ? { modes: source === 'local' ? LOCAL_TOOLS_MODES : {} } : {}),
         ...(source === 'local' ? { voice } : {}),
-        ...(look ? { look } : {}),
+        ...(look !== null || state.look ? { look } : {}),
         ...(state.template !== 'short_film' && images.length > 0 ? { productFileIds: images } : {}),
         ...(others.length > 0 ? { contextFileIds: others } : {}),
       });

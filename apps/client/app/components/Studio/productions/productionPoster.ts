@@ -24,7 +24,7 @@ export function posterFileId(composition: StudioCompositionResponse): string | n
     ...clipTakes,
     ...composition.shots.map(shot => shot.chosenFileId),
     composition.brief.productFileId,
-    composition.brandKit.productFileIds[0],
+    ...composition.brandKit.productFileIds,
   ];
-  return candidates.find((id): id is string => Boolean(id) && !isStudioLocalFileId(id as string)) ?? null;
+  return candidates.find((id): id is string => typeof id === 'string' && !isStudioLocalFileId(id)) ?? null;
 }
