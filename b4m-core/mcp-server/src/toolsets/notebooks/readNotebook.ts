@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { objectIdSchema } from '../../ids';
+import { unexpectedStatus } from '../../rateLimit';
 import { CURSOR_HINT, envelope, fail, ok, paginationInput, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
 import {
@@ -41,7 +42,7 @@ export const readNotebook = defineTool({
     if (res.status === 404) return fail(NOTEBOOK_NOT_FOUND);
     if (res.status === 422) return fail(CURSOR_HINT);
     if (res.status === 403) return fail(NOTEBOOKS_FORBIDDEN);
-    if (res.status !== 200) return fail(`Reading the notebook failed with HTTP ${res.status}. Try again shortly.`);
+    if (res.status !== 200) return fail(unexpectedStatus(res, 'Reading the notebook'));
     const body = (res.json ?? {}) as { data?: UpstreamQuest[]; next_cursor?: unknown };
     return ok({
       turns: (body.data ?? []).map(q => toTurn(q, max_reply_chars)),

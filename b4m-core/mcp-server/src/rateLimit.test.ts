@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { startRefusal } from './refusal';
-import { parseRetryAfter, rateLimitMessage } from './rateLimit';
+import { parseRetryAfter, rateLimitMessage, unexpectedStatus } from './rateLimit';
 import { connectClient, makeCtx, mockTransport, resultText } from './testUtils';
 import { httpFailure } from './toolsets/http';
 import { searchFailure } from './toolsets/notebooks/searchNotebooks';
@@ -21,6 +21,16 @@ describe('rateLimitMessage', () => {
     ['an empty body', undefined],
   ])('says to wait a minute for %s', (_name, body) => {
     expect(rateLimitMessage(refused(body, '30'))).toBe(PER_MINUTE);
+  });
+
+  it.each([
+    ['60', 'a minute'],
+    ['61', 'about 2 minutes'],
+    ['7200', 'about 2 hours'],
+  ])('names the wait of any other limit for Retry-After %s', (retryAfter, wait) => {
+    expect(rateLimitMessage(refused({ error: 'Too many requests' }, retryAfter))).toBe(
+      `Rate limited. Wait ${wait}, then try again.`
+    );
   });
 
   it.each([
@@ -94,5 +104,34 @@ describe('callers of rateLimitMessage', () => {
     const result = await client.callTool({ name, arguments: args });
     expect(result.isError).toBe(true);
     expect(resultText(result)).toBe(expected);
+  });
+
+  const id = '0123456789abcdef01234567';
+  it.each([
+    ['search_notebooks', {}],
+    ['read_notebook', { notebook_id: id }],
+    ['list_artifacts', {}],
+    ['get_artifact', { artifact_id: 'a1' }],
+    ['list_lakes', {}],
+    ['list_skills', {}],
+    ['get_skill', { skill_id: id }],
+    ['submit_skill_version', { skill_id: id }],
+    ['list_public_models', {}],
+    ['whats_new', {}],
+    ['fetch', { id: `notebook:${id}` }],
+    ['fetch', { id: 'artifact:a1' }],
+    ['list_live_artifacts', {}],
+    ['whoami', {}],
+  ])('%s %j says when the daily limit resets', async (name, args) => {
+    const client = await connectClient(makeCtx({ transport: mockTransport(async () => res) }));
+    const text = JSON.stringify(await client.callTool({ name, arguments: args }));
+    expect(text).toContain(expected);
+    expect(text).not.toMatch(/again shortly/);
+  });
+
+  it('leaves other statuses to a short retry', () => {
+    expect(unexpectedStatus({ ...res, status: 502 }, 'Listing lakes')).toBe(
+      'Listing lakes failed with HTTP 502. Try again shortly.'
+    );
   });
 });

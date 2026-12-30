@@ -4,6 +4,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ToolContext } from '../../context';
 import { liveArtifactRefSchema, parseLiveArtifactRef } from '../../ids';
+import { rateLimitMessage } from '../../rateLimit';
 import { fail, needsConfirmation } from '../../results';
 import type { TransportResponse } from '../../transport/types';
 
@@ -86,9 +87,7 @@ export function describeFailure(res: TransportResponse, action: string): string 
       lines.push(`${action} failed: ${reason ?? 'the request conflicts with the page as it is now.'}`);
       break;
     case 429:
-      lines.push(
-        `${action} was rate limited.${res.headers['retry-after'] ? ` Retry in ${res.headers['retry-after']} seconds.` : ' Retry shortly.'}`
-      );
+      lines.push(`${action} was refused. ${rateLimitMessage(res)}`);
       break;
     case 403:
       lines.push(`${action} was refused: ${reason ?? 'forbidden'}.`);

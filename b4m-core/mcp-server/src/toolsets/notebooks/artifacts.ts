@@ -1,5 +1,6 @@
 import { ArtifactTypeSchema } from '@bike4mind/common';
 import { z } from 'zod';
+import { unexpectedStatus } from '../../rateLimit';
 import { CURSOR_HINT, envelope, fail, ok, paginationInput, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
 
@@ -72,7 +73,7 @@ export const listArtifacts = defineTool({
       : await ctx.transport.call('listArtifacts', { query: { limit, cursor } });
     if (res.status === 422) return fail(CURSOR_HINT);
     if (res.status === 403) return fail(ARTIFACTS_FORBIDDEN);
-    if (res.status !== 200) return fail(`Listing artifacts failed with HTTP ${res.status}. Try again shortly.`);
+    if (res.status !== 200) return fail(unexpectedStatus(res, 'Listing artifacts'));
     const body = (res.json ?? {}) as { data?: UpstreamArtifact[]; next_cursor?: unknown };
     return ok({
       artifacts: (body.data ?? []).map(toArtifact),
@@ -119,7 +120,7 @@ export const getArtifact = defineTool({
         : await ctx.transport.call('getArtifactVersion', { params: { id: artifact_id, version: String(version) } });
     if (res.status === 404) return fail(ARTIFACT_NOT_FOUND);
     if (res.status === 403) return fail(ARTIFACTS_FORBIDDEN);
-    if (res.status !== 200) return fail(`Reading the artifact failed with HTTP ${res.status}. Try again shortly.`);
+    if (res.status !== 200) return fail(unexpectedStatus(res, 'Reading the artifact'));
     const a = (res.json ?? {}) as UpstreamArtifact;
     const content = strOrNull(a.content);
     return ok({

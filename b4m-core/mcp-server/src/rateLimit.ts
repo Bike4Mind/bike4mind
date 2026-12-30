@@ -34,5 +34,13 @@ export function rateLimitMessage(res: TransportResponse): string {
   // Which daily allowance ran out (free tier, or the low-cost models only) is known only from the server's message.
   if (body.errorCode === DAILY_FREE_LIMIT_REACHED_ERROR_CODE)
     return `${message.replace(/\.+$/, '') || 'The daily free allowance is used up'}. ${reset}`;
-  return 'Rate limited. Wait a minute, then try again.';
+  // An hourly limit names its wait too; up to a minute reads as the per-minute limit.
+  const wait = seconds !== null && seconds > 60 ? `about ${roughDuration(seconds)}` : 'a minute';
+  return `Rate limited. Wait ${wait}, then try again.`;
+}
+
+/** The text for a status a tool has no wording for. Every tool uses this, so a 429 always says when to retry. */
+export function unexpectedStatus(res: TransportResponse, action: string): string {
+  if (res.status === 429) return rateLimitMessage(res);
+  return `${action} failed with HTTP ${res.status}. Try again shortly.`;
 }

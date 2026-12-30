@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { objectIdSchema } from '../../ids';
+import { unexpectedStatus } from '../../rateLimit';
 import { envelope, fail, ok } from '../../results';
 import { defineTool } from '../../tool';
 import { apiError, forbidden, SKILLS_SCOPE, skillPageUrl, str, strOrNull } from './shared';
@@ -63,7 +64,7 @@ export const submitSkillVersion = defineTool({
   async handler({ skill_id, tags }, ctx) {
     const found = await ctx.transport.call('listMySkillMarketListings', { query: { source_skill_id: skill_id } });
     if (found.status === 403) return fail(forbidden(found, 'Finding the listing'));
-    if (found.status !== 200) return fail(`Finding the listing failed with HTTP ${found.status}. Try again shortly.`);
+    if (found.status !== 200) return fail(unexpectedStatus(found, 'Finding the listing'));
     const listings = ((found.json ?? {}) as { data?: UpstreamListing[] }).data ?? [];
     const live = listings.find(l => l.status !== 'withdrawn' && l.status !== 'delisted');
     if (!live) {

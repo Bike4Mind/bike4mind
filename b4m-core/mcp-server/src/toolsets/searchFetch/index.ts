@@ -9,6 +9,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { isObjectId } from '../../ids';
+import { rateLimitMessage, unexpectedStatus } from '../../rateLimit';
 import { fail } from '../../results';
 import { defineTool } from '../../tool';
 import { searchFailure } from '../notebooks/searchNotebooks';
@@ -61,7 +62,7 @@ export const searchTool = defineTool({
     const nbRefused = [422, 429].includes(notebooks.status);
     if (artifacts.status !== 200) {
       if (nbFailed) return fail(nbReason);
-      if (notebooks.status !== 200) return fail(`Search failed with HTTP ${artifacts.status}. Try again shortly.`);
+      if (notebooks.status !== 200) return fail(unexpectedStatus(artifacts, 'Search'));
     }
     const results: z.infer<typeof resultSchema>[] = [];
     if (notebooks.status === 200) {
@@ -106,7 +107,10 @@ export const searchTool = defineTool({
     if (artifacts.status !== 200) {
       answer.content.push({
         type: 'text',
-        text: `Artifacts are missing from these results: searching them failed with HTTP ${artifacts.status}.`,
+        text:
+          artifacts.status === 429
+            ? `Artifacts are missing from these results. ${rateLimitMessage(artifacts)}`
+            : `Artifacts are missing from these results: searching them failed with HTTP ${artifacts.status}.`,
       });
     }
     return answer;
@@ -124,7 +128,7 @@ async function fetchNotebook(id: string, ctx: ToolContext): Promise<CallToolResu
   // this id, so both answer not found.
   if ([403, 404].includes(session.status) || [403, 404].includes(quests.status)) return fail(NOT_FOUND);
   if (session.status !== 200 || quests.status !== 200) {
-    return fail(`Reading the notebook failed with HTTP ${session.status === 200 ? quests.status : session.status}.`);
+    return fail(unexpectedStatus(session.status === 200 ? quests : session, 'Reading the notebook'));
   }
   const turns = (((quests.json ?? {}) as { data?: { prompt?: unknown; reply?: unknown }[] }).data ?? []).reverse();
   const text = turns.map(q => `User: ${str(q.prompt)}\n\nAssistant: ${str(q.reply)}`).join('\n\n---\n\n');
@@ -141,7 +145,7 @@ async function fetchNotebook(id: string, ctx: ToolContext): Promise<CallToolResu
 async function fetchArtifact(id: string, ctx: ToolContext): Promise<CallToolResult> {
   const res = await ctx.transport.call('getArtifact', { params: { id } });
   if (res.status === 403 || res.status === 404) return fail(NOT_FOUND);
-  if (res.status !== 200) return fail(`Reading the artifact failed with HTTP ${res.status}.`);
+  if (res.status !== 200) return fail(unexpectedStatus(res, 'Reading the artifact'));
   const a = (res.json ?? {}) as { title?: unknown; content?: unknown; type?: unknown };
   const text = str(a.content);
   return bare({

@@ -1,6 +1,7 @@
 import { toSkillMd } from '@bike4mind/common/utils/skillMd';
 import { z } from 'zod';
 import { objectIdSchema } from '../../ids';
+import { unexpectedStatus } from '../../rateLimit';
 import { envelope, fail, ok, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
 import { forbidden, SKILL_NOT_FOUND, SKILLS_SCOPE, str, strOrNull } from './shared';
@@ -50,7 +51,7 @@ export const getSkill = defineTool({
     const res = await ctx.transport.call('getSkill', { params: { id: skill_id } });
     if (res.status === 404) return fail(SKILL_NOT_FOUND);
     if (res.status === 403) return fail(forbidden(res, 'Reading the skill'));
-    if (res.status !== 200) return fail(`Reading the skill failed with HTTP ${res.status}. Try again shortly.`);
+    if (res.status !== 200) return fail(unexpectedStatus(res, 'Reading the skill'));
     const s = (res.json ?? {}) as UpstreamSkill;
     const hint = strOrNull(s.argument_hint);
     const model = strOrNull(s.claude_code_model);
