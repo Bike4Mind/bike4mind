@@ -531,19 +531,24 @@ describe('PartnerRulesSection form for an identity:manage delegate', () => {
     expect(screen.getByTestId('partner-rule-subscription-select').closest('.Mui-disabled')).not.toBeNull();
     expect(screen.getByTestId('partner-rule-grant-package-select').closest('.Mui-disabled')).not.toBeNull();
     expect(screen.getByTestId('partner-rule-org-input').querySelector('input')).toBeDisabled();
+    expect(screen.getByTestId('partner-rule-entitlements-input').querySelector('input')).toBeDisabled();
+    expect(screen.getByTestId('partner-rule-tags-input').querySelector('input')).not.toBeDisabled();
     expect(screen.getByTestId('partner-rule-grant-fields-locked')).toBeInTheDocument();
     expect(screen.queryByTestId('partner-rule-save-blocked')).toBeNull();
     expect(screen.getByTestId('partner-rule-save-btn')).not.toBeDisabled();
   });
 
-  it('disables Save with the reason when editing a rule that already grants credits', async () => {
-    api.fetchPartnerSignupRules.mockResolvedValue(listOf([makeRule({ signupCredits: 50 })]));
+  it.each([
+    ['signup credits', { signupCredits: 50 }],
+    ['entitlements', { entitlements: ['meetings:pro'] }],
+  ])('disables Save with the reason when editing a rule that already grants %s', async (label, grant) => {
+    api.fetchPartnerSignupRules.mockResolvedValue(listOf([makeRule(grant)]));
     renderTab();
     await openRowMenu('partner.com');
     await userEvent.click(await screen.findByTestId('partner-rule-edit-partner.com'));
 
     expect(await screen.findByTestId('partner-rule-save-blocked')).toHaveTextContent(
-      'Only full administrators can save a partner signup rule that grants signup credits'
+      `Only full administrators can save a partner signup rule that grants ${label}`
     );
     expect(screen.getByTestId('partner-rule-save-btn')).toBeDisabled();
   });

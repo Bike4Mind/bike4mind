@@ -34,7 +34,7 @@ import {
 
 // Why a delegate cannot set the grant fields; the server checks the saved rule (assertPartnerRuleWritable).
 const GRANT_FIELDS_LOCKED_REASON =
-  'Only full administrators can set signup credits, a subscription, a grant package or an organization.';
+  'Only full administrators can set entitlements, signup credits, a subscription, a grant package or an organization, or add a tag that grants access.';
 
 // Options for the entitlements picker; spread to a mutable array for Joy Autocomplete.
 const ENTITLEMENT_OPTIONS = [...KNOWN_ENTITLEMENT_KEYS];
@@ -114,6 +114,7 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
   const grantFieldsLocked = useFullAdminOnlyReason() !== null;
   const saveBlockedReason = grantFieldsLocked
     ? partnerRuleFullAdminReason({
+        entitlements: form.entitlements,
         signupCredits: Number(form.signupCredits),
         subscription: form.subscriptionPriceId,
         grantPackageId: form.grantPackageId,
@@ -188,6 +189,7 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
           <Autocomplete
             multiple
             freeSolo
+            disabled={grantFieldsLocked}
             options={ENTITLEMENT_OPTIONS}
             value={form.entitlements}
             onChange={(_event, value) => setForm(f => ({ ...f, entitlements: value }))}

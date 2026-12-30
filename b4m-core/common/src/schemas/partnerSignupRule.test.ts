@@ -176,7 +176,7 @@ describe('updatePartnerSignupRuleSchema subscription', () => {
 
 describe('partnerRuleFullAdminFields', () => {
   it('reports nothing for a rule that grants nothing', () => {
-    expect(partnerRuleFullAdminFields({ signupCredits: 0 })).toEqual([]);
+    expect(partnerRuleFullAdminFields({ signupCredits: 0, entitlements: [] })).toEqual([]);
     expect(
       partnerRuleFullAdminFields({ signupCredits: 0, subscription: null, grantPackageId: null, organizationId: null })
     ).toEqual([]);
@@ -185,6 +185,7 @@ describe('partnerRuleFullAdminFields', () => {
 
   it('reports each granting field, in list order', () => {
     const rule = {
+      entitlements: ['meetings:pro'],
       signupCredits: 1,
       subscription: { priceId: 'price_x', durationMonths: 1 },
       grantPackageId: 'pkg-1',
@@ -192,7 +193,7 @@ describe('partnerRuleFullAdminFields', () => {
     };
     expect(partnerRuleFullAdminFields(rule)).toEqual([...PARTNER_RULE_FULL_ADMIN_FIELDS]);
     expect(partnerRuleFullAdminReason(rule)).toBe(
-      'Only full administrators can save a partner signup rule that grants signup credits, a subscription, a grant package, an organization'
+      'Only full administrators can save a partner signup rule that grants entitlements, signup credits, a subscription, a grant package, an organization'
     );
   });
 });
