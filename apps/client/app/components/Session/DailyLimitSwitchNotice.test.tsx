@@ -40,6 +40,7 @@ describe('DailyLimitSwitchNotice', () => {
 
     rerender(notice('cheap'));
     expect(screen.getByTestId('daily-limit-switch-notice')).toHaveTextContent('Switched to Cheap');
+    expect(screen.getByTestId('daily-limit-switch-notice')).toHaveTextContent('Pro removes the daily limit.');
     expect(screen.getByTestId('credit-offer-actions')).toHaveAttribute('data-trigger', 'limit_hit');
 
     // Going back to the first model is the user's choice; the notice must not undo it.
@@ -64,6 +65,7 @@ describe('DailyLimitSwitchNotice', () => {
     render(notice('cheap'));
     expect(screen.getByTestId('daily-limit-switch-notice')).toHaveTextContent('You are out of credits');
     expect(screen.getByTestId('daily-limit-switch-notice')).not.toHaveTextContent('midnight');
+    expect(screen.getByTestId('daily-limit-switch-notice')).not.toHaveTextContent('Pro removes');
     expect(screen.getByTestId('credit-offer-actions')).not.toHaveAttribute('data-trigger');
   });
 

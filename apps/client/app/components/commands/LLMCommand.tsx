@@ -28,6 +28,7 @@ import { SEND_REQUEST_TIMEOUT_MS } from '@client/app/utils/requestTimeouts';
 import { sendComposerTurn } from '@client/app/utils/composerTurns';
 import { blankRapidReplies, terminalQuests } from '@client/app/hooks/chatCompletionState';
 import { getSurfaceChatContext } from '@client/app/utils/surfaceChatContext';
+import { useDailyAllowance } from '@client/app/stores/useDailyAllowance';
 import { useDailyLimitSwitch } from '@client/app/stores/useDailyLimitSwitch';
 import { MODEL_CONFIGURATIONS_QUERY_KEY } from '@client/app/hooks/data/modelAccessRevision';
 
@@ -394,6 +395,15 @@ export async function handleLLMCommand(
 
       const data = await sendComposerTurn(requestPayload, currentSession, SEND_REQUEST_TIMEOUT_MS);
       if (data?.modelSwitch) useDailyLimitSwitch.getState().record(data.session.id, data.modelSwitch);
+      if (data?.dailyAllowance && args.userId) {
+        useDailyAllowance.getState().record({
+          ...data.dailyAllowance,
+          userId: args.userId,
+          modelId: data.modelSwitch?.to ?? requestPayload.params.model,
+        });
+      } else {
+        useDailyAllowance.getState().clear();
+      }
 
       // Store the sent time in the quest data for later calculation
       if (data && data.quest.id) {
@@ -426,6 +436,7 @@ export async function handleLLMCommand(
       } else if (status === 400) {
         toast.error(i18n.t('session.errors.invalidRequest'));
       } else if (status === 429 && error.response?.data?.errorCode === DAILY_FREE_LIMIT_REACHED_ERROR_CODE) {
+        useDailyAllowance.getState().clear();
         toast.error(i18n.t('session.errors.dailyFreeLimitReached'));
       } else if (status === 429) {
         toast.error(i18n.t('session.errors.tooManyRequests'));
