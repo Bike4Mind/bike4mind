@@ -8,11 +8,13 @@ import path from 'node:path';
  */
 
 /**
- * pdf.js data files (standard fonts, CJK character maps, ICC profiles, wasm decoders) are nearly
- * 200 entries only the PDF viewer needs. The viewer fetches them on demand. They are not kept for
- * offline use.
+ * Files fetched when a page needs them, not downloaded by every browser at install:
+ * - pdf.js data files (standard fonts, CJK character maps, ICC profiles, wasm decoders) are nearly
+ *   200 entries only the PDF viewer needs. They are not kept for offline use.
+ * - WebP images bundled with a component belong to the one screen that imports them. The runtime
+ *   image cache keeps them once shown.
  */
-export const precacheGlobIgnores = ['public/pdfjs-assets-*/**'];
+export const precacheGlobIgnores = ['public/pdfjs-assets-*/**', '.next/static/**/*.webp'];
 
 /**
  * Upper bound on precache entries taken from public/. The `.next/static` side is already limited
