@@ -56,7 +56,7 @@ import { CorrectionComposer } from './CorrectionComposer';
 import { useSessionExportActionsDisabled } from './SessionExportActionsContext';
 import { useSessionReadOnly } from './SessionReadOnlyContext';
 import { useSubscribeChatCompletion } from '@client/app/hooks/useSubscribeChatCompletion';
-import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
+import { useLockedModels, useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { useGetFabFilesByQuestId } from '@client/app/hooks/data/fabFiles';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { feedbackSessionQueryKey, useGetFeedbackBySessionId } from '@client/app/hooks/data/feedback';
@@ -209,6 +209,7 @@ const MessageContent: React.FC<ContentProps> = memo(
     const { currentUser } = useUser();
     const queryClient = useQueryClient();
     const { data: modelInfoRepo } = useModelInfo();
+    const { data: lockedModels } = useLockedModels();
     const forkSession = useForkSession();
     const { data: sourceSession } = useGetSession(sessionId);
     const ownsPrivateSession =
@@ -717,8 +718,8 @@ const MessageContent: React.FC<ContentProps> = memo(
 
     // Get friendly model name from modelInfo repository
     const getModelDisplayName = (modelName: string): string => {
-      if (!modelInfoRepo) return modelName;
-      const modelInfo = modelInfoRepo.find(m => m.id === modelName);
+      // A free try answers on a model the plan locks.
+      const modelInfo = [modelInfoRepo, lockedModels].flatMap(models => models ?? []).find(m => m.id === modelName);
       return modelInfo?.name || modelName;
     };
 
