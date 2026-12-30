@@ -213,6 +213,7 @@ const MODEL_VENDORS: Record<string, string> = {
   llama: 'Llama',
   mistral: 'Mistral',
   deepseek: 'DeepSeek',
+  subq: 'SubQ',
 };
 
 /**

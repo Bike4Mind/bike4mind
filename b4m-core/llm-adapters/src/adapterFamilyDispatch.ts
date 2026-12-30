@@ -18,6 +18,7 @@ import { KimiBackend } from './kimiBackend';
 import { LocalImageBackend } from './localImageBackend';
 import { OllamaBackend } from './ollamaBackend';
 import { OPENAI_FEDERATED_KEY, OpenAIBackend } from './openaiBackend';
+import { SubqBackend } from './subqBackend';
 import { XAIBackend } from './xaiBackend';
 import { providerCredentialSpec } from './providerAuth';
 
@@ -118,6 +119,10 @@ export function backendForAdapterFamily(
     case 'deepseek': {
       const key = keyOrThrow(apiKeyTable.deepseek, 'DeepSeek');
       return key ? new DeepSeekBackend(key, logger) : null;
+    }
+    case 'subq': {
+      const key = keyOrThrow(apiKeyTable.subq, 'SubQ');
+      return key ? new SubqBackend(key, logger) : null;
     }
     case 'bfl': {
       const key = keyOrThrow(apiKeyTable.bfl, 'BFL');

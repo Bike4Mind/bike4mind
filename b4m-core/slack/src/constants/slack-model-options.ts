@@ -30,6 +30,7 @@ export const BACKEND_DISPLAY_NAMES: Readonly<Record<ModelBackend, string>> = {
   [ModelBackend.XAI]: 'xAI',
   [ModelBackend.Kimi]: 'Moonshot (Kimi)',
   [ModelBackend.DeepSeek]: 'DeepSeek',
+  [ModelBackend.SubQ]: 'SubQ',
   [ModelBackend.Ollama]: 'Ollama',
   [ModelBackend.OpenAICompatible]: 'Local model server',
   [ModelBackend.AWS]: 'AWS',

@@ -22,6 +22,7 @@ const THIRD_PARTY: Array<[ModelBackend, string]> = [
   [ModelBackend.BFL, 'Black Forest Labs'],
   [ModelBackend.Kimi, 'Moonshot AI'],
   [ModelBackend.DeepSeek, 'DeepSeek'],
+  [ModelBackend.SubQ, 'SubQ'],
   [ModelBackend.VoyageAI, 'Voyage AI'],
 ];
 const SELF_HOSTED = [ModelBackend.Ollama, ModelBackend.OpenAICompatible, ModelBackend.LocalImage];
@@ -56,15 +57,19 @@ describe('getModelDataHandlingText', () => {
     );
   });
 
-  it.each([ModelBackend.XAI, ModelBackend.BFL, ModelBackend.Kimi, ModelBackend.DeepSeek, ModelBackend.VoyageAI])(
-    'makes no training claim for %s',
-    backend => {
-      const provider = THIRD_PARTY.find(([b]) => b === backend)?.[1];
-      expect(getModelDataHandlingText(route(backend))).toBe(
-        `This model is served by ${provider}. Your session content is processed by ${provider} under its API terms.`
-      );
-    }
-  );
+  it.each([
+    ModelBackend.XAI,
+    ModelBackend.BFL,
+    ModelBackend.Kimi,
+    ModelBackend.DeepSeek,
+    ModelBackend.SubQ,
+    ModelBackend.VoyageAI,
+  ])('makes no training claim for %s', backend => {
+    const provider = THIRD_PARTY.find(([b]) => b === backend)?.[1];
+    expect(getModelDataHandlingText(route(backend))).toBe(
+      `This model is served by ${provider}. Your session content is processed by ${provider} under its API terms.`
+    );
+  });
 
   it('names Bedrock, not the model maker, for a Bedrock-served model', () => {
     const text = getModelDataHandlingText({ id: 'global.anthropic.claude-haiku-5-5', backend: ModelBackend.Bedrock });

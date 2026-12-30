@@ -47,6 +47,7 @@ describe('every backend can be credentialed by discovery', () => {
       xai: null,
       kimi: null,
       deepseek: null,
+      subq: null,
       bfl: null,
       voyageai: null,
       ollama: null,
@@ -79,6 +80,14 @@ describe('every backend resolves an adapter family', () => {
         dispatchProfile: expect.objectContaining({ maxTokensParam: 'max_tokens' }),
       });
     }
+  });
+
+  it('gives SubQ the max_tokens profile its backend actually sends', () => {
+    // Reasoning and answer share SubQ's max_tokens; a max_completion_tokens row would contradict subqBackend.
+    expect(resolveDispatchForRecord({ id: 'subq-savant-1.5', backend: ModelBackend.SubQ })).toEqual({
+      adapterFamily: 'subq',
+      dispatchProfile: expect.objectContaining({ maxTokensParam: 'max_tokens', toolTransport: 'chat' }),
+    });
   });
 
   it('gives Moonshot direct the max_completion_tokens profile its backend actually sends', () => {

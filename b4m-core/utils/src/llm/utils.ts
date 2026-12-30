@@ -1889,7 +1889,10 @@ export async function processFabFilesServer(
           // Same OpenAI base64 block. Only deepseek-flash is multimodal; the
           // supportsVision gate above keeps deepseek-v4-pro from ever reaching
           // this switch, so grouping on the backend is safe.
-          case ModelBackend.DeepSeek: {
+          case ModelBackend.DeepSeek:
+          // SubQ takes the same base64 `image_url` block and rejects an http(s) URL with a 400, so the
+          // bytes are always inlined here.
+          case ModelBackend.SubQ: {
             // Download image from S3 and send as base64 data URL.
             // Presigned S3 URLs cause timeouts when OpenAI/XAI servers try to fetch them.
             const openaiImageBuffer = await storage.download(file.filePath!);

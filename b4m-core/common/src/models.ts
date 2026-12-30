@@ -28,6 +28,9 @@ export enum ModelBackend {
   // DeepSeek rows (deepseek.*), which route through ModelBackend.Bedrock, and
   // from the Ollama alias for a locally pulled deepseek-r1.
   DeepSeek = 'deepseek',
+  // SubQ's OpenAI-compatible endpoint (api.subq.ai), serving the SubQ Savant chat models. SubQ's
+  // decision models (Snap) live in the Decisions API catalog, not here.
+  SubQ = 'subq',
   VoyageAI = 'voyageai',
   AWS = 'aws',
   // Self-hosted Stable-Diffusion image backend (A1111-compatible REST API),
@@ -359,6 +362,11 @@ export enum ChatModels {
   // route to deepseek-flash and are deliberately not separate members.
   DEEPSEEK_FLASH = 'deepseek-flash',
   DEEPSEEK_V4_PRO = 'deepseek-v4-pro',
+
+  // SubQ Savant, direct from api.subq.ai. The floating subq-savant-latest alias is deliberately not
+  // a member: the picker shows pinned versions only, so a user's choice cannot move under them.
+  SUBQ_SAVANT_1_4 = 'subq-savant-1.4',
+  SUBQ_SAVANT_1_5 = 'subq-savant-1.5',
 }
 // Dated snapshots are excluded until they have a catalog row: the adapter tables hold no entry for
 // them, so getAvailableModels returns no ModelInfo (pricing, limits) for them unless a catalog row adds one.
@@ -626,6 +634,10 @@ export const NO_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
   // turn's resolved thinking state rather than on membership here.
   ChatModels.DEEPSEEK_FLASH,
   ChatModels.DEEPSEEK_V4_PRO,
+  // SubQ Savant samples at a fixed temperature of 1, and any other value is a 400
+  // (docs.subq.ai/endpoints/chat-completions-api#restricted-parameters), so it is never sent.
+  ChatModels.SUBQ_SAVANT_1_4,
+  ChatModels.SUBQ_SAVANT_1_5,
 ]);
 
 /**

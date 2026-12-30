@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-11-30T08:58:57.373Z",
-  "notice": "Fallback defaults last maintained on 2026-11-30. Models and pricing live-update at runtime; this seed only bootstraps empty databases and covers feed outages.",
+  "generatedAt": "2026-12-29T23:01:07.792Z",
+  "notice": "Fallback defaults last maintained on 2026-12-29. Models and pricing live-update at runtime; this seed only bootstraps empty databases and covers feed outages.",
   "entries": [
     {
       "modelId": "claude-fable-5",
@@ -3868,6 +3868,70 @@
         "rank": 10,
         "isSlowModel": true,
         "trainingCutoff": "2025-04-01"
+      }
+    },
+    {
+      "modelId": "subq-savant-1.4",
+      "ownedGroups": [
+        "identity",
+        "limits",
+        "modalities",
+        "reasoning",
+        "lifecycle",
+        "presentation"
+      ],
+      "patch": {
+        "id": "subq-savant-1.4",
+        "vendor": "subquadratic",
+        "backend": "subq",
+        "type": "text",
+        "name": "SubQ Savant 1.4",
+        "contextWindow": 4194304,
+        "maxOutputTokens": 131072,
+        "canStream": true,
+        "reasoning": {
+          "supported": true
+        },
+        "supportsVision": true,
+        "supportsTools": true,
+        "supportsImageVariation": false,
+        "lifecycle": {
+          "status": "active"
+        },
+        "description": "SubQ Savant 1.4 (preview), the long-context model: up to 4M tokens in one request, and it always reasons before it answers. Vision input, tools and structured outputs.",
+        "releaseDate": "2026-10-01"
+      }
+    },
+    {
+      "modelId": "subq-savant-1.5",
+      "ownedGroups": [
+        "identity",
+        "limits",
+        "modalities",
+        "reasoning",
+        "lifecycle",
+        "presentation"
+      ],
+      "patch": {
+        "id": "subq-savant-1.5",
+        "vendor": "subquadratic",
+        "backend": "subq",
+        "type": "text",
+        "name": "SubQ Savant 1.5",
+        "contextWindow": 4194304,
+        "maxOutputTokens": 131072,
+        "canStream": true,
+        "reasoning": {
+          "supported": true
+        },
+        "supportsVision": true,
+        "supportsTools": true,
+        "supportsImageVariation": false,
+        "lifecycle": {
+          "status": "active"
+        },
+        "description": "SubQ Savant 1.5 (early access). Reads up to 4M tokens in one request and always reasons before it answers, with low, high or max effort. Vision input, tools and structured outputs.",
+        "releaseDate": "2026-11-01"
       }
     },
     {

@@ -57,6 +57,7 @@ export const ModelTelemetrySchema = z.object({
     'openai-compatible',
     'moonshot',
     'deepseek',
+    'subq',
   ]),
   fallbackUsed: z.boolean(),
   fallbackReason: z.string().optional(),

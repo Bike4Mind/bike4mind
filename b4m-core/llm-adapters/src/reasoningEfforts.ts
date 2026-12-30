@@ -8,6 +8,7 @@ import {
 } from '@bike4mind/common';
 import { deepseekReasoningParams } from './deepseekParams';
 import { kimiReasoningParams } from './kimiParams';
+import { subqReasoningParams } from './subqParams';
 import { supportsOpenAIReasoningEffort } from './openaiReasoning';
 import { planReasoningEffort } from './thinkingParams';
 
@@ -28,7 +29,7 @@ const UNBOUNDED_MAX_TOKENS = Number.MAX_SAFE_INTEGER;
  * (planReasoningEffort, kimiReasoningParams, deepseekReasoningParams, supportsOpenAIReasoningEffort),
  * so a change there changes this answer too.
  *
- * `none` is listed only where it turns reasoning off. Kimi K3, DeepSeek and the adaptive Claude
+ * `none` is listed only where it turns reasoning off. Kimi K3, DeepSeek, SubQ Savant and the adaptive Claude
  * models with no off switch map it to their lowest effort instead, so advertising it would promise
  * a reasoning-free turn they cannot give.
  */
@@ -42,7 +43,8 @@ export function reasoningEffortsFor(modelInfo: ModelInfo): ReasoningEffort[] {
     effort =>
       effort !== 'none' &&
       ('reasoning_effort' in kimiReasoningParams(id, { reasoningEffort: effort }) ||
-        'reasoning_effort' in deepseekReasoningParams(id, { reasoningEffort: effort }))
+        'reasoning_effort' in deepseekReasoningParams(id, { reasoningEffort: effort }) ||
+        'reasoning_effort' in subqReasoningParams(id, { reasoningEffort: effort }))
   );
 }
 

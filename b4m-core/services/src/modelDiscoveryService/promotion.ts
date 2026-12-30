@@ -36,6 +36,7 @@ export const CREDENTIAL_OF_BACKEND: Readonly<Record<ModelBackend, (creds: Discov
   [ModelBackend.XAI]: creds => creds.xai !== null,
   [ModelBackend.Kimi]: creds => creds.kimi !== null,
   [ModelBackend.DeepSeek]: creds => creds.deepseek !== null,
+  [ModelBackend.SubQ]: creds => creds.subq !== null,
   [ModelBackend.BFL]: creds => creds.bfl !== null,
   [ModelBackend.VoyageAI]: creds => creds.voyageai !== null,
   [ModelBackend.Ollama]: creds => creds.ollama !== null,

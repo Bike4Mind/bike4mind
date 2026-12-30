@@ -6342,6 +6342,8 @@ export class ChatCompletionProcess {
               // must outlive the history it prefixes or a 1h history entry has nothing to extend.
               cacheTTL: roundCacheTtl,
               conversationId: quest.id, // Use quest ID for xAI cache affinity
+              // Session-scoped, so every turn of the session shares SubQ's prompt cache.
+              ...(quest.sessionId ? { promptCacheKey: String(quest.sessionId) } : {}),
             };
             quest.promptMeta!.tokenUsage = { ...quest.promptMeta!.tokenUsage, promptCacheTtl: roundCacheTtl };
             cacheTtlForSettlement = roundCacheTtl;

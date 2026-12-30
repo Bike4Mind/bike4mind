@@ -194,6 +194,7 @@ export const BACKEND_PRIORITY = [
   'xAI',
   'DeepSeek',
   'Moonshot',
+  'SubQ',
   'Mistral',
   'Black Forest Labs',
   'Cohere',

@@ -389,6 +389,7 @@ const AUTO_CACHING_BACKENDS: ReadonlySet<ModelBackend> = new Set([
   ModelBackend.OpenAI,
   ModelBackend.Kimi,
   ModelBackend.DeepSeek,
+  ModelBackend.SubQ,
   ModelBackend.Gemini,
   ModelBackend.XAI,
 ]);

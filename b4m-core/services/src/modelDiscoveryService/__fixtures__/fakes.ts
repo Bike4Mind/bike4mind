@@ -279,6 +279,7 @@ export const testCredentials = (overrides: Partial<DiscoveryCredentials> = {}): 
   xai: 'sk-test',
   kimi: 'sk-test',
   deepseek: 'sk-test',
+  subq: 'sk-test',
   voyageai: 'sk-test',
   ollama: 'http://localhost:11434',
   imageGen: null,

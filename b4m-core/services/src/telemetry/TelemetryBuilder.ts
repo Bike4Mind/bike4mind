@@ -115,6 +115,9 @@ export function mapBackendToProvider(backend: ModelBackend | string): ModelTelem
     case ModelBackend.DeepSeek:
     case 'deepseek':
       return 'deepseek';
+    case ModelBackend.SubQ:
+    case 'subq':
+      return 'subq';
     default:
       // Default to anthropic for unknown backends. This is a reporting hazard, not
       // a safe fallback: a backend missing a case above is silently counted as

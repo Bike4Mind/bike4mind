@@ -318,6 +318,7 @@ const CACHE_READ_SETTLING_BACKENDS: ReadonlySet<string> = new Set([
   ModelBackend.OpenAI,
   ModelBackend.Kimi,
   ModelBackend.DeepSeek,
+  ModelBackend.SubQ,
   ModelBackend.Gemini,
   ModelBackend.XAI,
 ]);

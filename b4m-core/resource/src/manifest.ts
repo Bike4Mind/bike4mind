@@ -84,6 +84,7 @@ export const DEFAULT_MANIFEST = {
   STRIPE_PUBLISHABLE_KEY: { kind: 'secret', optional: true },
   STRIPE_SECRET_KEY: { kind: 'secret', optional: true },
   STRIPE_WEBHOOK_SECRET: { kind: 'secret', optional: true },
+  SUBQ_API_KEY: { kind: 'secret', optional: true },
   SUPPORT_EMAIL: { kind: 'secret', optional: true },
   TURNSTILE_SECRET_KEY: { kind: 'secret', optional: true },
   XAI_API_KEY: { kind: 'secret', optional: true },

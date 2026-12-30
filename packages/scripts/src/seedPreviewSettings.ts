@@ -61,6 +61,7 @@ export const PREVIEW_SETTINGS: readonly PreviewSetting[] = [
   { kind: 'secret', settingKey: 'xaiApiKey', envVars: ['XAI_API_KEY'] },
   { kind: 'secret', settingKey: 'deepseekApiKey', envVars: ['DEEPSEEK_API_KEY'] },
   { kind: 'secret', settingKey: 'moonshotApiKey', envVars: ['MOONSHOT_API_KEY'] },
+  { kind: 'secret', settingKey: 'subqApiKey', envVars: ['SUBQ_API_KEY'] },
   { kind: 'secret', settingKey: 'voyageApiKey', envVars: ['VOYAGE_API_KEY'] },
   { kind: 'secret', settingKey: 'bflApiKey', envVars: ['BFL_API_KEY'] },
   { kind: 'secret', settingKey: 'elevenLabsServerApiKey', envVars: ['ELEVENLABS_API_KEY'] },

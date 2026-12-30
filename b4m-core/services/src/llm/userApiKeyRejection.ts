@@ -4,7 +4,7 @@ import { userKeyProviders, type UserKeyProvider } from '../apiKeyService';
 
 type ChatKeyProvider = Extract<
   UserKeyProvider,
-  'openai' | 'anthropic' | 'gemini' | 'xai' | 'kimi' | 'deepseek' | 'bfl'
+  'openai' | 'anthropic' | 'gemini' | 'xai' | 'kimi' | 'deepseek' | 'subq' | 'bfl'
 >;
 
 const PROVIDER_DISPLAY_NAME: Readonly<Record<ChatKeyProvider, string>> = {
@@ -14,6 +14,7 @@ const PROVIDER_DISPLAY_NAME: Readonly<Record<ChatKeyProvider, string>> = {
   xai: 'xAI',
   kimi: 'Moonshot',
   deepseek: 'DeepSeek',
+  subq: 'SubQ',
   bfl: 'BFL',
 };
 
@@ -25,6 +26,7 @@ const ADAPTER_FAMILY_KEY: Readonly<Partial<Record<AdapterFamily, ChatKeyProvider
   xai: 'xai',
   kimi: 'kimi',
   deepseek: 'deepseek',
+  subq: 'subq',
   bfl: 'bfl',
 };
 
@@ -35,6 +37,7 @@ const BACKEND_KEY: Readonly<Partial<Record<ModelBackend, ChatKeyProvider>>> = {
   [ModelBackend.XAI]: 'xai',
   [ModelBackend.Kimi]: 'kimi',
   [ModelBackend.DeepSeek]: 'deepseek',
+  [ModelBackend.SubQ]: 'subq',
   [ModelBackend.BFL]: 'bfl',
 };
 

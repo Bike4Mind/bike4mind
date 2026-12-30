@@ -17,6 +17,7 @@ const keys = (overrides: Partial<ResolvedKeys> = {}): ResolvedKeys => ({
   xai: 'sk-xai',
   kimi: 'sk-kimi',
   deepseek: 'sk-deepseek',
+  subq: 'sk-subq',
   voyageai: 'sk-voyage',
   ollama: null,
   imageGen: null,
@@ -172,6 +173,7 @@ describe('getDiscoveryCredentials', () => {
       xai: 'XAI_API_KEY',
       kimi: 'MOONSHOT_API_KEY',
       deepseek: 'DEEPSEEK_API_KEY',
+      subq: 'SUBQ_API_KEY',
     });
   });
 
@@ -192,6 +194,7 @@ describe('getDiscoveryCredentials', () => {
     ['xai', 'XAI_API_KEY'],
     ['kimi', 'MOONSHOT_API_KEY'],
     ['deepseek', 'DEEPSEEK_API_KEY'],
+    ['subq', 'SUBQ_API_KEY'],
   ] as const)('still prefers the %s linked secret on hosted', async (provider, envVar) => {
     const creds = await getDiscoveryCredentials(adapters(keys({ [provider]: `demo-${provider}` })), {
       [envVar]: `secret-${provider}`,

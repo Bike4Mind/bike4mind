@@ -39,6 +39,7 @@ import { KimiBackend } from './kimiBackend';
 import { LocalImageBackend } from './localImageBackend';
 import { OllamaBackend } from './ollamaBackend';
 import { OPENAI_FEDERATED_KEY, OpenAIBackend } from './openaiBackend';
+import { SubqBackend } from './subqBackend';
 import { XAIBackend } from './xaiBackend';
 
 export function getLlmByModel(
@@ -207,6 +208,10 @@ export function getLlmByModel(
     case 'deepseek':
       if (apiKeyTable.deepseek === 'expired') throw new Error('DeepSeek API key is expired');
       backend = apiKeyTable.deepseek ? new DeepSeekBackend(apiKeyTable.deepseek, logger) : null;
+      break;
+    case 'subq':
+      if (apiKeyTable.subq === 'expired') throw new Error('SubQ API key is expired');
+      backend = apiKeyTable.subq ? new SubqBackend(apiKeyTable.subq, logger) : null;
       break;
     case 'aws':
       backend = new AWSBackend();
@@ -563,6 +568,7 @@ async function buildModelList(
   const xaiKey = resolveListingKey(ModelBackend.XAI, gateCtx);
   const kimiKey = resolveListingKey(ModelBackend.Kimi, gateCtx);
   const deepseekKey = resolveListingKey(ModelBackend.DeepSeek, gateCtx);
+  const subqKey = resolveListingKey(ModelBackend.SubQ, gateCtx);
   const localImageBaseUrl = resolveListingKey(ModelBackend.LocalImage, gateCtx);
 
   const backends = {
@@ -584,6 +590,7 @@ async function buildModelList(
     [ModelBackend.XAI]: xaiKey ? new XAIBackend(xaiKey) : null,
     [ModelBackend.Kimi]: kimiKey ? new KimiBackend(kimiKey) : null,
     [ModelBackend.DeepSeek]: deepseekKey ? new DeepSeekBackend(deepseekKey) : null,
+    [ModelBackend.SubQ]: subqKey ? new SubqBackend(subqKey) : null,
     [ModelBackend.AWS]: isBackendUsable(ModelBackend.AWS, gateCtx) ? new AWSBackend() : null,
     [ModelBackend.LocalImage]: localImageBaseUrl ? new LocalImageBackend(localImageBaseUrl) : null,
   } as const;
@@ -693,6 +700,7 @@ export async function isModelProviderConfigured(modelId: string, apiKeys: ApiKey
     [ModelBackend.XAI, () => new XAIBackend(placeholder)],
     [ModelBackend.Kimi, () => new KimiBackend(placeholder)],
     [ModelBackend.DeepSeek, () => new DeepSeekBackend(placeholder)],
+    [ModelBackend.SubQ, () => new SubqBackend(placeholder)],
     [ModelBackend.Bedrock, () => new UndifferentiatedBedrockBackend()],
   ];
   for (const [backend, build] of statics) {
@@ -745,6 +753,8 @@ export * from './degenerateStreamGuard';
 export * from './dispatchModel';
 export * from './dispatchResolver';
 export * from './endUserId';
+export { SubqBackend, subqPromptCacheKey } from './subqBackend';
+export * from './subqParams';
 export * from './mergeCatalog';
 export * from './openaiReasoning';
 export { matchesOpenAIResponseModel } from './openaiModelIdentity';

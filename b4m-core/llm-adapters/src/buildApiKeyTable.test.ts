@@ -25,6 +25,7 @@ const ALL_KEYS = {
   xai: 'sk-xai',
   kimi: 'sk-moonshot',
   deepseek: 'sk-deepseek',
+  subq: 'sk-subq',
   voyageai: 'sk-voyage',
   imageGen: 'http://localhost:7860',
 };
@@ -51,6 +52,7 @@ describe('buildApiKeyTable', () => {
 
   it('routes the DeepSeek key to the DeepSeek backend', () => {
     expect(buildApiKeyTable(ALL_KEYS)[ModelBackend.DeepSeek]).toBe('sk-deepseek');
+    expect(buildApiKeyTable(ALL_KEYS)[ModelBackend.SubQ]).toBe('sk-subq');
   });
 
   it('normalizes imageGen onto local-image, which has no key of that name', () => {

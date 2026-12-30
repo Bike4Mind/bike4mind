@@ -88,6 +88,15 @@ export const VENDOR_CATALOG: readonly VendorCatalogEntry[] = [
     publicNaming: true,
   },
   {
+    key: 'subq',
+    kind: 'provider',
+    displayName: 'SubQ',
+    publicSlug: 'subq',
+    feedUrl: null,
+    parser: 'none',
+    publicNaming: true,
+  },
+  {
     key: 'bfl',
     kind: 'provider',
     displayName: 'Black Forest Labs',
