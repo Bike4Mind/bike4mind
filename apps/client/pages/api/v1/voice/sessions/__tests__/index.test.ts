@@ -93,6 +93,12 @@ vi.mock('@bike4mind/utils', () => ({
   ),
   getSettingsValue: (name: string, settings: Record<string, unknown>) => settings[name],
 }));
+vi.mock('@bike4mind/llm-adapters', () => ({
+  buildApiKeyTable: () => ({}),
+  getAvailableModels: async () => [{ id: 'claude-sonnet-4-6' }],
+}));
+vi.mock('@bike4mind/auth/apiKeyService', () => ({ getEffectiveLLMApiKeys: async () => ({}) }));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: {} }));
 vi.mock('@bike4mind/voice', () => ({
   createElevenLabsConversationalTransport: () => ({
     estimateCost: () => ({ creditsToReserve: 1 }),
@@ -149,6 +155,8 @@ const run = (apiKeyInfo?: {
   });
 };
 
+const CATALOG = [{ id: 'claude-sonnet-4-6' }];
+
 const mintedClaims = () => h.signToken.mock.calls[0][0] as { adminRoleWithheld?: boolean };
 
 describe('POST /api/v1/voice/sessions - admin role in the session token', () => {
@@ -170,7 +178,7 @@ describe('POST /api/v1/voice/sessions - admin role in the session token', () => 
     vi.mocked(createModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => true });
     await expect(run()).rejects.toBe(refusal);
     expect(assertAdmission).toHaveBeenCalledWith('elevenlabs');
-    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), undefined, false, {
+    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), CATALOG, false, {
       feature: 'voiceConversation',
       viaApiKey: false,
     });
@@ -179,14 +187,23 @@ describe('POST /api/v1/voice/sessions - admin role in the session token', () => 
   });
 
   it('judges the transport under the voice rule and the reasoning model under the chat rule, for a key too', async () => {
-    const assertAdmission = vi.fn(async () => {});
-    vi.mocked(createModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => true });
+    const assertTransport = vi.fn(async () => {});
+    const assertReasoning = vi.fn(async () => {});
+    vi.mocked(createModelAdmission)
+      .mockResolvedValueOnce({ assert: assertTransport, admits: async () => true })
+      .mockResolvedValueOnce({ assert: assertReasoning, admits: async () => true });
     await run({ keyId: 'key-1', scopes: [ApiKeyScope.AI_GENERATE] });
-    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), undefined, false, {
+    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), CATALOG, false, {
       feature: 'voiceConversation',
       viaApiKey: true,
     });
-    expect(assertAdmission.mock.calls).toEqual([['elevenlabs'], [expect.any(String), { feature: 'chat' }]]);
+    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), CATALOG, false, {
+      feature: 'chat',
+      viaApiKey: true,
+      organizationId: 'home-org',
+    });
+    expect(assertTransport.mock.calls).toEqual([['elevenlabs']]);
+    expect(assertReasoning.mock.calls).toEqual([['claude-sonnet-4-6']]);
   });
 
   it.each([false, true])('signs trusted file-input admission %s for a key', async allowed => {
