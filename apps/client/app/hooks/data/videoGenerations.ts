@@ -4,6 +4,7 @@ import type { CreateVideoGenerationBody, VideoGeneration, VideoModel } from '@bi
 import { api } from '@client/app/contexts/ApiContext';
 import { invalidateGenerationCreditBalances } from './generationCreditBalances';
 import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
+import { useBillingAccountKey } from '@client/app/components/Credits/billingAccountHeader';
 import { switcherBillingTarget } from './generationBillingTarget';
 import { prependVideoGeneration, upsertVideoGeneration } from './videoGenerationCache';
 import { isTerminalGenerationState } from './generationJobPolling';
@@ -11,8 +12,9 @@ import { describeVideoGenerationError } from './videoGenerationErrors';
 import { videoGenerationKeys } from './videoGenerationKeys';
 
 export function useVideoModels() {
+  const account = useBillingAccountKey();
   return useQuery({
-    queryKey: videoGenerationKeys.models,
+    queryKey: videoGenerationKeys.models(account),
     queryFn: async () => (await api.get<{ models: VideoModel[] }>('/api/v1/video-models')).data.models,
     staleTime: 5 * 60_000,
   });

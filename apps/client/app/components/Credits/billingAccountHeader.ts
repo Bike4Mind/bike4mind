@@ -7,12 +7,21 @@ export function accountBillingTarget(account: Account | null): string | null | u
   return account.personal ? null : account.id;
 }
 
+/** `null` when nothing is selected, which the server reads differently from Personal. */
+function headerValueOf(account: Account | null): string | null {
+  const target = accountBillingTarget(account);
+  return target === undefined ? null : (target ?? PERSONAL_BILLING_ACCOUNT);
+}
+
 /**
  * The header that tells the server which account pays, read at send time so a switch applies to the next
  * request. `api` attaches it to every call; a direct `fetch` to a paid route must spread it in.
  */
 export function billingAccountHeaders(): Record<string, string> {
-  const target = accountBillingTarget(useSelectedAccount.getState().selectedAccount);
-  if (target === undefined) return {};
-  return { [BILLING_ACCOUNT_HEADER]: target ?? PERSONAL_BILLING_ACCOUNT };
+  const value = headerValueOf(useSelectedAccount.getState().selectedAccount);
+  return value === null ? {} : { [BILLING_ACCOUNT_HEADER]: value };
 }
+
+/** The value billingAccountHeaders sends, for the query key of a list the server builds per account. */
+export const useBillingAccountKey = (): string | null =>
+  useSelectedAccount(state => headerValueOf(state.selectedAccount));
