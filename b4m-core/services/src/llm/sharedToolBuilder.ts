@@ -11,6 +11,7 @@ import {
   scanArtifactTags,
   resolveToolArtifactType,
   SLACK_ASSISTANT_READ_TOOL_NAMES,
+  ARTIFACT_READ_TOOL_NAMES,
   isSlackAssistantReadTool,
   type IChatHistoryItemDocument,
   type ModelInfo,
@@ -44,6 +45,7 @@ import { isToolOfferable, type ToolAvailability } from './toolAvailability';
 import { isVideoToolConfig } from './tools/implementation/videoGeneration';
 import { isMusicToolConfig } from './tools/implementation/musicGeneration';
 import { hasAudioToolJobs } from './tools/implementation/audioGeneration';
+import { hasArtifactToolDb } from './tools/implementation/artifacts/adapters';
 import { PRODUCTION_TOOL_NAMES, isProductionToolConfig } from './tools/implementation/production';
 import { extractAndSaveEntitiesFromToolResult, shouldExtractEntitiesFromTool } from '../conversationContextService';
 import type { MinimalSessionRepository } from '../conversationContextService/types';
@@ -532,6 +534,11 @@ export function buildSharedTools(
         name,
         deps.slackAssistant !== undefined && deps.authOrigin === 'session',
       ])
+    ),
+    // A signed-in user's own turn on a host that wired the artifact repositories. An API-key turn is
+    // left out: the artifact routes gate a key on notebooks:read, which this path does not see.
+    ...Object.fromEntries(
+      ARTIFACT_READ_TOOL_NAMES.map(name => [name, deps.authOrigin === 'session' && hasArtifactToolDb(db)])
     ),
   };
 

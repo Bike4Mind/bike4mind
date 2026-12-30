@@ -80,6 +80,9 @@ const ARGUMENT_PRIORITY: Record<string, readonly string[]> = {
   explore: ['question'],
   web_search: ['query'],
   search_messages: ['query'],
+  list_artifacts: ['q'],
+  search_lakes: ['query'],
+  list_files: ['search'],
   find_user: ['query'],
   screen_capture: ['target'],
   // The title if it was given one, never the seed prompt: that is a paragraph, and a row

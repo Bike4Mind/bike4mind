@@ -438,6 +438,7 @@ import { sceneNamesOf } from './agentNames';
 import { findTool, isOfferedEditTool, offeredMediaToolNames, toolsForRequest, usesApplyPatch } from './tools/registry';
 import { TurnSourceCounter, numberTurnSources } from '@shared/webSearch';
 import { slackContextFor } from './tools/slackTools';
+import { LibraryApiClient } from '../library/LibraryApiClient';
 import { webContextFor } from './tools/webTools';
 import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
 import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimits';
@@ -500,6 +501,7 @@ import {
   type ToolReporter,
   type ToolSchema,
   type SlackContext,
+  type LibraryContext,
   type WebContext,
   type BobContext,
 } from './tools/types';
@@ -4911,6 +4913,7 @@ export class ChatService {
         web: undefined,
         slack: undefined,
         bob: undefined,
+        library: undefined,
         patchEdits: false,
         ask: false,
         attended: true,
@@ -6285,6 +6288,8 @@ export class ChatService {
           })
         : undefined;
       const slack = api && this.deps.slackConnection?.connected() ? slackContextFor(api) : undefined;
+      // A wrapper over the signed-in client: the server authorizes each read as it does for the web app.
+      const library: LibraryContext | undefined = api ? { client: new LibraryApiClient(api) } : undefined;
       const bob = this.buildBobContext();
       // Started now and awaited where the tool list is built, so it overlaps the reads below.
       // Asked every turn that can generate, from a short cache: a server with no video model gets
@@ -6449,6 +6454,7 @@ export class ChatService {
               skills: !!skills,
               web: !!web,
               slack: !!slack,
+              library: !!library,
               bob: !!bob,
               // See ToolDefinition.interactive.
               ask,
@@ -7073,6 +7079,7 @@ export class ChatService {
                 web,
                 slack,
                 bob,
+                library,
                 patchEdits,
                 ask,
                 attended,
@@ -7878,6 +7885,7 @@ export class ChatService {
       web: WebContext | undefined;
       slack: SlackContext | undefined;
       bob: BobContext | undefined;
+      library: LibraryContext | undefined;
       /** Whether this turn's model edits with apply_patch rather than file_edit and file_write. */
       patchEdits: boolean;
       /** Whether a user is present to answer an ask_user card. */
@@ -7925,6 +7933,7 @@ export class ChatService {
       web,
       slack,
       bob,
+      library,
       patchEdits,
       ask,
       attended,
@@ -8117,6 +8126,7 @@ export class ChatService {
           ...(web ? { web } : {}),
           ...(slack ? { slack } : {}),
           ...(bob ? { bob } : {}),
+          ...(library ? { library } : {}),
           ...(this.deps.mcp ? { mcp: this.deps.mcp } : {}),
           // Not on the declaration alone: an undeclared tool still resolves by name, and in a turn
           // the user did not type nobody can have asked for the change.

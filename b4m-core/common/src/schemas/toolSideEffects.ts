@@ -68,6 +68,9 @@ const CORE_TOOL_SIDE_EFFECTS: Record<B4MLLMTools, ToolSideEffects> = {
   read_message: 'none',
   read_thread: 'none',
   find_user: 'none',
+  // Read artifacts the caller can already open in the artifact viewer; nothing is written.
+  list_artifacts: 'none',
+  get_artifact: 'none',
 
   // Emit an <artifact> block or a UI suggestion and nothing else.
   recharts: 'local',

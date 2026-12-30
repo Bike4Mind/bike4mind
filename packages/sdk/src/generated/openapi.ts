@@ -10497,6 +10497,8 @@ export interface components {
             | 'list_my_data_lakes'
             | 'create_data_lake'
             | 'save_content_to_data_lake'
+            | 'list_artifacts'
+            | 'get_artifact'
             | 'delegate_to_agent'
             | 'navigate_view'
             | 'generate_jupyter_notebook'
