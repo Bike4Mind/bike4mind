@@ -1062,6 +1062,7 @@ describe('ChatCompletionProcess', () => {
         ['session', 'session', undefined],
         ['API key', 'apiKey', 'key-1'],
         ['legacy API key', undefined, 'key-1'],
+        ['mislabeled key', 'internal', 'key-1'],
       ] as const)('applies the chat rule to a queued %s turn', async (_label, authOrigin, apiKeyId) => {
         const { body, complete } = turn();
         await gateOn({ chat: { models: [ChatModels.GPT4_1], allowApiKey: false } });

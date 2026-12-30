@@ -37,6 +37,7 @@ import {
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
 import { admitFreeVoiceCall } from '@bike4mind/server-utils/voice/voiceDailyLimit';
+import { VOICE_LIMIT_SETTINGS, resolveVoiceFreeLimits } from '@bike4mind/server-utils/voice/voiceFreeLimits';
 import { refuseFreeVoiceWhenPlanLow } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import {
   MAX_CONCURRENT_VOICE_CALLS_PER_USER,
@@ -96,9 +97,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
         'voiceRealtimeAgentId',
         'enforceCredits',
         'elevenLabsServerApiKey',
-        'voicePlatformMaxConcurrentCalls',
-        'voicePaidReservedCalls',
-        'freeTierDailyVoiceMinutes',
+        ...VOICE_LIMIT_SETTINGS,
       ],
       skipCache: true,
     }
@@ -108,6 +107,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   }
 
   const enforceCredits = getSettingsValue('enforceCredits', settings);
+  const freeLimits = resolveVoiceFreeLimits(settings);
   if (enforceCredits && (user.currentCredits ?? 0) <= 0) {
     await recordVoiceRefusal(user.id, 1, user.currentCredits ?? 0);
     throw insufficientCreditsError('Out of Credits!');
@@ -149,11 +149,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   // Before the provider: a refused call has made no provider call and holds no credits.
   const { slotId, release: releaseSlot } = await admitVoiceCall({
     user,
-    limits: {
-      // The schema prefaults both to their defaults; `?? 0` only narrows the type.
-      maxConcurrentCalls: getSettingsValue('voicePlatformMaxConcurrentCalls', settings) ?? 0,
-      paidReservedCalls: getSettingsValue('voicePaidReservedCalls', settings) ?? 0,
-    },
+    limits: freeLimits.calls,
     store: cacheRepository,
     logger: req.logger,
     route: 'realtime',
@@ -165,7 +161,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     ({ release: releaseStart } = await admitFreeVoiceCall({
       user,
       req,
-      limitMinutes: getSettingsValue('freeTierDailyVoiceMinutes', settings) ?? 0,
+      limitMinutes: freeLimits.dailyMinutes,
       enforceCredits: enforceCredits === true,
       store: cacheRepository,
       logger: req.logger,

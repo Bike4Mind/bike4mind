@@ -17,6 +17,7 @@ import {
   cheapLaneProcessOption,
   offerCheapLaneSwitch,
 } from '@bike4mind/server-utils/billing/cheapLane';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { actorScopeForKey } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import express, { type Request, type Response, type Express, type NextFunction } from 'express';
 import {
@@ -386,6 +387,14 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
       });
       // Headers are still unsent here; onReady flushes them with the stream.
       setFreeTierDailyCreditHeaders(res, dailyAllowance);
+      // A refusal here offers Desktop the same switch as the cap above.
+      await checkFreeTierFeatureDailyLimit({
+        user: userId,
+        feature: 'chat',
+        billingOrganizationId,
+        logger,
+        ...(cheapLane.turn ? { cheapLane: cheapLane.turn } : {}),
+      });
 
       // Tracked, not awaited: the drain waits for it, the stream does not.
       if (platformEndUser) track(recordPlatformEndUserSeen(platformEndUser, logger));
