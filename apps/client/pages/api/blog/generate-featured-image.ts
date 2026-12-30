@@ -198,6 +198,7 @@ const handler = baseApi({
       requiredCredits,
       enforceCredits,
       featureLabel: 'blog featured image generation',
+      freeTierFeature: 'image',
     });
 
     imageLogger.info(`[Blog Image] Generating with ${imageModelId}...`);

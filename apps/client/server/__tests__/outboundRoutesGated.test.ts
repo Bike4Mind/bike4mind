@@ -31,6 +31,7 @@ const MIDDLEWARE_GATED: Array<[route: string, method: 'post']> = [
   ['publish/[publicId]/share-token.ts', 'post'],
   ['publish/[publicId]/revise.ts', 'post'],
   ['publish/[publicId]/restore.ts', 'post'],
+  ['publish/[publicId]/make-official.ts', 'post'],
   ['publish/reply.ts', 'post'],
   ['publish/fabfile.ts', 'post'],
 ];

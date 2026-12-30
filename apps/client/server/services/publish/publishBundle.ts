@@ -10,6 +10,7 @@ import { teamListingAfterChange } from '@server/services/publish/teamListing';
 import { assertNotOwnerOnly } from '@server/services/publish/ownerOnlyPage';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { findConvertedPostOfArtifact, findPostByFormerAddress, resolveAddressUse } from './formerAddress';
 import {
   assertMayPublishAsOrganization,
   assertOfficialShape,
@@ -280,6 +281,44 @@ async function assertMayWriteAddress(
   assertSamePublisher(existing, target);
 }
 
+/**
+ * Where a publish must land. A page converted into an official post left its address behind: an update from the same
+ * source goes to the post, as the organization, and nothing else may take the address. The ordinary checks for an
+ * official post (its shape, and the right to publish it) then apply to the result.
+ *
+ * Publishing the source as the organization at an unused address also goes to its converted post, which need not be at
+ * the address the caller derived. Must match findOfficialPost.
+ */
+async function resolveBundleTarget<
+  T extends {
+    tier: PublishScopeTier;
+    scopeId: string;
+    slug: string;
+    publishedAs?: PublishedAs;
+    source?: { artifactId?: string };
+  },
+>(request: T, userId: string, createOnly: boolean | undefined): Promise<T> {
+  const use = await resolveAddressUse(
+    { tier: request.tier, scopeId: request.scopeId, slug: request.slug },
+    request.source
+  );
+  if (use.kind === 'ordinary') {
+    const artifactId = request.source?.artifactId;
+    if (createOnly || request.publishedAs !== 'organization' || !artifactId) return request;
+    const { tier, scopeId, slug } = request;
+    if (await PublishedArtifact.exists({ tier, scopeId, slug, deletedAt: null })) return request;
+    const post = await findConvertedPostOfArtifact({ organizationId: scopeId, ownerId: userId, artifactId });
+    return post ? { ...request, slug: post.slug } : request;
+  }
+  if (createOnly) throw slugTaken();
+  if (use.kind === 'reserved') throw addressReserved();
+  const { tier, scopeId, slug } = use.post;
+  return { ...request, tier, scopeId, slug, publishedAs: 'organization' };
+}
+
+const addressReserved = () =>
+  slugOwnedByOther('This address belongs to an official post. Choose a different address.', ConflictError);
+
 export interface CreateBundleUploadInput extends UploadUrlRequest {
   user: BundlePublisher;
   logger: PublishLogger;
@@ -300,9 +339,9 @@ export interface CreateBundleUploadInput extends UploadUrlRequest {
  */
 export async function createBundleUpload(input: CreateBundleUploadInput): Promise<UploadUrlResponse> {
   const { user, logger, credential, keep = [], baseSha256Index, createOnly, fileSources, ...request } = input;
-  const body = { ...request, scopeId: officialScopeId(request) };
+  const requested = { ...request, scopeId: officialScopeId(request) };
   const sources = fileSources?.entries ?? [];
-  const allPaths = [...body.files, ...sources, ...keep].map(f => f.path);
+  const allPaths = [...requested.files, ...sources, ...keep].map(f => f.path);
 
   if (allPaths.length > PUBLISH_LIMITS.maxFiles) {
     throw new BadRequestError(`Too many files (max ${PUBLISH_LIMITS.maxFiles})`, {
@@ -311,7 +350,7 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
   }
   allPaths.forEach(assertBundlePath);
   let totalBytes = 0;
-  for (const f of body.files) {
+  for (const f of requested.files) {
     assertFileFits(f.path, f.size, f.mimeType);
     totalBytes += f.size;
   }
@@ -321,10 +360,10 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     });
   }
 
-  const official = body.publishedAs === 'organization';
-  if (!official) await assertScope(user, body.tier, body.scopeId);
+  const official = requested.publishedAs === 'organization';
+  if (!official) await assertScope(user, requested.tier, requested.scopeId);
+  const body = await resolveBundleTarget(requested, user.id, createOnly);
   const viz = assertVisibility(body.tier, body.visibility);
-  assertOfficialShape({ ...body, visibility: viz.visibility });
 
   const existing = await PublishedArtifact.findOne({
     tier: body.tier,
@@ -342,8 +381,13 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
       manifest?: ArtifactFile[];
     } | null>();
   if (existing && createOnly) throw slugTaken();
+  // For an existing page the right to manage it is asked first, so an author who lost it is refused for that
+  // rather than for the shape of the request.
+  const assertShape = () => assertOfficialShape({ ...body, visibility: viz.visibility });
+  if (!existing) assertShape();
   await assertMayWriteAddress(existing, body, user);
   if (viz.visibility !== 'private' || body.gatedToGroupId) assertNotOwnerOnly(existing);
+  if (existing) assertShape();
   if (viz.visibility === 'public')
     await assertPublicationPublicLink({ ...body, ownerId: existing?.ownerId ?? user.id, credential });
 
@@ -505,6 +549,9 @@ const DraftManifestSchema = z.object({
 });
 type DraftManifest = z.infer<typeof DraftManifestSchema>;
 
+/** Must match the lock revise and restore share, see restorePublishedVersion.ts. */
+const LOCK_TTL_MS = 180_000;
+
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export interface FinalizeBundleInput {
@@ -555,6 +602,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
     });
   }
   if (manifest.publishedAs !== 'organization') await assertScope(user, manifest.tier, manifest.scopeId);
+  // Again here: the page may have been converted since the upload.
+  manifest = await resolveBundleTarget(manifest, user.id, manifest.createOnly);
   assertOfficialShape(manifest);
   const viz = resolveVisibility(manifest.tier, manifest.visibility);
   if (!viz.ok || viz.visibility !== manifest.visibility) {
@@ -598,6 +647,9 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
       listedInExplore?: boolean;
     } | null>();
 
+  // Asked after the lookup too, so a conversion that finished between the two cannot leave its old address looking
+  // free.
+  if (!previous && (await findPostByFormerAddress(manifest))) throw addressReserved();
   // Checked again here: another publish may have taken the address since the upload.
   if (previous && manifest.createOnly) throw slugTaken();
   await assertMayWriteAddress(previous, manifest, user);
@@ -878,6 +930,37 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
     throw new BadRequestError(embed.error, { errorCode: embed.code });
   }
 
+  // A based republish that loses the race lost to a newer version, not to another owner.
+  const lostRace = () =>
+    previous && (manifest.baseSha256Index !== undefined || manifest.keep?.length)
+      ? baseVersionMismatch()
+      : slugOwnedByOther('This slug was published by another request', ConflictError);
+
+  // The uploads below replace the served files, so hold the lock that conversion, revise and restore share.
+  const lockedAt = new Date();
+  if (previous) {
+    const locked = await PublishedArtifact.updateOne(
+      {
+        publicId: previous.publicId,
+        deletedAt: null,
+        publishedAs: previous.publishedAs ?? null,
+        ...publishedContentSnapshotFilter(previous),
+        $or: [{ revisingAt: null }, { revisingAt: { $lt: new Date(lockedAt.getTime() - LOCK_TTL_MS) } }],
+      },
+      { $set: { revisingAt: lockedAt } },
+      { runValidators: true }
+    );
+    if (locked.matchedCount === 0) throw lostRace();
+  }
+  const releaseLock = async () => {
+    if (!previous) return;
+    await PublishedArtifact.updateOne(
+      { publicId: previous.publicId, revisingAt: lockedAt },
+      { $set: { revisingAt: null } },
+      { runValidators: true }
+    ).catch(() => undefined);
+  };
+
   // 6. Promote draft -> canonical prefix, archiving the prior index.html read at 3a first. Best-effort.
   let archivedPrevious = false;
   if (previous?.sha256Index && priorIndex) {
@@ -890,10 +973,15 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
       logger.warn('[PUBLISH] Could not archive the prior page; retaining its payload', { error });
     }
   }
-  for (const file of filesWithMeta) {
-    await storage.upload(bufferCache.get(file.path)!, `${canonicalPrefix}${file.path}`, {
-      ContentType: file.mimeType,
-    });
+  try {
+    for (const file of filesWithMeta) {
+      await storage.upload(bufferCache.get(file.path)!, `${canonicalPrefix}${file.path}`, {
+        ContentType: file.mimeType,
+      });
+    }
+  } catch (error) {
+    await releaseLock();
+    throw error;
   }
   bufferCache.clear();
 
@@ -956,17 +1044,32 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Finali
   // match a competing publisher's row. The unique live-slug index rejects that insert instead.
   // update-validators-off: moved verbatim from the finalize handler; publish-time validation is done above
   const saved = await PublishedArtifact.findOneAndUpdate(
-    { ...scope, publicId, ...(previous ? { ...publishedContentSnapshotFilter(previous), revisingAt: null } : {}) },
-    { ...update, ...(previous ? { $unset: { indexObjectPath: 1, ...v1MarkerUnset } } : {}) },
+    {
+      ...scope,
+      publicId,
+      ...(previous
+        ? {
+            ...publishedContentSnapshotFilter(previous),
+            publishedAs: previous.publishedAs ?? null,
+            revisingAt: lockedAt,
+          }
+        : {}),
+    },
+    {
+      ...update,
+      ...(previous
+        ? { $set: { ...update.$set, revisingAt: null }, $unset: { indexObjectPath: 1, ...v1MarkerUnset } }
+        : {}),
+    },
     { upsert: !previous, returnDocument: 'after' }
-  ).catch((err: unknown) => {
+  ).catch(async (err: unknown) => {
     if (isDuplicateKeyError(err)) return null;
+    await releaseLock();
     throw err;
   });
   if (!saved) {
-    // A based republish that loses the snapshot race lost to a newer version, not to another owner.
-    if (previous && (manifest.baseSha256Index !== undefined || manifest.keep?.length)) throw baseVersionMismatch();
-    throw slugOwnedByOther('This slug was published by another request', ConflictError);
+    await releaseLock();
+    throw lostRace();
   }
 
   await recordOfficialPostChange(previous ? 'updated' : 'published', saved, user.id);

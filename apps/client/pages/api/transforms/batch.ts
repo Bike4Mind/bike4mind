@@ -17,6 +17,7 @@ import {
   reserveCompletionCredits,
   resolveShadowSubstitute,
 } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
+import { BATCH_TRANSFORMS_LABEL } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { ANTHROPIC_BATCH_RATE, batchHoldModel } from '@server/billing/anthropicBatchPricing';
 import { batchSubmitKey } from '@server/billing/batchAnthropicKeys';
 import { resolveRequestUsageSource } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
@@ -150,8 +151,9 @@ const handler = baseApi({
     };
   });
 
-  const reservation = await reserveCompletionCredits(req, ceilingUsd, 'batch transforms', {
+  const reservation = await reserveCompletionCredits(req, ceilingUsd, BATCH_TRANSFORMS_LABEL, {
     holdTtlMs: BATCH_CREDIT_HOLD_TTL_MS,
+    freeTierFeature: 'chat',
   });
 
   let submitted: Awaited<ReturnType<typeof service.submitBatch>>;

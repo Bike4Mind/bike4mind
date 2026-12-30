@@ -36,6 +36,7 @@ import { resolveRequestPayer } from './resolveRequestPayer';
 import { spendFreezeSubjectForRequest, type SpendFreezeApiKey } from './spendFreezeSubject';
 import { assertAiAccessAllowed } from '../auth/assertAiAccessAllowed';
 import { checkFreeTierDailySpendCap } from './freeTierDailyCapGate';
+import { checkFreeTierFeatureDailyLimit, type CreditLimitedFeature } from './freeTierFeatureDailyLimit';
 import { observeCreditHold, recordSettlementAfterSweep } from './creditHoldTelemetry';
 import { claimPaidCallRunBudget, releaseRunBudgetClaim } from './runBudgetClaim';
 import type { ApiKeyInfo } from '../cli/auth';
@@ -121,6 +122,8 @@ type ReserveRequestCreditsParams = {
    * with 422 `run_budget_exhausted`; the settled ledger row carries it as `metadata.run`.
    */
   run?: CompletionRunAttribution;
+  /** The feature whose free-tier daily limit applies; absent for work that counts toward none. */
+  freeTierFeature?: CreditLimitedFeature;
 };
 
 /**
@@ -150,6 +153,7 @@ export async function reserveRequestCredits({
   holdTtlMs = CREDIT_HOLD_TTL_MS,
   spendFreezeApiKey,
   run,
+  freeTierFeature,
 }: ReserveRequestCreditsParams): Promise<CreditReservation> {
   if (!req.user) throw new BadRequestError('User not found');
   // Before the enforceCredits short-circuit: a moderated user is refused with credits on or off.
@@ -178,6 +182,15 @@ export async function reserveRequestCredits({
     usageEventRepository,
     logger: req.logger,
   });
+  if (freeTierFeature) {
+    await checkFreeTierFeatureDailyLimit({
+      user: req.user,
+      feature: freeTierFeature,
+      billingOrganizationId,
+      req,
+      logger: req.logger,
+    });
+  }
 
   if (!enforceCredits || requiredCredits <= 0) {
     await admit?.();

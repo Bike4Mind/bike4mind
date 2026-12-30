@@ -49,6 +49,7 @@ import { usdToCredits, usdToCreditsStochastic } from '@bike4mind/utils';
 import { assertApiKeyOrgMembership } from './assertApiKeyOrgMembership';
 import { assertAiAccessAllowed } from '../auth/assertAiAccessAllowed';
 import { persistedIsAdmin } from '../auth/apiKeyAdminScope';
+import type { CreditLimitedFeature } from './freeTierFeatureDailyLimit';
 import { createModelAdmission, isCreditsEnforced } from './modelAdmission';
 import { resolveRequestUsageSource } from '../utils/resolveRequestUsageSource';
 import { reserveRequestCredits, type CreditReservation } from './reserveRequestCredits';
@@ -121,7 +122,13 @@ export async function reserveCompletionCredits(
     organizationId,
     holdTtlMs,
     spendFreezeApiKey,
-  }: { organizationId?: string | null; holdTtlMs?: number; spendFreezeApiKey?: SpendFreezeApiKey } = {}
+    freeTierFeature,
+  }: {
+    organizationId?: string | null;
+    holdTtlMs?: number;
+    spendFreezeApiKey?: SpendFreezeApiKey;
+    freeTierFeature?: CreditLimitedFeature;
+  } = {}
 ): Promise<CreditReservation> {
   const payerOrgId = (await resolveRequestPayer(req, organizationId)) ?? null;
   // Access gate and freeze run ahead of the restricted-tier cap so a moderated or paused caller is told so
@@ -156,6 +163,7 @@ export async function reserveCompletionCredits(
     billingOrganizationId: payerOrgId,
     holdTtlMs,
     spendFreezeApiKey,
+    freeTierFeature,
   });
 }
 
@@ -346,6 +354,7 @@ export function createRequestCompletionMeter(
     const reservation = await reserveCompletionCredits(req, ceilingUsd * turns, featureLabel, {
       organizationId: payerOrgId,
       spendFreezeApiKey: opts.apiKeyId ? { keyId: opts.apiKeyId } : undefined,
+      freeTierFeature: opts.systemModel ? undefined : 'chat',
     });
     return {
       refund: () => reservation.refund(),

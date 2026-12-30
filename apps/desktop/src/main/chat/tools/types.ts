@@ -975,6 +975,8 @@ export interface ApprovalPrompt {
   mcp?: { server: string; tool: string };
   /** What "always allow" in this conversation covers, for a `key` broader than this one call. */
   alwaysCovers?: string;
+  /** Ordinary app interaction covered by the launch of this chat's running app. */
+  appLaunchApproval?: true;
   /**
    * What "Allow in this chat" is filed under when it stands for more than this one call. A write
    * tool's `key` names the exact change, which the stale-file check needs; this names the file.

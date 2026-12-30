@@ -3,6 +3,11 @@ import { createMocks } from 'node-mocks-http';
 import { CreditHolderType, ForbiddenError } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({ policy: vi.fn(), upload: vi.fn(), download: vi.fn(), findOne: vi.fn() }));
+vi.mock('@server/services/publish/formerAddress', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/formerAddress')>()),
+  findPostByFormerAddress: async () => null,
+  resolveAddressUse: async () => ({ kind: 'ordinary' }),
+}));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ outboundActionGate: () => () => undefined }));
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => ({ post: (...handlers: unknown[]) => handlers.at(-1) }),

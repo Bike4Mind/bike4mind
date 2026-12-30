@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   assertSpendNotFrozen: vi.fn(),
   assertKeyMonthlySpendWithinCap: vi.fn(),
   checkFreeTierDailySpendCap: vi.fn(),
+  checkFreeTierFeatureDailyLimit: vi.fn(),
   admitCheapLaneTurn: vi.fn(),
   pickCheapLaneSwitchModel: vi.fn(),
   admitRequestCompletion: vi.fn(),
@@ -33,6 +34,9 @@ vi.mock('@bike4mind/server-utils/billing/cheapLane', () => ({
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
   checkFreeTierDailySpendCap: m.checkFreeTierDailySpendCap,
   isFreeTierDailyCapError: (error: unknown) => error instanceof TooManyRequestsError,
+}));
+vi.mock('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit', () => ({
+  checkFreeTierFeatureDailyLimit: m.checkFreeTierFeatureDailyLimit,
 }));
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({
   NO_COMPLETION_QUOTA: { release: () => Promise.resolve() },
@@ -95,6 +99,8 @@ beforeEach(() => {
     m.calls.push('dailyCap');
     return undefined;
   });
+  m.checkFreeTierFeatureDailyLimit.mockReset();
+  m.checkFreeTierFeatureDailyLimit.mockImplementation(async () => record('chatLimit')());
   m.admitRequestCompletion.mockImplementation(async () => {
     m.calls.push('admit');
     return { release: vi.fn() };
@@ -122,6 +128,7 @@ describe('runSessionTurnGates', () => {
     });
     expect(m.calls[0]).toBe('aiAccess');
     expect(m.calls.slice(1, 4)).toEqual(['spendFreeze', 'keyMonthlyCap', 'dailyCap']);
+    expect(m.calls.indexOf('chatLimit')).toBeGreaterThan(m.calls.indexOf('dailyCap'));
     expect(m.calls.at(-1)).toBe('admit');
     expect(m.assertKeyMonthlySpendWithinCap).toHaveBeenCalledWith('key-1', {});
   });
@@ -143,6 +150,7 @@ describe('runSessionTurnGates', () => {
     );
     expect(onCheapLane).toHaveBeenCalledExactlyOnceWith(admission);
     expect(m.checkFreeTierDailySpendCap.mock.lastCall?.[0].cheapLane).toBe(turn);
+    expect(m.checkFreeTierFeatureDailyLimit.mock.lastCall?.[0].cheapLane).toBe(turn);
   });
 
   describe('model switch at the daily cap', () => {
@@ -229,6 +237,45 @@ describe('runSessionTurnGates', () => {
       m.checkFreeTierDailySpendCap.mockRejectedValueOnce(capError).mockRejectedValueOnce(laneError);
       await expect(run()).rejects.toBe(laneError);
       expect(onModelSwitch).not.toHaveBeenCalled();
+    });
+
+    describe('when the chat limit refuses instead', () => {
+      const chatError = new TooManyRequestsError('chat limit');
+
+      beforeEach(() => {
+        m.checkFreeTierDailySpendCap.mockReset();
+        m.checkFreeTierDailySpendCap.mockResolvedValue(undefined);
+        m.checkFreeTierFeatureDailyLimit.mockReset();
+        m.checkFreeTierFeatureDailyLimit.mockRejectedValueOnce(chatError).mockResolvedValue(undefined);
+      });
+
+      it('moves a web turn to the lane model and checks both limits again for it', async () => {
+        await run();
+        expect(m.checkFreeTierDailySpendCap.mock.lastCall?.[0].cheapLane).toBe(switched.turn);
+        expect(m.checkFreeTierFeatureDailyLimit.mock.lastCall?.[0]).toMatchObject({
+          feature: 'chat',
+          cheapLane: switched.turn,
+        });
+        expect(onModelSwitch).toHaveBeenCalledExactlyOnceWith({ from: FRONTIER, to: CHEAP, reason: 'daily_limit' });
+      });
+
+      it('answers with the lane refusal once the lane ceiling is reached too', async () => {
+        const laneError = new TooManyRequestsError('lane cap');
+        m.checkFreeTierDailySpendCap.mockResolvedValueOnce(undefined).mockRejectedValueOnce(laneError);
+        await expect(run()).rejects.toBe(laneError);
+        expect(onModelSwitch).not.toHaveBeenCalled();
+      });
+
+      it('keeps the refusal while the lane is off', async () => {
+        m.pickCheapLaneSwitchModel.mockResolvedValue(undefined);
+        await expect(run()).rejects.toBe(chatError);
+        expect(onModelSwitch).not.toHaveBeenCalled();
+      });
+
+      it('never moves a request made with an API key', async () => {
+        await expect(run(keyCaller([]))).rejects.toBe(chatError);
+        expect(m.pickCheapLaneSwitchModel).not.toHaveBeenCalled();
+      });
     });
 
     it('does not switch on any other error', async () => {

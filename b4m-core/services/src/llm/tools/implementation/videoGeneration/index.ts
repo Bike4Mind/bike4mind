@@ -78,7 +78,12 @@ export const videoGenerationTool: ToolDefinition = {
         } catch (error) {
           return paidPlanRefusalOrRethrow(context, error, request.model, 'video_generation');
         }
-        if (!result.ok) return `Video generation failed (${result.code}): ${result.message}`;
+        if (!result.ok) {
+          if (result.code === 'daily_limit_reached') {
+            return `Error: ${result.message} Do not call video_generation again until the daily limit resets.`;
+          }
+          return `Video generation failed (${result.code}): ${result.message}`;
+        }
         if (isReplayOfDeadJob(result.created, result.job.state)) {
           const reason = result.job.error?.code ?? result.job.state;
           return `Video generation failed (${reason}): an identical request already ended without a video.`;

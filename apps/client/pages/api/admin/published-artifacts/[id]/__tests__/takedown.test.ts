@@ -2,16 +2,27 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import { ApiKeyScope, missingAdminPermissionMessage } from '@bike4mind/common';
 
-const { mockFindOneAndUpdate, mockReportUpdateMany, mockUserFindById, mockFindArtifact, mockFindOwner } = vi.hoisted(
-  () => ({
-    mockUserFindById: vi.fn(),
-    mockFindArtifact: vi.fn(),
-    mockFindOwner: vi.fn(),
-    mockFindOneAndUpdate: vi.fn(),
-    mockReportUpdateMany: vi.fn(),
-  })
-);
+const {
+  mockFindOneAndUpdate,
+  mockReportUpdateMany,
+  mockUserFindById,
+  mockFindArtifact,
+  mockFindOwner,
+  mockFormerAddress,
+} = vi.hoisted(() => ({
+  mockUserFindById: vi.fn(),
+  mockFindArtifact: vi.fn(),
+  mockFindOwner: vi.fn(),
+  mockFormerAddress: vi.fn(),
+  mockFindOneAndUpdate: vi.fn(),
+  mockReportUpdateMany: vi.fn(),
+}));
 const audit = vi.hoisted(() => ({ record: vi.fn(), inTransaction: [] as boolean[], txActive: false }));
+vi.mock('@server/services/publish/formerAddress', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/formerAddress')>()),
+  findPostByFormerAddress: mockFormerAddress,
+  resolveAddressUse: async () => ({ kind: 'ordinary' }),
+}));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: audit.record,
   userAuditTarget: async (id: string) => {
@@ -28,6 +39,7 @@ vi.mock('@server/middlewares/adminApi', async () =>
 // baseApi error middleware maps it to 403, out of scope for a unit test).
 vi.mock('@bike4mind/server-utils/utils/errors', () => ({
   ForbiddenError: class ForbiddenError extends Error {},
+  ConflictError: class ConflictError extends Error {},
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -94,6 +106,7 @@ beforeEach(() => {
   mockFindArtifact.mockReset().mockResolvedValue({ ownerId: 'u1' });
   mockFindOwner.mockReset().mockResolvedValue({ isAdmin: false, adminPermissions: [] });
   mockFindOneAndUpdate.mockReset();
+  mockFormerAddress.mockReset().mockResolvedValue(null);
   mockReportUpdateMany.mockReset().mockResolvedValue({});
   mockUserFindById.mockReset().mockResolvedValue({ id: 'u1', email: 'owner@example.com', username: 'owner' });
   invalidateMock.mockReset();
@@ -177,6 +190,14 @@ describe('takedown and restore - owner-only thumbnails', () => {
     await promise;
     expect(thumbnails.deletePublishThumbnail).not.toHaveBeenCalled();
     expect(thumbnails.deletePublishThumbnails).not.toHaveBeenCalled();
+  });
+
+  it('does not restore a page onto an address an official post moved away from', async () => {
+    mockFindArtifact.mockResolvedValue({ ownerId: 'u1', tier: 'user', scopeId: 'u1', slug: 'hello' });
+    mockFormerAddress.mockResolvedValue({ publicId: 'post' });
+    await expect(run({ method: 'DELETE', user: ADMIN }).promise).rejects.toThrow('belongs to an official post');
+    expect(mockFormerAddress).toHaveBeenCalledWith({ tier: 'user', scopeId: 'u1', slug: 'hello' });
+    expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('queues a fresh render of the restored version for a bundle', async () => {
