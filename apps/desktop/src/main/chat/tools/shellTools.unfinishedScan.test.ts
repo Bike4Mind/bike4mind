@@ -11,6 +11,7 @@ import { permissionSubject } from '../permissions/subject';
 import { permissionProtectedLocations } from '../protectedLocations';
 import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import { scanShell } from './shellScan';
+import { ApprovalGate } from './ApprovalGate';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
@@ -87,7 +88,9 @@ const allowEverything = (): PermissionRuleSet => {
   return new PermissionRuleSet(rule ? [rule as CompiledRule] : [], () => []);
 };
 
-async function decided(command: string, profile: Profile, mode: ChatApprovalMode, saved = false) {
+type Held = { saved?: boolean; gate?: ApprovalGate; looping?: boolean };
+
+async function decided(command: string, profile: Profile, mode: ChatApprovalMode, held: Held = {}) {
   host.sandboxAvailable = profile !== 'none';
   const context: ToolContext = {
     roots: [project],
@@ -106,28 +109,72 @@ async function decided(command: string, profile: Profile, mode: ChatApprovalMode
     name: 'bash_execute',
     prompt,
     subject,
-    rules: saved ? allowEverything() : undefined,
+    rules: held.saved ? allowEverything() : undefined,
+    gate: held.gate,
     command,
     mode,
-    looping: false,
+    looping: held.looping ?? false,
     sessionId: 's1',
   });
-  return { verdict: decision.verdict, codes: prompt.reasonCodes ?? [] };
+  return { verdict: decision.verdict, codes: prompt.reasonCodes ?? [], prompt };
 }
 
+const CELLS = PROFILES.flatMap(profile => MODES.map(mode => ({ profile, mode })));
+
 describe.each(['times-out', 'throws'] as const)('a shell scan that %s', outcome => {
-  it.each(PROFILES)('asks in every mode under the %s profile', async profile => {
+  it.each(CELLS)('asks in $mode mode under the $profile profile', async ({ profile, mode }) => {
     for (const command of COMMANDS) {
-      for (const mode of MODES) {
-        for (const saved of [false, true]) {
-          host.scan = outcome;
-          const { verdict, codes } = await decided(command, profile, mode, saved);
-          expect({ command, mode, saved, verdict }).toEqual({ command, mode, saved, verdict: 'ask' });
-          expect(codes).toContain('scan-unfinished');
-        }
+      for (const saved of [false, true]) {
+        host.scan = outcome;
+        const { verdict, codes } = await decided(command, profile, mode, { saved });
+        expect({ command, saved, verdict }).toEqual({ command, saved, verdict: 'ask' });
+        expect(codes).toContain('scan-unfinished');
       }
     }
   });
+});
+
+/** Answers the card for `prompt` with "Allow in this chat", remembered on the terms ChatService sets. */
+async function allowInChat(gate: ApprovalGate, prompt: Awaited<ReturnType<typeof decided>>['prompt']) {
+  await gate.request(
+    's1',
+    prompt.key,
+    new AbortController().signal,
+    approvalId => queueMicrotask(() => gate.resolve(approvalId, { decision: 'always' })),
+    { tool: 'bash_execute', remember: () => !prompt.irreversible && !prompt.allowOnce }
+  );
+}
+
+describe.each(['times-out', 'throws'] as const)('an "Allow in this chat" and a scan that %s', outcome => {
+  it.each(PROFILES)('does not settle the ask under the %s profile', async profile => {
+    const gate = new ApprovalGate();
+    const earlier = await decided('echo hi', profile, 'ask', { gate });
+    await allowInChat(gate, earlier.prompt);
+    // The answer is standing: it settles the same command while the scan finishes.
+    expect((await decided('echo hi', profile, 'ask', { gate })).verdict).toBe('allow');
+
+    host.scan = outcome;
+    for (const mode of MODES) {
+      const first = await decided('echo hi', profile, mode, { gate });
+      expect(first.verdict).toBe('ask');
+      expect(first.prompt.allowOnce).toBe(true);
+      expect(first.prompt.key).toBe(earlier.prompt.key);
+      await allowInChat(gate, first.prompt);
+      for (const looping of [false, true]) {
+        expect((await decided('echo hi', profile, mode, { gate, looping })).verdict).toBe('ask');
+      }
+    }
+  });
+});
+
+it.each(PROFILES)('asks again after its own card was answered under the %s profile', async profile => {
+  host.scan = 'throws';
+  for (const mode of MODES) {
+    const gate = new ApprovalGate();
+    const first = await decided('echo hi', profile, mode, { gate });
+    await allowInChat(gate, first.prompt);
+    expect((await decided('echo hi', profile, mode, { gate })).verdict).toBe('ask');
+  }
 });
 
 it('rejects a scan past its deadline, apart from a script that does not parse', async () => {

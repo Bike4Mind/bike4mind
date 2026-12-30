@@ -1054,7 +1054,8 @@ export async function shellApproval(
               ...(unreadSessionCode ? ['session-code-outside' as const] : []),
               ...(unread.effects ?? []),
             ],
-            ...(escapeSentence ? { allowOnce: true as const } : {}),
+            // Nothing was checked, and the same text may act differently next time, so no chat answer settles it.
+            ...(escapeSentence || unfinished ? { allowOnce: true as const } : {}),
           }
         : {}),
       ...(offered ? { sandboxed } : {}),
