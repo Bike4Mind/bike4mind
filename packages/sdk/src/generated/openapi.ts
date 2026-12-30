@@ -7321,6 +7321,7 @@ export interface components {
             | 'xai'
             | 'kimi'
             | 'deepseek'
+            | 'subq'
             | 'voyageai'
             | 'aws'
             | 'local-image';
@@ -7475,6 +7476,7 @@ export interface components {
             | 'xai'
             | 'kimi'
             | 'deepseek'
+            | 'subq'
             | 'voyageai'
             | 'aws'
             | 'local-image';
@@ -7635,6 +7637,7 @@ export interface components {
             | 'xai'
             | 'kimi'
             | 'deepseek'
+            | 'subq'
             | 'voyageai'
             | 'aws'
             | 'local-image';
@@ -10190,6 +10193,7 @@ export interface components {
           | 'xai'
           | 'kimi'
           | 'deepseek'
+          | 'subq'
           | 'voyageai'
           | 'aws'
           | 'local-image';

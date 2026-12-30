@@ -19,6 +19,7 @@ const { runModelDiscovery, lastSuccessfulRun, sourceFactories } = vi.hoisted(() 
       createXaiSource: stub('xai'),
       createKimiSource: stub('kimi'),
       createDeepSeekSource: stub('deepseek'),
+      createSubqSource: stub('subq'),
       createGeminiSource: stub('gemini'),
       createOllamaSource: stub('ollama'),
       createBflSource: stub('bfl'),
