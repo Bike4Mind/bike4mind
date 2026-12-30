@@ -390,6 +390,78 @@ describe('GET /api/publish/serve - owner-only pages', () => {
     expect(res.getHeader('Cache-Control')).toContain('no-store');
     expect(res.getHeader('X-Robots-Tag')).toBe('noindex, nofollow');
   });
+
+  it.each([
+    ['its page address', path],
+    ['a stored share link', ['a', 'tok123']],
+  ])('inlines the assets when the owner opens %s', async (_label, segments) => {
+    mockArtifactFindOne.mockReturnValue(
+      bundle({
+        ownerOnly: true,
+        manifest: [
+          { path: 'index.html', mimeType: 'text/html' },
+          { path: 'style.css', mimeType: 'text/css' },
+        ],
+      })
+    );
+    mockDownload.mockImplementation(async (key: string) =>
+      Buffer.from(
+        key.endsWith('.css')
+          ? 'h1 { color: teal }'
+          : '<html><head><link rel="stylesheet" href="style.css"></head><body><h1>Report</h1></body></html>'
+      )
+    );
+    const { res, promise } = run(segments, { raw: true, user: { id: 'owner1' } });
+    await promise;
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getData()).toContain('h1 { color: teal }');
+    expect(res._getData()).not.toContain('<base');
+  });
+
+  it.each([
+    ['the raw page', path, { raw: true }, 401],
+    ['an asset', [...path, 'style.css'], {}, 401],
+    ['an export', path, { exportAs: 'html' }, 401],
+    ['the isolated origin', path, { uc: 'pub1' }, 404],
+    ['the raw page of a stored share link', ['a', 'tok123'], { raw: true }, 401],
+  ])('answers an anonymous request for %s without content', async (_label, segments, opts, status) => {
+    mockArtifactFindOne.mockReturnValue(bundle({ ownerOnly: true }));
+    const { res, promise } = run(segments, opts);
+    await promise;
+
+    expect(res._getStatusCode()).toBe(status);
+    expect(res.getHeader('Cache-Control')).toBe('private, no-store, must-revalidate');
+    expect(mockDownload).not.toHaveBeenCalled();
+  });
+
+  it('requires the owner whatever gate the page stores', async () => {
+    const { signGateToken } = await import('@bike4mind/server-utils/services/publish/publishGateToken');
+    const cookie = `b4m_pg_pub1=${signGateToken({ publicId: 'pub1' })}`;
+    mockArtifactFindOne.mockReturnValue(bundle({ ownerOnly: true, accessGate: { kind: 'passphrase' } }));
+    const { res, promise } = run(path, { raw: true, cookie });
+    await promise;
+
+    expect(res._getStatusCode()).toBe(401);
+    expect(mockDownload).not.toHaveBeenCalled();
+  });
+
+  it('offers the owner no link or frame that a page navigation cannot authorize', async () => {
+    const renderedBody =
+      'Sample reply <artifact identifier="tip" type="text/html" title="Tip"><script>go()</script></artifact>';
+    const ownerOnlyReply = bundle({ ownerOnly: true, source: { kind: 'reply' }, renderedBody });
+    const owner = { id: 'owner1' };
+    mockArtifactFindOne.mockReturnValue(ownerOnlyReply);
+    const text = run(['r', 'pub1'], { format: 'raw', user: owner });
+    await text.promise;
+    expect(text.res._getStatusCode()).toBe(404);
+
+    const page = run(['a', 'tok123'], { user: owner });
+    await page.promise;
+    expect(page.res._getData()).toContain('Sample reply');
+    expect(page.res._getData()).not.toContain('export=');
+    expect(page.res._getData()).not.toContain('?a=');
+  });
 });
 
 describe('GET /api/publish/serve - sandboxed bundle', () => {

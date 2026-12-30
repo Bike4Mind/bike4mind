@@ -1119,7 +1119,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     origin: docOrigin,
     scriptOrigin: isIsolated && PUBLISH_HOST ? `https://${PUBLISH_HOST}` : undefined,
     visibility: effectiveVisibility,
-    assetMode: isShare ? (artifact.accessGate ? 'inline' : 'base') : undefined,
+    assetMode: isShare ? (ownerOnly || artifact.accessGate ? 'inline' : 'base') : undefined,
     assets: inlineAssets,
     signedAssets,
     pagePath,

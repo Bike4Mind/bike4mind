@@ -8,6 +8,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   artifactLean: vi.fn(),
+  select: vi.fn(),
+  checkVisibility: vi.fn(),
   loadLivePublisher: vi.fn(),
   annotationLean: vi.fn(),
   user: vi.fn(),
@@ -23,11 +25,13 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@server/middlewares/optionalAuth', () => ({ optionalAuth: () => {} }));
 vi.mock('@bike4mind/database', () => ({
-  PublishedArtifact: { findOne: () => ({ select: () => ({ lean: mocks.artifactLean }) }) },
+  PublishedArtifact: {
+    findOne: () => ({ select: (fields: string) => (mocks.select(fields), { lean: mocks.artifactLean }) }),
+  },
   Annotation: { find: mocks.find },
 }));
 vi.mock('@server/services/publish', () => ({
-  checkVisibility: vi.fn(async () => ({ ok: true })),
+  checkVisibility: mocks.checkVisibility,
   canAnnotate: () => false,
   toPublishUser: mocks.user,
   requestHasGateProof: () => false,
@@ -67,6 +71,7 @@ const run = (): Promise<Res> => {
 describe('GET can-comment - owner check', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.checkVisibility.mockResolvedValue({ ok: true });
     mocks.artifactLean.mockResolvedValue({
       publicId: 'pub1',
       visibility: 'public',
@@ -110,5 +115,22 @@ describe('GET can-comment - owner check', () => {
     expect(res.statusCode).toBe(404);
     expect(mocks.loadLivePublisher).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'o1' }));
     expect(res.body).toEqual({ error: 'Not found' });
+  });
+
+  it('checks the owner-only marker of the page and returns a refusal', async () => {
+    mocks.loadLivePublisher.mockResolvedValue({ name: 'Owner' });
+    mocks.artifactLean.mockResolvedValue({ publicId: 'pub1', ownerOnly: true, commentPolicy: 'open' });
+    mocks.checkVisibility.mockResolvedValue({ ok: false, status: 401, error: 'Authentication required' });
+
+    const res = await run();
+
+    expect(mocks.select.mock.calls[0][0].split(' ')).toContain('ownerOnly');
+    expect(mocks.checkVisibility).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerOnly: true }),
+      undefined,
+      expect.anything()
+    );
+    expect(res.statusCode).toBe(401);
+    expect(res.body).toEqual({ error: 'Authentication required' });
   });
 });
