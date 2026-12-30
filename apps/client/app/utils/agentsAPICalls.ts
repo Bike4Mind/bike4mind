@@ -1,6 +1,9 @@
 import { api } from '@client/app/contexts/ApiContext';
-import { IAgent } from '@bike4mind/common';
+import { IAgent, ISpaceShare } from '@bike4mind/common';
 import { prepareAgentDataForApi } from './agentUtils';
+
+/** `sharedViaSpace` is set only for an agent the caller reaches through one of their Spaces. */
+export type ListedAgent = IAgent & { sharedViaSpace?: { id: string; name: string } };
 
 export const getAgentsFromServer = async (
   search: string = '',
@@ -8,7 +11,7 @@ export const getAgentsFromServer = async (
     pagination: { page: 1, limit: 10 },
   }
 ) => {
-  const response = await api.get<{ data: IAgent[]; hasMore: boolean; total: number }>(`/api/agents`, {
+  const response = await api.get<{ data: ListedAgent[]; hasMore: boolean; total: number }>(`/api/agents`, {
     params: {
       query: search,
       pagination: options.pagination,
@@ -118,4 +121,22 @@ export interface AgentEmbedKey {
 export const getAgentEmbedKeys = async (agentId: string): Promise<AgentEmbedKey[]> => {
   const response = await api.get<AgentEmbedKey[]>(`/api/agents/${agentId}/embed-keys`);
   return response.data;
+};
+
+export const addAgentSpaceShare = async (agentId: string, spaceId: string): Promise<ISpaceShare[]> => {
+  const response = await api.post<{ spaces: ISpaceShare[] }>(
+    `/api/agents/${encodeURIComponent(agentId)}/space-shares`,
+    {
+      spaceId,
+    }
+  );
+  return response.data.spaces;
+};
+
+export const removeAgentSpaceShare = async (agentId: string, spaceId: string): Promise<ISpaceShare[]> => {
+  const response = await api.delete<{ spaces: ISpaceShare[] }>(
+    `/api/agents/${encodeURIComponent(agentId)}/space-shares`,
+    { params: { spaceId } }
+  );
+  return response.data.spaces;
 };

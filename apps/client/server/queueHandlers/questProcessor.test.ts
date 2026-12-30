@@ -30,6 +30,7 @@ const turnFeatures = vi.hoisted(() => {
   const reporter = { onFeatureUsed: vi.fn(), flush: vi.fn(async () => undefined) };
   return { ...reporter, create: vi.fn((_turn: unknown, _logger: unknown) => reporter) };
 });
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async <T>(user: T) => user }));
 vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
   settleFeatureOperationFromQuest: mockSettleFeatureOperation,
   createTurnFeatureReporter: turnFeatures.create,

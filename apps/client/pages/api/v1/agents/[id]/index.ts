@@ -12,6 +12,7 @@ import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { validateAgentUpdate } from '@server/utils/agentValidation';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { assertAgentAccess } from '@server/agents/assertAgentAccess';
 import { findOwnedAgent } from '@server/agents/v1AgentRoute';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
@@ -23,7 +24,7 @@ const getRoute = nextRouteForContract(getAgentContract, {
   rateLimit: perUserRateLimit('GET /api/v1/agents/[id]'),
 }).get(async (req, res) => {
   const agent = await agentRepository.findById(req.validatedParams.id);
-  assertAgentAccess(agent, req.user, 'view');
+  assertAgentAccess(agent, await withSpaceReach(req.user), 'view');
   return res.json(toPublicAgent(agent, req.user.id));
 });
 

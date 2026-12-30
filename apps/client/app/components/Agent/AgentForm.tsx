@@ -38,6 +38,7 @@ import EnhancedPersonalitySection from './EnhancedPersonalitySection';
 import ModelConfigSection from './ModelConfigSection';
 import OrchestrationSection from './OrchestrationSection';
 import EmbedSnippetSection from './EmbedSnippetSection';
+import AgentSpaceSharesSection from './AgentSpaceSharesSection';
 import ImportModal from './ImportModal';
 import ImageBrowserModal from './ImageBrowserModal';
 
@@ -697,6 +698,17 @@ const AgentForm: React.FC<AgentFormProps> = ({
               agentId={initialData.id}
               agentName={formState.name}
               preferredModel={formState.preferredModel}
+            />
+          </Grid>
+        )}
+
+        {mode === 'edit' && initialData?.id && (
+          <Grid xs={12}>
+            <AgentSpaceSharesSection
+              agentId={initialData.id}
+              isOwner={!!currentUser?.id && initialData.userId === currentUser.id}
+              initialSpaces={initialData.spaces}
+              organizationId={initialData.organizationId}
             />
           </Grid>
         )}

@@ -1312,6 +1312,7 @@ export class ChatCompletionProcess {
   private adminAssistantBudget: IChatCompletionServiceOptions['adminAssistantBudget'];
   private cheapLane: IChatCompletionServiceOptions['cheapLane'];
   private grantedModelId: string | undefined;
+  public spaceReach: IChatCompletionServiceOptions['spaceReach'];
   public recallLakeMemory: IChatCompletionServiceOptions['recallLakeMemory'];
   public loadSystemPromptById: IChatCompletionServiceOptions['loadSystemPromptById'];
   public logger: Logger;
@@ -1578,6 +1579,7 @@ export class ChatCompletionProcess {
     this.adminAssistantBudget = options.adminAssistantBudget;
     this.cheapLane = options.cheapLane;
     this.grantedModelId = options.grantedModelId;
+    this.spaceReach = options.spaceReach;
     this.recallLakeMemory = options.recallLakeMemory;
     this.loadSystemPromptById = options.loadSystemPromptById;
     this.storage = options.storage;

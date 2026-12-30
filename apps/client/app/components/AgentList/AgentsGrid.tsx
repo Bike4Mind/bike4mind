@@ -2,14 +2,14 @@ import { FC } from 'react';
 import { Grid, Card, CardContent, Chip, Typography, Box, Tooltip } from '@mui/joy';
 import GraphicEqIcon from '@mui/icons-material/GraphicEq';
 import { useNavigate } from '@tanstack/react-router';
-import { IAgent } from '@bike4mind/common';
 import CreditIcon from '@client/app/components/svgs/icons/CreditIcon';
 import AgentQuickActions from './AgentQuickActions';
 import { useLowCreditsThreshold } from '@client/app/hooks/data/teamPlanSettings';
 import { AgentAvatar } from '@client/app/components/Agent/AgentAvatar';
+import type { ListedAgent } from '@client/app/utils/agentsAPICalls';
 
 interface AgentsGridProps {
-  agents: IAgent[];
+  agents: ListedAgent[];
   currentUserCredits?: number;
   onAgentDelete: (deletedAgentId: string) => void;
 }
@@ -93,6 +93,12 @@ const AgentsGrid: FC<AgentsGridProps> = ({ agents, currentUserCredits, onAgentDe
                 >
                   {agent.name}
                 </Typography>
+
+                {agent.sharedViaSpace && (
+                  <Chip size="sm" variant="soft" color="primary" data-testid="agent-card-shared-via-space">
+                    Shared via {agent.sharedViaSpace.name}
+                  </Chip>
+                )}
 
                 <Typography
                   level="body-xs"

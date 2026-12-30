@@ -24,7 +24,7 @@ export interface IGroupShare {
   permissions: Permission[];
 }
 
-/** A Space reader share. Read only; written for notebooks (and later agents), never files or projects. */
+/** A Space reader share. Read only; written for notebooks and agents, never files or projects. */
 export interface ISpaceShare {
   spaceId: string;
   permissions: Permission[];

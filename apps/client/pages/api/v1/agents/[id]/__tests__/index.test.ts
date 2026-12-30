@@ -20,6 +20,8 @@ const { mockFindById, mockUpdate, mockDelete, mockClaimCredits, mockUpdateMany, 
   }));
 
 const { mockGetCallerModelList } = vi.hoisted(() => ({ mockGetCallerModelList: vi.fn() }));
+const withSpaceReachSpy = vi.hoisted(() => vi.fn(async (user: unknown) => user));
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: withSpaceReachSpy }));
 vi.mock('@server/utils/callerModelList', () => ({ getCallerModelList: mockGetCallerModelList }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -148,6 +150,11 @@ describe('GET /api/v1/agents/{id}', () => {
     expect(JSON.stringify(body)).not.toContain('sharee');
     expect(JSON.stringify(body)).not.toContain('777');
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('resolves the caller Space reach before reading', async () => {
+    await call('GET', STRANGERS).catch(() => undefined);
+    expect(withSpaceReachSpy).toHaveBeenCalledWith(USER);
   });
 
   it('returns a shared agent without its system prompt', async () => {

@@ -7,6 +7,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+const withSpaceReachSpy = vi.hoisted(() => vi.fn(async (user: unknown) => user));
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: withSpaceReachSpy }));
 vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
 import { createMocks } from 'node-mocks-http';
 import { AgentResourceSchema, ListAgentsResponseSchema, TRIGGER_WORD_ERROR_MESSAGE } from '@bike4mind/common';
@@ -184,6 +186,12 @@ describe('GET /api/v1/agents', () => {
       afterId: undefined,
       limit: 25,
     });
+  });
+
+  it('lists with the caller Space reach resolved', async () => {
+    mockListAccessibleAfterId.mockResolvedValue({ data: [], hasMore: false });
+    await call({ method: 'GET' });
+    expect(withSpaceReachSpy).toHaveBeenCalledWith(USER);
   });
 
   it('mints an opaque cursor from the last id served and resumes after it', async () => {

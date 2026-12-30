@@ -1,20 +1,25 @@
-import { readableGroupIds } from '@bike4mind/common';
+import { readableGroupIds, spaceShareGrantsRead } from '@bike4mind/common';
 import { ForbiddenError, NotFoundError } from '@bike4mind/utils';
 
-/** `view`: owner, or shared through a `users[]` or `groups[]` row with read. `own`: owner only. */
+/**
+ * `view`: owner, or shared through a `users[]` or `groups[]` row with read, or a `spaces[]` row the
+ * caller's attached Space reach matches. `own`: owner only.
+ */
 export type AgentAccess = 'view' | 'own';
 
 type ShareRow = { permissions?: readonly string[] | null };
 
 export type AgentAccessShape = {
   userId?: string | null;
+  organizationId?: string | null;
+  spaces?: { spaceId: string; permissions?: readonly string[] | null }[] | null;
   users?: (ShareRow & { userId: string })[] | null;
   groups?: (ShareRow & { groupId: string })[] | null;
 };
 
 /**
- * Pass `req.user` itself, not a copy: an org API key's granted groups ride on it as a
- * non-enumerable property that `readableGroupIds` reads.
+ * Pass `req.user` itself, not a copy: an org API key's granted groups and the Space reach from
+ * `withSpaceReach` ride on it as non-enumerable properties. Without reach the Space arm is absent.
  */
 export type AgentCaller = { id: string; groups?: readonly string[] | null };
 
@@ -48,7 +53,8 @@ export function assertAgentAccess<T extends AgentAccessShape>(
     const groupIds = new Set(readableGroupIds(caller));
     return agent.groups.some(share => groupIds.has(share.groupId) && grantsRead(share));
   };
-  if (!sharedWithUser && !sharedWithGroup()) throw new NotFoundError('Agent not found');
+  if (!sharedWithUser && !sharedWithGroup() && !spaceShareGrantsRead(agent, caller))
+    throw new NotFoundError('Agent not found');
 
   if (access === 'own') throw new ForbiddenError(forbiddenMessage);
 }

@@ -7,6 +7,8 @@ import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
 import { IAgent } from '@bike4mind/common';
 import { presentAgentsForViewer } from '@server/agents/presentAgentsForViewer';
 import { createAgent } from '@server/agents/createAgent';
+import { sharedViaSpaceByAgentId } from '@server/agents/sharedViaSpace';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 
 const ALLOWED_ORDER_BY = new Set(['createdAt', 'updatedAt', 'name']);
 
@@ -25,8 +27,9 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
     const safeOrderBy = (ALLOWED_ORDER_BY.has(orderBy) ? orderBy : 'updatedAt') as 'createdAt' | 'updatedAt' | 'name';
 
     // Search for agents
+    const viewer = await withSpaceReach(req.user!);
     const result = await agentRepository.searchAccessible(
-      req.user!,
+      viewer,
       query,
       {},
       { page: pageNum, limit: limitNum },
@@ -35,9 +38,16 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
 
     const data: IAgent[] = result.data;
 
+    const [presented, sharedVia] = await Promise.all([
+      presentAgentsForViewer(data, req.user!.id),
+      sharedViaSpaceByAgentId(data, viewer),
+    ]);
+
     res.json({
       ...result,
-      data: await presentAgentsForViewer(data, req.user!.id),
+      data: presented.map(agent =>
+        sharedVia.has(agent.id) ? { ...agent, sharedViaSpace: sharedVia.get(agent.id) } : agent
+      ),
     });
   })
   .post(async (req, res) => {
