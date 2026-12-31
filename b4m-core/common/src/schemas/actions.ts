@@ -694,6 +694,8 @@ export const KeepCommandResultAction = z.object({
   success: z.boolean(),
   result: z.unknown().optional(),
   error: z.string().optional(),
+  errorCode: z.string().optional(),
+  ...RateLimitRefusalShape,
 });
 export type IKeepCommandResultAction = z.infer<typeof KeepCommandResultAction>;
 
