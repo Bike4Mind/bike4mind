@@ -41,9 +41,10 @@ import {
  *
  * organizations: the subscription streams raw org documents, so it reuses the field lists
  * `toSafeOrganization` applies on the REST paths. A Mongo projection is per-query, not
- * per-document, so it can only be stricter: billingContact is kept only for a platform admin; the
- * administrator-only fields, member credit details and member emails are kept only for a platform admin, or an
- * owner/manager whose query is pinned to their verified org. Every other subscriber, including a
+ * per-document, so it can only be stricter: billingContact is kept only for a platform admin. The other
+ * groups are also kept for a subscriber whose query is pinned to a verified org where they hold the
+ * matching permission: administrator-only fields and member emails follow canAdministerOrganization,
+ * budgetAlerts and member credit details follow canViewOrgMemberCredits. Every other subscriber, including a
  * member who may edit the team profile, gets the member view. A custom role's description, permissions and
  * holders follow canViewOrgRoleDetails instead, so someone who only reads usage gets the names; a holder reads
  * their own role's permissions over REST.
@@ -95,8 +96,10 @@ export type FieldLimitOptions = {
   isQuestOwner?: boolean;
   /** Caller is a platform admin. */
   isPlatformAdmin?: boolean;
-  /** The query is pinned to a verified org owned or managed by the caller. */
-  isPrivilegedOrgSubscriber?: boolean;
+  /** The query is pinned to a verified org whose roster the caller administers (canAdministerOrganization). */
+  administersOrganization?: boolean;
+  /** The query is pinned to a verified org whose credits the caller may read (canViewOrgMemberCredits). */
+  canViewMemberCredits?: boolean;
   /** The query is pinned to a verified org whose members or roles the caller manages (canViewOrgRoleDetails). */
   canViewRoleDetails?: boolean;
   /** Caller holds the settings:manage admin permission. */
@@ -113,7 +116,8 @@ export function resolveFieldLimits(
     adminSettingsCollectionName,
     isQuestOwner = false,
     isPlatformAdmin = false,
-    isPrivilegedOrgSubscriber = false,
+    administersOrganization = false,
+    canViewMemberCredits = false,
     canViewRoleDetails = false,
     canManageSettings = false,
   }: FieldLimitOptions
@@ -141,15 +145,15 @@ export function resolveFieldLimits(
       ...ORGANIZATION_SECRET_FIELDS,
       ...(isPlatformAdmin ? [] : ORGANIZATION_OWNER_ONLY_FIELDS),
       // Mirrors toSafeOrganization's member view. A per-query projection cannot keep one row, so
-      // non-privileged subscribers lose the credit and contact fields on every row (the budget
-      // notice reads its own row over REST).
-      ...(isPlatformAdmin || isPrivilegedOrgSubscriber
+      // the credit and contact fields are withheld on every row (the budget notice reads its own
+      // row over REST).
+      ...(isPlatformAdmin || administersOrganization
         ? []
         : [
-            ...ORGANIZATION_ADMINISTRATOR_ONLY_FIELDS,
-            ...ORGANIZATION_MEMBER_CREDIT_FIELDS,
+            ...ORGANIZATION_ADMINISTRATOR_ONLY_FIELDS.filter(field => field !== 'budgetAlerts'),
             ...ORGANIZATION_MEMBER_CONTACT_FIELDS,
           ]),
+      ...(isPlatformAdmin || canViewMemberCredits ? [] : ['budgetAlerts', ...ORGANIZATION_MEMBER_CREDIT_FIELDS]),
       ...(isPlatformAdmin || canViewRoleDetails ? [] : ORGANIZATION_CUSTOM_ROLE_DETAIL_FIELDS),
     ];
     return Object.fromEntries(excluded.map(field => [field, false]));

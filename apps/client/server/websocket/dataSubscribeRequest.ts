@@ -3,6 +3,7 @@ import { GoneException } from '@aws-sdk/client-apigatewaymanagementapi';
 import {
   DataSubscribeRequestAction,
   Permission,
+  canAdministerOrganization,
   canViewOrgMemberCredits,
   canViewOrgRoleDetails,
   hasAdminPermission,
@@ -154,7 +155,8 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     typeof requestedOrgId === 'string' && mongoose.isValidObjectId(requestedOrgId)
       ? await Organization.findById(requestedOrgId)
       : null;
-  const isPrivilegedOrgSubscriber = !!subscribedOrg && canViewOrgMemberCredits(user, subscribedOrg);
+  const administersOrganization = !!subscribedOrg && canAdministerOrganization(user, subscribedOrg);
+  const canViewMemberCredits = !!subscribedOrg && canViewOrgMemberCredits(user, subscribedOrg);
   const canViewRoleDetails = !!subscribedOrg && canViewOrgRoleDetails(user, subscribedOrg);
 
   // 'scope' limits the scope of the query, to only things you're allowed to see.
@@ -238,7 +240,8 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     adminSettingsCollectionName: AdminSettings.collection.collectionName,
     isQuestOwner: isOwnQuestSession,
     isPlatformAdmin: !!user.isAdmin,
-    isPrivilegedOrgSubscriber,
+    administersOrganization,
+    canViewMemberCredits,
     canViewRoleDetails,
     canManageSettings: hasAdminPermission(user, 'settings:manage'),
   });

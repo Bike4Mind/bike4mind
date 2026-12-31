@@ -306,7 +306,7 @@ describe('resolveFieldLimits', () => {
   });
 
   it('keeps credit details for a verified owner or manager on a single-org subscription', () => {
-    const roleManager = opts({ isPrivilegedOrgSubscriber: true, canViewRoleDetails: true });
+    const roleManager = opts({ administersOrganization: true, canViewMemberCredits: true, canViewRoleDetails: true });
     expect(resolveFieldLimits('organizations', roleManager)).toEqual({
       stripeCustomerId: false,
       signupGrantUnlockCount: false,
@@ -315,9 +315,24 @@ describe('resolveFieldLimits', () => {
     });
   });
 
+  it('sends a subscriber who only reads usage the credits and budget alerts, not the administrator fields', () => {
+    const limits = resolveFieldLimits('organizations', opts({ canViewMemberCredits: true }));
+    expect(limits).toMatchObject({ systemPrompt: false, sharingPolicy: false, 'userDetails.email': false });
+    expect(limits).not.toHaveProperty('budgetAlerts');
+    expect(limits).not.toHaveProperty(['userDetails.usedCredits']);
+    expect(findWithheldFilterPaths({ systemPrompt: { $regex: 'a' } }, limits)).toEqual(['systemPrompt']);
+  });
+
+  it('sends a subscriber who only manages members the administrator fields, not the credits', () => {
+    const limits = resolveFieldLimits('organizations', opts({ administersOrganization: true }));
+    expect(limits).toMatchObject({ budgetAlerts: false, 'userDetails.usedCredits': false });
+    expect(limits).not.toHaveProperty('systemPrompt');
+    expect(limits).not.toHaveProperty(['userDetails.email']);
+  });
+
   it('sends custom role names only, unless the subscriber manages members or roles', () => {
     // A billing manager reads the credits but not the role details.
-    for (const options of [opts(), opts({ isPrivilegedOrgSubscriber: true })]) {
+    for (const options of [opts(), opts({ canViewMemberCredits: true })]) {
       const limits = resolveFieldLimits('organizations', options);
       expect(limits).toMatchObject({
         'customRoles.description': false,

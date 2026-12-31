@@ -5,6 +5,7 @@ import {
   OWNER_ONLY_PROMPT_META_PROJECTION_PATHS,
   SERVER_OWNED_SESSION_FIELDS,
   SERVER_OWNED_SESSION_ORIGIN_FIELDS,
+  toSafeOrganization,
 } from '@bike4mind/common';
 
 /**
@@ -733,6 +734,66 @@ describe('dataSubscribeRequest WS handler - organization field scoping', () => {
     for (const path of ['customRoles.description', 'customRoles.permissions', 'customRoles.memberUserIds']) {
       expect(fields[path]).toBe(withheld ? false : undefined);
     }
+  });
+
+  it.each([
+    ['plain member', 'caller-1', { administers: false, credits: false }],
+    ['billing manager', 'billing-1', { administers: false, credits: true }],
+    ['custom role with only viewUsage', 'usage-1', { administers: false, credits: true }],
+    ['custom role with only manageMembers', 'roster-1', { administers: true, credits: false }],
+    ['manager', 'manager-1', { administers: true, credits: true }],
+    ['co-owner', 'co-1', { administers: true, credits: true }],
+    ['owner', 'owner-1', { administers: true, credits: true }],
+  ])('sends a %s the same organization fields as REST', async (_role, id, { administers, credits }) => {
+    const organization = {
+      userId: 'owner-1',
+      coOwnerUserIds: ['co-1'],
+      adminUserIds: ['manager-1'],
+      billingManagerUserIds: ['billing-1'],
+      customRoles: [
+        { id: 'r1', name: 'Usage', permissions: ['viewUsage'], memberUserIds: ['usage-1'] },
+        { id: 'r2', name: 'Roster', permissions: ['manageMembers'], memberUserIds: ['roster-1'] },
+      ],
+      users: ['co-1', 'manager-1', 'billing-1', 'usage-1', 'roster-1', 'caller-1'].map(userId => ({ userId })),
+      systemPrompt: 'prompt',
+      sharingPolicy: 'policy',
+      budgetAlerts: { enabled: true },
+      userDetails: [{ id: 'colleague', email: 'colleague@example.test', usedCredits: 5 }],
+    };
+    connectionRow = { userId: id };
+    (User.findById as ReturnType<typeof vi.fn>).mockResolvedValue({ id, _id: id });
+    (Organization.findById as ReturnType<typeof vi.fn>).mockResolvedValue(organization);
+    await func(
+      organizationEvent({ _id: orgId }) as Parameters<typeof func>[0],
+      {} as Parameters<typeof func>[1],
+      noopLogger as Parameters<typeof func>[2]
+    );
+    const fields = find.mock.calls[0][1] as Record<string, boolean>;
+    const sent = (path: string) => fields[path] !== false;
+    const live = {
+      systemPrompt: sent('systemPrompt'),
+      sharingPolicy: sent('sharingPolicy'),
+      budgetAlerts: sent('budgetAlerts'),
+      email: sent('userDetails.email'),
+      usedCredits: sent('userDetails.usedCredits'),
+    };
+    expect(live).toEqual({
+      systemPrompt: administers,
+      sharingPolicy: administers,
+      budgetAlerts: credits,
+      email: administers,
+      usedCredits: credits,
+    });
+
+    const rest = toSafeOrganization(organization as never, { userId: id });
+    const [colleague] = rest?.userDetails as Record<string, unknown>[];
+    expect(live).toEqual({
+      systemPrompt: 'systemPrompt' in rest!,
+      sharingPolicy: 'sharingPolicy' in rest!,
+      budgetAlerts: 'budgetAlerts' in rest!,
+      email: 'email' in colleague,
+      usedCredits: 'usedCredits' in colleague,
+    });
   });
 
   it.each([

@@ -30,10 +30,10 @@ import { Permission } from '../types/entities/ShareableDocumentTypes';
  *   member sees colleagues' names, not their emails.
  *
  * The websocket data-subscribe projection (apps/client/server/websocket/dataSubscribeFieldLimits.ts)
- * applies ORGANIZATION_CUSTOM_ROLE_DETAIL_FIELDS by the same canViewOrgRoleDetails rule, and
- * excludes ORGANIZATION_ADMINISTRATOR_ONLY_FIELDS, ORGANIZATION_MEMBER_CREDIT_FIELDS and
- * ORGANIZATION_MEMBER_CONTACT_FIELDS for every subscriber who is not the owner, a manager or a site
- * admin; keep the lists and that projection in sync.
+ * applies the same rules per group: canAdministerOrganization for ORGANIZATION_ADMINISTRATOR_ONLY_FIELDS
+ * and ORGANIZATION_MEMBER_CONTACT_FIELDS, canViewOrgMemberCredits for `budgetAlerts` and
+ * ORGANIZATION_MEMBER_CREDIT_FIELDS, canViewOrgRoleDetails for ORGANIZATION_CUSTOM_ROLE_DETAIL_FIELDS;
+ * keep the lists and that projection in sync.
  *
  * Callers pass a hydrated Mongoose doc (normalized via toJSON here) or a plain object.
  */
