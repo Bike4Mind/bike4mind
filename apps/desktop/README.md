@@ -224,7 +224,8 @@ The three platform jobs run in parallel; Turbo also builds independent shared pa
 in parallel while respecting dependency order. Intel macOS release builds are temporarily
 paused; local x64 packaging remains available. Publication waits for all build jobs and
 validates the arm64 DMG, arm64 ZIP, Linux AppImage, and Windows installer.
-Failed uploads leave a draft release, not a partially published download page.
+Failed uploads leave a draft release, not a partially published download page. A version counts as
+unpublished only when looking up its own tag returns 404, never because the release list lacks it.
 
 macOS jobs read the repository or organization Actions variable `OSX_RUNNER_LABEL`,
 defaulting to `macos-26-runner` when unset or empty. The selected runner must be

@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from desktop_release_version import (bump_level, current_history, desktop_change, note_relevant,
-                                     release_notes, select_version, shared_note_inputs, with_reservations)
+from desktop_release_version import (add_unlisted_published, bump_level, current_history, desktop_change, note_relevant,
+                                     published_release, release_notes, select_version, shared_note_inputs, with_reservations)
 
 
 class DesktopVersionTest(unittest.TestCase):
@@ -95,6 +95,45 @@ class DesktopVersionTest(unittest.TestCase):
         notes = release_notes(version, previous, 'example/repo', 'example/dist')
         self.assertIn('feat(desktop): reserved build', notes)
         self.assertIn('fix(desktop): next commit', notes)
+
+    def test_published_release_missing_from_the_list_is_never_reclaimed(self):
+        self.commit('feat(desktop): published build')
+        published = self.git('rev-parse', 'HEAD')
+        self.git('tag', 'desktop-v0.2.0')
+        self.commit('fix(desktop): next commit')
+        tags = ['desktop-v0.1.0', 'desktop-v0.2.0']
+        draft = {'tag_name': 'desktop-v0.2.0', 'prerelease': False, 'draft': True, 'target_commitish': published}
+        for listed in ([], [draft]):
+            with self.subTest(listed=listed):
+                looked_up = []
+
+                def lookup(tag):
+                    looked_up.append(tag)
+                    return {'tag_name': tag, 'prerelease': False, 'draft': False, 'target_commitish': 'main'}
+
+                releases = add_unlisted_published([*self.releases, *listed], tags, lookup)
+                self.assertEqual(looked_up, ['desktop-v0.2.0'])
+                self.assertEqual(releases[-1]['target_commitish'], published)
+                self.assertEqual(select_version(with_reservations(releases, tags), '0.1.0'),
+                                 ('0.2.1', True, 'desktop-v0.2.0', ''))
+
+    def test_unpublished_reservation_stays_an_orphan_after_the_lookup(self):
+        self.assertEqual(add_unlisted_published(self.releases, ['desktop-v0.1.0', 'desktop-v0.2.0', 'other'],
+                                                lambda tag: None), self.releases)
+
+    def test_published_lookup_accepts_only_an_explicit_404_as_unpublished(self):
+        def reply(code, text):
+            return subprocess.CompletedProcess([], code, stdout=text)
+
+        with patch('desktop_release_version.subprocess.run') as run:
+            run.return_value = reply(0, 'HTTP/2.0 200 OK\r\nETag: x\r\n\r\n{"tag_name": "desktop-v0.2.0"}')
+            self.assertEqual(published_release('example/dist', 'desktop-v0.2.0'), {'tag_name': 'desktop-v0.2.0'})
+            run.return_value = reply(1, 'HTTP/2.0 404 Not Found\r\n\r\n{}')
+            self.assertIsNone(published_release('example/dist', 'desktop-v0.2.0'))
+            for text in ('HTTP/2.0 403 Forbidden\r\n\r\n{}', 'HTTP/2.0 502 Bad Gateway\r\n\r\n', ''):
+                run.return_value = reply(1, text)
+                with self.subTest(text=text), self.assertRaises(RuntimeError):
+                    published_release('example/dist', 'desktop-v0.2.0')
 
     def test_orphaned_distribution_draft_is_reclaimed_at_head(self):
         self.commit('fix(desktop): drafted build')

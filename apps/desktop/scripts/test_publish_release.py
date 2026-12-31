@@ -7,7 +7,7 @@ import unittest
 
 
 class PublishReleaseTest(unittest.TestCase):
-    def publish(self, state='', fail='', source='example/source', tamper='', releases=None, version='0.1.1', latest='true', api_fail=False, tag_state='missing', tag_fail=''):
+    def publish(self, state='', fail='', source='example/source', tamper='', releases=None, version='0.1.1', latest='true', api_fail=False, tag_state='missing', tag_fail='', release_status=404):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             mock = root / 'gh'
@@ -19,7 +19,11 @@ with open(os.environ['GH_CALLS'], 'a') as output:
     output.write(json.dumps(args) + '\\n')
 if args[0] == 'api':
     path = next(arg for arg in args if arg.startswith('repos/'))
-    if '/commits/' in path:
+    if '/releases/tags/' in path:
+        status = os.environ['RELEASE_STATUS']
+        print(f'HTTP/2.0 {status} Status\\n\\n{{}}')
+        sys.exit(status != '200')
+    elif '/commits/' in path:
         if os.environ['TAG_FAIL'] == 'commit': sys.exit(1)
         print(json.dumps({'sha': 'target-commit'}))
     elif '/git/' in path:
@@ -72,6 +76,7 @@ if args[:2] == ['release', 'download']:
                      'RELEASES': json.dumps(releases if releases is not None else [[]]),
                      'API_FAIL': str(api_fail).lower(),
                      'TAG_STATE': tag_state, 'TAG_FAIL': tag_fail,
+                     'RELEASE_STATUS': str(release_status),
                      'STATE': state, 'FAIL': fail, 'TAMPER': tamper, 'ASSETS': str(assets)},
             )
             calls = [json.loads(line) for line in calls_file.read_text().splitlines()] if calls_file.exists() else []
@@ -182,7 +187,15 @@ if args[:2] == ['release', 'download']:
     def test_published_retry_changes_nothing(self):
         status, calls = self.publish('false')
         self.assertEqual(status, 0)
-        self.assertEqual(len(calls), 1)
+        self.assertFalse(any(call[0] == 'release' for call in calls))
+
+    def test_published_release_missing_from_the_list_changes_nothing(self):
+        # Creating a second draft here would let the by-tag upload replace the published assets.
+        for release_status, expected in ((200, 0), (403, 1), (500, 1)):
+            with self.subTest(release_status=release_status):
+                status, calls = self.publish(state='', release_status=release_status)
+                self.assertEqual(status, expected)
+                self.assertEqual(len(calls), 1)
 
     def test_failures_never_promote_latest(self):
         for failure in ('upload', 'download'):
