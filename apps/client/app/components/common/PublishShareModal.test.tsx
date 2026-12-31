@@ -7,12 +7,30 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 import { useSelectedAccount } from '@client/app/components/Credits/selectedAccountStore';
 import type { PublishedManageState } from '@client/app/utils/publishApi';
+import { useLastTeamPublish } from '@client/app/hooks/useTeamPublishTarget';
 import { PublishShareModal } from './PublishShareModal';
 import { AccessGateEditor } from './AccessGateEditor';
 import { MakeOfficialPost } from './MakeOfficialPost';
 import { PUBLISH_ACCESS_META, type PublishAccess } from './PublishAccessBadge';
 import type { PublishResult, PublishVisibility } from '@bike4mind/common';
 import { toast } from 'sonner';
+
+const ACME = { id: 'org-1', name: 'Acme' };
+const ZEBRA = { id: 'org-2', name: 'Zebra' };
+const NO_ORGS = { data: [] as (typeof ACME)[] | undefined, isLoading: false, isError: false };
+const membership = vi.hoisted(() => ({
+  current: undefined as unknown as { data?: { id: string; name: string }[]; isLoading: boolean; isError: boolean },
+  refetch: vi.fn(),
+}));
+vi.mock('@client/app/hooks/data/organizations', () => ({
+  useGetUserOrganizations: (userId?: string) => ({
+    ...(userId ? membership.current : { data: undefined, isLoading: false, isError: false }),
+    refetch: membership.refetch,
+  }),
+}));
+beforeEach(() => {
+  membership.current = NO_ORGS;
+});
 
 const publisherOrg = vi.hoisted(() => ({ current: null as { id: string; name: string; slug?: string } | null }));
 vi.mock('@client/app/hooks/useOfficialPublisherOrg', () => ({
@@ -523,6 +541,9 @@ describe('PublishShareModal \u2014 update re-asserts the PRESERVED comment polic
 });
 
 describe('PublishShareModal \u2014 Team (organization) visibility option', () => {
+  beforeEach(() => {
+    membership.current = { data: [ACME], isLoading: false, isError: false };
+  });
   const publishResult: PublishResult = {
     publicId: 'pub-org',
     url: '/p/o/org_42/s',
@@ -533,7 +554,8 @@ describe('PublishShareModal \u2014 Team (organization) visibility option', () =>
     publishedAt: '2026-01-01T00:00:00.000Z',
   };
 
-  it('omits the Team option when no orgOption is given (personal context)', () => {
+  it('omits the Team option for someone in no organization', () => {
+    membership.current = NO_ORGS;
     render(
       <Wrapper>
         <PublishShareModal open onClose={() => {}} publish={noopPublish} title="My artifact" />
@@ -548,14 +570,7 @@ describe('PublishShareModal \u2014 Team (organization) visibility option', () =>
     const publish = vi.fn().mockResolvedValue(publishResult);
     render(
       <Wrapper>
-        <PublishShareModal
-          open
-          onClose={() => {}}
-          publish={publish}
-          title="My artifact"
-          defaultVisibility="public"
-          orgOption={{ label: 'Team', hint: 'Members of Acme' }}
-        />
+        <PublishShareModal open onClose={() => {}} publish={publish} title="My artifact" defaultVisibility="public" />
       </Wrapper>
     );
 
@@ -594,14 +609,7 @@ describe('PublishShareModal \u2014 Team (organization) visibility option', () =>
     const publish = vi.fn().mockResolvedValue(userTierResult);
     render(
       <Wrapper>
-        <PublishShareModal
-          open
-          onClose={() => {}}
-          publish={publish}
-          title="My artifact"
-          defaultVisibility="public"
-          orgOption={{ label: 'Team', hint: 'Members of Acme' }}
-        />
+        <PublishShareModal open onClose={() => {}} publish={publish} title="My artifact" defaultVisibility="public" />
       </Wrapper>
     );
 
@@ -1493,6 +1501,9 @@ describe('PublishShareModal - reopening an already-published artifact', () => {
 });
 
 describe('PublishShareModal - access options match the Live Artifacts badge', () => {
+  beforeEach(() => {
+    membership.current = { data: [ACME], isLoading: false, isError: false };
+  });
   // MUI icons carry their component name as a test id, so this pins which icon each option draws.
   const ICON_TEST_ID: Record<PublishAccess, string> = {
     public: 'PublicIcon',
@@ -1516,7 +1527,6 @@ describe('PublishShareModal - access options match the Live Artifacts badge', ()
             publish={noopPublish}
             title="My artifact"
             defaultVisibility="public"
-            orgOption={{ label: 'Team', hint: 'Members of Acme' }}
             {...props}
           />
         </CssVarsProvider>
@@ -1774,6 +1784,9 @@ describe('PublishShareModal - a refused publish shows the server reason', () => 
  * confirmed Clear as the Live Artifacts sharing panel, so a refused Revoke has a way forward.
  */
 describe('PublishShareModal - clearing a gate stored on a non-public page', () => {
+  beforeEach(() => {
+    membership.current = { data: [ACME], isLoading: false, isError: false };
+  });
   const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
   const REFUSAL = "This share link is the only thing enforcing the artifact's access gate - clear it first";
   const orphanRefusal = () =>
@@ -1830,7 +1843,6 @@ describe('PublishShareModal - clearing a gate stored on a non-public page', () =
           publish={vi.fn().mockResolvedValue(publication(visibility))}
           title="My artifact"
           defaultVisibility={visibility}
-          orgOption={{ label: 'Team', hint: 'Members of Acme' }}
           {...props}
         />
       </Wrapper>
@@ -2111,6 +2123,9 @@ describe('PublishShareModal - clearing a gate stored on a non-public page', () =
 
 /** A shared non-public option's hint is two sentences: who the page is for, then what its private links need. */
 describe('PublishShareModal - non-public option hints once shared', () => {
+  beforeEach(() => {
+    membership.current = { data: [ACME], isLoading: false, isError: false };
+  });
   const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
   const PRIVATE = 'Only you, and anyone you send a private link to';
   const TEAM = 'Members of Acme, and anyone you send a private link to';
@@ -2134,14 +2149,13 @@ describe('PublishShareModal - non-public option hints once shared', () => {
             publicId: 'pub-1',
             url: '/p/u/u1/s',
             tier: visibility === 'organization' ? 'organization' : 'user',
-            scopeId: 'u1',
+            scopeId: visibility === 'organization' ? 'org-1' : 'u1',
             slug: 's',
             visibility,
             publishedAt: '2026-01-01T00:00:00.000Z',
           })}
           title="My artifact"
           defaultVisibility={visibility}
-          orgOption={{ label: 'Team', hint: 'Members of Acme' }}
         />
       </Wrapper>
     );
@@ -3004,7 +3018,15 @@ describe('PublishShareModal - Show in Explore', () => {
   });
 
   describe('for a Team page', () => {
-    const TEAM_RESULT = { publicId: 'pub-1', url: '/p/o/org-1/s', tier: 'organization' } as PublishResult;
+    beforeEach(() => {
+      membership.current = { data: [ACME], isLoading: false, isError: false };
+    });
+    const TEAM_RESULT = {
+      publicId: 'pub-1',
+      url: '/p/o/org-1/s',
+      tier: 'organization',
+      scopeId: 'org-1',
+    } as PublishResult;
     const pick = (value: string) => fireEvent.click(screen.getByTestId(`publish-share-visibility-${value}`));
     const teamPatches = () =>
       apiPatch.mock.calls.map(([, body]) => body as Record<string, unknown>).filter(body => 'listedForTeam' in body);
@@ -3017,7 +3039,6 @@ describe('PublishShareModal - Show in Explore', () => {
     const renderTeam = (props: Partial<React.ComponentProps<typeof PublishShareModal>> = {}) =>
       renderModal({
         publish: vi.fn().mockResolvedValue(TEAM_RESULT),
-        orgOption: { label: 'Team', hint: 'Members of Acme' },
         ...props,
       });
     const teamExisting = (extra: Record<string, unknown> = {}) =>
@@ -3177,7 +3198,6 @@ describe('PublishShareModal - Show in Explore', () => {
         {
           resolveExisting: teamExisting({ listedForTeam: false }),
           publish: vi.fn().mockResolvedValue(TEAM_RESULT),
-          orgOption: { label: 'Team', hint: 'Members of Acme' },
         }
       );
       expect(exploreToggle().checked).toBe(true);
@@ -3748,5 +3768,287 @@ describe('PublishShareModal - publish as an organization', () => {
     fireEvent.click(await screen.findByTestId('publish-share-official-unpublish'));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(apiDelete).toHaveBeenCalledWith(expect.stringContaining('post-1'));
+  });
+});
+
+describe('PublishShareModal - choosing the team to publish to', () => {
+  const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
+  const TEAM_PAGE = {
+    publicId: 'team-1',
+    url: '/p/o/org-2/s',
+    tier: 'organization',
+    scopeId: 'org-2',
+    slug: 's',
+    visibility: 'organization',
+    publishedAt: '2026-01-01T00:00:00.000Z',
+  } as PublishResult;
+  /** Policy answers by organization id, or by `content` for the item itself. */
+  let policies: Record<string, unknown> = {};
+  const publish = vi.fn();
+
+  const dialog = (props: Partial<React.ComponentProps<typeof PublishShareModal>> = {}) => (
+    <Wrapper>
+      <PublishShareModal
+        open
+        onClose={() => {}}
+        publish={publish}
+        title="Report"
+        defaultVisibility="private"
+        {...props}
+      />
+    </Wrapper>
+  );
+  const show = (props?: Parameters<typeof dialog>[0]) => render(dialog(props));
+  const row = () => screen.getByTestId('publish-share-visibility-organization');
+  const hint = () => screen.getByTestId('publish-share-visibility-organization-hint').textContent;
+  const picker = () => screen.queryByTestId('publish-share-team-org');
+  const pickerButton = () => within(picker()!).getByRole('combobox');
+  const pickTeam = () => fireEvent.click(radio('organization')!);
+  const choose = async (name: string) => {
+    fireEvent.mouseDown(pickerButton());
+    fireEvent.click(pickerButton());
+    fireEvent.click(await screen.findByRole('option', { name }));
+  };
+  const createButton = () => screen.getByTestId('publish-share-create');
+  const selectAccount = (id: string, personal = false) =>
+    useSelectedAccount.setState({ selectedAccount: { id, name: id, personal, credits: 0 } });
+  const reach = (name: string) => `Members of ${name}, and anyone you send a private link to`;
+
+  beforeEach(() => {
+    userState.currentUser = { id: 'me' };
+    membership.current = { data: [ZEBRA, ACME], isLoading: false, isError: false };
+    membership.refetch.mockReset();
+    useLastTeamPublish.setState({ organizationByUser: {} });
+    selectAccount('me', true);
+    policies = {};
+    publish.mockReset().mockResolvedValue(TEAM_PAGE);
+    apiPatch.mockReset().mockResolvedValue({ data: {} });
+    vi.mocked(toast.error).mockClear();
+    apiGet.mockReset().mockImplementation((url: string, config?: { params?: { organizationId?: string } }) => {
+      if (url === '/api/publish/policy') {
+        return Promise.resolve({
+          data: policies[config?.params?.organizationId ?? 'content'] ?? { publicLinkBlockedReason: null },
+        });
+      }
+      return Promise.resolve({ data: url.endsWith('/share-token') ? { shareToken: null } : { artifact: {} } });
+    });
+  });
+  afterEach(() => useSelectedAccount.setState({ selectedAccount: null }));
+
+  it('names the only organization, with Personal selected and nothing to pick', async () => {
+    membership.current.data = [ACME];
+    show();
+    expect(hint()).toBe(reach('Acme'));
+    pickTeam();
+    expect(picker()).toBeNull();
+    fireEvent.click(createButton());
+    await waitFor(() =>
+      expect(publish).toHaveBeenCalledWith('organization', expect.objectContaining({ organizationId: 'org-1' }))
+    );
+    expect(useSelectedAccount.getState().selectedAccount?.id).toBe('me');
+    expect(useLastTeamPublish.getState().organizationByUser).toEqual({});
+  });
+
+  it('asks a member of several, and publishes only once they pick', async () => {
+    show();
+    expect(picker()).toBeNull();
+    expect(hint()).toBe(reach('the organization you choose'));
+    pickTeam();
+    expect(pickerButton()).toHaveTextContent('Choose an organization');
+    expect(createButton()).toBeDisabled();
+
+    await choose('Zebra');
+    expect(hint()).toBe(reach('Zebra'));
+    expect(useLastTeamPublish.getState().organizationByUser).toEqual({});
+    fireEvent.click(createButton());
+    await screen.findByTestId('publish-share-url');
+    expect(publish).toHaveBeenCalledExactlyOnceWith(
+      'organization',
+      expect.objectContaining({ mode: 'new', organizationId: 'org-2' })
+    );
+    expect(useLastTeamPublish.getState().organizationByUser).toEqual({ me: 'org-2' });
+    expect(useSelectedAccount.getState().selectedAccount).toMatchObject({ id: 'me', personal: true });
+    expect(hint()).toContain('Members of Zebra');
+    expect(picker()).toBeNull();
+  });
+
+  it('lists organizations by name, after the Team radio', async () => {
+    show();
+    pickTeam();
+    fireEvent.mouseDown(pickerButton());
+    fireEvent.click(pickerButton());
+    expect((await screen.findAllByRole('option')).map(option => option.textContent)).toEqual(['Acme', 'Zebra']);
+    expect(row().contains(pickerButton())).toBe(true);
+    expect(radio('organization')!.compareDocumentPosition(pickerButton())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('prefills the selected organization and lets the user pick another without selecting it', async () => {
+    selectAccount('org-1');
+    show();
+    expect(hint()).toBe(reach('Acme'));
+    pickTeam();
+    expect(pickerButton()).toHaveTextContent('Acme');
+    await choose('Zebra');
+    expect(hint()).toBe(reach('Zebra'));
+    expect(useSelectedAccount.getState().selectedAccount?.id).toBe('org-1');
+  });
+
+  it('prefills the last organization published to, unless the user has left it', () => {
+    useLastTeamPublish.setState({ organizationByUser: { me: 'org-2', other: 'org-1' } });
+    const { unmount } = show();
+    pickTeam();
+    expect(pickerButton()).toHaveTextContent('Zebra');
+    unmount();
+    useLastTeamPublish.setState({ organizationByUser: { me: 'org-left' } });
+    show();
+    pickTeam();
+    expect(pickerButton()).toHaveTextContent('Choose an organization');
+  });
+
+  it('forgets an unpublished pick when the dialog is opened again', async () => {
+    const view = show();
+    pickTeam();
+    await choose('Zebra');
+    view.rerender(dialog({ open: false }));
+    view.rerender(dialog());
+    pickTeam();
+    expect(pickerButton()).toHaveTextContent('Choose an organization');
+  });
+
+  it('does not select the row when only its picker is clicked', () => {
+    membership.current = { data: undefined, isLoading: true, isError: false };
+    show();
+    fireEvent.click(picker()!);
+    expect(radio('organization')).not.toBeChecked();
+  });
+
+  it('shows a disabled picker while organizations load', () => {
+    membership.current = { data: undefined, isLoading: true, isError: false };
+    show();
+    expect(pickerButton()).toHaveTextContent('Loading organizations...');
+    expect(pickerButton()).toBeDisabled();
+    pickTeam();
+    expect(createButton()).toBeDisabled();
+  });
+
+  it('holds a member of one organization back until the item lookup settles, without a picker', async () => {
+    membership.current.data = [ACME];
+    let settle = (_response: unknown) => {};
+    apiGet.mockReturnValue(new Promise(resolve => (settle = resolve)));
+    show({ policySource: { artifactId: 'a1' } });
+    pickTeam();
+    expect(picker()).toBeNull();
+    expect(createButton()).toBeDisabled();
+    settle({ data: { publicLinkBlockedReason: null, contentOrganizationId: null } });
+    await waitFor(() => expect(createButton()).toBeEnabled());
+    expect(hint()).toBe(reach('Acme'));
+  });
+
+  it('disables Team when organizations cannot be loaded', () => {
+    membership.current = { data: undefined, isLoading: false, isError: true };
+    show();
+    expect(hint()).toBe('Could not load your organizations. Close this and try again.');
+    expect(radio('organization')).toBeDisabled();
+    fireEvent.click(row());
+    expect(radio('private')).toBeChecked();
+    expect(picker()).toBeNull();
+  });
+
+  it('disables the picker while publishing', async () => {
+    selectAccount('org-1');
+    publish.mockReturnValue(new Promise(() => {}));
+    show();
+    pickTeam();
+    fireEvent.click(createButton());
+    await waitFor(() => expect(pickerButton()).toBeDisabled());
+  });
+
+  it.each(['code', 'errorCode'])('stays open for another pick when the user has left the team (%s)', async field => {
+    publish.mockRejectedValue(
+      new AxiosError('no', undefined, undefined, undefined, {
+        status: 403,
+        statusText: '',
+        headers: {},
+        config: { headers: new AxiosHeaders() },
+        data: { error: 'server text', [field]: 'not_organization_member' },
+      })
+    );
+    show();
+    pickTeam();
+    await choose('Zebra');
+    fireEvent.click(createButton());
+    expect(await screen.findByTestId('publish-sharing-policy-error')).toHaveTextContent(
+      'You are no longer a member of Zebra. Choose another organization.'
+    );
+    expect(membership.refetch).toHaveBeenCalledOnce();
+    expect(pickerButton()).toHaveTextContent('Choose an organization');
+    expect(createButton()).toBeDisabled();
+    expect(useLastTeamPublish.getState().organizationByUser).toEqual({});
+  });
+
+  it('fixes the organization an item already belongs to', async () => {
+    selectAccount('org-1');
+    policies.content = { publicLinkBlockedReason: null, contentOrganizationId: 'org-2' };
+    show({ policySource: { artifactId: 'a1' } });
+    await waitFor(() => expect(hint()).toBe(reach('Zebra')));
+    pickTeam();
+    expect(picker()).toBeNull();
+    fireEvent.click(createButton());
+    await waitFor(() =>
+      expect(publish).toHaveBeenCalledWith('organization', expect.objectContaining({ organizationId: 'org-2' }))
+    );
+  });
+
+  it('offers no other team for an item of an organization the user is not in', async () => {
+    selectAccount('org-1');
+    policies.content = { publicLinkBlockedReason: null, contentOrganizationId: 'org-left' };
+    show({ policySource: { artifactId: 'a1' } });
+    await waitFor(() => expect(hint()).toBe('You are not a member of the organization this belongs to.'));
+    expect(radio('organization')).toBeDisabled();
+    expect(picker()).toBeNull();
+  });
+
+  it('keeps an update on the page team, and brings the picker back for a new page', async () => {
+    selectAccount('org-1');
+    show({
+      resolveExisting: () =>
+        Promise.resolve({
+          title: 'Report',
+          slug: 's',
+          visibility: 'organization' as const,
+          tier: 'organization' as const,
+          scopeId: 'org-2',
+        }),
+    });
+    await screen.findByTestId('publish-share-mode-update');
+    expect(hint()).toBe(reach('Zebra'));
+    expect(picker()).toBeNull();
+    fireEvent.click(radio('new')!);
+    expect(pickerButton()).toHaveTextContent('Acme');
+    fireEvent.click(radio('update')!);
+    fireEvent.click(createButton());
+    await waitFor(() =>
+      expect(publish).toHaveBeenCalledWith(
+        'organization',
+        expect.objectContaining({ mode: 'update', organizationId: 'org-2' })
+      )
+    );
+  });
+
+  it('checks the sharing policy of the picked organization', async () => {
+    policies['org-2'] = { publicLinkBlockedReason: 'Zebra blocks public links' };
+    show();
+    pickTeam();
+    await choose('Acme');
+    expect(screen.queryByTestId('publish-sharing-policy-explanation')).toBeNull();
+    await choose('Zebra');
+    expect(await screen.findByTestId('publish-sharing-policy-explanation')).toHaveTextContent(
+      'Zebra blocks public links'
+    );
+    // A public page would be the user's own, which Zebra's policy does not cover.
+    expect(radio('public')).toBeEnabled();
+    fireEvent.click(createButton());
+    await screen.findByTestId('publish-share-url');
+    await waitFor(() => expect(radio('public')).toBeDisabled());
   });
 });

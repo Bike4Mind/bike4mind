@@ -16,7 +16,6 @@ const h = vi.hoisted(() => ({
   share: vi.fn(),
   invalidateLive: vi.fn(),
   invalidateExplore: vi.fn(),
-  team: undefined as { id: string; name: string } | undefined,
 }));
 vi.mock('@/app/contexts/ApiContext', () => ({ api: { get: vi.fn(), post: h.post } }));
 vi.mock('@client/app/hooks/data/analytics', () => ({ useLogEvent: () => ({ mutate: h.log }) }));
@@ -24,7 +23,6 @@ vi.mock('@client/app/hooks/data/explore', () => ({ useInvalidateExplorePages: ()
 vi.mock('@client/app/components/artifacts/library/ArtifactManageAccessModal', () => ({
   useInvalidateArtifactLiveState: () => h.invalidateLive,
 }));
-vi.mock('@client/app/hooks/useTeamOrg', () => ({ useTeamOrg: () => h.team }));
 vi.mock('@client/app/hooks/usePublishShare', () => ({
   usePublishShare: () => ({ publishAndShare: h.share, modal: null }),
 }));
@@ -62,7 +60,6 @@ const press = (name: string) => act(async () => void fireEvent.click(screen.getB
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.team = undefined;
   h.post.mockResolvedValue({});
   h.publish.mockResolvedValue({ publicId: 'p1' });
   h.wiring.mockReturnValue({ publish: h.publish, incompleteWarning: 'shortened' });
@@ -103,11 +100,9 @@ describe('more publishing options', () => {
       content: 'v4',
       title: 'Launch tracker',
       userId: 'u1',
-      orgId: undefined,
       reactFiles: { chart: 'v4 chart' },
     });
     expect(shared()).toMatchObject({ title: 'Launch tracker', incompleteWarning: 'shortened' });
-    expect(shared()).not.toHaveProperty('orgOption');
     expect(h.post).not.toHaveBeenCalled();
 
     await act(async () => expect(await shared().publish('public')).toEqual({ publicId: 'p1' }));
@@ -130,14 +125,6 @@ describe('more publishing options', () => {
     await press('more');
     await expect(shared().publish('public')).rejects.toThrow('no');
     expect(h.post).not.toHaveBeenCalled();
-  });
-
-  it('offers the team of the active organization', async () => {
-    h.team = { id: 'o1', name: 'Acme' };
-    open();
-    await press('more');
-    expect(h.wiring).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'o1' }));
-    expect(shared().orgOption).toEqual({ label: 'Team', hint: 'Members of Acme' });
   });
 
   it('closes the review with the dialog', async () => {

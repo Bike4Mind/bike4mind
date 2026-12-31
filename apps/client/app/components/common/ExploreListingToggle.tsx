@@ -43,7 +43,7 @@ export interface ExploreListingToggleProps {
   eligible: boolean;
   /**
    * Set on a page published to a team, which has its own listing (`listedForTeam`): `listed` then means that
-   * one. `name` is absent when the viewer is not working in that team.
+   * one. `name` is absent when the viewer is not in that team.
    */
   team?: { name?: string };
   /** A page that cannot be listed yet could be shared with a team instead of made public. */

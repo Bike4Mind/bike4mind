@@ -51,7 +51,6 @@ interface ShareState {
   resolveExisting?: () => Promise<ExistingPublication | null>;
   resolvePublished?: () => Promise<LivePublication | null>;
   resolveOfficialPost?: ResolveOfficialPost;
-  orgOption?: { label: string; hint: string };
   incompleteWarning?: string;
   policySource?: { artifactId?: string; sessionId?: string };
 }
@@ -82,12 +81,6 @@ interface PublishAndShareOpts {
   resolvePublished?: () => Promise<LivePublication | null>;
   /** Finds the organization's existing post of the same source, so publishing as it again keeps its settings. */
   resolveOfficialPost?: ResolveOfficialPost;
-  /**
-   * When set, the dialog offers a "Team" (organization) visibility choice. Pass only when the
-   * caller is in an org ("Team") account context and the publish callback can produce an
-   * org-scoped page. Omit for personal scope.
-   */
-  orgOption?: { label: string; hint: string };
   /**
    * Set when the content looks abbreviated/non-functional (see `detectElidedContent`). The
    * dialog shows it and requires an explicit acknowledgement before publishing - a /p/ link
@@ -129,7 +122,6 @@ export function usePublishShare() {
       resolveExisting: opts.resolveExisting,
       resolvePublished: opts.resolvePublished,
       resolveOfficialPost: opts.resolveOfficialPost,
-      orgOption: opts.orgOption,
       incompleteWarning: opts.incompleteWarning,
       policySource: opts.policySource,
     });
@@ -153,7 +145,6 @@ export function usePublishShare() {
       resolveExisting={state.resolveExisting}
       resolvePublished={state.resolvePublished}
       resolveOfficialPost={state.resolveOfficialPost}
-      orgOption={state.orgOption}
       incompleteWarning={state.incompleteWarning}
       policySource={state.policySource}
     />

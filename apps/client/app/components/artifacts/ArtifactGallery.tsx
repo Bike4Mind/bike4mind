@@ -49,7 +49,6 @@ import { toast } from 'sonner';
 import { type ArtifactWithContent } from './types';
 import { useUser } from '@client/app/contexts/UserContext';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
-import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { buildArtifactPublishWiring } from '@client/app/utils/publishApi';
 
 // Types
@@ -159,7 +158,6 @@ export const ArtifactGallery: React.FC<ArtifactGalleryProps> = ({
   // Publish-and-share: render an artifact to a hosted static bundle (/p/u/... or, in a Team
   // account context, an org-scoped /p/o/...).
   const currentUser = useUser(s => s.currentUser);
-  const teamOrg = useTeamOrg();
   const { publishAndShare, modal: publishShareModal } = usePublishShare();
   // Guard re-entrant clicks racing two hydrations onto the single dialog/editor slot. Refs, not
   // state: the check must be synchronous and must not re-render.
@@ -181,14 +179,12 @@ export const ArtifactGallery: React.FC<ArtifactGalleryProps> = ({
         if (!content) return;
         publishAndShare({
           title: artifact.title || 'Shared artifact',
-          ...(teamOrg ? { orgOption: { label: 'Team', hint: `Members of ${teamOrg.name}` } } : {}),
           ...buildArtifactPublishWiring({
             artifactId: artifact.id,
             type: artifact.type,
             content,
             title: artifact.title,
             userId: String(currentUser.id),
-            orgId: teamOrg?.id,
           }),
         });
       } finally {
@@ -197,7 +193,7 @@ export const ArtifactGallery: React.FC<ArtifactGalleryProps> = ({
         publishingRef.current = false;
       }
     },
-    [currentUser, teamOrg, publishAndShare]
+    [currentUser, publishAndShare]
   );
 
   // Edit needs the same hydration as Share: the editor's Save is gated on a non-empty content, so

@@ -25,8 +25,6 @@ const mocks = vi.hoisted(() => ({
 
 // --- context / data hooks -------------------------------------------------
 vi.mock('@client/app/contexts/UserContext', () => ({
-  // organizationId is the org the server (checkScopePermission) will accept a Team publish for;
-  // the Team option is gated on the selected org matching it.
   useUser: (select?: (state: unknown) => unknown) => {
     const state = {
       currentUser: { id: 'user-1', organizationId: 'org_42', showCreditsUsed: mocks.showCreditsUsed },
@@ -95,7 +93,7 @@ vi.mock('@client/app/hooks/data/settings', () => ({
   useSettingsFromServer: () => ({ data: mocks.serverSettings }),
 }));
 // Capturable across renders so the share-wiring tests can assert the exact options
-// handleShareReply passes (esp. whether orgOption is supplied).
+// handleShareReply passes.
 const publishAndShareSpy = vi.fn();
 vi.mock('@client/app/hooks/usePublishShare', () => ({
   usePublishShare: () => ({ publishAndShare: publishAndShareSpy, modal: null }),
@@ -123,11 +121,8 @@ vi.mock('@client/app/utils/publishApi', () => ({
   replyPublisher: vi.fn(() => vi.fn()),
   findPublishedByReply: vi.fn(),
 }));
-// Mutable so a test can flip between personal (null) and an active org account.
-let selectedAccountValue: { id: string; name: string; personal: boolean } | null = null;
 vi.mock('@client/app/components/Credits/selectedAccountStore', () => ({
-  useSelectedAccount: (selector: (s: { selectedAccount: typeof selectedAccountValue }) => unknown) =>
-    selector({ selectedAccount: selectedAccountValue }),
+  useSelectedAccount: (selector: (s: { selectedAccount: null }) => unknown) => selector({ selectedAccount: null }),
 }));
 vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
@@ -336,7 +331,7 @@ describe('MessageContent actions menu - EnableDataLakes gating', () => {
   });
 });
 
-describe('MessageContent share reply - org (Team) visibility wiring', () => {
+describe('MessageContent share reply', () => {
   beforeEach(() => {
     isFeatureEnabled.mockReset();
     isFeatureEnabled.mockReturnValue(true);
@@ -344,20 +339,6 @@ describe('MessageContent share reply - org (Team) visibility wiring', () => {
     vi.mocked(findPublishedByReply).mockReset();
     replyPublisherMock.mockReset();
     replyPublisherMock.mockReturnValue(vi.fn());
-    selectedAccountValue = null;
-  });
-
-  it('offers the Team option and publishes org-scoped when an org account is active', async () => {
-    selectedAccountValue = { id: 'org_42', name: 'Acme', personal: false };
-    renderAndClickPublishShare();
-
-    await waitFor(() => expect(publishAndShareSpy).toHaveBeenCalledTimes(1));
-    // The dialog is told to offer Team, and the publisher is built with the org id so a Team
-    // pick lands an org-tier page.
-    expect(publishAndShareSpy.mock.calls[0][0]).toMatchObject({
-      orgOption: { label: 'Team', hint: 'Members of Acme' },
-    });
-    expect(replyPublisherMock).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'org_42' }));
   });
 
   it('reopening share on a published reply looks up its existing publication by reply id', async () => {
@@ -368,27 +349,6 @@ describe('MessageContent share reply - org (Team) visibility wiring', () => {
     expect(findPublishedByReply).not.toHaveBeenCalled();
     await resolvePublished();
     expect(findPublishedByReply).toHaveBeenCalledWith('quest-1');
-  });
-
-  it('omits the Team option in a personal account context', async () => {
-    selectedAccountValue = null;
-    renderAndClickPublishShare();
-
-    await waitFor(() => expect(publishAndShareSpy).toHaveBeenCalledTimes(1));
-    expect(publishAndShareSpy.mock.calls[0][0].orgOption).toBeUndefined();
-    expect(replyPublisherMock).toHaveBeenCalledWith(expect.objectContaining({ orgId: undefined }));
-  });
-
-  it("omits Team when the selected org is NOT the user's publishable org (multi-org member)", async () => {
-    // The account switcher lists every org the user belongs to, but checkScopePermission only
-    // accepts a Team publish for user.organizationId. Selecting a different (still valid) org must
-    // not offer Team, or the publish would 403.
-    selectedAccountValue = { id: 'org_OTHER', name: 'Other Org', personal: false };
-    renderAndClickPublishShare();
-
-    await waitFor(() => expect(publishAndShareSpy).toHaveBeenCalledTimes(1));
-    expect(publishAndShareSpy.mock.calls[0][0].orgOption).toBeUndefined();
-    expect(replyPublisherMock).toHaveBeenCalledWith(expect.objectContaining({ orgId: undefined }));
   });
 });
 
@@ -408,7 +368,6 @@ describe('MessageContent publish-and-share - visible action-bar button', () => {
     publishAndShareSpy.mockReset();
     replyPublisherMock.mockReset();
     replyPublisherMock.mockReturnValue(vi.fn());
-    selectedAccountValue = null;
   });
 
   it('renders the button without opening any menu', () => {

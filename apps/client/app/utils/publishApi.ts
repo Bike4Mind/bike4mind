@@ -14,6 +14,7 @@ import type {
 import {
   ArtifactTypeSchema,
   ELISION_PUBLISH_BODY,
+  NOT_ORGANIZATION_MEMBER_CODE,
   SCOPE_URL_PREFIX,
   SLUG_OWNED_BY_OTHER,
   deriveArtifactPublishSlug,
@@ -204,6 +205,13 @@ export const isNotOrgPublisherError = (error: unknown): boolean => {
   return body?.errorCode === 'not_org_publisher' || body?.code === 'not_org_publisher';
 };
 
+/** True when the server refused because the page's owner is not (or no longer) in the organization. */
+export const isNotOrganizationMemberError = (error: unknown): boolean => {
+  if (!isAxiosError<{ code?: string; errorCode?: string }>(error)) return false;
+  const body = error.response?.data;
+  return body?.code === NOT_ORGANIZATION_MEMBER_CODE || body?.errorCode === NOT_ORGANIZATION_MEMBER_CODE;
+};
+
 /** A live page the share dialog opens onto; `publishedAs` is set when the page became an official post. */
 export type LivePublication = PublishResult & { publishedAs?: PublishedAs | null };
 
@@ -351,54 +359,39 @@ export async function publishFabFile(input: {
 
 /**
  * Map a share-dialog visibility pick to the scope-tier fields the publish endpoints expect.
- * Org visibility publishes a real org-tier page (scopeId = org id) so same-org members can view
- * it - the ONLY combination the serve gate authorizes to org members (a user-tier record's
- * scopeId is the user id, never the viewer's org id, so org visibility on it 403s everyone but
- * the owner). Requires an active org; the dialog only offers the Team option when one exists, so
- * this branch is unreachable without orgId. The server re-validates org membership before
- * trusting the scope. Mirrors `artifactBundlePublisher`.
+ * Org visibility publishes a real org-tier page (scopeId = org id) so that org's members can view it.
+ * `organizationId` is the organization the dialog named, which holds back publishing until there is one, so
+ * going without it fails here rather than landing on a page the team cannot open. The server checks
+ * membership before trusting the scope.
  *
  * `officialOrgId` is the dialog's "Publish as" pick and wins over the visibility: an official post is always
  * an org-tier public page.
  */
 function orgTierFields(
   visibility: PublishVisibility,
-  orgId?: string,
-  officialOrgId?: string
+  { organizationId, officialOrgId }: Pick<ArtifactPublishOpts, 'organizationId' | 'officialOrgId'> = {}
 ): { tier?: PublishScopeTier; scopeId?: string; publishedAs?: PublishedAs } {
   if (officialOrgId) return { tier: 'organization', scopeId: officialOrgId, publishedAs: 'organization' };
-  return visibility === 'organization' && orgId ? { tier: 'organization', scopeId: orgId } : {};
+  if (visibility !== 'organization') return {};
+  if (!organizationId) throw new Error('Choose an organization to publish to');
+  return { tier: 'organization', scopeId: organizationId };
 }
 
-/**
- * Build the share-dialog publish callback for a chat reply. When the caller is in an org ("Team")
- * account context, `orgId` lets a Team pick publish an org-scoped page. See `orgTierFields`.
- */
+/** Build the share-dialog publish callback for a chat reply. */
 export function replyPublisher(input: {
   sessionId: string;
   messageId: string;
   title?: string;
-  /** The caller's active org, when in a "Team" account context. Undefined for personal scope. */
-  orgId?: string;
 }): (visibility: PublishVisibility, opts?: ArtifactPublishOpts) => Promise<PublishResult> {
-  const { orgId, ...reply } = input;
-  return (visibility, opts) =>
-    publishReply({ ...reply, visibility, ...orgTierFields(visibility, orgId, opts?.officialOrgId) });
+  return async (visibility, opts) => publishReply({ ...input, visibility, ...orgTierFields(visibility, opts) });
 }
 
-/**
- * Build the share-dialog publish callback for a FabFile. When the caller is in an org ("Team")
- * account context, `orgId` lets a Team pick publish an org-scoped page. See `orgTierFields`.
- */
+/** Build the share-dialog publish callback for a FabFile. */
 export function fabFilePublisher(input: {
   fabFileId: string;
   title?: string;
-  /** The caller's active org, when in a "Team" account context. Undefined for personal scope. */
-  orgId?: string;
 }): (visibility: PublishVisibility, opts?: ArtifactPublishOpts) => Promise<PublishResult> {
-  const { orgId, ...file } = input;
-  return (visibility, opts) =>
-    publishFabFile({ ...file, visibility, ...orgTierFields(visibility, orgId, opts?.officialOrgId) });
+  return async (visibility, opts) => publishFabFile({ ...input, visibility, ...orgTierFields(visibility, opts) });
 }
 
 /** Report a public page for abuse. Requires an authenticated caller. */
@@ -800,6 +793,8 @@ export interface ArtifactPublishOpts {
    * that a prior publication exists, so the publisher forces a unique slug for the new page.
    */
   existingSlug?: string;
+  /** The organization a Team page is published to. Required with `'organization'` visibility. */
+  organizationId?: string;
   /** Publish as this organization rather than as the user (the dialog's "Publish as" pick). */
   officialOrgId?: string;
 }
@@ -810,12 +805,8 @@ export interface ArtifactPublishOpts {
  * `existingSlug`) so finalize appends a version; "new" (the default) derives a fresh
  * slug for a separate page.
  *
- * When the caller is in an org ("Team") account context, `orgId` enables the dialog's
- * Team option: picking `'organization'` visibility publishes an org-tier page
- * (`tier:'organization'`, `scopeId=orgId` -> `/p/o/{orgId}/{slug}`). This is the ONLY
- * combination the serve gate authorizes to org members - a user-tier page with org
- * visibility would 403 for everyone but the owner (its scopeId is the user id, never the
- * viewer's org id). The server re-validates org membership before trusting the scope.
+ * Picking `'organization'` visibility publishes an org-tier page to the organization the dialog named
+ * (`/p/o/{organizationId}/{slug}`). See `orgTierFields`.
  */
 export function artifactBundlePublisher(input: {
   artifactId: string;
@@ -823,19 +814,14 @@ export function artifactBundlePublisher(input: {
   content: string;
   title: string;
   userId: string;
-  /** The caller's active org, when in a "Team" account context. Undefined for personal scope. */
-  orgId?: string;
   /** React only: the sibling sources a multi-file entry imports (reactPublishFiles). */
   reactFiles?: Record<string, string> | null;
 }): (visibility: PublishVisibility, opts?: ArtifactPublishOpts) => Promise<PublishResult> {
-  const { orgId, ...bundle } = input;
-  return (visibility, opts) =>
+  return async (visibility, opts) =>
     publishArtifactBundle({
-      ...bundle,
+      ...input,
       visibility,
-      // Org visibility publishes a real org-tier page (scopeId = org id) so same-org members
-      // can view it - see orgTierFields.
-      ...orgTierFields(visibility, orgId, opts?.officialOrgId),
+      ...orgTierFields(visibility, opts),
       // 'update' pins the existing slug so finalize appends a version; 'new' with a prior
       // publication forces a unique slug so it can't collide back onto ANY existing one.
       // A new official post takes neither: `existingSlug` is then the user's personal page, and publishing the
@@ -873,8 +859,6 @@ export function buildArtifactPublishWiring(input: {
   content: string;
   title: string;
   userId: string;
-  /** The caller's active org, when in a "Team" account context. Enables org-scoped publishing. */
-  orgId?: string;
   /** React only: the sibling sources a multi-file entry imports (reactPublishFiles). */
   reactFiles?: Record<string, string> | null;
 }): {
