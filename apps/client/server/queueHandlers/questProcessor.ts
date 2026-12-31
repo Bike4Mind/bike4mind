@@ -30,6 +30,9 @@ import {
   rapidReplyResultRepository,
   cacheRepository,
   mementoRepository,
+  artifactContentRepository,
+  artifactRepository,
+  artifactVersionRepository,
   dataLakeAccessGrantRepository,
   dataLakeRepository,
   fallbackLakeSettingsRepository,
@@ -42,6 +45,7 @@ import {
   generationJobRepository,
 } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
+import { artifactSourceReader } from '@server/services/artifacts/artifactListReaders';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { chatCreditHolds } from '@bike4mind/server-utils/billing/chatCreditHolds';
 import { newAccountSpendCapAdaptersWithAlert } from '@bike4mind/server-utils/billing/newAccountSpendCapWithAlert';
@@ -116,6 +120,8 @@ import {
   cheapLaneProcessOption,
   type CheapLaneAdmission,
 } from '@bike4mind/server-utils/billing/cheapLane';
+import type { ModelTrialGrant } from '@bike4mind/server-utils/billing/modelTrial';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { imageModerationIncidents } from '@bike4mind/server-utils/moderation/imageModerationIncidents';
@@ -207,6 +213,11 @@ export const getStaticOptions = () => {
       lakeAccessEvents: lakeAccessEventRepository,
       lakeFollows: lakeFollowRepository,
       scopedSettings: scopedSettingsRepository,
+      // list_artifacts / get_artifact read through artifactService with these, as the artifact routes do.
+      artifacts: artifactRepository,
+      artifactContents: artifactContentRepository,
+      artifactVersions: artifactVersionRepository,
+      artifactSources: artifactSourceReader,
       ...lakeWriteToolDb,
     },
     storage: getFilesStorage(),
@@ -343,12 +354,17 @@ export type ProcessQuestOptions = {
   /** Sink for the turn's websocket frames; see IChatCompletionServiceOptions.clientMessageSender. */
   clientMessageSender?: ClientFrameSender;
   desktopTools?: readonly ((getTurnSignal: () => AbortSignal | undefined) => ICompletionOptionTools)[];
+  /**
+   * A free try granted by the turn route (packages/server-utils/src/billing/modelTrial.ts). An argument and not a
+   * field of the quest body, so no request or queued message can carry one.
+   */
+  modelTrial?: ModelTrialGrant['processOptions'];
 };
 
 export async function processQuest(
   params: z.infer<typeof QuestStartBodySchema>,
   logger: Logger,
-  { clientMessageSender, desktopTools }: ProcessQuestOptions = {}
+  { clientMessageSender, desktopTools, modelTrial }: ProcessQuestOptions = {}
 ): Promise<void> {
   const handlerStartTime = Date.now();
   logger.debug('Quest processor start');
@@ -409,9 +425,9 @@ export async function processQuest(
   // Recheck the current policy against the door's admission. Legacy and internal turns keep ordinary caps.
   let cheapLane: CheapLaneAdmission | undefined;
   try {
-    // Every quest-creating surface (web app, public chat API, Slack, voice proxy) lands here, so this
-    // is the cap's backstop. A capped turn is the user's limit, not a processing failure: settle the
-    // quest with the reason instead of throwing into the route's generic-failure reply and metric.
+    // Web app and public chat API turns land here, so this is the caps' backstop for them. A capped turn is
+    // the user's limit, not a processing failure: settle the quest with the reason instead of throwing into
+    // the route's generic-failure reply and metric.
     try {
       // Ahead of the cap and the turn: a frozen subject is refused before any context is assembled.
       await assertSpendNotFrozen(
@@ -445,6 +461,13 @@ export async function processQuest(
         user: storedUser,
         billingOrganizationId: params.organizationId,
         usageEventRepository,
+        logger,
+        ...(cheapLane?.turn ? { cheapLane: cheapLane.turn } : {}),
+      });
+      await checkFreeTierFeatureDailyLimit({
+        user: storedUser,
+        feature: 'chat',
+        billingOrganizationId: params.organizationId,
         logger,
         ...(cheapLane?.turn ? { cheapLane: cheapLane.turn } : {}),
       });
@@ -504,7 +527,7 @@ export async function processQuest(
       user,
       customMcp: functionAndConnectorToolHost('chat', origin),
       audioToolJobs: buildAudioToolJobs(undefined, origin),
-      ...(cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {}),
+      ...(modelTrial ?? (cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {})),
       onStatusUpdate: liveActivity.onStatusUpdate,
       onFeatureUsed: turnFeatures.onFeatureUsed,
       ...(clientMessageSender ? { clientMessageSender } : {}),

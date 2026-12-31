@@ -263,7 +263,11 @@ function WorkspaceBody({
   const unsaveable = timelineSave.unsaveable;
   useEffect(() => onUnsaveableChange(unsaveable), [unsaveable, onUnsaveableChange]);
   useEffect(() => () => onUnsaveableChange(false), [onUnsaveableChange]);
-  const actionsBlocked = dirty ? 'Saving your latest edits first' : undefined;
+  const actionsBlocked = lockedByDirector
+    ? 'The production is being changed'
+    : dirty
+      ? 'Saving your latest edits first'
+      : undefined;
 
   // Fixed once from the stored production, so adding a clip does not move the user to another stage.
   const shown = stage ?? defaultStage(state.timeline, state.shots);

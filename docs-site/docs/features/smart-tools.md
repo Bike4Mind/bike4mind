@@ -91,6 +91,15 @@ Save text the AI writes for you -- a summary, meeting notes, a table -- as a fil
 - "Save that summary to my Research data lake"
 - "Put these notes in a new data lake called Onboarding"
 
+### Artifacts
+
+Find and read your saved artifacts: documents, code, diagrams and apps. The AI searches your artifacts by title and description, newest first, and then reads the one you mean. It can also read an artifact someone shared with you when you give it the id. It reads only what you can already open in Bike4Mind, and it cannot create, change or delete artifacts. There is no row to switch on: the assistant adds these tools when your message mentions artifacts, unless **Only tools I pick** is on. Long artifacts are read in part, and the AI says when content was cut.
+
+**Example prompts:**
+- "List my artifacts"
+- "Read my 2027 business plan artifact"
+- "Summarize the pricing section of my launch checklist artifact"
+
 ---
 
 ## Creative Tools

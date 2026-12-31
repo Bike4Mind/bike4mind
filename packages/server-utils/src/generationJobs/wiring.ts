@@ -34,7 +34,7 @@ import {
 import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendCapWithAlert';
 import { recordInsufficientCredits } from '../billing/userLimitEvents';
 import { claimPaidCallRunBudget, releaseRunBudgetClaim } from '../billing/runBudgetClaim';
-import { checkDailySpendCap } from './dailySpendCap';
+import { checkDailySpendCap, dailySpendCapFor } from './dailySpendCap';
 import { discardJobInputFiles } from './discardJobInputFiles';
 import { Logger } from '@bike4mind/observability';
 import {
@@ -333,7 +333,7 @@ const recordMusicUsage: MusicJobDeps['recordUsage'] = async ({
       latencyMs: Date.now() - (job.createdAt?.getTime() ?? Date.now()),
     });
   } catch (error) {
-    // Analytics only, never billing: a lost row must not fail the job.
+    // Credits are already settled. Free-tier daily limits sum these rows, but a lost one must not fail the job.
     logger.warn('failed to record music usage event', { jobId: job.id, error });
   }
 };
@@ -359,7 +359,7 @@ const recordUsage: VideoJobDeps['recordUsage'] = async ({ job, creditsCharged, c
       latencyMs: Date.now() - (job.createdAt?.getTime() ?? Date.now()),
     });
   } catch (error) {
-    // Analytics only, never billing: a lost row must not fail the job.
+    // Credits are already settled. Free-tier daily limits sum these rows, but a lost one must not fail the job.
     logger.warn('failed to record video usage event', { jobId: job.id, error });
   }
 };
@@ -386,7 +386,7 @@ export const recordImageUsage: ImageJobDeps['recordUsage'] = async ({ job, credi
       latencyMs: Date.now() - (job.createdAt?.getTime() ?? Date.now()),
     });
   } catch (error) {
-    // Analytics only, never billing: a lost row must not fail the job.
+    // Credits are already settled. Free-tier daily limits sum these rows, but a lost one must not fail the job.
     logger.warn('failed to record image usage event', { jobId: job.id, error });
   }
 };
@@ -466,7 +466,7 @@ export const getCreateVideoJobDeps = (origin?: RequestOrigin): CreateVideoJobDep
   ...getVideoJobDeps(),
   ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
   assertModelAdmission: mediaModelAdmissionFor('video').assert,
-  checkDailySpendCap,
+  checkDailySpendCap: dailySpendCapFor('video'),
   engine: getGenerationJobEngine(),
 });
 
@@ -502,7 +502,7 @@ export const getCreateMusicJobDeps = (origin?: RequestOrigin): CreateMusicJobDep
   ...getMusicJobDeps(),
   ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
   assertModelAdmission: mediaModelAdmissionFor('music').assert,
-  checkDailySpendCap,
+  checkDailySpendCap: dailySpendCapFor('music'),
   engine: getGenerationJobEngine(),
   checkStorageFor,
 });
@@ -577,7 +577,7 @@ export const getImageJobDeps = (): ImageJobDeps => {
 export const getCreateImageJobsDeps = (): CreateImageJobsDeps => ({
   ...getImageJobDeps(),
   assertModelAdmission: mediaModelAdmissionFor('image').assert,
-  checkDailySpendCap,
+  checkDailySpendCap: dailySpendCapFor('image'),
   engine: getGenerationJobEngine(),
   checkStorageFor,
 });

@@ -21,13 +21,15 @@ import {
   STUDIO_COMPOSITION_TEMPLATES,
   type StudioCompositionTemplate,
 } from '@bike4mind/common';
-import type { ProductionDetail, ProductionsApi, ProductionSummary } from '@shared/productions';
+import type { ProductionDetail, ProductionDirectApi, ProductionsApi, ProductionSummary } from '@shared/productions';
 import type { ProductionsEditingApi } from '@shared/productions';
+import type { ProductionTemplateId } from '@shared/productionTemplates';
 import { useAuthState } from '../../../auth/useAuthState';
-import { ArrowLeftIcon, PlusIcon, TrashIcon, VideoIcon } from '../../icons';
-import { studioColor, studioFocusSx, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
-import { call, useProduction, useProductionList, useProductionPoster, type ProductionsError } from './useProductions';
-import { ExportPanel, formatUpdated } from './ProductionExport';
+import { ArrowLeftIcon, PlusIcon } from '../../icons';
+import { studioColor, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
+import { call, useProduction, useProductionList, type ProductionsError } from './useProductions';
+import { ExportPanel } from './ProductionExport';
+import { ProductionCard } from './ProductionCard';
 import { DirectButton, useDirectLauncher, type OnDirected } from './DirectButton';
 import { DirectPanel } from './DirectPanel';
 import { BrandKitPanel } from './BrandKitPanel';
@@ -43,6 +45,8 @@ import {
 } from './productionNavigation';
 import type { AutosaveStatus } from './useAutosave';
 import type { FieldSaveStatus } from './useFieldAutosave';
+import { LookPicker } from './LookPicker';
+import { TemplateGallery } from './TemplateGallery';
 
 const templateLabel = (template: ProductionSummary['template']) =>
   STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS[template]?.label ?? template;
@@ -141,146 +145,31 @@ function ErrorState({
   );
 }
 
-/** True once the element has come near the viewport; always true where IntersectionObserver is missing. */
-function useNearViewport<T extends Element>() {
-  const ref = useRef<T | null>(null);
-  const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
-  useEffect(() => {
-    const node = ref.current;
-    if (near || !node) return;
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries.some(entry => entry.isIntersecting)) {
-          setNear(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: '200px' }
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [near]);
-  return { ref, near };
-}
-
-function ProductionPoster({ api, id }: { api: Pick<ProductionsApi, 'poster'>; id: string }) {
-  const { ref, near } = useNearViewport<HTMLDivElement>();
-  const poster = useProductionPoster(api, id, near);
-  return (
-    <Box
-      ref={ref}
-      sx={{
-        width: 72,
-        height: 44,
-        flexShrink: 0,
-        overflow: 'hidden',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderRadius: studioRadius('sm'),
-        border: `1px solid ${studioColor('hairline')}`,
-        bgcolor: studioColor('sunken'),
-        color: studioColor('text-muted'),
-      }}
-      data-testid={`studio-productions-poster-${id}`}
-    >
-      {poster.status === 'ready' ? (
-        <Box
-          component="img"
-          src={poster.media.url}
-          alt=""
-          sx={{ width: '100%', height: '100%', objectFit: 'cover' }}
-          data-testid={`studio-productions-poster-img-${id}`}
-        />
-      ) : poster.status === 'none' ? (
-        <Box component="span" sx={{ display: 'flex' }} data-testid={`studio-productions-poster-placeholder-${id}`}>
-          <VideoIcon />
-        </Box>
-      ) : null}
-    </Box>
-  );
-}
-
-function ProductionRow({
-  api,
-  item,
-  onOpen,
-  onDelete,
-}: {
-  api: Pick<ProductionsApi, 'poster'>;
-  item: ProductionSummary;
-  onOpen: () => void;
-  onDelete: () => void;
-}) {
-  return (
-    <Box
-      sx={{
-        display: 'flex',
-        alignItems: 'center',
-        pr: 1,
-        borderBottom: `1px solid ${studioColor('hairline')}`,
-        '&:last-of-type': { borderBottom: 0 },
-        '&:hover': { bgcolor: studioColor('hover') },
-      }}
-    >
-      <Box
-        component="button"
-        type="button"
-        onClick={onOpen}
-        sx={{
-          ...studioFocusSx,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 2,
-          flex: 1,
-          minWidth: 0,
-          textAlign: 'left',
-          font: 'inherit',
-          cursor: 'pointer',
-          px: 2,
-          py: 1.25,
-          border: 0,
-          bgcolor: 'transparent',
-          color: studioColor('text'),
-        }}
-        data-testid={`studio-productions-row-${item.id}`}
-      >
-        <ProductionPoster api={api} id={item.id} />
-        <Stack sx={{ flex: 1, minWidth: 0 }}>
-          <Typography level="title-sm" noWrap sx={{ color: studioColor('text-strong') }}>
-            {item.title}
-          </Typography>
-          <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-            {templateLabel(item.template)}
-          </Typography>
-        </Stack>
-        <Typography level="body-xs" sx={{ color: studioColor('text-muted'), flexShrink: 0 }}>
-          Updated {formatUpdated(item.updatedAt)}
-        </Typography>
-      </Box>
-      <IconButton
-        size="sm"
-        variant="plain"
-        color="neutral"
-        aria-label={`Delete ${item.title}`}
-        onClick={onDelete}
-        data-testid={`studio-productions-delete-btn-${item.id}`}
-      >
-        <TrashIcon />
-      </IconButton>
-    </Box>
-  );
-}
-
 function CreateProductionForm({
   api,
+  directApi,
+  look,
+  onLook,
+  picks,
   onCreated,
   onCancel,
 }: {
   api: Pick<ProductionsApi, 'create'>;
-  onCreated: (detail: ProductionDetail) => void;
+  /** Absent without the Direct bridge; there is no look to choose then. */
+  directApi?: Pick<ProductionDirectApi, 'save'>;
+  look: ProductionTemplateId | null;
+  onLook: (look: ProductionTemplateId | null) => void;
+  /** Counts looks picked from the gallery, each of which brings the form back into view. */
+  picks: number;
+  onCreated: (detail: ProductionDetail, lookError?: string) => void;
   onCancel: () => void;
 }) {
+  const titleRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!picks) return;
+    titleRef.current?.focus({ preventScroll: true });
+    titleRef.current?.closest('form')?.scrollIntoView?.({ block: 'nearest' });
+  }, [picks]);
   const [title, setTitle] = useState('');
   const [template, setTemplate] = useState<StudioCompositionTemplate>('ad_campaign');
   const [brief, setBrief] = useState('');
@@ -304,9 +193,14 @@ function CreateProductionForm({
         ...(isShortFilm ? shortFilmCreateFields(shortFilm) : summary ? { brief: { summary } } : {}),
       })
     );
+    if (!result.ok) {
+      setCreating(false);
+      setError(result.error.message);
+      return;
+    }
+    const kept = look && directApi ? await call(() => directApi.save({ id: result.value.id, look })) : null;
     setCreating(false);
-    if (result.ok) onCreated(result.value);
-    else setError(result.error.message);
+    onCreated(result.value, kept && !kept.ok ? `The template was not saved: ${kept.error.message}` : undefined);
   };
 
   return (
@@ -325,7 +219,7 @@ function CreateProductionForm({
           disabled={creating}
           placeholder="Title"
           onChange={event => setTitle(event.target.value)}
-          slotProps={{ input: { maxLength: 200, 'aria-label': 'New production title' } }}
+          slotProps={{ input: { ref: titleRef, maxLength: 200, 'aria-label': 'New production title' } }}
           sx={{ flex: 1, minWidth: 200 }}
           data-testid="studio-productions-create-title-input"
         />
@@ -333,7 +227,7 @@ function CreateProductionForm({
           value={template}
           disabled={creating}
           onChange={(_event, next) => next && setTemplate(next)}
-          slotProps={{ button: { 'aria-label': 'Template' } }}
+          slotProps={{ button: { 'aria-label': 'Video type' } }}
           sx={{ minWidth: 180 }}
           data-testid="studio-productions-create-template-select"
         >
@@ -366,6 +260,9 @@ function CreateProductionForm({
             },
           }}
         />
+      )}
+      {directApi && (
+        <LookPicker idPrefix="studio-productions-create" value={look} onChange={onLook} disabled={creating} />
       )}
       {error && (
         <Typography level="body-sm" sx={{ color: studioColor('danger') }} data-testid="studio-productions-create-error">
@@ -465,9 +362,11 @@ function ProductionsList({
   api: Pick<ProductionsApi, 'create' | 'remove' | 'poster'>;
   list: ReturnType<typeof useProductionList>;
   onOpen: (id: string) => void;
-  onCreated: (detail: ProductionDetail) => void;
+  onCreated: (detail: ProductionDetail, lookError?: string) => void;
 }) {
-  const [creating, setCreating] = useState(false);
+  const directApi = window.b4m.productionDirect;
+  const [form, setForm] = useState<{ look: ProductionTemplateId | null; picks: number } | null>(null);
+  const creating = form !== null;
   const [deleting, setDeleting] = useState<ProductionSummary | null>(null);
   if (list.error && list.items.length === 0) {
     return <ErrorState error={list.error} onRetry={list.refresh} testIdPrefix="studio-productions" />;
@@ -494,7 +393,7 @@ function ProductionsList({
           <Button
             size="sm"
             startDecorator={<PlusIcon />}
-            onClick={() => setCreating(true)}
+            onClick={() => setForm({ look: null, picks: 0 })}
             sx={{ flexShrink: 0, bgcolor: studioColor('accent'), '&:hover': { bgcolor: studioColor('accent-hover') } }}
             data-testid="studio-productions-new-btn"
           >
@@ -502,7 +401,20 @@ function ProductionsList({
           </Button>
         )}
       </Stack>
-      {creating && <CreateProductionForm api={api} onCreated={onCreated} onCancel={() => setCreating(false)} />}
+      {form && (
+        <CreateProductionForm
+          api={api}
+          directApi={directApi}
+          look={form.look}
+          onLook={look => setForm(current => current && { ...current, look })}
+          picks={form.picks}
+          onCreated={onCreated}
+          onCancel={() => setForm(null)}
+        />
+      )}
+      {directApi && (
+        <TemplateGallery onPick={look => setForm(current => ({ look, picks: (current?.picks ?? 0) + 1 }))} />
+      )}
       {list.items.length === 0 ? (
         !creating && (
           <CenteredState
@@ -512,17 +424,25 @@ function ProductionsList({
           />
         )
       ) : (
-        <Box sx={{ ...studioPanelSx, overflow: 'hidden' }}>
-          {list.items.map(item => (
-            <ProductionRow
-              key={item.id}
-              api={api}
-              item={item}
-              onOpen={() => onOpen(item.id)}
-              onDelete={() => setDeleting(item)}
-            />
-          ))}
-        </Box>
+        <Stack spacing={1}>
+          <Typography component="h2" sx={studioMicroLabelSx}>
+            Your productions
+          </Typography>
+          <Box
+            sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 16rem), 1fr))' }}
+          >
+            {list.items.map(item => (
+              <ProductionCard
+                key={item.id}
+                api={api}
+                item={item}
+                typeLabel={templateLabel(item.template)}
+                onOpen={() => onOpen(item.id)}
+                onDelete={() => setDeleting(item)}
+              />
+            ))}
+          </Box>
+        </Stack>
       )}
       {deleting && (
         <DeleteProductionDialog
@@ -660,12 +580,6 @@ function ProductionEditor({
       if (next) setRevision(value => value + 1);
     });
   }, [refresh]);
-  const wasDirecting = useRef(directing);
-  useEffect(() => {
-    const was = wasDirecting.current;
-    wasDirecting.current = directing;
-    if (was && !directing) productionChanged();
-  }, [directing, productionChanged]);
   // Each director tool call re-reads the editor in place; the full reload above waits for the turn to end.
   const [syncSignal, setSyncSignal] = useState(0);
   const toolChanged = useCallback(() => {
@@ -679,6 +593,14 @@ function ProductionEditor({
       }),
     [api, id, toolChanged]
   );
+  const flushBrief = useRef<(() => Promise<string | null>) | null>(null);
+  const flushKit = useRef<(() => Promise<string | null>) | null>(null);
+  const wasDirecting = useRef(directing);
+  useEffect(() => {
+    const was = wasDirecting.current;
+    wasDirecting.current = directing;
+    if (was && !directing) productionChanged();
+  }, [directing, productionChanged]);
   const planningPaused = directing || syncing;
   const direct: OnDirected | undefined = onDirected
     ? async (sessionId, prompt) => {
@@ -694,8 +616,6 @@ function ProductionEditor({
   // Each restarts one planning panel from the saved production after the other place changed what it shows.
   const [briefRevision, setBriefRevision] = useState(0);
   const [kitRevision, setKitRevision] = useState(0);
-  const flushBrief = useRef<(() => Promise<string | null>) | null>(null);
-  const flushKit = useRef<(() => Promise<string | null>) | null>(null);
   const [briefBusy, setBriefBusy] = useState(false);
   const [refreshingDirectFields, setRefreshingDirectFields] = useState(false);
   const directFieldsRefresh = useRef<Promise<void> | null>(null);
@@ -1081,7 +1001,8 @@ export function StudioProductions({
           api={api}
           list={list}
           onOpen={setOpenId}
-          onCreated={detail => {
+          onCreated={(detail, lookError) => {
+            if (lookError) setExitError(lookError);
             list.add(toSummary(detail));
             setOpenId(detail.id);
           }}

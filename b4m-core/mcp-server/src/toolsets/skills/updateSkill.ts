@@ -1,6 +1,7 @@
 import { SKILL_MD_MAX_CHARS } from '@bike4mind/common';
 import { z } from 'zod';
 import { objectIdSchema } from '../../ids';
+import { rateLimitMessage } from '../../rateLimit';
 import { envelope, fail, ok } from '../../results';
 import { defineTool } from '../../tool';
 import { apiError, forbidden, SKILL_NOT_FOUND, SKILLS_SCOPE, str } from './shared';
@@ -56,7 +57,7 @@ export const updateSkill = defineTool({
       case 409:
         return fail(`${apiError(res, 'The update conflicted with another change.')} Re-read with get_skill if needed.`);
       case 429:
-        return fail('Too many requests for this key. Wait a minute, then call again.');
+        return fail(rateLimitMessage(res));
       default:
         return fail(`Updating the skill failed with HTTP ${res.status}. Try again shortly.`);
     }

@@ -51,7 +51,7 @@ const handler = adminApi({
       } catch (error) {
         toBadRequest(error);
       }
-      assertPartnerRuleWritable(req.user, data);
+      await assertPartnerRuleWritable(req.user, data);
       assertKnownEntitlements(data.entitlements);
       await assertOrganizationExists(data.organizationId);
       await assertGrantPackageExists(data.grantPackageId, { requireActive: true });

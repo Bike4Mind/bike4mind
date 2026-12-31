@@ -18,7 +18,7 @@ import { MoreHorizontal } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
-import { partnerRuleFullAdminReason, type IPartnerSignupRuleDocument } from '@bike4mind/common';
+import type { IPartnerSignupRuleDocument } from '@bike4mind/common';
 import {
   fetchPartnerSignupRules,
   updatePartnerSignupRule,
@@ -47,7 +47,10 @@ import {
   useMissingAdminPermission,
   FULL_ADMIN_ONLY,
 } from '../../shared/MissingPermission';
-import PartnerSignupRuleFormDialog, { planLabelForPriceId } from '../../PartnerSignupRuleFormDialog';
+import PartnerSignupRuleFormDialog, {
+  delegateRuleBlockedReason,
+  planLabelForPriceId,
+} from '../../PartnerSignupRuleFormDialog';
 
 const QUERY_KEY = 'partner-signup-rules';
 
@@ -234,7 +237,7 @@ export default function PartnerRulesSection() {
           <AdminPermissionAction
             requirement="identity:manage"
             // The server checks the stored rule, so a delegate cannot flip a rule that grants anything.
-            blockedReason={fullAdminOnlyReason ? partnerRuleFullAdminReason(rule) : null}
+            blockedReason={fullAdminOnlyReason ? delegateRuleBlockedReason(rule) : null}
           >
             {blocked => (
               <Tooltip title={rule.enabled ? 'Enabled - click to disable' : 'Disabled - click to enable'}>

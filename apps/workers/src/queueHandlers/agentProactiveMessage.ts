@@ -43,6 +43,8 @@ const agentProactiveMessageQueuePayload = z.object({
   /** Set when an API key triggered the message; absent from the cron and from browser triggers. */
   viaApiKey: z.boolean().optional(),
   adminRoleWithheld: z.boolean().optional(),
+  /** The account selected by the member who triggered it (null = personal); absent bills their org seat. */
+  billingOrganizationId: z.string().nullable().optional(),
 });
 
 /**
@@ -96,9 +98,9 @@ async function processAgentProactiveMessage(
       return;
     }
 
-    // The meter bills the user's org seat, so that org's model policy governs the message. Read once so the
+    // The meter bills this org, so that org's model policy governs the message. Read once so the
     // meter's admission and the tools see the same snapshot; a missing org doc is unrestricted.
-    const billingOrgId = resolveRequestBillingOrgId({ user });
+    const billingOrgId = resolveRequestBillingOrgId({ user }, payload.billingOrganizationId);
     const billingOrg = billingOrgId ? await organizationRepository.findById(billingOrgId) : null;
     const orgModelPolicy = readOrgModelPolicy(billingOrg?.modelPolicy);
 
@@ -160,6 +162,7 @@ async function processAgentProactiveMessage(
         imageUrlSigningSecret: signingKey('search-image-url'),
         meter: createCompletionMeter(user, logger, 'proactive agent messages', {
           sessionId: config.sessionId,
+          organizationId: billingOrgId ?? null,
           orgModelPolicy,
           viaApiKey,
           featureAdminRoleWithheld,

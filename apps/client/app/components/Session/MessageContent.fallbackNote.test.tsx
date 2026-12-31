@@ -53,7 +53,10 @@ vi.mock('@client/app/hooks/data/feedback', () => ({
     userId,
   ],
 }));
-vi.mock('@client/app/hooks/data/useModelInfo', () => ({ useModelInfo: () => ({ data: [] }) }));
+vi.mock('@client/app/hooks/data/useModelInfo', () => ({
+  useModelInfo: () => ({ data: [] }),
+  useLockedModels: () => ({ data: [{ id: 'locked-model', name: 'Locked Model' }] }),
+}));
 vi.mock('@client/app/hooks/data/settings', () => ({ useSettingsFromServer: () => ({ data: [] }) }));
 vi.mock('@client/app/hooks/usePublishShare', () => ({
   usePublishShare: () => ({ publishAndShare: vi.fn(), modal: null }),
@@ -193,6 +196,12 @@ describe('MessageContent - reply model chip', () => {
     renderWithModel({ name: 'gemini-2.5-pro' });
 
     expect(screen.getByTestId('message-model-chip')).toHaveTextContent('gemini-2.5-pro');
+  });
+
+  it('a reply from a model the plan locks still shows its name', () => {
+    renderWithModel({ name: 'locked-model' });
+
+    expect(screen.getByTestId('message-model-chip')).toHaveTextContent('Locked Model');
   });
 
   it('names the replaced model in a tooltip on a redirected reply', async () => {

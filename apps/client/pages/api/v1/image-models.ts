@@ -9,7 +9,7 @@ const handler = nextRouteForContract(listImageModelsContract, {
   exemptReadsFromDailyRateLimit: true,
   rateLimit: perUserRateLimit('GET /api/v1/image-models'),
 }).get(async (req, res) => {
-  const organizationId = await resolveMediaBillingOrgId(req, undefined);
+  const organizationId = await resolveMediaBillingOrgId(req, undefined, { audit: false });
   const models = await listCallerImageModels(req.user, req.logger, {
     organizationId,
     viaApiKey: Boolean(req.apiKeyInfo),

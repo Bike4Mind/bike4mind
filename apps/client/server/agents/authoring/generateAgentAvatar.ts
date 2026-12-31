@@ -1,7 +1,9 @@
 import { randomUUID } from 'crypto';
 import { estimateImageCredits } from '@bike4mind/services/imageCost';
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { reserveRequestCredits } from '@bike4mind/server-utils/billing/reserveRequestCredits';
+import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { usdToCreditsStochastic } from '@bike4mind/common';
 import { assertMediaModelAdmission } from '@bike4mind/server-utils/billing/assertMediaModelAdmission';
 import type { Logger } from '@bike4mind/observability';
@@ -18,7 +20,7 @@ import { RekognitionImageModerationService, ImageModerationBlockedError } from '
 import { getAvailableModels } from '@bike4mind/llm-adapters';
 import { apiKeyService, type CompletionMeter, meterCompletionBackend } from '@bike4mind/services';
 import { moderateImageOrThrow } from '@bike4mind/services/llm/imageModerationGate';
-import { apiKeyRepository, adminSettingsRepository } from '@bike4mind/database';
+import { apiKeyRepository, adminSettingsRepository, usageEventRepository } from '@bike4mind/database';
 import { OperationsModelService } from '@bike4mind/server-utils/services/operationsModelService';
 
 import { KnowledgeType } from '@bike4mind/common';
@@ -191,14 +193,17 @@ export async function generateAgentAvatar(
     imageBackend: imageModelInfo.backend,
   });
 
-  await assertMediaModelAdmission(
-    user,
-    imageModelId,
-    !user.isAdmin,
-    resolveRequestBillingOrgId(billingRequest ?? { user }, undefined),
-    undefined,
-    { feature: 'image', viaApiKey: Boolean(billingRequest?.apiKeyInfo) }
-  );
+  const billing = billingRequest ?? { user, logger, headers: {} };
+  const billingOrganizationId = await resolveRequestPayer(billing);
+  await assertMediaModelAdmission(user, imageModelId, !user.isAdmin, billingOrganizationId, undefined, {
+    feature: 'image',
+    viaApiKey: Boolean(billingRequest?.apiKeyInfo),
+  });
+
+  // The image reservation rechecks after the prompt. Refuse a capped request before paying for the prompt.
+  const payer = { user, req: billing, billingOrganizationId, logger };
+  await checkFreeTierDailySpendCap({ ...payer, usageEventRepository });
+  await checkFreeTierFeatureDailyLimit({ ...payer, feature: 'image' });
 
   const userPrompt = buildAgentVisualPrompt(agent);
   let generatedPrompt = '';
@@ -301,9 +306,8 @@ export async function generateAgentAvatar(
     throw new Error('OpenAI model selected but no OpenAI API key available');
   }
 
-  const imageService = isBFLModel
-    ? aiImageService('bfl', apiKeyTable.bfl!, logger)
-    : aiImageService('openai', apiKeyTable.openai!, logger);
+  const provider = isBFLModel ? 'bfl' : 'openai';
+  const imageService = aiImageService(provider, (isBFLModel ? apiKeyTable.bfl : apiKeyTable.openai)!, logger);
 
   imageLogger.info(`Generating with ${imageModelId} using ${isBFLModel ? 'BFL' : 'OpenAI'} service:`, imageParams);
   const { requiredCredits, usdCost } = estimateImageCredits(imageModelInfo, 1, imageParams);
@@ -312,10 +316,11 @@ export async function generateAgentAvatar(
     { names: ['enforceCredits'], skipCache: true }
   );
   const reservation = await reserveRequestCredits({
-    req: billingRequest ?? { user, logger },
+    req: billing,
     requiredCredits,
     enforceCredits: getSettingsValue('enforceCredits', billingSettings),
     featureLabel: 'avatar generation',
+    freeTierFeature: 'image',
   });
   let generatedImages: string[];
   try {
@@ -326,13 +331,32 @@ export async function generateAgentAvatar(
     throw error;
   }
   const generationId = randomUUID();
-  // Settle before moderation/storage checks: the provider has already billed for the image.
-  await reservation.settle(usdToCreditsStochastic(usdCost), {
+  // The provider has already billed for the image, even if moderation or storage fails later.
+  const creditsCharged = await reservation.settle(usdToCreditsStochastic(usdCost), {
     type: 'image_generation_usage',
     model: imageModelId,
     questId: generationId,
     sessionId: generationId,
   });
+  await usageEventRepository
+    .record({
+      requestId: generationId,
+      userId,
+      ownerId: reservation.ownerId,
+      ownerType: reservation.ownerType,
+      feature: 'image_generation',
+      provider,
+      model: imageModelId,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedInputTokens: 0,
+      cacheWriteTokens: 0,
+      units: 1,
+      costUsd: usdCost,
+      creditsCharged,
+      status: 'ok',
+    })
+    .catch(error => logger.warn('[Agent Avatar] failed to record image usage', { generationId, error }));
 
   const imageUrl = generatedImages[0];
   imageLogger.info(`Generated image URL: ${imageUrl.substring(0, 100)}...`);

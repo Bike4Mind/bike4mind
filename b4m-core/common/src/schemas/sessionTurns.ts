@@ -173,6 +173,9 @@ export const SessionTurnComposerOptionsSchema = ChatCompletionInvokeParamsSchema
     params: ChatCompletionCreateInputSchema.omit({ model: true }).partial().optional(),
     // Sent by a client that reads `model_switch` off the `turn` event; without it a limit refuses the turn.
     allowModelSwitch: z.boolean().optional(),
+    // Asks for a free try of the trial model named by the request's `model`. The server decides
+    // (packages/server-utils/src/billing/modelTrial.ts) and answers 403 model_trial_unavailable otherwise.
+    modelTrial: z.boolean().optional(),
   });
 export type SessionTurnComposerOptions = z.infer<typeof SessionTurnComposerOptionsSchema>;
 

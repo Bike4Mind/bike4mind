@@ -128,6 +128,8 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     throw new UnauthorizedError('Connection is not registered to this user');
   }
 
+  // No subscription honors Space shares yet: no Space path (share removal, leave, member removal,
+  // Space delete) calls rescopeUserSubscriptions, so a Space reader refreshes instead.
   const userAbility = ability(user);
 
   const requestedOrgId =

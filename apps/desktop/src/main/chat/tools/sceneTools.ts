@@ -1,6 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { directorStepOn } from '@bike4mind/common';
-import { MAX_SCENE_ASSETS, type SceneAuthoring, type SceneResult } from '../productions/localGeneration/sceneAuthoring';
+import {
+  BARE_END,
+  MAX_SCENE_ASSETS,
+  type SceneAuthoring,
+  type SceneResult,
+} from '../productions/localGeneration/sceneAuthoring';
+import { getTemplateShots, layoutGuide } from '../productions/looks';
+import { composeShot } from '../productions/looks/shots/compose';
+import { readFill, readTheme } from '../productions/looks/shots/fill';
+import { BLOCK_TYPES, FILL_LIMITS, type UiTheme } from '../productions/looks/shots/types';
 import { aspectsOf } from './productionLocal';
 import type { ProductionToolContext } from './productionTools';
 import { showAndKeepImage } from './toolImages';
@@ -17,6 +26,9 @@ export const MAX_LOOKS = 8;
 
 const studied = new WeakMap<SceneAuthoring, number>();
 const looked = new WeakMap<SceneAuthoring, number>();
+const styled = new WeakSet<SceneAuthoring>();
+/** The interface colours given last this turn, so a corrected shot need not repeat them. */
+const themes = new WeakMap<SceneAuthoring, UiTheme>();
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -79,7 +91,7 @@ export const studioProjectTool: ToolDefinition = {
         return 'Error: the reading allowance for this turn is used up. Write the scenes from what you have read.';
       }
       const project = await scenes.project();
-      if (!project) return 'Error: no project folder is linked.';
+      if (!project && !scenes.images) return 'Error: no project folder is linked.';
       const query = optionalText(input, 'query');
       const limit = optionalNumber(input, 'limit');
       const scope = { ...(query ? { query } : {}), ...(limit !== undefined ? { limit } : {}) };
@@ -87,6 +99,30 @@ export const studioProjectTool: ToolDefinition = {
         studied.set(scenes, (studied.get(scenes) ?? 0) + text.length);
         return asProjectData(text);
       };
+      if (input.action === 'art') {
+        const found = await project?.art(scope);
+        const attached = await scenes.images?.list();
+        return reply(
+          [
+            ...(found
+              ? [
+                  `${found.total} images; ${found.items.length} shown.`,
+                  ...found.items.map(item => `${item.path} ${item.width}x${item.height}`),
+                ]
+              : []),
+            ...(attached
+              ? [
+                  'Product images the user attached, used by path like a project file:',
+                  ...attached.items.map(item => `${item.path} (${item.name})`),
+                  ...attached.missing.map(line => `Not available: ${line}`),
+                ]
+              : []),
+          ].join('\n')
+        );
+      }
+      if (!project) {
+        return 'Error: no project folder is linked. Use action art for the product images the user attached.';
+      }
       switch (input.action) {
         case 'list': {
           const { files, total, folders } = await project.list(scope);
@@ -112,15 +148,6 @@ export const studioProjectTool: ToolDefinition = {
           const { text, lines, nextLine } = await project.read(path, optionalNumber(input, 'startLine'));
           const more = nextLine ? `\n(${lines} lines; continue with startLine ${nextLine})` : '';
           return reply(`${path}\n${text}${more}`);
-        }
-        case 'art': {
-          const { items, total } = await project.art(scope);
-          return reply(
-            [
-              `${total} images; ${items.length} shown.`,
-              ...items.map(item => `${item.path} ${item.width}x${item.height}`),
-            ].join('\n')
-          );
         }
         default:
           return 'Error: action must be list, search, read or art.';
@@ -162,6 +189,50 @@ export const studioLookTool: ToolDefinition = {
     }),
 };
 
+export const studioStyleTool: ToolDefinition = {
+  schema: {
+    name: 'studio_style',
+    description:
+      'List the finished, animated shots of the template the user chose, to fill with studio_template_shots. Call it ' +
+      'once before the storyboard.',
+    parameters: {
+      type: 'object',
+      properties: {
+        custom: {
+          type: 'boolean',
+          description: 'true returns the long guide for writing a shot by hand with studio_scene. Rarely needed.',
+        },
+      },
+    },
+  },
+  run: (input, context) =>
+    authoring(context, async ({ production, scenes }) => {
+      if (input.custom !== true) {
+        return scenes.template ? layoutGuide(scenes.template.id) : 'Error: no template is set for this production.';
+      }
+      // The frames are drawn afresh each time, so a repeated call gets the words alone.
+      const again = styled.has(scenes);
+      styled.add(scenes);
+      const composition = again ? undefined : await production.client.get(production.compositionId);
+      const style = await scenes.style(
+        composition ? aspectsOf(composition) : [],
+        directorStepOn(composition?.directorSteps, 'captions'),
+        context.signal
+      );
+      if (!style) return 'Error: no template is set for this production.';
+      const notShown: string[] = [];
+      for (const { aspectRatio, png } of style.sheets) {
+        const { shown } = await showAndKeepImage(context, png, 'image/png', `The template in ${aspectRatio}`);
+        if (!shown.ok) notShown.push(`${aspectRatio}: ${shown.reason}`);
+      }
+      const frames =
+        style.sheets.length > notShown.length
+          ? 'The frames show the finished scene below, for an invented product.\n\n'
+          : '';
+      return `${frames}${style.text}`;
+    }),
+};
+
 function readAssets(value: unknown): { path: string; name: string }[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new Error('assets must be a list of { path, name }.');
@@ -184,7 +255,7 @@ function nextStep({ status, attemptsLeft, earlierKept }: SceneResult, hasTake: b
   if (attemptsLeft > 0) return 'Fix every error and submit the whole scene again.';
   return earlierKept
     ? 'No attempts are left. The version that passed earlier will be used.'
-    : 'No attempts are left. This shot will be drawn from a plain template; tell the user so at the end.';
+    : 'No attempts are left. This shot will be drawn from a plain layout; tell the user so at the end.';
 }
 
 export const studioSceneTool: ToolDefinition = {
@@ -248,6 +319,7 @@ export const studioSceneTool: ToolDefinition = {
         return `Error: no shot with id ${shotId}; the shots are ${ids || 'none yet, so call production_storyboard first'}.`;
       }
       const aspectRatios = aspectsOf(composition);
+      const position = composition.shots.indexOf(shot);
       const result = await scenes.submit(
         {
           shot,
@@ -260,6 +332,7 @@ export const studioSceneTool: ToolDefinition = {
           },
           ...(typeof input.sharedCss === 'string' ? { sharedCss: input.sharedCss } : {}),
           assets: readAssets(input.assets),
+          middle: position > 0 && position < composition.shots.length - 1,
         },
         context.signal,
         ratio => context.report?.progress(`Checking the scene of ${shotId} in ${ratio}...`)
@@ -282,4 +355,246 @@ export const studioSceneTool: ToolDefinition = {
     }),
 };
 
-export const SCENE_TOOLS: readonly ToolDefinition[] = [studioProjectTool, studioLookTool, studioSceneTool];
+const upTo = ({ words, chars }: { words: number; chars: number }): string =>
+  `At most ${words} ${words === 1 ? 'word' : 'words'}, ${chars} characters.`;
+
+/** Each check runs a browser of its own. */
+const SHOTS_AT_ONCE = 2;
+const SHOTS_PER_SHEET = 6;
+
+interface FilledShot {
+  shotId: string;
+  /** `invalid`: the fields were refused before anything was rendered, which costs no attempt. */
+  status: SceneResult['status'] | 'invalid';
+  errors?: string[];
+  warnings?: string[];
+  attemptsLeft?: number;
+  note?: string;
+}
+
+export const studioTemplateShotsTool: ToolDefinition = {
+  schema: {
+    name: 'studio_template_shots',
+    description:
+      "Make storyboarded shots from the template's finished, animated layouts by filling in words and the product's real " +
+      'pictures and screens. Pass every shot in one call. Each is checked in every aspect ratio and saved for ' +
+      'production_generate_shot, and you see the frames of the whole film together. A shot that fails is reported ' +
+      'alone; send only that one again.',
+    parameters: {
+      type: 'object',
+      properties: {
+        theme: {
+          type: 'object',
+          description: "The product's own interface colours as #RRGGBB, for screens rebuilt from blocks or html.",
+          properties: { background: { type: 'string' }, text: { type: 'string' }, accent: { type: 'string' } },
+          required: ['background', 'text', 'accent'],
+        },
+        shots: {
+          type: 'array',
+          minItems: 1,
+          maxItems: FILL_LIMITS.shots,
+          items: {
+            type: 'object',
+            properties: {
+              shotId: { type: 'string', description: 'A shot of the current storyboard, e.g. "shot-1".' },
+              layout: { type: 'string', description: 'A layout id from studio_style.' },
+              headline: { type: 'string', description: upTo(FILL_LIMITS.headline) },
+              line: { type: 'string', description: `Optional supporting line. ${upTo(FILL_LIMITS.line)}` },
+              cta: { type: 'string', description: `Closing layouts: the call to action. ${upTo(FILL_LIMITS.cta)}` },
+              url: {
+                type: 'string',
+                description: `Closing layouts: a web address without https. ${upTo(FILL_LIMITS.url)}`,
+              },
+              logo: { type: 'string', description: 'Opening and closing layouts: path of the logo file.' },
+              visuals: {
+                type: 'array',
+                maxItems: 3,
+                description:
+                  'The product, as many as the layout takes. Required in every shot between the first and the last. ' +
+                  'Each has exactly one of image, blocks or html.',
+                items: {
+                  type: 'object',
+                  properties: {
+                    image: {
+                      type: 'string',
+                      description: 'Path of a real screenshot, photo or art from studio_project art.',
+                    },
+                    label: { type: 'string', description: `Optional caption on it. ${upTo(FILL_LIMITS.label)}` },
+                    focus: {
+                      type: 'object',
+                      description: 'With image: the part to move in on, in percent from its top left.',
+                      properties: { x: { type: 'number' }, y: { type: 'number' } },
+                      required: ['x', 'y'],
+                    },
+                    tap: { type: 'boolean', description: 'With image and focus: a cursor presses that spot.' },
+                    cutout: { type: 'boolean', description: 'With image: it has a transparent background.' },
+                    pixelArt: { type: 'boolean', description: 'With image: keep its pixels sharp.' },
+                    screen: {
+                      type: 'string',
+                      description: `With blocks or html: which real screen it is. ${upTo(FILL_LIMITS.label)}`,
+                    },
+                    blocks: {
+                      type: 'array',
+                      minItems: 2,
+                      maxItems: FILL_LIMITS.blocks,
+                      description:
+                        'A real screen rebuilt from top to bottom with its real labels. A field is typed into, then the ' +
+                        'block with tap is pressed, then after texts replace the old ones and late blocks appear.',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          type: {
+                            type: 'string',
+                            enum: [...BLOCK_TYPES],
+                            description: 'bar: title bar. me and reply: chat messages. stat: a large number.',
+                          },
+                          text: { type: 'string', description: upTo(FILL_LIMITS.blockText) },
+                          detail: { type: 'string', description: `At the right end. ${upTo(FILL_LIMITS.blockDetail)}` },
+                          after: {
+                            type: 'string',
+                            description: 'What detail, or text without one, becomes after the tap.',
+                          },
+                          tap: { type: 'boolean', description: 'Pressed by the cursor. One block at most.' },
+                          late: { type: 'boolean', description: 'Appears after the tap.' },
+                        },
+                        required: ['type', 'text'],
+                      },
+                    },
+                    html: {
+                      type: 'string',
+                      description:
+                        `Only for a screen blocks cannot show: a fragment 760 px wide, at most ${FILL_LIMITS.html} characters. ` +
+                        'Classes only, no ids, images or script. Class tap is pressed; class late appears after it.',
+                    },
+                    css: {
+                      type: 'string',
+                      description: `Styles of html by class, at most ${FILL_LIMITS.css} characters. No url() or @ rules.`,
+                    },
+                  },
+                },
+              },
+            },
+            required: ['shotId', 'layout', 'headline'],
+          },
+        },
+      },
+      required: ['shots'],
+    },
+  },
+  run: (input, context) =>
+    authoring(context, async ({ production, scenes }) => {
+      const { template } = scenes;
+      if (!template) return 'Error: no template is set for this production. Write its shots with studio_scene.';
+      const entries: unknown[] = Array.isArray(input.shots) ? input.shots : [];
+      if (!entries.length || entries.length > FILL_LIMITS.shots) {
+        return `Error: shots must be a list of 1 to ${FILL_LIMITS.shots} shots.`;
+      }
+      const { theme: given, problem } = readTheme(input.theme);
+      if (problem) return `Error: ${problem}`;
+      if (given) themes.set(scenes, given);
+      const theme = themes.get(scenes);
+      const composition = await production.client.get(production.compositionId);
+      const { shots } = composition;
+      if (!shots.length) return 'Error: there are no shots yet, so call production_storyboard first.';
+      const aspectRatios = aspectsOf(composition);
+      const captions = directorStepOn(composition.directorSteps, 'captions');
+      const dress = getTemplateShots(template.id);
+      const seen = new Set<string>();
+      const frames = new Map<number, SceneResult['sheets']>();
+
+      const make = async (entry: unknown, index: number): Promise<FilledShot> => {
+        const fields = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+        const shotId = typeof fields.shotId === 'string' ? fields.shotId : `shots[${index}]`;
+        const position = shots.findIndex(shot => shot.id === shotId);
+        const invalid = (errors: string[]): FilledShot => ({ shotId, status: 'invalid', errors });
+        if (position < 0) return invalid([`no such shot; the shots are ${shots.map(shot => shot.id).join(', ')}.`]);
+        if (seen.has(shotId)) return invalid(['this shot is already in the same call.']);
+        seen.add(shotId);
+        const last = position === shots.length - 1;
+        const role = position === 0 ? 'opening' : last ? 'closing' : 'middle';
+        const { fill, layout, problems } = readFill(fields, dress.layouts, role);
+        if (!fill || !layout) return invalid(problems);
+        const shot = shots[position]!;
+        const { scene, assets } = composeShot(dress, layout, fill, {
+          ...(theme ? { theme } : {}),
+          colors: template.colors,
+          first: position === 0,
+        });
+        const result = await scenes
+          .submit(
+            { shot, aspectRatios, captions, scene, assets, middle: role === 'middle', selfContained: true },
+            context.signal,
+            ratio => context.report?.progress(`Checking ${shotId} in ${ratio}...`)
+          )
+          .catch((error: unknown) => {
+            if (context.signal.aborted) throw error;
+            return { error: errorText(error) };
+          });
+        if ('error' in result) return { shotId, status: 'rejected', errors: [result.error] };
+        frames.set(index, result.sheets);
+        // The other findings are about the layout, which the director cannot change.
+        const warnings = result.warnings.filter(warning => warning === BARE_END);
+        return {
+          shotId,
+          status: result.status,
+          ...(result.errors.length ? { errors: result.errors } : {}),
+          ...(warnings.length ? { warnings } : {}),
+          ...(result.status === 'saved' ? {} : { attemptsLeft: result.attemptsLeft }),
+          ...(result.status === 'saved' || result.attemptsLeft > 0 ? {} : { note: nextStep(result, false) }),
+          ...(result.status === 'saved' && shot.chosenFileId
+            ? { note: 'It still has its old picture: generate it with retake: true.' }
+            : {}),
+        };
+      };
+
+      const results: FilledShot[] = [];
+      const waiting = [...entries.entries()];
+      await Promise.all(
+        Array.from({ length: SHOTS_AT_ONCE }, async () => {
+          for (let next = waiting.shift(); next; next = waiting.shift()) {
+            context.signal.throwIfAborted();
+            results[next[0]] = await make(next[1], next[0]);
+          }
+        })
+      );
+
+      const notShown: string[] = [];
+      for (const ratio of aspectRatios) {
+        const sheets = results.flatMap(({ shotId, status }, index) => {
+          const sheet = frames.get(index)?.find(({ aspectRatio }) => aspectRatio === ratio);
+          return sheet ? [{ label: `${shotId}${status === 'saved' ? '' : ' (not saved)'}`, png: sheet.png }] : [];
+        });
+        for (let from = 0; from < sheets.length; from += SHOTS_PER_SHEET) {
+          try {
+            const png = await scenes.overview(sheets.slice(from, from + SHOTS_PER_SHEET), context.signal);
+            const { shown } = await showAndKeepImage(context, png, 'image/png', `The shots in ${ratio}`);
+            if (!shown.ok) notShown.push(`${ratio}: ${shown.reason}`);
+          } catch (error) {
+            // The scenes are saved whether or not their frames can be shown.
+            if (context.signal.aborted) throw error;
+            notShown.push(`${ratio}: ${errorText(error)}`);
+          }
+        }
+      }
+      const failed = results.filter(({ status }) => status !== 'saved').map(({ shotId }) => shotId);
+      return JSON.stringify({
+        shots: results,
+        ...(notShown.length ? { framesNotShown: notShown } : {}),
+        next: failed.length
+          ? `Send only ${failed.join(', ')} again, with the fields its errors name corrected. The saved shots are done.`
+          : 'Look at the frames once. Send a shot again only for a defect you can see, such as the wrong picture or cut-off ' +
+            'words; otherwise, once every shot is saved, call production_generate_shot.',
+      });
+    }),
+};
+
+/** Offered only to a production with a look (registry.ts). */
+export const TEMPLATE_TOOLS: readonly ToolDefinition[] = [studioStyleTool, studioTemplateShotsTool];
+
+export const SCENE_TOOLS: readonly ToolDefinition[] = [
+  studioProjectTool,
+  studioLookTool,
+  studioStyleTool,
+  studioTemplateShotsTool,
+  studioSceneTool,
+];

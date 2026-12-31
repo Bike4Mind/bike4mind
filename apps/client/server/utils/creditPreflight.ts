@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from 'http';
 import {
   adminSettingsRepository,
   creditTransactionRepository,
@@ -15,6 +16,7 @@ import {
 } from '@bike4mind/common';
 import type { ILogger } from '@bike4mind/observability';
 import { reserveRequestCredits, type CreditLedgerEntry } from '@bike4mind/server-utils/billing/reserveRequestCredits';
+import type { CreditLimitedFeature } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import type { SpendFreezeApiKey } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { attributeToRequestApiKey } from '@bike4mind/server-utils/billing/attributeToRequestApiKey';
 import { notifyOrgEvent } from '@bike4mind/services/organizationService/orgEventObserver';
@@ -104,6 +106,7 @@ export async function assertPreflightCredits({
 /** The slice of an authenticated request a hold reads. */
 export interface PreflightBillingRequest {
   user: IUserDocument;
+  headers: IncomingHttpHeaders;
   apiKeyInfo?: Pick<Express.ApiKeyInfo, 'billingOwnerType' | 'organizationId'> &
     Partial<Pick<Express.ApiKeyInfo, 'keyId'>>;
   logger: ILogger;
@@ -139,6 +142,7 @@ export async function holdPreflightCredits({
   billingOrganizationId,
   spendFreezeApiKey,
   run,
+  freeTierFeature,
 }: {
   req: PreflightBillingRequest;
   requiredCredits: number;
@@ -148,6 +152,8 @@ export async function holdPreflightCredits({
   spendFreezeApiKey?: SpendFreezeApiKey;
   /** The completion run this call draws from (resolvePaidCallRun): claimed with the hold, recorded on the ledger row. */
   run?: CompletionRunAttribution;
+  /** See reserveRequestCredits' freeTierFeature. */
+  freeTierFeature?: CreditLimitedFeature;
 }): Promise<PreflightCreditHold> {
   const { user, logger } = req;
   const settings = await getSettingsMap(
@@ -165,6 +171,7 @@ export async function holdPreflightCredits({
       billingOrganizationId,
       spendFreezeApiKey,
       run,
+      freeTierFeature,
     });
   } catch (err) {
     // A spent run is not a credit shortfall: it keeps its own 422 code so the caller can pause rather than top up.

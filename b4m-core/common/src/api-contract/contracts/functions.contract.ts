@@ -48,6 +48,11 @@ const CALL_NOT_FOUND =
   "No call with that id was made by the key owner, or its result is more than 24 hours old. Another person's call " +
   'answers this same 404.';
 
+const INVOKE_RATE_LIMITED =
+  `${RATE_LIMITED} An asynchronous call is also refused with \`errorCode: "concurrency_limit_exceeded"\` while ` +
+  'the caller already has `limit` calls queued or running; that answer carries no `Retry-After`, so send it ' +
+  'again once a pending call finishes.';
+
 const PAGE_422 =
   '`limit` is out of range, or `cursor` is malformed or was issued by a different endpoint. A cursor is opaque: ' +
   'pass back exactly the `next_cursor` you were given.';
@@ -153,7 +158,7 @@ export const invokeFunctionContract = defineEndpoint({
         'The body is malformed, or `input` does not fit `input_schema`; `problems` names each field and why.',
       schema: InvokeFunctionInputErrorSchema,
     },
-    429: { description: RATE_LIMITED, schema: ApiErrorSchema },
+    429: { description: INVOKE_RATE_LIMITED, schema: ApiErrorSchema },
     502: {
       description:
         'The function ran and failed: it raised an error (`outcome: "error"`), ran out of memory (`memory`), ' +

@@ -12,8 +12,9 @@ vi.mock('./hyperframesCli', () => ({
 }));
 
 const { localImageEndpoint } = await import('./LocalImageEndpointPreference');
-const { NO_LOCAL_GENERATOR, localGenerators, pickLocalGenerator, probeLocalSteps, usableLocalModes } =
+const { NO_LOCAL_GENERATOR, localGenerators, localToolsOff, pickLocalGenerator, probeLocalSteps, usableLocalModes } =
   await import('./registry');
+const { LOCAL_TOOLS_MODES } = await import('@shared/directSteps');
 const { localImageBackendLabel } = await import('./keyFrameBackend');
 const { LOCAL_DIFFUSION_ID } = await import('./localDiffusionGenerator');
 const { RENDERED_FRAMES_ID } = await import('./renderedFrameGenerator');
@@ -72,6 +73,16 @@ describe('local generator registry', () => {
     expect(await usableLocalModes({ music: 'local' }, [])).toEqual({});
     probe.mockClear();
     expect(await usableLocalModes({}, [ready])).toEqual({});
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('says why Local tools can make no picture, and nothing when the cloud or this computer makes them', async () => {
+    const probe = vi.fn(async () => ({ available: false, reason: 'no CLI' }));
+    const missing = [fake('a', 'images', probe)];
+    expect(await localToolsOff(LOCAL_TOOLS_MODES, [], missing)).toMatch(/Local tools is chosen.*: no CLI\.$/);
+    probe.mockClear();
+    expect(await localToolsOff(LOCAL_TOOLS_MODES, ['images'], missing)).toBeUndefined();
+    expect(await localToolsOff({ images: 'local' }, [], missing)).toBeUndefined();
     expect(probe).not.toHaveBeenCalled();
   });
 });

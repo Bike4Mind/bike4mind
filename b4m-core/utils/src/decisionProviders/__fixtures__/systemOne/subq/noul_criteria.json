@@ -1,0 +1,13 @@
+{
+  "model": "subq-snap-1.3",
+  "answers": {
+    "is_urgent": {
+      "type": "noul",
+      "noul": 0.031044604256749153
+    }
+  },
+  "usage": {
+    "input_tokens": 95,
+    "output_tokens": 0
+  }
+}

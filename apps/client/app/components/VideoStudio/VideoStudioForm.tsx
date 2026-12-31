@@ -27,13 +27,21 @@ const VIDEO_FORM_RULES: StudioFormRules<VideoModel, VideoFormState> = { initialF
 
 type VideoStudioFormProps = {
   models: NonEmptyList<VideoModel>;
+  // The list is being replaced (an account switch): values stay editable, submit waits for the new list.
+  modelsUpdating?: boolean;
   isSubmitting: boolean;
   onSubmit: (body: CreateVideoGenerationBody) => void;
   // Create v2: model cards, visual controls, and a model switch that keeps every value (marking the ones it rejects).
   createV2?: boolean;
 };
 
-const VideoStudioForm = ({ models, isSubmitting, onSubmit, createV2 = false }: VideoStudioFormProps) => {
+const VideoStudioForm = ({
+  models,
+  modelsUpdating = false,
+  isSubmitting,
+  onSubmit,
+  createV2 = false,
+}: VideoStudioFormProps) => {
   // Create v2 opens on the ranker's pick; legacy keeps the server's order.
   const ordered = useMemo(() => (createV2 ? withRankedVideoDefaultFirst(models) : models), [models, createV2]);
   const { form, model, changes, update, selectModel, replace } = useCapabilityFormState(
@@ -73,7 +81,7 @@ const VideoStudioForm = ({ models, isSubmitting, onSubmit, createV2 = false }: V
       )}
       estimateCredits={estimateCredits(form)}
       submitLabel="Generate video"
-      canSubmit={canSubmit(form)}
+      canSubmit={!modelsUpdating && canSubmit(form)}
       isSubmitting={isSubmitting}
       onSubmit={() => onSubmit(toCreateBody(form, model))}
     >

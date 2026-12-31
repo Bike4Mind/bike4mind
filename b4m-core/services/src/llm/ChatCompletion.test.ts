@@ -1062,6 +1062,7 @@ describe('ChatCompletionProcess', () => {
         ['session', 'session', undefined],
         ['API key', 'apiKey', 'key-1'],
         ['legacy API key', undefined, 'key-1'],
+        ['mislabeled key', 'internal', 'key-1'],
       ] as const)('applies the chat rule to a queued %s turn', async (_label, authOrigin, apiKeyId) => {
         const { body, complete } = turn();
         await gateOn({ chat: { models: [ChatModels.GPT4_1], allowApiKey: false } });
@@ -9489,6 +9490,69 @@ describe('ChatCompletionProcess', () => {
           'text_generation_usage',
           expect.objectContaining({ credits: -charged, metadata: { cheapLane: true } })
         );
+      });
+
+      describe('on a granted model', () => {
+        const model = ChatModels.GPT4;
+        const grant = (budget?: unknown) =>
+          Object.assign(service, {
+            grantedModelId: model,
+            cheapLane: {
+              turn: { model, webSession: true, laneModels: [model] },
+              capped: true,
+              maxPromptTokens: 32_000,
+              budget,
+            },
+          });
+        const answer = () =>
+          vi.fn<ICompletionBackend['complete']>().mockImplementation(async (_model, _messages, _options, callback) => {
+            await callback(['An answer'], { inputTokens: 10, outputTokens: 100 });
+          });
+
+        it('charges the budget and not the user, and is not recorded as lane usage', async () => {
+          const { state, incrementCredits } = fakeBalance(BALANCE);
+          const settle = vi.fn().mockResolvedValue(undefined);
+          grant({
+            reserve: vi.fn(async ({ preferredUsd }: { preferredUsd: number }) => ({
+              refused: false,
+              holdUsd: preferredUsd,
+              settle,
+              release: vi.fn(),
+              abandon: vi.fn(),
+            })),
+          });
+          const usageEventsRecord = vi.fn().mockResolvedValue(null);
+          mockDb.usageEvents = { record: usageEventsRecord };
+          setupPersonalTurn(incrementCredits, answer());
+          mockQuest.sessionId = 'session1';
+
+          await service.process({ body: personalBody(), logger: mockLogger });
+
+          expect(state.balance).toBe(BALANCE);
+          expect(incrementCredits).not.toHaveBeenCalled();
+          expect(settle).toHaveBeenCalledTimes(1);
+          const recorded = usageEventsRecord.mock.calls[0][0];
+          expect(recorded.creditsCharged).toBe(0);
+          expect(recorded.requestMeta?.cheapLane).toBeUndefined();
+        });
+
+        it.each([
+          ['has no budget', undefined],
+          [
+            'is refused by its budget',
+            { reserve: async () => ({ refused: true, refusal: { message: 'used up', code: 'spend_cap_exceeded' } }) },
+          ],
+        ])('does not run, or charge the user, when it %s', async (_label, budget) => {
+          const { state, incrementCredits } = fakeBalance(BALANCE);
+          grant(budget);
+          const complete = answer();
+          setupPersonalTurn(incrementCredits, complete);
+
+          await service.process({ body: personalBody(), logger: mockLogger }).catch(() => {});
+
+          expect(complete).not.toHaveBeenCalled();
+          expect(state.balance).toBe(BALANCE);
+        });
       });
 
       it('keeps the lane marker on both records when a thrown abort settles partial usage', async () => {

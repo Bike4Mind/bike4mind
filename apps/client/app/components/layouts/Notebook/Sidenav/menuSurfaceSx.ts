@@ -133,8 +133,7 @@ export const menuListSx = ({ gap = '4px', radius = MENU_SURFACE_RADIUS }: MenuLi
  * rather than re-deriving that.
  *
  * The app's other Select listboxes are a separate open set, not exceptions to this one: most set
- * only a maxHeight and so still take Joy's popup ground, and Credits/AccountSelector grounds
- * itself from its own palette token.
+ * only a maxHeight and so still take Joy's popup ground.
  */
 export const selectListboxSx = (theme: Theme, opts?: MenuListOpts) => ({
   ...menuListSx(opts),

@@ -64,6 +64,9 @@ export const b4mLLMTools = z.enum([
   'list_my_data_lakes',
   'create_data_lake',
   'save_content_to_data_lake',
+  // Read the caller's artifacts through the artifact viewer's own read rule (ARTIFACT_READ_TOOL_NAMES)
+  'list_artifacts',
+  'get_artifact',
   // Agent delegation
   'delegate_to_agent',
   // Navigation tool
@@ -137,6 +140,13 @@ export const MEDIA_GENERATION_TOOL_NAMES = [
   'production_add_audio',
   'production_assemble',
 ] as const satisfies readonly B4MLLMTools[];
+
+/**
+ * The artifact read tools. Same names and inputs as the MCP server's notebooks toolset, so web chat,
+ * the CLI/MCP and Desktop agree. Offered on a signed-in chat turn that asks about artifacts
+ * (shouldOfferArtifactTools in services).
+ */
+export const ARTIFACT_READ_TOOL_NAMES = ['list_artifacts', 'get_artifact'] as const satisfies readonly B4MLLMTools[];
 
 /** Every data-lake tool - offered, trimmed and paired together (see resolveEnabledTools in services). */
 export const DATA_LAKE_TOOL_NAMES = [

@@ -205,6 +205,7 @@ import { resolveLakeMemoryScope } from './resolveLakeMemoryScope';
 import { MCPClient } from '@bike4mind/mcp';
 import { canonicalId, mergeIds } from '../utils/objectIds';
 import type { CustomMcpToolHost } from './tools/customMcpTools';
+import type { ArtifactToolDb } from './tools/implementation/artifacts/adapters';
 import { mergeRetrievalSummary, type RetrievalSummary } from './tools/retrievalSummaryMerge';
 import { scrubStaleProjectFiles } from '../sessionService/scrubStaleFileReferences';
 import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
@@ -392,6 +393,11 @@ interface DatabaseAdapters {
    * `resolveSearchBudgets` falls back to the byte-identical platform path when this is absent.
    */
   scopedSettings?: Pick<IScopedSettingsRepository, 'findOverrides'>;
+  /** Flow to ToolContext.db unchanged for list_artifacts / get_artifact; see ArtifactToolDb. */
+  artifacts?: ArtifactToolDb['artifacts'];
+  artifactContents?: ArtifactToolDb['artifactContents'];
+  artifactVersions?: ArtifactToolDb['artifactVersions'];
+  artifactSources?: ArtifactToolDb['artifactSources'];
 }
 export type featureNames =
   | 'slack'
@@ -549,6 +555,8 @@ export interface IChatCompletionServiceOptions {
     /** Set when the account is out of credits: the platform pays for the turn out of this budget. */
     budget?: CheapLaneBudget;
   };
+  /** See ModelAdmissionInput.grantedModelId. Set with a `cheapLane` that carries the budget paying for the turn. */
+  grantedModelId?: string;
   /**
    * Resolve a session-activatable registry prompt's CURRENT content by id (e.g. 'triage_router').
    * Injected so the core takes no dependency on the app-layer prompt registry; the injector also

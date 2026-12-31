@@ -10,6 +10,7 @@ import { GetEffectiveApiKeyAdapters } from '../../../apiKeyService';
 import type { GeneratedImageCounter } from '../../recordGeneratedImages';
 import type { OperationalBillingAdapters } from '../../../billing/recordOperationalUsage';
 import type { OperationalBillingCheck } from '../../../billing/isOperationalBillingEnabled';
+import type { ArtifactToolDb } from '../implementation/artifacts/adapters';
 import {
   IChatHistoryItemDocument,
   IChatHistoryItemRepository,
@@ -285,7 +286,7 @@ export interface ToolContext {
      * so a lean tool harness that omits it keeps platform-only resolution rather than failing.
      */
     scopedSettings?: Pick<IScopedSettingsRepository, 'findOverrides'>;
-  };
+  } & ArtifactToolDb;
   /**
    * Caller's RESOLVED entitlement keys (subscription- + tag-derived), resolved app-side
    * and passed down so entitlement-gated data lakes resolve in retrieval tools. Empty/

@@ -318,6 +318,11 @@ export const billingHolders = {
       },
     ],
   },
+  // How many free model tries an account used, keyed by the account.
+  ModelTrialUse: {
+    kind: 'holder',
+    references: [{ path: '_id', matchBy: 'userId', action: 'deleteDocument' }],
+  },
   UserLimitEvent: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],

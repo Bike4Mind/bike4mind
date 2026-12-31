@@ -1,6 +1,7 @@
 export * from './types';
 export * from './defineEndpoint';
 export * from './deprecation';
+export * from './billingAccount';
 export * from './clientVersion';
 export { chatContract, CHAT_ROUTE_DEPRECATION } from './contracts/chat.contract';
 export {

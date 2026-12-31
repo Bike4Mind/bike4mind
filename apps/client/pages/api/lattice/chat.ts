@@ -1,4 +1,4 @@
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { shadowIdentityOptions } from '@bike4mind/services/llm/shadowTier';
 import { withRequestCompletionQuota } from '@server/utils/withRequestCompletionQuota';
 /**
@@ -348,7 +348,7 @@ const handler = baseApi({ auth: true }).post(
       const admission = await createModelAdmission(user, availableModels, false, {
         feature: 'chat',
         viaApiKey: Boolean(req.apiKeyInfo),
-        organizationId: resolveRequestBillingOrgId(req),
+        organizationId: await resolveRequestPayer(req),
       });
       let modelInfo: ModelInfo | undefined;
       for (const candidate of candidates) {
@@ -393,7 +393,7 @@ const handler = baseApi({ auth: true }).post(
       const maxTokens = 4096;
       const ceilingUsd = completionRequestCeilingUsd(modelInfo, messages, maxTokens, LATTICE_TOOLS);
       const runCeilingUsd = completionRequestCeilingUsd(runModelInfo, messages, maxTokens, LATTICE_TOOLS);
-      const reservation = await reserveCompletionCredits(req, ceilingUsd, 'Lattice chat');
+      const reservation = await reserveCompletionCredits(req, ceilingUsd, 'Lattice chat', { freeTierFeature: 'chat' });
 
       let assistantMessage = '';
       let lastCompletionInfo: CompletionInfo | undefined;

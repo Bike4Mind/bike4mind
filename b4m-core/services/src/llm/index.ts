@@ -15,6 +15,7 @@ export type {
   AdminAssistantBudgetPlan,
   AdminAssistantBudgetRefusal,
   ChatPayerDeps,
+  ChatPayerRefusal,
   CheapLaneBudget,
   PlatformBudgetHold,
   AdminAssistantTurnUsage,

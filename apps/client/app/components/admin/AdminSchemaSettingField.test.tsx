@@ -89,6 +89,8 @@ describe('AdminSchemaSettingField', () => {
       'gpt-6-luna',
       'jev-1.13.0',
       'jev-latest',
+      'subq-snap-1.3',
+      'subq-snap-latest',
     ]);
     expect(byId('admin-setting-abuseAssessmentConfig-model-field')).toHaveTextContent('Model');
   });

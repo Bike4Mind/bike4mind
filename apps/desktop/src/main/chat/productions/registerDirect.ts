@@ -18,6 +18,7 @@ import {
   type DirectStepModes,
 } from '@shared/directSteps';
 import { IPC_CHANNELS } from '@shared/ipc';
+import type { ProductionTemplateId } from '@shared/productionTemplates';
 import {
   productionDirectRequestSchema,
   productionDirectSaveSchema,
@@ -30,8 +31,8 @@ import {
   type ProductionRef,
   type ProductionsResult,
 } from '@shared/productions';
-import { withSceneRatios } from './directPricing';
 import { ProductionsError, requireLocalMediaSupport, type ProductionRead } from './ProductionsClient';
+import { getProjectRefs } from './projectRefs';
 import { aspectsOf } from '../tools/productionLocal';
 
 /** What Direct needs from main; kept apart from the IPC so it is testable without Electron. */
@@ -53,6 +54,9 @@ export interface DirectDeps {
   /** The production's Kokoro voice for a local voiceover, kept on this computer. */
   readVoice?(id: string): Promise<string | undefined>;
   saveVoice?(id: string, voice: string): Promise<void>;
+  /** The look every shot is made in, kept on this computer; null clears it. */
+  readLook?(id: string): Promise<ProductionTemplateId | undefined>;
+  saveLook?(id: string, look: ProductionTemplateId | null): Promise<void>;
   /** Which steps a local generator can run on this computer (registry.ts probeLocalSteps). */
   probeLocal?(): Promise<DirectLocalSteps>;
   /** Replaces the brief whole, so callers pass it merged. */
@@ -86,7 +90,7 @@ export function directedSessionFor(sessions: readonly ChatSessionSummary[], prod
 }
 
 /** An ad's product images saved on the production. */
-function savedProductIds({ template, brandKit, brief }: ProductionRead): string[] {
+export function savedProductIds({ template, brandKit, brief }: ProductionRead): string[] {
   if (template === 'short_film') return [];
   const ids = [...brandKit.productFileIds, ...(brief.productFileId ? [brief.productFileId] : [])];
   return [...new Set(ids)];
@@ -131,7 +135,7 @@ export function createDirect(deps: DirectDeps) {
   return {
     save: (request: ProductionDirectSave): Promise<ProductionsResult<null>> =>
       settle(async () => {
-        const { id, brief, steps, voice, files, removeProductId } = request;
+        const { id, brief, steps, voice, look, files, removeProductId } = request;
         const modes = request.modes && normalizeDirectStepModes(request.modes);
         let composition = await deps.getProduction(id);
         if (modes && localDirectSteps(modes).length > 0) requireLocalMediaSupport(composition);
@@ -147,38 +151,45 @@ export function createDirect(deps: DirectDeps) {
         deps.assertCurrent?.();
         if (modes) await deps.saveModes?.(id, modes);
         if (voice) await deps.saveVoice?.(id, voice);
+        if (look !== undefined) await deps.saveLook?.(id, look);
         if (files) await deps.saveFiles?.(id, files);
         return null;
       }),
     state: (ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>> =>
       settle(async () => {
-        const [composition, sessions, pricing, modes, voice, local, localImageBackend, files] = await Promise.all([
-          deps.getProduction(ref.id).then(async composition => {
-            await seedDirectedBrief(composition).catch(warned('remember the brief', undefined));
-            return composition;
-          }),
-          deps.listSessions(),
-          deps.pricing(),
-          deps.readModes?.(ref.id).catch(warned('read the saved step choices', {})),
-          deps.readVoice?.(ref.id).catch(warned('read the saved voice', undefined)),
-          deps.probeLocal?.().catch(warned('check the local generators', undefined)),
-          deps.localImageBackend?.().catch(() => null),
-          deps.readFiles?.(ref.id).catch(warned('read the saved context files', [])),
-        ]);
+        const [composition, sessions, pricing, modes, voice, look, local, localImageBackend, files] = await Promise.all(
+          [
+            deps.getProduction(ref.id).then(async composition => {
+              await seedDirectedBrief(composition).catch(warned('remember the brief', undefined));
+              return composition;
+            }),
+            deps.listSessions(),
+            deps.pricing(),
+            deps.readModes?.(ref.id).catch(warned('read the saved step choices', {})),
+            deps.readVoice?.(ref.id).catch(warned('read the saved voice', undefined)),
+            deps.readLook?.(ref.id),
+            deps.probeLocal?.().catch(warned('check the local generators', undefined)),
+            deps.localImageBackend?.().catch(() => null),
+            deps.readFiles?.(ref.id).catch(warned('read the saved context files', [])),
+          ]
+        );
         deps.assertCurrent?.();
         const productFileIds = savedProductIds(composition);
         // An image once put on the production and since removed there is gone from the context too.
         const context = (files ?? []).filter(file => !file.saved || productFileIds.includes(file.fileId));
         const existing = directedSessionFor(sessions, ref.id);
+        const refs = getProjectRefs(ref.id);
+        const brandImages = !!(composition.brandKit.logoFileId || refs.logo || refs.screens.length);
         return {
           session: existing ? { sessionId: existing.id, title: existing.title } : null,
           brief: composition.brief.summary ?? '',
           template: composition.template,
           durationMs: composition.timeline.durationMs,
           steps: composition.directorSteps ?? {},
-          pricing: withSceneRatios(pricing, aspectsOf(composition).length),
+          pricing: { ...pricing, ratios: aspectsOf(composition).length, ...(brandImages && { brandImages }) },
           ...(modes && Object.keys(modes).length > 0 ? { modes } : {}),
           ...(voice ? { voice } : {}),
+          ...(look ? { look } : {}),
           ...(local
             ? {
                 local: composition.supportsLocalMedia
@@ -228,6 +239,7 @@ export function createDirect(deps: DirectDeps) {
           deps.assertCurrent?.();
           if (modes) await deps.saveModes?.(composition.id, modes);
           if (request.voice && deps.saveVoice) await deps.saveVoice(composition.id, request.voice);
+          if (request.look !== undefined) await deps.saveLook?.(composition.id, request.look);
         };
         await Promise.all([saveRemote(), saveLocal()]);
         deps.assertCurrent?.();

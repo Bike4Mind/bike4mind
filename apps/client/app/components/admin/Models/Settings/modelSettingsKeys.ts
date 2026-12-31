@@ -14,7 +14,15 @@ export const MODEL_SETTINGS_GROUP_KEYS = {
     'modelDiscoveryProbeNewModels',
   ],
   defaults: ['DefaultAPIModel', 'recommendedModelIds'],
-  freeTier: ['freeTierModelGateEnabled', 'freeTierModelGateScope', 'freeTierAllowedModels', 'freeTierApiBlockedModels'],
+  freeTier: [
+    'freeTierModelGateEnabled',
+    'freeTierModelGateScope',
+    'freeTierAllowedModels',
+    'freeTierApiBlockedModels',
+    'modelTrialTriesPerAccount',
+    'modelTrialModelId',
+    'modelTrialDailyBudgetUsd',
+  ],
   generation: ['videoGeneration', 'musicGeneration'],
 } as const satisfies Record<string, readonly SettingKey[]>;
 

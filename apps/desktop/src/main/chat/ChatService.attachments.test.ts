@@ -452,7 +452,7 @@ describe('images', () => {
       return post.mock.calls[before + 1][1].messages as WireMessage[];
     }
 
-    it('shows the model a file_read image on the next request only, and never stores it', async () => {
+    it('shows the model a file_read image, replays it next turn, and never stores its bytes in the session', async () => {
       const id = await codeSession();
       const messages = await toolRound(id, 'file_read', { path: join(root, 'shot.png') });
       expect(messages.at(-1)).toMatchObject({
@@ -470,7 +470,7 @@ describe('images', () => {
       events.length = 0;
       await service.send(id, 'and now?');
       await vi.waitUntil(() => post.mock.calls.length === 3, { timeout: 3000, interval: 5 });
-      expect(JSON.stringify(post.mock.calls[2][1].messages)).not.toContain('"type":"image"');
+      expect(JSON.stringify(post.mock.calls[2][1].messages)).toContain(PNG.toString('base64'));
     });
 
     it('keeps a read image on the row once per content, so an overwrite shows on the new row only', async () => {

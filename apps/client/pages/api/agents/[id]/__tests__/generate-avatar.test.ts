@@ -2,7 +2,22 @@ import { estimateImageCredits } from '@bike4mind/services/imageCost';
 import { ApiKeyScope, CreditHolderType, ImageModels } from '@bike4mind/common';
 import { reserveRequestCredits } from '@bike4mind/server-utils/billing/reserveRequestCredits';
 vi.mock('@bike4mind/server-utils/billing/reserveRequestCredits', () => ({
-  reserveRequestCredits: vi.fn(async () => ({ refund: vi.fn(), settle: vi.fn(async () => 1) })),
+  reserveRequestCredits: vi.fn(async ({ req }: Parameters<typeof reserveRequestCredits>[0]) => {
+    const organizationId =
+      req.apiKeyInfo?.billingOwnerType === CreditHolderType.Organization ? req.apiKeyInfo.organizationId : undefined;
+    return {
+      ownerId: organizationId ?? req.user?.id,
+      ownerType: organizationId ? CreditHolderType.Organization : CreditHolderType.User,
+      refund: vi.fn(),
+      settle: vi.fn(async () => 1),
+    };
+  }),
+}));
+vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
+  checkFreeTierDailySpendCap: async () => undefined,
+}));
+vi.mock('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit', () => ({
+  checkFreeTierFeatureDailyLimit: async () => undefined,
 }));
 vi.mock('@bike4mind/services/imageCost', () => ({
   estimateImageCredits: vi.fn(() => ({ requiredCredits: 50, usdCost: 0.025 })),
@@ -35,6 +50,7 @@ const h = vi.hoisted(() => ({
   getEffectiveLLMApiKeys: vi.fn(),
   axiosGet: vi.fn(),
   moderateImageOrThrow: vi.fn(),
+  recordImageUsage: vi.fn(async () => undefined),
 }));
 
 // The route calls `baseApi().post(...)` directly, with no `.use(...)` in the chain.
@@ -48,6 +64,7 @@ vi.mock('@bike4mind/database', () => ({
   apiKeyRepository: {},
   adminSettingsRepository: {},
   fabFileRepository: { create: h.fabFileCreate },
+  usageEventRepository: { record: h.recordImageUsage },
 }));
 
 vi.mock('@bike4mind/server-utils/services/operationsModelService', () => ({
@@ -215,6 +232,15 @@ describe('POST /api/agents/[id]/generate-avatar - storage quota', () => {
       expect.objectContaining({ type: 'image_generation_usage', model: 'test-image-model' })
     );
     expect(reservation.refund).not.toHaveBeenCalled();
+    expect(h.recordImageUsage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: 'u1',
+        ownerId: 'billing-org',
+        ownerType: CreditHolderType.Organization,
+        feature: 'image_generation',
+        creditsCharged: 1,
+      })
+    );
   });
 
   it.each([ImageModels.GPT_IMAGE_1_5, ImageModels.GPT_IMAGE_2])(

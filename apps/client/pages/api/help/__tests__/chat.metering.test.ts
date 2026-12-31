@@ -91,6 +91,9 @@ vi.mock('@bike4mind/utils/settings', async importOriginal => ({
   getSettingsValue: (name: string) => (name === 'enforceCredits' ? m.enforce : undefined),
 }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: m.findOrg },
+}));
 vi.mock('@bike4mind/services', async () => ({
   ...(await import('@bike4mind/services/billing/completionMeter')),
   creditService: {
@@ -244,6 +247,21 @@ describe('POST /api/help/chat metering', () => {
     await expect((handler as any)(req, res)).rejects.toMatchObject({ statusCode: 429 });
     expect(logger.error).not.toHaveBeenCalled();
     expect(m.complete).not.toHaveBeenCalled();
+  });
+
+  it('holds on personal credits, not the home org, when the web client has Personal selected', async () => {
+    const res = await call({
+      user: { id: 'u1', organizationId: 'home-org' },
+      headers: { 'x-billing-account': 'personal' },
+    });
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(m.hold).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'u1', organizationId: null }),
+      expect.anything()
+    );
+    // Model admission loads the policy of whichever org it is given.
+    expect(m.findOrg).not.toHaveBeenCalled();
   });
 
   it('charges a funded caller the priced usage once', async () => {

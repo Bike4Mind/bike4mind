@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { DIRECT_LOCAL_STEPS, normalizeDirectStepModes, type DirectStepModes } from '@shared/directSteps';
+import { PRODUCTION_TEMPLATE_IDS, type ProductionTemplateId } from '@shared/productionTemplates';
 import { productionContextFileSchema, type ProductionContextFile } from '@shared/productions';
 
 // Production ids are ObjectIds; anything else in the file is dropped.
@@ -12,13 +13,18 @@ const MAX_PRODUCTIONS = 500;
 interface Entry {
   modes: DirectStepModes;
   voice?: string;
+  look?: ProductionTemplateId;
   files?: ProductionContextFile[];
   /** The brief the last Direct run was started from. */
   directedBrief?: string;
 }
 
 const isEmpty = (entry: Entry): boolean =>
-  Object.keys(entry.modes).length === 0 && !entry.voice && !entry.files?.length && entry.directedBrief === undefined;
+  Object.keys(entry.modes).length === 0 &&
+  !entry.voice &&
+  !entry.look &&
+  !entry.files?.length &&
+  entry.directedBrief === undefined;
 
 function parse(raw: unknown): Map<string, Entry> {
   const map = new Map<string, Entry>();
@@ -30,10 +36,12 @@ function parse(raw: unknown): Map<string, Entry> {
       Object.fromEntries(DIRECT_LOCAL_STEPS.map(step => [step, record[step]])) as DirectStepModes
     );
     const voice = typeof record.voice === 'string' && VOICE_ID.test(record.voice) ? record.voice : undefined;
+    const look = PRODUCTION_TEMPLATE_IDS.find(known => known === record.look);
     const files = productionContextFileSchema.array().safeParse(record.files).data;
     const entry: Entry = {
       modes,
       ...(voice ? { voice } : {}),
+      ...(look ? { look } : {}),
       ...(files?.length ? { files } : {}),
       ...(typeof record.directedBrief === 'string' ? { directedBrief: record.directedBrief } : {}),
     };
@@ -44,8 +52,8 @@ function parse(raw: unknown): Map<string, Entry> {
 
 /**
  * What Direct remembers about each production on this computer: the local/cloud choice per step and the Kokoro voice
- * (whether a step can run locally depends on what is installed here), the product context files and the brief last
- * directed.
+ * (whether a step can run locally depends on what is installed here), the look, the product context files and the
+ * brief last directed.
  */
 export class DirectModeStore {
   private loading: Promise<Map<string, Entry>> | null = null;
@@ -78,6 +86,12 @@ export class DirectModeStore {
     return (await this.load()).get(productionId)?.voice;
   }
 
+  async readLook(productionId: string): Promise<ProductionTemplateId | undefined> {
+    const entries = await this.load();
+    this.requireReadableLook();
+    return entries.get(productionId)?.look;
+  }
+
   async readFiles(productionId: string): Promise<ProductionContextFile[]> {
     return [...((await this.load()).get(productionId)?.files ?? [])];
   }
@@ -95,6 +109,11 @@ export class DirectModeStore {
     if (VOICE_ID.test(voice)) await this.update(productionId, { voice });
   }
 
+  /** Null clears it. */
+  async writeLook(productionId: string, look: ProductionTemplateId | null): Promise<void> {
+    await this.update(productionId, { look: look ?? undefined });
+  }
+
   async writeFiles(productionId: string, files: ProductionContextFile[]): Promise<void> {
     await this.update(productionId, { files });
   }
@@ -103,12 +122,22 @@ export class DirectModeStore {
     await this.update(productionId, { directedBrief });
   }
 
+  private requireReadableLook(): void {
+    if (this.unreadable) throw new Error('Saved video templates could not be read on this computer.');
+  }
+
   private async update(productionId: string, patch: Partial<Entry>): Promise<void> {
-    const map = await this.load();
-    const entry: Entry = { modes: {}, ...map.get(productionId), ...patch };
-    map.delete(productionId);
-    if (!isEmpty(entry)) map.set(productionId, entry);
-    await this.persist(map);
+    const next = this.writing.then(async () => {
+      const entries = new Map(await this.load());
+      if (Object.hasOwn(patch, 'look')) this.requireReadableLook();
+      const entry: Entry = { modes: {}, ...entries.get(productionId), ...patch };
+      entries.delete(productionId);
+      if (!isEmpty(entry)) entries.set(productionId, entry);
+      await this.persist(entries);
+      this.loading = Promise.resolve(entries);
+    });
+    this.writing = next.catch(() => undefined);
+    await next;
   }
 
   private async persist(map: Map<string, Entry>): Promise<void> {
@@ -122,12 +151,8 @@ export class DirectModeStore {
     const snapshot = JSON.stringify(
       Object.fromEntries([...map].map(([id, { modes, ...rest }]) => [id, { ...modes, ...rest }]))
     );
-    const next = this.writing.then(async () => {
-      await mkdir(dirname(this.path), { recursive: true });
-      await writeFile(`${this.path}.tmp`, snapshot, 'utf8');
-      await rename(`${this.path}.tmp`, this.path);
-    });
-    this.writing = next.catch(() => undefined);
-    await next;
+    await mkdir(dirname(this.path), { recursive: true });
+    await writeFile(`${this.path}.tmp`, snapshot, 'utf8');
+    await rename(`${this.path}.tmp`, this.path);
   }
 }

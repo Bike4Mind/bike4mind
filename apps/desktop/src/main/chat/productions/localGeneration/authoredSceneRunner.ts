@@ -7,6 +7,7 @@ import {
   buildAuthoredHtml,
   sceneProblems,
   type AuthoredScene,
+  type SceneLook,
 } from './authoredScene';
 import { HYPERFRAMES_NOT_INSTALLED, HyperframesExitError, findHyperframes, runHyperframes } from './hyperframesCli';
 import type { LocalGeneratorAvailability } from './LocalGenerator';
@@ -35,6 +36,7 @@ export interface AuthoredShot {
   aspectRatio?: string;
   /** The bottom of the frame its captions cover. */
   captionFraction?: number;
+  look?: SceneLook;
 }
 
 export interface SceneFrame {
@@ -75,7 +77,11 @@ const FINDING_MAX_CHARS = 400;
 const NOT_ABOUT_A_SHOT =
   /has no sound|only names a font installed|film's last line|timeline shows one row|timelines easier to read/i;
 
+// Findings about the look's own code, which the director did not write and cannot change.
+const ABOUT_THE_LOOK = /composition file has \d+ lines|paints the element behind its nearest stacking context/i;
+
 interface Finding {
+  code?: string;
   severity?: string;
   message?: string;
   selector?: string;
@@ -89,19 +95,35 @@ function describe(finding: Finding): string {
   return `${where}${finding.message ?? ''}${finding.fixHint ? ` ${finding.fixHint}` : ''}`.slice(0, FINDING_MAX_CHARS);
 }
 
+interface LookTiming {
+  handoverSeconds: number;
+  durationSeconds: number;
+}
+
+/** Words are measured against the look's transition while it crosses them, which says nothing about the scene itself. */
+const isCrossed = ({ code, time }: Finding, { handoverSeconds, durationSeconds }: LookTiming): boolean =>
+  code === 'contrast_aa_failure' &&
+  time !== undefined &&
+  (time < handoverSeconds || time > durationSeconds - handoverSeconds);
+
 /** The findings of a `check --json` report; `runs` is false when the page itself is broken. */
-export function readCheckReport(stdout: string): { errors: string[]; warnings: string[]; runs: boolean } {
+export function readCheckReport(
+  stdout: string,
+  look?: LookTiming
+): { errors: string[]; warnings: string[]; runs: boolean } {
   let report: Record<string, { findings?: Finding[] } | undefined>;
   try {
     report = JSON.parse(stdout.slice(stdout.indexOf('{'), stdout.lastIndexOf('}') + 1)) as typeof report;
   } catch {
     throw new Error('HyperFrames gave no report for the scene.');
   }
+  const severityOf = (finding: Finding) => (look && isCrossed(finding, look) ? 'warning' : finding.severity);
   const of = (severity: string, sections: readonly string[]) => [
     ...new Set(
       sections
         .flatMap(section => report[section]?.findings ?? [])
-        .filter(finding => finding.severity === severity && !NOT_ABOUT_A_SHOT.test(finding.message ?? ''))
+        .filter(finding => severityOf(finding) === severity && !NOT_ABOUT_A_SHOT.test(finding.message ?? ''))
+        .filter(finding => !look || !ABOUT_THE_LOOK.test(finding.message ?? ''))
         .map(describe)
     ),
   ];
@@ -119,7 +141,7 @@ function shotProblems(shot: AuthoredShot): string[] {
     (name, index) => !ASSET_NAME.test(name) || name === SCENE_GSAP_FILE || names.indexOf(name) !== index
   );
   if (refused.length) return refused.map(name => `"${name}" is not a usable asset name.`);
-  return sceneProblems(shot.scene, names, shot.sharedCss);
+  return sceneProblems(shot.scene, names, shot.sharedCss, shot.look);
 }
 
 export function createAuthoredSceneRunner(deps: AuthoredSceneRunnerDeps): AuthoredSceneRunner {
@@ -181,13 +203,14 @@ export function createAuthoredSceneRunner(deps: AuthoredSceneRunnerDeps): Author
 
   type Prepared = Awaited<ReturnType<typeof prepare>>;
 
-  async function check({ dir, env }: Prepared, signal: AbortSignal) {
+  async function check({ dir, env }: Prepared, { look, durationSeconds }: AuthoredShot, signal: AbortSignal) {
+    const timing = look && { handoverSeconds: look.handoverSeconds, durationSeconds };
     const options = { cwd: dir, signal, env, timeoutMs: CHECK_TIMEOUT_MS };
     try {
-      return readCheckReport((await deps.run(['check', dir, '--json', '--no-cache'], options)).stdout);
+      return readCheckReport((await deps.run(['check', dir, '--json', '--no-cache'], options)).stdout, timing);
     } catch (error) {
       if (signal.aborted || !(error instanceof HyperframesExitError)) throw error;
-      return readCheckReport(error.stdout);
+      return readCheckReport(error.stdout, timing);
     }
   }
 
@@ -225,8 +248,10 @@ export function createAuthoredSceneRunner(deps: AuthoredSceneRunnerDeps): Author
       const problems = shotProblems(shot);
       if (problems.length) return { errors: problems.slice(0, FINDINGS_MAX), warnings: [], frames: [] };
       const prepared = await prepare(shot, workDir);
-      const { errors, warnings, runs } = await check(prepared, signal);
-      const times = REVIEW_FRACTIONS.map(fraction => Number((shot.durationSeconds * fraction).toFixed(2)));
+      const { errors, warnings, runs } = await check(prepared, shot, signal);
+      // With a look the opening frame is reviewed too, because it is the shot's still picture.
+      const fractions = shot.look ? [0, ...REVIEW_FRACTIONS.slice(1)] : REVIEW_FRACTIONS;
+      const times = fractions.map(fraction => Number((shot.durationSeconds * fraction).toFixed(2)));
       return { errors, warnings, frames: runs ? await snapshot(prepared, workDir, times, signal) : [] };
     },
 

@@ -28,13 +28,21 @@ const MUSIC_FORM_RULES: StudioFormRules<PublicMusicModel, MusicFormState> = {
 
 type MusicStudioFormProps = {
   models: NonEmptyList<PublicMusicModel>;
+  // The list is being replaced (an account switch): values stay editable, submit waits for the new list.
+  modelsUpdating?: boolean;
   isSubmitting: boolean;
   onSubmit: (body: CreateMusicGenerationBody) => void;
   // Create v2: model cards and a model switch that keeps every value (marking the ones the model rejects).
   createV2?: boolean;
 };
 
-const MusicStudioForm = ({ models, isSubmitting, onSubmit, createV2 = false }: MusicStudioFormProps) => {
+const MusicStudioForm = ({
+  models,
+  modelsUpdating = false,
+  isSubmitting,
+  onSubmit,
+  createV2 = false,
+}: MusicStudioFormProps) => {
   // Create v2 opens on the ranker's pick; legacy keeps the server's order.
   const ordered = useMemo(() => (createV2 ? withRankedMusicDefaultFirst(models) : models), [models, createV2]);
   const { form, model, changes, update, selectModel, replace } = useCapabilityFormState(
@@ -68,7 +76,7 @@ const MusicStudioForm = ({ models, isSubmitting, onSubmit, createV2 = false }: M
       fields={musicCapabilityFields(model, form, update, createV2 ? 'createV2' : 'legacy')}
       estimateCredits={estimateCredits(form)}
       submitLabel="Generate song"
-      canSubmit={canSubmit(form, model)}
+      canSubmit={!modelsUpdating && canSubmit(form, model)}
       isSubmitting={isSubmitting}
       onSubmit={() => onSubmit(toCreateBody(form, model))}
     >

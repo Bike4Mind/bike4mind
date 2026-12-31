@@ -60,7 +60,9 @@ const handler = adminApi({
       // can leave `before` stale; acceptable for a last-writer-wins edit.
       const stored = await partnerSignupRuleRepository.findById(id);
       // Checked on the rule as it will be saved, so an edit cannot keep a grant it could not have set.
-      assertPartnerRuleWritable(req.user, {
+      await assertPartnerRuleWritable(req.user, {
+        entitlements: data.entitlements ?? stored?.entitlements,
+        tags: data.tags ?? stored?.tags,
         signupCredits: data.signupCredits ?? stored?.signupCredits,
         subscription: data.subscription !== undefined ? data.subscription : stored?.subscription,
         grantPackageId: data.grantPackageId !== undefined ? data.grantPackageId : stored?.grantPackageId,

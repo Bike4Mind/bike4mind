@@ -159,6 +159,7 @@ const configureUnsupportedModel = () => {
     deepseek: null,
     voyageai: null,
     typesafe: null,
+    subq: null,
     ollama: null,
     imageGen: null,
   });

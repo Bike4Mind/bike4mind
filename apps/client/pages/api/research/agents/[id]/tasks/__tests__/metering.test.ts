@@ -120,12 +120,25 @@ describe('research task create/retry metering', () => {
     const body = { title: 'T', description: 'd', type: 'deepResearch', prompt: 'p' };
 
     await call(createHandler, { id: AGENT }, body);
-    expect(m.startedFrom).toHaveBeenLastCalledWith({ client: 'web' });
+    expect(m.startedFrom).toHaveBeenLastCalledWith({ client: 'web' }, undefined);
     expect(m.create.mock.calls[0][2].jobs.researchTasks).toBe(jobs);
 
     await call(retryHandler, { id: AGENT, taskId: 't1' }, {}, { apiKeyInfo: { keyId: 'k1' } });
-    expect(m.startedFrom).toHaveBeenLastCalledWith({ client: 'api' });
+    expect(m.startedFrom).toHaveBeenLastCalledWith({ client: 'api' }, undefined);
     expect(m.retry.mock.calls[0][1].jobs.researchTasks).toBe(jobs);
+  });
+
+  it('checks and queues the account selected in the web client, for a run that starts now', async () => {
+    const personal = { headers: { 'x-billing-account': 'personal' } };
+    const body = { title: 'T', description: 'd', type: 'deepResearch', prompt: 'p' };
+
+    await call(createHandler, { id: AGENT }, body, personal);
+    await call(retryHandler, { id: AGENT, taskId: 't1' }, {}, personal);
+    expect(m.assertOwnerCanAfford.mock.calls.map(args => args[1])).toEqual([null, null]);
+    expect(m.startedFrom.mock.calls.map(args => args[1])).toEqual([null, null]);
+
+    await call(createHandler, { id: AGENT }, { ...body, executionType: ResearchTaskExecutionType.SCHEDULED }, personal);
+    expect(m.assertOwnerCanAfford.mock.lastCall?.[1]).toBeUndefined();
   });
 
   it('retries a task for a funded caller', async () => {

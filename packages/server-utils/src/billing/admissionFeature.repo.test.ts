@@ -31,7 +31,7 @@ const FEATURES: Record<string, string[]> = {
   'apps/client/pages/api/help/chat.ts': ['chat'],
   'apps/client/pages/api/lattice/chat.ts': ['chat'],
   'apps/client/pages/api/transforms/batch.ts': ['chat'],
-  'apps/client/pages/api/v1/voice/sessions/index.ts': ['voiceConversation'],
+  'apps/client/pages/api/v1/voice/sessions/index.ts': ['voiceConversation', 'chat'],
   'apps/client/pages/api/voice/realtime/sessions.ts': ['voiceConversation'],
   'apps/client/server/dataLakes/research/assertJudgeModelAllowed.ts': ['chat'],
   'apps/client/server/utils/callerModelList.ts': ['chat'],
@@ -42,6 +42,8 @@ const FEATURES: Record<string, string[]> = {
   // The chat model a web turn moves to when the daily cap refuses its own.
   'packages/server-utils/src/billing/cheapLane.ts': ['chat'],
   'packages/server-utils/src/billing/meterPlatformCompletion.ts': ['chat', 'chat'],
+  // Whether the plan locks the trial model, then whether every other rule admits it.
+  'packages/server-utils/src/billing/modelTrial.ts': ['chat', 'chat'],
   // Passes on what its callers name.
   'packages/server-utils/src/billing/modelAdmission.ts': ['opts.feature'],
 };

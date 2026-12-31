@@ -90,6 +90,7 @@ import {
   ModerationThrottleError,
   hasChunkContent,
   SLACK_ASSISTANT_READ_TOOL_NAMES,
+  ARTIFACT_READ_TOOL_NAMES,
   type AuthOrigin,
   type SlackAssistantBackend,
   type ITurnDiagnostics,
@@ -398,10 +399,12 @@ import {
 import {
   resolveStickyAutoAddedTools,
   shouldOfferBlogTools,
+  shouldOfferArtifactTools,
   shouldOfferDataLakeTools,
   shouldOfferDelegation,
   shouldOfferSkillTool,
 } from './autoAddedToolGating';
+import { hasArtifactToolDb } from './tools/implementation/artifacts/adapters';
 import { mementoRequestForSession, resolveMementoGates } from './mementoGating';
 import { resolveAdminAssistantTools } from './adminAssistantGate';
 import { withAdminAssistantPrompt } from './adminAssistantPrompt';
@@ -1046,6 +1049,7 @@ export const AUTO_ADDED_TOOL_NAMES = [
   'skill',
   ...DATA_LAKE_TOOL_NAMES,
   ...SLACK_ASSISTANT_READ_TOOL_NAMES,
+  ...ARTIFACT_READ_TOOL_NAMES,
 ];
 
 /**
@@ -1307,6 +1311,7 @@ export class ChatCompletionProcess {
   public recallMementosV2: IChatCompletionServiceOptions['recallMementosV2'];
   private adminAssistantBudget: IChatCompletionServiceOptions['adminAssistantBudget'];
   private cheapLane: IChatCompletionServiceOptions['cheapLane'];
+  private grantedModelId: string | undefined;
   public recallLakeMemory: IChatCompletionServiceOptions['recallLakeMemory'];
   public loadSystemPromptById: IChatCompletionServiceOptions['loadSystemPromptById'];
   public logger: Logger;
@@ -1572,6 +1577,7 @@ export class ChatCompletionProcess {
     this.recallMementosV2 = options.recallMementosV2;
     this.adminAssistantBudget = options.adminAssistantBudget;
     this.cheapLane = options.cheapLane;
+    this.grantedModelId = options.grantedModelId;
     this.recallLakeMemory = options.recallLakeMemory;
     this.loadSystemPromptById = options.loadSystemPromptById;
     this.storage = options.storage;
@@ -3286,6 +3292,7 @@ export class ChatCompletionProcess {
         models,
         enforceCredits: getSettingsValue('enforceCredits', defaultAdminSettings) === true,
         freeTierAllowedModels: await loadFreeTierAllowedModels(this.db.adminSettings),
+        grantedModelId: this.grantedModelId,
         call: { feature: 'chat', viaApiKey: parsedBody.authOrigin === 'apiKey' || Boolean(this.turnApiKeyId) },
         orgModelPolicy,
       });
@@ -3487,6 +3494,10 @@ export class ChatCompletionProcess {
             ? this.cheapLane.budget
             : null,
       });
+      // The plan does not include a granted model, so the turn may run only on the budget that came with the grant.
+      if (this.grantedModelId && payer.kind !== 'platform') {
+        throw new ForbiddenError('This free try is not available right now. Send your message on another model.');
+      }
 
       // Before any credit gate and whether or not credits are enforced: a frozen subject spends nothing new.
       // The org is the payer's, the one the reservation below holds against, so the two cannot diverge.
@@ -3834,6 +3845,12 @@ export class ChatCompletionProcess {
           DATA_LAKE_TOOL_NAMES.forEach(trigger);
         }
 
+        // Only a signed-in user's own turn: buildSharedTools withholds them from any other origin.
+        const hasArtifactReader = parsedBody.authOrigin === 'session' && hasArtifactToolDb(this.db);
+        if (shouldOfferArtifactTools({ message, priorToolNames, hasArtifactReader })) {
+          ARTIFACT_READ_TOOL_NAMES.forEach(trigger);
+        }
+
         const sticky = await resolveStickyAutoAddedTools({
           persisted: session.autoAddedTools,
           triggered,
@@ -3841,6 +3858,7 @@ export class ChatCompletionProcess {
             isAdmin: Boolean(this.user.isAdmin),
             hasBlogIntegration: Boolean(this.user.blogIntegration),
             hasSkillRepository: Boolean(this.db.skills),
+            hasArtifactReader,
             dataLakesEnabled,
           },
         });
@@ -4750,6 +4768,7 @@ export class ChatCompletionProcess {
         // A/B driven by clearing the setting readable straight off the fold.
         hasKnowledgeBase: knowledgeToolOffered || guidanceTools.has('search_knowledge_base'),
         knowledgeBaseGuidance,
+        hasArtifactTools: offeredToolNames.includes('list_artifacts') || guidanceTools.has('list_artifacts'),
         userTimezone,
         mcpTools: directMcpTools,
         hasCustomMcpTools: directMcpTools.some(tool => customMcpToolNames.has(tool.name)),
@@ -5647,7 +5666,10 @@ export class ChatCompletionProcess {
         this.reservationBasis = {
           modelInfo,
           inputTokens,
-          ...(laneModels && payer.kind !== 'organization' ? { cheapLaneModels: laneModels } : {}),
+          // A granted turn reuses the lane's limits but is not lane spend.
+          ...(laneModels && payer.kind !== 'organization' && !this.grantedModelId
+            ? { cheapLaneModels: laneModels }
+            : {}),
         };
 
         // The hold is a realistic estimate, not a bound: cap the turn at what this payer can pay
@@ -7924,7 +7946,9 @@ export class ChatCompletionProcess {
           // for margin reporting. Fire-and-forget - must never affect billing.
           const settledLedgerModel = this.ledgerModel(currentModel);
           const cheapLane =
-            payer.kind !== 'organization' && laneModels?.includes(settledLedgerModel.id) ? true : undefined;
+            payer.kind !== 'organization' && !this.grantedModelId && laneModels?.includes(settledLedgerModel.id)
+              ? true
+              : undefined;
           const settledReasoning = chatReasoningOptionsFor(currentModel, explicitReasoningEffort, chatThinking);
           this.db.usageEvents
             ?.record({

@@ -40,6 +40,8 @@ To move a published port that is already taken on your host, set the matching `*
 
 Set keys for the providers you use. For each provider, the app uses the user's own key first, then a key stored in the admin settings, then the key in `.env.selfhost`. Users add their own provider keys under **More > API Keys** in the profile menu. For local inference, follow the Ollama setup below.
 
+`SUBQ_API_KEY` enables the SubQ Snap decision models in the Decisions API. SubQ requests are sent with storage turned off, so SubQ keeps no copy of the inputs.
+
 ## Local models with Ollama (no API keys)
 
 Set these values in `.env.selfhost`, replacing the template's larger model list. The template suggests `qwen3.5:2b-q4_K_M` for a CPU-friendly first chat. `OLLAMA_MAX_NUM_CTX` is the upper bound for chat context in tokens: raise it for longer prompts as memory allows, and lower it if context allocation runs out of memory. Add `qwen3-embedding:0.6b` to the space-separated list if you also want local file search.

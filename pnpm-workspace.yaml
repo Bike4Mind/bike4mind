@@ -38,7 +38,7 @@ overrides:
   # tar 8 extract() no longer returns a stream, which breaks node-gyp's header download. Only
   # @electron/rebuild reaches it, and desktop packaging keeps npmRebuild: false.
   # app-builder-lib and node-gyp still ask for tar 7 (#9318).
-  "tar@<8.0.2": "^8.0.2"
+  "tar@<8.1.5": "^8.1.5"
   # express 4 still asks for qs ~6.14 (#5955).
   "qs@<6.16.1": "^6.16.1"
   # next still resolves an older postcss 8 (#2413).

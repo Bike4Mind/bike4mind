@@ -9,7 +9,7 @@ vi.mock('@bike4mind/server-utils/billing/assertMediaModelAdmission', () => ({
  * and the repository are mocked: their behaviour is covered in services and database.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, ForbiddenError } from '@bike4mind/common';
 import { fire, h, resetHarness, validateWithScopes } from '@server/generations/__test__/routeHarness';
 
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
@@ -84,5 +84,21 @@ describe('GET /api/v1/video-models', () => {
     const { req, res } = fire({ url: '/api/v1/video-models' });
     await handler(req, res);
     expect(res._getStatusCode()).toBe(403);
+  });
+
+  it('still lists models when the account selected in the web client can no longer be used', async () => {
+    h.resolveBillingOrgId.mockImplementation(async (_req: unknown, requested?: string) => {
+      if (requested) throw new ForbiddenError('You are not a member of the selected organization.');
+      return null;
+    });
+    h.listUsableVideoModels.mockResolvedValue([]);
+    const { req, res } = fire({
+      url: '/api/v1/video-models',
+      headers: { 'x-billing-account': 'd'.repeat(24) },
+      apiKey: null,
+    });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(h.resolveBillingOrgId).toHaveBeenCalledWith(expect.anything(), 'd'.repeat(24));
   });
 });
