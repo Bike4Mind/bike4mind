@@ -228,6 +228,16 @@ describe('bash_execute', () => {
     expect(Date.now() - started).toBeLessThan(10_000);
   }, 15_000);
 
+  it('force-kills a command that ignores SIGTERM', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const timeout = 20_000;
+    const pending = approvedRun(bashExecute, { command: `trap '' TERM; ${LONG_COMMAND}`, timeout }, context);
+    await commandStarted();
+    await vi.advanceTimersByTimeAsync(timeout + SIGKILL_DELAY_MS);
+
+    expect(await pending).toContain('[timed out');
+  }, 15_000);
+
   it('stops the command when the turn is aborted', async () => {
     const controller = new AbortController();
 
