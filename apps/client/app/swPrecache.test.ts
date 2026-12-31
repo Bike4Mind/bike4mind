@@ -72,6 +72,28 @@ describe('precacheGlobIgnores', () => {
     }
   });
 
+  it('excludes bundled WebP images and keeps the other static files with the same builder', async () => {
+    const getManifest = await loadGetManifest();
+    const kept = [
+      '.next/static/chunks/main.css',
+      '.next/static/chunks/main.js',
+      '.next/static/media/font.0a1b2c.woff2',
+      '.next/static/media/logo.0a1b2c.png',
+      'public/offline.webp',
+    ];
+    const images = ['.next/static/media/photo.0a1b2c.webp', '.next/static/media/nested/photo.0a1b2c.webp'];
+    const directory = writeFixture([...kept, ...images]);
+    try {
+      const options = { globDirectory: directory, globPatterns: ['public/**/*', '.next/static/**/*'] };
+      const baseline = await getManifest({ ...options, globIgnores: [] });
+      expect(urls(baseline)).toEqual([...kept, ...images].sort());
+      const filtered = await getManifest({ ...options, globIgnores: precacheGlobIgnores });
+      expect(urls(filtered)).toEqual(kept);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('drops every pdf.js data file, including the extensionless licenses, from the precache', () => {
     for (const file of [
       'public/pdfjs-assets-6.3.289/cmaps/LICENSE',
