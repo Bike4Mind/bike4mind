@@ -95,13 +95,13 @@ If your account has access to an additional workspace, the **Workspaces** card l
 
 ### Lake digests
 
-The **Lake digests** card lists the data lakes you get a daily digest email about. It appears only when data lakes and lake digests are both turned on for your deployment. The digest is one email that lists the files added to your subscribed lakes.
+The **Lake digests** card lists the data lakes you get a digest email about, daily or weekly. It appears only when data lakes and lake digests are both turned on for your deployment. The digest is one email that lists the files added to your subscribed lakes.
 
-- Each row shows the lake's name, with a **Remove** button that stops its digest.
+- Each row shows the lake's name, a select to switch its cadence between **Daily** and **Weekly**, and a **Remove** button that stops its digest.
 - A lake that is archived or no longer available to you shows as "A lake that is archived or no longer available to you". You can still remove it.
 - With no subscriptions, the card reads "You are not subscribed to any lake digests."
 
-To subscribe, open a lake's page and choose **Email me a daily digest** from its **More** menu. See [Data Lakes](./data-lakes.md#daily-digest). The links in the email open a page that lists your lake digests, where you can stop one lake or all of them without signing in. That page only turns digests off. Its **Turn back on** link opens the lake and asks before switching the digest on.
+To subscribe, open a lake's page and choose **Email me a digest** from its **More** menu. See [Data Lakes](./data-lakes.md#lake-digest-email). The links in the email open a page that lists your lake digests, where you can stop one lake or all of them without signing in. That page only turns digests off. Its **Turn back on** link opens the lake and asks before switching the digest on.
 
 ### Beta Features
 

@@ -1,5 +1,5 @@
 /**
- * Daily data lake digest: one email per subscribed user listing the files added to their lakes.
+ * Data lake digest (daily and weekly subscriptions): one email per subscribed user listing the files added to their lakes.
  * Schedule: daily 13:00 UTC (infra/cron.ts lakeDigest). Self-host twin: apps/workers/src/selfhost/lakeDigest.ts.
  * The logic is dataLakeService.runLakeDigest; this file wires its ports. Per-user failures are
  * counted, not thrown, so the failure metric (infra/alarms.ts) is the page, not the DLQ.

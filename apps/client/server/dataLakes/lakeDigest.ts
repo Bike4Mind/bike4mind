@@ -1,4 +1,9 @@
-import { NotFoundError, type AccessContext, type ILakeDigestSubscription } from '@bike4mind/common';
+import {
+  NotFoundError,
+  type AccessContext,
+  type ILakeDigestSubscription,
+  type LakeDigestCadence,
+} from '@bike4mind/common';
 import {
   adminSettingsRepository,
   dataLakeAccessGrantRepository,
@@ -28,10 +33,18 @@ export interface LakeDigestSubscriptionView {
   /** Set only while the lake is active and the caller still reads it as a member. */
   name: string | null;
   subscribedAt: string;
+  cadence: LakeDigestCadence;
 }
 
-/** Subscribes the caller to an active lake they read as a member. `ctx` must be a member context. */
-export async function subscribeToLakeDigest(lakeId: string, ctx: AccessContext): Promise<ILakeDigestSubscription> {
+/**
+ * Subscribes the caller to an active lake they read as a member. `ctx` must be a member context.
+ * Without a `cadence` an existing subscription keeps the one it has.
+ */
+export async function subscribeToLakeDigest(
+  lakeId: string,
+  ctx: AccessContext,
+  cadence?: LakeDigestCadence
+): Promise<ILakeDigestSubscription> {
   // One 404 for a malformed id, an unknown lake, a non-active lake and a lake the caller cannot read.
   const notFound = () => new NotFoundError('Data lake not found');
   const id = toObjectIdString(lakeId);
@@ -44,7 +57,7 @@ export async function subscribeToLakeDigest(lakeId: string, ctx: AccessContext):
     },
   });
   if (lake.status !== 'active') throw notFound();
-  return lakeDigestSubscriptionRepository.subscribe(ctx.userId, String(lake.id), new Date());
+  return lakeDigestSubscriptionRepository.subscribe(ctx.userId, String(lake.id), new Date(), cadence);
 }
 
 /** Checks no lake access, so a user who lost access can still unsubscribe. A malformed id gets subscribe's 404. */
@@ -80,5 +93,6 @@ export async function listLakeDigestSubscriptions(
     dataLakeId: row.dataLakeId,
     name: readableIds.has(row.dataLakeId) ? (activeNames.get(row.dataLakeId) ?? null) : null,
     subscribedAt: row.createdAt.toISOString(),
+    cadence: row.cadence,
   }));
 }

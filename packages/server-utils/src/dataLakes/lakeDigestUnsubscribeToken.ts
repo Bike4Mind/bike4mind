@@ -3,7 +3,7 @@ import { canonicalJson } from '@bike4mind/common';
 import { Config } from '../utils/config';
 
 /**
- * Stateless unsubscribe tokens for the daily lake digest: `<payload>.<mac>`, both base64url, the MAC an
+ * Stateless unsubscribe tokens for the lake digest: `<payload>.<mac>`, both base64url, the MAC an
  * HMAC-SHA256 over the payload text. The key is HKDF-derived from JWT_SECRET under its own label (as
  * apps/client/server/modelAccess/modelAccessTokens.ts derives its key), so no other token verifies here
  * and self-host needs no new secret. Rotating JWT_SECRET invalidates every link already sent.
