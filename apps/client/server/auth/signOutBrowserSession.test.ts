@@ -29,7 +29,7 @@ vi.mock('@server/middlewares/apiKeyAuth', () => ({ isApiKeyAuth: () => h.isApiKe
 import { signOutBrowserSession } from './signOutBrowserSession';
 
 const res = {} as Response;
-const reqFor = (user: unknown) => ({ user, logger: { warn: h.warn } }) as unknown as Request;
+const reqFor = (user: unknown) => ({ user, headers: {}, logger: { warn: h.warn } }) as unknown as Request;
 
 beforeEach(() => {
   vi.clearAllMocks();

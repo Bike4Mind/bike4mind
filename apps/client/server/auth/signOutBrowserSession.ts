@@ -4,6 +4,7 @@ import { userRepository, authSessionRepository, realtimeConnectionRepository } f
 import { userService, authSessionService } from '@bike4mind/services';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { clearSessionCookies } from '@bike4mind/server-utils/auth/refreshCookie';
+import { clearGateProofCookies } from '@bike4mind/server-utils/services/publish/publishGateToken';
 import { logAuthAudit } from '@server/utils/authAudit';
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
 
@@ -24,6 +25,7 @@ export async function signOutBrowserSession(req: Request, res: Response, opts: {
   // usable refresh credential. Includes the impersonation return cookie - an admin who logs out
   // mid-impersonation should not keep a live path back into their own session.
   clearSessionCookies(res);
+  clearGateProofCookies(req, res);
 
   await userService.updateLogoutTime(userId, { db: { users: userRepository }, logger: req.logger });
 

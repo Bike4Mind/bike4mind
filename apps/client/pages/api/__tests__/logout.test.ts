@@ -106,4 +106,14 @@ describe('GET /api/logout - per-device session revocation', () => {
     expect(mockRefs.revokeSession).toHaveBeenCalledWith('imp-sid', expect.anything());
     expect(mockRefs.revokeUserSessions).not.toHaveBeenCalled();
   });
+
+  it('ends access to passphrase pages opened in this browser', async () => {
+    const { req, res } = mocks({ id: 'user-1', sid: 'sid-1' });
+    req.headers.cookie = 'b4m_pg_pageA=proof; b4m_visit=v1; b4m_pg_pageB=proof';
+    await mockRefs.getHandler!(req, res);
+    const cookies = [res.getHeader('Set-Cookie') ?? []].flat().map(String);
+    const expired = cookies.filter(cookie => cookie.includes('Max-Age=0')).map(cookie => cookie.split('=')[0]);
+    expect(expired).toEqual(expect.arrayContaining(['b4m_pg_pageA', 'b4m_pg_pageB']));
+    expect(expired).not.toContain('b4m_visit');
+  });
 });
