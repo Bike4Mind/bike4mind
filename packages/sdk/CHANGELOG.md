@@ -1,5 +1,11 @@
 # @bike4mind/sdk
 
+## 7.18.1
+
+### Patch Changes
+
+- [#11279](https://github.com/Bike4Mind/bike4mind/pull/11279) [`edb2d67`](https://github.com/Bike4Mind/bike4mind/commit/edb2d6705ae95ac0c23ede86aec922cc4ba8eb54) Thanks [@onoya](https://github.com/onoya)! - end calls stuck running as worker_lost on read
+
 ## 7.18.0
 
 ### Minor Changes
