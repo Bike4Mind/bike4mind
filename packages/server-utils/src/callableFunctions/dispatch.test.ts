@@ -1034,6 +1034,62 @@ describe('dispatchFunctionCall with declared MCP tools', () => {
     expect(onlyRow()).toMatchObject({ outcome: 'ok' });
   });
 
+  describe('with pinned data', () => {
+    const pin = { name: 'a.csv', sha256: '1'.repeat(64), bytes: 8, sourceFileId: 'file-1', pinnedAt: new Date(0) };
+    const link = (url: string) => [{ name: pin.name, sha256: pin.sha256, bytes: pin.bytes, url }];
+    const asksOnce = () =>
+      vi.fn(
+        async (
+          payload: CallableFunctionRunPayload,
+          _tenant: CallableFunctionTenant
+        ): Promise<CallableFunctionRunResult> =>
+          payload.op === 'call' && payload.tools?.journal.length === 0
+            ? {
+                outcome: 'refused',
+                reason: 'tool_call_pending',
+                toolCall: { request, server: 'mcp.example.org', tool: 'describe_tool', arguments: { id: 'a' } },
+                durationMs: 5,
+              }
+            : ok()
+      );
+    const callFunctionTool = async () => ({ ok: false, reason: 'no_connection' }) as const;
+
+    beforeEach(() => {
+      h.fn = record({ contract: declared, pin: { ...(record().pin as object), dataPins: [pin] } });
+    });
+
+    it('signs new links for the run after a tool call', async () => {
+      const signData = vi
+        .fn()
+        .mockResolvedValueOnce(link('https://data.example.com/first'))
+        .mockResolvedValueOnce(link('https://data.example.com/second'));
+      const runner = asksOnce();
+
+      const result = await dispatchFunctionCall(call(), { runner, signData, callFunctionTool, dataReachable: true });
+
+      expect(result).toMatchObject({ outcome: 'ok' });
+      expect(runner.mock.calls.map(([payload]) => payload.op === 'call' && payload.data)).toEqual([
+        [{ ...link('https://data.example.com/first')[0], prefix: FUNCTION_ID }],
+        [{ ...link('https://data.example.com/second')[0], prefix: FUNCTION_ID }],
+      ]);
+      expect(onlyRow().dataHashes).toEqual([pin.sha256]);
+    });
+
+    it('ends as data_unavailable when the new links cannot be signed', async () => {
+      const signData = vi
+        .fn()
+        .mockResolvedValueOnce(link('https://data.example.com/first'))
+        .mockRejectedValueOnce(new Error('no credentials'));
+      const runner = asksOnce();
+
+      const result = await dispatchFunctionCall(call(), { runner, signData, callFunctionTool, dataReachable: true });
+
+      expect(result).toMatchObject({ outcome: 'error', reason: 'data_unavailable' });
+      expect(runner).toHaveBeenCalledTimes(1);
+      expect(onlyRow()).toMatchObject({ outcome: 'error', reason: 'data_unavailable' });
+    });
+  });
+
   it('sends no tool budget for a function that declares no tools', async () => {
     const runner = runnerOf(ok());
     await dispatchFunctionCall(call(), { runner });
