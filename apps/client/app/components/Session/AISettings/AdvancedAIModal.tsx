@@ -92,9 +92,8 @@ import {
 } from '@client/app/utils/aiSettingsUtils';
 import { useModelStats } from '@client/app/hooks/data/useModelStats';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
-import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import { useUser } from '@client/app/contexts/UserContext';
-import { rememberUpgradeModel } from '@client/app/utils/upgradeReturn';
+import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import { api } from '@client/app/contexts/ApiContext';
 import { MobileTopBar } from '@client/app/components/MobileTopBar';
 import { brand, grayAlpha, green, greenAlpha } from '@client/app/utils/themes/colors';
@@ -1354,7 +1353,7 @@ const AISettingsTab: React.FC<{
   handleModelChange: (filter: 'all' | 'text' | 'image' | 'video') => void;
   isMobile: boolean;
   onViewDetails: (model: ModelInfo) => void;
-  onUpgradeStart: (model?: ModelInfo) => void;
+  upgradeSessionId: string | null;
 }> = ({
   model,
   handleModelSelection,
@@ -1363,7 +1362,7 @@ const AISettingsTab: React.FC<{
   handleModelChange,
   isMobile,
   onViewDetails,
-  onUpgradeStart,
+  upgradeSessionId,
 }) => {
   return (
     <Box
@@ -1391,7 +1390,7 @@ const AISettingsTab: React.FC<{
         modelFilter={modelFilter}
         onModelFilterChange={handleModelChange}
         onSettingsClick={onViewDetails}
-        onUpgradeStart={onUpgradeStart}
+        upgradeSessionId={upgradeSessionId}
         stickyHeader={
           !isMobile && (
             <TabIntro
@@ -1653,18 +1652,6 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
   // When the platform pays, it picks the admin assistant's model and the server enforces it
   // (ChatCompletionProcess), so the panel shows no picker that would only look like it works.
   const modelLocked = isModelLocked(currentSession, useAdminAssistantPlatformPays());
-
-  const handleUpgradeStart = useCallback(
-    (lockedModel?: ModelInfo) => {
-      // Only a chat model can become the chat's model after the purchase.
-      const chatModel = lockedModel?.type === 'text' ? lockedModel : null;
-      rememberUpgradeModel(
-        useUser.getState().currentUser?.id,
-        chatModel && { id: chatModel.id, name: chatModel.name, sessionId: currentSessionId }
-      );
-    },
-    [currentSessionId]
-  );
 
   const { data: stats, isLoading: metricsLoading } = useModelStats();
 
@@ -2099,7 +2086,7 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
                       handleModelChange={handleModelChange}
                       isMobile={isMobile}
                       onViewDetails={handleViewDetails}
-                      onUpgradeStart={handleUpgradeStart}
+                      upgradeSessionId={currentSessionId ?? null}
                     />
                   )}
                 </TabPanel>

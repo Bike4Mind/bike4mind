@@ -2,17 +2,25 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { StrictMode } from 'react';
 import { render, waitFor } from '@testing-library/react';
 
-const { mockToastSuccess, mockGet, mockTrackPurchaseConversion, mockBootstrapSession, tokenState, userState } =
-  vi.hoisted(() => ({
-    mockToastSuccess: vi.fn(),
-    mockGet: vi.fn(),
-    mockTrackPurchaseConversion: vi.fn(),
-    mockBootstrapSession: vi.fn(),
-    tokenState: { accessToken: 'token' as string | null },
-    userState: { currentUser: { id: 'buyer' } },
-  }));
+const {
+  mockToastSuccess,
+  mockToastError,
+  mockGet,
+  mockTrackPurchaseConversion,
+  mockBootstrapSession,
+  tokenState,
+  userState,
+} = vi.hoisted(() => ({
+  mockToastSuccess: vi.fn(),
+  mockToastError: vi.fn(),
+  mockGet: vi.fn(),
+  mockTrackPurchaseConversion: vi.fn(),
+  mockBootstrapSession: vi.fn(),
+  tokenState: { accessToken: 'token' as string | null },
+  userState: { currentUser: { id: 'buyer' } },
+}));
 
-vi.mock('sonner', () => ({ toast: { success: mockToastSuccess } }));
+vi.mock('sonner', () => ({ toast: { success: mockToastSuccess, error: mockToastError } }));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries: vi.fn() }) }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: mockGet } }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: { getState: () => userState } }));
@@ -21,7 +29,7 @@ vi.mock('@client/app/utils/sessionBootstrap', () => ({ bootstrapSession: mockBoo
 vi.mock('@client/app/hooks/useAccessToken', () => ({ useAccessToken: { getState: () => tokenState } }));
 
 import { consumeBillingCheckoutReturn } from '@client/app/utils/billingCheckoutReturn';
-import { markUpgradeCheckoutStarted, rememberUpgradeModel } from '@client/app/utils/upgradeReturn';
+import { markUpgradeCheckoutStarted, takeUpgradeReturn } from '@client/app/utils/upgradeReturn';
 import { useUpgradeReturnNote } from '@client/app/stores/useUpgradeReturnNote';
 import StripeCheckoutSuccessHandler, {
   CHECKOUT_RETURN_DELAY_MS,
@@ -72,8 +80,13 @@ describe('StripeCheckoutSuccessHandler', () => {
     const model = { id: 'opus', name: 'Opus', sessionId: 'chat-1' };
     beforeEach(() => {
       useUpgradeReturnNote.getState().clear();
-      rememberUpgradeModel('buyer', model);
-      markUpgradeCheckoutStarted('buyer');
+      markUpgradeCheckoutStarted({
+        userId: 'buyer',
+        priceId: 'price_pro',
+        model,
+        pathname: '/',
+        checkoutSessionId: 'cs_test_1',
+      });
     });
 
     it('goes back to the chat instead of the Billing modal, with the plan it bought', async () => {
@@ -86,13 +99,19 @@ describe('StripeCheckoutSuccessHandler', () => {
         </StrictMode>
       );
 
+      expect(window.location.search).toBe('?billing=plans&tab=1');
+      expect(useUpgradeReturnNote.getState().current).toBeNull();
+      await waitFor(() =>
+        expect(useUpgradeReturnNote.getState().current).toMatchObject({
+          userId: 'buyer',
+          model,
+          planName: 'Professional',
+          credits: 50000,
+        })
+      );
       expect(window.location.search).toBe('?tab=1');
       expect(onPopState).toHaveBeenCalledWith('?tab=1');
       expect(consumeBillingCheckoutReturn()).toBe(false);
-      expect(useUpgradeReturnNote.getState().current).toMatchObject({ userId: 'buyer', model });
-      await waitFor(() =>
-        expect(useUpgradeReturnNote.getState().current).toMatchObject({ planName: 'Professional', credits: 50000 })
-      );
     });
 
     it('starts no note for a cancelled checkout', () => {
@@ -100,6 +119,54 @@ describe('StripeCheckoutSuccessHandler', () => {
 
       expect(useUpgradeReturnNote.getState().current).toBeNull();
       expect(window.location.search).toBe('?billing=plans');
+      expect(takeUpgradeReturn('cs_test_1', '/')).toBeNull();
+    });
+
+    it.each(['another checkout', 'another account', 'unverified payment', 'team checkout', 'another price'])(
+      'preserves the Billing return after %s',
+      async reason => {
+        if (reason === 'another account') userState.currentUser = { id: 'other' };
+        if (reason === 'unverified payment') mockGet.mockRejectedValue(new Error('Checkout not paid'));
+        if (reason === 'team checkout') {
+          mockGet.mockResolvedValue({ data: { ...SUMMARY, teamCheckout: true, organizationId: 'team-1' } });
+        }
+        if (reason === 'another price') mockGet.mockResolvedValue({ data: { ...SUMMARY, priceId: 'price_other' } });
+        const replace = vi.spyOn(checkoutReturnNavigator, 'replace').mockImplementation(() => {});
+        try {
+          returnTo(
+            `${reason === 'another checkout' ? CHECKOUT_RETURN.replace('cs_test_1', 'cs_test_2') : CHECKOUT_RETURN}&billing=plans`
+          );
+          await settle();
+          expect(useUpgradeReturnNote.getState().current).toBeNull();
+          expect(window.location.search).toBe('?billing=plans');
+          expect(consumeBillingCheckoutReturn()).toBe(true);
+          if (reason === 'unverified payment') {
+            expect(mockToastSuccess).not.toHaveBeenCalled();
+            expect(mockToastError).toHaveBeenCalledExactlyOnceWith(
+              'Could not verify your checkout. Check Billing for your plan status.',
+              { id: 'cs_test_1' }
+            );
+          }
+        } finally {
+          replace.mockRestore();
+        }
+      }
+    );
+
+    it('leaves navigation alone if the buyer moves before confirmation', async () => {
+      let resolveSummary: (result: { data: typeof SUMMARY }) => void = () => {};
+      mockGet.mockReturnValue(
+        new Promise(resolve => {
+          resolveSummary = resolve;
+        })
+      );
+      returnTo(`${CHECKOUT_RETURN}&billing=plans`);
+      await waitFor(() => expect(mockGet).toHaveBeenCalledOnce());
+      window.history.pushState({}, '', '/notebooks/chat-2?billing=credits');
+      resolveSummary({ data: SUMMARY });
+      await settle();
+      expect(useUpgradeReturnNote.getState().current).toBeNull();
+      expect(window.location.search).toBe('?billing=credits');
     });
   });
 

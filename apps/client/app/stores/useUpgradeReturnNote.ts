@@ -1,28 +1,50 @@
 import { create } from 'zustand';
-import type { UpgradeReturn } from '@client/app/utils/upgradeReturn';
+import { onIdentityReset } from '@client/app/utils/identityScopedStorage';
+import { clearUpgradeCheckout, type UpgradeReturn } from '@client/app/utils/upgradeReturn';
 
-type UpgradeReturnNote = UpgradeReturn & {
-  /** From the Stripe session, so absent until that lookup answers. */
-  planName?: string;
-  credits?: number;
-  /** The chat has already moved to the model, so one picked afterwards is left alone. */
-  modelApplied: boolean;
+type PlanDetails = { planName?: string; credits?: number };
+
+type UpgradeReturnNotice = UpgradeReturn &
+  PlanDetails & {
+    modelApplied: boolean;
+    replayPending: boolean;
+  };
+
+type UpgradeReturnNoteState = {
+  current: UpgradeReturnNotice | null;
+  start: (upgrade: UpgradeReturn, plan: PlanDetails) => void;
+  markModelApplied: (checkoutSessionId: string) => void;
+  claimReplay: (checkoutSessionId: string) => boolean;
+  finishReplay: (checkoutSessionId: string, accepted: boolean) => void;
+  clear: () => void;
 };
 
-interface UpgradeReturnNoteState {
-  current: UpgradeReturnNote | null;
-  start: (upgrade: UpgradeReturn) => void;
-  setPlan: (plan: { planName?: string; credits?: number }) => void;
-  markModelApplied: () => void;
-  clear: () => void;
-}
-
-/** A finished upgrade the chat still has to welcome. Written by StripeCheckoutSuccessHandler, read by UpgradeReturnNote. */
-export const useUpgradeReturnNote = create<UpgradeReturnNoteState>(set => ({
+/** A verified upgrade the chat still has to welcome. */
+export const useUpgradeReturnNote = create<UpgradeReturnNoteState>((set, get) => ({
   current: null,
-  start: upgrade => set({ current: { ...upgrade, modelApplied: false } }),
-  setPlan: ({ planName, credits }) =>
-    set(state => (state.current ? { current: { ...state.current, planName, credits } } : state)),
-  markModelApplied: () => set(state => (state.current ? { current: { ...state.current, modelApplied: true } } : state)),
+  start: (upgrade, plan) => set({ current: { ...upgrade, ...plan, modelApplied: false, replayPending: false } }),
+  markModelApplied: checkoutSessionId =>
+    set(state =>
+      state.current?.checkoutSessionId === checkoutSessionId
+        ? { current: { ...state.current, modelApplied: true } }
+        : state
+    ),
+  claimReplay: checkoutSessionId => {
+    const { current } = get();
+    if (current?.checkoutSessionId !== checkoutSessionId || current.replayPending) return false;
+    set({ current: { ...current, replayPending: true } });
+    return true;
+  },
+  finishReplay: (checkoutSessionId, accepted) =>
+    set(state =>
+      state.current?.checkoutSessionId === checkoutSessionId
+        ? { current: accepted ? null : { ...state.current, replayPending: false } }
+        : state
+    ),
   clear: () => set({ current: null }),
 }));
+
+onIdentityReset(() => {
+  clearUpgradeCheckout();
+  useUpgradeReturnNote.getState().clear();
+});

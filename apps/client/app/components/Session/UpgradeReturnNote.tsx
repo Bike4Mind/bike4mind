@@ -31,9 +31,9 @@ export function rerunnablePrompt(history: readonly IChatHistoryItem[], userId: s
   );
   if (!last || last.type !== 'message') return null;
   const senderId = last.promptMeta?.session?.userId;
-  if (senderId && senderId !== userId) return null;
-  if (!last.reply && !last.replies?.length) return null;
-  if (last.fabFileIds?.length || last.images?.length) return null;
+  if (senderId !== userId || last.status === 'running' || last.status === 'stopped') return null;
+  if (!last.reply?.trim() && !last.replies?.some(reply => reply.trim())) return null;
+  if (last.fabFileIds?.length || last.images?.length || last.videos?.length || last.agentIds?.length) return null;
   return last.prompt;
 }
 
@@ -58,10 +58,14 @@ export const UpgradeReturnNote = (props: UpgradeReturnNoteProps) => {
   const current = useUpgradeReturnNote(s => s.current);
   const userId = useUser(s => s.currentUser?.id);
   if (!current || current.userId !== userId) return null;
-  return <ActiveNote {...props} />;
+  if (current.model && current.model.sessionId !== (props.sessionId ?? null)) return null;
+  return <ActiveNote key={current.checkoutSessionId} current={current} {...props} />;
 };
 
+type Notice = NonNullable<ReturnType<typeof useUpgradeReturnNote.getState>['current']>;
+
 const ActiveNote = ({
+  current,
   sessionId,
   sessionReady,
   selectedModelId,
@@ -70,20 +74,18 @@ const ActiveNote = ({
   history,
   canSwitchModel,
   canSend,
-}: UpgradeReturnNoteProps) => {
-  const current = useUpgradeReturnNote(s => s.current)!;
+}: UpgradeReturnNoteProps & { current: Notice }) => {
   const markModelApplied = useUpgradeReturnNote(s => s.markModelApplied);
   const clear = useUpgradeReturnNote(s => s.clear);
   const sendPrompt = useChatActions(s => s.sendPrompt);
   // Every send empties the composer, so a rerun would erase a message still being written.
-  const hasDraft = useChatInput(s => s.chatInputValue.trim() !== '');
+  const hasDraft = useChatInput(s => s.chatInputValue !== '');
   const queryClient = useQueryClient();
   const [pollExpired, setPollExpired] = useState(false);
-  const [isSending, setIsSending] = useState(false);
 
   const planActive = useEntitlements().data?.includes(PAID_PLAN_ENTITLEMENT_KEY) ?? false;
-  const target =
-    current.model && canSwitchModel && current.model.sessionId === (sessionId ?? null) ? current.model : null;
+  const target = canSwitchModel ? current.model : null;
+  const checkoutSessionId = current.checkoutSessionId;
   const targetId = target?.id;
   const targetOpen = !!targetId && accessibleModels.some(model => model.id === targetId);
   const isSettled = planActive && (!target || targetOpen);
@@ -109,35 +111,62 @@ const ActiveNote = ({
   }, [planActive, queryClient]);
 
   useEffect(() => {
-    if (!targetId || !targetOpen || !sessionReady || current.modelApplied) return;
+    if (!planActive || !targetId || !targetOpen || !sessionReady || current.modelApplied) return;
     // Deferred past this commit, so the session's own model hydration cannot run after it and win.
     const timer = setTimeout(() => {
+      if (
+        useUser.getState().currentUser?.id !== current.userId ||
+        useUpgradeReturnNote.getState().current?.checkoutSessionId !== checkoutSessionId
+      )
+        return;
       useLLM.getState().selectSessionModel(
         targetId,
         models?.find(model => model.id === targetId)
       );
-      markModelApplied();
+      markModelApplied(checkoutSessionId);
       if (!sessionId) return;
       void updateSessionToServer({ id: sessionId, lastUsedModel: targetId }).catch(() => {
         toast.error('Could not save the model change to this chat. The active model still changed.');
       });
     }, 0);
     return () => clearTimeout(timer);
-  }, [targetId, targetOpen, sessionReady, current.modelApplied, models, sessionId, markModelApplied]);
+  }, [
+    planActive,
+    targetId,
+    targetOpen,
+    sessionReady,
+    current.modelApplied,
+    current.userId,
+    models,
+    sessionId,
+    markModelApplied,
+    checkoutSessionId,
+  ]);
 
-  const isOnTarget = !!target && current.modelApplied && selectedModelId === target.id;
+  const isOnTarget = planActive && targetOpen && !!target && current.modelApplied && selectedModelId === target.id;
   const prompt = useMemo(
-    () => (isOnTarget && canSend && !hasDraft ? rerunnablePrompt(history, current.userId) : null),
-    [isOnTarget, canSend, hasDraft, history, current.userId]
+    () =>
+      isOnTarget && sessionId && sessionReady && canSend && !hasDraft
+        ? rerunnablePrompt(
+            history.filter(item => item.sessionId === sessionId),
+            current.userId
+          )
+        : null,
+    [isOnTarget, sessionId, sessionReady, canSend, hasDraft, history, current.userId]
   );
 
   const rerun = async () => {
-    if (!prompt || !sendPrompt) return;
-    setIsSending(true);
+    if (!prompt || !sendPrompt || useChatInput.getState().chatInputValue !== '') return;
+    const { claimReplay, finishReplay } = useUpgradeReturnNote.getState();
+    if (!claimReplay(checkoutSessionId)) return;
     try {
-      if (await sendPrompt(prompt, { respectBlockedState: true })) clear();
-    } finally {
-      setIsSending(false);
+      const accepted = await sendPrompt(prompt, { respectBlockedState: true });
+      finishReplay(checkoutSessionId, accepted);
+    } catch (error) {
+      // If acceptance is unknown, a second click could dispatch the same message twice.
+      console.error('Could not confirm the upgrade replay:', error);
+      toast.error('Could not confirm the rerun. Check this chat before sending again.');
+      finishReplay(checkoutSessionId, true);
     }
   };
 
@@ -175,7 +204,7 @@ const ActiveNote = ({
           <Box sx={{ mt: 1, display: 'flex', gap: 1, flexWrap: 'wrap' }}>
             <Button
               onClick={() => void rerun()}
-              loading={isSending}
+              loading={current.replayPending}
               data-testid="upgrade-return-rerun-btn"
               sx={{ borderRadius: '6px' }}
             >

@@ -6,6 +6,7 @@ import {
   parseBillingView,
   withBillingView,
 } from '@client/app/utils/billingDeepLink';
+import { UPGRADE_MODEL_STATE_KEY, type UpgradeModelIntent } from '@client/app/utils/upgradeReturn';
 import { useRouter, useRouterState } from '@tanstack/react-router';
 import { useCallback } from 'react';
 
@@ -35,8 +36,15 @@ export function useBillingView() {
   );
 
   const openView = useCallback(
-    (next: BillingView, options: { focusSection?: boolean } = {}) =>
-      router.history.push(hrefFor(next), options.focusSection === false ? { [OVERVIEW_STATE_KEY]: true } : undefined),
+    (next: BillingView, options: { focusSection?: boolean; upgradeModel?: UpgradeModelIntent } = {}) =>
+      router.history.push(
+        hrefFor(next),
+        options.upgradeModel
+          ? { [UPGRADE_MODEL_STATE_KEY]: options.upgradeModel }
+          : options.focusSection === false
+            ? { [OVERVIEW_STATE_KEY]: true }
+            : undefined
+      ),
     [router, hrefFor]
   );
   const closeView = useCallback(() => router.history.replace(hrefFor(undefined)), [router, hrefFor]);

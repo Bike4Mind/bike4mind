@@ -208,7 +208,13 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
   const setSessionFilesOpen = useAdvancedAISettings(state => state.setSessionFilesOpen);
   const [stream, setStream] = useState<boolean>(true);
   const { data: modelInfo } = useModelInfo();
-  const { accessibleModels, isLoading: isModelsLoading, isModelsError, refetchModels } = useAccessibleModels();
+  const {
+    accessibleModels,
+    accessibleTextModels,
+    isLoading: isModelsLoading,
+    isModelsError,
+    refetchModels,
+  } = useAccessibleModels();
   const hasModels = !!accessibleModels && accessibleModels.length > 0;
   // No model to send with: the placeholder says so instead of inviting a message.
   const noModels = !isModelsLoading && !hasModels;
@@ -674,13 +680,23 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
         >
           <UpgradeReturnNote
             sessionId={currentSessionId}
-            sessionReady={!currentSessionId || currentSession?.id === currentSessionId}
+            sessionReady={
+              !isSessionOpening &&
+              !pendingFirstMessage &&
+              (!currentSessionId || currentSession?.id === currentSessionId)
+            }
             selectedModelId={model}
-            accessibleModels={accessibleModels}
+            accessibleModels={accessibleTextModels}
             models={modelInfo}
             history={chatHistory}
             canSwitchModel={!isModelLocked(currentSession, adminAssistantPlatformPays)}
-            canSend={!creditUi.replaceComposer && !shouldShowStopButton}
+            canSend={
+              singleModelTurn &&
+              pendingMessageFiles.length === 0 &&
+              !creditUi.replaceComposer &&
+              !shouldShowStopButton &&
+              !composerCallKind
+            }
           />
           {affordableOffer.show && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
             <AffordableModelOffer

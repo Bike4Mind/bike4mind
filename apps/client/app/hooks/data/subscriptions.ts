@@ -27,11 +27,14 @@ export const useSubscribePlan = () => {
         ownerType: 'user',
         surface: data.surface,
       });
-      const response = await api.post<{ sessionUrl: string }>(`/api/subscriptions/subscribe`, {
-        ...data,
-        surface: checkoutSurfaceParam(data.surface),
-        attributionConsent: resolveConsent() === 'granted',
-      });
+      const response = await api.post<{ sessionUrl: string; checkoutSessionId?: string }>(
+        `/api/subscriptions/subscribe`,
+        {
+          ...data,
+          surface: checkoutSurfaceParam(data.surface),
+          attributionConsent: resolveConsent() === 'granted',
+        }
+      );
       return response.data;
     },
     onError: err => {

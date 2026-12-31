@@ -15,7 +15,9 @@ const h = vi.hoisted(() => ({
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries: h.invalidate }) }));
 vi.mock('@client/app/contexts/LLMContext', () => ({ useLLM: { getState: () => ({ selectSessionModel: h.select }) } }));
 vi.mock('@client/app/contexts/UserContext', () => ({
-  useUser: (selector: (s: unknown) => unknown) => selector({ currentUser: { id: h.userId } }),
+  useUser: Object.assign((selector: (s: unknown) => unknown) => selector({ currentUser: { id: h.userId } }), {
+    getState: () => ({ currentUser: { id: h.userId } }),
+  }),
 }));
 vi.mock('@client/app/hooks/data/entitlements', () => ({ useEntitlements: () => ({ data: h.entitlements }) }));
 vi.mock('@client/app/hooks/data/useModelInfo', () => ({ MODEL_CATALOG_QUERY_KEY: ['llm', 'models'] }));
@@ -38,6 +40,7 @@ const turn = (over: Partial<IChatHistoryItem> = {}): IChatHistoryItem => ({
   timestamp: new Date('2026-01-01T00:00:00Z'),
   prompt: 'Why is the sky blue?',
   reply: 'Scattering.',
+  promptMeta: { session: { userId: 'u1' } } as IChatHistoryItem['promptMeta'],
   ...over,
 });
 
@@ -58,7 +61,12 @@ const ui = (over: Partial<Props> = {}) => (
   </CssVarsProvider>
 );
 const start = (sessionId: string | null = 'chat-1') =>
-  useUpgradeReturnNote.getState().start({ userId: 'u1', model: { id: 'opus', name: 'Opus', sessionId } });
+  useUpgradeReturnNote
+    .getState()
+    .start(
+      { userId: 'u1', model: { id: 'opus', name: 'Opus', sessionId }, checkoutSessionId: 'cs_test_1' },
+      { planName: 'Professional', credits: 50_000 }
+    );
 const text = () => screen.getByTestId('upgrade-return-note').textContent;
 
 describe('UpgradeReturnNote', () => {
@@ -92,7 +100,6 @@ describe('UpgradeReturnNote', () => {
     expect(h.select).toHaveBeenCalledExactlyOnceWith('opus', OPUS);
     expect(h.save).toHaveBeenCalledExactlyOnceWith({ id: 'chat-1', lastUsedModel: 'opus' });
 
-    act(() => useUpgradeReturnNote.getState().setPlan({ planName: 'Professional', credits: 50_000 }));
     rerender(ui({ selectedModelId: 'opus' }));
     expect(text()).toContain("You're on Professional");
     expect(text()).toContain('50,000 credits included. This chat now uses Opus.');
@@ -117,6 +124,23 @@ describe('UpgradeReturnNote', () => {
     expect(h.select).not.toHaveBeenCalled();
   });
 
+  it('waits for both the paid entitlement and the text model before switching', () => {
+    h.entitlements = [];
+    start();
+    const { rerender } = render(ui());
+    act(() => void vi.advanceTimersByTime(1));
+    expect(h.select).not.toHaveBeenCalled();
+
+    h.entitlements = ['plan:paid'];
+    rerender(ui({ accessibleModels: [] }));
+    act(() => void vi.advanceTimersByTime(1));
+    expect(h.select).not.toHaveBeenCalled();
+
+    rerender(ui());
+    act(() => void vi.advanceTimersByTime(1));
+    expect(h.select).toHaveBeenCalledOnce();
+  });
+
   it('waits for the plan, refreshing the models, then says when it gives up', () => {
     h.entitlements = [];
     start();
@@ -136,7 +160,7 @@ describe('UpgradeReturnNote', () => {
 
   it('asks the last question again as a new gated send, and closes only once it is accepted', async () => {
     start();
-    useUpgradeReturnNote.getState().markModelApplied();
+    useUpgradeReturnNote.getState().markModelApplied('cs_test_1');
     render(ui({ selectedModelId: 'opus' }));
 
     h.sendPrompt.mockResolvedValueOnce(false);
@@ -148,10 +172,33 @@ describe('UpgradeReturnNote', () => {
     expect(screen.queryByTestId('upgrade-return-note')).toBeNull();
   });
 
+  it('claims the replay once while a send is pending and keeps a newer notice', async () => {
+    let finish: (accepted: boolean) => void = () => {};
+    h.sendPrompt.mockReturnValueOnce(
+      new Promise<boolean>(resolve => {
+        finish = resolve;
+      })
+    );
+    start();
+    useUpgradeReturnNote.getState().markModelApplied('cs_test_1');
+    render(ui({ selectedModelId: 'opus' }));
+
+    const button = screen.getByTestId('upgrade-return-rerun-btn');
+    act(() => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    expect(h.sendPrompt).toHaveBeenCalledOnce();
+    act(() => useUpgradeReturnNote.getState().start({ userId: 'u1', model: null, checkoutSessionId: 'cs_test_2' }, {}));
+    await act(async () => finish(true));
+
+    expect(useUpgradeReturnNote.getState().current?.checkoutSessionId).toBe('cs_test_2');
+  });
+
   it('offers the rerun only while the message box is empty', () => {
     useChatInput.setState({ chatInputValue: 'And what about winter?' });
     start();
-    useUpgradeReturnNote.getState().markModelApplied();
+    useUpgradeReturnNote.getState().markModelApplied('cs_test_1');
     render(ui({ selectedModelId: 'opus' }));
     expect(text()).toContain('This chat now uses Opus.');
     expect(screen.queryByTestId('upgrade-return-rerun')).toBeNull();
@@ -161,7 +208,7 @@ describe('UpgradeReturnNote', () => {
   });
 
   it('welcomes an upgrade that did not start from a model without switching anything', () => {
-    useUpgradeReturnNote.getState().start({ userId: 'u1', model: null });
+    useUpgradeReturnNote.getState().start({ userId: 'u1', model: null, checkoutSessionId: 'cs_test_1' }, {});
     render(ui());
     act(() => void vi.runOnlyPendingTimers());
 
@@ -184,6 +231,8 @@ describe('rerunnablePrompt', () => {
   it.each([
     ['no turns', []],
     ['an unanswered turn', [turn({ reply: null })]],
+    ['an unknown sender', [turn({ promptMeta: undefined })]],
+    ['a stopped turn', [turn({ status: 'stopped' })]],
     ['a failed turn', [turn({ type: 'error' })]],
     ['a turn with files', [turn({ fabFileIds: ['f1'] })]],
     ['a turn with images', [turn({ images: ['i1'] })]],

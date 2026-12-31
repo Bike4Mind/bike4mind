@@ -8,8 +8,8 @@ import { bootstrapSession } from '@client/app/utils/sessionBootstrap';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { formatCreditAmount } from '@client/app/utils/formatCredits';
 import { BILLING_SEARCH_PARAM } from '@client/app/utils/billingDeepLink';
-import { markBillingCheckoutReturn } from '@client/app/utils/billingCheckoutReturn';
-import { takeUpgradeReturn, type UpgradeReturn } from '@client/app/utils/upgradeReturn';
+import { consumeBillingCheckoutReturn, markBillingCheckoutReturn } from '@client/app/utils/billingCheckoutReturn';
+import { takeUpgradeReturn } from '@client/app/utils/upgradeReturn';
 import { useUpgradeReturnNote } from '@client/app/stores/useUpgradeReturnNote';
 import { CHECKOUT_RETURN_PARAM, allowedCheckoutReturn } from '@client/app/utils/checkoutReturn';
 
@@ -81,6 +81,8 @@ export function checkoutConfirmation({
 type CheckoutNavigationScope = {
   isCurrent: () => boolean;
   retry: () => void;
+  waitForVerification: boolean;
+  onVerified: (summary: CheckoutSessionSummary, userId: string) => void;
 };
 
 /**
@@ -91,12 +93,18 @@ type CheckoutNavigationScope = {
  * forged. A failed lookup releases the claim so a reload can report it.
  */
 async function confirmCheckout(sessionId: string, scope: CheckoutNavigationScope): Promise<void> {
-  toast.success(GENERIC_CONFIRMATION, { id: sessionId });
+  if (!scope.waitForVerification) toast.success(GENERIC_CONFIRMATION, { id: sessionId });
+  const reportVerificationFailure = () => {
+    if (scope.waitForVerification && scope.isCurrent()) {
+      toast.error('Could not verify your checkout. Check Billing for your plan status.', { id: sessionId });
+    }
+  };
   const claimed = claimSessionForReporting(sessionId);
 
   await bootstrapSession();
   if (!useAccessToken.getState().accessToken) {
     if (claimed) releaseSessionClaim(sessionId);
+    reportVerificationFailure();
     return;
   }
 
@@ -112,6 +120,7 @@ async function confirmCheckout(sessionId: string, scope: CheckoutNavigationScope
     summary = response.data;
   } catch {
     if (claimed) releaseSessionClaim(sessionId);
+    reportVerificationFailure();
     return;
   }
 
@@ -120,7 +129,7 @@ async function confirmCheckout(sessionId: string, scope: CheckoutNavigationScope
     { id: sessionId }
   );
   if (claimed) trackPurchaseConversion(summary);
-  if (!summary.teamCheckout) useUpgradeReturnNote.getState().setPlan(summary);
+  if (userId && isNavigationCurrent()) scope.onVerified(summary, userId);
 
   if (summary.teamCheckout) {
     if (!isNavigationCurrent()) return;
@@ -165,7 +174,11 @@ export const checkoutReturnNavigator = { replace: (url: string) => window.locati
 
 const StripeCheckoutSuccessHandler = () => {
   const queryClient = useQueryClient();
-  const checkoutReturn = useRef<{ search: string; pageUrl: string; upgrade?: UpgradeReturn | null } | null>(null);
+  const checkoutReturn = useRef<{
+    search: string;
+    pageUrl: string;
+    upgrade?: ReturnType<typeof takeUpgradeReturn>;
+  } | null>(null);
 
   useEffect(() => {
     // Retain the return intent across StrictMode's effect replay after URL cleanup.
@@ -178,6 +191,12 @@ const StripeCheckoutSuccessHandler = () => {
     // A checkout another Bike4Mind app started (utils/checkoutReturn.ts): re-checked here, because
     // this URL is one anyone can type.
     const returnTo = allowedCheckoutReturn(searchParams.get(CHECKOUT_RETURN_PARAM));
+    if (intent.upgrade === undefined) {
+      intent.upgrade = takeUpgradeReturn(
+        subscriptionSuccess === 'true' && !returnTo ? checkoutSessionId : null,
+        window.location.pathname
+      );
+    }
 
     if (subscriptionSuccess !== 'true' && returnTo) {
       // Stripe's cancel_url carries no success marker: nothing was bought, so go straight back.
@@ -193,6 +212,38 @@ const StripeCheckoutSuccessHandler = () => {
       return confirmCheckout(sessionId, {
         isCurrent: () => isPageCurrent() && generation === requestGeneration,
         retry: () => void startConfirmation(sessionId),
+        waitForVerification: !!intent.upgrade,
+        onVerified: (summary, userId) => {
+          const upgrade = intent.upgrade;
+          if (
+            !upgrade ||
+            summary.teamCheckout ||
+            summary.transactionId !== upgrade.checkoutSessionId ||
+            summary.priceId !== upgrade.priceId ||
+            userId !== upgrade.userId
+          )
+            return;
+
+          intent.upgrade = null;
+          consumeBillingCheckoutReturn();
+          useUpgradeReturnNote
+            .getState()
+            .start(
+              { userId, model: upgrade.model, checkoutSessionId: upgrade.checkoutSessionId },
+              { planName: summary.planName, credits: summary.credits }
+            );
+          const params = new URLSearchParams(window.location.search);
+          params.delete(BILLING_SEARCH_PARAM);
+          const remaining = params.toString();
+          window.history.replaceState(
+            window.history.state,
+            '',
+            `${window.location.pathname}${remaining ? `?${remaining}` : ''}${window.location.hash}`
+          );
+          intent.pageUrl = window.location.href;
+          // Billing reads the router's search state, so notify it after the URL changes.
+          window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+        },
       });
     };
 
@@ -223,21 +274,13 @@ const StripeCheckoutSuccessHandler = () => {
       // caller's own query and hash, which now matters because the individual
       // checkout path reaches this code for the first time (its callbackUrl can
       // carry a redirectTo and the router preserves hashes).
-      // An upgrade this tab started goes back to the chat (UpgradeReturnNote) instead of to the plans it just bought.
-      if (!returnTo && intent.upgrade === undefined) {
-        intent.upgrade = takeUpgradeReturn();
-        if (intent.upgrade) useUpgradeReturnNote.getState().start(intent.upgrade);
-      }
-      if (intent.upgrade) searchParams.delete(BILLING_SEARCH_PARAM);
-      else if (searchParams.has(BILLING_SEARCH_PARAM)) markBillingCheckoutReturn();
+      if (searchParams.has(BILLING_SEARCH_PARAM)) markBillingCheckoutReturn();
       searchParams.delete('subscription_success');
       searchParams.delete('checkout_session_id');
       searchParams.delete(CHECKOUT_RETURN_PARAM);
       const remaining = searchParams.toString();
       const newUrl = `${window.location.pathname}${remaining ? `?${remaining}` : ''}${window.location.hash}`;
-      window.history.replaceState({}, '', newUrl);
-      // The router follows popstate but not window.history, and would keep the Billing modal open.
-      if (intent.upgrade) window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+      window.history.replaceState(window.history.state, '', newUrl);
       intent.pageUrl = window.location.href;
     }
     return () => {

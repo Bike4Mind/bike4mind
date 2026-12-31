@@ -6,7 +6,7 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { IUserSubscription } from '@bike4mind/server-utils/lib/userSubscriptions/types';
 import { useUser } from '@client/app/contexts/UserContext';
-import { takeUpgradeReturn } from '@client/app/utils/upgradeReturn';
+import { takeUpgradeReturn, UPGRADE_MODEL_STATE_KEY } from '@client/app/utils/upgradeReturn';
 import SubscribeButton from './SubscribeButton';
 
 const subscribeMutate = vi.fn();
@@ -42,10 +42,20 @@ const subRow = (overrides: Partial<IUserSubscription> = {}) =>
     ...overrides,
   }) as unknown as IUserSubscription;
 
-const renderButton = (subscriptions: IUserSubscription[], priceId = 'price_pro', planName?: string) =>
+const renderButton = (
+  subscriptions: IUserSubscription[],
+  priceId = 'price_pro',
+  planName?: string,
+  resumeChat = false
+) =>
   render(
     <TestWrapper>
-      <SubscribeButton priceId={priceId} cancellableSubscriptions={subscriptions} planName={planName} />
+      <SubscribeButton
+        priceId={priceId}
+        cancellableSubscriptions={subscriptions}
+        planName={planName}
+        resumeChat={resumeChat}
+      />
     </TestWrapper>
   );
 
@@ -54,6 +64,9 @@ describe('SubscribeButton', () => {
     subscribeMutate.mockReset();
     cancelMutate.mockReset();
     changeMutate.mockReset();
+    window.sessionStorage.clear();
+    window.history.replaceState({}, '', '/');
+    useUser.setState({ currentUser: null });
   });
 
   it.each([
@@ -85,19 +98,47 @@ describe('SubscribeButton', () => {
     expect(screen.getByRole('button', { name: 'Subscribe' })).toBeEnabled();
   });
 
-  it('marks the checkout as started in this tab before leaving for Stripe', async () => {
-    useUser.setState({ currentUser: { id: 'u1' } as ReturnType<typeof useUser.getState>['currentUser'] });
-    renderButton([]);
-    await userEvent.click(screen.getByRole('button', { name: 'Subscribe' }));
-    expect(takeUpgradeReturn()).toBeNull();
+  it.each(['model picker', 'ordinary Billing', 'another account', 'different Billing entry'])(
+    'scopes the checkout to the account and Billing entry at click time (%s)',
+    async entry => {
+      const pathname = '/notebooks/chat-1';
+      const callback = pathname + '?billing=plans';
+      const model = { id: 'opus', name: 'Opus', sessionId: 'chat-1' };
+      const currentUser = { id: 'u1' } as ReturnType<typeof useUser.getState>['currentUser'];
+      useUser.setState({ currentUser });
+      window.history.replaceState(
+        {
+          __TSR_key: 'billing-1',
+          ...(entry === 'ordinary Billing'
+            ? {}
+            : {
+                [UPGRADE_MODEL_STATE_KEY]: { ...model, userId: 'u1', at: Date.now() },
+              }),
+        },
+        '',
+        callback
+      );
+      renderButton([], 'price_pro', 'Professional', true);
+      await userEvent.click(screen.getByRole('button', { name: 'Subscribe to Professional' }));
 
-    const options = subscribeMutate.mock.calls[0][1] as { onSuccess: (data: { sessionUrl: string }) => void };
-    // A hash, because jsdom cannot navigate to another page.
-    options.onSuccess({ sessionUrl: '#checkout' });
+      const options = subscribeMutate.mock.calls[0][1] as {
+        onSuccess: (data: { sessionUrl: string; checkoutSessionId: string }) => void;
+      };
+      if (entry === 'another account') useUser.setState({ currentUser: null });
+      if (entry === 'different Billing entry') window.history.replaceState({ __TSR_key: 'billing-2' }, '', callback);
+      // jsdom only supports same-document navigation.
+      options.onSuccess({ sessionUrl: '#checkout', checkoutSessionId: 'cs_test_1' });
 
-    expect(window.location.hash).toBe('#checkout');
-    expect(takeUpgradeReturn()).toEqual({ userId: 'u1', model: null });
-  });
+      const checkout = takeUpgradeReturn('cs_test_1', pathname);
+      if (entry === 'another account' || entry === 'different Billing entry') {
+        expect(window.location.hash).toBe('');
+        expect(checkout).toBeNull();
+      } else {
+        expect(window.location.hash).toBe('#checkout');
+        expect(checkout).toMatchObject({ userId: 'u1', model: entry === 'model picker' ? model : null });
+      }
+    }
+  );
 
   it('does not report a cancellation as a subscription purchase', async () => {
     const onSubscriptionChanged = vi.fn();

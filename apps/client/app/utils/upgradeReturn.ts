@@ -1,55 +1,78 @@
-/**
- * What the buyer was doing when they left for Stripe, so the return can pick it up again. In sessionStorage because
- * the redirect is a full page load in the same tab; a purchase finished in another tab has no chat to go back to.
- */
+import { z } from 'zod';
+
 const STORAGE_KEY = 'b4m-upgrade-return';
+export const UPGRADE_MODEL_STATE_KEY = 'billingUpgradeModel';
 export const UPGRADE_RETURN_TTL_MS = 60 * 60 * 1000;
 
-/** The locked model that opened the plans, and the chat it was clicked in (null for a chat not started yet). */
-export type UpgradeModel = { id: string; name: string; sessionId: string | null };
+const upgradeModelSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  sessionId: z.string().nullable(),
+});
 
-export type UpgradeReturn = { userId: string; model: UpgradeModel | null };
+export type UpgradeModel = z.infer<typeof upgradeModelSchema>;
+export type UpgradeModelIntent = UpgradeModel & { userId: string; at: number };
 
-type StoredReturn = UpgradeReturn & { at: number; checkoutStarted: boolean };
+const checkoutSchema = z.object({
+  userId: z.string(),
+  priceId: z.string(),
+  pathname: z.string(),
+  checkoutSessionId: z.string().startsWith('cs_'),
+  model: upgradeModelSchema.nullable(),
+  at: z.number(),
+});
 
-function read(now: number): StoredReturn | null {
+type StoredCheckout = z.infer<typeof checkoutSchema>;
+export type UpgradeReturn = Pick<StoredCheckout, 'userId' | 'model' | 'checkoutSessionId'>;
+
+function isFresh(at: number, now: number): boolean {
+  return at <= now && now - at < UPGRADE_RETURN_TTL_MS;
+}
+
+export function isChatCheckoutPath(pathname: string): boolean {
+  return /^\/(?:new|notebooks\/[^/]+)\/?$/.test(pathname);
+}
+
+/** The model is attached to a single Billing history entry, so other entry points start fresh. */
+export function readUpgradeModel(userId: string, now = Date.now()): UpgradeModel | null {
+  const result = upgradeModelSchema
+    .extend({ userId: z.string(), at: z.number() })
+    .safeParse(window.history.state?.[UPGRADE_MODEL_STATE_KEY]);
+  if (!result.success || result.data.userId !== userId || !isFresh(result.data.at, now)) return null;
+  const { id, name, sessionId } = result.data;
+  return { id, name, sessionId };
+}
+
+export function markUpgradeCheckoutStarted(checkout: Omit<StoredCheckout, 'at'>, now = Date.now()): void {
   try {
-    const raw = window.sessionStorage.getItem(STORAGE_KEY);
-    const stored = raw ? (JSON.parse(raw) as StoredReturn) : null;
-    return stored && now - stored.at < UPGRADE_RETURN_TTL_MS ? stored : null;
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ ...checkout, at: now }));
   } catch {
-    return null;
+    // Storage can be unavailable. The return then uses Billing's usual confirmation.
   }
 }
 
-function write(value: StoredReturn): void {
-  try {
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(value));
-  } catch {
-    // Storage blocked: the return falls back to the billing page.
-  }
-}
-
-/** Remember the locked model the user is upgrading for, or that they opened the plans without one. */
-export function rememberUpgradeModel(userId: string | undefined, model: UpgradeModel | null, now = Date.now()): void {
-  if (userId) write({ userId, model, at: now, checkoutStarted: false });
-}
-
-/** Note that this user is leaving for a Professional checkout from this tab. */
-export function markUpgradeCheckoutStarted(userId: string | undefined, now = Date.now()): void {
-  if (!userId) return;
-  const stored = read(now);
-  write({ userId, model: stored?.userId === userId ? stored.model : null, at: now, checkoutStarted: true });
-}
-
-/** The upgrade this tab left for, removed as it is read. Null when this tab started none. */
-export function takeUpgradeReturn(now = Date.now()): UpgradeReturn | null {
-  const stored = read(now);
-  if (!stored?.checkoutStarted) return null;
+export function clearUpgradeCheckout(): void {
   try {
     window.sessionStorage.removeItem(STORAGE_KEY);
   } catch {
-    // It was just read, so this only fails if storage was blocked in between; the TTL bounds it.
+    // Storage can be unavailable.
   }
-  return { userId: stored.userId, model: stored.model };
+}
+
+/** Consumes this tab's checkout once, even when the return belongs to a different checkout. */
+export function takeUpgradeReturn(checkoutSessionId: string | null, pathname: string, now = Date.now()) {
+  try {
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    clearUpgradeCheckout();
+    const result = checkoutSchema.safeParse(raw ? JSON.parse(raw) : null);
+    if (!result.success) return null;
+    const checkout = result.data;
+    return checkout.checkoutSessionId === checkoutSessionId &&
+      checkout.pathname === pathname &&
+      isFresh(checkout.at, now)
+      ? checkout
+      : null;
+  } catch {
+    return null;
+  }
 }

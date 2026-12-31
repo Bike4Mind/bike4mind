@@ -1,7 +1,7 @@
 import { useCancelSubscription, useChangeSubscription, useSubscribePlan } from '@client/app/hooks/data/subscriptions';
 import { pickSubscriptionByPrice } from '@bike4mind/server-utils/lib/subscriptions/types';
 import { useUser } from '@client/app/contexts/UserContext';
-import { markUpgradeCheckoutStarted } from '@client/app/utils/upgradeReturn';
+import { isChatCheckoutPath, markUpgradeCheckoutStarted, readUpgradeModel } from '@client/app/utils/upgradeReturn';
 import { trackUpsell, type UpsellSurface } from '@client/app/utils/funnelEvents';
 import { IUserSubscription } from '@bike4mind/server-utils/lib/userSubscriptions/types';
 import { isStandalonePlanPriceId } from '@bike4mind/server-utils/lib/userSubscriptions/utils';
@@ -20,6 +20,8 @@ interface SubscribeButtonProps {
   cancellableSubscriptions: IUserSubscription[];
   /** Names the plan in the accessible name, so a screen reader hears which plan each button acts on. */
   planName?: string;
+  /** Professional checkout from Billing can resume a chat in the same tab. */
+  resumeChat?: boolean;
   /** Where the button lives; reports the click and tags the checkout. */
   surface?: UpsellSurface;
 }
@@ -28,6 +30,7 @@ const SubscribeButton = ({
   priceId,
   cancellableSubscriptions,
   planName,
+  resumeChat,
   surface,
   onSubscriptionChanged,
 }: SubscribeButtonProps) => {
@@ -59,16 +62,36 @@ const SubscribeButton = ({
   const handleClick = () => {
     if (surface && type !== 'cancel') trackUpsell('click', { surface, plan: planName });
     switch (type) {
-      case 'subscribe':
+      case 'subscribe': {
+        const callbackUrl = window.location.href;
+        const pathname = window.location.pathname;
+        const historyKey = window.history.state?.__TSR_key;
+        const userId = useUser.getState().currentUser?.id;
+        const model = userId && resumeChat ? readUpgradeModel(userId) : null;
         return subscribe.mutate(
-          { priceId, callbackUrl: window.location.href, surface },
+          { priceId, callbackUrl, surface },
           {
             onSuccess: data => {
-              markUpgradeCheckoutStarted(useUser.getState().currentUser?.id);
+              if (
+                useUser.getState().currentUser?.id !== userId ||
+                window.location.href !== callbackUrl ||
+                window.history.state?.__TSR_key !== historyKey
+              )
+                return;
+              if (userId && resumeChat && data.checkoutSessionId && isChatCheckoutPath(pathname)) {
+                markUpgradeCheckoutStarted({
+                  userId,
+                  model,
+                  priceId,
+                  pathname,
+                  checkoutSessionId: data.checkoutSessionId,
+                });
+              }
               window.location.href = data.sessionUrl;
             },
           }
         );
+      }
       case 'cancel':
         return cancelSubscription.mutate(priceId);
       case 'change':

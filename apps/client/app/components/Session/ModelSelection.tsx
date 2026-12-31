@@ -179,8 +179,8 @@ interface ModelSelectionProps {
   isModelSelectable?: (model: ModelInfo) => boolean;
   /** Hides the admin "Manage models" button, for embedded pickers whose host modal would stay open over /admin. */
   hideManageModels?: boolean;
-  /** Runs as a locked model, or the group's Upgrade button (no model), opens the plans. */
-  onUpgradeStart?: (model?: ModelInfo) => void;
+  /** The chat picker can carry a locked text model into this Billing entry. */
+  upgradeSessionId?: string | null;
 }
 
 export const SELF_HOSTED_BACKEND = SELF_HOSTED_PICKER_GROUP;
@@ -640,7 +640,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
   stickyHeader,
   isModelSelectable,
   hideManageModels,
-  onUpgradeStart,
+  upgradeSessionId,
 }) => {
   const { isLoading, error } = useModelInfo();
   const {
@@ -657,6 +657,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
   const theme = useTheme();
   const mode = theme.palette.mode;
   const isAdmin = useUser(s => s.isAdmin);
+  const userId = useUser(s => s.currentUser?.id);
   const setAdminTab = useAdminModal(s => s.setActiveTab);
   const navigate = useNavigate();
   const {
@@ -873,11 +874,22 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
   // setModel applies - see aiSettingsUtils.
   const handleUpgrade = useCallback(
     (lockedModel?: ModelInfo) => {
-      onUpgradeStart?.(lockedModel);
       onSelectionComplete?.();
-      openBillingView('plans');
+      if (userId && lockedModel?.type === 'text' && upgradeSessionId !== undefined) {
+        openBillingView('plans', {
+          upgradeModel: {
+            id: lockedModel.id,
+            name: lockedModel.name,
+            sessionId: upgradeSessionId,
+            userId,
+            at: Date.now(),
+          },
+        });
+      } else {
+        openBillingView('plans');
+      }
     },
-    [onUpgradeStart, onSelectionComplete, openBillingView]
+    [upgradeSessionId, userId, onSelectionComplete, openBillingView]
   );
 
   // The free-tier gate locks every modality, so the locked group follows the type the list shows
