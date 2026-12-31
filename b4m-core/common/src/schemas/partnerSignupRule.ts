@@ -162,11 +162,13 @@ export type CreatePartnerSignupRuleInput = z.infer<typeof createPartnerSignupRul
 export type UpdatePartnerSignupRuleInput = z.infer<typeof updatePartnerSignupRuleSchema>;
 
 /**
- * Rule fields that give a matched account credits, a plan, a package or an org seat. A rule that sets any of
- * them can be saved only by a full admin; an identity:manage delegate can save a rule without them.
+ * Rule fields that give a matched account credits, a product, a plan, a package or an org seat. A rule that sets
+ * any of them can be saved only by a full admin; an identity:manage delegate can save a rule without them. Tags are
+ * checked on the server (apps/client/server/entitlements/assertPartnerRuleWritable.ts).
  * The admin routes (apps/client/pages/api/admin/partner-signup-rules) and the rule form both read this list.
  */
 export const PARTNER_RULE_FULL_ADMIN_FIELDS = [
+  'entitlements',
   'signupCredits',
   'subscription',
   'grantPackageId',
@@ -175,6 +177,7 @@ export const PARTNER_RULE_FULL_ADMIN_FIELDS = [
 export type PartnerRuleFullAdminField = (typeof PARTNER_RULE_FULL_ADMIN_FIELDS)[number];
 
 export const PARTNER_RULE_FULL_ADMIN_FIELD_LABELS: Readonly<Record<PartnerRuleFullAdminField, string>> = {
+  entitlements: 'entitlements',
   signupCredits: 'signup credits',
   subscription: 'a subscription',
   grantPackageId: 'a grant package',
@@ -182,17 +185,20 @@ export const PARTNER_RULE_FULL_ADMIN_FIELD_LABELS: Readonly<Record<PartnerRuleFu
 };
 
 type PartnerRuleGrantShape = {
+  entitlements?: readonly string[] | null;
   signupCredits?: number | null;
   subscription?: unknown;
   grantPackageId?: string | null;
   organizationId?: string | null;
 };
 
-/** The full-admin fields a rule sets; zero credits counts as unset. */
+/** The full-admin fields a rule sets; zero credits and an empty entitlement list count as unset. */
 export function partnerRuleFullAdminFields(rule: PartnerRuleGrantShape): PartnerRuleFullAdminField[] {
-  return PARTNER_RULE_FULL_ADMIN_FIELDS.filter(field =>
-    field === 'signupCredits' ? (rule.signupCredits ?? 0) > 0 : rule[field] != null
-  );
+  return PARTNER_RULE_FULL_ADMIN_FIELDS.filter(field => {
+    if (field === 'signupCredits') return (rule.signupCredits ?? 0) > 0;
+    if (field === 'entitlements') return (rule.entitlements ?? []).length > 0;
+    return rule[field] != null;
+  });
 }
 
 /** Why a non-full-admin cannot save this rule, or null when they can. */
