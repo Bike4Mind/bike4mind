@@ -29,10 +29,8 @@ import {
   UnsupportedImageModelError,
 } from '@bike4mind/services/imageCost';
 import { createModelAdmission, isCreditsEnforced } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
-import {
-  reserveRequestCredits,
-  resolveRequestBillingOrgId,
-} from '@bike4mind/server-utils/billing/reserveRequestCredits';
+import { reserveRequestCredits } from '@bike4mind/server-utils/billing/reserveRequestCredits';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 
 interface GenerateFeaturedImageRequest {
   imagePrompt: string;
@@ -111,7 +109,7 @@ const handler = baseApi({
         await createModelAdmission(req.user!, [imageModelInfo], false, {
           feature: 'image',
           viaApiKey: Boolean(req.apiKeyInfo),
-          organizationId: resolveRequestBillingOrgId(req),
+          organizationId: await resolveRequestPayer(req),
         })
       ).assert(imageModelInfo.id);
 

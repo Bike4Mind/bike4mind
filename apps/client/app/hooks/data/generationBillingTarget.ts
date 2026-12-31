@@ -1,5 +1,6 @@
 import type { CreateMusicGenerationBody, CreateVideoGenerationBody } from '@bike4mind/common';
 import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
+import { accountBillingTarget } from '@client/app/components/Credits/billingAccountHeader';
 
 // Bills the account the switcher shows, read at submit so a later switch is honoured. Read from the switcher's
 // own store, not useLLM's organizationId mirror: login clears the mirror to null (personal) while the switcher
@@ -9,9 +10,8 @@ export function switcherBillingTarget(): Pick<
   CreateVideoGenerationBody & CreateMusicGenerationBody,
   'organization_id'
 > {
-  const { selectedAccount } = useSelectedAccount.getState();
-  if (!selectedAccount) return {};
-  return { organization_id: selectedAccount.personal ? null : selectedAccount.id };
+  const target = accountBillingTarget(useSelectedAccount.getState().selectedAccount);
+  return target === undefined ? {} : { organization_id: target };
 }
 
 export type PayerAccount = { name: string; personal: boolean };

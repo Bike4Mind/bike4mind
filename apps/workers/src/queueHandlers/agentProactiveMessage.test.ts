@@ -292,6 +292,18 @@ describe('agentProactiveMessage consumer', () => {
       expect(h.generateAndSendProactiveMessage.mock.calls[0][0].orgModelPolicy).toBe(meterOpts.orgModelPolicy);
     });
 
+    it.each([
+      ['personal credits', null, undefined],
+      ['a selected organization', 'org-2', 'org-2'],
+    ])('uses %s recorded at trigger time over the org seat', async (_label, billingOrganizationId, policyOrg) => {
+      h.userFindById.mockResolvedValue({ id: 'editor', groups: [], organizationId: 'org-1' });
+      h.orgFindById.mockResolvedValue({ id: 'org-2', modelPolicy });
+      await dispatch(makeEvent({ ...payload, billingOrganizationId }), {}, logger);
+
+      expect(h.createCompletionMeter.mock.calls[0][3]).toMatchObject({ organizationId: billingOrganizationId });
+      expect(h.orgFindById.mock.calls).toEqual(policyOrg ? [[policyOrg]] : []);
+    });
+
     it('passes an unrestricted (null) policy without a lookup when the user has no org seat', async () => {
       await dispatch(makeEvent(payload), {}, logger);
 

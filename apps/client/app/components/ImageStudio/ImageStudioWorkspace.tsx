@@ -19,8 +19,13 @@ const ImageStudioWorkspace = ({ testId }: { testId: string }) => {
 
   return (
     <StudioModelsGate testId={testId} noun="image" models={{ isPending: imageModelList.isPending, data: imageModels }}>
-      {usable => (
-        <ImageStudioForm models={usable} isSubmitting={create.isPending} onSubmit={body => create.mutate(body)} />
+      {(usable, modelsUpdating) => (
+        <ImageStudioForm
+          models={usable}
+          modelsUpdating={modelsUpdating}
+          isSubmitting={create.isPending}
+          onSubmit={body => create.mutate(body)}
+        />
       )}
     </StudioModelsGate>
   );

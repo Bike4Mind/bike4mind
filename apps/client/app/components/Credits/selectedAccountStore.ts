@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { onIdentityReset, SELECTED_ACCOUNT_STORAGE_KEY } from '@client/app/utils/identityScopedStorage';
 
 export type Account = {
   id: string;
@@ -25,7 +26,9 @@ export const useSelectedAccount = create<SelectedAccountStore>()(
       setSelectedAccount: account => set({ selectedAccount: account }),
     }),
     {
-      name: 'selected-account-storage',
+      name: SELECTED_ACCOUNT_STORAGE_KEY,
     }
   )
 );
+
+onIdentityReset(() => useSelectedAccount.getState().setSelectedAccount(null));

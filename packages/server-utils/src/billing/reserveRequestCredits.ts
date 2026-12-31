@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from 'http';
 import type { ClientSession } from 'mongoose';
 import {
   CreditHolderType,
@@ -31,7 +32,7 @@ import { BadRequestError } from '../utils/errors';
 import { assertApiKeyOrgMembership } from './assertApiKeyOrgMembership';
 import { attributeToRequestApiKey } from './attributeToRequestApiKey';
 
-import { resolveRequestBillingOrgId } from './resolveRequestBillingOrgId';
+import { resolveRequestPayer } from './resolveRequestPayer';
 import { spendFreezeSubjectForRequest, type SpendFreezeApiKey } from './spendFreezeSubject';
 import { assertAiAccessAllowed } from '../auth/assertAiAccessAllowed';
 import { checkFreeTierDailySpendCap } from './freeTierDailyCapGate';
@@ -40,7 +41,8 @@ import { observeCreditHold, recordSettlementAfterSweep } from './creditHoldTelem
 import { claimPaidCallRunBudget, releaseRunBudgetClaim } from './runBudgetClaim';
 import type { ApiKeyInfo } from '../cli/auth';
 
-export { resolveRequestBillingOrgId } from './resolveRequestBillingOrgId';
+// Imported by packages outside this repo, after assertRequestCanAfford has settled the payer.
+export { settledRequestPayer as resolveRequestBillingOrgId } from './resolveRequestPayer';
 export type { CreditLedgerEntry };
 
 /**
@@ -76,6 +78,8 @@ export type CreditReservation = {
 type BillingRequest = {
   user?: IUserDocument;
   apiKeyInfo?: Pick<ApiKeyInfo, 'billingOwnerType' | 'organizationId'> & Partial<Pick<ApiKeyInfo, 'keyId'>>;
+  /** Carries the web client's selected account (resolveRequestPayer); `{}` for work with no HTTP request. */
+  headers: IncomingHttpHeaders;
   logger: ILogger;
 };
 
@@ -100,8 +104,8 @@ type ReserveRequestCreditsParams = {
   featureLabel: string;
   /**
    * Route-resolved payer for a browser/JWT caller: an org id bills that org, `null` bills the user,
-   * `undefined` keeps the home-org fallback. Ignored for API-key callers, whose target is fixed on
-   * the key.
+   * `undefined` follows the account the web client selected, else the home org. Ignored for API-key
+   * callers, whose target is fixed on the key.
    */
   billingOrganizationId?: string | null;
   /** How long the hold may stay unsettled before the sweep refunds it; defaults to CREDIT_HOLD_TTL_MS. */
@@ -131,8 +135,8 @@ type ReserveRequestCreditsParams = {
  *   1. Org-billed API key -> its organization (billingOwnerType invariant).
  *   2. User-billed API key -> the user (explicit intent; ignore the org seat).
  *   3. Browser/JWT caller -> the route-resolved `billingOrganizationId` when given (null = the
- *      user); else the user's own organization seat if any, matching image/video generation;
- *      otherwise the user.
+ *      user); else the account selected in the web client (resolveRequestPayer); else the user's own
+ *      organization seat if any, matching image/video generation; otherwise the user.
  * The user always stays the actor for attribution + per-member usage tracking.
  *
  * Gated on enforceCredits, so self-host / credits-off deployments run free; the owner is still
@@ -155,7 +159,7 @@ export async function reserveRequestCredits({
   // Before the enforceCredits short-circuit: a moderated user is refused with credits on or off.
   assertAiAccessAllowed(req.user);
   const userId = req.user.id;
-  const billingOrganizationId = resolveRequestBillingOrgId(req, explicitBillingOrgId);
+  const billingOrganizationId = await resolveRequestPayer(req, explicitBillingOrgId);
   const ownerId = billingOrganizationId ?? userId;
   const ownerType = billingOrganizationId ? CreditHolderType.Organization : CreditHolderType.User;
 

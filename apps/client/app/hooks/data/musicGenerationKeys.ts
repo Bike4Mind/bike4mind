@@ -6,7 +6,8 @@
  */
 export const musicGenerationKeys = {
   all: ['musicGenerations'] as const,
-  models: ['musicGenerations', 'models'] as const,
+  /** One entry per selected account (useBillingAccountKey): its plan and model policy change the list. */
+  models: (account: string | null) => ['musicGenerations', 'models', account] as const,
   list: ['musicGenerations', 'list'] as const,
   details: ['musicGenerations', 'detail'] as const,
   detail: (id: string) => ['musicGenerations', 'detail', id] as const,

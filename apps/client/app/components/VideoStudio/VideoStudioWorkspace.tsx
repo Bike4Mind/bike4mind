@@ -8,9 +8,10 @@ const VideoStudioWorkspace = ({ testId, createV2 = false }: { testId: string; cr
 
   return (
     <StudioModelsGate testId={testId} noun="video" models={models}>
-      {usable => (
+      {(usable, modelsUpdating) => (
         <VideoStudioForm
           models={usable}
+          modelsUpdating={modelsUpdating}
           isSubmitting={create.isPending}
           onSubmit={body => create.mutate(body)}
           createV2={createV2}

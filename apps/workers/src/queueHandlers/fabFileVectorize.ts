@@ -564,7 +564,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
             // An owner Retry inside the window still needs daily cap and key spend admission.
             // The zero-credit path runs those checks without holding or debiting credits.
             const reservation = await reserveRequestCredits({
-              req: { user, logger },
+              req: { user, headers: {}, logger },
               requiredCredits: payload.repair ? 0 : usdToCredits(missCostUsd),
               enforceCredits: !payload.repair,
               featureLabel: 'file indexing',

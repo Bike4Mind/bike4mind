@@ -81,7 +81,7 @@ const userDecisionAccounting = (caller: DecisionCaller): DecisionAccounting => {
         { names: ['enforceCredits'], skipCache: true }
       );
       const reservation = await reserveRequestCredits({
-        req: { user, apiKeyInfo: caller.apiKeyInfo, logger },
+        req: { user, apiKeyInfo: caller.apiKeyInfo, headers: {}, logger },
         requiredCredits: maxCostUsd > 0 ? usdToCredits(maxCostUsd) : 0,
         enforceCredits: getSettingsValue('enforceCredits', settings),
         featureLabel: 'decisions',

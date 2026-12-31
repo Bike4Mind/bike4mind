@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from 'http';
 import {
   adminSettingsRepository,
   creditTransactionRepository,
@@ -105,6 +106,7 @@ export async function assertPreflightCredits({
 /** The slice of an authenticated request a hold reads. */
 export interface PreflightBillingRequest {
   user: IUserDocument;
+  headers: IncomingHttpHeaders;
   apiKeyInfo?: Pick<Express.ApiKeyInfo, 'billingOwnerType' | 'organizationId'> &
     Partial<Pick<Express.ApiKeyInfo, 'keyId'>>;
   logger: ILogger;
