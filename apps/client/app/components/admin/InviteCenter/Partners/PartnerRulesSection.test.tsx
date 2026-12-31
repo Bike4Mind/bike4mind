@@ -553,6 +553,35 @@ describe('PartnerRulesSection form for an identity:manage delegate', () => {
     expect(screen.getByTestId('partner-rule-save-btn')).toBeDisabled();
   });
 
+  it('blocks the toggle and Save for a rule with a managed tag until the tag is removed', async () => {
+    api.fetchPartnerSignupRules.mockResolvedValue(listOf([makeRule({ tags: ['meetings'] })]));
+    renderTab();
+    const reason = 'Only full administrators can save a partner signup rule that adds a managed tag';
+    const toggle = await screen.findByTestId('partner-rule-toggle-partner.com');
+    expect(toggle.closest('[data-testid="admin-missing-permission-action"]')?.getAttribute('aria-label')).toBe(reason);
+
+    await openRowMenu('partner.com');
+    await userEvent.click(await screen.findByTestId('partner-rule-edit-partner.com'));
+    expect(await screen.findByTestId('partner-rule-save-blocked')).toHaveTextContent(reason);
+    expect(screen.getByTestId('partner-rule-save-btn')).toBeDisabled();
+
+    await userEvent.click(screen.getByTestId('partner-rule-tags-input').querySelector('input')!);
+    await userEvent.keyboard('{Backspace}');
+    expect(screen.queryByTestId('partner-rule-save-blocked')).toBeNull();
+    expect(screen.getByTestId('partner-rule-save-btn')).not.toBeDisabled();
+  });
+
+  it('keeps the toggle and Save open for a rule with only plain tags', async () => {
+    api.fetchPartnerSignupRules.mockResolvedValue(listOf([makeRule({ tags: ['beta'] })]));
+    renderTab();
+    const toggle = await screen.findByTestId('partner-rule-toggle-partner.com');
+    expect(toggle.closest('[data-testid="admin-missing-permission-action"]')).toBeNull();
+
+    await openRowMenu('partner.com');
+    await userEvent.click(await screen.findByTestId('partner-rule-edit-partner.com'));
+    expect(await screen.findByTestId('partner-rule-save-btn')).not.toBeDisabled();
+  });
+
   it('leaves the grant fields and Save open for a full admin', async () => {
     signInAs({ isAdmin: true });
     api.fetchPartnerSignupRules.mockResolvedValue(listOf([makeRule({ signupCredits: 50 })]));

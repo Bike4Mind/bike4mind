@@ -20,6 +20,7 @@ import { partnerRuleFullAdminReason, type IPartnerSignupRuleDocument } from '@bi
 import { KNOWN_ENTITLEMENT_KEYS } from '@bike4mind/server-utils/lib/entitlements/registry';
 import { findSubscriptionPlan, SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import type { SubscriptionPlanDetail } from '@bike4mind/server-utils/lib/userSubscriptions/types';
+import { isManagedTag } from '@client/lib/entitlements/managedUserTags';
 import { createPartnerSignupRule, updatePartnerSignupRule } from '@client/app/utils/partnerSignupRuleAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
 import GrantPackageSelect, { useSelectedGrantPackage } from './InviteCenter/shared/GrantPackageSelect';
@@ -46,6 +47,18 @@ export const planLabelForPriceId = (priceId: string): string => {
   const plan = findSubscriptionPlan(priceId);
   return plan ? planLabel(plan) : priceId;
 };
+
+/**
+ * Why a delegate cannot save this rule, or null. Mirrors the server's assertPartnerRuleWritable except for lake gate
+ * tags, which need a database lookup and so are refused only on save.
+ */
+export const delegateRuleBlockedReason = (
+  rule: Parameters<typeof partnerRuleFullAdminReason>[0] & { tags?: string[] | null }
+): string | null =>
+  partnerRuleFullAdminReason(rule) ??
+  (rule.tags?.some(isManagedTag)
+    ? 'Only full administrators can save a partner signup rule that adds a managed tag'
+    : null);
 
 type FormState = PartnerRuleOrganizationValue & {
   domain: string;
@@ -113,8 +126,9 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
   // A delegate (identity:manage) may save a rule only when it grants nothing, so those fields are locked for them.
   const grantFieldsLocked = useFullAdminOnlyReason() !== null;
   const saveBlockedReason = grantFieldsLocked
-    ? partnerRuleFullAdminReason({
+    ? delegateRuleBlockedReason({
         entitlements: form.entitlements,
+        tags: form.tags,
         signupCredits: Number(form.signupCredits),
         subscription: form.subscriptionPriceId,
         grantPackageId: form.grantPackageId,
