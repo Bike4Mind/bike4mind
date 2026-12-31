@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { startRefusal } from './refusal';
 import { parseRetryAfter, rateLimitMessage, unexpectedStatus } from './rateLimit';
-import { connectClient, makeCtx, mockTransport, resultText } from './testUtils';
+import { ALL_TOOLS } from './register';
+import { connectClient, json, makeCtx, mockTransport, resultText } from './testUtils';
 import { httpFailure } from './toolsets/http';
 import { searchFailure } from './toolsets/notebooks/searchNotebooks';
 import type { TransportResponse } from './transport/types';
@@ -107,7 +108,8 @@ describe('callers of rateLimitMessage', () => {
   });
 
   const id = '0123456789abcdef01234567';
-  it.each([
+  const uuid = '01234567-89ab-4def-8123-456789abcdef';
+  const cases: [string, Record<string, unknown>][] = [
     ['search_notebooks', {}],
     ['read_notebook', { notebook_id: id }],
     ['list_artifacts', {}],
@@ -122,12 +124,69 @@ describe('callers of rateLimitMessage', () => {
     ['fetch', { id: 'artifact:a1' }],
     ['list_live_artifacts', {}],
     ['whoami', {}],
-  ])('%s %j says when the daily limit resets', async (name, args) => {
+    ['search', { query: 'trip' }],
+    ['get_usage', {}],
+    ['get_live_artifact', { page: 'p1' }],
+    ['list_live_artifact_comments', {}],
+    ['get_notebook', { notebook_id: id }],
+    ['list_files', {}],
+    ['get_file', { file_id: id }],
+    ['read_file', { file_id: id }],
+    ['list_projects', {}],
+    ['get_project', { project_id: id }],
+    ['list_agents', {}],
+    ['list_functions', {}],
+    ['get_function', { function_id: id }],
+    ['list_my_functions', {}],
+    ['get_function_source', { function_id: id }],
+    ['get_function_share', { function_id: id }],
+    ['find_function_recipient', { function_id: id, email: 'a@example.com' }],
+    ['list_research_configs', { lake_id: id }],
+    ['get_research_run', { lake_id: id, run_id: id }],
+    ['list_research_runs', { lake_id: id }],
+    ['list_research_proposals', { lake_id: id }],
+    ['get_lake_config_history', { lake_id: id }],
+    ['get_bob_report', { run_id: uuid }],
+    ['get_bob_comparison', { comparison_id: uuid }],
+    ['list_bob_reports', {}],
+    ['bob_runs_left', {}],
+  ];
+  it.each(cases)('%s %j says when the daily limit resets', async (name, args) => {
     const client = await connectClient(makeCtx({ transport: mockTransport(async () => res) }));
     const text = JSON.stringify(await client.callTool({ name, arguments: args }));
     expect(text).toContain(expected);
     expect(text).not.toMatch(/again shortly/);
   });
+
+  it('covers every read-only tool, so a new one has to be added above', () => {
+    const exempt = [
+      'about_bike4mind', // makes no request
+      'search_lakes', // names the wait in its own words
+      'wait_for_job', // keeps polling through a 429
+    ];
+    const readOnly = ALL_TOOLS.filter(t => t.annotations.readOnlyHint).map(t => t.name);
+    const covered = new Set([...cases.map(([name]) => name), ...exempt]);
+    expect(readOnly.filter(name => !covered.has(name))).toEqual([]);
+  });
+
+  it('the notebook resource says when the daily limit resets', async () => {
+    const client = await connectClient(makeCtx({ transport: mockTransport(async () => res) }));
+    await expect(client.readResource({ uri: `b4m://notebook/${id}` })).rejects.toThrow(expected);
+  });
+
+  it.each([
+    ['fails', 403, true],
+    ['adds a note', 200, false],
+  ])(
+    'search %s with the reset when only artifacts are limited and notebooks answer %i',
+    async (_name, status, failed) => {
+      const transport = mockTransport(async op => (op === 'searchArtifacts' ? res : json(status, {})));
+      const client = await connectClient(makeCtx({ transport }));
+      const result = await client.callTool({ name: 'search', arguments: { query: 'trip' } });
+      expect(Boolean(result.isError)).toBe(failed);
+      expect(JSON.stringify(result.content)).toContain(expected);
+    }
+  );
 
   it('leaves other statuses to a short retry', () => {
     expect(unexpectedStatus({ ...res, status: 502 }, 'Listing lakes')).toBe(
