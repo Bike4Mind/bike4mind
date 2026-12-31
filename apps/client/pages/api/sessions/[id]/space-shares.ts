@@ -72,7 +72,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
     }
 
     const { modifiedCount } = await Session.updateOne(
-      { _id: id },
+      { _id: id, 'spaces.spaceId': spaceId },
       { $pull: { spaces: { spaceId } } },
       { runValidators: true }
     );
@@ -82,7 +82,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
         await rescopeUserSubscriptions([space.ownerUserId, ...space.members.map(m => m.userId)], req.logger);
       }
     }
-    // The other Spaces on the notebook are visible only to a caller with share access.
+    // This response lists the other Spaces only for a caller with share access.
     return res.json({ spaces: canShare ? await spacesOf(id) : [] });
   });
 

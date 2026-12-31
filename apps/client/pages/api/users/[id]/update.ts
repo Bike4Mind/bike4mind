@@ -33,6 +33,7 @@ import { normalizeTelemetryUserId } from '@server/utils/telemetryIdentity';
 import { getClientIp, truncateIp } from '@bike4mind/server-utils/utils/ip';
 import * as z from 'zod';
 import { requireStepUp } from '@server/auth/stepUp';
+import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 import { propagateAccountRisk } from '@bike4mind/server-utils/billing/linkedAccounts';
 import {
   cancelAccountSubscriptions,
@@ -153,6 +154,7 @@ type AccountStateSnapshot = Parameters<typeof userService.entersBlockedState>[0]
   suspensionReasonCategory?: string | null;
   isModerated?: boolean;
   email?: string | null;
+  organizationId?: string | null;
   moderation?: { status?: string | null; throttledUntil?: Date | string | null } | null;
 };
 
@@ -397,7 +399,7 @@ const handler = baseApi({
             // Read inside the transaction so the reason sees the state the write saw; an
             // outside read can be stale by the time the write commits.
             const snapshot = (await User.findById(userId)
-              .select('email isBanned suspensionReasonCategory isModerated disputePending moderation')
+              .select('email isBanned suspensionReasonCategory isModerated disputePending moderation organizationId')
               .lean()) as AccountStateSnapshot | null;
             const {
               user: updated,
@@ -516,6 +518,10 @@ const handler = baseApi({
         await releaseCreditGrant();
       }
       const { snapshot: blockSnapshot, updated: blockUpdated, appliedCreditDelta } = committed;
+
+      if (blockUpdated && String(blockSnapshot?.organizationId ?? '') !== String(blockUpdated.organizationId ?? '')) {
+        await rescopeUserSubscriptions([userId], req.logger);
+      }
 
       // A ban, suspension or dispute flag reaches accounts linked by card or network. After commit
       // and never throws, so it cannot undo the admin's change.

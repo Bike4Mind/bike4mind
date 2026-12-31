@@ -127,7 +127,7 @@ describe('/api/sessions/[id]/space-shares', () => {
       const res = await call('DELETE', { query: { spaceId: 'space-1' } });
       expect(res._getStatusCode()).toBe(200);
       expect(h.updateOne).toHaveBeenCalledWith(
-        { _id: SESSION },
+        { _id: SESSION, 'spaces.spaceId': 'space-1' },
         { $pull: { spaces: { spaceId: 'space-1' } } },
         { runValidators: true }
       );
@@ -177,7 +177,7 @@ describe('/api/sessions/[id]/space-shares', () => {
       h.findShareAccessById.mockResolvedValue({ id: SESSION });
       await call('DELETE', { query: { spaceId: ' SPACE-1 ' } });
       expect(h.updateOne).toHaveBeenCalledWith(
-        { _id: SESSION },
+        { _id: SESSION, 'spaces.spaceId': 'space-1' },
         { $pull: { spaces: { spaceId: 'space-1' } } },
         { runValidators: true }
       );

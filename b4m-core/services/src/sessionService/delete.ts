@@ -104,12 +104,14 @@ export const deleteSession = async (
   const grantorUsers = needsCleanup || needsGroupActors ? requireGrantorUsers(db.users) : undefined;
   const groupActors =
     needsGroupActors && grantorUsers ? Object.values(await grantorUsers.findUserIdsByGroupIds(groupIds)).flat() : [];
-  const spaceActors =
-    adapters.onAccessRemoved && db.spaces
-      ? (await Promise.all((session.spaces ?? []).map(share => db.spaces!.findLiveById(share.spaceId))))
-          .filter(space => !!space)
-          .flatMap(space => [space.ownerUserId, ...space.members.map(member => member.userId)])
-      : [];
+  const spaceActors: string[] = [];
+  if (adapters.onAccessRemoved && db.spaces) {
+    // Sequential: callers run inside a transaction, which MongoDB does not support parallel operations in.
+    for (const share of session.spaces ?? []) {
+      const space = await db.spaces.findLiveById(share.spaceId);
+      if (space) spaceActors.push(space.ownerUserId, ...space.members.map(member => member.userId));
+    }
+  }
   if (needsCleanup && grantorUsers) {
     const cleanup = createGrantLossCleanup({
       db: { projects: db.projects, fabFiles: db.fabFiles, sessions: db.sessions, users: grantorUsers },

@@ -76,7 +76,9 @@ const reportAndNotifyKeptPersonalLakeShares = vi.hoisted(() => vi.fn().mockResol
 vi.mock('@server/utils/keptPersonalLakeSharesNotifier', () => ({ reportAndNotifyKeptPersonalLakeShares }));
 const refreshSeatEntitlements = vi.hoisted(() => vi.fn(async (_userId: string) => ({ committed: txState.committed })));
 vi.mock('@server/organizations/refreshSeatEntitlements', () => ({ refreshSeatEntitlements }));
-const rescope = vi.hoisted(() => vi.fn(async (_ids: string[], _logger?: unknown) => undefined));
+const rescope = vi.hoisted(() =>
+  vi.fn(async (_ids: string[], _logger?: unknown) => ({ committed: txState.committed }))
+);
 vi.mock('@server/websocket/rescopeUserSubscriptions', () => ({ rescopeUserSubscriptions: rescope }));
 vi.mock('@bike4mind/services', () => ({ organizationService: { revokeAccess, reassignMemberContent } }));
 
@@ -283,6 +285,7 @@ describe('DELETE /api/organizations/[id]/members/[userId] - personal-lake shares
     const { req, res } = request();
     await mockRefs.deleteHandler!(req, res);
     expect(rescope).toHaveBeenCalledExactlyOnceWith(['member2'], undefined);
+    await expect(rescope.mock.results[0].value).resolves.toEqual({ committed: true });
 
     rescope.mockClear();
     revokeAccess.mockRejectedValueOnce(new Error('boom'));
