@@ -7,6 +7,9 @@ const PAD_X_EM = 0.4;
 const LINE_HEIGHT = 1.25;
 const INSET = 0.06;
 
+/** A voice line of 8 words, for showing the director what captions cover before any shot is written. */
+export const TYPICAL_LINE = 'Plan the whole trip with your friends today.';
+
 const CLEARANCE = 0.03;
 const LEAST = 0.22;
 // Past this a scene has no room left, so a very long line covers some of it.

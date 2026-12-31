@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   assertAiAccessAllowed: vi.fn(),
   getOrCreateSession: vi.fn(),
   checkFreeTierDailySpendCap: vi.fn(),
+  checkFreeTierFeatureDailyLimit: vi.fn(),
   resolveImagePrompt: vi.fn(),
   resolveImageJobFiles: vi.fn(),
   quests: {
@@ -65,6 +66,9 @@ vi.mock('@bike4mind/server-utils/generationJobs/wiring', () => ({
 }));
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
   checkFreeTierDailySpendCap: mocks.checkFreeTierDailySpendCap,
+}));
+vi.mock('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit', () => ({
+  checkFreeTierFeatureDailyLimit: mocks.checkFreeTierFeatureDailyLimit,
 }));
 vi.mock('@server/billing/resolveMediaBillingOrgId', () => ({
   resolveMediaBillingOrgId: mocks.resolveMediaBillingOrgId,
@@ -240,20 +244,26 @@ describe('POST /api/image-jobs', () => {
     expect(mocks.nameNotebookAfterChatImage).not.toHaveBeenCalled();
   });
 
-  it('refuses a user over the free-tier daily cap before any session, turn or job exists', async () => {
+  it.each([
+    ['daily cap', mocks.checkFreeTierDailySpendCap],
+    ['image daily limit', mocks.checkFreeTierFeatureDailyLimit],
+  ])('refuses a user over the free-tier %s before any session, turn or job exists', async (_name, check) => {
     const refusal = new Error('limit');
-    mocks.checkFreeTierDailySpendCap.mockRejectedValueOnce(refusal);
+    check.mockRejectedValueOnce(refusal);
     await expect(call(generateBody())).rejects.toBe(refusal);
     expect(mocks.getOrCreateSession).not.toHaveBeenCalled();
     expect(mocks.quests.create).not.toHaveBeenCalled();
     expect(mocks.createImageJobs).not.toHaveBeenCalled();
   });
 
-  it('checks the daily cap against the resolved payer', async () => {
+  it('checks the daily cap and the image limit against the resolved payer', async () => {
     mocks.resolveMediaBillingOrgId.mockResolvedValueOnce('org-1');
     await call(generateBody());
     expect(mocks.checkFreeTierDailySpendCap).toHaveBeenCalledWith(
       expect.objectContaining({ billingOrganizationId: 'org-1' })
+    );
+    expect(mocks.checkFreeTierFeatureDailyLimit).toHaveBeenCalledWith(
+      expect.objectContaining({ feature: 'image', billingOrganizationId: 'org-1' })
     );
   });
 

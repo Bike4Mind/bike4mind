@@ -83,6 +83,24 @@ describe('gearPromotionRepository.release', () => {
     expect(await grantedOf(id)).toEqual({ credits: 0, claims: 0 });
   });
 
+  it('moves the staff totals with a staff claim only, from a row without them', async () => {
+    const id = await createPromotion({ credits: 0, claims: 0 });
+    await gearPromotionRepository.reserve(id, 400, new Date(), true);
+    await gearPromotionRepository.reserve(id, 300);
+    expect(await grantedOf(id)).toEqual({ credits: 700, claims: 2, staffCredits: 400, staffClaims: 1 });
+
+    await gearPromotionRepository.release(id, 300);
+    expect(await grantedOf(id)).toEqual({ credits: 400, claims: 1, staffCredits: 400, staffClaims: 1 });
+    await gearPromotionRepository.release(id, 400, true);
+    expect(await grantedOf(id)).toEqual({ credits: 0, claims: 0, staffCredits: 0, staffClaims: 0 });
+  });
+
+  it('floors the staff totals at 0', async () => {
+    const id = await createPromotion({ credits: 500, claims: 1 });
+    await gearPromotionRepository.release(id, 500, true);
+    expect(await grantedOf(id)).toEqual({ credits: 0, claims: 0, staffCredits: 0, staffClaims: 0 });
+  });
+
   it('answers false for a promotion that does not exist', async () => {
     expect(await gearPromotionRepository.release(String(new mongoose.Types.ObjectId()), 500)).toBe(false);
   });

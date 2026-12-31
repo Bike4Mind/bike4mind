@@ -323,6 +323,7 @@ export const SettingKeySchema = z.enum([
   'deepseekApiKey',
   'voyageApiKey',
   'typesafeApiKey',
+  'subqApiKey',
   'FirecrawlApiKey',
   'FirecrawlApiUrl',
   'FirecrawlFetchCostUsd',
@@ -2740,6 +2741,13 @@ export const API_SERVICE_GROUPS = {
     icon: 'AutoAwesome',
     settings: [{ key: 'typesafeApiKey', order: 1 }],
   },
+  SUBQ: {
+    id: 'subqAPIService',
+    name: 'SubQ Service',
+    description: 'SubQ API integration settings',
+    icon: 'AutoAwesome',
+    settings: [{ key: 'subqApiKey', order: 1 }],
+  },
   WEATHER: {
     id: 'weatherAPIService',
     name: 'Weather Service',
@@ -3470,6 +3478,16 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.TYPESAFE.id,
     order: 1,
   }),
+  subqApiKey: makeStringSetting({
+    key: 'subqApiKey',
+    name: 'SubQ API Key',
+    defaultValue: '',
+    description: 'SubQ API key, shared by the SubQ Snap decision models and the SubQ Savant chat models.',
+    isSensitive: true,
+    category: 'AI',
+    group: API_SERVICE_GROUPS.SUBQ.id,
+    order: 1,
+  }),
   anthropicDemoKey: makeStringSetting({
     key: 'anthropicDemoKey',
     name: 'Anthropic API Key',
@@ -3708,10 +3726,10 @@ export const settingsMap = {
   }),
   EnableLakeDigest: makeBooleanSetting({
     key: 'EnableLakeDigest',
-    name: 'Data Lakes: Daily lake digest',
+    name: 'Data Lakes: Lake digest email',
     defaultValue: false,
     description:
-      'When on, a user who can read a data lake may subscribe to a daily email listing the files added to it. Off by default: the subscribe toggle and its routes are hidden.',
+      'When on, a user who can read a data lake may subscribe to a daily or weekly email listing the files added to it. Off by default: the subscribe toggle and its routes are hidden.',
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 96,
@@ -5965,7 +5983,7 @@ export const settingsMap = {
     name: 'Free Tier by Feature',
     defaultValue: {},
     description:
-      'Per-feature exceptions to the free-tier model allowlist while the Free-Tier Model Gate is on, keyed by feature (chat, voiceConversation, tts, soundEffects, music, image, video). models: "inherit" (the default) uses Free-Tier Allowed Models and the gate scope; a list of model IDs makes only those free for that feature. allowApiKey: false makes API key calls to that feature paid-only. A feature or field left out keeps the platform-wide behavior.',
+      'Per-feature exceptions to the free-tier model allowlist while the Free-Tier Model Gate is on, keyed by feature (chat, voiceConversation, tts, soundEffects, music, image, video). models: "inherit" (the default) uses Free-Tier Allowed Models and the gate scope; a list of model IDs makes only those free for that feature. allowApiKey: false makes API key calls to that feature paid-only. dailyLimit is what a free account may use of it per UTC day while credits are enforced, in credits, or in minutes for voiceConversation; 0 is no limit. Voice v2 turns are chat turns, so they use the chat dailyLimit too, and a new Voice v2 call is refused once it is used up. Turns admitted to Cheap Lane use its own ceiling (Cheap Lane - Daily Credit Ceiling). When Cheap Lane - Web Only is on, API key and CLI turns count all chat spend toward the chat dailyLimit. When an eligible web or Desktop turn reaches the chat dailyLimit, it can switch to a cheap-lane model. Until they settle, generation jobs and submitted transform batches count at their reserved credits; everything else counts once it is recorded, including chat turns, agent runs, and charged text helpers such as prompt optimization and auto-naming. maxConcurrent (voiceConversation only) is how many calls free accounts together may hold open; 0 is none. Both limits apply with the gate off too. A feature or field left out keeps the platform-wide behavior.',
     category: 'SecOps',
     group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
     order: 4,
@@ -9023,12 +9041,13 @@ export const settingsMap = {
   voicePaidReservedCalls: makeNumberSetting({
     key: 'voicePaidReservedCalls',
     name: 'Voice Calls Reserved for Paid Accounts',
+    hideFromSettingsList: true, // replaced by freeTierFeatureAccess
     defaultValue: 2,
     min: 0,
     max: 1000,
     int: true,
     description:
-      'Of the Voice Call Concurrency Limit, how many calls only paid accounts (and admins) may take: free accounts can hold at most the limit minus this many calls at once. 0 lets free accounts use every call. Ignored while the concurrency limit is 0.',
+      'Used only while maxConcurrent of the voiceConversation rule in Free Tier by Feature is unset: free accounts can then hold at most the Voice Call Concurrency Limit minus this many calls at once. 0 lets free accounts use every call. Ignored while the concurrency limit is 0.',
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 18,
@@ -9062,12 +9081,13 @@ export const settingsMap = {
   freeTierDailyVoiceMinutes: makeNumberSetting({
     key: 'freeTierDailyVoiceMinutes',
     name: 'Free daily voice minutes',
+    hideFromSettingsList: true, // replaced by freeTierFeatureAccess
     defaultValue: 10,
     min: 0,
     max: 1440,
     int: true,
     description:
-      'Minutes of ElevenLabs voice calls (realtime and Voice v2) a free account can use per UTC day. A call in progress is never cut off. 0 turns the limit off.',
+      'Moved to dailyLimit of the voiceConversation rule in Free Tier by Feature, and used only while that is unset: minutes of ElevenLabs voice calls (realtime and Voice v2) a free account can use per UTC day. A call in progress is never cut off. 0 turns the limit off.',
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 21,

@@ -1,7 +1,13 @@
 import type { Logger } from '@bike4mind/observability';
 import { modelDiscoveryService } from '@bike4mind/services';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildDecisionProviders, resolveCallableDecisionProviders, selectDecisionProviderKey } from './providers';
+import {
+  buildDecisionProviders,
+  resolveCallableDecisionProviders,
+  resolveDecisionProviderKey,
+  resolvePlatformDecisionProviderKey,
+  selectDecisionProviderKey,
+} from './providers';
 
 const { getEffectiveLLMApiKeys } = vi.hoisted(() => ({ getEffectiveLLMApiKeys: vi.fn() }));
 vi.mock('@bike4mind/services', async importOriginal => {
@@ -26,20 +32,29 @@ describe('buildDecisionProviders', () => {
     'laya.example.com:8000',
     'ftp://laya.example.com',
     'https://laya.example.com/?a=b',
-  ])('drops only the systemOne adapter, with an error log, when SYSTEMONE_BASE_URL is %s', value => {
+  ])('disables only the Jev models, with an error log, when SYSTEMONE_BASE_URL is %s', value => {
     const logger = { error: vi.fn() } as unknown as Logger;
     const providers = buildDecisionProviders({ SYSTEMONE_BASE_URL: value }, logger);
-    expect(providers.map(provider => provider.id)).toEqual(['openaiDecisions']);
+    expect(providers.map(provider => provider.id)).toEqual(['openaiDecisions', 'systemOne']);
+    const systemOne = providers.find(provider => provider.id === 'systemOne');
+    expect(systemOne?.models).toEqual(['subq-snap-1.3', 'subq-snap-latest']);
+    expect(systemOne?.disabledModels).toEqual(['jev-1.13.0', 'jev-latest']);
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('SYSTEMONE_BASE_URL'));
+  });
+
+  it('serves Jev and SubQ Snap from the one systemOne adapter', () => {
+    const systemOne = buildDecisionProviders({}).find(provider => provider.id === 'systemOne');
+    expect(systemOne?.models).toEqual(['jev-1.13.0', 'jev-latest', 'subq-snap-1.3', 'subq-snap-latest']);
   });
 });
 
 describe('selectDecisionProviderKey', () => {
-  const keys = { openai: 'sk-openai', typesafe: 'ts-key' } as unknown as Keys;
+  const keys = { openai: 'sk-openai', typesafe: 'ts-key', subq: 'subq-key' } as unknown as Keys;
 
   it('maps each vendor to its own key', () => {
     expect(selectDecisionProviderKey('openai', keys)).toBe('sk-openai');
     expect(selectDecisionProviderKey('typesafe', keys)).toBe('ts-key');
+    expect(selectDecisionProviderKey('subq', keys)).toBe('subq-key');
     expect(selectDecisionProviderKey('test', keys)).toBe('test-key');
   });
 });
@@ -65,6 +80,17 @@ describe('resolveCallableDecisionProviders', () => {
     });
     const callable = await resolveCallableDecisionProviders('user-1', ['openai', 'typesafe'], logger);
     expect([...callable]).toEqual(['typesafe']);
+  });
+
+  it('resolves SubQ separately for the caller and for platform-funded decisions', async () => {
+    getEffectiveLLMApiKeys
+      .mockResolvedValueOnce({ subq: 'subq-user', typesafe: 'typesafe-user' })
+      .mockResolvedValueOnce({ subq: 'subq-admin', typesafe: 'typesafe-admin' });
+
+    await expect(resolveDecisionProviderKey('user-1', 'subq', logger)).resolves.toBe('subq-user');
+    await expect(resolvePlatformDecisionProviderKey('subq', logger)).resolves.toBe('subq-admin');
+    expect(getEffectiveLLMApiKeys).toHaveBeenNthCalledWith(1, 'user-1', expect.anything(), { logger });
+    expect(getEffectiveLLMApiKeys).toHaveBeenNthCalledWith(2, null, expect.anything(), { logger });
   });
 
   it('always keeps the test provider and skips the key lookup when it is the only one', async () => {

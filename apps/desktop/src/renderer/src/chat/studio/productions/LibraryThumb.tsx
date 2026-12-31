@@ -33,6 +33,7 @@ export function LibraryThumb({
   selected = false,
   onClick,
   onRemove,
+  disabled = false,
   testId,
 }: {
   api: Pick<ProductionsApi, 'image'>;
@@ -42,6 +43,7 @@ export function LibraryThumb({
   selected?: boolean;
   onClick?: () => void;
   onRemove?: () => void;
+  disabled?: boolean;
   testId: string;
 }) {
   const image = useLibraryImage(api, fileId);
@@ -51,6 +53,7 @@ export function LibraryThumb({
         component={onClick ? 'button' : 'div'}
         type={onClick ? 'button' : undefined}
         onClick={onClick}
+        disabled={onClick ? disabled : undefined}
         title={label}
         aria-label={onClick ? label : undefined}
         aria-pressed={onClick ? selected : undefined}
@@ -63,7 +66,7 @@ export function LibraryThumb({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          cursor: onClick ? 'pointer' : 'default',
+          cursor: onClick && !disabled ? 'pointer' : 'default',
           borderRadius: studioRadius('md'),
           border: `2px solid ${selected ? studioColor('accent') : studioColor('hairline')}`,
           bgcolor: studioColor('sunken'),
@@ -85,6 +88,7 @@ export function LibraryThumb({
           color="neutral"
           aria-label={`Remove ${label}`}
           onClick={onRemove}
+          disabled={disabled}
           sx={{ position: 'absolute', top: -6, right: -6, minWidth: 20, minHeight: 20, borderRadius: '50%' }}
           data-testid={`${testId}-remove-btn`}
         >

@@ -24,6 +24,7 @@ import {
   runsLocally,
   type DirectEstimate,
   type DirectLocalSteps,
+  type DirectSceneWork,
   type DirectStepModes,
 } from '@shared/directSteps';
 import type {
@@ -37,6 +38,8 @@ import type {
 import { studioColor } from '../design/studioTokens';
 import { DisclosureButton } from './DisclosureButton';
 import { KokoroVoiceSelect } from './KokoroVoiceSelect';
+import { LookPicker } from './LookPicker';
+import type { ProductionTemplateId } from '@shared/productionTemplates';
 import { ProductContextField } from './ProductContextField';
 import type { LocalProjectUse } from './ProjectReview';
 import { call } from './useProductions';
@@ -207,19 +210,37 @@ export function initialSource({ local, modes }: Pick<ProductionDirectState, 'loc
   return local?.images.available ? 'local' : null;
 }
 
+export interface RunContext {
+  folder: string | null;
+  look: ProductionTemplateId | null;
+  files: readonly ProductionContextFile[];
+  savedProductIds: readonly string[];
+}
+
+/** As main decides it (sceneContext.ts): scenes need local clips and a linked folder, or a template with pictures. */
+function sceneWork(state: ProductionDirectState, local: boolean, context: RunContext): DirectSceneWork {
+  const { folder, look, files, savedProductIds } = context;
+  const pictures =
+    !!state.pricing.brandImages ||
+    savedProductIds.length > 0 ||
+    files.some(file => file.image && (!file.saved || savedProductIds.includes(file.fileId)));
+  if (!local || (!folder && !(look && pictures))) return 'none';
+  return look ? 'template' : 'written';
+}
+
 /** What a run with these choices sends, and what it costs. */
-export function runChoices(state: ProductionDirectState, steps: DirectorSteps, source: Source, folderLinked: boolean) {
+export function runChoices(state: ProductionDirectState, steps: DirectorSteps, source: Source, context: RunContext) {
   const localSteps = source === 'local' ? state.local : undefined;
   const modes: DirectStepModes = localSteps ? allLocalDirectModes(localSteps) : {};
   const runSteps = localSteps ? localToolSteps(steps, localSteps) : steps;
-  const writesScenes = folderLinked && makesLocalClips(modes, runSteps);
+  const scenes = sceneWork(state, makesLocalClips(modes, runSteps), context);
   const plan = directShotPlan(state.template, state.durationMs);
   return {
     localSteps,
     modes,
     runSteps,
     localUse: localProjectUse(state, modes, runSteps),
-    ...directEstimate(state.pricing, plan, runSteps, modes, writesScenes),
+    ...directEstimate(state.pricing, plan, runSteps, modes, scenes),
   };
 }
 
@@ -285,6 +306,8 @@ export function DirectFields({
   onSource,
   voice,
   onVoice,
+  look,
+  onLook,
   files,
   onFiles,
   savedProductIds,
@@ -311,6 +334,8 @@ export function DirectFields({
   onSource: (source: Source) => void;
   voice: string;
   onVoice: (voice: string) => void;
+  look: ProductionTemplateId | null;
+  onLook: (look: ProductionTemplateId | null) => void;
   /** Context files remembered on this computer. */
   files: ProductionContextFile[];
   onFiles: (files: ProductionContextFile[]) => void;
@@ -326,7 +351,7 @@ export function DirectFields({
   extra?: ReactNode;
 }) {
   const briefId = useId();
-  const run = state ? runChoices(state, steps, source, folder !== null) : null;
+  const run = state ? runChoices(state, steps, source, { folder, look, files, savedProductIds }) : null;
   const isAd = !!state && state.template !== 'short_film';
   const saved = isAd ? savedProductIds : [];
   const shown = [
@@ -406,6 +431,7 @@ export function DirectFields({
             unavailable={run.unavailable}
             disabled={disabled}
           />
+          <LookPicker idPrefix={idPrefix} value={look} onChange={onLook} disabled={disabled} />
         </>
       )}
     </Stack>

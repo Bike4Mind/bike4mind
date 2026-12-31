@@ -1,0 +1,19 @@
+{
+  "model": "subq-snap-1.3",
+  "answers": {
+    "team": {
+      "type": "choice",
+      "choice": "billing",
+      "probabilities": {
+        "billing": 0.99181067943573,
+        "technical": 0.00810402911156416,
+        "sales": 0.00008530468039680272
+      },
+      "confidence": 0.987716019153595
+    }
+  },
+  "usage": {
+    "input_tokens": 94,
+    "output_tokens": 0
+  }
+}

@@ -1,4 +1,4 @@
-import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -162,6 +162,13 @@ describe('ChatService generation tools', () => {
       'generate_music',
       'web_search',
       'web_fetch',
+      'list_artifacts',
+      'get_artifact',
+      'list_lakes',
+      'search_lakes',
+      'list_files',
+      'get_file',
+      'read_file',
       'ask_user',
       'request_directory',
       'loop',
@@ -191,6 +198,13 @@ describe('ChatService generation tools', () => {
       'orchestrator_label',
       'web_search',
       'web_fetch',
+      'list_artifacts',
+      'get_artifact',
+      'list_lakes',
+      'search_lakes',
+      'list_files',
+      'get_file',
+      'read_file',
       'ask_user',
       'request_directory',
       'loop',
@@ -360,6 +374,13 @@ describe('ChatService generation tools', () => {
       'generate_music',
       'web_search',
       'web_fetch',
+      'list_artifacts',
+      'get_artifact',
+      'list_lakes',
+      'search_lakes',
+      'list_files',
+      'get_file',
+      'read_file',
       'generate_video',
       'ask_user',
       'request_directory',
@@ -745,6 +766,32 @@ describe('generatedImageReplay', () => {
           { type: 'text', text: 'Turn this into a 3D model' },
         ],
       });
+    });
+
+    it('re-shows the generated image when a replay copy has disappeared', async () => {
+      const id = await afterGeneratedImage();
+      const copy = await media.save(id, PNG, 'image/png');
+      const copyPath = await media.locate(id, copy.name);
+      if (!copyPath) throw new Error('Expected the replay fixture to be stored');
+      await rm(copyPath.path, { force: true });
+      await store.updateMessage(id, 'a1', {
+        rounds: [
+          {
+            text: 'Here is your lantern.',
+            toolCallIds: ['call_1'],
+            sent: {
+              text: '',
+              images: {
+                label: 'Generated image',
+                items: [{ callId: 'call_1', mediaType: 'image/png', url: copy.url }],
+              },
+            },
+          },
+        ],
+      });
+
+      const messages = await turn(id, 'Turn this into a 3D model');
+      expect(messages.at(-1)?.content).toEqual(expect.arrayContaining([IMAGE_BLOCK]));
     });
 
     it('does not show it to a model that reads no images', async () => {

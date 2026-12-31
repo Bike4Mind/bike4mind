@@ -1,26 +1,22 @@
 import { useState, type FormEvent } from 'react';
 import { styled } from '@mui/system';
 import { Button, CircularProgress, Input, Stack, Textarea, Tooltip, Typography } from '@mui/joy';
-import { Link, useNavigate } from '@tanstack/react-router';
-import { toast } from 'sonner';
+import { useNavigate } from '@tanstack/react-router';
 import {
   STUDIO_COMPOSITION_LIMITS,
   STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS,
   STUDIO_COMPOSITION_TEMPLATES,
-  type StudioCompositionSummaryResponse,
   type StudioCompositionTemplate,
 } from '@bike4mind/common';
-import ConfirmationModal from '@client/app/components/common/ConfirmationModal';
 import {
   compositionErrorMessage,
   useCreateStudioComposition,
-  useDeleteStudioComposition,
   useStudioCompositions,
-  useUpdateStudioComposition,
 } from '@client/app/hooks/data/studioCompositions';
 import { StudioPanel, StudioSectionLabel } from '../design/StudioPanel';
 import { studioColor, studioRadius } from '../design/studioTokens';
 import { useDirectUnavailableReason, useStartDirect } from './DirectButton';
+import ProductionCard from './ProductionCard';
 import ShortFilmBriefFields, { initialShortFilmBrief, shortFilmCreateFields } from './ShortFilmBriefFields';
 
 const formatLength = (durationMs: number) =>
@@ -61,36 +57,14 @@ const TemplateCard = styled('button')({
   '& > span': { fontSize: '12px', color: studioColor('text-secondary') },
 });
 
-const Row = styled('li')({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  gap: '8px 16px',
-  padding: '12px 16px',
-  borderRadius: studioRadius('md'),
-  border: `1px solid ${studioColor('hairline')}`,
-  background: studioColor('surface'),
+const CardGrid = styled('ul')({
+  listStyle: 'none',
+  margin: 0,
+  padding: 0,
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 16rem), 1fr))',
+  gap: '0.75rem',
 });
-
-const RowList = styled('ul')({ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '8px' });
-
-// Styles the router Link through a wrapper: styled(Link) drops Link's typed `params`.
-const RowTitle = styled('div')({
-  flex: '1 1 240px',
-  minWidth: 0,
-  display: 'flex',
-  '& > a': {
-    fontWeight: 600,
-    color: studioColor('text-strong'),
-    textDecoration: 'none',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-    '&:hover': { textDecoration: 'underline' },
-  },
-});
-
-const updatedFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 /** Productions' home: start a production from a template (Ad campaign by default), then open, rename or delete one. */
 const ProductionsList = () => {
@@ -109,11 +83,14 @@ const ProductionsList = () => {
           No productions yet. Start one above, then add clips from your Library.
         </Typography>
       ) : (
-        <RowList>
-          {compositions.data.map(composition => (
-            <ProductionRow key={composition.id} composition={composition} />
-          ))}
-        </RowList>
+        <Stack spacing={1}>
+          <StudioSectionLabel id="productions-list-heading">Your productions</StudioSectionLabel>
+          <CardGrid aria-labelledby="productions-list-heading">
+            {compositions.data.map(composition => (
+              <ProductionCard key={composition.id} composition={composition} />
+            ))}
+          </CardGrid>
+        </Stack>
       )}
     </Stack>
   );
@@ -259,114 +236,6 @@ const CreateProductionForm = () => {
         </Stack>
       </form>
     </StudioPanel>
-  );
-};
-
-const ProductionRow = ({ composition }: { composition: StudioCompositionSummaryResponse }) => {
-  const [isRenaming, setIsRenaming] = useState(false);
-  const [draftTitle, setDraftTitle] = useState(composition.title);
-  const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
-  const update = useUpdateStudioComposition(composition.id);
-  const remove = useDeleteStudioComposition();
-  const testId = `productions-row-${composition.id}`;
-
-  const saveRename = (event: FormEvent) => {
-    event.preventDefault();
-    const trimmed = draftTitle.trim();
-    if (!trimmed || trimmed === composition.title) {
-      setIsRenaming(false);
-      return;
-    }
-    update.mutate(
-      { title: trimmed },
-      {
-        onSuccess: () => setIsRenaming(false),
-        onError: error => toast.error(compositionErrorMessage(error)),
-      }
-    );
-  };
-
-  return (
-    <Row data-testid={testId}>
-      {isRenaming ? (
-        <form onSubmit={saveRename} style={{ display: 'flex', gap: '8px', flex: '1 1 240px' }}>
-          <Input
-            size="sm"
-            autoFocus
-            value={draftTitle}
-            onChange={event => setDraftTitle(event.target.value)}
-            sx={{ flex: 1 }}
-            slotProps={{
-              input: {
-                maxLength: STUDIO_COMPOSITION_LIMITS.titleMaxLength,
-                'aria-label': 'New title',
-                'data-testid': `${testId}-rename-input`,
-              },
-            }}
-          />
-          <Button size="sm" type="submit" loading={update.isPending} data-testid={`${testId}-rename-save-btn`}>
-            Save
-          </Button>
-          <Button
-            size="sm"
-            variant="plain"
-            onClick={() => setIsRenaming(false)}
-            data-testid={`${testId}-rename-cancel-btn`}
-          >
-            Cancel
-          </Button>
-        </form>
-      ) : (
-        <RowTitle>
-          <Link
-            to="/studio/productions/$compositionId"
-            params={{ compositionId: composition.id }}
-            data-testid={`${testId}-open-link`}
-          >
-            {composition.title}
-          </Link>
-        </RowTitle>
-      )}
-      <Typography level="body-xs">{STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS[composition.template].label}</Typography>
-      <Typography level="body-xs">Updated {updatedFormat.format(composition.updatedAt)}</Typography>
-      {!isRenaming && (
-        <Stack direction="row" spacing={0.5}>
-          <Button
-            size="sm"
-            variant="plain"
-            onClick={() => {
-              setDraftTitle(composition.title);
-              setIsRenaming(true);
-            }}
-            data-testid={`${testId}-rename-btn`}
-          >
-            Rename
-          </Button>
-          <Button
-            size="sm"
-            variant="plain"
-            color="danger"
-            onClick={() => setIsConfirmingDelete(true)}
-            data-testid={`${testId}-delete-btn`}
-          >
-            Delete
-          </Button>
-        </Stack>
-      )}
-      <ConfirmationModal
-        open={isConfirmingDelete}
-        onClose={() => setIsConfirmingDelete(false)}
-        onConfirm={async () => {
-          await remove.mutateAsync(composition.id);
-          setIsConfirmingDelete(false);
-        }}
-        loading={remove.isPending}
-        title="Delete production?"
-        description={`"${composition.title}" will be deleted. The Library files it uses are kept.`}
-        confirmText="Delete"
-        confirmColor="danger"
-      />
-    </Row>
   );
 };
 

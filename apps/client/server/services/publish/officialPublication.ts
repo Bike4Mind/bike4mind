@@ -78,7 +78,7 @@ export function assertSamePublisher(
  * a failed audit write is logged and never undoes it. A no-op for a personal page.
  */
 export async function recordOfficialPostChange(
-  change: 'published' | 'updated' | 'unpublished',
+  change: 'published' | 'updated' | 'unpublished' | 'converted',
   page: { publicId: string; scopeId: string; publishedAs?: PublishedAs | null },
   actorUserId: string
 ): Promise<void> {

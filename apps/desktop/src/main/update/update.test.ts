@@ -953,6 +953,32 @@ describe('registerUpdates install', () => {
     expect(quitAndInstall).toHaveBeenCalledWith(true, true);
   });
 
+  it('reports an updater error as a failed install only once an install was requested', async () => {
+    vi.stubEnv('B4M_UPDATE_FEED_URL', FEED);
+    vi.stubEnv('B4M_UPDATE_PUBLIC_KEYS', KEY);
+    const { autoUpdater } = await import('electron-updater');
+    vi.mocked(autoUpdater.on).mockClear();
+    const installFailed = vi.fn();
+    const { registerUpdates } = await import('./index');
+    const { service, dispose } = registerUpdates({
+      busy: () => ({ replying: 0, awaitingApproval: 0, background: 0 }),
+      prepareQuit: async () => {},
+      installFailed,
+      whatsNewMemory: NO_WHATS_NEW_MEMORY,
+    });
+    const fail = vi.mocked(autoUpdater.on).mock.calls.find(([event]) => event === 'error')?.[1] as () => void;
+
+    fail();
+    expect(installFailed).not.toHaveBeenCalled();
+
+    service.apply({ type: 'downloaded', version: '9.9.9' });
+    await service.install(true);
+    fail();
+    dispose();
+
+    expect(installFailed).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ['no', ''],
     ['an invalid', 'not-a-key'],

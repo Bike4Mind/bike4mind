@@ -14,6 +14,15 @@ export interface AuthoredScene {
   script: string;
 }
 
+/** A look's own styles and drawing code, written by us and loaded ahead of the director's. */
+export interface SceneLook {
+  css: string;
+  /** A function body that may use tl and shotFrame; what it returns is `look` in the director's script. */
+  script: string;
+  /** How long its transition may cover the picture at each end of a shot. */
+  handoverSeconds: number;
+}
+
 export const SCENE_PART_MAX_CHARS = 30_000;
 /** The folder beside index.html that holds the copied project files. */
 export const SCENE_ASSETS_DIR = 'assets';
@@ -137,19 +146,22 @@ interface ShotFrame {
   captionSpace: number;
 }
 
-const timelineBody = (script: string): string =>
-  `const tl = gsap.timeline({ paused: true });\n${script}\nwindow.__timelines['${SCENE_COMPOSITION_ID}'] = tl;`;
+const lookScript = (look: SceneLook | undefined): string =>
+  look ? `const look = (() => {\n${look.script}\n})();\n` : '';
+
+const timelineBody = (script: string, look?: SceneLook): string =>
+  `const tl = gsap.timeline({ paused: true });\n${lookScript(look)}${script}\nwindow.__timelines['${SCENE_COMPOSITION_ID}'] = tl;`;
 
 // An existing scene may already have a local variable named shotFrame.
-const timelineScript = (script: string, frame: ShotFrame): string =>
-  `((shotFrame) => { {\n${timelineBody(script)}\n} })(${JSON.stringify(frame)});`;
+const timelineScript = (script: string, frame: ShotFrame, look?: SceneLook): string =>
+  `((shotFrame) => { {\n${timelineBody(script, look)}\n} })(${JSON.stringify(frame)});`;
 
-function scriptProblems(script: string): string[] {
+function scriptProblems(script: string, look?: SceneLook): string[] {
   const found = SCRIPT_RULES.filter(([rule]) => rule.test(script)).map(([, message]) => `script: ${message}.`);
   if (/<\/script|<!--/i.test(script)) found.push('script: "</script" and "<!--" are not allowed.');
   try {
     // Compiled only, never run here.
-    new Script(timelineBody(script));
+    new Script(timelineBody(script, look));
   } catch (error) {
     found.push(`script: it does not parse: ${error instanceof Error ? error.message : String(error)}.`);
   }
@@ -157,7 +169,12 @@ function scriptProblems(script: string): string[] {
 }
 
 /** What must change before the scene may be rendered; empty when it may. `assets` are the copied files' names. */
-export function sceneProblems(scene: AuthoredScene, assets: readonly string[], sharedCss = ''): string[] {
+export function sceneProblems(
+  scene: AuthoredScene,
+  assets: readonly string[],
+  sharedCss = '',
+  look?: SceneLook
+): string[] {
   const parts = { html: scene.html, css: scene.css, script: scene.script, sharedCss };
   const oversized = Object.entries(parts).filter(([, text]) => text.length > SCENE_PART_MAX_CHARS);
   if (oversized.length) return oversized.map(([name]) => `${name}: longer than ${SCENE_PART_MAX_CHARS} characters.`);
@@ -167,7 +184,7 @@ export function sceneProblems(scene: AuthoredScene, assets: readonly string[], s
     ...htmlProblems(scene.html, known),
     ...cssProblems(scene.css, known, 'css'),
     ...cssProblems(sharedCss, known, 'sharedCss'),
-    ...scriptProblems(scene.script),
+    ...scriptProblems(scene.script, look),
   ];
   for (const [name, text] of Object.entries(parts)) {
     if (ANY_URL.test(text.replace(SVG_NAMESPACE, ''))) {
@@ -199,8 +216,9 @@ export function buildAuthoredHtml(input: {
   durationSeconds: number;
   aspectRatio?: string;
   captionFraction?: number;
+  look?: SceneLook;
 }): string {
-  const { scene, sharedCss, size, aspectRatio = '' } = input;
+  const { scene, sharedCss, size, aspectRatio = '', look } = input;
   const captionSpace = Math.round(size.height * (input.captionFraction ?? 0));
   const seconds = Number(input.durationSeconds.toFixed(3));
   return `<!doctype html>
@@ -216,7 +234,7 @@ export function buildAuthoredHtml(input: {
 html, body { margin: 0; }
 #root { position: relative; width: 100%; height: 100%; overflow: hidden; }
 #scene { position: absolute; inset: 0; overflow: hidden; --caption-space: ${captionSpace}px; }
-${sharedCss}
+${look ? `${look.css}\n` : ''}${sharedCss}
 ${scene.css}
 </style>
 </head>
@@ -227,7 +245,7 @@ ${scene.html}
 </section>
 </div>
 <script>
-${timelineScript(scene.script, { aspectRatio, ...size, captionSpace })}
+${timelineScript(scene.script, { aspectRatio, ...size, captionSpace }, look)}
 </script>
 </body>
 </html>

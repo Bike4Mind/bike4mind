@@ -416,6 +416,18 @@ describe('githubLoginAllowed', () => {
   ])('%s -> %s', (text, expected) => {
     expect(githubLoginAllowed(scanOf(text.split(' && ')), text)).toBe(expected);
   });
+
+  // The hand-built scan reads as complete, so the grammar alone decides these.
+  it.each([
+    'gh api repos/a/b "--j$1q=.x"',
+    'gh api repos/a/b "-$1q" .x',
+    'gh api repos/a/b "--templat$1e={{.x}}"',
+    'gh api repos/a/b --jq "e${x}nv"',
+  ])('keeps the route without the login on a fully read scan: %s', text => {
+    const scan = scanOf([text]);
+    expect(scanNotFullyRead(scan)).toBe(false);
+    expect(githubLoginAllowed(scan, text)).toBe(false);
+  });
 });
 
 describe('namesGhAuth', () => {

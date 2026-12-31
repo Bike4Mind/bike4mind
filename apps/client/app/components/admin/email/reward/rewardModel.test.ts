@@ -155,10 +155,13 @@ describe('formFieldOf / statusOf', () => {
 
   const stats = (fullyClaimed: boolean) => ({
     recipients: 10,
+    recipientsStaff: 0,
     clicks: 0,
     claims: 10,
+    claimsStaff: 0,
     queued: 0,
     paidCredits: 100,
+    paidCreditsStaff: 0,
     maxSpend: 100,
     fullyClaimed,
   });

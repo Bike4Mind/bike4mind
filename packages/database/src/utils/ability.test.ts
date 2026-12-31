@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as fs from 'fs';
 import * as path from 'path';
-import { attachOrgApiKeyReach, type IUserDocument } from '@bike4mind/common';
+import { attachOrgApiKeyReach, attachSpaceReach, type IUserDocument } from '@bike4mind/common';
 
 // The ability builder pulls in the Mongoose models purely as CASL subject types;
 // stub them so this stays a pure permission-rule unit test (no DB).
@@ -35,7 +35,7 @@ vi.mock('../models/social/InviteModel', () => ({ Invite: models.Invite }));
 import { defineAbilitiesFor } from './ability';
 import { accessibleBy } from '@casl/mongoose';
 
-const { Prompt, FabFile, FeedbackModel, Project, ModalModel, User, AdminSettings, Organization } = models;
+const { Prompt, FabFile, FeedbackModel, Project, ModalModel, User, AdminSettings, Organization, Session } = models;
 
 const makeUser = (overrides: Partial<IUserDocument> = {}): IUserDocument =>
   ({ id: 'u1', isAdmin: false, tags: [], groups: [], email: 'user@example.com', ...overrides }) as IUserDocument;
@@ -466,5 +466,42 @@ describe('shared shareable arm', () => {
         expect(code).not.toMatch(new RegExp(`['"\`]${path.replace(/\./g, '\\.')}['"\`]`));
       }
     }
+  });
+});
+
+// Space reach (b4m-core/common utils/spaceReach.ts) is attached only by reader routes; it widens
+// Session read and nothing else.
+describe('db-core defineAbilitiesFor - Space share read', () => {
+  const memberWith = (organizationIds: string[] = []) =>
+    attachSpaceReach(makeUser({ id: 'member', groups: [] }), { spaceIds: ['space-1'], organizationIds });
+  const notebook = (fields: Record<string, unknown>) =>
+    Object.assign(new Session(), { userId: 'owner', users: [], groups: [], ...fields });
+  const spaces = [{ spaceId: 'space-1', permissions: ['read'] }];
+
+  it('reads a notebook shared with one of its Spaces, and no more', () => {
+    const ability = defineAbilitiesFor(memberWith());
+    const shared = notebook({ spaces, organizationId: null });
+    expect(ability.can('read', shared)).toBe(true);
+    expect(ability.can('update', shared)).toBe(false);
+    expect(ability.can('share', shared)).toBe(false);
+    expect(ability.can('clone', shared)).toBe(false);
+    expect(ability.can('export', shared)).toBe(false);
+  });
+
+  it('reaches an org notebook only from inside that org', () => {
+    const shared = notebook({ spaces, organizationId: 'org-1' });
+    expect(defineAbilitiesFor(memberWith(['org-2'])).can('read', shared)).toBe(false);
+    expect(defineAbilitiesFor(memberWith(['org-1'])).can('read', shared)).toBe(true);
+  });
+
+  it('adds nothing without reach, and the query arm is in the accessibleBy filter only with it', () => {
+    const shared = notebook({ spaces, organizationId: null });
+    expect(defineAbilitiesFor(makeUser({ id: 'member', groups: [] })).can('read', shared)).toBe(false);
+    const withReach = JSON.stringify(accessibleBy(defineAbilitiesFor(memberWith())).ofType(Session as never));
+    const without = JSON.stringify(
+      accessibleBy(defineAbilitiesFor(makeUser({ id: 'member' }))).ofType(Session as never)
+    );
+    expect(withReach).toContain('space-1');
+    expect(without).not.toContain('spaces');
   });
 });

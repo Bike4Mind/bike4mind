@@ -19,6 +19,8 @@ export interface LakeDigestSection {
   capped: boolean;
   /** How many of `files` research found, counted over all of them and not only the listed ones. */
   researchFoundCount: number;
+  /** Set for a weekly section: the start of its window, named in the heading. */
+  since?: Date;
   /** Pending decisions the reader can act on. Set only for a lake the recipient manages. */
   decisionsWaiting?: number;
   unsubscribeToken: string;
@@ -44,10 +46,17 @@ const MAX_NAMES_CHARS = 200;
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
+const SINCE_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+});
+
 const trimmed = (value: string) => (value.length > MAX_NAMES_CHARS ? `${value.slice(0, MAX_NAMES_CHARS)}...` : value);
 
 /**
- * The one email a user gets per day. File names and sources come from the web, so every
+ * The one email a user gets per digest run, holding their daily and weekly sections. File names and sources come from the web, so every
  * interpolated value is escaped. Spend, drop reasons and amounts never appear here: an email can
  * be forwarded.
  */
@@ -62,6 +71,8 @@ export function renderLakeDigestEmail(input: LakeDigestEmailInput): LakeDigestEm
     const headline = section.capped
       ? `${section.files.length}+ new files`
       : plural(section.files.length, 'new file', 'new files');
+
+    const sinceText = section.since ? `, since ${SINCE_FORMAT.format(section.since).replace(',', '')}` : '';
 
     const researchText =
       !section.capped && section.files.length === 1 && section.researchFoundCount === 1
@@ -91,14 +102,14 @@ export function renderLakeDigestEmail(input: LakeDigestEmailInput): LakeDigestEm
         : '';
 
     return (
-      `<h3><a href="${escapeHtml(lakeUrl)}">${escapeHtml(trimmed(section.lakeName))}</a>: ${escapeHtml(headline)}</h3>` +
+      `<h3><a href="${escapeHtml(lakeUrl)}">${escapeHtml(trimmed(section.lakeName))}</a>: ${escapeHtml(headline + sinceText)}</h3>` +
       `${researchLine}<ul>${items}</ul>${more}${decisions}` +
       `<p style="font-size:12px"><a href="${escapeHtml(unsubscribeUrl(section.unsubscribeToken))}">Stop emails for this lake</a></p>`
     );
   });
 
   const footer =
-    'You are receiving this because you turned on the daily digest for these data lakes. ' +
+    'You are receiving this because you subscribed to the digest for these data lakes. ' +
     `<a href="${escapeHtml(unsubscribeUrl(input.unsubscribeAllToken))}">Stop all lake digests</a>`;
 
   return {

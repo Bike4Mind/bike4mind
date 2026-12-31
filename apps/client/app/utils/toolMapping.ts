@@ -66,6 +66,9 @@ export type PublicTools = Exclude<
   | 'read_message'
   | 'read_thread'
   | 'find_user'
+  // Offered server-side when a message asks about artifacts; reading follows the artifact viewer's access.
+  | 'list_artifacts'
+  | 'get_artifact'
   | SlackLlmTools
 >;
 

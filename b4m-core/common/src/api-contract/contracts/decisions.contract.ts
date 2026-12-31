@@ -68,7 +68,8 @@ export const createDecisionContract = defineEndpoint({
     'indices). `confidence` is computed by B4M with one published formula for every model. Answers come back ' +
     'in question order; a question the model declines is a `refusal` answer and does not fail the request. ' +
     '`input` is a string or a list of `text`, `json` and `image` parts; an image is a `file_id` you can read ' +
-    'or a base64 `data:` URL (http(s) URLs are rejected). Platform ceilings: ' +
+    'or a base64 `data:` URL (http(s) URLs are rejected). SubQ Snap accepts PNG, JPEG and WebP, up to ' +
+    '4 MiB per prepared image and 23 MiB decoded for all prepared images. Platform ceilings: ' +
     `${DECISION_PLATFORM_LIMITS.maxQuestions} questions, ${DECISION_PLATFORM_LIMITS.maxChoices} choices, ` +
     `${DECISION_PLATFORM_LIMITS.minLevels}-${DECISION_PLATFORM_LIMITS.maxLevels} levels and ` +
     `${DECISION_PLATFORM_LIMITS.maxImages} images; each model's own caps are listed by ` +
@@ -76,8 +77,9 @@ export const createDecisionContract = defineEndpoint({
     'Probabilities are not comparable across models: tune thresholds per model against labelled examples, ' +
     'and pin a versioned model id when you do. A busy provider is retried once on the same model, never ' +
     'another; after that the response is a 503 with `Retry-After`. Billed per input and output token at the ' +
-    "model's rate, settled to the exact expected cost (most calls charge 0 credits, some 1). Authenticate " +
-    'with an API key (`b4m_live_`) carrying `ai:decide` or `ai:generate`, or a JWT.',
+    "model's rates, settled to the exact expected cost (most calls charge 0 credits, some 1). When the provider " +
+    'reports image tokens, a separate image rate applies if listed. Otherwise the default input rate applies. ' +
+    'Authenticate with an API key (`b4m_live_`) carrying `ai:decide` or `ai:generate`, or a JWT.',
   tags: ['AI'],
   auth: 'apiKeyOrJwt',
   scopes: DECISION_SCOPES,

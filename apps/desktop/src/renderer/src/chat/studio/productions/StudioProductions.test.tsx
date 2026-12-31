@@ -49,6 +49,11 @@ vi.mock('./DirectPanel', () => ({
   ),
 }));
 
+const noSample = vi.hoisted(() => new Set<string>());
+vi.mock('./templateSamples', () => ({
+  templateSample: (id: string) => (noSample.has(id) ? {} : { video: `${id}.mp4`, poster: `${id}.jpg` }),
+}));
+
 // jsdom ships no matchMedia, and Joy's colour-scheme provider asks for one on mount.
 window.matchMedia ??= ((query: string) => ({
   matches: false,
@@ -718,6 +723,14 @@ describe('StudioProductions', () => {
     });
   });
 
+  it('counts a clip with no chosen take as the take on show', async () => {
+    const shots = [{ id: 's1', title: 'Hero shot', fileIds: [FILE, TAKE2], clipFileId: TAKE2 }];
+    await openProduction(fakeApi({ editor: vi.fn(async () => ok(editorState({ shots }))) }));
+    expect(el('production-shot-s1-take-label').textContent).toBe('Take 2 of 2');
+    await act(async () => el('production-shot-s1-prev-take-btn').click());
+    expect(el('production-shot-s1-take-label').textContent).toBe('Take 1 of 2');
+  });
+
   it('asks the AI for one more take and re-reads the production', async () => {
     const api = fakeApi();
     await openProduction(api);
@@ -974,5 +987,149 @@ describe('StudioProductions', () => {
     expect(el('studio-production-render-play-j1').getAttribute('aria-label')).toBe('Hide preview');
     expect(api.media).toHaveBeenCalledWith({ fileId: FILE });
     expect(el('studio-production-render-video').getAttribute('src')).toBe('b4m-media://productions-cache/x.mp4');
+  });
+});
+
+describe('looks', () => {
+  const NEW_ID = 'd'.repeat(24);
+
+  afterEach(() => noSample.clear());
+
+  function lookApi() {
+    let look: string | undefined;
+    const directApi = {
+      state: vi.fn(async () =>
+        ok({
+          session: null,
+          brief: '',
+          template: 'ad_campaign' as const,
+          durationMs: 15_000,
+          steps: {},
+          pricing: { imageCredits: 10, videoModelIds: null, musicModelIds: null },
+          ...(look ? { look } : {}),
+        })
+      ),
+      start: vi.fn(),
+      save: vi.fn(async (request: { id: string; look?: string | null }) => {
+        look = request.look ?? undefined;
+        return ok(null);
+      }),
+    };
+    (window as unknown as { b4m: Record<string, unknown> }).b4m.productionDirect = directApi;
+    return directApi;
+  }
+
+  async function mountLooks() {
+    const api = fakeApi({ get: vi.fn(async ({ id }: { id: string }) => ok(detail({ id }))) });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () =>
+      root?.render(
+        <CssVarsProvider>
+          <StudioProductions api={api as unknown as FullApi} onDirected={vi.fn()} />
+        </CssVarsProvider>
+      )
+    );
+    await flush();
+    return api;
+  }
+
+  const titleInput = () => el('studio-productions-create-title-input').querySelector('input')!;
+  const press = async (testId: string) => {
+    await act(async () => el(testId).click());
+    await flush();
+  };
+  const pressed = (testId: string) => el(testId).getAttribute('aria-pressed');
+
+  it('opens the New production form from the gallery with the look chosen and the typed text kept', async () => {
+    lookApi();
+    await mountLooks();
+    await press('studio-productions-new-btn');
+    expect(pressed('studio-productions-create-look-none')).toBe('true');
+    await typeInto(titleInput(), 'Summer ad');
+    await press('template-card-cinematic');
+    expect(pressed('studio-productions-create-look-cinematic')).toBe('true');
+    expect(titleInput().value).toBe('Summer ad');
+    expect(document.activeElement).toBe(titleInput());
+  });
+
+  it('saves the chosen look, then shows it in the Brief tab and the Direct dialog', async () => {
+    const directApi = lookApi();
+    const api = await mountLooks();
+    await press('template-card-cinematic');
+    await typeInto(titleInput(), 'Summer ad');
+    await press('studio-productions-create-submit-btn');
+    expect(api.create).toHaveBeenCalledWith({ title: 'Summer ad', template: 'ad_campaign' });
+    expect(directApi.save).toHaveBeenCalledWith({ id: NEW_ID, look: 'cinematic' });
+    expect(pressed('production-brief-look-cinematic')).toBe('true');
+    await press('studio-production-direct-btn');
+    expect(pressed('studio-production-direct-look-cinematic')).toBe('true');
+    expect(directApi.start).not.toHaveBeenCalled();
+  });
+
+  it('saves no look when none is chosen', async () => {
+    const directApi = lookApi();
+    await mountLooks();
+    await press('studio-productions-new-btn');
+    await typeInto(titleInput(), 'Plain ad');
+    await press('studio-productions-create-submit-btn');
+    expect(find('studio-production-editor')).not.toBeNull();
+    expect(directApi.save).not.toHaveBeenCalled();
+  });
+
+  it('still opens the production and says why when the look cannot be saved', async () => {
+    const directApi = lookApi();
+    directApi.save.mockRejectedValueOnce(new Error('Disk full'));
+    await mountLooks();
+    await press('template-card-cinematic');
+    await typeInto(titleInput(), 'Summer ad');
+    await press('studio-productions-create-submit-btn');
+    expect(find('studio-production-editor')).not.toBeNull();
+    expect(el('studio-productions-exit-error').textContent).toContain('The template was not saved: ');
+    expect(el('studio-productions-exit-error').textContent).toContain('Disk full');
+  });
+
+  it('offers no look that has no sample video', async () => {
+    noSample.add('cinematic');
+    lookApi();
+    await mountLooks();
+    expect(find('template-card-app-launch')).not.toBeNull();
+    expect(find('template-card-cinematic')).toBeNull();
+    await press('studio-productions-new-btn');
+    expect(find('studio-productions-create-look-cinematic')).toBeNull();
+  });
+
+  it('plays a gallery sample only while hovered or focused', async () => {
+    lookApi();
+    await mountLooks();
+    const card = el('template-card-app-launch');
+    expect(card.querySelector('video')).toBeNull();
+    await act(async () => card.focus());
+    expect(card.querySelector('video')?.loop).toBe(true);
+    await act(async () => card.blur());
+    expect(card.querySelector('video')).toBeNull();
+  });
+
+  it('keeps the gallery poster still when reduced motion is set', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({ ...original(query), matches: true })) as typeof window.matchMedia;
+    try {
+      lookApi();
+      await mountLooks();
+      const card = el('template-card-app-launch');
+      await act(async () => card.focus());
+      expect(card.querySelector('video')).toBeNull();
+      expect(card.querySelector('img')?.getAttribute('src')).toBe('app-launch.jpg');
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it('offers no looks without the Direct bridge', async () => {
+    await mountLooks();
+    expect(find('template-gallery')).toBeNull();
+    await press('studio-productions-new-btn');
+    expect(find('studio-productions-create-looks')).toBeNull();
   });
 });

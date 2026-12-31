@@ -24,6 +24,12 @@ export interface IGroupShare {
   permissions: Permission[];
 }
 
+/** A Space reader share. Read only; written for notebooks (and later agents), never files or projects. */
+export interface ISpaceShare {
+  spaceId: string;
+  permissions: Permission[];
+}
+
 export const userShareSchema = z.object({
   userId: z.string(),
   permissions: z.array(z.enum(Permission)),

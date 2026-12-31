@@ -246,7 +246,9 @@ export const generateAgentAvatarContract = defineEndpoint({
     404: { description: OWNER_ONLY_404, schema: ApiErrorSchema },
     422: { description: `${BODY_422} ${AUTHORING_CREDITS_422}`, schema: InsufficientCreditsErrorSchema },
     429: {
-      description: AUTHORING_429,
+      description:
+        `${AUTHORING_429} A free account at its overall or image daily limit receives ` +
+        '`errorCode: "daily_free_limit_reached"`.',
       schema: ApiErrorSchema,
       headers: { 'Retry-After': 'Seconds to wait before retrying.' },
     },

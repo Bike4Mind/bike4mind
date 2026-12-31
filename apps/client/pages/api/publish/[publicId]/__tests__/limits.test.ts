@@ -568,3 +568,11 @@ it.each([
     revisingAt: expect.any(Date),
   });
 });
+
+it.each([
+  { name: 'revise', handler: reviseHandler },
+  { name: 'restore', handler: restoreHandler },
+])('$name takes the lock only while the page keeps the publisher it was loaded with', async ({ handler }) => {
+  await run(handler);
+  expect(m.lock.mock.calls[0][0]).toMatchObject({ publicId: 'pub1', publishedAs: null });
+});

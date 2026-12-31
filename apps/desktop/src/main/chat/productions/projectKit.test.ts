@@ -48,6 +48,14 @@ describe('project kit', () => {
     expect(buildProjectKit(scan)).not.toContain('Screens for local shots');
   });
 
+  it('names the screenshots by the path scenes take when the director writes them, or says there are none', () => {
+    const scan = { folder: '/p', copy: [], colors: [] };
+    const kit = buildProjectKit({ ...scan, screenPaths: ['/p/docs/editor.png'] }, [], true, true);
+    expect(kit).toContain('- Screenshots in the folder, usable in scenes: docs/editor.png');
+    expect(kit).not.toContain('Screens for local shots');
+    expect(buildProjectKit(scan, [], true, true)).toContain('- Screenshots in the folder: none');
+  });
+
   it('fences folder text as data it cannot close', () => {
     const kit = buildProjectKit({
       folder: '/p',

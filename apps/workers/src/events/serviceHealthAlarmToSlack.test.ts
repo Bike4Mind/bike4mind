@@ -80,11 +80,8 @@ describe('serviceHealthAlarmToSlack handler', () => {
     expect(text).toContain('production');
   });
 
-  it('posts a resolved message for an OK after ALARM and skips INSUFFICIENT_DATA and the OK after it', async () => {
+  it('posts nothing for a warning-level recovery, INSUFFICIENT_DATA and the OK after it', async () => {
     await handler(makeEvent({ ...noTasksAlarm, OldStateValue: 'ALARM', NewStateValue: 'OK' }));
-    expect(mockFetch).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(mockFetch.mock.calls[0][1].body as string).text).toContain('Resolved');
-    mockFetch.mockClear();
     await handler(makeEvent({ ...noTasksAlarm, NewStateValue: 'INSUFFICIENT_DATA' }));
     await handler(makeEvent({ ...noTasksAlarm, OldStateValue: 'INSUFFICIENT_DATA', NewStateValue: 'OK' }));
     expect(mockFetch).not.toHaveBeenCalled();

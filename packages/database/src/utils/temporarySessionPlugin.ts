@@ -20,7 +20,7 @@ import {
  * session reuse the same read rule (excludeTemporaryReads, applied in ArtifactModel).
  *
  * Writes: a temporary session can never hold a share. A save, update or replace that grants one
- * (users, groups, isGlobalRead, isGlobalWrite) is refused here. Hooked: save, updateOne,
+ * (users, groups, spaces, isGlobalRead, isGlobalWrite) is refused here. Hooked: save, updateOne,
  * findOneAndUpdate, updateMany, replaceOne, findOneAndReplace. Not hooked: bulkWrite and insertMany,
  * which also skip the save backstop below; no Session writer uses them, and a new one must check
  * the mode itself.
@@ -29,7 +29,7 @@ export const TEMPORARY_SESSION_EXCLUSION = { retentionMode: { $ne: 'temporary' }
 
 const READ_OPS = ['find', 'findOne', 'countDocuments', 'distinct'] as const;
 const FIRST_ONLY_STAGES = ['$geoNear', '$search', '$searchMeta', '$vectorSearch'];
-const SHARING_ARRAY_KEYS = ['users', 'groups'];
+const SHARING_ARRAY_KEYS = ['users', 'groups', 'spaces'];
 const SHARING_FLAG_KEYS = ['isGlobalRead', 'isGlobalWrite'];
 
 // One plain value, not an operator object like `{ $in }` or `{ $exists }`, which still reads many rows.
@@ -122,12 +122,15 @@ type ShareState = {
   retentionMode?: string | null;
   users?: unknown[];
   groups?: unknown[];
+  spaces?: unknown[];
   isGlobalRead?: boolean;
   isGlobalWrite?: boolean;
 };
 
 function isShared(doc: ShareState): boolean {
-  return Boolean(doc.users?.length || doc.groups?.length || doc.isGlobalRead || doc.isGlobalWrite);
+  return Boolean(
+    doc.users?.length || doc.groups?.length || doc.spaces?.length || doc.isGlobalRead || doc.isGlobalWrite
+  );
 }
 
 export function temporarySessionPlugin(schema: Schema): void {

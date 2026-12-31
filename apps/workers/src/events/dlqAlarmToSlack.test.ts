@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { SNSEvent } from 'aws-lambda';
+import type { SpendSignalChange } from './newAccountSpendEvent';
 
 const resource = vi.hoisted(() => ({
   SLACK_ERROR_REPORTING_WEBHOOK_URL: { value: 'https://hooks.slack.example/webhook' },
@@ -13,7 +14,7 @@ vi.mock('sst', () => ({ Resource: resource }));
 // The event rules are covered end to end in newAccountSpendAlert.test.ts; here every signal posts.
 vi.mock('./newAccountSpendEvent', () => ({
   claimSpendAlert: vi.fn(async () => ({ post: true, notes: [], grown: [] })),
-  claimSpendResolved: vi.fn(async () => true),
+  claimSpendResolved: vi.fn(async ({ at }: SpendSignalChange) => at),
   deliverSpendPost: vi.fn(async (_key: string, post: () => Promise<void>) => post()),
 }));
 const detail = vi.hoisted(() => ({
@@ -162,19 +163,27 @@ describe('dlqAlarmToSlack handler', () => {
     expect(quiet.clearAlarmQuiet).toHaveBeenCalledWith(REFUSED_ALARM);
   });
 
-  it('posts neither a refused-request burst with nothing new nor its recovery', async () => {
+  it('posts no refused-request recovery, and reads the quiet flag so it closes either way', async () => {
     refusedDetail.refusedRequestBurstNotice.mockResolvedValue({ post: false, alreadyAnnounced: false });
     await handler(makeEvent(alarmPayload('ALARM', REFUSED_ALARM)));
     expect(quiet.markAlarmQuiet).toHaveBeenCalledWith(REFUSED_ALARM);
     quiet.wasAlarmQuiet.mockResolvedValue(true);
     await handler(makeEvent(alarmPayload('OK', REFUSED_ALARM)));
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(quiet.wasAlarmQuiet).toHaveBeenCalledExactlyOnceWith(REFUSED_ALARM);
     quiet.wasAlarmQuiet.mockResolvedValue(false);
     await handler(makeEvent(alarmPayload('OK', REFUSED_ALARM)));
-    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(quiet.wasAlarmQuiet).toHaveBeenCalledTimes(2);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('announces the recovery when another invocation already posted the alarm', async () => {
+  it('leaves the quiet flag alone on a stage that does not relay the alarm', async () => {
+    resource.App.stage = 'dev';
+    await handler(makeEvent(alarmPayload('OK', 'bike4mind-dev-refused-request-burst')));
+    expect(quiet.wasAlarmQuiet).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not mark the alarm quiet when another invocation already posted it', async () => {
     refusedDetail.refusedRequestBurstNotice.mockResolvedValue({ post: false, alreadyAnnounced: true });
     await handler(makeEvent(alarmPayload('ALARM', REFUSED_ALARM)));
     expect(fetchMock).not.toHaveBeenCalled();
@@ -199,7 +208,7 @@ describe('dlqAlarmToSlack handler', () => {
     refusedDetail.refusedRequestBurstNotice.mockResolvedValue({ post: false, alreadyAnnounced: false });
     await handler({ recheck: 'refused-request-burst' });
     expect(fetchMock).toHaveBeenCalledOnce();
-    // The alarm itself was posted, so its recovery still has to be.
+    // The alarm itself was posted, so it is not a quiet one.
     expect(quiet.markAlarmQuiet).not.toHaveBeenCalled();
   });
 
@@ -225,7 +234,8 @@ describe('dlqAlarmToSlack handler', () => {
     expect(providerDetail.providerSpendSection).not.toHaveBeenCalled();
     expect(refusedDetail.refusedRequestBurstNotice).not.toHaveBeenCalled();
     expect(keysDetail.newAccountKeysSection).not.toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    // The alarm, and the recoveries of the two page-level ones.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('posts an explained message when alarm transitions to ALARM state', async () => {
@@ -241,11 +251,16 @@ describe('dlqAlarmToSlack handler', () => {
     expect(JSON.stringify(body.attachments)).toContain('bike4mind-production-test-alarm');
   });
 
-  it('posts a resolved message when the alarm returns to OK', async () => {
+  it('posts nothing when a warning-level alarm returns to OK', async () => {
     await handler(makeEvent(alarmPayload('OK')));
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('posts a resolved message when a page-level alarm returns to OK', async () => {
+    await handler(makeEvent(alarmPayload('OK', 'bike4mind-production-signup-code-send-burst')));
     expect(fetchMock).toHaveBeenCalledOnce();
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
-    expect(body.text).toBe(':white_check_mark: Resolved: Test alarm');
+    expect(body.text).toBe(':white_check_mark: Resolved: Sign-in code emails spiking');
     expect(body.blocks).toBeUndefined();
     expect(body.attachments[0].color).toBe('#2EB67D');
   });

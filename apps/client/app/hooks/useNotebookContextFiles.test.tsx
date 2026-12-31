@@ -309,6 +309,73 @@ describe('useNotebookContextFiles', () => {
     });
   });
 
+  it('rolls back and reports only the files the server refused', async () => {
+    session.current = { id: SID, knowledgeIds: [] };
+    mockMutateAsync.mockResolvedValueOnce({ knowledgeIds: ['A'] });
+    const onFilesFailed = vi.fn();
+    const { result } = renderHook(() => useNotebookContextFiles());
+    await act(async () => {
+      expect(await result.current.addFilesToNotebookContext(SID, [file('a'), file('b')], { onFilesFailed })).toBe(true);
+    });
+
+    expect(ids()).toEqual(['a']);
+    expect(session.current?.knowledgeIds).toEqual(['a']);
+    expect(onFilesFailed).toHaveBeenCalledExactlyOnceWith([file('b')]);
+    expect(mockToastError).not.toHaveBeenCalled();
+  });
+
+  it('resolves false with the default toast when the server refused the only file', async () => {
+    mockMutateAsync.mockResolvedValueOnce({ knowledgeIds: [] });
+    const { result } = renderHook(() => useNotebookContextFiles());
+    await act(async () => {
+      expect(await result.current.addToNotebookContext(SID, file('a'))).toBe(false);
+    });
+
+    expect(ids()).toEqual([]);
+    expect(mockToastError).toHaveBeenCalledExactlyOnceWith('Could not add "a.pdf" to this notebook');
+  });
+
+  it('drops only the refused file when the workbench has not hydrated yet', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- driving the test double's state
+    (useWorkBenchStore as any).setState({ hydrated: {} });
+    session.current = { id: SID, knowledgeIds: ['x'] };
+    mockMutateAsync.mockResolvedValueOnce({ knowledgeIds: ['x', 'a'] });
+    const onFilesFailed = vi.fn();
+    const { result } = renderHook(() => useNotebookContextFiles());
+    await act(async () => {
+      expect(await result.current.addFilesToNotebookContext(SID, [file('a'), file('b')], { onFilesFailed })).toBe(true);
+    });
+
+    expect(ids()).toEqual(['a']);
+    expect(session.current?.knowledgeIds).toEqual(['x', 'a']);
+    expect(onFilesFailed).toHaveBeenCalledExactlyOnceWith([file('b')]);
+  });
+
+  it('keeps a re-added file when an older add of it was refused', async () => {
+    session.current = { id: SID, knowledgeIds: [] };
+    let answerFirst: (saved: { knowledgeIds: string[] }) => void = () => {};
+    mockMutateAsync
+      .mockImplementationOnce(() => new Promise<object>(resolve => (answerFirst = resolve)))
+      .mockResolvedValueOnce({ knowledgeIds: [] })
+      .mockResolvedValueOnce({ knowledgeIds: ['a'] });
+    const { result } = renderHook(() => useNotebookContextFiles());
+    let writes: Promise<boolean[]>;
+    act(() => {
+      writes = Promise.all([
+        result.current.addToNotebookContext(SID, file('a')),
+        result.current.removeFromNotebookContext(SID, 'a'),
+        result.current.addToNotebookContext(SID, file('a')),
+      ]);
+    });
+    await act(async () => {
+      answerFirst({ knowledgeIds: [] });
+      expect(await writes).toEqual([false, true, true]);
+    });
+
+    expect(ids()).toEqual(['a']);
+    expect(session.current?.knowledgeIds).toEqual(['a']);
+  });
+
   it('rolls the optimistic append back when the write fails', async () => {
     mockMutateAsync.mockRejectedValueOnce(new Error('boom'));
     const { result } = renderHook(() => useNotebookContextFiles());

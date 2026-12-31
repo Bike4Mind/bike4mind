@@ -277,6 +277,27 @@ describe('SharePublisher', () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['code', 'errorCode'])('moves to a numbered address when the server reserves one (%s)', async field => {
+    post.mockRejectedValueOnce(httpError(409, { [field]: 'slug_owned_by_other' }));
+
+    const result = await publisher.publish(request());
+
+    expect(result.status).toBe('published');
+    expect(post.mock.calls[0][1].slug).toBe('hello-page-abc123');
+    expect(post.mock.calls[1][1].slug).toBe('hello-page-abc123-2');
+  });
+
+  it('gives up once the numbered addresses are reserved too', async () => {
+    post.mockRejectedValue(httpError(409, { code: 'slug_owned_by_other' }));
+
+    expect((await publisher.publish(request())).status).toBe('failed');
+    expect(post.mock.calls.map(call => call[1].slug)).toEqual([
+      'hello-page-abc123',
+      'hello-page-abc123-2',
+      'hello-page-abc123-3',
+    ]);
+  });
+
   describe('readState', () => {
     it('asks for one artifact, not for a list', async () => {
       get.mockResolvedValue({
@@ -289,7 +310,11 @@ describe('SharePublisher', () => {
 
       const state = await publisher.readState('abc123def456');
 
-      expect(get.mock.calls[0][1].params).toMatchObject({ sourceArtifactId: 'abc123def456', limit: 1 });
+      expect(get.mock.calls[0][1].params).toMatchObject({
+        sourceArtifactId: 'abc123def456',
+        limit: 1,
+        includeConverted: true,
+      });
       expect(state).toEqual({
         status: 'published',
         url: `${BASE_URL}/p/u/user-1/hello-page-abc123`,

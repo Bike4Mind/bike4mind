@@ -1,0 +1,6 @@
+{
+  "detail": {
+    "error_type": "validation_error",
+    "message": "Unknown model 'subq-savant-1.5'."
+  }
+}

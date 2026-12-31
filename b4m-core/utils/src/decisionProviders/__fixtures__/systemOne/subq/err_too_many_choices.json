@@ -1,0 +1,6 @@
+{
+  "detail": {
+    "error_type": "validation_error",
+    "message": "questions/q/criteria: must have at most 2500 options"
+  }
+}
