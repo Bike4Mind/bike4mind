@@ -103,20 +103,11 @@ describe('/api/agents/[id]/space-shares', () => {
       expect(h.updateOne).not.toHaveBeenCalled();
     });
 
-    it('refuses a system agent', async () => {
-      h.findById.mockResolvedValue(agent({ isSystem: true }));
-      await expect(call('POST', { body: { spaceId: 'space-1' } })).rejects.toThrow('system agent');
+    it('refuses an org agent, which has no owning user, with the same 404', async () => {
+      h.findById.mockResolvedValue({ id: AGENT, organizationId: 'org-1' });
+      await expect(call('POST', { body: { spaceId: 'space-1' } })).rejects.toThrow('Agent not found');
+      expect(h.loadSpaceForMember).not.toHaveBeenCalled();
       expect(h.updateOne).not.toHaveBeenCalled();
-    });
-
-    it('keeps an org agent inside its org', async () => {
-      h.findById.mockResolvedValue(agent({ organizationId: 'org-1' }));
-      h.loadSpaceForMember.mockResolvedValue(space({ parentOrganizationId: 'org-2' }));
-      await expect(call('POST', { body: { spaceId: 'space-1' } })).rejects.toThrow('inside that organization');
-      h.loadSpaceForMember.mockResolvedValue(space());
-      await expect(call('POST', { body: { spaceId: 'space-1' } })).rejects.toThrow('inside that organization');
-      h.loadSpaceForMember.mockResolvedValue(space({ parentOrganizationId: 'org-1' }));
-      expect((await call('POST', { body: { spaceId: 'space-1' } }))._getStatusCode()).toBe(200);
     });
 
     it('rejects a missing spaceId', async () => {
@@ -128,8 +119,10 @@ describe('/api/agents/[id]/space-shares', () => {
   describe('DELETE', () => {
     it('removes the share for the owner, naming a non-canonical id', async () => {
       h.findById.mockResolvedValue(agent());
+      h.storedSpaces = [{ spaceId: 'space-2', permissions: ['read'] }];
       const res = await call('DELETE', { query: { spaceId: ' SPACE-1 ' } });
       expect(res._getStatusCode()).toBe(200);
+      expect(res._getJSONData()).toEqual({ spaces: h.storedSpaces });
       expect(h.updateOne).toHaveBeenCalledWith(
         { _id: AGENT },
         { $pull: { spaces: { spaceId: 'space-1' } } },
@@ -137,13 +130,16 @@ describe('/api/agents/[id]/space-shares', () => {
       );
     });
 
-    it("lets the Space owner remove their own Space's share", async () => {
+    it("lets the Space owner remove their own Space's share, without returning the owner's other shares", async () => {
       h.findById.mockResolvedValue(
         agent({ userId: 'someone-else', spaces: [{ spaceId: 'space-1', permissions: ['read'] }] })
       );
       h.findLiveById.mockResolvedValue(space({ ownerUserId: 'owner' }));
-      expect((await call('DELETE', { query: { spaceId: 'space-1' } }))._getStatusCode()).toBe(200);
+      h.storedSpaces = [{ spaceId: 'space-2', permissions: ['read'] }];
+      const res = await call('DELETE', { query: { spaceId: 'space-1' } });
+      expect(res._getStatusCode()).toBe(200);
       expect(h.updateOne).toHaveBeenCalled();
+      expect(res._getJSONData()).toEqual({ spaces: [] });
     });
 
     it('refuses a plain Space member, and a Space owner whose Space has no share there', async () => {

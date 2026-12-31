@@ -154,6 +154,12 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig =
   };
 });
 
+const SPACE_REACH = { spaceIds: ['space-1'], organizationIds: [] as string[] };
+vi.mock('@bike4mind/server-utils/auth/spaceReach', async () => {
+  const { attachSpaceReach } = await import('@bike4mind/common');
+  return { withSpaceReach: async <T extends object>(user: T) => attachSpaceReach(user, SPACE_REACH) };
+});
+
 vi.mock('@bike4mind/server-utils/managers/sessionManager', () => ({
   getOrCreateSession: (...a: unknown[]) => mockGetOrCreateSession(...a),
 }));
@@ -523,7 +529,8 @@ describe('POST /api/ai/llm (integration - ai:chat scope enforcement)', () => {
   });
 
   describe('agentIds stamped on a newly created session (GH #2600)', () => {
-    const getOrCreateArgs = () => mockGetOrCreateSession.mock.calls[0][0] as { agentIds?: string[] };
+    const getOrCreateArgs = () =>
+      mockGetOrCreateSession.mock.calls[0][0] as { agentIds?: string[]; spaceReach?: unknown };
     const invokedBody = () => (mockInvoke.mock.calls[0][0] as { body: Record<string, unknown> }).body;
 
     it('forwards agentIds to getOrCreateSession and keeps it out of invoke()', async () => {
@@ -534,6 +541,18 @@ describe('POST /api/ai/llm (integration - ai:chat scope enforcement)', () => {
       expect(getOrCreateArgs().agentIds).toEqual(['a1', 'a2']);
       // Session-creation input, never a completion parameter.
       expect(invokedBody()).not.toHaveProperty('agentIds');
+    });
+
+    it('hands session creation the caller Space reach only when agents are named', async () => {
+      validateWithScopes([ApiKeyScope.AI_CHAT]);
+      const named = fire({ body: { agentIds: ['a1'] } });
+      await handler(named.req, named.res);
+      expect(getOrCreateArgs().spaceReach).toEqual(SPACE_REACH);
+
+      mockGetOrCreateSession.mockClear();
+      const none = fire({ body: {} });
+      await handler(none.req, none.res);
+      expect(getOrCreateArgs()).not.toHaveProperty('spaceReach');
     });
 
     // Rejected at the route, beside the deniedTools check, before a session is created or dispatched.

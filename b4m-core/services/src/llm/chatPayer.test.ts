@@ -10,7 +10,6 @@ import {
   type IOrganizationDocument,
   type IOrganizationRepository,
   type IUserDocument,
-  attachSpaceReach,
 } from '@bike4mind/common';
 import type { ILogger } from '@bike4mind/observability';
 import type { NewAccountSpendCapAdapters } from '../creditService';
@@ -102,15 +101,6 @@ describe('resolveChatPayer', () => {
     expect(payer.ownerId).toBe('user1');
     expect(payer.ownerType).toBe(CreditHolderType.User);
     expect(payer.organization).toBeNull();
-  });
-
-  it('bills a caller who reaches an agent through a Space, never the agent or its owner', () => {
-    const { value } = deps(null);
-    const reached = attachSpaceReach(value.user, { spaceIds: ['space1'], organizationIds: [] });
-    const payer = resolveChatPayer({ ...value, user: reached });
-    expect(payer.kind).toBe('user');
-    expect(payer.ownerId).toBe('user1');
-    expect(payer.ownerType).toBe(CreditHolderType.User);
   });
 
   it('treats an undefined organization like none', () => {

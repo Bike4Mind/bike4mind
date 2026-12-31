@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { attachSpaceReach } from '@bike4mind/common';
+import { attachOrgApiKeyReach, attachSpaceReach } from '@bike4mind/common';
 
 const h = vi.hoisted(() => ({
   handler: null as null | ((req: unknown, res: unknown) => Promise<unknown>),
@@ -139,6 +139,34 @@ describe('GET /api/agents', () => {
       expect(byId['mine'].sharedViaSpace).toBeUndefined();
       expect(byId['other-space'].sharedViaSpace).toBeUndefined();
       expect(h.findLiveById).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts an org API key's granted group as a direct reach, so no Space label", async () => {
+      const viewer = attachOrgApiKeyReach(reached(), {
+        organizationId: 'org-1',
+        readGroupIds: ['g1'],
+        dataLakeOrgIds: [],
+      } as never);
+      h.withSpaceReach.mockResolvedValue(viewer);
+      h.findLiveById.mockResolvedValue({ id: 's1', name: 'Design' });
+      h.searchAccessible.mockResolvedValue({
+        data: [
+          {
+            id: 'via-key-group',
+            userId: 'other',
+            name: 'A',
+            spaces: [spaceRow],
+            groups: [{ groupId: 'g1', permissions: ['read'] }],
+          },
+          { id: 'via-space', userId: 'other', name: 'B', spaces: [spaceRow] },
+        ],
+        total: 2,
+      });
+      const json = vi.fn();
+      await h.handler!({ user: { id: 'viewer' }, query: {} }, { json });
+      const byId = Object.fromEntries(json.mock.calls[0][0].data.map((a: { id: string }) => [a.id, a]));
+      expect(byId['via-key-group'].sharedViaSpace).toBeUndefined();
+      expect(byId['via-space'].sharedViaSpace).toEqual({ id: 's1', name: 'Design' });
     });
 
     it('labels nothing without reach', async () => {

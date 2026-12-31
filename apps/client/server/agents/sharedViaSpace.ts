@@ -1,4 +1,4 @@
-import { spaceReachOf, spaceShareGrantsRead, type ISpaceShare } from '@bike4mind/common';
+import { readableGroupIds, spaceReachOf, spaceShareGrantsRead, type ISpaceShare } from '@bike4mind/common';
 import { spaceRepository } from '@bike4mind/database/models/infra/admin/SpaceModel';
 
 export type SharedViaSpace = { id: string; name: string };
@@ -29,7 +29,7 @@ export async function sharedViaSpaceByAgentId(
   const labels = new Map<string, SharedViaSpace>();
   if (!reach?.spaceIds.length) return labels;
 
-  const groupIds = new Set(viewer.groups ?? []);
+  const groupIds = new Set(readableGroupIds(viewer));
   const candidates = agents.filter(
     agent =>
       agent.userId !== viewer.id &&

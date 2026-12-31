@@ -29,6 +29,12 @@ type Family = {
   expectedGates: Record<string, string>;
 };
 
+/**
+ * Routes with no published contract that API keys must never reach, so they declare no scope.
+ * Listed by hand so each exemption is a reviewed claim, not something a route opts into by omission.
+ */
+const JWT_ONLY_ROUTES = new Set(['[id]/space-shares.ts']);
+
 const FAMILIES: Family[] = [
   {
     dir: 'projects',
@@ -96,11 +102,25 @@ describe.each(FAMILIES)('every /api/$dir door gates API keys on a $dir scope', f
   });
 
   it('pins a gate for exactly the doors that exist', () => {
-    expect(routes.map(([relPath]) => relPath).sort()).toEqual(Object.keys(family.expectedGates).sort());
+    const jwtOnly = routes.map(([relPath]) => relPath).filter(relPath => JWT_ONLY_ROUTES.has(relPath));
+    expect(
+      routes
+        .map(([relPath]) => relPath)
+        .filter(relPath => !jwtOnly.includes(relPath))
+        .sort()
+    ).toEqual(Object.keys(family.expectedGates).sort());
   });
 
   it.each(routes)('%s', (relPath, file) => {
     const rawSource = readFileSync(file, 'utf8');
+    if (JWT_ONLY_ROUTES.has(relPath)) {
+      const code = stripComments(rawSource);
+      expect(code, `${relPath} must stay declared as baseApi({ auth: 'jwtOnly' })`).toContain(
+        "baseApi({ auth: 'jwtOnly' })"
+      );
+      expect(code).not.toContain('requiredScopes');
+      return;
+    }
     const gate = extractRequiredScopesGate(rawSource, family.prefix, GATE_CALL);
     expect(gate, `declare const handler = baseApi({ requiredScopes: ${family.prefix}_*_SCOPES })`).toBeDefined();
     expect(stripComments(rawSource), `${relPath} must export the gated handler`).toMatch(/export default handler\b/);

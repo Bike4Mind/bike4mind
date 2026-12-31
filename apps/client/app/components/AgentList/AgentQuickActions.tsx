@@ -13,9 +13,11 @@ interface AgentQuickActionsProps {
   /** Voice agents are system-owned: edit opens the per-user customize modal and delete is hidden. */
   isVoiceAgent?: boolean;
   agentName?: string;
+  /** Only the owner may edit or delete; a shared viewer sees neither. A voice agent's customize stays open to all. */
+  isOwner: boolean;
 }
 
-const AgentQuickActions: FC<AgentQuickActionsProps> = ({ agentId, onDelete, isVoiceAgent, agentName }) => {
+const AgentQuickActions: FC<AgentQuickActionsProps> = ({ agentId, onDelete, isVoiceAgent, agentName, isOwner }) => {
   const navigate = useNavigate();
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const { showDeleteModal, isDeleting, openDeleteModal, closeDeleteModal, handleDelete } = useAgentDelete({
@@ -23,6 +25,10 @@ const AgentQuickActions: FC<AgentQuickActionsProps> = ({ agentId, onDelete, isVo
     onDeleteSuccess: onDelete,
   });
   const nameSuffix = agentName ? ` ${agentName}` : '';
+  const canEdit = isOwner || !!isVoiceAgent;
+  const canDelete = isOwner && !isVoiceAgent;
+
+  if (!canEdit && !canDelete) return null;
 
   return (
     <>
@@ -31,30 +37,32 @@ const AgentQuickActions: FC<AgentQuickActionsProps> = ({ agentId, onDelete, isVo
         sx={{ position: 'absolute', top: 12, right: 12, zIndex: 2, display: 'flex', gap: { xs: '4px', sm: 0 } }}
         onClick={e => e.stopPropagation()}
       >
-        <IconButton
-          data-testid="agent-quick-action-edit"
-          aria-label={isVoiceAgent ? `Customize agent${nameSuffix}` : `Edit agent${nameSuffix}`}
-          variant="plain"
-          color="neutral"
-          size="sm"
-          sx={{
-            borderRadius: '8px',
-            minWidth: { xs: '28px', sm: '32px' },
-            maxWidth: { xs: '28px', sm: '32px' },
-            transition: 'background-color 160ms ease, color 160ms ease, transform 160ms ease',
-          }}
-          onClick={e => {
-            e.stopPropagation();
-            if (isVoiceAgent) {
-              setCustomizeOpen(true);
-            } else {
-              navigate({ to: `/agents/${agentId}/edit` });
-            }
-          }}
-        >
-          <EditOutlinedIcon fontSize="small" sx={{ width: '18px', height: '18px', color: 'text.tertiary' }} />
-        </IconButton>
-        {!isVoiceAgent && (
+        {canEdit && (
+          <IconButton
+            data-testid="agent-quick-action-edit"
+            aria-label={isVoiceAgent ? `Customize agent${nameSuffix}` : `Edit agent${nameSuffix}`}
+            variant="plain"
+            color="neutral"
+            size="sm"
+            sx={{
+              borderRadius: '8px',
+              minWidth: { xs: '28px', sm: '32px' },
+              maxWidth: { xs: '28px', sm: '32px' },
+              transition: 'background-color 160ms ease, color 160ms ease, transform 160ms ease',
+            }}
+            onClick={e => {
+              e.stopPropagation();
+              if (isVoiceAgent) {
+                setCustomizeOpen(true);
+              } else {
+                navigate({ to: `/agents/${agentId}/edit` });
+              }
+            }}
+          >
+            <EditOutlinedIcon fontSize="small" sx={{ width: '18px', height: '18px', color: 'text.tertiary' }} />
+          </IconButton>
+        )}
+        {canDelete && (
           <IconButton
             data-testid="agent-quick-action-delete"
             aria-label={`Delete agent${nameSuffix}`}

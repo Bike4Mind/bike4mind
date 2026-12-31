@@ -30,9 +30,10 @@ const spacesOf = async (id: string) =>
  * POST /api/agents/[id]/space-shares `{ spaceId }` shares an agent read-only with a Space.
  * DELETE /api/agents/[id]/space-shares?spaceId= removes that share.
  *
- * Who may add: the agent's owner, who must be a live member of the Space. A system agent is never
- * shared, and an organization agent goes only to a Space inside that organization. Who may remove:
- * the owner, or the Space's owner for their own Space's row. Internal web route, not a public contract.
+ * Who may add: the agent's owning user, who must be a live member of the Space. Organization and
+ * system agents have no owning user, so they cannot be shared. Who may remove: the owner, or the
+ * Space's owner for their own Space's row; only the owner gets the share list back. Internal web
+ * route, not a public contract.
  */
 const handler = baseApi({ auth: 'jwtOnly' })
   .use(requireFeatureEnabled('EnableSpaces'))
@@ -42,12 +43,8 @@ const handler = baseApi({ auth: 'jwtOnly' })
 
     const agent = await agentRepository.findById(id);
     if (!agent || agent.userId !== req.user!.id) throw new NotFoundError('Agent not found');
-    if (agent.isSystem) throw new BadRequestError('A system agent cannot be shared with a Space');
 
     const space = await loadSpaceForMember(req.user!, spaceId);
-    if (agent.organizationId && space.parentOrganizationId !== agent.organizationId) {
-      throw new BadRequestError("An organization's agent can only be shared with a Space inside that organization");
-    }
 
     // The $ne guard makes a repeat share a no-op instead of a second row. space.id is canonical; reach compares it.
     await Agent.updateOne(
@@ -63,14 +60,15 @@ const handler = baseApi({ auth: 'jwtOnly' })
 
     const agent = await agentRepository.findById(id);
     if (!agent) throw new NotFoundError('Agent not found');
-    if (agent.userId !== req.user!.id) {
+    const isOwner = agent.userId === req.user!.id;
+    if (!isOwner) {
       const space = await spaceRepository.findLiveById(spaceId);
       const shared = agent.spaces?.some(row => row.spaceId === spaceId);
       if (!shared || space?.ownerUserId !== req.user!.id) throw new NotFoundError('Agent not found');
     }
 
     await Agent.updateOne({ _id: id }, { $pull: { spaces: { spaceId } } }, { runValidators: true });
-    return res.json({ spaces: await spacesOf(id) });
+    return res.json({ spaces: isOwner ? await spacesOf(id) : [] });
   });
 
 export default handler;

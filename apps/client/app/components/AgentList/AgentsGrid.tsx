@@ -6,6 +6,7 @@ import CreditIcon from '@client/app/components/svgs/icons/CreditIcon';
 import AgentQuickActions from './AgentQuickActions';
 import { useLowCreditsThreshold } from '@client/app/hooks/data/teamPlanSettings';
 import { AgentAvatar } from '@client/app/components/Agent/AgentAvatar';
+import { useUser } from '@client/app/contexts/UserContext';
 import type { ListedAgent } from '@client/app/utils/agentsAPICalls';
 
 interface AgentsGridProps {
@@ -17,6 +18,7 @@ interface AgentsGridProps {
 const AgentsGrid: FC<AgentsGridProps> = ({ agents, currentUserCredits, onAgentDelete }) => {
   const navigate = useNavigate();
   const lowCreditsThreshold = useLowCreditsThreshold();
+  const { currentUser } = useUser();
 
   return (
     <Grid container spacing={2} px={1}>
@@ -81,6 +83,7 @@ const AgentsGrid: FC<AgentsGridProps> = ({ agents, currentUserCredits, onAgentDe
                 agentId={agent.id}
                 onDelete={onAgentDelete}
                 isVoiceAgent={agent.type === 'voice'}
+                isOwner={!!currentUser?.id && agent.userId === currentUser.id}
                 agentName={agent.name}
               />
 
