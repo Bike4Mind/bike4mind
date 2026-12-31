@@ -64013,7 +64013,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. Honor `Retry-After`. */
+      /** @description Per-user rate limit exceeded. Honor `Retry-After`. An asynchronous call is also refused with `errorCode: "concurrency_limit_exceeded"` while the caller already has `limit` calls queued or running; that answer carries no `Retry-After`, so send it again once a pending call finishes. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

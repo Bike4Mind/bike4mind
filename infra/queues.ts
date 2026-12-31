@@ -814,6 +814,8 @@ const callableFunctionCallQueueSubscription = subscribeUnlessPreview(
     timeout: '15 minutes',
     memory: '512 MB',
     vpc: lambdaVpc,
+    // Runs the same dispatcher as the web API function (infra/web.ts) with only its runtime grant: without
+    // callableFunctionDataForWeb, a queued call that needs data files or sources ends `data_unavailable`.
     link: [...allSecrets],
     environment: {
       ...DEFAULT_LAMBDA_ENVIRONMENT,
