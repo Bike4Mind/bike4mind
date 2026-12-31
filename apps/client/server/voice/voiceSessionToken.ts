@@ -24,7 +24,11 @@ const VOICE_TOKEN_AUDIENCE = 'voice-v2-llm-proxy';
 export const VoiceSessionContextSchema = z
   .object({
     userId: z.string().min(1),
+    // The user's home organization, '' for none.
     organizationId: z.string(),
+    // The account selected when the call started: an organization id, or null for personal credits. Absent when
+    // the start named none, and the turns then run on `organizationId`.
+    billingOrganizationId: z.string().min(1).nullable().optional(),
     sessionId: z.string().min(1),
     reasoningModelId: z.string().min(1),
     // How the minting request was authenticated; the proxy forwards it to the turn's tools
