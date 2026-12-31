@@ -46,6 +46,8 @@ export function pageRowProjection({ withSearchTerms }: { withSearchTerms: boolea
     listedInExplore: 1,
     exploreAudience: 1,
     listedForTeam: 1,
+    // Owner-only like the listing it belongs to: lets the share dialog tell which team a page is shown to.
+    teamOrganizationId: 1,
     // Owner-only (not in listPublishedPages' NON_OWNER_VISIBLE_FIELDS): seeds the agent-updates switch.
     agentUpdatePermission: 1,
     source: 1,

@@ -39,6 +39,8 @@ export interface ManagedArtifact {
   listedInExplore?: boolean;
   /** Shown to a team in Explore; the server keeps it only on a Team page or a public personal page. */
   listedForTeam?: boolean;
+  /** The team a personal page is shown to while `listedForTeam` is on. Owner's own rows and admins only. */
+  teamOrganizationId?: string;
   /** Who the listing is shown to; absent means signed-in people only. */
   exploreAudience?: ExploreAudience;
   /** Present on the owner's own rows and for admins; other owners' rows omit it. */

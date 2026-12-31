@@ -118,6 +118,8 @@ export interface PublishShareModalProps {
     listedInExplore?: boolean;
     /** Seeds the same switch on a page published to a team, and "Show to my team in Explore" on a personal one. */
     listedForTeam?: boolean;
+    /** The team a personal page is shown to while `listedForTeam` is on. */
+    teamOrganizationId?: string;
     /** The gate stored on the page, which an update keeps. Absent when it has none. */
     gateKind?: StoredGate;
     exploreAudience?: ExploreAudience;
@@ -480,6 +482,7 @@ export function PublishShareModal({
     tier?: PublishScopeTier;
     /** Whether the prior publication is a personal page its owner shows to a team. */
     teamShared?: boolean;
+    teamOrganizationId?: string;
     gateKind?: StoredGate;
     exploreAudience?: ExploreAudience;
     ownerId?: string;
@@ -655,11 +658,13 @@ export function PublishShareModal({
             found.tier === 'organization' && found.visibility === 'organization' ? !!found.listedForTeam : undefined,
           tier: found.tier,
           teamShared: found.tier === 'user' && found.visibility === 'public' && !!found.listedForTeam,
+          teamOrganizationId: found.teamOrganizationId,
           gateKind: found.gateKind,
           exploreAudience: found.exploreAudience,
           ownerId: found.ownerId,
         });
         if (found.ownerId) setPageOwnerId(found.ownerId);
+        setShareTeamId(found.teamOrganizationId ?? null);
         if (found.publishedAs === 'organization' && found.scopeId) setConvertedOrgId(found.scopeId);
         setMode('update');
         // Carry the existing publication's exposure into the (now default) "update" action.
@@ -769,6 +774,7 @@ export function PublishShareModal({
     setExploreOn(next === 'update' && !!existing?.listedInExplore);
     setTeamChoice(null);
     setTeamShareChoice(null);
+    setShareTeamId((next === 'update' && existing?.teamOrganizationId) || null);
     setExploreAudience((next === 'update' && existing?.exploreAudience) || 'members');
     exploreTouched.current = false;
     setPageOwnerId(next === 'update' ? (existing?.ownerId ?? null) : null);

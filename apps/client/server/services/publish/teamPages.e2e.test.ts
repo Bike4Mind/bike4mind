@@ -33,6 +33,7 @@ vi.mock('@bike4mind/server-utils/services/publish/invalidatePublishCdn', async i
 import { checkVisibility } from './checkVisibility';
 import { addExploreReaction } from './exploreReactions';
 import { listExplorePages, listPublicExplorePages } from './listExplorePages';
+import { listPublishedPages } from './listPublishedPages';
 import { updatePublishedPage, type PublishedPagePatch } from './managePublishedPages';
 import { teamShareFields } from './teamShare';
 import { viewerTeamId } from './viewerTeam';
@@ -492,6 +493,12 @@ describe('a personal page shown to the team', () => {
       expect(await opens(publicId, viewer)).toBe(false);
     }
     expect(await opens(publicId, null)).toBe(false);
+  });
+
+  it('tells its owner, in their own page list, which team it is shown to', async () => {
+    const { team, author, publicId } = await shared();
+    const { items } = await listPublishedPages({ user: (await signedIn(author)) as never, mine: true });
+    expect(items).toMatchObject([{ publicId, listedForTeam: true, teamOrganizationId: team }]);
   });
 
   it('never reaches a public tab or the signed-out list while it is gated', async () => {

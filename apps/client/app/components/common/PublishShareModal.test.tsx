@@ -3091,6 +3091,29 @@ describe('PublishShareModal - Show in Explore', () => {
       expect(teamHelper()).toBe('Members of Acme can find this page in Explore, shown with your name and avatar.');
     });
 
+    it('does not name the current team on a page shown to another one', async () => {
+      renderModal({
+        resolveExisting: listedExisting({
+          tier: 'user',
+          ownerId: 'me',
+          listedInExplore: false,
+          listedForTeam: true,
+          teamOrganizationId: 'org-2',
+        }),
+      });
+      await waitFor(() => expect(teamHelper()).toContain('Members of the team you chose'));
+      expect(teamToggle().checked).toBe(true);
+
+      fireEvent.click(radio('new')!);
+      expect(teamHelper()).toContain('Members of Acme');
+      fireEvent.click(radio('update')!);
+      expect(teamHelper()).toContain('Members of the team you chose');
+
+      await create();
+      expect(teamHelper()).toContain('Members of the team you chose');
+      expect(teamPatches()).toEqual([]);
+    });
+
     it('is not offered to someone who is not working in an organization', () => {
       useSelectedAccount.setState({ selectedAccount: null });
       userState.currentUser = { id: 'me' };
