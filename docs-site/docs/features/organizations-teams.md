@@ -39,6 +39,7 @@ Usage is charged to whichever account you have selected in the account menu, not
 
 - With a Team selected, your messages are paid from that Team's credits.
 - With your personal account selected, your messages are paid from your own balance.
+- In a Voice v2 call, the replies are paid from the account selected when the call starts, and the call time is always paid from your own balance.
 - In a notebook or project that someone else owns, the credit balance chip beside the message box shows an info mark, and its tooltip states which one applies, for example "Paid from your balance, not the owner's" or "Paid from (Team name) credits, not the owner's". The chip appears only when credits are enforced.
 
 ## Add and manage members
