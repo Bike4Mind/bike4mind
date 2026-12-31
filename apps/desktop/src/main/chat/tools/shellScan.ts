@@ -176,6 +176,8 @@ export interface ShellScan {
   writes: string[];
   /** Folders whose contents the script may rewrite, such as an archive's extraction folder. */
   writtenTrees: string[];
+  /** The `writtenTrees` that hold nothing new beyond `writes` (`InPlaceWrites.restored`), such as `git restore .`. */
+  restoredTrees?: string[];
   /**
    * What the commands that are not read-only name, and the folder each runs in. A path named only by a
    * command that reads lies outside it, so auto mode need not ask about a folder that is only read.
@@ -9765,6 +9767,9 @@ export async function scanShell(
     const redirectedWords = new Map<number, string>();
     const writes = new Set<string>();
     const writtenTrees = new Set<string>();
+    /** The `writtenTrees` something other than a restore from git wrote. */
+    const rewrittenTrees = new Set<string>();
+    let restoring = false;
     // Commands that write, or may change what git or a walk lists, in the order read; see `trusted`.
     const touchedBy: number[] = [];
     const laterChecks: { own: ReadonlySet<number>; anywhere: boolean; alongside: ReadonlySet<number> }[] = [];
@@ -11621,7 +11626,9 @@ export async function scanShell(
         unplacedWrite = true;
       }
       for (const file of inPlace.files) noteWrite(file);
+      restoring = inPlace.restored === true;
       for (const tree of inPlace.trees) noteWrite(tree, writtenTrees);
+      restoring = false;
       if (
         !CHANGES_DIRECTORY.has(program) &&
         (effects.outputs.length > 0 ||
@@ -12488,6 +12495,7 @@ export async function scanShell(
         }
         for (const target of operandTargets(state.cwd, text)) {
           into.add(target);
+          if (into === writtenTrees && !restoring) rewrittenTrees.add(target);
           if (writer !== null) configWrites.push({ id: writer, path: target, tree: into === writtenTrees });
         }
       }
@@ -12797,7 +12805,10 @@ export async function scanShell(
       );
       for (const path of inner.paths ?? []) addPath(path);
       for (const path of inner.writes) writes.add(path);
-      for (const path of inner.writtenTrees) writtenTrees.add(path);
+      for (const path of inner.writtenTrees) {
+        writtenTrees.add(path);
+        if (!inner.restoredTrees?.includes(path)) rewrittenTrees.add(path);
+      }
       for (const path of inner.writtenPlaces ?? []) writtenPlaces.add(path);
       for (const path of inner.envFiles) envFiles.add(path);
       for (const path of inner.directories) directories.add(path);
@@ -13338,6 +13349,7 @@ export async function scanShell(
       }
     }
     if (setsEnvironment) for (const entry of commands) if (entry.outbound) entry.outbound.target = null;
+    const restoredTrees = [...writtenTrees].filter(tree => !rewrittenTrees.has(tree));
     return {
       commands,
       ...(deferredSigningRisk ? { gitSigningRisk: true as const } : {}),
@@ -13353,6 +13365,7 @@ export async function scanShell(
       readOnly: readOnly && !setsEnvironment && !unlistedForms.some(form => form.changesState) && commands.length > 0,
       writes: [...writes],
       writtenTrees: [...writtenTrees],
+      ...(restoredTrees.length > 0 ? { restoredTrees } : {}),
       writtenPlaces: [...writtenPlaces],
       ...(unreadOperands > 0 ? { unread: true as const } : {}),
       ...(unreadScript ? { unreadScript: true as const } : {}),

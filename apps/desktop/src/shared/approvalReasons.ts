@@ -13,6 +13,8 @@ export const APPROVAL_REASON_CODES = [
   'session-code',
   'git-hooks-changed',
   'session-code-outside',
+  // A session-written script the call runs outside the full sandbox whose contents the scan could not clear.
+  'session-code-unchecked',
   'git-program',
   'git-path-unplaced',
   'git-signing',
