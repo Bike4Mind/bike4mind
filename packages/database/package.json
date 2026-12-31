@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/database",
-  "version": "0.4.69",
+  "version": "0.4.70",
   "private": true,
   "type": "module",
   "main": "dist/index.mjs",

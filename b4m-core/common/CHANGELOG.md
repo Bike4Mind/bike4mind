@@ -1,5 +1,27 @@
 # @bike4mind/common
 
+## 35.22.0
+
+### Minor Changes
+
+- [#11103](https://github.com/Bike4Mind/bike4mind/pull/11103) [`467a4a7`](https://github.com/Bike4Mind/bike4mind/commit/467a4a7b8a3f2884945ceadbcb14a91e9c7244dd) Thanks [@ken-b4m](https://github.com/ken-b4m)! - offer a weekly lake digest
+
+- [#11229](https://github.com/Bike4Mind/bike4mind/pull/11229) [`ed4f20d`](https://github.com/Bike4Mind/bike4mind/commit/ed4f20d811e04156809d431ba2340a200be7f4ba) Thanks [@ken-b4m](https://github.com/ken-b4m)! - share a notebook read-only with a Space
+
+- [#11289](https://github.com/Bike4Mind/bike4mind/pull/11289) [`f783670`](https://github.com/Bike4Mind/bike4mind/commit/f783670c310c26b1ded83958cd81bcf6515b157a) Thanks [@onoya](https://github.com/onoya)! - explain the unpaid daily limit and how to lift it
+
+- [#11318](https://github.com/Bike4Mind/bike4mind/pull/11318) [`5a570e8`](https://github.com/Bike4Mind/bike4mind/commit/5a570e87117ed020f04d6f678ab7180537429121) Thanks [@TRAP-RCG](https://github.com/TRAP-RCG)! - extend the full-admin check on partner signup rules
+
+- [#11323](https://github.com/Bike4Mind/bike4mind/pull/11323) [`323e9a4`](https://github.com/Bike4Mind/bike4mind/commit/323e9a435dbae4f1f6bcfd05194da48e1b66dca9) Thanks [@TRAP-RCG](https://github.com/TRAP-RCG)! - offer free tries of a better model under a reply
+
+### Patch Changes
+
+- [#11279](https://github.com/Bike4Mind/bike4mind/pull/11279) [`edb2d67`](https://github.com/Bike4Mind/bike4mind/commit/edb2d6705ae95ac0c23ede86aec922cc4ba8eb54) Thanks [@onoya](https://github.com/onoya)! - end calls stuck running as worker_lost on read
+
+- [#11295](https://github.com/Bike4Mind/bike4mind/pull/11295) [`990e219`](https://github.com/Bike4Mind/bike4mind/commit/990e2199bf2ba65625b2f9d8e1169cb57b28878e) Thanks [@onoya](https://github.com/onoya)! - show rate-limit refusals to WebSocket clients
+
+- [#11302](https://github.com/Bike4Mind/bike4mind/pull/11302) [`854dcd0`](https://github.com/Bike4Mind/bike4mind/commit/854dcd0da25e25f9b87d5ceb68ce04d33115e64a) Thanks [@onoya](https://github.com/onoya)! - bill AI features to the selected account
+
 ## 35.21.0
 
 ### Minor Changes
