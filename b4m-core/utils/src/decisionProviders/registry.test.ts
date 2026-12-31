@@ -12,10 +12,36 @@ describe('createDecisionProviderRegistry', () => {
     expect(registry.forModel('test-decisions')?.id).toBe('test');
   });
 
-  it('routes both Jev models to the systemOne adapter', () => {
-    const registry = createDecisionProviderRegistry([new SystemOneDecisionProvider()]);
-    expect(registry.forModel('jev-1.13.0')?.id).toBe('systemOne');
-    expect(registry.forModel('jev-latest')?.id).toBe('systemOne');
+  it('routes both Jev models and both SubQ Snap models to the one systemOne adapter', () => {
+    const registry = createDecisionProviderRegistry([new SystemOneDecisionProvider({})]);
+    for (const model of ['jev-1.13.0', 'jev-latest', 'subq-snap-1.3', 'subq-snap-latest'] as const) {
+      expect(registry.forModel(model)?.id).toBe('systemOne');
+    }
+  });
+
+  it('leaves the models of a disabled systemOne vendor unserved and keeps the other vendor', () => {
+    const registry = createDecisionProviderRegistry([new SystemOneDecisionProvider({ typesafe: null })]);
+    expect(registry.forModel('jev-1.13.0')).toBeUndefined();
+    expect(registry.forModel('jev-latest')).toBeUndefined();
+    expect(registry.forModel('subq-snap-latest')?.id).toBe('systemOne');
+    expect(registry.models()).toEqual(['subq-snap-1.3', 'subq-snap-latest']);
+  });
+
+  it('rejects an adapter that disables a model it also serves, or one another protocol owns', () => {
+    const both: DecisionProvider = {
+      id: 'systemOne',
+      models: ['jev-1.13.0', 'jev-latest', 'subq-snap-1.3', 'subq-snap-latest'],
+      disabledModels: ['jev-latest'],
+      decide: async () => ({}) as never,
+    };
+    const foreign: DecisionProvider = {
+      id: 'systemOne',
+      models: ['jev-1.13.0', 'jev-latest', 'subq-snap-1.3', 'subq-snap-latest'],
+      disabledModels: ['gpt-6-luna'],
+      decide: async () => ({}) as never,
+    };
+    expect(() => createDecisionProviderRegistry([both])).toThrow(/both served and disabled/);
+    expect(() => createDecisionProviderRegistry([foreign])).toThrow(/assigns elsewhere/);
   });
 
   it('leaves a model unserved when its adapter is not registered', () => {

@@ -114,7 +114,8 @@ export const generateSoundEffectContract = defineEndpoint({
     429: {
       description:
         'The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than ' +
-        'the request could wait. `Retry-After` says when to try again; reserved credits are refunded.',
+        'the request could wait. Provider refusals refund reserved credits. A free account at its overall or sound effect ' +
+        'daily limit receives `errorCode: "daily_free_limit_reached"` before credits are reserved.',
       schema: ApiErrorSchema,
       headers: { 'Retry-After': 'Seconds to wait before retrying.' },
     },

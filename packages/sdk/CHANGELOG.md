@@ -1,5 +1,27 @@
 # @bike4mind/sdk
 
+## 7.18.0
+
+### Minor Changes
+
+- [#11090](https://github.com/Bike4Mind/bike4mind/pull/11090) [`60316b1`](https://github.com/Bike4Mind/bike4mind/commit/60316b1c5a430c6ea061e7d70da4537ce93af4ce) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - add daily limits per feature for free accounts
+
+- [#11119](https://github.com/Bike4Mind/bike4mind/pull/11119) [`9bb7355`](https://github.com/Bike4Mind/bike4mind/commit/9bb7355338a50f5e7fb6afaf8e1565849a259a4c) Thanks [@onoya](https://github.com/onoya)! - add a list of models blocked for free API use
+
+- [#11255](https://github.com/Bike4Mind/bike4mind/pull/11255) [`8444d30`](https://github.com/Bike4Mind/bike4mind/commit/8444d300aa0db140a7180ff7f54163c7e662a823) Thanks [@onoya](https://github.com/onoya)! - convert a personal page into an official post
+
+- [#11308](https://github.com/Bike4Mind/bike4mind/pull/11308) [`8c093d1`](https://github.com/Bike4Mind/bike4mind/commit/8c093d13843b36208f1269ef32f3ce3518b76391) Thanks [@erikbethke](https://github.com/erikbethke)! - add SubQ Snap decision models
+
+- [#11309](https://github.com/Bike4Mind/bike4mind/pull/11309) [`b86fe43`](https://github.com/Bike4Mind/bike4mind/commit/b86fe4360418c595e33724fe060130c4e6b395df) Thanks [@erikbethke](https://github.com/erikbethke)! - artifact and library read tools for web chat and Desktop
+
+### Patch Changes
+
+- [#11223](https://github.com/Bike4Mind/bike4mind/pull/11223) [`f30fa20`](https://github.com/Bike4Mind/bike4mind/commit/f30fa200d61ff3e85a2e08a28469841fa5943041) Thanks [@onoya](https://github.com/onoya)! - check the reasoning model against the model catalog
+
+- [#11264](https://github.com/Bike4Mind/bike4mind/pull/11264) [`f872de9`](https://github.com/Bike4Mind/bike4mind/commit/f872de9eb5dc7ac7c50c6cfe28e80b5bc9e8c604) Thanks [@michaeljymsgutierrez](https://github.com/michaeljymsgutierrez)! - follow the per-organization installed apps setting
+
+- [#11273](https://github.com/Bike4Mind/bike4mind/pull/11273) [`ccf6a1e`](https://github.com/Bike4Mind/bike4mind/commit/ccf6a1e2b2be44f69acefaa64af90eacfdcb0244) Thanks [@jasonbdaro](https://github.com/jasonbdaro)! - preserve notebook attachments across overlapping adds
+
 ## 7.17.0
 
 ### Minor Changes

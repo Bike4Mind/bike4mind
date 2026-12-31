@@ -1,0 +1,6 @@
+{
+  "detail": {
+    "error_type": "validation_error",
+    "message": "questions/q/type: must be equal to constant; questions/q/criteria: must have at least 2 options; questions/q/type: must be equal to constant; questions/q: must match exactly one schema in oneOf"
+  }
+}

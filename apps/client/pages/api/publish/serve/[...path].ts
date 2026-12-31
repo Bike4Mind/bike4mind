@@ -56,6 +56,7 @@ import {
   type CitableSource,
 } from '@bike4mind/common';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
+import { findPostByFormerAddress } from '@server/services/publish/formerAddress';
 import { sendLinkNotFound } from '@server/services/publish/sendLinkNotFound';
 import { parsePublishPath } from '@server/services/publish/parsePublishPath';
 import { HASH_BRIDGE_JS } from '@bike4mind/server-utils/services/publish/fragmentNav';
@@ -341,6 +342,28 @@ const NOINDEX_META = '<meta name="robots" content="noindex,nofollow">';
 // Referrer-Policy header, so meta and header always agree.
 const NO_REFERRER_META = '<meta name="referrer" content="no-referrer">';
 
+/**
+ * Where a former address leads: the official post that moved away from it, keeping the asset path and the query.
+ * Null when the post is not being served, so the caller answers the same 404 as for an address never used.
+ */
+async function formerAddressTarget(
+  requested: { tier: PublishScopeTier; scopeId: string; slug: string; assetPath: string | null },
+  query: Request['query']
+): Promise<string | null> {
+  const post = await findPostByFormerAddress(requested);
+  if (!post || post.deletedAt || !(await loadLivePublisher(post))) return null;
+
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) {
+    // Added by the rewrite to this route, not part of the address the visitor opened.
+    if (name === 'path') continue;
+    for (const item of Array.isArray(value) ? value : [value]) params.append(name, String(item));
+  }
+  const asset = requested.assetPath ? `/${encodeBundlePath(requested.assetPath)}` : '';
+  const search = params.size > 0 ? `?${params.toString()}` : '';
+  return `${buildPublishUrlPath(post.tier, post.scopeId, post.slug)}${asset}${search}`;
+}
+
 const handler = baseApi({ auth: false }).get(async (req: Request, res: Response) => {
   // Cache keys may omit Host; denials must not be reused on another artifact's origin either.
   if (isUsercontentHost(req.headers.host) || req.query.__uc === '1') {
@@ -436,6 +459,14 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
       'source.kind': resolved.kind,
       deletedAt: null,
     }).lean<PublishedArtifactLean>();
+  }
+  if (!artifact && resolved.kind === 'bundle' && !isIsolated) {
+    const moved = await formerAddressTarget(resolved, req.query);
+    if (moved) {
+      // Permanent, but not cached: unpublishing the post must turn the old address into a 404 at once.
+      res.setHeader('Cache-Control', 'no-store');
+      return res.redirect(301, moved);
+    }
   }
   if (!artifact) {
     // Unknown OR revoked token -> plain 404 (never 401/403), so a prober can't

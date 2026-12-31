@@ -1588,7 +1588,7 @@ export interface paths {
     put?: never;
     /**
      * Answer typed questions with probabilities
-     * @description Evaluates each question independently against the same `input` and returns calibrated probabilities - no generated text. Question types: `predicate` (probability a statement is true), `choice` (pick one value) and `score` (an ordered scale; `score` is the probability-weighted mean of 0-based level indices). `confidence` is computed by B4M with one published formula for every model. Answers come back in question order; a question the model declines is a `refusal` answer and does not fail the request. `input` is a string or a list of `text`, `json` and `image` parts; an image is a `file_id` you can read or a base64 `data:` URL (http(s) URLs are rejected). Platform ceilings: 50 questions, 64 choices, 2-10 levels and 8 images; each model's own caps are listed by `GET /api/v1/decision-models` and a request over one is a 422 naming the cap and `param`. Probabilities are not comparable across models: tune thresholds per model against labelled examples, and pin a versioned model id when you do. A busy provider is retried once on the same model, never another; after that the response is a 503 with `Retry-After`. Billed per input and output token at the model's rate, settled to the exact expected cost (most calls charge 0 credits, some 1). Authenticate with an API key (`b4m_live_`) carrying `ai:decide` or `ai:generate`, or a JWT.
+     * @description Evaluates each question independently against the same `input` and returns calibrated probabilities - no generated text. Question types: `predicate` (probability a statement is true), `choice` (pick one value) and `score` (an ordered scale; `score` is the probability-weighted mean of 0-based level indices). `confidence` is computed by B4M with one published formula for every model. Answers come back in question order; a question the model declines is a `refusal` answer and does not fail the request. `input` is a string or a list of `text`, `json` and `image` parts; an image is a `file_id` you can read or a base64 `data:` URL (http(s) URLs are rejected). SubQ Snap accepts PNG, JPEG and WebP, up to 4 MiB per prepared image and 23 MiB decoded for all prepared images. Platform ceilings: 50 questions, 64 choices, 2-10 levels and 8 images; each model's own caps are listed by `GET /api/v1/decision-models` and a request over one is a 422 naming the cap and `param`. Probabilities are not comparable across models: tune thresholds per model against labelled examples, and pin a versioned model id when you do. A busy provider is retried once on the same model, never another; after that the response is a 503 with `Retry-After`. Billed per input and output token at the model's rates, settled to the exact expected cost (most calls charge 0 credits, some 1). When the provider reports image tokens, a separate image rate applies if listed. Otherwise the default input rate applies. Authenticate with an API key (`b4m_live_`) carrying `ai:decide` or `ai:generate`, or a JWT.
      */
     post: operations['createDecision'];
     delete?: never;
@@ -6575,6 +6575,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6593,6 +6594,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6653,6 +6655,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6680,6 +6683,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6698,6 +6702,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6716,6 +6721,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6734,6 +6740,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -6752,6 +6759,7 @@ export interface components {
       /** @enum {string} */
       errorCode?:
         | 'insufficient_credits'
+        | 'daily_free_limit_reached'
         | 'provider_not_configured'
         | 'provider_rejected'
         | 'end_user_id_not_allowed'
@@ -10489,6 +10497,8 @@ export interface components {
             | 'list_my_data_lakes'
             | 'create_data_lake'
             | 'save_content_to_data_lake'
+            | 'list_artifacts'
+            | 'get_artifact'
             | 'delegate_to_agent'
             | 'navigate_view'
             | 'generate_jupyter_notebook'
@@ -11908,7 +11918,7 @@ export interface components {
       id: string;
       /** @enum {string} */
       object: 'decision';
-      /** @description The resolved model version. Pin it when you tune thresholds. */
+      /** @description The identifier returned by the provider. Request a versioned ID to pin a model. */
       model: string;
       /** @description One per question, in question order. */
       answers: (
@@ -12228,7 +12238,10 @@ export interface components {
           max_input_tokens: number;
         };
         pricing: {
+          /** @description The default input rate, including when no image token count is reported. */
           usd_per_million_input_tokens: number;
+          /** @description Applied to the reported image share of the input tokens. */
+          usd_per_million_image_input_tokens?: number;
           usd_per_million_output_tokens: number;
         };
       }[];
@@ -16102,7 +16115,12 @@ export interface components {
       request_id?: string;
       /** @enum {string} */
       errorCode?:
-        'account_suspended' | 'spend_frozen' | 'voice_user_limit' | 'voice_free_paused' | 'model_requires_subscription';
+        | 'account_suspended'
+        | 'spend_frozen'
+        | 'voice_user_limit'
+        | 'voice_free_paused'
+        | 'model_requires_subscription'
+        | 'org_model_not_allowed';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -23042,11 +23060,13 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. */
+      /** @description Rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`). */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -26237,11 +26257,13 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description The provider rate-limited the request. */
+      /** @description The API key or provider rate-limited the request, or the free account reached its overall or text-to-speech daily limit (`errorCode: "daily_free_limit_reached"`). */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -26587,7 +26609,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. `Retry-After` says when to try again; reserved credits are refunded. */
+      /** @description The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. Provider refusals refund reserved credits. A free account at its overall or music daily limit receives `errorCode: "daily_free_limit_reached"` before credits are reserved. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -26944,7 +26966,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. `Retry-After` says when to try again; reserved credits are refunded. */
+      /** @description The API key exceeded its rate limit, or the provider stayed at its concurrency limit for longer than the request could wait. Provider refusals refund reserved credits. A free account at its overall or sound effect daily limit receives `errorCode: "daily_free_limit_reached"` before credits are reserved. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -29579,11 +29601,13 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded. */
+      /** @description Per-user rate limit exceeded, or the free account reached its chat daily limit (`errorCode: "daily_free_limit_reached"`). The question stays open for another reply. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -32918,6 +32942,8 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint. */
           Deprecation?: string;
           /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 17 Feb 2027 00:00:00 GMT` on this endpoint. */
@@ -33154,6 +33180,8 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint. */
           Deprecation?: string;
           /** @description RFC 8594: the first day this endpoint may stop being served. Always `Wed, 17 Feb 2027 00:00:00 GMT` on this endpoint. */
@@ -33515,6 +33543,8 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -44480,6 +44510,8 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -45335,6 +45367,8 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying. */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -46571,7 +46605,7 @@ export interface operations {
           'application/json': components['schemas']['createVoiceSessionResponse200'];
         };
       };
-      /** @description No default voice agent is configured for this deployment. */
+      /** @description No default voice agent is configured for this deployment, or `reasoningModelId` is unavailable. */
       400: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -46605,7 +46639,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key does not hold `ai:generate`, Voice is not enabled on this deployment (`voiceV2Enabled` is off), or the caller already has the maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts until the voice plan's minutes reset; paid accounts are not affected. Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: "api_key_requires_subscription"` only a paid plan helps. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      /** @description The API key does not hold `ai:generate`, Voice is not enabled on this deployment (`voiceV2Enabled` is off), or the caller already has the maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts until the voice plan's minutes reset; paid accounts are not affected. Also `403` (`errorCode: "org_model_not_allowed"`) when the caller's organization policy does not allow the reasoning model. Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: "api_key_requires_subscription"` only a paid plan helps. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -46733,7 +46767,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Rate limit exceeded, or the account used up its tokens-per-minute allowance (`errorCode: "token_rate_limit_exceeded"`; `Retry-After` says when the window drains). Also `429` (`errorCode: "voice_free_daily_limit"`) for a free account that has used its voice minutes for the UTC day; `Retry-After` is the next UTC midnight. Paid accounts are not affected, nor is a reconnect (`isReconnect`) within five minutes of the call starting, unless the call was already ended. */
+      /** @description Rate limit exceeded, or the account used up its tokens-per-minute allowance (`errorCode: "token_rate_limit_exceeded"`; `Retry-After` says when the window drains). Also `429` (`errorCode: "voice_free_daily_limit"`) for a free account that has used its voice minutes for the UTC day, or (`errorCode: "daily_free_limit_reached"`) its daily chat allowance, which the turns of a call use; `Retry-After` is the next UTC midnight. Paid accounts are not affected, nor is a reconnect (`isReconnect`) within five minutes of the call starting, unless the call was already ended. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -49800,7 +49834,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The artifact already has a page (use republish or unpublish it first), `slug` is used by another of your pages, or a concurrent request published this artifact first. */
+      /** @description The artifact already has a page (use republish or unpublish it first), `slug` is used by another of your pages or reserved by an official post, or a concurrent request published this artifact first. A page converted into an official post still counts as the page of its artifact; changing it needs the right to publish for that organization. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -50013,6 +50047,29 @@ export interface operations {
           'X-Request-ID'?: string;
           /** @description The methods this path serves. GET implies HEAD. */
           Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The page changed while it was being taken down. Retry. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
           [name: string]: unknown;
         };
         content: {
@@ -51257,6 +51314,29 @@ export interface operations {
           'X-Request-ID'?: string;
           /** @description The methods this path serves. GET implies HEAD. */
           Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description The page changed while it was being deleted. Retry. */
+      409: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
           [name: string]: unknown;
         };
         content: {
@@ -57768,7 +57848,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Per-user rate limit exceeded, or the account used up its tokens-per-minute or concurrent-request allowance (`errorCode: "token_rate_limit_exceeded"`, with a `Retry-After` for when the window drains, or `"concurrency_limit_exceeded"`). */
+      /** @description Per-user rate limit exceeded, or the account used up its tokens-per-minute or concurrent-request allowance (`errorCode: "token_rate_limit_exceeded"`, with a `Retry-After` for when the window drains, or `"concurrency_limit_exceeded"`). A free account at its overall or image daily limit receives `errorCode: "daily_free_limit_reached"`. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

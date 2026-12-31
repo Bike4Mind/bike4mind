@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordRequestFeatureUsed: vi.fn() }));
+vi.mock('@server/services/publish/formerAddress', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/formerAddress')>()),
+  findPostByFormerAddress: async () => null,
+  resolveAddressUse: async () => ({ kind: 'ordinary' }),
+}));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   outboundActionGate: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   assertOutboundActionAllowed: async () => undefined,
@@ -58,6 +63,7 @@ vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
     findOne: () => ({ select: () => ({ lean: () => Promise.resolve(mockFindOne()) }) }),
     findOneAndUpdate: (...a: unknown[]) => Promise.resolve(mockFindOneAndUpdate(...a)),
+    updateOne: () => Promise.resolve({ matchedCount: 1 }),
   },
 }));
 

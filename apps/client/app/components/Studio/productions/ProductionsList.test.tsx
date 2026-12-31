@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultStudioTimeline, type StudioCompositionSummaryResponse } from '@bike4mind/common';
@@ -34,6 +35,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@client/app/hooks/data/studioCompositions', () => ({
   compositionErrorMessage: () => 'failed',
   useStudioCompositions: () => h.list,
+  useStudioComposition: () => ({ data: undefined, refetch: vi.fn() }),
   useCreateStudioComposition: () => ({ mutate: h.create, isPending: false }),
   useUpdateStudioComposition: () => ({ mutate: h.update, isPending: false }),
   useDeleteStudioComposition: () => ({ mutateAsync: h.remove, isPending: false }),
@@ -56,7 +58,9 @@ import ProductionsList from './ProductionsList';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
 const TestWrapper = ({ children }: { children: ReactNode }) => (
-  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  <QueryClientProvider client={new QueryClient()}>
+    <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  </QueryClientProvider>
 );
 
 const ID = 'c'.repeat(24);
@@ -68,6 +72,11 @@ const summary: StudioCompositionSummaryResponse = {
   brandKit: { colors: [], productFileIds: [] },
   createdAt: new Date('2026-11-01T10:00:00Z'),
   updatedAt: new Date('2026-11-02T10:00:00Z'),
+};
+
+const chooseFromMenu = (action: 'rename' | 'delete') => {
+  fireEvent.click(screen.getByTestId(`productions-row-${ID}-menu-btn`));
+  fireEvent.click(screen.getByTestId(`productions-row-${ID}-${action}-btn`));
 };
 
 beforeEach(() => {
@@ -249,19 +258,21 @@ describe('ProductionsList', () => {
   it('renames a production', () => {
     h.list.data = [summary];
     render(<ProductionsList />, { wrapper: TestWrapper });
-    fireEvent.click(screen.getByTestId(`productions-row-${ID}-rename-btn`));
+    chooseFromMenu('rename');
     fireEvent.change(screen.getByTestId(`productions-row-${ID}-rename-input`), { target: { value: 'Summer ad' } });
     fireEvent.click(screen.getByTestId(`productions-row-${ID}-rename-save-btn`));
     expect(h.update).toHaveBeenCalledWith({ title: 'Summer ad' }, expect.anything());
   });
 
-  it('deletes a production only after confirming', () => {
+  it('deletes a production only after confirming', async () => {
     h.list.data = [summary];
     render(<ProductionsList />, { wrapper: TestWrapper });
     expect(screen.queryByTestId('confirmation-confirm-btn')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId(`productions-row-${ID}-delete-btn`));
+    chooseFromMenu('delete');
     expect(h.remove).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId('confirmation-confirm-btn'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('confirmation-confirm-btn'));
+    });
     expect(h.remove).toHaveBeenCalledWith(ID);
   });
 
@@ -279,12 +290,12 @@ describe('ProductionsList', () => {
     h.list.data = [summary];
     render(<ProductionsList />, { wrapper: TestWrapper });
     for (const value of ['  Spring ad ', '   ']) {
-      fireEvent.click(screen.getByTestId(`productions-row-${ID}-rename-btn`));
+      chooseFromMenu('rename');
       fireEvent.change(screen.getByTestId(`productions-row-${ID}-rename-input`), { target: { value } });
       fireEvent.click(screen.getByTestId(`productions-row-${ID}-rename-save-btn`));
       expect(screen.queryByTestId(`productions-row-${ID}-rename-input`)).not.toBeInTheDocument();
     }
-    fireEvent.click(screen.getByTestId(`productions-row-${ID}-rename-btn`));
+    chooseFromMenu('rename');
     fireEvent.click(screen.getByTestId(`productions-row-${ID}-rename-cancel-btn`));
     expect(screen.queryByTestId(`productions-row-${ID}-rename-input`)).not.toBeInTheDocument();
     expect(h.update).not.toHaveBeenCalled();
@@ -293,7 +304,7 @@ describe('ProductionsList', () => {
   it('closes the rename once saved and reports a failed save', () => {
     h.list.data = [summary];
     render(<ProductionsList />, { wrapper: TestWrapper });
-    fireEvent.click(screen.getByTestId(`productions-row-${ID}-rename-btn`));
+    chooseFromMenu('rename');
     fireEvent.change(screen.getByTestId(`productions-row-${ID}-rename-input`), { target: { value: 'Summer ad' } });
     fireEvent.click(screen.getByTestId(`productions-row-${ID}-rename-save-btn`));
     const { onSuccess, onError } = h.update.mock.calls[0][1];
@@ -307,11 +318,11 @@ describe('ProductionsList', () => {
     h.list.data = [summary];
     h.remove.mockResolvedValue(undefined);
     render(<ProductionsList />, { wrapper: TestWrapper });
-    fireEvent.click(screen.getByTestId(`productions-row-${ID}-delete-btn`));
+    chooseFromMenu('delete');
     fireEvent.click(screen.getByTestId('confirmation-close-btn'));
     expect(screen.queryByTestId('confirmation-confirm-btn')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId(`productions-row-${ID}-delete-btn`));
+    chooseFromMenu('delete');
     await act(async () => {
       fireEvent.click(screen.getByTestId('confirmation-confirm-btn'));
     });

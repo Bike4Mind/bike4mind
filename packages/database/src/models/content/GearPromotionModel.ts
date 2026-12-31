@@ -57,6 +57,8 @@ export interface GearPromotionPool {
   maxClaims?: number | null;
   /** The recipient count `maxCredits` was last computed from (audience estimate, then delivered count). */
   recipients?: number | null;
+  /** How many of `recipients` are on a staff domain. Unset on rows saved before it existed. */
+  recipientsStaff?: number | null;
   /**
    * The most a person confirmed this running promotion may pay: set by activation, an admin edit of
    * its max spend, and the admin recount. setPoolCap keeps a running promotion's cap at or below it.
@@ -89,6 +91,9 @@ export function computePoolMaxCredits(input: {
 export interface GearPromotionGranted {
   credits: number;
   claims: number;
+  /** The share of `credits` and `claims` that went to staff-domain emails. Unset until a staff claim. */
+  staffCredits?: number;
+  staffClaims?: number;
 }
 
 /**
@@ -141,11 +146,14 @@ const GearPromotionSchema = new Schema(
       maxCredits: { type: Number, default: null, min: 1 },
       maxClaims: { type: Number, default: null, min: 1 },
       recipients: { type: Number, default: null, min: 0 },
+      recipientsStaff: { type: Number, min: 0 },
       confirmedMaxCredits: { type: Number, default: null, min: 1 },
     },
     granted: {
       credits: { type: Number, required: true, default: 0, min: 0 },
       claims: { type: Number, required: true, default: 0, min: 0 },
+      staffCredits: { type: Number, min: 0 },
+      staffClaims: { type: Number, min: 0 },
     },
     startsAt: { type: Date, required: true },
     endsAt: { type: Date, required: true },
@@ -247,6 +255,8 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
     const poolAndGrants = unchanged && {
       'pool.maxCredits': unchanged.pool.maxCredits ?? null,
       'pool.maxClaims': unchanged.pool.maxClaims ?? null,
+      'pool.recipients': unchanged.pool.recipients ?? null,
+      'pool.recipientsStaff': unchanged.pool.recipientsStaff ?? null,
       'granted.credits': unchanged.granted.credits,
       'granted.claims': unchanged.granted.claims,
     };
@@ -266,26 +276,29 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
   }
 
   /**
-   * Re-caps a promotion on a new recipient count. `deliveredMaxCredits` is the cap the caller computed
-   * from the same `recipients`. Decided against the row as it is at write time, so a recount that read
-   * the promotion before an activation committed cannot undo it:
+   * Re-caps a promotion from the delivered recipient counts and the bonus terms at write time.
+   * A recount can overlap an edit, an activation, or a claim:
    * - a draft takes `deliveredMaxCredits`;
    * - an active or paused promotion takes it up to the cap a person confirmed (`pool.confirmedMaxCredits`),
    *   never above it, so a later recount can restore a cap an earlier one lowered;
    * - an ended promotion is left alone;
    * - the cap never drops below what has already been granted.
    */
-  async setPoolCap(id: string, recipients: number, deliveredMaxCredits: number): Promise<void> {
+  async setPoolCap(id: string, { recipients, staff }: { recipients: number; staff: number }): Promise<void> {
     const current = { $ifNull: ['$pool.maxCredits', null] };
     // Rows activated before confirmedMaxCredits existed fall back to the current cap: lower-only, as before.
     const confirmed = { $ifNull: ['$pool.confirmedMaxCredits', current] };
-    // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; both values are computed numbers
+    // Matches computePoolMaxCredits using the amount and first-N limit committed when this write runs.
+    const people = { $min: [recipients, { $ifNull: ['$pool.maxClaims', recipients] }] };
+    const deliveredMaxCredits = { $multiply: ['$reward.amount', { $max: [people, 1] }] };
+    // update-validators-off: aggregation-pipeline update; counts are nonnegative and the cap uses a positive bonus amount
     await this.model.updateOne(
-      { _id: id, status: { $ne: 'ended' } },
+      { _id: id, status: { $ne: 'ended' }, 'reward.kind': 'credits', 'reward.amount': { $gt: 0 } },
       [
         {
           $set: {
             'pool.recipients': recipients,
+            'pool.recipientsStaff': staff,
             'pool.maxCredits': {
               $switch: {
                 branches: [
@@ -306,9 +319,10 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
   /**
    * Reserves one claim worth `credits` against the pool, unless that would pass any of its
    * ceilings or `now` is at or past its claim-by (the same bound as promotionClaimBy). Returns false
-   * when it cannot. Run it inside the payout's transaction so a rollback releases the reservation.
+   * when it cannot. `isStaff` also counts it in the staff totals, which limit nothing.
+   * Run it inside the payout's transaction so a rollback releases the reservation.
    */
-  async reserve(id: string, credits: number, now: Date = new Date()): Promise<boolean> {
+  async reserve(id: string, credits: number, now: Date = new Date(), isStaff = false): Promise<boolean> {
     const claimBy = {
       $add: ['$endsAt', { $multiply: [{ $ifNull: ['$claimGraceDays', DEFAULT_CLAIM_GRACE_DAYS] }, DAY_MS] }],
     };
@@ -324,22 +338,28 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
           ],
         },
       },
-      { $inc: { 'granted.credits': credits, 'granted.claims': 1 } },
+      {
+        $inc: {
+          'granted.credits': credits,
+          'granted.claims': 1,
+          ...(isStaff && { 'granted.staffCredits': credits, 'granted.staffClaims': 1 }),
+        },
+      },
       { returnDocument: 'after', projection: { _id: 1 }, runValidators: true }
     );
     return updated !== null;
   }
 
   /**
-   * Gives back one claim worth `credits`, the reverse of reserve(), flooring both counters at 0. Applies in
-   * any status and after claim-by, so an ended promotion's totals still drop. Returns false when no such
-   * promotion exists. Run it inside the reset's transaction.
+   * Gives back one claim worth `credits`, the reverse of reserve(), flooring every counter at 0. Pass the
+   * `isStaff` it was reserved with. Applies in any status and after claim-by, so an ended promotion's
+   * totals still drop. Returns false when no such promotion exists. Run it inside the reset's transaction.
    */
-  async release(id: string, credits: number): Promise<boolean> {
+  async release(id: string, credits: number, isStaff = false): Promise<boolean> {
     const lowered = (counter: string, by: number) => ({
       $max: [0, { $subtract: [{ $ifNull: [counter, 0] }, by] }],
     });
-    // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; $max keeps both counters at their min of 0
+    // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; $max keeps every counter at its min of 0
     const result = await this.model.updateOne(
       { _id: id },
       [
@@ -347,6 +367,10 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
           $set: {
             'granted.credits': lowered('$granted.credits', credits),
             'granted.claims': lowered('$granted.claims', 1),
+            ...(isStaff && {
+              'granted.staffCredits': lowered('$granted.staffCredits', credits),
+              'granted.staffClaims': lowered('$granted.staffClaims', 1),
+            }),
           },
         },
       ],

@@ -73,7 +73,18 @@ function Optional() {
   );
 }
 
-function Fact({ label, children, testId }: { label: string; children: ReactNode; testId: string }) {
+function Fact({
+  label,
+  children,
+  testId,
+  staff = 0,
+}: {
+  label: string;
+  children: ReactNode;
+  testId: string;
+  /** How many of the figure are staff; shown only when there are any. */
+  staff?: number;
+}) {
   return (
     <Stack gap={0.25} sx={{ minWidth: 0 }}>
       <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
@@ -82,6 +93,15 @@ function Fact({ label, children, testId }: { label: string; children: ReactNode;
       <Typography level="title-sm" data-testid={testId} sx={{ fontVariantNumeric: 'tabular-nums', color: 'admin.ink' }}>
         {children}
       </Typography>
+      {staff > 0 && (
+        <Typography
+          level="body-xs"
+          data-testid={`${testId}-staff`}
+          sx={{ fontVariantNumeric: 'tabular-nums', color: 'admin.inkMuted' }}
+        >
+          {`${formatNumber(staff)} staff`}
+        </Typography>
+      )}
     </Stack>
   );
 }
@@ -557,13 +577,13 @@ export function BonusCard({
               data-testid={`${testId}-stats`}
               sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(5, 1fr)' } }}
             >
-              <Fact label="Recipients" testId="email-job-reward-stat-recipients">
+              <Fact label="Recipients" testId="email-job-reward-stat-recipients" staff={bonus.stats.recipientsStaff}>
                 {formatNumber(bonus.stats.recipients)}
               </Fact>
               <Fact label="Clicks" testId="email-job-reward-stat-clicks">
                 {formatNumber(bonus.stats.clicks)}
               </Fact>
-              <Fact label="Claims" testId="email-job-reward-stat-claims">
+              <Fact label="Claims" testId="email-job-reward-stat-claims" staff={bonus.stats.claimsStaff}>
                 {formatNumber(bonus.stats.claims)}
               </Fact>
               <Fact label="Queued" testId="email-job-reward-stat-queued">

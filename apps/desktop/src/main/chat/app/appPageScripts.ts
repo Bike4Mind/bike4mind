@@ -37,9 +37,9 @@ export type RefInspection =
  *
  * An approval control is recognised three ways: an ancestor marked `data-agent-approval` (Bike4Mind
  * Desktop marks its approval card and the scene view's dialogue; see ToolCallList.tsx and
- * SceneDialogue.tsx), any control inside a dialog, or a control whose words are an approval answer.
- * The last two catch apps that mark nothing, at the cost of sometimes asking for a button that only
- * looks like one. A surface that runs commands with no approval at all is marked `data-agent-no-drive`
+ * SceneDialogue.tsx), an alert dialog, or a control whose words are an approval answer.
+ * Ordinary dialogs also contain setup and navigation, so a dialog alone is not a consent signal.
+ * A surface that runs commands with no approval at all is marked `data-agent-no-drive`
  * instead (TerminalView.tsx, McpServersSettings.tsx): there is nothing to ask about, so it is refused.
  */
 export const INSPECT_REF = String.raw`function (ref) {
@@ -66,16 +66,20 @@ export const INSPECT_REF = String.raw`function (ref) {
     return clean(node.innerText || node.textContent || node.getAttribute('aria-label'));
   }
   var CONTROLS = 'button,[role=button],[role=menuitem],a,input[type=submit],input[type=button],input[type=image]';
-  var ANSWER_WORDS = /^(allow|approve|always|deny|reject|don.t allow|let it|ok|okay|yes|continue|accept|trust)\b/i;
+  var ANSWER_WORDS = /^(allow|approve|always|deny|reject|don.t allow|let it|ok|okay|yes|continue|accept|trust|grant|confirm|go ahead)\b/i;
+  var DESTRUCTIVE_WORDS = /^(delete|remove|publish|discard)\b/i;
   var SECRET_NAMES = /(^|[^a-z0-9])(otp|pin|pincode|passcode|password|passwd|cvv|cvc|cc-[a-z-]+|security-code)([^a-z0-9]|$)/;
-  var DIALOG = '[role=dialog],[role=alertdialog],dialog';
+  var ALERT_DIALOG = '[role=alertdialog]';
+  var DIALOG = '[role=dialog],dialog,' + ALERT_DIALOG;
   var FRAMES = /^(IFRAME|FRAME|OBJECT|EMBED)$/;
   function approvalOf(node) {
     var marked = closestAcross(node, '[data-agent-approval]');
     var control = closestAcross(node, CONTROLS);
-    var inDialog = !!control && !!closestAcross(control, DIALOG);
-    if (!marked && !inDialog && !(control && ANSWER_WORDS.test(words(control)))) return null;
-    var holder = marked || closestAcross(control, DIALOG + ',section,article,li,form') || control.parentElement;
+    var alert = control && closestAcross(control, ALERT_DIALOG);
+    var label = control ? words(control) : '';
+    var destructive = DESTRUCTIVE_WORDS.test(label) && closestAcross(control, DIALOG);
+    if (!marked && !alert && !destructive && !ANSWER_WORDS.test(label)) return null;
+    var holder = marked || alert || destructive || closestAcross(control, DIALOG + ',section,article,li,form') || control.parentElement;
     var request = marked ? marked.getAttribute('data-agent-approval') : '';
     if (!request && holder) request = clean(holder.innerText || holder.textContent);
     var requestId = marked && marked.getAttribute('data-agent-approval-id');
@@ -112,9 +116,9 @@ export const INSPECT_REF = String.raw`function (ref) {
       submitApproval = answers;
     }
   } else if (editable && !el.form) {
-    // A dialog's field with no form of its own: Enter there is the dialog's to handle, usually as its answer.
-    var dialog = closestAcross(el, DIALOG);
-    if (dialog) submitApproval = { request: clean(dialog.innerText || dialog.textContent).slice(0, 600), label: 'Enter' };
+    // An alert dialog can accept Enter without a form or a submit button.
+    var alert = closestAcross(el, ALERT_DIALOG);
+    if (alert) submitApproval = { request: clean(alert.innerText || alert.textContent).slice(0, 600), label: 'Enter' };
   }
   return { exists: true, ref: el.getAttribute('data-b4m-ref'), label: label, secret: secret, noDrive: noDrive, approval: approval, submitApproval: submitApproval };
 }`;

@@ -25,7 +25,7 @@ import { MUSIC_MODEL_IDS, VIDEO_MODEL_IDS } from '@bike4mind/common';
  * floor. Every one of these is conditional: `navigate_view` needs a navigable view context
  * (shouldAutoEnableNavigateView is false on the main chat page), the blog trio needs an admin with
  * a blog integration and blog intent in the turn, the data-lake trio needs EnableDataLakes and
- * save-to-lake intent, and `skill` needs invocable skills. A default
+ * save-to-lake intent, the artifact pair needs a turn that mentions artifacts, and `skill` needs invocable skills. A default
  * non-admin turn on the main chat page pays none of it. `skipAutoOffers` suppresses all of them.
  */
 const PER_TOOL_CEILINGS: Record<string, number> = {
@@ -38,9 +38,10 @@ const PER_TOOL_CEILINGS: Record<string, number> = {
 /** Any tool without its own line above must stay under this. Catches re-inflating an unlisted tool. */
 const UNLISTED_TOOL_CEILING = 600;
 // Auto-added tools (offered on every tool-capable turn, including current_model_details), alone and with the knowledge auto-offer.
-// Raised by ~300 for the four Slack read tools, which join only while the user's Slack link is connected.
-const AUTO_ADDED_CEILING = 1950;
-const AUTO_ADDED_PLUS_KNOWLEDGE_CEILING = 2750;
+// Raised by ~300 for the four Slack read tools, which join only while the user's Slack link is connected,
+// and by ~300 for list_artifacts / get_artifact, which join only on a turn that asks about artifacts.
+const AUTO_ADDED_CEILING = 2250;
+const AUTO_ADDED_PLUS_KNOWLEDGE_CEILING = 3100;
 /**
  * Headroom for a few new tools, so legitimate growth does not force a ceiling bump. Raised for
  * `decide`, whose nested question schema is structure rather than prose, and for the four
@@ -48,7 +49,7 @@ const AUTO_ADDED_PLUS_KNOWLEDGE_CEILING = 2750;
  * Productions on, in agent mode), and for the four Slack read tools. The per-tool ceiling below is
  * what keeps a single description honest.
  */
-const WHOLE_REGISTRY_CEILING = 13200;
+const WHOLE_REGISTRY_CEILING = 13500;
 
 /**
  * Derived, never hand-copied: the knowledge offer drags its companions along via addPairedTool
@@ -91,7 +92,8 @@ const REPRESENTATIVE_PRODUCTION_CONFIG = {
 function buildSchemas(enabledTools: string[]) {
   const builder = new ToolBuilder({
     user: { id: 'budget-probe' },
-    db: {},
+    // list_artifacts / get_artifact are built only on a host that wired the artifact repositories.
+    db: { artifacts: {}, artifactContents: {}, artifactVersions: {} },
     logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), updateMetadata: vi.fn() },
     storage: {},
     imageGenerateStorage: {},
@@ -186,6 +188,8 @@ describe('tool schema token budget', () => {
         'create_data_lake',
         'current_model_details',
         'find_user',
+        'get_artifact',
+        'list_artifacts',
         'list_my_data_lakes',
         'navigate_view',
         'read_message',

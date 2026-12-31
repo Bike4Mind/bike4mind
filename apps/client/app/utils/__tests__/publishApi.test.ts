@@ -335,7 +335,9 @@ describe('findPublishedByArtifact', () => {
 
     const found = await findPublishedByArtifact('artifact_abcdef123456');
 
-    expect(apiGet).toHaveBeenCalledWith('/api/publish/artifacts?sourceArtifactId=artifact_abcdef123456');
+    expect(apiGet).toHaveBeenCalledWith(
+      '/api/publish/artifacts?sourceArtifactId=artifact_abcdef123456&includeConverted=true'
+    );
     expect(found).toEqual(match);
   });
 
@@ -483,7 +485,9 @@ describe('buildArtifactPublishWiring — id stability', () => {
     await wiring.publish('public');
 
     // Lookup queried the id...
-    expect(apiGet).toHaveBeenCalledWith('/api/publish/artifacts?sourceArtifactId=artifact_stable_id_123');
+    expect(apiGet).toHaveBeenCalledWith(
+      '/api/publish/artifacts?sourceArtifactId=artifact_stable_id_123&includeConverted=true'
+    );
     // ...and the published bundle persisted the SAME id as its source linkage.
     expect(uploadedSourceArtifactId()).toBe('artifact_stable_id_123');
   });

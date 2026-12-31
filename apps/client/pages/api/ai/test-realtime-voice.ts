@@ -79,6 +79,7 @@ const handler = baseApi().post(async (req, res) => {
         req: { user: req.user, apiKeyInfo: req.apiKeyInfo, logger: req.logger },
         requiredCredits: estimateTtsCreditCost('openai', TTS_MODEL, text.length),
         featureLabel: 'voice preview',
+        freeTierFeature: 'tts',
         billingOrganizationId,
       });
     } catch (error) {

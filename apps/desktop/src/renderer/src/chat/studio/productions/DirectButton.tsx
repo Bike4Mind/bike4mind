@@ -19,6 +19,7 @@ import {
 } from '@shared/directSteps';
 import type { AccountSelection, BillingAccount } from '@shared/account';
 import { DEFAULT_KOKORO_VOICE } from '@shared/kokoroVoices';
+import type { ProductionTemplateId } from '@shared/productionTemplates';
 import type {
   ProductionContextFile,
   ProductionDetail,
@@ -72,7 +73,7 @@ function CostLines({
   return (
     <Stack spacing={0.75}>
       <Typography level="body-sm" data-testid="studio-production-direct-estimate">
-        {estimate === null
+        {estimate === null || (estimate.credits === 0 && estimate.partial)
           ? 'Cost estimate unavailable'
           : `Estimated cost: about ${formatDirectCredits(estimate.credits)} credits` +
             (estimate.partial ? ' (some steps could not be priced)' : '')}
@@ -127,6 +128,7 @@ export function useDirectLauncher({
   const [steps, setSteps] = useState<DirectorSteps>({});
   const [source, setSource] = useState<Source>('cloud');
   const [voice, setVoice] = useState(DEFAULT_KOKORO_VOICE);
+  const [look, setLook] = useState<ProductionTemplateId | null>(null);
   const [contextFiles, setContextFiles] = useState<ProductionContextFile[]>([]);
   const [productIds, setProductIds] = useState<string[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
@@ -192,6 +194,7 @@ export function useDirectLauncher({
     setSteps(result.value.steps);
     setSource(initialSource(result.value));
     setVoice(result.value.voice ?? DEFAULT_KOKORO_VOICE);
+    setLook(result.value.look ?? null);
     setContextFiles(result.value.files ?? []);
     setProductIds(result.value.productFileIds ?? []);
     const linked = await (library as Partial<ProductContextApi> | undefined)
@@ -203,7 +206,9 @@ export function useDirectLauncher({
 
   const state = dialog.status === 'ready' ? dialog.state : null;
   const existing = state?.session ?? null;
-  const run = state ? runChoices(state, steps, source, folder !== null) : null;
+  const run = state
+    ? runChoices(state, steps, source, { folder, look, files: contextFiles, savedProductIds: productIds })
+    : null;
 
   // The Brief tab shows these too, so closing without a run keeps what was typed and chosen.
   const close = async () => {
@@ -218,6 +223,7 @@ export function useDirectLauncher({
         ...((stepsChanged || sourceChanged) && !sameDirectorSteps(nextSteps, state.steps) ? { steps: nextSteps } : {}),
         ...(voice !== (state.voice ?? DEFAULT_KOKORO_VOICE) ? { voice } : {}),
         ...(sourceChanged ? { modes: source === 'local' ? LOCAL_TOOLS_MODES : {} } : {}),
+        ...(look !== (state.look ?? null) ? { look } : {}),
       };
       if (Object.keys(edited).length > 0) void saver.save(edited);
       const failure = await saver.settled();
@@ -251,6 +257,7 @@ export function useDirectLauncher({
         steps: run.runSteps,
         ...(state.local || state.modes ? { modes: source === 'local' ? LOCAL_TOOLS_MODES : {} } : {}),
         ...(source === 'local' ? { voice } : {}),
+        ...(look !== null || state.look ? { look } : {}),
         ...(state.template !== 'short_film' && images.length > 0 ? { productFileIds: images } : {}),
         ...(others.length > 0 ? { contextFileIds: others } : {}),
       });
@@ -297,6 +304,8 @@ export function useDirectLauncher({
                   onSource={setSource}
                   voice={voice}
                   onVoice={setVoice}
+                  look={look}
+                  onLook={setLook}
                   files={contextFiles}
                   onFiles={files => {
                     setContextFiles(files);

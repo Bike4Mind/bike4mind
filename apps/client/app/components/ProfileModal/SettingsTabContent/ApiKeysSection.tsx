@@ -225,6 +225,7 @@ const PROVIDER_LABELS: Record<ApiKeyType, string | null> = {
   [ApiKeyType.bfl]: 'Black Forest Labs',
   [ApiKeyType.voyageai]: 'Voyage AI',
   [ApiKeyType.typesafe]: 'TypeSafe',
+  [ApiKeyType.subq]: 'SubQ',
   [ApiKeyType.elevenlabs]: 'ElevenLabs',
   [ApiKeyType.serpapi]: null,
   [ApiKeyType.ollama]: null,

@@ -17,7 +17,7 @@ Allowed actions:
 - `api_key.created`, `api_key.revoked`
 - `connector.connected`, `connector.disconnected`
 - `library.published`, `library.pinned`, `library.unpinned`, `library.removed`
-- `official_post.published`, `official_post.updated`, `official_post.unpublished`
+- `official_post.published`, `official_post.updated`, `official_post.converted`, `official_post.unpublished`
 
 Library events target the library item ID, never the personal source or snapshot content. Pinning to the existing state is a no-op and creates no event.
 

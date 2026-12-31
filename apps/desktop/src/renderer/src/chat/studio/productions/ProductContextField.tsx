@@ -175,6 +175,9 @@ export function ProductContextField({
           or drop them here
         </Typography>
       </Stack>
+      <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
+        Files upload to your account. The director's model can receive text and images from a linked folder.
+      </Typography>
       {(files.length > 0 || folder) && (
         <Stack spacing={0.5} data-testid={`${idPrefix}-context-list`}>
           {folder && (

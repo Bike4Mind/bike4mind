@@ -21,7 +21,8 @@ vi.mock('@bike4mind/database', () => ({
   PublishedArtifact: {
     findOne: (filter: unknown) => {
       mocks.findOne(filter);
-      return { sort: () => ({ lean: mocks.findOneLean }) };
+      // `select` is the lookup for a page converted into an official post (convertToOfficialPost.e2e.test.ts).
+      return { sort: () => ({ lean: mocks.findOneLean, select: () => ({ lean: async () => null }) }) };
     },
     findOneAndUpdate: mocks.findOneAndUpdate,
   },
@@ -195,7 +196,7 @@ describe('settlePublication - re-publish rewrites the existing record in place',
     expect(result).toMatchObject({ ok: true, slug: 'r-live1' });
     expect(mocks.findOneAndUpdate).toHaveBeenCalledTimes(1);
     const [filter, update, opts] = writeCall();
-    expect(filter).toEqual({ _id: 'row1', ownerId: OWNER, deletedAt: null });
+    expect(filter).toEqual({ _id: 'row1', ownerId: OWNER, deletedAt: null, publishedAs: null });
     expect(update.$set).toMatchObject({ publicId: 'live1', tier: 'user', scopeId: OWNER, visibility: 'private' });
     expect(opts.upsert).toBe(false);
   });

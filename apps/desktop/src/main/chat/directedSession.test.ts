@@ -127,6 +127,82 @@ describe('directed session', () => {
   });
 });
 
+describe('a production with a look', () => {
+  const content = (localScenes: boolean, authoredScenes: boolean, folder: string | null = '/tmp/app') =>
+    String(
+      withDirectorContext(
+        { role: 'system', content: 'base' },
+        ID,
+        { template: 'ad_campaign' },
+        [],
+        folder,
+        undefined,
+        localScenes,
+        authoredScenes,
+        { id: 'paper-collage', scenesOff: 'no CLI.' }
+      ).content
+    );
+
+  it('sends the director to the look tool and asks for the real product, without the bulk of the look', () => {
+    const said = content(true, true);
+    expect(said).toContain('Call studio_style once');
+    expect(said).toContain('must show the product itself');
+    expect(said).toContain('call it "the Paper collage template"');
+    expect(said).toContain('studio_template_shots, every shot in one call');
+    expect(said).toContain('never redo a shot that passed');
+    expect(said).not.toContain('For each shot call studio_scene');
+    expect(said).not.toContain('look.place');
+    expect(said).not.toContain('No project folder is linked');
+    expect(content(true, true, null)).toContain('No project folder is linked');
+  });
+
+  it('puts the style in every prompt when the pictures are generated', () => {
+    const said = content(false, false);
+    expect(said).toMatch(/end every image prompt with this style.*handmade paper collage/);
+    expect(said).not.toContain('studio_style');
+  });
+
+  it('makes the director say so when the look cannot be applied', () => {
+    expect(content(true, false)).toMatch(/cannot be applied this turn, because no CLI\. Tell the user/);
+  });
+
+  const said = (
+    look: Parameters<typeof withDirectorContext>[8],
+    otherLooks: Parameters<typeof withDirectorContext>[9],
+    authoredScenes = true
+  ) =>
+    String(
+      withDirectorContext(
+        { role: 'system', content: 'base' },
+        ID,
+        { template: 'ad_campaign' },
+        [],
+        null,
+        undefined,
+        authoredScenes,
+        authoredScenes,
+        look,
+        otherLooks
+      ).content
+    );
+
+  it('gives the reason, and no cloud style, when Local tools can make no picture here', () => {
+    const text = said({ id: 'paper-collage', localOff: 'nothing local can run.' }, [], false);
+    expect(text).toMatch(/cannot be applied this turn, because nothing local can run\. Tell the user/);
+    expect(text).not.toContain('end every image prompt');
+  });
+
+  it('names the shots that keep their old look after it is changed or cleared', () => {
+    const old = [{ shotId: 'shot-2', look: 'cinematic' as const }];
+    const changed = said({ id: 'paper-collage' }, old);
+    expect(changed).toMatch(/before this template was chosen.*keep their old template.*shot-2 \(Cinematic\)/);
+    const cleared = said(undefined, old);
+    expect(cleared).toMatch(/cleared the template.*keep their old template.*shot-2 \(Cinematic\)/);
+    expect(said(undefined, old, false)).toContain('cannot be written again this turn');
+    expect(said(undefined, [])).not.toMatch(/old template/);
+  });
+});
+
 describe('a director that writes its own scenes', () => {
   const content = (template: 'ad_campaign' | 'short_film', captions = true) =>
     String(
@@ -162,6 +238,11 @@ describe('a director that writes its own scenes', () => {
     const covered = (ratio: string) => Number(new RegExp(`(\\d+)% of the height in ${ratio}`).exec(rule)![1]);
     expect(covered('9:16')).toBeGreaterThan(covered('16:9'));
     expect(authoredScenesRule(false, true, ['16:9'])).not.toMatch(/never cropped/);
+  });
+
+  it('keeps writing scenes by hand without a template', () => {
+    expect(content('ad_campaign')).toContain('For each shot call studio_scene');
+    expect(content('ad_campaign')).not.toContain('studio_template_shots');
   });
 
   it('names no particular product', () => {

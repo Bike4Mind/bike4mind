@@ -7,6 +7,8 @@ import {
   type ArtifactFile,
   type ArtifactType,
   type PublishAccessGateRequest,
+  type PublishedAddress,
+  type PublishedAs,
   type PublishVisibility,
   type ValidationViolation,
 } from '@bike4mind/common';
@@ -18,6 +20,7 @@ import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/stor
 import {
   BadRequestError,
   ConflictError,
+  ForbiddenError,
   NotFoundError,
   UnprocessableEntityError,
 } from '@bike4mind/server-utils/utils/errors';
@@ -31,6 +34,9 @@ import { recordExploreListingChange } from '@bike4mind/server-utils/services/pub
 import { validateBundle } from '@bike4mind/server-utils/services/publish/validateBundle';
 import { invalidatePublishCdn, toCacheTarget } from '@bike4mind/server-utils/services/publish/invalidatePublishCdn';
 import { absolutePublishUrl, LATEST_PAGE_FIRST } from './publishedPageUrl';
+import { convertedFromUserSpace, findPostByFormerAddress } from './formerAddress';
+import { assertMayPublishAsOrganization, recordOfficialPostChange } from './officialPublication';
+import { isOfficialPost, mayUnpublishPublication } from './publicationControl';
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
 import { planVersionedPublish, versionsPushUpdate } from './planPublishVersions';
 import { consumePublishAction } from './publishRateLimit';
@@ -51,9 +57,13 @@ import type { PublishUser } from './checkScopePermission';
  * in the same write as the visibility. Backs the public `/api/v1/artifacts/{id}/publish` family;
  * the web app keeps the upload-url -> PUT -> finalize flow and its canonical object writes.
  *
- * Only the user tier is reachable from here: the page lives at `user/<ownerId>/<slug>`, and the
- * stored artifact's owner is the only caller allowed to publish it.
+ * A first publish only reaches the user tier: the page lives at `user/<ownerId>/<slug>`, and the
+ * stored artifact's owner is the only caller allowed to publish it. A page its owner converted into an
+ * official post stays this artifact's page, so a later republish updates the post at its new address.
  */
+
+/** How long a revise, restore, finalize or conversion may hold a page; must match their lock TTLs. */
+const LOCK_TTL_MS = 180_000;
 
 type PublishLogger = NonNullable<Parameters<typeof invalidatePublishCdn>[1]>;
 
@@ -90,9 +100,9 @@ export interface PublishedPage {
 export type StoredAccessGate =
   { kind: 'passphrase'; passphraseHash: string } | { kind: 'domain'; allowedDomains: string[] };
 
-interface PreviousPage {
+interface PreviousPage extends PublishedAddress {
   publicId: string;
-  slug: string;
+  publishedAs: PublishedAs | null | undefined;
   publishedAt: Date;
   ownerId: string;
   lastPublishedBy?: string;
@@ -114,15 +124,30 @@ export { absolutePublishUrl };
 
 // The suffix is derived from the artifact id, not random: two concurrent publishes of one artifact without a
 // slug then target the same slug, so the unique index turns the loser into a 409 instead of a second page.
-function slugFromTitle(title: string, artifactId: string): string {
+function slugFromTitle(title: string, artifactId: string, attempt = 0): string {
   const base = title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 50)
     .replace(/-+$/, '');
-  return `${base.length >= 3 ? base : 'page'}-${createHash('sha256').update(artifactId).digest('hex').slice(0, 6)}`;
+  const seed = attempt === 0 ? artifactId : `${artifactId}:${attempt}`;
+  return `${base.length >= 3 ? base : 'page'}-${createHash('sha256').update(seed).digest('hex').slice(0, 6)}`;
 }
+
+const DERIVED_SLUG_ATTEMPTS = 5;
+
+/** The derived slug, or the next one in the same fixed order when an official post left that address behind. */
+async function freeSlugFromTitle(artifact: StoredArtifactToPublish, userId: string): Promise<string> {
+  for (let attempt = 0; attempt < DERIVED_SLUG_ATTEMPTS; attempt++) {
+    const slug = slugFromTitle(artifact.title, artifact.id, attempt);
+    if (!(await findPostByFormerAddress({ tier: 'user', scopeId: userId, slug }))) return slug;
+  }
+  throw slugReserved();
+}
+
+const slugReserved = () =>
+  new ConflictError('This slug belongs to a page that is now an official post. Choose a different slug.');
 
 function violation(type: ValidationViolation['type'], message: string): UnprocessableEntityError {
   return new UnprocessableEntityError('Validation failed', {
@@ -181,19 +206,23 @@ function contentState(artifact: StoredArtifactToPublish, content: string) {
   return { version: artifact.version, contentSha256: createHash('sha256').update(content).digest('hex') };
 }
 
-/** The caller's newest user-tier page for the artifact, or exactly `publicId` when given. */
+/** The caller's pages for an artifact: those in their own space, and official posts converted from there. */
+const ownedArtifactPages = (userId: string) => ({
+  ownerId: userId,
+  deletedAt: null,
+  $or: [{ tier: 'user' as const, scopeId: userId }, convertedFromUserSpace(userId)],
+});
+
+/** The caller's newest page for the artifact, or exactly `publicId` when given. */
 function findPreviousPage(artifactId: string, userId: string, publicId?: string) {
   return PublishedArtifact.findOne({
     'source.artifactId': artifactId,
-    ownerId: userId,
-    tier: 'user',
-    scopeId: userId,
-    deletedAt: null,
+    ...ownedArtifactPages(userId),
     ...(publicId ? { publicId } : {}),
   })
     .sort(LATEST_PAGE_FIRST)
     .select(
-      'publicId slug publishedAt ownerId lastPublishedBy visibility size sha256Index storageKeyPrefix indexObjectPath versions shareTokens agentUpdatePermission'
+      'publicId tier scopeId slug publishedAs publishedAt ownerId lastPublishedBy visibility size sha256Index storageKeyPrefix indexObjectPath versions shareTokens agentUpdatePermission'
     )
     .lean<PreviousPage | null>();
 }
@@ -213,7 +242,8 @@ async function writePage(
 ): Promise<PublishedPage> {
   const { user, artifact, logger, slug, previous, settings, page } = input;
   const storage = getPublishedArtifactsStorage();
-  const canonicalPrefix = buildPublishS3KeyPrefix('user', user.id, slug);
+  const { tier, scopeId } = previous ?? { tier: 'user' as const, scopeId: user.id };
+  const canonicalPrefix = buildPublishS3KeyPrefix(tier, scopeId, slug);
   const manifestFile: ArtifactFile = {
     path: 'index.html',
     size: page.buffer.length,
@@ -242,10 +272,10 @@ async function writePage(
     },
     quota: {
       ownerId: user.id,
-      orgScopeId: null,
-      publishedAs: null,
+      orgScopeId: tier === 'organization' ? scopeId : null,
+      publishedAs: previous?.publishedAs,
       isAdmin: user.isAdmin,
-      replacing: { tier: 'user', scopeId: user.id, slug },
+      replacing: { tier, scopeId, slug },
     },
   });
   if (!quota.ok) {
@@ -300,23 +330,23 @@ async function writePage(
       ? await PublishedArtifact.findOneAndUpdate(
           {
             publicId: previous.publicId,
-            tier: 'user',
-            scopeId: user.id,
+            tier,
+            scopeId,
             slug,
             deletedAt: null,
             ownerId: user.id,
             'source.artifactId': artifact.id,
             ...publishedContentSnapshotFilter(previous),
-            revisingAt: null,
+            $or: [{ revisingAt: null }, { revisingAt: { $lt: new Date(now.getTime() - LOCK_TTL_MS) } }],
           },
-          { $set: fields, ...versionsPushUpdate(versionsToPush) },
+          { $set: { ...fields, revisingAt: null }, ...versionsPushUpdate(versionsToPush) },
           { upsert: false, returnDocument: 'after', runValidators: true }
         )
       : await PublishedArtifact.create({
           ...fields,
           v1ArtifactId: artifact.id,
-          tier: 'user',
-          scopeId: user.id,
+          tier,
+          scopeId,
           slug,
           versions: versionsToPush,
         });
@@ -325,6 +355,7 @@ async function writePage(
       throw new ConflictError('The published page changed or is being revised. Reload it before republishing.');
     }
     commitState = 'committed';
+    await recordOfficialPostChange('updated', saved, user.id);
     if (previous && priorIndex) {
       await deleteRetiredPublishedIndex({ ...previous, storageKeyPrefix: canonicalPrefix }, storage, error => {
         logger.warn(
@@ -345,7 +376,7 @@ async function writePage(
     return {
       publicId: saved.publicId,
       slug,
-      path: buildPublishUrlPath('user', user.id, slug),
+      path: buildPublishUrlPath(tier, scopeId, slug),
       visibility: saved.visibility as PublishVisibility,
       accessGateKind: saved.accessGate?.kind ?? null,
       publishedVersion: artifact.version,
@@ -386,7 +417,7 @@ export async function publishStoredArtifact(
 
   let slug: string;
   if (input.slug === undefined) {
-    slug = slugFromTitle(artifact.title, artifact.id);
+    slug = await freeSlugFromTitle(artifact, user.id);
   } else {
     const parsed = SlugSchema.safeParse(input.slug);
     if (!parsed.success) {
@@ -419,11 +450,16 @@ export async function publishStoredArtifact(
     PublishedArtifact.exists({ tier: 'user', scopeId: user.id, slug, deletedAt: null }),
   ]);
   if (previous) {
-    throw new ConflictError('This artifact already has a page. Republish it, or unpublish it first.');
+    throw new ConflictError(
+      isOfficialPost(previous)
+        ? 'This artifact already has an official post. Only a publisher of that organization can change it.'
+        : 'This artifact already has a page. Republish it, or unpublish it first.'
+    );
   }
   if (slugTaken) {
     throw new ConflictError('This slug is used by another of your pages');
   }
+  if (await findPostByFormerAddress({ tier: 'user', scopeId: user.id, slug })) throw slugReserved();
 
   await enforceExposureCeiling({
     credential: input.credential,
@@ -453,12 +489,13 @@ export async function publishStoredArtifact(
 
 /**
  * One artifact may have several pages (the web flow's "publish as new"); `publicId` names the one to refresh.
- * Omitted, the newest of the caller's user-tier pages for the artifact is refreshed.
+ * Omitted, the newest of the caller's pages for the artifact is refreshed (see {@link ownedArtifactPages}).
  */
 export async function republishStoredArtifact(input: PublishCommon & { publicId?: string }): Promise<PublishedPage> {
   const { user, artifact } = input;
   const previous = await findPreviousPage(artifact.id, user.id, input.publicId);
   if (!previous) throw new NotFoundError('Artifact is not published');
+  if (isOfficialPost(previous)) await assertMayPublishAsOrganization(previous.scopeId, user.id);
   await enforceExposureCeiling({
     credential: input.credential,
     userId: user.id,
@@ -477,8 +514,8 @@ export async function republishStoredArtifact(input: PublishCommon & { publicId?
   // A republish can push new content to a page that is public or reachable through a live share link.
   if (previous.visibility === 'public' || liveShareTokens(previous).length > 0) {
     await assertPublicationPublicLink({
-      tier: 'user',
-      scopeId: user.id,
+      tier: previous.tier,
+      scopeId: previous.scopeId,
       source: { artifactId: artifact.id },
       ownerId: user.id,
       credential: input.credential,
@@ -497,12 +534,13 @@ export async function unpublishStoredArtifact(input: {
   const { user, artifactId, logger } = input;
   const page = await PublishedArtifact.findOne({
     'source.artifactId': artifactId,
-    ownerId: user.id,
-    tier: 'user',
-    scopeId: user.id,
-    deletedAt: null,
-  });
+    ...ownedArtifactPages(user.id),
+    // A page of the caller's own goes first: an organization's post comes down only when it is the only page.
+  }).sort({ publishedAs: 1, ...LATEST_PAGE_FIRST });
   if (!page) throw new NotFoundError('Artifact is not published');
+  if (isOfficialPost(page) && !(await mayUnpublishPublication(page, user))) {
+    throw new ForbiddenError('You can no longer manage posts of this organization');
+  }
   await enforceExposureCeiling({
     credential: input.credential,
     userId: user.id,
@@ -512,7 +550,15 @@ export async function unpublishStoredArtifact(input: {
     frozen: { params: { artifactId }, publicId: page.publicId },
   });
   const wasPublic = page.visibility === 'public';
-  await page.softDelete(user.id);
+  // As in deletePublishedPage: never delete a page that became a post after it was loaded.
+  page.$where = { publishedAs: page.publishedAs ?? null };
+  await page.softDelete(user.id).catch((err: unknown) => {
+    if (err instanceof Error && err.name === 'DocumentNotFoundError') {
+      throw new ConflictError('The published page changed. Reload it before unpublishing.');
+    }
+    throw err;
+  });
+  await recordOfficialPostChange('unpublished', page, user.id);
   if (page.listedInExplore) {
     await recordExploreListingChange({
       publicId: page.publicId,

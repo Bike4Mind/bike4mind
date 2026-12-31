@@ -253,7 +253,13 @@ export const replyToBriefDecisionContract = defineEndpoint({
       description: 'The question is closed, or too many agent runs are already in flight.',
       schema: ApiErrorSchema,
     },
-    429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
+    429: {
+      description:
+        'Per-user rate limit exceeded, or the free account reached its chat daily limit ' +
+        '(`errorCode: "daily_free_limit_reached"`). The question stays open for another reply.',
+      schema: ApiErrorSchema,
+      headers: { 'Retry-After': 'Seconds to wait before retrying.' },
+    },
     502: {
       description:
         'The agent run could not be started. When the dispatch could not be confirmed either way the question ' +

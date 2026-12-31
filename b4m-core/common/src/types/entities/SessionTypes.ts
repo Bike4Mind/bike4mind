@@ -1,4 +1,4 @@
-import { IShareableDocument, IShareableStaticMethods, IUserShare } from './ShareableDocumentTypes';
+import { IShareableDocument, IShareableStaticMethods, ISpaceShare, IUserShare } from './ShareableDocumentTypes';
 import { IBaseRepository, IMongoDocument } from '.';
 import { IFabFileDocument } from './FabFileTypes';
 import { IToolDocument } from './ToolTypes';
@@ -913,6 +913,8 @@ export interface SessionTutorialMarker {
 }
 
 export interface ISession {
+  /** Space reader shares (packages/database SpaceShareableSchema). */
+  spaces?: ISpaceShare[];
   id: string;
   name: string;
   userId: string;

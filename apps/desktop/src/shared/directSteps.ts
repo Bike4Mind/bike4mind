@@ -1,5 +1,5 @@
 import {
-  DIRECTOR_AD_SHOTS,
+  DIRECTOR_MAX_SHOTS,
   DIRECTOR_MAX_SHOT_SECONDS,
   MUSIC_MODEL_CATALOG,
   MusicModelIdSchema,
@@ -22,9 +22,9 @@ import {
 } from '@bike4mind/common';
 
 /**
- * Direct's steps checklist and its pre-run cost estimate, as web Studio has them (DirectStepsPicker.tsx and
- * directEstimate.ts in apps/client/app/components/Studio/productions); keep the labels and the pricing in sync.
- * The shot count is the director's own target, since the storyboard is not written yet.
+ * Direct's steps checklist and its pre-run cost estimate. Keep the step labels in sync with web Studio's
+ * DirectStepsPicker.tsx; the estimate is Desktop's own, since a run here costs differently from a web run.
+ * The shot count is a planning figure, since the storyboard is not written yet.
  */
 
 export type DirectStepKey = DirectorOptionalStep | 'storyboard' | 'images' | 'timeline';
@@ -112,10 +112,8 @@ export interface DirectorPricing {
   local: boolean;
   /** Credits the server holds before each of the director's cloud requests; null when the model is unpriced. */
   holdCredits: number | null;
-  /** Rough credits to study a linked project and write one shot's local scene; null or absent when unpriced. */
-  sceneCredits?: number | null;
-  /** Rough credits each aspect ratio after the first adds to one shot's scene. */
-  sceneRatioCredits?: number | null;
+  /** The model's price against the one DIRECTOR_RUN_CREDITS was measured on; null when unpriced. */
+  priceScale: number | null;
 }
 
 /** What the account can make, read in main; a null list could not be read and counts as usable. */
@@ -126,6 +124,45 @@ export interface DirectPricing {
   musicModelIds: string[] | null;
   /** Absent when the director's model could not be read. */
   director?: DirectorPricing;
+  /** Aspect ratios the production is made in; absent counts as one. */
+  ratios?: number;
+  /** The production has a logo or project screenshots a template's scenes can show. */
+  brandImages?: boolean;
+}
+
+/** How a run's shots get their scenes: none written, written from scratch, or a template's ready-made shots filled. */
+export type DirectSceneWork = 'none' | 'written' | 'template';
+
+// The director is asked for about DIRECTOR_AD_SHOTS, but a 15 second ad really got 6. A longer ad gets one per 5 s.
+const AD_PLANNED_SHOTS = 6;
+const AD_SECONDS_PER_SHOT = 5;
+
+const adShots = (seconds: number): number =>
+  Math.min(DIRECTOR_MAX_SHOTS, Math.max(AD_PLANNED_SHOTS, Math.ceil(seconds / AD_SECONDS_PER_SHOT)));
+
+/**
+ * Credits for all of one run's director requests on a model of priceScale 1 (Claude Opus 5), erring high. Measured
+ * on one run (6 shots written from scratch, 3 ratios): 33,087, about 20,000 of it prompt-cache waste since fixed,
+ * which leaves about 13,000, 3,100 of that study and planning.
+ */
+export const DIRECTOR_RUN_CREDITS = {
+  /** No authored scenes: study, storyboard and the production calls. Estimated, not measured. */
+  none: 2_500,
+  /** Scenes written from scratch. */
+  written: { run: 4_000, perShot: 1_100, perShotExtraRatio: 225 },
+  /** Template shots filled in one call: a projection of 4,000 to 6,000 a run, not yet measured. */
+  template: { run: 4_500, perExtraShot: 750, perExtraRatio: 750 },
+} as const;
+
+function directorRunCredits(scenes: DirectSceneWork, shots: number, ratios: number): number {
+  if (scenes === 'none') return DIRECTOR_RUN_CREDITS.none;
+  const extraRatios = Math.max(0, ratios - 1);
+  if (scenes === 'written') {
+    const { run, perShot, perShotExtraRatio } = DIRECTOR_RUN_CREDITS.written;
+    return run + shots * (perShot + extraRatios * perShotExtraRatio);
+  }
+  const { run, perExtraShot, perExtraRatio } = DIRECTOR_RUN_CREDITS.template;
+  return run + Math.max(0, shots - AD_PLANNED_SHOTS) * perExtraShot + extraRatios * perExtraRatio;
 }
 
 // Narration runs at roughly 15 characters a second.
@@ -141,7 +178,7 @@ export const directShotPlan = (
 ): DirectShotPlan => {
   const length = durationMs ?? STUDIO_COMPOSITION_TEMPLATE_DEFINITIONS[template].durationMs;
   const seconds = Math.min(length / 1000, DIRECTOR_MAX_SHOT_SECONDS);
-  return { shots: template === 'short_film' ? filmShotCounts(length).most : DIRECTOR_AD_SHOTS, seconds };
+  return { shots: template === 'short_film' ? filmShotCounts(length).most : adShots(seconds), seconds };
 };
 
 const parseIds = <T>(ids: readonly string[], parse: (id: string) => T | undefined): T[] =>
@@ -214,8 +251,8 @@ export type DirectEstimateInput = {
   /** Steps set to local cost 0. */
   modes?: DirectStepModes;
   director?: DirectorPricing;
-  /** The director writes each shot's scene from a linked project folder. */
-  writesScenes?: boolean;
+  scenes?: DirectSceneWork;
+  ratios?: number;
 };
 
 /** Total credits, or null when no step could be priced; `partial` when some step that will run could not be. */
@@ -227,7 +264,8 @@ export function estimateDirectCredits({
   musicModel,
   modes,
   director,
-  writesScenes,
+  scenes = 'none',
+  ratios = 1,
 }: DirectEstimateInput): { credits: number; partial: boolean } | null {
   const { shots, seconds } = plan;
   const shotSeconds = seconds / shots;
@@ -251,9 +289,10 @@ export function estimateDirectCredits({
   if (directorStepOn(steps, 'music')) {
     parts.push(local('music') ? 0 : musicModel ? musicCredits(musicModel, seconds) : null);
   }
-  if (director) parts.push(director.local ? 0 : director.holdCredits);
-  if (director && !director.local && writesScenes) {
-    parts.push(typeof director.sceneCredits === 'number' ? director.sceneCredits * shots : null);
+  if (director) {
+    const { local: onThisComputer, priceScale } = director;
+    if (onThisComputer) parts.push(0);
+    else parts.push(priceScale === null ? null : Math.round(directorRunCredits(scenes, shots, ratios) * priceScale));
   }
   const priced = parts.filter((part): part is number => part !== null);
   if (priced.length === 0) return null;
@@ -271,26 +310,25 @@ export function directEstimate(
   plan: DirectShotPlan,
   steps: DirectorSteps,
   modes?: DirectStepModes,
-  writesScenes = false
+  scenes: DirectSceneWork = 'none'
 ): DirectEstimate {
   const videoModel = pricing.videoModelIds ? pickDirectVideoModel(pricing.videoModelIds) : undefined;
   const musicModel = pricing.musicModelIds ? pickDirectMusicModel(pricing.musicModelIds, plan.seconds) : undefined;
   const unavailable = new Set<DirectorOptionalStep>();
   if (pricing.videoModelIds && !videoModel && !runsLocally(modes, 'clips')) unavailable.add('clips');
   if (pricing.musicModelIds && !musicModel && !runsLocally(modes, 'music')) unavailable.add('music');
-  return {
-    unavailable,
-    estimate: estimateDirectCredits({
-      plan,
-      steps,
-      imageCredits: pricing.imageCredits,
-      videoModel,
-      musicModel,
-      modes,
-      ...(pricing.director ? { director: pricing.director } : {}),
-      writesScenes,
-    }),
-  };
+  const estimate = estimateDirectCredits({
+    plan,
+    steps,
+    imageCredits: pricing.imageCredits,
+    videoModel,
+    musicModel,
+    modes,
+    director: pricing.director,
+    scenes,
+    ratios: pricing.ratios,
+  });
+  return { unavailable, estimate: estimate && !pricing.director ? { ...estimate, partial: true } : estimate };
 }
 
 export type DirectBalanceWarning = {
@@ -300,7 +338,7 @@ export type DirectBalanceWarning = {
 } | null;
 
 /**
- * Compare the payer's balance with the estimated first director request and the combined estimate.
+ * Compare the payer's balance with the estimated first director request and the whole run's estimate.
  * The server determines the actual hold from the request. An unknown balance produces no warning.
  */
 export function directBalanceWarning(

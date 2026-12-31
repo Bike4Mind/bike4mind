@@ -53,6 +53,8 @@ export type NewAccountSpendEvent = {
   page?: SentSpendAlert;
   /** The state change whose resolved line was posted. */
   resolvedKey?: string;
+  /** An earlier event paged and ended before its resolved line was posted, so this one still owes it. */
+  pageUnresolved?: boolean;
 };
 
 type EventRecord = NewAccountSpendEvent & { _id: string; revision: number };
@@ -114,6 +116,7 @@ const schema = new Schema<EventRecord>(
     warn: sentAlert,
     page: sentAlert,
     resolvedKey: String,
+    pageUnresolved: Boolean,
   },
   { collection: 'newaccountspendevent', minimize: false }
 );
@@ -131,10 +134,10 @@ export const newAccountSpendEventRepository = {
       .maxTimeMS(OPERATION_TIMEOUT_MS)
       .lean<EventRecord>();
     if (!record) return null;
-    const { startedAt, signals, pending, warn, page, resolvedKey, revision } = record;
+    const { startedAt, signals, pending, warn, page, resolvedKey, pageUnresolved, revision } = record;
     return {
       revision,
-      event: { startedAt, signals: signals ?? {}, pending: pending ?? {}, warn, page, resolvedKey },
+      event: { startedAt, signals: signals ?? {}, pending: pending ?? {}, warn, page, resolvedKey, pageUnresolved },
     };
   },
 

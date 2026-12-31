@@ -102,6 +102,36 @@ describe('EmailSendAttemptRepository.getRunHistory', () => {
   });
 });
 
+describe('EmailSendAttemptRepository.countDeliveredUsers', () => {
+  const sentTo = (recipientId: string, recipientEmail: string, extra: Record<string, unknown> = {}) =>
+    attempt(EmailSendStatus.SENT, { recipientType: 'user', recipientId, recipientEmail, ...extra });
+
+  it('counts distinct people, and how many of them are staff', async () => {
+    await sentTo('u-1', 'ann@staff.example');
+    await sentTo('u-1', 'ann@staff.example');
+    await sentTo('u-2', 'Bob@STAFF.example');
+    await sentTo('u-3', 'cat@notstaff.example');
+    await sentTo('u-4', 'dan@staff.example', { isTestEmail: true });
+    await sentTo('u-5', 'eve@staff.example', { status: EmailSendStatus.BOUNCED });
+    await sentTo('s-1', 'fay@staff.example', { recipientType: 'subscriber' });
+    await sentTo('u-6', 'gus@staff.example', { jobId: 'job-2' });
+
+    await expect(repo.countDeliveredUsers('job-1', ['staff.example'])).resolves.toEqual({ recipients: 3, staff: 2 });
+  });
+
+  it('counts a person once as staff when only one of their addresses is staff', async () => {
+    await sentTo('u-1', 'ann@example.org');
+    await sentTo('u-1', 'ann@staff.example');
+    await expect(repo.countDeliveredUsers('job-1', ['staff.example'])).resolves.toEqual({ recipients: 1, staff: 1 });
+  });
+
+  it('has no staff without staff domains, and is zero for a job that reached no one', async () => {
+    await sentTo('u-1', 'ann@staff.example');
+    await expect(repo.countDeliveredUsers('job-1', [])).resolves.toEqual({ recipients: 1, staff: 0 });
+    await expect(repo.countDeliveredUsers('job-2', ['staff.example'])).resolves.toEqual({ recipients: 0, staff: 0 });
+  });
+});
+
 describe('EmailSendAttemptRepository.firstRealDeliveryAt', () => {
   const day = (n: number) => new Date(Date.UTC(2026, 0, n));
 

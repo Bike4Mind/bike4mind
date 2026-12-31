@@ -29,6 +29,7 @@ import { generationJobRepository, questRepository, usageEventRepository } from '
 import { createImageJobs } from '@bike4mind/services/imageJobs';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { getCreateImageJobsDeps } from '@bike4mind/server-utils/generationJobs/wiring';
 import { discardJobInputFiles } from '@bike4mind/server-utils/generationJobs/discardJobInputFiles';
 import { imageJobRefusalBody } from '@bike4mind/server-utils/generationJobs/studioImageJobResponse';
@@ -155,6 +156,13 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
         req,
         billingOrganizationId: organizationId,
         usageEventRepository,
+        logger: req.logger,
+      });
+      await checkFreeTierFeatureDailyLimit({
+        user: req.user,
+        feature: 'image',
+        billingOrganizationId: organizationId,
+        req,
         logger: req.logger,
       });
       const { sessionId, asyncPromises, session } = await getOrCreateSession({

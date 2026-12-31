@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   ApiKeyScope,
   CreditHolderType,
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   HTTPError,
   TooManyRequestsError,
   VOICE_FREE_DAILY_LIMIT_ERROR_CODE,
@@ -29,6 +30,7 @@ const h = vi.hoisted(() => ({
   admitCall: vi.fn(),
   refuseFree: vi.fn(),
   admitDaily: vi.fn(),
+  chatLimit: vi.fn(),
   releaseStart: vi.fn(),
   releaseSlot: vi.fn(),
   assertCallLength: vi.fn(),
@@ -91,6 +93,12 @@ vi.mock('@bike4mind/utils', () => ({
   ),
   getSettingsValue: (name: string, settings: Record<string, unknown>) => settings[name],
 }));
+vi.mock('@bike4mind/llm-adapters', () => ({
+  buildApiKeyTable: () => ({}),
+  getAvailableModels: async () => [{ id: 'claude-sonnet-4-6' }],
+}));
+vi.mock('@bike4mind/auth/apiKeyService', () => ({ getEffectiveLLMApiKeys: async () => ({}) }));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: {} }));
 vi.mock('@bike4mind/voice', () => ({
   createElevenLabsConversationalTransport: () => ({
     estimateCost: () => ({ creditsToReserve: 1 }),
@@ -104,6 +112,10 @@ vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
 vi.mock('@server/voice/voiceSessionToken', () => ({ signVoiceSessionToken: h.signToken }));
 vi.mock('@server/voice/realtimeVoiceAgent', () => ({ assertVoiceAgentCallLengthCapped: h.assertCallLength }));
 vi.mock('@bike4mind/server-utils/voice/voicePlanUsage', () => ({ refuseFreeVoiceWhenPlanLow: h.refuseFree }));
+vi.mock('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit')>()),
+  checkFreeTierFeatureDailyLimit: h.chatLimit,
+}));
 vi.mock('@bike4mind/server-utils/voice/voiceDailyLimit', () => ({ admitFreeVoiceCall: h.admitDaily }));
 vi.mock('@bike4mind/server-utils/voice/voiceCallCapacity', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/voice/voiceCallCapacity')>()),
@@ -143,6 +155,8 @@ const run = (apiKeyInfo?: {
   });
 };
 
+const CATALOG = [{ id: 'claude-sonnet-4-6' }];
+
 const mintedClaims = () => h.signToken.mock.calls[0][0] as { adminRoleWithheld?: boolean };
 
 describe('POST /api/v1/voice/sessions - admin role in the session token', () => {
@@ -164,7 +178,7 @@ describe('POST /api/v1/voice/sessions - admin role in the session token', () => 
     vi.mocked(createModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => true });
     await expect(run()).rejects.toBe(refusal);
     expect(assertAdmission).toHaveBeenCalledWith('elevenlabs');
-    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), undefined, false, {
+    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), CATALOG, false, {
       feature: 'voiceConversation',
       viaApiKey: false,
     });
@@ -173,14 +187,23 @@ describe('POST /api/v1/voice/sessions - admin role in the session token', () => 
   });
 
   it('judges the transport under the voice rule and the reasoning model under the chat rule, for a key too', async () => {
-    const assertAdmission = vi.fn(async () => {});
-    vi.mocked(createModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => true });
+    const assertTransport = vi.fn(async () => {});
+    const assertReasoning = vi.fn(async () => {});
+    vi.mocked(createModelAdmission)
+      .mockResolvedValueOnce({ assert: assertTransport, admits: async () => true })
+      .mockResolvedValueOnce({ assert: assertReasoning, admits: async () => true });
     await run({ keyId: 'key-1', scopes: [ApiKeyScope.AI_GENERATE] });
-    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), undefined, false, {
+    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), CATALOG, false, {
       feature: 'voiceConversation',
       viaApiKey: true,
     });
-    expect(assertAdmission.mock.calls).toEqual([['elevenlabs'], [expect.any(String), { feature: 'chat' }]]);
+    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), CATALOG, false, {
+      feature: 'chat',
+      viaApiKey: true,
+      organizationId: 'home-org',
+    });
+    expect(assertTransport.mock.calls).toEqual([['elevenlabs']]);
+    expect(assertReasoning.mock.calls).toEqual([['claude-sonnet-4-6']]);
   });
 
   it.each([false, true])('signs trusted file-input admission %s for a key', async allowed => {
@@ -407,6 +430,7 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     vi.clearAllMocks();
     h.settings.freeTierDailyVoiceMinutes = 10;
     delete h.settings.enforceCredits;
+    delete h.settings.freeTierFeatureAccess;
     h.countActive.mockReset().mockResolvedValue(0);
     h.admitCall.mockResolvedValue({ slotId: 'slot-1', release: h.releaseSlot });
     h.admitDaily.mockResolvedValue({ release: h.releaseStart });
@@ -421,7 +445,13 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
 
   it('takes a slot before the notebook, stores it on the hold, and keeps it for the call', async () => {
     await start();
-    expect(h.admitCall).toHaveBeenCalledWith(expect.objectContaining({ route: 'v2', store: { cache: true } }));
+    expect(h.admitCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        limits: { maxConcurrentCalls: 10, freeMaxConcurrentCalls: 8 },
+        route: 'v2',
+        store: { cache: true },
+      })
+    );
     expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ callSlotId: 'slot-1' }));
     expect(h.releaseSlot).not.toHaveBeenCalled();
   });
@@ -446,6 +476,38 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     expect(h.createSession).not.toHaveBeenCalled();
     expect(h.transportCreate).not.toHaveBeenCalled();
     expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it('refuses a new call with 429 daily_free_limit_reached once the chat allowance is used up, before a slot', async () => {
+    h.chatLimit.mockRejectedValueOnce(
+      new TooManyRequestsError('chat limit', { errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE, retryAfter: 90 })
+    );
+    await expect(start()).rejects.toMatchObject({
+      statusCode: 429,
+      message: expect.stringContaining('chat allowance'),
+      additionalInfo: { errorCode: 'daily_free_limit_reached', retryAfter: 90 },
+    });
+    expect(h.chatLimit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user: expect.objectContaining({ id: 'owner-1' }),
+        feature: 'chat',
+        billingOrganizationId: 'home-org',
+      })
+    );
+    for (const effect of [h.admitCall, h.admitDaily, h.createSession, h.transportCreate, h.reserve])
+      expect(effect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ dailyLimit: 30, maxConcurrent: 4 }, 30, 4],
+    [{ dailyLimit: 0, maxConcurrent: 0 }, 0, 0],
+  ])('holds free callers to the limits of the voice rule %j', async (voiceConversation, limitMinutes, freeMax) => {
+    h.settings.freeTierFeatureAccess = { voiceConversation };
+    await start();
+    expect(h.admitDaily).toHaveBeenCalledWith(expect.objectContaining({ limitMinutes }));
+    expect(h.admitCall).toHaveBeenCalledWith(
+      expect.objectContaining({ limits: { maxConcurrentCalls: 10, freeMaxConcurrentCalls: freeMax } })
+    );
   });
 
   it('checks the daily voice limit with the slot taken, before the provider', async () => {

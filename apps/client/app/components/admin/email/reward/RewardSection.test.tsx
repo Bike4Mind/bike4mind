@@ -50,10 +50,13 @@ const bonus = (overrides: Partial<CampaignBonus> & Pick<CampaignBonus, 'id'>): C
   createdAt: '2026-12-17T09:00:00.000Z',
   stats: {
     recipients: 2400,
+    recipientsStaff: 0,
     clicks: 0,
     claims: 0,
+    claimsStaff: 0,
     queued: 0,
     paidCredits: 0,
+    paidCreditsStaff: 0,
     maxSpend: 600_000,
     fullyClaimed: false,
   },
@@ -65,10 +68,13 @@ const activeBonus = bonus({
   status: 'active',
   stats: {
     recipients: 2400,
+    recipientsStaff: 0,
     clicks: 1902,
     claims: 214,
+    claimsStaff: 0,
     queued: 6,
     paidCredits: 53_500,
+    paidCreditsStaff: 0,
     maxSpend: 600_000,
     fullyClaimed: false,
   },
@@ -477,7 +483,7 @@ describe('RewardSection', () => {
     fireEvent.click(await screen.findByTestId('email-job-reward-activate-btn'));
 
     const dialog = await screen.findByTestId('email-job-reward-activate-dialog');
-    expect(dialog).toHaveTextContent('Recipients of "December newsletter", staff excluded');
+    expect(dialog).toHaveTextContent('Recipients of "December newsletter" (2,400 people)');
     expect(dialog).toHaveTextContent('50,000 credits (first 500 people x 100)');
     expect(dialog).toHaveTextContent('650,000 credits across 2 bonuses');
     expect(within(dialog).getByTestId('email-job-reward-activate-dialog-typed-input')).toHaveFocus();
@@ -494,6 +500,32 @@ describe('RewardSection', () => {
     expect(screen.queryByTestId('email-job-reward-activate-dialog')).not.toBeInTheDocument();
   });
 
+  it('says how many recipients are staff before activating', async () => {
+    renderSection(listing([{ ...draftBonus, stats: { ...draftBonus.stats, recipientsStaff: 9 } }]));
+    fireEvent.click(await screen.findByTestId('email-job-reward-activate-btn'));
+    expect(await screen.findByTestId('email-job-reward-activate-dialog')).toHaveTextContent(
+      'Recipients of "December newsletter" (2,400 people, includes 9 staff)'
+    );
+  });
+
+  it('shows the staff share under Recipients and Claims only when there is one', async () => {
+    renderSection(
+      listing([{ ...activeBonus, stats: { ...activeBonus.stats, recipientsStaff: 1200, claimsStaff: 3 } }])
+    );
+    const card = await openBonus('b1');
+    expect(within(card).getByTestId('email-job-reward-stat-recipients')).toHaveTextContent(/^2,400$/);
+    expect(within(card).getByTestId('email-job-reward-stat-recipients-staff')).toHaveTextContent(/^1,200 staff$/);
+    expect(within(card).getByTestId('email-job-reward-stat-claims-staff')).toHaveTextContent(/^3 staff$/);
+  });
+
+  it('shows no staff line when no staff are counted', async () => {
+    renderSection(listing([activeBonus]));
+    const card = await openBonus('b1');
+    expect(within(card).getByTestId('email-job-reward-stat-recipients')).toHaveTextContent('2,400');
+    expect(within(card).queryByTestId('email-job-reward-stat-recipients-staff')).not.toBeInTheDocument();
+    expect(within(card).queryByTestId('email-job-reward-stat-claims-staff')).not.toBeInTheDocument();
+  });
+
   it('asks for the re-counted max spend when the audience moved since the draft was saved', async () => {
     api.post.mockRejectedValueOnce(
       apiError(400, {
@@ -501,6 +533,7 @@ describe('RewardSection', () => {
         field: 'confirmMaxSpend',
         maxSpend: 52_000,
         recipients: 2600,
+        recipientsStaff: 12,
       })
     );
     renderSection(listing([draftBonus]));
@@ -512,6 +545,7 @@ describe('RewardSection', () => {
     expect(await within(dialog).findByTestId('email-job-reward-dialog-error')).toHaveTextContent(
       'The audience changed since this bonus was saved. This bonus could spend 52000 credits.'
     );
+    expect(dialog).toHaveTextContent('(2,600 people, includes 12 staff)');
     typeInto('email-job-reward-activate-dialog-typed-input', '52000', dialog);
     fireEvent.click(within(dialog).getByTestId('email-job-reward-activate-dialog-confirm-btn'));
     await waitFor(() =>

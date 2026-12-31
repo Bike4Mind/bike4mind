@@ -5,7 +5,15 @@ import type { StudioShot } from '@bike4mind/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openProjectDiscovery } from '../projectDiscovery';
 import type { AuthoredShot, SceneReview } from './authoredSceneRunner';
-import { MAX_SHOT_ATTEMPTS, MAX_TURN_ATTEMPTS, createSceneAuthoring, type SceneSubmission } from './sceneAuthoring';
+import {
+  MAX_SHOT_ATTEMPTS,
+  MAX_TURN_ATTEMPTS,
+  WORDS_ONLY,
+  createSceneAuthoring,
+  scenesInOtherLooks,
+  type SceneAuthoringDeps,
+  type SceneSubmission,
+} from './sceneAuthoring';
 
 let root: string;
 let work: string;
@@ -48,7 +56,7 @@ const submission = (overrides: Partial<SceneSubmission> = {}): SceneSubmission =
   ...overrides,
 });
 
-function setup(folder: string | null = root) {
+function setup(folder: string | null = root, extra: Partial<SceneAuthoringDeps> = {}) {
   const review = vi.fn(async (_shot: AuthoredShot, _dir: string, _signal: AbortSignal) => CLEAN);
   const runner = {
     probe: async () => ({ available: true }),
@@ -65,6 +73,7 @@ function setup(folder: string | null = root) {
         saved = text;
       },
     },
+    ...extra,
   });
   return { authoring, runner, review };
 }
@@ -244,6 +253,101 @@ describe('a production in several shapes', () => {
     expect(await authoring.has(shot(), ['9:16', '16:9'])).toBe(true);
     expect(await authoring.has(shot(), ['9:16'])).toBe(false);
     expect(await authoring.prepare(shot(), '16:9', work)).not.toHaveProperty('reason');
+  });
+});
+
+describe('a production with a look', () => {
+  const look = { id: 'paper-collage', colors: ['#2f6b4a'] } as const;
+  const words = { html: '<div class="words"><span>Made by hand</span></div>', css: '', script: '' };
+
+  it('loads the look into the check and the render, whatever is chosen later', async () => {
+    const { authoring, review } = setup(root, { look });
+    await authoring.submit(submission(), signal());
+    expect(review.mock.calls[0]![0].look?.css).toContain('.paper');
+    const later = setup(root, { look: { id: 'cinematic', colors: [] } });
+    const prepared = await later.authoring.prepare(shot(), '16:9', work);
+    if ('reason' in prepared) throw new Error(prepared.reason);
+    await prepared.render(signal());
+    expect(later.runner.render.mock.calls[0]![0].look?.css).toContain('.paper');
+  });
+
+  it('sends no look without one', async () => {
+    const { authoring, review } = setup();
+    await authoring.submit(submission({ scene: words, assets: [], middle: true }), signal());
+    expect(review.mock.calls[0]![0]).not.toHaveProperty('look');
+    expect(await authoring.style(['16:9'], true, signal())).toBeNull();
+  });
+
+  it('refuses a middle shot of words alone before rendering it, but not an end shot', async () => {
+    const { authoring, review } = setup(root, { look });
+    const wordy = submission({ scene: words, assets: [] });
+    expect(await authoring.submit({ ...wordy, middle: true }, signal())).toMatchObject({
+      status: 'rejected',
+      errors: [WORDS_ONLY],
+    });
+    expect(review).not.toHaveBeenCalled();
+    const end = await authoring.submit(wordy, signal());
+    expect(end.status).toBe('saved');
+    expect(end.warnings.join()).toMatch(/no logo or product picture/);
+  });
+
+  it('keeps the shared styles out of a self-contained scene, and as they were after it', async () => {
+    const { authoring, review } = setup(root, { look });
+    await authoring.submit(submission({ sharedCss: '.x{}' }), signal());
+    await authoring.submit(
+      submission({ shot: shot({ id: 'shot-2', prompt: 'filled' }), selfContained: true }),
+      signal()
+    );
+    await authoring.submit(submission({ shot: shot({ id: 'shot-3', prompt: 'by hand' }) }), signal());
+    expect(review.mock.calls.map(([checked]) => checked.sharedCss)).toEqual(['.x{}', '', '.x{}']);
+  });
+
+  it('does not carry shared styles over from another look', async () => {
+    await setup(root, { look }).authoring.submit(submission({ sharedCss: '.x{}' }), signal());
+    const { authoring, review } = setup(root, { look: { id: 'cinematic', colors: [] } });
+    await authoring.submit(submission({ shot: shot({ id: 'shot-2', prompt: 'next' }) }), signal());
+    expect(review.mock.calls[0]![0].sharedCss).toBe('');
+  });
+
+  it('finds the shots still in another look after it is changed or cleared', async () => {
+    await setup(root, { look }).authoring.submit(submission(), signal());
+    const shots = [shot({ id: 'shot-3' }), shot({ id: 'shot-4', prompt: 'not written yet' })];
+    const old = [{ shotId: 'shot-3', look: 'paper-collage' }];
+    expect(scenesInOtherLooks(saved, shots, 'cinematic')).toEqual(old);
+    expect(scenesInOtherLooks(saved, shots, undefined)).toEqual(old);
+    expect(scenesInOtherLooks(saved, shots, 'paper-collage')).toEqual([]);
+    expect(scenesInOtherLooks(null, shots, 'cinematic')).toEqual([]);
+  });
+
+  it('draws the frames of the look with caption room only when captions are on', async () => {
+    const { authoring, runner } = setup(root, { look });
+    await authoring.style(['9:16'], true, signal());
+    expect(runner.frame.mock.calls[0]![0].captionFraction).toBeGreaterThan(0.2);
+    runner.frame.mockClear();
+    await authoring.style(['9:16'], false, signal());
+    expect(runner.frame.mock.calls[0]![0].captionFraction).toBe(0);
+  });
+
+  it('explains the look, and still does when its frames cannot be drawn', async () => {
+    const { authoring, runner } = setup(root, { look });
+    expect((await authoring.style(['16:9', '9:16'], true, signal()))?.sheets).toHaveLength(2);
+    runner.frame.mockRejectedValue(new Error('no browser'));
+    const style = await authoring.style(['16:9'], true, signal());
+    expect(style?.sheets).toEqual([]);
+    expect(style?.text).toContain('look.place');
+  });
+
+  it('uses an attached image with no folder linked, and refuses a project path there', async () => {
+    const path = 'product-images/hiker.png';
+    const images = {
+      list: async () => ({ items: [], missing: [] }),
+      locate: async (wanted: string) => (wanted === path ? join(root, 'art/hiker.png') : null),
+    };
+    const { authoring } = setup(null, { look, images });
+    const own = submission({ assets: [{ path, name: 'hiker.png' }], middle: true });
+    expect(await authoring.submit(own, signal())).toMatchObject({ status: 'saved' });
+    expect(await authoring.prepare(shot(), '16:9', work)).not.toHaveProperty('reason');
+    expect((await authoring.submit(submission(), signal())).errors.join()).toMatch(/no project folder is linked/);
   });
 });
 

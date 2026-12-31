@@ -1,0 +1,24 @@
+{
+  "model": "subq-snap-1.3",
+  "answers": {
+    "frustration": {
+      "type": "score",
+      "score": 0.9502123109996319,
+      "legend": {
+        "0": "calm",
+        "1": "frustrated",
+        "2": "angry"
+      },
+      "probabilities": {
+        "0": 0.069768026471138,
+        "1": 0.9102516770362854,
+        "2": 0.01998031698167324
+      },
+      "confidence": 0.8653774848207831
+    }
+  },
+  "usage": {
+    "input_tokens": 90,
+    "output_tokens": 0
+  }
+}

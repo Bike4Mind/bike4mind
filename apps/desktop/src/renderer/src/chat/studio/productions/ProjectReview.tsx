@@ -20,7 +20,7 @@ export function projectBriefText(scan: ProductionProjectScan): string {
   return [head, about].filter(Boolean).join('. ').replace(/\.\.+/g, '.').slice(0, DIRECT_BRIEF_MAX_LENGTH);
 }
 
-/** `authored`: the director writes the shots from the folder's files. `scenes`: templates show its brand and screens. */
+/** `authored`: the director writes the shots from the folder's files. `scenes`: the built-in layouts show its brand and screens. */
 export type LocalProjectUse = 'authored' | 'scenes';
 
 /** What local clips will take from the linked folder, one line each, as localGeneration/keyFrameBrand.ts reads it. */
@@ -39,8 +39,8 @@ export function localProjectLines(scan: ProductionProjectScan, use: LocalProject
     return [
       "The director reads this folder and writes each shot as its own scene, from the project's real art, interface and wording.",
       parts.length
-        ? `A shot it cannot write is drawn from a plain template with this project's ${parts.join(', ')}.`
-        : 'A shot it cannot write is drawn from a plain template with only the brand kit.',
+        ? `A shot it cannot write is drawn from a plain layout with this project's ${parts.join(', ')}.`
+        : 'A shot it cannot write is drawn from a plain layout with only the brand kit.',
     ];
   }
   const lines = parts.length

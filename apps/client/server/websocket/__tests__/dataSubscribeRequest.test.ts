@@ -19,6 +19,9 @@ import {
  * further down the handler never runs and doesn't need mocking.
  */
 
+const mockWithSpaceReach = vi.hoisted(() => vi.fn(async (u: unknown) => u));
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: mockWithSpaceReach }));
+
 vi.mock('@aws-sdk/client-apigatewaymanagementapi', () => ({
   GoneException: class GoneException extends Error {},
 }));
@@ -492,6 +495,8 @@ describe('dataSubscribeRequest WS handler - quest field scoping', () => {
     // The callback belongs to whichever API key armed it, possibly a collaborator's.
     expect(scopedFields).toEqual(serverOnlyQuestExclusions);
     expect(noopLogger.warn).not.toHaveBeenCalled();
+    // Nothing rescopes a subscription when Space access ends, so the scope must not use Space reach.
+    expect(mockWithSpaceReach).not.toHaveBeenCalled();
   });
 
   it('still excludes returnValue/error when the caller only has a share on the requested session', async () => {

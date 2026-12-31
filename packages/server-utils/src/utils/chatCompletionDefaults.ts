@@ -3,6 +3,9 @@ import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/Ad
 import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
 import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
 import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
+import { artifactRepository } from '@bike4mind/database/models/content/ArtifactModel';
+import { artifactContentRepository } from '@bike4mind/database/models/content/ArtifactContentModel';
+import { artifactVersionRepository } from '@bike4mind/database/models/content/ArtifactVersionModel';
 import { Connection } from '@bike4mind/database/models/social/ConnectionModel';
 import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
 import { defineAbilitiesFor } from '@bike4mind/database/ability';
@@ -220,6 +223,11 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
       lakeAccessEvents: lakeAccessEventRepository,
       lakeFollows: lakeFollowRepository,
       scopedSettings: scopedSettingsRepository,
+      // list_artifacts / get_artifact. No artifactSources here: that reader lives in apps/client, so
+      // notebook names come back null on these paths while ids and access are the same.
+      artifacts: artifactRepository,
+      artifactContents: artifactContentRepository,
+      artifactVersions: artifactVersionRepository,
       ...lakeWriteToolDb,
     },
     storage: getFilesStorage(),

@@ -111,7 +111,12 @@ export const startAgentExecutionContract = defineEndpoint({
         'another, or stop one with `POST /api/v1/agent-executions/{id}/cancel`.',
       schema: ApiErrorSchema,
     },
-    429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
+    429: {
+      description:
+        'Rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`).',
+      schema: ApiErrorSchema,
+      headers: { 'Retry-After': 'Seconds to wait before retrying.' },
+    },
     502: {
       description:
         'The executor could not be dispatched. When dispatch_unconfirmed is true, poll execution_id before ' +
