@@ -508,8 +508,8 @@ const webRuntimePermissions = [
   },
   ...providerFederation.permissions,
   // The dispatcher for callable functions: it stores data files and signs the runtime's read links. The bucket
-  // policy names the roles it accepts (infra/callableFunctionDataPolicy.ts): this one, and with a narrower grant the
-  // async call consumer (callableFunctionCallQueue in infra/queues.ts), which runs the same dispatcher.
+  // policy names the roles it accepts (infra/callableFunctionDataPolicy.ts): this one, and with a narrower grant each
+  // other process that runs the same dispatcher (callableFunctionDataForCallRunners).
   ...callableFunctionDataForWeb.permissions,
   ...previewSleepForWeb.permissions,
   ...callableFunctionSourceFetchForDispatchers.permissions,

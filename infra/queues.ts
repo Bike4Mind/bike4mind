@@ -32,7 +32,7 @@ import { mcpHandler } from './mcp';
 import { appUrlForLambdaEnv, cdnUrlForLambdaEnv, router, routerDistributionId } from './router';
 import { searxngUrl } from './searxng';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
-import { callableFunctionDataForCallWorker, callableFunctionDataForEraser } from './callableFunctionData';
+import { callableFunctionDataForCallRunners, callableFunctionDataForEraser } from './callableFunctionData';
 import { callableFunctionSourceFetchForDispatchers } from './callableFunctionSourceFetch';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
 
@@ -821,12 +821,12 @@ const callableFunctionCallQueueSubscription = subscribeUnlessPreview(
     environment: {
       ...DEFAULT_LAMBDA_ENVIRONMENT,
       ...callableFunctionRuntimeForCallers.environment,
-      ...callableFunctionDataForCallWorker.environment,
+      ...callableFunctionDataForCallRunners.environment,
       ...callableFunctionSourceFetchForDispatchers.environment,
     },
     permissions: [
       ...callableFunctionRuntimeForCallers.permissions,
-      ...callableFunctionDataForCallWorker.permissions,
+      ...callableFunctionDataForCallRunners.permissions,
       ...callableFunctionSourceFetchForDispatchers.permissions,
     ],
   },

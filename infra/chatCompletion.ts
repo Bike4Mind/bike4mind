@@ -42,7 +42,9 @@ import { transitionalDefaultSecurityGroupIds } from './appSecurityGroup';
 import { appSecurityGroup, cluster, resolvedVpcId, vpc, vpcId } from './vpc';
 import { websocketApi } from './websocket';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
+import { callableFunctionDataForCallRunners } from './callableFunctionData';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
+import { callableFunctionSourceFetchForDispatchers } from './callableFunctionSourceFetch';
 
 /**
  * Quest Processor Service
@@ -448,6 +450,8 @@ export const chatCompletion = new sst.aws.Service('ChatCompletion', {
     ...providerFederation.permissions,
     ...(secretsAtRestKey ? [secretsAtRestDecryptPermission(secretsAtRestKey.arn, $app.stage)] : []),
     ...callableFunctionRuntimeForCallers.permissions,
+    ...callableFunctionDataForCallRunners.permissions,
+    ...callableFunctionSourceFetchForDispatchers.permissions,
   ],
   environment: {
     // First, so a core variable of the same name always wins.
@@ -463,6 +467,8 @@ export const chatCompletion = new sst.aws.Service('ChatCompletion', {
     ...(searxngUrl ? { SEARXNG_BASE_URL: searxngUrl } : {}),
     ...providerFederation.environment,
     ...callableFunctionRuntimeForCallers.environment,
+    ...callableFunctionDataForCallRunners.environment,
+    ...callableFunctionSourceFetchForDispatchers.environment,
     // One task runs many chats at once, unlike a Lambda, which the default of 2 (db-core utils/mongo.ts)
     // is sized for. A write waiting on another chat's transaction keeps its connection until that commits.
     MONGODB_MAX_POOL_SIZE: '10',
