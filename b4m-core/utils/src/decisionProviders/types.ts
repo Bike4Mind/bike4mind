@@ -25,12 +25,18 @@ export type ProviderDecision = {
   /** The vendor's resolved model id (e.g. a versioned id for a `-latest` alias). */
   model: string;
   answers: RawDecisionAnswer[];
-  usage: { inputTokens: number; outputTokens: number };
+  /** `imageInputTokens` is the part of `inputTokens` the vendor reports as image tokens, billed at the image rate. */
+  usage: { inputTokens: number; outputTokens: number; imageInputTokens?: number };
 };
 
 export interface DecisionProvider {
   readonly id: DecisionProtocol;
   readonly models: readonly DecisionModelId[];
+  /**
+   * Catalog models of this protocol the adapter deliberately does not serve in this deployment (e.g. a vendor whose
+   * base URL is misconfigured). They stay unregistered, so they answer `model_unavailable`.
+   */
+  readonly disabledModels?: readonly DecisionModelId[];
   /** One bounded call. Never retries: `decideWithRetry` owns the retry policy. */
   decide(request: DecisionProviderRequest, ctx: DecisionProviderContext): Promise<ProviderDecision>;
 }

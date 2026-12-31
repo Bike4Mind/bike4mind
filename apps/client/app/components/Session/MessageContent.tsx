@@ -56,7 +56,7 @@ import { CorrectionComposer } from './CorrectionComposer';
 import { useSessionExportActionsDisabled } from './SessionExportActionsContext';
 import { useSessionReadOnly } from './SessionReadOnlyContext';
 import { useSubscribeChatCompletion } from '@client/app/hooks/useSubscribeChatCompletion';
-import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
+import { useLockedModels, useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { useGetFabFilesByQuestId } from '@client/app/hooks/data/fabFiles';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { feedbackSessionQueryKey, useGetFeedbackBySessionId } from '@client/app/hooks/data/feedback';
@@ -68,6 +68,7 @@ import { useSendToDataLakeStore } from '@client/app/stores/useSendToDataLakeStor
 import { useAdminSettingsCache } from '@client/app/hooks/useAdminSettingsCache';
 import { usePromptMetaInspector } from '@client/app/components/Session/PromptMetaInspector';
 import { AnswerFeedbackPrompt } from '@client/app/components/Session/AnswerFeedbackPrompt';
+import { ModelTrialAction } from '@client/app/components/Session/ModelTrialAction';
 import ProductionSuggestionCard from '@client/app/components/Studio/productions/ProductionSuggestionCard';
 import HiveIcon from '@mui/icons-material/Hive';
 import FingerprintIcon from '@mui/icons-material/Fingerprint';
@@ -208,8 +209,16 @@ const MessageContent: React.FC<ContentProps> = memo(
     const { currentUser } = useUser();
     const queryClient = useQueryClient();
     const { data: modelInfoRepo } = useModelInfo();
+    const { data: lockedModels } = useLockedModels();
     const forkSession = useForkSession();
     const { data: sourceSession } = useGetSession(sessionId);
+    const ownsPrivateSession =
+      !!sourceSession &&
+      sourceSession.userId === currentUser?.id &&
+      !sourceSession.users?.length &&
+      !sourceSession.groups?.length &&
+      !sourceSession.isGlobalRead &&
+      !sourceSession.isGlobalWrite;
     const { current: currentWorkspace, copyTargets: forkTargets } = useWorkspaceTargets(sourceSession);
     const presentWorkspace = useWorkspacePresenter();
     // Destination picked from "Fork into"; null = the source's own workspace (a plain fork).
@@ -709,8 +718,8 @@ const MessageContent: React.FC<ContentProps> = memo(
 
     // Get friendly model name from modelInfo repository
     const getModelDisplayName = (modelName: string): string => {
-      if (!modelInfoRepo) return modelName;
-      const modelInfo = modelInfoRepo.find(m => m.id === modelName);
+      // A free try answers on a model the plan locks.
+      const modelInfo = [modelInfoRepo, lockedModels].flatMap(models => models ?? []).find(m => m.id === modelName);
       return modelInfo?.name || modelName;
     };
 
@@ -1188,6 +1197,13 @@ const MessageContent: React.FC<ContentProps> = memo(
           !sourceSession?.productionCompositionId && (
             <ProductionSuggestionCard prompt={messageData.prompt} questId={messageData.id} />
           )}
+        {/* Outside the footer, whose actions show on hover only. */}
+        {ownsPrivateSession &&
+          !readOnly &&
+          !isProcessingPrompt &&
+          isLastMessage &&
+          isPersistedMessage &&
+          hasShareableReply && <ModelTrialAction messageData={messageData} onSendMessage={onSendMessage} />}
 
         <Box
           className="message-footer"

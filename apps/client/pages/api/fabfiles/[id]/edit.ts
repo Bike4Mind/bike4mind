@@ -1,4 +1,4 @@
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { shadowIdentityOptions } from '@bike4mind/services/llm/shadowTier';
 import { withRequestCompletionQuota } from '@server/utils/withRequestCompletionQuota';
 import {
@@ -252,7 +252,7 @@ const handler = baseApi()
             await createModelAdmission(user, models, !model, {
               feature: 'chat',
               viaApiKey: Boolean(req.apiKeyInfo),
-              organizationId: resolveRequestBillingOrgId(req),
+              organizationId: await resolveRequestPayer(req),
             })
           ).assert(modelInfo.id);
 
@@ -318,7 +318,9 @@ Return only the edited content without any markdown code blocks or explanations.
           }
           const ceilingUsd = completionRequestCeilingUsd(modelInfo, messages, maxTokens);
           const runCeilingUsd = completionRequestCeilingUsd(runModelInfo, messages, maxTokens);
-          const reservation = await reserveCompletionCredits(req, ceilingUsd, 'AI file editing');
+          const reservation = await reserveCompletionCredits(req, ceilingUsd, 'AI file editing', {
+            freeTierFeature: 'chat',
+          });
 
           let editedContent = '';
           const usage: CompletionUsage = {};

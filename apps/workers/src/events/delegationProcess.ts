@@ -299,7 +299,7 @@ export const handler = withEventContext(async (event, logger) => {
         const user = await userRepository.findById(userId);
         if (!user) throw new Error('No such user');
         const result = await billedWebFetch(
-          { caller: { user, logger }, source: 'system' },
+          { caller: { user, headers: {}, logger }, source: 'system' },
           { url, maxTimeoutMs: FETCH_TIMEOUT_MS, admit }
         );
         return result.title ? `# ${result.title}\n\n${webFetchBody(result)}` : webFetchBody(result);

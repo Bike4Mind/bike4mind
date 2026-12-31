@@ -299,7 +299,14 @@ export function useUploadOrganizationLogo() {
 
 export function useGetUserOrganizations(
   userId: string | undefined | null,
-  { refetchOnMount = false }: { refetchOnMount?: boolean | 'always' } = {}
+  {
+    refetchOnMount = false,
+    keepFresh = false,
+  }: {
+    refetchOnMount?: boolean | 'always';
+    /** Also refetch on focus and on a slow interval, for a caller that must notice a lost membership. */
+    keepFresh?: boolean;
+  } = {}
 ) {
   const queryClient = useQueryClient();
   return useQuery({
@@ -329,8 +336,10 @@ export function useGetUserOrganizations(
       return data.data;
     },
     enabled: !!userId,
-    staleTime: 1000 * 60 * 5, // 5 minutes
+    staleTime: keepFresh ? 1000 * 60 : 1000 * 60 * 5, // 1 or 5 minutes
     refetchOnMount,
+    refetchOnWindowFocus: keepFresh,
+    refetchInterval: keepFresh ? 1000 * 60 * 5 : false, // 5 minutes
   });
 }
 

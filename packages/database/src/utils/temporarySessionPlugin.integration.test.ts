@@ -102,6 +102,17 @@ describe('temporarySessionPlugin writes', () => {
     );
   });
 
+  it('refuses a Space share on a temporary session', async () => {
+    const { temporary } = await seed();
+    const share = { spaceId: 'space-1', permissions: ['read'] };
+
+    await expect(Session.updateOne({ _id: temporary._id }, { $push: { spaces: share } })).rejects.toThrow(
+      'temporary chat'
+    );
+    temporary.set('spaces', [share]);
+    await expect(temporary.save()).rejects.toThrow('temporary chat');
+  });
+
   it('refuses to share a temporary session by replace', async () => {
     const { temporary } = await seed();
     const replacement = { userId: 'userA', name: 'temporary', retentionMode: 'temporary', isGlobalRead: true };
@@ -190,6 +201,8 @@ describe('temporary session repository selectors', () => {
 describe('updateGrantsShare', () => {
   it.each([
     [{ $set: { isGlobalWrite: true } }, true],
+    [{ $push: { spaces: { spaceId: 's' } } }, true],
+    [{ $pull: { spaces: { spaceId: 's' } } }, false],
     [{ $addToSet: { groups: { groupId: 'g' } } }, true],
     [{ $set: { 'users.0.permissions': ['read'] } }, true],
     [{ $set: { users: [] } }, false],

@@ -61,6 +61,11 @@ artifactName: ${productName}-${version}-${arch}.${ext}
 mac:
   icon: build/icon.icns
   category: public.app-category.developer-tools
+  # Deep links, `bike4mind://open-app/<appId>` only (src/main/apps/deepLink.ts).
+  protocols:
+    - name: Bike4Mind
+      schemes:
+        - bike4mind
   target:
     # zip alongside dmg because that is the format an auto-updater consumes on macOS;
     # the dmg is only the human-facing installer.

@@ -91,6 +91,8 @@ vi.mock('@bike4mind/server-utils/billing/cheapLane', () => ({
   admitCheapLaneTurn,
   pickCheapLaneSwitchModel: async () => 'fixture-cheap',
 }));
+const admitModelTrial = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/billing/modelTrial', () => ({ admitModelTrial }));
 vi.mock('@bike4mind/server-utils/cli/auth', () => ({
   checkRateLimit: vi.fn().mockResolvedValue(undefined),
   checkApiKeyRateLimitOrThrow: vi.fn().mockResolvedValue(undefined),
@@ -363,6 +365,124 @@ describe('POST /api/v1/turns', () => {
       expect.anything(),
       expect.anything()
     );
+  });
+
+  describe('a free try', () => {
+    const MODEL = VALID_BODY.model;
+    const processOptions = { grantedModelId: MODEL, cheapLane: { capped: true } };
+    const cancel = vi.fn();
+    const settle = vi.fn();
+    const postTry = (body: Record<string, unknown> = {}, composer: Record<string, unknown> = {}) =>
+      post({ ...VALID_BODY, ...body, composer: { modelTrial: true, ...composer } });
+    const expectRefused = async (res: Response) => {
+      expect(res.status).toBe(403);
+      expect(admitModelTrial).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+      admitModelTrial.mockReset();
+      admitModelTrial.mockResolvedValue({ modelId: MODEL, processOptions, cancel, settle });
+      processQuest.mockResolvedValue(undefined);
+    });
+
+    it('runs a plain capped turn on the grant and settles it after the answer', async () => {
+      const res = await postTry(
+        { max_tokens: 60_000, temperature: 1, tool_mode: 'smart' },
+        {
+          questId: QUEST_ID,
+          tools: ['web_search'],
+          agentIds: ['a'.repeat(24)],
+          params: { max_tokens: 60_000 },
+          historyCount: 4,
+        }
+      );
+      await res.text();
+      await Promise.all(tracked);
+
+      expect(res.status).toBe(200);
+      expect(admitModelTrial).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ user: USER, viaApiKey: false, requestedModel: MODEL, billingOrganizationId: null })
+      );
+      expect(invoke.options).toMatchObject({ grantedModelId: MODEL });
+      const { body } = invoke.fn.mock.calls[0]![0];
+      expect(body).toMatchObject({
+        historyCount: 4,
+        skipAutoOffers: true,
+        disableUserIntegrations: true,
+        params: { model: MODEL, max_tokens: 8_000 },
+      });
+      expect(body.params).not.toHaveProperty('temperature');
+      for (const key of ['questId', 'agentIds', 'modelTrial']) expect(body).not.toHaveProperty(key);
+      expect(body.tools ?? []).toEqual([]);
+      expect(body.deniedTools).toEqual(expect.arrayContaining(['web_search', 'image_generation']));
+      expect(processQuest.mock.calls[0]![2]).toMatchObject({ modelTrial: processOptions });
+      expect(processQuest.mock.calls[0]![0]).not.toHaveProperty('modelTrial');
+      expect(settle).toHaveBeenCalledExactlyOnceWith(QUEST_ID);
+      expect(cancel).not.toHaveBeenCalled();
+    });
+
+    it('grants nothing to a turn that did not ask', async () => {
+      await (await post({ ...VALID_BODY, composer: {} })).text();
+      expect(admitModelTrial).not.toHaveBeenCalled();
+      expect(processQuest.mock.calls[0]![2]).not.toHaveProperty('modelTrial');
+      expect(invoke.options).not.toHaveProperty('grantedModelId');
+    });
+
+    it.each([
+      ['a native app session', { nativeAppSession: true }],
+      ['a session issued to a client', { sessionClientId: 'some-client' }],
+    ])('refuses %s', async (_label, session) => {
+      resolveContractAuth.mockResolvedValue({ method: 'jwt', userId: USER.id, user: { user: USER, ...session } });
+      await expectRefused(await postTry());
+    });
+
+    it('refuses an API key', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+      await expectRefused(await postTry());
+    });
+
+    it('refuses a new notebook and research mode', async () => {
+      await expectRefused(await postTry({ session_id: undefined, new_session: true }));
+      await expectRefused(await postTry({}, { researchMode: { enabled: true, configurations: [] } }));
+    });
+
+    it('passes a refusal on without running an ordinary turn', async () => {
+      admitModelTrial.mockRejectedValue(new ForbiddenError('no', { errorCode: 'model_trial_unavailable' }));
+      const res = await postTry();
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ errorCode: 'model_trial_unavailable' });
+      expect(invoke.fn).not.toHaveBeenCalled();
+      expect(quotaRelease).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not take a try from a turn another gate refuses, or move it to another model', async () => {
+      admitCheapLaneTurn.mockImplementation(async ({ request }: { request: { model: string } }) => {
+        const inLane = request.model === 'fixture-cheap';
+        return { turn: { ...request, laneModels: ['fixture-cheap'] }, inLane, capped: inLane };
+      });
+      vi.mocked(checkFreeTierDailySpendCap).mockRejectedValueOnce(
+        new TooManyRequestsError('cap', { errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE })
+      );
+      const res = await postTry({}, { allowModelSwitch: true });
+      expect(res.status).toBe(429);
+      expect(admitModelTrial).not.toHaveBeenCalled();
+    });
+
+    it('gives the try back when the turn is not dispatched', async () => {
+      invoke.fn.mockRejectedValue(new BadRequestError('bad'));
+      await (await postTry()).text();
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(settle).not.toHaveBeenCalled();
+    });
+
+    it('settles a turn whose processing threw', async () => {
+      processQuest.mockRejectedValue(new Error('boom'));
+      await (await postTry()).text();
+      await Promise.all(tracked);
+      expect(settle).toHaveBeenCalledExactlyOnceWith(QUEST_ID);
+    });
   });
 
   describe('at the daily cap', () => {

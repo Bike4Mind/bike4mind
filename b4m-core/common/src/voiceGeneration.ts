@@ -168,6 +168,7 @@ export type TtsBase64Response = z.infer<typeof ttsBase64ResponseSchema>;
  */
 export const TTS_ERROR_CODES = [
   'insufficient_credits',
+  'daily_free_limit_reached',
   'provider_not_configured',
   'provider_rejected',
   'end_user_id_not_allowed',
@@ -194,7 +195,7 @@ export const TTS_ERROR_CODES = [
  * - 422: thrown by request validation and by the char-limit / format guards;
  *   written by the handler for `insufficient_credits` and for every upstream 4xx
  *   that is neither a credential rejection nor a 429.
- * - 429: thrown by apiKeyRateLimit; written by the handler on an upstream 429.
+ * - 429: thrown by apiKeyRateLimit or the free-tier daily limit; written by the handler on an upstream 429.
  * - 502: only ever written.
  *
  * So it is genuinely optional here, and splitting this per status would be

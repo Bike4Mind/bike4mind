@@ -20,7 +20,7 @@ export function buildWebToolExecutors(
   const callerFor = async (userId: string) => {
     const user = await userRepository.findById(userId);
     if (!user) throw new Error('No such user');
-    return { caller: { user, apiKeyInfo, logger } satisfies WebToolCaller, source: 'cli' as const };
+    return { caller: { user, apiKeyInfo, headers: {}, logger } satisfies WebToolCaller, source: 'cli' as const };
   };
 
   return {

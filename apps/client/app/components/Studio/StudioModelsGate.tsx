@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { CircularProgress, Typography } from '@mui/joy';
 import type { NonEmptyList } from './useCapabilityFormState';
 
@@ -10,12 +10,16 @@ type StudioModelsGateProps<TModel> = {
   // What the gate loads, as it reads in the error: "models" by default, "providers" for speech and sound effects.
   itemsLabel?: string;
   models: { isPending: boolean; data: TModel[] | undefined };
-  children: (models: NonEmptyList<TModel>) => ReactNode;
+  // `modelsUpdating`: the list belongs to the previously selected account, so the form must not submit against it.
+  children: (models: NonEmptyList<TModel>, modelsUpdating: boolean) => ReactNode;
 };
 
 const isNonEmpty = <TModel,>(models: readonly TModel[]): models is NonEmptyList<TModel> => models.length > 0;
 
-/** Renders a modality's form only once it has at least one usable model, and says why when it does not. */
+/**
+ * Renders a modality's form only once it has at least one usable model, and says why when it does not. An account
+ * switch loads another list; the form stays on the last one meanwhile, because unmounting it would drop its values.
+ */
 const StudioModelsGate = <TModel,>({
   testId,
   noun,
@@ -23,6 +27,10 @@ const StudioModelsGate = <TModel,>({
   models,
   children,
 }: StudioModelsGateProps<TModel>) => {
+  const [settled, setSettled] = useState(models.data);
+  if (!models.isPending && models.data !== settled) setSettled(models.data);
+
+  if (models.isPending && settled && isNonEmpty(settled)) return children(settled, true);
   if (models.isPending) return <CircularProgress size="sm" data-testid={`${testId}-loading`} />;
   // A failed background refetch keeps the last data, so the form stays usable.
   if (!models.data) {
@@ -39,7 +47,7 @@ const StudioModelsGate = <TModel,>({
       </Typography>
     );
   }
-  return children(models.data);
+  return children(models.data, false);
 };
 
 export default StudioModelsGate;

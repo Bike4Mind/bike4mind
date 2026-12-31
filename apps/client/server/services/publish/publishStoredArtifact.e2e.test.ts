@@ -356,3 +356,27 @@ describe('one live v1 page per artifact', () => {
     expect(await PublishedArtifact.countDocuments({ 'source.artifactId': 'artifact-a', deletedAt: null })).toBe(2);
   });
 });
+
+describe('a republish of a page that is locked', () => {
+  const lock = (revisingAt: Date) =>
+    PublishedArtifact.collection.updateOne({ slug: 'same-page' }, { $set: { revisingAt } });
+
+  it('takes over a lock left behind by an earlier request, and clears it', async () => {
+    await publishStoredArtifact(input('artifact-a', 'first'));
+    await lock(new Date(Date.now() - 10 * 60_000));
+    await republishStoredArtifact(input('artifact-a', 'second'));
+    const { page, bytes } = await currentPage();
+    expect(page.revisingAt).toBeNull();
+    expect(bytes.toString()).toContain('second');
+  });
+
+  it('is refused while another request holds the lock', async () => {
+    await publishStoredArtifact(input('artifact-a', 'first'));
+    const revisingAt = new Date();
+    await lock(revisingAt);
+    await expect(republishStoredArtifact(input('artifact-a', 'second'))).rejects.toMatchObject({ statusCode: 409 });
+    const { page, bytes } = await currentPage();
+    expect(page.revisingAt).toEqual(revisingAt);
+    expect(bytes.toString()).toContain('first');
+  });
+});

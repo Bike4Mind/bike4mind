@@ -2,11 +2,12 @@ import React, { useCallback, useRef, useState } from 'react';
 import type {
   CommentPolicy,
   ExploreAudience,
+  PublishedAs,
   PublishResult,
   PublishScopeTier,
   PublishVisibility,
 } from '@bike4mind/common';
-import type { ArtifactPublishOpts } from '@client/app/utils/publishApi';
+import type { ArtifactPublishOpts, LivePublication } from '@client/app/utils/publishApi';
 import type { ResolveOfficialPost } from '@client/app/hooks/useOfficialPostLookup';
 import { PublishShareModal } from '@client/app/components/common/PublishShareModal';
 
@@ -32,6 +33,9 @@ export interface ExistingPublication {
   exploreAudience?: ExploreAudience;
   /** Only the owner can turn the Explore listing on. */
   ownerId?: string;
+  /** Set when the page became an official post of the organization in `scopeId`. */
+  publishedAs?: PublishedAs | null;
+  scopeId?: string;
 }
 
 interface ShareState {
@@ -45,7 +49,7 @@ interface ShareState {
   markdown?: string;
   defaultVisibility: PublishVisibility;
   resolveExisting?: () => Promise<ExistingPublication | null>;
-  resolvePublished?: () => Promise<PublishResult | null>;
+  resolvePublished?: () => Promise<LivePublication | null>;
   resolveOfficialPost?: ResolveOfficialPost;
   orgOption?: { label: string; hint: string };
   incompleteWarning?: string;
@@ -75,7 +79,7 @@ interface PublishAndShareOpts {
    * Optional lookup for a source with at most one publication (a chat reply). When it finds one,
    * the dialog opens onto that live page so visibility changes act on it.
    */
-  resolvePublished?: () => Promise<PublishResult | null>;
+  resolvePublished?: () => Promise<LivePublication | null>;
   /** Finds the organization's existing post of the same source, so publishing as it again keeps its settings. */
   resolveOfficialPost?: ResolveOfficialPost;
   /**

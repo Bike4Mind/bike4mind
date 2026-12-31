@@ -489,4 +489,6 @@ export type SendMessageOptions = {
    * links it back - the flawed answer has to survive to be half of an evaluation pair.
    */
   correctsQuestId?: string;
+  /** Send the prompt as a new turn on this model, as a free try the server has offered. Leaves the picker alone. */
+  modelTrial?: { modelId: string };
 };

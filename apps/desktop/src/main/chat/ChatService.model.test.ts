@@ -611,7 +611,8 @@ describe('generation', () => {
       expect(turn?.max_tokens).toBe(2048);
       expect(turn?.options).toMatchObject({ temperature: 0.3 });
       expect(turn?.options).not.toHaveProperty('thinking.budget_tokens');
-      expect(JSON.stringify(turn)).not.toMatch(/top_?[kK]/);
+      // search_lakes declares a top_k input of its own; only the sampling options must carry none.
+      expect(JSON.stringify({ ...turn, options: { ...turn?.options, tools: undefined } })).not.toMatch(/top_?[kK]/);
 
       const title = bodies.find(isTitle);
       expect(title?.max_tokens).toBe(TITLE_MAX_TOKENS);

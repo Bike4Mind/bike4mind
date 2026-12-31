@@ -9,6 +9,7 @@ import {
 } from '@bike4mind/database/models/content/GearPromotionModel';
 import { emailSendAttemptRepository } from '@bike4mind/database/models/infra/email/EmailSendAttemptModel';
 import { findBonusTokens } from '../email/campaignContent';
+import { configuredInternalStaffDomains } from '../email/emailRecipients';
 
 export { findBonusTokens };
 
@@ -47,15 +48,12 @@ export async function recomputeCampaignPools(campaignRef: CampaignRef): Promise<
   const promotions = (await gearPromotionRepository.listByCampaign(campaignRef)).filter(p => p.status !== 'ended');
   if (promotions.length === 0) return;
   if (!(await emailSendAttemptRepository.hasDeliveredToRealRecipients(campaignRef.id))) return;
-  const recipients = await emailSendAttemptRepository.countDeliveredUsers(campaignRef.id);
+  const delivered = await emailSendAttemptRepository.countDeliveredUsers(
+    campaignRef.id,
+    configuredInternalStaffDomains()
+  );
   for (const promotion of promotions) {
-    if (promotionCredits(promotion) === 0) continue;
-    // setPoolCap applies the draft/running rule against the row at write time, not this snapshot.
-    await gearPromotionRepository.setPoolCap(
-      String(promotion._id),
-      recipients,
-      poolMaxCreditsFor(promotion, recipients)
-    );
+    await gearPromotionRepository.setPoolCap(String(promotion._id), delivered);
   }
 }
 

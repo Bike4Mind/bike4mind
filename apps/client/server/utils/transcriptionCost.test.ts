@@ -80,7 +80,7 @@ describe('holdTranscriptionCredits', () => {
 
     await expect(holdTranscriptionCredits(user, 7, logger)).resolves.toBe(hold);
     expect(mocks.holdPreflightCredits).toHaveBeenCalledWith({
-      req: { user, logger },
+      req: { user, headers: {}, logger },
       requiredCredits: 7,
       featureLabel: 'transcription',
       billingOrganizationId: null,
@@ -93,7 +93,7 @@ describe('holdTranscriptionCredits', () => {
     await holdTranscriptionCredits(user, 7, logger, 'key-1');
 
     expect(mocks.holdPreflightCredits).toHaveBeenCalledWith({
-      req: { user, logger },
+      req: { user, headers: {}, logger },
       requiredCredits: 7,
       featureLabel: 'transcription',
       billingOrganizationId: null,

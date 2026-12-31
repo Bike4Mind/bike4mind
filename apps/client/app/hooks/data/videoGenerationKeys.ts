@@ -8,7 +8,8 @@
  */
 export const videoGenerationKeys = {
   all: ['videoGenerations'] as const,
-  models: ['videoGenerations', 'models'] as const,
+  /** One entry per selected account (useBillingAccountKey): its plan and model policy change the list. */
+  models: (account: string | null) => ['videoGenerations', 'models', account] as const,
   list: ['videoGenerations', 'list'] as const,
   details: ['videoGenerations', 'detail'] as const,
   detail: (id: string) => ['videoGenerations', 'detail', id] as const,

@@ -16,10 +16,23 @@ export type DeepResearchIntoQuestJob = {
 /** Marks a run a person started, as opposed to one the task scheduler queued. */
 export type ResearchTaskStarter = { client?: ClientSurface };
 
+/**
+ * The account a run was started with: an org id, `null` for the user's own credits, `undefined` for the
+ * home org rule. Every follow-up job of the run carries it, so a later selection change moves nothing.
+ */
+export type ResearchTaskPayer = string | null | undefined;
+
 // Read the directly linked queue resource, not the sourceQueueUrls registry: that Linkable is linked only on
 // the web function, so the research worker could not enqueue its own next step through it.
 class ResearchTaskJobs implements IResearchTaskJobs {
-  constructor(private readonly startedBy?: ResearchTaskStarter) {}
+  constructor(
+    private readonly startedBy?: ResearchTaskStarter,
+    private readonly billingOrganizationId?: ResearchTaskPayer
+  ) {}
+
+  private get billing(): { billingOrganizationId?: string | null } {
+    return this.billingOrganizationId === undefined ? {} : { billingOrganizationId: this.billingOrganizationId };
+  }
 
   async process(id: string, userId: string): Promise<void> {
     try {
@@ -29,6 +42,7 @@ class ResearchTaskJobs implements IResearchTaskJobs {
           id,
           userId,
           ...(this.startedBy && { startedBy: this.startedBy }),
+          ...this.billing,
         },
       });
       Logger.info(`[QUEUE_SUCCESS] Successfully queued research task ${id}`);
@@ -43,6 +57,7 @@ class ResearchTaskJobs implements IResearchTaskJobs {
       payload: {
         id,
         userId,
+        ...this.billing,
       },
     });
   }
@@ -53,12 +68,16 @@ class ResearchTaskJobs implements IResearchTaskJobs {
       payload: {
         id,
         userId,
+        ...this.billing,
       },
     });
   }
 
   async deepResearchIntoQuest(job: DeepResearchIntoQuestJob): Promise<void> {
-    await sendToQueue(Resource.researchEngineQueue.url, { action: 'deepResearchIntoQuest', payload: job });
+    await sendToQueue(Resource.researchEngineQueue.url, {
+      action: 'deepResearchIntoQuest',
+      payload: { ...job, ...this.billing },
+    });
   }
 
   async sendToClient(
@@ -76,11 +95,19 @@ class ResearchTaskJobs implements IResearchTaskJobs {
   }
 }
 
+/** Jobs billed by the home org rule. Imported by packages outside this repo. */
 export const researchTaskJobs = new ResearchTaskJobs();
 
+/** Jobs billed to `billingOrganizationId`: the account the request, or the run queuing them, was started with. */
+export const researchTaskJobsBilledTo = (billingOrganizationId: ResearchTaskPayer): ResearchTaskJobs =>
+  new ResearchTaskJobs(undefined, billingOrganizationId);
+
 /** The jobs for a task started from a request; an impersonated session does not count as the user's own start. */
-export const researchTaskJobsStartedFrom = (origin: {
-  client?: ClientSurface;
-  impersonated?: boolean;
-}): IResearchTaskJobs =>
-  new ResearchTaskJobs(origin.impersonated ? undefined : { ...(origin.client && { client: origin.client }) });
+export const researchTaskJobsStartedFrom = (
+  origin: { client?: ClientSurface; impersonated?: boolean },
+  billingOrganizationId?: ResearchTaskPayer
+): IResearchTaskJobs =>
+  new ResearchTaskJobs(
+    origin.impersonated ? undefined : { ...(origin.client && { client: origin.client }) },
+    billingOrganizationId
+  );

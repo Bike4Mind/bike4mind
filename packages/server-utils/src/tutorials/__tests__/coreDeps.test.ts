@@ -122,6 +122,12 @@ describe('tutorial notebook deletion', () => {
     expect(mocks.rescope).not.toHaveBeenCalled();
   });
 
+  it('keeps a tutorial notebook shared with a Space', async () => {
+    found.session = { id: 's1', name: `${TUTORIAL_SESSION_PREFIX}Walkthrough`, spaces: [{ spaceId: 'space-1' }] };
+    expect(await deps().deleteSession('s1', 'owner')).toBe(false);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
   it('keeps unowned, renamed and uploaded notebooks', async () => {
     found.session = undefined;
     expect(await deps().deleteSession('s1', 'owner')).toBe(false);

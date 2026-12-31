@@ -4,6 +4,7 @@
  */
 export const CHAT_INPUT_DRAFTS_STORAGE_KEY = 'chat-input-drafts';
 export const JUPYTER_CONFIG_STORAGE_KEY = 'b4m-jupyter-config';
+export const SELECTED_ACCOUNT_STORAGE_KEY = 'selected-account-storage';
 
 const resetHooks = new Set<() => void>();
 

@@ -7,6 +7,7 @@ import { isAxiosError } from 'axios';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { GenerationJobState, ImageJobRequest, PublicImageModel } from '@bike4mind/common';
+import { useBillingAccountKey } from '@client/app/components/Credits/billingAccountHeader';
 import { api } from '@client/app/contexts/ApiContext';
 import { invalidateGenerationCreditBalances } from './generationCreditBalances';
 import { MODEL_CATALOG_QUERY_KEY } from './useModelInfo';
@@ -41,12 +42,14 @@ export const studioImageJobKeys = {
 };
 
 // Under the model catalog's key, so the model-list revision push (modelListRevision.ts) refetches it too.
-const IMAGE_MODELS_QUERY_KEY = [...MODEL_CATALOG_QUERY_KEY, 'image-jobs'] as const;
+// One entry per selected account (useBillingAccountKey): its plan and model policy change the list.
+const imageModelsQueryKey = (account: string | null) => [...MODEL_CATALOG_QUERY_KEY, 'image-jobs', account] as const;
 
 /** The image models the user can run as jobs (GET /api/v1/image-models), best first for a plain request. */
 export function useImageModels() {
+  const account = useBillingAccountKey();
   return useQuery({
-    queryKey: IMAGE_MODELS_QUERY_KEY,
+    queryKey: imageModelsQueryKey(account),
     queryFn: async () => (await api.get<{ models: PublicImageModel[] }>('/api/v1/image-models')).data.models,
     staleTime: 5 * 60_000,
   });

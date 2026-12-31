@@ -6,6 +6,7 @@ import {
   ArtifactTypeSchema,
   PUBLISH_LIMITS,
   PUBLISH_RATE_LIMITED,
+  SLUG_OWNED_BY_OTHER,
   publishRateLimitMessage,
   SCOPE_URL_PREFIX,
   type ArtifactType,
@@ -27,6 +28,9 @@ const PUBLISHED_LIST_ENDPOINT = '/api/publish/artifacts';
 
 /** index.html is the only file a desktop publish uploads, so its MIME is fixed. */
 const INDEX_MIME = 'text/html';
+
+/** An address an official post once held stays reserved, so publishing moves on to a numbered one. */
+const SLUG_SUFFIXES = ['', '-2', '-3'];
 
 /**
  * Publishes a desktop artifact through the server's three-step publish pipeline, making it
@@ -99,16 +103,14 @@ export class SharePublisher {
     this.onProgress({ artifactId: request.artifactId, step: 'requesting' });
     let draft: UploadUrlResponse;
     try {
-      const response = await axios.post<UploadUrlResponse>(UPLOAD_URL_ENDPOINT, {
+      draft = await this.requestDraft(axios, toSlug(request.title, request.artifactId), {
         tier: 'user',
         scopeId: userId,
-        slug: toSlug(request.title, request.artifactId),
         title: request.title.slice(0, 200) || 'Shared artifact',
         visibility: request.visibility,
         source: { kind: 'bundle', artifactId: request.artifactId, artifactType: toArtifactType(request.type) },
         files: [{ path: 'index.html', size: bytes, mimeType: INDEX_MIME }],
       });
-      draft = response.data;
     } catch (err) {
       return this.describeRequestFailure(err, request.artifactId);
     }
@@ -153,6 +155,24 @@ export class SharePublisher {
     }
   }
 
+  private async requestDraft(
+    axios: ReturnType<AuthenticatedApiClient['getAxiosInstance']>,
+    slug: string,
+    body: Record<string, unknown>
+  ): Promise<UploadUrlResponse> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const { data } = await axios.post<UploadUrlResponse>(UPLOAD_URL_ENDPOINT, {
+          ...body,
+          slug: `${slug}${SLUG_SUFFIXES[attempt]}`,
+        });
+        return data;
+      } catch (err) {
+        if (attempt === SLUG_SUFFIXES.length - 1 || !isSlugReserved(err)) throw err;
+      }
+    }
+  }
+
   /**
    * Whether this artifact already has a publication of the caller's, read ON DEMAND.
    *
@@ -167,7 +187,7 @@ export class SharePublisher {
     try {
       const axios = api.getAxiosInstance();
       const { data } = await axios.get(PUBLISHED_LIST_ENDPOINT, {
-        params: { sourceArtifactId: artifactId, limit: 1 },
+        params: { sourceArtifactId: artifactId, limit: 1, includeConverted: true },
       });
       const row = asRecord(data)?.artifacts;
       const first = Array.isArray(row) ? asRecord(row[0]) : undefined;
@@ -325,6 +345,11 @@ function toQuotaRejection(err: unknown): ChatArtifactPublish | null {
     status: 'quota',
     reason: serverMessage(err) ?? 'You have reached your published-storage limit. Remove a publication to make room.',
   };
+}
+
+function isSlugReserved(err: unknown): boolean {
+  const body = isAxiosError(err) ? asRecord(err.response?.data) : undefined;
+  return body?.code === SLUG_OWNED_BY_OTHER || body?.errorCode === SLUG_OWNED_BY_OTHER;
 }
 
 function serverMessage(err: unknown): string | undefined {

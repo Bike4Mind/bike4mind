@@ -25,6 +25,7 @@ describe('hideFromSettingsList', () => {
         'RapidReplySettings',
         'SystemFiles',
         'contextTelemetryAlerts',
+        'freeTierDailyVoiceMinutes',
         'freeTierFeatureAccess',
         'logoSettings',
         'modelAccessRevision',
@@ -36,6 +37,7 @@ describe('hideFromSettingsList', () => {
         'prReportWebhookUrl',
         'releaseNotesConfig',
         'sreAgentConfig',
+        'voicePaidReservedCalls',
         'voiceRealtimeVoices',
       ].sort()
     );
@@ -139,6 +141,9 @@ describe('abuseControl', () => {
       'freeTierDailySystemCostCapUsd',
       'freeTierDay1SpendCapCredits',
       'freeTierDays2To7SpendCapCredits',
+      'modelTrialDailyBudgetUsd',
+      'modelTrialModelId',
+      'modelTrialTriesPerAccount',
       'newAccountDailySpendCapCredits',
       'newAccountHourlySpendCapCredits',
       'newAccountSpendCapDays',

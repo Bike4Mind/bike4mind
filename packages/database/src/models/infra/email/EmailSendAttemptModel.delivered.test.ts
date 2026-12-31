@@ -101,3 +101,50 @@ describe('EmailSendAttemptRepository.getRunHistory', () => {
     await expect(repo.getRunHistory('job-1')).resolves.toEqual({ hasReal: false, hasTest: false });
   });
 });
+
+describe('EmailSendAttemptRepository.countDeliveredUsers', () => {
+  const sentTo = (recipientId: string, recipientEmail: string, extra: Record<string, unknown> = {}) =>
+    attempt(EmailSendStatus.SENT, { recipientType: 'user', recipientId, recipientEmail, ...extra });
+
+  it('counts distinct people, and how many of them are staff', async () => {
+    await sentTo('u-1', 'ann@staff.example');
+    await sentTo('u-1', 'ann@staff.example');
+    await sentTo('u-2', 'Bob@STAFF.example');
+    await sentTo('u-3', 'cat@notstaff.example');
+    await sentTo('u-4', 'dan@staff.example', { isTestEmail: true });
+    await sentTo('u-5', 'eve@staff.example', { status: EmailSendStatus.BOUNCED });
+    await sentTo('s-1', 'fay@staff.example', { recipientType: 'subscriber' });
+    await sentTo('u-6', 'gus@staff.example', { jobId: 'job-2' });
+
+    await expect(repo.countDeliveredUsers('job-1', ['staff.example'])).resolves.toEqual({ recipients: 3, staff: 2 });
+  });
+
+  it('counts a person once as staff when only one of their addresses is staff', async () => {
+    await sentTo('u-1', 'ann@example.org');
+    await sentTo('u-1', 'ann@staff.example');
+    await expect(repo.countDeliveredUsers('job-1', ['staff.example'])).resolves.toEqual({ recipients: 1, staff: 1 });
+  });
+
+  it('has no staff without staff domains, and is zero for a job that reached no one', async () => {
+    await sentTo('u-1', 'ann@staff.example');
+    await expect(repo.countDeliveredUsers('job-1', [])).resolves.toEqual({ recipients: 1, staff: 0 });
+    await expect(repo.countDeliveredUsers('job-2', ['staff.example'])).resolves.toEqual({ recipients: 0, staff: 0 });
+  });
+});
+
+describe('EmailSendAttemptRepository.firstRealDeliveryAt', () => {
+  const day = (n: number) => new Date(Date.UTC(2026, 0, n));
+
+  it('is the earliest real delivery, past earlier attempts that were tests or never left', async () => {
+    await attempt(EmailSendStatus.SENT, { isTestEmail: true, createdAt: day(1) });
+    await attempt(EmailSendStatus.PENDING, { createdAt: day(2) });
+    await attempt(EmailSendStatus.FAILED, { createdAt: day(3) });
+    await attempt(EmailSendStatus.CANCELLED, { createdAt: day(4) });
+    await attempt(EmailSendStatus.SENT, { jobId: 'job-2', createdAt: day(5) });
+    await expect(repo.firstRealDeliveryAt('job-1')).resolves.toBeNull();
+
+    await attempt(EmailSendStatus.BOUNCED, { createdAt: day(8) });
+    await attempt(EmailSendStatus.OPENED, { createdAt: day(7) });
+    await expect(repo.firstRealDeliveryAt('job-1')).resolves.toEqual(day(7));
+  });
+});

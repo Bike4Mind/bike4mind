@@ -53,8 +53,8 @@ const FREE_CALLS_KEY = 'provider-slots:elevenlabs:voice-call:free';
 export type VoiceCallLimits = {
   /** voicePlatformMaxConcurrentCalls; 0 is no cap. */
   maxConcurrentCalls: number;
-  /** voicePaidReservedCalls: slots free accounts may not take. */
-  paidReservedCalls: number;
+  /** How many of them free accounts may hold together; 0 is none. Ignored while there is no cap. */
+  freeMaxConcurrentCalls: number;
 };
 
 export type VoiceCallPool = 'all' | 'free';
@@ -65,8 +65,8 @@ export type VoiceCallSlotClaim = { admitted: true } | { admitted: false; pool: V
 export type VoiceCallAdmission = { slotId: string | null; release: () => Promise<void> };
 
 /**
- * Takes one slot for a call. A free account takes a slot in the free pool (the cap minus the paid
- * reserve) as well as the shared one, so free calls can never use the reserved slots.
+ * Takes one slot for a call. A free account takes a slot in the free pool as well as the
+ * shared one, so free calls can never use more than their share.
  */
 export async function claimVoiceCallSlot(
   store: VoiceCallSlotStore,
@@ -79,7 +79,7 @@ export async function claimVoiceCallSlot(
   const leaseMs = VOICE_CALL_SLOT_SECONDS * 1000;
 
   if (freeAccount) {
-    const freeLimit = Math.max(0, maxConcurrentCalls - limits.paidReservedCalls);
+    const freeLimit = Math.min(maxConcurrentCalls, limits.freeMaxConcurrentCalls);
     if (freeLimit === 0 || !(await store.tryAcquireLease(FREE_CALLS_KEY, slotId, freeLimit, leaseMs))) {
       return { admitted: false, pool: 'free', limit: freeLimit };
     }
@@ -188,7 +188,8 @@ export async function admitVoiceCall(args: {
   if (limits.maxConcurrentCalls <= 0) return { slotId: null, release: async () => {} };
 
   const slotId = randomUUID();
-  const freeAccount = limits.paidReservedCalls > 0 && (await isFreeVoiceCaller(user, logger));
+  const freeAccount =
+    limits.freeMaxConcurrentCalls < limits.maxConcurrentCalls && (await isFreeVoiceCaller(user, logger));
   const claim = await claimVoiceCallSlot(store, slotId, limits, freeAccount);
   if (claim.admitted) return { slotId, release: () => releaseVoiceCallSlot(store, slotId, logger) };
 

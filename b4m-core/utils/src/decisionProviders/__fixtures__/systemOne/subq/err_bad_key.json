@@ -1,0 +1,6 @@
+{
+  "detail": {
+    "error_type": "authentication_error",
+    "message": "Missing API key. Provide it as `Authorization: Bearer sk-...` or the `X-API-Key` header."
+  }
+}

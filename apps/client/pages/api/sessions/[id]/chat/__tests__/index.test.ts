@@ -14,6 +14,9 @@ const mockRefs = vi.hoisted(() => ({
   postHandler: null as null | RouteHandler,
 }));
 
+const mockWithSpaceReach = vi.hoisted(() => vi.fn(async (u: unknown) => u));
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: mockWithSpaceReach }));
+
 vi.mock('@server/middlewares/baseApi', () => {
   const chain: Record<string, (fn: RouteHandler) => unknown> = {
     use: () => chain,
@@ -77,6 +80,7 @@ describe('/api/sessions/[id]/chat', () => {
     await promise;
 
     expect(res._getStatusCode()).toBe(200);
+    expect(mockWithSpaceReach).toHaveBeenCalledWith({ id: 'user-1' });
     const body = res._getJSONData();
     expect(body.hasMore).toBe(false);
     expect(body.data).toHaveLength(1);

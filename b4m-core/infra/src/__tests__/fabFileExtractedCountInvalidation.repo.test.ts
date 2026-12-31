@@ -88,6 +88,8 @@ const NOT_A_REWRITE = new Set([
   'packages/server-utils/src/utils/publicSettingsArtifact.ts',
   'apps/client/server/services/publish/publishStoredArtifact.ts',
   'apps/client/server/services/publish/publishBundle.ts',
+  // Copies a published page's files to its new address in the published-artifacts bucket; it writes no FabFile bytes.
+  'apps/client/server/services/publish/convertToOfficialPost.ts',
   'apps/client/server/services/publish/restorePublishedVersion.ts',
   'apps/client/server/utils/cacheExternalImage.ts',
   'apps/client/server/utils/generatedAudioDelivery.ts',

@@ -7,13 +7,15 @@ import { useGetUserOrganizations } from '@client/app/hooks/data/organizations';
 export type OfficialPublisherOrg = Pick<IOrganizationDocument, 'name' | 'logo' | 'slug'> & { id: string };
 
 /**
- * The selected team, when the current user may publish as it; otherwise null. Loads the team list only while
- * `enabled`, since the share dialog that asks is mounted once per chat message. The server checks again.
+ * The selected team, or the one named by `organizationId`, when the current user may publish as it; otherwise null.
+ * Loads the team list only while `enabled`, since the share dialog that asks is mounted once per chat message. The
+ * server checks again.
  */
-export function useOfficialPublisherOrg(enabled: boolean): OfficialPublisherOrg | null {
+export function useOfficialPublisherOrg(enabled: boolean, organizationId?: string | null): OfficialPublisherOrg | null {
   const userId = useUser(s => s.currentUser?.id);
   const selectedAccount = useSelectedAccount(s => s.selectedAccount);
-  const teamId = selectedAccount && !selectedAccount.personal ? selectedAccount.id : null;
+  const selectedTeamId = selectedAccount && !selectedAccount.personal ? selectedAccount.id : null;
+  const teamId = organizationId ?? selectedTeamId;
   const { data: organizations } = useGetUserOrganizations(enabled && teamId ? userId : undefined);
 
   return useMemo(() => {

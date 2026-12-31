@@ -1,4 +1,4 @@
-import { localDirectSteps, usableDirectModes, type DirectStepModes } from '@shared/directSteps';
+import { localDirectSteps, usableDirectModes, usesLocalTools, type DirectStepModes } from '@shared/directSteps';
 import { hyperframesClipGenerator } from './hyperframesClipGenerator';
 import { kokoroVoiceoverGenerator } from './kokoroVoiceoverGenerator';
 import type { LocalGenerator, LocalGeneratorAvailability, LocalStepKey } from './LocalGenerator';
@@ -59,6 +59,20 @@ export async function probeLocalSteps(
       ];
     })
   ) as Record<LocalStepKey, LocalGeneratorAvailability>;
+}
+
+/**
+ * Why no picture can be made for a production set to Local tools, which never falls back to the cloud; undefined when
+ * one can be, or when the cloud makes them. `usable` are the steps that can run here now.
+ */
+export async function localToolsOff(
+  modes: DirectStepModes,
+  usable: readonly LocalStepKey[],
+  generators: readonly LocalGenerator[] = localGenerators
+): Promise<string | undefined> {
+  if (!usesLocalTools(modes) || usable.includes('images')) return undefined;
+  const reason = ((await probeLocalSteps(generators)).images.reason ?? NO_LOCAL_GENERATOR).trim();
+  return `Local tools is chosen and this computer cannot make the pictures: ${reason}${/[.!?]$/.test(reason) ? '' : '.'}`;
 }
 
 /**

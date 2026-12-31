@@ -21,7 +21,7 @@ import {
   reserveCompletionCredits,
   settleCompletion,
 } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/reserveRequestCredits';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { assertKeyMonthlySpendWithinCapOnce } from '@bike4mind/services/billing/keyMonthlySpendCap';
@@ -119,8 +119,8 @@ const handler = nextRouteForContract(searchSessionsContract).post(
     const userId = req.user.id;
     const { query, minSimilarity, topK, hybridMode, useReRanking } = req.validated;
 
-    // The holder reserveRequestCredits would bill: an API key's billing owner, else the user's org seat.
-    const billingOrgId = resolveRequestBillingOrgId(req);
+    // The holder reserveRequestCredits would bill: an API key's billing owner, else the selected account.
+    const billingOrgId = await resolveRequestPayer(req);
     const billingOrg = billingOrgId ? await organizationRepository.findById(billingOrgId) : null;
     assertApiKeyOrgMembership({ billingOrg, billingUser: req.user, isApiKeyCaller: Boolean(req.apiKeyInfo) });
     // With credits on or off: a freeze stops spend even where no balance is enforced.

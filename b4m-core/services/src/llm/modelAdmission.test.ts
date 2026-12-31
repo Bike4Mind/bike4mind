@@ -242,6 +242,44 @@ describe('free-tier model gate', () => {
     await expect(freeUser(async () => ['base', PAID_PLAN_ENTITLEMENT_KEY]).admits('premium')).resolves.toBe(true);
   });
 
+  describe('a granted model', () => {
+    const grantedTo = (id: string, overrides: Partial<Parameters<typeof createModelAdmission>[0]> = {}) =>
+      createModelAdmission({
+        user: { tags: [] },
+        configs: [],
+        models: [...catalog, unpriced, disabled],
+        freeTierAllowedModels: allowlist,
+        getEntitlements: async () => ['base'],
+        grantedModelId: id,
+        call: { feature: 'chat', viaApiKey: false },
+        ...overrides,
+      });
+
+    it('admits exactly that model in web chat', async () => {
+      await expect(grantedTo('premium').admits('premium')).resolves.toBe(true);
+      await expect(grantedTo('other').admits('premium')).resolves.toBe(false);
+      await expect(grantedTo('premium').admits('img')).resolves.toBe(false);
+    });
+
+    it('admits it to no API key call and no other feature', async () => {
+      await expect(
+        grantedTo('premium', { call: { feature: 'chat', viaApiKey: true } }).admits('premium')
+      ).resolves.toBe(false);
+      await expect(
+        grantedTo('premium', { call: { feature: 'tts', viaApiKey: false } }).admits('premium')
+      ).resolves.toBe(false);
+      await expect(grantedTo('premium', { call: undefined }).admits('premium')).resolves.toBe(false);
+    });
+
+    it('keeps every other rule', async () => {
+      await expect(grantedTo('disabled').admits('disabled')).resolves.toBe(false);
+      const configs = [{ id: 'premium', enabled: true, allowedEntitlements: ['pro'] } as LLMModelConfig];
+      await expect(grantedTo('premium', { configs }).admits('premium')).resolves.toBe(false);
+      const off = [{ id: 'premium', enabled: false } as LLMModelConfig];
+      await expect(grantedTo('premium', { configs: off }).admits('premium')).resolves.toBe(false);
+    });
+  });
+
   it('exempts admins and developers without resolving entitlements', async () => {
     const getEntitlements = vi.fn(async () => []);
     for (const user of [{ isAdmin: true }, { tags: ['Developer'] }]) {

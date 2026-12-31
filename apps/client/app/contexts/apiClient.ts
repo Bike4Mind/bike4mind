@@ -6,6 +6,7 @@ import { generateRequestId } from '@bike4mind/common';
 import { observeDeployedRevision } from '../utils/deployRevision';
 import { useClientOutdatedStore } from '../stores/useClientOutdatedStore';
 import { version } from '../../package.json';
+import { billingAccountHeaders } from '../components/Credits/billingAccountHeader';
 import { installClientDiagnostics, recordFailedRequest } from '../utils/clientDiagnostics';
 
 /**
@@ -50,6 +51,7 @@ api.interceptors.request.use(config => {
   config.headers['X-Request-ID'] = requestId;
   config.headers['X-Client-Name'] = 'b4m-web';
   config.headers['X-Client-Version'] = version;
+  Object.assign(config.headers, billingAccountHeaders());
 
   // Idempotency key for mutations (server middleware currently disabled).
   if (config.method && IDEMPOTENT_METHODS.includes(config.method.toLowerCase()) && config.url) {

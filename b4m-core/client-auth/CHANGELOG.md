@@ -1,5 +1,11 @@
 # @bike4mind/client-auth
 
+## 0.6.0
+
+### Minor Changes
+
+- [#11272](https://github.com/Bike4Mind/bike4mind/pull/11272) [`9d62cdc`](https://github.com/Bike4Mind/bike4mind/commit/9d62cdc2ebdb4b02821eb4357d2fc099cfbb5657) Thanks [@jasonbdaro](https://github.com/jasonbdaro)! - send typed feedback with previewable diagnostics
+
 ## 0.5.0
 
 ### Minor Changes

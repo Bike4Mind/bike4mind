@@ -5,12 +5,13 @@ import { createMocks } from 'node-mocks-http';
 // invoked directly (same middleware-strip pattern as pages/api/email/__tests__/verify.test.ts).
 // Everything referenced inside a vi.mock factory must live in vi.hoisted (mocks are hoisted
 // above top-level const initialization).
-const { handlers, repo, invalidatePartnerRuleCache, audit, findPackage } = vi.hoisted(() => ({
+const { handlers, repo, invalidatePartnerRuleCache, audit, findPackage, findGateValues } = vi.hoisted(() => ({
   handlers: {} as Record<string, (req: unknown, res: unknown) => unknown>,
   repo: { listRules: vi.fn(), findByDomain: vi.fn(), create: vi.fn() },
   invalidatePartnerRuleCache: vi.fn(),
   audit: vi.fn(),
   findPackage: vi.fn(),
+  findGateValues: vi.fn(async () => ({ userTags: ['lake-readers'], entitlements: [] })),
 }));
 
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
@@ -39,6 +40,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 vi.mock('@bike4mind/database', () => ({
   partnerSignupRuleRepository: repo,
   grantPackageRepository: { findById: findPackage },
+  dataLakeRepository: { findGateValues },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest: audit }));
@@ -246,7 +248,7 @@ describe('/api/admin/partner-signup-rules - delegated admins (POST)', () => {
 
 describe('/api/admin/partner-signup-rules - create (POST) by an identity:manage delegate', () => {
   const delegate = { isAdmin: false, id: 'delegate-1', adminPermissions: ['identity:manage'] };
-  const plainRule = { domain: 'partner.com', entitlements: ['meetings:pro'], signupCredits: 0 };
+  const plainRule = { domain: 'partner.com', entitlements: [], tags: ['beta'], signupCredits: 0 };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -254,7 +256,7 @@ describe('/api/admin/partner-signup-rules - create (POST) by an identity:manage 
     repo.create.mockResolvedValue({ id: 'r1', ...plainRule, enabled: true });
   });
 
-  it('creates a rule that grants no credits, subscription, package or organization', async () => {
+  it('creates a rule that only adds plain tags', async () => {
     const { req, res } = makeReqRes('POST', { user: delegate, body: plainRule });
     await handlers.post(req, res);
     expect(res._getStatusCode()).toBe(201);
@@ -262,6 +264,7 @@ describe('/api/admin/partner-signup-rules - create (POST) by an identity:manage 
   });
 
   it.each([
+    ['entitlements', { entitlements: ['meetings:pro'] }],
     ['signup credits', { signupCredits: 100 }],
     ['a subscription', { subscription: { priceId: SUBSCRIPTION_PLANS[0].priceId, durationMonths: 3 } }],
     ['a grant package', { grantPackageId: 'pkg-1' }],
@@ -272,6 +275,22 @@ describe('/api/admin/partner-signup-rules - create (POST) by an identity:manage 
       new RegExp(`^Only full administrators can save a partner signup rule that grants ${label}$`)
     );
     expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a product tag', 'meetings'],
+    ['an entitlement key tag', 'meetings:pro'],
+    ['a lake gate tag', 'lake-readers'],
+  ])('refuses a rule that adds %s and never writes', async (_name, tag) => {
+    const { req, res } = makeReqRes('POST', { user: delegate, body: { ...plainRule, tags: ['beta', tag] } });
+    await expect(handlers.post(req, res)).rejects.toThrow();
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('lets a full admin create a rule with a lake gate tag', async () => {
+    const { req, res } = makeReqRes('POST', { body: { ...plainRule, tags: ['lake-readers'] } });
+    await handlers.post(req, res);
+    expect(repo.create).toHaveBeenCalledOnce();
   });
 
   it('lets a full admin create a rule that grants credits', async () => {

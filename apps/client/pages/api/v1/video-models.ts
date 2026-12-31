@@ -15,7 +15,7 @@ const handler = nextRouteForContract(listVideoModelsContract, {
     models: await filterAdmittedMediaModels(
       req.user,
       await listUsableVideoModels(req.user.id, getVideoModelAvailabilityDeps()),
-      await resolveMediaBillingOrgId(req, undefined),
+      await resolveMediaBillingOrgId(req, undefined, { audit: false }),
       { feature: 'video', viaApiKey: Boolean(req.apiKeyInfo) }
     ),
   })

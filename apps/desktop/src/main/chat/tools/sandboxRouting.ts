@@ -13,7 +13,15 @@ import {
   type NpmFamilyPart,
 } from './sandboxInstalls';
 import { githubRepoOf } from './sandboxHosts';
-import { readOnlyGh, readOnlyGit, scanNotFullyRead, wordValue, type ShellCommand, type ShellScan } from './shellScan';
+import {
+  formsChangeState,
+  readOnlyGh,
+  readOnlyGit,
+  scanNotFullyRead,
+  wordValue,
+  type ShellCommand,
+  type ShellScan,
+} from './shellScan';
 import type { ToolContext } from './types';
 
 /**
@@ -458,96 +466,31 @@ export function githubLoginUse(scan: ShellScan, remotes?: GitRemoteUrls): GitHub
   return use === 'optional' && !gitAlone ? 'none' : use;
 }
 
-/**
- * Whether a call may get the GitHub login at all. Either rule below admits it; anything else keeps the route it has
- * without the login. Neither admits a text filter: a call with one gets the login only through the read grant
- * (`githubReadGrant`), where no process in the call holds the token.
- *
- * - Today's rule (`githubLoginRawRule`): the call is made only of cd and of gh and git parts that each run a listed
- *   subcommand (`ghLoginPart`, `gitLoginPart`), each fully read and run by bare name; the raw script does not change
- *   how a name is looked up (an assignment such as `PATH=` or `GH_HOST=`, a function or an alias) and does not name
- *   a token variable. A call whose gh part has a character bash may expand outside quotes
- *   (`expandsOutsideQuotes`), or a jq or template option, must also fit `plainScript`'s grammar, which refuses every
- *   such character, so each gh word, option names and filters included, reaches gh as written.
- * - The scanned-words rule (`githubLoginWordsRule`): the same checks run over the words bash hands each program, so
- *   literal text inside a quoted argument no longer refuses the call.
- *
- * Either way, no gh or jq part may read the environment (`readsEnvironment`), nor send a file from outside the granted
- * roots and temp dirs (`sendsFromOutside`). One from a protected place keeps the call outside as a protected write.
- */
-export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
-  if (scanNotFullyRead(scan) || scan.commands.length === 0 || readsEnvironment(scan)) return false;
-  if (scan.commands.some(entry => entry.sendsFromOutside)) return false;
-  return githubLoginRawRule(scan, script) || githubLoginWordsRule(scan, script);
-}
-
-function githubLoginRawRule(scan: ShellScan, script: string): boolean {
-  if (REDEFINES_PROGRAM_LOOKUP.test(script) || NAMES_TOKEN_VARIABLE.test(script)) return false;
-  const parts = scan.commands.map(entry => ({ entry, parsed: programOf(entry.text) }));
-  const allowed = parts.every(({ parsed }) => {
-    if (!parsed || parsed.raw !== parsed.program) return false;
-    if (parsed.program === 'cd') return true;
-    if (parsed.program === 'gh') return ghLoginPart(parsed.args);
-    if (parsed.program === 'git') return gitLoginPart(parsed.args);
-    return false;
-  });
-  if (!allowed) return false;
-  // bash may build a word, option names included, from these, so such a gh part is read only as bash hands it over.
-  const needsGrammar = parts.some(
-    ({ entry, parsed }) =>
-      parsed?.program === 'gh' &&
-      (expandsOutsideQuotes(entry.text) || ghFilterText(wordValue(parsed.args.join(' '))) !== '')
-  );
-  return !needsGrammar || loginScript(script) !== null;
-}
-
-/**
- * Whether `text` has a character bash may expand outside quotes: a brace, a glob (`*`, `?`, `[`), `$`, a backtick
- * or a `~` that starts a word. A backslash-escaped character is literal.
- */
-export function expandsOutsideQuotes(text: string): boolean {
-  let quote: "'" | '"' | null = null;
-  for (let index = 0; index < text.length; index++) {
-    const character = text[index];
-    if (quote === "'") {
-      if (character === "'") quote = null;
-      continue;
-    }
-    if (character === '\\') {
-      index++;
-      continue;
-    }
-    if (quote === '"') {
-      if (character === '"') quote = null;
-      continue;
-    }
-    if (character === "'" || character === '"') quote = character;
-    else if (/[{}*?[$`]/.test(character)) return true;
-    else if (character === '~' && (index === 0 || /[\s=:]/.test(text[index - 1]))) return true;
-  }
-  return false;
-}
-
 /** The programs a login call may run, and what `plainScript` refuses inside double quotes for it. */
-const LOGIN_WORDS_PROGRAMS = new Set(['cd', 'gh', 'git']);
+const LOGIN_PROGRAMS = new Set(['cd', 'gh', 'git']);
 /** Inside double quotes only expansions mean anything to bash; glob characters and `~` are literal there. */
 const LOGIN_REFUSED_QUOTED_CHARACTER = /[$`]/;
 
-function loginScript(script: string): string[][] | null {
-  return plainScript(script, LOGIN_WORDS_PROGRAMS, LOGIN_REFUSED_QUOTED_CHARACTER);
-}
-
 /**
- * The login rule over scanned words: the script fits `plainScript`'s grammar (bare program names, no assignment,
- * function, alias, expansion, substitution, here-document or redirect but `2>&1`, `>/dev/null` and `2>/dev/null`),
- * with as many parts as the scan found, and every part is a gh or git login part.
+ * Whether a call may get the GitHub login at all: the scan read it in full, and the whole script fits `plainScript`'s
+ * grammar, so each program gets its words as written, with as many parts as the scan found, each `cd` or a listed gh
+ * or git subcommand (`ghLoginPart`, `gitLoginPart`). Any other call keeps the route it has without the login. A call
+ * with a text filter gets the login only through the read grant (`githubReadGrant`), where no process in the call
+ * holds the token.
+ *
+ * No gh or jq part may read the environment (`readsEnvironment`), nor send a file from outside the granted roots and
+ * temp dirs (`sendsFromOutside`). One from a protected place keeps the call outside as a protected write.
+ * The call also holds no `unset`, test or `case` (`ShellScan.unlistedForms`), so the parts checked are all of it.
  */
-function githubLoginWordsRule(scan: ShellScan, script: string): boolean {
-  const commands = loginScript(script);
+export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
+  if (scanNotFullyRead(scan) || readsEnvironment(scan)) return false;
+  if (scan.unlistedForms || scan.commands.some(entry => entry.sendsFromOutside)) return false;
+  const commands = plainScript(script, LOGIN_PROGRAMS, LOGIN_REFUSED_QUOTED_CHARACTER);
   if (!commands) return false;
-  // The scan lists no part for `cd`, so the two counts are compared without it.
+  // Compared without `cd`, as in `githubReadGrant`.
   const parts = commands.filter(([program]) => program !== 'cd');
-  if (parts.length === 0 || parts.length !== scan.commands.length) return false;
+  const scanned = scan.commands.filter(entry => programOf(entry.text)?.program !== 'cd').length;
+  if (parts.length === 0 || parts.length !== scanned) return false;
   return parts.every(([program, ...args]) => (program === 'gh' ? ghLoginPart(args) : gitLoginPart(args)));
 }
 
@@ -870,7 +813,7 @@ export function readGrantScript(script: string): string[][] | null {
 
 /**
  * `readGrantScript`'s grammar with the first word of each command from `programs` and the characters `quotedRefused`
- * refuses inside double quotes. Shared by the read grant and the login route's scanned-words rule.
+ * refuses inside double quotes. Shared by the read grant and the login route (`githubLoginAllowed`).
  */
 function plainScript(script: string, programs: ReadonlySet<string>, quotedRefused: RegExp): string[][] | null {
   const commands: string[][] = [];
@@ -1548,9 +1491,11 @@ export function proxyRouting(
 
 /**
  * The nesting program when EVERY sub-command of `scan` is one (or a `cd` beside them), else null. A part the scan
- * could not read never matches, so such a call keeps the guard.
+ * could not read never matches, nor does a call with a form that changes state (`UnlistedForm.changesState`), so such
+ * a call keeps the guard.
  */
 export function nestingReason(scan: ShellScan): string | null {
+  if (scanNotFullyRead(scan) || formsChangeState(scan)) return null;
   let found: string | null = null;
   for (const entry of scan.commands) {
     const parsed = programOf(entry.text);
@@ -1571,11 +1516,11 @@ const NIX_DAEMON_SUBCOMMANDS: ReadonlySet<string> = new Set(['shell', 'develop',
 /**
  * Whether the whole call is one `nix shell`, `nix develop` or `nix run`, read from the scan's parts (never the raw
  * text, which a comment or a quoted word could imitate). Only such a call is given the daemon socket and Nix cache
- * folder (sandbox.ts `buildProfile`); a pipeline, list or substitution beside it, or a call the scan could not read
- * in full, runs in the full sandbox without them.
+ * folder (sandbox.ts `buildProfile`); a pipeline, list, substitution, `unset`, test or `case` beside it, or a call the
+ * scan could not read in full, runs in the full sandbox without them.
  */
 export function nixDaemonCall(scan: ShellScan): boolean {
-  if (scanNotFullyRead(scan) || scan.commands.length !== 1) return false;
+  if (scanNotFullyRead(scan) || scan.commands.length !== 1 || scan.unlistedForms) return false;
   const parsed = programOf(scan.commands[0]?.text ?? '');
   if (parsed?.program !== 'nix') return false;
   const sub = subcommandOf('nix', parsed.args);
@@ -1700,13 +1645,13 @@ function writtenProgram(text: string): string | undefined {
 
 /**
  * Whether every part of `scan` runs a bare `claude` or `codex` and the scan read all of it. The word must be
- * written exactly so (no path, quoting or expansion) and the script must hold no assignment, function or alias,
- * so the name can only reach the installed CLI run as it is; anything else, or anything unread, is false.
+ * written exactly so (no path, quoting or expansion) and the script must hold no assignment, `unset`, function or
+ * alias, so the name can only reach the installed CLI run as it is; anything else, or anything unread, is false.
  */
 export function agentCliOnly(scan: ShellScan, script: string): boolean {
   if (scan.unread === true || scan.unreadScript === true || scan.unreadCode === true) return false;
   if (scan.commands.length === 0) return false;
-  if (REDEFINES_PROGRAM_LOOKUP.test(script)) return false;
+  if (REDEFINES_PROGRAM_LOOKUP.test(script) || formsChangeState(scan)) return false;
   return scan.commands.every(entry => {
     if (entry.unread || entry.opaque) return false;
     const word = writtenProgram(entry.text);

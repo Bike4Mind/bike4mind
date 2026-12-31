@@ -34,8 +34,8 @@ export const managedTagsChanged = (
 
 /**
  * Tags on a grant package or the defaultTags setting land on every account they reach, so adding,
- * removing or re-casing a managed tag there stays full-admin only, as in the tag editor. Partner rule
- * writes are full-admin only as a whole (pages/api/admin/partner-signup-rules).
+ * removing or re-casing a managed tag there stays full-admin only, as in the tag editor. A partner
+ * signup rule is checked whole, as it will be stored (server/entitlements/assertPartnerRuleWritable.ts).
  */
 export function assertCanChangeManagedTags(
   user: Parameters<typeof isFullAdmin>[0],

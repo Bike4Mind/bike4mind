@@ -113,7 +113,11 @@ export const editImageContract = defineEndpoint({
         'edit is `422` with `errorCode: "run_budget_exhausted"`.',
       schema: ApiErrorSchema,
     },
-    429: { description: GENERATION_CREATE_RATE_LIMITED_DESCRIPTION, schema: ApiErrorSchema },
+    429: {
+      description: GENERATION_CREATE_RATE_LIMITED_DESCRIPTION,
+      schema: ApiErrorSchema,
+      headers: { 'Retry-After': 'Seconds to wait before retrying.' },
+    },
   },
   // Served by baseApi, so apiKeyRateLimit sets the windowed X-RateLimit-* headers.
   emitsRateLimitHeaders: true,

@@ -14,6 +14,8 @@ import { publicationCredential } from '@server/publish/publicationCredential';
  * Query params (all optional):
  *   mine, sourceArtifactId  - scoping, as before
  *   sourceMessageId         - owner-scoped lookup of the caller's publication of one chat reply
+ *   includeConverted        - with a source: also the caller's page of it that became an official post, so the share
+ *                             dialog updates that post. Off by default: Unpublish leaves official posts alone.
  *   q                       - substring match on title + description (the STORED title; see
  *                             replyTitleBody below for how a reply row's displayed title can differ)
  *   kind, visibility, gate, comments, tag - facet filters
@@ -23,8 +25,8 @@ import { publicationCredential } from '@server/publish/publicationCredential';
  *                             group-bys with no allowDiskUse over the caller's whole scope, the
  *                             existence check the profile screen makes (limit=1) has no use for
  *                             them, and the only caller that wants them is owner-scoped anyway.
- *   officialOrgId           - with `slug` or `sourceMessageId`: only the official post that publishing that
- *                             source as this organization would update, as { publicId, commentPolicy,
+ *   officialOrgId           - with `slug` (plus `sourceArtifactId`) or `sourceMessageId`: only the official post that
+ *                             publishing that source as this organization would update, as { publicId, commentPolicy,
  *                             discoverable } (findOfficialPost). Empty for a caller who may not publish
  *                             as it. Every other param is ignored.
  *   limit, skip             - paging. `limit` defaults to LIST_DEFAULT_LIMIT so callers written
@@ -73,7 +75,7 @@ const handler = baseApi({
       const post = await findOfficialPost({
         organizationId: officialOrgId,
         userId: String(req.user.id),
-        source: slug ? { slug } : { messageId: messageId! },
+        source: slug ? { slug, artifactId: optionalString(query.sourceArtifactId) } : { messageId: messageId! },
       });
       return res.status(200).json({ artifacts: post ? [post] : [] });
     }
@@ -81,6 +83,7 @@ const handler = baseApi({
       user: req.user,
       sourceArtifactId: optionalString(query.sourceArtifactId),
       sourceMessageId: optionalString(query.sourceMessageId),
+      includeConverted: query.includeConverted === 'true',
       mine: query.mine === 'true' || query.mine === '1',
       facets: query.facets === 'true' || query.facets === '1',
       limit: optionalInt(query.limit),

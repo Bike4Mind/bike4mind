@@ -1,6 +1,7 @@
 'use client';
 
 import { lazy, ReactNode, Suspense, useEffect, useState } from 'react';
+import { SelectedAccountSync } from '@client/app/components/Credits/SelectedAccountSync';
 import { OrgModelCatalogSync } from '@client/app/hooks/data/OrgModelCatalogSync';
 import { PersistQueryClientProvider, PersistedClient, Persister } from '@tanstack/react-query-persist-client';
 import { QueryClient } from '@tanstack/react-query';
@@ -222,6 +223,7 @@ export function ClientProviders({ children, history }: { children: ReactNode; hi
               <StripePaymentReturnHandler />
             </Suspense>
             <UserProvider>
+              <SelectedAccountSync />
               <OrgModelCatalogSync />
               <ServerStatusProvider history={history}>
                 <QuestPreparationOverlay />

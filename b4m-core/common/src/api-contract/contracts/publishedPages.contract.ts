@@ -371,6 +371,7 @@ export const deletePublishedPageContract = defineEndpoint({
     202: NEEDS_CONFIRMATION_202,
     403: FORBIDDEN,
     404: NOT_YOURS,
+    409: { description: 'The page changed while it was being deleted. Retry.', schema: ApiErrorSchema },
     429: RATE_LIMITED,
   },
 });

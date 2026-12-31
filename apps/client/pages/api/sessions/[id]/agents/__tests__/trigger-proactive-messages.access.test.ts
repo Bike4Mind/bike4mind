@@ -110,6 +110,22 @@ describe('POST /api/sessions/[id]/agents/trigger-proactive-messages', () => {
     });
   });
 
+  it('checks and queues the account selected in the web client', async () => {
+    mockRefs.findById.mockResolvedValue({ id: 'aaaaaaaaaaaaaaaaaaaaaaaa', userId: 'owner', users: [] });
+    mockRefs.findBySessionId.mockResolvedValue([
+      { id: 'cfg-1', agentId: 'agent-1', userId: 'owner', proactiveMessaging: { enabled: true } },
+    ]);
+    const { req, res } = invoke('owner', { headers: { 'x-billing-account': 'personal' } });
+
+    await mockRefs.postHandler!(req, res);
+
+    expect(mockRefs.assertOwnerCanAfford).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner' }), null);
+    expect(mockRefs.sendToQueue).toHaveBeenCalledExactlyOnceWith('queue-url', {
+      sessionAgentConfigId: 'cfg-1',
+      billingOrganizationId: null,
+    });
+  });
+
   it('lets an update-permission sharee trigger their OWN config', async () => {
     mockRefs.findById.mockResolvedValue({
       id: 'aaaaaaaaaaaaaaaaaaaaaaaa',
@@ -172,7 +188,7 @@ describe('POST /api/sessions/[id]/agents/trigger-proactive-messages', () => {
     const { req, res } = invoke('owner');
 
     await expect(mockRefs.postHandler!(req, res)).rejects.toMatchObject({ statusCode: 422 });
-    expect(mockRefs.assertOwnerCanAfford).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner' }));
+    expect(mockRefs.assertOwnerCanAfford).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner' }), undefined);
     expect(mockRefs.sendToQueue).not.toHaveBeenCalled();
   });
 });

@@ -24,6 +24,7 @@ export const APPROVAL_REASON_CODES = [
   'settings-write-unfollowable',
   'redirect-arguments',
   'protected-unresolved',
+  'scan-unfinished',
   'wsl-distro-outside-project',
   'wsl-unnamed-distro',
   'wsl-system-distro',

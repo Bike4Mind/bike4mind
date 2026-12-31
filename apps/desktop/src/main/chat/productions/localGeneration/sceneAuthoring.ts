@@ -4,13 +4,17 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import type { StudioShot } from '@bike4mind/common';
 import { readRegularFile, sniffImageMime } from '../../media/imageFile';
+import type { ProductionTemplateId } from '@shared/productionTemplates';
 import { DEFAULT_SHOT_DURATION_MS } from '../../tools/productionLayout';
+import { getDirectLook, lookMaterial } from '../looks';
 import type { ProjectDiscovery } from '../projectDiscovery';
-import type { AuthoredScene } from './authoredScene';
+import type { AuthoredScene, SceneLook } from './authoredScene';
 import type { AuthoredSceneRunner, AuthoredShot, SceneAsset, SceneReview } from './authoredSceneRunner';
-import { captionFraction } from './captionSpace';
+import { TYPICAL_LINE, captionFraction } from './captionSpace';
 import { contactSheet } from './contactSheet';
 import { frameSize } from './hyperframesClipGenerator';
+import { showsAnyPicture, showsProduct } from './productShown';
+import { isProductImagePath, type ProductImages } from './productImages';
 
 /**
  * The scenes the director writes for one production's shots. Made once per turn, which is what the attempt caps count
@@ -32,6 +36,17 @@ const SHARED_SHEET_WIDTH = 1152;
 const MAX_ERRORS = 16;
 const MAX_WARNINGS = 8;
 
+/** Seconds: the look's example scene is drawn at this length, and shown at these moments in at most two shapes. */
+const EXAMPLE_SECONDS = 4.5;
+const EXAMPLE_TIMES = [1.2, 3.2];
+const EXAMPLE_SHAPES = 2;
+
+export const WORDS_ONLY =
+  'this middle shot shows only words and decoration. Show the product being used: rebuild a real screen with its real ' +
+  'labels, or use a real screenshot or art, and mark that element with data-product="what it is".';
+export const BARE_END =
+  'no logo or product picture is in this shot. If the project or the attached images have one, put it here.';
+
 const RASTER = /^\.(png|jpe?g|webp)$/;
 const USABLE = /^\.(png|jpe?g|webp|svg|woff2?|ttf|otf)$/;
 
@@ -52,6 +67,10 @@ export interface SceneSubmission {
   /** Styles for every shot from here on; omitted keeps the current ones. */
   sharedCss?: string;
   assets: readonly SceneAssetRequest[];
+  /** Neither the first nor the last shot of the storyboard. */
+  middle?: boolean;
+  /** The scene brings all its styles: the shared ones neither reach it nor change. */
+  selfContained?: boolean;
 }
 
 export interface SceneResult {
@@ -81,8 +100,20 @@ export interface PreparedScene {
 export interface SceneAuthoring {
   /** The linked project folder, or null when there is none. */
   project(): Promise<ProjectDiscovery | null>;
+  /** The product images attached to the production, copied to this computer; absent when they are not offered. */
+  images?: ProductImages;
+  /** The production's look; absent when it has none. */
+  template?: ChosenLook;
+  /** The production's look explained, with frames of it in these shapes; null when it has none. */
+  style(
+    aspectRatios: readonly string[],
+    captions: boolean,
+    signal: AbortSignal
+  ): Promise<{ text: string; sheets: SceneSheet[] } | null>;
   /** One PNG contact sheet of listed image files, numbered from 1 in the order given. */
   look(paths: readonly string[], signal: AbortSignal): Promise<Buffer>;
+  /** Several shots' sheets of one shape as one PNG, so the frames of a whole film cost one image. */
+  overview(sheets: readonly { label: string; png: Buffer }[], signal: AbortSignal): Promise<Buffer>;
   /** Checks the scene in every shape as one attempt; `onRatio` hears each as its check starts. */
   submit(
     submission: SceneSubmission,
@@ -99,6 +130,15 @@ export interface SceneAuthoringDeps {
   runner: AuthoredSceneRunner;
   openProject(): Promise<ProjectDiscovery | null>;
   store: { read(): Promise<string | null>; write(text: string): Promise<void> };
+  images?: ProductImages;
+  look?: ChosenLook;
+}
+
+/** A look with the colours it was tuned to, so a saved scene renders the same after either is changed. */
+export interface ChosenLook {
+  id: ProductionTemplateId;
+  /** The product's own, #RRGGBB, main one first. */
+  colors: readonly string[];
 }
 
 interface SavedScene extends AuthoredScene {
@@ -111,10 +151,13 @@ interface SavedScene extends AuthoredScene {
   aspectRatio?: string;
   captions?: boolean;
   durationMs: number;
+  look?: ChosenLook;
 }
 
 interface SavedScenes {
   sharedCss: string;
+  /** The look `sharedCss` was written for. */
+  look?: ProductionTemplateId;
   scenes: Record<string, SavedScene>;
 }
 
@@ -132,10 +175,16 @@ const covers = (saved: SavedScene, aspectRatio: string): boolean =>
   (saved.aspectRatios ?? [saved.aspectRatio]).includes(aspectRatio);
 
 /** The parts of a render that depend on its shape. */
-function shapeOf(aspectRatio: string, captions: boolean, shot: StudioShot) {
+function shapeOf(aspectRatio: string, captions: boolean, shot: Pick<StudioShot, 'voiceLine'>) {
   const size = frameSize(aspectRatio);
   return { aspectRatio, size, captionFraction: captions ? captionFraction(shot.voiceLine, size) : 0 };
 }
+
+const lookFor = (
+  look: ChosenLook | undefined,
+  size: { width: number; height: number },
+  seconds: number
+): { look?: SceneLook } => (look ? { look: getDirectLook(look.id).build(look.colors, { ...size, seconds }) } : {});
 
 /** Each finding once, led by the shapes it was found in when several were checked. */
 function byRatio(
@@ -164,7 +213,11 @@ function parseScenes(text: string | null): SavedScenes {
   try {
     const parsed = JSON.parse(text ?? '') as Partial<SavedScenes> | null;
     if (parsed && typeof parsed.sharedCss === 'string' && parsed.scenes && typeof parsed.scenes === 'object') {
-      return { sharedCss: parsed.sharedCss, scenes: { ...parsed.scenes } };
+      return {
+        sharedCss: parsed.sharedCss,
+        ...(parsed.look ? { look: parsed.look } : {}),
+        scenes: { ...parsed.scenes },
+      };
     }
   } catch {
     // Missing or damaged: the shots are drawn from templates until they are authored again.
@@ -172,10 +225,32 @@ function parseScenes(text: string | null): SavedScenes {
   return { sharedCss: '', scenes: {} };
 }
 
+/** A shot with a saved scene, and the look that scene was written in. */
+export interface ShotLook {
+  shotId: string;
+  look?: ProductionTemplateId;
+}
+
+/** The shots whose saved scene was written in another look than `look`, from the text the scene store keeps. */
+export function scenesInOtherLooks(
+  text: string | null,
+  shots: readonly StudioShot[],
+  look: ProductionTemplateId | undefined
+): ShotLook[] {
+  const { scenes } = parseScenes(text);
+  return shots.flatMap(shot => {
+    const saved = scenes[sceneKey(shot)];
+    if (!saved || saved.look?.id === look) return [];
+    return [{ shotId: shot.id, ...(saved.look ? { look: saved.look.id } : {}) }];
+  });
+}
+
 async function copyAssets(
-  project: ProjectDiscovery,
+  project: ProjectDiscovery | null,
+  images: ProductImages | undefined,
   wanted: readonly SceneAssetRequest[],
-  dir: string
+  dir: string,
+  source: 'attached' | 'saved' = 'attached'
 ): Promise<SceneAsset[]> {
   if (wanted.length > MAX_SCENE_ASSETS) throw new Error(`one scene takes at most ${MAX_SCENE_ASSETS} assets.`);
   await rm(dir, { recursive: true, force: true });
@@ -183,7 +258,9 @@ async function copyAssets(
   const copied: SceneAsset[] = [];
   let total = 0;
   for (const { path, name } of wanted) {
-    const real = await project.locate(path);
+    const attached = isProductImagePath(path) ? ((await images?.locate(path, source)) ?? null) : null;
+    if (!attached && !project) throw new Error(`${path} cannot be used: no project folder is linked.`);
+    const real = attached ?? (await project?.locate(path));
     if (!real) throw new Error(`${path} is not one of the listed project files.`);
     const extension = extname(path).toLowerCase();
     if (!USABLE.test(extension)) throw new Error(`${path} cannot be used in a scene; use an image, SVG or font file.`);
@@ -203,7 +280,7 @@ async function copyAssets(
 }
 
 export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
-  const { runner, store } = deps;
+  const { runner, store, images, look } = deps;
   const attempts = new Map<string, number>();
   let turnAttempts = 0;
   let opened: Promise<ProjectDiscovery | null> | undefined;
@@ -221,10 +298,18 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
     Math.max(0, Math.min(MAX_SHOT_ATTEMPTS - (attempts.get(shotId) ?? 0), MAX_TURN_ATTEMPTS - turnAttempts));
 
   /** One read-change-write at a time, so scenes submitted together do not drop each other. */
-  function save(key: string, scene: SavedScene): Promise<void> {
+  function save(key: string, scene: SavedScene, keepShared = false): Promise<void> {
     const saving = writes.then(async () => {
-      const { scenes } = parseScenes(await store.read());
-      await store.write(JSON.stringify({ sharedCss: scene.sharedCss, scenes: { ...scenes, [key]: scene } }));
+      const { scenes, sharedCss, look: sharedLook } = parseScenes(await store.read());
+      const shared = keepShared
+        ? { sharedCss, look: sharedLook }
+        : { sharedCss: scene.sharedCss, look: scene.look?.id };
+      await store.write(
+        JSON.stringify({
+          ...shared,
+          scenes: { ...scenes, [key]: scene },
+        })
+      );
     });
     writes = saving.catch(() => undefined);
     return saving;
@@ -256,16 +341,50 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
 
   return {
     project,
+    ...(images ? { images } : {}),
+    ...(look ? { template: look } : {}),
+
+    async style(aspectRatios, captions, signal) {
+      if (!look) return null;
+      const chosen = getDirectLook(look.id);
+      const { scene, sharedCss } = chosen.example;
+      const workDir = await mkdtemp(join(tmpdir(), 'b4m-look-'));
+      const sheets: SceneSheet[] = [];
+      try {
+        for (const aspectRatio of aspectRatios.slice(0, EXAMPLE_SHAPES)) {
+          const shape = shapeOf(aspectRatio, captions, { voiceLine: TYPICAL_LINE });
+          const example = {
+            scene,
+            sharedCss,
+            assets: [],
+            durationSeconds: EXAMPLE_SECONDS,
+            ...shape,
+            ...lookFor(look, shape.size, EXAMPLE_SECONDS),
+          };
+          const frames: SceneReview['frames'] = [];
+          for (const atSeconds of EXAMPLE_TIMES) {
+            frames.push({ atSeconds, png: await runner.frame(example, workDir, atSeconds, signal) });
+          }
+          sheets.push(...(await drawSheet({ errors: [], warnings: [], frames }, shape, true, workDir, signal)));
+        }
+      } catch (error) {
+        // The words and code still teach the look without its pictures.
+        if (signal.aborted) throw error;
+      } finally {
+        await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+      return { text: lookMaterial(chosen), sheets };
+    },
 
     async look(paths, signal) {
       const folder = await project();
-      if (!folder) throw new Error('no project folder is linked.');
+      if (!folder && !images) throw new Error('no project folder is linked.');
       const font = paths.find(path => /\.(woff2?|ttf|otf)$/i.test(path));
       if (font) throw new Error(`${font} is not an image.`);
       const workDir = await mkdtemp(join(tmpdir(), 'b4m-art-'));
       try {
         const wanted = paths.map((path, index) => ({ path, name: `${index}${extname(path)}` }));
-        const copies = await copyAssets(folder, wanted, join(workDir, 'files'));
+        const copies = await copyAssets(folder, images, wanted, join(workDir, 'files'));
         const items = copies.map((copy, index) => {
           const path = paths[index]!;
           return { path: copy.path, label: `${index + 1} ${basename(dirname(path))}/${basename(path)}` };
@@ -277,7 +396,27 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
       }
     },
 
-    async submit({ shot, aspectRatios, captions, scene, sharedCss, assets }, signal, onRatio) {
+    async overview(sheets, signal) {
+      const workDir = await mkdtemp(join(tmpdir(), 'b4m-film-'));
+      try {
+        const items = await Promise.all(
+          sheets.map(async ({ label, png }, index) => {
+            const path = join(workDir, `shot-${index}.png`);
+            await writeFile(path, png);
+            return { path, label };
+          })
+        );
+        // A PNG's width and height are at bytes 16 and 20.
+        const first = sheets[0]!.png;
+        const cellAspect = first.readUInt32BE(16) / first.readUInt32BE(20);
+        const sheet = contactSheet(items, Math.min(2, items.length), { cellAspect });
+        return await runner.frame(sheet, join(workDir, 'sheet'), 0, signal);
+      } finally {
+        await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    },
+
+    async submit({ shot, aspectRatios, captions, scene, sharedCss, assets, middle, selfContained }, signal, onRatio) {
       const key = sceneKey(shot);
       const left = attemptsLeft(shot.id);
       if (left > 0) {
@@ -301,11 +440,13 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
       const workDir = await mkdtemp(join(tmpdir(), 'b4m-scene-'));
       try {
         const folder = await project();
-        if (!folder) return rejected(['no project folder is linked.']);
+        if (!folder && !images) return rejected(['no project folder is linked.']);
+        if (look && middle && !showsProduct(scene, assets)) return rejected([WORDS_ONLY]);
         const authored = {
           scene,
-          sharedCss: sharedCss ?? stored.sharedCss,
-          assets: await copyAssets(folder, assets, join(workDir, 'files')),
+          // Styles written for another look would fight this one.
+          sharedCss: selfContained ? '' : (sharedCss ?? (stored.look === look?.id ? stored.sharedCss : '')),
+          assets: await copyAssets(folder, images, assets, join(workDir, 'files')),
           durationSeconds: durationOf(shot) / 1000,
         };
         const reviews: { aspectRatio: string; review: SceneReview }[] = [];
@@ -315,7 +456,11 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
           onRatio?.(aspectRatio);
           const shape = shapeOf(aspectRatio, captions, shot);
           try {
-            const review = await runner.review({ ...authored, ...shape }, workDir, signal);
+            const review = await runner.review(
+              { ...authored, ...shape, ...lookFor(look, shape.size, authored.durationSeconds) },
+              workDir,
+              signal
+            );
             reviews.push({ aspectRatio, review });
             sheets.push(...(await drawSheet(review, shape, aspectRatios.length > 1, workDir, signal)));
           } catch (error) {
@@ -326,8 +471,9 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
         }
         const errors = byRatio(reviews, 'errors', MAX_ERRORS);
         const warnings = byRatio(reviews, 'warnings', MAX_WARNINGS);
+        if (look && !middle && !showsProduct(scene, assets) && !showsAnyPicture(scene, assets)) warnings.push(BARE_END);
         if (errors.length) return rejected(errors, warnings, sheets);
-        await save(key, {
+        const passed: SavedScene = {
           html: scene.html,
           css: scene.css,
           script: scene.script,
@@ -336,7 +482,9 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
           aspectRatios: [...aspectRatios],
           captions,
           durationMs: durationOf(shot),
-        });
+          ...(look ? { look: { id: look.id, colors: [...look.colors] } } : {}),
+        };
+        await save(key, passed, selfContained);
         return {
           status: 'saved',
           errors: [],
@@ -364,13 +512,17 @@ export function createSceneAuthoring(deps: SceneAuthoringDeps): SceneAuthoring {
       if (!saved || reason) return { reason: reason ?? '' };
       try {
         const folder = await project();
-        if (!folder) return { reason: 'no project folder is linked, so the art of its scene is not available.' };
+        if (!folder && !images) {
+          return { reason: 'no project folder is linked, so the art of its scene is not available.' };
+        }
+        const shape = shapeOf(aspectRatio, saved.captions ?? true, shot);
         const authored: AuthoredShot = {
           scene: { html: saved.html, css: saved.css, script: saved.script },
           sharedCss: saved.sharedCss,
-          assets: await copyAssets(folder, saved.assets, join(workDir, 'scene-files')),
-          ...shapeOf(aspectRatio, saved.captions ?? true, shot),
+          assets: await copyAssets(folder, images, saved.assets, join(workDir, 'scene-files'), 'saved'),
+          ...shape,
           durationSeconds: saved.durationMs / 1000,
+          ...lookFor(saved.look, shape.size, saved.durationMs / 1000),
         };
         const at = Number((authored.durationSeconds * KEY_FRAME_FRACTION).toFixed(2));
         return {

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vite
 import React from 'react';
 import { organizationMemberRole } from '@bike4mind/common';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '@client/app/contexts/ApiContext';
 import { fabFileKeys } from './fabFileKeys';
@@ -103,6 +103,52 @@ describe('credit budget mutations', () => {
       expect(invalidateSpy).not.toHaveBeenCalled();
     }
   );
+});
+
+describe('useGetUserOrganizations keepFresh', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    get.mockResolvedValue({ data: { data: [], hasMore: false, total: 0 } });
+  });
+  afterEach(() => {
+    focusManager.setFocused(undefined);
+    vi.useRealTimers();
+  });
+
+  const mount = async (keepFresh: boolean) => {
+    const { queryClient } = renderWithClient(() => useGetUserOrganizations('user1', { keepFresh }));
+    await waitFor(() => expect(get).toHaveBeenCalledOnce());
+    return queryClient;
+  };
+  const refocus = async (afterMs: number) => {
+    await act(async () => {
+      focusManager.setFocused(false);
+      await vi.advanceTimersByTimeAsync(afterMs);
+      focusManager.setFocused(true);
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  };
+
+  it.each([
+    [true, 2],
+    [false, 1],
+  ])('refetches on focus after a minute only when asked (%s)', async (keepFresh, calls) => {
+    const queryClient = await mount(keepFresh);
+    await refocus(61_000);
+    expect(get).toHaveBeenCalledTimes(calls);
+    queryClient.clear();
+  });
+
+  it.each([
+    [true, 2],
+    [false, 1],
+  ])('refetches every 5 minutes while the page stays open only when asked (%s)', async (keepFresh, calls) => {
+    const queryClient = await mount(keepFresh);
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000 + 100));
+    expect(get).toHaveBeenCalledTimes(calls);
+    queryClient.clear();
+  });
 });
 
 describe('cancelled organization refreshes', () => {

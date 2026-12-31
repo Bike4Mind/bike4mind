@@ -1,4 +1,4 @@
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { baseApi } from '@server/middlewares/baseApi';
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
@@ -17,6 +17,7 @@ import {
   reserveCompletionCredits,
   resolveShadowSubstitute,
 } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
+import { BATCH_TRANSFORMS_LABEL } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { ANTHROPIC_BATCH_RATE, batchHoldModel } from '@server/billing/anthropicBatchPricing';
 import { batchSubmitKey } from '@server/billing/batchAnthropicKeys';
 import { resolveRequestUsageSource } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
@@ -105,7 +106,7 @@ const handler = baseApi({
   const admission = await createModelAdmission(req.user, catalog, false, {
     feature: 'chat',
     viaApiKey: Boolean(req.apiKeyInfo),
-    organizationId: resolveRequestBillingOrgId(req),
+    organizationId: await resolveRequestPayer(req),
   });
   for (const modelId of modelIds) await admission.assert(modelId);
   const modelInfos = new Map<string, ModelInfo>(catalog.filter(m => modelIds.includes(m.id)).map(m => [m.id, m]));
@@ -150,8 +151,9 @@ const handler = baseApi({
     };
   });
 
-  const reservation = await reserveCompletionCredits(req, ceilingUsd, 'batch transforms', {
+  const reservation = await reserveCompletionCredits(req, ceilingUsd, BATCH_TRANSFORMS_LABEL, {
     holdTtlMs: BATCH_CREDIT_HOLD_TTL_MS,
+    freeTierFeature: 'chat',
   });
 
   let submitted: Awaited<ReturnType<typeof service.submitBatch>>;

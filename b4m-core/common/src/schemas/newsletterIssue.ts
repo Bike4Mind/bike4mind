@@ -39,6 +39,32 @@ const logo = z.string().max(64).optional();
 const list = <T extends z.ZodTypeAny>(item: T) => z.array(item).max(NEWSLETTER_MAX_LIST_ITEMS).optional();
 const reviewNote = z.union([z.string().max(BODY), z.array(z.string().max(BODY)).max(50)]).optional();
 
+export const NEWSLETTER_MAX_SOURCES = 20;
+
+const SOURCE_KEYS = [
+  /^github:[\w.-]+\/[\w.-]+#[1-9]\d*$/,
+  // A tag may itself hold "/" and "@", as in "@scope/package@1.2.3".
+  /^release:[\w.-]+\/[\w.-]+@\S+$/,
+  /^whats-new:[\w-]+$/,
+];
+
+function isSourceUrl(value: string): boolean {
+  if (!/^https?:\/\/\S+$/i.test(value) || !URL.canParse(value)) return false;
+  const { username, password } = new URL(value);
+  return !username && !password;
+}
+
+/** What an item is based on, compared by exact string to tell whether a past issue already covered it. */
+export const NewsletterSourceSchema = z
+  .string()
+  .max(URL_MAX)
+  .refine(value => SOURCE_KEYS.some(key => key.test(value)) || isSourceUrl(value), {
+    message:
+      'Must be github:<owner>/<repo>#<number>, release:<owner>/<repo>@<tag>, whats-new:<id> or an http(s) URL without credentials',
+  });
+
+const sources = z.array(NewsletterSourceSchema).max(NEWSLETTER_MAX_SOURCES).optional();
+
 const heroSchema = z
   .object({
     image,
@@ -72,23 +98,41 @@ const labelsSchema = z
   .strict();
 
 const anchorStepSchema = z
-  .object({ title: optional(SHORT), body: optional(BODY), image, alt: optional(SHORT) })
+  .object({ title: optional(SHORT), body: optional(BODY), image, alt: optional(SHORT), sources })
   .strict();
 
 const featureSchema = z
-  .object({ title: optional(SHORT), body: optional(BODY), image, alt: optional(SHORT), url: url.optional() })
+  .object({ title: optional(SHORT), body: optional(BODY), image, alt: optional(SHORT), url: url.optional(), sources })
   .strict();
 
-const siblingSchema = z.object({ name: optional(SHORT), blurb: optional(BODY), url: url.optional(), logo }).strict();
+const siblingSchema = z
+  .object({ name: optional(SHORT), blurb: optional(BODY), url: url.optional(), logo, sources })
+  .strict();
 
 const industrySchema = z
-  .object({ headline: optional(SHORT), body: optional(BODY), url: url.optional(), source: optional(SHORT), logo })
+  .object({
+    headline: optional(SHORT),
+    body: optional(BODY),
+    url: url.optional(),
+    source: optional(SHORT),
+    logo,
+    sources,
+  })
   .strict();
 
-const longformSchema = z.object({ title: optional(SHORT), blurb: optional(BODY), url: url.optional(), logo }).strict();
+const longformSchema = z
+  .object({ title: optional(SHORT), blurb: optional(BODY), url: url.optional(), logo, sources })
+  .strict();
 
 const pickSchema = z
-  .object({ name: optional(SHORT), blurb: optional(BODY), url: url.optional(), licence: optional(SHORT), logo })
+  .object({
+    name: optional(SHORT),
+    blurb: optional(BODY),
+    url: url.optional(),
+    licence: optional(SHORT),
+    logo,
+    sources,
+  })
   .strict();
 
 export const NewsletterIssueSchema = z
@@ -127,6 +171,8 @@ export const NewsletterIssueSchema = z
       .strict()
       .optional(),
     labels: labelsSchema.optional(),
+    /** What the lead story (title, intro and anchorSteps) is based on. Never rendered, like every `sources`. */
+    sources,
 
     // Review-only: accepted so an authored file round-trips, never rendered.
     takeName: optional(SHORT),
@@ -137,6 +183,27 @@ export const NewsletterIssueSchema = z
   .strict();
 
 export type NewsletterIssue = z.infer<typeof NewsletterIssueSchema>;
+
+/** One source an issue covered; `featured` when its lead story did. */
+export interface NewsletterCoverageEntry {
+  source: string;
+  featured: boolean;
+}
+
+/** Every source the issue cites, once each. One cited by both the lead story and another item is featured. */
+export function newsletterCoverage(issue: NewsletterIssue): NewsletterCoverageEntry[] {
+  const cited = (items: readonly ({ sources?: string[] } | null | undefined)[]) =>
+    items.flatMap(item => item?.sources ?? []);
+  const featured = new Set(cited([issue, ...(issue.anchorSteps ?? [])]));
+  const others = cited([
+    ...(issue.features ?? []),
+    ...(issue.siblings ?? []),
+    ...(issue.industry ?? []),
+    issue.longform,
+    issue.fofPick,
+  ]);
+  return [...new Set([...featured, ...others])].map(source => ({ source, featured: featured.has(source) }));
+}
 
 /** A render or readiness finding; any `error` means the output must not be sent as is. */
 export interface NewsletterProblem {

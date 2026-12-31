@@ -92,6 +92,25 @@ describe('getSharedSessionsByUser search term', () => {
     }
   });
 
+  it("excludes the caller's own notebooks even when they match a Space share", async () => {
+    const user = await seedShared(['Theirs']);
+    const own = await Session.collection.insertOne({
+      _id: new mongoose.Types.ObjectId(),
+      name: 'Mine',
+      userId: user.id,
+      lastUpdated: new Date(),
+      firstCreated: new Date(),
+    });
+    const shared = await sessionRepository.shareable.findAllShared(user);
+    vi.spyOn(sessionRepository.shareable, 'findAllShared').mockResolvedValue([
+      ...shared,
+      { id: String(own.insertedId) },
+    ] as typeof shared);
+
+    const { data } = await getSharedSessionsByUser(user);
+    expect(data.map(s => s.name)).toEqual(['Theirs']);
+  });
+
   it('matches a padded term as if it were typed without the padding', async () => {
     const user = await seedShared(['Chain rule', 'Other']);
     const { data } = await getSharedSessionsByUser(user, '  Chain  ');

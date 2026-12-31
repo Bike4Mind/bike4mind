@@ -376,6 +376,7 @@ export const detectionCaseGroup = ({
             who={countOf(entry.accounts.length, 'linked account')}
             heading
             flaggedBy={[...new Set(entry.detections.map(detectorLabel))].join(', ')}
+            lastSeen={renderTime(lastSeen(entry.detections))}
             open={!!view}
             onToggle={toggle}
             panelId={`${testId}-panel`}

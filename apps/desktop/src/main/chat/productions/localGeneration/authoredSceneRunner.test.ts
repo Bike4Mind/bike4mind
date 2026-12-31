@@ -109,6 +109,16 @@ describe('the authored scene runner', () => {
     for (const frame of frames) expect(frame.png.toString()).toBe(String(frame.atSeconds));
   });
 
+  it('reviews the opening frame of a shot in a look, which is its still picture', async () => {
+    const { runner } = setup();
+    const look = { css: '', script: 'return {};', handoverSeconds: 0.5 };
+    const styled = await runner.review(shot({ look }), join(root, 'work'), signal());
+    expect(styled.frames.map(frame => frame.atSeconds)).toContain(0);
+    const plain = await runner.review(shot(), join(root, 'work'), signal());
+    expect(plain.frames.map(frame => frame.atSeconds)).not.toContain(0);
+    expect(styled.frames).toHaveLength(plain.frames.length);
+  });
+
   it('reads the report of a failed check and takes no frames of a page that does not run', async () => {
     const report = {
       ok: false,
@@ -158,6 +168,20 @@ describe('the authored scene runner', () => {
 });
 
 describe('readCheckReport', () => {
+  it('only warns about contrast while the transition of a look crosses the words', () => {
+    const failure = (time: number) => ({
+      code: 'contrast_aa_failure',
+      severity: 'error',
+      message: `Contrast at ${time}`,
+      time,
+    });
+    const report = JSON.stringify({ contrast: { findings: [failure(0.25), failure(2), failure(3.8)] } });
+    const { errors, warnings } = readCheckReport(report, { handoverSeconds: 0.5, durationSeconds: 4 });
+    expect(errors).toEqual(['Contrast at 2']);
+    expect(warnings).toEqual(['Contrast at 0.25', 'Contrast at 3.8']);
+    expect(readCheckReport(report).errors).toHaveLength(3);
+  });
+
   it('leaves out findings about a whole film and caps what goes back to the director', () => {
     const findings = [
       { severity: 'warning', message: 'The film has no sound: no clip in it plays audio.' },

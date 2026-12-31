@@ -38,6 +38,9 @@ vi.mock('@client/app/components/auth/StepUpModal', () => ({ default: none }));
 vi.mock('@client/app/components/WebsocketReactQueryInvalidateListener', () => ({ default: none }));
 vi.mock('@client/app/components/GenerationUpdatesListener', () => ({ default: none }));
 vi.mock('@client/app/components/CreditBalanceSyncListener', () => ({ default: none }));
+vi.mock('@client/app/components/Credits/SelectedAccountSync', () => ({
+  SelectedAccountSync: () => <div data-testid="selected-account-sync" />,
+}));
 vi.mock('@client/app/hooks/data/OrgModelCatalogSync', () => ({ OrgModelCatalogSync: none }));
 vi.mock('@client/app/components/AgentExecutionSubscriber', () => ({ default: none }));
 vi.mock('@client/app/components/stripe/StripeCheckoutSuccessHandler', () => ({ default: none }));
@@ -65,6 +68,11 @@ const mount = () =>
       </ClientProviders>
     </CssVarsProvider>
   );
+
+it('ClientProviders keeps the selected account in sync outside the sidebar', () => {
+  mount();
+  expect(screen.getByTestId('selected-account-sync')).toBeTruthy();
+});
 
 describe('ClientProviders mounts the outdated-client banner', () => {
   beforeEach(() => useClientOutdatedStore.setState({ outdated: false }));

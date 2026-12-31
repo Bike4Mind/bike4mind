@@ -8,6 +8,7 @@ import {
   CHAT_INPUT_DRAFTS_STORAGE_KEY,
   JUPYTER_CONFIG_STORAGE_KEY,
   runIdentityResetHooks,
+  SELECTED_ACCOUNT_STORAGE_KEY,
 } from './identityScopedStorage';
 import { premiumLocalStorageKeyPrefixes } from '../premium-generated/premiumLocalStorageKeys.generated';
 
@@ -36,6 +37,8 @@ const USER_SPECIFIC_LS_KEYS = [
   MFA_ENROLLMENT_HINT_KEY,
   CHAT_INPUT_DRAFTS_STORAGE_KEY,
   JUPYTER_CONFIG_STORAGE_KEY,
+  // It names the payer of every request (billingAccountHeader.ts), so it never outlives its user.
+  SELECTED_ACCOUNT_STORAGE_KEY,
 ];
 
 /**

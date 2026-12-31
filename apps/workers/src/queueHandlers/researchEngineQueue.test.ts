@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   processDiscoveredLinks: vi.fn(),
   downloadRelevantLinks: vi.fn(),
   meter: vi.fn(),
+  createCompletionMeter: vi.fn(),
+  jobsBilledTo: vi.fn(() => ({})),
   afford: vi.fn(),
   complete: vi.fn(),
   questFindById: vi.fn(),
@@ -66,7 +68,10 @@ vi.mock('@bike4mind/services', async () => ({
   dataLakeService: { resolveFollowedLakeIds: h.resolveFollowedLakeIds },
 }));
 vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
-  createCompletionMeter: () => h.meter,
+  createCompletionMeter: (...args: unknown[]) => {
+    h.createCompletionMeter(...args);
+    return h.meter;
+  },
   assertOwnerCanAfford: h.afford,
 }));
 vi.mock('@bike4mind/services/llm/tools/implementation/webfetch', () => ({ createFirecrawlApp: vi.fn() }));
@@ -76,7 +81,7 @@ vi.mock('@bike4mind/auth/apiKeyService', async importOriginal => ({
   getFirecrawlConfig: vi.fn(),
 }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getFilesStorage: vi.fn() }));
-vi.mock('@bike4mind/server-utils/utils/researchTasks', () => ({ researchTaskJobs: {} }));
+vi.mock('@bike4mind/server-utils/utils/researchTasks', () => ({ researchTaskJobsBilledTo: h.jobsBilledTo }));
 vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordFeatureUsed: h.recordFeatureUsed }));
 vi.mock('@bike4mind/server-utils/services/operationsModelService', () => ({
   OperationsModelService: { getOperationsTextModel: h.getOperationsTextModel },
@@ -151,6 +156,25 @@ describe('researchEngineQueue metering', () => {
 
     expect(h.complete).toHaveBeenCalledOnce();
     expect(settle).toHaveBeenCalledWith({ inputTokens: 10, outputTokens: 5 });
+  });
+
+  it.each([
+    ['personal credits', null],
+    ['a selected organization', 'org-2'],
+    ['the home org rule when none was recorded', undefined],
+  ])('checks, meters and queues follow-up jobs against %s', async (_label, billingOrganizationId) => {
+    h.meter.mockResolvedValue({ settle: vi.fn().mockResolvedValue(1), refund: vi.fn() });
+
+    for (const action of ['process', 'processDiscoveredLinks']) {
+      h.createCompletionMeter.mockClear();
+      h.jobsBilledTo.mockClear();
+      h.afford.mockClear();
+      await dispatch(makeEvent(action, { billingOrganizationId }), {} as never, logger as never);
+
+      expect(h.afford).toHaveBeenCalledWith(expect.anything(), billingOrganizationId);
+      expect(h.createCompletionMeter.mock.calls[0][3]).toMatchObject({ organizationId: billingOrganizationId });
+      expect(h.jobsBilledTo).toHaveBeenCalledWith(billingOrganizationId);
+    }
   });
 
   it('fails a task for an owner out of credits before the service scrapes anything', async () => {
@@ -340,6 +364,12 @@ describe('deepResearchIntoQuest action', () => {
     });
     expect(adapters.llm.complete).toEqual(expect.any(Function));
     expect(adapters.llm.complete).not.toBe(h.complete);
+  });
+
+  it.each([['org-2'], [null], [undefined]])('checks the job against the payer %s it was queued with', async payer => {
+    await dispatch(researchEvent({ ...job, billingOrganizationId: payer }), {} as never, logger as never);
+    expect(h.afford).toHaveBeenCalledWith(expect.anything(), payer);
+    expect(h.createCompletionMeter.mock.calls[0][3]).toMatchObject({ organizationId: payer });
   });
 
   it("hands the research tools the owner's follow set, resolved for the job's user", async () => {

@@ -12,6 +12,7 @@ import {
   EMAIL_VARIABLE_KEY_PATTERN,
   EMAIL_COMPUTED_VARIABLE_MAX_OFFSET_HOURS,
   type EmailWebVersionSnapshot,
+  type NewsletterIssue,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
 import { PaginatedResponse } from '@bike4mind/common';
@@ -38,7 +39,20 @@ const EmailRecipientFilterSchema = new Schema(
   { _id: false }
 );
 
-const NewsletterRefSchema = new Schema({ issueId: { type: String, required: true } }, { _id: false });
+const NewsletterRefSchema = new Schema(
+  {
+    issueId: { type: String },
+    // NewsletterIssueSchema in @bike4mind/common validates it before it reaches here. Up to 512 KB, so it is
+    // kept out of campaign lists and polling.
+    issue: { type: Schema.Types.Mixed, select: false },
+    coverage: {
+      type: [{ _id: false, source: { type: String, required: true }, featured: { type: Boolean, required: true } }],
+      // Mongoose would default to [], and a present list is what marks a campaign as newsletter history.
+      default: undefined,
+    },
+  },
+  { _id: false }
+);
 
 const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
   {
@@ -165,7 +179,7 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   async updateIfCurrent(
     expected: Pick<IEmailJobDocument, 'id' | 'status' | 'updatedAt'>,
     updates: Partial<IEmailJob>,
-    unset: readonly (keyof IEmailJob)[] = []
+    unset: readonly (keyof IEmailJob | 'newsletter.coverage')[] = []
   ): Promise<IEmailJobDocument | null> {
     const updatedAt = new Date(Math.max(Date.now(), (expected.updatedAt?.getTime() ?? 0) + 1));
     return this._plainUpdate(
@@ -268,6 +282,49 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   async findByNewsletterIssueId(issueId: string): Promise<IEmailJobDocument | null> {
     const doc = await this.model.findOne({ 'newsletter.issueId': issueId });
     return doc ? doc.toJSON() : null;
+  }
+
+  /** The stored issue JSON, which every other read leaves out. */
+  async findNewsletterIssue(id: string): Promise<NewsletterIssue | null> {
+    const job = await this.model.findById(id, { 'newsletter.issue': 1 }).lean();
+    return job?.newsletter?.issue ?? null;
+  }
+
+  /** The stored issue's subject alone, so listing issues does not load their whole JSON. */
+  async findNewsletterSubject(id: string): Promise<string | null> {
+    const job = await this.model.findById(id, { 'newsletter.issue.subject': 1 }).lean();
+    return job?.newsletter?.issue?.subject ?? null;
+  }
+
+  /** Campaigns holding an issue's coverage that were not cancelled, whether or not they were ever sent. */
+  async listNewsletterHistoryCandidates(): Promise<IEmailJobDocument[]> {
+    const jobs = await this.model.find({
+      'newsletter.coverage': { $exists: true },
+      status: { $ne: EmailJobStatus.CANCELLED },
+    });
+    return jobs.map(job => job.toJSON());
+  }
+
+  /**
+   * Records which issue a campaign sent, writing nothing else (updatedAt included). Null when the campaign was
+   * cancelled, already has coverage or holds a different issue id.
+   */
+  async attachNewsletterIssue(
+    id: string,
+    newsletter: Required<NonNullable<IEmailJob['newsletter']>>
+  ): Promise<IEmailJobDocument | null> {
+    const job = await this.model.findOneAndUpdate(
+      {
+        _id: id,
+        status: { $ne: EmailJobStatus.CANCELLED },
+        'newsletter.coverage': { $exists: false },
+        // null also matches a missing field.
+        'newsletter.issueId': { $in: [null, newsletter.issueId] },
+      },
+      { $set: { newsletter } },
+      { returnDocument: 'after', runValidators: true, timestamps: false }
+    );
+    return job?.toJSON() ?? null;
   }
 
   async findByWebVersionToken(token: string): Promise<IEmailJobDocument | null> {

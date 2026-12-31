@@ -605,6 +605,14 @@ export function viewsForLastDays(
 export const ExploreAudienceSchema = z.enum(['members', 'everyone']);
 export type ExploreAudience = z.infer<typeof ExploreAudienceSchema>;
 
+/** Where a page lives: the key behind `/p/u/...`, `/p/pj/...` and `/p/o/...`. */
+export const PublishedAddressSchema = z.object({
+  tier: PublishScopeTierSchema,
+  scopeId: z.string(),
+  slug: z.string(),
+});
+export type PublishedAddress = z.infer<typeof PublishedAddressSchema>;
+
 export const PublishedArtifactSchema = z.object({
   /** Short opaque id for short URLs (`/p/r/{publicId}`, `/p/f/{publicId}`) and lookups. */
   publicId: z.string(),
@@ -614,6 +622,8 @@ export const PublishedArtifactSchema = z.object({
   scopeId: z.string(),
   slug: SlugSchema,
   publishedAs: PublishedAsSchema.nullish(),
+  /** Addresses this page had before it became an official post. They redirect here and are never reused. */
+  previousAddresses: z.array(PublishedAddressSchema).optional(),
 
   title: z.string().min(1).max(200),
   description: z.string().max(1000).optional(),

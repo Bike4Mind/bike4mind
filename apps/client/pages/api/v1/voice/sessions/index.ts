@@ -15,6 +15,7 @@ import {
 } from '@bike4mind/database';
 import {
   ChatModels,
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   CONVERSATIONAL_VOICE_MODEL_ID,
   createVoiceSessionContract,
   insufficientCreditsError,
@@ -22,8 +23,13 @@ import {
   type ChatModelName,
   type IAgent,
   type ISessionDocument,
+  type ModelInfo,
   type VoiceClientBootstrap,
 } from '@bike4mind/common';
+import { getEffectiveLLMApiKeys } from '@bike4mind/auth/apiKeyService';
+import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
+import { buildApiKeyTable, getAvailableModels } from '@bike4mind/llm-adapters';
+import { resolveSuccessorChain } from '@bike4mind/llm-adapters/resolveDeprecatedModel';
 import { sessionService } from '@bike4mind/services';
 import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
@@ -34,6 +40,7 @@ import {
   spendFreezeSubjectForRequest,
 } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { getSettingsByNames } from '@bike4mind/utils/settings';
 import { createElevenLabsConversationalTransport, type ElevenLabsClientBootstrap } from '@bike4mind/voice';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { createModelAdmission } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
@@ -43,10 +50,16 @@ import {
   ForbiddenError,
   HTTPError,
   NotFoundError,
+  TooManyRequestsError,
 } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
 import { admitFreeVoiceCall } from '@bike4mind/server-utils/voice/voiceDailyLimit';
+import { VOICE_LIMIT_SETTINGS, resolveVoiceFreeLimits } from '@bike4mind/server-utils/voice/voiceFreeLimits';
+import {
+  checkFreeTierFeatureDailyLimit,
+  dailyCapRefusal,
+} from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { refuseFreeVoiceWhenPlanLow } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
 import { signVoiceSessionToken } from '@server/voice/voiceSessionToken';
@@ -99,6 +112,15 @@ function remapVoiceModel(modelId: ChatModelName): ChatModelName {
   return modelId;
 }
 
+/** The models the call's turns pick from: the caller's keys, as ChatCompletionInvoke reads them for the LLM proxy. */
+async function loadReasoningCatalog(userId: string): Promise<ModelInfo[]> {
+  const keys = await getEffectiveLLMApiKeys(userId, {
+    db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository },
+    getSettingsByNames,
+  });
+  return getAvailableModels(buildApiKeyTable(keys));
+}
+
 const handler = nextRouteForContract(createVoiceSessionContract).post(async (req, res) => {
   assertAiAccessAllowed(req.user);
   const organizationId = billedOrganizationIdForFreeze(req.apiKeyInfo);
@@ -114,14 +136,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   const settings = await getSettingsMap(
     { adminSettings: adminSettingsRepository },
     {
-      names: [
-        'voiceV2Enabled',
-        'enforceCredits',
-        'elevenLabsServerApiKey',
-        'voicePlatformMaxConcurrentCalls',
-        'voicePaidReservedCalls',
-        'freeTierDailyVoiceMinutes',
-      ],
+      names: ['voiceV2Enabled', 'enforceCredits', 'elevenLabsServerApiKey', ...VOICE_LIMIT_SETTINGS],
       skipCache: true,
     }
   );
@@ -131,6 +146,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   }
 
   const enforceCredits = getSettingsValue('enforceCredits', settings);
+  const freeLimits = resolveVoiceFreeLimits(settings);
 
   // Resolve the owned notebook before applying new-call limits. A reconnect reuses its reservation
   // and capacity slot, and the token must keep the original hold's deadline.
@@ -173,26 +189,53 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   const elevenLabsAgentId = voiceAgent.elevenLabsAgentId;
 
   const reasoningModelId = remapVoiceModel((bodyModelId ?? DEFAULT_MODEL) as ChatModelName);
-  const admission = await createModelAdmission(req.user!, undefined, false, {
+  const catalog = await loadReasoningCatalog(req.user.id);
+  const transportAdmission = await createModelAdmission(req.user!, catalog, false, {
     feature: 'voiceConversation',
     viaApiKey: Boolean(req.apiKeyInfo),
   });
-  await admission.assert(CONVERSATIONAL_VOICE_MODEL_ID);
-  // The reasoning model answers as a chat turn, which the proxy admits under the chat rule.
-  await admission.assert(reasoningModelId, { feature: 'chat' });
+  await transportAdmission.assert(CONVERSATIONAL_VOICE_MODEL_ID);
+  // The reasoning model answers as a chat turn, which the proxy admits under the chat rule. A retired id is
+  // checked as its successor, the model that answers; the catalog read above loads the current successors.
+  const answeringModelId = resolveSuccessorChain(reasoningModelId);
+  if (!catalog.some(model => model.id === answeringModelId)) {
+    throw new BadRequestError(`Invalid model: "${reasoningModelId}" is not available`);
+  }
+  // Under the policy of the organization the session token names, as on each turn. The transport is the
+  // platform's choice, so it is not held to that policy.
+  const reasoningAdmission = await createModelAdmission(req.user!, catalog, false, {
+    feature: 'chat',
+    viaApiKey: Boolean(req.apiKeyInfo),
+    organizationId: req.user.organizationId ? String(req.user.organizationId) : null,
+  });
+  await reasoningAdmission.assert(answeringModelId);
 
   // Before the notebook, the provider and the hold, so a refused call leaves nothing behind. A
   // reconnect keeps the slot its call already holds, and is never paused mid-call.
-  if (!reuseHold) await refuseFreeVoiceWhenPlanLow({ user: req.user, logger: req.logger, route: 'v2' });
+  if (!reuseHold) {
+    await refuseFreeVoiceWhenPlanLow({ user: req.user, logger: req.logger, route: 'v2' });
+    // Each turn is a chat completion billed to the token's organization, the user's own, whatever the key bills.
+    const chatRefusal = await dailyCapRefusal(() =>
+      checkFreeTierFeatureDailyLimit({
+        user: req.user,
+        feature: 'chat',
+        billingOrganizationId: req.user.organizationId ? String(req.user.organizationId) : null,
+        req,
+        logger: req.logger,
+      })
+    );
+    if (chatRefusal) {
+      throw new TooManyRequestsError(
+        'Voice calls use your daily free-tier chat allowance, and it is used up. It resets at 00:00 UTC.',
+        { errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE, retryAfter: chatRefusal.retryAfterSeconds }
+      );
+    }
+  }
   const { slotId, release: releaseSlot } = reuseHold
     ? { slotId: null, release: async () => {} }
     : await admitVoiceCall({
         user: req.user,
-        limits: {
-          // The schema prefaults both to their defaults; `?? 0` only narrows the type.
-          maxConcurrentCalls: getSettingsValue('voicePlatformMaxConcurrentCalls', settings) ?? 0,
-          paidReservedCalls: getSettingsValue('voicePaidReservedCalls', settings) ?? 0,
-        },
+        limits: freeLimits.calls,
         store: cacheRepository,
         logger: req.logger,
         route: 'v2',
@@ -206,7 +249,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
       ({ release: releaseStart } = await admitFreeVoiceCall({
         user: req.user,
         req,
-        limitMinutes: getSettingsValue('freeTierDailyVoiceMinutes', settings) ?? 0,
+        limitMinutes: freeLimits.dailyMinutes,
         enforceCredits: enforceCredits === true,
         store: cacheRepository,
         logger: req.logger,

@@ -66,7 +66,11 @@ export type RewardSectionHandle = {
 
 type NewDraft = { tempId: string; form: BonusForm };
 /** `recount`: the server's own figures after it refused a stale max spend at activation. */
-type Confirm = { kind: 'activate' | 'end'; bonus: CampaignBonus; recount?: { maxSpend: number; recipients: number } };
+type Confirm = {
+  kind: 'activate' | 'end';
+  bonus: CampaignBonus;
+  recount?: { maxSpend: number; recipients: number; recipientsStaff: number };
+};
 
 const GEAR_PROMOTION_FIELD_LOCKED = 'gear_promotion_field_locked';
 
@@ -375,7 +379,11 @@ export function RewardSection({
       const { message, field, body } = serverErrorOf(error);
       // Activation re-counts the audience; when it moved, the dialog asks for the new figure.
       if (field === 'confirmMaxSpend' && typeof body.maxSpend === 'number' && typeof body.recipients === 'number') {
-        setConfirm({ ...confirm, recount: { maxSpend: body.maxSpend, recipients: body.recipients } });
+        const recipientsStaff = typeof body.recipientsStaff === 'number' ? body.recipientsStaff : 0;
+        setConfirm({
+          ...confirm,
+          recount: { maxSpend: body.maxSpend, recipients: body.recipients, recipientsStaff },
+        });
         setConfirmError(`The audience changed since this bonus was saved. ${message}`);
         return;
       }
@@ -706,6 +714,7 @@ function BonusConfirmDialog({
     : limited
       ? `first ${formatNumber(firstN)} people x ${formatNumber(reward.amount)}`
       : `${formatNumber(stats.recipients)} recipients x ${formatNumber(reward.amount)}`;
+  const staff = stats.recipientsStaff > 0 ? `, includes ${formatNumber(stats.recipientsStaff)} staff` : '';
   return (
     <ActionDialog
       open
@@ -723,7 +732,7 @@ function BonusConfirmDialog({
     >
       <Stack data-testid="email-job-reward-activate-preview">
         <PreviewRow label="Action">{copy.option}</PreviewRow>
-        <PreviewRow label="Who">{`Recipients of "${campaignName}", staff excluded`}</PreviewRow>
+        <PreviewRow label="Who">{`Recipients of "${campaignName}" (${formatNumber(stats.recipients)} people${staff})`}</PreviewRow>
         <PreviewRow label="Bonus">{`${formatNumber(reward.amount)} credits, once per person`}</PreviewRow>
         <PreviewRow label="Window">{`${formatCampaignShort(bonus.startsAt, bonus.timeZone ?? DEFAULT_CAMPAIGN_TIME_ZONE)} - ${formatCampaignShort(bonus.endsAt, bonus.timeZone ?? DEFAULT_CAMPAIGN_TIME_ZONE)}`}</PreviewRow>
         <PreviewRow label="Limit">

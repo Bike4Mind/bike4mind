@@ -2,23 +2,25 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
+import { decideCall } from '../permissions/decideCall';
 import { hardFloor } from '../permissions/hardFloor';
 import { resolveSubject } from '../permissions/resolveSubject';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
 import { permissionSubject } from '../permissions/subject';
 import { permissionProtectedLocations } from '../protectedLocations';
-import { scanShell } from './shellScan';
+import { scanNotFullyRead, scanShell } from './shellScan';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
 // The approval depends on the sandbox profile, which a test host would otherwise pick: decide as on macOS,
 // where the guard profile wraps every unsandboxed call (shellTools.unreadWrite.test.ts covers no profile).
+const host = vi.hoisted(() => ({ protectedPlacesCreatable: false }));
 vi.mock('./sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandbox')>()),
   sandboxAvailable: () => true,
-  protectedPlacesCreatable: () => false,
+  protectedPlacesCreatable: () => host.protectedPlacesCreatable,
 }));
 vi.mock('./userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('./userPath')>()),
@@ -67,6 +69,10 @@ describe('a script passed to a nested shell or interpreter', () => {
       if (rule) compiled.push(rule);
     }
     rules = new PermissionRuleSet(compiled, () => permissionRoots);
+  });
+
+  afterEach(() => {
+    host.protectedPlacesCreatable = false;
   });
 
   afterAll(async () => {
@@ -265,6 +271,40 @@ describe('a script passed to a nested shell or interpreter', () => {
     const command = "true; bash -c 'git reset --hard'";
     expect((await scanShell(command, proj, [proj]))?.unreadCode).toBe(true);
     expect(await approval(command)).toEqual({ codes: ['outbound', 'discards-changes'], stops: [] });
+  });
+
+  const verdicts = async (command: string): Promise<Record<string, string>> => {
+    const call = { name: 'bash_execute', input: { command } };
+    const prompt = await shellApproval('bash_execute', call.input, context);
+    const subject = await resolveSubject(permissionSubject(call, prompt, context));
+    const given = { ...call, prompt, subject, rules: undefined, command, looping: false, sessionId: 's' };
+    return Object.fromEntries(
+      (['ask', 'auto', 'full'] as const).map(mode => [mode, decideCall({ ...given, mode }).decision.verdict])
+    );
+  };
+
+  // Such a call is not fully read, and it still answers for the places the script names.
+  it.each([
+    "ls; bash -c 'n=$(cat count.txt); [ $n -gt 3 ] && cat .env'",
+    "ls; bash -c 'cat ~/.ssh/id_rsa; echo $((A+1))'",
+    "ls; bash -c '[ $FOO = 1 ] && echo x > ~/.ssh/config'",
+    "timeout 60 bash -c 'n=$(cat n); while [ $n -gt 0 ]; do n=$((n-1)); done; cat .env'",
+    "eval 'echo $((x)); cat .env'",
+    `ls; bash -c "sh -c 'echo \\$((x)); cat .env'"`,
+  ])('asks for the places a nested script names when it evaluates an unproven value: %s', async command => {
+    expect((await scanShell(command, proj, [proj]))?.unprovenValue).toBe(true);
+    expect(await verdicts(command)).toEqual({ ask: 'ask', auto: 'ask', full: 'ask' });
+  });
+
+  it.each([
+    "timeout 60 bash -c '[ $CI = true ] || pnpm test'",
+    "cd src && bash -c 'v=$(node -v); [ $v = v24 ] && pnpm build'",
+    "timeout 60 bash -c 'n=$(cat count.txt); [ $n -gt 3 ] && ls'",
+    "eval 'echo $((A+1)) > out.txt'",
+  ])('adds no unread write for a nested script that only evaluates an unproven value: %s', async command => {
+    host.protectedPlacesCreatable = true;
+    expect(scanNotFullyRead(await scanShell(command, proj, [proj]))).toBe(true);
+    expect(await verdicts(command)).toEqual({ ask: 'ask', auto: 'allow', full: 'allow' });
   });
 
   it.each(["true; bash -c 'ls -la'", "true; sh -c 'git status && ls'", "eval 'ls src'"])(

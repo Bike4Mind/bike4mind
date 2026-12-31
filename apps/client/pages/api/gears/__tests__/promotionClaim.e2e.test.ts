@@ -27,7 +27,7 @@ vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEO
 
 // Gear promotion claims against a real replica set: the gear reward, the bonus and the pool
 // reservation move in one transaction, so concurrent claims pay once and never pass the pool.
-// Only baseApi is mocked, to reach the handler.
+// Only baseApi, to reach the handler, and the staff domain list are mocked.
 
 type Handler = (req: unknown, res: unknown) => Promise<unknown>;
 const mockRefs = vi.hoisted(() => ({ postHandler: null as null | Handler }));
@@ -43,6 +43,12 @@ vi.mock('@server/middlewares/baseApi', () => {
   };
   return { baseApi: () => chain };
 });
+
+// Vitest compiles process.env in source to {}, so the staff domains are set here.
+vi.mock('@bike4mind/common', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/common')>()),
+  parseInternalStaffDomains: () => ['staff.example'],
+}));
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const JOB_ID = 'job-newsletter-1';
@@ -423,23 +429,65 @@ describe('POST /api/gears/claim with a promotion', () => {
     }
   });
 
-  // Staff-domain matching itself is covered by isInternalActor's own tests: vitest compiles
-  // process.env in source to {}, so a domain list cannot be stubbed in from here.
-  it('refuses internal, unverified and too-new accounts', async () => {
-    await seedPromotion();
-    const staff = await seedUser();
-    await User.updateOne({ _id: staff.id }, { isInternal: true });
-    const unverified = await seedUser();
-    await User.updateOne({ _id: unverified.id }, { emailVerified: false });
-    const fresh = await seedUser();
-    // Raw: Mongoose drops writes to the immutable createdAt.
-    await User.collection.updateOne({ _id: fresh._id }, { $set: { createdAt: new Date() } });
+  /** A ready recipient on the domain, with raw fields set over it (some are immutable to Mongoose). */
+  const seedReadyOn = async (domain: string, fields: Record<string, unknown> = {}) => {
+    const user = await seedUser(`user-${randomUUID()}@${domain}`);
+    await User.collection.updateOne({ _id: user._id }, { $set: { isAdmin: false, ...fields } });
+    await sendTo(user.id);
+    await voiceCall(user.id);
+    return user;
+  };
+  const grantedTotals = async () => (await GearPromotion.findOne({ key: 'voice-dec18' }).lean())?.granted;
 
-    for (const [label, user] of Object.entries({ staff, unverified, fresh })) {
-      await sendTo(user.id);
-      await voiceCall(user.id);
-      expect({ label, ...(await claim(user.id)) }).toEqual({ label, status: 403, body: { error: 'not_eligible' } });
+  it('pays staff the campaign reached and counts them apart from customers', async () => {
+    await seedPromotion();
+    const customerAdmin = await seedReadyRecipient();
+    await User.updateOne({ _id: customerAdmin.id }, { isAdmin: true, isInternal: true });
+    expect(await claim(customerAdmin.id)).toMatchObject({ status: 200, body: { promotionState: 'claimed' } });
+    // Staff in the stats means a staff-domain email, not a flag.
+    expect(await grantedTotals()).toEqual({ credits: 250, claims: 1 });
+
+    for (const fields of [{}, { isAdmin: true }, { isInternal: true }]) {
+      const staff = await seedReadyOn('staff.example', fields);
+      expect(await claim(staff.id)).toMatchObject({ status: 200, body: { promotionState: 'claimed' } });
+      expect(await balanceOf(staff.id)).toBe(500);
     }
+    expect(await grantedTotals()).toEqual({ credits: 1_000, claims: 4, staffCredits: 750, staffClaims: 3 });
+  });
+
+  it('refuses accounts with no person behind them', async () => {
+    await seedPromotion();
+    for (const fields of [
+      { isSynthetic: true },
+      { isSystem: true },
+      { isPersona: true },
+      { serviceAccountOrganizationId: 'org-1' },
+    ]) {
+      const user = await seedReadyRecipient();
+      await User.collection.updateOne({ _id: user._id }, { $set: fields });
+      expect({ fields, ...(await claim(user.id)) }).toEqual({ fields, status: 403, body: { error: 'not_eligible' } });
+    }
+    expect(await granted()).toBe(0);
+  });
+
+  it.each([
+    ['customers', 'example.com'],
+    ['staff', 'staff.example'],
+  ])('holds %s to every other payout gate, and to the campaign audience', async (_who, domain) => {
+    await seedPromotion();
+    for (const fields of [
+      { emailVerified: false },
+      { isBanned: true },
+      { disputePending: true },
+      { signupGrant: { blocked: true } },
+      { createdAt: new Date() },
+    ]) {
+      const user = await seedReadyOn(domain, fields);
+      expect({ fields, ...(await claim(user.id)) }).toEqual({ fields, status: 403, body: { error: 'not_eligible' } });
+    }
+    const notSent = await seedUser(`user-${randomUUID()}@${domain}`);
+    await voiceCall(notSent.id);
+    expect(await claim(notSent.id)).toEqual({ status: 403, body: { error: 'not_eligible' } });
     expect(await granted()).toBe(0);
   });
 

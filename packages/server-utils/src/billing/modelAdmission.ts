@@ -35,6 +35,8 @@ export async function createModelAdmission(
     featureAdminRoleWithheld?: boolean;
     organizationId?: string | null;
     getOrgModelBackend?: ModelAdmissionInput['getOrgModelBackend'];
+    /** See ModelAdmissionInput.grantedModelId. */
+    grantedModelId?: string;
     /** Trusted parsed snapshot already loaded for this execution; explicit null is unrestricted. */
     orgModelPolicy?: ReadOrgModelPolicy;
   } = {}
@@ -54,6 +56,7 @@ export async function createModelAdmission(
     models,
     enforceCredits,
     freeTierAllowedModels,
+    grantedModelId: opts.grantedModelId,
     call: { feature: opts.feature, viaApiKey: opts.viaApiKey },
     featureAdminRoleWithheld: opts.featureAdminRoleWithheld,
     orgModelPolicy: systemModel

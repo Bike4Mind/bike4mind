@@ -8,6 +8,8 @@ import {
   SessionTurnRequestSchema,
   ForbiddenError,
   HTTPError,
+  MODEL_TRIAL_MAX_OUTPUT_TOKENS,
+  MODEL_TRIAL_UNAVAILABLE_ERROR_CODE,
   UnauthorizedError,
   UnprocessableEntityError,
   buildMetaEvent,
@@ -32,6 +34,7 @@ import { Logger } from '@bike4mind/observability';
 import { ClientMessageSender } from '@bike4mind/utils';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import type { CheapLaneAdmission } from '@bike4mind/server-utils/billing/cheapLane';
+import { admitModelTrial, type ModelTrialGrant } from '@bike4mind/server-utils/billing/modelTrial';
 import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { checkApiKeyRateLimitOrThrow, checkRateLimit, type ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
 import { resolveContractAuth } from '@bike4mind/server-utils/cli/resolveContractAuth';
@@ -124,6 +127,7 @@ function toInvokeBody(body: SessionTurnRequest, composer?: SessionTurnComposerOp
     messageFileIds,
     messageOnlyFileIds: _pinned,
     allowModelSwitch: _allowModelSwitch,
+    modelTrial: _modelTrial,
     ...composerInvokeParams
   } = composer ?? {};
   return {
@@ -144,6 +148,25 @@ function toInvokeBody(body: SessionTurnRequest, composer?: SessionTurnComposerOp
     ...(body.prompt_mode ? { promptMode: body.prompt_mode } : {}),
     ...(body.client_submitted_at !== undefined ? { clientSubmittedAt: body.client_submitted_at } : {}),
   };
+}
+
+/**
+ * The invoke body of a free try: the question, its files and the history, as a new turn. Everything that could add
+ * tools, more output or another model is left out, and the output is capped.
+ */
+function toTrialInvokeBody(body: SessionTurnRequest, composer: SessionTurnComposerOptions) {
+  const { historyCount, fabFileIds, messageFileIds, projectId, timezone } = composer;
+  return toInvokeBody(
+    {
+      ...body,
+      temperature: undefined,
+      top_p: undefined,
+      thinking: undefined,
+      prompt_mode: undefined,
+      max_tokens: MODEL_TRIAL_MAX_OUTPUT_TOKENS,
+    },
+    { historyCount, fabFileIds, messageFileIds, projectId, timezone }
+  );
 }
 
 /**
@@ -213,6 +236,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
     let heartbeat: NodeJS.Timeout | undefined;
     let quota: CompletionQuotaGrant = NO_COMPLETION_QUOTA;
     let quotaHandedOff = false;
+    let modelTrial: ModelTrialGrant | undefined;
 
     try {
       if (mongoose.connection.readyState !== 1) {
@@ -286,6 +310,21 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         composer = parsedComposer.data;
       }
       logger.updateMetadata({ userId: user.id, model: body.model, apiKeyId: apiKeyInfo?.keyId });
+      // `composer` already rules out an API key. A session issued to a client is the CLI, Desktop or another app.
+      const wantsModelTrial = composer?.modelTrial === true;
+      if (
+        wantsModelTrial &&
+        (authResult.method !== 'jwt' ||
+          authResult.user.nativeAppSession ||
+          authResult.user.sessionClientId ||
+          client !== 'web' ||
+          !body.session_id ||
+          composer?.researchMode?.enabled)
+      ) {
+        throw new ForbiddenError('Free tries are only available in web chat.', {
+          errorCode: MODEL_TRIAL_UNAVAILABLE_ERROR_CODE,
+        });
+      }
       await applyUserTierRateLimit(req, res, user);
 
       // The web composer's gates, in order.
@@ -298,7 +337,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       let cheapLane: CheapLaneAdmission | undefined;
       let modelSwitch: SessionTurnModelSwitch | undefined;
       // Research mode runs its own list of models, so replacing the turn's model would not lower its cost.
-      const maySwitchModel = composer?.allowModelSwitch === true && !composer.researchMode?.enabled;
+      const maySwitchModel = composer?.allowModelSwitch === true && !composer.researchMode?.enabled && !wantsModelTrial;
       quota = await runSessionTurnGates({
         caller,
         billingOrganizationId,
@@ -324,11 +363,22 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       // Before a notebook is opened, so a refused project leaves nothing behind.
       if (body.project_id) await assertTurnProjectReadable(caller, body.project_id);
       // An MCP key with no tool_mode runs without tools.
-      const toolMode = body.tool_mode ?? (mcpKey ? 'fast' : undefined);
+      const toolMode = wantsModelTrial ? 'fast' : (body.tool_mode ?? (mcpKey ? 'fast' : undefined));
       let createdNotebookId: string | undefined;
       if (body.new_session) {
         createdNotebookId = (await createTurnNotebook(caller, origin)).id;
         logger.info(`POST ${TURNS_ENDPOINT} created notebook ${createdNotebookId}`);
+      }
+
+      // Last, so a turn refused by any gate above never takes a try.
+      if (wantsModelTrial) {
+        modelTrial = await admitModelTrial({
+          user,
+          viaApiKey: Boolean(apiKeyInfo),
+          requestedModel: body.model,
+          billingOrganizationId,
+          logger,
+        });
       }
 
       let turn: Awaited<ReturnType<typeof createSessionTurn>>;
@@ -337,13 +387,16 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
           caller,
           billingOrganizationId,
           body: {
-            ...toInvokeBody(modelSwitch ? { ...body, model: modelSwitch.to } : body, composer),
+            ...(modelTrial && composer
+              ? toTrialInvokeBody(body, composer)
+              : toInvokeBody(modelSwitch ? { ...body, model: modelSwitch.to } : body, composer)),
             ...toolModeFields(toolMode, body.message),
             ...(body.skip_auto_offers !== undefined ? { skipAutoOffers: body.skip_auto_offers } : {}),
-            ...(mcpKey ? MCP_KEY_TURN_FLAGS : {}),
+            ...(mcpKey || modelTrial ? MCP_KEY_TURN_FLAGS : {}),
           },
           sessionId: (createdNotebookId ?? body.session_id)!,
-          ...(mcpKey ? { deniedTools: mcpKeyDeniedTools(caller, toolMode === 'fast') } : {}),
+          ...(mcpKey || modelTrial ? { deniedTools: mcpKeyDeniedTools(caller, toolMode === 'fast') } : {}),
+          ...(modelTrial ? { grantedModelId: modelTrial.modelId } : {}),
           lookupSession: {
             fabFileIds: composer?.fabFileIds ?? body.fab_file_ids,
             messageFileIds: composer?.messageFileIds ?? body.message_file_ids,
@@ -436,8 +489,11 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         const disconnected = new AbortController();
         if (res.destroyed) disconnected.abort();
         else res.once('close', () => disconnected.abort());
+        const trial = modelTrial;
+        modelTrial = undefined;
         const task = processQuest(params, logger, {
           clientMessageSender: tee,
+          ...(trial ? { modelTrial: trial.processOptions } : {}),
           ...(body.desktop_shell &&
             !apiKeyInfo &&
             toolMode !== 'fast' && {
@@ -448,6 +504,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
             }),
         })
           .catch(error => handleQuestProcessingFailure(error, { questId, logger, track, surface: 'session-turns' }))
+          .then(() => trial?.settle(questId))
           .finally(() => releaseQuota.release());
         track(task);
         await task;
@@ -483,6 +540,8 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
     } finally {
       if (heartbeat) clearInterval(heartbeat);
       if (!quotaHandedOff) await quota.release();
+      // Still set only when the quest was never handed to processQuest.
+      await modelTrial?.cancel();
     }
   });
   app.use(TURNS_ENDPOINT, bodyParserErrorHandler({ endpoint: TURNS_ENDPOINT, logTag: '[TURNS]' }));

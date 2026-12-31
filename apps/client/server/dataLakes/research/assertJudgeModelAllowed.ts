@@ -5,7 +5,7 @@ import { apiKeyRepository } from '@bike4mind/database/models/auth/ApiKeyModel';
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { buildApiKeyTable, getAvailableModels } from '@bike4mind/llm-adapters';
 import { createModelAdmission } from '@bike4mind/server-utils/billing/modelAdmission';
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/reserveRequestCredits';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { dataLakeService } from '@bike4mind/services';
 import { getSettingsByNames } from '@bike4mind/utils/settings';
 
@@ -24,7 +24,7 @@ export async function assertJudgeModelAllowed(
   const admission = await createModelAdmission(req.user!, await loadJudgeCatalog(lake), false, {
     feature: 'chat',
     viaApiKey: Boolean(req.apiKeyInfo),
-    organizationId: resolveRequestBillingOrgId(req),
+    organizationId: await resolveRequestPayer(req),
   });
   await admission.assert(model);
 }

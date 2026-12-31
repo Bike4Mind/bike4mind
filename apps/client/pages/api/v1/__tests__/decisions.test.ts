@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { CreditHolderType, insufficientCreditsError, isZodError, TooManyRequestsError } from '@bike4mind/common';
+import {
+  CreditHolderType,
+  insufficientCreditsError,
+  isZodError,
+  TooManyRequestsError,
+  usdToCredits,
+} from '@bike4mind/common';
 import { createMocks } from 'node-mocks-http';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -323,6 +329,59 @@ describe('POST /api/v1/decisions', () => {
       registeredModels.value = ['jev-latest'];
       resolveKey.mockResolvedValue(null);
       const { status, body } = await run({ input: 'x', model: 'jev-latest', questions: [QUESTIONS[0]] });
+      expect(status).toBe(503);
+      expect(body.errorCode).toBe('provider_not_configured');
+    });
+  });
+
+  describe('SubQ Snap models', () => {
+    const SNAP_ANSWERS = [{ type: 'predicate', probability: 0.9 }];
+
+    it('passes through the SubQ alias and settles at the text rate with provider subq', async () => {
+      registeredModels.value = ['subq-snap-latest'];
+      providerSpy.mockResolvedValueOnce({
+        model: 'subq-snap-latest',
+        answers: SNAP_ANSWERS,
+        usage: { inputTokens: 477, outputTokens: 0 },
+      });
+      const { status, body } = await run({ input: 'x', model: 'subq-snap-latest', questions: [QUESTIONS[0]] });
+
+      expect(status).toBe(200);
+      expect(body.model).toBe('subq-snap-latest');
+      expect(body.usage).toEqual({ input_tokens: 477, output_tokens: 0, total_tokens: 477 });
+      expect(resolveKey).toHaveBeenCalledWith('u1', 'subq', expect.anything());
+      const [event] = recordUsage.mock.calls[0];
+      expect(event.provider).toBe('subq');
+      expect(event.costUsd).toBeCloseTo((477 * 0.04) / 1e6, 12);
+    });
+
+    it('bills the reported image tokens at the image rate and the rest at the text rate', async () => {
+      registeredModels.value = ['subq-snap-1.3'];
+      providerSpy.mockResolvedValueOnce({
+        model: 'subq-snap-1.3',
+        answers: SNAP_ANSWERS,
+        usage: { inputTokens: 512, outputTokens: 0, imageInputTokens: 258 },
+      });
+      const image = { type: 'image', image_url: `data:image/png;base64,${PNG_BYTES.toString('base64')}` };
+      const { status } = await run({ input: [image], model: 'subq-snap-1.3', questions: [QUESTIONS[0]] });
+
+      expect(status).toBe(200);
+      const [event] = recordUsage.mock.calls[0];
+      expect(event.costUsd).toBeCloseTo((254 * 0.04 + 258 * 0.08) / 1e6, 12);
+    });
+
+    it('holds the whole window at the image rate before the call', async () => {
+      registeredModels.value = ['subq-snap-1.3'];
+      await run({ input: 'x', model: 'subq-snap-1.3', questions: [QUESTIONS[0]] });
+      expect(reserve).toHaveBeenCalledWith(
+        expect.objectContaining({ requiredCredits: usdToCredits((393_216 * 0.08) / 1e6) })
+      );
+    });
+
+    it('returns 503 provider_not_configured when no SubQ key resolves', async () => {
+      registeredModels.value = ['subq-snap-latest'];
+      resolveKey.mockResolvedValue(null);
+      const { status, body } = await run({ input: 'x', model: 'subq-snap-latest', questions: [QUESTIONS[0]] });
       expect(status).toBe(503);
       expect(body.errorCode).toBe('provider_not_configured');
     });
