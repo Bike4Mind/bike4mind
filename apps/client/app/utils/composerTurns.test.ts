@@ -123,6 +123,17 @@ describe('sendComposerTurn', () => {
     expect(result.modelSwitch).toEqual({ from: 'gpt-x', to: 'cheap' });
   });
 
+  it('returns the free-tier daily allowance from the response headers, with the reset in ms', async () => {
+    const response = sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-1"}\n\n');
+    response.headers.set('X-Daily-Credits-Remaining', '64');
+    response.headers.set('X-Daily-Credits-Reset', '1795564800');
+    fetchMock.mockResolvedValue(response);
+
+    const result = await sendComposerTurn(payload, { id: 's-1' } as never, 1000);
+
+    expect(result.dailyAllowance).toEqual({ remainingCredits: 64, resetAt: 1_795_564_800_000 });
+  });
+
   it('falls back to a running quest stub when the quest read fails', async () => {
     get.mockRejectedValue(new Error('read failed'));
     fetchMock.mockResolvedValue(sse('data: {"type":"turn","quest_id":"q-9","session_id":"s-1"}\n\n'));

@@ -102,6 +102,7 @@ import { useContentTransformDetector } from '@client/app/hooks/useContentTransfo
 import { AffordableModelOffer } from '../AffordableModelOffer';
 import { useAffordableModelOffer } from '../useAffordableModelOffer';
 import { useContinuesWithoutCredits } from '@client/app/hooks/useContinuesWithoutCredits';
+import { DailyLimitHeadsUp } from '../DailyLimitHeadsUp';
 import { DailyLimitSwitchNotice } from '../DailyLimitSwitchNotice';
 import { isModelLocked, isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 import { estimateNextInputTokens } from '@client/app/utils/creditEstimate';
@@ -338,6 +339,15 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
 
   // Combine session agents and workBench agents for display
   const displayAgents = pickerAttachedAgents(currentSessionId, sessionAgents, workBenchAgents);
+
+  // The credit notes price one answer on the selected model; research, agent mode and agents run others.
+  const singleModelTurn = !researchModeEnabled && !agentModeEnabled && displayAgents.length === 0;
+  const nextInputTokens = estimateNextInputTokens(
+    contextUsage?.actualInputTokens,
+    chatInputValue,
+    model,
+    contextUsage?.inputModelId
+  );
 
   // Prepare data for LexicalChatInput. Memoised because the identity becomes the
   // mention plugin's `items`, where a new array per render drives an un-bailable
@@ -663,17 +673,12 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
         >
           {affordableOffer.show && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
             <AffordableModelOffer
-              enabled={!researchModeEnabled && !agentModeEnabled && displayAgents.length === 0}
+              enabled={singleModelTurn}
               models={modelInfo ?? []}
               accessibleModelIds={accessibleModels.map(candidate => candidate.id)}
               selectedModelId={model}
               credits={effectiveCredits}
-              inputTokens={estimateNextInputTokens(
-                contextUsage?.actualInputTokens,
-                chatInputValue,
-                model,
-                contextUsage?.inputModelId
-              )}
+              inputTokens={nextInputTokens}
               selectedMaxTokens={max_tokens}
               thinking={thinking}
               onSelect={affordableOffer.onSelect}
@@ -683,6 +688,23 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
           {!creditUi.replaceComposer && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
             <DailyLimitSwitchNotice sessionId={currentSessionId} selectedModelId={model} models={modelInfo} />
           )}
+          {enforceCredits &&
+            singleModelTurn &&
+            !creditUi.replaceComposer &&
+            !creditUi.lowCreditsNotice &&
+            promptCache.modelSwitchCredits === null &&
+            !isModelLocked(currentSession, adminAssistantPlatformPays) && (
+              <DailyLimitHeadsUp
+                userId={currentUserId}
+                sessionId={currentSessionId}
+                selectedModelId={model}
+                models={modelInfo}
+                credits={effectiveCredits}
+                inputTokens={nextInputTokens}
+                selectedMaxTokens={max_tokens}
+                thinking={thinking}
+              />
+            )}
           <LowCreditsWarning
             show={creditUi.lowCreditsNotice}
             currentCredits={effectiveCredits}

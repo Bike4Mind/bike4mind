@@ -16,6 +16,7 @@ export const CREDIT_OFFER_SURFACES = {
   insufficientCreditsNotice: 'insufficient_credits_notice',
   affordableModelOffer: 'affordable_model_offer',
   dailyLimitSwitch: 'daily_limit_switch',
+  dailyLimitHeadsUp: 'daily_limit_heads_up',
 } as const satisfies Record<string, UpsellSurface>;
 
 export const CREDIT_OFFER_TRIGGERS = { low: 'low_balance', out: 'insufficient_credits' } as const;
@@ -122,16 +123,8 @@ export function CreditOfferActionsView({
   );
 }
 
-/**
- * Remediation actions for the low-credit and out-of-credits moments. Personal accounts get the
- * Pro plan as the one primary action and a credit pack as the quieter alternative (subscribers
- * get only the pack); org members cannot self-purchase (see CreditsSection's canPurchaseCredits), so they get an Ask your admin action.
- */
-export function CreditOfferActions({
-  moment,
-  surface,
-  trigger = CREDIT_OFFER_TRIGGERS[moment],
-}: CreditOfferActionsProps & { surface: UpsellSurface }) {
+/** Which kind of account the prompt is for, from the selected account and its plan. */
+export function useCreditOfferAccount(): CreditOfferKind {
   const selectedAccount = useSelectedAccount(s => s.selectedAccount);
   const isOrgAccount = !!selectedAccount && !selectedAccount.personal;
   const subscriptions = useGetSubscriptions({ enabled: !isOrgAccount });
@@ -142,13 +135,26 @@ export function CreditOfferActions({
 
   // Credits remain available while the lookups settle; a plan offer must wait until eligibility is known.
   const accountResolved = isOrgAccount || (!subscriptions.isPending && !seatPlan.isLoading);
-  const account: CreditOfferKind = isOrgAccount
+  return isOrgAccount
     ? { kind: 'org', organizationId: selectedAccount.id }
     : !accountResolved
       ? { kind: 'pending' }
       : hasPlan
         ? { kind: 'subscriber' }
         : { kind: 'unsubscribed' };
+}
+
+/**
+ * Remediation actions for the low-credit and out-of-credits moments. Personal accounts get the
+ * Pro plan as the one primary action and a credit pack as the quieter alternative (subscribers
+ * get only the pack); org members cannot self-purchase (see CreditsSection's canPurchaseCredits), so they get an Ask your admin action.
+ */
+export function CreditOfferActions({
+  moment,
+  surface,
+  trigger = CREDIT_OFFER_TRIGGERS[moment],
+}: CreditOfferActionsProps & { surface: UpsellSurface }) {
+  const account = useCreditOfferAccount();
 
   useEffect(() => {
     // Ask your admin sells nothing, so an org member's prompt is not an upsell impression.

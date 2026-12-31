@@ -50,7 +50,7 @@ export const DailyLimitSwitchNotice = ({ sessionId, selectedModelId, models }: D
       <Typography level="body-sm">
         {outOfCredits
           ? `You are out of credits, so this chat continues on ${nameOf(active.to)}. Add credits to use ${nameOf(active.from)} again.`
-          : `You reached today's free limit for ${nameOf(active.from)}, so this chat continues on ${nameOf(active.to)}. The limit resets at midnight UTC.`}
+          : `You reached today's free limit for ${nameOf(active.from)}, so this chat continues on ${nameOf(active.to)}. The limit resets at midnight UTC. Pro removes the daily limit.`}
       </Typography>
       <Box sx={{ mt: 1 }}>
         <CreditOfferActions
