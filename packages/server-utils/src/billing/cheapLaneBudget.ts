@@ -97,11 +97,12 @@ export function createModelTrialBudget({
   });
 }
 
-/** Whether today's trial budget has anything left. Advisory: the hold a turn takes is what enforces it. */
-export async function modelTrialBudgetHasRoom(dailyUsd: number, at = new Date()): Promise<boolean> {
+/** Whether today's trial budget can still hold `minimumUsd`. Advisory: the hold a turn takes is what enforces it. */
+export async function modelTrialBudgetHasRoom(dailyUsd: number, at = new Date(), minimumUsd = 0): Promise<boolean> {
   const window = await cacheRepository.findByKey(modelTrialKey(utcDay(at)));
   const spent = (window?.result as { count?: unknown } | undefined)?.count;
-  return (typeof spent === 'number' ? spent : 0) < toMicroUsd(dailyUsd);
+  const hold = Math.max(1, toMicroUsd(minimumUsd));
+  return (typeof spent === 'number' ? spent : 0) + hold <= toMicroUsd(dailyUsd);
 }
 
 function createDailyBudget({

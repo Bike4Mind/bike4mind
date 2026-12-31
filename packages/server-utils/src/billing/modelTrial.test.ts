@@ -47,6 +47,7 @@ vi.mock('./modelAdmission', () => ({
 import { admitModelTrial, getModelTrialOffer } from './modelTrial';
 
 const MODEL = 'better';
+const PRICED = { max_tokens: 64_000, pricing: { 200_000: { input: 5 / 1e6, output: 25 / 1e6 } } };
 const user = (overrides: Partial<IUserDocument> = {}) =>
   ({ id: 'u1', isAdmin: false, emailVerified: true, tags: [], ...overrides }) as IUserDocument;
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as Parameters<
@@ -74,7 +75,7 @@ beforeEach(() => {
     modelTrialModelId: MODEL,
     modelTrialDailyBudgetUsd: 5,
   };
-  mocks.catalog = [{ id: MODEL, name: 'Better', type: 'text' }];
+  mocks.catalog = [{ id: MODEL, name: 'Better', type: 'text', ...PRICED }];
   mocks.ordinary = new Set();
   mocks.granted = new Set([MODEL]);
   mocks.admissionOpts = [];
@@ -131,6 +132,19 @@ describe('eligibility', () => {
     await expect(offer(input)).resolves.toBeNull();
     await expect(admit(input)).rejects.toMatchObject(refused);
     expect(mocks.uses.claim).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the capped output', 64_000, 0.2],
+    ["the model's own smaller output limit", 4_000, 0.1],
+  ])('asks whether the budget covers %s', async (_label, max_tokens, minimumUsd) => {
+    mocks.catalog = [{ id: MODEL, name: 'Better', type: 'text', ...PRICED, max_tokens }];
+    await offer();
+    await admit();
+    expect(mocks.hasRoom.mock.calls).toEqual([
+      [5, expect.any(Date), expect.closeTo(minimumUsd)],
+      [5, expect.any(Date), expect.closeTo(minimumUsd)],
+    ]);
   });
 
   it('asks for the tier strictly, so an unreadable plan is not taken as free', async () => {

@@ -1,7 +1,9 @@
 import {
   ForbiddenError,
+  getTextModelCost,
   HTTPError,
   isActiveInterventionHold,
+  MODEL_TRIAL_MAX_OUTPUT_TOKENS,
   MODEL_TRIAL_MAX_PROMPT_TOKENS,
   MODEL_TRIAL_SETTING_NAMES,
   MODEL_TRIAL_UNAVAILABLE_ERROR_CODE,
@@ -91,6 +93,14 @@ async function resolveTrial({
   return (await granted.admits(model.id)) ? { settings, model } : null;
 }
 
+/** A turn holds at least its capped output, so a budget with less left than that would refuse the try. */
+const budgetHasRoom = ({ settings, model }: { settings: ModelTrialSettings; model: ModelInfo }) =>
+  modelTrialBudgetHasRoom(
+    settings.dailyBudgetUsd,
+    new Date(),
+    getTextModelCost(model, 0, Math.min(model.max_tokens, MODEL_TRIAL_MAX_OUTPUT_TOKENS))
+  );
+
 /** The try to offer this account, or null. Reads only; admitModelTrial decides again when one is sent. */
 export async function getModelTrialOffer(
   input: EligibilityInput & { logger: ILogger }
@@ -99,10 +109,7 @@ export async function getModelTrialOffer(
     const trial = await resolveTrial(input);
     if (!trial) return null;
     const { settings, model } = trial;
-    const [used, hasRoom] = await Promise.all([
-      modelTrialUseRepository.used(input.user.id),
-      modelTrialBudgetHasRoom(settings.dailyBudgetUsd),
-    ]);
+    const [used, hasRoom] = await Promise.all([modelTrialUseRepository.used(input.user.id), budgetHasRoom(trial)]);
     const remaining = settings.triesPerAccount - used;
     return remaining > 0 && hasRoom ? { modelId: model.id, modelName: model.name, remaining } : null;
   } catch (error) {
@@ -139,7 +146,7 @@ export async function admitModelTrial({
   let claimed = false;
   try {
     trial = await resolveTrial({ user, req, viaApiKey });
-    if (trial && trial.model.id === requestedModel && (await modelTrialBudgetHasRoom(trial.settings.dailyBudgetUsd))) {
+    if (trial && trial.model.id === requestedModel && (await budgetHasRoom(trial))) {
       claimed = await modelTrialUseRepository.claim(user.id, trial.settings.triesPerAccount);
     }
   } catch (error) {

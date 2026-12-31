@@ -112,6 +112,12 @@ describe('createModelTrialBudget', () => {
     await expect(modelTrialBudgetHasRoom(1, now())).resolves.toBe(true);
   });
 
+  it('has no room once what is left cannot cover the smallest hold a turn takes', async () => {
+    windows.set(`modelTrial:${DAY}:platform`, 520_000);
+    await expect(modelTrialBudgetHasRoom(1, now(), 0.5)).resolves.toBe(false);
+    await expect(modelTrialBudgetHasRoom(1, now(), 0.48)).resolves.toBe(true);
+  });
+
   it('has room on a day nothing was spent', async () => {
     await expect(modelTrialBudgetHasRoom(1, now())).resolves.toBe(true);
   });

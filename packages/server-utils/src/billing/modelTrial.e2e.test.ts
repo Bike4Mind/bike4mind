@@ -9,7 +9,16 @@ vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEO
 // The tier, catalog and admission have their own suites; the settings, count and budget here are real.
 vi.mock('./freeTierDailyCapGate', () => ({ isFreeTierCapUser: async () => true }));
 vi.mock('./cheapLane', () => ({
-  loadPlatformCatalog: async () => [{ id: 'better', name: 'Better', type: 'text' }],
+  // 8,000 output tokens cost $0.30, the smallest hold a try takes.
+  loadPlatformCatalog: async () => [
+    {
+      id: 'better',
+      name: 'Better',
+      type: 'text',
+      max_tokens: 64_000,
+      pricing: { 200_000: { input: 5 / 1e6, output: 37.5 / 1e6 } },
+    },
+  ],
   refusePlatformPaidToolSpend: () => async () => undefined,
 }));
 vi.mock('./modelAdmission', () => ({
@@ -74,5 +83,15 @@ describe('model trial against a real database', () => {
     await expect(getModelTrialOffer({ user: user('b0'), viaApiKey: false, logger })).resolves.toMatchObject({
       remaining: 2,
     });
+  });
+
+  it('hides the offer and takes no try when what is left of the budget cannot pay for one', async () => {
+    const budget = (await admit('c1')).processOptions.cheapLane.budget!;
+    const hold = await budget.reserve({ preferredUsd: 0.8, minimumUsd: 0.8 });
+    if (hold.refused) throw new Error('expected a hold');
+    await expect(getModelTrialOffer({ user: user('c2'), viaApiKey: false, logger })).resolves.toBeNull();
+    await expect(admit('c2')).rejects.toMatchObject({ statusCode: 403 });
+    expect(await modelTrialUseRepository.used('c2')).toBe(0);
+    await hold.release();
   });
 });
