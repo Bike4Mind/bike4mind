@@ -101,7 +101,9 @@ vi.mock('@bike4mind/db-core', async importOriginal => ({
 }));
 const activePlanResolver = vi.hoisted(() => ({ hasActivePlan: vi.fn() }));
 vi.mock('@bike4mind/server-utils/entitlements/activeSubscriptions', () => ({ activePlanResolver }));
-vi.mock('@bike4mind/server-utils/dataLakes/requestMembership', () => ({ getRequestMembershipOrgIds: async () => [] }));
+vi.mock('@bike4mind/server-utils/dataLakes/requestMembership', () => ({
+  getRequestMembershipOrgIds: () => mockFindMembershipOrgIds(),
+}));
 vi.mock('@bike4mind/server-utils/dataLakes/resolveAuditPrincipal', () => ({ resolveAuditPrincipal: () => ({}) }));
 
 import {

@@ -603,8 +603,15 @@ describe('POST /api/mcp-connections', () => {
     );
   });
 
-  it('leaves the org off when the selected org is not one of the user memberships', async () => {
-    h.context = context({ organizationIds: [String(new Types.ObjectId())] });
+  it('uses the only membership when the selected org is not one of them', async () => {
+    const onlyOrg = String(new Types.ObjectId());
+    h.context = context({ organizationIds: [onlyOrg] });
+    expect((await createConnection({}, { id: 'user-1', organizationId: new Types.ObjectId() })).status).toBe(201);
+    expect(String(repo.createWithinUserCap.mock.lastCall?.[0].organizationId)).toBe(onlyOrg);
+  });
+
+  it('leaves the org off when the selected org is not one of several memberships', async () => {
+    h.context = context({ organizationIds: [String(new Types.ObjectId()), String(new Types.ObjectId())] });
     expect((await createConnection({}, { id: 'user-1', organizationId: new Types.ObjectId() })).status).toBe(201);
     expect(repo.createWithinUserCap.mock.lastCall?.[0]).not.toHaveProperty('organizationId');
   });

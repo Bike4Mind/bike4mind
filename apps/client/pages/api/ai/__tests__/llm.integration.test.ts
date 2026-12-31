@@ -32,6 +32,7 @@ const {
   mockLoadIdentityPrompts,
   mockOrgFindAccessibleById,
   mockOrgFindById,
+  mockFindMembershipOrgIds,
   mockResolveUserRateLimitPerMin,
 } = vi.hoisted(() => ({
   mockAdmitCheapLaneTurn: vi.fn().mockResolvedValue({ turn: undefined, inLane: false, capped: false }),
@@ -49,6 +50,7 @@ const {
   mockLoadIdentityPrompts: vi.fn(),
   mockOrgFindAccessibleById: vi.fn(),
   mockOrgFindById: vi.fn(),
+  mockFindMembershipOrgIds: vi.fn(),
   mockResolveUserRateLimitPerMin: vi.fn(),
 }));
 
@@ -146,6 +148,7 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig =
       ...(actual.organizationRepository as object),
       // The org-billed key path reads the key's org via organizationRepository.findById.
       findById: (...a: unknown[]) => mockOrgFindById(...a),
+      findMembershipOrgIds: (...a: unknown[]) => mockFindMembershipOrgIds(...a),
       shareable: {
         ...((actual.organizationRepository as { shareable?: object })?.shareable ?? {}),
         findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
@@ -743,7 +746,7 @@ describe('POST /api/ai/llm (integration - ai:chat scope enforcement)', () => {
       isBanned: false,
       disputePending: false,
     });
-    mockOrgFindAccessibleById.mockResolvedValue({ id: OWN_ORG }); // member -> gate resolves
+    mockFindMembershipOrgIds.mockResolvedValue([OWN_ORG]);
     const { req, res } = fire(); // body carries no organizationId
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);

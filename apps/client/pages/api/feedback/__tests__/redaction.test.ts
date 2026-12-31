@@ -72,6 +72,7 @@ vi.mock('@bike4mind/database', () => ({
     find: vi.fn().mockReturnValue({ lean: vi.fn().mockResolvedValue([]) }),
   },
   User: { findOne: vi.fn().mockReturnValue({ populate: vi.fn().mockResolvedValue(null) }) },
+  organizationRepository: { findMembershipOrgIds: vi.fn().mockResolvedValue([]) },
   adminSettingsRepository: {},
 }));
 

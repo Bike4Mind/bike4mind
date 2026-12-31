@@ -223,7 +223,8 @@ export const lakeProposalApproveResponseSchema = z.object({
   fabFile: z.object({ id: z.string(), fileName: z.string() }),
 });
 
-// Held to IDataLakeResearchConfigDocument minus `feedCursor`, which never leaves the server; `feedStatus` goes out in its place.
+// Held to IDataLakeResearchConfigDocument minus the server-only fields: `feedCursor` (`feedStatus` goes out in its
+// place) and the stored accounts, which are the lake owner's and not other managers' to see.
 const RESEARCH_CONFIG_RESPONSE_FIELDS = {
   id: true,
   createdAt: true,
@@ -258,7 +259,10 @@ const RESEARCH_CONFIG_RESPONSE_FIELDS = {
   costCeilingMicroUsd: true,
   proposedTags: true,
   itemRules: true,
-} as const satisfies Record<Exclude<keyof IDataLakeResearchConfigDocument, 'feedCursor'>, true>;
+} as const satisfies Record<
+  Exclude<keyof IDataLakeResearchConfigDocument, 'feedCursor' | 'payerOrganizationId' | 'workingOrganizationId'>,
+  true
+>;
 
 /** One saved research configuration. */
 export const researchConfigResponseSchema = z.object({
@@ -294,8 +298,8 @@ const RESEARCH_RUN_RESPONSE_FIELDS = {
   feedBacklog: true,
   judgeModel: true,
   error: true,
-  // apiKeyId is server-only billing attribution (the key or grant that started the run).
-} as const satisfies Record<Exclude<keyof IDataLakeResearchRunDocument, 'apiKeyId'>, true>;
+  // apiKeyId (the key or grant that started the run) and payerOrganizationId are server-only billing attribution.
+} as const satisfies Record<Exclude<keyof IDataLakeResearchRunDocument, 'apiKeyId' | 'payerOrganizationId'>, true>;
 
 /** One research run. */
 export const researchRunResponseSchema = z.object(passthroughShape(RESEARCH_RUN_RESPONSE_FIELDS));

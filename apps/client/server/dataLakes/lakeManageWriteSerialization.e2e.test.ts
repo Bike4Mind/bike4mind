@@ -19,6 +19,7 @@ import {
   dataLakeResearchConfigRepository,
   dataLakeAccessGrantRepository,
   dataLakeGrantOfferRepository,
+  organizationRepository,
   userRepository,
   lakeConfigChangeEventRepository,
   lakeConfigSnapshotRepository,
@@ -192,6 +193,8 @@ const createConfigAsCurator = (
       {
         db: {
           dataLakeResearchConfigs: dataLakeResearchConfigRepository,
+          users: userRepository,
+          organizations: organizationRepository,
           lakeConfigChangeEvents: lakeConfigChangeEventRepository,
           lakeConfigSnapshots: lakeConfigSnapshotRepository,
         },

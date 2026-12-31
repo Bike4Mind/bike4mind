@@ -95,7 +95,11 @@ vi.mock('@bike4mind/database', async orig => {
       findById: async () => USER,
       incrementCredits: userIncrement,
     },
-    organizationRepository: { findById: orgFindById, incrementCredits: orgIncrement },
+    organizationRepository: {
+      findById: orgFindById,
+      incrementCredits: orgIncrement,
+      findMembershipOrgIds: async () => ['org-1'],
+    },
     creditTransactionRepository: {},
     usageEventRepository: { record: mockRecordUsage },
     pendingCreditHoldRepository: {
@@ -165,7 +169,11 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig =
   const actual = await orig<Record<string, unknown>>();
   return {
     ...actual,
-    organizationRepository: { findById: orgFindById, incrementCredits: orgIncrement },
+    organizationRepository: {
+      findById: orgFindById,
+      incrementCredits: orgIncrement,
+      findMembershipOrgIds: async () => ['org-1'],
+    },
   };
 });
 
