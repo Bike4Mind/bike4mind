@@ -49,7 +49,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
         return res.status(400).json({ error: 'invalid_request', message: 'Body must be { count, request }' });
       }
       const idempotencyKey = readIdempotencyKey(req.headers['idempotency-key']);
-      // Omitted: the caller's home organization, as on every media route; null is personal credits.
+      // Omitted: the caller's saved payer, as on every media route; null is personal credits.
       const organizationId = await resolveMediaBillingOrgId(req, body.data.organization_id);
       const result = await createImageJobs(
         {

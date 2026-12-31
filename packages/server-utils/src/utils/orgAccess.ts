@@ -205,7 +205,7 @@ const BILLING_ORG_KEY_SHAPE = /org|billing|billed|payer/;
  * Reject a body key that is spelled like a billing-org field but is not one of the two accepted
  * names (`organizationID`, `billing_org_id`, `payerOrgId`, `billingAccountId`, ...). The request
  * schemas strip unknown keys, so without this the value would vanish and the request would bill
- * the caller's home org with a 200. Scoped to the public image routes; it is deliberately not a
+ * the caller's saved payer with a 200. Scoped to the public image routes; it is deliberately not a
  * global strict-body policy. Pass the RAW body: the validated one has already lost the key.
  */
 export function assertNoStrayBillingOrgKeys(rawBody: unknown): void {

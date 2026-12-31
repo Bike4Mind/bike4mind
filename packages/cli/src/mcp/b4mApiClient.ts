@@ -96,7 +96,7 @@ const bobRecentListSchema = z.object({ runs: z.array(z.unknown()) });
 /** A start's 200 refusal: the daily cap or a credits refusal, in Bob's words. */
 const bobRefusalSchema = z.object({ ok: z.literal(false), error: z.string() });
 
-/** The account a Bob start bills: an org id, null for personal, absent for the caller's home org. */
+/** The account a Bob start bills: an org id, null for personal, absent for the caller's saved payer. */
 export type BobOrganizationId = string | null | undefined;
 
 const bobOrganizationField = (organizationId: BobOrganizationId) =>
@@ -746,7 +746,7 @@ export class B4mApiClient {
 
   /** GET bob-run?quota: runs left under the daily cap, for the account a start would bill. */
   async getBobQuota(organizationId?: BobOrganizationId): Promise<Record<string, unknown>> {
-    // The route reads an empty organizationId as the personal account and an absent one as the home org.
+    // The route reads an empty organizationId as the personal account and an absent one as the saved payer.
     const result = await this.client.get<{ quota?: Record<string, unknown> }>(`${BOB_ROUTE}/bob-run`, {
       params: { quota: '', ...(organizationId === undefined ? {} : { organizationId: organizationId ?? '' }) },
     });

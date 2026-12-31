@@ -88,7 +88,9 @@ describe('OrganizationsCard', () => {
     const row = await screen.findByTestId(`user-profile-org-${BETA}-row`);
     expect(screen.getAllByTestId('user-profile-org-clear-home-btn')).toHaveLength(1);
     expect(within(row).getByTestId('user-profile-org-clear-home-btn')).toBeInTheDocument();
-    expect(screen.getByTestId('user-profile-home-org-note')).toHaveTextContent(/API keys and the CLI/);
+    expect(screen.getByTestId('user-profile-home-org-note')).toHaveTextContent(
+      /Slack chat, file indexing and API requests/
+    );
 
     fireEvent.click(within(row).getByTestId('user-profile-org-clear-home-btn'));
     expect(await screen.findByTestId('org-clear-home-dialog')).toHaveTextContent(/instead of Beta/);

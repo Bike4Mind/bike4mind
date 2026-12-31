@@ -2,6 +2,7 @@ import { OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
 import { registry } from './registry';
 import { REQUIRED_SCOPES } from './security';
 import { API_KEY_RATE_LIMIT_DEFAULTS, PUBLIC_DOC_API_KEY_SCOPES } from '../types/entities/UserApiKeyTypes';
+import { UNNAMED_ACCOUNT_PAYER } from '../schemas/billingOrganization';
 import { API_KEY_RATE_LIMIT_HEADERS, API_KEY_RATE_LIMIT_HEADER_NAMES } from '../apiKeyRateLimitHeaders';
 
 // Importing these modules is what registers their schemas/paths against the
@@ -98,6 +99,13 @@ export function infoDescription(scopes: readonly string[] = PUBLIC_DOC_API_KEY_S
       '`422` and ' +
       '`errorCode: "insufficient_credits"`. On a queued job the same code arrives on the polled result instead ' +
       '(see Async jobs), so check both places.',
+    '',
+    'Who pays: an endpoint with an `organization_id` field bills the account you name there. Unless the endpoint ' +
+      `says otherwise, a request that names none bills ${UNNAMED_ACCOUNT_PAYER}. Selecting another account in the ` +
+      'web app therefore changes who pays for those requests. For a payer that never changes, name one on each ' +
+      'request or use an organization-billed API key, which always bills its own organization. ' +
+      'Completions, completion runs, agent runs and text to speech do not follow the web app: without a named ' +
+      'account they bill your personal credits.',
     '',
     '## Errors',
     'Error bodies use one envelope, the `ErrorResponse` schema: `{ "error": string, "request_id"?: string }`, ' +

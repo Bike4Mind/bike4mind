@@ -14,6 +14,7 @@ import {
 import {
   BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION,
   BILLING_ORGANIZATION_STALE_KEY_DESCRIPTION,
+  UNNAMED_ACCOUNT_PAYER,
 } from '../../schemas/billingOrganization';
 import { generatedAudioResponseSchema, generatedAudioTooLargeSchema } from '../../generatedAudio';
 import {
@@ -64,7 +65,7 @@ export const generateSoundEffectContract = defineEndpoint({
     'provider pick the length (and bills at its default); `promptInfluence` trades prompt fidelity (1) ' +
     'against variation (0). Credits are reserved before generation and refunded if it fails. ' +
     '`organization_id` picks the payer: an organization you belong to, or null for your personal ' +
-    'credits; omitted bills your home organization (or personal credits if you have none). ' +
+    `credits; omitted bills ${UNNAMED_ACCOUNT_PAYER}. A key billed to you bills your personal credits. ` +
     GENERATED_AUDIO_DESCRIPTION,
   tags: ['Audio'],
   auth: 'apiKeyOrJwt',

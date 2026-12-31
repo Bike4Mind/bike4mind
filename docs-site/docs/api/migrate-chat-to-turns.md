@@ -68,7 +68,7 @@ Turns request fields are snake_case.
 | `toolMode` | `tool_mode` | `fast` runs with no tools; `smart` offers the tools suited to the message. If you omit it, the web app defaults apply. |
 | `skip_auto_offers` | `skip_auto_offers` | Unchanged. |
 | `promptMode` | `prompt_mode` | `raw`, `grounded` or `surface`. |
-| `organizationId` | `organization_id` | `null` bills personal credits. If you omit it, turns bills your home organization when you have one; `/api/chat` bills you personally. An organization-billed key always bills its organization. |
+| `organizationId` | `organization_id` | `null` bills personal credits. If you omit it, turns bills the account you last selected in the web app (see [Who pays for usage](../features/organizations-teams.md#who-pays-for-usage)); `/api/chat` bills you personally. An organization-billed key always bills its organization. |
 | `temperature` | `temperature` | Unchanged. |
 | `public_lakes` | `public_lakes` | Unchanged. |
 

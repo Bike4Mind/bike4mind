@@ -104,7 +104,7 @@ type ReserveRequestCreditsParams = {
   featureLabel: string;
   /**
    * Route-resolved payer for a browser/JWT caller: an org id bills that org, `null` bills the user,
-   * `undefined` follows the account the web client selected, else the home org. Ignored for API-key
+   * `undefined` follows the account the web client selected, else the saved payer. Ignored for API-key
    * callers, whose target is fixed on the key.
    */
   billingOrganizationId?: string | null;
@@ -135,8 +135,8 @@ type ReserveRequestCreditsParams = {
  *   1. Org-billed API key -> its organization (billingOwnerType invariant).
  *   2. User-billed API key -> the user (explicit intent; ignore the org seat).
  *   3. Browser/JWT caller -> the route-resolved `billingOrganizationId` when given (null = the
- *      user); else the account selected in the web client (resolveRequestPayer); else the user's own
- *      organization seat if any, matching image/video generation; otherwise the user.
+ *      user); else the account selected in the web client (resolveRequestPayer); else the user's saved
+ *      payer, matching image/video generation; otherwise the user.
  * The user always stays the actor for attribution + per-member usage tracking.
  *
  * Gated on enforceCredits, so self-host / credits-off deployments run free; the owner is still

@@ -64,7 +64,7 @@ const handler = nextRouteForContract(generateImageContract).post(async (req, res
   assertReferenceImagesSupported(body.model, body.referenceImageFabFileIds, 'generate', body.fabFileIds);
 
   // Loud rejection before any session or billing work: the schemas strip unknown keys, so a
-  // billing-org-shaped stray would otherwise vanish and bill the caller's home org.
+  // billing-org-shaped stray would otherwise vanish and bill the caller's saved payer.
   assertNoStrayBillingOrgKeys(req.body);
   // organization_id is the request alias; only the mapped value goes on to the queue.
   const requestedOrgId = resolveBillingOrgInput(body);

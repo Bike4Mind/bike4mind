@@ -86,10 +86,10 @@ export const organizationIdInput = z
   .nullable()
   .optional()
   .describe(
-    "Organization whose credits pay: an organization id, or null for the key owner's personal account; omit for their home organization."
+    "Organization whose credits pay: an organization id, or null for the key owner's personal account; omit for the account they last selected in the web app."
   );
 
-/** The account field Bob's routes read: absent means the home organization, null the personal account. */
+/** The account field Bob's routes read: absent means the saved payer, null the personal account. */
 export const organizationField = (organizationId: string | null | undefined) =>
   organizationId === undefined ? {} : { organizationId };
 

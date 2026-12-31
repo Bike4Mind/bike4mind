@@ -207,6 +207,8 @@ Configure an attached agent to send messages in the notebook on its own. In the 
 - **Minimum Interval Between Messages (hours)** - At least 1 hour (24 by default)
 - **Custom System Prompt (Optional)** - How the agent should communicate when it starts a message
 
+The messages use the account you had selected when you saved these settings. If you leave that Team, the messages are turned off. Turn them on and save again to use the account you have selected now.
+
 ### Multiple Agents
 
 You can attach more than one agent to a notebook:

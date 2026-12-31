@@ -41,6 +41,16 @@ Usage is charged to whichever account you have selected in the account menu, not
 - With your personal account selected, your messages are paid from your own balance.
 - In a notebook or project that someone else owns, the credit balance chip beside the message box shows an info mark, and its tooltip states which one applies, for example "Paid from your balance, not the owner's" or "Paid from (Team name) credits, not the owner's". The chip appears only when credits are enforced.
 
+Bike4Mind remembers the account you last picked and also uses it for work that has no account menu to read: chat in Slack, file indexing, automatic notebook jobs such as tagging, and API requests that do not name an account.
+
+- **Joining a Team does not change your pick.** If you picked your personal account or another Team, it stays, whether you join by invite, by email domain or because someone added you.
+- **If you have never picked an account,** the first Team you join pays for that work.
+- **If you leave a Team or are removed from it, or it is deleted,** and it was the account you last picked, that work goes back to your personal balance. The next Team you join can then pay for it.
+- **Running out of credits never switches accounts.** Pick another account yourself, or add credits.
+- **Scheduled work keeps its account.** Scheduled research runs and scheduled agent messages use the account you had selected when you created or last edited them. If you leave that Team, they pause. They never move to your personal balance. Save them again to use the account you have selected now.
+
+Picking an account does not limit which Team you can publish to. See [Publish & Share](./publish-and-share.md).
+
 ## Add and manage members
 
 Open a Team with **Open** on its card. The tabs on the left are grouped: **Team** (Overview, Members, Library, Groups), **Insights** (Usage, Analysis), **Integrations**, and **Admin** (Domains, Spaces, Billing, API keys, Audit, Settings). Everyone sees Overview, Members and Library; the other tabs appear only for people with the right access (see [Roles](#roles)), and **Spaces** appears only where Spaces is enabled. The **Integrations** tab holds the Slack, GitHub, Webhooks and Connectors sections, and each section appears only for people who may manage it. The Usage tab, which shows the Team's credit usage, is for the owner, Team managers, billing managers and platform admins. The **Settings** tab, where the Team name, description and system prompt are edited, is for the owner, Team managers and platform admins; only the owner and platform admins see the billing contact there. The **Billing** tab is visible to the owner, billing managers and platform admins; a Team manager sees a locked entry with a read-only summary of credits and seats. A Team manager or billing manager finds the Team in the Teams list marked with a **Manager** or **Billing manager** badge.

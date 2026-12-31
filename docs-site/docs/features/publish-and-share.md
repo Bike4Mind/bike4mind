@@ -45,14 +45,16 @@ Every published item has a visibility tier. They form an ordered ladder from mos
 | ---------------- | ------------------------------------------- |
 | **private**      | You (the owner) and admins                  |
 | **project**      | Members of the project it's published under |
-| **organization** | Members of your organization                |
+| **organization** | Members of the organization it's shared with |
 | **public**       | Anyone with the link (no sign-in)           |
 
-In the share dialog these appear as **Private**, **Team** (organization, offered when you are working in your organization) and **Anyone with the link** (public). A private, project or organization page can also be opened by anyone you send a private share link to.
+In the share dialog these appear as **Private**, **Team** (organization, offered when you belong to one) and **Anyone with the link** (public). A private, project or organization page can also be opened by anyone you send a private share link to.
+
+If you belong to several organizations, choose which one to publish to under **Team**. The list starts on the organization selected in your account menu, or on the last one you published to. An item that already belongs to an organization, and a page that is already published to one, stay with it. Choosing an organization here does not change the account you have selected or who pays for your usage.
 
 Defaults depend on where you publish (your **user** space defaults to _private_; an **organization** space defaults to _organization_). You can change an item's visibility any time from the **Live** filter on the **Artifacts** page - making a private item public, or taking a public one back to private.
 
-A page in your **user** space or a project can also be set to **organization** through the API or the MCP tools. It is then shared with your active organization at the time you set it, and stays shared with that organization while you remain a member, even if you switch to another one. You need to belong to an organization to choose it.
+A page in your **user** space or a project can also be set to **organization** through the API or the MCP tools. It is then shared with the organization of the account you last selected in the web app, or with your only organization when you belong to one. If you belong to several and last selected your personal account, publish the page to one of them instead. The page stays shared with that organization while you remain a member, even if you select another account.
 
 On an **organization** space, you manage the pages you publish there (edit, share, restore, delete) only while you are a member of that organization, and the organization's owner and managers can manage them too. If you leave the organization, you lose control of the pages you published into it.
 

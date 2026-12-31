@@ -81,7 +81,7 @@ The link is refused when the organization has fewer seats than the platform's mi
 2. Enter the **Organization Name**.
 3. Select **Create**.
 
-If the name is empty, you see "Organization name cannot be empty". You become the owner and billing contact of the new organization, which starts with 0 credits; if your account has no active organization, the new one becomes it. A delegated admin creates a plain organization only; seats, a billing owner and personal workspaces are set by full administrators.
+If the name is empty, you see "Organization name cannot be empty". You become the owner and billing contact of the new organization, which starts with 0 credits; if you have never picked an account and no organization covers you yet, the new one also pays for your work. A delegated admin creates a plain organization only; seats, a billing owner and personal workspaces are set by full administrators.
 
 ### Grant a free organization
 

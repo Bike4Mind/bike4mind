@@ -107,7 +107,7 @@ const { data: run } = await b4m.call('startDataLakeResearchRun', {
 });
 ```
 
-A run spends the credits of the lake owner, or of the owner's organization when they belong to one, up to the config's cost ceiling. A lake runs one at a time. A `400` means another run is in flight or a cap was reached. A `403` means spending is paused, or the owner's account cannot run research. A `422` with `errorCode` set to `insufficient_credits` means those credits cannot cover the cost ceiling, and nothing starts. A `429` carries `Retry-After`, in seconds. The reference lists every status.
+A run spends the lake owner's credits, or those of an organization the owner belongs to, up to the config's cost ceiling. The account is the one the owner had selected in the web app when they created or last edited the config, or started the run. If the owner leaves that organization, its scheduled runs pause. They never move to the owner's personal credits. A lake runs one at a time. A `400` means another run is in flight or a cap was reached. A `403` means spending is paused, or the owner's account cannot run research. A `422` with `errorCode` set to `insufficient_credits` means those credits cannot cover the cost ceiling, and nothing starts. A `429` carries `Retry-After`, in seconds. The reference lists every status.
 
 ## 3. Poll the run
 

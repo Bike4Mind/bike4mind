@@ -35,14 +35,14 @@ const OrgLink: React.FC<{ id: string; name: string }> = ({ id, name }) => (
 
 const HomeOrgNote: React.FC = () => (
   <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }} data-testid="user-profile-home-org-note">
-    {"The home org pays for requests that don't name an account, such as API keys and the CLI."} Chat follows the
-    account switcher.
+    {"The home org pays for work that doesn't name an account, such as Slack chat, file indexing and API requests."} It
+    is the account they last picked, or the first org they joined if they never picked one.
   </Typography>
 );
 
 /**
  * Every org the user owns, manages or belongs to, from the org documents. `user.organizationId` is the
- * home org: the billing fallback and org-scoped access context, labelled as such and clearable here.
+ * home org: the saved payer, labelled as such and clearable here.
  * Listing another user's orgs needs full admin, since GET /api/organizations scopes everyone else to
  * their own.
  */

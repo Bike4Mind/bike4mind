@@ -240,7 +240,7 @@ describe('ClearHomeOrgDialog', () => {
     render(<ClearHomeOrgDialog user={user} orgName="Acme" onClose={onClose} />, { wrapper: ProfileTestWrapper });
 
     expect(screen.getByText(/billed to their personal balance instead of Acme/)).toBeInTheDocument();
-    expect(screen.getByText(/memberships and roles are not changed/)).toBeInTheDocument();
+    expect(screen.getByText(/memberships, roles and access to team pages are not changed/)).toBeInTheDocument();
     pickReason('org-clear-home-dialog');
     fireEvent.click(confirmButton('org-clear-home-dialog'));
 

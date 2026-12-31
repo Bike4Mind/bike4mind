@@ -216,6 +216,8 @@ The page has seven tabs. The selected tab is kept in the URL (Overview is the de
 | **Sign-ins** | `?tab=signins` |
 | **Admin log** | `?tab=admin` |
 
+The home organization pays for work that does not name an account, such as Slack chat, file indexing and API requests. It is the account the user last picked, or the first organization they joined if they never picked one. **Clear home org**, on the organizations card, returns that work to their personal balance until they pick an account or join another organization. It does not change their memberships, roles or access to team pages.
+
 Old links of the form `/admin?userId=<userId>` redirect to the user's profile page. An unknown or malformed user id shows **User not found**. Any other loading error shows "This user could not be loaded" with **Try again**.
 
 ### Account actions

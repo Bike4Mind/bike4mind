@@ -238,7 +238,7 @@ export const RemoveFromOrganizationDialog: React.FC<DialogProps & { org: Members
 
 /**
  * Clears the home org (`user.organizationId`) only: memberships and roles stay. No undo: nothing sets the
- * pointer on request; joining an org, accepting an invite or creating one fills it again while it is empty.
+ * pointer on request; the account they next pick, or the next org they join, fills it again.
  */
 export const ClearHomeOrgDialog: React.FC<DialogProps & { orgName: string | null }> = ({ user, orgName, onClose }) => {
   const membership = useAdminUserOrgMembership(user.id);
@@ -257,9 +257,9 @@ export const ClearHomeOrgDialog: React.FC<DialogProps & { orgName: string | null
       onClose={onClose}
       title="Clear home org"
       description={[
-        `Requests from ${name} that don't name an account, such as API keys and the CLI, are billed to their personal balance instead of ${org}.`,
-        "Access that keys off the home org, such as the org's artifacts and data-lake context, is dropped too.",
-        'Their memberships and roles are not changed.',
+        `Work from ${name} that doesn't name an account, such as Slack chat, file indexing and API requests, is billed to their personal balance instead of ${org}.`,
+        'The next org they join can pay for it again.',
+        'Their memberships, roles and access to team pages are not changed.',
       ].join(' ')}
       reasonPresets={ADMIN_REASON_PRESETS.homeOrgClear}
       confirmLabel="Clear home org"

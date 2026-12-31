@@ -346,7 +346,7 @@ const bobOrganizationId = z
   .nullable()
   .optional()
   .describe(
-    "Organization whose credits pay for the run: an organization id, or null for the key owner's personal account; omit for their home organization"
+    "Organization whose credits pay for the run: an organization id, or null for the key owner's personal account; omit for the account they last selected in the web app"
   );
 
 const bobWaitSeconds = z
@@ -388,7 +388,7 @@ const listBobReportsShape = {
 
 const bobRunsLeftShape = {
   organizationId: bobOrganizationId.describe(
-    "Account whose credits to check: an organization id, or null for the key owner's personal account; omit for their home organization"
+    "Account whose credits to check: an organization id, or null for the key owner's personal account; omit for the account they last selected in the web app"
   ),
 };
 
