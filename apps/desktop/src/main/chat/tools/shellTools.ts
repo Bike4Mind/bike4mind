@@ -921,6 +921,10 @@ interface ReadBody {
   /** Null when the contents cannot be read as text. */
   body: string | null;
   scans: { directory: string; scan: ShellScan | null }[];
+  /** `runsComputedCode` of the contents; null when there is no answer. */
+  computed: boolean | null;
+  /** A check of the contents did not finish, unlike one that finds they do not parse. */
+  unfinished: boolean;
 }
 
 /** The contents of the session scripts a call runs, each read and scanned once for the reasons and the record alike. */
@@ -929,10 +933,22 @@ async function readBodies(files: readonly SessionScriptBody[], roots: readonly s
   for (const file of files) {
     const body = await sessionBodyText(file.path);
     const scans: ReadBody['scans'] = [];
+    let unfinished = false;
     for (const directory of body === null ? [] : file.directories) {
-      scans.push({ directory, scan: await scanShell(body ?? '', directory, roots).catch(() => null) });
+      const scan = await scanShell(body ?? '', directory, roots).catch(() => {
+        unfinished = true;
+        return null;
+      });
+      scans.push({ directory, scan });
     }
-    bodies.push({ file, body, scans });
+    const computed =
+      body === null
+        ? null
+        : await runsComputedCode(body).catch(() => {
+            unfinished = true;
+            return null;
+          });
+    bodies.push({ file, body, scans, computed, unfinished });
   }
   return bodies;
 }
@@ -1020,7 +1036,7 @@ async function sessionBodyReasons(
   if (!typedLeavesCodeAlone(typed, files) || (await anyWritesRunCode([...typed.writes, ...typed.writtenTrees]))) {
     checks(unread);
   }
-  for (const { file, body, scans } of bodies) {
+  for (const { file, body, scans, computed } of bodies) {
     const firstLine = body?.split('\n', 1)[0] ?? '';
     if (body === null || (file.runs === 'direct' && firstLine.startsWith('#!') && !SHELL_SHEBANG.test(firstLine))) {
       checks(unread);
@@ -1031,7 +1047,7 @@ async function sessionBodyReasons(
       continue;
     }
     // A shell or interpreter the script starts on a name built at run time may run session code no one listed.
-    if (writesToTilde(body) || (await runsComputedCode(body).catch(() => null)) !== false) {
+    if (writesToTilde(body) || computed !== false) {
       checks(unread);
       continue;
     }
@@ -1110,13 +1126,16 @@ export async function recordContentWrites(context: ToolContext, key: PlanKey): P
   }
 }
 
-/** `scan` again with the linked read-only places as roots, when `scan` only reads and reached outside. */
+/**
+ * `scan` again with the linked read-only places as roots, when `scan` only reads and reached outside. A rescan that
+ * does not finish keeps `scan` and says so.
+ */
 async function withLinkedRoots(
   scan: ShellScan | null,
   command: string,
   startDirectory: string,
   context: ToolContext
-): Promise<ShellScan | null> {
+): Promise<{ scan: ShellScan | null; unfinished: boolean }> {
   const linked = context.linkedRoots ?? [];
   if (
     !scan ||
@@ -1124,10 +1143,14 @@ async function withLinkedRoots(
     linked.length === 0 ||
     (scan.directories.length === 0 && scan.ungranted.length === 0)
   ) {
-    return scan;
+    return { scan, unfinished: false };
   }
-  const widened = await scanShell(command, startDirectory, context.roots, undefined, linked).catch(() => null);
-  return widened?.readOnly ? widened : scan;
+  let unfinished = false;
+  const widened = await scanShell(command, startDirectory, context.roots, undefined, linked).catch(() => {
+    unfinished = true;
+    return null;
+  });
+  return { scan: widened?.readOnly ? widened : scan, unfinished };
 }
 
 async function readsCatalogedSkills(
@@ -1339,7 +1362,7 @@ export async function shellApproval(
     return null;
   });
   // A read-only command whose only outside paths are places linked from the shared folders is inside them.
-  const scan = await withLinkedRoots(scanned, command, startDirectory, context);
+  const { scan, unfinished: rescanUnfinished } = await withLinkedRoots(scanned, command, startDirectory, context);
   if (scan) {
     const rest = await remainderOf(command, startDirectory, context.roots);
     if (rest !== null) remainders.set(scan.commands, rest);
@@ -1623,6 +1646,8 @@ export async function shellApproval(
   // Read wherever the call runs: what the contents write counts as session code for a later call outside the sandbox.
   const bodies = await readBodies(script?.bodies.files ?? [], context.roots);
   rememberContentWrites(planKey, contentWritesOf(bodies));
+  // The typed command's own unfinished scan returned above, with no scan to reach this point.
+  const laterScanUnfinished = rescanUnfinished || bodies.some(body => body.unfinished);
   // A failed check already asks and can only be allowed once.
   const sessionBody =
     sessionCodeOutside && !scriptCheckFailed
@@ -1688,6 +1713,9 @@ export async function shellApproval(
   // one source: `scriptAsks` and `scriptAsksInFull` are derived from these flags. The file tools refuse
   // the protected writes, and reads of secrets, in every mode, so 'full' stops for those too.
   const reasonList: ShellReason[] = [
+    ...(laterScanUnfinished
+      ? [shellReason('scan-unfinished', UNFINISHED_SCAN_SENTENCE, { auto: true, full: true })]
+      : []),
     // Asks in Ask and Approve for me; Full access runs it (the `escape` effect in permissions/decide.ts).
     ...(escape ? [shellReason('sandbox-escape', sandboxEscapeSentence(input), { auto: true })] : []),
     ...(scriptCheckFailed
@@ -1963,7 +1991,7 @@ export async function shellApproval(
     ...(scan.potentialOutbound !== false ? { outbound: true as const } : {}),
     // An answer given before signing came into play must not carry over to a call that signs.
     // Leaving the sandbox cannot use a chat allowance. It has a separate Desktop rule.
-    ...(scriptCheckFailed || signingRisk || escape ? { allowOnce: true as const } : {}),
+    ...(scriptCheckFailed || signingRisk || escape || laterScanUnfinished ? { allowOnce: true as const } : {}),
     ...(offered ? { sandboxed: sandboxed || sandboxOnly } : {}),
     ...(proxied ? { sandboxRoute: 'proxy' as const } : sandboxRoute && !stayInSandbox ? { sandboxRoute } : {}),
     ...(networkProxyable ? { networkProxyable: true as const } : {}),
