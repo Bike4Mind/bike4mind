@@ -36,6 +36,21 @@ describe('trackUpsell', () => {
     });
   });
 
+  it('sends the model the prompt was about', () => {
+    trackUpsell('click', {
+      surface: 'locked_models',
+      trigger: 'locked_model',
+      plan: 'Professional',
+      model: 'some-model',
+    });
+    expect(gtag).toHaveBeenCalledWith('event', 'upsell_click', {
+      surface: 'locked_models',
+      trigger: 'locked_model',
+      plan: 'Professional',
+      model: 'some-model',
+    });
+  });
+
   it('reports an impression once per surface per page load', () => {
     expect(trackUpsell('impression', { surface: 'out_of_credits_notice' })).toBe(true);
     expect(trackUpsell('impression', { surface: 'out_of_credits_notice' })).toBe(false);
