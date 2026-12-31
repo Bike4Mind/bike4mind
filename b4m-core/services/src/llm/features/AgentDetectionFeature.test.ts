@@ -1,6 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
+import { findUsableAttachedAgents } from '../attachedAgents';
 import { AgentDetectionFeature } from './AgentDetectionFeature';
 import type { ChatCompletionContext } from '../ChatCompletionFeatures';
+
+vi.mock('../attachedAgents', async importOriginal => {
+  const actual = await importOriginal<typeof import('../attachedAgents')>();
+  return { ...actual, findUsableAttachedAgents: vi.fn(actual.findUsableAttachedAgents) };
+});
 
 /**
  * Pins the one AgentDetectionFeature behavior the `delegate_to_agent` gate depends on: a persona
@@ -129,5 +135,17 @@ describe('AgentDetectionFeature attached-agent access', () => {
     expect(lookup).toHaveBeenCalledWith(expect.objectContaining({ id: 'owner-1' }), ['agent-1']);
     const results = await Promise.all(lookup.mock.results.map(result => result.value));
     expect(results.flat().map(agent => agent.id)).toEqual(['agent-1']);
+  });
+});
+
+describe('AgentDetectionFeature Space reach', () => {
+  it('passes the service spaceReach to the attached-agent lookup', async () => {
+    const spaceReach = { spaceIds: ['sp1'], organizationIds: [] };
+    const { context } = buildContext([{ id: 'agent-1', name: 'coffee-bot' }]);
+    (context as unknown as { spaceReach: unknown }).spaceReach = spaceReach;
+
+    await runDetection(context, { id: 'session-1', userId: 'user-1', agentIds: ['agent-1'] }, 'hello');
+
+    expect(vi.mocked(findUsableAttachedAgents).mock.calls.at(-1)![3]).toBe(spaceReach);
   });
 });

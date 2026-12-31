@@ -65,6 +65,7 @@ const AgentView: React.FC<AgentViewProps> = ({ agent, title, subtitle, headerAct
   const [useOwnCredits, setUseOwnCredits] = useState(agent.useOwnCredits || false);
   const [currentCredits, setCurrentCredits] = useState(agent.currentCredits || 0);
   const { currentUser, setCurrentUser } = useUser();
+  const isOwner = !!currentUser?.id && agent.userId === currentUser.id;
   const lowCreditsThreshold = useLowCreditsThreshold();
 
   const { data: project, isLoading: isProjectLoading } = useGetProject(agent.projectId);
@@ -560,9 +561,11 @@ const AgentView: React.FC<AgentViewProps> = ({ agent, title, subtitle, headerAct
           )}
 
           {/* Missions - standing goals pursued across wakes (deep-agent charters) */}
-          <AgentViewSection title="Missions">
-            <MissionsSection b4mAgentId={agent.id} agentName={agent.name} />
-          </AgentViewSection>
+          {isOwner && (
+            <AgentViewSection title="Missions">
+              <MissionsSection b4mAgentId={agent.id} agentName={agent.name} />
+            </AgentViewSection>
+          )}
         </Box>
       </Box>
 

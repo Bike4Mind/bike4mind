@@ -270,6 +270,17 @@ describe('sessionCrud', () => {
       expect(params).not.toHaveProperty('origin');
     });
 
+    it('forwards spaceReach to createSession options, and none when absent', async () => {
+      const spaceReach = { spaceIds: ['sp1'], organizationIds: [] };
+      createSessionService.mockResolvedValue({ id: 'sess-new', name: 'New Notebook' });
+
+      await getOrCreateSession({ user, ability: allowAbility, logger, agentIds: ['a1'], spaceReach });
+      expect(createSessionService.mock.calls.at(-1)![3]).toMatchObject({ spaceReach });
+
+      await getOrCreateSession({ user, ability: allowAbility, logger, agentIds: ['a1'] });
+      expect(createSessionService.mock.calls.at(-1)![3]).not.toHaveProperty('spaceReach');
+    });
+
     it('does not create (or stamp) when an existing session is resolved', async () => {
       sessionRepoFindByIdAndUserId.mockResolvedValueOnce({ id: OWNED_ID, name: 'Owned' });
       await getOrCreateSession({ sessionId: OWNED_ID, user, logger, origin: { channel: 'api' } });

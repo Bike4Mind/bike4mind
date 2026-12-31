@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   findByIdAndUpdate: vi.fn(),
   logEvent: vi.fn(),
   createActivity: vi.fn(),
+  withSpaceReach: vi.fn(),
 }));
 
 // Runs the contract's real request parse, as nextRouteForContract does, ahead of the handler.
@@ -54,6 +55,7 @@ vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
 vi.mock('@bike4mind/database/models/content/ActivityModel', () => ({
   activityRepository: { createActivity: h.createActivity },
 }));
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: h.withSpaceReach }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: h.logEvent }));
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: vi.fn() }));
 vi.mock('@bike4mind/services/sessionService/create', () => ({ createSession: h.createSession }));
@@ -67,6 +69,7 @@ vi.mock('@bike4mind/services/dataLakeService/authorizeLakeManage', async orig =>
 }));
 vi.mock('@bike4mind/services/projectService', () => ({ get: vi.fn() }));
 
+import { attachSpaceReach } from '@bike4mind/common';
 import { get as projectGet } from '@bike4mind/services/projectService';
 import handler from '../index';
 
@@ -140,5 +143,30 @@ describe('POST /api/v1/sessions - temporary session side effects', () => {
       { type: 'Project', id: projectId },
       expect.anything()
     );
+  });
+});
+
+describe('POST /api/v1/sessions - Space reach for agent picks', () => {
+  const agentId = 'b'.repeat(24);
+  const reach = { spaceIds: ['sp1'], organizationIds: [] };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.createSession.mockResolvedValue({ id: 's1', name: 'N', knowledgeIds: [], agentIds: [] });
+    h.findByIdAndUpdate.mockResolvedValue(undefined);
+    h.withSpaceReach.mockImplementation(async (user: object) => attachSpaceReach(user, reach));
+  });
+
+  it('passes a spaceReach resolved from a bare user id when agentIds are posted', async () => {
+    await run(post({ name: 'N', agentIds: [agentId] }));
+    expect(h.withSpaceReach).toHaveBeenCalledWith({ id: 'u1' });
+    const options = optionsOf() as { spaceReach?: unknown };
+    expect(options.spaceReach).toEqual(reach);
+  });
+
+  it('passes no spaceReach and resolves none when no agentIds are posted', async () => {
+    await run(post({ name: 'N' }));
+    expect(h.withSpaceReach).not.toHaveBeenCalled();
+    expect(optionsOf()).not.toHaveProperty('spaceReach');
   });
 });
