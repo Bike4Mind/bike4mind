@@ -8,6 +8,7 @@ import {
   type ToolBuilderCallbacks,
 } from '@bike4mind/services/llm';
 import { applyOrgToolPolicy } from '@bike4mind/services/llm/orgToolPolicy';
+import type { AudioToolJobs } from '@bike4mind/services/llm/tools';
 import {
   assertOwnerHasCredits,
   creditService,
@@ -62,6 +63,7 @@ import type { ToolMaterializer } from '@bike4mind/agents';
 import { buildSystemApiKeyTable } from './resolveBackend';
 import { resolveRequestBillingOrgId } from '../billing/resolveRequestBillingOrgId';
 import { imageModerationIncidents } from '../moderation/imageModerationIncidents';
+import { assertMissionPayer, MissionPayerLostError } from './wakeMetering';
 import { isCreditsEnforced, reserveCompletionCredits, settleCompletion } from '../billing/meterPlatformCompletion';
 
 // Generative tools whose provider cost is billed by the tool callbacks (see estimateGeneratedMediaUsd);
@@ -71,6 +73,7 @@ const MEDIA_TOOLS: ReadonlySet<string> = new Set(['image_generation', 'edit_imag
 interface MediaBillingContext {
   ownerUserId: string;
   billingOrgId: string | null;
+  storedBillingOrganizationId?: string | null;
   models: ModelInfo[];
   logger: Logger;
 }
@@ -108,6 +111,7 @@ async function gateMediaToolStart(toolName: string, data: unknown, ctx: MediaBil
   if (usd <= 0) return;
   const requiredCredits = usdToCredits(usd);
   const org = ctx.billingOrgId ? await organizationRepository.findById(ctx.billingOrgId) : null;
+  if (ctx.storedBillingOrganizationId && !org) throw new MissionPayerLostError();
   if (org && creditService.isMemberCreditCapExceeded(org, owner.id, requiredCredits)) {
     throw insufficientCreditsError(creditService.MEMBER_CREDIT_CAP_MESSAGE);
   }
@@ -119,12 +123,13 @@ async function gateMediaToolStart(toolName: string, data: unknown, ctx: MediaBil
  * because image_generation without a preset model returns its picker prompt before onToolStart; one at a time
  * so each credit gate reads the balance after the previous call has settled.
  */
-function gateMediaTools(tools: ICompletionOptionTools[], ownerUserId: string): ICompletionOptionTools[] {
+function gateMediaTools(tools: ICompletionOptionTools[], ctx: MediaBillingContext): ICompletionOptionTools[] {
   let tail: Promise<unknown> = Promise.resolve();
   return tools.map(tool => {
     if (!MEDIA_TOOLS.has(tool.toolSchema.name)) return tool;
     const run = async (parameters?: unknown, apiKey?: string) => {
-      await assertMediaOwnerStanding(ownerUserId);
+      await assertMediaOwnerStanding(ctx.ownerUserId);
+      await assertMissionPayer(ctx.ownerUserId, ctx.storedBillingOrganizationId);
       return tool.toolFn(parameters, apiKey);
     };
     return {
@@ -211,6 +216,17 @@ export interface DeepAgentToolMaterializerConfig {
   startedBy?: WakeStarter;
 }
 
+/** Override the job payer without changing the tools' data access scope. */
+function withMissionAudioPayer(jobs: AudioToolJobs, payer: string | null | undefined): AudioToolJobs {
+  if (payer === undefined) return jobs;
+  return {
+    ...jobs,
+    createSpeechJob: input => jobs.createSpeechJob({ ...input, user: { ...input.user, organizationId: payer } }),
+    createSoundEffectJob: input =>
+      jobs.createSoundEffectJob({ ...input, user: { ...input.user, organizationId: payer } }),
+  };
+}
+
 export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterializerConfig): ToolMaterializer {
   return async (
     enabledToolNames: string[],
@@ -244,6 +260,7 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
       ),
       billingOrgId ? organizationRepository.findById(billingOrgId) : null,
     ]);
+    if (billingOrganizationId && !billingOrg) throw new MissionPayerLostError();
     const orgToolPolicy = readOrgModelPolicy(billingOrg?.modelPolicy);
 
     // No organizationId: a charter carries only its owner, so lake tools here stay personal. Inferring an
@@ -301,7 +318,13 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
 
     // Deep agents are headless (no websocket/quest doc to update). LLM calls are billed by the wake meter;
     // only the media tools' provider cost is gated and charged here.
-    const media: MediaBillingContext = { ownerUserId, billingOrgId, models, logger: config.logger };
+    const media: MediaBillingContext = {
+      ownerUserId,
+      billingOrgId,
+      storedBillingOrganizationId: billingOrganizationId,
+      models,
+      logger: config.logger,
+    };
     const toolCallbacks: ToolBuilderCallbacks = {
       onStatusUpdate: async () => {},
       onToolStart: async (toolName, data) => {
@@ -321,15 +344,15 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
           deep_research: true,
           web_search: { imageUrlSigningSecret: signingKey('search-image-url') },
           audio_generation: {
-            jobs: buildAudioToolJobs(
-              apiKeyModelAdmission?.adminRoleWithheld,
-              wakeJobOrigin(config.startedBy, ownerUserId)
+            jobs: withMissionAudioPayer(
+              buildAudioToolJobs(apiKeyModelAdmission?.adminRoleWithheld, wakeJobOrigin(config.startedBy, ownerUserId)),
+              billingOrganizationId
             ),
           },
         },
         toolAvailability,
         orgToolPolicy,
       }) ?? [];
-    return gateMediaTools(applyOrgToolPolicy(tools, orgToolPolicy).tools, ownerUserId);
+    return gateMediaTools(applyOrgToolPolicy(tools, orgToolPolicy).tools, media);
   };
 }

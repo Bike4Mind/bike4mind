@@ -61,9 +61,13 @@ export function useSpinAgent() {
       const { data } = await api.post<SpinResponse>('/api/deep-agent/spin', req);
       return data;
     },
-    onSuccess: data => {
+    onSettled: (data, _error, request) => {
+      const agentId = data?.agentId ?? request.agentId;
+      if (!agentId) return;
+      // A refused wake can persist a pause, so refresh the dossier and rosters on either outcome.
       queryClient.invalidateQueries({ queryKey: ['deep-agents'] });
-      queryClient.invalidateQueries({ queryKey: ['deep-agent', data.agentId] });
+      queryClient.invalidateQueries({ queryKey: ['deep-agent', agentId] });
+      queryClient.invalidateQueries({ queryKey: ['agent-missions'] });
     },
   });
 }

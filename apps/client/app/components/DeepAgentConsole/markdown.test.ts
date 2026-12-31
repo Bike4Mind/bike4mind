@@ -48,7 +48,7 @@ const handoff: Handoff = {
   lastWakeAt: ISO,
   lastActionSummary: 'verified primality',
   nextIntendedAction: 'apply the memory correction',
-  openBlockers: [],
+  openBlockers: charter.blockers,
   updatedAt: ISO,
 };
 
@@ -122,6 +122,18 @@ describe('formatAgentDossierMarkdown', () => {
     expect(md).toContain('🔒 Did NOT verify the implementation itself');
     expect(md).toContain('PRIME via Miller-Rabin (40 rounds)');
     expect(md).toContain('agent `agent-icarus`');
+  });
+
+  it('exports the current pause reason from the handoff', () => {
+    const reason = 'The owner can no longer use the billing organization.';
+    const md = formatAgentDossierMarkdown({
+      charter,
+      handoff: { ...handoff, openBlockers: [reason], nextIntendedAction: '' },
+      episodes: [],
+    });
+    expect(md).toContain(reason);
+    expect(md).not.toContain(charter.blockers[0]);
+    expect(md).not.toContain('Next intended action');
   });
 
   it('handles a freshly enrolled agent (no handoff, no memory, no episodes)', () => {

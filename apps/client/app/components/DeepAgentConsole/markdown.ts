@@ -55,6 +55,7 @@ function formatEpisode(episode: Episode): string {
 
 export function formatAgentDossierMarkdown(detail: AgentDetail): string {
   const { charter, handoff, episodes } = detail;
+  const blockers = handoff?.openBlockers ?? charter.blockers;
   const lines: string[] = [];
 
   lines.push(`# ${charter.identity.name} — Deep Agent Dossier`);
@@ -94,11 +95,11 @@ export function formatAgentDossierMarkdown(detail: AgentDetail): string {
     }
   }
 
-  if (charter.blockers.length > 0) {
+  if (blockers.length > 0) {
     lines.push('');
     lines.push('## Blockers');
     lines.push('');
-    for (const b of charter.blockers) lines.push(`- 🚧 ${b}`);
+    for (const b of blockers) lines.push(`- 🚧 ${b}`);
   }
 
   lines.push('');

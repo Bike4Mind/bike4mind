@@ -2,6 +2,10 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { Logger } from '@bike4mind/observability';
+import { isSpendFrozenError } from '@bike4mind/common';
+import type { CompletionMeter } from '@bike4mind/services';
+import { isModelRequiresSubscriptionError } from '@bike4mind/services/llm/modelAdmission';
+import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 // The wake deps are assembled inline because buildDefaultWakeDeps lives in
@@ -15,7 +19,15 @@ import { createDeepAgentToolMaterializer } from '@bike4mind/server-utils/deepAge
 import { DEFAULT_WAKE_MODEL_ID, resolveDeepAgentBackend } from '@bike4mind/server-utils/deepAgent/resolveBackend';
 import { loadLinkedAgentContext } from '@bike4mind/server-utils/deepAgent/missions';
 import { bridgeWakeToSession } from '@bike4mind/server-utils/deepAgent/missionSessionBridge';
-import { userAiAccessDenial } from '@bike4mind/server-utils/deepAgent/wakeMetering';
+import {
+  isInsufficientCredits,
+  MISSION_PAYER_LOST_BLOCKER,
+  MissionModelRefusedError,
+  MissionPayerLostError,
+  missionWakeMeter,
+  pauseMission,
+  userAiAccessDenial,
+} from '@bike4mind/server-utils/deepAgent/wakeMetering';
 import { resolveThinkingVisibilityForUserId } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { createTurnFeatureReporter } from '@bike4mind/server-utils/analytics/featureOperations';
 import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
@@ -42,7 +54,7 @@ const SpinInput = z.object({
   agentId: z.string().min(1).optional(),
 });
 
-// SPA-only and not credit-metered, so it stays off the API-key surface.
+// The harness is SPA-only. Existing missions with a stored payer use the mission wake meter.
 const handler = baseApi({ auth: 'jwtOnly' })
   .use(rateLimit({ limit: process.env.NODE_ENV === 'development' ? 30 : 5, windowMs: 60 * 1000 }))
   .post(async (req: Request, res: Response) => {
@@ -66,9 +78,10 @@ const handler = baseApi({ auth: 'jwtOnly' })
     const logger = new Logger({ metadata: { component: 'deep-agent.spin', ownerUserId } });
     const t0 = Date.now();
 
+    const store = new MongoDeepAgentStore();
     try {
-      const store = new MongoDeepAgentStore();
       let agentId: string;
+      let meter: CompletionMeter | undefined;
       if (input.agentId) {
         // Re-wake an existing agent - owner check so you can only drive your own.
         const existing = await store.loadCharter(input.agentId);
@@ -76,10 +89,12 @@ const handler = baseApi({ auth: 'jwtOnly' })
         if (existing.identity.ownerUserId !== ownerUserId && !req.user?.isAdmin) {
           return res.status(403).json({ error: 'not your agent' });
         }
-        // Spin is not credit-metered, so model admission never runs; refuse a restricted mission owner here.
         const denial = await userAiAccessDenial(existing.identity.ownerUserId);
         if (denial) return res.status(403).json({ error: denial });
         agentId = input.agentId;
+        if (existing.billingOrganizationId !== undefined) {
+          meter = await missionWakeMeter(store, agentId, logger);
+        }
       } else {
         const denial = await userAiAccessDenial(ownerUserId);
         if (denial) return res.status(403).json({ error: denial });
@@ -97,7 +112,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
       }
 
       // 2. Run one wake cycle synchronously (deps assembled inline - see imports note).
-      const resolved = await resolveDeepAgentBackend(input.modelId ?? DEFAULT_WAKE_MODEL_ID, logger);
+      const resolved = await resolveDeepAgentBackend(input.modelId ?? DEFAULT_WAKE_MODEL_ID, logger, undefined, meter);
       if (!resolved) return res.status(500).json({ error: 'could not resolve wake model' });
       const startedBy = { userId: ownerUserId, ...requestOrigin(req) };
       const toolFeatures = createTurnFeatureReporter(startedBy, logger);
@@ -165,8 +180,18 @@ const handler = baseApi({ auth: 'jwtOnly' })
         },
       });
     } catch (error) {
+      const message = (error as Error).message;
+      if (error instanceof MissionPayerLostError && input.agentId) {
+        await pauseMission(store, input.agentId, MISSION_PAYER_LOST_BLOCKER, logger);
+        return res.status(403).json({ error: message });
+      }
+      if (isInsufficientCredits(error)) return res.status(422).json({ error: message });
+      if (isSpendFrozenError(error) || isModelRequiresSubscriptionError(error)) throw error;
+      if (isAiAccessRefusal(error) || error instanceof MissionModelRefusedError) {
+        return res.status(403).json({ error: message });
+      }
       logger.error('deep agent spin failed', error as Error);
-      return res.status(500).json({ error: (error as Error).message });
+      return res.status(500).json({ error: message });
     }
   });
 

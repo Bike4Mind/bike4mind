@@ -62,7 +62,7 @@ export async function listAgentsForOwner(ownerUserId: string, limit = 50): Promi
       currentTier: charter.currentTier,
       version: charter.version,
       semanticMemoryCount: charter.semanticMemory.length,
-      blockers: charter.blockers,
+      blockers: handoff?.openBlockers ?? charter.blockers,
       updatedAt: charter.updatedAt,
       ...(handoff && handoff.wakeCount > 0
         ? {

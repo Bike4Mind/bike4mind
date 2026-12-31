@@ -200,7 +200,7 @@ describe('deep agent persistence', () => {
       expect(saved.nextWakeAt?.toISOString()).toBe(new Date(lastWakeAt.getTime() + 60_000).toISOString());
     });
 
-    it('clears nextWakeAt when no interval is set (dormant agent)', async () => {
+    it('clears a previously scheduled wake when no interval is set', async () => {
       const agentId = 'agent-handoff-dormant';
       await deepAgentHandoffRepository.upsertForAgent({
         agentId,
@@ -211,7 +211,7 @@ describe('deep agent persistence', () => {
         nextWakeIntervalMs: 60_000,
         openBlockers: [],
       });
-      // Re-upsert without an interval - nextWakeAt should be unset.
+      // A paused mission no longer has an interval or a next wake.
       const updated = await deepAgentHandoffRepository.upsertForAgent({
         agentId,
         wakeCount: 2,
@@ -220,7 +220,9 @@ describe('deep agent persistence', () => {
         nextIntendedAction: '',
         openBlockers: [],
       });
-      expect(updated.nextWakeAt == null).toBe(true);
+      expect(updated.nextWakeAt).toBeUndefined();
+      expect(updated.nextWakeIntervalMs).toBeUndefined();
+      expect(await deepAgentHandoffRepository.claimDueAgentIds(new Date(Date.now() + 120_000), 60_000)).toEqual([]);
     });
 
     it('claimDueAgentIds claims atomically — a second scan finds nothing', async () => {

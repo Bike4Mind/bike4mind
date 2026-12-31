@@ -3,6 +3,9 @@ import { createMocks } from 'node-mocks-http';
 
 const mocks = vi.hoisted(() => ({
   denial: vi.fn(),
+  meter: vi.fn(),
+  pause: vi.fn(),
+  MissionPayerLostError: class extends Error {},
   loadCharter: vi.fn(),
   enroll: vi.fn(),
   resolveBackend: vi.fn(),
@@ -36,7 +39,15 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({ rateLimit: () => () => undefined }));
 vi.mock('@bike4mind/server-utils/deepAgent/contributedToolbelts', () => ({}));
-vi.mock('@bike4mind/server-utils/deepAgent/wakeMetering', () => ({ userAiAccessDenial: mocks.denial }));
+vi.mock('@bike4mind/server-utils/deepAgent/wakeMetering', () => ({
+  userAiAccessDenial: mocks.denial,
+  missionWakeMeter: mocks.meter,
+  pauseMission: mocks.pause,
+  MISSION_PAYER_LOST_BLOCKER: 'Mission paused: organization is no longer available.',
+  MissionPayerLostError: mocks.MissionPayerLostError,
+  MissionModelRefusedError: class extends Error {},
+  isInsufficientCredits: () => false,
+}));
 vi.mock('@bike4mind/server-utils/deepAgent/enroll', () => ({ enrollDeepAgent: mocks.enroll }));
 vi.mock('@bike4mind/server-utils/deepAgent/store', () => ({
   MongoDeepAgentStore: class {
@@ -105,7 +116,43 @@ describe('POST /api/deep-agent/spin account standing', () => {
     const res = await call({ id: 'admin-1', isAdmin: true }, { agentId: 'agent-1' });
 
     expect(mocks.resolveBackend).toHaveBeenCalledTimes(1);
+    expect(mocks.meter).not.toHaveBeenCalled();
     expect(res._getStatusCode()).toBe(500);
+  });
+});
+
+describe('POST /api/deep-agent/spin stored payer', () => {
+  const admin = { id: 'admin-1', isAdmin: true };
+
+  beforeEach(() => {
+    mocks.denial.mockResolvedValue(null);
+    mocks.meter.mockReset();
+    mocks.resolveBackend.mockResolvedValue(null);
+  });
+
+  it.each(['org-1', null])('uses the mission wake meter for the stored payer %s', async billingOrganizationId => {
+    mocks.loadCharter.mockResolvedValue({ identity: { ownerUserId: 'owner-1' }, billingOrganizationId });
+    const meter = vi.fn();
+    mocks.meter.mockResolvedValue(meter);
+
+    await call(admin, { agentId: 'agent-1' });
+
+    expect(mocks.meter).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'agent-1', expect.anything());
+    expect(mocks.resolveBackend).toHaveBeenCalledExactlyOnceWith('wake-model', expect.anything(), undefined, meter);
+  });
+
+  it('pauses an ineligible mission before building a backend', async () => {
+    mocks.loadCharter.mockResolvedValue({ identity: { ownerUserId: 'owner-1' }, billingOrganizationId: 'org-1' });
+    const message = 'Mission paused: organization is no longer available.';
+    mocks.meter.mockRejectedValue(new mocks.MissionPayerLostError(message));
+
+    const res = await call(admin, { agentId: 'agent-1', enableTools: true });
+
+    expect(res._getStatusCode()).toBe(403);
+    expect(res._getJSONData()).toEqual({ error: message });
+    expect(mocks.pause).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'agent-1', message, expect.anything());
+    expect(mocks.resolveBackend).not.toHaveBeenCalled();
+    expect(mocks.runWakeCycle).not.toHaveBeenCalled();
   });
 });
 

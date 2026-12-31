@@ -87,15 +87,22 @@ class DeepAgentHandoffRepository extends BaseRepository<IDeepAgentHandoff> {
   async upsertForAgent(
     handoff: Omit<IDeepAgentHandoff, 'id' | 'createdAt' | 'updatedAt' | 'nextWakeAt'>
   ): Promise<IDeepAgentHandoff> {
-    const nextWakeAt =
-      handoff.nextWakeIntervalMs != null
-        ? new Date(handoff.lastWakeAt.getTime() + handoff.nextWakeIntervalMs)
-        : undefined;
-    const result = await this.model.findOneAndUpdate(
-      { agentId: handoff.agentId },
-      nextWakeAt ? { $set: { ...handoff, nextWakeAt } } : { $set: handoff, $unset: { nextWakeAt: '' } },
-      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
-    );
+    const { nextWakeIntervalMs, ...rest } = handoff;
+    const schedule =
+      nextWakeIntervalMs == null
+        ? { $set: rest, $unset: { nextWakeAt: '', nextWakeIntervalMs: '' } }
+        : {
+            $set: {
+              ...rest,
+              nextWakeIntervalMs,
+              nextWakeAt: new Date(handoff.lastWakeAt.getTime() + nextWakeIntervalMs),
+            },
+          };
+    const result = await this.model.findOneAndUpdate({ agentId: handoff.agentId }, schedule, {
+      returnDocument: 'after',
+      upsert: true,
+      setDefaultsOnInsert: true,
+    });
     return result.toObject();
   }
 

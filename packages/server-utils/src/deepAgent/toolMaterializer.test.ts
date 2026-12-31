@@ -231,6 +231,9 @@ describe('createDeepAgentToolMaterializer', () => {
     vi.mocked(organizationRepository.findById).mockClear();
     vi.mocked(userRepository.findById).mockResolvedValue({ id: 'owner-1', organizationId: 'org-1' } as never);
     billing.reserve.mockClear();
+    if (stored) {
+      vi.mocked(organizationRepository.findById).mockResolvedValueOnce({ id: stored } as never);
+    }
     try {
       await materialize()(['edit_image'], 'owner-1', [], undefined, stored);
       if (payer) expect(organizationRepository.findById).toHaveBeenCalledWith(payer);
@@ -240,7 +243,12 @@ describe('createDeepAgentToolMaterializer', () => {
       };
       billing.estimate.mockReturnValue(0.04);
       await callbacks.onToolFinish('edit_image', { model: 'image-model' });
-      expect(billing.reserve.mock.calls[0][3]).toEqual({ organizationId: payer });
+      expect(billing.reserve).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ user: expect.objectContaining({ id: 'owner-1' }) }),
+        0.04,
+        'mission media',
+        { organizationId: payer }
+      );
     } finally {
       vi.mocked(userRepository.findById).mockResolvedValue({ _id: 'owner-1', id: 'owner-1' } as never);
     }
@@ -400,6 +408,43 @@ describe('deep agent media tools', () => {
     expect(input.viaApiKey).toBe(signal);
     // No key authenticated the wake, so none is named for billing or attribution.
     expect(input.apiKeyId).toBeUndefined();
+  });
+
+  it.each([
+    ['speech', 'createSpeechJob', 'org-2', 'org-2'],
+    ['sound_effect', 'createSoundEffectJob', 'org-2', 'org-2'],
+    ['speech', 'createSpeechJob', null, null],
+    ['sound_effect', 'createSoundEffectJob', null, null],
+    ['speech', 'createSpeechJob', undefined, null],
+    ['sound_effect', 'createSoundEffectJob', undefined, null],
+  ] as const)('sends %s jobs through %s with stored payer %s', async (kind, create, stored, payer) => {
+    audioJobs[create].mockReset().mockResolvedValue({ ok: false, code: 'invalid_request', message: 'fixture' });
+    if (stored) {
+      vi.mocked(organizationRepository.findById).mockResolvedValueOnce({ id: stored } as never);
+      vi.mocked(organizationRepository.findMembershipOrgIds).mockResolvedValueOnce([stored]);
+    }
+    vi.mocked(userRepository.findById).mockResolvedValueOnce({ id: 'owner-1', organizationId: 'home' } as never);
+    const [tool] = await materialize()(['audio_generation'], 'owner-1', [], undefined, stored);
+
+    await tool.toolFn({ kind, text: 'test clip' });
+
+    expect(audioJobs[create]).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        user: expect.objectContaining({ id: 'owner-1', organizationId: payer }),
+      })
+    );
+    const toolDeps = buildSharedToolsSpy.mock.lastCall?.[0] as ToolBuilderDeps;
+    expect(toolDeps.organizationId).toBeUndefined();
+  });
+
+  it('keeps media jobs from starting if the owner loses the stored organization during the wake', async () => {
+    audioJobs.createSpeechJob.mockClear();
+    vi.mocked(organizationRepository.findById).mockResolvedValueOnce({ id: 'org-2' } as never);
+    vi.mocked(organizationRepository.findMembershipOrgIds).mockResolvedValueOnce(['home']);
+    const [tool] = await materialize()(['audio_generation'], 'owner-1', [], undefined, 'org-2');
+
+    await expect(tool.toolFn({ kind: 'speech', text: 'test clip' })).rejects.toMatchObject({ statusCode: 403 });
+    expect(audioJobs.createSpeechJob).not.toHaveBeenCalled();
   });
 
   it.each([

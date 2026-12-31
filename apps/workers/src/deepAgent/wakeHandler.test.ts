@@ -35,6 +35,11 @@ import {
   MissionModelRefusedError,
 } from '@bike4mind/server-utils/deepAgent/wakeMetering';
 
+const resolveBackend = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/deepAgent/resolveBackend', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/deepAgent/resolveBackend')>()),
+  resolveDeepAgentBackend: resolveBackend,
+}));
 vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordFeatureUsed: vi.fn() }));
 
 const NEUTRAL: DriveVector = {
@@ -270,7 +275,14 @@ describe('processWake', () => {
     vi.spyOn(MongoDeepAgentStore.prototype, 'loadCharter').mockImplementation(id => store.loadCharter(id));
     vi.spyOn(MongoDeepAgentStore.prototype, 'loadHandoff').mockImplementation(id => store.loadHandoff(id));
     vi.spyOn(MongoDeepAgentStore.prototype, 'saveHandoff').mockImplementation(h => store.saveHandoff(h));
-    vi.spyOn(organizationRepository.shareable, 'findAccessibleById').mockResolvedValue(null);
+    const lookupError = new Error('membership lookup unavailable');
+    const memberships = vi
+      .spyOn(organizationRepository, 'findMembershipOrgIds')
+      .mockRejectedValueOnce(lookupError)
+      .mockResolvedValue([]);
+
+    await expect(processWake({ agentId: 'agent-1' }, new Logger())).rejects.toBe(lookupError);
+    expect(store.handoffs.get('agent-1')?.nextWakeIntervalMs).toBe(60_000);
 
     // No injected deps: the refusal comes from building the real meter.
     await processWake({ agentId: 'agent-1' }, new Logger());
@@ -278,7 +290,14 @@ describe('processWake', () => {
     const handoff = store.handoffs.get('agent-1')!;
     expect(handoff.nextWakeIntervalMs).toBeUndefined();
     expect(handoff.openBlockers).toEqual([MISSION_PAYER_LOST_BLOCKER]);
+    expect(handoff.nextIntendedAction).toBe('');
     expect(store.episodes).toHaveLength(0);
+    expect(resolveBackend).not.toHaveBeenCalled();
+
+    // The same message can be redelivered after the pause.
+    await processWake({ agentId: 'agent-1' }, new Logger());
+    expect(memberships).toHaveBeenCalledTimes(2);
+    expect(resolveBackend).not.toHaveBeenCalled();
   });
 
   describe('when spending is frozen for the owner', () => {

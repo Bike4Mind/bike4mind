@@ -53,6 +53,11 @@ const RosterCard: FC<{ agent: AgentRosterItem; selected: boolean; onSelect: () =
       <Typography level="body-xs">{agent.semanticMemoryCount} memories</Typography>
       <Typography level="body-xs">·</Typography>
       <Typography level="body-xs">v{agent.version}</Typography>
+      {agent.blockers.length > 0 && (
+        <Chip size="sm" color="warning" variant="soft">
+          {agent.blockers.length} blocker{agent.blockers.length === 1 ? '' : 's'}
+        </Chip>
+      )}
     </Box>
   </Card>
 );

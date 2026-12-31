@@ -6,7 +6,12 @@ import { isSpendFrozenError, type IUserDocument } from '@bike4mind/common';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { isModelRequiresSubscriptionError } from '@bike4mind/services/llm/modelAdmission';
 import { resolveSelectedBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestPayer';
-import { assertOwnerCanFundWake, isInsufficientCredits } from '@bike4mind/server-utils/deepAgent/wakeMetering';
+import {
+  assertOwnerCanFundWake,
+  isInsufficientCredits,
+  MissionModelRefusedError,
+  MissionPayerLostError,
+} from '@bike4mind/server-utils/deepAgent/wakeMetering';
 import { ForbiddenError, NotFoundError } from '@bike4mind/utils';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -121,12 +126,15 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
     }
 
     // Refuse before enrolling: a first wake refused for credits would leave an orphan charter behind.
-    const forAnotherOwner = Boolean(agent!.userId) && agent!.userId !== userId;
-    const owner = forAnotherOwner ? await userRepository.findById(agent!.userId!) : req.user!;
-    // The mission bills its owner, so an admin creating one for someone else does not choose the account.
-    const billingOrganizationId = forAnotherOwner ? undefined : await resolveSelectedBillingOrgId(req);
+    const agentOwnerUserId = agent!.userId;
+    const missionOwnerUserId = agentOwnerUserId ?? userId;
+    const owner = missionOwnerUserId === userId ? req.user! : await userRepository.findById(missionOwnerUserId);
+    if (!owner) return res.status(404).json({ error: AGENT_NOT_FOUND_MESSAGE });
+
+    // Only the agent's owner can select the account for a mission.
+    const billingOrganizationId = agentOwnerUserId === userId ? await resolveSelectedBillingOrgId(req) : undefined;
     const logger = new Logger({ metadata: { component: 'agent-missions', b4mAgentId } });
-    if (owner) await assertOwnerCanFundWake(owner as IUserDocument, logger, billingOrganizationId);
+    await assertOwnerCanFundWake(owner as IUserDocument, logger, billingOrganizationId, input.modelId);
 
     const t0 = Date.now();
 
@@ -137,6 +145,7 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
           b4mAgentId,
           callerUserId: userId,
           callerIsAdmin: req.user?.isAdmin,
+          expectedOwnerUserId: missionOwnerUserId,
           apiKeyModelAdmission: req.apiKeyInfo
             ? { adminRoleWithheld: adminRoleWithheldFor(req.apiKeyInfo) }
             : undefined,
@@ -191,9 +200,15 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
       const message = (error as Error).message;
       if (/not your agent|no agent /.test(message)) return res.status(404).json({ error: AGENT_NOT_FOUND_MESSAGE });
       if (isInsufficientCredits(error)) return res.status(422).json({ error: message });
-      if (isAiAccessRefusal(error)) return res.status(403).json({ error: message });
       // The shared error handler serves its 403 envelope (errorCode, frozenScope, frozenAt).
       if (isSpendFrozenError(error) || isModelRequiresSubscriptionError(error)) throw error;
+      if (
+        isAiAccessRefusal(error) ||
+        error instanceof MissionPayerLostError ||
+        error instanceof MissionModelRefusedError
+      ) {
+        return res.status(403).json({ error: message });
+      }
       logger.error('mission create failed', error as Error);
       return res.status(500).json({ error: message });
     }

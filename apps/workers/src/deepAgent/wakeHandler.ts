@@ -121,6 +121,9 @@ export async function processWake(
   overrides?: ProcessWakeOverrides
 ): Promise<void> {
   const store = overrides?.deps?.store ?? new MongoDeepAgentStore();
+  const handoff = await store.loadHandoff(payload.agentId);
+  // Redeliveries of an already-paused wake must not restart its schedule.
+  if (handoff && handoff.wakeCount > 0 && handoff.nextWakeIntervalMs == null) return;
   // Before any backend is built, so a restricted owner's wake makes no model call at all.
   if (await ownerAiAccessDenial(store, payload.agentId)) {
     await deferWakeForAccountStanding(store, payload.agentId, logger);

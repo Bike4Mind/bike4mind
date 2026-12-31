@@ -21,7 +21,6 @@ import {
   isCreditsEnforced,
 } from '../billing/meterPlatformCompletion';
 import { resolveRequestBillingOrgId } from '../billing/resolveRequestBillingOrgId';
-import { resolveActiveOrg } from '../utils/resolveActiveOrg';
 import { buildSystemApiKeyTable, DEFAULT_WAKE_MODEL_ID } from './resolveBackend';
 
 // No resume path exists: pauseMission clears the interval and nothing restores it after a top-up.
@@ -47,22 +46,23 @@ export const ACCOUNT_HOLD_RECHECK_MS = 60 * 60 * 1000;
 export class MissionModelRefusedError extends ForbiddenError {}
 
 /** The owner can no longer bill the organization stored on the mission. */
-export class MissionPayerLostError extends ForbiddenError {}
+export class MissionPayerLostError extends ForbiddenError {
+  constructor() {
+    super(MISSION_PAYER_LOST_BLOCKER);
+  }
+}
 
 /** Largest max_tokens any single wake LLM call requests (see llmSteps). */
 const WAKE_MAX_OUTPUT_TOKENS = 8000;
 
-/** Refuses a stored organization the owner has since left, so a mission never moves to another payer. */
-async function assertMissionPayer(owner: IUserDocument, billingOrganizationId: string | null | undefined) {
-  if (!billingOrganizationId) return;
-  try {
-    await resolveActiveOrg({ user: owner }, billingOrganizationId);
-  } catch (err) {
-    // By name: the error classes are not identity-equal across packages. Anything else is a failed lookup, to retry.
-    const name = err instanceof Error ? err.name : undefined;
-    if (name === 'ForbiddenError' || name === 'NotFoundError') throw new MissionPayerLostError((err as Error).message);
-    throw err;
-  }
+/** A standing org billing choice requires current membership, including for platform admins. */
+export async function assertMissionPayer(
+  ownerUserId: string,
+  billingOrganizationId: string | null | undefined
+): Promise<void> {
+  if (billingOrganizationId == null) return;
+  const memberOrgIds = await organizationRepository.findMembershipOrgIds(ownerUserId);
+  if (!memberOrgIds.includes(billingOrganizationId)) throw new MissionPayerLostError();
 }
 
 /** Bills each wake LLM call to the mission's stored payer, else to the owner (their org seat when present). */
@@ -75,7 +75,7 @@ export async function missionWakeMeter(
   if (!charter) throw new Error(`deep agent wake: no charter for ${agentId}`);
   const owner = (await userRepository.findById(charter.identity.ownerUserId)) as IUserDocument | null;
   if (!owner) throw new Error(`deep agent wake: owner ${charter.identity.ownerUserId} not found`);
-  await assertMissionPayer(owner, charter.billingOrganizationId);
+  await assertMissionPayer(owner.id, charter.billingOrganizationId);
   const meter = createCompletionMeter(owner, logger, 'mission wake', {
     organizationId: charter.billingOrganizationId,
     viaApiKey: Boolean(charter.apiKeyModelAdmission),
@@ -107,16 +107,19 @@ export async function missionWakeMeter(
 export async function assertOwnerCanFundWake(
   owner: IUserDocument,
   logger: Logger,
-  payer?: string | null
+  payer?: string | null,
+  modelId = DEFAULT_WAKE_MODEL_ID
 ): Promise<void> {
+  await assertMissionPayer(owner.id, payer);
   await assertOwnerCanAfford(owner, payer);
   if (!(await isCreditsEnforced())) return;
   const models = await getAvailableModels(await buildSystemApiKeyTable(logger));
-  const modelInfo = models.find(m => m.id === DEFAULT_WAKE_MODEL_ID);
+  const modelInfo = models.find(m => m.id === modelId);
   if (!modelInfo) return;
   const requiredCredits = usdToCredits(completionCeilingUsd(modelInfo, [], WAKE_MAX_OUTPUT_TOKENS));
   const payerOrgId = resolveRequestBillingOrgId({ user: owner }, payer);
   const org = payerOrgId ? await organizationRepository.findById(payerOrgId) : null;
+  if (payer && !org) throw new MissionPayerLostError();
   assertOwnerHasCredits(org ?? owner, { requiredCredits });
 }
 
@@ -158,6 +161,7 @@ export async function pauseMission(
   await store.saveHandoff({
     ...handoff,
     nextWakeIntervalMs: undefined,
+    nextIntendedAction: '',
     openBlockers: [...handoff.openBlockers.filter(b => b !== blocker), blocker],
     updatedAt: new Date().toISOString(),
   });
