@@ -38,7 +38,7 @@ function isPreconditionFailed(err: unknown): boolean {
   return name === 'PreconditionFailed' || $metadata?.httpStatusCode === 412;
 }
 
-const handler = baseApi({ maxBodySize: BODY_CEILING_BYTES, requiredScopes: FILES_WRITE_SCOPES }).put(
+const uploadRoute = baseApi({ maxBodySize: BODY_CEILING_BYTES, requiredScopes: FILES_WRITE_SCOPES }).put(
   asyncHandler(async (req: Request, res: Response) => {
     if (process.env.B4M_SELF_HOST !== 'true') {
       return res.status(404).json({ error: 'Not found' });
@@ -132,6 +132,16 @@ const handler = baseApi({ maxBodySize: BODY_CEILING_BYTES, requiredScopes: FILES
     return res.status(200).json({ ok: true, fabFileId: fabFile.id });
   })
 );
+
+/**
+ * The browser sends `If-None-Match: *` because a hosted presign requires it. Here the write is
+ * create-only regardless, and Next answers 304 to ANY response of a request carrying that header,
+ * errors included. So drop it first, ahead of baseApi so auth refusals keep their status too.
+ */
+const handler = (req: Request, res: Response) => {
+  delete req.headers['if-none-match'];
+  return uploadRoute(req, res);
+};
 
 // Raw stream: disable Next's body parser so we can size-cap and forward the bytes ourselves.
 export const config = {
