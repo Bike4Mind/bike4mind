@@ -3077,6 +3077,20 @@ describe('PublishShareModal - Show in Explore', () => {
       );
     });
 
+    it.each([
+      ['passphrase', 'open it without the passphrase'],
+      ['domain', 'open it with any email address'],
+    ] as const)('says members skip the %s gate already stored on the page being updated', async (gateKind, skips) => {
+      renderModal({
+        resolveExisting: listedExisting({ tier: 'user', ownerId: 'me', listedInExplore: false, gateKind }),
+      });
+      await waitFor(() => expect(teamHelper()).toContain(skips));
+      expect(radio('none')!.checked).toBe(true);
+
+      fireEvent.click(radio('new')!);
+      expect(teamHelper()).toBe('Members of Acme can find this page in Explore, shown with your name and avatar.');
+    });
+
     it('is not offered to someone who is not working in an organization', () => {
       useSelectedAccount.setState({ selectedAccount: null });
       userState.currentUser = { id: 'me' };

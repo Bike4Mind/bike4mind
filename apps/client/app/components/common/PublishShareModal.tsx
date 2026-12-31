@@ -118,6 +118,8 @@ export interface PublishShareModalProps {
     listedInExplore?: boolean;
     /** Seeds the same switch on a page published to a team, and "Show to my team in Explore" on a personal one. */
     listedForTeam?: boolean;
+    /** The gate stored on the page, which an update keeps. Absent when it has none. */
+    gateKind?: StoredGate;
     exploreAudience?: ExploreAudience;
     ownerId?: string;
     /** Set when the page became an official post of the organization in `scopeId`. */
@@ -478,6 +480,7 @@ export function PublishShareModal({
     tier?: PublishScopeTier;
     /** Whether the prior publication is a personal page its owner shows to a team. */
     teamShared?: boolean;
+    gateKind?: StoredGate;
     exploreAudience?: ExploreAudience;
     ownerId?: string;
   } | null>(null);
@@ -652,6 +655,7 @@ export function PublishShareModal({
             found.tier === 'organization' && found.visibility === 'organization' ? !!found.listedForTeam : undefined,
           tier: found.tier,
           teamShared: found.tier === 'user' && found.visibility === 'public' && !!found.listedForTeam,
+          gateKind: found.gateKind,
           exploreAudience: found.exploreAudience,
           ownerId: found.ownerId,
         });
@@ -782,6 +786,10 @@ export function PublishShareModal({
     !isTeamPage && (result ? result.tier === 'user' : mode !== 'update' || (existing?.tier ?? 'user') === 'user');
   const storedTeamShare = mode === 'update' && !!existing?.teamShared;
   const teamShareOn = teamShareChoice ?? storedTeamShare;
+  // An update keeps the stored gate unless a new one is picked, so the switch has to name it before publishing too.
+  const keptGate = mode === 'update' ? (storedGate !== undefined ? storedGate : (existing?.gateKind ?? null)) : null;
+  const pickedGate = gateKind === 'none' ? keptGate : gateKind;
+  const teamShareGate = phase === 'shared' && storedGate !== undefined ? storedGate : pickedGate;
   const storedListed = !!existing?.listedInExplore;
   const storedAudience = existing?.exploreAudience ?? 'members';
   // Layout, not passive: a pending passive effect would run after a quick switch to "publish as new"
@@ -1787,9 +1795,7 @@ export function PublishShareModal({
                   listed={teamShareOn}
                   onListedChange={onTeamShareChange}
                   isPublic={isPublic}
-                  gate={
-                    phase === 'shared' && storedGate !== undefined ? storedGate : gateKind === 'none' ? null : gateKind
-                  }
+                  gate={teamShareGate}
                   teamOrganizationId={shareTeamId}
                   isOwner={exploreIsOwner}
                   disabled={busy}
