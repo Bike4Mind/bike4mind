@@ -81,6 +81,8 @@ vi.mock('@bike4mind/database/models/billing/UserLimitEventModel', () => ({
 }));
 const checkDailyCap = vi.hoisted(() => vi.fn());
 vi.mock('./freeTierDailyCapGate', () => ({ checkFreeTierDailySpendCap: checkDailyCap }));
+const checkFeatureLimit = vi.hoisted(() => vi.fn());
+vi.mock('./freeTierFeatureDailyLimit', () => ({ checkFreeTierFeatureDailyLimit: checkFeatureLimit }));
 vi.mock('@bike4mind/services', async () => {
   const creditService = await vi.importActual<typeof import('@bike4mind/services/creditService')>(
     '@bike4mind/services/creditService'
@@ -179,6 +181,25 @@ describe('reserveRequestCredits', () => {
     expect(checkDailyCap).toHaveBeenCalledWith(expect.objectContaining({ user: req.user }));
     expect(userIncrement).not.toHaveBeenCalled();
     expect(recordHold).not.toHaveBeenCalled();
+  });
+
+  it('refuses a request over the daily limit of its feature before reserving anything', async () => {
+    const limitError = new Error('Daily free-tier image limit reached.');
+    checkFeatureLimit.mockRejectedValueOnce(limitError);
+    const req = userReq();
+    const params = { req, requiredCredits: 5, enforceCredits: true, featureLabel: 'avatar generation' };
+
+    await expect(reserveRequestCredits({ ...params, freeTierFeature: 'image' })).rejects.toBe(limitError);
+    expect(checkFeatureLimit).toHaveBeenCalledWith(expect.objectContaining({ user: req.user, feature: 'image' }));
+    expect(userIncrement).not.toHaveBeenCalled();
+    expect(recordHold).not.toHaveBeenCalled();
+  });
+
+  it('checks no feature limit for work that names no feature', async () => {
+    checkFeatureLimit.mockClear();
+    const req = userReq();
+    await reserveRequestCredits({ req, requiredCredits: 0, enforceCredits: true, featureLabel: 'embeddings' });
+    expect(checkFeatureLimit).not.toHaveBeenCalled();
   });
 
   it.each([true, false])(

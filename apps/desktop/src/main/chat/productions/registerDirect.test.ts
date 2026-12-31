@@ -87,7 +87,7 @@ describe('Direct main half', () => {
         template: 'ad_campaign',
         durationMs: 15_000,
         steps: {},
-        pricing: PRICING,
+        pricing: { ...PRICING, ratios: 1 },
       },
     });
   });
@@ -242,6 +242,47 @@ describe('Direct main half', () => {
     expect(state.ok && state.value).toMatchObject({ voice: 'bf_emma' });
     await direct.start({ id: ID, brief: 'x', voice: 'am_adam' });
     expect(saveVoice).toHaveBeenCalledWith(ID, 'am_adam');
+  });
+
+  it('saves and clears the look on start and keeps it when start omits the field', async () => {
+    const saveLook = vi.fn(async () => undefined);
+    const direct = createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+      readLook: async () => 'cinematic',
+      saveLook,
+    });
+    const state = await direct.state({ id: ID });
+    expect(state.ok && state.value).toMatchObject({ look: 'cinematic' });
+    await direct.start({ id: ID, brief: 'x' });
+    await direct.save({ id: ID, brief: 'y' });
+    expect(saveLook).not.toHaveBeenCalled();
+    await direct.start({ id: ID, brief: 'x', look: 'paper-collage' });
+    expect(saveLook).toHaveBeenLastCalledWith(ID, 'paper-collage');
+    await direct.start({ id: ID, brief: 'x', look: null });
+    expect(saveLook).toHaveBeenLastCalledWith(ID, null);
+    expect(productionDirectRequestSchema.safeParse({ id: ID, brief: 'x', look: null }).success).toBe(true);
+    expect(productionDirectRequestSchema.safeParse({ id: ID, brief: 'x', look: 'nope' }).success).toBe(false);
+  });
+
+  it('does not create a session if clearing the template fails', async () => {
+    const createDirectedSession = vi.fn(async () => summary({ id: 'fresh' }));
+    const saveLook = vi.fn().mockRejectedValueOnce(new Error('Save refused')).mockResolvedValueOnce(undefined);
+    const direct = createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      ...extras(),
+      createDirectedSession,
+      saveLook,
+    });
+
+    const request = { id: ID, brief: 'x', look: null };
+    expect(await direct.start(request)).toMatchObject({ ok: false, error: { message: 'Save refused' } });
+    expect(createDirectedSession).not.toHaveBeenCalled();
+    expect(await direct.start(request)).toMatchObject({ ok: true });
+    expect(createDirectedSession).toHaveBeenCalledTimes(1);
   });
 
   it('saves every step on the cloud and warns when the local check fails', async () => {

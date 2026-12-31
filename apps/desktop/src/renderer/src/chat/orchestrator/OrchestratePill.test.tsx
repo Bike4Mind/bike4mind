@@ -46,6 +46,7 @@ describe('OrchestratePill', () => {
     expect(pill.getAttribute('aria-label')).toBe('Orchestrate');
     expect(pill.getAttribute('aria-pressed')).toBe('false');
     act(() => pill.click());
+    expect(el('orchestrate-budget-dialog').getAttribute('role')).toBe('alertdialog');
     // Turning on asks for the run's budget first; Start with the field blank means none.
     expect(onChange).not.toHaveBeenCalled();
     await act(async () => el('orchestrate-budget-start-btn').click());

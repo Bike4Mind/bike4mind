@@ -4,10 +4,9 @@ import type { ChatModelOption } from '@shared/chat';
 import {
   DIRECTOR_INPUT_TOKENS,
   directorHoldCredits,
+  directorPriceScale,
   directorPricing,
-  directorSceneCredits,
   readDirectPricing,
-  withSceneRatios,
 } from './directPricing';
 
 const opus: ChatModelOption = {
@@ -50,30 +49,13 @@ describe('directorHoldCredits', () => {
   });
 });
 
-describe('directorSceneCredits', () => {
-  it('prices a scene by the model and is null for an unpriced one', () => {
+describe('directorPriceScale', () => {
+  it('is 1 on the measured model, follows the dearer price ratio, and is null when unpriced', () => {
     const { pricing: _drop, ...rest } = opus;
-    expect(directorSceneCredits(opus)).toBeGreaterThan(0);
-    expect(directorSceneCredits(rest)).toBeNull();
-  });
-});
-
-describe('withSceneRatios', () => {
-  const base = { imageCredits: null, videoModelIds: null, musicModelIds: null };
-  const pricing = { ...base, director: directorPricing(opus.id, opus) };
-  const scene = (count: number) => withSceneRatios(pricing, count).director!.sceneCredits!;
-
-  it('adds the same for each ratio after the first, well under a second scene', () => {
-    expect(scene(1)).toBe(directorSceneCredits(opus));
-    expect(scene(3) - scene(1)).toBeCloseTo(2 * (scene(2) - scene(1)));
-    expect(scene(2)).toBeGreaterThan(scene(1));
-    expect(scene(2)).toBeLessThan(1.5 * scene(1));
-  });
-
-  it('leaves an unpriced or absent director as it is', () => {
-    expect(withSceneRatios(base, 3)).toEqual(base);
-    const unpriced = { ...base, director: directorPricing(opus.id, undefined) };
-    expect(withSceneRatios(unpriced, 3)).toEqual(unpriced);
+    const cheap = { ...opus, pricing: { 1_000_000: { input: 1 / 1_000_000, output: 10 / 1_000_000 } } };
+    expect(directorPriceScale(opus)).toBeCloseTo(1);
+    expect(directorPriceScale(cheap)).toBeCloseTo(0.4);
+    expect(directorPriceScale(rest)).toBeNull();
   });
 });
 
@@ -83,8 +65,7 @@ describe('directorPricing', () => {
       model: 'local:qwen3:8b',
       local: true,
       holdCredits: 0,
-      sceneCredits: 0,
-      sceneRatioCredits: 0,
+      priceScale: 0,
     });
   });
 

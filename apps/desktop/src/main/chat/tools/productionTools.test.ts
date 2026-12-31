@@ -730,7 +730,7 @@ describe('production_generate_shot with scenes the director wrote', () => {
     expect(await productionGenerateShotTool.needsApproval!({ compositionId: ID }, authored(false).context)).toBe(true);
   });
 
-  it('reports a template clip and asks the director to tell the user', async () => {
+  it('reports a plain layout clip and asks the director to tell the user', async () => {
     const { local } = fakeLocal({ images: 'local', clips: 'local' });
     const { context } = harness(composition({ shots: [shot()] }));
     local.keyFrame = vi.fn(async () => ({}));
@@ -741,7 +741,7 @@ describe('production_generate_shot with scenes the director wrote', () => {
         production: { ...context.production!, local },
       } as ToolContext)
     ) as { shots: { template?: string }[]; next: string };
-    expect(said.shots[0]!.template).toMatch(/plain template: no project folder is linked/);
+    expect(said.shots[0]!.template).toMatch(/plain layout: no project folder is linked/);
     expect(said.next).toMatch(/Tell the user/);
   });
 });

@@ -19,15 +19,15 @@ const send = vi.fn<(timeline: StudioTimeline) => Promise<ProductionsResult<unkno
 const onExitError = vi.fn<(message: string) => void>();
 let root: Root | null = null;
 
-function renderAutosave(paused = false) {
+function renderAutosave(paused = false, baseline = stored) {
   const result: { current: ReturnType<typeof useTimelineAutosave> | null } = { current: null };
   function Harness({ draft, paused: isPaused }: Props) {
-    result.current = useTimelineAutosave(draft, stored, CONTEXT, send, { paused: isPaused, onExitError });
+    result.current = useTimelineAutosave(draft, baseline, CONTEXT, send, { paused: isPaused, onExitError });
     return null;
   }
   const host = document.createElement('div');
   root = createRoot(host);
-  act(() => root?.render(<Harness draft={stored} paused={paused} />));
+  act(() => root?.render(<Harness draft={baseline} paused={paused} />));
   return {
     status: () => result.current?.status.kind,
     unsaveable: () => result.current?.unsaveable,
@@ -130,6 +130,17 @@ describe('useTimelineAutosave', () => {
     view.unmount();
     await advance(SAVE_DEBOUNCE_MS * 2);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('warns about a locked timeline only when the user edited it', () => {
+    const overlapping = addCaptionClip(withCaption('One'), 'Two').timeline;
+    const track = overlapping.tracks[0];
+    if (track.kind !== 'captions') throw new Error('expected a captions track');
+    track.clips[1] = { ...track.clips[1], startMs: 1_000 };
+    const view = renderAutosave(true, overlapping);
+    expect(view.status()).toBe('saved');
+    view.rerender({ draft: { ...overlapping, durationMs: overlapping.durationMs + 1 }, paused: true });
+    expect(view.status()).toBe('invalid');
   });
 
   it('sends nothing while paused, not even on unmount, so a draft cannot overwrite an AI action', async () => {

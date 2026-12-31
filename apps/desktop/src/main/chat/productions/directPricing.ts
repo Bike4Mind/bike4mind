@@ -18,15 +18,8 @@ export const DIRECTOR_INPUT_TOKENS = 64_000;
 // The server's output budget when no max_tokens is sent (DEFAULT_OUTPUT_MAX_TOKENS in b4m-core/utils).
 const SERVER_DEFAULT_OUTPUT_TOKENS = 4096;
 
-/**
- * What studying a linked project and writing one scene adds per shot, over all its requests. Input is in full-price
- * tokens: most of what those requests resend is read from the prompt cache at a fraction of the price.
- */
-const SCENE_INPUT_TOKENS = 60_000;
-const SCENE_OUTPUT_TOKENS = 12_000;
-/** What each further aspect ratio adds to that: its own layout rules, and a sheet of frames per attempt. */
-const SCENE_RATIO_INPUT_TOKENS = 6_000;
-const SCENE_RATIO_OUTPUT_TOKENS = 2_500;
+// US dollars per token of the model DIRECTOR_RUN_CREDITS was measured on (Claude Opus 5).
+const MEASURED_RATES = { input: 5 / 1_000_000, output: 25 / 1_000_000 };
 
 const BACKENDS: ReadonlySet<string> = new Set(Object.values(ModelBackend));
 
@@ -38,26 +31,11 @@ function directorRates(model: ChatModelOption) {
   );
 }
 
-/** Rough credits one shot's scene adds on `model`; null when the model is unpriced. */
-export function directorSceneCredits(model: ChatModelOption): number | null {
+/** The dearer of the model's two price ratios to the measured one, so a cheaper model is not under-estimated. */
+export function directorPriceScale(model: ChatModelOption): number | null {
   const rates = directorRates(model);
-  const usd = rates ? rates.input * SCENE_INPUT_TOKENS + rates.output * SCENE_OUTPUT_TOKENS : 0;
-  return usd > 0 ? usdToCredits(usd) : null;
-}
-
-/** Rough credits each aspect ratio after the first adds to one shot's scene; null when the model is unpriced. */
-export function directorSceneRatioCredits(model: ChatModelOption): number | null {
-  const rates = directorRates(model);
-  const usd = rates ? rates.input * SCENE_RATIO_INPUT_TOKENS + rates.output * SCENE_RATIO_OUTPUT_TOKENS : 0;
-  return usd > 0 ? usdToCredits(usd) : null;
-}
-
-/** The pricing with `sceneCredits` covering every aspect ratio the production is made in. */
-export function withSceneRatios(pricing: DirectPricing, ratioCount: number): DirectPricing {
-  const { director } = pricing;
-  if (!director || typeof director.sceneCredits !== 'number') return pricing;
-  const extra = (director.sceneRatioCredits ?? 0) * Math.max(0, ratioCount - 1);
-  return { ...pricing, director: { ...director, sceneCredits: director.sceneCredits + extra } };
+  const scale = rates ? Math.max(rates.input / MEASURED_RATES.input, rates.output / MEASURED_RATES.output) : 0;
+  return scale > 0 ? scale : null;
 }
 
 /**
@@ -83,8 +61,7 @@ export function directorPricing(id: string, option: ChatModelOption | undefined)
     model: option?.name ?? id,
     local,
     holdCredits: local ? 0 : option ? directorHoldCredits(option) : null,
-    sceneCredits: local ? 0 : option ? directorSceneCredits(option) : null,
-    sceneRatioCredits: local ? 0 : option ? directorSceneRatioCredits(option) : null,
+    priceScale: local ? 0 : option ? directorPriceScale(option) : null,
   };
 }
 

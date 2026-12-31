@@ -138,7 +138,11 @@ export const createMusicGenerationContract = defineEndpoint({
         '(`invalid_idempotency_key`, `idempotency_key_reused`).',
       schema: MusicGenerationErrorResponseSchema,
     },
-    429: { description: GENERATION_CREATE_RATE_LIMITED_DESCRIPTION, schema: ApiErrorSchema },
+    429: {
+      description: GENERATION_CREATE_RATE_LIMITED_DESCRIPTION,
+      schema: ApiErrorSchema,
+      headers: { 'Retry-After': 'Seconds to wait before retrying.' },
+    },
   },
   emitsRateLimitHeaders: true,
   codeSample: {

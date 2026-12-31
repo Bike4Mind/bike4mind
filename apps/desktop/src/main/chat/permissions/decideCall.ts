@@ -144,7 +144,10 @@ export function decideCall(call: CallToDecide): CallDecision {
     !perPart && always && gate && !prompt?.askInAuto && floor.kind !== 'ask' && gate.coversCommands(sessionId, always)
   );
   const toolRule = rules?.size && allowRules ? rules.wholeToolAllow(subject) : null;
-  const standing = prompt && gate ? gate.isStanding(sessionId, prompt.chatKey ?? prompt.key, call.optionIds) : null;
+  const repeatingAction = call.looping && !prompt?.repeatSafe;
+  const stuck = repeatingAction && mode === 'auto';
+  const saved = prompt && gate ? gate.isStanding(sessionId, prompt.chatKey ?? prompt.key, call.optionIds) : null;
+  const standing = saved ?? (allowRules && prompt?.appLaunchApproval && !repeatingAction ? {} : null);
   const facts: GateFacts = {
     verdict: verdict.decision ? { list: verdict.decision, text: verdict.rule.text } : null,
     partRules: partRules ? partRules.map(rule => rule?.text ?? null) : null,
@@ -156,7 +159,6 @@ export function decideCall(call: CallToDecide): CallDecision {
     refused: floor.kind === 'refuse',
     toolRule: toolRule ? { list: 'allow', text: toolRule.text } : null,
   };
-  const stuck = call.looping && mode === 'auto' && !prompt?.repeatSafe;
   const parts = withFloor(partsFromEffects(prompt, facts, call.name), floor);
   const desktopAllow = (name: string) =>
     allowRules

@@ -279,7 +279,9 @@ async function handleRlmAnswer(req: Request, res: Response) {
   ];
   const rootCeiling = rootCeilingUsd(modelInfo, baseMessages, maxIterations, maxExecutions);
   const runRootCeiling = rootCeilingUsd(runModelInfo, baseMessages, maxIterations, maxExecutions);
-  const reservation = await reserveCompletionCredits(req, rootCeiling + maxCostUsd, 'data-lake answers');
+  const reservation = await reserveCompletionCredits(req, rootCeiling + maxCostUsd, 'data-lake answers', {
+    freeTierFeature: 'chat',
+  });
 
   // --- Construct a per-request ReplSession ---
   // `executor: 'isolated'` is load-bearing, not a preference. The code this

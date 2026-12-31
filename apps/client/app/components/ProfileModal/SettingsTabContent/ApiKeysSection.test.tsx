@@ -55,6 +55,7 @@ const BYOK_TYPES = [
   ApiKeyType.bfl,
   ApiKeyType.voyageai,
   ApiKeyType.typesafe,
+  ApiKeyType.subq,
   ApiKeyType.elevenlabs,
 ];
 

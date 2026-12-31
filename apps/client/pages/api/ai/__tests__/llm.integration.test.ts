@@ -17,6 +17,8 @@ import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 
 const {
+  mockAdmitCheapLaneTurn,
+  mockCheckFeatureDailyLimit,
   mockCheckFreeTierDailySpendCap,
   mockFindActiveFreeze,
   mockValidate,
@@ -32,6 +34,8 @@ const {
   mockOrgFindById,
   mockResolveUserRateLimitPerMin,
 } = vi.hoisted(() => ({
+  mockAdmitCheapLaneTurn: vi.fn().mockResolvedValue({ turn: undefined, inLane: false, capped: false }),
+  mockCheckFeatureDailyLimit: vi.fn().mockResolvedValue(undefined),
   mockCheckFreeTierDailySpendCap: vi.fn().mockResolvedValue(undefined),
   mockFindActiveFreeze: vi.fn(),
   mockValidate: vi.fn(),
@@ -57,6 +61,12 @@ const RATE_LIMIT_HEADERS = {
   'X-RateLimit-Reset-Day': '0',
 };
 
+vi.mock('@bike4mind/server-utils/billing/cheapLane', () => ({
+  admitCheapLaneTurn: (...args: unknown[]) => mockAdmitCheapLaneTurn(...args),
+}));
+vi.mock('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit', () => ({
+  checkFreeTierFeatureDailyLimit: (...args: unknown[]) => mockCheckFeatureDailyLimit(...args),
+}));
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
   checkFreeTierDailySpendCap: (...args: unknown[]) => mockCheckFreeTierDailySpendCap(...args),
 }));
@@ -282,6 +292,25 @@ describe('POST /api/ai/llm (integration - ai:chat scope enforcement)', () => {
     );
     expect(mockGetOrCreateSession).not.toHaveBeenCalled();
     expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it('gives the overall cap and the chat limit the same lane turn, and refuses at the chat limit', async () => {
+    validateWithScopes([ApiKeyScope.AI_CHAT]);
+    const turn = { model: 'fixture-cheap', webSession: true, laneModels: ['fixture-cheap'] };
+    mockAdmitCheapLaneTurn.mockResolvedValueOnce({ turn, inLane: true, capped: true });
+    mockCheckFeatureDailyLimit.mockRejectedValueOnce(
+      new TooManyRequestsError('Daily free-tier chat limit reached. It resets at 00:00 UTC.', {
+        errorCode: 'daily_free_limit_reached',
+      })
+    );
+    const { req, res } = fire();
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(429);
+    expect(mockCheckFreeTierDailySpendCap).toHaveBeenLastCalledWith(expect.objectContaining({ cheapLane: turn }));
+    expect(mockCheckFeatureDailyLimit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ feature: 'chat', cheapLane: turn })
+    );
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 

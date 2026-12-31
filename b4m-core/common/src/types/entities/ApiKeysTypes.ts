@@ -13,6 +13,7 @@ export enum ApiKeyType {
   deepseek = 'deepseek',
   voyageai = 'voyageai',
   typesafe = 'typesafe',
+  subq = 'subq',
 }
 
 export interface IApiKey {

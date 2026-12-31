@@ -125,7 +125,13 @@ export const synthesizeSpeechContract = defineEndpoint({
         'to tell a billing failure from a bad request.',
       schema: ttsErrorResponseSchema,
     },
-    429: { description: 'The provider rate-limited the request.', schema: ttsErrorResponseSchema },
+    429: {
+      description:
+        'The API key or provider rate-limited the request, or the free account reached its overall or ' +
+        'text-to-speech daily limit (`errorCode: "daily_free_limit_reached"`).',
+      schema: ttsErrorResponseSchema,
+      headers: { 'Retry-After': 'Seconds to wait before retrying.' },
+    },
     502: {
       description:
         'The provider failed to generate speech. When the clip was generated but could not be read back, the body ' +

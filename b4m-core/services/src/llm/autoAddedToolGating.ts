@@ -1,4 +1,9 @@
-import { DATA_LAKE_TOOL_NAMES, detectAgentMentions, detectSkillMentions } from '@bike4mind/common';
+import {
+  ARTIFACT_READ_TOOL_NAMES,
+  DATA_LAKE_TOOL_NAMES,
+  detectAgentMentions,
+  detectSkillMentions,
+} from '@bike4mind/common';
 
 /**
  * Blog intent in the message itself. Two branches: a word-boundary match on `blog` and its close
@@ -27,6 +32,7 @@ export const BLOG_REQUEST_PATTERN =
 const BLOG_TOOL_NAMES = ['blog_draft', 'blog_publish', 'blog_edit'];
 
 const isDataLakeTool = (name: string): boolean => (DATA_LAKE_TOOL_NAMES as readonly string[]).includes(name);
+const isArtifactReadTool = (name: string): boolean => (ARTIFACT_READ_TOOL_NAMES as readonly string[]).includes(name);
 
 /**
  * The non-message gate for a blog tool, shared by the offer gate and the persisted-tool re-check so
@@ -115,6 +121,25 @@ export async function shouldOfferDataLakeTools(input: {
   return intentOrContinuation && (await input.dataLakesEnabled());
 }
 
+/** The product term: "my artifacts", "the business plan artifact", "artifact list". */
+const ARTIFACT_MENTION_PATTERN = /\bartifacts?\b/i;
+
+/**
+ * Whether list_artifacts / get_artifact should be offered this turn: the message names artifacts, or
+ * an earlier turn already used one, AND the host can serve them. A false positive only costs the
+ * offer; both tools still read through the artifact viewer's own access rule.
+ */
+export function shouldOfferArtifactTools(input: {
+  message: string;
+  priorToolNames: readonly string[];
+  hasArtifactReader: boolean;
+}): boolean {
+  if (!input.hasArtifactReader) return false;
+  return (
+    ARTIFACT_MENTION_PATTERN.test(input.message) || hasPriorToolUse(input.priorToolNames, ARTIFACT_READ_TOOL_NAMES)
+  );
+}
+
 /**
  * Whether the `skill` tool should be offered this turn. `invocableSkillCount` is the honest gate: a
  * user with zero invocable skills gets a tool whose every call returns "you have no LLM-invocable
@@ -145,7 +170,12 @@ export function shouldOfferSkillTool(input: {
  * (see resolveStickyAutoAddedTools). `delegate_to_agent` is deliberately not here: its gate has no
  * continuation by design (see shouldOfferDelegation).
  */
-export const STICKY_AUTO_ADDED_TOOL_NAMES: readonly string[] = [...BLOG_TOOL_NAMES, ...DATA_LAKE_TOOL_NAMES, 'skill'];
+export const STICKY_AUTO_ADDED_TOOL_NAMES: readonly string[] = [
+  ...BLOG_TOOL_NAMES,
+  ...DATA_LAKE_TOOL_NAMES,
+  ...ARTIFACT_READ_TOOL_NAMES,
+  'skill',
+];
 
 /**
  * What the current user may be offered, independent of the turn's message. A session can be shared,
@@ -155,6 +185,8 @@ export interface StickyToolEligibility {
   isAdmin: boolean;
   hasBlogIntegration: boolean;
   hasSkillRepository: boolean;
+  /** The host wired the artifact repositories (see shouldOfferArtifactTools). */
+  hasArtifactReader?: boolean;
   /** A thunk so a turn with no persisted data-lake tool never pays for the settings read. */
   dataLakesEnabled: () => Promise<boolean>;
 }
@@ -179,12 +211,13 @@ export async function resolveStickyAutoAddedTools(input: {
   const persisted = new Set((input.persisted ?? []).filter(name => STICKY_AUTO_ADDED_TOOL_NAMES.includes(name)));
   const newlyTriggered = [...new Set(input.triggered)].filter(name => !persisted.has(name)).sort();
 
-  const { isAdmin, hasBlogIntegration, hasSkillRepository, dataLakesEnabled } = input.eligibility;
+  const { isAdmin, hasBlogIntegration, hasSkillRepository, hasArtifactReader, dataLakesEnabled } = input.eligibility;
   const needsDataLakes = [...persisted].some(isDataLakeTool);
   const lakesEnabled = needsDataLakes ? await dataLakesEnabled() : false;
   const stillEligible = (name: string): boolean => {
     if (BLOG_TOOL_NAMES.includes(name)) return blogToolEligible(name, { isAdmin, hasBlogIntegration });
     if (isDataLakeTool(name)) return lakesEnabled;
+    if (isArtifactReadTool(name)) return hasArtifactReader === true;
     // Explicit, not a catch-all: a future sticky name must state its own gate rather than inherit
     // the skill repository check.
     return name === 'skill' && hasSkillRepository;

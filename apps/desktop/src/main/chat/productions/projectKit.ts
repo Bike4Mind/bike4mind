@@ -1,4 +1,4 @@
-import { basename } from 'node:path';
+import { basename, relative, sep } from 'node:path';
 import { getLinkedFolder } from './linkedFolder';
 import { getProjectRefs } from './projectRefs';
 import { scanProjectFolderCached, type ProjectScan } from './projectScan';
@@ -49,6 +49,18 @@ function localScreensLine(scan: ProjectScan, screenshots: readonly string[]): st
     : '- Screens for local shots: none in the folder; only product images in the brand kit can be shown';
 }
 
+/** By the paths studio_look and studio_scene take. */
+function sceneScreensLine({ folder, screenPaths }: ProjectScan): string {
+  if (!screenPaths?.length) {
+    return '- Screenshots in the folder: none; rebuild its screens from the components behind them';
+  }
+  const paths = screenPaths.map(path => {
+    const inside = relative(folder, path).split(sep).join('/');
+    return asData(inside.startsWith('../') ? basename(path) : inside);
+  });
+  return `- Screenshots in the folder, usable in scenes: ${paths.join(', ')}`;
+}
+
 // Angle brackets are dropped so folder text can never close the fence early.
 const asData = (value: string): string => value.replace(/[<>]/g, ' ');
 const quote = (value: string): string => `"${asData(value).replace(/"/g, "'")}"`;
@@ -62,7 +74,8 @@ export function buildProjectKit(
   const data: string[] = [];
   if (scan.name) data.push(`- Name: ${asData(scan.name)}`);
   // Ahead of the long fields, so a cut kit still carries it.
-  if (localScenes && !authoredScenes) data.push(localScreensLine(scan, screenshots));
+  if (authoredScenes) data.push(sceneScreensLine(scan));
+  else if (localScenes) data.push(localScreensLine(scan, screenshots));
   if (scan.tagline) data.push(`- Tagline: ${asData(scan.tagline)}`);
   if (scan.summary && scan.summary !== scan.tagline) data.push(`- About: ${asData(scan.summary)}`);
   if (scan.copy.length) data.push(`- Copy to quote verbatim: ${scan.copy.map(quote).join(', ')}`);

@@ -24,6 +24,7 @@ import {
   pickCheapLaneSwitchModel,
   type CheapLaneAdmission,
 } from '@bike4mind/server-utils/billing/cheapLane';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import type { ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
 import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -82,13 +83,13 @@ type CompletionOptions = ConstructorParameters<typeof ChatCompletionInvoke>[0];
 
 /**
  * The refusals every turn door runs before it writes anything, in this order: AI access,
- * spend freeze, the key's monthly cap (opt-in), the cheap-lane rate limit, the free-tier daily cap. The
- * freeze goes first so a frozen caller is not told to wait for the daily reset. With `admit`, the
- * untrusted-key quota is admitted last; the caller must release the returned grant. With `model`, the
+ * spend freeze, the key's monthly cap (opt-in), the cheap-lane rate limit, the free-tier daily cap, the
+ * free-tier chat limit. The freeze goes first so a frozen caller is not told to wait for the daily reset.
+ * With `admit`, the untrusted-key quota is admitted last; the caller must release the returned grant. With `model`, the
  * turn is resolved against the cheap lane (packages/server-utils/src/billing/cheapLane.ts) and
  * `onCheapLane` receives the result for a caller that runs the turn itself. With `onModelSwitch`, a turn that
- * the daily cap refuses or the balance cannot pay for moves to a cheap-lane model when one is open to the account,
- * and the caller must run the model it is given; a request made with an API key is never moved.
+ * either daily limit refuses or the balance cannot pay for moves to a cheap-lane model when one is open to the
+ * account, and the caller must run the model it is given; a request made with an API key is never moved.
  */
 export async function runSessionTurnGates({
   caller,
@@ -127,15 +128,18 @@ export async function runSessionTurnGates({
       ...(subscriptionsMemo ? { req: subscriptionsMemo } : {}),
       logger,
     });
-  const checkDailyCap = async (admission: CheapLaneAdmission) =>
-    checkFreeTierDailySpendCap({
+  // The overall cap, then the chat limit: either refusal can move the turn to the lane, which only the first holds.
+  const checkDailyLimits = async (admission: CheapLaneAdmission) => {
+    const turn = {
       user,
       ...(subscriptionsMemo ? { req: subscriptionsMemo } : {}),
       billingOrganizationId,
-      usageEventRepository,
       logger,
       ...(admission.turn ? { cheapLane: admission.turn } : {}),
-    });
+    };
+    setFreeTierDailyCreditHeaders(responseHeaders, await checkFreeTierDailySpendCap({ ...turn, usageEventRepository }));
+    await checkFreeTierFeatureDailyLimit({ ...turn, feature: 'chat' });
+  };
 
   const requested = await admitToLane(model ? { model, webSession: !caller.apiKeyInfo } : undefined);
   const switchToLane = async (
@@ -154,19 +158,18 @@ export async function runSessionTurnGates({
     return admission.inLane ? { admission, change: { from: model, to, reason } } : undefined;
   };
   let switched = requested.outOfCredits ? await switchToLane('out_of_credits') : undefined;
-  const dailyAllowance = await checkDailyCap(switched?.admission ?? requested).catch(async (error: unknown) => {
+  await checkDailyLimits(switched?.admission ?? requested).catch(async (error: unknown) => {
     if (switched || !isFreeTierDailyCapError(error)) throw error;
     switched = await switchToLane('daily_limit');
     if (!switched) throw error;
     // The lane has its own ceiling, whose refusal replaces the first one.
-    return checkDailyCap(switched.admission);
+    return checkDailyLimits(switched.admission);
   });
   onCheapLane?.(switched?.admission ?? requested);
   if (switched) {
     logger.info('[CHEAP_LANE] Turn moved to a cheap-lane model', switched.change);
     onModelSwitch?.(switched.change);
   }
-  setFreeTierDailyCreditHeaders(responseHeaders, dailyAllowance);
   if (!admit) return NO_COMPLETION_QUOTA;
   return admitRequestCompletion(caller, admit);
 }

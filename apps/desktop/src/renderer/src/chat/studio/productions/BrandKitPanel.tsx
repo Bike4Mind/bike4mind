@@ -24,13 +24,22 @@ const { brandColorsMax, brandProductFilesMax, brandCharactersMax, characterNameM
 
 const DEFAULT_NEW_COLOR = '#3366FF';
 
-function CharacterNameInput({ character, onRename }: { character: StudioCharacter; onRename: (name: string) => void }) {
+function CharacterNameInput({
+  character,
+  disabled,
+  onRename,
+}: {
+  character: StudioCharacter;
+  disabled: boolean;
+  onRename: (name: string) => void;
+}) {
   const [draft, setDraft] = useState(character.name);
   useEffect(() => setDraft(character.name), [character.name]);
   return (
     <Input
       size="sm"
       value={draft}
+      disabled={disabled}
       onChange={event => setDraft(event.target.value)}
       onBlur={() => {
         if (!draft.trim()) setDraft(character.name);
@@ -151,6 +160,7 @@ export function BrandKitPanel({
               label="Logo"
               size={56}
               onRemove={removeLogo}
+              disabled={paused}
               testId="production-brand-kit-logo"
             />
           )}
@@ -159,6 +169,7 @@ export function BrandKitPanel({
             variant="outlined"
             color="neutral"
             onClick={pickLogo}
+            disabled={paused}
             data-testid="production-brand-kit-logo-btn"
           >
             {kit.logoFileId ? 'Replace' : 'Choose from Library'}
@@ -186,6 +197,7 @@ export function BrandKitPanel({
               onRemove={() =>
                 set(current => ({ ...current, productFileIds: current.productFileIds.filter(id => id !== fileId) }))
               }
+              disabled={paused}
               testId={`production-brand-kit-product-${fileId}`}
             />
           ))}
@@ -195,6 +207,7 @@ export function BrandKitPanel({
               variant="outlined"
               color="neutral"
               onClick={pickProducts}
+              disabled={paused}
               data-testid="production-brand-kit-products-btn"
             >
               Add products
@@ -222,6 +235,7 @@ export function BrandKitPanel({
             />
             <CharacterNameInput
               character={character}
+              disabled={paused}
               onRename={name =>
                 set(current => ({ ...current, characters: renameCharacter(current.characters, character.id, name) }))
               }
@@ -231,6 +245,7 @@ export function BrandKitPanel({
               variant="plain"
               color="neutral"
               aria-label={`Remove ${character.name}`}
+              disabled={paused}
               onClick={() =>
                 set(current => ({ ...current, characters: removeCharacter(current.characters, character.id) }))
               }
@@ -246,6 +261,7 @@ export function BrandKitPanel({
             variant="outlined"
             color="neutral"
             onClick={pickCharacters}
+            disabled={paused}
             sx={{ alignSelf: 'flex-start' }}
             data-testid="production-brand-kit-characters-btn"
           >
@@ -279,6 +295,7 @@ export function BrandKitPanel({
                 variant="plain"
                 color="neutral"
                 aria-label={`Remove ${color}`}
+                disabled={paused}
                 onClick={() => set(current => ({ ...current, colors: current.colors.filter(c => c !== color) }))}
                 data-testid={`production-brand-kit-color-remove-btn-${color.slice(1)}`}
               >
@@ -294,6 +311,7 @@ export function BrandKitPanel({
                 value={newColor}
                 onChange={event => setNewColor(event.target.value)}
                 aria-label="New brand color"
+                disabled={paused}
                 sx={{ width: 32, height: 28, p: 0, border: 0, bgcolor: 'transparent', cursor: 'pointer' }}
                 data-testid="production-brand-kit-color-input"
               />
@@ -302,6 +320,7 @@ export function BrandKitPanel({
                 variant="outlined"
                 color="neutral"
                 onClick={addColor}
+                disabled={paused}
                 data-testid="production-brand-kit-add-color-btn"
               >
                 Add color
@@ -317,6 +336,7 @@ export function BrandKitPanel({
           size="sm"
           placeholder="Inter"
           value={kit.fontFamily ?? ''}
+          disabled={paused}
           onChange={event => setFont(event.target.value)}
           slotProps={{
             input: {

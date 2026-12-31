@@ -21,7 +21,7 @@ import {
   VOICE_START_UNAVAILABLE_ERROR_CODES,
   VoiceSessionIdParamSchema,
 } from '../../schemas/voiceApi';
-import { MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE } from '../../apiErrorCodes';
+import { MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE, ORG_MODEL_NOT_ALLOWED_ERROR_CODE } from '../../apiErrorCodes';
 
 /**
  * Contracts for the real-time voice endpoints. Each one is also served at its frozen
@@ -39,7 +39,13 @@ const PROVIDER_NOT_CONFIGURED = {
 } as const;
 
 const VoiceStartForbiddenErrorSchema = FreeTierMeteredForbiddenErrorSchema.extend({
-  errorCode: z.enum([...VOICE_START_FORBIDDEN_ERROR_CODES, MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE]).optional(),
+  errorCode: z
+    .enum([
+      ...VOICE_START_FORBIDDEN_ERROR_CODES,
+      MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+      ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
+    ])
+    .optional(),
 });
 
 const VoiceStartUnavailableErrorSchema = ApiErrorSchema.extend({
@@ -128,7 +134,7 @@ export const createVoiceSessionContract = defineEndpoint({
       },
     },
     400: {
-      description: 'No default voice agent is configured for this deployment.',
+      description: 'No default voice agent is configured for this deployment, or `reasoningModelId` is unavailable.',
       schema: ApiErrorSchema,
     },
     403: {
@@ -137,6 +143,8 @@ export const createVoiceSessionContract = defineEndpoint({
         'maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). ' +
         'Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts ' +
         "until the voice plan's minutes reset; paid accounts are not affected. " +
+        'Also `403` (`errorCode: "org_model_not_allowed"`) when the caller\'s organization policy does not allow ' +
+        'the reasoning model. ' +
         `${FREE_TIER_FORBIDDEN_NOTE} ` +
         SPEND_FROZEN_FORBIDDEN_NOTE,
       schema: VoiceStartForbiddenErrorSchema,
@@ -163,7 +171,8 @@ export const createVoiceSessionContract = defineEndpoint({
         'Rate limit exceeded, or the account used up its tokens-per-minute allowance ' +
         '(`errorCode: "token_rate_limit_exceeded"`; `Retry-After` says when the window drains). Also `429` ' +
         '(`errorCode: "voice_free_daily_limit"`) for a free account that has used its voice minutes for the UTC ' +
-        'day; `Retry-After` is the next UTC midnight. Paid accounts are not affected, nor is a reconnect ' +
+        'day, or (`errorCode: "daily_free_limit_reached"`) its daily chat allowance, which the turns of a call use; ' +
+        '`Retry-After` is the next UTC midnight. Paid accounts are not affected, nor is a reconnect ' +
         '(`isReconnect`) within five minutes of the call starting, unless the call was already ended.',
       schema: ApiErrorSchema,
       headers: { 'Retry-After': 'Seconds to wait before retrying.' },

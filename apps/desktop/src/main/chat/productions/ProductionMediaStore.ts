@@ -43,6 +43,9 @@ const SCENES_FILE = 'scenes.json';
 /** The finished local exports of this production (LocalExports.ts); each MP4 is a kept file beside it. */
 const EXPORTS_FILE = 'exports.json';
 
+/** Copies of the production's product images from Files (localGeneration/productImages.ts). */
+const PRODUCT_IMAGES_DIRECTORY = 'product-images';
+
 /** Where one local export run writes until it is done; a leftover one is from a run that was cut short. */
 const EXPORT_WORK_DIRECTORY = /^export-[a-f0-9]{32}\.work$/;
 
@@ -174,6 +177,14 @@ export class ProductionMediaStore {
 
   writeScenes(productionId: string, text: string): Promise<void> {
     return this.writeText(productionId, SCENES_FILE, text);
+  }
+
+  async productImagesDirectory(productionId: string): Promise<string> {
+    if (!valid(productionId)) throw new Error('the production id is not valid.');
+    const path = join(await this.directory(productionId, true), PRODUCT_IMAGES_DIRECTORY);
+    await mkdir(path, { recursive: true, mode: 0o700 });
+    if ((await realpath(path)) !== path) throw new Error('The product images folder could not be verified.');
+    return path;
   }
 
   /** The production's list of finished local exports as written, or null when there is none. */

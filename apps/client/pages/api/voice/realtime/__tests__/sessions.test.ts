@@ -271,7 +271,7 @@ describe('POST /api/voice/realtime/sessions', () => {
     expect(h.admitCall).toHaveBeenCalledWith(
       expect.objectContaining({
         user: expect.objectContaining({ id: 'user-1' }),
-        limits: { maxConcurrentCalls: 10, paidReservedCalls: 2 },
+        limits: { maxConcurrentCalls: 10, freeMaxConcurrentCalls: 8 },
         store: { cache: true },
         route: 'realtime',
       })
@@ -300,6 +300,18 @@ describe('POST /api/voice/realtime/sessions', () => {
     expect(h.mintToken).not.toHaveBeenCalled();
     expect(h.createSession).not.toHaveBeenCalled();
     expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ dailyLimit: 30, maxConcurrent: 4 }, 30, 4],
+    [{ dailyLimit: 0, maxConcurrent: 0 }, 0, 0],
+  ])('holds free callers to the limits of the voice rule %j', async (voiceConversation, limitMinutes, freeMax) => {
+    h.settings.freeTierFeatureAccess = { voiceConversation };
+    await post();
+    expect(h.admitDaily).toHaveBeenCalledWith(expect.objectContaining({ limitMinutes }));
+    expect(h.admitCall).toHaveBeenCalledWith(
+      expect.objectContaining({ limits: { maxConcurrentCalls: 10, freeMaxConcurrentCalls: freeMax } })
+    );
   });
 
   it('checks the daily voice limit with the slot taken, before the provider', async () => {

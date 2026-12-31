@@ -32,6 +32,7 @@ import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAcce
 import { isModelRequiresSubscriptionError } from '@bike4mind/services/llm/modelAdmission';
 import type { ImageGenerationRun } from '@bike4mind/services/llm/ImageGeneration';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { assertRunBudgetHeadroom } from '@bike4mind/server-utils/billing/runBudgetClaim';
 import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
 import { resolvePaidCallRun } from '@server/completionRuns/paidCallRun';
@@ -91,6 +92,13 @@ const handler = nextRouteForContract(generateImageContract).post(async (req, res
     req,
     billingOrganizationId: effectiveOrgId,
     usageEventRepository,
+    logger: req.logger,
+  });
+  await checkFreeTierFeatureDailyLimit({
+    user: req.user,
+    feature: 'image',
+    billingOrganizationId: effectiveOrgId,
+    req,
     logger: req.logger,
   });
   // The worker's credit hold claims the run budget; this only refuses up front what cannot fit.

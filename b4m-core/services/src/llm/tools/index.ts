@@ -44,6 +44,7 @@ import { decideTool } from './implementation/decide';
 import { slackAssistantTools } from './implementation/slackAssistant';
 import { createDataLakeTool, listMyDataLakesTool, saveContentToDataLakeTool } from './implementation/dataLakeContent';
 import { navigateViewTool } from './implementation/navigateView';
+import { getArtifactTool, listArtifactsTool } from './implementation/artifacts';
 import { jupyterNotebookTool } from './implementation/jupyterNotebook';
 import { excelGenerationTool } from './implementation/excelGeneration';
 import { fmpTool } from './implementation/fmp';
@@ -183,6 +184,10 @@ export const b4mTools = {
   list_my_data_lakes: listMyDataLakesTool,
   create_data_lake: createDataLakeTool,
   save_content_to_data_lake: saveContentToDataLakeTool,
+
+  // Artifact read tools (the viewer's own read rule)
+  list_artifacts: listArtifactsTool,
+  get_artifact: getArtifactTool,
 
   // Navigation tool
   navigate_view: navigateViewTool,
