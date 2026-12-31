@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseRetryAfter } from '../../rateLimit';
 import { envelope, fail, ok, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
 import type { TransportResponse } from '../../transport/types';
@@ -35,13 +36,9 @@ interface UpstreamSearch {
   retrieval_unavailable?: { indexing_files?: unknown; paused_files?: unknown };
 }
 
-/** Seconds from a `Retry-After` header (delta-seconds or HTTP date); the fallback when absent or unreadable. */
+/** Seconds to wait after a 429, falling back to a minute when the server does not say. */
 export function retryAfterSeconds(headers: Record<string, string>, now = Date.now()): number {
-  const raw = headers['retry-after']?.trim();
-  if (!raw) return DEFAULT_RETRY_SECONDS;
-  if (/^\d+$/.test(raw)) return Math.max(1, Number(raw));
-  const at = Date.parse(raw);
-  return Number.isNaN(at) ? DEFAULT_RETRY_SECONDS : Math.max(1, Math.ceil((at - now) / 1000));
+  return parseRetryAfter(headers, now) ?? DEFAULT_RETRY_SECONDS;
 }
 
 /** Why a search call failed, in words a model can act on. */

@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+import { startRefusal } from './refusal';
+import { parseRetryAfter, rateLimitMessage } from './rateLimit';
+import { connectClient, makeCtx, mockTransport, resultText } from './testUtils';
+import { httpFailure } from './toolsets/http';
+import { searchFailure } from './toolsets/notebooks/searchNotebooks';
+import type { TransportResponse } from './transport/types';
+
+const PER_MINUTE = 'Rate limited. Wait a minute, then try again.';
+const refused = (json: unknown, retryAfter?: string): TransportResponse => ({
+  status: 429,
+  headers: retryAfter === undefined ? {} : { 'retry-after': retryAfter },
+  json,
+});
+const daily = { error: 'Rate limit exceeded.', errorCode: 'api_key_daily_limit_exceeded' };
+
+describe('rateLimitMessage', () => {
+  it.each([
+    ['a per-minute refusal', { error: 'Rate limit exceeded.', errorCode: 'api_key_rate_limit_exceeded' }],
+    ['a refusal with no code', { error: 'Too many requests' }],
+    ['an empty body', undefined],
+  ])('says to wait a minute for %s', (_name, body) => {
+    expect(rateLimitMessage(refused(body, '30'))).toBe(PER_MINUTE);
+  });
+
+  it.each([
+    ['1', 'about 1 minute;'],
+    ['61', 'about 2 minutes;'],
+    ['5340', 'about 89 minutes;'],
+    ['5341', 'about 2 hours;'],
+    ['18001', 'about 6 hours;'],
+    [undefined, 'up to a day;'],
+    ['soon', 'up to a day;'],
+  ])('names the daily limit and its reset for Retry-After %s', (retryAfter, reset) => {
+    expect(rateLimitMessage(refused(daily, retryAfter))).toBe(
+      `This key has reached its daily request limit. It resets in ${reset} retrying sooner will not help.`
+    );
+  });
+
+  it('passes on the server message when it carries upgradeUrl', () => {
+    const error = 'Daily limit reached: subscribe at https://app.example.com/plans. This limit resets in 7200 seconds.';
+    const body = { ...daily, error, upgradeUrl: 'https://app.example.com/plans' };
+    expect(rateLimitMessage(refused(body, '7200'))).toBe(error);
+    expect(rateLimitMessage(refused({ ...body, error: 'Subscribe to lift this limit!' }))).toBe(
+      'Subscribe to lift this limit!'
+    );
+  });
+
+  it.each([null, '', 5])('ignores an upgradeUrl of %j', upgradeUrl => {
+    expect(rateLimitMessage(refused({ ...daily, upgradeUrl }, '7200'))).toMatch(/^This key has reached its daily/);
+  });
+
+  it('falls back to its own daily text when upgradeUrl comes without a message', () => {
+    const body = { errorCode: daily.errorCode, upgradeUrl: 'https://app.example.com/plans' };
+    expect(rateLimitMessage(refused(body, '7200'))).toMatch(/daily request limit\. It resets in about 2 hours;/);
+  });
+
+  it('keeps the server reason for a used-up daily allowance and adds the reset', () => {
+    const body = { error: 'Daily limit reached. Try again tomorrow.', errorCode: 'daily_free_limit_reached' };
+    expect(rateLimitMessage(refused(body, '7200'))).toBe(
+      'Daily limit reached. Try again tomorrow. It resets in about 2 hours; retrying sooner will not help.'
+    );
+    expect(rateLimitMessage(refused({ errorCode: body.errorCode }))).toMatch(/^The daily free allowance is used up\. /);
+  });
+});
+
+describe('parseRetryAfter', () => {
+  it('reads seconds or an HTTP date, and answers null otherwise', () => {
+    expect(parseRetryAfter({ 'retry-after': '12' })).toBe(12);
+    expect(parseRetryAfter({ 'retry-after': new Date(30_000).toUTCString() }, 0)).toBe(30);
+    expect(parseRetryAfter({ 'retry-after': '0' })).toBe(1);
+    expect(parseRetryAfter({ 'retry-after': new Date(30_000).toUTCString() }, 60_000)).toBe(1);
+    expect(parseRetryAfter({})).toBeNull();
+    expect(parseRetryAfter({ 'retry-after': 'soon' })).toBeNull();
+  });
+});
+
+describe('callers of rateLimitMessage', () => {
+  const res = refused(daily, '18000');
+  const expected = rateLimitMessage(res);
+
+  it('share its text', () => {
+    expect(resultText(startRefusal(res, makeCtx(), 'start the run'))).toBe(expected);
+    expect(httpFailure(res, 'Listing files', 'files:read')).toBe(expected);
+    expect(searchFailure(res, 'omit query to list recent notebooks')).toBe(expected);
+  });
+
+  it.each([
+    ['search_notebooks', { query: 'trip' }],
+    ['search', { query: 'trip' }],
+    ['update_skill', { skill_id: '0123456789abcdef01234567', skill_md: '---\nname: a\ndescription: b\n---\nBody' }],
+  ])('%s reports the daily limit over MCP', async (name, args) => {
+    const client = await connectClient(makeCtx({ transport: mockTransport(async () => res) }));
+    const result = await client.callTool({ name, arguments: args });
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toBe(expected);
+  });
+});

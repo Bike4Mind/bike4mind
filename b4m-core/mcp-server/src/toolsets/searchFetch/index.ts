@@ -56,8 +56,8 @@ export const searchTool = defineTool({
     // one half is named in a note beside the other half's results, since a silent half reads as "no matches"; credits
     // and rate-limit refusals fail the call when nothing else matched, so the caller sees what to fix.
     const nbFailed = notebooks.status !== 200 && notebooks.status !== 403;
-    const nbBody = (notebooks.json ?? {}) as { errorCode?: unknown; error?: unknown };
-    const nbReason = nbFailed ? searchFailure(notebooks.status, nbBody) : '';
+    const nbBody = (notebooks.json ?? {}) as { error?: unknown };
+    const nbReason = nbFailed ? searchFailure(notebooks) : '';
     const nbRefused = [422, 429].includes(notebooks.status);
     if (artifacts.status !== 200) {
       if (nbFailed) return fail(nbReason);
