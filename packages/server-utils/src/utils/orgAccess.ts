@@ -29,6 +29,7 @@ import {
   UnprocessableEntityError,
 } from '@bike4mind/common';
 import { isValidObjectId } from './objectId';
+import { savedPayerOrgId } from '../billing/savedPayer';
 import { resolveActiveOrg } from './resolveActiveOrg';
 import type { Logger } from '@bike4mind/observability';
 
@@ -147,7 +148,7 @@ export async function verifyOrgMemberOrManager(user: IUserDocument, orgId: strin
  * otherwise pass `req.body.organizationId` through to the debit unverified.
  *
  * - `null`       -> personal account (no org billing)
- * - `undefined`  -> the caller's own organization (their `organizationId`), or null if they have none
+ * - `undefined`  -> the caller's saved payer: the account they last selected, or null for personal
  * - an org id    -> the client-supplied billing target
  *
  * A client-supplied org id is validated strictly through `resolveActiveOrg` - the ONE place a
@@ -155,13 +156,8 @@ export async function verifyOrgMemberOrManager(user: IUserDocument, orgId: strin
  * drift from data-lake scoping (both must use the same shareable ACL gate); its ForbiddenError /
  * NotFoundError propagates, because the caller explicitly asked to bill that org and may not.
  *
- * The IMPLICIT own-org fallback (`undefined` request) is different: the caller did not choose it,
- * so a stale `organizationId` pointer must degrade to personal scope rather than 403-lock the
- * caller out of a route they could always reach. Stale pointers exist in the data (written before
- * `deleteOrganization` cleared them), so validating the fallback
- * through the same gate and catching a non-member/missing rejection matches `chat.ts`: billing is
- * never an automatic consequence of the home-org field. Security holds either way - a non-member
- * org is never billed; the fallback just bills personally instead of failing the request.
+ * The implicit fallback is the user's saved payer. The caller did not name it, so an organization
+ * they have since left bills them personally rather than refusing the request (savedPayerOrgId).
  */
 export async function resolveBillingOrgId(
   // Structural, not `Request`: the LLM/media routes type `req` with a narrowed `Params` generic, and
@@ -179,25 +175,7 @@ export async function resolveBillingOrgId(
     return (await resolveActiveOrg(req, requestedOrgId)) ?? null;
   }
 
-  // Implicit own-org fallback: validate, but degrade to personal scope on a stale pointer.
-  const ownOrgId = req.user?.organizationId?.toString();
-  if (!ownOrgId) {
-    return null;
-  }
-  try {
-    return (await resolveActiveOrg(req, ownOrgId)) ?? null;
-  } catch (err) {
-    // Match by name, not instanceof: resolveActiveOrg throws @bike4mind/common's error classes,
-    // which are not identity-equal to this file's @bike4mind/utils imports.
-    const name = (err as { name?: string })?.name;
-    if (name === 'ForbiddenError' || name === 'NotFoundError') {
-      req.logger?.warn(
-        `resolveBillingOrgId: stale home-org pointer for user ${req.user?.id ?? 'unknown'} -> personal billing scope (${name})`
-      );
-      return null;
-    }
-    throw err; // a transient DB failure must surface as a 5xx, not silently bill personally
-  }
+  return (await savedPayerOrgId(req.user)) ?? null;
 }
 
 /**

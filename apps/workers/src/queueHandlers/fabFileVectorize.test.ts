@@ -206,6 +206,9 @@ vi.mock('@bike4mind/server-utils/utils/errors', async () => ({
   NotFoundError: class NotFoundError extends Error {},
   ForbiddenError: (await vi.importActual<typeof import('@bike4mind/common')>('@bike4mind/common')).ForbiddenError,
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: h.organizationFindById, findMembershipOrgIds: async () => ['org-1'] },
+}));
 // Module-load zod schemas used by VectorizePayload.
 vi.mock('@bike4mind/common', async () => {
   const actual = await vi.importActual<typeof import('@bike4mind/common')>('@bike4mind/common');

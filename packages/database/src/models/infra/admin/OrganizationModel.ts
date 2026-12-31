@@ -85,7 +85,7 @@ function captureLegacyStorageOverride(snapshot: StorageSnapshot): number | null 
  * `resolveActiveOrg`, turning "may administer that org" into "may write as that org" - a privilege
  * change, not a visibility fix. Admin rights and membership are meant to be different sets.
  */
-const orgMembershipFilter = (userId: string): Record<string, unknown> => ({
+export const orgMembershipFilter = (userId: string): Record<string, unknown> => ({
   $or: [{ userId }, { users: { $elemMatch: { userId, permissions: { $in: MEMBER_PERMISSIONS } } } }],
 });
 

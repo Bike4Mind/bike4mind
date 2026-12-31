@@ -4,6 +4,9 @@ const h = vi.hoisted(() => ({ publish: vi.fn(), afford: vi.fn() }));
 vi.mock('@bike4mind/database', () => ({
   sessionRepository: { findById: vi.fn(async (id: string) => ({ id, userId: 'u1' })) },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: async () => ['a'.repeat(24)] },
+}));
 vi.mock('../utils/eventBus', () => ({ NotebookCurationEvents: { Start: { publish: h.publish } } }));
 vi.mock('../billing/meterPlatformCompletion', () => ({ assertRequestCanAfford: h.afford }));
 vi.mock('../utils/untrustedCompletionQuota', () => ({ admitRequestCompletion: vi.fn() }));

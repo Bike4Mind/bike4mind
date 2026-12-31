@@ -50,10 +50,15 @@ afterEach(async () => {
   await mongoose.connection.db!.admin().command({ killAllSessions: [] });
 });
 async function seed(organization = false) {
+  const id = new mongoose.Types.ObjectId();
   const orgId = new mongoose.Types.ObjectId();
   if (organization)
-    await Organization.collection.insertOne({ _id: orgId, name: 'Test organization', currentCredits: 0 });
-  const id = new mongoose.Types.ObjectId();
+    await Organization.collection.insertOne({
+      _id: orgId,
+      name: 'Test organization',
+      currentCredits: 0,
+      userId: id.toHexString(),
+    });
   await User.collection.insertOne({
     _id: id,
     username: `recorder-${id}`,

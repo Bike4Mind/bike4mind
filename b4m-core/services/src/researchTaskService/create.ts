@@ -74,7 +74,7 @@ interface ResearchTaskCreateAdapters {
 }
 
 export const create = async (
-  user: IUserDocument,
+  user: Pick<IUserDocument, 'id' | 'isAdmin' | 'organizationId'>,
   parameters: ResearchTaskCreateParameters,
   { db, jobs, logger }: ResearchTaskCreateAdapters
 ) => {

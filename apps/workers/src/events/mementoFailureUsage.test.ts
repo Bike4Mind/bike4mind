@@ -33,6 +33,7 @@ const h = vi.hoisted(() => {
 vi.mock('@bike4mind/database', () => ({
   User: { db: h.connection, collection: { name: 'users' } },
   Organization: { db: h.connection, collection: { name: 'organizations' } },
+  orgMembershipFilter: (memberId: string) => ({ memberId }),
   UsageEvent: class {
     static db = h.connection;
     static collection = { name: 'usageevents' };
@@ -142,7 +143,7 @@ describe('memento failure recording', () => {
     h.users.findOneAndUpdate.mockResolvedValue({ _id: new mongoose.Types.ObjectId(userId), organizationId });
     expect(await recordMementoFailureUsage(args())).toEqual({ status: 'recorded' });
     expect(h.organizations.updateOne).toHaveBeenCalledWith(
-      { _id: new mongoose.Types.ObjectId(organizationId), deletedAt: null },
+      { _id: new mongoose.Types.ObjectId(organizationId), deletedAt: null, memberId: userId },
       { $inc: { __v: 1 } },
       { session: h.session, maxTimeMS: 500 }
     );

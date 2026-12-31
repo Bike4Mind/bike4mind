@@ -67,6 +67,9 @@ vi.mock('@server/utils/publicClientConfig', () => ({
 }));
 vi.mock('@server/auth/blockedSignIn', () => ({ configuredSupportEmail }));
 vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: async () => ['5cada0000000000000000000'] },
+}));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
   getSettingsMap,

@@ -118,6 +118,7 @@ vi.mock('@bike4mind/database', async orig => {
     organizationRepository: {
       ...(actual.organizationRepository as object),
       findById: (...a: unknown[]) => mockOrgFindById(...a),
+      findMembershipOrgIds: async () => ['c'.repeat(24), 'd'.repeat(24)],
       shareable: {
         ...((actual.organizationRepository as { shareable?: object })?.shareable ?? {}),
         findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),
@@ -179,6 +180,7 @@ vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig =
     organizationRepository: {
       ...(actual.organizationRepository as object),
       findById: (...a: unknown[]) => mockOrgFindById(...a),
+      findMembershipOrgIds: async () => ['c'.repeat(24), 'd'.repeat(24)],
       shareable: {
         ...((actual.organizationRepository as { shareable?: object })?.shareable ?? {}),
         findAccessibleById: (...a: unknown[]) => mockOrgFindAccessibleById(...a),

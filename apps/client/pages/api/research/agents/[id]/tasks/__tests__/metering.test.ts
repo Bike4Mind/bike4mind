@@ -31,6 +31,9 @@ vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
   assertOwnerCanAfford: m.assertOwnerCanAfford,
 }));
 vi.mock('@bike4mind/server-utils/utils/researchTasks', () => ({ researchTaskJobsStartedFrom: m.startedFrom }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: async () => [] },
+}));
 vi.mock('@bike4mind/services', () => ({ researchTaskService: { create: m.create, retry: m.retry } }));
 vi.mock('@bike4mind/database', () => ({
   researchTaskRepository: {},

@@ -25,6 +25,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { useUser } from '@client/app/contexts/UserContext';
+import { useWorkingOrganization } from '@client/app/hooks/useWorkingOrganization';
 import { toast } from 'sonner';
 import {
   IChatHistoryItem,
@@ -886,6 +887,7 @@ export const useCreateNewSession = (callbacks?: {
   const { t } = useTranslation();
   const { projectId } = useSearch({ strict: false }) as { projectId?: string };
   const model = useLLM(s => s.model);
+  const { organization } = useWorkingOrganization();
 
   return useMutation({
     mutationFn: async () => {
@@ -899,7 +901,7 @@ export const useCreateNewSession = (callbacks?: {
         workBenchAgents.map(agent => agent.id),
         projectIdParam,
         model,
-        useUser.getState().currentUser?.organizationId ?? undefined,
+        organization?.id,
         { retentionMode }
       );
 

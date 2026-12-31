@@ -21,7 +21,7 @@ import { adminSettingsRepository } from '@bike4mind/database';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { persistedIsAdmin } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
+import { resolvePayerWithoutSelection } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { resolveDefaultChatModel } from '@bike4mind/server-utils/utils/chatCompletionDefaults';
 import { getCallerModelList, resolveCallerDefaultModel } from '@server/utils/callerModelList';
 import { CLIENT_CONFIG_FEATURE_SETTINGS, RETIRED_CLIENT_CONFIG_FEATURES } from '@server/utils/clientConfigFeatures';
@@ -73,7 +73,7 @@ const handler = nextRouteForContract(getClientConfigContract, {
   exemptReadsFromDailyRateLimit: true,
 }).get(async (req, res) => {
   const requestedOrgId = req.validatedQuery.billing_scope === 'personal' ? null : undefined;
-  const organizationId = resolveRequestBillingOrgId(req, requestedOrgId);
+  const organizationId = await resolvePayerWithoutSelection(req, requestedOrgId);
   const callerOptions = { organizationId, viaApiKey: Boolean(req.apiKeyInfo) };
   const [settings, catalog, publicConfig] = await Promise.all([
     getSettingsMap({ adminSettings: adminSettingsRepository }, { logger: req.logger }),

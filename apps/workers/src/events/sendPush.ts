@@ -753,16 +753,17 @@ function resolveDeepLink(deepLink: string, appUrl: string | undefined): string {
 }
 
 /**
- * The user's opt-outs plus their active organization's redaction setting. Redaction follows the active
- * organization because chat sessions carry no organization id, so the session's own org cannot be resolved.
+ * The user's opt-outs plus their organizations' redaction setting. Chat sessions carry no organization id, so
+ * the session's own org cannot be resolved: content is hidden when any organization the user is in asks for it.
  */
 export async function loadPushRecipient(userId: string): Promise<PushRecipient | null> {
   const user = await userRepository.findById(userId);
   if (!user) return null;
-  const organization = user.organizationId ? await organizationRepository.findById(user.organizationId) : null;
+  const memberOrgIds = await organizationRepository.findMembershipOrgIds(userId);
+  const organizations = await Promise.all(memberOrgIds.map(id => organizationRepository.findById(id)));
   return {
     preferences: user.preferences?.pushNotifications,
-    redactContent: organization?.redactPushContent === true,
+    redactContent: organizations.some(organization => organization?.redactPushContent === true),
     inBusyBlock: isInBusyBlock(user, new Date()),
     interruptionFeedback: user.preferences?.interruptionFeedback,
   };

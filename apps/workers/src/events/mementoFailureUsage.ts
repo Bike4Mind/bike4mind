@@ -8,7 +8,7 @@ import {
   UsageEventRates,
   UsageEventTurn,
 } from '@bike4mind/common';
-import { Organization, UsageEvent, User } from '@bike4mind/database';
+import { Organization, orgMembershipFilter, UsageEvent, User } from '@bike4mind/database';
 
 const TRANSACTION_MS = 500;
 const CLEANUP_MS = 100;
@@ -157,7 +157,11 @@ export async function recordMementoFailureUsage(args: MementoFailureUsageArgs): 
               assertHeadroom();
               const activeOrganization = await organizations.updateOne(
                 // update-validators-off: Native driver guards do not accept Mongoose validators.
-                { _id: new mongoose.Types.ObjectId(organizationId), deletedAt: null },
+                {
+                  _id: new mongoose.Types.ObjectId(organizationId),
+                  deletedAt: null,
+                  ...orgMembershipFilter(args.userId),
+                },
                 { $inc: { __v: 1 } },
                 { session, maxTimeMS: TRANSACTION_MS }
               );

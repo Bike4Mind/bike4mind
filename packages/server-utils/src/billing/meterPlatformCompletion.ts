@@ -53,8 +53,8 @@ import type { CreditLimitedFeature } from './freeTierFeatureDailyLimit';
 import { createModelAdmission, isCreditsEnforced } from './modelAdmission';
 import { resolveRequestUsageSource } from '../utils/resolveRequestUsageSource';
 import { reserveRequestCredits, type CreditReservation } from './reserveRequestCredits';
-import { resolveRequestBillingOrgId } from './resolveRequestBillingOrgId';
 import { resolveRequestPayer } from './resolveRequestPayer';
+import { savedPayerOrgId } from './savedPayer';
 import { spendFreezeSubjectForRequest, type SpendFreezeApiKey } from './spendFreezeSubject';
 
 /**
@@ -433,10 +433,10 @@ async function recordOnlyMeterEntry(
  * (403 spend_frozen) when the user or the billing owner is frozen, then (422 insufficient_credits) when
  * the billing owner - the org seat when present, else the user - has no credits or the member is at
  * their org cap. Only the freeze applies when enforceCredits is off. `payer` is the account the queued
- * work was started with (org id, null = the user), already validated; omit it for the org seat rule.
+ * work was started with (org id, null = the user), already validated; omit it for the user's saved payer.
  */
 export async function assertOwnerCanAfford(user: IUserDocument, payer?: string | null): Promise<void> {
-  const organizationId = resolveRequestBillingOrgId({ user }, payer);
+  const organizationId = payer === undefined ? await savedPayerOrgId(user) : (payer ?? undefined);
   await assertCanAfford(user, organizationId, { userId: user.id, organizationId: organizationId ?? null });
 }
 

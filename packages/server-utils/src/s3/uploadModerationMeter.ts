@@ -10,6 +10,7 @@ import type { Logger } from '@bike4mind/observability';
 import { recordOperationalUsage } from '@bike4mind/services';
 import { REKOGNITION_MODERATION_USD_PER_CALL } from '@bike4mind/utils/imageModeration';
 import type { ModerateUploadedFileArgs } from './moderateUploadedFile';
+import { savedPayerOrgId } from '../billing/savedPayer';
 import { activePlanResolver } from '../entitlements/activeSubscriptions';
 import { reserveImageModerationCalls } from './imageModerationBudget';
 
@@ -37,10 +38,11 @@ export function buildUploadModerationMeter(args: {
       try {
         const user = await loadUploader();
         if (!user) return;
-        const organization = user.organizationId ? await organizationRepository.findById(user.organizationId) : null;
+        const payerOrgId = await savedPayerOrgId(user);
+        const organization = payerOrgId ? await organizationRepository.findById(payerOrgId) : null;
         // An unresolved organization must never redirect its charge to the uploader.
-        if (user.organizationId && !organization) {
-          throw new Error(`Billing organization ${user.organizationId} could not be resolved`);
+        if (payerOrgId && !organization) {
+          throw new Error(`Billing organization ${payerOrgId} could not be resolved`);
         }
         await recordOperationalUsage(
           {

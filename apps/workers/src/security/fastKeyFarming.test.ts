@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const { findUser } = vi.hoisted(() => ({ findUser: vi.fn() }));
+const membershipOrgIds = vi.hoisted(() => vi.fn(async (): Promise<string[]> => []));
 vi.mock('@bike4mind/database', () => ({
   User: { findById: () => ({ lean: findUser }) },
   UserAuthAuditLogModel: { findOne: () => ({ sort: () => ({ lean: async () => null }) }) },
   UserApiKey: { findOne: () => ({ sort: () => ({ lean: async () => null }) }) },
   UsageEvent: { countDocuments: async () => 0 },
+  organizationRepository: { findMembershipOrgIds: membershipOrgIds },
 }));
 vi.mock('@bike4mind/server-utils/entitlements/activeSubscriptions', () => ({
   getActiveSubscriptionsForUser: vi.fn(async () => []),
@@ -190,5 +192,12 @@ describe('liveFastKeyFarmingDeps', () => {
   ])('reads an account %s hours old: %s', async (hours, read) => {
     findUser.mockResolvedValue({ createdAt: new Date(NOW.getTime() - hours * 60 * 60_000) });
     expect((await liveFastKeyFarmingDeps().loadFacts('u1', NOW)) !== null).toBe(read);
+  });
+
+  it('does not count an organization member who pays personally as self-serve free', async () => {
+    findUser.mockResolvedValue({ createdAt: new Date(NOW.getTime() - 80 * 60 * 60_000), organizationId: null });
+    await expect(liveFastKeyFarmingDeps().loadFacts('u1', NOW)).resolves.toMatchObject({ selfServeFree: true });
+    membershipOrgIds.mockResolvedValueOnce(['org-1']);
+    await expect(liveFastKeyFarmingDeps().loadFacts('u1', NOW)).resolves.toMatchObject({ selfServeFree: false });
   });
 });

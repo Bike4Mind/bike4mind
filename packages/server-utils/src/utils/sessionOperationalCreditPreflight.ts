@@ -17,6 +17,7 @@ import {
 import { areCreditsEnforced, creditService, isOperationalBillingEnabled } from '@bike4mind/services';
 import { Logger } from '@bike4mind/observability';
 import { checkFreeTierDailySpendCap, isFreeTierDailyCapError } from '../billing/freeTierDailyCapGate';
+import { savedPayerOrg } from '../billing/savedPayer';
 import { activePlanResolver } from '../entitlements/activeSubscriptions';
 
 /**
@@ -247,9 +248,7 @@ export async function checkSessionOperationalCredits({
   let billingOrg: BillingOrg = null;
   try {
     const resolvedUser = await userRepository.findById(userId);
-    const resolvedOrg = resolvedUser?.organizationId
-      ? await organizationRepository.findById(resolvedUser.organizationId)
-      : null;
+    const resolvedOrg = await savedPayerOrg(resolvedUser);
     billingUser = resolvedUser;
     billingOrg = resolvedOrg;
   } catch (err) {

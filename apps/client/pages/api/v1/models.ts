@@ -10,7 +10,7 @@
 import { listModelsContract } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { paginateById } from '@server/utils/cursorPagination';
-import { resolveRequestBillingOrgId as defaultBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
+import { resolvePayerWithoutSelection } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { getCallerModelList } from '@server/utils/callerModelList';
 import { callablePublicModels, toPublicModelWithReasoning } from '@server/utils/publicModels';
@@ -27,7 +27,7 @@ const handler = nextRouteForContract(listModelsContract, {
   // membership-checked exactly as the turns route checks it (resolveRequestBillingOrgId).
   const organizationId =
     requestedOrgId === undefined
-      ? defaultBillingOrgId(req)
+      ? await resolvePayerWithoutSelection(req)
       : ((await resolveRequestBillingOrgId(req, requestedOrgId, { audit: false })) ?? undefined);
   const { models } = await getCallerModelList(req.user, req.logger, {
     organizationId,

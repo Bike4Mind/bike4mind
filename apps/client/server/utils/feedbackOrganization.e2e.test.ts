@@ -29,6 +29,13 @@ afterEach(async () => {
   await mongoose.connection.dropDatabase();
 });
 
+const joinOrg = (organizationId: string, userId: string) =>
+  Organization.updateOne(
+    { _id: organizationId },
+    { $push: { users: { userId, permissions: ['read'] } } },
+    { runValidators: true }
+  );
+
 describe('resolveFeedbackOrganization', () => {
   it('resolves both fields from the submitter org', async () => {
     const org = await Organization.create({ name: 'Acme Health', userId: 'owner-1' });
@@ -39,9 +46,21 @@ describe('resolveFeedbackOrganization', () => {
       organizationId: org._id,
     });
 
+    await joinOrg(org.id, user.id);
+
     expect(await resolveFeedbackOrganization({ userId: user.id })).toEqual({
       organization: 'Acme Health',
       organizationId: org.id,
+    });
+  });
+
+  it('never stamps an organization the user has left', async () => {
+    const org = await Organization.create({ name: 'Acme Health', userId: 'owner-1' });
+    const user = await User.create({ username: 'left', name: 'Left', email: 'l@example.com', organizationId: org._id });
+
+    expect(await resolveFeedbackOrganization({ userId: user.id })).toEqual({
+      organization: 'Unknown',
+      organizationId: null,
     });
   });
 
@@ -82,12 +101,13 @@ describe('resolveFeedbackOrganization', () => {
 
   it('resolves the anonymous branch by email', async () => {
     const org = await Organization.create({ name: 'Acme Health', userId: 'owner-1' });
-    await User.create({
+    const user = await User.create({
       username: 'member',
       name: 'Member',
       email: 'member@example.com',
       organizationId: org._id,
     });
+    await joinOrg(org.id, user.id);
 
     expect(await resolveFeedbackOrganization({ email: 'member@example.com' })).toEqual({
       organization: 'Acme Health',

@@ -65,6 +65,7 @@ interface AcceptInviteAdapters {
       findById: (id: string) => Promise<IUserDocument | null>;
       findUserIdsByGroupIds: IUserRepository['findUserIdsByGroupIds'];
       update: (data: Partial<IUserDocument>) => Promise<unknown>;
+      fillPayerOnJoin: IUserRepository['fillPayerOnJoin'];
     };
     spaces: Pick<ISpaceRepository, 'findLiveById' | 'addMember'>;
     spaceAudit: Pick<ISpaceAuditRepository, 'record'>;

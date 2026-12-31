@@ -3,7 +3,6 @@ import { sessionRepository } from '@bike4mind/database';
 import { NotebookCurationEvents } from '../utils/eventBus';
 import { assertRequestCanAfford, type MeteredRequest } from '../billing/meterPlatformCompletion';
 import { admitRequestCompletion } from '../utils/untrustedCompletionQuota';
-import { resolveRequestBillingOrgId } from '../billing/resolveRequestBillingOrgId';
 import { resolveRequestPayer } from '../billing/resolveRequestPayer';
 import { resolveRequestUsageSource } from '../utils/resolveRequestUsageSource';
 
@@ -42,11 +41,10 @@ export async function startNotebookCuration(
 ): Promise<NotebookCurationResult> {
   const { sessionIds, curationType, artifactTypes, exportFormat, customNotebookName } = input;
   // Only the executive summary calls an LLM (billed per call in the worker); refuse before enqueueing.
-  let payerOrgId = resolveRequestBillingOrgId(req);
+  const payerOrgId = await resolveRequestPayer(req);
   if (curationType === 'executive_summary') {
     await admitRequestCompletion(req, { holdSlot: false });
     await assertRequestCanAfford(req);
-    payerOrgId = await resolveRequestPayer(req);
   }
 
   try {

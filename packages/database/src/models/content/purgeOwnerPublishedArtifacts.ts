@@ -1,6 +1,7 @@
 import type { PublishScopeTier, PublishSourceKind, PublishVisibility } from '@bike4mind/common';
 import { Types, type QueryFilter } from 'mongoose';
 import { User } from '../auth/UserModel';
+import { Organization, orgMembershipFilter } from '../infra/admin/OrganizationModel';
 import { Annotation } from './AnnotationModel';
 import { UNLISTED_FROM_EXPLORE } from './exploreListedFilter';
 import {
@@ -76,14 +77,18 @@ export async function findTransferableOrgArtifacts(ownerId: string): Promise<Tra
 
   const publisherIds = [...new Set(candidates.map(a => a.lastPublishedBy))].filter(id => OBJECT_ID_HEX.test(id));
   const publishers = await User.collection
-    .find(
-      { _id: { $in: publisherIds.map(id => new Types.ObjectId(id)) } },
-      { projection: { _id: 1, organizationId: 1 } }
-    )
+    .find({ _id: { $in: publisherIds.map(id => new Types.ObjectId(id)) } }, { projection: { _id: 1 } })
     .toArray();
-  const orgOf = new Map(publishers.map(u => [String(u._id), u.organizationId ? String(u.organizationId) : null]));
+  const livePublisherIds = new Set(publishers.map(u => String(u._id)));
+  const publishedByMember = await Promise.all(
+    candidates.map(
+      async a =>
+        livePublisherIds.has(a.lastPublishedBy) &&
+        (await Organization.exists({ _id: a.scopeId, ...orgMembershipFilter(a.lastPublishedBy) })) !== null
+    )
+  );
   return candidates
-    .filter(a => orgOf.get(a.lastPublishedBy) === String(a.scopeId))
+    .filter((_, index) => publishedByMember[index])
     .map(({ publicId, tier, scopeId, slug, visibility, source, lastPublishedBy, listedInExplore }) => ({
       publicId,
       tier,

@@ -11,6 +11,7 @@ import {
   taskScheduleRepository,
 } from '@bike4mind/database';
 import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
+import { requestWorkingOrganizationId } from '@bike4mind/server-utils/organizations/requestWorkingOrganization';
 import { researchTaskJobsStartedFrom } from '@bike4mind/server-utils/utils/researchTasks';
 import { assertOwnerCanAfford } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
 import { resolveSelectedBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestPayer';
@@ -88,7 +89,12 @@ const handler = baseApi({
       // The task's LLM calls are billed per call in the research worker; refuse before enqueueing.
       await assertOwnerCanAfford(req.user, payer);
       const result = await researchTaskService.create(
-        req.user as any,
+        {
+          id: req.user.id,
+          isAdmin: req.user.isAdmin,
+          // The organization the task's data is kept in, not who pays for it.
+          organizationId: (await requestWorkingOrganizationId(req)) ?? null,
+        },
         { ...body, researchAgentId: id },
         {
           db: {

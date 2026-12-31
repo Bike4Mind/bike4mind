@@ -32,6 +32,10 @@ vi.mock('@server/middlewares/baseApi', () => {
 const verifyOrgPermission = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/utils/orgAccess', () => ({ verifyOrgPermission }));
 
+vi.mock('@bike4mind/server-utils/organizations/requestWorkingOrganization', () => ({
+  requestWorkingOrganizationId: async (req: { user: { organizationId?: string } }) => req.user.organizationId,
+}));
+
 const findById = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/database', () => ({
   Organization: { findById },

@@ -160,7 +160,7 @@ describe('expireOpenCheckoutSessionsForPlan', () => {
 });
 
 describe('checkoutSessionExpiresAt', () => {
-  it('is 31 minutes ahead in epoch seconds, clearing Stripe\'s 30-minute floor', () => {
+  it("is 31 minutes ahead in epoch seconds, clearing Stripe's 30-minute floor", () => {
     expect(checkoutSessionExpiresAt(new Date('2026-01-01T00:00:00.000Z'))).toBe(
       Math.floor(new Date('2026-01-01T00:31:00.000Z').getTime() / 1000)
     );

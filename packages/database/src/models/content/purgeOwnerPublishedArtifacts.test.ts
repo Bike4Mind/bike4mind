@@ -7,6 +7,7 @@ import { PublishedArtifact, shareTokenFilter } from './PublishedArtifactModel';
 import { PublishedArtifactReaction } from './PublishedArtifactReactionModel';
 import { PublishedArtifactReport } from './PublishedArtifactReportModel';
 import { PublishedArtifactViewAuditModel } from './PublishedArtifactViewAuditModel';
+import { Organization } from '../infra/admin/OrganizationModel';
 import { purgeOwnerPublishedArtifacts, purgeOwnerPublishedArtifactsBySource } from './purgeOwnerPublishedArtifacts';
 
 let server: Awaited<ReturnType<typeof createMongoServer>>;
@@ -156,11 +157,24 @@ describe('purgeOwnerPublishedArtifacts', () => {
 });
 
 describe('purgeOwnerPublishedArtifacts - org pages', () => {
-  // Org-scope artifacts key scopeId on the Organization _id; membership is User.organizationId.
+  // Org-scope artifacts key scopeId on the Organization _id; membership is the organization's users[] row.
   const ORG_ID = new mongoose.Types.ObjectId();
   const liveUser = async (organizationId: mongoose.Types.ObjectId | null = ORG_ID) => {
     const _id = new mongoose.Types.ObjectId();
-    await User.collection.insertOne({ _id, email: `${_id}@example.com`, username: String(_id), organizationId });
+    // A saved payer naming the organization, which must not count as membership.
+    await User.collection.insertOne({
+      _id,
+      email: `${_id}@example.com`,
+      username: String(_id),
+      organizationId: ORG_ID,
+    });
+    if (organizationId) {
+      await Organization.collection.updateOne(
+        { _id: organizationId },
+        { $push: { users: { userId: String(_id), permissions: ['read'] } } as never },
+        { upsert: true }
+      );
+    }
     return String(_id);
   };
   const orgArtifact = (ownerId: string, lastPublishedBy?: string) =>

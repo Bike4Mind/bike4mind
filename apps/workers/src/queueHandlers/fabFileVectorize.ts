@@ -57,6 +57,7 @@ import {
 } from '@bike4mind/services';
 import type { Logger } from '@bike4mind/observability';
 import { reserveRequestCredits, type CreditReservation } from '@bike4mind/server-utils/billing/reserveRequestCredits';
+import { savedPayerOrg, savedPayerOrgId } from '@bike4mind/server-utils/billing/savedPayer';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
@@ -461,7 +462,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       await spendFreezeService.assertSpendNotFrozen(
         spendFreezeSubjectForRequest(
           { user, apiKeyInfo: existingFabFile.apiKeyId ? { keyId: existingFabFile.apiKeyId } : undefined },
-          user.organizationId ? String(user.organizationId) : null
+          (await savedPayerOrgId(user)) ?? null
         ),
         { db: { spendFreezes: spendFreezeRepository } }
       );
@@ -543,7 +544,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         });
         let requiresBillingAdmission = false;
         try {
-          billingOrganization = user.organizationId ? await organizationRepository.findById(user.organizationId) : null;
+          billingOrganization = await savedPayerOrg(user);
           requiresBillingAdmission =
             missCostUsd > 0 &&
             (await isOperationalBillingEnabled({ adminSettings: adminSettingsRepository }, logger, {
@@ -639,9 +640,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         // is scoped strictly to the provider try/catch above). An unguarded rejection here would
         // throw the whole run to failed/redelivered over a org lookup, double-charging the lake
         // meter and writing a second ledger row for work that already succeeded.
-        const organization = user.organizationId
-          ? await organizationRepository.findById(user.organizationId).catch(() => null)
-          : null;
+        const organization = await savedPayerOrg(user).catch(() => null);
         // SQS redelivery can double-write this row if the embedding-cache write above has not
         // landed before the container freezes - the same double-count the lake meter already
         // accepts above, so the ledger and meter at least drift together.

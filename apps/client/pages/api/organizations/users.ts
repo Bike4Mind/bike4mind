@@ -1,3 +1,4 @@
+import { requestWorkingOrganizationId } from '@bike4mind/server-utils/organizations/requestWorkingOrganization';
 import { TableQuery } from '@bike4mind/common';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -19,16 +20,13 @@ const handler = baseApi().get(
     });
 
     try {
-      let orgId = req.user.organizationId!;
+      let orgId = await requestWorkingOrganizationId(req);
       if (req.user.isAdmin && filters?.orgId) {
         if (isValidObjectId(filters.orgId)) {
           orgId = filters?.orgId;
         }
       }
 
-      // The `!` above is a lie for a user with no organization: guard before touching orgId, or a
-      // caller who belongs to no org gets a TypeError 500 instead of the 404 this route has always
-      // answered.
       if (!orgId) throw new NotFoundError('Organization not found');
 
       // This report names individual members and their login/export/download counts, so it is an
@@ -36,7 +34,7 @@ const handler = baseApi().get(
       // colleagues' activity. verifyOrgPermission answers NotFoundError identically for a missing org
       // and one the caller may not administer, and admits platform admins (who also supply orgId
       // above). It re-reads the org, so fetch the projected copy only once past the gate.
-      const accessibleOrganization = await verifyOrgPermission(req.user, orgId.toString(), 'manageMembers');
+      const accessibleOrganization = await verifyOrgPermission(req.user, orgId, 'manageMembers');
       await recordOrganizationRead(req, [accessibleOrganization], { view: 'member_activity' });
 
       const organization = await Organization.findById(orgId).select('users -_id');

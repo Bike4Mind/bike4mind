@@ -15,6 +15,7 @@ const {
   mockUserFindById,
   mockOrgFindById,
   mockFindAccessibleById,
+  mockFindMembershipOrgIds,
   mockBillingEnabled,
   mockRecordOperationalUsage,
   mockIsCurrentOrgMember,
@@ -26,6 +27,7 @@ const {
   mockUserFindById: vi.fn(),
   mockOrgFindById: vi.fn(),
   mockFindAccessibleById: vi.fn(),
+  mockFindMembershipOrgIds: vi.fn(),
   mockBillingEnabled: vi.fn(),
   mockRecordOperationalUsage: vi.fn(),
   mockIsCurrentOrgMember: vi.fn(),
@@ -49,20 +51,20 @@ vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importO
     adminSettingsRepository: root.adminSettingsRepository,
   };
 });
-vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async importOriginal => {
-  const root = await import('@bike4mind/database');
-  return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    organizationRepository: root.organizationRepository,
-  };
-});
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async () => ({
+  organizationRepository: (await import('@bike4mind/database')).organizationRepository,
+}));
 vi.mock('@bike4mind/database', () => ({
   fabFileRepository: {},
   fabFileChunkRepository: {},
   apiKeyRepository: {},
   adminSettingsRepository: { getSettingsValue: async () => undefined },
   creditTransactionRepository: {},
-  organizationRepository: { findById: mockOrgFindById, shareable: { findAccessibleById: mockFindAccessibleById } },
+  organizationRepository: {
+    findById: mockOrgFindById,
+    findMembershipOrgIds: mockFindMembershipOrgIds,
+    shareable: { findAccessibleById: mockFindAccessibleById },
+  },
   usageEventRepository: {},
   userRepository: { findById: mockUserFindById },
   lakeAccessEventRepository: {},
@@ -93,7 +95,10 @@ vi.mock('@bike4mind/utils', () => ({
   getSettingsByNames: vi.fn(),
   normalizeId: (value: unknown) => (value == null ? undefined : String(value)),
 }));
-vi.mock('@bike4mind/db-core', () => ({ selfHostOpenSearchEnabled: () => false }));
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
+  selfHostOpenSearchEnabled: () => false,
+}));
 const activePlanResolver = vi.hoisted(() => ({ hasActivePlan: vi.fn() }));
 vi.mock('@bike4mind/server-utils/entitlements/activeSubscriptions', () => ({ activePlanResolver }));
 vi.mock('@bike4mind/server-utils/dataLakes/requestMembership', () => ({ getRequestMembershipOrgIds: async () => [] }));
@@ -138,6 +143,7 @@ beforeEach(() => {
   mockUserFindById.mockResolvedValue(null);
   mockOrgFindById.mockResolvedValue(null);
   mockFindAccessibleById.mockResolvedValue(null);
+  mockFindMembershipOrgIds.mockResolvedValue([]);
   mockBillingEnabled.mockResolvedValue(false);
   mockIsCurrentOrgMember.mockReturnValue(true);
   mockFindActiveFreeze.mockResolvedValue(null);
@@ -202,8 +208,8 @@ describe('runLakeSemanticSearch billing owner and source', () => {
 
   beforeEach(() => {
     mockUserFindById.mockResolvedValue(USER);
-    mockOrgFindById.mockResolvedValue(KEY_ORG);
-    mockFindAccessibleById.mockResolvedValue(SEAT_ORG);
+    mockOrgFindById.mockImplementation(async (id: string) => (id === 'seat-org' ? SEAT_ORG : KEY_ORG));
+    mockFindMembershipOrgIds.mockResolvedValue(['seat-org']);
   });
 
   describe('monthly key spend cap', () => {
@@ -301,8 +307,29 @@ describe('runLakeSemanticSearch billing owner and source', () => {
   it("bills a browser/JWT caller's org seat", async () => {
     await runLakeSemanticSearch(jwtReq, input());
 
-    expect(mockFindAccessibleById).toHaveBeenCalledWith(jwtReq.user, 'seat-org');
     expect(recorded()).toMatchObject({ organization: SEAT_ORG, source: 'api' });
+  });
+
+  it('bills the user once they left the organization saved as their payer', async () => {
+    mockFindMembershipOrgIds.mockResolvedValue([]);
+    await runLakeSemanticSearch(jwtReq, input());
+
+    expect(recorded()).toMatchObject({ organization: null });
+  });
+
+  it('bills the account selected in the web app instead of the saved payer', async () => {
+    const personal = { ...jwtReq, headers: { 'x-billing-account': 'personal' } } as unknown as Request;
+    await runLakeSemanticSearch(personal, input());
+
+    expect(recorded()).toMatchObject({ organization: null });
+  });
+
+  it('refuses a selected organization the caller cannot use rather than searching unbilled', async () => {
+    mockFindAccessibleById.mockResolvedValue(null);
+    const outsider = { ...jwtReq, headers: { 'x-billing-account': 'c'.repeat(24) } } as unknown as Request;
+
+    await expect(runLakeSemanticSearch(outsider, input())).rejects.toMatchObject({ statusCode: 403 });
+    expect(mockSemanticSearch).not.toHaveBeenCalled();
   });
 
   it('refuses a frozen caller with 403 spend_frozen before searching, even when nothing is billed', async () => {
