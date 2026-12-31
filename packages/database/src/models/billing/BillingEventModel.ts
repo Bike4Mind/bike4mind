@@ -103,17 +103,31 @@ export class BillingEventRepository extends BaseRepository<IBillingEventDocument
     return result.upsertedCount > 0;
   }
 
-  /** Which of `userIds` had a payment that drew a Stripe early fraud warning. */
-  async findUsersWithFraudWarning(userIds: readonly string[]): Promise<Set<string>> {
+  /**
+   * Which of `userIds` had a payment that drew an early fraud warning, was refunded (in part or in full, a
+   * subscription charge included) or was disputed. A dispute that closed as won no longer counts.
+   */
+  async findUsersWithFlaggedPayment(userIds: readonly string[]): Promise<Set<string>> {
     if (userIds.length === 0) return new Set();
-    const found = await this.billingEventModel
-      .distinct('ownerId', {
+    const rows = await this.billingEventModel
+      .find({
         ownerType: 'user',
         ownerId: { $in: [...userIds] },
-        type: 'radar.early_fraud_warning.created',
+        type: { $in: ['radar.early_fraud_warning.created', ...BILLING_EVENT_PAYMENT_FOLLOW_UP_TYPES] },
       })
-      .maxTimeMS(2000);
-    return new Set(found.map(String));
+      .select('ownerId type data.disputeId data.status')
+      .maxTimeMS(2000)
+      .lean<Pick<BillingEventRow, 'ownerId' | 'type' | 'data'>[]>();
+    const wonDisputeIds = new Set(
+      rows.flatMap(({ type, data }) =>
+        type === 'charge.dispute.closed' && data?.status === 'won' && data.disputeId ? [data.disputeId] : []
+      )
+    );
+    return new Set(
+      rows.flatMap(({ ownerId, data }) =>
+        ownerId && !(data?.disputeId && wonDisputeIds.has(data.disputeId)) ? [ownerId] : []
+      )
+    );
   }
 
   /**

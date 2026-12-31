@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@bike4mind/database', () => ({
   userRepository: {},
   paymentAttemptRepository: { findUsersWithRiskyPayment: vi.fn(async () => new Set(['risky'])) },
-  billingEventRepository: { findUsersWithFraudWarning: vi.fn(async () => new Set(['warned'])) },
+  billingEventRepository: { findUsersWithFlaggedPayment: vi.fn(async () => new Set(['disputed'])) },
 }));
-vi.mock('../../models/Subscription', () => ({ subscriptionRepository: {} }));
+vi.mock('@bike4mind/server-utils/models/Subscription', () => ({ subscriptionRepository: {} }));
 
 import { findDetectionAccountPaid, liveDetectionAccountPaidDeps } from './detectionAccountPaid';
 
@@ -77,9 +77,9 @@ describe('findDetectionAccountPaid', () => {
     expect(onFlagReadError).toHaveBeenCalledExactlyOnceWith(error);
   });
 
-  it('flags an account with a risky payment or an early fraud warning', async () => {
-    await expect(liveDetectionAccountPaidDeps.flaggedPayerIds(['risky', 'warned', 'clean'])).resolves.toEqual(
-      new Set(['risky', 'warned'])
+  it('flags an account with a risky payment, or one Stripe followed up', async () => {
+    await expect(liveDetectionAccountPaidDeps.flaggedPayerIds(['risky', 'disputed', 'clean'])).resolves.toEqual(
+      new Set(['risky', 'disputed'])
     );
   });
 });

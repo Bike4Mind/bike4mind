@@ -13,7 +13,7 @@ export const FAST_KEY_LINK_SIGNAL_KEY = 'accountLinkKinds';
 export type AccountPaidByUserId = ReadonlyMap<string, ShadowDetectionAccountPaid>;
 
 /**
- * `paid` when every account has paid, `flagged` when they have but a payment was flagged as risky, and null
+ * `paid` when every account has paid, `flagged` when they have but a payment was flagged (paymentFlagged), and null
  * when one has not paid or it is not known whether one paid or was flagged.
  */
 export function paidStandingOf(userIds: readonly string[], paid: AccountPaidByUserId): 'paid' | 'flagged' | null {
@@ -28,13 +28,14 @@ type RankedDetection = Pick<ShadowDetectionItem, 'detector' | 'verdict' | 'userI
 };
 
 /**
- * An unreviewed fast-key detection whose accounts have all paid, with no flagged payment and no link to
- * other accounts. A paying developer uses an API key the same way, so it ranks as likely legitimate.
+ * A fast-key detection whose accounts have all paid, with no flagged payment and no link to other accounts.
+ * A paying developer uses an API key the same way, so it ranks as likely legitimate. The signal records the
+ * links at detection time, and one that is missing is unknown, not none.
  */
-export function isPaidFastKeyDetection(detection: RankedDetection, paid: AccountPaidByUserId): boolean {
-  if (detection.detector !== 'fastKeyFarming' || detection.verdict) return false;
-  const linked = detection.signals.some(({ key, observed }) => key === FAST_KEY_LINK_SIGNAL_KEY && (observed ?? 0) > 0);
-  return !linked && paidStandingOf(detection.userIds, paid) === 'paid';
+function isPaidFastKeyDetection(detection: RankedDetection, paid: AccountPaidByUserId): boolean {
+  if (detection.detector !== 'fastKeyFarming') return false;
+  const links = detection.signals.find(({ key }) => key === FAST_KEY_LINK_SIGNAL_KEY);
+  return links?.observed === 0 && paidStandingOf(detection.userIds, paid) === 'paid';
 }
 
 const REVIEWED_URGENCY = 6;
@@ -46,14 +47,20 @@ const CONCLUSION_URGENCY: Record<DetectionCaseConclusion, number> = {
   likely_legitimate: 5,
 };
 
-/** Lower is more urgent. Spending puts an open question ahead of others with the same conclusion. */
+/**
+ * Lower is more urgent. Spending puts an open question ahead of others with the same conclusion. Paying lowers
+ * only a detection that needs review: likely abuse stays first, which covers an account linked to a larger case
+ * after it was detected, and without a brief that is not known.
+ */
 export function detectionUrgency(
   detection: RankedDetection,
   facts: { conclusion: DetectionCaseConclusion | undefined; spending: boolean; paid: AccountPaidByUserId }
 ): number {
   if (detection.verdict) return REVIEWED_URGENCY;
-  if (isPaidFastKeyDetection(detection, facts.paid)) return CONCLUSION_URGENCY.likely_legitimate;
   if (!facts.conclusion) return NO_BRIEF_URGENCY;
+  if (facts.conclusion === 'needs_review' && isPaidFastKeyDetection(detection, facts.paid)) {
+    return CONCLUSION_URGENCY.likely_legitimate;
+  }
   const urgency = CONCLUSION_URGENCY[facts.conclusion];
   return facts.conclusion === 'likely_legitimate' || facts.spending ? urgency : urgency + 1;
 }

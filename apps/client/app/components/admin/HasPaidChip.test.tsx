@@ -16,7 +16,12 @@ const show = (userIds: string[], ...entries: ReturnType<typeof entry>[]) => {
 describe('HasPaidChip', () => {
   it.each([
     [['a'], [entry('a', true, false)], 'Has paid', 'This account bought credits or paid for a subscription.'],
-    [['a'], [entry('a', true, true)], 'Paid, flagged', 'This account paid, but the payment was flagged as risky.'],
+    [
+      ['a'],
+      [entry('a', true, true)],
+      'Paid, flagged',
+      'This account paid, but a payment was refunded, disputed or flagged as risky.',
+    ],
     [
       ['a', 'b'],
       [entry('a', true, false), entry('b', true, false)],
@@ -27,7 +32,7 @@ describe('HasPaidChip', () => {
       ['a', 'b'],
       [entry('a', true, false), entry('b', true, true)],
       'Paid, flagged',
-      'These accounts paid, but a payment was flagged as risky.',
+      'These accounts paid, but a payment was refunded, disputed or flagged as risky.',
     ],
   ])('says so for %j', async (userIds, entries, label, tooltip) => {
     show(userIds, ...entries);

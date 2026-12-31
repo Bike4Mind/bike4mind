@@ -46,19 +46,37 @@ describe('BillingEventRepository', () => {
     expect(row).toMatchObject({ ownerType: null, ownerId: null, subscriptionId: null, amount: null });
   });
 
-  it('finds the users whose payment drew an early fraud warning', async () => {
-    const type = 'radar.early_fraud_warning.created';
-    await billingEventRepository.record(event({ stripeEventId: 'evt_a', type, ownerId: 'warned' }));
-    await billingEventRepository.record(event({ stripeEventId: 'evt_b', type, ownerId: 'unasked' }));
-    await billingEventRepository.record(
-      event({ stripeEventId: 'evt_c', type, ownerType: 'organization', ownerId: 'org' })
-    );
-    await billingEventRepository.record(
-      event({ stripeEventId: 'evt_d', type: 'charge.refunded', ownerId: 'refunded' })
-    );
+  it('finds the users with a payment that was warned about, refunded or disputed, unless the dispute was won', async () => {
+    const dispute = (id: string, ownerId: string, status: string, closed = false) =>
+      event({
+        stripeEventId: `evt_${id}_${status}`,
+        type: closed ? 'charge.dispute.closed' : 'charge.dispute.created',
+        ownerId,
+        data: { disputeId: id, status },
+      });
+    const warning = 'radar.early_fraud_warning.created';
+    for (const row of [
+      event({ stripeEventId: 'evt_a', type: warning, ownerId: 'warned' }),
+      event({ stripeEventId: 'evt_b', type: warning, ownerId: 'unasked' }),
+      event({ stripeEventId: 'evt_c', type: warning, ownerType: 'organization', ownerId: 'org' }),
+      event({ stripeEventId: 'evt_d', type: 'charge.refunded', ownerId: 'refunded' }),
+      event({ stripeEventId: 'evt_e', type: 'invoice.paid', ownerId: 'clean' }),
+      dispute('dp_1', 'disputed', 'needs_response'),
+      dispute('dp_2', 'lost', 'needs_response'),
+      dispute('dp_2', 'lost', 'lost', true),
+      dispute('dp_3', 'won', 'needs_response'),
+      dispute('dp_3', 'won', 'won', true),
+      dispute('dp_4', 'won one of two', 'won', true),
+      dispute('dp_5', 'won one of two', 'needs_response'),
+    ]) {
+      await billingEventRepository.record(row);
+    }
 
-    const found = await billingEventRepository.findUsersWithFraudWarning(['warned', 'org', 'refunded']);
-    expect(found).toEqual(new Set(['warned']));
+    const asked = ['warned', 'org', 'refunded', 'clean', 'disputed', 'lost', 'won', 'won one of two'];
+    expect(await billingEventRepository.findUsersWithFlaggedPayment(asked)).toEqual(
+      new Set(['warned', 'refunded', 'disputed', 'lost', 'won one of two'])
+    );
+    expect(await billingEventRepository.findUsersWithFlaggedPayment([])).toEqual(new Set());
   });
 
   it('lists one subscription newest first and pages on (occurredAt, id)', async () => {

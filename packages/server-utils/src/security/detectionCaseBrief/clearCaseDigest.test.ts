@@ -1,10 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  FAST_KEY_LINK_SIGNAL_KEY,
-  type DetectionCaseAccount,
-  type DetectionCaseBrief,
-  type ShadowDetectionItem,
-} from '@bike4mind/common';
+import type { DetectionCaseAccount, DetectionCaseBrief, ShadowDetectionItem } from '@bike4mind/common';
+import { buildDetectionCaseBrief, type CaseBriefOptions } from './caseBrief';
 import { buildClearCaseDigest, CLEAR_CASE_DIGEST_MAX_LINES, type ClearCaseDigestInput } from './clearCaseDigest';
 import type { UnreviewedCase } from './unreviewedCaseBriefs';
 
@@ -85,7 +81,6 @@ const input = (cases: UnreviewedCase[], overrides: Partial<ClearCaseDigestInput>
   accounts: new Map(
     cases.flatMap(({ item }) => item.userIds.map(id => [id, account(id, `${id.slice(-2)}***@example.test`)] as const))
   ),
-  accountPaid: new Map(),
   spendingDetectionIds: new Set(),
   truncated: false,
   largerCasesReadFailed: false,
@@ -138,30 +133,44 @@ describe('buildClearCaseDigest', () => {
     expect(text).toContain('Other ungraded detections: 1 part of a larger case.');
   });
 
-  it('lists paid fast-key cases after the others and says they have paid, and puts spending first', () => {
-    const fastKey = (id: string, linkKinds = 0): UnreviewedCase => {
-      const { item, brief } = entry(id, abuse(`case ${id}`));
-      const signals = [{ key: FAST_KEY_LINK_SIGNAL_KEY, label: 'Links', observed: linkKinds, threshold: 1 }];
-      return { item: { ...item, detector: 'fastKeyFarming', signals }, brief };
-    };
-    const paid = (id: string, paymentFlagged: boolean) =>
-      [`u-${id}`, { userId: `u-${id}`, hasPaid: true, paymentFlagged }] as const;
-    const text = buildClearCaseDigest(
-      input([fastKey('paid'), fastKey('linked', 1), fastKey('flagged'), fastKey('unpaid'), fastKey('spending')], {
-        accountPaid: new Map([paid('paid', false), paid('linked', false), paid('flagged', true)]),
-        spendingDetectionIds: new Set(['paid', 'spending']),
-      })
-    )!;
+  it.each([
+    ['needs review on its own', null, '1 need review'],
+    ['is part of a larger case', { accounts: 20 }, '1 part of a larger case'],
+  ] satisfies [string, CaseBriefOptions['largerCase'], string][])(
+    'counts a fast-key detection, which names one account, without listing it when it %s',
+    (_name, largerCase, counted) => {
+      const brief = buildDetectionCaseBrief(
+        [
+          {
+            account: account('u-key', 'k***@example.test'),
+            role: 'named',
+            displayName: null,
+            emailDomain: 'example.test',
+            deviceKeys: [],
+            signupIp: null,
+            signupAsn: null,
+            hostingNetwork: null,
+            campaign: null,
+          },
+        ],
+        { isCommonDevice: () => false, largerCase }
+      );
+      const key = entry('key', brief);
+      const fastKey = { ...key, item: { ...key.item, detector: 'fastKeyFarming' as const } };
 
-    const lines = text.split('\n').filter(line => line.includes(': case '));
-    expect(lines.map(line => /: case (\w+)/.exec(line)?.[1])).toEqual([
-      'spending',
-      'linked',
-      'flagged',
-      'unpaid',
-      'paid',
-    ]);
-    expect(lines.map(line => line.endsWith(', has paid'))).toEqual([false, false, false, false, true]);
+      expect(buildClearCaseDigest(input([fastKey]))).toBeNull();
+      const text = buildClearCaseDigest(input([fastKey, entry('b', abuse('linked'))]))!;
+      expect(text).toContain('1 likely-abuse case to review');
+      expect(text).not.toContain('fastKeyFarming');
+      expect(text).toContain(`Other ungraded detections: ${counted}.`);
+    }
+  );
+
+  it('lists the cases still spending first, and the rest in the order given', () => {
+    const cases = ['a', 'b', 'c'].map(id => entry(id, abuse(`case ${id}`)));
+    const text = buildClearCaseDigest(input(cases, { spendingDetectionIds: new Set(['c']) }))!;
+
+    expect([...text.matchAll(/: case (\w+)/g)].map(match => match[1])).toEqual(['c', 'a', 'b']);
   });
 
   it('says when larger cases could not be checked, only beside the counts it affects', () => {

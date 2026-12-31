@@ -4238,12 +4238,18 @@ describe('detection cases', () => {
           userIds: [payer],
           signals: [{ key: 'accountLinkKinds', label: 'Links', observed: linkKinds, threshold: 1 }],
         });
-      const showPaid = (row: ShadowDetectionRow, paid: ShadowDetectionListResponse['accountPaid']) =>
+      // One account alone needs review; it reads as likely abuse only as part of a larger case.
+      const showPaid = (
+        row: ShadowDetectionRow,
+        paid: ShadowDetectionListResponse['accountPaid'],
+        conclusion: DetectionCaseBrief['conclusion'] = 'needs_review'
+      ) =>
         show(
           urgentList({
-            data: [row, abuse, legitimate],
+            data: [row, abuse, doubt, legitimate],
             briefs: [
-              { detectionId: row.id, brief: briefFor('likely_abuse', 'Abuse') },
+              { detectionId: row.id, brief: briefFor(conclusion, 'Fast key') },
+              { detectionId: doubt.id, brief: briefFor('needs_review', 'Doubt') },
               { detectionId: abuse.id, brief: briefFor('likely_abuse', 'Abuse') },
               { detectionId: legitimate.id, brief: briefFor('likely_legitimate', 'Fine') },
             ],
@@ -4256,7 +4262,7 @@ describe('detection cases', () => {
       it('ranks it with likely legitimate and marks the row after its spending chip', () => {
         const row = fastKey();
         showPaid(row, [{ userId: payer, hasPaid: true, paymentFlagged: false }]);
-        expect(shown()).toEqual(ids(abuse, row, legitimate));
+        expect(shown()).toEqual(ids(abuse, doubt, row, legitimate));
         expect(chip(row.id)).toHaveTextContent('Has paid');
         expect(chip(row.id)?.previousElementSibling).toHaveTextContent('Spending now');
         expect(chip(abuse.id)).toBeNull();
@@ -4269,8 +4275,15 @@ describe('detection cases', () => {
       ])('keeps its rank when %s', (_name, linkKinds, hasPaid, paymentFlagged, label) => {
         const row = fastKey(linkKinds);
         showPaid(row, [{ userId: payer, hasPaid, paymentFlagged }]);
-        expect(shown()).toEqual(ids(row, abuse, legitimate));
+        expect(shown()).toEqual(ids(abuse, row, doubt, legitimate));
         expect(chip(row.id)?.textContent ?? null).toBe(label);
+      });
+
+      it('keeps it first when it reads as likely abuse, still saying it has paid', () => {
+        const row = fastKey();
+        showPaid(row, [{ userId: payer, hasPaid: true, paymentFlagged: false }], 'likely_abuse');
+        expect(shown()).toEqual(ids(row, abuse, doubt, legitimate));
+        expect(chip(row.id)).toHaveTextContent('Has paid');
       });
 
       it.each([

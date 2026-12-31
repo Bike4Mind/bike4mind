@@ -301,8 +301,8 @@ export const shadowDetectionAccountPaidSchema = z.object({
   userId: z.string(),
   hasPaid: z.boolean(),
   /**
-   * Whether a payment of a paying account was flagged: Radar risk elevated or higher, or an early fraud
-   * warning. Null when the account has not paid or this could not be read, so unknown never reads as clean.
+   * Whether a payment of a paying account was flagged: Radar risk elevated or higher, an early fraud warning,
+   * a refund, or a dispute that was not won. Null when the account has not paid or this could not be read, so unknown never reads as clean.
    */
   paymentFlagged: z.boolean().nullable().default(null),
 });

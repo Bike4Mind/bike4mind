@@ -2,9 +2,7 @@ import {
   adminShadowDetectionsPath,
   confirmedStillActiveText,
   detectionUrgency,
-  isPaidFastKeyDetection,
   isPartOfLargerCase,
-  type AccountPaidByUserId,
   type DetectionCaseAccount,
   type DetectionCaseConclusion,
 } from '@bike4mind/common';
@@ -27,8 +25,6 @@ const MAX_EMAILS_PER_LINE = 3;
 export type ClearCaseDigestInput = {
   cases: readonly UnreviewedCase[];
   accounts: ReadonlyMap<string, DetectionCaseAccount>;
-  /** Whether each account paid; one that is missing could not be read and never lowers a case. */
-  accountPaid: AccountPaidByUserId;
   /** Detections with an unsuspended account charged for its own usage since. */
   spendingDetectionIds: ReadonlySet<string>;
   /** True when the window held more ungraded detections than were read. */
@@ -67,7 +63,8 @@ function byUrgency(cases: readonly UnreviewedCase[], input: ClearCaseDigestInput
     detectionUrgency(item, {
       conclusion: brief.conclusion,
       spending: input.spendingDetectionIds.has(item.id),
-      paid: input.accountPaid,
+      // Whether an account paid never moves a likely_abuse case, so it is not read.
+      paid: new Map(),
     });
   return [...cases].sort((left, right) => urgency(left) - urgency(right));
 }
@@ -75,8 +72,7 @@ function byUrgency(cases: readonly UnreviewedCase[], input: ClearCaseDigestInput
 function caseLine(entry: UnreviewedCase, input: ClearCaseDigestInput): string {
   const url = input.toAppUrl(adminShadowDetectionsPath(entry.item.detector));
   const label = url ? `<${url}|${entry.item.detector}>` : entry.item.detector;
-  const hasPaid = isPaidFastKeyDetection(entry.item, input.accountPaid) ? ', has paid' : '';
-  return `- ${label}: ${escapeSlack(entry.brief.headline)}${maskedEmailsOf(entry, input.accounts)}${hasPaid}`;
+  return `- ${label}: ${escapeSlack(entry.brief.headline)}${maskedEmailsOf(entry, input.accounts)}`;
 }
 
 const OTHER_CONCLUSION_TEXT: Record<Exclude<DetectionCaseConclusion, 'likely_abuse'>, string> = {

@@ -1,14 +1,17 @@
 import type { ShadowDetectionAccountPaid } from '@bike4mind/common';
 import { billingEventRepository, paymentAttemptRepository, userRepository } from '@bike4mind/database';
-import { hasPurchasedCredits } from '../../entitlements/paidStanding';
-import { SubscriptionOwnerType } from '../../lib/subscriptions/types';
-import { subscriptionRepository } from '../../models/Subscription';
+import { hasPurchasedCredits } from '@bike4mind/server-utils/entitlements/paidStanding';
+import { SubscriptionOwnerType } from '@bike4mind/server-utils/lib/subscriptions/types';
+import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
 
 export type DetectionAccountPaidDeps = {
   /** Keyed by account; an id with no user record is absent. */
   creditPurchaseStampsByIds: (userIds: string[]) => Promise<Map<string, Date | null>>;
   billedSubscriberIds: (userIds: string[]) => Promise<Set<string>>;
-  /** The accounts with a payment Radar rated elevated or higher, or that drew an early fraud warning. */
+  /**
+   * The accounts with a payment that Radar rated elevated or higher, drew an early fraud warning, was refunded
+   * or was disputed (unless the dispute was won).
+   */
   flaggedPayerIds: (userIds: string[]) => Promise<Set<string>>;
 };
 
@@ -16,11 +19,11 @@ export const liveDetectionAccountPaidDeps: DetectionAccountPaidDeps = {
   creditPurchaseStampsByIds: ids => userRepository.findCreditPurchaseStamps(ids),
   billedSubscriberIds: ids => subscriptionRepository.findOwnersWithBilledSubscription(SubscriptionOwnerType.User, ids),
   flaggedPayerIds: async ids => {
-    const [risky, warned] = await Promise.all([
+    const [risky, followedUp] = await Promise.all([
       paymentAttemptRepository.findUsersWithRiskyPayment(ids),
-      billingEventRepository.findUsersWithFraudWarning(ids),
+      billingEventRepository.findUsersWithFlaggedPayment(ids),
     ]);
-    return new Set([...risky, ...warned]);
+    return new Set([...risky, ...followedUp]);
   },
 };
 

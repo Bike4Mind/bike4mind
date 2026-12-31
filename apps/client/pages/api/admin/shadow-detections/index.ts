@@ -8,12 +8,12 @@ import { shadowDetectionRepository, usageEventRepository, userRepository } from 
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
-import { findDetectionAccountPaid } from '@bike4mind/server-utils/security/detectionCaseBrief/detectionAccountPaid';
 import { loadCaseBriefs, type CaseBriefs } from '@bike4mind/server-utils/security/detectionCaseBrief/loadCaseBriefs';
 import { spendingSinceDetection } from '@bike4mind/server-utils/security/detectionCaseBrief/spendingSinceDetection';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { adminApi } from '@server/middlewares/adminApi';
 import { findDetectionAccountActivity } from '@server/admin/detectionAccountActivity';
+import { findDetectionAccountPaid } from '@server/admin/detectionAccountPaid';
 import { respond } from '@server/utils/respond';
 
 const ONE_MINUTE_MS = 60_000;

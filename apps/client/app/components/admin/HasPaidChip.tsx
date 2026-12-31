@@ -19,12 +19,12 @@ export const paidChipOf = (userIds: readonly string[], paid: AccountPaidByUserId
   return {
     status,
     explanation: single
-      ? 'This account paid, but the payment was flagged as risky.'
-      : 'These accounts paid, but a payment was flagged as risky.',
+      ? 'This account paid, but a payment was refunded, disputed or flagged as risky.'
+      : 'These accounts paid, but a payment was refunded, disputed or flagged as risky.',
   };
 };
 
-/** Marks accounts that have paid, or paid with a payment flagged as risky. */
+/** Marks accounts that have paid, or paid with a payment refunded, disputed or flagged as risky. */
 export const HasPaidChip: React.FC<{ paid: PaidChip; testId: string }> = ({ paid, testId }) => {
   const flagged = paid.status === 'flagged';
   const label = flagged ? 'Paid, flagged' : 'Has paid';

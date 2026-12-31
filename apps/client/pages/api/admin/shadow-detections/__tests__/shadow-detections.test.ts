@@ -70,9 +70,7 @@ vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/loadCaseBriefs', ()
 }));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: { update: h.userWrite } }));
 vi.mock('@server/admin/detectionAccountActivity', () => ({ findDetectionAccountActivity: h.accountActivity }));
-vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/detectionAccountPaid', () => ({
-  findDetectionAccountPaid: h.accountPaid,
-}));
+vi.mock('@server/admin/detectionAccountPaid', () => ({ findDetectionAccountPaid: h.accountPaid }));
 vi.mock('@bike4mind/server-utils/models/Subscription', () => ({ subscriptionRepository: {} }));
 vi.mock('@server/security/interventionRelease', () => ({ releaseHoldsAfterVerdict: h.releaseAfterVerdict }));
 vi.mock('@server/admin/ai/audit', () => ({
