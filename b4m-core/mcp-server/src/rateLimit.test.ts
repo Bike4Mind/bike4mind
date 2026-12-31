@@ -25,8 +25,10 @@ describe('rateLimitMessage', () => {
   });
 
   it.each([
+    ['59', 'a minute'],
     ['60', 'a minute'],
     ['61', 'about 2 minutes'],
+    ['3600', 'about 60 minutes'],
     ['7200', 'about 2 hours'],
   ])('names the wait of any other limit for Retry-After %s', (retryAfter, wait) => {
     expect(rateLimitMessage(refused({ error: 'Too many requests' }, retryAfter))).toBe(
@@ -42,6 +44,9 @@ describe('rateLimitMessage', () => {
     ['18001', 'about 6 hours;'],
     [undefined, 'up to a day;'],
     ['soon', 'up to a day;'],
+    ['-1', 'up to a day;'],
+    ['1.5', 'up to a day;'],
+    ['9'.repeat(310), 'up to a day;'],
   ])('names the daily limit and its reset for Retry-After %s', (retryAfter, reset) => {
     expect(rateLimitMessage(refused(daily, retryAfter))).toBe(
       `This key has reached its daily request limit. It resets in ${reset} retrying sooner will not help.`
@@ -57,7 +62,7 @@ describe('rateLimitMessage', () => {
     );
   });
 
-  it.each([null, '', 5])('ignores an upgradeUrl of %j', upgradeUrl => {
+  it.each([null, '', '   ', 'not a URL', '/billing/plans', 5])('ignores an upgradeUrl of %j', upgradeUrl => {
     expect(rateLimitMessage(refused({ ...daily, upgradeUrl }, '7200'))).toMatch(/^This key has reached its daily/);
   });
 
@@ -84,6 +89,20 @@ describe('parseRetryAfter', () => {
     expect(parseRetryAfter({})).toBeNull();
     expect(parseRetryAfter({ 'retry-after': 'soon' })).toBeNull();
   });
+
+  it.each(['Thu, 01 Jan 1970 00:00:30 GMT', 'Thursday, 01-Jan-70 00:00:30 GMT', 'Thu Jan  1 00:00:30 1970'])(
+    'rounds up seconds for the HTTP-date %s',
+    date => {
+      expect(parseRetryAfter({ 'retry-after': date }, 900)).toBe(30);
+    }
+  );
+
+  it.each(['', '-1', '+1', '1.5', '2027-01-01T00:00:00Z', '9007199254740993'])(
+    'ignores malformed delays %j',
+    header => {
+      expect(parseRetryAfter({ 'retry-after': header }, 0)).toBeNull();
+    }
+  );
 });
 
 describe('callers of rateLimitMessage', () => {
@@ -169,10 +188,15 @@ describe('callers of rateLimitMessage', () => {
     expect(readOnly.filter(name => !covered.has(name))).toEqual([]);
   });
 
-  it('the notebook resource says when the daily limit resets', async () => {
-    const client = await connectClient(makeCtx({ transport: mockTransport(async () => res) }));
-    await expect(client.readResource({ uri: `b4m://notebook/${id}` })).rejects.toThrow(expected);
-  });
+  it.each(['getSessionById', 'listSessionQuests'])(
+    'the notebook resource says when the daily limit resets if %s is refused',
+    async refusedOperation => {
+      const transport = mockTransport(async op => (op === refusedOperation ? res : json(200, { name: 'Notes' })));
+      const client = await connectClient(makeCtx({ transport }));
+      await expect(client.readResource({ uri: `b4m://notebook/${id}` })).rejects.toThrow(expected);
+      expect(transport.call).toHaveBeenCalledTimes(refusedOperation === 'getSessionById' ? 1 : 2);
+    }
+  );
 
   it.each([
     ['fails', 403, true],
