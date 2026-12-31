@@ -8,6 +8,7 @@ import { useUser } from '@client/app/contexts/UserContext';
 import { useEntitlements } from '@client/app/hooks/data/entitlements';
 import { MODEL_CATALOG_QUERY_KEY } from '@client/app/hooks/data/useModelInfo';
 import useChatActions from '@client/app/hooks/useChatActions';
+import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useUpgradeReturnNote } from '@client/app/stores/useUpgradeReturnNote';
 import { formatCreditAmount } from '@client/app/utils/formatCredits';
 import { updateSessionToServer } from '@client/app/utils/sessionsAPICalls';
@@ -74,6 +75,8 @@ const ActiveNote = ({
   const markModelApplied = useUpgradeReturnNote(s => s.markModelApplied);
   const clear = useUpgradeReturnNote(s => s.clear);
   const sendPrompt = useChatActions(s => s.sendPrompt);
+  // Every send empties the composer, so a rerun would erase a message still being written.
+  const hasDraft = useChatInput(s => s.chatInputValue.trim() !== '');
   const queryClient = useQueryClient();
   const [pollExpired, setPollExpired] = useState(false);
   const [isSending, setIsSending] = useState(false);
@@ -124,8 +127,8 @@ const ActiveNote = ({
 
   const isOnTarget = !!target && current.modelApplied && selectedModelId === target.id;
   const prompt = useMemo(
-    () => (isOnTarget && canSend ? rerunnablePrompt(history, current.userId) : null),
-    [isOnTarget, canSend, history, current.userId]
+    () => (isOnTarget && canSend && !hasDraft ? rerunnablePrompt(history, current.userId) : null),
+    [isOnTarget, canSend, hasDraft, history, current.userId]
   );
 
   const rerun = async () => {

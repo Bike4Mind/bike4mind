@@ -25,6 +25,7 @@ vi.mock('@client/app/hooks/useChatActions', () => ({
 vi.mock('@client/app/utils/sessionsAPICalls', () => ({ updateSessionToServer: h.save }));
 vi.mock('./SessionCreditsButtons', () => ({ SECONDARY_CREDIT_BUTTON_PROPS: {} }));
 
+import { useChatInput } from '@client/app/hooks/useChatInput';
 import { useUpgradeReturnNote } from '@client/app/stores/useUpgradeReturnNote';
 import { PLAN_POLL_LIMIT_MS, PLAN_POLL_MS, rerunnablePrompt, UpgradeReturnNote } from './UpgradeReturnNote';
 
@@ -69,6 +70,7 @@ describe('UpgradeReturnNote', () => {
     h.save.mockResolvedValue(undefined);
     h.sendPrompt.mockResolvedValue(true);
     useUpgradeReturnNote.getState().clear();
+    useChatInput.setState({ chatInputValue: '' });
   });
   afterEach(() => vi.useRealTimers());
 
@@ -144,6 +146,18 @@ describe('UpgradeReturnNote', () => {
 
     await act(async () => void fireEvent.click(screen.getByTestId('upgrade-return-rerun-btn')));
     expect(screen.queryByTestId('upgrade-return-note')).toBeNull();
+  });
+
+  it('offers the rerun only while the message box is empty', () => {
+    useChatInput.setState({ chatInputValue: 'And what about winter?' });
+    start();
+    useUpgradeReturnNote.getState().markModelApplied();
+    render(ui({ selectedModelId: 'opus' }));
+    expect(text()).toContain('This chat now uses Opus.');
+    expect(screen.queryByTestId('upgrade-return-rerun')).toBeNull();
+
+    act(() => useChatInput.setState({ chatInputValue: '' }));
+    expect(screen.getByTestId('upgrade-return-rerun')).toBeTruthy();
   });
 
   it('welcomes an upgrade that did not start from a model without switching anything', () => {
