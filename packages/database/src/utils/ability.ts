@@ -19,6 +19,7 @@ import {
   hasAdminPermission,
   hasDeveloperUserTag,
   readableGroupIds,
+  spaceShareReadCondition,
   ORG_MEMBERSHIP_ACL_PERMISSIONS,
 } from '@bike4mind/common';
 
@@ -107,6 +108,16 @@ export function applySharedShareableRules(
 }
 
 /**
+ * Read through a Space share, for a user whose request attached Space reach. Called from both
+ * ability builders with the Session model each one imported; the condition is the one
+ * SharableDocumentModel's read arms use.
+ */
+export function applySpaceShareReadRule(allow: AllowFn, user: object, session: ShareableSubject) {
+  const condition = spaceShareReadCondition(user);
+  if (condition) allow(Permission.read, session, condition as MongoQuery);
+}
+
+/**
  * Organization's share arms: the same as applySharedShareableRules except that read is
  * membership-only (no isGlobalRead, no group share), matching the REST org routes. Called from both
  * ability builders with the Organization model each one imported.
@@ -171,6 +182,7 @@ export function defineAbilitiesFor(user: IUserDocument | undefined) {
     }
 
     applySharedShareableRules(allow, user, [Session, FabFile, Project]);
+    applySpaceShareReadRule(allow, user, Session);
     applyOrganizationShareableRules(allow, user, Organization);
 
     // Additional permissions for specific resources:

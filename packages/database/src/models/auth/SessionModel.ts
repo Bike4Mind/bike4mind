@@ -6,6 +6,7 @@ import BaseRepository, { convertId } from '@bike4mind/db-core';
 import {
   ShareableDocumentRepository,
   ShareableDocumentSchema,
+  SpaceShareableSchema,
   updateAccessArms,
 } from '../content/SharableDocumentModel';
 import {
@@ -354,6 +355,7 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
     voiceConnectBy: { type: Date, required: false },
     voiceProviderConversationId: { type: String, required: false },
     ...ShareableDocumentSchema,
+    spaces: { type: [SpaceShareableSchema], default: undefined },
   },
   {
     timestamps: true,
@@ -1230,6 +1232,9 @@ SessionSchema.index({ deletedAt: 1, isGlobalRead: 1 });
 // Group-share arm of readAccessArms (the workspace-colleague check in GET /api/users/[id]); without it
 // that $or scans every session.
 SessionSchema.index({ deletedAt: 1, 'groups.groupId': 1 });
+
+// Space arm of readAccessArms, present only for a caller whose reader route attached Space reach.
+SessionSchema.index({ deletedAt: 1, 'spaces.spaceId': 1 });
 
 // Tag-based search indexes
 SessionSchema.index({ deletedAt: 1, 'tags.name': 1, userId: 1 });

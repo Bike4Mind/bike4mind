@@ -20,12 +20,19 @@ export { CORE_TUTORIAL_SHEET_TAG };
 
 const sheets = tutorialSheets({ tag: CORE_TUTORIAL_SHEET_TAG });
 
-type ShareFields = { isGlobalRead?: boolean; isGlobalWrite?: boolean; users?: unknown[]; groups?: unknown[] };
+type ShareFields = {
+  isGlobalRead?: boolean;
+  isGlobalWrite?: boolean;
+  users?: unknown[];
+  groups?: unknown[];
+  spaces?: unknown[];
+};
 const isShared = (session: ShareFields) =>
   !!session.isGlobalRead ||
   !!session.isGlobalWrite ||
   (session.users?.length ?? 0) > 0 ||
-  (session.groups?.length ?? 0) > 0;
+  (session.groups?.length ?? 0) > 0 ||
+  (session.spaces?.length ?? 0) > 0;
 
 /**
  * Whether the notebook holds knowledge the user chose. The walk attaches the user's own copy of its sample sheet,

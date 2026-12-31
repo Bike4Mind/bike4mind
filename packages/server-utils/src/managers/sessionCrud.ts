@@ -476,7 +476,8 @@ export const getSharedSessionsByUser = async (
   hasMore: boolean;
 }> => {
   const sessions = await sessionRepository.shareable.findAllShared(user);
-  const q = Session.where({ _id: { $in: sessions.map(s => s.id) } });
+  // A sharer is always in the Space they share with, so the owner matches their own Space share.
+  const q = Session.where({ _id: { $in: sessions.map(s => s.id) }, userId: { $ne: user.id } });
 
   // Trimmed to match the own list (SessionModel ownSessionListQuery).
   const term = search?.trim();
