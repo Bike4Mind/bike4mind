@@ -21,6 +21,7 @@ import { CommandArgExtra } from '@client/app/utils/commands';
 import {
   classifyQueryComplexity,
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+  MODEL_TRIAL_UNAVAILABLE_ERROR_CODE,
   type SessionRetentionMode,
 } from '@bike4mind/common';
 import { createOptimisticSessionId } from '@client/app/utils/llm';
@@ -95,6 +96,8 @@ export type LLMCommandArgs = {
   /** Platform connector ids switched on in the Tools menu (LLMContext.enabledPlatformMcpConnections). */
   enabledPlatformMcpConnections?: string[];
   optimisticSessionId?: string;
+  /** Ask for a free try of `model` (see SessionTurnComposerOptionsSchema.modelTrial). */
+  modelTrial?: boolean;
   /** Agent-mode toggle state forwarded through to the chat completion payload. */
   agentMode?: LLMApiRequestBody['agentMode'];
 } & LLMSettings;
@@ -173,6 +176,7 @@ export async function handleLLMCommand(
       enabledPlatformMcpConnections,
       optimisticSessionId,
       agentMode,
+      modelTrial,
     } = args;
 
     perfLogger.log('tools', tools);
@@ -239,6 +243,7 @@ export async function handleLLMCommand(
       imageConfig: _omitImageConfig,
       audioConfig: _omitAudioConfig,
       agentMode: _omitAgentMode,
+      modelTrial: _omitModelTrial,
       // Both are sent as top-level request fields above; without these they would also ride
       // `params`, which is the same duplication every other field in this list exists to avoid.
       questId: _omitQuestId,
@@ -392,7 +397,7 @@ export async function handleLLMCommand(
         );
       }
 
-      const data = await sendComposerTurn(requestPayload, currentSession, SEND_REQUEST_TIMEOUT_MS);
+      const data = await sendComposerTurn(requestPayload, currentSession, SEND_REQUEST_TIMEOUT_MS, { modelTrial });
       if (data?.modelSwitch) useDailyLimitSwitch.getState().record(data.session.id, data.modelSwitch);
 
       // Store the sent time in the quest data for later calculation
@@ -416,6 +421,8 @@ export async function handleLLMCommand(
 
       if (status === 404) {
         toast.error(i18n.t('session.errors.notebookDeleted'));
+      } else if (status === 403 && error.response?.data?.errorCode === MODEL_TRIAL_UNAVAILABLE_ERROR_CODE) {
+        toast.error(i18n.t('session.errors.modelTrialUnavailable'));
       } else if (status === 403 && isModelAccessRefusal(error.response?.data)) {
         // An admin turned the model off after this picker loaded; refetch access so the picker drops it now
         // rather than when the access revision reaches this tab.

@@ -120,6 +120,7 @@ import {
   cheapLaneProcessOption,
   type CheapLaneAdmission,
 } from '@bike4mind/server-utils/billing/cheapLane';
+import type { ModelTrialGrant } from '@bike4mind/server-utils/billing/modelTrial';
 import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
@@ -353,12 +354,17 @@ export type ProcessQuestOptions = {
   /** Sink for the turn's websocket frames; see IChatCompletionServiceOptions.clientMessageSender. */
   clientMessageSender?: ClientFrameSender;
   desktopTools?: readonly ((getTurnSignal: () => AbortSignal | undefined) => ICompletionOptionTools)[];
+  /**
+   * A free try granted by the turn route (packages/server-utils/src/billing/modelTrial.ts). An argument and not a
+   * field of the quest body, so no request or queued message can carry one.
+   */
+  modelTrial?: ModelTrialGrant['processOptions'];
 };
 
 export async function processQuest(
   params: z.infer<typeof QuestStartBodySchema>,
   logger: Logger,
-  { clientMessageSender, desktopTools }: ProcessQuestOptions = {}
+  { clientMessageSender, desktopTools, modelTrial }: ProcessQuestOptions = {}
 ): Promise<void> {
   const handlerStartTime = Date.now();
   logger.debug('Quest processor start');
@@ -521,7 +527,7 @@ export async function processQuest(
       user,
       customMcp: functionAndConnectorToolHost('chat', origin),
       audioToolJobs: buildAudioToolJobs(undefined, origin),
-      ...(cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {}),
+      ...(modelTrial ?? (cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {})),
       onStatusUpdate: liveActivity.onStatusUpdate,
       onFeatureUsed: turnFeatures.onFeatureUsed,
       ...(clientMessageSender ? { clientMessageSender } : {}),

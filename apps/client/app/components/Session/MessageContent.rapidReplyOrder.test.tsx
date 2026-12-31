@@ -66,7 +66,10 @@ vi.mock('@client/app/hooks/data/feedback', () => ({
     userId,
   ],
 }));
-vi.mock('@client/app/hooks/data/useModelInfo', () => ({ useModelInfo: () => ({ data: [] }) }));
+vi.mock('@client/app/hooks/data/useModelInfo', () => ({
+  useModelInfo: () => ({ data: [] }),
+  useLockedModels: () => ({ data: [{ id: 'locked-model', name: 'Locked Model' }] }),
+}));
 vi.mock('@client/app/hooks/data/settings', () => ({ useSettingsFromServer: () => ({ data: [] }) }));
 vi.mock('@client/app/hooks/usePublishShare', () => ({
   usePublishShare: () => ({ publishAndShare: vi.fn(), modal: null }),

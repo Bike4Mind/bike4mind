@@ -98,7 +98,7 @@ export function laneModelsFromCatalog(
   return cheapLaneModelIds(statuses);
 }
 
-async function loadPlatformCatalog() {
+export async function loadPlatformCatalog() {
   // Dynamic: the adapters and the key service are heavy, and a turn door must not load them while the lane is off.
   const [
     { buildApiKeyTable, getAvailableModels },
@@ -218,7 +218,9 @@ export async function admitCheapLaneTurn(input: {
       ...(outOfCredits
         ? {
             outOfCredits,
-            checkToolSpend: refuseOutOfCreditsToolSpend,
+            checkToolSpend: refusePlatformPaidToolSpend(
+              'You are out of credits. Add credits to use image tools and other paid tools.'
+            ),
             budget: createCheapLaneBudget({
               userId: user.id,
               platformDailyUsd: laneSettings.outOfCreditsDailyBudgetUsd,
@@ -325,10 +327,12 @@ export function cheapLaneProcessOption(admission: CheapLaneAdmission): CheapLane
   };
 }
 
-/** The platform pays for chat on a lane model only, not for image or other paid tools. */
-async function refuseOutOfCreditsToolSpend(credits: number): Promise<void> {
-  if (credits <= 0) return;
-  throw insufficientCreditsError('You are out of credits. Add credits to use image tools and other paid tools.');
+/** On a turn the platform pays for, it pays for the chat model only, not for image or other paid tools. */
+export function refusePlatformPaidToolSpend(message: string): (credits: number) => Promise<void> {
+  return async credits => {
+    if (credits <= 0) return;
+    throw insufficientCreditsError(message);
+  };
 }
 
 /**

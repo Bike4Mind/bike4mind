@@ -105,7 +105,7 @@ export function isImageModel(model: string): model is ImageModelName {
 // Input that starts with one of these is a command and is sent as typed.
 const KNOWN_COMMANDS = ['/create_agent', '/feedback', '/llm', '/roll', '/key', '/models', '/admin', '/more'];
 
-const startsWithKnownCommand = (input: string) => KNOWN_COMMANDS.some(cmd => input.startsWith(cmd));
+export const startsWithKnownCommand = (input: string) => KNOWN_COMMANDS.some(cmd => input.startsWith(cmd));
 
 /**
  * Whether a send is a chat image send (chatImageSend.ts) rather than a command: with live AI on and no typed command,

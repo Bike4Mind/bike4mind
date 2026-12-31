@@ -69,6 +69,7 @@ export class ChatCompletionInvoke {
   private invokeLambda?: (params: z.infer<typeof QuestStartBodySchema>) => Promise<void>;
   private getEntitlements: IChatCompletionServiceOptions['getEntitlements'];
   private autoNameSession: IChatCompletionServiceOptions['autoNameSession'];
+  private grantedModelId: string | undefined;
   /** Session fetched during invoke; exposed for the wait=true path to avoid a re-fetch in process. */
   public prefetchedSession: ISessionDocument | null = null;
   /** Organization fetched during invoke; exposed for the wait=true path to avoid a re-fetch in process. */
@@ -90,6 +91,7 @@ export class ChatCompletionInvoke {
     this.invokeLambda = options.invokeLambda;
     this.getEntitlements = options.getEntitlements;
     this.autoNameSession = options.autoNameSession;
+    this.grantedModelId = options.grantedModelId;
   }
 
   /**
@@ -579,6 +581,7 @@ export class ChatCompletionInvoke {
         models: modelInfo,
         enforceCredits: enforceCredits === true,
         freeTierAllowedModels,
+        grantedModelId: this.grantedModelId,
         call: { feature: 'chat', viaApiKey: authOrigin === 'apiKey' },
         orgModelPolicy: readOrgModelPolicy(organization?.modelPolicy),
       });
@@ -681,7 +684,8 @@ export class ChatCompletionInvoke {
         this.logger.info('🌍 [SERVER] invokeLambda start:', new Date().toISOString());
         await this.invokeLambda(this.questStartParams);
         // Pinned only after the access check and dispatch: a model that cannot run must not stick to the session.
-        if (session.lastUsedModel !== model.id) {
+        // A granted model runs this turn only, so the session keeps the user's own pick.
+        if (session.lastUsedModel !== model.id && this.grantedModelId !== model.id) {
           await this.db.sessions
             .update({ id: sessionId, lastUsedModel: model.id })
             .catch(error => this.logger.warn(`Failed to pin ${model.id} to session ${sessionId}`, error));

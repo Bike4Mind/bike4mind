@@ -229,6 +229,7 @@ export * from './utils/randomUuid';
 export * from './apiKeyRateLimitHeaders';
 export * from './freeTierDailyCreditHeaders';
 export * from './cheapLane';
+export * from './modelTrial';
 export * from './newAccountSpendCapped';
 export * from './freeTierFeatureAccess';
 export * from './freeTierApiBlockedModels';

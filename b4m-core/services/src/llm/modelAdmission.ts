@@ -45,6 +45,12 @@ export type ModelAdmissionInput = {
   getEntitlements?: () => Promise<string[]>;
   /** The resolved catalog; when given, a disabled or (credits on) unpriced text model is refused. */
   models?: ModelInfo[];
+  /**
+   * A model the host granted for this one turn although the plan does not include it (a free try,
+   * packages/server-utils/src/billing/modelTrial.ts). Lifts only the paid-plan refusal, for exactly this id in web
+   * chat; every other rule still applies. Server-set, never from a request.
+   */
+  grantedModelId?: string;
   /** The enforceCredits admin setting. */
   enforceCredits?: boolean;
   /**
@@ -256,6 +262,7 @@ export function createModelAdmission({
   models,
   enforceCredits,
   freeTierAllowedModels,
+  grantedModelId,
   call,
   featureAdminRoleWithheld,
   orgModelPolicy,
@@ -280,6 +287,7 @@ export function createModelAdmission({
     if (!freeTierAllowedModels) return null;
     const feature = options?.feature ?? call?.feature;
     const viaApiKey = options?.viaApiKey ?? call?.viaApiKey;
+    if (grantedModelId === modelId && feature === 'chat' && viaApiKey !== true) return null;
     const { featureRules } = freeTierAllowedModels;
     const rule = feature ? featureRules?.[feature] : undefined;
     const keysRefused = viaApiKey === true && rule?.allowApiKey === false;

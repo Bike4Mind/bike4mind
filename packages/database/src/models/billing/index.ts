@@ -14,6 +14,7 @@ export * from './ReferralSubscriptionRewardModel';
 export * from './UsageEventModel';
 export * from './VoiceCallModel';
 export * from './ModelPriceModel';
+export * from './ModelTrialUseModel';
 export * from './ProviderInvoiceModel';
 export * from './SpendReconciliationModel';
 export * from './SpokeBudgetModel';

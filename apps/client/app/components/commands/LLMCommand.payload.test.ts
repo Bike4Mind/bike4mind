@@ -374,3 +374,16 @@ describe('handleLLMCommand - composer fields on the turns path', () => {
     expect(turnBody().composer).not.toHaveProperty('retentionMode');
   });
 });
+
+describe('handleLLMCommand - a free try', () => {
+  beforeEach(() => {
+    sendComposerTurn.mockReset();
+    sendComposerTurn.mockResolvedValue({ quest: { id: 'quest-1' }, session: { id: 'session-1' } });
+  });
+
+  it('asks for it beside the payload, not inside the model parameters', async () => {
+    await handleLLMCommand({ ...baseArgs(), modelTrial: true });
+    expect(sendComposerTurn.mock.calls[0][3]).toEqual({ modelTrial: true });
+    expect(llmRequestBody().params).not.toHaveProperty('modelTrial');
+  });
+});

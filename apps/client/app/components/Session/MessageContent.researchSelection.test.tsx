@@ -71,6 +71,7 @@ vi.mock('@client/app/hooks/data/feedback', () => ({
 }));
 vi.mock('@client/app/hooks/data/useModelInfo', () => ({
   useModelInfo: () => ({ data: [] }),
+  useLockedModels: () => ({ data: [{ id: 'locked-model', name: 'Locked Model' }] }),
 }));
 vi.mock('@client/app/hooks/data/settings', () => ({
   useSettingsFromServer: () => ({ data: [] }),

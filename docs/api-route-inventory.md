@@ -1268,6 +1268,12 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/model-hub/curated/v2/[file]` | GET | handler | - | - | no | - | 0 |
 
+### model-trial
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/model-trial` | GET | jwt | - | - | no | - | 1: `hooks/data/modelTrial.ts` |
+
 ### models
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |

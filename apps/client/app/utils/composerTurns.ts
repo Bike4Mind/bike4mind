@@ -19,9 +19,15 @@ const TOKEN_REFRESH_PROBE_PATH = '/api/v1/client-config';
 const NEW_SESSION_NAME = 'New Notebook';
 
 type ComposerTurnBody = SessionTurnRequest & { composer: SessionTurnComposerOptions };
+/** `modelTrial` asks the server to run the turn as a free try of the payload's model. */
+type ComposerTurnOptions = { modelTrial?: boolean };
 
 /** Splits the composer's llm.ts payload into the public turn request plus the `composer` extras. */
-export function buildComposerTurnBody(payload: LLMApiRequestBody, sessionId: string): ComposerTurnBody {
+export function buildComposerTurnBody(
+  payload: LLMApiRequestBody,
+  sessionId: string,
+  { modelTrial }: ComposerTurnOptions = {}
+): ComposerTurnBody {
   const {
     sessionId: _sessionId,
     agentIds: _agentIds,
@@ -40,7 +46,12 @@ export function buildComposerTurnBody(payload: LLMApiRequestBody, sessionId: str
     model,
     ...(organizationId !== undefined ? { organization_id: organizationId } : {}),
     ...(clientSubmittedAt !== undefined ? { client_submitted_at: clientSubmittedAt } : {}),
-    composer: { ...composerFields, params: llmParams, allowModelSwitch: true } as SessionTurnComposerOptions,
+    composer: {
+      ...composerFields,
+      params: llmParams,
+      allowModelSwitch: true,
+      ...(modelTrial ? { modelTrial: true } : {}),
+    } as SessionTurnComposerOptions,
   };
 }
 
@@ -175,7 +186,8 @@ export type ComposerTurnResult = {
 export async function sendComposerTurn(
   payload: LLMApiRequestBody,
   currentSession: ISessionDocument | null | undefined,
-  timeoutMs: number
+  timeoutMs: number,
+  options: ComposerTurnOptions = {}
 ): Promise<ComposerTurnResult> {
   const deadline = Date.now() + timeoutMs;
   const remainingMs = () => Math.max(deadline - Date.now(), 1);
@@ -207,7 +219,7 @@ export async function sendComposerTurn(
 
   let started: TurnStarted;
   try {
-    started = await postTurn(buildComposerTurnBody(payload, session.id), remainingMs());
+    started = await postTurn(buildComposerTurnBody(payload, session.id, options), remainingMs());
   } catch (error) {
     streaming.resetStreaming(session.id);
     // A 4xx is a refusal from before the turn was created, and the session is created only

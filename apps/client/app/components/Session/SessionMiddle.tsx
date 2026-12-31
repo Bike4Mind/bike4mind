@@ -304,11 +304,12 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
   // reason ChatHistory re-rendered on every streaming chunk.)
   const sendMessage = useStableCallback(
     async (messageData: Partial<IChatHistoryItem>, options: SendMessageOptions = { isRetry: false }) => {
-      const { isRetry, isImageEdit, isVariation, correctsQuestId } = options;
+      const { isRetry, isImageEdit, isVariation, correctsQuestId, modelTrial } = options;
       if (readOnly) return;
       if (!sessionId) return;
       if (!messageData.prompt?.trim()) return;
       if (isRetry && !messageData.id) return;
+      const turnModel = modelTrial?.modelId ?? model;
 
       const llmSettings: LLMSettings = {
         temperature: temperature ?? 0.7,
@@ -336,8 +337,15 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
       };
 
       const enabledFiles = workBenchFiles.map(file => file.fileName);
-      const [command, params] = extractCommandAndParams(liveAI, model, historyLines, messageData?.prompt, enabledFiles);
-      const imageSendMode = chatImageSendMode(liveAI, model, messageData.prompt, isImageEdit);
+      const [command, params] = extractCommandAndParams(
+        // A try is always a chat turn, whatever the Live AI setting.
+        liveAI || Boolean(modelTrial),
+        turnModel,
+        historyLines,
+        messageData?.prompt,
+        enabledFiles
+      );
+      const imageSendMode = modelTrial ? undefined : chatImageSendMode(liveAI, model, messageData.prompt, isImageEdit);
       const userId = currentUser!.id;
 
       if (imageSendMode || commandHandlers[command as CommandKey]) {
@@ -351,7 +359,8 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
           params: imageSendMode ? messageData.prompt : params,
           currentSession,
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          model: model as any,
+          model: turnModel as any,
+          ...(modelTrial ? { modelTrial: true, skipRapidReply: true } : {}),
           workBenchFiles,
           sendJsonMessage,
           promptFileIds,
@@ -366,7 +375,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
           // 'sends a new turn linked to the corrected quest' and
           // ChatCompletionInvokeCorrectionBinding.test.ts 'refuses to combine a correction with an
           // in-place retry'.
-          questId: isVariation || correctsQuestId ? undefined : messageData?.id,
+          questId: isVariation || correctsQuestId || modelTrial ? undefined : messageData?.id,
           correctsQuestId,
           image: options?.image,
           imageFileId: options?.imageFileId,
