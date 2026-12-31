@@ -36,3 +36,17 @@ export function spaceShareReadCondition(user: object): Record<string, unknown> |
     organizationId: { $in: [null, ...reach.organizationIds] },
   };
 }
+
+/** In-memory twin of spaceShareReadCondition for an already-loaded document. */
+export function spaceShareGrantsRead(
+  doc: {
+    spaces?: readonly { spaceId: string; permissions?: readonly string[] | null }[] | null;
+    organizationId?: string | null;
+  },
+  user: object
+): boolean {
+  const reach = spaceReachOf(user);
+  if (!reach?.spaceIds.length || !doc.spaces?.length) return false;
+  if (doc.organizationId && !reach.organizationIds.includes(doc.organizationId)) return false;
+  return doc.spaces.some(row => reach.spaceIds.includes(row.spaceId) && (row.permissions ?? []).includes('read'));
+}

@@ -1,4 +1,6 @@
 import {
+  attachSpaceReach,
+  readableGroupIds,
   secureParameters,
   DATA_LAKE_GROUNDING_MODES,
   PERSISTED_SESSION_SUMMARY_TRIGGERS,
@@ -15,6 +17,7 @@ import {
   resolveSessionRetentionMode,
   SESSION_RETENTION_MODES,
   userSetSessionFields,
+  type SpaceReach,
   type WorkspaceSessionSettingsTable,
 } from '@bike4mind/common';
 import {
@@ -153,6 +156,8 @@ export interface CreateSessionOptions {
   origin?: ISessionOrigin;
   /** A copy's source's user-set fields; kept for those the copy still sets. Never from a request body. */
   userSetFields?: readonly string[];
+  /** Lets `agentIds` name agents shared with the caller's Spaces. Resolved by the route, never from a request body. */
+  spaceReach?: SpaceReach;
 }
 
 export const createSession = async (
@@ -203,8 +208,12 @@ export const createSession = async (
   // Object-level authz: only attach agents the caller can actually access (owner +
   // user-shares + group-shares). Foreign ids are filtered out (not replaced by the query
   // result) so the caller's original order and duplicates are preserved.
+  // A copy, so the Space reach never widens the caller's own object in the checks below.
+  const agentViewer = options.spaceReach
+    ? attachSpaceReach({ id: user.id, groups: readableGroupIds(user) }, options.spaceReach)
+    : user;
   const accessibleAgentIds = agentIds.length
-    ? new Set((await db.agents.shareable.findAllAccessibleByIds(user, agentIds)).map(agent => agent.id))
+    ? new Set((await db.agents.shareable.findAllAccessibleByIds(agentViewer, agentIds)).map(agent => agent.id))
     : null;
   const authorizedAgentIds = accessibleAgentIds ? agentIds.filter(id => accessibleAgentIds.has(id)) : agentIds;
 

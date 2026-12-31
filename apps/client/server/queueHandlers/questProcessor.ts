@@ -65,6 +65,7 @@ import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premi
 import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { ownerWithheldUsers, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { premiumWorkspaceDeniedTools } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceDeniedTools.generated';
 import { coreTutorialTurns } from '@bike4mind/server-utils/tutorials/chatTurns';
 import { premiumWorkspaceSessionSettings } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSessionSettings.generated';
@@ -81,7 +82,14 @@ import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index'
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { operationalBillingAdapters } from '@bike4mind/server-utils/billing/operationalBilling';
 import { accessibleBy } from '@casl/mongoose';
-import { IUserDocument, Permission, SPEND_FROZEN_ERROR_CODE, isSpendFrozenError, turnStopNow } from '@bike4mind/common';
+import {
+  IUserDocument,
+  Permission,
+  SPEND_FROZEN_ERROR_CODE,
+  isSpendFrozenError,
+  spaceReachOf,
+  turnStopNow,
+} from '@bike4mind/common';
 import type { ICompletionOptionTools } from '@bike4mind/llm-adapters';
 import { LLMEvents, SessionEvents } from '@bike4mind/server-utils/utils/eventBus';
 import {
@@ -525,6 +533,8 @@ export async function processQuest(
       tokenizer: getSharedTokenizer(logger),
       sessionId: params.sessionId,
       user,
+      // Resolved on a bare id object: reach on `user` itself would widen the turn's CASL ability.
+      spaceReach: spaceReachOf(await withSpaceReach({ id: user.id })),
       customMcp: functionAndConnectorToolHost('chat', origin),
       audioToolJobs: buildAudioToolJobs(undefined, origin),
       ...(modelTrial ?? (cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {})),

@@ -1,7 +1,6 @@
 import { Box, CircularProgress } from '@mui/joy';
 import { FC, useEffect, useRef, useState } from 'react';
-import { getAgentsFromServer } from '@client/app/utils/agentsAPICalls';
-import { IAgent } from '@bike4mind/common';
+import { getAgentsFromServer, type ListedAgent } from '@client/app/utils/agentsAPICalls';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import SearchBar from '@client/app/components/Session/SearchBar';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
@@ -15,7 +14,7 @@ import AgentPageHeader from '@client/app/components/Agent/AgentPageHeader';
 import { ContextHelpButton } from '@client/app/components/help';
 
 const AgentsPage: FC = () => {
-  const [agents, setAgents] = useState<IAgent[]>([]);
+  const [agents, setAgents] = useState<ListedAgent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   // Latches true once any load returns agents, and never drops back. Gating the search UI on

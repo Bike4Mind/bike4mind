@@ -27,6 +27,7 @@ import {
   isSessionPinnableAttachment,
   SessionListFilters,
   type SessionRetentionMode,
+  type SpaceReach,
   isTemporarySession,
 } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
@@ -101,6 +102,8 @@ export interface GetOrCreateSessionParams {
    * `sessionService.createSession`, which drops ids the caller cannot access.
    */
   agentIds?: string[];
+  /** Lets `agentIds` name agents shared with the caller's Spaces; resolved by the route. */
+  spaceReach?: SpaceReach;
   /** Stamped on a newly created session only (see resolveSessionOrigin); ignored for an existing one. */
   origin?: ISessionOrigin;
   /** Requested retention for a newly created session only; ignored for an existing one. */
@@ -229,6 +232,7 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
     messageFileIds,
     messageOnlyFileIds,
     agentIds,
+    spaceReach,
     origin,
     retentionMode,
   } = params;
@@ -303,7 +307,7 @@ export async function getOrCreateSession(params: GetOrCreateSessionParams): Prom
         ...lakeAdapters,
         resolveRetentionOrganization,
       },
-      { origin }
+      { origin, ...(spaceReach ? { spaceReach } : {}) }
     );
     // Bind into the outer `let session` and keep a narrowed const for the rest of the block -
     // TS widens `let` back to `T | null` across each await below, but a const preserves narrowing.

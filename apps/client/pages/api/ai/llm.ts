@@ -13,10 +13,12 @@ import {
   chatMessageResponseSchema,
   setFreeTierDailyCreditHeaders,
   requestPublicLakeScope,
+  spaceReachOf,
 } from '@bike4mind/common';
 import { ChatCompletionInvoke } from '@bike4mind/services/llm/ChatCompletionInvoke';
 import { SQSService } from '@bike4mind/utils/queue';
 import { getOrCreateSession } from '@bike4mind/server-utils/managers/sessionManager';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
@@ -163,6 +165,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
       // In-app sends only: an API-key turn keeps its files per-run, as the v1 agent route does.
       ...(req.apiKeyInfo ? {} : { messageFileIds: body.messageFileIds, messageOnlyFileIds }),
       agentIds,
+      ...(agentIds?.length ? { spaceReach: spaceReachOf(await withSpaceReach({ id: req.user.id })) } : {}),
       retentionMode,
       origin: resolveSessionOrigin(req),
       user: req.user,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attachSpaceReach, spaceReachOf, spaceShareReadCondition } from './spaceReach';
+import { attachSpaceReach, spaceReachOf, spaceShareGrantsRead, spaceShareReadCondition } from './spaceReach';
 
 describe('spaceReach', () => {
   it('rides on the user without being copied, serialized or spread', () => {
@@ -22,5 +22,17 @@ describe('spaceReach', () => {
     expect(
       spaceShareReadCondition(attachSpaceReach({ id: 'u1' }, { spaceIds: [], organizationIds: [] }))
     ).toBeUndefined();
+  });
+
+  it('matches a loaded document the way the read condition does', () => {
+    const user = attachSpaceReach({ id: 'u1' }, { spaceIds: ['s1'], organizationIds: ['o1'] });
+    const row = { spaceId: 's1', permissions: ['read'] };
+    expect(spaceShareGrantsRead({ spaces: [row] }, user)).toBe(true);
+    expect(spaceShareGrantsRead({ spaces: [row], organizationId: 'o1' }, user)).toBe(true);
+    expect(spaceShareGrantsRead({ spaces: [row], organizationId: 'o2' }, user)).toBe(false);
+    expect(spaceShareGrantsRead({ spaces: [{ spaceId: 's2', permissions: ['read'] }] }, user)).toBe(false);
+    expect(spaceShareGrantsRead({ spaces: [{ spaceId: 's1', permissions: ['update'] }] }, user)).toBe(false);
+    expect(spaceShareGrantsRead({ spaces: [row] }, { id: 'u1' })).toBe(false);
+    expect(spaceShareGrantsRead({}, user)).toBe(false);
   });
 });

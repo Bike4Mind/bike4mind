@@ -60,7 +60,8 @@ export class AgentDetectionFeature implements ChatCompletionFeature {
       agentsToProcess = await findUsableAttachedAgents(
         attachedAgentIds,
         [this.service.user, sessionOwner],
-        this.service.db.agents
+        this.service.db.agents,
+        this.service.spaceReach
       );
       this.service.logger.log(`🔍 Found ${agentsToProcess.length} valid attached agents`);
 

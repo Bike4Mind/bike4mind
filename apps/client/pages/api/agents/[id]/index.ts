@@ -5,6 +5,7 @@ import { assertAgentAccess } from '@server/agents/assertAgentAccess';
 import { agentRepository } from '@bike4mind/database';
 import { IAgent, IAgentCapabilities, groupShareSchema, userShareSchema } from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/utils';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { presentAgentsForViewer } from '@server/agents/presentAgentsForViewer';
 import { deleteAgent } from '@server/agents/deleteAgent';
 import { validateAgentUpdate } from '@server/utils/agentValidation';
@@ -248,7 +249,7 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
     const { id } = req.query;
 
     const agent = await agentRepository.findById(id as string);
-    assertAgentAccess(agent, req.user!, 'view');
+    assertAgentAccess(agent, await withSpaceReach(req.user!), 'view');
 
     const [presented] = await presentAgentsForViewer([agent], req.user!.id);
 

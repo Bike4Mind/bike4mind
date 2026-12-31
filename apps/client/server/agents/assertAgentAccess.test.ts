@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attachOrgApiKeyReach } from '@bike4mind/common';
+import { attachOrgApiKeyReach, attachSpaceReach } from '@bike4mind/common';
 import { ForbiddenError, NotFoundError } from '@bike4mind/utils';
 import { assertAgentAccess } from './assertAgentAccess';
 
@@ -88,5 +88,27 @@ describe('assertAgentAccess', () => {
 
   it('treats an ownerless agent with no shares as hidden', () => {
     expect(() => assertAgentAccess({ userId: undefined }, caller('stranger'), 'view')).toThrow(NotFoundError);
+  });
+
+  describe('Space shares', () => {
+    const spaceAgent = { userId: 'owner', spaces: [{ spaceId: 's1', permissions: ['read'] }] };
+    const withReach = (id: string, spaceIds: string[], organizationIds: string[] = []) =>
+      attachSpaceReach(caller(id), { spaceIds, organizationIds });
+
+    it('lets a member of the Space view but not own', () => {
+      expect(() => assertAgentAccess(spaceAgent, withReach('member', ['s1']), 'view')).not.toThrow();
+      expect(() => assertAgentAccess(spaceAgent, withReach('member', ['s1']), 'own')).toThrow(ForbiddenError);
+    });
+
+    it('refuses a caller with no attached reach, or reach to a different Space', () => {
+      expect(() => assertAgentAccess(spaceAgent, caller('member'), 'view')).toThrow(NotFoundError);
+      expect(() => assertAgentAccess(spaceAgent, withReach('member', ['s2']), 'view')).toThrow(NotFoundError);
+    });
+
+    it('counts an org agent share only for a caller inside that org', () => {
+      const orgAgent = { ...spaceAgent, organizationId: 'org-1' };
+      expect(() => assertAgentAccess(orgAgent, withReach('member', ['s1'], ['org-2']), 'view')).toThrow(NotFoundError);
+      expect(() => assertAgentAccess(orgAgent, withReach('member', ['s1'], ['org-1']), 'view')).not.toThrow();
+    });
   });
 });

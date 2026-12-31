@@ -14,7 +14,12 @@ import {
 import { softDeletePlugin } from '../../utils/mongo';
 import BaseRepository, { convertId } from '@bike4mind/db-core';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
-import { ShareableDocumentSchema, ShareableDocumentRepository, readAccessArms } from '../content/SharableDocumentModel';
+import {
+  ShareableDocumentSchema,
+  ShareableDocumentRepository,
+  SpaceShareableSchema,
+  readAccessArms,
+} from '../content/SharableDocumentModel';
 
 const ModelName = 'Agent';
 
@@ -652,6 +657,7 @@ export const AgentSchema = new Schema<IAgent, IAgentModel, IAgentMethods>(
     },
 
     ...ShareableDocumentSchema,
+    spaces: { type: [SpaceShareableSchema], default: undefined },
   },
   {
     timestamps: { createdAt: true, updatedAt: true },
@@ -692,6 +698,8 @@ AgentSchema.index({ userId: 1, deletedAt: 1 });
 // Share arms of the readAccessArms $or (listAccessibleAfterId, searchAccessible); users arm also findByTriggerWords
 AgentSchema.index({ 'users.userId': 1, deletedAt: 1 });
 AgentSchema.index({ 'groups.groupId': 1, deletedAt: 1 });
+// Space arm of readAccessArms, present only for a caller whose reader route attached Space reach.
+AgentSchema.index({ deletedAt: 1, 'spaces.spaceId': 1 });
 // Org-scoped agent lookup
 AgentSchema.index({ organizationId: 1, deletedAt: 1 });
 // Name lookup within a scope - supports findByNameForUser / findByNameForOrganization

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { hasAdminPermission } from '@bike4mind/common';
+import { hasAdminPermission, spaceReachOf } from '@bike4mind/common';
 // The same module instance the handler imports, so the assertion below pins identity, not a copy.
 import { premiumWorkspaceDeniedTools } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceDeniedTools.generated';
 import { premiumWorkspaceSessionSettings } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSessionSettings.generated';
@@ -29,6 +29,11 @@ const benignStub: ProxyHandler<object> = {
 const turnFeatures = vi.hoisted(() => {
   const reporter = { onFeatureUsed: vi.fn(), flush: vi.fn(async () => undefined) };
   return { ...reporter, create: vi.fn((_turn: unknown, _logger: unknown) => reporter) };
+});
+const SPACE_REACH = { spaceIds: ['space-1'], organizationIds: [] as string[] };
+vi.mock('@bike4mind/server-utils/auth/spaceReach', async () => {
+  const { attachSpaceReach } = await import('@bike4mind/common');
+  return { withSpaceReach: async <T extends object>(user: T) => attachSpaceReach(user, SPACE_REACH) };
 });
 vi.mock('@bike4mind/server-utils/analytics/featureOperations', () => ({
   settleFeatureOperationFromQuest: mockSettleFeatureOperation,
@@ -298,6 +303,21 @@ describe('processQuest', () => {
     expect(mockProcess).toHaveBeenCalledWith(
       expect.objectContaining({ body: expect.objectContaining({ authOrigin: 'apiKey', apiKeyId: 'k1' }) })
     );
+  }, 120_000);
+
+  it('hands the turn the requester Space reach, without widening the user object', async () => {
+    const { processQuest } = await import('./questProcessor');
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), updateMetadata: vi.fn() };
+    processOptions.mockClear();
+
+    await processQuest(
+      { userId: 'user-1', sessionId: 'session-1', questId: 'quest-1', params: {}, authOrigin: 'session' } as never,
+      logger as never
+    );
+
+    const options = processOptions.mock.lastCall?.[0] as { spaceReach?: unknown; user: object };
+    expect(options.spaceReach).toEqual(SPACE_REACH);
+    expect(spaceReachOf(options.user)).toBeUndefined();
   }, 120_000);
 
   describe('cheap-lane admission', () => {
