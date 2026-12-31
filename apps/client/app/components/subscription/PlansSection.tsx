@@ -335,6 +335,7 @@ export const PlansSection = ({
                       priceId={plan.priceId}
                       planName={plan.name}
                       surface={BILLING_PLANS_SURFACE}
+                      resumeChat={plan.name === PROFESSIONAL_PLAN.name}
                       onSubscriptionChanged={onSubscriptionChanged}
                       cancellableSubscriptions={cancellableSubscriptions}
                     />

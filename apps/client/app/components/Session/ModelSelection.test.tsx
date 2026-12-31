@@ -82,7 +82,8 @@ vi.mock('@client/app/contexts/LLMContext', () => ({
 }));
 
 vi.mock('@client/app/contexts/UserContext', () => ({
-  useUser: (selector: (state: { isAdmin: boolean }) => unknown) => selector({ isAdmin: admin.isAdmin }),
+  useUser: (selector: (state: { isAdmin: boolean; currentUser: { id: string } }) => unknown) =>
+    selector({ isAdmin: admin.isAdmin, currentUser: { id: 'buyer' } }),
 }));
 
 vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
@@ -144,6 +145,7 @@ type SelectionProps = {
   modelFilter?: 'all' | 'text' | 'image' | 'video';
   isModelSelectable?: (model: ModelInfo) => boolean;
   hideManageModels?: boolean;
+  upgradeSessionId?: string | null;
 };
 
 const selectionTree = (props: SelectionProps) => (
@@ -158,6 +160,7 @@ const selectionTree = (props: SelectionProps) => (
       onSettingsClick={props.onSettingsClick}
       isModelSelectable={props.isModelSelectable}
       hideManageModels={props.hideManageModels}
+      upgradeSessionId={props.upgradeSessionId}
     />
   </CssVarsProvider>
 );
@@ -966,7 +969,7 @@ describe('ModelSelection locked (paid-only) models', () => {
   it('opens the billing plans from a locked row without selecting the model', () => {
     const setModel = vi.fn();
     const onSelectionComplete = vi.fn();
-    renderSelection({ setModel, onSelectionComplete });
+    renderSelection({ setModel, onSelectionComplete, upgradeSessionId: 'chat-1' });
 
     const row = screen.getByTestId(`locked-model-row-${paidModel.id}`);
     expect(within(row).getByText('Paid Text Model')).toBeInTheDocument();
@@ -975,7 +978,15 @@ describe('ModelSelection locked (paid-only) models', () => {
 
     fireEvent.click(within(row).getByRole('button'));
 
-    expect(locked.openView).toHaveBeenCalledWith('plans');
+    expect(locked.openView).toHaveBeenCalledWith('plans', {
+      upgradeModel: {
+        id: paidModel.id,
+        name: 'Paid Text Model',
+        sessionId: 'chat-1',
+        userId: 'buyer',
+        at: expect.any(Number),
+      },
+    });
     expect(onSelectionComplete).toHaveBeenCalledOnce();
     expect(setModel).not.toHaveBeenCalled();
   });
