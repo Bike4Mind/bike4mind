@@ -8,9 +8,17 @@ const users = { findById: vi.fn() };
 const dataLakes = { findIdsCreatedBy: vi.fn() };
 const dataLakeResearchConfigs = { pauseForDepartedOwner: vi.fn() };
 const sessionAgentConfigs = { pauseForDepartedOwner: vi.fn() };
+const researchTasks = { recordDepartedPayer: vi.fn() };
 const record = vi.fn();
 const adapters = {
-  db: { users, dataLakes, dataLakeResearchConfigs, sessionAgentConfigs, lakeConfigChangeEvents: { record } },
+  db: {
+    users,
+    dataLakes,
+    dataLakeResearchConfigs,
+    researchTasks,
+    sessionAgentConfigs,
+    lakeConfigChangeEvents: { record },
+  },
 } as unknown as PauseDepartedMemberSchedulesAdapters;
 
 beforeEach(() => {
@@ -29,6 +37,7 @@ describe('pauseDepartedMemberSchedules', () => {
     await pauseDepartedMemberSchedules('u1', 'org-1', adapters);
 
     expect(sessionAgentConfigs.pauseForDepartedOwner).toHaveBeenCalledWith('u1', 'org-1', { includeUnstored: true });
+    expect(researchTasks.recordDepartedPayer).toHaveBeenCalledExactlyOnceWith('u1', 'org-1');
     expect(dataLakeResearchConfigs.pauseForDepartedOwner).toHaveBeenCalledWith({
       organizationId: 'org-1',
       lakeIds: ['own', 'team'],
@@ -42,5 +51,6 @@ describe('pauseDepartedMemberSchedules', () => {
     users.findById.mockResolvedValue({ id: 'u1', organizationId: 'org-2' });
     await pauseDepartedMemberSchedules('u1', 'org-1', adapters);
     expect(sessionAgentConfigs.pauseForDepartedOwner).toHaveBeenCalledWith('u1', 'org-1', { includeUnstored: false });
+    expect(researchTasks.recordDepartedPayer).not.toHaveBeenCalled();
   });
 });

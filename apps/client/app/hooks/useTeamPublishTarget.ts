@@ -50,6 +50,7 @@ export function useTeamPublishTarget({
   pageOrgId,
   contentOrgId,
   contentPending,
+  contentFailed = false,
 }: {
   open: boolean;
   /** The organization of the Team page being updated or shown. */
@@ -57,6 +58,8 @@ export function useTeamPublishTarget({
   /** The organization the content itself belongs to. */
   contentOrgId?: string | null;
   contentPending: boolean;
+  /** The content's organization could not be read, so no other may be offered. */
+  contentFailed?: boolean;
 }): TeamPublishTarget {
   const userId = useUser(state => state.currentUser?.id);
   const lastPublished = useLastTeamPublish(state => (userId ? state.organizationByUser[userId] : undefined));
@@ -84,6 +87,7 @@ export function useTeamPublishTarget({
     if (isError) return { status: 'failed', ...unsettled };
     if (!organizations.length && !pageOrgId) return { status: 'none', ...unsettled };
     if (contentPending && !pageOrgId) return { status: 'loading', ...unsettled };
+    if (contentFailed && !pageOrgId) return { status: 'failed', ...unsettled };
     if (working.status === 'not_member') return { status: 'not_member', ...unsettled };
     const memberOrg = (id?: string | null) => organizations.find(candidate => candidate.id === id);
     const canPick = !owningOrgId && organizations.length > 1;
@@ -95,6 +99,7 @@ export function useTeamPublishTarget({
     organizations,
     pageOrgId,
     contentPending,
+    contentFailed,
     working.status,
     owningOrgId,
     picked,

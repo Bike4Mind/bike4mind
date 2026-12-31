@@ -63,6 +63,7 @@ describe('organizationService - leave', () => {
           removeGroupsFromUser: vi.fn().mockResolvedValue(undefined),
         },
         orgArtifactRoles: { deleteForDepartedMember: vi.fn().mockResolvedValue(0) },
+        researchTasks: { recordDepartedPayer: vi.fn() },
         sessionAgentConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue(0) },
         dataLakeResearchConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue([]) },
         userApiKeys: {

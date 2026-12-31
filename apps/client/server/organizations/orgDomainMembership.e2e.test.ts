@@ -401,6 +401,7 @@ describe('who pays after joining by domain', () => {
     const payer = await makeOrg();
     await makeClaim(org.id, { policy });
     const user = await makeUser('dee@example.com');
+    await Organization.updateOne({ _id: payer._id }, { $set: { userId: user.id } });
     await User.updateOne({ _id: user._id }, { $set: { organizationId: payer._id } });
 
     expect((await join(policy, user.id, org.id)).joined).toBe(true);

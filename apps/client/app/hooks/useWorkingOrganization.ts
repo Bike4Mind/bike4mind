@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { resolveWorkingOrganization, type WorkingOrganization } from '@bike4mind/common';
 import { useSelectedAccount } from '@client/app/components/Credits/selectedAccountStore';
 import { orgIdOfAccount } from '@client/app/components/datalake/lakeSourceShared';
@@ -16,6 +16,8 @@ export type UserWorkingOrganization = {
   isLoading: boolean;
   isError: boolean;
   refetch: () => Promise<unknown>;
+  /** `organization`'s id for something about to be created, waiting for the list when it has not loaded. */
+  resolveOrganizationId: () => Promise<string | undefined>;
 };
 
 /**
@@ -31,6 +33,18 @@ export function useWorkingOrganization(
   const selectedOrgId = useSelectedAccount(state => orgIdOfAccount(state.selectedAccount));
   const { data, isLoading, isError, refetch } = useGetUserOrganizations(enabled ? userId : undefined);
 
+  const resolveOrganizationId = useCallback(async () => {
+    const loaded = data ?? (enabled && userId ? (await refetch()).data : undefined);
+    // Without the list, name the selected account: the server checks membership.
+    if (!loaded) return selectedOrgId ?? undefined;
+    const working = resolveWorkingOrganization({
+      owningOrgId,
+      selectedOrgId,
+      memberOrgIds: loaded.map(org => String(org.id)),
+    });
+    return working.status === 'resolved' ? working.organizationId : undefined;
+  }, [data, enabled, userId, refetch, owningOrgId, selectedOrgId]);
+
   return useMemo(() => {
     const organizations = (data ?? [])
       .map(({ id, name }) => ({ id: String(id), name }))
@@ -42,6 +56,14 @@ export function useWorkingOrganization(
     });
     const organization =
       working.status === 'resolved' ? (organizations.find(org => org.id === working.organizationId) ?? null) : null;
-    return { organizations, working, organization, isLoading, isError: isError && !data, refetch };
-  }, [data, owningOrgId, selectedOrgId, isLoading, isError, refetch]);
+    return {
+      organizations,
+      working,
+      organization,
+      isLoading,
+      isError: isError && !data,
+      refetch,
+      resolveOrganizationId,
+    };
+  }, [data, owningOrgId, selectedOrgId, isLoading, isError, refetch, resolveOrganizationId]);
 }

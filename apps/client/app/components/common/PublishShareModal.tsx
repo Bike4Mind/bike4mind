@@ -339,9 +339,13 @@ function parseDomains(text: string): string[] | null {
   return items;
 }
 
-type PublishPolicy = { publicLinkBlockedReason: string | null; contentOrganizationId?: string | null };
+type PublishPolicy = {
+  publicLinkBlockedReason: string | null;
+  contentOrganizationId?: string | null;
+  failed?: boolean;
+};
 
-/** What the content, or an organization a page would be published to, allows. Null when it cannot be read. */
+/** What the content, or an organization a page would be published to, allows. Null when the server has none. */
 async function readPublishPolicy(params: {
   artifactId?: string;
   sessionId?: string;
@@ -350,8 +354,9 @@ async function readPublishPolicy(params: {
   try {
     const { data } = await api.get<PublishPolicy>('/api/publish/policy', { params });
     return data;
-  } catch {
-    return null;
+  } catch (err) {
+    if (isAxiosError(err) && err.response?.status === 404) return null;
+    return { publicLinkBlockedReason: null, failed: true };
   }
 }
 
@@ -457,7 +462,7 @@ export function PublishShareModal({
   useEffect(() => {
     if (!open || !policySource) return;
     let active = true;
-    // The publish endpoint remains authoritative, so a failed lookup settles as no restriction.
+    // The publish endpoint rechecks public links, so a failed lookup leaves them on and only holds back Team.
     void readPublishPolicy(policySource).then(policy => {
       if (active) setContentPolicy(policy ?? { publicLinkBlockedReason: null });
     });
@@ -495,6 +500,7 @@ export function PublishShareModal({
       result?.tier === 'organization' ? result.scopeId : !result && mode === 'update' ? existing?.pageOrgId : undefined,
     contentOrgId: contentPolicy?.contentOrganizationId,
     contentPending: !!policySource && !contentPolicy,
+    contentFailed: contentPolicy?.failed,
   });
   // A Team page follows its organization's sharing policy as well as the content's.
   const policyOrgId = result

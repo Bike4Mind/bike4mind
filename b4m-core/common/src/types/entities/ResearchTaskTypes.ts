@@ -298,6 +298,11 @@ export interface IResearchTaskRepository extends IBaseRepository<IResearchTask> 
    */
   findAllByUserId(userId: string): Promise<IResearchTask[]>;
   /**
+   * Store a departing owner's payer on their scheduled tasks that have none, so later runs see the owner
+   * left it instead of reading their next saved payer.
+   */
+  recordDepartedPayer(userId: string, organizationId: string): Promise<void>;
+  /**
    * Search for research tasks
    */
   search(

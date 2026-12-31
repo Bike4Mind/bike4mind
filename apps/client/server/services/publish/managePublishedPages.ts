@@ -312,6 +312,9 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   const gateKindBefore = artifact.accessGate?.kind ?? null;
   const domainsBefore = artifact.accessGate?.kind === 'domain' ? [...(artifact.accessGate.allowedDomains ?? [])] : [];
   const embedOriginsBefore = [...(artifact.embedOrigins ?? [])];
+  if (patch.organizationId && patch.visibility !== 'organization') {
+    fail(BadRequestError, 'invalid_override', 'organizationId needs visibility "organization"');
+  }
   if (patch.visibility !== undefined) {
     // Same scope-tier policy as publish, so PATCH can't set a tier-invalid visibility.
     const viz = resolveVisibility(artifact.tier, patch.visibility);
@@ -324,6 +327,10 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
       requested: patch.organizationId,
     });
     if (!audience.ok) fail(BadRequestError, 'invalid_override', audience.error, audience.code);
+    const keptOrganizationId = artifact.tier === 'organization' ? artifact.scopeId : audience.organizationId;
+    if (patch.organizationId && keptOrganizationId !== patch.organizationId) {
+      fail(BadRequestError, 'invalid_override', 'This page stays with the organization it is shared with');
+    }
     artifact.visibility = patch.visibility;
     artifact.organizationId = audience.organizationId;
     if (artifact.visibility === 'public') {

@@ -321,7 +321,8 @@ export async function adminUpdateUser(
   let currentOrg: IOrganizationDocument | null = null;
   let newOrg: IOrganizationDocument | null = null;
   if (params.organizationId && user.organizationId !== params.organizationId) {
-    if (user.organizationId) {
+    // A payer the user picked is not the organization the admin is moving them out of, so they only join.
+    if (user.organizationId && !user.hasChosenPayer) {
       currentOrg = await db.organizations.findById(user.organizationId);
       if (!currentOrg) {
         throw new Error('Organization not found');

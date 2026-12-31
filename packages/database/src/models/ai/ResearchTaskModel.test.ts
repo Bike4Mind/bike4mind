@@ -560,4 +560,29 @@ describe('ResearchTaskRepository', () => {
       expect(results).toHaveLength(0);
     });
   });
+
+  it('recordDepartedPayer fills only the scheduled tasks of the owner that store no payer', async () => {
+    const create = async (owner: string, executionType: ResearchTaskExecutionType, stored: object = {}) =>
+      (
+        await mongoose.connection.collection('researchtasks').insertOne({
+          userId: owner,
+          type: ResearchTaskType.SCRAPE,
+          executionType,
+          ...stored,
+        })
+      ).insertedId;
+    const legacy = await create(userId, ResearchTaskExecutionType.SCHEDULED);
+    const personal = await create(userId, ResearchTaskExecutionType.SCHEDULED, { payerOrganizationId: null });
+    const onDemand = await create(userId, ResearchTaskExecutionType.ON_DEMAND);
+    const other = await create(new mongoose.Types.ObjectId().toString(), ResearchTaskExecutionType.SCHEDULED);
+
+    await researchTaskRepository.recordDepartedPayer(userId, 'org-left');
+
+    const payerOf = async (_id: mongoose.mongo.ObjectId) =>
+      (await mongoose.connection.collection('researchtasks').findOne({ _id }))?.payerOrganizationId;
+    expect(await payerOf(legacy)).toBe('org-left');
+    expect(await payerOf(personal)).toBeNull();
+    expect(await payerOf(onDemand)).toBeUndefined();
+    expect(await payerOf(other)).toBeUndefined();
+  });
 });

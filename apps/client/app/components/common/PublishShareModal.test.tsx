@@ -3954,6 +3954,30 @@ describe('PublishShareModal - choosing the team to publish to', () => {
     expect(picker()).toBeNull();
   });
 
+  it('disables Team when the item lookup fails, but not when the server has no such item', async () => {
+    membership.current.data = [ACME];
+    const respond = apiGet.getMockImplementation()!;
+    let failure: unknown = new Error('offline');
+    apiGet.mockImplementation((url: string, config?: { params?: { artifactId?: string } }) =>
+      config?.params?.artifactId ? Promise.reject(failure) : respond(url, config)
+    );
+    const { unmount } = show({ policySource: { artifactId: 'a1' } });
+    await waitFor(() => expect(hint()).toBe('Could not load your organizations. Close this and try again.'));
+    expect(radio('organization')).toBeDisabled();
+    unmount();
+
+    failure = new AxiosError('missing', undefined, undefined, undefined, {
+      status: 404,
+      statusText: '',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+      data: {},
+    });
+    show({ policySource: { artifactId: 'a1' } });
+    pickTeam();
+    await waitFor(() => expect(createButton()).toBeEnabled());
+  });
+
   it('disables the picker while publishing', async () => {
     selectAccount('org-1');
     publish.mockReturnValue(new Promise(() => {}));

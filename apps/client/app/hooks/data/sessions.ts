@@ -887,7 +887,7 @@ export const useCreateNewSession = (callbacks?: {
   const { t } = useTranslation();
   const { projectId } = useSearch({ strict: false }) as { projectId?: string };
   const model = useLLM(s => s.model);
-  const { organization } = useWorkingOrganization();
+  const { resolveOrganizationId } = useWorkingOrganization();
 
   return useMutation({
     mutationFn: async () => {
@@ -901,7 +901,7 @@ export const useCreateNewSession = (callbacks?: {
         workBenchAgents.map(agent => agent.id),
         projectIdParam,
         model,
-        organization?.id,
+        await resolveOrganizationId(),
         { retentionMode }
       );
 

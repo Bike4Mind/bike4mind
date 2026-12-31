@@ -12,7 +12,7 @@ import { ExploreSignUpStrip } from './ExploreSignUpStrip';
 import { ExploreEmpty, ExploreError, ExploreNoResults } from './ExploreStates';
 import { ExploreTagChips } from './ExploreTagChips';
 import { ExploreTeamEmpty, ExploreTeamPanel } from './ExploreTeam';
-import { gridSx, SkeletonCards } from './exploreGrid';
+import { ExploreGridLoading, gridSx, SkeletonCards } from './exploreGrid';
 import { ROW_QUERY } from './exploreLayout';
 import { DEFAULT_EXPLORE_PERIOD, isRankedTab, type ExploreListSearch, type ExploreSearch } from './exploreSearch';
 import { ExploreSignInRedirect, useExploreVisitor } from './exploreVisitor';
@@ -26,7 +26,6 @@ const PERIODS: ReadonlyArray<{ value: ExplorePeriod; label: string }> = [
 ];
 
 const NEXT_PAGE_SKELETONS = 4;
-const INITIAL_SKELETONS = 8;
 
 /** Pages can shift between fetches as ranks move, so a page seen earlier is kept where it first appeared. */
 function uniqueByPublicId(items: ExploreItem[]): ExploreItem[] {
@@ -122,11 +121,7 @@ export function ExploreList({ search, teams, addable, onSearchChange, onQuickLoo
       return <ExploreError onRetry={() => void refetch()} retrying={isRefetching} />;
     }
     if (!data) {
-      return (
-        <Box component="ul" sx={gridSx} data-testid="explore-loading">
-          <SkeletonCards count={INITIAL_SKELETONS} />
-        </Box>
-      );
+      return <ExploreGridLoading />;
     }
     if (items.length === 0) {
       // The team's own empty state replaces its whole panel instead.

@@ -315,9 +315,10 @@ const handler = baseApi({ auth: false })
             existingUser.tags = [...new Set([...(existingUser.tags ?? []), ...grants.tagsApplied])];
           }
           if (grants.currentCredits !== null) existingUser.currentCredits = grants.currentCredits;
-          // Mirrors fillPayerOnJoin, which the join ran: joining never replaces a payer the user has or chose.
-          if (grants.joinedOrganizationId && !existingUser.organizationId && !existingUser.hasChosenPayer) {
-            existingUser.organizationId = grants.joinedOrganizationId;
+          // The join decides whether the new organization pays (fillPayerOnJoin), so read what it saved.
+          if (grants.joinedOrganizationId) {
+            const joined = await userRepository.findById(existingUser.id);
+            if (joined) existingUser.organizationId = joined.organizationId;
           }
           await emitEmailVerifiedFunnelEvents({
             user: existingUser,

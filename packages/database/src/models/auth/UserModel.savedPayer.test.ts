@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import mongoose from 'mongoose';
 import { User, userRepository } from './UserModel';
+import { Organization } from '../infra/admin/OrganizationModel';
 import { setupMongoTest } from '../../__test__/utils';
 
 setupMongoTest();
@@ -50,9 +51,16 @@ describe('UserRepository saved payer', () => {
     ['an organization set before choices were recorded', { organizationId: ORG_B }],
   ])('a join never replaces %s', async (_label, payer) => {
     const userId = await createUser(payer);
+    await Organization.collection.insertOne({ _id: new mongoose.Types.ObjectId(ORG_B), name: 'B', userId });
     const before = await payerOf(userId);
     expect(await userRepository.fillPayerOnJoin(userId, ORG_A)).toBe(false);
     expect(await payerOf(userId)).toEqual(before);
+  });
+
+  it.each([true, undefined])('replaces a payer the user is no longer a member of (chosen: %s)', async chosen => {
+    const userId = await createUser({ organizationId: ORG_B, ...(chosen && { hasChosenPayer: chosen }) });
+    expect(await userRepository.fillPayerOnJoin(userId, ORG_A)).toBe(true);
+    expect(await payerOf(userId)).toEqual({ organizationId: ORG_A, hasChosenPayer: undefined });
   });
 
   it('a departure clears the payer and forgets the choice, so a later organization can pay', async () => {

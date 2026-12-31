@@ -31,16 +31,6 @@ export const useAccounts = () => {
     [setSelectedAccountStore, setLLM]
   );
 
-  // The user's own pick, so it also becomes their saved payer. The effects below use setSelectedAccount:
-  // saving their automatic Personal default would end an organization's cover for a member who never chose.
-  const chooseAccount = useCallback(
-    (account: Account) => {
-      setSelectedAccount(account);
-      if (currentUser) void savePayerChoice(currentUser.id, account.personal ? null : account.id);
-    },
-    [setSelectedAccount, currentUser]
-  );
-
   const accounts = useMemo(() => {
     const allAccounts: Account[] = [];
 
@@ -73,6 +63,18 @@ export const useAccounts = () => {
   // Only label accounts (Personal)/(Team) once there's more than one to disambiguate -
   // the "(Personal)" suffix is meaningless to a fresh user with only their own account.
   const showAccountType = accounts.length > 1;
+
+  // The user's own pick, so it also becomes their saved payer. The effects below use setSelectedAccount:
+  // saving their automatic Personal default would end an organization's cover for a member who never chose.
+  // A lone card, or Personal shown before the organizations load, is not a pick for the same reason.
+  const isChoice = orgsLoaded && accounts.length > 1;
+  const chooseAccount = useCallback(
+    (account: Account) => {
+      setSelectedAccount(account);
+      if (currentUser && isChoice) void savePayerChoice(currentUser.id, account.personal ? null : account.id);
+    },
+    [setSelectedAccount, currentUser, isChoice]
+  );
 
   // On mount, re-sync LLM organizationId from the persisted selectedAccount.
   // useSelectedAccount uses Zustand persist so it survives page reload,

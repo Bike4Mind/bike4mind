@@ -1,6 +1,7 @@
 import type {
   IDataLakeRepository,
   IDataLakeResearchConfigRepository,
+  IResearchTaskRepository,
   ISessionAgentConfigRepository,
   IUserRepository,
 } from '@bike4mind/common';
@@ -13,6 +14,7 @@ export interface PauseDepartedMemberSchedulesAdapters extends LakeConfigAuditAda
     users: Pick<IUserRepository, 'findById'>;
     dataLakes: Pick<IDataLakeRepository, 'findIdsCreatedBy'>;
     dataLakeResearchConfigs: Pick<IDataLakeResearchConfigRepository, 'pauseForDepartedOwner'>;
+    researchTasks: Pick<IResearchTaskRepository, 'recordDepartedPayer'>;
     sessionAgentConfigs: Pick<ISessionAgentConfigRepository, 'pauseForDepartedOwner'>;
   };
 }
@@ -23,7 +25,8 @@ export interface PauseDepartedMemberSchedulesAdapters extends LakeConfigAuditAda
  * recorded counts when the organization is the member's saved payer, so call this BEFORE that is cleared.
  *
  * Runs that check memberships when they start (resolveScheduledWorkPayer) refuse the same work, so a membership
- * that ends on another path still stops it. Scheduled research tasks rely on that check alone.
+ * that ends on another path still stops it. Scheduled research tasks have no pause and rely on that check, so
+ * ones with no stored payer get this one.
  *
  * Sequential on purpose: callers run it inside withTransaction.
  */
@@ -36,6 +39,7 @@ export async function pauseDepartedMemberSchedules(
   const includeUnstored = !!member?.organizationId && String(member.organizationId) === organizationId;
 
   await db.sessionAgentConfigs.pauseForDepartedOwner(userId, organizationId, { includeUnstored });
+  if (includeUnstored) await db.researchTasks.recordDepartedPayer(userId, organizationId);
 
   const lakes = (await db.dataLakes.findIdsCreatedBy(userId)).filter(lake => lake.ownerKind !== 'platform');
   if (lakes.length === 0) return;

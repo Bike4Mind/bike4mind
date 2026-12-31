@@ -335,6 +335,16 @@ describe('updatePublishedPage', () => {
     expect(artifact.save).toHaveBeenCalled();
   });
 
+  it.each([
+    ['without organization visibility', { organizationId: 'org_a' }],
+    ['with another visibility', { visibility: 'private' as const, organizationId: 'org_a' }],
+    ['other than the one the page keeps', { visibility: 'organization' as const, organizationId: 'org_b' }],
+  ])('refuses an organizationId %s', async (_label, patch) => {
+    const artifact = makeArtifact({ visibility: 'organization', organizationId: 'org_a' });
+    await expect(run(patch, artifact)).rejects.toMatchObject({ statusCode: 400 });
+    expect(artifact.save).not.toHaveBeenCalled();
+  });
+
   it('offers the current org only while the page is organization-visible, and clears it on leaving', async () => {
     const shared = makeArtifact({ visibility: 'organization', organizationId: 'org_a' });
     await run({ visibility: 'organization' }, shared);

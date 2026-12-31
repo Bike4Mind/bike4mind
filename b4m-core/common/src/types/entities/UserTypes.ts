@@ -1293,7 +1293,8 @@ export interface IUserRepository
   savePayerChoice: (userId: string, organizationId: string | null) => Promise<void>;
   /**
    * Let a joined organization pay for a user who has no saved payer and never chose one; otherwise a
-   * no-op. Conditional in the write itself, so a concurrent choice always wins. Returns whether it filled.
+   * no-op. A payer they are no longer a member of counts as none. Conditional in the write itself, so a
+   * concurrent choice always wins. Returns whether it filled.
    */
   fillPayerOnJoin: (userId: string, organizationId: string) => Promise<boolean>;
   /** Return a departing member to personal credits when this organization was their payer, and forget the choice. */

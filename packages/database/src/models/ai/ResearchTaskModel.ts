@@ -1,7 +1,7 @@
 import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
-import { IResearchTask, IResearchTaskRepository } from '@bike4mind/common';
+import { IResearchTask, IResearchTaskRepository, ResearchTaskExecutionType } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { softDeletePlugin } from '../../utils/mongo';
 
@@ -101,6 +101,14 @@ class ResearchTaskRepository extends BaseRepository<IResearchTask> implements IR
   async findAllByUserId(userId: string): Promise<IResearchTask[]> {
     const result = await this.model.find({ userId });
     return result.map(doc => doc.toJSON());
+  }
+
+  async recordDepartedPayer(userId: string, organizationId: string): Promise<void> {
+    await this.model.updateMany(
+      { userId, executionType: { $ne: ResearchTaskExecutionType.ON_DEMAND }, payerOrganizationId: { $exists: false } },
+      { $set: { payerOrganizationId: organizationId } },
+      { runValidators: true }
+    );
   }
 
   async search(

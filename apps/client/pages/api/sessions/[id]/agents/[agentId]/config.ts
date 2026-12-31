@@ -93,7 +93,8 @@ const handler = baseApi()
     const existingConfig = await sessionAgentConfigRepository.findBySessionAndAgent(sessionId, agentId);
 
     // Stamped with userId: the caller is who the scheduled runs bill, on the account they have selected now.
-    const accounts = await requestScheduledWorkAccounts(req);
+    // Not resolved when switching off, which must work whatever account is selected.
+    const accounts = validatedData.proactiveMessaging.enabled ? await requestScheduledWorkAccounts(req) : {};
 
     await assertStillWritable(req.user!, sessionId);
 

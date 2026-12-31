@@ -165,9 +165,17 @@ export async function recordMementoFailureUsage(args: MementoFailureUsageArgs): 
                 { $inc: { __v: 1 } },
                 { session, maxTimeMS: TRANSACTION_MS }
               );
-              if (activeOrganization.matchedCount !== 1) throw new RecorderStopped('owner_unavailable');
-              ownerId = organizationId;
-              ownerType = CreditHolderType.Organization;
+              if (activeOrganization.matchedCount === 1) {
+                ownerId = organizationId;
+                ownerType = CreditHolderType.Organization;
+              } else {
+                // A live organization the user is not in never pays, so the usage is their own.
+                const liveOrganization = await organizations.findOne(
+                  { _id: new mongoose.Types.ObjectId(organizationId), deletedAt: null },
+                  { projection: { _id: 1 }, session, maxTimeMS: TRANSACTION_MS }
+                );
+                if (!liveOrganization) throw new RecorderStopped('owner_unavailable');
+              }
             }
             const event = AttributedUsageEvent.parse({
               ...usage,

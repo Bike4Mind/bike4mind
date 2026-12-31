@@ -182,4 +182,15 @@ describe('useAccounts - saving the pick as the payer', () => {
     ]);
     warn.mockRestore();
   });
+
+  it.each([
+    ['the user is in no organization', { data: [], isSuccess: true }],
+    ['the organizations have not loaded', { data: undefined, isSuccess: false }],
+  ])('selects Personal without saving it when %s', (_label, query) => {
+    mockUseGetUserOrgs.mockReturnValue({ ...query, refetch: vi.fn() });
+    const { result } = renderHook(() => useAccounts());
+    act(() => result.current.chooseAccount(result.current.accounts[0]));
+    expect(useSelectedAccount.getState().selectedAccount?.id).toBe('user-1');
+    expect(mockPut).not.toHaveBeenCalled();
+  });
 });

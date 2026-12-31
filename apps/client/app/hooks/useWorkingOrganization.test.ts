@@ -4,9 +4,10 @@ import { act, renderHook } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({
   query: { data: undefined as { id: string; name: string }[] | undefined, isLoading: false, isError: false },
+  refetch: vi.fn(),
 }));
 vi.mock('@client/app/hooks/data/organizations', () => ({
-  useGetUserOrganizations: () => ({ ...h.query, refetch: vi.fn() }),
+  useGetUserOrganizations: () => ({ ...h.query, refetch: h.refetch }),
 }));
 
 import { useSelectedAccount } from '@client/app/components/Credits/selectedAccountStore';
@@ -59,5 +60,29 @@ describe('useWorkingOrganization', () => {
     expect(read().isError).toBe(true);
     h.query = { data: [ACME], isLoading: false, isError: true };
     expect(read()).toMatchObject({ isError: false, organization: ACME });
+  });
+
+  describe('resolveOrganizationId', () => {
+    it('answers from the loaded list', async () => {
+      select(ZEBRA.id);
+      await expect(read().resolveOrganizationId()).resolves.toBe(ZEBRA.id);
+      expect(h.refetch).not.toHaveBeenCalled();
+    });
+
+    it('waits for the list when it has not loaded', async () => {
+      h.query = { data: undefined, isLoading: true, isError: false };
+      h.refetch.mockResolvedValueOnce({ data: [ACME] });
+      select('u1', true);
+      await expect(read().resolveOrganizationId()).resolves.toBe(ACME.id);
+    });
+
+    it('names the selected organization when the list cannot be loaded', async () => {
+      h.query = { data: undefined, isLoading: false, isError: true };
+      h.refetch.mockResolvedValue({ data: undefined });
+      select(ZEBRA.id);
+      await expect(read().resolveOrganizationId()).resolves.toBe(ZEBRA.id);
+      select('u1', true);
+      await expect(read().resolveOrganizationId()).resolves.toBeUndefined();
+    });
   });
 });

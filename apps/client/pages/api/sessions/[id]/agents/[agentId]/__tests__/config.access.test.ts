@@ -209,6 +209,16 @@ describe('/api/sessions/[id]/agents/[agentId]/config', () => {
       expect(mockRefs.update).not.toHaveBeenCalled();
     });
 
+    it('switches off, and keeps the stored accounts, whatever organization is selected', async () => {
+      mockRefs.sessionFindById.mockResolvedValue(OWNED_SESSION);
+      mockRefs.scheduledAccounts.mockRejectedValue(new Error('not a member'));
+      const off = { proactiveMessaging: { ...body.proactiveMessaging, enabled: false } };
+      const { req, res } = invoke('PUT', 'owner', off);
+      await mockRefs.putHandler!(req, res);
+      expect(mockRefs.update).toHaveBeenCalledOnce();
+      expect(mockRefs.update.mock.calls[0][0]).not.toHaveProperty('payerOrganizationId');
+    });
+
     it('writes leaf paths only, never the read-time lastProactiveMessageAt, and clears omitted optionals', async () => {
       mockRefs.sessionFindById.mockResolvedValue(OWNED_SESSION);
       mockRefs.findBySessionAndAgent.mockResolvedValue({

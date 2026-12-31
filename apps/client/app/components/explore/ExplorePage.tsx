@@ -11,8 +11,10 @@ import { useWorkingOrganization } from '@client/app/hooks/useWorkingOrganization
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
 import { ExploreAddPagesDialog } from './ExploreAddPagesDialog';
 import { ExploreDiscover } from './ExploreDiscover';
+import { ExploreGridLoading } from './exploreGrid';
 import { ExploreList } from './ExploreList';
 import type { AddablePages } from './ExploreOwnerCallout';
+import { ExploreError } from './ExploreStates';
 import { useExploreVisitor } from './exploreVisitor';
 import { EXPLORE_CONTAINER, ROW_QUERY, visuallyHiddenSx } from './exploreLayout';
 import { useAddPagesDialog } from './useAddPagesDialog';
@@ -237,12 +239,13 @@ function ExploreHeader({
 /** The gallery of pages their owners listed in Explore: a landing page, and full lists one tab away. */
 export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePageProps) {
   const visitor = useExploreVisitor();
-  const { organizations } = useWorkingOrganization(null, { enabled: !visitor });
+  const { organizations, isLoading, isError, refetch } = useWorkingOrganization(null, { enabled: !visitor });
   const teams = organizations.length === 0 ? null : organizations;
+  const teamsUnknown = !teams && (isLoading || isError);
   // A Your team link opened without a team lands on the default tab.
   const search = useMemo(
-    () => (urlSearch.tab === 'team' && !teams ? { ...urlSearch, tab: undefined } : urlSearch),
-    [urlSearch, teams]
+    () => (urlSearch.tab === 'team' && !teams && !teamsUnknown ? { ...urlSearch, tab: undefined } : urlSearch),
+    [urlSearch, teams, teamsUnknown]
   );
   const view = resolveExploreView(search);
   const { value: text, setValue: setText } = useSearchText(search, onSearchChange);
@@ -271,7 +274,7 @@ export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePagePr
     >
       <ExploreHeader
         view={view}
-        hasTeam={teams !== null}
+        hasTeam={teams !== null || view === 'team'}
         // The list tabs share their filters; Discover has none.
         onViewChange={next => onSearchChange(next === 'discover' ? {} : { ...search, tab: next })}
         text={text}
@@ -289,6 +292,10 @@ export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePagePr
           onQuickLook={trackQuickLook}
           onPageOpened={trackPageOpened}
         />
+      ) : view === 'team' && isError ? (
+        <ExploreError onRetry={() => void refetch()} retrying={false} />
+      ) : view === 'team' && !teams ? (
+        <ExploreGridLoading />
       ) : (
         <ExploreList
           search={{ ...search, tab: view }}

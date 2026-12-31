@@ -131,6 +131,16 @@ describe('memento failure receipts on native Mongo transactions', () => {
     }
   );
 
+  it('records the usage of a former member as their own', async () => {
+    const { id, orgId } = await seed(true);
+    await Organization.collection.updateOne(
+      { _id: orgId },
+      { $set: { userId: new mongoose.Types.ObjectId().toHexString() } }
+    );
+    expect(await record(id)).toEqual({ status: 'recorded' });
+    expect(await UsageEvent.findOne().lean()).toMatchObject({ ownerId: id, ownerType: CreditHolderType.User });
+  });
+
   it('rejects a deleted organization rather than attributing its member personally', async () => {
     const { id, orgId } = await seed(true);
     await Organization.collection.updateOne({ _id: orgId }, { $set: { deletedAt: new Date() } });

@@ -77,6 +77,7 @@ function makeAdapters(startingCredits: number) {
     organizations: { findById: vi.fn(), update: vi.fn() },
     friendship: {},
     orgArtifactRoles: { deleteForDepartedMember: vi.fn().mockResolvedValue(0) },
+    researchTasks: { recordDepartedPayer: vi.fn() },
     sessionAgentConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue(0) },
     dataLakeResearchConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue([]) },
     dataLakes: { findIdsCreatedBy: vi.fn().mockResolvedValue([]) },
@@ -1095,9 +1096,10 @@ describe('mfaEnforcement is not writable through user updates', () => {
 });
 
 describe('adminUpdateUser - who pays after an org move', () => {
-  const move = async (from: string | null, organizationId: string | null) => {
+  const move = async (from: string | null, organizationId: string | null, hasChosenPayer?: boolean) => {
     const { adapters, target, update } = makeAdapters(100);
     target.organizationId = from as string;
+    Object.assign(target, { hasChosenPayer });
     adapters.db.organizations.findById.mockImplementation(async (id: string) => ({ id, userId: 'owner', users: [] }));
     await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, organizationId }, adapters);
     return { users: adapters.db.users, update };
@@ -1108,6 +1110,12 @@ describe('adminUpdateUser - who pays after an org move', () => {
     expect(users.clearPayerForOrganization).toHaveBeenCalledExactlyOnceWith(TARGET_ID, 'org-old');
     expect(users.fillPayerOnJoin).toHaveBeenCalledExactlyOnceWith(TARGET_ID, 'org-new');
     for (const [written] of update.mock.calls) expect(written).not.toHaveProperty('organizationId');
+  });
+
+  it('only adds the new org when the user picked their payer', async () => {
+    const { users } = await move('org-picked', 'org-new', true);
+    expect(users.clearPayerForOrganization).not.toHaveBeenCalled();
+    expect(users.fillPayerOnJoin).toHaveBeenCalledExactlyOnceWith(TARGET_ID, 'org-new');
   });
 
   it('resets the payer when the organization is cleared', async () => {

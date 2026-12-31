@@ -52,14 +52,14 @@ export const useCreateProject = (callback?: {
   silentSuccess?: boolean;
 }) => {
   const queryClient = useQueryClient();
-  const { organization } = useWorkingOrganization();
+  const { resolveOrganizationId } = useWorkingOrganization();
   return useMutation({
     mutationFn: async (
       project: Pick<IProject, 'name' | 'description'> & { sessionIds?: string[]; fileIds?: string[] }
     ) => {
       const response = await api.post<IProjectDocument>('/api/projects', {
         ...project,
-        organizationId: organization?.id,
+        organizationId: await resolveOrganizationId(),
       });
       return response.data;
     },

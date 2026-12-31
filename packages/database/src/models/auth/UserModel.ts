@@ -507,7 +507,20 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       { $set: { organizationId } },
       { runValidators: true }
     );
-    return result.modifiedCount > 0;
+    if (result.modifiedCount > 0) return true;
+
+    const user = await this.model.findById(userId).select('organizationId').lean();
+    if (!user?.organizationId) return false;
+    // Imported here because OrganizationModel imports this module.
+    const { organizationRepository } = await import('../infra/admin/OrganizationModel');
+    const memberOrgIds = await organizationRepository.findMembershipOrgIds(userId);
+    if (memberOrgIds.includes(String(user.organizationId))) return false;
+    const replaced = await this.model.updateOne(
+      { _id: userId, organizationId: user.organizationId },
+      { $set: { organizationId }, $unset: { hasChosenPayer: 1 } },
+      { runValidators: true }
+    );
+    return replaced.modifiedCount > 0;
   }
 
   async clearPayerForOrganization(userId: string, organizationId: string): Promise<void> {

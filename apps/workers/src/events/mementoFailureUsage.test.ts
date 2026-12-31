@@ -10,7 +10,7 @@ const h = vi.hoisted(() => {
     endSession: vi.fn(),
   };
   const users = { findOneAndUpdate: vi.fn() };
-  const organizations = { updateOne: vi.fn() };
+  const organizations = { updateOne: vi.fn(), findOne: vi.fn() };
   const events = { insertOne: vi.fn() };
   const client = { startSession: vi.fn(() => session) };
   const db = {
@@ -277,6 +277,7 @@ describe('memento failure recording', () => {
         organizationId: organization,
       });
       h.organizations.updateOne.mockResolvedValue({ matchedCount: 0 });
+      h.organizations.findOne.mockResolvedValue(null);
       expect(await recordMementoFailureUsage(args())).toEqual({ status: 'skipped', reason: 'owner_unavailable' });
       expect(h.events.insertOne).not.toHaveBeenCalled();
     }
