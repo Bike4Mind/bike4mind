@@ -261,3 +261,94 @@ describe('resolveUntrustedKeyLimits with an exchange client', () => {
     expect(findByClientId).toHaveBeenCalledOnce();
   });
 });
+
+describe('resolveUntrustedKeyLimits unpaidDailyLimit', () => {
+  const unpaidOnly = { apiKeyAccountAgeTrustsKeys: 'false', apiKeyUntrustedRequestsPerDay: '7' };
+  const unverified = { ...oldVerified, emailVerified: false };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearUnpaidAccountLimitsCache();
+    settingsMap.mockResolvedValue(unpaidOnly);
+    getActiveSubscriptionsForUser.mockResolvedValue([]);
+  });
+
+  it.each([
+    ['verified', oldVerified, true],
+    ['unverified', unverified, false],
+  ])('is set for an unpaid %s owner whose key limit is higher', async (_case, owner, emailVerified) => {
+    const limits = await resolveUntrustedKeyLimits(owner, { rateLimit: keyLimit });
+    expect(limits.rateLimit.requestsPerDay).toBe(7);
+    expect(limits.unpaidDailyLimit).toEqual({ emailVerified });
+  });
+
+  it.each([6, 7])("is absent when the key's own limit (%d) is not above the unpaid one", async requestsPerDay => {
+    const limits = await resolveUntrustedKeyLimits(oldVerified, { rateLimit: { ...keyLimit, requestsPerDay } });
+    expect(limits.rateLimit.requestsPerDay).toBe(requestsPerDay);
+    expect(limits.unpaidDailyLimit).toBeUndefined();
+  });
+
+  it('is absent when the unpaid daily limit is off', async () => {
+    settingsMap.mockResolvedValue({ ...unpaidOnly, apiKeyUntrustedRequestsPerDay: '0' });
+    const limits = await resolveUntrustedKeyLimits(oldVerified, { rateLimit: keyLimit });
+    expect(limits).toMatchObject({ ownerUntrusted: true, rateLimit: { requestsPerDay: 1000 } });
+    expect(limits.unpaidDailyLimit).toBeUndefined();
+  });
+
+  it('is absent when account age also lifts the limit', async () => {
+    settingsMap.mockResolvedValue({ ...unpaidOnly, apiKeyAccountAgeTrustsKeys: 'true' });
+    const limits = await resolveUntrustedKeyLimits(youngVerified, { rateLimit: keyLimit });
+    expect(limits.rateLimit.requestsPerDay).toBe(7);
+    expect(limits.unpaidDailyLimit).toBeUndefined();
+  });
+
+  it('is absent for a former billing customer, who may have paid before', async () => {
+    const limits = await resolveUntrustedKeyLimits(
+      { ...oldVerified, stripeCustomerId: 'cus_x' },
+      { rateLimit: keyLimit }
+    );
+    expect(limits.rateLimit.requestsPerDay).toBe(7);
+    expect(limits.unpaidDailyLimit).toBeUndefined();
+  });
+
+  it.each([
+    ['a purchase', { lastCreditsPurchasedAt: new Date() }, []],
+    ['admin approval', { apiKeyTrustApproved: true }, []],
+    ['an active plan', {}, [{ priceId: 'price_x' }]],
+  ])('is absent for an unverified owner with %s, who only has to verify', async (_case, standing, plans) => {
+    getActiveSubscriptionsForUser.mockResolvedValue(plans);
+    const limits = await resolveUntrustedKeyLimits({ ...unverified, ...standing }, { rateLimit: keyLimit });
+    expect(limits.rateLimit.requestsPerDay).toBe(7);
+    expect(limits.unpaidDailyLimit).toBeUndefined();
+  });
+
+  it('is absent, without failing the request, when the plan read for an unverified owner fails', async () => {
+    vi.spyOn(Logger.globalInstance, 'warn').mockImplementation(() => undefined);
+    getActiveSubscriptionsForUser.mockRejectedValue(new Error('db down'));
+    const limits = await resolveUntrustedKeyLimits(unverified, { rateLimit: keyLimit });
+    expect(limits.rateLimit.requestsPerDay).toBe(7);
+    expect(limits.unpaidDailyLimit).toBeUndefined();
+  });
+
+  it.each([
+    ['a purchase', { lastCreditsPurchasedAt: new Date() }, []],
+    ['an active plan', {}, [{ priceId: 'price_x' }]],
+  ])('leaves a verified owner with %s at the key limit', async (_case, standing, plans) => {
+    getActiveSubscriptionsForUser.mockResolvedValue(plans);
+    const limits = await resolveUntrustedKeyLimits({ ...oldVerified, ...standing }, { rateLimit: keyLimit });
+    expect(limits).toEqual({ rateLimit: keyLimit, ownerUntrusted: false });
+  });
+
+  it.each([
+    ["the client's own unpaid limits", { requestsPerMinute: 3, requestsPerDay: 9 }, 9],
+    ['the global unpaid limits', undefined, 7],
+  ])('is absent for an exchange key under %s, whose quota is shared between keys', async (_case, own, perDay) => {
+    findByClientId.mockResolvedValue({ unpaidAccountLimits: own });
+    const limits = await resolveUntrustedKeyLimits(oldVerified, {
+      rateLimit: keyLimit,
+      oauthExchangeClientId: 'client-1',
+    });
+    expect(limits.rateLimit.requestsPerDay).toBe(perDay);
+    expect(limits.unpaidDailyLimit).toBeUndefined();
+  });
+});

@@ -160,6 +160,7 @@ export const connectorGrantAuth =
     }
 
     req.user = Object.assign(user, { clientId: null });
+    // unpaidDailyLimit is left out: its refusal speaks of "your key", and a connector's user holds none.
     const { rateLimit, ownerUntrusted } = await resolveUntrustedKeyLimits(
       user,
       { rateLimit: { ...MCP_CONNECTOR_RATE_LIMIT }, billingOwnerType: CreditHolderType.User },

@@ -13,6 +13,7 @@ import {
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import type { EntitlementKey } from '@bike4mind/server-utils/lib/entitlements/types';
+import type { UnpaidDailyLimit } from '@bike4mind/server-utils/utils/unpaidDailyLimit';
 
 declare global {
   namespace Express {
@@ -28,6 +29,8 @@ declare global {
       ownerUntrusted?: boolean;
       /** The minting OAuth client's limits for unpaid owners; replaces the global untrusted limits. */
       unpaidAccountLimits?: OAuthClientUnpaidAccountLimits;
+      /** Set when the unpaid-account limit is this key's daily limit, so its refusal can say how to lift it. */
+      unpaidDailyLimit?: UnpaidDailyLimit;
       expiresAt?: Date;
       /** Overwatch product this key is bound to. Set only for OVERWATCH_INGEST_WRITE keys. */
       productId?: string;

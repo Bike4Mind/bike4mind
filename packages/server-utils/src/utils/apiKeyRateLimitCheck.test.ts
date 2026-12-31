@@ -164,6 +164,101 @@ describe('apiKeyRateLimitCheck', () => {
       );
     });
 
+    describe('when the unpaid-account limit is the daily limit', () => {
+      const refuseDay = (count: number) => {
+        vi.mocked(cacheRepository.tryIncrementWithinLimitFixedWindow)
+          .mockResolvedValueOnce({ success: true, count: 1, expiresAt: future(MINUTE_MS) })
+          .mockResolvedValueOnce({ success: false, count, expiresAt: future(3_600_000) });
+      };
+      const unpaidRateLimit = { requestsPerMinute: 5, requestsPerDay: 7 };
+      const upgradeUrl = 'https://app.example.com/billing/plans';
+
+      beforeEach(() => {
+        vi.stubEnv('APP_URL', 'https://app.example.com/');
+      });
+      afterEach(() => {
+        vi.unstubAllEnvs();
+      });
+
+      it('tells a verified owner that paying lifts it, leaving the other fields and headers alone', async () => {
+        refuseDay(7);
+        const generic = await checkApiKeyRateLimit(mockKeyId, unpaidRateLimit, mockContext);
+        refuseDay(7);
+        const result = await checkApiKeyRateLimit(mockKeyId, unpaidRateLimit, mockContext, {
+          unpaidDailyLimit: { emailVerified: true },
+        });
+
+        expect(result).toEqual({
+          ...generic,
+          upgradeUrl,
+          error:
+            "Daily limit reached: accounts that haven't paid can make 7 API requests per day with each key. " +
+            `Buy credits or subscribe to use your key's full limit: ${upgradeUrl}. This limit resets in 3600 seconds.`,
+        });
+        expect(rateLimitRefusalInfo(result)).toEqual({ ...rateLimitRefusalInfo(generic), upgradeUrl });
+        expect(rateLimitRefusalInfo(generic)).not.toHaveProperty('upgradeUrl');
+      });
+
+      it('tells an unverified owner to verify the email first', async () => {
+        refuseDay(7);
+        const result = await checkApiKeyRateLimit(mockKeyId, unpaidRateLimit, mockContext, {
+          unpaidDailyLimit: { emailVerified: false },
+        });
+        expect(result.error).toBe(
+          'Daily limit reached: this account can make 7 API requests per day with each key. Verify your email, then ' +
+            `buy credits or subscribe to use your key's full limit: ${upgradeUrl}. This limit resets in 3600 seconds.`
+        );
+        expect(result.upgradeUrl).toBe(upgradeUrl);
+      });
+
+      it('links to the app host of SERVER_DOMAIN where APP_URL is not set, as in the chat service', async () => {
+        vi.stubEnv('APP_URL', '');
+        vi.stubEnv('SERVER_DOMAIN', 'example.org');
+        refuseDay(7);
+        const result = await checkApiKeyRateLimit(mockKeyId, unpaidRateLimit, mockContext, {
+          unpaidDailyLimit: { emailVerified: true },
+        });
+        expect(result.upgradeUrl).toBe('https://app.example.org/billing/plans');
+        expect(result.error).toContain(`full limit: ${result.upgradeUrl}.`);
+      });
+
+      it('uses the singular when the limit is one', async () => {
+        refuseDay(1);
+        const result = await checkApiKeyRateLimit(mockKeyId, { ...unpaidRateLimit, requestsPerDay: 1 }, mockContext, {
+          unpaidDailyLimit: { emailVerified: true },
+        });
+        expect(result.error).toContain('can make 1 API request per day with each key');
+      });
+
+      it.each([
+        ['the management counter refused', 'https://app.example.com', 'management'],
+        ['the deployment has no app URL', '', 'request'],
+      ] as const)('keeps the generic message when %s', async (_case, appUrl, counter) => {
+        vi.stubEnv('APP_URL', appUrl);
+        vi.stubEnv('SERVER_DOMAIN', '');
+        refuseDay(7);
+        const result = await checkApiKeyRateLimit(mockKeyId, unpaidRateLimit, mockContext, {
+          unpaidDailyLimit: { emailVerified: true },
+          counter,
+        });
+        expect(result.error).toMatch(/^Rate limit exceeded: \d+ requests per day\. Try again in 3600 seconds\.$/);
+        expect(rateLimitRefusalInfo(result)).not.toHaveProperty('upgradeUrl');
+      });
+
+      it('keeps the generic message when the per-minute limit refused', async () => {
+        vi.mocked(cacheRepository.tryIncrementWithinLimitFixedWindow).mockResolvedValueOnce({
+          success: false,
+          count: 5,
+          expiresAt: future(MINUTE_MS),
+        });
+        const result = await checkApiKeyRateLimit(mockKeyId, unpaidRateLimit, mockContext, {
+          unpaidDailyLimit: { emailVerified: true },
+        });
+        expect(result.error).toBe('Rate limit exceeded: 5 requests per minute. Try again in 60 seconds.');
+        expect(rateLimitRefusalInfo(result)).not.toHaveProperty('upgradeUrl');
+      });
+    });
+
     it('should reject request when per-day limit exceeded', async () => {
       // Mock: minute succeeds, day fails
       vi.mocked(cacheRepository.tryIncrementWithinLimitFixedWindow)

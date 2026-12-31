@@ -30,6 +30,7 @@ import { isMfaEnrollmentOwed, MFA_ENROLLMENT_REQUIRED_MESSAGE } from '../auth/mf
 import { UnauthorizedError, ForbiddenError, TooManyRequestsError } from '../utils/errors';
 import { toApiKeyAuthError } from '../auth/apiKeyAuthFailure';
 import { resolveUntrustedKeyLimits } from '../utils/apiKeyTrust';
+import type { UnpaidDailyLimit } from '../utils/unpaidDailyLimit';
 import { z } from 'zod';
 import { recordSideAppRefusal } from '../auth/sideAppRefusal';
 import { refuseIfSuspendedOwner } from '../auth/suspendedApiKeyRefusal';
@@ -83,6 +84,8 @@ export interface ApiKeyInfo {
   /** The owner's API key trust standing as judged at verification (see apiKeyTrust.ts). */
   ownerUntrusted?: boolean;
   unpaidAccountLimits?: OAuthClientUnpaidAccountLimits;
+  /** Set when the unpaid-account limit is this key's daily limit, so its refusal can say how to lift it. */
+  unpaidDailyLimit?: UnpaidDailyLimit;
   /** The admin who provisioned the key for its owner; exempts it from the paid-only switch. */
   createdByUserId?: string;
   /** OAuth client that minted this key, present only for a federated exchange key. */
@@ -458,8 +461,8 @@ export async function verifyApiKey(
     const info = toApiKeyInfo(validation);
     const owner = await assertOwnerAccountUsable(info);
     // Apply the trust ceiling only after the access policy has accepted the owner; same ceiling apiKeyAuth applies.
-    const { rateLimit, ownerUntrusted, unpaidAccountLimits } = await resolveUntrustedKeyLimits(owner, info);
-    return { ...info, rateLimit, ownerUntrusted, unpaidAccountLimits };
+    const limits = await resolveUntrustedKeyLimits(owner, info);
+    return { ...info, ...limits };
   } catch (error) {
     throw toApiKeyAuthError(error);
   }
@@ -556,7 +559,9 @@ export async function checkApiKeyRateLimitOrThrow(
   apiKeyInfo: ApiKeyInfo,
   context?: { userId?: string; endpoint: string; method: string }
 ): Promise<Record<string, number>> {
-  const result = await checkApiKeyRateLimit(apiKeyInfo.keyId, apiKeyInfo.rateLimit, context);
+  const result = await checkApiKeyRateLimit(apiKeyInfo.keyId, apiKeyInfo.rateLimit, context, {
+    unpaidDailyLimit: apiKeyInfo.unpaidDailyLimit,
+  });
 
   if (!result.allowed) {
     const info = {

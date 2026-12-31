@@ -311,7 +311,7 @@ export const apiKeyAuth = (
 
       // Judged before the admin role is withheld: trust is about the account, not the key's
       // authority, so an admin's key without the admin scope is still an admin-owned key.
-      const { rateLimit, ownerUntrusted, unpaidAccountLimits } = await resolveUntrustedKeyLimits(
+      const { rateLimit, ownerUntrusted, unpaidAccountLimits, unpaidDailyLimit } = await resolveUntrustedKeyLimits(
         user,
         {
           rateLimit: validation.rateLimit!,
@@ -342,6 +342,7 @@ export const apiKeyAuth = (
         rateLimit,
         ownerUntrusted,
         unpaidAccountLimits,
+        unpaidDailyLimit,
         expiresAt: validation.expiresAt,
         productId: validation.productId,
         billingOwnerType: validation.billingOwnerType,

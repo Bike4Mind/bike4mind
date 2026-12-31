@@ -11,6 +11,7 @@ import {
   isExchangeKeyMetadata,
 } from '@bike4mind/common';
 import { logEvent } from './analyticsLog';
+import { unpaidDailyLimitRefusal, type UnpaidDailyLimit } from './unpaidDailyLimit';
 import { Logger } from '@bike4mind/observability';
 
 const MINUTE_IN_MS = 60_000;
@@ -25,10 +26,12 @@ export interface RateLimitResult {
   /** The ceiling that was hit, for the refusal body. */
   limit?: number;
   currentCount?: number;
+  /** Where the owner can lift the limit; set only when the unpaid-account daily limit refused the request. */
+  upgradeUrl?: string;
   headers: Record<ApiKeyRateLimitHeader, number>;
 }
 
-/** `errorCode`, `limit` and `windowSeconds` for the 429 body of a refused {@link RateLimitResult}. */
+/** `errorCode`, `limit`, `windowSeconds` and, when set, `upgradeUrl` for the 429 body of a refused {@link RateLimitResult}. */
 export function rateLimitRefusalInfo(result: RateLimitResult): Record<string, unknown> {
   if (!result.limitType) return {};
   return {
@@ -36,6 +39,7 @@ export function rateLimitRefusalInfo(result: RateLimitResult): Record<string, un
       result.limitType === 'day' ? API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE : API_KEY_RATE_LIMIT_EXCEEDED_ERROR_CODE,
     limit: result.limit,
     windowSeconds: result.limitType === 'day' ? DAY_IN_MS / 1000 : MINUTE_IN_MS / 1000,
+    ...(result.upgradeUrl && { upgradeUrl: result.upgradeUrl }),
   };
 }
 
@@ -91,6 +95,11 @@ export interface RateLimitOptions {
    * policy of which requests qualify; this function only honors the flag.
    */
   meterDailyLimit?: boolean;
+  /**
+   * Set when the 'request' day ceiling is the unpaid-account limit, so a day refusal says how to lift it.
+   * Omit where the reader is not the key's owner (the embed route serves anonymous visitors).
+   */
+  unpaidDailyLimit?: UnpaidDailyLimit;
 }
 
 /**
@@ -414,7 +423,7 @@ export async function checkApiKeyRateLimit(
   context?: RateLimitContext,
   options: RateLimitOptions = {}
 ): Promise<RateLimitResult> {
-  const { meterDailyLimit = true, counter = 'request' } = options;
+  const { meterDailyLimit = true, counter = 'request', unpaidDailyLimit } = options;
   // A management request is charged to its own counter with its own fixed
   // ceilings, so an exhausted request window neither blocks it nor is advanced
   // by it.
@@ -494,10 +503,18 @@ export async function checkApiKeyRateLimit(
       // Day limit exceeded - rollback minute counter and reject
       await decrementCounter(minuteKey);
       await logRateLimitEvent(context, keyId, 'day', requestsPerDay, dayResult.count);
+      // The management counter has its own fixed ceiling, which paying does not lift.
+      const unpaidRefusal =
+        unpaidDailyLimit && counter === 'request'
+          ? unpaidDailyLimitRefusal(unpaidDailyLimit, { requestsPerDay, resetSeconds: dayResetSeconds })
+          : undefined;
 
       return {
         allowed: false,
-        error: `Rate limit exceeded: ${requestsPerDay} requests per day. Try again in ${dayResetSeconds} seconds.`,
+        error:
+          unpaidRefusal?.message ??
+          `Rate limit exceeded: ${requestsPerDay} requests per day. Try again in ${dayResetSeconds} seconds.`,
+        upgradeUrl: unpaidRefusal?.upgradeUrl,
         retryAfter: dayResetSeconds,
         limitType: 'day',
         limit: requestsPerDay,

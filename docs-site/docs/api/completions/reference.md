@@ -81,7 +81,7 @@ spend does not count toward your personal allowance. For a free-tier account, th
 
 ## Rate limits and size
 
-Each API key has a per-minute and a per-day request limit: 60 and 1000 unless the key was created with its own. Some accounts have a lower limit. Exceeding either returns `429` with a `Retry-After` header in seconds. On this endpoint the `X-RateLimit-Limit-*`, `X-RateLimit-Remaining-*` and `X-RateLimit-Reset-*` headers (`Minute` and `Day` variants, reset as Unix epoch seconds) are sent only on an API-key `429`, not on successful responses. A request body over 25 MB returns `413`. The in-app reference describes the limits shared across endpoints: [https://app.bike4mind.com/api/v1/docs](https://app.bike4mind.com/api/v1/docs).
+Each API key has a per-minute and a per-day request limit: 60 and 1000 unless the key was created with its own. Some accounts, such as those that haven't paid, can have a lower limit. Exceeding either returns `429` with a `Retry-After` header in seconds. On this endpoint the `X-RateLimit-Limit-*`, `X-RateLimit-Remaining-*` and `X-RateLimit-Reset-*` headers (`Minute` and `Day` variants, reset as Unix epoch seconds) are sent only on an API-key `429`, not on successful responses. A request body over 25 MB returns `413`. The in-app reference describes the limits shared across endpoints: [https://app.bike4mind.com/api/v1/docs](https://app.bike4mind.com/api/v1/docs).
 
 ## Errors
 
