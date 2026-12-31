@@ -1928,7 +1928,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/users/[id]/ingested-emails` | GET, DELETE | jwt+key | - | - | no | - | 1: `components/ProfileModal/EmailInboxTabContent.tsx` |
 | `/api/users/[id]/loginAs` | POST | jwt | - | POST: `users:impersonate` | no | - | 1: `hooks/data/user.ts` |
 | `/api/users/[id]/moderation-appeal` | POST | jwt+key | - | - | no | - | 0 |
-| `/api/users/[id]/organization` | GET, DELETE | jwt+key | - | - | no | - | 1: `utils/organizationAPICalls.tsx` |
+| `/api/users/[id]/organization` | GET, PUT, DELETE | jwt+key | - | - | no | - | 2: `components/Credits/savePayerChoice.ts`, `utils/organizationAPICalls.tsx` |
 | `/api/users/[id]/organizations` | GET | jwt+key | - | - | no | - | 0 |
 | `/api/users/[id]/projects` | GET | jwt+key | - | - | no | - | 1: `hooks/data/projects.ts` |
 | `/api/users/[id]/recalculate-storage` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 0 |

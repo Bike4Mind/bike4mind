@@ -2,6 +2,7 @@ import { useLLM } from '@client/app/contexts/LLMContext';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useGetUserOrganizations } from '@client/app/hooks/data/organizations';
 import { useMemo, useEffect, useCallback } from 'react';
+import { savePayerChoice } from './savePayerChoice';
 import { type Account, useSelectedAccount } from './selectedAccountStore';
 
 export { useSelectedAccount };
@@ -28,6 +29,16 @@ export const useAccounts = () => {
       setLLM({ organizationId: account && !account.personal ? account.id : null });
     },
     [setSelectedAccountStore, setLLM]
+  );
+
+  // The user's own pick, so it also becomes their saved payer. The effects below use setSelectedAccount:
+  // saving their automatic Personal default would end an organization's cover for a member who never chose.
+  const chooseAccount = useCallback(
+    (account: Account) => {
+      setSelectedAccount(account);
+      if (currentUser) void savePayerChoice(currentUser.id, account.personal ? null : account.id);
+    },
+    [setSelectedAccount, currentUser]
   );
 
   const accounts = useMemo(() => {
@@ -110,5 +121,5 @@ export const useAccounts = () => {
     }
   }, [accounts, selectedAccount, setSelectedAccount]);
 
-  return { accounts, selectedAccount, setSelectedAccount, showAccountType, refetchOrganizations };
+  return { accounts, selectedAccount, chooseAccount, showAccountType, refetchOrganizations };
 };

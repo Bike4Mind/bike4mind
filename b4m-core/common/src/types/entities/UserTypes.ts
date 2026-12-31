@@ -840,10 +840,18 @@ export interface IUser extends ICreditHolder {
   signupClientId?: string | null;
 
   /**
-   * This field is used to store the current selected organization ID.
-   * But a user can be part of multiple organizations.
+   * The saved payer: the organization that pays for requests naming no account, or null for personal
+   * credits. Set by the account selector, or by the first organization joined when the user never chose.
+   * It says nothing about membership or which organization a feature works in: a user can belong to
+   * several, so read `findMembershipOrgIds` for that. Written only through savePayerChoice,
+   * fillPayerOnJoin, clearPayerForOrganization, resetPayer and clearOrganizationPointer.
    */
   organizationId: IOrganizationDocument['id'] | null;
+  /**
+   * True once the user picked an account in the selector, so a null `organizationId` they chose
+   * (Personal) differs from one nobody has set. Absent on accounts that never picked.
+   */
+  hasChosenPayer?: boolean;
   /** This is used to store the Google Drive OAuth tokens */
   googleDrive: null | {
     accessToken: string;
@@ -1281,7 +1289,18 @@ export interface IUserRepository
    * cannot mistake it for a single-user operation.
    */
   removeGroupsFromAllUsers: (groupIds: string[]) => Promise<void>;
-  /** Null `organizationId` on EVERY user pointing at the org (used when the org is deleted). */
+  /** Save the account the user picked as their payer (null = personal credits). The caller checks membership. */
+  savePayerChoice: (userId: string, organizationId: string | null) => Promise<void>;
+  /**
+   * Let a joined organization pay for a user who has no saved payer and never chose one; otherwise a
+   * no-op. Conditional in the write itself, so a concurrent choice always wins. Returns whether it filled.
+   */
+  fillPayerOnJoin: (userId: string, organizationId: string) => Promise<boolean>;
+  /** Return a departing member to personal credits when this organization was their payer, and forget the choice. */
+  clearPayerForOrganization: (userId: string, organizationId: string) => Promise<void>;
+  /** Return the user to personal credits as if they had never chosen, whichever organization was paying. */
+  resetPayer: (userId: string) => Promise<void>;
+  /** clearPayerForOrganization for EVERY user the org pays for (used when the org is deleted). */
   clearOrganizationPointer: (organizationId: string) => Promise<void>;
   /** Stamp `serviceAccountRetiredAt` on the org's service account (used when the org is deleted). */
   retireOrgServiceAccount: (userId: string, organizationId: string) => Promise<void>;

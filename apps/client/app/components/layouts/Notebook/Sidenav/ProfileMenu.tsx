@@ -302,7 +302,7 @@ const ProfileMenu = () => {
   const avatarVersion = useUser(s => s.avatarVersion);
   // Delegated admins too: the console admits anyone it has a tab to show.
   const canOpenAdmin = canEnterAdminConsole(currentUser);
-  const { accounts, selectedAccount, setSelectedAccount, showAccountType, refetchOrganizations } = useAccounts();
+  const { accounts, selectedAccount, chooseAccount, showAccountType, refetchOrganizations } = useAccounts();
 
   const { isFeatureEnabled } = useFeatureEnabled();
   const isHearthEnabled = isFeatureEnabled('enableHearth');
@@ -500,7 +500,7 @@ const ProfileMenu = () => {
                   credits={account.credits}
                   selected={selectedAccount?.id === account.id}
                   onSelect={() => {
-                    setSelectedAccount(account);
+                    chooseAccount(account);
                     if (currentUser && !account.personal) rememberTeam(currentUser.id, account.id);
                   }}
                   bare={accounts.length === 1}
