@@ -9,6 +9,7 @@
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { latticeModelService } from '@bike4mind/services';
+import { getRequestMembershipOrgIds } from '@bike4mind/server-utils/dataLakes/requestMembership';
 import { latticeModelRepository } from '@bike4mind/database';
 import { NotFoundError, BadRequestError } from '@bike4mind/server-utils/utils/errors';
 
@@ -23,7 +24,7 @@ const handler = baseApi({ auth: true })
       }
 
       const model = await latticeModelService.getModel(
-        { id: user.id, organizationId: user.organizationId || undefined },
+        { id: user.id, memberOrgIds: await getRequestMembershipOrgIds(req) },
         id,
         { db: { latticeModels: latticeModelRepository } }
       );
@@ -50,7 +51,7 @@ const handler = baseApi({ auth: true })
       }
 
       const model = await latticeModelService.updateModel(
-        { id: user.id, organizationId: user.organizationId || undefined },
+        { id: user.id, memberOrgIds: await getRequestMembershipOrgIds(req) },
         id,
         { name, description, settings: settings as any },
         { db: { latticeModels: latticeModelRepository } }
@@ -73,7 +74,7 @@ const handler = baseApi({ auth: true })
       }
 
       const deleted = await latticeModelService.deleteModel(
-        { id: user.id, organizationId: user.organizationId || undefined },
+        { id: user.id, memberOrgIds: await getRequestMembershipOrgIds(req) },
         id,
         { db: { latticeModels: latticeModelRepository } }
       );

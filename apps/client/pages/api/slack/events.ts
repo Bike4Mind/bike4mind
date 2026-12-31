@@ -13,6 +13,7 @@ import { McpServer } from '@bike4mind/database/ai';
 import { isPlaceholderValue, ISlackDevWorkspaceDocument, McpServerName, SlackEvents } from '@bike4mind/common';
 import { InternalServerError, NotFoundError, UnauthorizedError } from '@bike4mind/utils';
 import { resolveSlackInstallation } from '@server/slack/resolveSlackInstallation';
+import { resolveSlackOrganizations } from '@bike4mind/server-utils/integrations/slack/slackOrganizations';
 import { baseApi } from '@server/middlewares/baseApi';
 import { Request } from 'express';
 import {
@@ -198,6 +199,7 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
   }
 
   const installation = resolved.installation;
+  const installationId = installation.kind === 'dev' ? installation.workspace.id : installation.orgWorkspace.id;
   const signingSecret = installation.signingSecret;
   const slackBotToken: string | undefined = installation.botToken;
   if (installation.kind === 'dev') {
@@ -360,8 +362,9 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
           // Load channel configs by workspace (no org required)
           const configsPromise = slackChannelConfigRepository.findBySlackTeamId(teamId);
           // Load org defaults only if user has an org
-          const orgPromise = b4mUser.organizationId
-            ? Organization.findById(b4mUser.organizationId).select('preferredModel temperature maxTokens').lean()
+          const { settingsOrgId } = await resolveSlackOrganizations(b4mUser, installationId);
+          const orgPromise = settingsOrgId
+            ? Organization.findById(settingsOrgId).select('preferredModel temperature maxTokens').lean()
             : Promise.resolve(null);
 
           const [org, configs] = await Promise.all([orgPromise, configsPromise]);
@@ -519,7 +522,7 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
     };
 
     // Create handler and process
-    const workflowStepHandler = new WorkflowStepHandler(slackClient, logger, teamId);
+    const workflowStepHandler = new WorkflowStepHandler(slackClient, logger, teamId, installationId);
 
     // Process the function execution and wait for completion
     // Note: function_executed events have longer timeout allowance from Slack
@@ -659,7 +662,7 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
     throw new InternalServerError('SLACK_BOT_TOKEN not configured');
   }
 
-  const commandHandler = new CommandHandler(slackEvent, user, slackClient, logger);
+  const commandHandler = new CommandHandler(slackEvent, user, slackClient, logger, installationId);
   const commandStartTime = Date.now();
 
   // Log command received analytics event (tracks ALL Slack agent commands)

@@ -146,6 +146,8 @@ export const ExploreItemSchema = z.object({
   periodViews: z.number().int().nonnegative(),
   /** Views per day for the last 7 UTC days, oldest first. */
   dailyViews: z.array(z.number().int().nonnegative()),
+  /** Team tab only, when the caller belongs to several organizations: the one this page is shared with. */
+  organization: z.object({ id: z.string(), name: z.string() }).optional(),
   /** All-time totals, not the requested period's: the lens on New and on the team tab ranks by these. */
   reactionCounts: ReactionCountsSchema,
   myReactions: z.array(ExploreReactionTypeSchema),
@@ -178,8 +180,8 @@ export const ExploreResponseSchema = z.object({
   membersOnlyCount: z.number().int().nonnegative().optional(),
   /** First page only: the caller's own public pages they could add to Explore. */
   addableCount: z.number().int().nonnegative().optional(),
-  /** Team tab only: the organization these pages belong to. Absent when the caller has no team. */
-  teamId: z.string().optional(),
+  /** Team tab only: every organization the caller belongs to, whose pages these are. Absent when they have none. */
+  teamIds: z.array(z.string()).optional(),
 });
 export type ExploreResponse = z.infer<typeof ExploreResponseSchema>;
 
@@ -263,7 +265,11 @@ export const ExplorePublicPublisherSchema = z.object({
 });
 export type ExplorePublicPublisher = z.infer<typeof ExplorePublicPublisherSchema>;
 
-export const ExplorePublicItemSchema = ExploreItemSchema.omit({ myReactions: true, isOwn: true }).extend({
+export const ExplorePublicItemSchema = ExploreItemSchema.omit({
+  myReactions: true,
+  isOwn: true,
+  organization: true,
+}).extend({
   publisher: ExplorePublicPublisherSchema,
 });
 export type ExplorePublicItem = z.infer<typeof ExplorePublicItemSchema>;

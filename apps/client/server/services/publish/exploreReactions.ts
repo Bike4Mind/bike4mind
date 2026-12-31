@@ -25,7 +25,7 @@ async function stateFor(publicId: string, userId: string): Promise<ExploreReacti
 }
 
 /**
- * Give a reaction to a page listed in Explore, or listed for the caller's own team. Idempotent: a repeat
+ * Give a reaction to a page listed in Explore, or listed for a team of the caller's. Idempotent: a repeat
  * adds nothing. Owners cannot react to their own pages; a page that is not listed, or whose owner is not
  * live, is not found.
  */
@@ -33,11 +33,11 @@ export async function addExploreReaction(input: {
   publicId: string;
   userId: string;
   type: ExploreReactionType;
-  /** viewerTeamId's answer for the caller. */
-  teamId: string | null;
+  /** viewerTeamIds' answer for the caller. */
+  teamIds: string[];
 }): Promise<ExploreReactionResult> {
-  const { publicId, userId, type, teamId } = input;
-  const listed = [exploreListedFilter(), ...(teamId ? [teamListedFilter(teamId)] : [])];
+  const { publicId, userId, type, teamIds } = input;
+  const listed = [exploreListedFilter(), ...(teamIds.length > 0 ? [teamListedFilter(teamIds)] : [])];
   const page = await PublishedArtifact.findOne({ publicId, $or: listed })
     .select('ownerId')
     .lean<{ ownerId: string } | null>();

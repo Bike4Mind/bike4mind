@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { ToolContext, ToolDefinition } from '../../base/types';
 import { isObjectIdShaped } from '../../base/objectId';
 import { buildNewModel, getModelForWrite } from '../../../../latticeService/latticeModelService';
+import { membershipOrgIdsForTurn } from '../../../../dataLakeService/membershipOrgIdsForTurn';
 import { splitEquals } from '@bike4mind/common';
 import type { ILatticeModel, LatticeEntityType, LatticeDataType, LatticeOperation } from '@bike4mind/common';
 import { escapeArtifactBodyJson, sanitizeArtifactTitle } from '../../utils/artifactEmission';
@@ -71,6 +72,14 @@ interface LatticeExplainParams {
 
 // Tool: create model
 
+/** The turn's organization when the caller is a current member of it; otherwise the model is private. */
+async function newModelOrganizationId(context: ToolContext): Promise<string | undefined> {
+  const { organizationId, userId } = context;
+  if (!organizationId || !context.db?.organizations) return undefined;
+  const memberOrgIds = await membershipOrgIdsForTurn(context, userId, context.db.organizations);
+  return memberOrgIds.includes(organizationId) ? organizationId : undefined;
+}
+
 export const latticeCreateModelTool: ToolDefinition = {
   name: 'lattice_create_model',
   implementation: (context: Omit<ToolContext, 'config'>) => ({
@@ -91,7 +100,7 @@ export const latticeCreateModelTool: ToolDefinition = {
       // an org id `canReadModel` can never match a colleague, and without a session id the
       // session-scoped list cannot find it.
       const modelData = buildNewModel(
-        { id: context.userId, organizationId: context.user?.organizationId },
+        { id: context.userId, organizationId: await newModelOrganizationId(context) },
         { name, description, modelType: modelType as ILatticeModel['modelType'], sessionId: context.sessionId }
       );
 
@@ -402,11 +411,9 @@ export const latticeAddEntityTool: ToolDefinition = {
       // Try to persist to database if model is persisted
       if (context.db.latticeModels && modelId && isObjectIdShaped(modelId)) {
         try {
-          const model = await getModelForWrite(
-            { id: context.userId, organizationId: context.user?.organizationId },
-            modelId,
-            { db: { latticeModels: context.db.latticeModels } }
-          );
+          const model = await getModelForWrite({ id: context.userId }, modelId, {
+            db: { latticeModels: context.db.latticeModels },
+          });
           if (!model) {
             context.logger.warn(`[Lattice] Model ${modelId} not found or access denied for user ${context.userId}`);
             return JSON.stringify({
@@ -555,11 +562,9 @@ export const latticeSetValueTool: ToolDefinition = {
       // Try to persist to database if model is persisted
       if (context.db.latticeModels && modelId && isObjectIdShaped(modelId)) {
         try {
-          const model = await getModelForWrite(
-            { id: context.userId, organizationId: context.user?.organizationId },
-            modelId,
-            { db: { latticeModels: context.db.latticeModels } }
-          );
+          const model = await getModelForWrite({ id: context.userId }, modelId, {
+            db: { latticeModels: context.db.latticeModels },
+          });
           if (!model) {
             context.logger.warn(`[Lattice] Model ${modelId} not found or access denied for user ${context.userId}`);
             return JSON.stringify({
@@ -718,11 +723,9 @@ export const latticeCreateRuleTool: ToolDefinition = {
       // Try to persist to database if model is persisted
       if (context.db.latticeModels && modelId && isObjectIdShaped(modelId)) {
         try {
-          const model = await getModelForWrite(
-            { id: context.userId, organizationId: context.user?.organizationId },
-            modelId,
-            { db: { latticeModels: context.db.latticeModels } }
-          );
+          const model = await getModelForWrite({ id: context.userId }, modelId, {
+            db: { latticeModels: context.db.latticeModels },
+          });
           if (!model) {
             context.logger.warn(`[Lattice] Model ${modelId} not found or access denied for user ${context.userId}`);
             return JSON.stringify({

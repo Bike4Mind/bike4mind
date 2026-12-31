@@ -256,7 +256,7 @@ async function handleViewSubmission(
 
   // Handle Org Model Defaults modal submission
   if (callbackId === ORG_MODEL_DEFAULTS_CALLBACK_ID) {
-    return await handleOrgModelDefaultsSubmission(payload, botToken);
+    return await handleOrgModelDefaultsSubmission(payload, botToken, workspaceId);
   }
 
   // Handle Create Notebook modal submission (from / shortcut)
@@ -627,7 +627,7 @@ async function handleInteractiveAction(
 
     // Handle org defaults and channel config actions (admin-only, require trigger_id for modals)
     if (action.action_id === 'org_defaults_edit') {
-      return await handleOrgDefaultsEdit(user.id, payload.team?.id, trigger_id, botToken);
+      return await handleOrgDefaultsEdit(user.id, payload.team?.id, trigger_id, botToken, workspaceId);
     }
 
     if (action.action_id === 'channel_config_add') {
@@ -816,7 +816,8 @@ async function handleInteractiveAction(
             payload.channel?.id,
             payload.message?.thread_ts || payload.message?.ts,
             payload.message?.ts,
-            payload.team?.id
+            payload.team?.id,
+            workspaceId
           );
           if (response_url) {
             await sendSlackResponse(response_url, imageGenResult);
@@ -1213,7 +1214,8 @@ async function handleImageModelSelection(
   channelId?: string,
   threadTs?: string,
   messageTs?: string,
-  teamId?: string
+  teamId?: string,
+  installationId?: string
 ): Promise<SlackInteractiveResponse> {
   const logger = new Logger({ metadata: { component: 'slack-interactive-image-gen' } });
 
@@ -1319,6 +1321,7 @@ async function handleImageModelSelection(
       prompt,
       model: modelId,
       questId,
+      installationId,
       slackNotification: {
         workspaceId: workspace.id,
         channelId,
@@ -2112,7 +2115,7 @@ const handler = async (req: NextApiRequest, res: NextApiResponse) => {
         const slackTeamId = validatedPayload.data.team?.id;
         if (slackUserId && slackTeamId && botToken) {
           try {
-            await refreshAppHomeForAdmin(slackUserId, slackTeamId, botToken, appName);
+            await refreshAppHomeForAdmin(slackUserId, slackTeamId, botToken, appName, workspace.id);
           } catch (refreshErr) {
             Logger.warn('[Slack Interactive] Post-response App Home refresh failed', { error: refreshErr });
           }

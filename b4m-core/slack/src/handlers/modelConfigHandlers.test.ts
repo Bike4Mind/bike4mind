@@ -4,6 +4,8 @@ const viewsOpen = vi.fn();
 const viewsUpdate = vi.fn();
 const buildSlackModelOptionsFromDashboard = vi.fn();
 const orgFindById = vi.fn();
+const orgUpdate = vi.fn();
+const resolveOrganizations = vi.fn();
 const findByChannelId = vi.fn();
 const removeModelConfigByChannelId = vi.fn();
 const upsertByChannelId = vi.fn();
@@ -35,8 +37,9 @@ vi.mock('../constants/slack-model-options', () => ({
   buildSlackModelOptionsFromDashboard: () => buildSlackModelOptionsFromDashboard(),
 }));
 vi.mock('../di/registry', () => ({
+  getSlackDeps: () => ({ organizations: { resolve: resolveOrganizations } }),
   getSlackDb: () => ({
-    Organization: { findById: orgFindById },
+    Organization: { findById: orgFindById, findByIdAndUpdate: orgUpdate },
     slackChannelConfigRepository: { findByChannelId, removeModelConfigByChannelId, upsertByChannelId },
   }),
 }));
@@ -47,6 +50,7 @@ import {
   handleChannelConfigRemove,
   handleChannelModelConfigSubmission,
   handleOrgDefaultsEdit,
+  handleOrgModelDefaultsSubmission,
 } from './modelConfigHandlers';
 
 const OPTIONS = {
@@ -93,11 +97,43 @@ const cases = [
 
 describe('model config modal handlers', () => {
   beforeEach(() => {
+    resolveOrganizations.mockReset().mockResolvedValue({ settingsOrgId: 'org-1' });
+    orgUpdate.mockReset();
     viewsOpen.mockReset().mockResolvedValue({ view: { id: 'V1', hash: 'h1' } });
     viewsUpdate.mockReset().mockResolvedValue({});
     buildSlackModelOptionsFromDashboard.mockReset();
     orgFindById.mockReset().mockReturnValue({ select: () => ({ lean: async () => ({ preferredModel: 'gpt' }) }) });
     findByChannelId.mockReset().mockResolvedValue({ preferredModel: 'gpt' });
+  });
+
+  describe('org defaults submission', () => {
+    const submit = () =>
+      handleOrgModelDefaultsSubmission(
+        {
+          type: 'view_submission',
+          user: { id: 'U1' },
+          team: { id: 'T1' },
+          view: {
+            callback_id: 'org_model_defaults_modal',
+            private_metadata: JSON.stringify({ organizationId: 'org-1' }),
+            state: { values: {} },
+          },
+        },
+        'xoxb',
+        'ws-1'
+      );
+
+    it("saves to the workspace's organization for a current member", async () => {
+      await expect(submit()).resolves.toEqual({});
+      expect(resolveOrganizations).toHaveBeenCalledWith(expect.anything(), 'ws-1');
+      expect(orgUpdate).toHaveBeenCalledWith('org-1', expect.anything());
+    });
+
+    it.each([undefined, 'org-2'])('saves nothing once the settings organization is %s', async settingsOrgId => {
+      resolveOrganizations.mockResolvedValue({ settingsOrgId });
+      await expect(submit()).resolves.toMatchObject({ response_action: 'errors' });
+      expect(orgUpdate).not.toHaveBeenCalled();
+    });
   });
 
   it.each(cases)('$name opens the modal before a stalled model listing resolves', async ({ open, preselects }) => {

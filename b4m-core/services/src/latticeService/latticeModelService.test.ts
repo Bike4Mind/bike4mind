@@ -20,9 +20,9 @@ import type { LatticeModelServiceDeps, LatticeModelUser } from './latticeModelSe
  * re-value or delete a model they did not create. These pin the two apart.
  */
 describe('latticeModelService write authority', () => {
-  const owner: LatticeModelUser = { id: 'owner-id', organizationId: 'org-1' };
-  const colleague: LatticeModelUser = { id: 'colleague-id', organizationId: 'org-1' };
-  const outsider: LatticeModelUser = { id: 'outsider-id', organizationId: 'org-2' };
+  const owner: LatticeModelUser = { id: 'owner-id', memberOrgIds: ['org-1'] };
+  const colleague: LatticeModelUser = { id: 'colleague-id', memberOrgIds: ['org-1'] };
+  const outsider: LatticeModelUser = { id: 'outsider-id', memberOrgIds: ['org-2'] };
 
   const model = {
     id: 'model-1',
@@ -161,8 +161,8 @@ describe('latticeModelService org-shared read access across id types', () => {
 
   // What the routes actually pass: `{ id: user.id, organizationId: user.organizationId }` off a
   // hydrated Mongoose user, so the org id is an ObjectId, not a string.
-  const colleague: LatticeModelUser = { id: 'colleague-id', organizationId: orgObjectId };
-  const outsider: LatticeModelUser = { id: 'outsider-id', organizationId: otherOrgObjectId };
+  const colleague: LatticeModelUser = { id: 'colleague-id', memberOrgIds: [orgObjectId] };
+  const outsider: LatticeModelUser = { id: 'outsider-id', memberOrgIds: [otherOrgObjectId] };
   const orgless: LatticeModelUser = { id: 'orgless-id' };
 
   // What the collection actually stores: the String cast of that same ObjectId.
@@ -216,7 +216,20 @@ describe('latticeModelService org-shared read access across id types', () => {
     await expect(listModels(outsider, { sessionId: 'session-1' }, deps)).resolves.toMatchObject({ models: [] });
   });
 
-  it('still hides the model from a user with no organization', async () => {
+  it('lists the models of every organization the caller belongs to', async () => {
+    const findReadable = vi.fn().mockResolvedValue([{ ...model }]);
+    const countReadable = vi.fn().mockResolvedValue(1);
+    Object.assign(deps.db.latticeModels, { findReadable, countReadable });
+    const member: LatticeModelUser = { id: 'colleague-id', memberOrgIds: [otherOrgObjectId, orgObjectId] };
+    const orgIds = [otherOrgObjectId.toHexString(), orgObjectId.toHexString()];
+
+    await expect(listModels(member, { limit: 5 }, deps)).resolves.toMatchObject({ total: 1 });
+    expect(findReadable).toHaveBeenCalledWith('colleague-id', orgIds, { limit: 5, skip: undefined });
+    expect(countReadable).toHaveBeenCalledWith('colleague-id', orgIds);
+  });
+
+  it('still hides the model from a former member, and from a user with no organization', async () => {
+    await expect(getModel({ id: 'colleague-id', organizationId: orgObjectId }, 'model-1', deps)).resolves.toBeNull();
     await expect(getModel(orgless, 'model-1', deps)).resolves.toBeNull();
   });
 
@@ -268,7 +281,10 @@ describe('buildNewModel', () => {
     const built = buildNewModel({ id: 'owner-id', organizationId: orgId }, { name: 'Org Share Test' });
     expect(canReadModel(built as { userId: string; organizationId?: string }, { id: 'owner-id' })).toBe(true);
     expect(
-      canReadModel(built as { userId: string; organizationId?: string }, { id: 'colleague-id', organizationId: orgId })
+      canReadModel(built as { userId: string; organizationId?: string }, {
+        id: 'colleague-id',
+        memberOrgIds: ['org-other', orgId],
+      })
     ).toBe(true);
   });
 });

@@ -514,20 +514,26 @@ LatticeModelSchema.plugin(softDeletePlugin);
 
 // REPOSITORY
 
+const readableModels = (userId: string, organizationIds: string[]) => ({
+  $or: [{ userId }, ...(organizationIds.length > 0 ? [{ organizationId: { $in: organizationIds } }] : [])],
+});
+
 export class LatticeModelRepository extends BaseRepository<ILatticeModelDocument> {
   constructor(model: ILatticeModelModel) {
     super(model);
   }
 
-  async findByUserId(userId: string, options?: { limit?: number; skip?: number }) {
-    return this.find(
-      { userId },
-      {
-        sort: { updatedAt: -1 },
-        limit: options?.limit,
-        skip: options?.skip,
-      }
-    );
+  /** The user's own models and those of the given organizations. Must match canReadModel (latticeModelService). */
+  async findReadable(userId: string, organizationIds: string[], options?: { limit?: number; skip?: number }) {
+    return this.find(readableModels(userId, organizationIds), {
+      sort: { updatedAt: -1 },
+      limit: options?.limit,
+      skip: options?.skip,
+    });
+  }
+
+  async countReadable(userId: string, organizationIds: string[]) {
+    return this.count(readableModels(userId, organizationIds));
   }
 
   async findBySessionId(sessionId: string) {

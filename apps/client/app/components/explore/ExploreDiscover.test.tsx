@@ -63,7 +63,7 @@ let answers: { day: Answer; week: Answer };
 const requests = () =>
   h.get.mock.calls
     .map(([url]) => new URL(url, 'https://app.example.test'))
-    .filter(url => url.pathname !== '/api/explore/suggestions');
+    .filter(url => !['/api/explore/suggestions', '/api/organizations'].includes(url.pathname));
 
 let client: QueryClient;
 type Wrapper = React.ComponentType<{ children: React.ReactNode }>;

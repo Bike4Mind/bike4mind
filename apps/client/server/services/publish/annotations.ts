@@ -38,7 +38,6 @@ export function toPublishUser(user: Express.User | undefined): PublishUser | und
     id: String(user.id),
     username: user.username,
     isAdmin: user.isAdmin,
-    organizationId: user.organizationId ? String(user.organizationId) : null,
   };
 }
 

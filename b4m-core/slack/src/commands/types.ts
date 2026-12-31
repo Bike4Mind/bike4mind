@@ -25,6 +25,8 @@ export interface B4mCommandContext {
   channelId: string;
   triggerId: string;
   botToken: string;
+  /** Workspace row of the verified request; decides whose model settings apply. */
+  installationId?: string;
   /** Decrypted user token for user-scoped APIs (e.g., reminders). Undefined if not authorized. */
   userToken?: string;
   /** OAuth scopes granted by the user. Used to check feature availability. */

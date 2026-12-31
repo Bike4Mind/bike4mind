@@ -237,10 +237,7 @@ describe('Lattice tools - org sharing does not confer write authority', () => {
     const update = vi.fn().mockResolvedValue(null);
     const context = {
       userId: 'colleague',
-      // organizationId on user so canReadModel admits them at the READ gate --
-      // without this the colleague is rejected before isModelOwner is checked,
-      // and the write-gate predicate is never exercised.
-      user: { organizationId: orgId },
+      organizationId: orgId.toHexString(),
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
       db: {
         latticeModels: {
@@ -311,17 +308,26 @@ describe('lattice_create_model - scoping fields a shared model cannot do without
     const orgId = new Types.ObjectId();
     const context = {
       userId: 'owner',
-      // An ObjectId, as it is on a hydrated `req.user` - the shape the raw comparison choked on.
-      user: { id: 'owner', organizationId: orgId },
+      organizationId: orgId.toHexString(),
       sessionId: SESSION_ID,
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-      db: { latticeModels: { create, findById: vi.fn(), update: vi.fn() } },
+      db: {
+        latticeModels: { create, findById: vi.fn(), update: vi.fn() },
+        organizations: { findMembershipOrgIds: vi.fn(async () => [orgId.toHexString()]) },
+      },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- minimal tool context for this unit test
     } as any;
     return { context, create, orgId };
   };
 
-  it('stamps the caller organization, normalized off an ObjectId user document', async () => {
+  it("keeps the model private when the caller is no longer a member of the turn's organization", async () => {
+    const { context, create } = makeCreateContext();
+    context.db.organizations.findMembershipOrgIds.mockResolvedValue([]);
+    await latticeCreateModelTool.implementation(context).toolFn({ name: 'Org Share Test' });
+    expect(create.mock.calls[0][0].organizationId).toBeUndefined();
+  });
+
+  it("stamps the turn's organization", async () => {
     const { context, create, orgId } = makeCreateContext();
     await latticeCreateModelTool.implementation(context).toolFn({ name: 'Org Share Test' });
     expect(create).toHaveBeenCalledOnce();
@@ -338,8 +344,8 @@ describe('lattice_create_model - scoping fields a shared model cannot do without
     const { context, create, orgId } = makeCreateContext();
     await latticeCreateModelTool.implementation(context).toolFn({ name: 'Org Share Test' });
     const persisted = create.mock.calls[0][0];
-    expect(canReadModel(persisted, { id: 'colleague', organizationId: orgId })).toBe(true);
-    expect(canReadModel(persisted, { id: 'outsider', organizationId: new Types.ObjectId() })).toBe(false);
+    expect(canReadModel(persisted, { id: 'colleague', memberOrgIds: [orgId] })).toBe(true);
+    expect(canReadModel(persisted, { id: 'outsider', memberOrgIds: [new Types.ObjectId()] })).toBe(false);
   });
 
   it('still persists the entities requested in the same insert', async () => {

@@ -107,39 +107,49 @@ async function fetchExplorePage(
   return data;
 }
 
+/** Whether the server listed only organizations this browser knows the viewer belongs to. */
+const isKnownTeamPage = (page: ExploreResponse, teamIds: readonly string[]): boolean =>
+  !!page.teamIds?.length && page.teamIds.every(id => teamIds.includes(id));
+
 /**
- * True when every page of a team list is for this team. The server picks the team from the session, so
- * an answer can be for another one, or none, while the browser still has the old account.
+ * True when every page of a team list is for these organizations. The server reads them from the session, so
+ * an answer can be for others, or none, while the browser still has an old account or an old list.
  */
-export function isTeamAnswer({ pages }: InfiniteData<ExploreResponse>, teamId: string): boolean {
-  return pages.every(page => page.teamId === teamId);
+export function isTeamAnswer({ pages }: InfiniteData<ExploreResponse>, teamIds: readonly string[]): boolean {
+  return pages.every(page => isKnownTeamPage(page, teamIds));
 }
 
-/** A page of the team's list. An answer for another team is emptied, and the viewer's account is read again. */
-async function fetchTeamPage(client: QueryClient, teamId: string, params: URLSearchParams): Promise<ExploreResponse> {
+/** A page of the teams' list. An answer for other organizations is emptied, and the viewer's own are read again. */
+async function fetchTeamPage(
+  client: QueryClient,
+  teamIds: readonly string[],
+  params: URLSearchParams
+): Promise<ExploreResponse> {
   const page = await fetchExplorePage(client, 'signed-in', params);
-  if (page.teamId === teamId) return page;
+  if (isKnownTeamPage(page, teamIds)) return page;
   void client.invalidateQueries({ queryKey: ['identify'] });
-  return { items: [], nextSkip: null, teamId: page.teamId };
+  void client.invalidateQueries({ queryKey: ['organizations', 'user'] });
+  return { items: [], nextSkip: null, teamIds: page.teamIds };
 }
 
 /**
- * Explore's pages, one infinite query per filter. Only the first page carries the rail. `teamId` is the
- * viewer's team while the Your team tab is open; it keys the cache and is never sent.
+ * Explore's pages, one infinite query per filter. Only the first page carries the rail. `teamIds` are the
+ * viewer's organizations while the Your team tab is open; they key the cache and are never sent.
  */
-export function useExplorePages(search: ExploreListSearch, list: ExploreList, teamId?: string) {
+export function useExplorePages(search: ExploreListSearch, list: ExploreList, teamIds?: readonly string[]) {
   const { tab, period, lens, tag, q } = search;
+  const teamKey = teamIds?.join();
   return useInfiniteQuery({
-    queryKey: [list === 'public' ? EXPLORE_PUBLIC_KEY : EXPLORE_KEY, { tab, period, lens, tag, q, teamId }],
+    queryKey: [list === 'public' ? EXPLORE_PUBLIC_KEY : EXPLORE_KEY, { tab, period, lens, tag, q, teamKey }],
     initialPageParam: 0,
     queryFn: ({ client, pageParam }) => {
       const params = buildExploreParams(search, pageParam);
-      return teamId ? fetchTeamPage(client, teamId, params) : fetchExplorePage(client, list, params);
+      return teamIds ? fetchTeamPage(client, teamIds, params) : fetchExplorePage(client, list, params);
     },
     getNextPageParam: lastPage => lastPage.nextSkip ?? undefined,
     // The last results stay up while a filter loads, but never across teams or between a team and the public.
     placeholderData: (previous, previousQuery) =>
-      (previousQuery?.queryKey[1] as { teamId?: string } | undefined)?.teamId === teamId ? previous : undefined,
+      (previousQuery?.queryKey[1] as { teamKey?: string } | undefined)?.teamKey === teamKey ? previous : undefined,
     // A failed page is retried only by the user ("Try again" / "Load more"), never in a loop.
     retry: false,
   });
@@ -165,13 +175,13 @@ export function useExplorePopular(list: ExploreList) {
   return useExploreSection({ tab: 'trending', period: 'week' }, EXPLORE_POPULAR_FETCH_SIZE, list);
 }
 
-/** The team's newest pages for the section on Discover. Infinite, like every Explore list, so reactions reach it. */
-export function useExploreTeamShelf(teamId: string) {
+/** The teams' newest pages for the section on Discover. Infinite, like every Explore list, so reactions reach it. */
+export function useExploreTeamShelf(teamIds: readonly string[]) {
   return useInfiniteQuery({
-    queryKey: [EXPLORE_KEY, { tab: 'team', teamId, limit: EXPLORE_SHELF_SIZE }],
+    queryKey: [EXPLORE_KEY, { tab: 'team', teamKey: teamIds.join(), limit: EXPLORE_SHELF_SIZE }],
     initialPageParam: 0,
     queryFn: ({ client, pageParam }) =>
-      fetchTeamPage(client, teamId, buildExploreParams({ tab: 'team' }, pageParam, EXPLORE_SHELF_SIZE)),
+      fetchTeamPage(client, teamIds, buildExploreParams({ tab: 'team' }, pageParam, EXPLORE_SHELF_SIZE)),
     getNextPageParam: () => undefined,
     retry: false,
   });

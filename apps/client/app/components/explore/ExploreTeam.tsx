@@ -5,7 +5,7 @@ import type { Theme } from '@mui/joy/styles';
 import GroupIcon from '@mui/icons-material/Group';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import type { ExploreItem } from '@bike4mind/common';
-import type { Account } from '@client/app/components/Credits/selectedAccountStore';
+import type { UserOrganization } from '@client/app/hooks/useWorkingOrganization';
 import { EXPLORE_SHELF_SIZE, isTeamAnswer, useExploreTeamShelf } from '@client/app/hooks/data/explore';
 import { ExploreCard } from './ExploreCard';
 import { ExploreQuickLook } from './ExploreQuickLook';
@@ -14,7 +14,11 @@ import { FOUR_COLUMN_QUERY, ROW_QUERY, visuallyHiddenSx } from './exploreLayout'
 import { useQuickLook } from './useQuickLook';
 import type { TrackPageOpened } from './useExploreTracking';
 
-const teamLabel = (team: Account) => team.name?.trim() || 'your team';
+/** One organization goes by its name. With several, each card names its own. */
+const teamLabel = (teams: UserOrganization[]) =>
+  teams.length > 1 ? 'your organizations' : teams[0]?.name?.trim() || 'your team';
+const membersOf = (teams: UserOrganization[]) =>
+  teams.length > 1 ? "members of a page's organization" : `members of ${teamLabel(teams)}`;
 
 /** The tinted room team pages live in, so one is never mistaken for a public page. Full-bleed on a phone. */
 const panelSx = (theme: Theme) => ({
@@ -34,16 +38,16 @@ const panelSx = (theme: Theme) => ({
 });
 
 type ExploreTeamPanelProps = {
-  team: Account;
+  teams: UserOrganization[];
   testId: string;
   action?: React.ReactNode;
   children: React.ReactNode;
 };
 
-/** A section of the viewer's team's pages: named after the team, and marked as seen by nobody else. */
-export function ExploreTeamPanel({ team, testId, action, children }: ExploreTeamPanelProps) {
+/** A section of the viewer's team's pages: named after the team when there is one, and marked as seen by nobody else. */
+export function ExploreTeamPanel({ teams, testId, action, children }: ExploreTeamPanelProps) {
   const headingId = useId();
-  const name = teamLabel(team);
+  const name = teamLabel(teams);
   return (
     <Sheet component="section" variant="plain" aria-labelledby={headingId} data-testid={testId} sx={panelSx}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
@@ -61,7 +65,7 @@ export function ExploreTeamPanel({ team, testId, action, children }: ExploreTeam
           </Box>
         </Typography>
         <Box
-          title={`Only members of ${name} see this`}
+          title={`Only ${membersOf(teams)} see this`}
           data-testid="explore-team-note"
           sx={{
             position: 'relative',
@@ -93,9 +97,9 @@ export function ExploreTeamPanel({ team, testId, action, children }: ExploreTeam
 }
 
 /** What a team that has shared nothing sees in place of its section. */
-export function ExploreTeamEmpty({ team }: { team: Account }) {
+export function ExploreTeamEmpty({ teams }: { teams: UserOrganization[] }) {
   const headingId = useId();
-  const name = teamLabel(team);
+  const name = teamLabel(teams);
   return (
     <Sheet
       component="section"
@@ -129,7 +133,7 @@ export function ExploreTeamEmpty({ team }: { team: Account }) {
           {`Nothing from ${name} yet`}
         </Typography>
         <Typography level="body-sm" textColor="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-          {`Share a page with your team and it shows up here. Only members of ${name} will see it.`}
+          {`Share a page with your team and it shows up here. Only ${membersOf(teams)} will see it.`}
         </Typography>
       </Box>
       <Button component={RouterLink} to="/artifacts" data-testid="explore-team-artifacts-btn" sx={{ flex: 'none' }}>
@@ -159,25 +163,33 @@ const rowSx = {
 } as const;
 
 type ExploreTeamShelfProps = {
-  team: Account;
+  teams: UserOrganization[];
   onSeeAll: () => void;
   onQuickLook: (item: ExploreItem) => void;
   onPageOpened: TrackPageOpened;
 };
 
 /** The team's newest pages, above the public ones. Has its own Quick look, so the two never step into each other. */
-export function ExploreTeamShelf({ team, onSeeAll, onQuickLook, onPageOpened }: ExploreTeamShelfProps) {
-  const { data, isError } = useExploreTeamShelf(team.id);
+export function ExploreTeamShelf({ teams, onSeeAll, onQuickLook, onPageOpened }: ExploreTeamShelfProps) {
+  const { data, isError } = useExploreTeamShelf(teams.map(team => team.id));
   const items = data?.pages[0]?.items ?? NO_ITEMS;
   const quickLook = useQuickLook(items, onQuickLook);
   const openedFromShelf = useCallback<TrackPageOpened>(item => onPageOpened(item, 'team_shelf'), [onPageOpened]);
 
-  if (isError || (data && !isTeamAnswer(data, team.id))) return null;
-  if (data && items.length === 0) return <ExploreTeamEmpty team={team} />;
+  if (
+    isError ||
+    (data &&
+      !isTeamAnswer(
+        data,
+        teams.map(team => team.id)
+      ))
+  )
+    return null;
+  if (data && items.length === 0) return <ExploreTeamEmpty teams={teams} />;
   return (
     <>
       <ExploreTeamPanel
-        team={team}
+        teams={teams}
         testId="explore-team-shelf"
         action={
           <Button
@@ -191,7 +203,7 @@ export function ExploreTeamShelf({ team, onSeeAll, onQuickLook, onPageOpened }: 
           </Button>
         }
       >
-        <Box role="group" aria-label={`Pages from ${teamLabel(team)}`} tabIndex={0} sx={rowSx}>
+        <Box role="group" aria-label={`Pages from ${teamLabel(teams)}`} tabIndex={0} sx={rowSx}>
           {data
             ? items.map(item => (
                 <ExploreCard

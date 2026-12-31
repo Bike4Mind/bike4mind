@@ -5,7 +5,7 @@ import { requireExploreAccess } from '@server/services/publish/exploreAccess';
 import { countMembersOnlyPages } from '@server/services/publish/exploreAudience';
 import { countAddablePages } from '@server/services/publish/exploreMyPages';
 import { listExplorePages } from '@server/services/publish/listExplorePages';
-import { viewerTeamId } from '@server/services/publish/viewerTeam';
+import { viewerTeamIds } from '@server/services/publish/viewerTeam';
 
 // The gallery is worth showing without the offer to add pages.
 const logCountFailure = (error: unknown): undefined => {
@@ -15,7 +15,7 @@ const logCountFailure = (error: unknown): undefined => {
 /**
  * GET /api/explore - the Explore gallery: published pages their owners listed, for signed-in
  * users of the app. Query: ExploreQuerySchema (tab, period, lens, tag, q, limit, skip). `tab=team` lists
- * the caller's own team's pages; which team that is comes from their account, never from the query.
+ * the pages of every organization the caller belongs to, never of one named in the query.
  */
 const handler = baseApi({ auth: 'jwtOnly', allowedMethods: ['GET'] })
   .use(requireExploreAccess())
@@ -29,10 +29,10 @@ const handler = baseApi({ auth: 'jwtOnly', allowedMethods: ['GET'] })
     }
     const viewerId = String(req.user.id);
     const onTeamTab = parsed.data.tab === 'team';
-    const teamId = onTeamTab ? await viewerTeamId(req.user) : null;
+    const teamIds = onTeamTab ? await viewerTeamIds(req.user) : [];
     const isFirstPage = parsed.data.skip === 0;
     const [result, membersOnlyCount, addableCount] = await Promise.all([
-      listExplorePages({ viewerId, teamId, query: parsed.data }),
+      listExplorePages({ viewerId, teamIds, query: parsed.data }),
       isFirstPage && !onTeamTab ? countMembersOnlyPages(viewerId) : undefined,
       isFirstPage ? countAddablePages(viewerId).catch(logCountFailure) : undefined,
     ]);

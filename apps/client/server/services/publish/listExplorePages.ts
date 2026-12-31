@@ -18,6 +18,7 @@ import {
   type PublishScopeTier,
 } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
+import { Organization } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import {
   exploreListedFilter,
@@ -279,31 +280,41 @@ async function queryListedPages(
   return { pages, hasMore: pagePlusOne.length > query.limit, names, rail };
 }
 
+async function loadOrganizationNames(ids: string[]): Promise<Map<string, string>> {
+  const organizations = await Organization.find({ _id: { $in: [...new Set(ids)] } })
+    .select('name')
+    .lean<Array<{ _id: unknown; name: string }>>();
+  return new Map(organizations.map(({ _id, name }) => [String(_id), name]));
+}
+
 /**
  * One page of Explore for a signed-in viewer. The first page also carries the rail, except on the team
  * tab, whose pages must never feed a public total.
  */
 export async function listExplorePages(input: {
   viewerId: string;
-  /** viewerTeamId's answer for this viewer. Read only on the team tab, which is empty without one. */
-  teamId: string | null;
+  /** viewerTeamIds' answer for this viewer. Read only on the team tab, which is empty without any. */
+  teamIds: string[];
   query: ExploreQuery;
   now?: Date;
 }): Promise<ExploreResponse> {
-  const { viewerId, teamId, query } = input;
+  const { viewerId, teamIds, query } = input;
   const now = input.now ?? new Date();
   const onTeamTab = query.tab === 'team';
-  if (onTeamTab && !teamId) return { items: [], nextSkip: null };
+  if (onTeamTab && teamIds.length === 0) return { items: [], nextSkip: null };
   const { pages, hasMore, names, rail } = await queryListedPages(
-    onTeamTab && teamId ? teamListedFilter(teamId) : exploreListedFilter(),
+    onTeamTab ? teamListedFilter(teamIds) : exploreListedFilter(),
     viewerId,
     query,
     { withRail: !onTeamTab }
   );
-  const myReactions = await loadMyReactions(
-    viewerId,
-    pages.map(page => page.publicId)
-  );
+  const [myReactions, teamNames] = await Promise.all([
+    loadMyReactions(
+      viewerId,
+      pages.map(page => page.publicId)
+    ),
+    onTeamTab && teamIds.length > 1 ? loadOrganizationNames(pages.map(page => page.scopeId)) : undefined,
+  ]);
   const publisher = (ownerId: string) => ({ ...publicPublisher(ownerId, names), id: ownerId });
   const items = await Promise.all(
     pages.map(async (page): Promise<ExploreItem> => ({
@@ -311,12 +322,15 @@ export async function listExplorePages(input: {
       myReactions: myReactions.get(page.publicId) ?? [],
       isOwn: page.ownerId === viewerId,
       publisher: publisher(page.ownerId),
+      ...(teamNames?.has(page.scopeId)
+        ? { organization: { id: page.scopeId, name: teamNames.get(page.scopeId) ?? '' } }
+        : {}),
     }))
   );
   return {
     items,
     nextSkip: hasMore ? query.skip + query.limit : null,
-    ...(onTeamTab && teamId ? { teamId } : {}),
+    ...(onTeamTab ? { teamIds } : {}),
     ...(rail
       ? {
           rail: {

@@ -206,6 +206,18 @@ export interface ISstResources {
 
 // ─── Combined Server Dependencies ────────────────────────────────────────────
 
+export interface ISlackOrganizations {
+  /**
+   * Who pays for a Slack request (the user's saved payer) and whose model settings and team prompt it uses
+   * (the organization that connected the workspace, for its current members). Undefined means personal.
+   * `installationId` is the dev or organization workspace row the verified request resolved to.
+   */
+  resolve: (
+    user: { id: string; organizationId?: unknown },
+    installationId: string | undefined
+  ) => Promise<{ payerOrgId?: string; settingsOrgId?: string }>;
+}
+
 export interface ISlackServerDependencies {
   jwtStateStore: IJwtStateStore;
   sessionManager: ISessionManager;
@@ -221,6 +233,7 @@ export interface ISlackServerDependencies {
   storage: IStorage;
   tokenEncryption: ITokenEncryption;
   sstResources: ISstResources;
+  organizations: ISlackOrganizations;
 }
 
 // ─── Database Dependencies ───────────────────────────────────────────────────

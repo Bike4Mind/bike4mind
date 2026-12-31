@@ -7,10 +7,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  * no documents and denied publish access to non-owner project members.
  */
 
-const { projectFindOne } = vi.hoisted(() => ({ projectFindOne: vi.fn() }));
+const { projectFindOne, findMembershipOrgIds, organizationFindById } = vi.hoisted(() => ({
+  projectFindOne: vi.fn(),
+  findMembershipOrgIds: vi.fn(async (_userId: string): Promise<string[]> => []),
+  organizationFindById: vi.fn(),
+}));
 
 vi.mock('@bike4mind/database', () => ({
   Project: { findOne: (...a: unknown[]) => projectFindOne(...a) },
+  Organization: { findById: (...a: unknown[]) => organizationFindById(...a) },
+  organizationRepository: { findMembershipOrgIds },
 }));
 
 import { checkScopePermission, type PublishUser } from './checkScopePermission';
@@ -63,5 +69,25 @@ describe('user namespace authorization', () => {
     expect(
       await checkScopePermission({ user: user({ username: 'victim' }), tier: 'user', scopeId: 'victim' })
     ).toMatchObject({ ok: false, status: 403 });
+  });
+});
+
+describe('organization scope membership', () => {
+  beforeEach(() => {
+    findMembershipOrgIds.mockReset().mockResolvedValue(['org-a', 'org-b']);
+    organizationFindById.mockReset().mockImplementation((id: string) => lean({ _id: id }));
+  });
+
+  it.each(['org-a', 'org-b'])('lets a member of several organizations publish to %s', async scopeId => {
+    expect(await checkScopePermission({ user: user(), tier: 'organization', scopeId })).toEqual({ ok: true });
+    expect(findMembershipOrgIds).toHaveBeenCalledWith('user_1');
+  });
+
+  it('403s an organization the user does not currently belong to', async () => {
+    findMembershipOrgIds.mockResolvedValue(['org-a']);
+    expect(await checkScopePermission({ user: user(), tier: 'organization', scopeId: 'org-b' })).toMatchObject({
+      ok: false,
+      status: 403,
+    });
   });
 });

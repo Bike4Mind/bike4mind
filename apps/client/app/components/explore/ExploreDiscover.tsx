@@ -1,7 +1,7 @@
 import React, { useId, useMemo } from 'react';
 import { Box, Button, Skeleton, Typography } from '@mui/joy';
 import type { ExploreItem, ExploreSuggestion } from '@bike4mind/common';
-import type { Account } from '@client/app/components/Credits/selectedAccountStore';
+import type { UserOrganization } from '@client/app/hooks/useWorkingOrganization';
 import {
   EXPLORE_SHELF_SIZE,
   EXPLORE_STAGE_SIZE,
@@ -100,7 +100,7 @@ function StageSkeleton() {
 }
 
 export type ExploreDiscoverProps = {
-  team: Account | null;
+  teams: UserOrganization[] | null;
   addable: AddablePages;
   /** The page's own heading, for focus to go to when what had it goes away. */
   headingRef: React.RefObject<HTMLHeadingElement | null>;
@@ -111,7 +111,7 @@ export type ExploreDiscoverProps = {
 
 /** Explore's landing page. Each section has its own Quick look, so stepping never crosses from one to another. */
 export function ExploreDiscover({
-  team,
+  teams,
   addable,
   headingRef,
   onSearchChange,
@@ -160,9 +160,9 @@ export function ExploreDiscover({
       {!visitor && hasPages && <ExploreOwnerCallout membersOnlyCount={membersOnlyCount} addable={addable} />}
       {stage.isPending && <StageSkeleton />}
       {stageItems.length > 0 && <ExploreStage items={stageItems} onOpen={stageLook.open} onPageOpened={onPageOpened} />}
-      {team && (
+      {teams && (
         <ExploreTeamShelf
-          team={team}
+          teams={teams}
           onSeeAll={() => onSearchChange({ tab: 'team' })}
           onQuickLook={onQuickLook}
           onPageOpened={onPageOpened}

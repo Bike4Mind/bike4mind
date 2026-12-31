@@ -8,6 +8,8 @@
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { latticeModelService } from '@bike4mind/services';
+import { resolveActiveOrg } from '@bike4mind/server-utils/utils/resolveActiveOrg';
+import { getRequestMembershipOrgIds } from '@bike4mind/server-utils/dataLakes/requestMembership';
 import { latticeModelRepository } from '@bike4mind/database';
 import { LatticeModelTypeSchema } from '@bike4mind/common';
 
@@ -23,7 +25,7 @@ const handler = baseApi({ auth: true })
       };
 
       const result = await latticeModelService.listModels(
-        { id: user.id, organizationId: user.organizationId || undefined },
+        { id: user.id, memberOrgIds: await getRequestMembershipOrgIds(req) },
         {
           limit: limit ? parseInt(limit, 10) : 20,
           skip: skip ? parseInt(skip, 10) : 0,
@@ -46,12 +48,14 @@ const handler = baseApi({ auth: true })
   .post(
     asyncHandler(async (req, res) => {
       const user = req.user!;
-      const { name, description, modelType, sessionId, projectId } = req.body as {
+      const { name, description, modelType, sessionId, projectId, organizationId } = req.body as {
         name: string;
         description?: string;
         modelType?: string;
         sessionId?: string;
         projectId?: string;
+        /** The organization the model belongs to; private to the caller when absent. */
+        organizationId?: string;
       };
 
       if (!name) {
@@ -64,7 +68,7 @@ const handler = baseApi({ auth: true })
       }
 
       const model = await latticeModelService.createModel(
-        { id: user.id, organizationId: user.organizationId || undefined },
+        { id: user.id, organizationId: await resolveActiveOrg(req, organizationId) },
         { name, description, modelType: parsedModelType?.data, sessionId, projectId },
         { db: { latticeModels: latticeModelRepository } }
       );

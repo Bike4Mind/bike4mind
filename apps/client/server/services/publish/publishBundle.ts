@@ -55,6 +55,7 @@ import {
   type UploadUrlRequest,
   type UploadUrlResponse,
   type ValidationViolation,
+  NOT_ORGANIZATION_MEMBER_CODE,
 } from '@bike4mind/common';
 import {
   validateBundle,
@@ -109,7 +110,8 @@ export const PUBLISH_BUNDLE_ERROR_CODES = {
   disallowedMimeType: 'disallowed_mime_type', // 400
   bundleTooLarge: 'bundle_too_large', // 400
   missingIndexHtml: 'missing_index_html', // 400
-  scopeNotPermitted: 'scope_not_permitted', // 401 | 403 | 404
+  scopeNotPermitted: 'scope_not_permitted', // 401 | 403
+  notOrganizationMember: NOT_ORGANIZATION_MEMBER_CODE, // 403
   invalidDraftId: 'invalid_draft_id', // 400
   draftNotFound: 'draft_not_found', // 404
   draftNotOwned: 'draft_not_owned', // 403
@@ -249,7 +251,8 @@ export function decodeReactUpload(raw: string, siblings: string[]): { source: st
 async function assertScope(user: PublishUser, tier: UploadUrlRequest['tier'], scopeId: string) {
   const perm = await checkScopePermission({ user, tier, scopeId });
   if (!perm.ok) {
-    throw new HTTPError(perm.status, perm.error, { errorCode: PUBLISH_BUNDLE_ERROR_CODES.scopeNotPermitted });
+    const errorCode = perm.code ?? PUBLISH_BUNDLE_ERROR_CODES.scopeNotPermitted;
+    throw new HTTPError(perm.status, perm.error, { errorCode });
   }
 }
 

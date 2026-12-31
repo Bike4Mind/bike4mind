@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   countEvent: vi.fn(),
   countVisit: vi.fn(),
 }));
+vi.mock('@client/app/hooks/useWorkingOrganization', () => ({ useWorkingOrganization: () => ({ organizations: [] }) }));
 vi.mock('@client/app/hooks/data/exploreSuggestions', () => ({
   useExploreSuggestions: () => [],
   useDismissSuggestion: () => vi.fn(),

@@ -36,6 +36,7 @@ beforeEach(() => {
   getSlackDeps.mockReturnValue({
     chatCompletionDefaults: { defaultChatCompletionOptions: {}, getSharedTokenizer: vi.fn() },
     eventBus: { LLMEvents: { CompletionStart: { publish: vi.fn() } } },
+    organizations: { resolve: async () => ({ payerOrgId: 'org-payer', settingsOrgId: 'org-workspace' }) },
   });
 });
 

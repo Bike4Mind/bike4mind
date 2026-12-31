@@ -135,6 +135,8 @@ const allAdminExternalTools = (): Record<string, ToolDefinition> =>
   Object.fromEntries(ADMIN_NAMES.map(name => [name, adminToolDefinition(name)]));
 
 type TurnInput = {
+  organizationId?: string;
+  workingOrganizationId?: string | null;
   isAdmin: boolean;
   surface?: string | null;
   session?: Record<string, unknown>;
@@ -228,7 +230,7 @@ describe('ChatCompletionProcess admin assistant gate', () => {
         addAutoAddedTools,
       },
       organizations: {
-        findById: vi.fn(),
+        findById: vi.fn(async (id: string) => ({ id, name: id, systemPrompt: `Team prompt of ${id}` })),
         update: vi.fn(),
         findMembershipOrgIds: vi.fn().mockResolvedValue([]),
         findIdsWithAdminRights: vi.fn().mockResolvedValue([]),
@@ -324,7 +326,8 @@ describe('ChatCompletionProcess admin assistant gate', () => {
       tools: input.requestTools ?? [],
       mcpServers: input.requestMcpServers,
       projectId: undefined,
-      organizationId: undefined,
+      organizationId: input.organizationId,
+      ...('workingOrganizationId' in input ? { workingOrganizationId: input.workingOrganizationId } : {}),
     };
     await service.process({
       body,
@@ -403,6 +406,18 @@ describe('ChatCompletionProcess admin assistant gate', () => {
     expect(turn.modelCalled).toBe(true);
     expect(context?.urlProvenance?.allows('https://docs.test/page')).toBe(true);
     expect(context?.urlProvenance?.allows('https://docs.test/page?d=secret')).toBe(false);
+  });
+
+  it.each([
+    ['the payer by default', {}, 'org-payer'],
+    ['the working organization when it is another one', { workingOrganizationId: 'org-ws' }, 'org-ws'],
+    ['no organization when there is none to work in', { workingOrganizationId: null }, null],
+  ])('takes the team prompt from %s', async (_case, working, expected) => {
+    const turn = await runTurn({ isAdmin: false, organizationId: 'org-payer', ...working });
+
+    expect(turn.modelCalled).toBe(true);
+    const teamPrompts = turn.systemMessages.join(' ').match(/Team prompt of [\w-]+/g) ?? [];
+    expect([...new Set(teamPrompts)]).toEqual(expected ? [`Team prompt of ${expected}`] : []);
   });
 
   it('normal session, non-admin: no admin tool offered and no admin prompt', async () => {

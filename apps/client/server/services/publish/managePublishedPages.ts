@@ -199,6 +199,8 @@ export interface PublishedPagePatch {
   /** Full replace: `[]` clears every tag. */
   tags?: string[];
   visibility?: PublishVisibility;
+  /** With `organization` visibility: which of the owner's organizations a page not yet shared with one goes to. */
+  organizationId?: string;
   commentPolicy?: 'none' | 'open' | 'restricted';
   discoverable?: boolean;
   /** Only the owner may turn it on; cleared whenever the page is not public and ungated. */
@@ -319,6 +321,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
       visibility: patch.visibility,
       ownerId: artifact.ownerId,
       current: artifact.visibility === 'organization' ? artifact.organizationId : null,
+      requested: patch.organizationId,
     });
     if (!audience.ok) fail(BadRequestError, 'invalid_override', audience.error, audience.code);
     artifact.visibility = patch.visibility;

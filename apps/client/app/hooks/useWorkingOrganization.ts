@@ -20,12 +20,16 @@ export type UserWorkingOrganization = {
 
 /**
  * The user's organizations and the one a team feature works in (resolveWorkingOrganization). Never decides
- * who pays, which is the selected account alone.
+ * who pays, which is the selected account alone. `enabled: false` asks for nothing, for a page a signed-out
+ * visitor can open.
  */
-export function useWorkingOrganization(owningOrgId?: string | null): UserWorkingOrganization {
+export function useWorkingOrganization(
+  owningOrgId?: string | null,
+  { enabled = true }: { enabled?: boolean } = {}
+): UserWorkingOrganization {
   const userId = useUser(state => state.currentUser?.id);
   const selectedOrgId = useSelectedAccount(state => orgIdOfAccount(state.selectedAccount));
-  const { data, isLoading, isError, refetch } = useGetUserOrganizations(userId);
+  const { data, isLoading, isError, refetch } = useGetUserOrganizations(enabled ? userId : undefined);
 
   return useMemo(() => {
     const organizations = (data ?? [])

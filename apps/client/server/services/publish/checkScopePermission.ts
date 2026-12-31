@@ -1,4 +1,4 @@
-import type { PublishScopeTier } from '@bike4mind/common';
+import { NOT_ORGANIZATION_MEMBER_CODE, type PublishScopeTier } from '@bike4mind/common';
 
 /**
  * Publish - per-scope publish permission check. Ported from Polaris
@@ -15,7 +15,6 @@ export interface PublishUser {
   id: string;
   username?: string;
   isAdmin?: boolean;
-  organizationId?: string | null;
 }
 
 export interface ScopePermissionInput {
@@ -24,7 +23,8 @@ export interface ScopePermissionInput {
   scopeId: string;
 }
 
-export type ScopePermissionResult = { ok: true } | { ok: false; status: 401 | 403 | 404; error: string };
+export type ScopePermissionResult =
+  { ok: true } | { ok: false; status: 401 | 403; error: string; code?: typeof NOT_ORGANIZATION_MEMBER_CODE };
 
 export async function checkScopePermission(input: ScopePermissionInput): Promise<ScopePermissionResult> {
   const { user, tier, scopeId } = input;
@@ -45,19 +45,16 @@ export async function checkScopePermission(input: ScopePermissionInput): Promise
   }
 
   if (tier === 'organization') {
-    if (!user.organizationId) {
-      return { ok: false, status: 403, error: 'You are not a member of any organization' };
-    }
-    // scopeId is the Organization._id (string) for org-scope artifacts.
-    const { Organization } = await import('@bike4mind/database');
-    const org = await Organization.findById(scopeId).select('_id').lean<{ _id: unknown }>();
-    if (!org) {
-      return { ok: false, status: 404, error: `Organization not found: "${scopeId}"` };
-    }
-    if (String(org._id) !== String(user.organizationId)) {
-      return { ok: false, status: 403, error: 'You can only publish to your own organization scope' };
-    }
-    return { ok: true };
+    // scopeId is the Organization._id (string). Current membership decides, not which account pays. An
+    // organization that does not exist gets the same answer as one the user is not in.
+    const { organizationRepository } = await import('@bike4mind/database');
+    if ((await organizationRepository.findMembershipOrgIds(String(user.id))).includes(scopeId)) return { ok: true };
+    return {
+      ok: false,
+      status: 403,
+      code: NOT_ORGANIZATION_MEMBER_CODE,
+      error: 'You can only publish to an organization you belong to',
+    };
   }
 
   if (tier === 'project') {

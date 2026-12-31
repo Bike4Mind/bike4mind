@@ -24,7 +24,12 @@ import { HydrationEngine } from './HydrationEngine';
  */
 export interface ILatticeModelRepository {
   findById(id: string): Promise<ILatticeModel | null>;
-  findByUserId(userId: string, options?: { limit?: number; skip?: number }): Promise<ILatticeModel[]>;
+  findReadable(
+    userId: string,
+    organizationIds: string[],
+    options?: { limit?: number; skip?: number }
+  ): Promise<ILatticeModel[]>;
+  countReadable(userId: string, organizationIds: string[]): Promise<number>;
   findBySessionId(sessionId: string): Promise<ILatticeModel[]>;
   findByProjectId(projectId: string): Promise<ILatticeModel[]>;
   create(data: Partial<ILatticeModel>): Promise<ILatticeModel>;
@@ -58,12 +63,14 @@ export interface LatticeAuthDeps {
 /**
  * User context for authorization.
  *
- * Both ids are id-ish rather than `string` because callers pass them straight off a hydrated
- * Mongoose `req.user`, where `organizationId` is an ObjectId. Never compare either field raw -
- * go through `canReadModel` / `isModelOwner`, which normalize both sides.
+ * The ids are id-ish rather than `string` because callers may pass Mongoose ObjectIds. Never compare them
+ * raw - go through `canReadModel` / `isModelOwner`, which normalize both sides.
  */
 export interface LatticeModelUser {
   id: string;
+  /** Every organization the caller currently belongs to; reads are shared through these. */
+  memberOrgIds?: readonly unknown[];
+  /** The organization a new model belongs to. The caller must have checked membership. Absent = private. */
   organizationId?: unknown;
 }
 
@@ -110,23 +117,21 @@ export function isModelOwner(model: Pick<ILatticeModel, 'userId'>, user: Pick<La
 }
 
 /**
- * READ gate: the creator, or a member of the organization the model was created in.
- *
- * Both org ids go through `normalizeId` because they are NOT the same runtime type:
- * `LatticeModel.organizationId` is a String schema path while `req.user.organizationId` is an
- * ObjectId on the hydrated user document, so a raw `===` was always false and silently collapsed
- * org sharing to owner-only everywhere.
+ * READ gate: the creator, or a current member of the organization the model was created in, whichever
+ * account they have selected.
  *
  * Write authority stays narrower on purpose - see `getModelForWrite`.
  */
 export function canReadModel(model: Pick<ILatticeModel, 'userId' | 'organizationId'>, user: LatticeModelUser): boolean {
   if (isModelOwner(model, user)) return true;
 
-  // Both org ids must be present: a model with no org is private, and an org-less caller is in no
-  // org to share through.
+  // A model with no org is private.
   const modelOrgId = normalizeId(model.organizationId);
-  return modelOrgId !== undefined && modelOrgId === normalizeId(user.organizationId);
+  return modelOrgId !== undefined && memberOrgIdsOf(user).includes(modelOrgId);
 }
+
+const memberOrgIdsOf = (user: LatticeModelUser): string[] =>
+  (user.memberOrgIds ?? []).map(id => normalizeId(id)).filter(id => id !== undefined);
 
 // SERVICE IMPLEMENTATION
 
@@ -232,9 +237,8 @@ export async function getModelForWrite(
  * List models the caller may read.
  *
  * The session and project branches fetch every model on that session/project and filter with the
- * shared read gate, so org-shared models show up there. The unfiltered branch is owner-only by
- * query (`findByUserId`), which keeps "my models" meaning exactly that; widening it to the whole
- * organization is a product decision, not part of the id-normalization fix.
+ * shared read gate. The unfiltered branch lists the caller's own models and those of every organization
+ * they belong to; its query must match `canReadModel`.
  */
 export async function listModels(
   user: LatticeModelUser,
@@ -260,12 +264,11 @@ export async function listModels(
 
     total = models.length;
   } else {
-    models = await deps.db.latticeModels.findByUserId(user.id, {
-      limit: options.limit,
-      skip: options.skip,
-    });
-
-    total = await deps.db.latticeModels.count({ userId: user.id });
+    const memberOrgIds = memberOrgIdsOf(user);
+    [models, total] = await Promise.all([
+      deps.db.latticeModels.findReadable(user.id, memberOrgIds, { limit: options.limit, skip: options.skip }),
+      deps.db.latticeModels.countReadable(user.id, memberOrgIds),
+    ]);
   }
 
   return { models, total };

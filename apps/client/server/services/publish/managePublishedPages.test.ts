@@ -54,6 +54,9 @@ vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
   PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: { aggregate: mocks.aggregate },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: async () => [] },
+}));
 vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ Project: { find: mocks.projectFind } }));
 vi.mock('./loadLiveOwner', () => ({
   excludeNonLiveOwners: mocks.excludeNonLiveOwners,

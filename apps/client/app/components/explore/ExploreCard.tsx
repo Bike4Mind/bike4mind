@@ -300,6 +300,11 @@ export function ExploreCard({
         </Tooltip>
         <ReactionPills item={item} limit={1} />
       </Box>
+      {item.organization && (
+        <Typography level="body-xs" textColor="text.secondary" noWrap data-testid="explore-card-organization">
+          {item.organization.name}
+        </Typography>
+      )}
     </Box>
   );
 }

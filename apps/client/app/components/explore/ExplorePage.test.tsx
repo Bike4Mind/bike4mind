@@ -29,6 +29,7 @@ vi.mock('@tanstack/react-router', async () => {
     createLink: (component: unknown) => component,
   };
 });
+vi.mock('@client/app/hooks/useWorkingOrganization', () => ({ useWorkingOrganization: () => ({ organizations: [] }) }));
 vi.mock('@client/app/components/BottomScrollObserver', () => ({
   default: ({ onBottomReached }: { onBottomReached: () => void }) => (
     <button type="button" data-testid="bottom-scroll-observer" onClick={onBottomReached} />

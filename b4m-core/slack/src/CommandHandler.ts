@@ -14,6 +14,7 @@ import { validateSlackFileForIngest } from './slackFileValidation';
 import mongoose, { Types } from 'mongoose';
 import { updateUserSlackSettings } from './handlers/notebook-manager';
 import { getSlackDeps, getSlackDb } from './di/registry';
+import type { ISlackOrganizations } from './di/types';
 import { notebookNew } from './tools/notebookNew';
 import { notebookStatus } from './tools/notebookStatus';
 import {
@@ -84,12 +85,20 @@ export class CommandHandler {
   private usingCustomAgent: boolean = false;
   private contextMessages: SlackMessage[] = [];
   private slackClient: SlackClient;
+  private resolvedOrganizations: ReturnType<ISlackOrganizations['resolve']> | null = null;
   /**
    * Create a CommandHandler instance
    * @param slackEvent - SlackEvent instance containing the message
    * @param logger - Logger instance for debugging
+   * @param installationId - workspace row of the verified request; decides whose settings apply
    */
-  constructor(slackEvent: SlackEvent, user: IUserDocument, slackClient: SlackClient, logger: Logger) {
+  constructor(
+    slackEvent: SlackEvent,
+    user: IUserDocument,
+    slackClient: SlackClient,
+    logger: Logger,
+    private readonly installationId?: string
+  ) {
     this.slackEvent = slackEvent;
     this.user = user;
     this.slackClient = slackClient;
@@ -102,6 +111,11 @@ export class CommandHandler {
       channel: this.slackEvent.channel,
       isThreaded: this.slackEvent.isThreaded,
     });
+  }
+
+  private organizations(): ReturnType<ISlackOrganizations['resolve']> {
+    this.resolvedOrganizations ??= getSlackDeps().organizations.resolve(this.user, this.installationId);
+    return this.resolvedOrganizations;
   }
 
   /**
@@ -151,21 +165,23 @@ export class CommandHandler {
   async resolveModelConfig(): Promise<{ modelId: string; temperature: number; maxTokens: number }> {
     let channelConfig = null;
     let orgDoc = null;
+    let settingsOrgId: string | undefined;
     try {
       const db = getSlackDb();
       const SlackChannelConfig = db.SlackChannelConfig as mongoose.Model<ISlackChannelConfigDocument>;
       const Organization = db.Organization as mongoose.Model<IOrganizationDocument>;
+      settingsOrgId = (await this.organizations()).settingsOrgId;
       [channelConfig, orgDoc] = await Promise.all([
         SlackChannelConfig.findOne({ channelId: this.slackEvent.channel }).lean(),
-        this.user.organizationId
-          ? Organization.findById(this.user.organizationId).select('preferredModel temperature maxTokens').lean()
+        settingsOrgId
+          ? Organization.findById(settingsOrgId).select('preferredModel temperature maxTokens').lean()
           : null,
       ]);
     } catch (error) {
       this.logger.error('[Slack] Failed to fetch model config from database, using system defaults', {
         error,
         channelId: this.slackEvent.channel,
-        organizationId: this.user.organizationId,
+        organizationId: settingsOrgId,
       });
     }
     const agentConfig = this.agent();
@@ -390,6 +406,7 @@ export class CommandHandler {
 
       // Resolve model config: channel -> agent -> org -> system fallback
       const { modelId, temperature: agentTemperature, maxTokens: agentMaxTokens } = await this.resolveModelConfig();
+      const { payerOrgId, settingsOrgId } = await this.organizations();
 
       // Trigger AI response with context, using existing quest if provided
       const quest = await chatCompletion.invoke({
@@ -430,11 +447,12 @@ export class CommandHandler {
             ...additionalTools,
           ],
           enableSlackTools: true,
-          organizationId: user.organizationId?.toString(), // Include for team-wide system prompts
+          organizationId: payerOrgId,
           allowedAgents: this.parsedCommand?.agentName
             ? PERSONA_ALLOWED_SUBAGENTS[this.parsedCommand.agentName]
             : undefined,
         },
+        workingOrganizationId: settingsOrgId ?? null,
         userId: this.user.id,
         // A Slack-linked user, not a B4M session or a b4m_live_ key (see ToolContext.authOrigin).
         authOrigin: 'internal',

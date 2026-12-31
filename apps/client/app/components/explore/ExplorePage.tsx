@@ -7,7 +7,7 @@ import { EXPLORE_SEARCH_MAX_LENGTH } from '@bike4mind/common';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { useAddablePagesCount } from '@client/app/hooks/data/explore';
 import { useSlashToFocus } from '@client/app/hooks/useSlashToFocus';
-import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
+import { useWorkingOrganization } from '@client/app/hooks/useWorkingOrganization';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
 import { ExploreAddPagesDialog } from './ExploreAddPagesDialog';
 import { ExploreDiscover } from './ExploreDiscover';
@@ -237,12 +237,12 @@ function ExploreHeader({
 /** The gallery of pages their owners listed in Explore: a landing page, and full lists one tab away. */
 export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePageProps) {
   const visitor = useExploreVisitor();
-  const teamOrg = useTeamOrg();
-  const team = visitor ? null : teamOrg;
+  const { organizations } = useWorkingOrganization(null, { enabled: !visitor });
+  const teams = organizations.length === 0 ? null : organizations;
   // A Your team link opened without a team lands on the default tab.
   const search = useMemo(
-    () => (urlSearch.tab === 'team' && !team ? { ...urlSearch, tab: undefined } : urlSearch),
-    [urlSearch, team]
+    () => (urlSearch.tab === 'team' && !teams ? { ...urlSearch, tab: undefined } : urlSearch),
+    [urlSearch, teams]
   );
   const view = resolveExploreView(search);
   const { value: text, setValue: setText } = useSearchText(search, onSearchChange);
@@ -271,7 +271,7 @@ export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePagePr
     >
       <ExploreHeader
         view={view}
-        hasTeam={team !== null}
+        hasTeam={teams !== null}
         // The list tabs share their filters; Discover has none.
         onViewChange={next => onSearchChange(next === 'discover' ? {} : { ...search, tab: next })}
         text={text}
@@ -282,7 +282,7 @@ export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePagePr
       />
       {view === 'discover' ? (
         <ExploreDiscover
-          team={team}
+          teams={teams}
           addable={addable}
           headingRef={addPages.headingRef}
           onSearchChange={onSearchChange}
@@ -292,7 +292,7 @@ export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePagePr
       ) : (
         <ExploreList
           search={{ ...search, tab: view }}
-          team={view === 'team' ? team : null}
+          teams={view === 'team' ? teams : null}
           addable={addable}
           onSearchChange={onSearchChange}
           onQuickLook={trackQuickLook}

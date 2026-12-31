@@ -2802,28 +2802,41 @@ export class ChatCompletionProcess {
         );
       };
 
-      const [loadedSession, organization, apiKeyTable, toolAvailability, slackAssistant] = await Promise.all([
-        timeCall('session', Promise.resolve(prefetchedSession ?? this.db.sessions.findById(sessionId))),
-        timeCall(
-          'organization',
-          prefetchedOrganization !== undefined
-            ? Promise.resolve(prefetchedOrganization)
-            : organizationId
-              ? this.db.organizations.findById(organizationId)
+      const { workingOrganizationId } = parsedBody;
+      const [loadedSession, organization, otherWorkingOrganization, apiKeyTable, toolAvailability, slackAssistant] =
+        await Promise.all([
+          timeCall('session', Promise.resolve(prefetchedSession ?? this.db.sessions.findById(sessionId))),
+          timeCall(
+            'organization',
+            prefetchedOrganization !== undefined
+              ? Promise.resolve(prefetchedOrganization)
+              : organizationId
+                ? this.db.organizations.findById(organizationId)
+                : Promise.resolve(null)
+          ),
+          timeCall(
+            'workingOrganization',
+            workingOrganizationId && workingOrganizationId !== organizationId
+              ? this.db.organizations.findById(workingOrganizationId)
               : Promise.resolve(null)
-        ),
-        timeCall('apiKeys', getEffectiveLLMApiKeys(this.user.id, { db: this.db, getSettingsByNames }, { logger })),
-        // Never rejects (see resolveToolAvailability's doc comment), so it's safe alongside the
-        // "essential" calls above that re-throw on failure. Fail-closed here (unlike the Tools
-        // picker UI's fail-open default): a tool this lookup couldn't confirm works should not
-        // reach the model rather than risk offering one that will throw or refuse.
-        timeCall(
-          'toolAvailability',
-          resolveToolAvailability(this.user.id, { db: this.db }, { onLookupError: 'unavailable', logger })
-        ),
-        // Never rejects either; null unless this is the user's own session with Slack connected.
-        timeCall('slackAssistant', this.resolveTurnSlackAssistant(parsedBody.authOrigin, logger)),
-      ]);
+          ),
+          timeCall('apiKeys', getEffectiveLLMApiKeys(this.user.id, { db: this.db, getSettingsByNames }, { logger })),
+          // Never rejects (see resolveToolAvailability's doc comment), so it's safe alongside the
+          // "essential" calls above that re-throw on failure. Fail-closed here (unlike the Tools
+          // picker UI's fail-open default): a tool this lookup couldn't confirm works should not
+          // reach the model rather than risk offering one that will throw or refuse.
+          timeCall(
+            'toolAvailability',
+            resolveToolAvailability(this.user.id, { db: this.db }, { onLookupError: 'unavailable', logger })
+          ),
+          // Never rejects either; null unless this is the user's own session with Slack connected.
+          timeCall('slackAssistant', this.resolveTurnSlackAssistant(parsedBody.authOrigin, logger)),
+        ]);
+      // Only the team prompt follows the working organization; the model policy and the bill stay with the payer.
+      const promptOrganization =
+        workingOrganizationId === undefined || workingOrganizationId === organizationId
+          ? organization
+          : otherWorkingOrganization;
 
       if (!loadedSession) {
         // Try to clean up the quest if session doesn't exist
@@ -3189,7 +3202,7 @@ export class ChatCompletionProcess {
         filterFeaturesByPromptMode(optimizedFeatureList, promptMode).filter(
           feature => !(userIntegrationsDisabled && feature === 'skills')
         ),
-        organization,
+        promptOrganization,
         sessionSystemPrompt,
         // A mode overrides the session flag in both directions; see resolveForcedRetrieval.
         forcedRetrievalEnabled,

@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { Box, Button, Chip, ChipDelete, ToggleButtonGroup } from '@mui/joy';
 import type { ExploreItem, ExplorePeriod } from '@bike4mind/common';
 import BottomScrollObserver from '@client/app/components/BottomScrollObserver';
-import type { Account } from '@client/app/components/Credits/selectedAccountStore';
+import type { UserOrganization } from '@client/app/hooks/useWorkingOrganization';
 import { isExploreClosedError, isTeamAnswer, useExplorePages } from '@client/app/hooks/data/explore';
 import { ExploreCard } from './ExploreCard';
 import { ExploreLensChips } from './ExploreLensChips';
@@ -75,8 +75,8 @@ function ExploreFilters({ search, onSearchChange }: FiltersProps) {
 
 export type ExploreListProps = {
   search: ExploreListSearch;
-  /** The viewer's team while the Your team tab is open, otherwise null. */
-  team: Account | null;
+  /** The viewer's organizations while the Your team tab is open, otherwise null. */
+  teams: UserOrganization[] | null;
   addable: AddablePages;
   onSearchChange: (next: ExploreSearch) => void;
   onQuickLook: (item: ExploreItem) => void;
@@ -84,8 +84,9 @@ export type ExploreListProps = {
 };
 
 /** One full list with its filters: Trending, New, Most viewed or the viewer's team. */
-export function ExploreList({ search, team, addable, onSearchChange, onQuickLook, onPageOpened }: ExploreListProps) {
+export function ExploreList({ search, teams, addable, onSearchChange, onQuickLook, onPageOpened }: ExploreListProps) {
   const visitor = useExploreVisitor();
+  const teamIds = teams?.map(team => team.id);
   const {
     data: answer,
     error,
@@ -97,8 +98,8 @@ export function ExploreList({ search, team, addable, onSearchChange, onQuickLook
     refetch,
     isRefetching,
     isPlaceholderData,
-  } = useExplorePages(search, visitor ? 'public' : 'signed-in', team?.id);
-  const otherTeam = Boolean(answer && team && !isTeamAnswer(answer, team.id));
+  } = useExplorePages(search, visitor ? 'public' : 'signed-in', teamIds);
+  const otherTeam = Boolean(answer && teamIds && !isTeamAnswer(answer, teamIds));
   const data = otherTeam ? undefined : answer;
 
   const items = useMemo(() => uniqueByPublicId(data?.pages.flatMap(page => page.items) ?? []), [data]);
@@ -129,7 +130,7 @@ export function ExploreList({ search, team, addable, onSearchChange, onQuickLook
     }
     if (items.length === 0) {
       // The team's own empty state replaces its whole panel instead.
-      if (!hasFilters) return team ? null : <ExploreEmpty addable={addable} />;
+      if (!hasFilters) return teams ? null : <ExploreEmpty addable={addable} />;
       return (
         <ExploreNoResults
           term={[search.q, search.tag && `#${search.tag}`].filter(Boolean).join(' ')}
@@ -145,8 +146,8 @@ export function ExploreList({ search, team, addable, onSearchChange, onQuickLook
               <ExploreCard
                 item={item}
                 rank={ranked ? index + 1 : null}
-                fromTeam={team !== null}
-                showTrend={team !== null}
+                fromTeam={teams !== null}
+                showTrend={teams !== null}
                 onOpen={quickLook.open}
                 onPageOpened={onPageOpened}
               />
@@ -210,20 +211,20 @@ export function ExploreList({ search, team, addable, onSearchChange, onQuickLook
 
   return (
     <>
-      {!visitor && !team && data && (items.length > 0 || hasFilters) && (
+      {!visitor && !teams && data && (items.length > 0 || hasFilters) && (
         <ExploreOwnerCallout membersOnlyCount={membersOnlyCount} addable={addable} />
       )}
-      {team && nothingShared && <ExploreTeamEmpty team={team} />}
-      {team && !nothingShared && (
-        <ExploreTeamPanel team={team} testId="explore-team-list">
+      {teams && nothingShared && <ExploreTeamEmpty teams={teams} />}
+      {teams && !nothingShared && (
+        <ExploreTeamPanel teams={teams} testId="explore-team-list">
           {list}
         </ExploreTeamPanel>
       )}
-      {!team && list}
+      {!teams && list}
       {visitor && items.length > 0 && <ExploreSignUpStrip />}
       <ExploreQuickLook
         items={items}
-        teamOnly={team !== null}
+        teamOnly={teams !== null}
         index={quickLook.index}
         onIndexChange={quickLook.step}
         onClose={quickLook.close}

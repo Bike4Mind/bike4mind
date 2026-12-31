@@ -7,6 +7,7 @@
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { latticeModelService } from '@bike4mind/services';
+import { getRequestMembershipOrgIds } from '@bike4mind/server-utils/dataLakes/requestMembership';
 import { latticeModelRepository } from '@bike4mind/database';
 import { NotFoundError, BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import type { LatticeRuleType, ILatticeRuleDefinition } from '@bike4mind/common';
@@ -45,7 +46,7 @@ const handler = baseApi({ auth: true }).post(
 
     try {
       const model = await latticeModelService.addRule(
-        { id: user.id, organizationId: user.organizationId || undefined },
+        { id: user.id, memberOrgIds: await getRequestMembershipOrgIds(req) },
         modelId,
         {
           id: ruleId,

@@ -8,7 +8,7 @@ import {
   removeExploreReaction,
   type ExploreReactionResult,
 } from '@server/services/publish/exploreReactions';
-import { viewerTeamId } from '@server/services/publish/viewerTeam';
+import { viewerTeamIds } from '@server/services/publish/viewerTeam';
 
 /**
  * PUT / DELETE /api/publish/artifacts/[id]/reactions/[type] - give or take back an Explore reaction
@@ -36,8 +36,8 @@ const handler = baseApi({ auth: 'jwtOnly', allowedMethods: ['PUT', 'DELETE'] })
     if (!req.user) return res.status(401).json({ error: 'Authentication required' });
     const target = parse(req.query);
     if (!target) return res.status(400).json({ error: 'Invalid reaction' });
-    const teamId = await viewerTeamId(req.user);
-    const { code, body } = toResponse(await addExploreReaction({ ...target, userId: String(req.user.id), teamId }));
+    const teamIds = await viewerTeamIds(req.user);
+    const { code, body } = toResponse(await addExploreReaction({ ...target, userId: String(req.user.id), teamIds }));
     return res.status(code).json(body);
   })
   .delete(async (req, res) => {

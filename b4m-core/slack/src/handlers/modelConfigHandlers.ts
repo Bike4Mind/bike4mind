@@ -16,7 +16,7 @@ import {
   type ISlackChannelConfig,
   type ISlackChannelConfigRepository,
 } from '@bike4mind/common';
-import { getSlackDb } from '../di/registry';
+import { getSlackDb, getSlackDeps } from '../di/registry';
 import { SlackClient } from '../SlackClient';
 import { AppHomeBuilder } from '../views/AppHomeBuilder';
 import { AppHomeDataService, AppHomeNotebook } from '../services/AppHomeDataService';
@@ -81,7 +81,8 @@ export async function handleOrgDefaultsEdit(
   slackUserId: string,
   slackTeamId: string | undefined,
   triggerId?: string,
-  botToken?: string
+  botToken?: string,
+  installationId?: string
 ): Promise<Record<string, unknown>> {
   if (!triggerId || !botToken) {
     return { text: 'Unable to open config - missing trigger or token.' };
@@ -92,11 +93,11 @@ export async function handleOrgDefaultsEdit(
   }
 
   const dbUser = await findUserBySlackId(slackUserId, slackTeamId);
-  if (!dbUser?.organizationId) {
+  const organizationId = dbUser && (await getSlackDeps().organizations.resolve(dbUser, installationId)).settingsOrgId;
+  if (!organizationId) {
     return { text: 'Please link your account and ensure your organization is set up.' };
   }
 
-  const organizationId = dbUser.organizationId;
   try {
     await openModalThenLoad(new WebClient(botToken), triggerId, 'Org Model Defaults', async () => {
       // DI exposes models as unknown; the bound implementations are the database Mongoose models.
@@ -120,8 +121,9 @@ export async function handleOrgDefaultsEdit(
  * Handle org model defaults modal submission
  */
 export async function handleOrgModelDefaultsSubmission(
-  payload: ViewSubmissionPayload,
-  botToken?: string
+  payload: ViewSubmissionPayload & { team?: { id: string } },
+  botToken?: string,
+  installationId?: string
 ): Promise<ViewSubmissionResponse> {
   const { view, user } = payload;
   const logger = new Logger({ metadata: { component: 'OrgModelDefaults' } });
@@ -139,6 +141,16 @@ export async function handleOrgModelDefaultsSubmission(
   }
 
   try {
+    // Resolved again on save: the organization in the modal may no longer be the one this user works in.
+    const dbUser = await findUserBySlackId(user.id, payload.team?.id ?? user.team_id);
+    const settingsOrgId = dbUser && (await getSlackDeps().organizations.resolve(dbUser, installationId)).settingsOrgId;
+    if (settingsOrgId !== submission.organizationId) {
+      return {
+        response_action: 'errors',
+        errors: { model_block: 'You can no longer edit these defaults. Close this and open App Home again.' },
+      };
+    }
+
     const $set: Record<string, unknown> = {};
     const $unset: Record<string, 1> = {};
 
@@ -351,7 +363,8 @@ export async function refreshAppHomeForAdmin(
   slackUserId: string,
   slackTeamId: string,
   botToken: string,
-  appName?: string
+  appName?: string,
+  installationId?: string
 ): Promise<void> {
   try {
     const refreshLogger = new Logger({ metadata: { component: 'AppHomeRefreshAdmin' } });
@@ -398,11 +411,10 @@ export async function refreshAppHomeForAdmin(
       githubRepo: c.githubRepo,
     }));
 
-    if (dbUser?.organizationId) {
+    const settingsOrgId = dbUser && (await getSlackDeps().organizations.resolve(dbUser, installationId)).settingsOrgId;
+    if (settingsOrgId) {
       const OrgModelRefresh = getSlackDb().Organization as mongoose.Model<IOrganizationDocument>;
-      const org = await OrgModelRefresh.findById(dbUser.organizationId)
-        .select('preferredModel temperature maxTokens')
-        .lean();
+      const org = await OrgModelRefresh.findById(settingsOrgId).select('preferredModel temperature maxTokens').lean();
       if (org) {
         orgDefaults = { preferredModel: org.preferredModel, temperature: org.temperature, maxTokens: org.maxTokens };
       }

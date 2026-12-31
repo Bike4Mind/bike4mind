@@ -1,5 +1,6 @@
 import { ARTIFACT_VIEW_TREND_DAYS, viewsForLastDays, type DailyViewBucket } from '@bike4mind/common';
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { Project } from '@bike4mind/database/models/content/ProjectModel';
 // Sibling files, not the @server/services/publish barrel: the barrel reaches the annotations service,
 // which loads the @bike4mind/database root.
@@ -118,13 +119,16 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
   } else {
     // Only the default visibility listing consults project visibility; membership rows store
     // userId (path is users.userId, not users.id).
-    const projects = await Project.find({ $or: [{ userId }, { 'users.userId': userId }] })
-      .select('_id')
-      .lean<Array<{ _id: unknown }>>();
+    const [projects, organizationIds] = await Promise.all([
+      Project.find({ $or: [{ userId }, { 'users.userId': userId }] })
+        .select('_id')
+        .lean<Array<{ _id: unknown }>>(),
+      organizationRepository.findMembershipOrgIds(userId),
+    ]);
     const visibilityFilter = buildListVisibilityFilter({
       userId,
       isAdmin,
-      userOrganizationId: user.organizationId ? String(user.organizationId) : null,
+      userOrganizationIds: organizationIds,
       userProjectIds: projects.map(p => String(p._id)),
     });
     if (visibilityFilter) scope.$and = [visibilityFilter];

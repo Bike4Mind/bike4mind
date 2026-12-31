@@ -9,6 +9,8 @@ export interface TriggerImageGenerationParams {
   prompt: string;
   model: ImageModels;
   questId: string;
+  /** Workspace row whose settings apply, when it is not the one that delivers the image. */
+  installationId?: string;
   slackNotification: {
     workspaceId: string;
     channelId: string;
@@ -24,10 +26,10 @@ export interface TriggerImageGenerationParams {
  * Stores slackNotification on the resulting Quest so Quest Processor can deliver the image.
  */
 export async function triggerImageGeneration(params: TriggerImageGenerationParams): Promise<void> {
-  const { notebookId, userId, prompt, model, slackNotification, questId } = params;
+  const { notebookId, userId, prompt, model, slackNotification, questId, installationId } = params;
   const imageConfig = getImageConfigForModel(model);
 
-  const { chatCompletionDefaults, eventBus } = getSlackDeps();
+  const { chatCompletionDefaults, eventBus, organizations } = getSlackDeps();
   const { User: SlackUser, Quest } = getSlackDb();
   const { SQSService } = await import('@bike4mind/utils');
   const { ChatCompletionInvoke } = await import('@bike4mind/services-core/llm/ChatCompletionInvoke');
@@ -38,6 +40,11 @@ export async function triggerImageGeneration(params: TriggerImageGenerationParam
     Logger.error('🎨 [IMAGE-GEN] User not found', { userId });
     return;
   }
+
+  const { payerOrgId, settingsOrgId } = await organizations.resolve(
+    { id: userId, organizationId: (user as Record<string, unknown>).organizationId },
+    installationId ?? slackNotification.workspaceId
+  );
 
   const logger = new Logger({ metadata: { component: 'ImageGeneration' } });
 
@@ -87,8 +94,9 @@ export async function triggerImageGeneration(params: TriggerImageGenerationParam
       enableMementos: false,
       enableArtifacts: false,
       enableAgents: false,
-      organizationId: (user as Record<string, unknown>).organizationId?.toString(),
+      organizationId: payerOrgId,
     },
+    workingOrganizationId: settingsOrgId ?? null,
     userId,
     // A Slack-linked user, not a B4M session or a b4m_live_ key (see ToolContext.authOrigin).
     authOrigin: 'internal',
