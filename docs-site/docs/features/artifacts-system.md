@@ -137,7 +137,7 @@ Publish an artifact as a live link with **Publish...** in the library, or **Shar
 
 - Members of your organization open the page without the passphrase or the email check. Everyone else still needs it, and the link does not change.
 - The page shows your name and avatar.
-- Access ends when a member leaves the organization, when you leave it, or when you turn the switch off. A passphrase page someone already opened can stay open for up to 15 minutes. Signing out ends it at once in that browser.
+- Access ends when a member leaves the organization, when you leave it, or when you turn the switch off. A passphrase page someone already opened can stay open for up to 15 minutes. Clicking **Sign out** ends it at once in that browser. A tab left open keeps the time limit, even if you are signed out from another device.
 
 The switch appears while your organization is selected in the profile menu and Explore is available.
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
+import type { Request, Response } from 'express';
 
 /**
  * /api/logout is per-device (issue #1194): it revokes ONLY the requesting session (`sid`) via the
@@ -13,6 +14,7 @@ import { createMocks } from 'node-mocks-http';
 const mockRefs = vi.hoisted(() => ({
   getHandler: null as null | ((req: any, res: any) => unknown),
   isApiKey: false,
+  sessionEnded: false,
   revokeSession: null as null | ReturnType<typeof vi.fn>,
   revokeUserSessions: null as null | ReturnType<typeof vi.fn>,
   updateLogoutTime: null as null | ReturnType<typeof vi.fn>,
@@ -23,7 +25,7 @@ vi.mock('@server/middlewares/baseApi', () => {
     use: () => chain,
     get: (fn: any) => {
       mockRefs.getHandler = fn;
-      return chain;
+      return (req: Request, res: Response) => (mockRefs.sessionEnded ? res.status(401).json({}) : fn(req, res));
     },
   };
   return { baseApi: () => chain };
@@ -52,7 +54,7 @@ vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn()
 vi.mock('@server/utils/authAudit', () => ({ logAuthAudit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@server/middlewares/apiKeyAuth', () => ({ isApiKeyAuth: () => mockRefs.isApiKey }));
 
-import '@pages/api/logout';
+import logout from '@pages/api/logout';
 
 function mocks(user: unknown) {
   const { req, res } = createMocks({ method: 'GET' });
@@ -63,6 +65,7 @@ function mocks(user: unknown) {
 describe('GET /api/logout - per-device session revocation', () => {
   beforeEach(() => {
     mockRefs.isApiKey = false;
+    mockRefs.sessionEnded = false;
     mockRefs.revokeSession?.mockClear();
     mockRefs.revokeUserSessions?.mockClear();
     mockRefs.updateLogoutTime?.mockClear();
@@ -115,5 +118,17 @@ describe('GET /api/logout - per-device session revocation', () => {
     const expired = cookies.filter(cookie => cookie.includes('Max-Age=0')).map(cookie => cookie.split('=')[0]);
     expect(expired).toEqual(expect.arrayContaining(['b4m_pg_pageA', 'b4m_pg_pageB']));
     expect(expired).not.toContain('b4m_visit');
+  });
+
+  it('ends page access even when the session is already over and the sign-in check answers 401', async () => {
+    mockRefs.sessionEnded = true;
+    const { req, res } = mocks(undefined);
+    req.headers.cookie = 'b4m_pg_pageA=proof';
+    await logout(req as unknown as Request, res as unknown as Response);
+    expect(res._getStatusCode()).toBe(401);
+    expect(mockRefs.revokeSession).not.toHaveBeenCalled();
+    expect([res.getHeader('Set-Cookie') ?? []].flat().map(String)).toEqual([
+      expect.stringMatching(/^b4m_pg_pageA=; Max-Age=0; Path=\//),
+    ]);
   });
 });
