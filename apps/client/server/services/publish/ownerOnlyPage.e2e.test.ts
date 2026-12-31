@@ -116,9 +116,10 @@ describe('an owner-only page', () => {
     ['another link', { additional: true }],
   ])('refuses %s, for the owner and for an admin', async (_name, mode) => {
     await makePage({ ownerOnly: true, shareTokens: [liveLink()] });
-    for (const user of [owner, admin]) {
-      await expect(createShareLink({ user, logger, publicId, ...mode })).rejects.toMatchObject(REFUSAL);
-    }
+    await expect(createShareLink({ user: owner, logger, publicId, ...mode })).rejects.toMatchObject(REFUSAL);
+    await expect(createShareLink({ user: admin, logger, publicId, ...mode })).rejects.toMatchObject({
+      statusCode: 403,
+    });
     expect((await stored()).shareTokens).toHaveLength(1);
   });
 
@@ -177,8 +178,15 @@ describe('an owner-only page', () => {
     expect((await getPublishedPage({ user: owner, publicId })).isManager).toBe(true);
     expect(await listShareLinks({ user: owner, logger, publicId })).toHaveLength(1);
     await expect(listShareLinks({ user: admin, logger, publicId })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(revokeShareLink({ user: admin, logger, publicId })).rejects.toMatchObject({ statusCode: 403 });
     expect(await revokeShareLink({ user: owner, logger, publicId })).toEqual({ revoked: true, remaining: 0 });
     await deletePublishedPage({ user: owner, logger, publicId });
+    expect((await stored()).deletedAt).toBeInstanceOf(Date);
+  });
+
+  it('can still be taken down by an admin', async () => {
+    await makePage({ ownerOnly: true });
+    await deletePublishedPage({ user: admin, logger, publicId });
     expect((await stored()).deletedAt).toBeInstanceOf(Date);
   });
 });

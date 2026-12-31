@@ -9,6 +9,7 @@ import { PublishedArtifact } from '@bike4mind/database';
  * Lists published artifacts for moderation, newest-reported first. Unlike the
  * user-facing list this is admin-only, spans all owners/scopes, includes soft-
  * deleted (taken-down) rows when asked, and is paginated rather than capped.
+ * Owner-only pages are not listed.
  *
  * Query params:
  *   status   - 'reported' (default) | 'active' | 'taken_down' | 'all'
@@ -28,7 +29,7 @@ const handler = adminApi({ adminPermissions: { GET: MODERATION_PAGE_READ }, requ
     );
     const skip = Math.max(0, parseInt(String(req.query.skip ?? 0), 10) || 0);
 
-    const filter: Record<string, unknown> = {};
+    const filter: Record<string, unknown> = { ownerOnly: { $ne: true } };
     switch (status) {
       case 'reported':
         filter.moderationStatus = 'reported';
@@ -44,7 +45,7 @@ const handler = adminApi({ adminPermissions: { GET: MODERATION_PAGE_READ }, requ
         filter.moderationStatus = 'taken_down';
         break;
       case 'all':
-        // no constraint - include taken-down (soft-deleted) rows too
+        // no status constraint - include taken-down (soft-deleted) rows too
         break;
       default:
         return res.status(400).json({ error: `Invalid status filter: ${status}` });

@@ -22,7 +22,12 @@ import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { checkVisibility, loadLivePublisher } from '@server/services/publish';
 import { checkOwnerOnlyRead } from './checkVisibility';
 import type { PublishUser } from './checkScopePermission';
-import { mayManagePublication, ownerHoldsPublication, type ControlledPublication } from './publicationControl';
+import {
+  mayManagePublication,
+  ownerHoldsPublication,
+  type ControlledPublication,
+  type ManagedPublication,
+} from './publicationControl';
 import { enforceExposureCeiling, pageAudience } from './exposureCeiling';
 import type { PublicationCredential } from './organizationPolicy';
 
@@ -172,13 +177,14 @@ const isOpenPublic = (a: ArtifactGateLean) => !a.ownerOnly && a.visibility === '
 
 async function mayModerate(publicId: string, user: { id: string; isAdmin?: boolean | null }): Promise<boolean> {
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-    .select('ownerId tier scopeId publishedAs')
-    .lean<ControlledPublication | null>();
+    .select('ownerId ownerOnly tier scopeId publishedAs')
+    .lean<ManagedPublication | null>();
   return (
     !!artifact &&
     (await mayManagePublication(
       {
         ownerId: String(artifact.ownerId),
+        ownerOnly: artifact.ownerOnly,
         tier: artifact.tier,
         scopeId: String(artifact.scopeId),
         publishedAs: artifact.publishedAs,

@@ -101,6 +101,7 @@ describe('restorePublishedVersion', () => {
     ['missing id', { publicId: '' }, null, 400],
     ['unknown artifact', {}, null, 404],
     ['non-owner', { user: { id: 'other' } }, artifact(), 403],
+    ['an admin on an owner-only page', { user: { id: 'admin1', isAdmin: true } }, artifact({ ownerOnly: true }), 403],
     ['non-bundle', {}, artifact({ source: { kind: 'reply' } }), 400],
     ['no anchor', {}, artifact({ sha256Index: undefined }), 409],
     ['unknown requested sha', { sha: 'zzz' }, artifact(), 400],
@@ -108,6 +109,14 @@ describe('restorePublishedVersion', () => {
   ])('refuses %s', async (_name, input, loaded, status) => {
     mockLoad.mockResolvedValue(loaded);
     expect((await refusal(restorePublishedVersion({ ...base, ...input }))).statusCode).toBe(status);
+  });
+
+  it.each([
+    ['an admin on an unmarked page', { id: 'admin1', isAdmin: true }, {}],
+    ['the owner of an owner-only page', { id: 'owner1' }, { ownerOnly: true }],
+  ])('restores for %s', async (_name, user, over) => {
+    mockLoad.mockResolvedValue(artifact(over));
+    await expect(restorePublishedVersion({ ...base, user })).resolves.toMatchObject({ restoredFrom: 'old' });
   });
 
   it('refuses while another revision holds the lock', async () => {

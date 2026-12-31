@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { createMocks } from 'node-mocks-http';
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   outboundActionGate: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   assertOutboundActionAllowed: async () => undefined,
@@ -8,6 +9,7 @@ type RouteHandler = (request: unknown, response: unknown) => unknown;
 const route = vi.hoisted(() => ({
   handler: null as RouteHandler | null,
   admit: vi.fn().mockResolvedValue({ release: async () => {} }),
+  loadArtifact: vi.fn(),
 }));
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({ admitRequestCompletion: route.admit }));
 import {
@@ -29,7 +31,10 @@ vi.mock('@server/middlewares/baseApi', () => ({
   }),
 }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getPublishedArtifactsStorage: vi.fn() }));
-vi.mock('@bike4mind/database', () => ({ PublishedArtifact: {}, Annotation: {} }));
+vi.mock('@bike4mind/database', () => ({
+  PublishedArtifact: { findOne: () => ({ lean: async () => route.loadArtifact() }) },
+  Annotation: {},
+}));
 vi.mock('@server/services/publish', () => ({
   validateBundle: vi.fn(),
   buildPublishUrlPath: vi.fn(),
@@ -47,6 +52,23 @@ it('rejects a quota refusal before accessing the published artifact or generatin
   const request = { user: { id: 'owner-1' } };
   await expect(route.handler!(request, {})).rejects.toBe(error);
   expect(route.admit).toHaveBeenCalledWith(request, { holdSlot: true });
+});
+
+describe('who may revise an owner-only page', () => {
+  // A reply is refused with 400 right after the permission check, so 400 means the check passed.
+  const page = { ownerId: 'owner-1', tier: 'user', scopeId: 'owner-1', source: { kind: 'reply' } };
+
+  it.each([
+    ['an admin on an owner-only page', { id: 'admin-1', isAdmin: true }, true, 403],
+    ['the owner of an owner-only page', { id: 'owner-1' }, true, 400],
+    ['an admin on an unmarked page', { id: 'admin-1', isAdmin: true }, undefined, 400],
+  ])('%s', async (_name, user, ownerOnly, expected) => {
+    route.loadArtifact.mockReturnValue({ ...page, ownerOnly });
+    const { req, res } = createMocks({ method: 'POST', query: { publicId: 'pub1' } });
+    Object.assign(req, { user });
+    await route.handler!(req, res);
+    expect(res._getStatusCode()).toBe(expected);
+  });
 });
 
 describe('stripFences', () => {

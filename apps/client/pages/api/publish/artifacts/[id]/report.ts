@@ -31,7 +31,8 @@ const handler = baseApi()
     }
 
     // Only public, live pages are reportable - that's the abuse surface this guards.
-    const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null })
+    // An owner-only page is not public, whatever visibility it stores.
+    const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null, ownerOnly: { $ne: true } })
       .select('_id visibility')
       .lean<{ _id: unknown; visibility: string } | null>();
     if (!artifact || artifact.visibility !== 'public') {

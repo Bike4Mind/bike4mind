@@ -39,7 +39,7 @@ import {
   mayManagePublication,
   mayUnpublishPublication,
   ownerLivePublicationsFilter,
-  type ControlledPublication,
+  type ManagedPublication,
 } from './publicationControl';
 import { OFFICIAL_POST_ERROR_CODES, officialMustBePublic, recordOfficialPostChange } from './officialPublication';
 import { assertNotOwnerOnly, PAGE_OWNER_ONLY_ERROR_CODE } from './ownerOnlyPage';
@@ -117,9 +117,7 @@ function fail(
   throw new Error_(message, { errorCode, ...(legacyCode && { legacyCode }) });
 }
 
-type OwnerRestrictedPage = ControlledPublication & { ownerOnly?: boolean };
-
-async function requireOwnerForMarkedPage(artifact: OwnerRestrictedPage, user: PublishUser | undefined): Promise<void> {
+async function requireOwnerForMarkedPage(artifact: ManagedPublication, user: PublishUser | undefined): Promise<void> {
   if (artifact.ownerOnly !== true) return;
   const access = await checkOwnerOnlyRead(artifact, user);
   if (access.ok) return;
@@ -127,7 +125,7 @@ async function requireOwnerForMarkedPage(artifact: OwnerRestrictedPage, user: Pu
   fail(ForbiddenError, 'forbidden', access.error);
 }
 
-export function canManage(artifact: ControlledPublication, user: { id: string; isAdmin?: boolean }): Promise<boolean> {
+export function canManage(artifact: ManagedPublication, user: { id: string; isAdmin?: boolean }): Promise<boolean> {
   return mayManagePublication(artifact, user);
 }
 
@@ -163,7 +161,7 @@ export async function getPublishedPage(input: GetPublishedPageInput): Promise<Ge
   // (owner-only, signed link on the owner list) and content snapshots are projected out here.
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null })
     .select('-shareTokens.token -thumbnail -accessGate.passphraseHash -citables -renderedBody')
-    .lean<(PublishedPageRecord & OwnerRestrictedPage & { visibility: string }) | null>();
+    .lean<(PublishedPageRecord & ManagedPublication & { visibility: string }) | null>();
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   await requireOwnerForMarkedPage(artifact, user);
   const isManager = !!user && (await canManage(artifact, user));
@@ -581,7 +579,7 @@ export async function setAgentUpdatePermission(
 ): Promise<{ visibility: PublishVisibility; grantedAt: Date } | null> {
   const { user, publicId, on } = input;
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null }).select(
-    'publicId tier scopeId ownerId publishedAs visibility shareTokens'
+    'publicId tier scopeId ownerId ownerOnly publishedAs visibility shareTokens'
   );
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');

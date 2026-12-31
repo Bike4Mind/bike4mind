@@ -266,7 +266,7 @@ function assertVisibility(tier: UploadUrlRequest['tier'], visibility: string | u
  * official post asks for the right to publish as the org. A new personal page is covered by assertScope.
  */
 async function assertMayWriteAddress(
-  existing: { ownerId: string; publishedAs?: PublishedAs | null } | null,
+  existing: { ownerId: string; ownerOnly?: boolean; publishedAs?: PublishedAs | null } | null,
   target: { tier: PublishScopeTier; scopeId: string; publishedAs?: PublishedAs | null },
   user: PublishUser
 ): Promise<void> {
@@ -274,8 +274,9 @@ async function assertMayWriteAddress(
     if (target.publishedAs === 'organization') await assertMayPublishAsOrganization(target.scopeId, user.id);
     return;
   }
-  const { ownerId, publishedAs } = existing;
-  if (!(await mayRepublishSlug({ ownerId, publishedAs, tier: target.tier, scopeId: target.scopeId }, user))) {
+  const { ownerId, ownerOnly, publishedAs } = existing;
+  const page = { ownerId, ownerOnly, publishedAs, tier: target.tier, scopeId: target.scopeId };
+  if (!(await mayRepublishSlug(page, user))) {
     throw slugOwnedByOther("You don't have permission to manage this page", ForbiddenError);
   }
   assertSamePublisher(existing, target);

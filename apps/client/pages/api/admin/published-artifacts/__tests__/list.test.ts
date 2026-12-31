@@ -89,20 +89,31 @@ describe('GET /api/admin/published-artifacts', () => {
     const { res, promise } = run({ user: ADMIN });
     await promise;
     expect(res._getStatusCode()).toBe(200);
-    expect(mockFind).toHaveBeenCalledWith({ moderationStatus: 'reported', deletedAt: null });
+    expect(mockFind).toHaveBeenCalledWith({ ownerOnly: { $ne: true }, moderationStatus: 'reported', deletedAt: null });
   });
 
   it('taken_down filter includes soft-deleted rows (no deletedAt:null constraint)', async () => {
     const { promise } = run({ user: ADMIN, status: 'taken_down' });
     await promise;
-    expect(mockFind).toHaveBeenCalledWith({ moderationStatus: 'taken_down' });
+    expect(mockFind).toHaveBeenCalledWith({ ownerOnly: { $ne: true }, moderationStatus: 'taken_down' });
   });
 
-  it('all filter applies no constraint', async () => {
+  it('all filter applies no status constraint', async () => {
     const { promise } = run({ user: ADMIN, status: 'all' });
     await promise;
-    expect(mockFind).toHaveBeenCalledWith({});
+    expect(mockFind).toHaveBeenCalledWith({ ownerOnly: { $ne: true } });
   });
+
+  it.each(['reported', 'active', 'taken_down', 'all'])(
+    'leaves owner-only pages out of %s rows and total',
+    async status => {
+      const { promise } = run({ user: ADMIN, status });
+      await promise;
+      const unmarked = expect.objectContaining({ ownerOnly: { $ne: true } });
+      expect(mockFind).toHaveBeenCalledWith(unmarked);
+      expect(mockCount).toHaveBeenCalledWith(unmarked);
+    }
+  );
 
   it('rejects an unknown status filter with 400', async () => {
     const { res, promise } = run({ user: ADMIN, status: 'bogus' });
