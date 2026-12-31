@@ -263,6 +263,7 @@ export * from './utils/includeLibraryFiles';
 export * from './utils/dataLakeAccessContext';
 export * from './utils/sessionSummary';
 export * from './utils/orgApiKeyReach';
+export * from './utils/spaceReach';
 export * from './utils/tagName';
 export * from './utils/tagPaths';
 export * from './utils/generatedMedia';

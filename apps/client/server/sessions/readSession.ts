@@ -2,10 +2,12 @@ import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import {
   applyWorkspaceSessionSettings,
   redactSessionForClient,
+  spaceReachOf,
   stripSurfaceOwnedFields,
   type sessionGetContract,
 } from '@bike4mind/common';
 import { getSession } from '@bike4mind/services/sessionService/get';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { requesterScopedUsers } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
@@ -17,7 +19,8 @@ export async function readSession(req: ContractRequest<typeof sessionGetContract
   const session = await getSession(
     req.user!.id,
     { id: req.validatedParams.id },
-    { db: { sessions: sessionRepository, users: requesterScopedUsers(req, userRepository) } }
+    { db: { sessions: sessionRepository, users: requesterScopedUsers(req, userRepository) } },
+    { spaceReach: spaceReachOf(await withSpaceReach(req.user!)) }
   );
 
   const doc = session as typeof session & { toJSON?: () => typeof session };
