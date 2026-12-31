@@ -1141,7 +1141,7 @@ const REBINDS_HOME = /(^|[^$\w{])(HOME|PWD|OLDPWD|CDPATH)\b/;
 /** A longer script is not read at all. */
 const MAX_SCRIPT = 16384;
 
-/** How long a scan may take before the script counts as unread; a WSL folder answers through the VM. */
+/** How long a scan may take before it counts as unfinished; a WSL folder answers through the VM. */
 const SCAN_DEADLINE_MS = 5000;
 const WSL_SCAN_DEADLINE_MS = 15000;
 
@@ -9498,6 +9498,7 @@ async function ownPlaces(
 /**
  * Every simple command a shell script would run, and every directory outside the project it
  * names. Null when the script does not parse; the caller decides by what the text names.
+ * Rejects when the scan does not finish (past its deadline, or it throws), which is not the same as null.
  *
  * `cd`, `pushd` and `popd` move the directory later commands resolve against, except inside a
  * subshell, a `$( )` or a pipeline, where the shell discards the move. An argument built from a
@@ -13371,12 +13372,12 @@ export async function scanShell(
     };
   }).finally(() => tree.delete());
 
-  // A scan that outlives its deadline reads as one it could not follow; its walks and checks stop at their next step.
+  // A scan that outlives its deadline rejects; its walks and checks stop at their next step.
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<null>(resolve => {
+  const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       expired = true;
-      resolve(null);
+      reject(new Error('The shell scan passed its deadline.'));
     }, deadlineMs);
   });
   try {

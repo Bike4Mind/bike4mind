@@ -30,7 +30,7 @@ describe('a scan past its deadline', () => {
     await scanShell('true', root, [root]);
     const started = Date.now();
     // The walk alone takes over 2 s; the deadline leaves room for the scan to reach it under load.
-    expect(await scanShell('cp -r tree out', root, [root], 250)).toBeNull();
+    await expect(scanShell('cp -r tree out', root, [root], 250)).rejects.toThrow('deadline');
     expect(Date.now() - started).toBeLessThan(1000);
     const atExpiry = walked.reads;
     expect(atExpiry).toBeGreaterThan(0);

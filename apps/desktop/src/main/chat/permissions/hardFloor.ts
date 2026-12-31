@@ -51,6 +51,7 @@ const FLOOR_CODES: ReadonlySet<ApprovalReasonCode> = new Set<ApprovalReasonCode>
   'settings-write-unfollowable',
   'redirect-arguments',
   'protected-unresolved',
+  'scan-unfinished',
   'wsl-distro-outside-project',
   'wsl-unnamed-distro',
   'wsl-system-distro',
