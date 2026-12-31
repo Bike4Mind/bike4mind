@@ -58,10 +58,13 @@ describe('organizationService - leave', () => {
           removeMember: vi.fn().mockResolvedValue(undefined),
         },
         users: {
+          findById: vi.fn().mockResolvedValue(null),
           clearPayerForOrganization: vi.fn().mockResolvedValue(undefined),
           removeGroupsFromUser: vi.fn().mockResolvedValue(undefined),
         },
         orgArtifactRoles: { deleteForDepartedMember: vi.fn().mockResolvedValue(0) },
+        sessionAgentConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue(0) },
+        dataLakeResearchConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue([]) },
         userApiKeys: {
           revokeLiveOrgBilledByUserId: vi.fn().mockResolvedValue([]),
         },
@@ -74,6 +77,7 @@ describe('organizationService - leave', () => {
         },
         // Same for org lakes: no lakes by default, so the lake-access lapse is a no-op.
         dataLakes: {
+          findIdsCreatedBy: vi.fn().mockResolvedValue([]),
           findByOrganizationId: vi.fn().mockResolvedValue([]),
           touchIfStable: vi.fn().mockResolvedValue(true),
           update: vi.fn().mockImplementation(async (input: { id: string }) => ({ id: input.id })),

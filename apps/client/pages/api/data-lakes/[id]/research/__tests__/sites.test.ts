@@ -33,6 +33,8 @@ vi.mock('@bike4mind/database', () => ({
   withTransaction: async (fn: () => unknown) => fn(),
   dataLakeRepository: { touchIfStable: h.touchIfStable },
   dataLakeResearchConfigRepository: {},
+  userRepository: {},
+  organizationRepository: {},
   dataLakeProposalRepository: {},
   lakeConfigChangeEventRepository: {},
   lakeConfigSnapshotRepository: {},

@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { departedMemberSchedulesDb } from '@bike4mind/server-utils/organizations/departedMemberSchedulesDb';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
 import mongoose from 'mongoose';
 import { CreditHolderType, CreditPurchaseStatus } from '@bike4mind/common';
 import {
@@ -159,6 +161,8 @@ describe('credit purchase reconciliation against the real ledger', () => {
           organizations: Organization,
           friendship: friendshipRepository,
           orgArtifactRoles: orgArtifactRoleRepository,
+          ...departedMemberSchedulesDb,
+          dataLakes: dataLakeRepository,
           userApiKeys: userApiKeyRepository,
           creditTransactions: creditTransactionRepository,
         },

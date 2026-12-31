@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, Mock, vi } from 'vitest';
 import { update } from './update';
-import { IResearchTask, ResearchTaskType } from '@bike4mind/common';
+import { IResearchTask, ResearchTaskExecutionType, ResearchTaskType } from '@bike4mind/common';
 import { IUserDocument } from '@bike4mind/common';
 import { NotFoundError } from '@bike4mind/common';
 import { mockResearchTask } from '../__tests__/utils/testUtils';
@@ -101,13 +101,43 @@ describe('researchTaskService - update', () => {
       ...updateParams,
     });
     expect(mockResearchTaskRepo.findByIdAndUserId).toHaveBeenCalledWith(taskId, mockUser.id);
-    expect(mockResearchTaskRepo.update).toHaveBeenCalledWith({
-      id: taskId,
-      title: 'Updated Title',
-      description: 'Updated Description',
-      urls: ['https://updated.com'],
-      canDiscoverLinks: true,
-    });
+    expect(mockResearchTaskRepo.update).toHaveBeenCalledWith(
+      {
+        id: taskId,
+        title: 'Updated Title',
+        description: 'Updated Description',
+        urls: ['https://updated.com'],
+        canDiscoverLinks: true,
+      },
+      undefined
+    );
+  });
+
+  it('stores the accounts of the person editing a scheduled task, and leaves an on-demand one alone', async () => {
+    const params = {
+      id: 't1',
+      title: 'T',
+      description: 'D',
+      type: ResearchTaskType.SCRAPE,
+      urls: ['https://a.com'],
+      canDiscoverLinks: false,
+    };
+    const resolveAccounts = vi.fn(async () => ({ payerOrganizationId: null, workingOrganizationId: null }));
+    const task = (executionType: ResearchTaskExecutionType) => mockResearchTask({ id: 't1', executionType });
+
+    mockResearchTaskRepo.findByIdAndUserId.mockResolvedValueOnce(task(ResearchTaskExecutionType.ON_DEMAND));
+    await update(mockUser, params, adapters, resolveAccounts);
+    expect(resolveAccounts).not.toHaveBeenCalled();
+    expect(mockResearchTaskRepo.update.mock.lastCall[0]).not.toHaveProperty('payerOrganizationId');
+
+    mockResearchTaskRepo.findByIdAndUserId.mockResolvedValueOnce(task(ResearchTaskExecutionType.SCHEDULED));
+    await update(mockUser, params, adapters, resolveAccounts);
+    expect(mockResearchTaskRepo.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ payerOrganizationId: null }),
+      {
+        unset: ['organizationId'],
+      }
+    );
   });
 
   it('should throw NotFoundError when research task is not found', async () => {

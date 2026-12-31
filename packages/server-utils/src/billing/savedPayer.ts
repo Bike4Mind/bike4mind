@@ -8,10 +8,14 @@ type PayerOwner = Pick<IUserDocument, 'id'> & { organizationId?: unknown };
  * It pays for work that names no account. Checked against current membership on every read, platform
  * admins included, so read the payer here and never from `user.organizationId`.
  */
-export async function savedPayerOrgId(user: PayerOwner | null | undefined): Promise<string | undefined> {
+export async function savedPayerOrgId(
+  user: PayerOwner | null | undefined,
+  readMemberOrgIds: (userId: string) => Promise<string[]> = userId =>
+    organizationRepository.findMembershipOrgIds(userId)
+): Promise<string | undefined> {
   const saved = user?.organizationId ? String(user.organizationId) : undefined;
   if (!user || !saved) return undefined;
-  const memberOrgIds = await organizationRepository.findMembershipOrgIds(user.id);
+  const memberOrgIds = await readMemberOrgIds(user.id);
   return memberOrgIds.includes(saved) ? saved : undefined;
 }
 

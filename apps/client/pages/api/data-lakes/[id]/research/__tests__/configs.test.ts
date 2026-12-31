@@ -52,6 +52,8 @@ vi.mock('@bike4mind/database', () => ({
   },
   dataLakeRepository: { touchIfStable: h.touchIfStable },
   dataLakeResearchConfigRepository: {},
+  userRepository: {},
+  organizationRepository: {},
   dataLakeProposalRepository: { countPendingByLakes: h.countPendingByLakes },
   lakeConfigChangeEventRepository: {},
   lakeConfigSnapshotRepository: {},

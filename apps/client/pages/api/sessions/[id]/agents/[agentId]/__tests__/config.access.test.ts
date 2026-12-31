@@ -38,6 +38,7 @@ const mockRefs = vi.hoisted(() => ({
   sessionFindUpdateAccessById: vi.fn(),
   create: vi.fn(),
   deleteBySessionAndAgent: vi.fn(),
+  scheduledAccounts: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/baseApi', () => {
@@ -76,6 +77,9 @@ vi.mock('@bike4mind/database', () => ({
     deleteBySessionAndAgent: (...args: unknown[]) => mockRefs.deleteBySessionAndAgent(...args),
   },
 }));
+vi.mock('@bike4mind/server-utils/organizations/requestScheduledWorkAccounts', () => ({
+  requestScheduledWorkAccounts: mockRefs.scheduledAccounts,
+}));
 // assertSessionAccess reads the session through the model subpath, so it has to see the same repository.
 vi.mock('@bike4mind/database/models/auth/SessionModel', async () => ({
   sessionRepository: (await import('@bike4mind/database')).sessionRepository,
@@ -112,6 +116,7 @@ const ACCESSIBLE_AGENT = { id: 'agent-1', userId: 'owner', users: [] };
 describe('/api/sessions/[id]/agents/[agentId]/config', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockRefs.scheduledAccounts.mockResolvedValue({ payerOrganizationId: 'org-1', workingOrganizationId: null });
     // Agent is reachable by default in every case except the dedicated "not shared with this
     // agent" tests below, which override this per-call.
     mockRefs.agentFindAccessibleById.mockResolvedValue(ACCESSIBLE_AGENT);
@@ -176,6 +181,34 @@ describe('/api/sessions/[id]/agents/[agentId]/config', () => {
       expect(mockRefs.update).toHaveBeenCalledWith(expect.objectContaining({ userId: 'owner' }), expect.anything());
     });
 
+    it('never returns the stored accounts to someone the session is shared with', async () => {
+      const stored = {
+        id: 'config-1',
+        userId: 'owner',
+        proactiveMessaging: {},
+        payerOrganizationId: 'org-1',
+        workingOrganizationId: 'org-1',
+      };
+      mockRefs.sessionFindById.mockResolvedValue(UPDATE_SHARED_SESSION);
+      mockRefs.findBySessionAndAgent.mockResolvedValue(stored);
+      mockRefs.update.mockResolvedValue(stored);
+      const read = invoke('GET', 'editor');
+      await mockRefs.getHandler!(read.req, read.res);
+      const write = invoke('PUT', 'editor', body);
+      await mockRefs.putHandler!(write.req, write.res);
+      for (const { res } of [read, write]) {
+        expect(res._getJSONData().config).toEqual({ id: 'config-1', userId: 'owner', proactiveMessaging: {} });
+      }
+    });
+
+    it('saves nothing when the caller cannot use the selected organization', async () => {
+      mockRefs.sessionFindById.mockResolvedValue(OWNED_SESSION);
+      mockRefs.scheduledAccounts.mockRejectedValue(new Error('not a member'));
+      const { req, res } = invoke('PUT', 'owner', body);
+      await expect(mockRefs.putHandler!(req, res)).rejects.toThrow('not a member');
+      expect(mockRefs.update).not.toHaveBeenCalled();
+    });
+
     it('writes leaf paths only, never the read-time lastProactiveMessageAt, and clears omitted optionals', async () => {
       mockRefs.sessionFindById.mockResolvedValue(OWNED_SESSION);
       mockRefs.findBySessionAndAgent.mockResolvedValue({
@@ -191,6 +224,8 @@ describe('/api/sessions/[id]/agents/[agentId]/config', () => {
         userId: 'owner',
         savedViaApiKey: false,
         adminRoleWithheld: false,
+        payerOrganizationId: 'org-1',
+        workingOrganizationId: null,
         'proactiveMessaging.enabled': true,
         'proactiveMessaging.activeHours': { startHour: 9, endHour: 17 },
       });

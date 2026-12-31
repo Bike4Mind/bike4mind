@@ -4,6 +4,7 @@
  * revoke (each mutation committing with its audit row), and the key is then checked the way apiKeyAuth
  * and the org-billing rule check it (validate the secret, load its holder, resolve the billing org).
  */
+import { departedMemberSchedulesDb } from '@bike4mind/server-utils/organizations/departedMemberSchedulesDb';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import mongoose from 'mongoose';
@@ -156,6 +157,7 @@ const departureAdapters = {
     users: userRepository,
     groups: groupRepository,
     orgArtifactRoles: orgArtifactRoleRepository,
+    ...departedMemberSchedulesDb,
     userApiKeys: userApiKeyRepository,
     dataLakes: dataLakeRepository,
     dataLakeAccessGrants: dataLakeAccessGrantRepository,

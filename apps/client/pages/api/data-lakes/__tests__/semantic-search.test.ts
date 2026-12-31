@@ -1300,19 +1300,22 @@ describe('POST /api/data-lakes/semantic-search credit pre-flight', () => {
     mockEmbeddingBackendForModel.mockReturnValue(ModelBackend.OpenAI);
     mockGetSettingsMap.mockResolvedValue(BILLING_ON);
     mockFindUserById.mockResolvedValue(user());
-    mockFindAccessibleOrgById.mockResolvedValue(null);
+    mockFindOrgById.mockResolvedValue(null);
+    mockFindMembershipOrgIds.mockResolvedValue(['org1', 'seat-org']);
   });
 
   it('rejects a member who has spent their organization cap, before embedding anything', async () => {
     mockFindUserById.mockResolvedValue(user({ organizationId: 'org1' }));
-    mockFindAccessibleOrgById.mockResolvedValue({
+    mockFindOrgById.mockResolvedValue({
       id: 'org1',
       currentCredits: 1_000_000,
       maxCreditsPerMember: 500,
       userDetails: [{ id: 'u1', usedCredits: 500, periodStart: new Date() }],
     });
 
-    await expect(handler(makeReq({ query: 'onboarding' }), makeRes())).rejects.toThrow(/member credit limit/i);
+    await expect(
+      handler(makeReq({ query: 'onboarding' }, { id: 'u1', tags: [], organizationId: 'org1' }), makeRes())
+    ).rejects.toThrow(/member credit limit/i);
 
     expect(mockSemanticSearch).not.toHaveBeenCalled();
     expect(mockRecordOperationalUsage).not.toHaveBeenCalled();
@@ -1320,11 +1323,11 @@ describe('POST /api/data-lakes/semantic-search credit pre-flight', () => {
 
   it('rejects when the organization pool is exhausted', async () => {
     mockFindUserById.mockResolvedValue(user({ organizationId: 'org1' }));
-    mockFindAccessibleOrgById.mockResolvedValue({ id: 'org1', currentCredits: 0, userDetails: [] });
+    mockFindOrgById.mockResolvedValue({ id: 'org1', currentCredits: 0, userDetails: [] });
 
-    await expect(handler(makeReq({ query: 'onboarding' }), makeRes())).rejects.toThrow(
-      /organization does not have enough credits/i
-    );
+    await expect(
+      handler(makeReq({ query: 'onboarding' }, { id: 'u1', tags: [], organizationId: 'org1' }), makeRes())
+    ).rejects.toThrow(/organization does not have enough credits/i);
 
     expect(mockSemanticSearch).not.toHaveBeenCalled();
     expect(mockRecordOperationalUsage).not.toHaveBeenCalled();
@@ -1363,20 +1366,17 @@ describe('POST /api/data-lakes/semantic-search credit pre-flight', () => {
   });
 
   it('falls back to personal billing when the org pointer is stale - the caller is not on that roster (#2769)', async () => {
-    // organizationId is SET, but the ACL read returns null - a member-set removal (or #2607's
-    // migration) has outrun the pointer. Must bill/refuse against the user's own balance, never
-    // the stale org's cap or pool.
+    // organizationId is SET, but the caller is no longer a member. Must bill/refuse against the
+    // user's own balance, never the stale org's cap or pool.
     mockFindUserById.mockResolvedValue(user({ organizationId: 'stale-org', currentCredits: 0 }));
-    mockFindAccessibleOrgById.mockResolvedValue(null);
+    mockFindOrgById.mockResolvedValue(null);
 
     await expect(handler(makeReq({ query: 'onboarding' }), makeRes())).rejects.toThrow(
       /you do not have enough credits/i
     );
 
     expect(mockSemanticSearch).not.toHaveBeenCalled();
-    // Pins the accessor AND the argument order, so reverting to the plain non-ACL lookup
-    // fails here instead of passing on an identical-looking return value.
-    expect(mockFindAccessibleOrgById).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), 'stale-org');
+    expect(mockFindMembershipOrgIds).toHaveBeenCalledWith('u1');
     expect(mockFindOrgById).not.toHaveBeenCalled();
   });
 
@@ -1391,14 +1391,14 @@ describe('POST /api/data-lakes/semantic-search credit pre-flight', () => {
 
   it('lets a funded member through and settles the spend', async () => {
     mockFindUserById.mockResolvedValue(user({ organizationId: 'org1' }));
-    mockFindAccessibleOrgById.mockResolvedValue({
+    mockFindOrgById.mockResolvedValue({
       id: 'org1',
       currentCredits: 1_000_000,
       maxCreditsPerMember: 500,
       userDetails: [{ id: 'u1', usedCredits: 1, periodStart: new Date() }],
     });
 
-    await handler(makeReq({ query: 'onboarding' }), makeRes());
+    await handler(makeReq({ query: 'onboarding' }, { id: 'u1', tags: [], organizationId: 'org1' }), makeRes());
 
     expect(mockSemanticSearch).toHaveBeenCalledTimes(1);
     expect(mockRecordOperationalUsage).toHaveBeenCalledTimes(1);
@@ -1440,14 +1440,20 @@ describe('POST /api/data-lakes/semantic-search credit pre-flight', () => {
     mockEmbeddingBackendForModel.mockReturnValue(ModelBackend.Ollama);
     mockGetEffectiveLLMApiKeys.mockResolvedValue({ ollama: 'http://localhost:11434' });
     mockFindUserById.mockResolvedValue(user({ organizationId: 'org1' }));
-    mockFindAccessibleOrgById.mockResolvedValue({
+    mockFindOrgById.mockResolvedValue({
       id: 'org1',
       currentCredits: 0,
       maxCreditsPerMember: 500,
       userDetails: [{ id: 'u1', usedCredits: 500, periodStart: new Date() }],
     });
 
-    await handler(makeReq({ query: 'onboarding', embedding_model: OllamaEmbeddingModel.NOMIC_EMBED_TEXT }), makeRes());
+    await handler(
+      makeReq(
+        { query: 'onboarding', embedding_model: OllamaEmbeddingModel.NOMIC_EMBED_TEXT },
+        { id: 'u1', tags: [], organizationId: 'org1' }
+      ),
+      makeRes()
+    );
 
     expect(mockSemanticSearch).toHaveBeenCalledTimes(1);
   });
@@ -1471,9 +1477,9 @@ describe('POST /api/data-lakes/semantic-search credit pre-flight', () => {
     // A half-resolved pair would skip the member cap and land org usage on the member's own
     // balance, which is worse than the pre-existing behaviour of charging nobody.
     mockFindUserById.mockResolvedValue(user({ organizationId: 'org1', currentCredits: 0 }));
-    mockFindAccessibleOrgById.mockRejectedValue(new Error('organizations read failed'));
+    mockFindOrgById.mockRejectedValue(new Error('organizations read failed'));
 
-    await handler(makeReq({ query: 'onboarding' }), makeRes());
+    await handler(makeReq({ query: 'onboarding' }, { id: 'u1', tags: [], organizationId: 'org1' }), makeRes());
 
     expect(mockSemanticSearch).toHaveBeenCalledTimes(1);
     expect(mockRecordOperationalUsage).not.toHaveBeenCalled();
@@ -1528,7 +1534,7 @@ describe('POST /api/data-lakes/semantic-search budget scope (#2709)', () => {
   it('ignores a selected org the caller is NOT a member of, rather than reading that org ceiling', async () => {
     // The pointer is user-settable and is not proof of membership (#1674). A stale or forged one
     // must not silently key the budget to an org the caller has no claim on.
-    mockFindMembershipOrgIds.mockResolvedValue(['org2']);
+    mockFindMembershipOrgIds.mockResolvedValue(['org2', 'org3']);
 
     await handler(makeReq({ query: 'onboarding' }, { id: 'u1', tags: [], organizationId: 'org1' }), makeRes());
 

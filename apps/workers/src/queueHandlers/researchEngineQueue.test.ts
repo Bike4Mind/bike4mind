@@ -8,6 +8,7 @@ vi.mock('@bike4mind/server-utils/queueHandlers/utils', () => ({
 
 const h = vi.hoisted(() => ({
   userFindById: vi.fn(),
+  findMembershipOrgIds: vi.fn(async (): Promise<string[]> => []),
   taskFindById: vi.fn(),
   taskUpdate: vi.fn(),
   getOperationsTextModel: vi.fn(),
@@ -41,7 +42,7 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   dataLakeAccessGrantRepository: {},
   dataLakeRepository: {},
-  organizationRepository: {},
+  organizationRepository: { findMembershipOrgIds: h.findMembershipOrgIds },
   researchTaskRepository: { findById: h.taskFindById, update: h.taskUpdate },
   researchDataRepository: {},
   scopedSettingsRepository: {},
@@ -161,7 +162,6 @@ describe('researchEngineQueue metering', () => {
   it.each([
     ['personal credits', null],
     ['a selected organization', 'org-2'],
-    ['the home org rule when none was recorded', undefined],
   ])('checks, meters and queues follow-up jobs against %s', async (_label, billingOrganizationId) => {
     h.meter.mockResolvedValue({ settle: vi.fn().mockResolvedValue(1), refund: vi.fn() });
 
@@ -175,6 +175,41 @@ describe('researchEngineQueue metering', () => {
       expect(h.createCompletionMeter.mock.calls[0][3]).toMatchObject({ organizationId: billingOrganizationId });
       expect(h.jobsBilledTo).toHaveBeenCalledWith(billingOrganizationId);
     }
+  });
+
+  describe('a run the scheduler started', () => {
+    const scheduled = (accounts: Record<string, unknown>) =>
+      h.taskFindById.mockResolvedValue({ id: 'rt1', executionType: 'scheduled', ...accounts });
+
+    it.each([
+      ['the account stored on the task', { payerOrganizationId: 'org-1' }, 'org-1'],
+      ['personal credits when the task was stored with them', { payerOrganizationId: null }, null],
+      ["the owner's saved payer when the task stores none", {}, 'org-2'],
+    ])('bills %s', async (_label, accounts, expected) => {
+      h.userFindById.mockResolvedValue({ id: 'u1', organizationId: 'org-2' });
+      h.findMembershipOrgIds.mockResolvedValueOnce(['org-1', 'org-2']);
+      scheduled(accounts);
+      await dispatch(makeEvent('process'), {} as never, logger as never);
+      expect(h.afford).toHaveBeenCalledWith(expect.anything(), expected);
+      expect(h.jobsBilledTo).toHaveBeenCalledWith(expected);
+    });
+
+    it.each([
+      ['payer', { payerOrganizationId: 'org-1' }],
+      ['working organization', { payerOrganizationId: null, organizationId: 'org-1' }],
+    ])('runs nothing once the owner left its %s, and bills nobody', async (_label, accounts) => {
+      h.findMembershipOrgIds.mockResolvedValueOnce([]);
+      scheduled(accounts);
+      await dispatch(makeEvent('process'), {} as never, logger as never);
+      expect(h.afford).not.toHaveBeenCalled();
+      expect(h.process).not.toHaveBeenCalled();
+      expect(h.taskUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: ResearchTaskStatus.FAILED,
+          statusFailedMessage: expect.stringContaining('no longer a member'),
+        })
+      );
+    });
   });
 
   it('fails a task for an owner out of credits before the service scrapes anything', async () => {

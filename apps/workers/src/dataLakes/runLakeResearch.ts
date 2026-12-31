@@ -30,9 +30,11 @@ import {
   PLATFORM_LAKES_SYSTEM_USER_ID,
   RESEARCH_FEED_MAX_BYTES,
   researchFeedFingerprint,
+  resolveScheduledWorkPayer,
 } from '@bike4mind/common';
 import type {
   IDataLakeResearchConfigDocument,
+  IOrganizationDocument,
   ResearchFeedCursor,
   ResearchRunTotals,
   SettleResearchRunInput,
@@ -277,14 +279,30 @@ export async function runLakeResearch(
   }
 
   // A pause since the start was admitted stops the run before it spends. The subject is the holder
-  // `recordSpend` charges: the owner's org pool when that org resolves, the owner personally otherwise.
+  // `recordSpend` charges: the payer stored on the run (the owner's saved payer for a run without one).
   // A failed read settles failed and rethrows, like the reads above.
+  let billedOrganization: IOrganizationDocument | null = null;
   if (owner) {
-    const billedOrganization = owner.organizationId
-      ? await organizationRepository
-          .findById(owner.organizationId)
-          .catch(error => failAndRethrow(error, 0, claimed.totals))
-      : null;
+    const memberOrgIds = await organizationRepository
+      .findMembershipOrgIds(owner.id)
+      .catch(error => failAndRethrow(error, 0, claimed.totals));
+    const payer = resolveScheduledWorkPayer({ payerOrganizationId: claimed.payerOrganizationId }, owner, memberOrgIds);
+    if (payer.status === 'pays' && payer.organizationId) {
+      billedOrganization = await organizationRepository
+        .findById(payer.organizationId)
+        .catch(error => failAndRethrow(error, 0, claimed.totals));
+    }
+    // The owner left the paying organization, or it is gone: never fall back to the owner's own credits.
+    if (payer.status === 'owner_left' || (payer.organizationId && !billedOrganization)) {
+      await settle({
+        status: 'failed',
+        completedAt: new Date(),
+        spentMicroUsd: 0,
+        totals: claimed.totals,
+        error: "This data lake's owner account cannot run research on the organization it was set up with",
+      });
+      return { claimed: true };
+    }
     try {
       await spendFreezeService.assertSpendNotFrozen(
         spendFreezeSubjectForRequest({ user: owner }, billedOrganization?.id ?? null),
@@ -384,8 +402,9 @@ export async function runLakeResearch(
       });
       return;
     }
-    const organization = user.organizationId
-      ? await organizationRepository.findById(user.organizationId).catch(() => null)
+    // Read again for the current balance, but settled on the account admitted above even if that read fails.
+    const organization = billedOrganization
+      ? ((await organizationRepository.findById(billedOrganization.id).catch(() => null)) ?? billedOrganization)
       : null;
     await recordOperationalUsage(
       {

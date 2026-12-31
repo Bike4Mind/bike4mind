@@ -30,6 +30,7 @@ const ResearchTaskSchema = new mongoose.Schema(
     executionType: { type: String, enum: ['on-demand', 'periodic', 'scheduled'], required: true },
     researchDataId: { type: String },
     organizationId: { type: String },
+    payerOrganizationId: { type: String },
 
     // Status fields
     status: { type: String, enum: ['pending', 'processing', 'completed', 'failed'], required: true },

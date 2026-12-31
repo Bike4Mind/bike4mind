@@ -82,3 +82,40 @@ describe('saved API key scope', () => {
     expect(await repo.findById(id)).toMatchObject({ savedViaApiKey: true, adminRoleWithheld: true });
   });
 });
+
+describe('sessionAgentConfigRepository.pauseForDepartedOwner', () => {
+  const enabled = async (agentId: string) =>
+    (await repo.findBySessionAndAgent('session-1', agentId))?.proactiveMessaging.enabled;
+
+  beforeEach(async () => {
+    await mongoose.connection.collection('sessionagentconfigs').deleteMany({});
+    const on = { proactiveMessaging: { ...config('').proactiveMessaging, enabled: true } };
+    await repo.create({ ...config('payer'), ...on, payerOrganizationId: 'org-1' } as never);
+    await repo.create({
+      ...config('works-in'),
+      ...on,
+      payerOrganizationId: null,
+      workingOrganizationId: 'org-1',
+    } as never);
+    await repo.create({ ...config('personal'), ...on, payerOrganizationId: null } as never);
+    await repo.create({ ...config('unstored'), ...on } as never);
+    await repo.create({ ...config('other-user'), ...on, userId: 'someone', payerOrganizationId: 'org-1' } as never);
+  });
+
+  it('pauses what the member set up with the organization, and nothing else', async () => {
+    expect(await repo.pauseForDepartedOwner('owner', 'org-1', { includeUnstored: false })).toBe(2);
+    expect(await Promise.all(['payer', 'works-in', 'personal', 'unstored', 'other-user'].map(enabled))).toEqual([
+      false,
+      false,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it('includes schedules without stored accounts when the organization was the saved payer, but not personal ones', async () => {
+    expect(await repo.pauseForDepartedOwner('owner', 'org-1', { includeUnstored: true })).toBe(3);
+    expect(await enabled('unstored')).toBe(false);
+    expect(await enabled('personal')).toBe(true);
+  });
+});

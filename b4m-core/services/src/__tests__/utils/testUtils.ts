@@ -76,6 +76,8 @@ export const createMockSessionAgentConfigRepository = (): ISessionAgentConfigRep
   findBySessionId: vi.fn(),
   findAllWithProactiveMessagingEnabled: vi.fn(),
   updateLastProactiveMessageAt: vi.fn(),
+  pauseProactiveMessaging: vi.fn(),
+  pauseForDepartedOwner: vi.fn().mockResolvedValue(0),
   deleteBySessionId: vi.fn(),
   deleteBySessionAndAgent: vi.fn(),
 });

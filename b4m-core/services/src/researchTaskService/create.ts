@@ -74,7 +74,8 @@ interface ResearchTaskCreateAdapters {
 }
 
 export const create = async (
-  user: Pick<IUserDocument, 'id' | 'isAdmin' | 'organizationId'>,
+  // `payerOrganizationId` is stored for a run the scheduler starts later; a run started now carries its payer in the job.
+  user: Pick<IUserDocument, 'id' | 'isAdmin' | 'organizationId'> & { payerOrganizationId?: string | null },
   parameters: ResearchTaskCreateParameters,
   { db, jobs, logger }: ResearchTaskCreateAdapters
 ) => {
@@ -106,6 +107,7 @@ export const create = async (
       researchAgentId,
       ...rest,
       organizationId: user.organizationId ?? undefined,
+      ...(user.payerOrganizationId !== undefined && { payerOrganizationId: user.payerOrganizationId }),
       status: ResearchTaskStatus.PENDING,
       createdAt: new Date(),
       updatedAt: new Date(),

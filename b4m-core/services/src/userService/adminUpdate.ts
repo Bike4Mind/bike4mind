@@ -28,6 +28,10 @@ import {
   type ResolveAdminRoles,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, secureParameters } from '@bike4mind/utils';
+import {
+  pauseDepartedMemberSchedules,
+  type PauseDepartedMemberSchedulesAdapters,
+} from '../organizationService/pauseDepartedMemberSchedules';
 import type { OrgArtifactRoleDepartureAdapter } from '../organizationService/purgeOrgMembership';
 import { sendFriendRequest } from '../friendshipService/sendFriendRequest';
 import { addCreditsWithLedgerRow } from '../creditService/addCredits';
@@ -129,7 +133,7 @@ export interface AdminUpdateUserAdapters {
     creditTransactions: ICreditTransactionRepository;
     // Required: moving someone to another organization ends their membership of the old one.
     orgArtifactRoles: OrgArtifactRoleDepartureAdapter;
-  };
+  } & Omit<PauseDepartedMemberSchedulesAdapters['db'], 'users'>;
   /** Resolves the acting admin's role permissions on the re-read below. */
   resolveAdminRoles?: ResolveAdminRoles;
   /**
@@ -388,6 +392,10 @@ export async function adminUpdateUser(
     // Naming the organization the user is already in also lands here, and re-adds them below: not a departure.
     if (String(currentOrg.id) !== params.organizationId) {
       await db.orgArtifactRoles.deleteForDepartedMember(String(currentOrg.id), user.id);
+      // The owner keeps their seat without a users[] row, so for them this is not a departure.
+      if (String(currentOrg.userId) !== user.id) {
+        await pauseDepartedMemberSchedules(user.id, String(currentOrg.id), { db });
+      }
     }
   }
 

@@ -69,7 +69,7 @@ vi.mock('@bike4mind/database', () => ({
   usageEventRepository: { record: async () => undefined },
   creditTransactionRepository: {},
   spendFreezeRepository: { findActiveForSubject: m.findFreeze },
-  organizationRepository: { findById: m.findOrg },
+  organizationRepository: { findById: m.findOrg, findMembershipOrgIds: async () => ['o1'] },
   userRepository: {},
   sessionRepository: {
     findSessionIdsByUserId: async () => ['s1'],
@@ -83,6 +83,9 @@ vi.mock('@bike4mind/database', () => ({
 }));
 const adminSettingsRepository = vi.hoisted(() => ({ getSettingsValue: async () => 'text-embedding-3-small' }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findById: m.findOrg, findMembershipOrgIds: async () => ['o1'] },
+}));
 vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
   keySpendMeterDb: {
     userApiKeys: { findSpendState: m.findKeySpendState, incrementSpend: async () => undefined },

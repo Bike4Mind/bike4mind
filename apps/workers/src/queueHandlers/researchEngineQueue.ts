@@ -36,13 +36,19 @@ import {
 } from '@bike4mind/server-utils/utils/researchTasks';
 import { OperationsModelService } from '@bike4mind/server-utils/services/operationsModelService';
 import { assertOwnerCanAfford, createCompletionMeter } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
-import { CLIENT_SURFACES, isTerminalCreditRefusal, type IUserDocument } from '@bike4mind/common';
+import {
+  CLIENT_SURFACES,
+  isTerminalCreditRefusal,
+  ResearchTaskExecutionType,
+  resolveScheduledWorkPayer,
+  type IUserDocument,
+} from '@bike4mind/common';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
 
 /**
  * The operations text model with every completion reserved and settled against the account the
- * task was started with, or the owner's org seat when none was recorded. Scraping (Firecrawl) has no
+ * task was started with, or the owner's saved payer when none was recorded. Scraping (Firecrawl) has no
  * per-call price and is not billed, so an out-of-credits owner is refused before anything is scraped.
  */
 async function meteredOperationsLlm(user: IUserDocument, logger: Logger, payer?: ResearchTaskPayer) {
@@ -67,7 +73,7 @@ const researchEngineQueuePayload = z.union([
       userId: z.string(),
       // Absent on a run the task scheduler queued.
       startedBy: z.object({ client: z.enum(CLIENT_SURFACES).optional() }).optional(),
-      // The account selected when a person started the run; absent bills the owner's org seat.
+      // The account selected when a person started the run; absent on a scheduled run, see runPayer.
       billingOrganizationId: z.string().nullable().optional(),
     }),
   }),
@@ -115,6 +121,31 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
 
 type ResearchTaskJobPayload = { id: string; userId: string; billingOrganizationId?: ResearchTaskPayer };
 
+/**
+ * Who pays for a run: the account a person started it with, else the one stored on the scheduled task. The
+ * task's owner must still be in the organizations it was set up with; it never moves to another account.
+ */
+async function runPayer(
+  user: IUserDocument,
+  researchTaskId: string,
+  startedWith: ResearchTaskPayer
+): Promise<ResearchTaskPayer> {
+  if (startedWith !== undefined) return startedWith;
+  const task = await researchTaskRepository.findById(researchTaskId);
+  if (!task || task.executionType === ResearchTaskExecutionType.ON_DEMAND) return undefined;
+  const payer = resolveScheduledWorkPayer(
+    { payerOrganizationId: task.payerOrganizationId, workingOrganizationId: task.organizationId },
+    user,
+    await organizationRepository.findMembershipOrgIds(user.id)
+  );
+  if (payer.status === 'owner_left') {
+    throw new Error(
+      'This task did not run: you are no longer a member of the organization it was set up with. Retry it to use the account you have selected.'
+    );
+  }
+  return payer.organizationId;
+}
+
 const process = async (parameters: ResearchTaskJobPayload & { startedBy?: ResearchTaskStarter }, logger: Logger) => {
   const { id: researchTaskId, userId, startedBy, billingOrganizationId } = parameters;
 
@@ -130,7 +161,8 @@ const process = async (parameters: ResearchTaskJobPayload & { startedBy?: Resear
       if (!user) {
         throw new Error('User not found');
       }
-      const llm = await meteredOperationsLlm(user as IUserDocument, logger, billingOrganizationId);
+      const payer = await runPayer(user as IUserDocument, researchTaskId, billingOrganizationId);
+      const llm = await meteredOperationsLlm(user as IUserDocument, logger, payer);
 
       const { completedDeepResearch } = await researchTaskService.process(
         user as any,
@@ -186,7 +218,7 @@ const process = async (parameters: ResearchTaskJobPayload & { startedBy?: Resear
           },
           logger,
           jobs: {
-            researchTasks: researchTaskJobsBilledTo(billingOrganizationId),
+            researchTasks: researchTaskJobsBilledTo(payer),
           },
         }
       );

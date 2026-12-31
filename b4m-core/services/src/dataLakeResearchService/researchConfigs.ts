@@ -47,6 +47,7 @@ import {
 import { normalizeResearchLevers, type ResearchLeversDraft } from './researchLevers';
 import { hostMatchesDomain, matchSource } from './sourceFilter';
 import { firstResearchRunAt, nextResearchRunAfter, normalizeReviewBacklogLimit } from './researchSchedule';
+import { resolveResearchAccounts, type ResearchAccountsAdapters } from './researchAccounts';
 
 /**
  * CRUD for the saved run configuration (#1682). Thin on purpose: the caller has already gated the
@@ -70,6 +71,13 @@ export interface ResearchConfigAdapters extends LakeConfigAuditAdapters {
   now?: () => Date;
   /** Links the History row this call writes to an Undo: the row it reverses, and its pre-minted id. */
   audit?: { undoesEventId?: string; eventId?: string };
+}
+
+/** What a save that stores or restarts a schedule needs on top, to stamp the accounts it runs on. */
+export interface ResearchScheduleSaveAdapters extends ResearchConfigAdapters {
+  db: ResearchConfigAdapters['db'] & ResearchAccountsAdapters['db'];
+  /** What the request pays with (null = the caller's own credits). Used only when the lake's owner is saving. */
+  payerOrganizationId: string | null;
 }
 
 /** The schedule half of a create or update request. */
@@ -262,7 +270,7 @@ export async function createResearchConfig(
   actor: ManageActor,
   grants: readonly LakeGrant[],
   input: { name: string } & ResearchScheduleDraft & ResearchLeversDraft,
-  { db, logger, now = () => new Date(), audit }: ResearchConfigAdapters
+  { db, logger, now = () => new Date(), audit, payerOrganizationId }: ResearchScheduleSaveAdapters
 ): Promise<IDataLakeResearchConfigDocument> {
   const existing = await db.dataLakeResearchConfigs.listByLake(lake.id);
   if (existing.length >= RESEARCH_CONFIGS_PER_LAKE_MAX) {
@@ -281,6 +289,10 @@ export async function createResearchConfig(
   assertSourcesReachable(levers);
   assertAutoAdmitEntriesSafe(levers);
   assertCadenceAllowedForSource(levers.source, cadence);
+  const accounts = await resolveResearchAccounts(
+    { lake, actorUserId: actor.userId, payerOrganizationId, mustRun: cadence !== 'off' && !schedulePaused },
+    { db }
+  );
   const created = await db.dataLakeResearchConfigs.createConfig({
     dataLakeId: lake.id,
     name,
@@ -291,6 +303,7 @@ export async function createResearchConfig(
     nextRunAt: firstRunAt,
     scheduleAnchorAt: firstRunAt,
     createdByUserId: actor.userId,
+    ...accounts,
     ...levers,
   });
 
@@ -341,7 +354,7 @@ export async function updateResearchConfig(
   actor: ManageActor,
   grants: readonly LakeGrant[],
   input: { name?: string } & ResearchScheduleDraft & ResearchLeversDraft,
-  { db, logger, now = () => new Date(), audit }: ResearchConfigAdapters
+  { db, logger, now = () => new Date(), audit, payerOrganizationId }: ResearchScheduleSaveAdapters
 ): Promise<IDataLakeResearchConfigDocument> {
   const existing = await db.dataLakeResearchConfigs.findByIdInLake(configId, lake.id);
   if (!existing) throw new NotFoundError('Research configuration not found');
@@ -395,6 +408,16 @@ export async function updateResearchConfig(
   const nextName = input.name !== undefined ? normalizeName(input.name) : existing.name;
   const nothingMoved = nextName === existing.name && !leversDiffer(merged, existing);
 
+  const accounts = await resolveResearchAccounts(
+    {
+      lake,
+      actorUserId: actor.userId,
+      payerOrganizationId,
+      stored: existing,
+      mustRun: cadence !== 'off' && !nextPaused,
+    },
+    { db }
+  );
   const updated = await db.dataLakeResearchConfigs.updateConfig(configId, lake.id, {
     ...merged,
     // Explicitly cleared rather than left off: `normalizeResearchLevers` OMITS `recencyDays` and
@@ -408,6 +431,7 @@ export async function updateResearchConfig(
     ...(input.reviewBacklogLimit !== undefined
       ? { reviewBacklogLimit: normalizeReviewBacklogLimit(input.reviewBacklogLimit) }
       : {}),
+    ...accounts,
     lastUpdatedByUserId: actor.userId,
   });
 
@@ -489,7 +513,7 @@ export async function setResearchSchedulePaused(
   paused: boolean,
   actor: ManageActor,
   grants: readonly LakeGrant[],
-  { db, logger, now = () => new Date(), audit }: ResearchConfigAdapters
+  { db, logger, now = () => new Date(), audit, payerOrganizationId }: ResearchScheduleSaveAdapters
 ): Promise<IDataLakeResearchConfigDocument> {
   const existing = await db.dataLakeResearchConfigs.findByIdInLake(configId, lake.id);
   if (!existing) throw new NotFoundError('Research configuration not found');
@@ -502,6 +526,10 @@ export async function setResearchSchedulePaused(
   const resume =
     !paused && cadence !== 'off'
       ? {
+          ...(await resolveResearchAccounts(
+            { lake, actorUserId: actor.userId, payerOrganizationId, stored: existing, mustRun: true },
+            { db }
+          )),
           nextRunAt: resumedNextRunAt(existing, cadence, at),
           ...(existing.lastScheduledOutcome?.outcome === 'skipped' &&
           existing.lastScheduledOutcome.reason === 'schedule_paused'

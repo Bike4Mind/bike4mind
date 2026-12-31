@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from 'http';
 import { BILLING_ACCOUNT_HEADER, PERSONAL_BILLING_ACCOUNT, type IUserDocument } from '@bike4mind/common';
 import type { ILogger } from '@bike4mind/observability';
+import { getRequestMembershipOrgIds, type MembershipRequest } from '../dataLakes/requestMembership';
 import { resolveBillingOrgId } from '../utils/orgAccess';
 import { isAuditRequest, recordAdminNonMemberBilling } from '../utils/orgBillingAudit';
 import { resolveRequestBillingOrgId } from './resolveRequestBillingOrgId';
@@ -74,10 +75,13 @@ async function resolveAuditedOrg(req: SelectingRequest, selected: string): Promi
  * else the saved payer. For lookups that describe an account and spend nothing.
  */
 export async function resolvePayerWithoutSelection(
-  req: Pick<SelectingRequest, 'user' | 'apiKeyInfo'>,
+  req: Pick<SelectingRequest, 'user' | 'apiKeyInfo'> & MembershipRequest,
   organizationId?: string | null
 ): Promise<string | undefined> {
-  if (!req.apiKeyInfo && organizationId === undefined) return savedPayerOrgId(req.user);
+  if (!req.apiKeyInfo && organizationId === undefined) {
+    // Through the request's memo, so the payer and the access checks of one call read memberships once.
+    return savedPayerOrgId(req.user, () => getRequestMembershipOrgIds(req));
+  }
   return resolveRequestBillingOrgId(req, organizationId);
 }
 

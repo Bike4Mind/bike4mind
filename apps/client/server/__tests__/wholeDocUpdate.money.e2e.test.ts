@@ -46,6 +46,9 @@ function withWindow<R extends object, K extends keyof R>(repo: R, method: K, inW
   });
 }
 
+// Removing a member reads their user row, so this one needs a real id.
+const LEAVER_ID = new mongoose.Types.ObjectId().toString();
+
 describe('money: a converted user write keeps a concurrent credit $inc', () => {
   it('recordPolicyAcceptance does not revert a credit deduction landing after its read', async () => {
     const seeded = await User.create({
@@ -79,13 +82,13 @@ describe('org: removing a member keeps concurrent roster and credit writes', () 
     const org = await Organization.create({
       name: 'Acme',
       userId: 'owner',
-      adminUserIds: ['leaver', 'stayer'],
+      adminUserIds: [LEAVER_ID, 'stayer'],
       users: [
-        { userId: 'leaver', permissions: [Permission.read] },
+        { userId: LEAVER_ID, permissions: [Permission.read] },
         { userId: 'stayer', permissions: [Permission.read] },
       ],
       userDetails: [
-        { id: 'leaver', email: 'l@example.com', name: 'Leaver', usedCredits: 0 },
+        { id: LEAVER_ID, email: 'l@example.com', name: 'Leaver', usedCredits: 0 },
         { id: 'stayer', email: 's@example.com', name: 'Stayer', usedCredits: 0 },
       ],
     });
@@ -98,13 +101,19 @@ describe('org: removing a member keeps concurrent roster and credit writes', () 
 
     await organizationService.revokeAccess(
       { id: 'owner', isAdmin: true } as IUserDocument,
-      { id: orgId, userId: 'leaver' },
+      { id: orgId, userId: LEAVER_ID },
       {
         db: {
           organizations: withWindow(organizationRepository, 'findById', concurrent),
           users: userRepository,
           groups: { findByOrganization: async () => [] },
-          dataLakes: { findByOrganizationId: async () => [], update: async () => null },
+          dataLakes: {
+            findByOrganizationId: async () => [],
+            findIdsCreatedBy: async () => [],
+            update: async () => null,
+          },
+          sessionAgentConfigs: { pauseForDepartedOwner: async () => 0 },
+          dataLakeResearchConfigs: { pauseForDepartedOwner: async () => [] },
           dataLakeAccessGrants: {
             listByPrincipal: async () => [],
             listActiveByLakes: async () => [],

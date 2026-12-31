@@ -89,7 +89,7 @@ const makeAdapters = (
       lakeConfigChangeEvents: { record },
       adminSettings: {},
       users: { findById: vi.fn(async () => ({ id: 'user-1', currentCredits: overrides.ownerCredits ?? 1_000_000 })) },
-      organizations: { findById: vi.fn(async () => null) },
+      organizations: { findById: vi.fn(async () => null), findMembershipOrgIds: vi.fn(async () => []) },
       spendFreezes: { findActiveForSubject: vi.fn(async () => overrides.freeze ?? null) },
     },
     enqueue,

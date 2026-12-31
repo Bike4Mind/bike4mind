@@ -64,6 +64,8 @@ describe('organizationService - revokeAccess', () => {
           findByOrganization: vi.fn().mockResolvedValue([]),
         },
         orgArtifactRoles: { deleteForDepartedMember: vi.fn().mockResolvedValue(0) },
+        sessionAgentConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue(0) },
+        dataLakeResearchConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue([]) },
         userApiKeys: {
           revokeLiveOrgBilledByUserId: vi.fn().mockResolvedValue([]),
         },
@@ -82,6 +84,7 @@ describe('organizationService - revokeAccess', () => {
         // No org lakes by default, so the lake-access lapse is a no-op unless a test sets some and
         // the org-update assertions in the existing cases stay exact.
         dataLakes: {
+          findIdsCreatedBy: vi.fn().mockResolvedValue([]),
           findByOrganizationId: vi.fn().mockResolvedValue([]),
           touchIfStable: vi.fn().mockResolvedValue(true),
           update: vi.fn().mockImplementation(async (input: { id: string }) => ({ id: input.id })),

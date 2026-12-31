@@ -50,6 +50,8 @@ vi.mock('@bike4mind/database', () => ({
   dataLakeRepository: { touchIfStable },
   dataLakeAccessGrantRepository: {},
   fabFileRepository: {},
+  userRepository: {},
+  organizationRepository: {},
   lakeConfigChangeEventRepository: {},
   lakeConfigSnapshotRepository: {},
   lakeConfigUndoClaimRepository: {},

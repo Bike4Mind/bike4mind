@@ -167,8 +167,8 @@ const callReport = (handler: Handler, query: Record<string, string>, caller: { i
 };
 
 /**
- * Org A and every population corner it has. `cleared` users wrote their row while pointed at the
- * org and only lost the pointer afterwards, which is how a stamped row outlives its ACL.
+ * Org A and every population corner it has. A row is stamped with an org its author belongs to when they
+ * write it, so the users off the roster wrote theirs before they left, and `unstamped` before they joined.
  */
 async function seedOrgA() {
   const owner = await makeUser('owner');
@@ -184,7 +184,8 @@ async function seedOrgA() {
     users: [
       { userId: member.id, permissions: ['read'] },
       { userId: lapsed.id, permissions: ['read'] },
-      { userId: unstamped.id, permissions: ['read'] },
+      { userId: offAcl.id, permissions: ['read'] },
+      { userId: departed.id, permissions: ['read'] },
     ],
   });
 
@@ -202,6 +203,13 @@ async function seedOrgA() {
     departed: await submitFeedback(departed, 'departed says hello'),
     unstamped: await submitFeedback(unstamped, 'unstamped says hello'),
   };
+
+  await Organization.updateOne(
+    { _id: orgA._id },
+    {
+      users: [member, lapsed, unstamped].map(({ id }) => ({ userId: id, permissions: ['read'] })),
+    }
+  );
 
   // Both pointers drop AFTER the write, leaving org-stamped rows behind: `lapsed` keeps an ACL row
   // and stays in scope, `departed` keeps nothing and falls out of it.
@@ -231,7 +239,7 @@ describe('org feedback report - membership population and denials', () => {
 
     // Each exclusion asserted on its own, because each is a different way out of scope.
     expect(counted).not.toContain(s.departed.id); // stamped org A, but in neither population
-    expect(counted).not.toContain(s.unstamped.id); // in the ACL, but never carried the stamp
+    expect(counted).not.toContain(s.unstamped.id); // in the ACL, but wrote the row before joining
     expect(String(s.rows.unstamped.organizationId ?? '')).toBe(''); // the real path left it null
     expect(String(s.rows.departed.organizationId)).toBe(String(s.orgA._id)); // and stamped this one
   });

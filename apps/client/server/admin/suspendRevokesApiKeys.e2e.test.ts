@@ -1,4 +1,6 @@
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { departedMemberSchedulesDb } from '@bike4mind/server-utils/organizations/departedMemberSchedulesDb';
+import { dataLakeRepository } from '@bike4mind/database/models/ai/DataLakeModel';
 import { userApiKeyService, userService } from '@bike4mind/services';
 import { ApiKeyScope, ApiKeyStatus } from '@bike4mind/common';
 import {
@@ -30,6 +32,8 @@ const adminAdapters = {
     organizations: Organization,
     friendship: friendshipRepository,
     orgArtifactRoles: orgArtifactRoleRepository,
+    ...departedMemberSchedulesDb,
+    dataLakes: dataLakeRepository,
     userApiKeys: userApiKeyRepository,
     realtimeConnections: { endConnections },
     creditTransactions: creditTransactionRepository,

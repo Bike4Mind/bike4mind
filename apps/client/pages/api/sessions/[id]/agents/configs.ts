@@ -2,6 +2,7 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { agentRepository, sessionAgentConfigRepository } from '@bike4mind/database';
 import { BadRequestError } from '@bike4mind/utils';
+import { toSessionAgentConfigView } from '@server/agents/toSessionAgentConfigView';
 import { assertSessionAccess } from '@bike4mind/server-utils/utils/sessionAccess';
 
 const handler = baseApi().get(
@@ -25,7 +26,7 @@ const handler = baseApi().get(
       : new Set<string>();
     const accessibleConfigs = configs.filter(config => accessibleAgentIds.has(config.agentId));
 
-    res.json({ configs: accessibleConfigs });
+    res.json({ configs: accessibleConfigs.map(toSessionAgentConfigView) });
   })
 );
 

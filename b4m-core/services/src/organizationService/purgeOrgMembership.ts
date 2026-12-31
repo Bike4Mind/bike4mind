@@ -1,3 +1,7 @@
+import {
+  pauseDepartedMemberSchedules,
+  type PauseDepartedMemberSchedulesAdapters,
+} from './pauseDepartedMemberSchedules';
 import { IGroupRepository, IUserApiKeyRepository, IUserRepository } from '@bike4mind/common';
 import {
   lapseDepartedMemberLakeAccess,
@@ -11,15 +15,16 @@ export interface OrgArtifactRoleDepartureAdapter {
 }
 
 export interface PurgeOrgMembershipAdapters extends LapseDepartedMemberLakeAccessAdapters {
-  db: LapseDepartedMemberLakeAccessAdapters['db'] & {
-    groups: Pick<IGroupRepository, 'findByOrganization'>;
-    users: Pick<IUserRepository, 'removeGroupsFromUser'>;
-    userApiKeys: Pick<IUserApiKeyRepository, 'revokeLiveOrgBilledByUserId'>;
-    publishedArtifacts: {
-      transferOrgTierOwnership(organizationId: string, fromUserId: string, toUserId: string): Promise<number>;
+  db: LapseDepartedMemberLakeAccessAdapters['db'] &
+    PauseDepartedMemberSchedulesAdapters['db'] & {
+      groups: Pick<IGroupRepository, 'findByOrganization'>;
+      users: Pick<IUserRepository, 'removeGroupsFromUser'>;
+      userApiKeys: Pick<IUserApiKeyRepository, 'revokeLiveOrgBilledByUserId'>;
+      publishedArtifacts: {
+        transferOrgTierOwnership(organizationId: string, fromUserId: string, toUserId: string): Promise<number>;
+      };
+      orgArtifactRoles: OrgArtifactRoleDepartureAdapter;
     };
-    orgArtifactRoles: OrgArtifactRoleDepartureAdapter;
-  };
   /**
    * Who the audit trail should name when the caller is an API key rather than a browser session.
    * Rides on the adapters alongside `logger` for the same reason: it is a request-scoped fact the
@@ -63,7 +68,8 @@ export const ORG_MEMBERSHIP_ENDED_REVOKE_REASON = 'org-membership-ended';
  *     owner unless the caller names a current member), since page management is authorized by
  *     `ownerId` alone (a real DB write),
  *   - delete their roles on the organization's artifacts, so rejoining does not bring them back (a real DB
- *     write; `adminUpdateUser` and `deleteOrganization` do the same on their own paths), AND
+ *     write; `adminUpdateUser` and `deleteOrganization` do the same on their own paths),
+ *   - pause the scheduled work they set up with this org (a real DB write; the same two paths do it too), AND
  *   - compute `adminUserIds`, `billingManagerUserIds` and `publisherUserIds` with the member removed and RETURN them.
  *
  * Neither `user.groups[]` nor `adminUserIds` carries an org qualifier, so a member who keeps them
@@ -94,9 +100,9 @@ export const ORG_MEMBERSHIP_ENDED_REVOKE_REASON = 'org-membership-ended';
  * active owner already exists" guard true, so ownership passes on exactly once. Neither half
  * records a duplicate audit event.
  *
- * NOTE: clearing the departing member's selected `organizationId` is NOT part of this shared
- * step - `leave` and `revokeAccess` each do it themselves, because they hold the member's document
- * at different points (leave has the acting user, revoke must fetch the target).
+ * NOTE: clearing the departing member's saved payer (`users.clearPayerForOrganization`) is NOT part of
+ * this shared step - `leave` and `revokeAccess` each do it AFTER this, because the schedule step reads
+ * the saved payer to find work that was billed to this org by default.
  */
 export async function purgeOrgMembershipArtifacts(
   targetUserId: string,
@@ -120,6 +126,7 @@ export async function purgeOrgMembershipArtifacts(
     { ...triggeredBy, auditPrincipal: triggeredBy.auditPrincipal ?? adapters.auditPrincipal },
     adapters
   );
+  await pauseDepartedMemberSchedules(targetUserId, organization.id, adapters);
   const revokedOrgBilledApiKeyIds = await adapters.db.userApiKeys.revokeLiveOrgBilledByUserId(
     targetUserId,
     organization.id,

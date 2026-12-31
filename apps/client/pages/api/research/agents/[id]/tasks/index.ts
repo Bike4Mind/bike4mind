@@ -11,6 +11,7 @@ import {
   taskScheduleRepository,
 } from '@bike4mind/database';
 import { requestOrigin } from '@bike4mind/server-utils/generationJobs/requestOrigin';
+import { requestScheduledWorkAccounts } from '@bike4mind/server-utils/organizations/requestScheduledWorkAccounts';
 import { requestWorkingOrganizationId } from '@bike4mind/server-utils/organizations/requestWorkingOrganization';
 import { researchTaskJobsStartedFrom } from '@bike4mind/server-utils/utils/researchTasks';
 import { assertOwnerCanAfford } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
@@ -80,11 +81,15 @@ const handler = baseApi({
       assertResearchWriteScope(req);
       const { id } = idParamSchema.parse(req.query);
       const body = taskCreateBodySchema.parse(req.body);
-      // Only an on-demand run starts now; scheduled runs are queued by the scheduler and bill the org seat.
+      // Only an on-demand run starts now; one the scheduler starts later bills the account stored on the task.
       let payer: string | null | undefined;
+      let scheduledPayer: string | null | undefined;
       if (body.executionType === ResearchTaskExecutionType.ON_DEMAND) {
         await admitRequestCompletion(req, { holdSlot: false });
         payer = await resolveSelectedBillingOrgId(req);
+      } else {
+        scheduledPayer = (await requestScheduledWorkAccounts(req)).payerOrganizationId;
+        payer = scheduledPayer;
       }
       // The task's LLM calls are billed per call in the research worker; refuse before enqueueing.
       await assertOwnerCanAfford(req.user, payer);
@@ -94,6 +99,7 @@ const handler = baseApi({
           isAdmin: req.user.isAdmin,
           // The organization the task's data is kept in, not who pays for it.
           organizationId: (await requestWorkingOrganizationId(req)) ?? null,
+          payerOrganizationId: scheduledPayer,
         },
         { ...body, researchAgentId: id },
         {

@@ -108,6 +108,9 @@ vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async import
 });
 
 // Partial: only the POST path's two lake gates. The reconcilers the GET tests exercise stay real.
+vi.mock('@bike4mind/server-utils/dataLakes/requestMembership', () => ({
+  getRequestMembershipOrgIds: async () => ['homeOrg'],
+}));
 vi.mock('@bike4mind/services', async importOriginal => {
   const actual = await importOriginal<{ dataLakeService: Record<string, unknown> }>();
   return {

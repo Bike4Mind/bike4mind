@@ -16,6 +16,10 @@ import {
 } from '../dataLakeService/lapseDepartedMemberLakeAccess';
 import { findOrgServiceAccount } from '../userApiKeyService/orgServiceAccount';
 import { get } from './get';
+import {
+  pauseDepartedMemberSchedules,
+  type PauseDepartedMemberSchedulesAdapters,
+} from './pauseDepartedMemberSchedules';
 
 export const deleteSchema = z.object({
   /**
@@ -39,16 +43,17 @@ export type DeleteValidationFn = (
  * Adapters interface for the deleteOrganization operation
  */
 interface DeleteAdapters extends LapseDepartedMemberLakeAccessAdapters {
-  db: LapseDepartedMemberLakeAccessAdapters['db'] & {
-    organizations: IOrganizationRepository;
-    groups: Pick<IGroupRepository, 'findByOrganization' | 'delete'>;
-    users: Pick<
-      IUserRepository,
-      'removeGroupsFromAllUsers' | 'clearOrganizationPointer' | 'findOne' | 'retireOrgServiceAccount'
-    >;
-    userApiKeys: Pick<IUserApiKeyRepository, 'revokeLiveByUserId'>;
-    orgArtifactRoles: { endForDeletedOrganization(organizationId: string, deletedBy: string): Promise<void> };
-  };
+  db: LapseDepartedMemberLakeAccessAdapters['db'] &
+    PauseDepartedMemberSchedulesAdapters['db'] & {
+      organizations: IOrganizationRepository;
+      groups: Pick<IGroupRepository, 'findByOrganization' | 'delete'>;
+      users: Pick<
+        IUserRepository,
+        'removeGroupsFromAllUsers' | 'clearOrganizationPointer' | 'findOne' | 'retireOrgServiceAccount'
+      >;
+      userApiKeys: Pick<IUserApiKeyRepository, 'revokeLiveByUserId'>;
+      orgArtifactRoles: { endForDeletedOrganization(organizationId: string, deletedBy: string): Promise<void> };
+    };
   /** API-key principal for the lake audit rows; see `PurgeOrgMembershipAdapters.auditPrincipal`. */
   auditPrincipal?: LakeAccessLapseTrigger['auditPrincipal'];
   /**
@@ -135,6 +140,10 @@ export async function deleteOrganization(
 
   await adapters.db.orgArtifactRoles.endForDeletedOrganization(id, user.id);
 
+  // Before the payers are cleared: this reads them.
+  for (const memberId of new Set([...memberUserIds, String(organization.userId)])) {
+    await pauseDepartedMemberSchedules(memberId, id, adapters);
+  }
   await adapters.db.users.clearOrganizationPointer(id);
 
   // Org-owned keys belong to the service account, so without this they keep authenticating after the

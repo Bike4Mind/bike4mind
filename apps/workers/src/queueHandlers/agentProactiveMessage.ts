@@ -19,14 +19,13 @@ import { Logger } from '@bike4mind/observability';
 import { Resource } from 'sst';
 import { signingKey } from '@bike4mind/server-utils/security/signingKeys';
 import { apiKeyService } from '@bike4mind/services';
-import { isTerminalCreditRefusal, readOrgModelPolicy } from '@bike4mind/common';
+import { isTerminalCreditRefusal, readOrgModelPolicy, resolveScheduledWorkPayer } from '@bike4mind/common';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import {
   isApiKeyModelRequiresSubscriptionError,
   isApiKeyRequiresSubscriptionError,
   isOrgModelNotAllowedError,
 } from '@bike4mind/services/llm/modelAdmission';
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
 import { createCompletionMeter } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
 import * as agentProactiveMessagingService from '@bike4mind/services/agentProactiveMessagingService';
 import { getFilesStorage, getGeneratedImageStorage } from '@bike4mind/server-utils/utils/storage/index';
@@ -43,7 +42,7 @@ const agentProactiveMessageQueuePayload = z.object({
   /** Set when an API key triggered the message; absent from the cron and from browser triggers. */
   viaApiKey: z.boolean().optional(),
   adminRoleWithheld: z.boolean().optional(),
-  /** The account selected by the member who triggered it (null = personal); absent bills their org seat. */
+  /** The account selected by the member who triggered it (null = personal); absent bills the account stored on the config. */
   billingOrganizationId: z.string().nullable().optional(),
 });
 
@@ -100,7 +99,20 @@ async function processAgentProactiveMessage(
 
     // The meter bills this org, so that org's model policy governs the message. Read once so the
     // meter's admission and the tools see the same snapshot; a missing org doc is unrestricted.
-    const billingOrgId = resolveRequestBillingOrgId({ user }, payload.billingOrganizationId);
+    let billingOrgId = payload.billingOrganizationId;
+    if (billingOrgId === undefined) {
+      const payer = resolveScheduledWorkPayer(
+        config,
+        user,
+        await organizationRepository.findMembershipOrgIds(config.userId)
+      );
+      if (payer.status === 'owner_left') {
+        await sessionAgentConfigRepository.pauseProactiveMessaging(config.id);
+        logger.info(`Paused messages: user ${config.userId} left the organization this config was set up with`);
+        return;
+      }
+      billingOrgId = payer.organizationId;
+    }
     const billingOrg = billingOrgId ? await organizationRepository.findById(billingOrgId) : null;
     const orgModelPolicy = readOrgModelPolicy(billingOrg?.modelPolicy);
 

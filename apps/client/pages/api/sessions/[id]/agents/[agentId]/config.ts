@@ -2,6 +2,8 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { sessionRepository, agentRepository, sessionAgentConfigRepository } from '@bike4mind/database';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { assertSessionAccess } from '@bike4mind/server-utils/utils/sessionAccess';
+import { toSessionAgentConfigView } from '@server/agents/toSessionAgentConfigView';
+import { requestScheduledWorkAccounts } from '@bike4mind/server-utils/organizations/requestScheduledWorkAccounts';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import type { ISessionAgentConfigDocument, RepositoryPatch } from '@bike4mind/common';
 import { z } from 'zod';
@@ -73,7 +75,7 @@ const handler = baseApi()
 
     const config = await sessionAgentConfigRepository.findBySessionAndAgent(sessionId, agentId);
 
-    res.json({ config });
+    res.json({ config: config && toSessionAgentConfigView(config) });
   })
   .put(async (req, res) => {
     const { id: sessionId, agentId } = req.query;
@@ -89,6 +91,9 @@ const handler = baseApi()
     await assertAgentAttached(req.user!, sessionId, agentId);
 
     const existingConfig = await sessionAgentConfigRepository.findBySessionAndAgent(sessionId, agentId);
+
+    // Stamped with userId: the caller is who the scheduled runs bill, on the account they have selected now.
+    const accounts = await requestScheduledWorkAccounts(req);
 
     await assertStillWritable(req.user!, sessionId);
 
@@ -109,6 +114,7 @@ const handler = baseApi()
         // Re-stamped with userId: a save replaces the whole prompt and schedule, so the last one decides.
         savedViaApiKey: Boolean(req.apiKeyInfo),
         adminRoleWithheld,
+        ...accounts,
       };
       for (const [key, value] of Object.entries(proactive)) {
         patch[`proactiveMessaging.${key}`] = value;
@@ -127,6 +133,7 @@ const handler = baseApi()
         proactiveMessaging: validatedData.proactiveMessaging,
         savedViaApiKey: Boolean(req.apiKeyInfo),
         adminRoleWithheld,
+        ...accounts,
       });
     }
 
@@ -134,7 +141,7 @@ const handler = baseApi()
       throw new BadRequestError('Failed to save config');
     }
 
-    res.json({ config });
+    res.json({ config: toSessionAgentConfigView(config) });
   })
   .delete(async (req, res) => {
     const { id: sessionId, agentId } = req.query;
