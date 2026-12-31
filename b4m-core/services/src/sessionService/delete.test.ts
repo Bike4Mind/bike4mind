@@ -490,4 +490,40 @@ describe('sessionService - delete', () => {
       { includeDeleted: true }
     );
   });
+
+  describe('onAccessRemoved with Space shares', () => {
+    const arrange = (spaces: Record<string, unknown>) => {
+      const session = {
+        id: sessionId,
+        userId: ownerId,
+        deletedAt: null,
+        users: [],
+        spaces: [{ spaceId: 'space-live' }, { spaceId: 'space-gone' }],
+      };
+      (mockSessionRepo.findByIdAndUserId as Mock).mockResolvedValue(session);
+      (mockFabFileRepo.find as Mock).mockResolvedValue([]);
+      (mockSessionRepo.findRecentlyUpdatedByUserId as Mock).mockResolvedValue(null);
+      const findLiveById = vi.fn(async (id: string) => spaces[id] ?? null);
+      return { findLiveById, onAccessRemoved: vi.fn() };
+    };
+    const live = { ownerUserId: 'space-owner', members: [{ userId: 'm1' }, { userId: ownerId }] };
+
+    it('reports the owner and members of each live Space the notebook was shared with', async () => {
+      const { findLiveById, onAccessRemoved } = arrange({ 'space-live': live });
+      await deleteSession(ownerId, { id: sessionId }, {
+        db: { ...adapters.db, spaces: { findLiveById } },
+        onAccessRemoved,
+      } as never);
+      expect(findLiveById).toHaveBeenCalledWith('space-live');
+      expect(findLiveById).toHaveBeenCalledWith('space-gone');
+      expect(onAccessRemoved).toHaveBeenCalledTimes(1);
+      expect([...onAccessRemoved.mock.calls[0][0]].sort()).toEqual([ownerId, 'm1', 'space-owner'].sort());
+    });
+
+    it('still reports the owner when no Space repository is wired', async () => {
+      const { onAccessRemoved } = arrange({ 'space-live': live });
+      await deleteSession(ownerId, { id: sessionId }, { db: adapters.db, onAccessRemoved } as never);
+      expect(onAccessRemoved).toHaveBeenCalledWith([ownerId]);
+    });
+  });
 });

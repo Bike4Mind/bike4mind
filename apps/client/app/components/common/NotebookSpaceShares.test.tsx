@@ -114,4 +114,35 @@ describe('NotebookSpaceShares', () => {
     expect(mocks.unshareMutate).toHaveBeenCalledWith('sp1', expect.any(Object));
     await waitFor(() => expect(screen.queryByTestId('notebook-space-share-row-sp1')).not.toBeInTheDocument());
   });
+
+  it('shows an error with Retry when the initial read fails, and recovers on retry', async () => {
+    mocks.getSession.mockRejectedValueOnce(new Error('offline'));
+    renderSection();
+    expect(await screen.findByTestId('notebook-space-shares-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('notebook-space-share-add-btn')).not.toBeInTheDocument();
+
+    mocks.getSession.mockResolvedValue({ id: 's1', spaces: [{ spaceId: 'sp1', permissions: ['read'] }] });
+    await user.click(screen.getByTestId('notebook-space-shares-retry'));
+    expect(await screen.findByTestId('notebook-space-share-row-sp1')).toBeInTheDocument();
+    expect(screen.queryByTestId('notebook-space-shares-error')).not.toBeInTheDocument();
+  });
+
+  it('shows the error even when the caller has no Spaces', async () => {
+    mocks.state.spaces = [];
+    mocks.getSession.mockRejectedValue(new Error('offline'));
+    renderSection();
+    expect(await screen.findByTestId('notebook-space-shares-retry')).toBeInTheDocument();
+  });
+
+  it('keeps the controls disabled until the initial read settles', async () => {
+    let resolveRead: (value: unknown) => void = () => {};
+    mocks.getSession.mockReturnValue(new Promise(resolve => (resolveRead = resolve)));
+    renderSection();
+    expect(screen.getByTestId('notebook-space-share-select')).toBeDisabled();
+    expect(screen.getByTestId('notebook-space-share-add-btn')).toBeDisabled();
+
+    resolveRead({ id: 's1', spaces: [{ spaceId: 'sp1', permissions: ['read'] }] });
+    await waitFor(() => expect(screen.getByTestId('notebook-space-share-remove-sp1')).not.toBeDisabled());
+    expect(screen.getByTestId('notebook-space-share-select')).not.toBeDisabled();
+  });
 });

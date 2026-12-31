@@ -38,9 +38,14 @@ export default function NotebookSpaceShares({ sessionId, open }: Props) {
   const [shares, setShares] = useState<SessionSpaceShare[]>([]);
   const [organizationId, setOrganizationId] = useState<string | undefined>();
   const [spaceId, setSpaceId] = useState<string | null>(null);
+  const [reads, setReads] = useState(0);
+  const [settled, setSettled] = useState<{ key: string; status: 'ready' | 'failed' }>();
+  const readKey = `${sessionId}:${reads}`;
+  const readState = settled?.key === readKey ? settled.status : 'loading';
   const share = useShareSessionWithSpace(sessionId);
   const unshare = useUnshareSessionFromSpace(sessionId);
-  const pending = share.isPending || unshare.isPending;
+  // The controls wait for the read so its late result cannot overwrite a share the user just changed.
+  const pending = share.isPending || unshare.isPending || readState !== 'ready';
 
   useEffect(() => {
     if (!open || !enabled) return;
@@ -50,14 +55,15 @@ export default function NotebookSpaceShares({ sessionId, open }: Props) {
         if (!active) return;
         setShares(session.spaces ?? []);
         setOrganizationId(session.organizationId ?? undefined);
+        setSettled({ key: readKey, status: 'ready' });
       })
       .catch(() => {
-        /* The section then starts empty; the server still enforces every share. */
+        if (active) setSettled({ key: readKey, status: 'failed' });
       });
     return () => {
       active = false;
     };
-  }, [open, enabled, sessionId]);
+  }, [open, enabled, sessionId, readKey]);
 
   const sharedIds = new Set(shares.map(s => s.spaceId));
   // Mirrors the space-shares route: an org notebook goes only to a Space inside that org.
@@ -69,7 +75,7 @@ export default function NotebookSpaceShares({ sessionId, open }: Props) {
         : undefined;
   const nameOf = (id: string) => spaces.find(s => s.id === id)?.name ?? 'A Space you are not in';
 
-  if (!enabled || (spaces.length === 0 && shares.length === 0)) return null;
+  if (!enabled || (spaces.length === 0 && shares.length === 0 && readState !== 'failed')) return null;
 
   const add = () => {
     if (!spaceId) return;
@@ -89,12 +95,28 @@ export default function NotebookSpaceShares({ sessionId, open }: Props) {
         </Chip>
       </Divider>
       <Stack spacing={1.5} sx={{ p: 2 }}>
-        {spaces.length > 0 && (
+        {readState === 'failed' && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Typography level="body-sm" color="danger" data-testid="notebook-space-shares-error">
+              Could not load the Spaces this notebook is shared with.
+            </Typography>
+            <Button
+              size="sm"
+              variant="outlined"
+              data-testid="notebook-space-shares-retry"
+              onClick={() => setReads(n => n + 1)}
+            >
+              Retry
+            </Button>
+          </Box>
+        )}
+        {readState !== 'failed' && spaces.length > 0 && (
           <FormControl>
             <FormLabel>Share with a Space</FormLabel>
             <Box sx={{ display: 'flex', gap: 1 }}>
               <Select
                 value={spaceId}
+                disabled={readState !== 'ready'}
                 placeholder="Choose one of your Spaces"
                 onChange={(_e, value) => setSpaceId(value)}
                 sx={{ flex: 1, minWidth: 0 }}
@@ -137,24 +159,25 @@ export default function NotebookSpaceShares({ sessionId, open }: Props) {
             <FormHelperText>Every member of the Space can read this notebook. They cannot edit it.</FormHelperText>
           </FormControl>
         )}
-        {shares.map(({ spaceId: id }) => (
-          <Chip
-            key={id}
-            variant="soft"
-            color="primary"
-            size="md"
-            data-testid={`notebook-space-share-row-${id}`}
-            endDecorator={
-              <ChipDelete
-                data-testid={`notebook-space-share-remove-${id}`}
-                disabled={pending}
-                onClick={() => unshare.mutate(id, { onSuccess: setShares })}
-              />
-            }
-          >
-            {nameOf(id)}
-          </Chip>
-        ))}
+        {readState !== 'failed' &&
+          shares.map(({ spaceId: id }) => (
+            <Chip
+              key={id}
+              variant="soft"
+              color="primary"
+              size="md"
+              data-testid={`notebook-space-share-row-${id}`}
+              endDecorator={
+                <ChipDelete
+                  data-testid={`notebook-space-share-remove-${id}`}
+                  disabled={pending}
+                  onClick={() => unshare.mutate(id, { onSuccess: setShares })}
+                />
+              }
+            >
+              {nameOf(id)}
+            </Chip>
+          ))}
       </Stack>
     </Box>
   );

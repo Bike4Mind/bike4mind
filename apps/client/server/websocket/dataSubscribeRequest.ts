@@ -128,9 +128,11 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     throw new UnauthorizedError('Connection is not registered to this user');
   }
 
-  // Space reach scopes the quest subscription to notebooks shared with the caller's Spaces. Each Space
-  // path that ends access calls rescopeUserSubscriptions, so the reconnect rebuilds this scope.
-  await withSpaceReach(user);
+  // Space reach scopes the quest and session subscriptions to notebooks shared with the caller's Spaces.
+  // Each Space path that ends access calls rescopeUserSubscriptions, so the reconnect rebuilds this scope.
+  if (collectionName === Quest.collection.collectionName || collectionName === SessionModel.collection.collectionName) {
+    await withSpaceReach(user);
+  }
   const userAbility = ability(user);
 
   const requestedOrgId =

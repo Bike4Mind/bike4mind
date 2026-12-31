@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   withdrawSpaceListings: vi.fn(),
   removeAllForPrincipal: vi.fn(),
+  rescope: vi.fn(),
   txRuns: 0,
   inTx: false,
 }));
@@ -31,6 +32,7 @@ vi.mock('@bike4mind/server-utils/skillMarket/market', () => ({ withdrawSpaceList
 vi.mock('@bike4mind/database/models/ai/DataLakeAccessGrantModel', () => ({
   dataLakeAccessGrantRepository: { removeAllForPrincipal: mocks.removeAllForPrincipal },
 }));
+vi.mock('@server/websocket/rescopeUserSubscriptions', () => ({ rescopeUserSubscriptions: mocks.rescope }));
 vi.mock('@server/spaces/spaceAccess', () => ({ loadSpaceView: vi.fn() }));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: {},
@@ -64,7 +66,10 @@ describe('DELETE /api/spaces/[id]', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.txRuns = 0;
-    mocks.remove.mockResolvedValue({ id: SPACE_ID });
+    mocks.remove.mockResolvedValue({ id: SPACE_ID, ownerUserId: 'owner1', members: [{ userId: 'm1' }] });
+    mocks.rescope.mockImplementation(async () => {
+      expect(mocks.inTx).toBe(false);
+    });
     mocks.withdrawSpaceListings.mockImplementation(async () => {
       expect(mocks.inTx).toBe(true);
       return 1;
@@ -88,6 +93,12 @@ describe('DELETE /api/spaces/[id]', () => {
     expect(mocks.withdrawSpaceListings).toHaveBeenCalledWith(SPACE_ID);
   });
 
+  it('rescopes the owner and members after the transaction commits', async () => {
+    await callDelete();
+    expect(mocks.rescope).toHaveBeenCalledExactlyOnceWith(['owner1', 'm1'], undefined);
+    expect(mocks.rescope).toHaveBeenCalledAfter(mocks.removeAllForPrincipal);
+  });
+
   it('withdraws by the canonical Space id when the URL id is uppercase', async () => {
     await callDelete(SPACE_ID.toUpperCase());
     expect(mocks.remove).toHaveBeenCalledWith(
@@ -108,5 +119,6 @@ describe('DELETE /api/spaces/[id]', () => {
     await expect(callDelete()).rejects.toThrow('Only the owner');
     expect(mocks.withdrawSpaceListings).not.toHaveBeenCalled();
     expect(mocks.removeAllForPrincipal).not.toHaveBeenCalled();
+    expect(mocks.rescope).not.toHaveBeenCalled();
   });
 });

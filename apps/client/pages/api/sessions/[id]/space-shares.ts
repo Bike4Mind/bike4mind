@@ -71,12 +71,19 @@ const handler = baseApi({ auth: 'jwtOnly' })
       if (!shared || space?.ownerUserId !== req.user!.id) throw new NotFoundError('Session not found');
     }
 
-    await Session.updateOne({ _id: id }, { $pull: { spaces: { spaceId } } }, { runValidators: true });
-    const space = await spaceRepository.findLiveById(spaceId);
-    if (space) {
-      await rescopeUserSubscriptions([space.ownerUserId, ...space.members.map(m => m.userId)], req.logger);
+    const { modifiedCount } = await Session.updateOne(
+      { _id: id },
+      { $pull: { spaces: { spaceId } } },
+      { runValidators: true }
+    );
+    if (modifiedCount > 0) {
+      const space = await spaceRepository.findLiveById(spaceId);
+      if (space) {
+        await rescopeUserSubscriptions([space.ownerUserId, ...space.members.map(m => m.userId)], req.logger);
+      }
     }
-    return res.json({ spaces: await spacesOf(id) });
+    // The other Spaces on the notebook are visible only to a caller with share access.
+    return res.json({ spaces: canShare ? await spacesOf(id) : [] });
   });
 
 export default handler;

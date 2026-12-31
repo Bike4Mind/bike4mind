@@ -75,8 +75,8 @@ const handler = adminApi({
       return space;
     });
 
-    // After the commit, so a retried transaction cannot notify twice.
     await rescopeUserSubscriptions([deleted.ownerUserId, ...deleted.members.map(m => m.userId)], req.logger);
+    // After the commit, so a retried transaction cannot notify twice.
     await notifyOwnerSpaceDeletedByAdmin(deleted, req.logger);
     return res.json({ id: deleted.id });
   });

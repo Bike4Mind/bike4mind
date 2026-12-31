@@ -17,6 +17,7 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { sessionService } from '@bike4mind/services';
 import { sessionRepository } from '@bike4mind/database/auth';
+import { spaceRepository } from '@bike4mind/database/models/infra/admin/SpaceModel';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { z } from 'zod';
 import {
@@ -185,6 +186,7 @@ const handler = baseApi({
                     users: userRepository,
                     organizations: organizationRepository,
                     sessionAgentConfigs: sessionAgentConfigRepository,
+                    spaces: spaceRepository,
                   },
                   logger: req.logger,
                   onAccessRemoved: ids => ids.forEach(id => affected.add(id)),

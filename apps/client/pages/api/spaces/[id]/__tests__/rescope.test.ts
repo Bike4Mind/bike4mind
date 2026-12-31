@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   removeMember: vi.fn(),
   remove: vi.fn(),
   rescope: vi.fn(),
+  inTx: false,
 }));
 
 const chainFor = (key: string) => {
@@ -40,7 +41,14 @@ vi.mock('@bike4mind/database', () => ({
   spaceAuditRepository: {},
   inviteRepository: {},
   userRepository: {},
-  withTransaction: (fn: () => unknown) => fn(),
+  withTransaction: async (fn: () => unknown) => {
+    h.inTx = true;
+    try {
+      return await fn();
+    } finally {
+      h.inTx = false;
+    }
+  },
 }));
 vi.mock('@bike4mind/services', () => ({
   spaceService: { leave: h.leave, removeMember: h.removeMember, remove: h.remove },
@@ -61,7 +69,12 @@ const run = async (key: string, query: Record<string, string>, userId = 'caller'
 };
 
 describe('Space paths that end access rescope live subscriptions', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.rescope.mockImplementation(async () => {
+      expect(h.inTx).toBe(false);
+    });
+  });
 
   it('leave rescopes the leaving user after the leave commits', async () => {
     await run('leave:POST', { id: 's1' });

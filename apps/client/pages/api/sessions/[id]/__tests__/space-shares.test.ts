@@ -66,6 +66,7 @@ const space = (fields: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   h.storedSpaces = [];
+  h.updateOne.mockResolvedValue({ modifiedCount: 1 });
 });
 
 describe('/api/sessions/[id]/space-shares', () => {
@@ -138,6 +139,30 @@ describe('/api/sessions/[id]/space-shares', () => {
       await call('DELETE', { query: { spaceId: 'space-1' } });
       expect(h.rescope).toHaveBeenCalledExactlyOnceWith(['space-owner', 'm1', 'm2'], undefined);
       expect(h.updateOne.mock.invocationCallOrder[0]).toBeLessThan(h.rescope.mock.invocationCallOrder[0]);
+    });
+
+    it('does not rescope when the share was already absent', async () => {
+      h.findShareAccessById.mockResolvedValue({ id: SESSION });
+      h.findLiveById.mockResolvedValue(space());
+      h.updateOne.mockResolvedValue({ modifiedCount: 0 });
+      expect((await call('DELETE', { query: { spaceId: 'space-1' } }))._getStatusCode()).toBe(200);
+      expect(h.rescope).not.toHaveBeenCalled();
+    });
+
+    it('returns the remaining shares to a caller with share access', async () => {
+      h.findShareAccessById.mockResolvedValue({ id: SESSION });
+      h.storedSpaces = [{ spaceId: 'space-2', permissions: ['read'] }];
+      const res = await call('DELETE', { query: { spaceId: 'space-1' } });
+      expect(res._getJSONData()).toEqual({ spaces: h.storedSpaces });
+    });
+
+    it('does not return the other Spaces to a caller admitted only as the Space owner', async () => {
+      h.findShareAccessById.mockResolvedValue(null);
+      h.findLiveById.mockResolvedValue(space({ ownerUserId: 'sharer' }));
+      h.exists.mockResolvedValue({ _id: SESSION });
+      h.storedSpaces = [{ spaceId: 'space-2', permissions: ['read'] }];
+      const res = await call('DELETE', { query: { spaceId: 'space-1' } });
+      expect(res._getJSONData()).toEqual({ spaces: [] });
     });
 
     it('does not rescope when the removal is refused', async () => {
