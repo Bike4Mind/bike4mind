@@ -61,7 +61,7 @@ describe('list_live_artifacts', () => {
     });
     expect(textOf(await list(dep))).toMatch(/needs: artifacts:publish/);
     dep.overrides.listPublishedPages = () => ({ status: 429, headers: { 'retry-after': '7' }, json: {} });
-    expect(textOf(await list(dep))).toMatch(/Retry in 7 seconds/);
+    expect(textOf(await list(dep))).toMatch(/Rate limited\. Wait a minute/);
   });
 
   it('refuses an unknown visibility before any call', async () => {

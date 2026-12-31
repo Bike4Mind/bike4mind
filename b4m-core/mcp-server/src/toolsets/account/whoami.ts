@@ -1,10 +1,12 @@
 import { API_KEY_EXPOSURE_CEILINGS, ApiKeyScope, MeResponseSchema, ME_TIERS } from '@bike4mind/common';
 import { z } from 'zod';
 import type { ToolContext } from '../../context';
+import { rateLimitMessage } from '../../rateLimit';
 import { hiddenTools } from '../../register';
 import { envelope, ok, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
 import { OPT_IN_TOOLSETS, TOOLSETS } from '../../toolsets';
+import type { TransportResponse } from '../../transport/types';
 
 const credentialSchema = z.object({
   kind: z.enum(['stdio', 'http']),
@@ -58,10 +60,10 @@ function credential(ctx: ToolContext): z.infer<typeof credentialSchema> {
   };
 }
 
-const unavailable = (status: number) =>
-  status === 429
-    ? 'Account lookup is rate limited; try again shortly.'
-    : `Account lookup failed with HTTP ${status}; the credential details above are still accurate.`;
+const unavailable = (res: TransportResponse) =>
+  res.status === 429
+    ? `Account lookup was refused. ${rateLimitMessage(res)}`
+    : `Account lookup failed with HTTP ${res.status}; the credential details above are still accurate.`;
 
 async function account(
   ctx: ToolContext
@@ -81,7 +83,7 @@ async function account(
       account_unavailable: `Account lookup failed: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
-  if (res.status !== 200) return { account: null, account_unavailable: unavailable(res.status) };
+  if (res.status !== 200) return { account: null, account_unavailable: unavailable(res) };
   const me = MeResponseSchema.safeParse(res.json);
   if (!me.success) return { account: null, account_unavailable: 'Account lookup returned an unexpected shape.' };
   const { id, name, tier, subscription, credits, entitlements } = me.data;

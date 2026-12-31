@@ -53,7 +53,7 @@ describe('update_live_artifact', () => {
     [404, { error: 'Published page not found' }, /no such page of yours/],
     [409, { error: 'A revision is in progress' }, /revision is in progress/],
     [422, { error: 'Invalid', errorCode: 'gate_requires_enforcing_surface' }, /create a share link/],
-    [429, { error: 'Slow down' }, /rate limited/],
+    [429, { error: 'Slow down' }, /Rate limited/],
   ])('maps HTTP %i to a fix', async (status, json, message) => {
     const dep = fakeDeployment({ 'index.html': 'a' });
     dep.overrides.updatePublishedPage = () => ({ status, headers: {}, json });

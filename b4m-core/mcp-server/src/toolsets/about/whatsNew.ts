@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { unexpectedStatus } from '../../rateLimit';
 import { CURSOR_HINT, envelope, fail, ok, paginationInput, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
 
@@ -30,7 +31,7 @@ export const whatsNew = defineTool({
   async handler({ limit, cursor }, ctx) {
     const res = await ctx.transport.call('listWhatsNew', { query: { limit, cursor } });
     if (res.status === 422) return fail(CURSOR_HINT);
-    if (res.status !== 200) return fail(`Listing release notes failed with HTTP ${res.status}. Try again shortly.`);
+    if (res.status !== 200) return fail(unexpectedStatus(res, 'Listing release notes'));
     const body = (res.json ?? {}) as { data?: UpstreamNote[]; next_cursor?: unknown };
     const notes = (body.data ?? []).map(n => ({
       id: String(n.id ?? ''),
