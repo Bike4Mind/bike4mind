@@ -23,7 +23,11 @@ const context: AccountContext = {
   },
   evidence: { status: 'missing', ageHours: null },
 };
-const select = (facts: AccountContext | undefined = context, subscribed = true, explicitlyTrusted = false) =>
+const select = (
+  facts: AccountContext | undefined = context,
+  subscribed: boolean | null = true,
+  explicitlyTrusted = false
+) =>
   selectSpendAccountPolicy({
     context: facts,
     subscribed,
@@ -68,6 +72,27 @@ describe('selectSpendAccountPolicy', () => {
     { payments: { ...context.payments, status: 'observed', elevatedRisk: 1 } },
   ])('keeps automatic limits standard with %j', patch => {
     expect(select({ ...context, ...patch }).tier).toBe('standard');
+  });
+  it('records the active subscription when being new is the only reason a subscriber is standard', () => {
+    const young = { ...context, accountAgeDays: 1, responsibleAccountAgeDays: 1 };
+    expect(select(young)).toMatchObject({ tier: 'standard', reasons: ['account_young', 'active_subscription'] });
+    expect(select(young, false)).toMatchObject({ tier: 'standard', reasons: ['account_young'] });
+  });
+  it('names a failed subscription lookup only when the subscription would have decided the outcome', () => {
+    const young = { ...context, accountAgeDays: 1 };
+    expect(select(young, null).reasons).toEqual(['account_young', 'subscription_unknown']);
+    expect(select(context, null)).toMatchObject({ tier: 'standard', reasons: ['subscription_unknown'] });
+    expect(select({ ...young, emailVerified: false }, null).reasons).toEqual(['email_not_verified', 'account_young']);
+    expect(select({ ...young, paymentRiskEvent: true }, null).reasons).toEqual(['payment_risk_event']);
+    expect(select({ ...context, hasCreditPurchase: true, lastCreditPurchaseAgeDays: 20 }, null).tier).toBe('paid');
+  });
+  it.each<[Partial<AccountContext>, string[]]>([
+    [{ emailVerified: false }, ['email_not_verified', 'account_young']],
+    [{ riskScore: null }, ['account_young', 'risk_score_unknown']],
+    [{ paymentRiskEvent: true }, ['payment_risk_event']],
+    [{ riskScore: 50 }, ['risk_score_requires_review']],
+  ])('does not record the subscription of a new account that also has %j', (patch, reasons) => {
+    expect(select({ ...context, accountAgeDays: 1, ...patch })).toMatchObject({ tier: 'standard', reasons });
   });
   it('names a reopened review as the reason when the review is not approved', () => {
     expect(select({ ...context, reviewReopened: true })).toMatchObject({

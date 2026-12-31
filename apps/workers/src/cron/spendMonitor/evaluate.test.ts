@@ -9,6 +9,7 @@ import type {
 import type { SlackAlarmMessage } from '../../events/alarmSlackMessage';
 import { CreditHolderType } from '@bike4mind/common';
 import { SubscriptionOwnerType } from '@bike4mind/server-utils/lib/subscriptions/types';
+import { selectAutoPauseCandidates } from './autoPause';
 import { evaluateSpend, type EvaluateDeps } from './evaluate';
 import type { SpendThresholds } from './rules';
 import { createSpendPost } from './slackPost';
@@ -902,6 +903,56 @@ describe('evaluateSpend', () => {
       await run(fakes);
       expect(fakes.alerts).toContainEqual(expect.objectContaining({ rule: 'account_ceiling' }));
       expect(fakes.deps.logger.error).toHaveBeenCalledWith('spend-monitor-paid-lookup-failed', expect.anything());
+    });
+  });
+
+  describe('automatic pausing of a new subscriber', () => {
+    const autoPauseConfig = { mode: 'enforce' as const, minCreditsByTier: { standard: 10_000, paid: 0, trusted: 0 } };
+    const newSubscriber = () => {
+      const fakes = createFakes();
+      const withPaymentRisk = (paymentRiskEventAt: Date | null) =>
+        vi.mocked(fakes.accountContextDeps.findUsers).mockImplementation(async ids =>
+          ids.map(id => ({
+            id,
+            createdAt: new Date(NOW.getTime() - DAY_MS),
+            emailVerified: true,
+            riskScore: { score: 10, reviewState: 'none' as const },
+            paymentRiskEventAt,
+          }))
+        );
+      withPaymentRisk(null);
+      vi.mocked(fakes.paidScopeDeps.findActiveSubscriptionsByOwners).mockResolvedValue([
+        { ownerId: 'subscriber', priceId: SUBSCRIPTION_PLANS[0].priceId, status: 'active' },
+      ]);
+      fakes.setRollups([
+        ...windowBuckets('platform', 'all', 15000).map(bucket => ({ ...bucket, costUsd: 1 })),
+        ...windowBuckets('User', 'subscriber', 15000),
+      ]);
+      return { fakes, withPaymentRisk };
+    };
+
+    it('alerts on standard limits but is not a pause candidate', async () => {
+      const { fakes } = newSubscriber();
+      await run(fakes);
+      expect(fakes.alerts[0]).toMatchObject({ rule: 'account_ceiling', context: { accountTier: 'standard' } });
+      expect(selectAutoPauseCandidates(fakes.alerts, autoPauseConfig)).toEqual([]);
+    });
+
+    it('is a pause candidate once a payment risk is recorded', async () => {
+      const { fakes, withPaymentRisk } = newSubscriber();
+      withPaymentRisk(NOW);
+      await run(fakes);
+      expect(selectAutoPauseCandidates(fakes.alerts, autoPauseConfig)).toHaveLength(1);
+    });
+
+    it('is not a pause candidate when the subscription lookup fails', async () => {
+      const { fakes } = newSubscriber();
+      vi.mocked(fakes.paidScopeDeps.findActiveSubscriptionsByOwners).mockRejectedValue(
+        new Error('billing unavailable')
+      );
+      await run(fakes);
+      expect(fakes.alerts[0]).toMatchObject({ rule: 'account_ceiling' });
+      expect(selectAutoPauseCandidates(fakes.alerts, autoPauseConfig)).toEqual([]);
     });
   });
 
