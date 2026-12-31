@@ -97,6 +97,8 @@ export const MODELS_DEV_PROVIDER_BY_BACKEND: Readonly<Record<string, string>> = 
   // DeepSeek's own first-party provider, distinct from the amazon-bedrock rows
   // that also carry a `deepseek.*` id shape.
   deepseek: 'deepseek',
+  // SubQ's models.dev provider key. A missing key only costs aggregator coverage, never a wrong price.
+  subq: 'subquadratic',
 };
 
 function namespacesFor(aggregator: AggregatorName): ReadonlySet<string> {

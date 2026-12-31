@@ -269,7 +269,7 @@ describe('runSeed', () => {
     expect(report).not.toContain(FAKE_OPENAI);
     expect(report).not.toContain(FAKE_WEATHER);
     expect(report).not.toContain(FAKE_OPENAI.slice(-4));
-    expect(report).toMatch(/Summary: 2 set, 1 failed, 13 skipped/);
+    expect(report).toMatch(/Summary: 2 set, 1 failed, 14 skipped/);
   });
 });
 

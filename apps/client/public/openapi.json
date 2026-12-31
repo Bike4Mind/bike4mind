@@ -8449,6 +8449,7 @@
                         "xai",
                         "kimi",
                         "deepseek",
+                        "subq",
                         "voyageai",
                         "aws",
                         "local-image"
@@ -8946,6 +8947,7 @@
                         "xai",
                         "kimi",
                         "deepseek",
+                        "subq",
                         "voyageai",
                         "aws",
                         "local-image"
@@ -9451,6 +9453,7 @@
                         "xai",
                         "kimi",
                         "deepseek",
+                        "subq",
                         "voyageai",
                         "aws",
                         "local-image"
@@ -17635,6 +17638,7 @@
                     "xai",
                     "kimi",
                     "deepseek",
+                    "subq",
                     "voyageai",
                     "aws",
                     "local-image"

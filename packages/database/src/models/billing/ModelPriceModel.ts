@@ -32,6 +32,7 @@ const ModelPriceSchema = new Schema<IModelPriceDocument>(
           output: { type: Number, required: true },
           cache_read: { type: Number, required: false },
           cache_write: { type: Number, required: false },
+          image_input: { type: Number, required: false },
           // Realtime voice audio rates; strict mode strips undeclared fields,
           // so these MUST be listed or audio pricing silently round-trips away.
           audio_input: { type: Number, required: false },

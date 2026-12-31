@@ -24,6 +24,7 @@ export const ModelPriceTier = z.object({
   output: z.number().nonnegative(),
   cache_read: z.number().nonnegative().optional(),
   cache_write: z.number().nonnegative().optional(),
+  image_input: z.number().nonnegative().optional(),
   audio_input: z.number().nonnegative().optional(),
   audio_cache_read: z.number().nonnegative().optional(),
   audio_output: z.number().nonnegative().optional(),

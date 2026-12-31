@@ -1,0 +1,40 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "subq-savant-1.4",
+      "name": "Synthetic subq-savant-1.4",
+      "object": "model",
+      "created": 0,
+      "owned_by": "subquadratic"
+    },
+    {
+      "id": "subq-snap-1.3",
+      "name": "Synthetic subq-snap-1.3",
+      "object": "model",
+      "created": 0,
+      "owned_by": "subquadratic"
+    },
+    {
+      "id": "subq-savant-latest",
+      "name": "Synthetic subq-savant-latest",
+      "object": "model",
+      "created": 0,
+      "owned_by": "subquadratic"
+    },
+    {
+      "id": "subq-savant-1.5",
+      "name": "Synthetic subq-savant-1.5",
+      "object": "model",
+      "created": 0,
+      "owned_by": "subquadratic"
+    },
+    {
+      "id": "subq-snap-latest",
+      "name": "Synthetic subq-snap-latest",
+      "object": "model",
+      "created": 0,
+      "owned_by": "subquadratic"
+    }
+  ]
+}

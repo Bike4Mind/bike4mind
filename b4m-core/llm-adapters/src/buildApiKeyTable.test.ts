@@ -1,7 +1,8 @@
-import { ModelBackend } from '@bike4mind/common';
-import { describe, expect, it } from 'vitest';
+import { ChatModels, ModelBackend, toModelRecord } from '@bike4mind/common';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiKeyTableForBackend, buildApiKeyTable, isBackendUsable, resolveListingKey } from './backendGate';
-import { getAvailableModels } from './index';
+import { getAvailableModels, setModelCatalogProvider } from './index';
+import { SubqBackend } from './subqBackend';
 
 /**
  * `ApiKeyTable` is a Partial, so for years every caller hand-wrote its own literal
@@ -25,6 +26,7 @@ const ALL_KEYS = {
   xai: 'sk-xai',
   kimi: 'sk-moonshot',
   deepseek: 'sk-deepseek',
+  subq: 'sk-subq',
   voyageai: 'sk-voyage',
   imageGen: 'http://localhost:7860',
 };
@@ -51,6 +53,7 @@ describe('buildApiKeyTable', () => {
 
   it('routes the DeepSeek key to the DeepSeek backend', () => {
     expect(buildApiKeyTable(ALL_KEYS)[ModelBackend.DeepSeek]).toBe('sk-deepseek');
+    expect(buildApiKeyTable(ALL_KEYS)[ModelBackend.SubQ]).toBe('sk-subq');
   });
 
   it('normalizes imageGen onto local-image, which has no key of that name', () => {
@@ -157,5 +160,65 @@ describe('getAvailableModels with a DeepSeek key', () => {
   it('lists none of them without the key', async () => {
     const models = await getAvailableModels(buildApiKeyTable({}), { isSelfHost: true, bedrockReachable: false });
     expect(models.some(m => m.backend === ModelBackend.DeepSeek)).toBe(false);
+  });
+});
+
+describe('getAvailableModels with a SubQ key', () => {
+  const options = { isSelfHost: true, bedrockReachable: false };
+  const stable = ChatModels.SUBQ_SAVANT_1_4;
+  const early = ChatModels.SUBQ_SAVANT_1_5;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setModelCatalogProvider(null);
+  });
+
+  it('scopes the models cache and catalog overlay to each effective key', async () => {
+    const [earlyModel] = await new SubqBackend('test-static').getModelInfo();
+    setModelCatalogProvider(async () => [
+      {
+        modelId: early,
+        schemaVersion: 1,
+        source: 'seed',
+        ownedGroups: ['availability'],
+        patch: toModelRecord(earlyModel),
+        effectiveFrom: new Date(0),
+        createdAt: new Date(0),
+        updatedAt: new Date(0),
+      },
+    ]);
+    const fetchModels = vi.fn(async (url: string, init: RequestInit) => {
+      expect(url).toBe('https://api.subq.ai/v1/models');
+      const auth = new Headers(init.headers).get('authorization');
+      expect(['Bearer test-full', 'Bearer test-limited']).toContain(auth);
+      const ids = auth === 'Bearer test-full' ? [stable, early] : [stable, 'subq-snap-1.3'];
+      return Response.json({ object: 'list', data: ids.map(id => ({ id, object: 'model' })) });
+    });
+    vi.stubGlobal('fetch', fetchModels);
+    const full = await getAvailableModels({ subq: 'test-full' }, options);
+    const limited = await getAvailableModels({ subq: 'test-limited' }, options);
+    expect(full.map(model => model.id).sort()).toEqual([stable, early]);
+    expect(limited.map(model => model.id)).toEqual([stable]);
+    expect(limited[0].thinkingAlwaysOn).toBe(true);
+    expect(await getAvailableModels({ subq: 'test-limited' }, options)).toBe(limited);
+    expect(fetchModels).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips the lookup for absent and expired keys', async () => {
+    const fetchModels = vi.fn();
+    vi.stubGlobal('fetch', fetchModels);
+    expect(await getAvailableModels({}, options)).toEqual([]);
+    expect(await getAvailableModels({ subq: 'expired' }, options)).toEqual([]);
+    expect(fetchModels).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed listing separately from a successful limited list', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error: { message: 'Unavailable' } }, { status: 503 }))
+    );
+    const onFailedListings = vi.fn();
+    expect(await getAvailableModels({ subq: 'test-unavailable' }, { ...options, onFailedListings })).toEqual([]);
+    expect(onFailedListings).toHaveBeenCalledWith([ModelBackend.SubQ]);
   });
 });

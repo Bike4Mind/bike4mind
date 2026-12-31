@@ -125,6 +125,7 @@ describe('the source registry', () => {
         'xai',
         'kimi',
         'deepseek',
+        'subq',
         'gemini',
         'ollama',
         'bfl',
@@ -134,7 +135,7 @@ describe('the source registry', () => {
         'litellm',
       ])
     );
-    expect(names).toHaveLength(12);
+    expect(names).toHaveLength(13);
   });
 
   it('registers no duplicates: the report and the min-interval guard key on name', () => {

@@ -14,6 +14,7 @@ import { staticPriceBackends } from './adapterPriceLiterals';
 import { AnthropicBackend } from './anthropicBackend';
 import { DEEPSEEK_MODELS } from './deepseekParams';
 import { KIMI_MODELS } from './kimiParams';
+import { SUBQ_MODELS } from './subqParams';
 import {
   chatReasoningEffortFor,
   chatReasoningEffortsFor,
@@ -117,7 +118,12 @@ describe('reasoningEffortsFor', () => {
       const efforts = reasoningEffortsFor(row);
       if (REASONING_SUPPORTED_MODELS.has(row.id) && row.backend === ModelBackend.OpenAI) {
         expect(efforts, row.id).toEqual(OPENAI_LEVELS);
-      } else if (row.id === ChatModels.KIMI_K3 || row.id === ChatModels.KIMI_K3_1_PRO || DEEPSEEK_MODELS.has(row.id)) {
+      } else if (
+        row.id === ChatModels.KIMI_K3 ||
+        row.id === ChatModels.KIMI_K3_1_PRO ||
+        DEEPSEEK_MODELS.has(row.id) ||
+        SUBQ_MODELS.has(row.id)
+      ) {
         expect(efforts, row.id).toEqual(ALL_BUT_NONE);
       } else if (claudeServed(row) && row.can_think) {
         expect(efforts, row.id).toEqual(expect.arrayContaining(ALL_BUT_NONE));

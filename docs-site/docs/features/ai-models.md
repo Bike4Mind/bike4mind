@@ -69,6 +69,13 @@ Anthropic models are listed from both the Anthropic API and AWS Bedrock, except 
 - **Kimi K2.6** (direct API)
 - **Kimi K2.5** and **Kimi K2 Thinking** (via AWS Bedrock)
 
+### SubQ Models (Savant)
+- **SubQ Savant 1.5** and **SubQ Savant 1.4** - 4M-token context window (direct API)
+- The picker shows the versions your effective SubQ key can access. Savant 1.5 is in early access. If it is missing, check which versions your key can use in the [SubQ Models API](https://docs.subq.ai/endpoints/models-api/).
+- Savant always reasons before answering. **Reasoning Effort** offers Low, High (the provider default), or Max. Reasoning shares the **Max Output Tokens** budget with the answer.
+- SubQ processes session content under its [Chat Completions data retention policy](https://docs.subq.ai/using-the-api/data-retention/). The provider's reasoning is not shown in chat.
+- Savant supports tools and uploaded images.
+
 ### Meta Llama Models (AWS Bedrock)
 - **Llama 4 Maverick 17B Instruct**
 - **Llama 4 Scout 17B Instruct**
@@ -146,7 +153,7 @@ Veo 3.1 Fast was retired on 2026-10-22 and no longer accepts new jobs; use Gemin
 ### Temperature (0.0 - 2.0)
 Controls randomness in responses. New sessions start at 0.9.
 
-Not every model accepts a custom temperature. The **Temperature** field is hidden for models that reject it, including Claude Opus 4.7 and newer, Claude Sonnet 5 and newer, the Fable models, Claude Haiku 5.5, and the direct-API Kimi and DeepSeek models (not the AWS Bedrock ones). It is fixed at 1.0 for OpenAI reasoning models and GPT-5.5. Gemini thinking models run at Google's default temperature, so this setting does not apply to them.
+Not every model accepts a custom temperature. The **Temperature** field is hidden for models that reject it, including Claude Opus 4.7 and newer, Claude Sonnet 5 and newer, the Fable models, Claude Haiku 5.5, the direct-API Kimi and DeepSeek models (not the AWS Bedrock ones), and the SubQ Savant models. It is fixed at 1.0 for OpenAI reasoning models and GPT-5.5. Gemini thinking models run at Google's default temperature, so this setting does not apply to them.
 
 ### Max Output Tokens
 Set with the **Max output tokens** slider, up to the selected model's ceiling. The reserved output tokens come out of the model's context window, and the rest is left for input.
@@ -168,7 +175,7 @@ Set with the **Max output tokens** slider, up to the selected model's ceiling. T
 ## API Keys & Custom Models
 
 ### Bring Your Own Keys
-- Use your own provider keys for OpenAI, Anthropic, Google Gemini, xAI, Moonshot (Kimi), DeepSeek, Black Forest Labs, Voyage AI, TypeSafe, and ElevenLabs
+- Use your own provider keys for OpenAI, Anthropic, Google Gemini, xAI, Moonshot (Kimi), DeepSeek, SubQ, Black Forest Labs, Voyage AI, TypeSafe, and ElevenLabs
 - Manage them under **Provider keys (BYOK)** in **Profile > API Keys**
 
 ### Ollama Integration

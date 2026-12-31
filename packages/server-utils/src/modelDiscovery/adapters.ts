@@ -121,6 +121,7 @@ function buildSources(catalogView: CatalogViewReader): ModelDiscoveryAdapters['s
     modelDiscoveryService.createXaiSource(),
     modelDiscoveryService.createKimiSource(),
     modelDiscoveryService.createDeepSeekSource(),
+    modelDiscoveryService.createSubqSource(),
     modelDiscoveryService.createGeminiSource(),
     modelDiscoveryService.createOllamaSource(),
     modelDiscoveryService.createBflSource(),
@@ -170,6 +171,8 @@ export function discoveryEnv(): DiscoveryEnv {
     XAI_API_KEY: process.env.XAI_API_KEY ?? linkedSecret('XAI_API_KEY'),
     MOONSHOT_API_KEY: process.env.MOONSHOT_API_KEY ?? linkedSecret('MOONSHOT_API_KEY'),
     DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY ?? linkedSecret('DEEPSEEK_API_KEY'),
+    // Unlinked until a deploy adds the secret; linkedSecret then degrades to undefined.
+    SUBQ_API_KEY: process.env.SUBQ_API_KEY ?? linkedSecret('SUBQ_API_KEY'),
   });
 }
 

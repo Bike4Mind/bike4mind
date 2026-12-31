@@ -64,6 +64,7 @@ describe('buildSlackModelOptionsFromDashboard', () => {
       'xAI',
       'Moonshot (Kimi)',
       'DeepSeek',
+      'SubQ',
       'Ollama',
       'Local model server',
       'AWS',

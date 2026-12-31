@@ -9,6 +9,7 @@ export const CREDENTIALS: DiscoveryCredentials = {
   xai: 'test-xai',
   kimi: 'test-kimi',
   deepseek: 'test-deepseek',
+  subq: 'test-subq',
   voyageai: null,
   ollama: 'http://localhost:11434',
   imageGen: null,

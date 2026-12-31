@@ -43,6 +43,7 @@ export const DISPATCHABLE_ADAPTER_FAMILIES: readonly string[] = [
   'xai',
   'kimi',
   'deepseek',
+  'subq',
   'ollama',
   'bfl',
   'local-image',

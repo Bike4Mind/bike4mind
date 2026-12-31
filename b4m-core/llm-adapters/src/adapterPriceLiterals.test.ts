@@ -63,6 +63,7 @@ describe('staticPriceBackends', () => {
       'XAIBackend',
       'KimiBackend',
       'DeepSeekBackend',
+      'SubqBackend',
       'AWSBackend',
     ]);
   });

@@ -6,6 +6,7 @@ import {
   GeminiBackend,
   KimiBackend,
   OpenAIBackend,
+  SubqBackend,
   UndifferentiatedBedrockBackend,
   XAIBackend,
 } from '@bike4mind/llm-adapters';
@@ -41,6 +42,7 @@ export async function collectStaticCatalogModels(): Promise<ModelInfo[]> {
     new XAIBackend('seed-key'),
     new KimiBackend('seed-key'),
     new DeepSeekBackend('seed-key'),
+    new SubqBackend('seed-key'),
     new AWSBackend(),
     new BFLBackend('seed-key'),
   ];

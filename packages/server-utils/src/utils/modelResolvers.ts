@@ -40,6 +40,8 @@ export const getApiKeyTypeFromBackend = (backend: ModelBackend): ApiKeyType | nu
       return ApiKeyType.kimi;
     case ModelBackend.DeepSeek:
       return ApiKeyType.deepseek;
+    case ModelBackend.SubQ:
+      return ApiKeyType.subq;
     case ModelBackend.VoyageAI:
       return ApiKeyType.voyageai;
     // AWS-credentialed backends hold no API key of their own, and local-image is

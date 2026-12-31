@@ -44,6 +44,7 @@ export function getModelProviderLabel(modelId: string | undefined, backend?: str
   // Bare (non-Bedrock) ids for other direct providers. The `<vendor>.` prefixed forms are
   // Bedrock-hosted and already caught above; these dash-slug forms are the direct APIs.
   if (id.startsWith('deepseek')) return 'DeepSeek';
+  if (id.startsWith('subq-') || backend === ModelBackend.SubQ) return 'SubQ';
   if (id.startsWith('mistral') || id.startsWith('mixtral') || id.startsWith('ministral')) return 'Mistral';
   if (id.startsWith('command') || id.startsWith('cohere')) return 'Cohere';
   return undefined;

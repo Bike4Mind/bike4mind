@@ -45,6 +45,9 @@ const KIMI_PROFILE: ModelDispatchProfile = { maxTokensParam: 'max_completion_tok
  */
 const DEEPSEEK_PROFILE: ModelDispatchProfile = { maxTokensParam: 'max_tokens', toolTransport: 'chat' };
 
+/** SubQ Savant: tools ride Chat Completions, and SubQ takes `max_tokens`, not `max_completion_tokens`. */
+const SUBQ_PROFILE: ModelDispatchProfile = { maxTokensParam: 'max_tokens', toolTransport: 'chat' };
+
 /** Backends whose family is the backend, with a request shape this build fixes. */
 const FAMILY_BY_BACKEND: Readonly<Partial<Record<ModelBackend, AdapterFamily>>> = {
   [ModelBackend.Anthropic]: 'anthropic-messages',
@@ -100,6 +103,10 @@ export function resolveDispatchForRecord(record: Pick<ModelRecord, 'id' | 'backe
 
   if (record.backend === ModelBackend.DeepSeek) {
     return { adapterFamily: 'deepseek', dispatchProfile: DEEPSEEK_PROFILE };
+  }
+
+  if (record.backend === ModelBackend.SubQ) {
+    return { adapterFamily: 'subq', dispatchProfile: SUBQ_PROFILE };
   }
 
   const adapterFamily = FAMILY_BY_BACKEND[record.backend];

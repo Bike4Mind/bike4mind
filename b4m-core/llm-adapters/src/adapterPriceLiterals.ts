@@ -3,6 +3,7 @@ import { AnthropicBackend } from './anthropicBackend';
 import { AWSBackend } from './awsBackend';
 import { UndifferentiatedBedrockBackend } from './bedrockBackend/undifferentiated';
 import { DeepSeekBackend } from './deepseekBackend';
+import { SubqBackend } from './subqBackend';
 import { GeminiBackend } from './geminiBackend';
 import { KimiBackend } from './kimiBackend';
 import { OpenAIBackend } from './openaiBackend';
@@ -32,6 +33,7 @@ export const staticPriceBackends = () => [
   new XAIBackend('static-price-table'),
   new KimiBackend('static-price-table'),
   new DeepSeekBackend('static-price-table'),
+  new SubqBackend('static-price-table'),
   new AWSBackend(),
 ];
 

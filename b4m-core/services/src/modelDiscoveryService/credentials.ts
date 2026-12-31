@@ -19,7 +19,7 @@ const ELEVENLABS_SETTING: IAdminSettings['settingName'] = 'elevenLabsServerApiKe
 
 /**
  * Discovery-only env keys, preferred over the demo-key tier (sec 5.7). Unlike
- * `envKey`, the gemini, xai, kimi and deepseek entries are NOT gated on
+ * `envKey`, the gemini, xai, kimi, deepseek and subq entries are NOT gated on
  * B4M_SELF_HOST - hosted reads those linked secrets directly. The openai and
  * anthropic entries are the exception (see PLATFORM_KEY_PROVIDERS): hosted
  * resolves those from the admin-setting platform key, like platform completions.
@@ -31,6 +31,7 @@ export const DISCOVERY_ENV_KEYS = {
   xai: 'XAI_API_KEY',
   kimi: 'MOONSHOT_API_KEY',
   deepseek: 'DEEPSEEK_API_KEY',
+  subq: 'SUBQ_API_KEY',
 } as const;
 
 /**
@@ -91,6 +92,7 @@ export async function getDiscoveryCredentials(
     xai: envValue('xai') ?? usable(keys.xai),
     kimi: envValue('kimi') ?? usable(keys.kimi),
     deepseek: envValue('deepseek') ?? usable(keys.deepseek),
+    subq: envValue('subq') ?? usable(keys.subq),
     bfl: usable(keys.bfl),
     voyageai: usable(keys.voyageai),
     ollama: usable(keys.ollama),

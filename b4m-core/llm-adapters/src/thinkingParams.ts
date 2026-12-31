@@ -14,6 +14,7 @@ import {
   MAX_THINKING_BUDGET_TOKENS,
 } from '@bike4mind/common';
 import { isKimiThinkingAlwaysOn } from './kimiParams';
+import { isSubqModel } from './subqParams';
 
 /**
  * Thinking parameter shapes for the Anthropic Messages API.
@@ -169,6 +170,9 @@ export const THINKING_ANSWER_HEADROOM_TOKENS = 1000;
  * empty-turn guard in kimiBackend), but its row carries no dispatch profile to say so.
  * Direct K2.7-code (thinking cannot be turned off) and K2.6 (thinks unless told otherwise,
  * see kimiParams) are the same shape.
+ *
+ * SubQ Savant always reasons (it cannot be turned off) inside plain `max_tokens`, and SUBQ_PROFILE
+ * declares that parameter, so no shape check sees it either.
  */
 const REASONS_WITHIN_OUTPUT_BUDGET_IDS: ReadonlySet<string> = new Set<string>([
   ChatModels.KIMI_K2_THINKING_BEDROCK,
@@ -181,6 +185,8 @@ const REASONS_WITHIN_OUTPUT_BUDGET_IDS: ReadonlySet<string> = new Set<string>([
   ChatModels.KIMI_K2_7_CODE,
   ChatModels.KIMI_K2_7_CODE_HIGHSPEED,
   ChatModels.KIMI_K2_6,
+  ChatModels.SUBQ_SAVANT_1_4,
+  ChatModels.SUBQ_SAVANT_1_5,
 ]);
 
 /**
@@ -612,6 +618,8 @@ export function planReasoningEffort(
  */
 export function thinkingCannotBeDisabled(model: string, modelInfo: ModelInfo): boolean {
   if (isKimiThinkingAlwaysOn(model)) return true;
+  // SubQ Savant always reasons; a request for none runs at 'low' (see subqReasoningParams).
+  if (isSubqModel(model)) return true;
   return (
     modelInfo.can_think === true && modelInfo.thinkingStyle === 'adaptive' && !ADAPTIVE_THINKING_OFF_SWITCH.has(model)
   );

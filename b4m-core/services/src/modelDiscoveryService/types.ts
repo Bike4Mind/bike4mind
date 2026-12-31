@@ -44,6 +44,8 @@ export interface DiscoveryCredentials {
   /** Moonshot AI, which serves the Kimi models. */
   kimi: string | null;
   deepseek: string | null;
+  /** SubQ, which serves the Savant chat models. */
+  subq: string | null;
   voyageai: string | null;
   /** Base URL, not a key. */
   ollama: string | null;

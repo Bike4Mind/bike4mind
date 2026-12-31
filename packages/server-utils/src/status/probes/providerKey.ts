@@ -27,6 +27,7 @@ export const PROVIDER_KEY_CHECKS: Readonly<Record<string, ProviderKeyCheck>> = {
   xai: { url: 'https://api.x.ai/v1/models', headers: key => ({ authorization: `Bearer ${key}` }) },
   kimi: { url: 'https://api.moonshot.ai/v1/models', headers: key => ({ authorization: `Bearer ${key}` }) },
   deepseek: { url: 'https://api.deepseek.com/models', headers: key => ({ authorization: `Bearer ${key}` }) },
+  subq: { url: 'https://api.subq.ai/v1/models', headers: key => ({ authorization: `Bearer ${key}` }) },
   // BFL answers 403 for an unknown key and 422 for a malformed one.
   bfl: { url: 'https://api.bfl.ai/v1/credits', headers: key => ({ 'x-key': key }), keyRejectedStatuses: [422] },
 };

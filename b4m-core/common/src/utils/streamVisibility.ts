@@ -228,6 +228,9 @@ export const REASONING_CHANNEL_BY_ADAPTER_FAMILY: Record<AdapterFamily, Reasonin
   xai: 'always',
   kimi: 'always',
   deepseek: 'always',
+  // subqBackend emits no reasoning at all: SubQ returns it encrypted, and it is kept only for replay.
+  // The adapter's text channel carries the answer alone.
+  subq: 'never',
   ollama: 'always',
   'bedrock-deepseek': 'always',
   'bedrock-moonshot': 'always',

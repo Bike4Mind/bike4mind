@@ -107,6 +107,7 @@ const BACKEND_LABEL: Readonly<Record<ModelBackend, string>> = {
   [ModelBackend.XAI]: 'xAI',
   [ModelBackend.Kimi]: 'Moonshot',
   [ModelBackend.DeepSeek]: 'DeepSeek',
+  [ModelBackend.SubQ]: 'SubQ',
   [ModelBackend.VoyageAI]: 'Voyage AI',
   [ModelBackend.LocalImage]: 'Local image',
   [ModelBackend.AWS]: 'AWS',

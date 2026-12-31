@@ -9,6 +9,7 @@ import {
   MODEL_LIST_REVISION_MEMO_MS,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
+import { createHash } from 'node:crypto';
 import { backendForAdapterFamily } from './adapterFamilyDispatch';
 import { ANTHROPIC_FEDERATED_KEY, AnthropicBackend } from './anthropicBackend';
 import { AWSBackend } from './awsBackend';
@@ -39,6 +40,7 @@ import { KimiBackend } from './kimiBackend';
 import { LocalImageBackend } from './localImageBackend';
 import { OllamaBackend } from './ollamaBackend';
 import { OPENAI_FEDERATED_KEY, OpenAIBackend } from './openaiBackend';
+import { SubqBackend } from './subqBackend';
 import { XAIBackend } from './xaiBackend';
 
 export function getLlmByModel(
@@ -207,6 +209,10 @@ export function getLlmByModel(
     case 'deepseek':
       if (apiKeyTable.deepseek === 'expired') throw new Error('DeepSeek API key is expired');
       backend = apiKeyTable.deepseek ? new DeepSeekBackend(apiKeyTable.deepseek, logger) : null;
+      break;
+    case 'subq':
+      if (apiKeyTable.subq === 'expired') throw new Error('SubQ API key is expired');
+      backend = apiKeyTable.subq ? new SubqBackend(apiKeyTable.subq, logger) : null;
       break;
     case 'aws':
       backend = new AWSBackend();
@@ -392,6 +398,8 @@ function getModelCacheKey(
         if (k === ModelBackend.Anthropic && value === ANTHROPIC_FEDERATED_KEY) return `${k}:federated-symbol`;
         throw new TypeError('Unrecognized federated provider credential');
       }
+      // SubQ's list varies by credential, even between two keys that are both set.
+      if (value && k === ModelBackend.SubQ) return `${k}:#${createHash('sha256').update(value).digest('hex')}`;
       if (value && RUNTIME_DISCOVERED_BACKENDS.includes(k as ModelBackend)) return `${k}:#${hashKeyValue(value)}`;
       return `${k}:${value ? '1' : '0'}`;
     })
@@ -404,7 +412,7 @@ export interface GetAvailableModelsOptions {
    * Deadline for one backend's listing call, in ms. A backend that misses it
    * contributes nothing instead of holding up the whole fan-out. Omitted means no
    * deadline for static backends; runtime-discovered ones (RUNTIME_DISCOVERED_BACKENDS)
-   * then get RUNTIME_LISTING_DEFAULT_TIMEOUT_MS.
+   * and SubQ then get RUNTIME_LISTING_DEFAULT_TIMEOUT_MS.
    */
   perBackendTimeoutMs?: number;
   /**
@@ -563,6 +571,7 @@ async function buildModelList(
   const xaiKey = resolveListingKey(ModelBackend.XAI, gateCtx);
   const kimiKey = resolveListingKey(ModelBackend.Kimi, gateCtx);
   const deepseekKey = resolveListingKey(ModelBackend.DeepSeek, gateCtx);
+  const subqKey = resolveListingKey(ModelBackend.SubQ, gateCtx);
   const localImageBaseUrl = resolveListingKey(ModelBackend.LocalImage, gateCtx);
 
   const backends = {
@@ -584,6 +593,7 @@ async function buildModelList(
     [ModelBackend.XAI]: xaiKey ? new XAIBackend(xaiKey) : null,
     [ModelBackend.Kimi]: kimiKey ? new KimiBackend(kimiKey) : null,
     [ModelBackend.DeepSeek]: deepseekKey ? new DeepSeekBackend(deepseekKey) : null,
+    [ModelBackend.SubQ]: subqKey ? new SubqBackend(subqKey) : null,
     [ModelBackend.AWS]: isBackendUsable(ModelBackend.AWS, gateCtx) ? new AWSBackend() : null,
     [ModelBackend.LocalImage]: localImageBaseUrl ? new LocalImageBackend(localImageBaseUrl) : null,
   } as const;
@@ -591,10 +601,11 @@ async function buildModelList(
   const backendPromises = Object.entries(backends).map(async ([backendName, backend]) => {
     if (!backend) return { backendName, models: [] };
 
-    const live = RUNTIME_DISCOVERED_BACKENDS.includes(backendName as ModelBackend);
+    const live = backend instanceof SubqBackend || RUNTIME_DISCOVERED_BACKENDS.includes(backendName as ModelBackend);
     const timeoutMs = perBackendTimeoutMs || (live ? RUNTIME_LISTING_DEFAULT_TIMEOUT_MS : 0);
     try {
-      const listing = backend.getModelInfo();
+      const listing =
+        backend instanceof SubqBackend ? backend.getAvailableModelInfo(timeoutMs) : backend.getModelInfo();
       const models = await (timeoutMs ? withListingTimeout(listing, timeoutMs, backendName) : listing);
       return { backendName, models };
     } catch (error) {
@@ -638,7 +649,12 @@ async function buildModelList(
     }
   }
 
-  merged = await alignRouteTwinNames(merged);
+  // Catalog rows describe the deployment, while the SubQ list is scoped to this caller's key.
+  // Apply that boundary after the merge so a seeded row cannot reintroduce an unavailable version.
+  const allowedSubqIds = new Set(backendModels.filter(m => m.backend === ModelBackend.SubQ).map(m => m.id));
+  merged = await alignRouteTwinNames(
+    merged.filter(m => (m.backend !== ModelBackend.SubQ && m.adapterFamily !== 'subq') || allowedSubqIds.has(m.id))
+  );
 
   // Overlay versioned catalog prices when the app wired a provider.
   let priced = merged;
@@ -693,6 +709,7 @@ export async function isModelProviderConfigured(modelId: string, apiKeys: ApiKey
     [ModelBackend.XAI, () => new XAIBackend(placeholder)],
     [ModelBackend.Kimi, () => new KimiBackend(placeholder)],
     [ModelBackend.DeepSeek, () => new DeepSeekBackend(placeholder)],
+    [ModelBackend.SubQ, () => new SubqBackend(placeholder)],
     [ModelBackend.Bedrock, () => new UndifferentiatedBedrockBackend()],
   ];
   for (const [backend, build] of statics) {
@@ -745,6 +762,8 @@ export * from './degenerateStreamGuard';
 export * from './dispatchModel';
 export * from './dispatchResolver';
 export * from './endUserId';
+export { SubqBackend, subqPromptCacheKey } from './subqBackend';
+export * from './subqParams';
 export * from './mergeCatalog';
 export * from './openaiReasoning';
 export { matchesOpenAIResponseModel } from './openaiModelIdentity';

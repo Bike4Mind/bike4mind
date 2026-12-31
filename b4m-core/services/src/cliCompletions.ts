@@ -91,6 +91,7 @@ import {
   type ICompletionOptions,
   type ICompletionOptionTools,
   isModelProviderConfigured,
+  isSubqModel,
   isAdaptiveThinkingByDefault,
 } from '@bike4mind/llm-adapters';
 import { resolveDeprecatedModelId, resolveSuccessorChain } from '@bike4mind/llm-adapters/resolveDeprecatedModel';
@@ -389,6 +390,7 @@ const AUTO_CACHING_BACKENDS: ReadonlySet<ModelBackend> = new Set([
   ModelBackend.OpenAI,
   ModelBackend.Kimi,
   ModelBackend.DeepSeek,
+  ModelBackend.SubQ,
   ModelBackend.Gemini,
   ModelBackend.XAI,
 ]);
@@ -879,13 +881,16 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       logger?.warn?.('[cliCompletions] live model listing failed; answering 503', { model, failedListings });
       throw providerUnavailable(`Model listing for ${failedRuntime.join(', ')} is unavailable; retry shortly.`);
     }
+    if (isSubqModel(model) && failedListings.includes(ModelBackend.SubQ)) {
+      throw providerUnavailable('SubQ model listing is unavailable with the configured key.');
+    }
     const providerConfigured = await isModelProviderConfigured(model, apiKeys).catch((cause: unknown) => {
       logger?.error?.('[cliCompletions] provider check failed; answering 503', { model, cause });
       return false;
     });
     if (!providerConfigured) throw providerUnavailable();
-    // A retired or unlisted model on a configured provider must be changed by the caller; a retryable status would loop
-    // clients forever. Catalogued ids come from static listings, which cannot fail, so absence here is not transient.
+    // A retired or unlisted model on a configured provider must be changed by the caller.
+    // A SubQ listing failure was handled above; a successful list can exclude this version for the effective key.
     logger?.warn?.('[cliCompletions] catalogued model unavailable on a configured provider', { model });
     throw unknownModel;
   }
@@ -1316,6 +1321,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
   // Per-request breakdown of the same totals, from adapters that report it; prices each request on
   // its own long-context tier. Same assign-not-add contract.
   let finalTurnUsage: TurnUsage[] | undefined;
+  let estimatedSubqUsage = false;
   // Informational subset of finalOutputTokens, never billed. Undefined until a provider
   // reports a count, and checked against undefined (not truthiness) so a reported 0 survives.
   let finalReasoningTokens: number | undefined;
@@ -1347,6 +1353,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       turns: finalTurnUsage,
       tierBasisTokens: finalInputTokens + finalCacheReadTokens + finalCacheCreationTokens,
       cacheWrite1hTokens: finalCacheWrite1hTokens(),
+      localEstimate: estimatedSubqUsage,
     });
 
   const reasoningWithholder = withholdReasoning ? createReasoningWithholder(reasoningChannel) : null;
@@ -1446,7 +1453,12 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
   const errorPricingModel = modelInfo && useServerTools ? structuredClone(modelInfo) : undefined;
   const captureCompletedErrorTurns = (turns: TurnUsage[] | undefined) => {
     if (!Array.isArray(turns) || !turns.length || turns.length < completedErrorTurns.length) return;
-    const optionalCountKeys = ['cacheReadInputTokens', 'cacheCreationInputTokens', 'cacheWrite1hInputTokens'] as const;
+    const optionalCountKeys = [
+      'cacheReadInputTokens',
+      'cacheCreationInputTokens',
+      'cacheWrite1hInputTokens',
+      'imageInputTokens',
+    ] as const;
     const countKeys = ['inputTokens', 'outputTokens', ...optionalCountKeys] as const;
     const keys = [...countKeys, 'startedAt', 'finishedAt'] as const;
     const next: TurnUsage[] = [];
@@ -1464,6 +1476,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
         if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) return;
       }
       if ((turn.cacheWrite1hInputTokens ?? 0) > (turn.cacheCreationInputTokens ?? 0)) return;
+      if ((turn.imageInputTokens ?? 0) > turn.inputTokens) return;
       if (
         [turn.startedAt, turn.finishedAt].some(
           value => value !== undefined && !Number.isFinite(new Date(value).getTime())
@@ -1663,6 +1676,19 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     }
   }
 
+  // The gateway can omit the final usage frame. Settle delivered SubQ output using the
+  // same list rates as the chat fallback, without inventing cache or image usage.
+  if (
+    modelInfo?.backend === ModelBackend.SubQ &&
+    finalInputTokens + finalCacheReadTokens + finalCacheCreationTokens + finalOutputTokens === 0 &&
+    streamedOutputChars > 0
+  ) {
+    estimatedSubqUsage = true;
+    finalTurnUsage = undefined;
+    finalInputTokens = estimateInputTokens(messages);
+    finalOutputTokens = estimateStreamedOutputTokens(streamedOutputChars, runModel);
+  }
+
   // An abort that threw before any usage frame reported nothing: price its prompt on the local
   // estimate, so the output estimate below has an input to go with.
   if (abortError !== undefined && finalInputTokens + finalCacheReadTokens + finalCacheCreationTokens === 0) {
@@ -1776,6 +1802,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
         costUsd: finalUsdCost,
         creditsCharged,
         ...settledPriceStamp(modelInfo!),
+        ...(estimatedSubqUsage ? { settledBasis: 'local' as const } : {}),
         // Same refund key the web chat path records: a stream aborted as degenerate is
         // priced normally (the provider tokens were spent) but must not read as a clean,
         // fully-valued success. See usageEventStatusForFinish.
