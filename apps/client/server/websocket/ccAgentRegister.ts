@@ -124,12 +124,14 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
   const auth = await resolveBridgeWsAuth({
     accessToken,
     connectionId,
-    endpoint: 'ws/cc_agent_register',
+    managementEndpoint: endpoint,
+    action: 'cc_agent_register',
+    instanceId,
     logger,
     handlerName: 'CC_AGENT_REGISTER',
     recordKeyUse: true,
   });
-  if (!auth) return { statusCode: 401 };
+  if (!auth.ok) return { statusCode: auth.statusCode };
   const { userId } = auth;
 
   // Tavern access gate: a valid bridge identity isn't enough - the owning user

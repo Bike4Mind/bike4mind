@@ -42,12 +42,14 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
   const auth = await resolveBridgeWsAuth({
     accessToken,
     connectionId,
-    endpoint: 'ws/cc_agent_event',
+    managementEndpoint: endpoint,
+    action: 'cc_agent_event',
+    instanceId,
     logger,
     handlerName: 'CC_AGENT_EVENT',
     recordKeyUse: false,
   });
-  if (!auth) return { statusCode: 401 };
+  if (!auth.ok) return { statusCode: auth.statusCode };
   const { userId, apiKeyId } = auth;
 
   // Bridge is the sole caller of this action in steady state and always
