@@ -610,12 +610,15 @@ describe('help feedback consolidation', () => {
    * it. Every other test here uses a user with no organization, which exercises only the fallback.
    */
   it('derives the submitter organization onto the routed report', async () => {
-    const org = await Organization.create({ name: 'Acme Health', userId: 'owner-1' });
     const user = await User.create({
       username: 'org-user',
       name: 'Org User',
       email: 'org-user@example.com',
-      organizationId: org._id,
+    });
+    const org = await Organization.create({
+      name: 'Acme Health',
+      userId: 'owner-1',
+      users: [{ userId: user.id, permissions: ['read'] }],
     });
 
     await call(articleHandler, 'POST', user, { slug: 'a', rating: 'not_helpful', comment: 'scoped note' });
