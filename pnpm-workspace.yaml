@@ -68,6 +68,7 @@ overrides:
   "mongodb@>=7.0.0 <7.8.0": "^7.8.0"
   # cheerio and the hast-util HTML parsers still ask for parse5 7 (GHSA-wp8c-jm64-5g84, #11160).
   "parse5@>=7.0.0 <8.1.1": "^8.1.1"
+  "ws@>=8.0.0 <8.23.4": "^8.23.4"
 
 ignoredBuiltDependencies:
   - "aws-sdk"
