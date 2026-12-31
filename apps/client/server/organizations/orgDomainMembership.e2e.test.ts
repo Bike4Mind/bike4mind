@@ -314,7 +314,7 @@ it.each(['auto-join', 'suggest'] as const)(
       expect((await joinOrgViaDomain(user.id, org.id.toUpperCase())).joined).toBe(true);
     }
     await expectRepaired(org.id, user.id);
-    await User.collection.updateOne({ _id: user._id }, { $set: { organizationId: org.id.toUpperCase() } });
+    await User.collection.updateOne({ _id: user._id }, { $set: { organizationId: null } });
     if (policy === 'auto-join') await applyOrgDomainMembership(user.id, user.email!);
     else await joinOrgViaDomain(user.id, org.id.toUpperCase());
     await expectRepaired(org.id, user.id);
@@ -376,4 +376,34 @@ it.each(['auto-join', 'suggest'] as const)('keeps a %s join successful when its 
     },
   ]);
   await expectRepaired(org.id, user.id);
+});
+
+describe('who pays after joining by domain', () => {
+  const payerOf = async (userId: string) => {
+    const user = (await User.findById(userId).lean())!;
+    return { organizationId: user.organizationId?.toString() ?? null, hasChosenPayer: user.hasChosenPayer };
+  };
+  const join = (policy: 'auto-join' | 'suggest', userId: string, orgId: string) =>
+    policy === 'auto-join' ? applyOrgDomainMembership(userId, 'dee@example.com') : joinOrgViaDomain(userId, orgId);
+
+  it.each(['auto-join', 'suggest'] as const)('a %s join keeps the Personal choice', async policy => {
+    const org = await makeOrg();
+    await makeClaim(org.id, { policy });
+    const user = await makeUser('dee@example.com');
+    await User.updateOne({ _id: user._id }, { $set: { organizationId: null, hasChosenPayer: true } });
+
+    expect((await join(policy, user.id, org.id)).joined).toBe(true);
+    expect(await payerOf(user.id)).toEqual({ organizationId: null, hasChosenPayer: true });
+  });
+
+  it.each(['auto-join', 'suggest'] as const)('a %s join keeps another organization as the payer', async policy => {
+    const org = await makeOrg();
+    const payer = await makeOrg();
+    await makeClaim(org.id, { policy });
+    const user = await makeUser('dee@example.com');
+    await User.updateOne({ _id: user._id }, { $set: { organizationId: payer._id } });
+
+    expect((await join(policy, user.id, org.id)).joined).toBe(true);
+    expect((await payerOf(user.id)).organizationId).toBe(payer.id);
+  });
 });

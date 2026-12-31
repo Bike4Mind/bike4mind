@@ -46,7 +46,7 @@ describe('organizationService - create', () => {
         },
         users: {
           findById: vi.fn().mockResolvedValue(null),
-          update: vi.fn().mockResolvedValue(null),
+          fillPayerOnJoin: vi.fn().mockResolvedValue(true),
         },
       },
     };
@@ -191,28 +191,19 @@ describe('organizationService - create', () => {
     );
   });
 
-  describe('billing-owner active-org context (#1388)', () => {
-    it("sets the creating owner's organizationId to the new org when they have none", async () => {
+  describe("billing owner's saved payer (#1388)", () => {
+    it("offers the new org as the creating owner's payer", async () => {
       await create(
         mockUser as IUserDocument, // no organizationId
         { name: 'Test Organization', personal: false, seats: 1, stripeCustomerId: null },
         mockAdapters
       );
-      expect(mockAdapters.db.users.update).toHaveBeenCalledWith({ id: 'user1', organizationId: 'org1' });
+      expect(mockAdapters.db.users.fillPayerOnJoin).toHaveBeenCalledWith('user1', 'org1');
       // Owner is the caller, so no lookup is needed.
       expect(mockAdapters.db.users.findById).not.toHaveBeenCalled();
     });
 
-    it('does NOT overwrite an owner who already has an active org', async () => {
-      await create(
-        { ...mockUser, organizationId: 'existing-org' } as IUserDocument,
-        { name: 'Test Organization', personal: false, seats: 1, stripeCustomerId: null },
-        mockAdapters
-      );
-      expect(mockAdapters.db.users.update).not.toHaveBeenCalled();
-    });
-
-    it('sets the org context on the billing owner (loaded) when billingOwnerId differs from the caller', async () => {
+    it('offers it to the billing owner (loaded) when billingOwnerId differs from the caller', async () => {
       mockAdapters.db.users.findById.mockResolvedValue({
         id: 'owner2',
         name: 'Owner Two',
@@ -225,22 +216,7 @@ describe('organizationService - create', () => {
         mockAdapters
       );
       expect(mockAdapters.db.users.findById).toHaveBeenCalledWith('owner2');
-      expect(mockAdapters.db.users.update).toHaveBeenCalledWith({ id: 'owner2', organizationId: 'org1' });
-    });
-
-    it('leaves an on-behalf owner untouched when they already have an active org', async () => {
-      mockAdapters.db.users.findById.mockResolvedValue({
-        id: 'owner2',
-        name: 'Owner Two',
-        email: 'owner2@example.com',
-        organizationId: 'owner2-org',
-      });
-      await create(
-        mockUser as IUserDocument,
-        { name: 'Test Organization', personal: false, seats: 1, stripeCustomerId: null, billingOwnerId: 'owner2' },
-        mockAdapters
-      );
-      expect(mockAdapters.db.users.update).not.toHaveBeenCalled();
+      expect(mockAdapters.db.users.fillPayerOnJoin).toHaveBeenCalledWith('owner2', 'org1');
     });
   });
 

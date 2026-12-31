@@ -309,6 +309,8 @@ export async function adminUpdateUser(
   // the balance outside the ledger `$inc`.
   const writeData = toUserUpdatePartial(builtUser, builtParams);
   delete (writeData as { currentCredits?: number }).currentCredits;
+  // An org move settles the payer below by the shared join and departure rules, never as a plain write.
+  delete (writeData as { organizationId?: string | null }).organizationId;
 
   // Validate the org move before the ledger so an unknown org cannot leave a
   // committed balance behind; the membership writes themselves stay after it.
@@ -404,6 +406,12 @@ export async function adminUpdateUser(
       await db.organizations.update({ id: newOrg.id, users: updatedUsers });
     }
   }
+
+  if (params.organizationId === null) await db.users.resetPayer(user.id);
+  if (currentOrg && newOrg && String(currentOrg.id) !== String(newOrg.id)) {
+    await db.users.clearPayerForOrganization(user.id, String(currentOrg.id));
+  }
+  if (newOrg) await db.users.fillPayerOnJoin(user.id, String(newOrg.id));
 
   await writeUserUpdate(db.users, writeData);
 

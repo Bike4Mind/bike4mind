@@ -64,6 +64,9 @@ function makeAdapters(startingCredits: number) {
       }),
       findByIdWithPassword: vi.fn().mockImplementation(async () => target),
       update,
+      fillPayerOnJoin: vi.fn(),
+      clearPayerForOrganization: vi.fn(),
+      resetPayer: vi.fn(),
       existsOtherUserWithUsername: vi.fn().mockResolvedValue(false),
       existsOtherUserWithEmail: vi.fn().mockResolvedValue(false),
       setModerationStatus: vi.fn().mockResolvedValue(undefined),
@@ -1085,5 +1088,28 @@ describe('mfaEnforcement is not writable through user updates', () => {
   ])('%s strips it', (_label, schema) => {
     expect(Object.keys(schema.shape)).not.toContain('mfaEnforcement');
     expect(schema.parse({ id: TARGET_ID, mfaEnforcement: 'force' })).not.toHaveProperty('mfaEnforcement');
+  });
+});
+
+describe('adminUpdateUser - who pays after an org move', () => {
+  const move = async (from: string | null, organizationId: string | null) => {
+    const { adapters, target, update } = makeAdapters(100);
+    target.organizationId = from as string;
+    adapters.db.organizations.findById.mockImplementation(async (id: string) => ({ id, userId: 'owner', users: [] }));
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, organizationId }, adapters);
+    return { users: adapters.db.users, update };
+  };
+
+  it('clears the payer of the org left and offers the new one, never writing it directly', async () => {
+    const { users, update } = await move('org-old', 'org-new');
+    expect(users.clearPayerForOrganization).toHaveBeenCalledExactlyOnceWith(TARGET_ID, 'org-old');
+    expect(users.fillPayerOnJoin).toHaveBeenCalledExactlyOnceWith(TARGET_ID, 'org-new');
+    for (const [written] of update.mock.calls) expect(written).not.toHaveProperty('organizationId');
+  });
+
+  it('resets the payer when the organization is cleared', async () => {
+    const { users } = await move('org-old', null);
+    expect(users.resetPayer).toHaveBeenCalledExactlyOnceWith(TARGET_ID);
+    expect(users.fillPayerOnJoin).not.toHaveBeenCalled();
   });
 });

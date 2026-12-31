@@ -17,13 +17,6 @@ describe('organizationService - leave', () => {
     email: 'member@example.com',
   };
 
-  // Production hands `leave` a hydrated Mongoose doc whose `organizationId` is an ObjectId, NOT the
-  // string the IUserDocument type advertises (UserModel declares Schema.Types.ObjectId with no
-  // stringifying transform). A plain-string fixture makes a strict `===` against the route param
-  // pass and hides the whole class of bug where the service forgets to normalize - which is exactly
-  // how a never-firing pointer clear shipped. Mimic the runtime shape instead.
-  const orgPointer = (id: string) => ({ toString: () => id }) as unknown as IUserDocument['organizationId'];
-
   const memberUserShare = {
     userId: 'user1',
     permissions: [Permission.read, Permission.update],
@@ -65,7 +58,7 @@ describe('organizationService - leave', () => {
           removeMember: vi.fn().mockResolvedValue(undefined),
         },
         users: {
-          update: vi.fn().mockResolvedValue(undefined),
+          clearPayerForOrganization: vi.fn().mockResolvedValue(undefined),
           removeGroupsFromUser: vi.fn().mockResolvedValue(undefined),
         },
         orgArtifactRoles: { deleteForDepartedMember: vi.fn().mockResolvedValue(0) },
@@ -112,51 +105,18 @@ describe('organizationService - leave', () => {
     expect(result.users).toEqual([secondUserShare]);
   });
 
-  it("clears organizationId when the left org was the user's selected org", async () => {
-    const memberWithSelectedOrg = { ...mockMemberUser, organizationId: orgPointer('org1') } as IUserDocument;
-
-    await leave(memberWithSelectedOrg, { id: 'org1' }, mockAdapters);
-
-    expect(mockAdapters.db.users.update).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'user1', organizationId: null })
-    );
-    // leave must NOT mutate the caller-supplied user (retry-safety, see below).
-    expect(memberWithSelectedOrg.organizationId?.toString()).toBe('org1');
-  });
-
-  it('clears organizationId when the route id is spelled differently from the stored id', async () => {
-    const member = { ...mockMemberUser, organizationId: orgPointer('org1') } as IUserDocument;
-
-    await leave(member, { id: 'ORG1' }, mockAdapters);
-
-    expect(mockAdapters.db.users.update).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'user1', organizationId: null })
-    );
-  });
-
-  it("does NOT clear organizationId when the user's selected org is a different org", async () => {
-    const memberWithOtherOrg = { ...mockMemberUser, organizationId: orgPointer('other-org') } as IUserDocument;
-
-    await leave(memberWithOtherOrg, { id: 'org1' }, mockAdapters);
-
-    expect(mockAdapters.db.users.update).not.toHaveBeenCalled();
-    expect(memberWithOtherOrg.organizationId?.toString()).toBe('other-org');
-  });
-
-  it('re-issues the org-clear write on a withTransaction retry (no in-memory poisoning)', async () => {
-    // withTransaction re-runs the callback against the SAME `user` object on a transient error
-    // (leave never re-fetches it). Because leave no longer mutates the user, the guard stays true
-    // and the idempotent set-to-null is issued on EVERY attempt. The old code mutated
-    // user.organizationId after attempt 1, which flipped the guard false on a commit-time retry
-    // and silently skipped the write - leaving a stale organizationId.
+  it('clears the saved payer for the left org, by its stored id, on every retry', async () => {
     const user = { ...mockMemberUser, organizationId: 'org1', groups: ['g-org1', 'keep'] } as IUserDocument;
     mockAdapters.db.groups.findByOrganization.mockResolvedValue([{ id: 'g-org1' }]);
 
-    await leave(user, { id: 'org1' }, mockAdapters); // attempt 1
-    await leave(user, { id: 'org1' }, mockAdapters); // retry
+    await leave(user, { id: 'ORG1' }, mockAdapters);
+    // withTransaction re-runs the callback against the SAME `user` object, so leave must not mutate it.
+    await leave(user, { id: 'ORG1' }, mockAdapters);
 
-    const orgClearCalls = mockAdapters.db.users.update.mock.calls.filter(([p]: any) => p.organizationId === null);
-    expect(orgClearCalls).toHaveLength(2);
+    expect(mockAdapters.db.users.clearPayerForOrganization.mock.calls).toEqual([
+      ['user1', 'org1'],
+      ['user1', 'org1'],
+    ]);
     expect(mockAdapters.db.users.removeGroupsFromUser).toHaveBeenCalledWith('user1', ['g-org1']);
     expect(user.organizationId).toBe('org1');
   });
@@ -173,9 +133,6 @@ describe('organizationService - leave', () => {
 
     expect(mockAdapters.db.groups.findByOrganization).toHaveBeenCalledWith('org1');
     expect(mockAdapters.db.users.removeGroupsFromUser).toHaveBeenCalledWith('user1', ['g-org1-a', 'g-org1-b']);
-    expect(mockAdapters.db.users.update).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'user1', organizationId: null })
-    );
   });
 
   it("purges org groups even when the left org is not the user's selected org", async () => {
@@ -185,7 +142,6 @@ describe('organizationService - leave', () => {
     await leave(member, { id: 'org1' }, mockAdapters);
 
     expect(mockAdapters.db.users.removeGroupsFromUser).toHaveBeenCalledWith('user1', ['g-org1-a']);
-    expect(mockAdapters.db.users.update).not.toHaveBeenCalled(); // selected org untouched
     expect(member.organizationId).toBe('other-org');
   });
 

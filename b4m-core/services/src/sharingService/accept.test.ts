@@ -33,7 +33,7 @@ describe('sharingService - acceptInvite (Organization)', () => {
         clearRemovedMember: Mock;
         ensureUserDetails: Mock;
       };
-      users: { findById: Mock; update: Mock };
+      users: { findById: Mock; update: Mock; fillPayerOnJoin: Mock };
     };
   };
 
@@ -91,7 +91,7 @@ describe('sharingService - acceptInvite (Organization)', () => {
           clearRemovedMember: vi.fn(),
           ensureUserDetails: vi.fn(),
         },
-        users: { findById: vi.fn(), update: vi.fn() },
+        users: { findById: vi.fn(), update: vi.fn(), fillPayerOnJoin: vi.fn() },
       },
     };
   });
@@ -109,8 +109,8 @@ describe('sharingService - acceptInvite (Organization)', () => {
     expect(mockAdapters.db.organization.clearRemovedMember).toHaveBeenCalledWith(organizationId, userId);
   });
 
-  it("sets the accepting user's organizationId and persists the user", async () => {
-    const user = makeUser();
+  it('leaves who pays to the shared join helper, whatever the user had', async () => {
+    const user = makeUser({ organizationId: 'previous-org' });
     mockAdapters.db.users.findById.mockImplementation(async (id: string) =>
       id === 'minter' ? makeUser({ id: 'minter' }) : user
     );
@@ -119,9 +119,8 @@ describe('sharingService - acceptInvite (Organization)', () => {
 
     await acceptInvite(userId, { id: inviteId }, mockAdapters as any);
 
-    expect(mockAdapters.db.users.update).toHaveBeenCalledTimes(1);
-    expect(mockAdapters.db.users.update.mock.calls[0][0]).toStrictEqual({ id: userId, organizationId });
-    expect(mockAdapters.db.users.update.mock.calls[0][1]).toBeUndefined();
+    expect(mockAdapters.db.users.fillPayerOnJoin).toHaveBeenCalledExactlyOnceWith(userId, organizationId);
+    expect(mockAdapters.db.users.update).not.toHaveBeenCalled();
     expect(mockAdapters.db.invites.acceptRecipient).toHaveBeenCalledWith(inviteId, 'member@example.com');
   });
 
@@ -171,7 +170,7 @@ describe('sharingService - acceptInvite (Organization)', () => {
     });
   });
 
-  it('adds the member before persisting the user (membership is fully provisioned)', async () => {
+  it('adds the member before settling the payer (membership is fully provisioned)', async () => {
     const callOrder: string[] = [];
     mockAdapters.db.users.findById.mockImplementation(async (id: string) =>
       makeUser(id === 'minter' ? { id: 'minter' } : {})
@@ -182,29 +181,13 @@ describe('sharingService - acceptInvite (Organization)', () => {
       callOrder.push('organization.add');
       return {};
     });
-    mockAdapters.db.users.update.mockImplementation(async () => {
-      callOrder.push('users.update');
+    mockAdapters.db.users.fillPayerOnJoin.mockImplementation(async () => {
+      callOrder.push('users.fillPayerOnJoin');
     });
 
     await acceptInvite(userId, { id: inviteId }, mockAdapters as any);
 
-    expect(callOrder).toEqual(['organization.add', 'users.update']);
-  });
-
-  it('overwrites a previously selected organizationId with the newly accepted one', async () => {
-    // organizationId is the *currently selected* org; accepting a new invite
-    // selects that org, matching organizationService.addMember.
-    const user = makeUser({ organizationId: 'previous-org' });
-    mockAdapters.db.users.findById.mockImplementation(async (id: string) =>
-      id === 'minter' ? makeUser({ id: 'minter' }) : user
-    );
-    mockAdapters.db.invites.findById.mockResolvedValue(makeInvite());
-    mockAdapters.db.organization.findById.mockResolvedValue(makeOrganization());
-
-    await acceptInvite(userId, { id: inviteId }, mockAdapters as any);
-
-    expect(mockAdapters.db.users.update).toHaveBeenCalledTimes(1);
-    expect(mockAdapters.db.users.update.mock.calls[0][0]).toStrictEqual({ id: userId, organizationId });
+    expect(callOrder).toEqual(['organization.add', 'users.fillPayerOnJoin']);
   });
 
   it('throws when the organization is full and does not update the user', async () => {
@@ -562,7 +545,7 @@ describe('sharingService - acceptInvite (Group)', () => {
       fabFiles: { shareable: { updateUserShares: Mock }; findById: Mock; update: Mock; findAllByIds: Mock };
       groups: { findById: Mock };
       organization: { findById: Mock; update: Mock };
-      users: { findById: Mock; update: Mock };
+      users: { findById: Mock; update: Mock; fillPayerOnJoin: Mock };
     };
   };
 
@@ -614,7 +597,7 @@ describe('sharingService - acceptInvite (Group)', () => {
         fabFiles: { shareable: shares(), findById: vi.fn(), update: vi.fn(), findAllByIds: vi.fn() },
         groups: { findById: vi.fn() },
         organization: { findById: vi.fn(), update: vi.fn() },
-        users: { findById: vi.fn(), update: vi.fn() },
+        users: { findById: vi.fn(), update: vi.fn(), fillPayerOnJoin: vi.fn() },
       },
     };
   });
@@ -715,7 +698,7 @@ describe('sharingService - acceptInvite (FabFile recipient membership)', () => {
       projects: { shareable: shares(), findById: vi.fn(), update: vi.fn() },
       groups: { findById: vi.fn() },
       organization: { findById: vi.fn(), update: vi.fn(), ensureUserDetails: vi.fn() },
-      users: { findById: vi.fn(), update: vi.fn() },
+      users: { findById: vi.fn(), update: vi.fn(), fillPayerOnJoin: vi.fn() },
     },
   });
 
@@ -850,7 +833,7 @@ describe('sharingService - acceptInvite (expiry)', () => {
       projects: { shareable: shares(), findById: vi.fn(), update: vi.fn() },
       groups: { findById: vi.fn() },
       organization: { findById: vi.fn(), update: vi.fn(), ensureUserDetails: vi.fn() },
-      users: { findById: vi.fn(), update: vi.fn() },
+      users: { findById: vi.fn(), update: vi.fn(), fillPayerOnJoin: vi.fn() },
     },
   });
 
@@ -930,7 +913,7 @@ describe('sharingService - acceptInvite (Session knowledgeId propagation)', () =
       projects: { shareable: shares(), findById: vi.fn(), update: vi.fn() },
       groups: { findById: vi.fn() },
       organization: { findById: vi.fn(), update: vi.fn(), ensureUserDetails: vi.fn() },
-      users: { findById: vi.fn(), update: vi.fn() },
+      users: { findById: vi.fn(), update: vi.fn(), fillPayerOnJoin: vi.fn() },
     },
   });
 

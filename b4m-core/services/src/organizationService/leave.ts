@@ -19,7 +19,7 @@ type OrganizationLeaveParameters = z.infer<typeof organizationLeaveSchema>;
 interface OrganizationLeaveAdapters extends PurgeOrgMembershipAdapters {
   db: PurgeOrgMembershipAdapters['db'] & {
     organizations: IOrganizationRepository;
-    users: Pick<IUserRepository, 'update' | 'removeGroupsFromUser'>;
+    users: Pick<IUserRepository, 'clearPayerForOrganization' | 'removeGroupsFromUser'>;
     groups: Pick<IGroupRepository, 'findByOrganization'>;
   };
 }
@@ -59,24 +59,7 @@ export const leave = async (
 
   await adapters.db.organizations.removeMember(organization.id, user.id);
 
-  // If the org they just left was their currently-selected org, clear it. Otherwise org-scoped
-  // access (data-lake AccessContext, team-wide prompts) would still be inferred from a stale
-  // organizationId - the inverse of the join-side invariant set in acceptOrganization/addMember.
-  //
-  // The guard reads `user.organizationId`, which this function never mutates, so a withTransaction
-  // retry (leave never re-fetches `user`) recomputes it identically and re-issues the same
-  // idempotent set-to-null - the earlier version mutated `user` in memory here, which flipped the
-  // guard false on a commit-time retry and silently skipped the write, leaving a stale org.
-  //
-  // Compare via toString(): `IUserDocument.organizationId` is TYPED as a string but production
-  // hands us a hydrated Mongoose doc where it is an ObjectId (UserModel declares
-  // Schema.Types.ObjectId with no stringifying transform), so a strict `===` against the route
-  // param is ALWAYS false and the pointer never cleared. The type does not catch this; every other
-  // reader of this field normalizes the same way (revokeAccess.ts, orgAccess.ts). Compare against
-  // the loaded org's canonical id, not the route param, whose spelling the lookup does not fix.
-  if (user.organizationId?.toString() === organization.id) {
-    await adapters.db.users.update({ id: user.id, organizationId: null });
-  }
+  await adapters.db.users.clearPayerForOrganization(user.id, organization.id);
 
   return organization;
 };

@@ -135,7 +135,6 @@ export async function deleteOrganization(
 
   await adapters.db.orgArtifactRoles.endForDeletedOrganization(id, user.id);
 
-  // Members would otherwise keep an active-org pointer to a deleted org and stay org-scoped.
   await adapters.db.users.clearOrganizationPointer(id);
 
   // Org-owned keys belong to the service account, so without this they keep authenticating after the
