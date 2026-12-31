@@ -10,6 +10,8 @@ export type Account = {
   seats?: number;
 };
 
+// The app's only choice of who pays (personal credits or an organization), set from the profile menu.
+// Read it here instead of adding another payer or credit-source control.
 // Apart from AccountSelector so data hooks (useModelInfo) can read it without importing LLMContext.
 interface SelectedAccountStore {
   selectedAccount: Account | null;

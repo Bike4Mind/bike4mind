@@ -159,6 +159,13 @@ userSchema.index({ organizationId: 1, createdAt: -1 }); // performance indexes t
 - **Always use Tanstack Router** (`@tanstack/react-router`) for client-side routing and its hooks (`useNavigate`, `useRouter`, `useLocation`, `useParams`).
 - **Do not** use Next.js router hooks (`next/router`, `next/navigation`). Next.js serves only the Pages-API backend; the app is a SPA.
 
+## Account selector (who pays)
+
+- Users already choose who pays (the payer, or credit source): personal credits or any organization they belong to. In the web app it is the cards at the top of the profile menu (`AccountCard` in `ProfileMenu.tsx`). State: `useSelectedAccount` (`apps/client/app/components/Credits/selectedAccountStore.ts`); list and selection logic: `useAccounts` (`AccountSelector.tsx`). The desktop app's version is `AccountSwitcher.tsx`.
+- The selection also decides which organization's models apply and which organization a new data lake is created in, not only the credits. Which lakes a user can read does not depend on the selection.
+- **Never add a second account, payer or credit-source control.** If a feature bills the wrong account, make it follow this selection.
+- A web request that spends credits must send the selected account (`switcherBillingTarget()` in `generationBillingTarget.ts` for generation routes). When none is sent, some routes fall back to the user's home organization.
+
 ## Public API endpoints
 
 - A **public** endpoint (one an API key can call) is defined by a single **contract** — the source of truth the handler, validation, OpenAPI spec, and typed client all derive from. Do not hand-write inline request schemas + separate doc entries for a public route.
