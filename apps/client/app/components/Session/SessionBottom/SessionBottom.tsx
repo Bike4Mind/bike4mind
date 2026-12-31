@@ -104,6 +104,7 @@ import { useAffordableModelOffer } from '../useAffordableModelOffer';
 import { useContinuesWithoutCredits } from '@client/app/hooks/useContinuesWithoutCredits';
 import { DailyLimitHeadsUp } from '../DailyLimitHeadsUp';
 import { DailyLimitSwitchNotice } from '../DailyLimitSwitchNotice';
+import { UpgradeReturnNote } from '../UpgradeReturnNote';
 import { isModelLocked, isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 import { estimateNextInputTokens } from '@client/app/utils/creditEstimate';
 import { FirstRunEvents } from '@bike4mind/common';
@@ -207,7 +208,13 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
   const setSessionFilesOpen = useAdvancedAISettings(state => state.setSessionFilesOpen);
   const [stream, setStream] = useState<boolean>(true);
   const { data: modelInfo } = useModelInfo();
-  const { accessibleModels, isLoading: isModelsLoading, isModelsError, refetchModels } = useAccessibleModels();
+  const {
+    accessibleModels,
+    accessibleTextModels,
+    isLoading: isModelsLoading,
+    isModelsError,
+    refetchModels,
+  } = useAccessibleModels();
   const hasModels = !!accessibleModels && accessibleModels.length > 0;
   // No model to send with: the placeholder says so instead of inviting a message.
   const noModels = !isModelsLoading && !hasModels;
@@ -671,6 +678,26 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
           data-testid="session-composer-notes"
           sx={[aboveBoxSx, { display: 'flex', flexDirection: 'column', gap: '8px', '&:not(:empty)': { mb: '8px' } }]}
         >
+          <UpgradeReturnNote
+            sessionId={currentSessionId}
+            sessionReady={
+              !isSessionOpening &&
+              !pendingFirstMessage &&
+              (!currentSessionId || currentSession?.id === currentSessionId)
+            }
+            selectedModelId={model}
+            accessibleModels={accessibleTextModels}
+            models={modelInfo}
+            history={chatHistory}
+            canSwitchModel={!isModelLocked(currentSession, adminAssistantPlatformPays)}
+            canSend={
+              singleModelTurn &&
+              pendingMessageFiles.length === 0 &&
+              !creditUi.replaceComposer &&
+              !shouldShowStopButton &&
+              !composerCallKind
+            }
+          />
           {affordableOffer.show && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
             <AffordableModelOffer
               enabled={singleModelTurn}

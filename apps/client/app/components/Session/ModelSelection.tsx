@@ -179,6 +179,8 @@ interface ModelSelectionProps {
   isModelSelectable?: (model: ModelInfo) => boolean;
   /** Hides the admin "Manage models" button, for embedded pickers whose host modal would stay open over /admin. */
   hideManageModels?: boolean;
+  /** The chat picker can carry a locked text model into this Billing entry. */
+  upgradeSessionId?: string | null;
 }
 
 export const SELF_HOSTED_BACKEND = SELF_HOSTED_PICKER_GROUP;
@@ -199,6 +201,7 @@ export const BACKEND_PRIORITY = [
   'xAI',
   'DeepSeek',
   'Moonshot',
+  'SubQ',
   'Mistral',
   'Black Forest Labs',
   'Cohere',
@@ -638,6 +641,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
   stickyHeader,
   isModelSelectable,
   hideManageModels,
+  upgradeSessionId,
 }) => {
   const { isLoading, error } = useModelInfo();
   const {
@@ -654,6 +658,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
   const theme = useTheme();
   const mode = theme.palette.mode;
   const isAdmin = useUser(s => s.isAdmin);
+  const userId = useUser(s => s.currentUser?.id);
   const setAdminTab = useAdminModal(s => s.setActiveTab);
   const navigate = useNavigate();
   const {
@@ -868,10 +873,25 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
 
   // lastUsedTextModel / lastUsedImageModel now ride along in buildModelSelectionPatch, which
   // setModel applies - see aiSettingsUtils.
-  const handleUpgrade = useCallback(() => {
-    onSelectionComplete?.();
-    openBillingView('plans');
-  }, [onSelectionComplete, openBillingView]);
+  const handleUpgrade = useCallback(
+    (lockedModel?: ModelInfo) => {
+      onSelectionComplete?.();
+      if (userId && lockedModel?.type === 'text' && upgradeSessionId !== undefined) {
+        openBillingView('plans', {
+          upgradeModel: {
+            id: lockedModel.id,
+            name: lockedModel.name,
+            sessionId: upgradeSessionId,
+            userId,
+            at: Date.now(),
+          },
+        });
+      } else {
+        openBillingView('plans');
+      }
+    },
+    [upgradeSessionId, userId, onSelectionComplete, openBillingView]
+  );
 
   // The free-tier gate locks every modality, so the locked group follows the type the list shows
   // (same choice as `availableModels` above).

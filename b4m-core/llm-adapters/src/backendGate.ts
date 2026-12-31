@@ -45,6 +45,7 @@ export interface EffectiveLLMKeys {
   xai?: string | null;
   kimi?: string | null;
   deepseek?: string | null;
+  subq?: string | null;
   voyageai?: string | null;
   /** The getEffectiveLLMApiKeys spelling of the local-image base URL. */
   imageGen?: string | null;
@@ -77,6 +78,7 @@ export function buildApiKeyTable(keys: EffectiveLLMKeys): ApiKeyTable {
     [ModelBackend.XAI]: keys.xai || undefined,
     [ModelBackend.Kimi]: keys.kimi || undefined,
     [ModelBackend.DeepSeek]: keys.deepseek || undefined,
+    [ModelBackend.SubQ]: keys.subq || undefined,
     [ModelBackend.VoyageAI]: keys.voyageai || undefined,
     // `imageGen` has no backend of that name; leaving it un-normalized drops
     // every local image model on the floor.
@@ -126,6 +128,7 @@ const LISTING_KIND: Readonly<Record<ModelBackend, ListingKind>> = {
   [ModelBackend.XAI]: 'keyed',
   [ModelBackend.Kimi]: 'keyed',
   [ModelBackend.DeepSeek]: 'keyed',
+  [ModelBackend.SubQ]: 'keyed',
   [ModelBackend.LocalImage]: 'keyed',
   [ModelBackend.VoyageAI]: 'unlisted',
 };
@@ -160,7 +163,9 @@ export function resolveListingKey(backend: ModelBackend, ctx: BackendGateContext
     const envUrl = ctx.isSelfHost ? process.env.IMAGE_GEN_BASE_URL : undefined;
     return ctx.apiKeys?.[ModelBackend.LocalImage] || envUrl || null;
   }
-  return ctx.apiKeys?.[backend] || null;
+  const key = ctx.apiKeys?.[backend];
+  if (backend === ModelBackend.SubQ && key === 'expired') return null;
+  return key || null;
 }
 
 /**

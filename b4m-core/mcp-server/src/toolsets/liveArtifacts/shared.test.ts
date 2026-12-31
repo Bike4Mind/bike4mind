@@ -43,7 +43,9 @@ describe('describeFailure', () => {
     expect(describeFailure(res(403, { error: 'Forbidden', required_scopes: ['artifacts:publish'] }), 'X')).toMatch(
       /needs: artifacts:publish/
     );
-    expect(describeFailure(res(429, {}, { 'retry-after': '7' }), 'X')).toMatch(/Retry in 7 seconds/);
+    expect(describeFailure(res(429, {}, { 'retry-after': '7' }), 'X')).toMatch(
+      /^X was refused\. Rate limited\. Wait a minute/
+    );
     expect(describeFailure(res(503), 'X')).toMatch(/HTTP 503/);
   });
 });

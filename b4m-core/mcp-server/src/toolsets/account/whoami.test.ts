@@ -198,7 +198,7 @@ describe('whoami over an in-memory MCP client', () => {
 
   it.each([
     ['403', async () => json(403, {}), /HTTP 403/],
-    ['429', async () => json(429, {}), /rate limited/],
+    ['429', async () => json(429, {}), /Rate limited/],
     ['a malformed body', async () => json(200, { id: 'u1' }), /unexpected shape/],
     [
       'a thrown transport error',

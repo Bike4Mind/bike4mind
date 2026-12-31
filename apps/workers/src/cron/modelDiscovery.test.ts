@@ -44,6 +44,7 @@ const {
       createXaiSource: factory('xai'),
       createKimiSource: factory('kimi'),
       createDeepSeekSource: factory('deepseek'),
+      createSubqSource: factory('subq'),
       createGeminiSource: factory('gemini'),
       createOllamaSource: factory('ollama'),
       createBflSource: factory('bfl'),

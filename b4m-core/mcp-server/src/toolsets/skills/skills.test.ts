@@ -239,6 +239,22 @@ describe('skills toolset', () => {
       expect(transport.call).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+      [{ error: 'Too many requests' }, 'Rate limited. Wait about 2 hours, then try again.'],
+      [
+        { error: 'Rate limit exceeded.', errorCode: 'api_key_daily_limit_exceeded' },
+        'This key has reached its daily request limit. It resets in about 2 hours; retrying sooner will not help.',
+      ],
+    ])('says when to retry when the submit itself is rate limited', async (body, wait) => {
+      const limited = { ...json(429, body), headers: { 'retry-after': '7200' } };
+      const transport = routed({ listMySkillMarketListings: listings, submitSkillMarketListingVersion: limited });
+      const res = await call(transport, 'submit_skill_version', { skill_id: SKILL_ID });
+      expect(res.isError).toBe(true);
+      expect(resultText(res)).toBe(
+        `Submitting the version was refused (submissions have an hourly and a daily cap). ${wait}`
+      );
+    });
+
     it("names the key's exposure ceiling and the listing's audience when the submit is refused for them", async () => {
       const res = await call(
         routed({

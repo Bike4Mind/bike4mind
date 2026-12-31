@@ -1,5 +1,6 @@
 import { PublicLakeScopeSchema } from '@bike4mind/common';
 import { z } from 'zod';
+import { unexpectedStatus } from '../../rateLimit';
 import { CURSOR_HINT, envelope, fail, ok, paginationInput, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
 
@@ -61,7 +62,7 @@ export const listLakes = defineTool({
     if (res.status === 422) return fail(CURSOR_HINT);
     if (res.status === 403)
       return fail('Listing lakes was refused: the key needs datalake:read, or Data Lakes are off on this deployment.');
-    if (res.status !== 200) return fail(`Listing lakes failed with HTTP ${res.status}. Try again shortly.`);
+    if (res.status !== 200) return fail(unexpectedStatus(res, 'Listing lakes'));
     const body = (res.json ?? {}) as { data?: UpstreamLake[]; next_cursor?: unknown };
     const lakes = (body.data ?? []).map(l => ({
       id: String(l.id ?? ''),

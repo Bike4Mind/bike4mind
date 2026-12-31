@@ -142,7 +142,7 @@ describe('POST /api/subscriptions/subscribe — launch/availability gate', () =>
     mockFindUserSubByPrice.mockResolvedValue(null); // not already subscribed
     mockCustomersRetrieve.mockResolvedValue({ id: 'cus_existing' });
     mockPricesRetrieve.mockResolvedValue({ id: 'price_gated', active: true });
-    mockSessionsCreate.mockResolvedValue({ url: 'https://checkout.stripe/session' });
+    mockSessionsCreate.mockResolvedValue({ id: 'cs_test_1', url: 'https://checkout.stripe/session' });
   });
 
   it('blocks checkout with a 400 when the plan availability flag is OFF (before any Stripe call)', async () => {
@@ -163,7 +163,7 @@ describe('POST /api/subscriptions/subscribe — launch/availability gate', () =>
 
     expect(mockSessionsCreate).toHaveBeenCalledTimes(1);
     expect(res.statusCode).toBe(200);
-    expect(res._getData()).toEqual({ sessionUrl: 'https://checkout.stripe/session' });
+    expect(res._getData()).toEqual({ sessionUrl: 'https://checkout.stripe/session', checkoutSessionId: 'cs_test_1' });
   });
 
   it('refuses before any Stripe call when the payment-risk gate refuses', async () => {
@@ -242,7 +242,7 @@ describe('POST /api/subscriptions/subscribe - configured plan validation', () =>
     mockFindUserSubByPrice.mockResolvedValue(null);
     mockCustomersRetrieve.mockResolvedValue({ id: 'cus_existing' });
     mockPricesRetrieve.mockResolvedValue({ id: 'price_other', active: true });
-    mockSessionsCreate.mockResolvedValue({ url: 'https://checkout.stripe/session' });
+    mockSessionsCreate.mockResolvedValue({ id: 'cs_test_1', url: 'https://checkout.stripe/session' });
   });
 
   it('rejects a price id that is not a configured plan with a 400, before any lookup or Stripe call', async () => {
@@ -280,7 +280,7 @@ describe('POST /api/subscriptions/subscribe - callbackUrl origin guard', () => {
     mockFindUserSubByPrice.mockResolvedValue(null);
     mockCustomersRetrieve.mockResolvedValue({ id: 'cus_existing' });
     mockPricesRetrieve.mockResolvedValue({ id: 'price_open', active: true });
-    mockSessionsCreate.mockResolvedValue({ url: 'https://checkout.stripe/session' });
+    mockSessionsCreate.mockResolvedValue({ id: 'cs_test_1', url: 'https://checkout.stripe/session' });
   });
 
   it('rejects a callbackUrl on a disallowed origin with a 400', async () => {
@@ -338,7 +338,7 @@ describe('POST /api/subscriptions/subscribe - Stripe customer writes', () => {
     mockIsAllowedCallbackOrigin.mockReturnValue(true);
     mockFindUserSubByPrice.mockResolvedValue(null);
     mockPricesRetrieve.mockResolvedValue({ id: 'price_open', active: true });
-    mockSessionsCreate.mockResolvedValue({ url: 'https://checkout.stripe/session' });
+    mockSessionsCreate.mockResolvedValue({ id: 'cs_test_1', url: 'https://checkout.stripe/session' });
     mockCreateCustomer.mockResolvedValue({ id: 'cus_new' });
   });
 
@@ -452,7 +452,7 @@ describe('POST /api/subscriptions/subscribe - acquisition touches', () => {
     mockFindUserSubByPrice.mockResolvedValue(null);
     mockCustomersRetrieve.mockResolvedValue({ id: 'cus_existing' });
     mockPricesRetrieve.mockResolvedValue({ id: 'price_open', active: true });
-    mockSessionsCreate.mockResolvedValue({ url: 'https://checkout.stripe/session' });
+    mockSessionsCreate.mockResolvedValue({ id: 'cs_test_1', url: 'https://checkout.stripe/session' });
   });
 
   it('carries the first and last campaign touch into the subscription metadata', async () => {
@@ -572,7 +572,7 @@ describe('POST /api/subscriptions/subscribe - 3-D Secure on first purchase', () 
     mockFindUserSubByPrice.mockResolvedValue(null);
     mockCustomersRetrieve.mockResolvedValue({ id: 'cus_existing' });
     mockPricesRetrieve.mockResolvedValue({ id: 'price_open', active: true });
-    mockSessionsCreate.mockResolvedValue({ url: 'https://checkout.stripe/session' });
+    mockSessionsCreate.mockResolvedValue({ id: 'cs_test_1', url: 'https://checkout.stripe/session' });
   });
 
   it('adds the challenge options to the checkout session and asks the helper about this account', async () => {
@@ -647,7 +647,7 @@ describe('POST /api/subscriptions/subscribe - the visit checkout was opened in',
     await (handler as HandlerFn)(req, res);
 
     expect(res.statusCode).toBe(200);
-    expect(res._getData()).toEqual({ sessionUrl: 'https://checkout.stripe/session' });
+    expect(res._getData()).toEqual({ sessionUrl: 'https://checkout.stripe/session', checkoutSessionId: 'cs_1' });
     warnSpy.mockRestore();
   });
 });
@@ -664,7 +664,7 @@ describe('POST /api/subscriptions/subscribe - checkout terms consent', () => {
     mockFindUserSubByPrice.mockResolvedValue(null);
     mockCustomersRetrieve.mockResolvedValue({ id: 'cus_existing' });
     mockPricesRetrieve.mockResolvedValue({ id: 'price_open', active: true });
-    mockSessionsCreate.mockResolvedValue({ url: 'https://checkout.stripe/session' });
+    mockSessionsCreate.mockResolvedValue({ id: 'cs_test_1', url: 'https://checkout.stripe/session' });
   });
 
   it('requires terms on the session and names the buyer while the setting is on', async () => {
@@ -709,7 +709,7 @@ describe('POST /api/subscriptions/subscribe - Stripe duplicate guard', () => {
     mockFindUserSubByPrice.mockResolvedValue(null); // the Mongo row is missing, as in the incident
     mockCustomersRetrieve.mockResolvedValue({ id: 'cus_existing' });
     mockPricesRetrieve.mockResolvedValue({ id: 'price_open', product: 'prod_open' });
-    mockSessionsCreate.mockResolvedValue({ url: 'https://checkout.stripe/session' });
+    mockSessionsCreate.mockResolvedValue({ id: 'cs_test_1', url: 'https://checkout.stripe/session' });
     mockSubscriptionsList.mockResolvedValue({ data: [] });
     mockCheckoutSessionsList.mockResolvedValue({ data: [] });
     mockCheckoutSessionsExpire.mockResolvedValue({});

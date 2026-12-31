@@ -5,13 +5,16 @@ import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { IUserSubscription } from '@bike4mind/server-utils/lib/userSubscriptions/types';
+import { useUser } from '@client/app/contexts/UserContext';
+import { takeUpgradeReturn, UPGRADE_MODEL_STATE_KEY } from '@client/app/utils/upgradeReturn';
 import SubscribeButton from './SubscribeButton';
 
+const subscribeMutate = vi.fn();
 const cancelMutate = vi.fn();
 const changeMutate = vi.fn();
 
 vi.mock('@client/app/hooks/data/subscriptions', () => ({
-  useSubscribePlan: () => ({ mutate: vi.fn(), isPending: false }),
+  useSubscribePlan: () => ({ mutate: (...args: unknown[]) => subscribeMutate(...args), isPending: false }),
   useCancelSubscription: () => ({ mutate: (...args: unknown[]) => cancelMutate(...args), isPending: false }),
   useChangeSubscription: () => ({ mutate: (...args: unknown[]) => changeMutate(...args), isPending: false }),
 }));
@@ -39,17 +42,31 @@ const subRow = (overrides: Partial<IUserSubscription> = {}) =>
     ...overrides,
   }) as unknown as IUserSubscription;
 
-const renderButton = (subscriptions: IUserSubscription[], priceId = 'price_pro', planName?: string) =>
+const renderButton = (
+  subscriptions: IUserSubscription[],
+  priceId = 'price_pro',
+  planName?: string,
+  resumeChat = false
+) =>
   render(
     <TestWrapper>
-      <SubscribeButton priceId={priceId} cancellableSubscriptions={subscriptions} planName={planName} />
+      <SubscribeButton
+        priceId={priceId}
+        cancellableSubscriptions={subscriptions}
+        planName={planName}
+        resumeChat={resumeChat}
+      />
     </TestWrapper>
   );
 
 describe('SubscribeButton', () => {
   beforeEach(() => {
+    subscribeMutate.mockReset();
     cancelMutate.mockReset();
     changeMutate.mockReset();
+    window.sessionStorage.clear();
+    window.history.replaceState({}, '', '/');
+    useUser.setState({ currentUser: null });
   });
 
   it.each([
@@ -80,6 +97,48 @@ describe('SubscribeButton', () => {
 
     expect(screen.getByRole('button', { name: 'Subscribe' })).toBeEnabled();
   });
+
+  it.each(['model picker', 'ordinary Billing', 'another account', 'different Billing entry'])(
+    'scopes the checkout to the account and Billing entry at click time (%s)',
+    async entry => {
+      const pathname = '/notebooks/chat-1';
+      const callback = pathname + '?billing=plans';
+      const model = { id: 'opus', name: 'Opus', sessionId: 'chat-1' };
+      const currentUser = { id: 'u1' } as ReturnType<typeof useUser.getState>['currentUser'];
+      useUser.setState({ currentUser });
+      window.history.replaceState(
+        {
+          __TSR_key: 'billing-1',
+          ...(entry === 'ordinary Billing'
+            ? {}
+            : {
+                [UPGRADE_MODEL_STATE_KEY]: { ...model, userId: 'u1', at: Date.now() },
+              }),
+        },
+        '',
+        callback
+      );
+      renderButton([], 'price_pro', 'Professional', true);
+      await userEvent.click(screen.getByRole('button', { name: 'Subscribe to Professional' }));
+
+      const options = subscribeMutate.mock.calls[0][1] as {
+        onSuccess: (data: { sessionUrl: string; checkoutSessionId: string }) => void;
+      };
+      if (entry === 'another account') useUser.setState({ currentUser: null });
+      if (entry === 'different Billing entry') window.history.replaceState({ __TSR_key: 'billing-2' }, '', callback);
+      // jsdom only supports same-document navigation.
+      options.onSuccess({ sessionUrl: '#checkout', checkoutSessionId: 'cs_test_1' });
+
+      const checkout = takeUpgradeReturn('cs_test_1', pathname);
+      if (entry === 'another account' || entry === 'different Billing entry') {
+        expect(window.location.hash).toBe('');
+        expect(checkout).toBeNull();
+      } else {
+        expect(window.location.hash).toBe('#checkout');
+        expect(checkout).toMatchObject({ userId: 'u1', model: entry === 'model picker' ? model : null });
+      }
+    }
+  );
 
   it('does not report a cancellation as a subscription purchase', async () => {
     const onSubscriptionChanged = vi.fn();

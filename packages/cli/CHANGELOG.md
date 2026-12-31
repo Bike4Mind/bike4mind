@@ -1,5 +1,17 @@
 # @bike4mind/cli
 
+## 5.14.0
+
+### Minor Changes
+
+- [#11289](https://github.com/Bike4Mind/bike4mind/pull/11289) [`f783670`](https://github.com/Bike4Mind/bike4mind/commit/f783670c310c26b1ded83958cd81bcf6515b157a) Thanks [@onoya](https://github.com/onoya)! - explain the unpaid daily limit and how to lift it
+
+### Patch Changes
+
+- [#11294](https://github.com/Bike4Mind/bike4mind/pull/11294) [`b2a7fd0`](https://github.com/Bike4Mind/bike4mind/commit/b2a7fd0b730b58148eeb95eeb8be6862617877a3) Thanks [@onoya](https://github.com/onoya)! - say when a daily limit resets instead of a one-minute wait
+
+- [#11295](https://github.com/Bike4Mind/bike4mind/pull/11295) [`990e219`](https://github.com/Bike4Mind/bike4mind/commit/990e2199bf2ba65625b2f9d8e1169cb57b28878e) Thanks [@onoya](https://github.com/onoya)! - show rate-limit refusals to WebSocket clients
+
 ## 5.13.0
 
 ### Minor Changes

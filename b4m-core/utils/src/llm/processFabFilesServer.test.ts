@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  ChatModels,
   CorruptedFileError,
+  ModelBackend,
   PASSWORD_PROTECTED_PDF_MESSAGE,
   PasswordProtectedFileError,
   type IFabFileDocument,
@@ -582,6 +584,32 @@ describe('processFabFilesServer file notices', () => {
     expect(fileNotices).toEqual([
       expect.objectContaining({ fabFileId: 'held', band: 'image_not_serveable', delivered: false }),
     ]);
+  });
+
+  it('sends a Savant image inline without creating a signed storage URL', async () => {
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC',
+      'base64'
+    );
+    const download = vi.fn().mockResolvedValue(png);
+    const presign = vi.fn().mockResolvedValue('https://storage.example.test/signed.png');
+    const { userMessages, deliveredFileIds } = await processFabFilesServer(
+      embeddingFactory,
+      [{ ...imageFile('upload'), filePath: 'synthetic/upload.png' }],
+      'describe the image',
+      4000,
+      { ...modelInfo, id: ChatModels.SUBQ_SAVANT_1_5, backend: ModelBackend.SubQ, supportsVision: true },
+      async () => {},
+      {
+        ...deps(),
+        storage: { download, getSignedUrl: presign } as Parameters<typeof processFabFilesServer>[6]['storage'],
+      }
+    );
+    expect(download).toHaveBeenCalledWith('synthetic/upload.png');
+    expect(presign).not.toHaveBeenCalled();
+    expect(deliveredFileIds).toEqual(['upload']);
+    expect(JSON.stringify(userMessages)).toContain(`data:image/png;base64,${png.toString('base64')}`);
+    expect(JSON.stringify(userMessages)).not.toContain('Image URL:');
   });
 
   it('reports an image handed to a model that cannot read images', async () => {

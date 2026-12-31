@@ -28,6 +28,9 @@ export enum ModelBackend {
   // DeepSeek rows (deepseek.*), which route through ModelBackend.Bedrock, and
   // from the Ollama alias for a locally pulled deepseek-r1.
   DeepSeek = 'deepseek',
+  // SubQ's OpenAI-compatible endpoint (api.subq.ai), serving the SubQ Savant chat models. SubQ's
+  // decision models (Snap) live in the Decisions API catalog, not here.
+  SubQ = 'subq',
   VoyageAI = 'voyageai',
   AWS = 'aws',
   // Self-hosted Stable-Diffusion image backend (A1111-compatible REST API),
@@ -359,6 +362,11 @@ export enum ChatModels {
   // route to deepseek-flash and are deliberately not separate members.
   DEEPSEEK_FLASH = 'deepseek-flash',
   DEEPSEEK_V4_PRO = 'deepseek-v4-pro',
+
+  // SubQ Savant, direct from api.subq.ai. The floating subq-savant-latest alias is deliberately not
+  // a member: the picker shows pinned versions only, so a user's choice cannot move under them.
+  SUBQ_SAVANT_1_4 = 'subq-savant-1.4',
+  SUBQ_SAVANT_1_5 = 'subq-savant-1.5',
 }
 // Dated snapshots are excluded until they have a catalog row: the adapter tables hold no entry for
 // them, so getAvailableModels returns no ModelInfo (pricing, limits) for them unless a catalog row adds one.
@@ -626,6 +634,10 @@ export const NO_TEMPERATURE_MODELS: ReadonlySet<string> = new Set([
   // turn's resolved thinking state rather than on membership here.
   ChatModels.DEEPSEEK_FLASH,
   ChatModels.DEEPSEEK_V4_PRO,
+  // SubQ Savant samples at a fixed temperature of 1, and any other value is a 400
+  // (docs.subq.ai/endpoints/chat-completions-api#restricted-parameters), so it is never sent.
+  ChatModels.SUBQ_SAVANT_1_4,
+  ChatModels.SUBQ_SAVANT_1_5,
 ]);
 
 /**
@@ -873,6 +885,7 @@ type PricingInfo = {
   output: number;
   cache_read?: number;
   cache_write?: number;
+  image_input?: number;
 };
 
 /** Anthropic-published default multipliers for prompt cache pricing. */
@@ -910,6 +923,8 @@ export const pricingTierForTokens = (model: Pick<ModelInfo, 'pricing'>, tokens: 
 export type TurnUsage = {
   inputTokens: number;
   outputTokens: number;
+  /** Image tokens included in inputTokens, excluding any tokens billed as cache reads. */
+  imageInputTokens?: number;
   cacheReadInputTokens?: number;
   cacheCreationInputTokens?: number;
   /** The part of cacheCreationInputTokens written with the 1-hour TTL, billed at CACHE_WRITE_1H_MULTIPLIER. */
@@ -977,7 +992,8 @@ export const resolveAppliedRates = (
   tierBasisTokens: number,
   at: Date | readonly Date[] = []
 ):
-  | (Required<Omit<AppliedRates, 'cacheWrite1h' | 'offPeakMultiplier'>> & Pick<AppliedRates, 'offPeakMultiplier'>)
+  | (Required<Omit<AppliedRates, 'cacheWrite1h' | 'offPeakMultiplier' | 'imageInput'>> &
+      Pick<AppliedRates, 'offPeakMultiplier' | 'imageInput'>)
   | null => {
   const tier = pricingTierForTokens(model, tierBasisTokens);
   // Guard against a malformed or non-tiered pricing map (e.g. a flat
@@ -997,6 +1013,7 @@ export const resolveAppliedRates = (
           ? tierPricing.input
           : tierPricing.input * CACHE_READ_MULTIPLIER)) * scale,
     cacheWrite: (tierPricing.cache_write ?? tierPricing.input * CACHE_WRITE_MULTIPLIER) * scale,
+    ...(tierPricing.image_input !== undefined ? { imageInput: tierPricing.image_input * scale } : {}),
     ...(model.offPeak ? { offPeakMultiplier: scale } : {}),
   };
 };
@@ -1014,14 +1031,17 @@ const costAtTier = (
   cacheReadTokens: number,
   cacheCreationTokens: number,
   cacheWrite1hTokens = 0,
-  at: Date | readonly Date[] = []
+  at: Date | readonly Date[] = [],
+  imageInputTokens = 0
 ): number => {
   const rates = resolveAppliedRates(model, tierBasisTokens, at);
   if (!rates) return 0;
 
   const oneHourWrites = Math.min(Math.max(cacheWrite1hTokens, 0), cacheCreationTokens);
+  const imageTokens = Math.min(Math.max(imageInputTokens, 0), inputTokens);
   return (
-    rates.input * inputTokens +
+    rates.input * (inputTokens - imageTokens) +
+    (rates.imageInput ?? rates.input) * imageTokens +
     rates.output * outputTokens +
     rates.cacheRead * cacheReadTokens +
     rates.cacheWrite * (cacheCreationTokens - oneHourWrites) +
@@ -1088,7 +1108,8 @@ export const getTurnsCost = (model: ModelInfo, turns: readonly TurnUsage[]): num
       cacheRead,
       cacheCreation,
       turn.cacheWrite1hInputTokens ?? 0,
-      turnPricingInstants(turn)
+      turnPricingInstants(turn),
+      turn.imageInputTokens
     );
     if (turnCost === 0) unpricedUsage += turn.inputTokens + turn.outputTokens + cacheRead + cacheCreation;
     cost += turnCost;

@@ -16,6 +16,7 @@ const SERVING_PROVIDER: Record<ModelBackend, string | null> = {
   [ModelBackend.BFL]: 'Black Forest Labs',
   [ModelBackend.Kimi]: 'Moonshot AI',
   [ModelBackend.DeepSeek]: 'DeepSeek',
+  [ModelBackend.SubQ]: 'SubQ',
   [ModelBackend.VoyageAI]: 'Voyage AI',
   [ModelBackend.Ollama]: null,
   [ModelBackend.OpenAICompatible]: null,

@@ -71,7 +71,9 @@ vi.mock('@client/app/components/subscription/usePayFailedInvoice', () => ({
 }));
 
 vi.mock('@client/app/contexts/UserContext', () => ({
-  useUser: () => ({ currentUser: { id: USER_ID } }),
+  useUser: Object.assign(() => ({ currentUser: { id: USER_ID } }), {
+    getState: () => ({ currentUser: { id: USER_ID } }),
+  }),
 }));
 
 let settingValues: Record<string, unknown> = {};

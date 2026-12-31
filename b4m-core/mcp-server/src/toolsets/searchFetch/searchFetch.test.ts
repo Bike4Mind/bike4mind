@@ -12,6 +12,13 @@ const searchRoutes: Routes = {
   searchSessions: json(200, { sessionIds: [NB], scores: [{ sessionId: NB, sessionName: 'Trip plan' }] }),
   searchArtifacts: json(200, { data: [{ id: 'art1', title: 'Packing list' }], next_cursor: null }),
 };
+const dailyLimit: TransportResponse = {
+  status: 429,
+  headers: { 'retry-after': '7200' },
+  json: { errorCode: 'api_key_daily_limit_exceeded' },
+};
+const dailyMessage =
+  'This key has reached its daily request limit. It resets in about 2 hours; retrying sooner will not help.';
 
 const call = async (transport: ReturnType<typeof mockTransport>, name: string, args: Record<string, unknown>) => {
   const client = await connectClient(makeCtx({ transport, baseUrl: BASE, scopes: ['notebooks:read'] }));
@@ -117,6 +124,12 @@ describe('search_fetch toolset', () => {
     expect(resultText(res)).toMatch(/Rate limited/);
   });
 
+  it('search gives the artifact reset time when the notebook search fails with a server error', async () => {
+    const res = await call(routed({ searchArtifacts: dailyLimit }), 'search', { query: 'trip' });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toBe(dailyMessage);
+  });
+
   it('search fails when neither source answers', async () => {
     const res = await call(routed({}), 'search', { query: 'trip' });
     expect(res.isError).toBe(true);
@@ -176,6 +189,30 @@ describe('search_fetch toolset', () => {
   ])('fetch reports a %s this user cannot read as not found', async (_kind, routes, id) => {
     const res = await call(routed(routes), 'fetch', { id });
     expect(resultText(res)).toMatch(/Nothing with that id/);
+  });
+
+  it.each([
+    [{ getSessionById: dailyLimit }, `notebook:${NB}`],
+    [{ listSessionQuests: dailyLimit }, `notebook:${NB}`],
+    [{ getArtifact: dailyLimit }, 'artifact:art1'],
+  ])('fetch gives the reset time when %j is refused', async (routes, id) => {
+    const res = await call(routed(routes), 'fetch', { id });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toBe(dailyMessage);
+  });
+
+  it.each([
+    [{ getSessionById: json(502, {}) }, `notebook:${NB}`, 'Reading the notebook failed with HTTP 502.'],
+    [
+      { getSessionById: json(200, {}), listSessionQuests: json(503, {}) },
+      `notebook:${NB}`,
+      'Reading the notebook failed with HTTP 503.',
+    ],
+    [{ getArtifact: json(502, {}) }, 'artifact:art1', 'Reading the artifact failed with HTTP 502.'],
+  ])('fetch keeps the ordinary error text for %j', async (routes, id, message) => {
+    const res = await call(routed(routes), 'fetch', { id });
+    expect(res.isError).toBe(true);
+    expect(resultText(res)).toBe(message);
   });
 
   it('fetch reads an artifact id that search returned', async () => {

@@ -111,7 +111,7 @@ export class OperationsModelService {
 
   /** True when a cloud text-model API key is available; gates the self-host Ollama default. */
   private static hasCloudTextKey(apiKeyTable: OperationsApiKeyTable): boolean {
-    // Kimi and DeepSeek count: both are hosted text providers, so holding only
+    // Kimi, DeepSeek and SubQ count: all are hosted text providers, so holding only
     // one of their keys should stop self-host from defaulting operations to
     // local Ollama.
     return !!(
@@ -120,7 +120,8 @@ export class OperationsModelService {
       apiKeyTable.gemini ||
       apiKeyTable.xai ||
       apiKeyTable.kimi ||
-      apiKeyTable.deepseek
+      apiKeyTable.deepseek ||
+      apiKeyTable.subq
     );
   }
 

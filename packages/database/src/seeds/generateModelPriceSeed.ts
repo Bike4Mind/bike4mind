@@ -36,6 +36,7 @@ export async function generateModelPriceSeed(): Promise<ModelPriceSeedEntry[]> {
           output: tier.output,
           ...(tier.cache_read !== undefined ? { cache_read: tier.cache_read } : {}),
           ...(tier.cache_write !== undefined ? { cache_write: tier.cache_write } : {}),
+          ...(tier.image_input !== undefined ? { image_input: tier.image_input } : {}),
         };
       }
       return { modelId: m.id as string, unit: 'per_token' as const, pricing };

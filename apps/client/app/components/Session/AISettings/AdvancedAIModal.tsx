@@ -92,8 +92,8 @@ import {
 } from '@client/app/utils/aiSettingsUtils';
 import { useModelStats } from '@client/app/hooks/data/useModelStats';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
-import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import { useUser } from '@client/app/contexts/UserContext';
+import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import { api } from '@client/app/contexts/ApiContext';
 import { MobileTopBar } from '@client/app/components/MobileTopBar';
 import { brand, grayAlpha, green, greenAlpha } from '@client/app/utils/themes/colors';
@@ -1353,6 +1353,7 @@ const AISettingsTab: React.FC<{
   handleModelChange: (filter: 'all' | 'text' | 'image' | 'video') => void;
   isMobile: boolean;
   onViewDetails: (model: ModelInfo) => void;
+  upgradeSessionId: string | null;
 }> = ({
   model,
   handleModelSelection,
@@ -1361,6 +1362,7 @@ const AISettingsTab: React.FC<{
   handleModelChange,
   isMobile,
   onViewDetails,
+  upgradeSessionId,
 }) => {
   return (
     <Box
@@ -1388,6 +1390,7 @@ const AISettingsTab: React.FC<{
         modelFilter={modelFilter}
         onModelFilterChange={handleModelChange}
         onSettingsClick={onViewDetails}
+        upgradeSessionId={upgradeSessionId}
         stickyHeader={
           !isMobile && (
             <TabIntro
@@ -2083,6 +2086,7 @@ export const AdvancedAIModal: React.FC<AdvancedAIModalProps> = ({
                       handleModelChange={handleModelChange}
                       isMobile={isMobile}
                       onViewDetails={handleViewDetails}
+                      upgradeSessionId={currentSessionId ?? null}
                     />
                   )}
                 </TabPanel>

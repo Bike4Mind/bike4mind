@@ -205,31 +205,43 @@ describe('bash_execute', () => {
     );
   });
 
-  /** Resolves once the command has written `up` in the root, so it is running for real. */
+  /**
+   * Writes `up` once its child is forked, then waits on it. A signal sent to the group while bash forks can miss the
+   * child, which then holds the output pipes open until it ends.
+   */
+  const LONG_COMMAND = 'sleep 30 & echo > up; wait';
+
+  /** Resolves once `LONG_COMMAND` has written `up` in the root, so it is running for real. */
   const commandStarted = () => vi.waitFor(() => readFile(join(root, 'up'), 'utf8'), { timeout: 8_000, interval: 10 });
 
   it('kills a command that outruns its timeout instead of hanging the turn', async () => {
     const started = Date.now();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const pending = approvedRun(bashExecute, { command: 'touch up; sleep 30', timeout: 1000 }, context);
+    // Longer than `commandStarted` waits, as each of its polls advances the fake clock too.
+    const timeout = 20_000;
+    const pending = approvedRun(bashExecute, { command: LONG_COMMAND, timeout }, context);
     await commandStarted();
-    // Past the SIGKILL grace too: macOS bash 3.2 forks `sleep` rather than exec'ing it, and a group
-    // SIGTERM sent while it forks can miss the child, which only the SIGKILL then reaches.
-    await vi.advanceTimersByTimeAsync(1_000 + SIGKILL_DELAY_MS);
+    await vi.advanceTimersByTimeAsync(timeout + SIGKILL_DELAY_MS);
     const result = await pending;
 
     expect(result).toContain('[timed out');
     expect(Date.now() - started).toBeLessThan(10_000);
   }, 15_000);
 
+  it('force-kills a command that ignores SIGTERM', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const timeout = 20_000;
+    const pending = approvedRun(bashExecute, { command: `trap '' TERM; ${LONG_COMMAND}`, timeout }, context);
+    await commandStarted();
+    await vi.advanceTimersByTimeAsync(timeout + SIGKILL_DELAY_MS);
+
+    expect(await pending).toContain('[timed out');
+  }, 15_000);
+
   it('stops the command when the turn is aborted', async () => {
     const controller = new AbortController();
 
-    const pending = approvedRun(
-      bashExecute,
-      { command: 'touch up; sleep 30' },
-      { ...context, signal: controller.signal }
-    );
+    const pending = approvedRun(bashExecute, { command: LONG_COMMAND }, { ...context, signal: controller.signal });
     await commandStarted();
     controller.abort();
 

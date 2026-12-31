@@ -52,6 +52,11 @@ overrides:
   "katex@<0.18.2": "0.18.10"
   # @serwist still resolves an older browserslist 4 (#2413).
   "browserslist@>=4.0.0 <5.0.0": "^4.28.7"
+  # OpenAPI TypeScript needs a Redocly 1.x release that declares the patched js-yaml 4.
+  "@redocly/openapi-core@>=1.0.0 <1.34.25": "^1.34.25"
+  # Tooling still resolves js-yaml 3 and 4 below their patched floors (GHSA-2xrw-5p2q-h55j).
+  "js-yaml@>=3.0.0 <3.15.3": "^3.15.3"
+  "js-yaml@>=4.0.0 <4.3.3": "^4.3.3"
   # markdownlint-cli still resolves an older js-yaml 5 (#2413).
   "js-yaml@>=5.0.0 <6.0.0": "^5.2.2"
   # Holds the dual-published v10 so CJS requires of sanitize-html load (#2946).
@@ -68,6 +73,9 @@ overrides:
   "mongodb@>=7.0.0 <7.8.0": "^7.8.0"
   # cheerio and the hast-util HTML parsers still ask for parse5 7 (GHSA-wp8c-jm64-5g84, #11160).
   "parse5@>=7.0.0 <8.1.1": "^8.1.1"
+  # Relay, CLI and SDK consumers still ask for older ws 8.
+  # 8.23.4 also covers GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525.
+  "ws@>=8.0.0 <8.23.4": "^8.23.4"
 
 ignoredBuiltDependencies:
   - "aws-sdk"
