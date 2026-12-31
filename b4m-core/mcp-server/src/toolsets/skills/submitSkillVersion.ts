@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { objectIdSchema } from '../../ids';
-import { unexpectedStatus } from '../../rateLimit';
+import { rateLimitMessage, unexpectedStatus } from '../../rateLimit';
 import { envelope, fail, ok } from '../../results';
 import { defineTool } from '../../tool';
 import { apiError, forbidden, SKILLS_SCOPE, skillPageUrl, str, strOrNull } from './shared';
@@ -105,7 +105,9 @@ export const submitSkillVersion = defineTool({
             "never replaces someone else's version."
         );
       case 429:
-        return fail('Submissions are rate limited (scans per hour and a daily cap). Try again later.');
+        return fail(
+          `Submitting the version was refused (submissions have an hourly and a daily cap). ${rateLimitMessage(res)}`
+        );
       default:
         return fail(`Submitting the version failed with HTTP ${res.status}. Try again shortly.`);
     }
