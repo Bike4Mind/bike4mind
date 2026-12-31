@@ -51,7 +51,12 @@ import { openInNewTab } from '@client/app/utils/externalLinks';
 import { organizationsPageToClampTo } from './organizationsTabSearch';
 import { useOpenOrganizationId, useOrganizationsParams, useOrganizationsTabUrlSync } from './useOrganizationsTabParams';
 import { RowActionsMenu } from './shared/RowActionsMenu';
-import { AdminPermissionAction, useMissingAdminPermission } from './shared/MissingPermission';
+import {
+  AdminPermissionAction,
+  FULL_ADMIN_ONLY,
+  useFullAdminOnlyReason,
+  useMissingAdminPermission,
+} from './shared/MissingPermission';
 
 /**
  * Adjust Seats modal, extracted so it can fetch pending invites for the org
@@ -165,6 +170,7 @@ const OrganizationsTab: React.FC = () => {
   });
 
   // The grants list is a credits read, which an orgs:manage delegate may not hold.
+  const fullAdminOnlyReason = useFullAdminOnlyReason();
   const missingGrantsRead = useMissingAdminPermission(CREDITS_PAGE_READ);
   const { data: grants } = useAdminOrgGrants({ enabled: !missingGrantsRead });
   const grantedOrgIds = useMemo(() => new Set((grants ?? []).map(g => g.ownerId)), [grants]);
@@ -333,7 +339,7 @@ const OrganizationsTab: React.FC = () => {
           View members
         </MenuItem>
         {!org.personal && (
-          <AdminPermissionAction requirement="credits:adjust">
+          <AdminPermissionAction requirement={FULL_ADMIN_ONLY} blockedReason={fullAdminOnlyReason}>
             {disabled => (
               <MenuItem
                 disabled={disabled}

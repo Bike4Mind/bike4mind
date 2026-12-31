@@ -190,9 +190,9 @@ describe('/api/admin/organizations/[id]/product-access', () => {
     ]);
   });
 
-  it('refuses a delegate who may not adjust credits', async () => {
+  it.each(['orgs:manage', 'credits:adjust'])('refuses a write from a delegate holding %s', async permission => {
     const body = { entitlements: ['beta:pro'], expectedEntitlements: ['alpha:pro'], reason: REASON };
-    await expect(call('PUT', body, delegate('orgs:manage'))).rejects.toMatchObject({ statusCode: 403 });
+    await expect(call('PUT', body, delegate(permission))).rejects.toMatchObject({ statusCode: 403 });
     expectNothingWritten();
   });
 });

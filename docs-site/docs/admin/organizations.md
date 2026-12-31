@@ -14,7 +14,8 @@ The **Organizations** page, under **People** in the admin sidebar, lists every o
 
 - Full administrators can open the page and use every action on it.
 - A delegated admin with the `orgs:manage` permission can open the page, list organizations, view members and create a plain organization. Controls that need another permission are disabled, with a tooltip that names what is missing.
-- Credit and grant actions (**Top up credits**, **Adjust seats**, **Convert to paid**, **Revoke grant**, **Product access** and the **Grant Free Org** option) need the `credits:adjust` permission. A delegated admin cannot use them on an organization they belong to or one whose owner has admin access, and cannot grant an organization to themselves or to an account with admin access.
+- Credit and grant actions (**Top up credits**, **Adjust seats**, **Convert to paid**, **Revoke grant** and the **Grant Free Org** option) need the `credits:adjust` permission. A delegated admin cannot use them on an organization they belong to or one whose owner has admin access, and cannot grant an organization to themselves or to an account with admin access.
+- Changing [**Product access**](#product-access) needs a full administrator.
 - The **Granted** chip and the grant-only actions appear only when you can read credit data (`support:read` or `credits:adjust`).
 
 ## Search and filters

@@ -16,7 +16,6 @@ import {
 } from '@bike4mind/server-utils/lib/entitlements/registry';
 import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { parseAdminActionReason, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { assertDelegateCanCreditOrganization } from '@server/admin/creditGrants/delegateTargets';
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { refreshSeatEntitlements } from '@server/organizations/refreshSeatEntitlements';
@@ -65,11 +64,13 @@ async function refreshProductHolders(organization: IOrganizationDocument): Promi
 /**
  * GET/PUT /api/admin/organizations/[id]/product-access - the products every member of an organization holds.
  * The PUT is the only writer of `grantedEntitlements`. It confers keys only: no plan, seats or credits, and
- * it works whether or not the organization has a plan.
+ * it works whether or not the organization has a plan. Writes are full-admin only, like the other paths that
+ * hand out products.
  */
 const handler = adminApi({
   auth: 'jwtOnly',
   adminPermissions: { GET: CREDITS_PAGE_READ, PUT: 'credits:adjust' },
+  fullAdminMethods: ['PUT'],
 })
   .get(
     asyncHandler<{}, unknown, unknown, { id?: string }>(async (req, res) => {
@@ -100,7 +101,6 @@ const handler = adminApi({
       const reason = parseAdminActionReason((req.body as { reason?: unknown }).reason);
 
       const organization = await findTeamOrganization(req.query.id);
-      await assertDelegateCanCreditOrganization(req.user, organization, 'change product access for');
 
       const changed = await withTransaction(async () => {
         const grants = await organizationRepository.getEntitlementGrants(organization.id);

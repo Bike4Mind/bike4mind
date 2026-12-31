@@ -485,8 +485,8 @@ describe('OrganizationsTab - product access', () => {
     expect(screen.getByTestId('org-product-access-dialog')).toHaveTextContent('Product access for Alpha Org');
   });
 
-  it('is absent for a personal organization and disabled without credits:adjust', () => {
-    adminUser.current = DELEGATE;
+  it('is absent for a personal organization and disabled for a delegate, even with credits:adjust', () => {
+    adminUser.current = { ...DELEGATE, adminPermissions: ['orgs:manage', 'credits:adjust'] };
     mockList({
       data: {
         data: [{ ...organization(ORG_A, 'Me'), personal: true }, organization(ORG_B, 'Beta Org')],
@@ -500,7 +500,9 @@ describe('OrganizationsTab - product access', () => {
     expect(screen.queryByTestId(`product-access-org-${ORG_A}`)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId(`org-actions-${ORG_B}`));
-    expect(screen.getByTestId(`product-access-org-${ORG_B}`)).toHaveAttribute('aria-disabled', 'true');
+    const item = screen.getByTestId(`product-access-org-${ORG_B}`);
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    expect(item.parentElement).toHaveAttribute('aria-label', 'Only full administrators can perform this action');
   });
 
   it.each([
