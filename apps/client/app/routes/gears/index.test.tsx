@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -88,12 +88,18 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-28T00:00:00.000Z'));
   state.gears = FIXTURE;
   state.mutate.mockReset();
   state.navigate.mockReset();
   state.isMobile = false;
   state.search = {};
   logEvent.mockClear();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('GearsPage reward markers', () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import {
   getImageModelCatalogEntry,
   ImageModels,
@@ -17,6 +17,13 @@ import {
 } from './imageJobTool';
 import { imageGenerationTool } from './index';
 import { imageEditTool } from '../imageEdit';
+
+// Before the scheduled image-model sunsets, so these cases hold whatever today is.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 const FILE_ID = 'A'.repeat(24);
 const MASK_ID = 'b'.repeat(24);

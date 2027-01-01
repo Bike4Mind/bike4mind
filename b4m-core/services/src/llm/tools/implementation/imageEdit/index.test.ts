@@ -12,6 +12,13 @@ import type { ToolContext } from '../../base/types';
 import { PRICEABLE_IMAGE_SIZES } from '../../../imageCostCalculator/OpenAIImageCostCalculator';
 import { UrlProvenance, URL_NOT_IN_CONVERSATION_MESSAGE } from '../../base/urlProvenance';
 
+// Before the scheduled image-model sunsets, so these cases hold whatever today is.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
+
 // The agent-tool edit_image path must run the SAME moderation gate the
 // queue-handler ImageEdit service uses, before context.imageGenerateStorage.upload().
 // RekognitionImageModerationService is constructed INLINE in the tool (not via ToolContext DI),

@@ -1,5 +1,5 @@
 import { observeImageProviderUsage } from '@bike4mind/common';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
 import {
   ALL_IMAGE_MODELS,
   BFL_IMAGE_MODELS,
@@ -32,6 +32,13 @@ vi.mock('../creditService/creditHold', () => ({
   settleCreditHold: vi.fn(async (_hold: unknown, charged: number) => charged),
 }));
 import { holdCredits, releaseCreditHold, settleCreditHold } from '../creditService/creditHold';
+
+// Before the scheduled image-model sunsets, so these cases hold whatever today is.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 // creditHold is module-mocked, so the adapters are never touched.
 const unusedCredits = {} as CreditHoldAdapters;

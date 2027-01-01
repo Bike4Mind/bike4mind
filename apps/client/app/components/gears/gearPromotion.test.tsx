@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -119,6 +119,14 @@ describe('GearPromotionNote', () => {
 });
 
 describe('GearPromotionBanner', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(IN_GRACE);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('names the bonus and what to do while it is active, in the success colour', () => {
     render(<GearPromotionBanner gear={voice} promotion={promo('not_done')} />, { wrapper: Wrapper });
     const banner = screen.getByTestId('gears-promotion-banner');

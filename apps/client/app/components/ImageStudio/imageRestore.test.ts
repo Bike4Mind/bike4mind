@@ -1,7 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import { ImageModels } from '@bike4mind/common';
 import type { StudioRestoreRequest } from '@client/app/components/Studio/restore/studioRestore';
 import { restoreImageForm } from './imageRestore';
+
+// Before the scheduled image-model sunsets, so these cases hold whatever today is.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 const MODELS = [
   { id: ImageModels.GPT_IMAGE_2, name: 'GPT Image 2' },
