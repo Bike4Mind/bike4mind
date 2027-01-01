@@ -168,7 +168,7 @@ const SpaceAdminModal: React.FC = () => {
         title="Remove member"
         description={
           memberToRemove && space
-            ? `${personLabel(memberToRemove)} loses access to ${space.name} and its skills. Their pending invite is cancelled. They cannot rejoin by link, only through a new named invite. Their own listings stay in the Space.`
+            ? `${personLabel(memberToRemove)} loses access to ${space.name} and anything shared with it, including skills, notebooks, agents and data lakes. Their pending invite is cancelled. They cannot rejoin by link, only through a new named invite. Their own listings stay in the Space.`
             : undefined
         }
         reasonPresets={ADMIN_REASON_PRESETS.spaceMemberRemoval}
@@ -185,7 +185,7 @@ const SpaceAdminModal: React.FC = () => {
         title="Delete Space"
         description={
           space
-            ? `Every member of ${space.name} loses access. Its invites and links are revoked and its verified domains are released. The owner is told a platform administrator deleted it. This cannot be undone.`
+            ? `Every member of ${space.name} loses access to it and anything shared with it, including skills, notebooks, agents and data lakes. Its invites and links are revoked and its verified domains are released. The owner is told a platform administrator deleted it. This cannot be undone.`
             : undefined
         }
         reasonPresets={ADMIN_REASON_PRESETS.spaceDeletion}
