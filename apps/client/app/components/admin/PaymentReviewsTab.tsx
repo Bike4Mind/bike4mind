@@ -181,10 +181,10 @@ const DecisionCell: React.FC<{ row: PaymentReviewRow }> = ({ row }) => (
     aria-label={`Open in Stripe: ${customerLabel(row)}, ${formatMoney(row.amount, row.currency)} (opens in a new tab)`}
     data-testid={`payment-review-open-stripe-btn-${row.id}`}
     sx={{
-      ...phoneTarget,
       width: { xs: '100%', sm: 'auto' },
-      // The admin skin strips the outline from buttons in table rows; here it is the row's main step.
+      // The admin skin sets a button's height and strips its outline in table rows; here it is the row's main step.
       '&&&': {
+        ...phoneTarget,
         borderColor: 'admin.borderStrong',
         bgcolor: 'admin.surface',
         '&:hover': { bgcolor: 'admin.hover' },
