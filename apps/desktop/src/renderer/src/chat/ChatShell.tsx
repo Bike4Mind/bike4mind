@@ -687,7 +687,11 @@ export function ChatShell({
     () => needsYouBadgeCount(statuses, sessions, unreadReplies),
     [statuses, sessions, unreadReplies]
   );
-  const board = useMemo(() => agentsBoard(sessions, statuses, unreadReplies), [sessions, statuses, unreadReplies]);
+  const boardProjects = projectsOn && webProjectsState.status === 'ready' ? webProjectsState.projects : undefined;
+  const board = useMemo(
+    () => agentsBoard(sessions, statuses, unreadReplies, backgroundJobs, boardProjects),
+    [sessions, statuses, unreadReplies, backgroundJobs, boardProjects]
+  );
   const [collapsed, setCollapsed] = useState(false);
   const glow = useAmbientGlow();
   const [screen, setScreen] = useState<ChatScreen>(launchRequest?.screen ?? 'conversation');

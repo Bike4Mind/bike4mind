@@ -362,7 +362,7 @@ export function descendantsOf(
 }
 
 /** A project picked inside a Claude Code worktree belongs with its repository, not a group of its own. */
-function projectGroupOf(project: ChatProject): { directory: string; name: string } {
+export function projectGroupOf(project: ChatProject): { directory: string; name: string } {
   const repository = claudeWorktreeOf(project.directory)?.repository;
   if (!repository) return { directory: project.directory, name: project.name };
   return { directory: repository, name: repository.split(/[\\/]/).filter(Boolean).pop() ?? repository };
