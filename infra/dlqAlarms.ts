@@ -103,6 +103,7 @@ import { lakeDigestDeadLetter } from './lakeDigestDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
 import { dataRetentionEnforcementDeadLetter } from './dataRetentionEnforcement';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
+import { paymentReviewSyncDeadLetter } from './paymentReviewSyncDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSweepDeadLetter';
 import { feedbackEscalationSweepDeadLetter } from './feedbackEscalationSweepDeadLetter';
@@ -830,6 +831,15 @@ if (isMonitoredStage) {
       displayName: 'Subscription Reconciliation',
       application: 'Billing',
       queue: subscriptionReconciliationDeadLetter.queue,
+    });
+  }
+
+  if (paymentReviewSyncDeadLetter) {
+    createDlqAlarms({
+      label: 'payment-review-sync',
+      displayName: 'Payment Review Sync',
+      application: 'Billing',
+      queue: paymentReviewSyncDeadLetter.queue,
     });
   }
 

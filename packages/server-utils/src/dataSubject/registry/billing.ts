@@ -269,6 +269,18 @@ export const billingHolders = {
     // Which job resolved it ('reconciliation' or 'sync'), not a person.
     unrelatedPaths: ['resolvedBy'],
   },
+  PaymentReview: {
+    kind: 'holder',
+    references: [
+      {
+        path: 'subjectId',
+        matchBy: 'userId',
+        where: { subject: 'user' },
+        action: 'retain',
+        ...FINANCIAL_RECORD,
+      },
+    ],
+  },
   StripeDispute: {
     kind: 'holder',
     references: [

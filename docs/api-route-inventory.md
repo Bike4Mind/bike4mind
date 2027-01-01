@@ -272,6 +272,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/partner-signup-rules/[id]` | PUT, DELETE | jwt+key | `admin:*` | PUT: `identity:manage`; DELETE: `settings:manage` | no | - | 1: `utils/partnerSignupRuleAPICalls.ts` |
 | `/api/admin/partner-signup-rules/backfill` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `utils/partnerSignupRuleAPICalls.ts` |
 | `/api/admin/payment-fulfillment` | GET | jwt | - | GET: `support:read` or `credits:adjust` or `analytics:read` | no | - | 1: `components/admin/Revenue/PaymentFulfillmentReview.tsx` |
+| `/api/admin/payment-reviews` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/paymentReviews.ts` |
 | `/api/admin/payments` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/Revenue/payments/useAdminPayments.ts` |
 | `/api/admin/payments/export` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/Revenue/payments/useAdminPayments.ts` |
 | `/api/admin/payments/summary` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/Revenue/payments/useAdminPayments.ts` |

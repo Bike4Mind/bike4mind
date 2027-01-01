@@ -42,6 +42,7 @@ ENABLED_EVENTS=(
   payment_intent.payment_failed
   payment_intent.succeeded
   radar.early_fraud_warning.created
+  review.closed
   review.opened
 )
 

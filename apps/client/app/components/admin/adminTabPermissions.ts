@@ -62,6 +62,7 @@ export const DELEGATED_ADMIN_TAB_PERMISSIONS: Readonly<Partial<Record<AdminTab, 
   [AdminTab.AuditLog]: 'support:read',
   [AdminTab.Approvals]: 'support:read',
   [AdminTab.StripeDisputes]: 'support:read',
+  [AdminTab.PaymentReviews]: 'support:read',
   [AdminTab.ShadowDetections]: 'support:read',
   // Reporting with no writes: the analytics, model-metrics, spend, event-metrics and subscription GETs
   // all accept support:read.

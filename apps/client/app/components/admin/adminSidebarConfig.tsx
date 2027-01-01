@@ -163,6 +163,7 @@ export enum AdminTab {
   Spaces = 85,
   StatusPage = 86,
   FileRepair = 87,
+  PaymentReviews = 88,
 }
 
 /**
@@ -292,6 +293,13 @@ export const SIDEBAR_SECTIONS: SidebarSection[] = [
         label: 'Disputes',
         testid: 'admin-stripe-disputes-btn',
         badge: 'stripeDisputes',
+      },
+      {
+        Icon: ScanSearch,
+        tab: AdminTab.PaymentReviews,
+        label: 'Payment reviews',
+        testid: 'admin-payment-reviews-btn',
+        badge: 'paymentReviews',
       },
       { Icon: ArrowRightLeft, tab: AdminTab.Migrate, label: 'Migration', gate: 'userMigration' },
     ],

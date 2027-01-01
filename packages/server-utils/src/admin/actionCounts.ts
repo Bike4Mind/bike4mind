@@ -18,6 +18,7 @@ import {
   signupDomainHoldListRepository,
   signupGrantReleaseRepository,
   sreErrorTrackingRepository,
+  paymentReviewRepository,
   stripeDisputeRepository,
   subscriberRepository,
   userRepository,
@@ -226,6 +227,10 @@ export const ADMIN_ACTION_COUNTERS: Record<AdminActionCountKey, AdminActionCount
   stripeDisputes: {
     access: 'users:moderate',
     count: ({ cap }) => stripeDisputeRepository.countAdminResolvable({ limit: cap }),
+  },
+  paymentReviews: {
+    access: 'users:moderate',
+    count: ({ cap }) => paymentReviewRepository.countOpen({ limit: cap }),
   },
   modelLifecycle: {
     access: 'settings:manage',
