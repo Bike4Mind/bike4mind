@@ -78,6 +78,7 @@ function makeAdapters(startingCredits: number) {
     friendship: {},
     orgArtifactRoles: { deleteForDepartedMember: vi.fn().mockResolvedValue(0) },
     researchTasks: { recordDepartedPayer: vi.fn() },
+    deepAgentCharters: { recordDepartedPayer: vi.fn() },
     sessionAgentConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue(0) },
     dataLakeResearchConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue([]) },
     dataLakes: { findIdsCreatedBy: vi.fn().mockResolvedValue([]) },

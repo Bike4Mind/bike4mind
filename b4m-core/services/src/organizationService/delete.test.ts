@@ -91,6 +91,7 @@ describe('organizationService - delete', () => {
         },
         orgArtifactRoles: { endForDeletedOrganization: vi.fn().mockResolvedValue(undefined) },
         researchTasks: { recordDepartedPayer: vi.fn() },
+        deepAgentCharters: { recordDepartedPayer: vi.fn() },
         sessionAgentConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue(0) },
         dataLakeResearchConfigs: { pauseForDepartedOwner: vi.fn().mockResolvedValue([]) },
         userApiKeys: {

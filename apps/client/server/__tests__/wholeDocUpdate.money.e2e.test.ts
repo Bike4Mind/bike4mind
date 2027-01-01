@@ -112,6 +112,8 @@ describe('org: removing a member keeps concurrent roster and credit writes', () 
             findIdsCreatedBy: async () => [],
             update: async () => null,
           },
+          researchTasks: { recordDepartedPayer: async () => undefined },
+          deepAgentCharters: { recordDepartedPayer: async () => undefined },
           sessionAgentConfigs: { pauseForDepartedOwner: async () => 0 },
           dataLakeResearchConfigs: { pauseForDepartedOwner: async () => [] },
           dataLakeAccessGrants: {

@@ -9,6 +9,7 @@ const dataLakes = { findIdsCreatedBy: vi.fn() };
 const dataLakeResearchConfigs = { pauseForDepartedOwner: vi.fn() };
 const sessionAgentConfigs = { pauseForDepartedOwner: vi.fn() };
 const researchTasks = { recordDepartedPayer: vi.fn() };
+const deepAgentCharters = { recordDepartedPayer: vi.fn() };
 const record = vi.fn();
 const adapters = {
   db: {
@@ -16,6 +17,7 @@ const adapters = {
     dataLakes,
     dataLakeResearchConfigs,
     researchTasks,
+    deepAgentCharters,
     sessionAgentConfigs,
     lakeConfigChangeEvents: { record },
   },
@@ -38,6 +40,7 @@ describe('pauseDepartedMemberSchedules', () => {
 
     expect(sessionAgentConfigs.pauseForDepartedOwner).toHaveBeenCalledWith('u1', 'org-1', { includeUnstored: true });
     expect(researchTasks.recordDepartedPayer).toHaveBeenCalledExactlyOnceWith('u1', 'org-1');
+    expect(deepAgentCharters.recordDepartedPayer).toHaveBeenCalledExactlyOnceWith('u1', 'org-1');
     expect(dataLakeResearchConfigs.pauseForDepartedOwner).toHaveBeenCalledWith({
       organizationId: 'org-1',
       lakeIds: ['own', 'team'],
@@ -52,5 +55,6 @@ describe('pauseDepartedMemberSchedules', () => {
     await pauseDepartedMemberSchedules('u1', 'org-1', adapters);
     expect(sessionAgentConfigs.pauseForDepartedOwner).toHaveBeenCalledWith('u1', 'org-1', { includeUnstored: false });
     expect(researchTasks.recordDepartedPayer).not.toHaveBeenCalled();
+    expect(deepAgentCharters.recordDepartedPayer).not.toHaveBeenCalled();
   });
 });

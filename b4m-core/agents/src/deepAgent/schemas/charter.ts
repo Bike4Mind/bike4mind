@@ -149,8 +149,9 @@ export const CharterSchema = z.object({
   /** When a key enrolled the mission, its wakes use this context for model admission. */
   apiKeyModelAdmission: ApiKeyModelAdmissionSchema.optional(),
   /**
-   * The payer chosen when the mission was created: an organization id, or null for the owner's personal credits.
-   * Absent on a mission created without a choice, which bills the owner's saved payer.
+   * The payer recorded when the mission was created: an organization id, or null for the owner's personal credits.
+   * Absent only on missions older than this rule, which bill the owner's saved payer until the owner leaves that
+   * organization (DeepAgentCharterRepository.recordDepartedPayer).
    */
   billingOrganizationId: z.string().min(1).nullable().optional(),
   goal: CharterGoalSchema,

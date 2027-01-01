@@ -11,6 +11,7 @@ import {
   isInsufficientCredits,
   MissionModelRefusedError,
   MissionPayerLostError,
+  resolveMissionPayer,
 } from '@bike4mind/server-utils/deepAgent/wakeMetering';
 import { ForbiddenError, NotFoundError } from '@bike4mind/utils';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
@@ -132,7 +133,8 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
     if (!owner) return res.status(404).json({ error: AGENT_NOT_FOUND_MESSAGE });
 
     // Only the agent's owner can select the account for a mission.
-    const billingOrganizationId = agentOwnerUserId === userId ? await resolveSelectedBillingOrgId(req) : undefined;
+    const selected = agentOwnerUserId === userId ? await resolveSelectedBillingOrgId(req) : undefined;
+    const billingOrganizationId = await resolveMissionPayer(owner, selected);
     const logger = new Logger({ metadata: { component: 'agent-missions', b4mAgentId } });
     await assertOwnerCanFundWake(owner as IUserDocument, logger, billingOrganizationId, input.modelId);
 

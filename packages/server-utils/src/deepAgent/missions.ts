@@ -34,12 +34,12 @@ export interface CreateMissionInput {
   /** The authenticated caller (must own the agent, or be admin). */
   callerUserId: string;
   callerIsAdmin?: boolean;
-  /** The mission owner whose account the caller checked before enrollment. */
-  expectedOwnerUserId?: string;
+  /** The mission owner `billingOrganizationId` was resolved for; enrollment refuses if the agent changed hands. */
+  expectedOwnerUserId: string;
   /** See EnrollDeepAgentInput.apiKeyModelAdmission. */
   apiKeyModelAdmission?: Charter['apiKeyModelAdmission'];
   /** See EnrollDeepAgentInput.billingOrganizationId. */
-  billingOrganizationId?: Charter['billingOrganizationId'];
+  billingOrganizationId: string | null;
   goal: string;
   /** Toolbelt profile; defaults to 'default'. */
   role?: string;
@@ -72,7 +72,7 @@ export async function enrollMissionForAgent(
     throw new Error('not your agent');
   }
   const ownerUserId = agent.userId ?? input.callerUserId;
-  if (input.expectedOwnerUserId !== undefined && ownerUserId !== input.expectedOwnerUserId) {
+  if (ownerUserId !== input.expectedOwnerUserId) {
     throw new Error('not your agent');
   }
 
@@ -81,7 +81,7 @@ export async function enrollMissionForAgent(
       ownerUserId,
       linkedAgentId: agent.id,
       apiKeyModelAdmission: input.apiKeyModelAdmission,
-      billingOrganizationId: agent.userId === input.callerUserId ? input.billingOrganizationId : undefined,
+      billingOrganizationId: input.billingOrganizationId,
       name: agent.name,
       role: input.role ?? 'default',
       goal: { description: input.goal, successCriteria: input.successCriteria },

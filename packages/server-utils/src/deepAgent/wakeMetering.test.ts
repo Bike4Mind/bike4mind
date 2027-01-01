@@ -66,6 +66,7 @@ import {
   missionWakeMeter,
   MissionModelRefusedError,
   MissionPayerLostError,
+  resolveMissionPayer,
 } from './wakeMetering';
 
 vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
@@ -132,7 +133,6 @@ describe('mission payer', () => {
 
   it.each([
     ['org-1', 'org-1'],
-    [undefined, 'home'],
     [null, null],
   ])('checks that payer %s can fund the first wake', async (payer, lookedUp) => {
     state.findMembershipOrgIds.mockResolvedValue(['org-1', 'home']);
@@ -151,12 +151,21 @@ describe('mission payer', () => {
     expect(assertOwnerCanAfford).toHaveBeenCalledExactlyOnceWith(owner, payer);
   });
 
-  it('funds the first wake from the owner when they have left the saved organization', async () => {
-    vi.mocked(isCreditsEnforced).mockResolvedValue(true);
-    vi.mocked(completionCeilingUsd).mockReturnValue(0.01);
-    const owner = { id: 'owner', organizationId: 'home', currentCredits: 1_000_000 } as never;
-    await expect(assertOwnerCanFundWake(owner, new Logger())).resolves.toBeUndefined();
-    expect(state.orgFindById).not.toHaveBeenCalled();
+  it.each([
+    { named: undefined, memberOf: ['home'], payer: 'home' },
+    { named: undefined, memberOf: [], payer: null },
+    { named: 'org-1', memberOf: ['home', 'org-1'], payer: 'org-1' },
+    { named: null, memberOf: ['home'], payer: null },
+  ])('records $payer for a mission naming $named when the owner belongs to $memberOf', async c => {
+    state.findMembershipOrgIds.mockResolvedValue(c.memberOf);
+    const owner = { id: 'owner', organizationId: 'home' } as never;
+    expect(await resolveMissionPayer(owner, c.named)).toBe(c.payer);
+  });
+
+  it('refuses to record an organization the owner does not belong to', async () => {
+    state.findMembershipOrgIds.mockResolvedValue(['home']);
+    const owner = { id: 'owner', isAdmin: true, organizationId: 'home' } as never;
+    await expect(resolveMissionPayer(owner, 'org-1')).rejects.toBeInstanceOf(MissionPayerLostError);
   });
 
   it('refuses enrollment before checking credits if the owner is outside the selected organization', async () => {

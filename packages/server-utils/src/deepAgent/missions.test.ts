@@ -46,6 +46,9 @@ class FakeStore implements DeepAgentStore {
   }
 }
 
+/** The owner enrollment expects, and the payer resolved for them. */
+const PAYER = { expectedOwnerUserId: 'erik', billingOrganizationId: null };
+
 const CEREBO = {
   id: 'b4m-cerebo',
   name: 'Cerebo',
@@ -67,7 +70,7 @@ describe('enrollMissionForAgent', () => {
     findById.mockResolvedValue(CEREBO);
     const store = new FakeStore();
     const result = await enrollMissionForAgent(
-      { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', goal: 'Draft weekly marketing content.' },
+      { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', ...PAYER, goal: 'Draft weekly marketing content.' },
       store
     );
 
@@ -84,7 +87,7 @@ describe('enrollMissionForAgent', () => {
     const create = async (apiKeyModelAdmission?: Charter['apiKeyModelAdmission']) =>
       (
         await enrollMissionForAgent(
-          { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', goal: 'g', apiKeyModelAdmission },
+          { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', ...PAYER, goal: 'g', apiKeyModelAdmission },
           new FakeStore()
         )
       ).charter.apiKeyModelAdmission;
@@ -92,10 +95,10 @@ describe('enrollMissionForAgent', () => {
     expect(await create()).toBeUndefined();
   });
 
-  it.each(['org-1', null, undefined])('passes the chosen payer %s through to the charter', async payer => {
+  it.each(['org-1', null])('passes the resolved payer %s through to the charter', async payer => {
     findById.mockResolvedValue(CEREBO);
     const { charter } = await enrollMissionForAgent(
-      { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', goal: 'g', billingOrganizationId: payer },
+      { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', ...PAYER, goal: 'g', billingOrganizationId: payer },
       new FakeStore()
     );
     expect(charter.billingOrganizationId).toBe(payer);
@@ -110,7 +113,7 @@ describe('enrollMissionForAgent', () => {
           b4mAgentId: 'b4m-cerebo',
           callerUserId: 'admin',
           callerIsAdmin: true,
-          expectedOwnerUserId: 'erik',
+          ...PAYER,
           goal: 'g',
         },
         store
@@ -122,7 +125,7 @@ describe('enrollMissionForAgent', () => {
   it("rejects creating a mission on someone else's agent (non-admin)", async () => {
     findById.mockResolvedValue(CEREBO);
     await expect(
-      enrollMissionForAgent({ b4mAgentId: 'b4m-cerebo', callerUserId: 'mallory', goal: 'g' }, new FakeStore())
+      enrollMissionForAgent({ b4mAgentId: 'b4m-cerebo', callerUserId: 'mallory', ...PAYER, goal: 'g' }, new FakeStore())
     ).rejects.toThrow(/not your agent/);
   });
 
@@ -133,17 +136,18 @@ describe('enrollMissionForAgent', () => {
         b4mAgentId: 'b4m-cerebo',
         callerUserId: 'admin',
         callerIsAdmin: true,
-        billingOrganizationId: 'admin-org',
+        expectedOwnerUserId: 'erik',
+        billingOrganizationId: 'owner-org',
         goal: 'g',
       },
       new FakeStore()
     );
     expect(ok.charter.identity.ownerUserId).toBe('erik'); // owner stays the agent's owner
-    expect(ok.charter.billingOrganizationId).toBeUndefined();
+    expect(ok.charter.billingOrganizationId).toBe('owner-org');
 
     findById.mockResolvedValue(null);
     await expect(
-      enrollMissionForAgent({ b4mAgentId: 'ghost', callerUserId: 'erik', goal: 'g' }, new FakeStore())
+      enrollMissionForAgent({ b4mAgentId: 'ghost', callerUserId: 'erik', ...PAYER, goal: 'g' }, new FakeStore())
     ).rejects.toThrow(/no agent ghost/);
   });
 });
@@ -152,7 +156,7 @@ describe('mission roster blockers', () => {
   it('reads the pause reason from the handoff and the initial blockers from a charter without one', async () => {
     findById.mockResolvedValue(CEREBO);
     const { charter, missionId } = await enrollMissionForAgent(
-      { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', goal: 'g' },
+      { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', ...PAYER, goal: 'g' },
       new FakeStore()
     );
     const timestamp = new Date(charter.updatedAt);

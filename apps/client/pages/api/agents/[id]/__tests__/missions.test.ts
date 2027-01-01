@@ -34,12 +34,14 @@ vi.mock('@bike4mind/database', () => ({
   agentRepository: { findById: agentFindById },
   userRepository: { findById: userFindById },
 }));
-const { assertOwnerCanAfford, MissionPayerLostError } = vi.hoisted(() => ({
+const { assertOwnerCanAfford, resolveMissionPayer, MissionPayerLostError } = vi.hoisted(() => ({
+  resolveMissionPayer: vi.fn(async (_owner: unknown, named: unknown) => (named === undefined ? 'saved-org' : named)),
   assertOwnerCanAfford: vi.fn(),
   MissionPayerLostError: class extends Error {},
 }));
 vi.mock('@bike4mind/server-utils/deepAgent/wakeMetering', () => ({
   assertOwnerCanFundWake: assertOwnerCanAfford,
+  resolveMissionPayer,
   isInsufficientCredits: () => false,
   MissionModelRefusedError: class extends Error {},
   MissionPayerLostError,
@@ -230,18 +232,19 @@ describe('POST /api/agents/[id]/missions', () => {
     );
   });
 
-  it.each(['org-1', null, undefined])(
-    "checks and stores the caller's selected account %s for their own agent",
-    async selected => {
-      resolveSelectedBillingOrgId.mockResolvedValue(selected);
-      enrollMissionForAgent.mockRejectedValue(new Error('no agent x'));
-      const { req, run } = invoke('POST', developer);
-      await run();
-      expect(resolveSelectedBillingOrgId).toHaveBeenCalledExactlyOnceWith(req);
-      expect(assertOwnerCanAfford).toHaveBeenCalledWith(developer, expect.anything(), selected, undefined);
-      expect(enrollMissionForAgent.mock.calls[0][0].billingOrganizationId).toBe(selected);
-    }
-  );
+  it.each([
+    ['org-1', 'org-1'],
+    [null, null],
+    [undefined, 'saved-org'],
+  ])("checks and stores the payer for the caller's selected account %s on their own agent", async (selected, payer) => {
+    resolveSelectedBillingOrgId.mockResolvedValue(selected);
+    enrollMissionForAgent.mockRejectedValue(new Error('no agent x'));
+    const { req, run } = invoke('POST', developer);
+    await run();
+    expect(resolveSelectedBillingOrgId).toHaveBeenCalledExactlyOnceWith(req);
+    expect(assertOwnerCanAfford).toHaveBeenCalledWith(developer, expect.anything(), payer, undefined);
+    expect(enrollMissionForAgent.mock.calls[0][0].billingOrganizationId).toBe(payer);
+  });
 
   it("does not apply an admin's selected account to a mission for someone else's agent", async () => {
     agentFindById.mockResolvedValue(SHARED_AGENT);
@@ -250,11 +253,12 @@ describe('POST /api/agents/[id]/missions', () => {
     enrollMissionForAgent.mockRejectedValue(new Error('no agent x'));
     await invoke('POST', { id: 'admin', isAdmin: true }).run();
     expect(resolveSelectedBillingOrgId).not.toHaveBeenCalled();
-    expect(assertOwnerCanAfford).toHaveBeenCalledWith({ id: 'owner' }, expect.anything(), undefined, undefined);
+    expect(assertOwnerCanAfford).toHaveBeenCalledWith({ id: 'owner' }, expect.anything(), 'saved-org', undefined);
     expect(enrollMissionForAgent.mock.calls[0][0]).toMatchObject({
       expectedOwnerUserId: 'owner',
-      billingOrganizationId: undefined,
+      billingOrganizationId: 'saved-org',
     });
+    expect(resolveMissionPayer).toHaveBeenCalledWith({ id: 'owner' }, undefined);
   });
 
   it('refuses enrollment when the agent has an owner who no longer exists', async () => {
@@ -265,13 +269,13 @@ describe('POST /api/agents/[id]/missions', () => {
     expect(enrollMissionForAgent).not.toHaveBeenCalled();
   });
 
-  it('keeps the legacy payer for an admin creating a mission on an agent with no user owner', async () => {
+  it('uses the saved payer for an admin creating a mission on an agent with no user owner', async () => {
     agentFindById.mockResolvedValue({ id: 'a1', users: [] });
     const admin = { id: 'admin', isAdmin: true };
     enrollMissionForAgent.mockRejectedValue(new Error('no agent x'));
     await invoke('POST', admin).run();
     expect(resolveSelectedBillingOrgId).not.toHaveBeenCalled();
-    expect(assertOwnerCanAfford).toHaveBeenCalledWith(admin, expect.anything(), undefined, undefined);
+    expect(assertOwnerCanAfford).toHaveBeenCalledWith(admin, expect.anything(), 'saved-org', undefined);
   });
 
   it('refuses the first wake and discards enrollment if the stored payer is no longer eligible', async () => {
@@ -375,7 +379,7 @@ describe('POST /api/agents/[id]/missions', () => {
     assertOwnerCanAfford.mockRejectedValueOnce(Object.assign(new Error('Insufficient credits'), { statusCode: 422 }));
     const { run } = invoke('POST', { id: 'admin', isAdmin: true });
     await expect(run()).rejects.toMatchObject({ statusCode: 422 });
-    expect(assertOwnerCanAfford).toHaveBeenCalledWith({ id: 'owner' }, expect.anything(), undefined, undefined);
+    expect(assertOwnerCanAfford).toHaveBeenCalledWith({ id: 'owner' }, expect.anything(), 'saved-org', undefined);
     expect(enrollMissionForAgent).not.toHaveBeenCalled();
     expect(runMissionFirstWake).not.toHaveBeenCalled();
   });

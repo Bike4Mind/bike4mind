@@ -2811,7 +2811,11 @@ async function runExecution(
         orchestrationProfile?.deniedTools,
         execution.profileDeniedTools
       ),
-      externalTools: { ...guardedPremiumTools, ...createMissionChatTools(execution), ...latticeExternalTools },
+      externalTools: {
+        ...guardedPremiumTools,
+        ...createMissionChatTools(execution, execution.organizationId ?? null),
+        ...latticeExternalTools,
+      },
       config: subagentToolConfig,
       mcpToolsByServer,
       agentOnlyMcpServers,
