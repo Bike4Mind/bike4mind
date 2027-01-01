@@ -175,6 +175,18 @@ export const LOCAL_SOURCE: ModelSource = {
   },
 };
 
+/**
+ * One row per name, and none for a model another route still offers: a locked row shows no route, so
+ * two of them would look identical and one beside a usable row would contradict it.
+ */
+export function lockedRows(
+  locked: readonly ChatModelOption[] | undefined,
+  offered: readonly ChatModelOption[]
+): ChatModelOption[] {
+  const names = new Set(offered.map(model => model.name));
+  return (locked ?? []).filter(model => !names.has(model.name) && names.add(model.name));
+}
+
 /** Hosted models this account can use in web chat but not here: listed disabled, under what unlocks them. */
 function lockedGroup(rows: ChatModelOption[]): ModelGroup {
   return {
@@ -241,7 +253,10 @@ export const HOSTED_SOURCE: ModelSource = {
         },
       ];
     }, [rows, models.length, loading, error, local, warn]);
-    return useMemo(() => (locked?.length ? [...hosted, lockedGroup(locked)] : hosted), [hosted, locked]);
+    return useMemo(() => {
+      const lockedOnly = lockedRows(locked, rows);
+      return lockedOnly.length ? [...hosted, lockedGroup(lockedOnly)] : hosted;
+    }, [hosted, locked, rows]);
   },
   placeOf: (stamp, context) => {
     if (!stamp.model || isLocalModel(stamp.model)) return null;

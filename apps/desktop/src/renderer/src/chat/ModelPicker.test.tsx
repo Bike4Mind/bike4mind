@@ -229,6 +229,20 @@ describe('ModelPicker locked models', () => {
     expect(el('model-picker-btn').textContent).toContain('Fable 5.2');
   });
 
+  it('lists one row per model, and none for a model another route still offers', () => {
+    const usable: ChatModelOption[] = [{ id: 'us.anthropic.claude-a', name: 'Claude A', backend: 'bedrock' }];
+    mount(usable, undefined, undefined, {
+      locked: [
+        { id: 'claude-a', name: 'Claude A', unavailable: 'Web chat only' },
+        { id: 'claude-b', name: 'Claude B', unavailable: 'Web chat only' },
+        { id: 'global.anthropic.claude-b', name: 'Claude B', backend: 'bedrock', unavailable: 'Web chat only' },
+      ],
+    });
+    const names = options().map(row => row.textContent ?? '');
+    expect(names.filter(name => name.includes('Claude A'))).toHaveLength(1);
+    expect(names.filter(name => name.includes('Claude B'))).toHaveLength(1);
+  });
+
   it('adds no group when nothing is locked', () => {
     mount(MODELS.slice(0, 2), undefined, undefined, { locked: [] });
     expect(document.querySelector('[data-testid="model-picker-locked-note"]')).toBeNull();

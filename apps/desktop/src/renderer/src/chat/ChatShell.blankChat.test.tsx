@@ -5,6 +5,7 @@ import { CssVarsProvider } from '@mui/joy/styles';
 import type { AuthState } from '@shared/auth';
 import type {
   ChatMessage,
+  ChatModelOption,
   ChatQueuedMessage,
   ChatQueueEvent,
   ChatSession,
@@ -118,6 +119,7 @@ function stubBridge({
   model = HOSTED,
   loadedState,
   web,
+  locked,
   temporary = false,
 }: {
   /** The on-disk session is a temporary chat. */
@@ -133,6 +135,8 @@ function stubBridge({
   loadedState?: LoadedModelState;
   /** Web sync for a signed-in account, and the models the server offers a synced chat. */
   web?: { enabled: boolean; offered: string[] };
+  /** Models this account can use in web chat only. */
+  locked?: ChatModelOption[];
 }) {
   const session = { ...summary(mode, model), ...(temporary ? { temporary: true as const } : {}) };
   const last = messages.at(-1);
@@ -157,7 +161,7 @@ function stubBridge({
         getSessionStatuses: async () => (processing ? [{ sessionId: session.id, status: 'processing' }] : []),
         cancelQueuedMessage,
         sendQueuedMessageNow,
-        listModels: async () => ({ models: [] }),
+        listModels: async () => ({ models: [], ...(locked ? { locked } : {}) }),
         listCreationTools,
         listArtifacts: async () => ({ artifacts: [], total: 0 }),
         sendMessage,
@@ -545,8 +549,8 @@ describe('the web sync note on a new chat', () => {
   };
   const note = () => document.querySelector('[data-testid="chat-empty-web-sync-note"]');
 
-  async function openDraft(web: { enabled: boolean; offered: string[] }) {
-    stubBridge({ tools: [], web });
+  async function openDraft(web: { enabled: boolean; offered: string[] }, locked?: ChatModelOption[]) {
+    stubBridge({ tools: [], web, locked });
     await openBlankSession(signedIn);
     await act(async () => document.querySelector<HTMLElement>('[data-testid="chat-new-session-btn"]')?.click());
     await act(async () => undefined);
@@ -555,6 +559,18 @@ describe('the web sync note on a new chat', () => {
   it('shows when web sync is on and the server offers the draft model', async () => {
     await openDraft({ enabled: true, offered: [HOSTED] });
     expect(note()?.textContent).toContain('Syncs with Bike4Mind web');
+  });
+
+  it.each([
+    ['not for a draft that can start on the web', true, false],
+    ['for a draft that stays on this computer', false, true],
+  ])('lists web-chat-only models as locked %s', async (_case, enabled, shown) => {
+    await openDraft({ enabled, offered: [HOSTED] }, [
+      { id: 'web-only', name: 'Web Only', unavailable: 'Web chat only' },
+    ]);
+    await act(async () => document.querySelector<HTMLElement>('[data-testid="model-picker-btn"]')?.click());
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="model-picker-locked-note"]') !== null).toBe(shown);
   });
 
   it('does not show when web sync is off', async () => {

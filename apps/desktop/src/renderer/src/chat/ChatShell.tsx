@@ -639,9 +639,11 @@ export function ChatShell({
     linkedWebChat ||
     (draftMayStartOnWeb && webChatCatalog.models.some(model => model.id === draftSession?.model && !model.unavailable));
   const pickerCatalog = useMemo(() => {
-    const base = linkedWebChat ? webChatCatalog : catalog;
+    // A draft that can start on the web is not limited to what runs here, so nothing is locked for it.
+    const here = draftMayStartOnWeb ? { ...catalog, locked: undefined } : catalog;
+    const base = linkedWebChat ? webChatCatalog : here;
     return capabilities.models ? base : { ...base, models: base.models.filter(model => !isLocalBackend(model)) };
-  }, [capabilities.models, catalog, linkedWebChat, webChatCatalog]);
+  }, [capabilities.models, catalog, draftMayStartOnWeb, linkedWebChat, webChatCatalog]);
   const modelServers = useModelServers();
   const savedServers = useMemo(() => modelServers?.filter(server => !server.local), [modelServers]);
   const switchServers = useMemo(
