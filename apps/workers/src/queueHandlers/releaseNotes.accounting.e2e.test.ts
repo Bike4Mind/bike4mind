@@ -808,14 +808,24 @@ describe('release-note native financial and business replay', () => {
       expect(await PlatformAttempt.countDocuments({ state: 'unresolved' })).toBe(1);
     });
 
-    it('refuses to reject a phase that has no stored replies or is not fatal', async () => {
+    it.each([
+      ['has no stored replies', 'triage.primary', 0],
+      ['is not fatal', 'triage.omitted', 2],
+      ['has a stored provider error', 'triage.primary', 2],
+    ])('refuses to reject a phase that %s', async (reason, phase, storedCalls) => {
       const owned = await ReleaseNotesRun.acquire(payload, enabled, runtime());
-      await expect(owned!.rejectReplies('triage.primary', 'bad')).rejects.toMatchObject({
-        reason: 'invalid_rejection',
-      });
-      await expect(owned!.rejectReplies('triage.omitted', 'bad')).rejects.toMatchObject({
-        reason: 'invalid_rejection',
-      });
+      const call = (attempt: number) =>
+        owned!.completeCall({ complete: h.provider } as never, model as never, 'You triage', `${phase}.${attempt}`);
+      if (storedCalls > 0) await call(0);
+      if (storedCalls > 1 && reason.includes('error')) {
+        h.provider.mockImplementationOnce(async (...args: Parameters<ICompletionBackend['complete']>) => {
+          await args[3]([], { inputTokens: 2, outputTokens: 1 });
+          throw new Error('provider unavailable');
+        });
+        await expect(call(1)).rejects.toThrow('provider unavailable');
+      } else if (storedCalls > 1) await call(1);
+      expect(Object.keys((await cacheRepository.readDedup(key))!.calls as object)).toHaveLength(storedCalls);
+      await expect(owned!.rejectReplies(phase, 'bad')).rejects.toMatchObject({ reason: 'invalid_rejection' });
     });
   });
 });

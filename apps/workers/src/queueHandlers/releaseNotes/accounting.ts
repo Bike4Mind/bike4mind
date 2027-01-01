@@ -31,8 +31,8 @@ export const RELEASE_NOTES_CALL_TIMEOUT_MS = 60_000;
 // Under the 5-minute Lambda timeout in infra/queues.ts, so a slow LLM still fails here and emits the Failure metric.
 export const RELEASE_NOTES_BUDGET_MS = 240_000;
 export const RELEASE_NOTES_MAX_RESPONSE_CHARS = 50_000;
-// A round is one phase's call plus its repair. Counted across the whole run, so a release makes at most
-// 12 model calls: the 8 phases below plus 2 for each rejected round that still allows another delivery.
+// A round is one phase's call plus its repair. Counted across the whole run (one generationId), which makes
+// at most 12 model calls: the 8 phases below plus 2 for each rejected round that still allows another delivery.
 export const RELEASE_NOTES_MAX_REJECTED_ROUNDS = 3;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const phases = [
