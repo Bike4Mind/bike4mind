@@ -686,11 +686,12 @@ export default PromptReplies;
 
 // AgentAttribution
 
-const AgentAttribution: FC<{ agentIds: string[] }> = ({ agentIds }) => {
-  const { data: agents } = useQuery({
+export const AgentAttribution: FC<{ agentIds: string[] }> = ({ agentIds }) => {
+  const { data } = useQuery({
     queryKey: ['agents', agentIds],
     queryFn: async () => {
-      if (!agentIds || agentIds.length === 0) return [];
+      let lostAccess = false;
+      if (!agentIds || agentIds.length === 0) return { agents: [], lostAccess };
 
       const agentPromises = agentIds.map(async agentId => {
         try {
@@ -698,18 +699,21 @@ const AgentAttribution: FC<{ agentIds: string[] }> = ({ agentIds }) => {
           return response.data;
         } catch (error) {
           console.warn(`Failed to fetch agent ${agentId}:`, error);
+          // Any other failure says nothing about access.
+          if (isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0)) lostAccess = true;
           return null;
         }
       });
 
       const results = await Promise.all(agentPromises);
-      return results.filter((agent): agent is IAgent => agent !== null);
+      return { agents: results.filter((agent): agent is IAgent => agent !== null), lostAccess };
     },
     enabled: agentIds && agentIds.length > 0,
     staleTime: 5 * 60 * 1000,
   });
 
-  if (!agents || agents.length === 0) {
+  const agents = data?.agents ?? [];
+  if (agents.length === 0 && !data?.lostAccess) {
     return null;
   }
 
@@ -728,10 +732,15 @@ const AgentAttribution: FC<{ agentIds: string[] }> = ({ agentIds }) => {
       }}
     >
       <Typography level="body-xs" sx={{ color: 'text.tertiary', fontWeight: 'medium' }}>
-        {agents.length === 1 ? 'Agent Response:' : 'Collaborative Response:'}
+        {agents.length + (data?.lostAccess ? 1 : 0) === 1 ? 'Agent Response:' : 'Collaborative Response:'}
       </Typography>
 
       <Stack direction="row" spacing={0.5}>
+        {data?.lostAccess && (
+          <Chip variant="soft" color="neutral" size="sm" data-testid="reply-agent-no-access-chip">
+            An agent you no longer have access to
+          </Chip>
+        )}
         {agents.map(agent => (
           <Tooltip key={agent.id} title={agent.description || agent.name} placement="top">
             <Chip

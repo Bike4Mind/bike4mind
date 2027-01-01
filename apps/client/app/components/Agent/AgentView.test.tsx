@@ -27,12 +27,19 @@ vi.mock('./AgentCreditManagement', () => ({ default: () => null }));
 import AgentView from './AgentView';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const renderView = () =>
+const renderView = (extra: Record<string, unknown> = {}) =>
   render(
     <CssVarsProvider theme={appTheme}>
       <AgentView
         agent={
-          { id: 'agent-1', name: 'Alpha', userId: 'owner-1', triggerWords: [], personality: {} } as unknown as IAgent
+          {
+            id: 'agent-1',
+            name: 'Alpha',
+            userId: 'owner-1',
+            triggerWords: [],
+            personality: {},
+            ...extra,
+          } as unknown as IAgent
         }
         title="Alpha"
       />
@@ -91,5 +98,26 @@ describe('AgentView - credit settings', () => {
     h.currentUser = { id: 'member-2' };
     renderView();
     expect(screen.queryByTestId('agent-view-credit-settings-btn')).toBeNull();
+  });
+});
+
+describe('AgentView - a viewer who does not own the agent', () => {
+  it('shows no credit balance, and says it is shared and view only', () => {
+    h.currentUser = { id: 'member-2' };
+    renderView();
+    expect(screen.queryByText('My credits')).toBeNull();
+    expect(screen.getByTestId('agent-view-shared-note')).toHaveTextContent('Shared with you. View only.');
+  });
+
+  it('names the Space when the payload has it', () => {
+    h.currentUser = { id: 'member-2' };
+    renderView({ sharedViaSpace: { id: 'sp1', name: 'Research' } });
+    expect(screen.getByTestId('agent-view-shared-note')).toHaveTextContent('Shared via Research. View only.');
+  });
+
+  it('shows the owner the balance and no shared note', () => {
+    renderView();
+    expect(screen.getByText('My credits')).toBeInTheDocument();
+    expect(screen.queryByTestId('agent-view-shared-note')).toBeNull();
   });
 });

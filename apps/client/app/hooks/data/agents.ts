@@ -1,4 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { api } from '@client/app/contexts/ApiContext';
 import { IAgent } from '@bike4mind/common';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
@@ -35,11 +36,24 @@ export const useGetSessionAgents = (sessionId: string | null) => {
   // would silently no-op on optimistic sessions.
   const isOptimistic = isOptimisticId(sessionId) || (!!pendingOptimisticId && sessionId === pendingOptimisticId);
 
+  const queryClient = useQueryClient();
+
   return useQuery({
     queryKey: ['session-agents', sessionId],
     queryFn: async (): Promise<IAgent[]> => {
-      const response = await api.get<{ agents: IAgent[] }>(`/api/sessions/${sessionId}/agents`);
-      return response.data.agents;
+      const response = await api.get<{ agents: IAgent[]; unavailableAgentIds?: string[] }>(
+        `/api/sessions/${sessionId}/agents`
+      );
+      const { agents, unavailableAgentIds = [] } = response.data;
+      // Listed before and still attached but no longer usable: lost, not detached.
+      const previous = queryClient.getQueryData<IAgent[]>(['session-agents', sessionId]) ?? [];
+      for (const agent of previous.filter(a => unavailableAgentIds.includes(a.id))) {
+        const fallback = agents.length === 0 ? ' Replies now use the default assistant.' : '';
+        toast.info(`${agent.name} is no longer available to you.${fallback}`, {
+          id: `agent-unavailable-${sessionId}-${agent.id}`,
+        });
+      }
+      return agents;
     },
     enabled: !!sessionId && !isOptimistic,
     staleTime: 5 * 60 * 1000, // 5 minutes - session agents don't change often

@@ -255,3 +255,31 @@ describe.each([
     expect(document.querySelector('.sidenav-item-menuitem-share')).not.toBeNull();
   });
 });
+
+describe.each([
+  ['default sidenav menu', undefined],
+  ['header dropdown menu', 'header'],
+] as const)('SidenavItem %s - viewer without update permission', (_label, location) => {
+  beforeEach(() => {
+    isFeatureEnabled.mockReset();
+    isFeatureEnabled.mockReturnValue(true);
+  });
+
+  const owned = { ...session, userId: 'someone-else' } as ISessionDocument;
+
+  it('hides clone, favorite and add to project, and keeps the exports', () => {
+    renderAndOpenMenu(location, owned);
+
+    expect(screen.queryByTestId('sidenav-item-menuitem-clone')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidenav-item-menuitem-addproject')).not.toBeInTheDocument();
+    expect(screen.queryByText(/favorite/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId('sidenav-item-menuitem-export-trigger')).toBeInTheDocument();
+    expect(screen.getByText('Copy as Markdown')).toBeInTheDocument();
+  });
+
+  it('keeps clone for a viewer the notebook itself is shared with', () => {
+    renderAndOpenMenu(location, { ...owned, users: [{ userId: 'user-1', permissions: ['read'] }] } as ISessionDocument);
+
+    expect(screen.getByTestId('sidenav-item-menuitem-clone')).toBeInTheDocument();
+  });
+});

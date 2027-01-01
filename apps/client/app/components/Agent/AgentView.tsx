@@ -20,6 +20,7 @@ import AgentViewSection from './AgentViewSection';
 import MissionsSection from '../DeepAgentConsole/MissionsSection';
 import { useAgentMissions } from '@client/app/hooks/data/deepAgents';
 import AgentPageHeader from './AgentPageHeader';
+import type { ListedAgent } from '@client/app/utils/agentsAPICalls';
 import AgentCreditManagement from './AgentCreditManagement';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
 import { useGetProject } from '@client/app/hooks/data/projects';
@@ -68,6 +69,7 @@ const AgentView: React.FC<AgentViewProps> = ({ agent, title, subtitle, headerAct
   const [currentCredits, setCurrentCredits] = useState(agent.currentCredits || 0);
   const { currentUser, setCurrentUser } = useUser();
   const isOwner = !!currentUser?.id && agent.userId === currentUser.id;
+  const { sharedViaSpace } = agent as ListedAgent;
   const lowCreditsThreshold = useLowCreditsThreshold();
   const missionsRoster = useAgentMissions(agent.id);
   const missionsRefused =
@@ -201,71 +203,71 @@ const AgentView: React.FC<AgentViewProps> = ({ agent, title, subtitle, headerAct
                       {agent.name}
                     </Typography>
 
-                    <Box
-                      sx={{
-                        display: 'flex',
-                        backgroundColor: theme => theme.palette.background.body,
-                        border: theme => `1px solid ${theme.palette.border.soft}`,
-                        borderRadius: '8px',
-                        p: 0,
-                        width: { xs: '100%', sm: 'auto' },
-                      }}
-                    >
+                    {isOwner && (
                       <Box
                         sx={{
                           display: 'flex',
-                          fontWeight: 400,
-                          flex: 1,
-                          width: '100%',
-                          color: 'text.tertiary',
-                          mb: 0,
+                          backgroundColor: theme => theme.palette.background.body,
+                          border: theme => `1px solid ${theme.palette.border.soft}`,
+                          borderRadius: '8px',
+                          p: 0,
+                          width: { xs: '100%', sm: 'auto' },
                         }}
                       >
                         <Box
                           sx={{
                             display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 1,
-                            borderRight: '1px solid',
-                            padding: { xs: '8px 12px', sm: '12px' },
+                            fontWeight: 400,
+                            flex: 1,
                             width: '100%',
-                            borderColor: 'border.soft',
+                            color: 'text.tertiary',
+                            mb: 0,
                           }}
                         >
-                          <Typography level="title-sm" sx={{ fontWeight: 400, color: 'text.primary50', mb: 0 }}>
-                            {useOwnCredits ? "Agent's credits" : 'My credits'}
-                          </Typography>
-                          <Typography
-                            level="body-sm"
+                          <Box
                             sx={{
                               display: 'flex',
                               alignItems: 'center',
+                              justifyContent: 'space-between',
                               gap: 1,
-                              fontWeight: 400,
-                              color:
-                                (useOwnCredits ? currentCredits : currentUser?.currentCredits || 0) <
-                                lowCreditsThreshold
-                                  ? 'danger.500'
-                                  : 'text.primary',
-                              mb: 0,
+                              borderRight: '1px solid',
+                              padding: { xs: '8px 12px', sm: '12px' },
+                              width: '100%',
+                              borderColor: 'border.soft',
                             }}
                           >
-                            <CreditIcon
+                            <Typography level="title-sm" sx={{ fontWeight: 400, color: 'text.primary50', mb: 0 }}>
+                              {useOwnCredits ? "Agent's credits" : 'My credits'}
+                            </Typography>
+                            <Typography
+                              level="body-sm"
                               sx={{
-                                fontSize: 12,
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 1,
+                                fontWeight: 400,
                                 color:
                                   (useOwnCredits ? currentCredits : currentUser?.currentCredits || 0) <
                                   lowCreditsThreshold
                                     ? 'danger.500'
-                                    : 'text.tertiary',
+                                    : 'text.primary',
+                                mb: 0,
                               }}
-                            />
-                            {(useOwnCredits ? currentCredits : currentUser?.currentCredits || 0).toLocaleString()}
-                          </Typography>
-                        </Box>
+                            >
+                              <CreditIcon
+                                sx={{
+                                  fontSize: 12,
+                                  color:
+                                    (useOwnCredits ? currentCredits : currentUser?.currentCredits || 0) <
+                                    lowCreditsThreshold
+                                      ? 'danger.500'
+                                      : 'text.tertiary',
+                                }}
+                              />
+                              {(useOwnCredits ? currentCredits : currentUser?.currentCredits || 0).toLocaleString()}
+                            </Typography>
+                          </Box>
 
-                        {isOwner && (
                           <IconButton
                             data-testid="agent-view-credit-settings-btn"
                             onClick={() => setCreditModalOpen(true)}
@@ -282,23 +284,30 @@ const AgentView: React.FC<AgentViewProps> = ({ agent, title, subtitle, headerAct
                           >
                             <SettingsIcon sx={{ fontSize: '16px' }} />
                           </IconButton>
-                        )}
+                        </Box>
+                        {/* <Typography level="title-sm" sx={{ fontWeight: 400, color: 'text.tertiary', mb: 1 }}>
+                      Credit Management
+                    </Typography>
+                    <Button
+                      variant="outlined"
+                      onClick={() => setCreditModalOpen(true)}
+                      sx={{
+                        border: theme => `1px solid ${theme.palette.border.soft}`,
+                        color: 'text.primary',
+                      }}
+                    >
+                      Manage Credits
+                    </Button> */}
                       </Box>
-                      {/* <Typography level="title-sm" sx={{ fontWeight: 400, color: 'text.tertiary', mb: 1 }}>
-                    Credit Management
-                  </Typography>
-                  <Button
-                    variant="outlined"
-                    onClick={() => setCreditModalOpen(true)}
-                    sx={{
-                      border: theme => `1px solid ${theme.palette.border.soft}`,
-                      color: 'text.primary',
-                    }}
-                  >
-                    Manage Credits
-                  </Button> */}
-                    </Box>
+                    )}
                   </Box>
+
+                  {!isOwner && currentUser?.id && (
+                    <Typography level="body-sm" data-testid="agent-view-shared-note" sx={{ color: 'text.tertiary' }}>
+                      {sharedViaSpace ? `Shared via ${sharedViaSpace.name}. ` : 'Shared with you. '}
+                      View only.
+                    </Typography>
+                  )}
 
                   <Box sx={{ display: 'flex', justifyContent: { xs: 'space-between', sm: 'flex-start' }, gap: 4 }}>
                     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>

@@ -23,6 +23,8 @@ import { updateSessionToServer } from '@client/app/utils/sessionsAPICalls';
 import { useToggleFavoriteSession } from '@client/app/hooks/data/sessions';
 import { useCheckFavorite } from '@client/app/hooks/data/favorites';
 import { formatSessionTitle } from '@client/app/utils/sessionTitle';
+import { useUser } from '@client/app/contexts/UserContext';
+import { userCanUpdateDoc } from '@client/app/utils/userPermission';
 
 interface SessionMetadataModalProps {
   session: ISessionDocument;
@@ -31,6 +33,8 @@ interface SessionMetadataModalProps {
 
 const SessionMetadataModal: FC<SessionMetadataModalProps> = ({ session, onClose }) => {
   const { setSessionsMetaDataVersion } = useSessions();
+  const currentUser = useUser(s => s.currentUser);
+  const canUpdate = userCanUpdateDoc(currentUser, session);
   const [sessionTags, setSessionTags] = useState(session.tags || []);
   const [newTag, setNewTag] = useState('');
   const toggleFavoriteSession = useToggleFavoriteSession(session.id);
@@ -110,15 +114,17 @@ const SessionMetadataModal: FC<SessionMetadataModalProps> = ({ session, onClose 
             <Typography className="session-metadata-title" id="session-metadata-modal-title" level="h2" sx={{ mb: 1 }}>
               {formatSessionTitle(session.name)}
             </Typography>
-            <Button
-              className="session-metadata-favorite-button"
-              variant="outlined"
-              color={isFavorite ? 'success' : 'neutral'}
-              onClick={handleFavoriteClick}
-              startDecorator={isFavorite ? <FavoriteIcon /> : <FavoriteBorderIcon />}
-            >
-              {isFavorite ? 'Unfavorite' : 'Favorite'}
-            </Button>
+            {canUpdate && (
+              <Button
+                className="session-metadata-favorite-button"
+                variant="outlined"
+                color={isFavorite ? 'success' : 'neutral'}
+                onClick={handleFavoriteClick}
+                startDecorator={isFavorite ? <FavoriteIcon /> : <FavoriteBorderIcon />}
+              >
+                {isFavorite ? 'Unfavorite' : 'Favorite'}
+              </Button>
+            )}
           </Grid>
 
           <Grid component="div" xs={3}>
@@ -191,43 +197,47 @@ const SessionMetadataModal: FC<SessionMetadataModalProps> = ({ session, onClose 
                         <Typography color="primary" level="body-xs">
                           {tag.strength}
                         </Typography>
-                        <IconButton
-                          className="session-metadata-tag-remove-button"
-                          size="sm"
-                          variant="plain"
-                          onClick={() => handleRemoveTag(tag.name)}
-                        >
-                          <CloseIcon fontSize="small" />
-                        </IconButton>
+                        {canUpdate && (
+                          <IconButton
+                            className="session-metadata-tag-remove-button"
+                            size="sm"
+                            variant="plain"
+                            onClick={() => handleRemoveTag(tag.name)}
+                          >
+                            <CloseIcon fontSize="small" />
+                          </IconButton>
+                        )}
                       </Stack>
                     </Chip>
                   ))}
                 </Stack>
               )}
             </Box>
-            <Stack direction="row" alignItems="center" spacing={1}>
-              <Input
-                className="session-metadata-tag-input"
-                data-testid="session-metadata-tag-input"
-                placeholder="Add a tag"
-                value={newTag}
-                onChange={e => setNewTag(e.target.value)}
-                onKeyPress={e => {
-                  if (e.key === 'Enter') {
-                    handleAddTag();
-                  }
-                }}
-                sx={{ flex: 1 }}
-              />
-              <Button
-                className="session-metadata-tag-add-btn"
-                data-testid="session-metadata-tag-add-btn"
-                variant="outlined"
-                onClick={() => handleAddTag()}
-              >
-                Add Tag
-              </Button>
-            </Stack>
+            {canUpdate && (
+              <Stack direction="row" alignItems="center" spacing={1}>
+                <Input
+                  className="session-metadata-tag-input"
+                  data-testid="session-metadata-tag-input"
+                  placeholder="Add a tag"
+                  value={newTag}
+                  onChange={e => setNewTag(e.target.value)}
+                  onKeyPress={e => {
+                    if (e.key === 'Enter') {
+                      handleAddTag();
+                    }
+                  }}
+                  sx={{ flex: 1 }}
+                />
+                <Button
+                  className="session-metadata-tag-add-btn"
+                  data-testid="session-metadata-tag-add-btn"
+                  variant="outlined"
+                  onClick={() => handleAddTag()}
+                >
+                  Add Tag
+                </Button>
+              </Stack>
+            )}
           </Grid>
 
           <Divider sx={{ mt: 1.5, mb: 1 }} />

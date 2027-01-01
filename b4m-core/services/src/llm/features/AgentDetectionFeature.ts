@@ -64,6 +64,8 @@ export class AgentDetectionFeature implements ChatCompletionFeature {
         this.service.spaceReach
       );
       this.service.logger.log(`🔍 Found ${agentsToProcess.length} valid attached agents`);
+      // The turn starts labelled with every attached agent; record only those it can use.
+      quest.agentIds = agentsToProcess.map(agent => agent.id);
 
       // Log agent details including system prompt availability
       agentsToProcess.forEach(agent => {

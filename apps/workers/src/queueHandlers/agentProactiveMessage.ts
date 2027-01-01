@@ -19,7 +19,8 @@ import { Logger } from '@bike4mind/observability';
 import { Resource } from 'sst';
 import { signingKey } from '@bike4mind/server-utils/security/signingKeys';
 import { apiKeyService } from '@bike4mind/services';
-import { isTerminalCreditRefusal, readOrgModelPolicy } from '@bike4mind/common';
+import { isTerminalCreditRefusal, readableGroupIds, readOrgModelPolicy, IUserDocument } from '@bike4mind/common';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import {
   isApiKeyModelRequiresSubscriptionError,
@@ -92,7 +93,9 @@ async function processAgentProactiveMessage(
       return;
     }
 
-    const agent = await agentRepository.shareable.findAccessibleById(user, config.agentId);
+    // A copy with live Space reach, so a Space-shared agent runs only while that share and membership do.
+    const agentReader = await withSpaceReach({ id: user.id, groups: readableGroupIds(user) });
+    const agent = await agentRepository.shareable.findAccessibleById(agentReader as IUserDocument, config.agentId);
     if (!agent) {
       logger.info(`User ${config.userId} no longer has access to agent ${config.agentId}, skipping`);
       return;

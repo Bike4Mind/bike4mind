@@ -25,6 +25,7 @@ const AgentsGrid: FC<AgentsGridProps> = ({ agents, currentUserCredits, onAgentDe
       {agents.map(agent => {
         const credits = agent.useOwnCredits ? agent.currentCredits || 0 : currentUserCredits || 0;
         const isLowCredits = credits < lowCreditsThreshold;
+        const isOwner = !!currentUser?.id && agent.userId === currentUser.id;
 
         return (
           <Grid key={agent.id} xs={12} sm={6} md={4} xl={3}>
@@ -83,7 +84,7 @@ const AgentsGrid: FC<AgentsGridProps> = ({ agents, currentUserCredits, onAgentDe
                 agentId={agent.id}
                 onDelete={onAgentDelete}
                 isVoiceAgent={agent.type === 'voice'}
-                isOwner={!!currentUser?.id && agent.userId === currentUser.id}
+                isOwner={isOwner}
                 agentName={agent.name}
               />
 
@@ -131,37 +132,40 @@ const AgentsGrid: FC<AgentsGridProps> = ({ agents, currentUserCredits, onAgentDe
                 )}
               </CardContent>
 
-              <Tooltip
-                title={agent.useOwnCredits ? 'Credits balance for this agent' : 'Your account credit balance'}
-                placement="top"
-              >
-                <Box
-                  sx={{
-                    display: 'flex',
-                    mt: 'auto',
-                    pt: 1.5,
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                  }}
+              {/* A viewer's payload carries no balance, which would read as zero. */}
+              {isOwner && (
+                <Tooltip
+                  title={agent.useOwnCredits ? 'Credits balance for this agent' : 'Your account credit balance'}
+                  placement="top"
                 >
-                  <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
-                    {agent.useOwnCredits ? 'Agent credits' : 'Account credits'}
-                  </Typography>
-
-                  <Typography
-                    level="body-xs"
+                  <Box
                     sx={{
                       display: 'flex',
+                      mt: 'auto',
+                      pt: 1.5,
+                      justifyContent: 'space-between',
                       alignItems: 'center',
-                      gap: 0.5,
-                      color: isLowCredits ? 'danger.500' : 'text.tertiary',
                     }}
                   >
-                    <CreditIcon sx={{ fontSize: 10, color: isLowCredits ? 'danger.500' : 'text.tertiary' }} />
-                    {credits.toLocaleString()}
-                  </Typography>
-                </Box>
-              </Tooltip>
+                    <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
+                      {agent.useOwnCredits ? 'Agent credits' : 'Account credits'}
+                    </Typography>
+
+                    <Typography
+                      level="body-xs"
+                      sx={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 0.5,
+                        color: isLowCredits ? 'danger.500' : 'text.tertiary',
+                      }}
+                    >
+                      <CreditIcon sx={{ fontSize: 10, color: isLowCredits ? 'danger.500' : 'text.tertiary' }} />
+                      {credits.toLocaleString()}
+                    </Typography>
+                  </Box>
+                </Tooltip>
+              )}
             </Card>
           </Grid>
         );

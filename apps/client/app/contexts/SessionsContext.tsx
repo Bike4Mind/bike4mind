@@ -7,6 +7,7 @@ import { isOptimisticId } from '@client/app/utils/llm';
 import { formatSessionTitle } from '@client/app/utils/sessionTitle';
 import { visibleReplyForExport } from '@bike4mind/server-utils/shared/replyUtils';
 import { toast } from 'sonner';
+import { isAxiosError } from 'axios';
 import { IFabFileDocument, ISessionDocument, IChatHistoryItem, IAgent } from '@bike4mind/common';
 import React, {
   Dispatch,
@@ -549,7 +550,12 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
         session = await getOrFetchSession(queryClient, sessionId);
       } catch (err) {
         console.error('Failed to open session:', err);
-        toast.error('Failed to open session');
+        // The notebook route explains its own 404 and leaves the page.
+        const routeExplains =
+          isAxiosError(err) &&
+          err.response?.status === 404 &&
+          window.location.pathname.endsWith(`/notebooks/${sessionId}`);
+        if (!routeExplains) toast.error('Failed to open session');
         // Nothing will load for this id, so a restored pane must not keep its loading state.
         setSessionLayout({ layoutRestoredOnLoad: false });
         return;

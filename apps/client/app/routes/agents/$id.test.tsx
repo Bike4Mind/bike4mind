@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -15,8 +15,9 @@ vi.mock('@client/app/hooks/useDocumentTitle', () => ({
   useDocumentTitle: (title?: string) => useDocumentTitle(title),
 }));
 
+const navigate = vi.hoisted(() => vi.fn());
 vi.mock('@tanstack/react-router', () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => navigate,
   useParams: () => ({ id: 'agent-1' }),
 }));
 
@@ -101,5 +102,17 @@ describe('ViewAgentPage - owner actions', () => {
     expect(await screen.findByTestId('agent-view')).toBeInTheDocument();
     expect(screen.queryByTestId('agent-edit-btn')).toBeNull();
     expect(screen.queryByTestId('agent-view-menu-btn')).toBeNull();
+  });
+});
+
+describe('ViewAgentPage - not found', () => {
+  it('links back to the agents list', async () => {
+    getAgentByIdFromServer.mockReset();
+    getAgentByIdFromServer.mockRejectedValue(new Error('nope'));
+    renderPage();
+
+    fireEvent.click(await screen.findByTestId('agent-not-found-back-btn'));
+
+    expect(navigate).toHaveBeenCalledWith({ to: '/agents' });
   });
 });

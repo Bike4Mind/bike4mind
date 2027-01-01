@@ -619,6 +619,9 @@ export const useCloneSession = () => {
     onSuccess: result => {
       toast.success(`Successfully clone session ${formatSessionTitle(result.name)}`);
     },
+    onError: () => {
+      toast.error('Could not clone this notebook. Please try again.');
+    },
   });
 };
 

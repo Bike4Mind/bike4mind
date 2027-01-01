@@ -79,3 +79,29 @@ export const userCanShareDoc = (user: IUserDocument | null, doc: ShareableDocWit
 
   return false;
 };
+
+/**
+ * Whether the server would let the user clone: a read grant on the document itself, direct or
+ * through a group. Access that arrives through a Space does not count there.
+ */
+export const userCanCloneDoc = (
+  user: IUserDocument | null,
+  doc: (ShareableDocWithUserId & Partial<Pick<IShareableDocument, 'groups'>>) | null
+): boolean => {
+  if (userCanReadDoc(user, doc)) return true;
+  return (doc?.groups ?? []).some(
+    share => user?.groups?.includes(share.groupId) && share.permissions?.includes(Permission.read)
+  );
+};
+
+export type PermissionGatedBulkAction = 'share' | 'favorite' | 'project' | 'tags';
+
+/** The bulk actions to hide because the user lacks the permission on at least one selected document. */
+export const hiddenBulkActions = (
+  user: IUserDocument | null,
+  docs: ShareableDocWithUserId[]
+): PermissionGatedBulkAction[] => {
+  const canShare = docs.every(doc => userCanShareDoc(user, doc));
+  const canUpdate = docs.every(doc => userCanUpdateDoc(user, doc));
+  return [...(canShare ? [] : (['share', 'project'] as const)), ...(canUpdate ? [] : (['favorite', 'tags'] as const))];
+};

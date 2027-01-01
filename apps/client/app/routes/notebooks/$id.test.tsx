@@ -16,10 +16,17 @@ vi.mock('sonner', () => ({
   toast: { error: (...args: unknown[]) => toastError(...args) },
 }));
 
+const queryClient = { removeQueries: vi.fn() };
+vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => queryClient,
+}));
+const updateSessionsQueryData = vi.fn();
+
 // useGetSession is the unit under test's input - control its result per test.
 let sessionQuery: Record<string, unknown> = {};
 vi.mock('@client/app/hooks/data/sessions', () => ({
   useGetSession: () => sessionQuery,
+  updateSessionsQueryData: (...args: unknown[]) => updateSessionsQueryData(...args),
 }));
 
 vi.mock('@client/app/hooks/useDocumentTitle', () => ({
@@ -45,6 +52,8 @@ const notFoundError = { isAxiosError: true, response: { status: 404 } };
 beforeEach(() => {
   mockNavigate.mockClear();
   toastError.mockClear();
+  updateSessionsQueryData.mockClear();
+  queryClient.removeQueries.mockClear();
   paramsValue = { id: 'sess-1' };
   pendingOptimisticId = null;
   sessionQuery = {};
@@ -121,5 +130,37 @@ describe('NotebookPage not-found handling', () => {
 
     expect(toastError).toHaveBeenCalledTimes(1);
     expect(mockNavigate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('NotebookPage when access ends while the notebook is open', () => {
+  const loaded = { id: 'sess-1', name: 'Shared notebook' };
+
+  it('leaves with one message and drops the notebook from the lists', async () => {
+    sessionQuery = { isLoading: false, isError: false, data: loaded, error: null };
+    const { rerender } = render(<NotebookPage />);
+
+    sessionQuery = { isLoading: false, isError: true, data: loaded, error: notFoundError };
+    rerender(<NotebookPage />);
+
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(toastError).toHaveBeenCalledWith('You no longer have access to this notebook.');
+    expect(updateSessionsQueryData).toHaveBeenCalledWith(queryClient, 'delete', loaded);
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/new' });
+    await vi.waitFor(() =>
+      expect(queryClient.removeQueries).toHaveBeenCalledWith({ queryKey: ['sessions', 'sess-1'], exact: true })
+    );
+  });
+
+  it.each([
+    ['a network error', { isAxiosError: true }],
+    ['a server error', { isAxiosError: true, response: { status: 503 } }],
+  ])('stays on the notebook after %s', (_label, error) => {
+    sessionQuery = { isLoading: false, isError: true, data: loaded, error };
+
+    render(<NotebookPage />);
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
   });
 });

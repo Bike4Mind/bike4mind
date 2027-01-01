@@ -2,8 +2,14 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { sessionRepository, agentRepository, sessionAgentConfigRepository } from '@bike4mind/database';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { assertSessionAccess } from '@bike4mind/server-utils/utils/sessionAccess';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
-import type { ISessionAgentConfigDocument, RepositoryPatch } from '@bike4mind/common';
+import {
+  readableGroupIds,
+  type ISessionAgentConfigDocument,
+  type RepositoryPatch,
+  IUserDocument,
+} from '@bike4mind/common';
 import { z } from 'zod';
 
 const proactiveMessagingSchema = z.object({
@@ -45,11 +51,13 @@ async function assertStillWritable(
  * belongs to THIS session, not that they may reach THIS agent's config.
  */
 async function assertAgentAttached(
-  user: Parameters<typeof agentRepository.shareable.findAccessibleById>[0],
+  user: { id: string; groups?: string[] | null },
   sessionId: string,
   agentId: string
 ): Promise<void> {
-  const agent = await agentRepository.shareable.findAccessibleById(user, agentId);
+  // A copy: the session write checks on `user` must not gain Space reach.
+  const reader = await withSpaceReach({ id: user.id, groups: readableGroupIds(user) });
+  const agent = await agentRepository.shareable.findAccessibleById(reader as IUserDocument, agentId);
   if (!agent) {
     throw new NotFoundError('Agent not found');
   }

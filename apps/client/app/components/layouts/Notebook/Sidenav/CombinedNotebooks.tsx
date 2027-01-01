@@ -6,6 +6,7 @@ import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import FiltersPanel from './FiltersPanel';
 import { narrowsToNotebooks, toSessionListFilters } from './sidenavFilters';
+import { hiddenBulkActions } from '@client/app/utils/userPermission';
 import BulkActionsPanel from './BulkActionsPanel';
 import NotebookRow from './NotebookRow';
 import NotebookGroupList from './NotebookGroupList';
@@ -620,6 +621,10 @@ const CombinedNotebooks = () => {
                   pos={bulkActionsPos}
                   selectedCount={selectedItems.size}
                   selectableCount={selectableSessions.length}
+                  hiddenActions={hiddenBulkActions(
+                    currentUser,
+                    combinedSessions.filter(s => selectedItems.has(s.id))
+                  )}
                   onClose={closeBulkActions}
                   onToggleSelectAll={handleToggleSelectAll}
                   onShare={() => {

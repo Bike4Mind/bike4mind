@@ -3,6 +3,7 @@ import { Permission } from '@bike4mind/common';
 import type { IUserDocument } from '@bike4mind/common';
 import {
   canShowConversation,
+  hiddenBulkActions,
   userCanDeleteDoc,
   userCanReadDoc,
   userCanShareDoc,
@@ -83,5 +84,19 @@ describe('userCan*Doc across multiple share rows', () => {
     const someoneElse = doc([{ userId: 'u2', permissions: [Permission.read, Permission.update] }]);
     expect(userCanReadDoc(user, someoneElse)).toBe(false);
     expect(userCanUpdateDoc(user, someoneElse)).toBe(false);
+  });
+});
+
+describe('hiddenBulkActions', () => {
+  const user = { id: 'me' } as IUserDocument;
+  const mine = { userId: 'me' } as ShareableDocWithUserId;
+  const theirs = { userId: 'other', users: [] } as unknown as ShareableDocWithUserId;
+
+  it('offers everything for the caller own documents', () => {
+    expect(hiddenBulkActions(user, [mine])).toEqual([]);
+  });
+
+  it('hides sharing and editing actions when any selected document is view only', () => {
+    expect(hiddenBulkActions(user, [mine, theirs])).toEqual(['share', 'project', 'favorite', 'tags']);
   });
 });

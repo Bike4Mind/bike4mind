@@ -1,5 +1,6 @@
 import { useNavigate, useParams } from '@tanstack/react-router';
-import { useGetSession } from '@client/app/hooks/data/sessions';
+import { updateSessionsQueryData, useGetSession } from '@client/app/hooks/data/sessions';
+import { useQueryClient } from '@tanstack/react-query';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { useEffect, useRef } from 'react';
 import { isAxiosError } from 'axios';
@@ -12,6 +13,7 @@ const NotebookPage = () => {
   const { id } = useParams({ strict: false });
   const session = useGetSession(id ?? null);
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const pendingOptimisticId = useSessionLayout(s => s.pendingOptimisticId);
 
   // Redirect at most once per mount. The effect fires a toast, and it can run on
@@ -42,6 +44,16 @@ const NotebookPage = () => {
     const isNotFound = isAxiosError(error) && error.response?.status === 404;
     if (isNotFound) {
       hasRedirectedRef.current = true;
+      // A failed refetch keeps the earlier data: the notebook was open and access has now ended.
+      if (data) {
+        toast.error('You no longer have access to this notebook.');
+        updateSessionsQueryData(queryClient, 'delete', data);
+        // Removed only after leaving, so the observers on this page do not refetch it.
+        void Promise.resolve(navigate({ to: '/new' })).then(() =>
+          queryClient.removeQueries({ queryKey: ['sessions', data.id], exact: true })
+        );
+        return;
+      }
       toast.error('Notebook not found, or you do not have access to it.');
       navigate({ to: '/new' });
       return;
@@ -52,7 +64,7 @@ const NotebookPage = () => {
       hasRedirectedRef.current = true;
       navigate({ to: '/new' });
     }
-  }, [isLoading, isError, data, error, navigate, pendingOptimisticId, id]);
+  }, [isLoading, isError, data, error, navigate, pendingOptimisticId, id, queryClient]);
 
   useDocumentTitle(session?.data?.name, ' | Notebook');
 

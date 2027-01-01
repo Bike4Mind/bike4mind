@@ -30,10 +30,12 @@ export default function useCreateDataLakeSession() {
   const setPendingLakeTags = usePendingLakeScope(s => s.setLakeTags);
 
   return useCallback(
-    async (extras?: { knowledgeIds?: string[] }): Promise<ISessionDocument> => {
+    async (extras?: { knowledgeIds?: string[]; agentIds?: string[] }): Promise<ISessionDocument> => {
       // Read at call time, not through a subscription: this runs inside the send handler, and a
       // scope ticked between render and send must still reach the session it grounds.
       const pendingLakeTags = usePendingLakeScope.getState().lakeTags;
+      // `extras.agentIds` adds the first message's @mentions to the picked agents.
+      const agentIds = Array.from(new Set([...workBenchAgents.map(a => a.id), ...(extras?.agentIds ?? [])]));
       const res = await api.post<ISessionDocument>(
         '/api/sessions/create',
         {
@@ -50,7 +52,7 @@ export default function useCreateDataLakeSession() {
           ...(extras?.knowledgeIds?.length ? { knowledgeIds: extras.knowledgeIds } : {}),
           // Agents attached on /new, as useCreateNewSession sends them: send clears the
           // workbench, so a session born without them runs every later turn agentless.
-          ...(workBenchAgents.length ? { agentIds: workBenchAgents.map(a => a.id) } : {}),
+          ...(agentIds.length ? { agentIds } : {}),
           ...(routerProjectId ? { projectId: routerProjectId } : {}),
         },
         { timeout: SEND_REQUEST_TIMEOUT_MS }

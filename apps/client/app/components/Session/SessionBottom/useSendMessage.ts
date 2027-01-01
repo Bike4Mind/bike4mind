@@ -40,7 +40,12 @@ import {
 import { handleLLMCommand } from '@client/app/components/commands/LLMCommand';
 import { commandHandlers } from './sessionBottomConstants';
 import { pickRoutingSource } from './pickRoutingSource';
-import { pickerAttachedAgents, resolveDispatchAgent, resolveDispatchMaxIterations } from './resolveDispatchAgent';
+import {
+  newSessionAgentIdsFor,
+  pickerAttachedAgents,
+  resolveDispatchAgent,
+  resolveDispatchMaxIterations,
+} from './resolveDispatchAgent';
 import { resolveDispatchTools } from './resolveDispatchTools';
 import { resolveSystemContext } from './resolveSystemContext';
 import { useSessionCacheMigration } from '../hooks/useSessionCacheMigration';
@@ -490,6 +495,40 @@ export function useSendMessage({
       }
     }
 
+    // Detect agent mentions, attached below (existing notebook) or created with it (new one).
+    //
+    // Two sources, unioned:
+    //   1. Structured mentions from the Lexical editor tree (`getMentions()`).
+    //      This is the source of truth for anything the user picked from the
+    //      typeahead - it survives hyphens, dots, and unicode, none of which
+    //      a regex can safely round-trip. Only consulted when the prompt
+    //      actually came from the editor (`newPrompt === undefined`); for
+    //      programmatic sends (e.g. the opti "Draft a problem with AI") the editor
+    //      tree is unrelated to the prompt being sent and would otherwise
+    //      leak unrelated mentions left lingering in the input.
+    //   2. Regex fallback over the raw prompt text. Covers callers that don't
+    //      go through Lexical: programmatic sends, auto-submitted quest goals
+    //      from localStorage, and any pasted `@handle` text the user didn't
+    //      pick from the typeahead.
+    let mentionedAgents: IAgent[] = [];
+    try {
+      const structuredMentions = newPrompt === undefined ? (lexicalInputRef.current?.getMentions() ?? []) : [];
+      const textMentions = detectAgentMentions(prompt);
+      const mentions = Array.from(new Set([...structuredMentions.map(m => m.value.toLowerCase()), ...textMentions]));
+
+      if (mentions.length > 0) {
+        perfLogger.log(`🔍 Detected agent mentions: ${mentions.join(', ')}`);
+        mentionedAgents = findAgentsByMentions(mentions, availableAgents);
+        if (mentionedAgents.length > 0) {
+          perfLogger.log(`🤖 Found matching agents: ${mentionedAgents.map(a => a.name).join(', ')}`);
+        }
+      }
+    } catch (error) {
+      console.error('Error detecting agent mentions:', error);
+    }
+    const createsSession = location.pathname === '/new' || (!currentSession && !currentSessionId);
+    const newSessionAgentIds = newSessionAgentIdsFor(workBenchAgents, mentionedAgents, createsSession);
+
     // Data Lake mode with no session yet: create the grounded session up front so the FIRST
     // message is retrieval-grounded. Creation (cache seeding, adoption, /new -> notebook URL
     // swap) lives in useCreateDataLakeSession, shared with the explorer's file-click path.
@@ -498,7 +537,7 @@ export function useSendMessage({
     let dataLakeCreated: ISessionDocument | null = null;
     if (!currentSession && useDataLakeMode.getState().enabled) {
       try {
-        dataLakeCreated = await createDataLakeSession();
+        dataLakeCreated = await createDataLakeSession({ agentIds: newSessionAgentIds });
       } catch (error) {
         console.error('Data Lake session create failed:', error);
         setSubmitting(false);
@@ -535,43 +574,19 @@ export function useSendMessage({
     // image model, settings match).
     if (isTemplateUseEligiblePrompt(prompt)) recordImageTemplateUse();
 
-    // Detect agent mentions and auto-attach them before sending the message.
-    //
-    // Two sources, unioned:
-    //   1. Structured mentions from the Lexical editor tree (`getMentions()`).
-    //      This is the source of truth for anything the user picked from the
-    //      typeahead - it survives hyphens, dots, and unicode, none of which
-    //      a regex can safely round-trip. Only consulted when the prompt
-    //      actually came from the editor (`newPrompt === undefined`); for
-    //      programmatic sends (e.g. the opti "Draft a problem with AI") the editor
-    //      tree is unrelated to the prompt being sent and would otherwise
-    //      leak unrelated mentions left lingering in the input.
-    //   2. Regex fallback over the raw prompt text. Covers callers that don't
-    //      go through Lexical: programmatic sends, auto-submitted quest goals
-    //      from localStorage, and any pasted `@handle` text the user didn't
-    //      pick from the typeahead.
     let orchestrationAgent: IAgent | null = null;
     // First @mentioned agent (regardless of orchestration fields). Used as the
     // dispatch `agentId` when the run lands on the executor so the executor
     // injects THIS agent's persona - @tagging a plain persona agent must run it,
     // not the synthetic default (#agent-mode-persona / @-tag-enables-agent).
-    let mentionedAgent: IAgent | null = null;
+    const mentionedAgent: IAgent | null = mentionedAgents[0] ?? null;
     try {
-      const structuredMentions = newPrompt === undefined ? (lexicalInputRef.current?.getMentions() ?? []) : [];
-      const textMentions = detectAgentMentions(prompt);
-      const mentions = Array.from(new Set([...structuredMentions.map(m => m.value.toLowerCase()), ...textMentions]));
-
-      if (mentions.length > 0) {
-        perfLogger.log(`🔍 Detected agent mentions: ${mentions.join(', ')}`);
-        const mentionedAgents = findAgentsByMentions(mentions, availableAgents);
-        if (mentionedAgents.length > 0) {
-          perfLogger.log(`🤖 Found matching agents: ${mentionedAgents.map(a => a.name).join(', ')}`);
-          await attachAgentsToSession(mentionedAgents);
-          mentionedAgent = mentionedAgents[0] ?? null;
-          // Pick the orchestration-configured agent (if any) so routeQuery
-          // can preserve the earlier `@specific-agent` dispatch path.
-          orchestrationAgent = pickOrchestrationAgent(mentionedAgents);
-        }
+      if (mentionedAgents.length > 0) {
+        // A new notebook takes them through `newSessionAgentIds`; `currentSessionId` may be stale here.
+        if (!createsSession) await attachAgentsToSession(mentionedAgents);
+        // Pick the orchestration-configured agent (if any) so routeQuery
+        // can preserve the earlier `@specific-agent` dispatch path.
+        orchestrationAgent = pickOrchestrationAgent(mentionedAgents);
       }
     } catch (error) {
       console.error('Error auto-attaching agents:', error);
@@ -877,7 +892,7 @@ export function useSendMessage({
           currentSession: notebook,
           model: model as any,
           workBenchFiles,
-          agentIds: workBenchAgents.map(a => a.id),
+          agentIds: newSessionAgentIds,
           retentionMode,
           sendJsonMessage,
           promptFileIds: messageLevelFileIds,
@@ -929,7 +944,7 @@ export function useSendMessage({
           currentSession: notebook,
           model: model as ModelName,
           workBenchFiles,
-          agentIds: workBenchAgents.map(a => a.id),
+          agentIds: newSessionAgentIds,
           retentionMode,
           sendJsonMessage,
           promptFileIds: messageLevelFileIds,
@@ -984,7 +999,7 @@ export function useSendMessage({
         createdAt: now,
         updatedAt: now,
         knowledgeIds: workBenchFiles.map(f => f.id),
-        agentIds: workBenchAgents.map(a => a.id),
+        agentIds: newSessionAgentIds,
         isGlobalRead: false,
         isGlobalWrite: false,
         users: [],
@@ -1040,7 +1055,7 @@ export function useSendMessage({
           const realSession = await generateNewSession(
             prompt.slice(0, 60),
             workBenchFiles.map(f => f.id),
-            workBenchAgents.map(a => a.id),
+            newSessionAgentIds,
             projectId,
             dispatchModel,
             undefined,
