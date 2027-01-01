@@ -20,6 +20,7 @@ import { userRepository, User } from '@bike4mind/database/models/auth/UserModel'
 import { activityRepository } from '@bike4mind/database/models/content/ActivityModel';
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import {
   SessionEvents,
@@ -36,6 +37,7 @@ import {
   ADMIN_ASSISTANT_SURFACE,
   isAdminAssistantGateOpen,
   isTemporarySession,
+  spaceReachOf,
 } from '@bike4mind/common';
 import { surfaceAccessForRequest } from '@server/entitlements/surfaceAccess';
 import * as projectService from '@bike4mind/services/projectService';
@@ -233,7 +235,10 @@ export const createSessionRouter = nextRouteForContract(createSessionContract).p
       workspaceSessionSettings: premiumWorkspaceSessionSettings,
       resolveRetentionOrganization,
     },
-    { origin: resolveSessionOrigin(req) }
+    {
+      origin: resolveSessionOrigin(req),
+      ...(body.agentIds?.length ? { spaceReach: spaceReachOf(await withSpaceReach({ id: req.user.id })) } : {}),
+    }
   );
 
   // Separate, authorized write - never part of createSession's own params (see above). The
