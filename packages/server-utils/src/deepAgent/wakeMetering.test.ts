@@ -22,6 +22,9 @@ vi.mock('@bike4mind/database', () => ({
     findById: async () => ({ id: 'owner', tags: [], isAdmin: state.ownerIsAdmin, organizationId: 'home' }),
   },
 }));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  organizationRepository: { findMembershipOrgIds: state.findMembershipOrgIds },
+}));
 vi.mock('../billing/meterPlatformCompletion', async () => {
   const { createModelAdmission } = await import('@bike4mind/services/llm/modelAdmission');
   return {
@@ -132,6 +135,7 @@ describe('mission payer', () => {
     [undefined, 'home'],
     [null, null],
   ])('checks that payer %s can fund the first wake', async (payer, lookedUp) => {
+    state.findMembershipOrgIds.mockResolvedValue(['org-1', 'home']);
     vi.mocked(isCreditsEnforced).mockResolvedValue(true);
     vi.mocked(completionCeilingUsd).mockReturnValue(0.01);
     state.orgFindById.mockResolvedValue({ id: 'org', currentCredits: 1_000_000 });
@@ -145,6 +149,14 @@ describe('mission payer', () => {
       expect(state.orgFindById).not.toHaveBeenCalled();
     }
     expect(assertOwnerCanAfford).toHaveBeenCalledExactlyOnceWith(owner, payer);
+  });
+
+  it('funds the first wake from the owner when they have left the saved organization', async () => {
+    vi.mocked(isCreditsEnforced).mockResolvedValue(true);
+    vi.mocked(completionCeilingUsd).mockReturnValue(0.01);
+    const owner = { id: 'owner', organizationId: 'home', currentCredits: 1_000_000 } as never;
+    await expect(assertOwnerCanFundWake(owner, new Logger())).resolves.toBeUndefined();
+    expect(state.orgFindById).not.toHaveBeenCalled();
   });
 
   it('refuses enrollment before checking credits if the owner is outside the selected organization', async () => {

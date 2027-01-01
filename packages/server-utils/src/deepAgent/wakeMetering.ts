@@ -20,7 +20,7 @@ import {
   createCompletionMeter,
   isCreditsEnforced,
 } from '../billing/meterPlatformCompletion';
-import { resolveRequestBillingOrgId } from '../billing/resolveRequestBillingOrgId';
+import { savedPayerOrgId } from '../billing/savedPayer';
 import { buildSystemApiKeyTable, DEFAULT_WAKE_MODEL_ID } from './resolveBackend';
 
 // No resume path exists: pauseMission clears the interval and nothing restores it after a top-up.
@@ -65,7 +65,7 @@ export async function assertMissionPayer(
   if (!memberOrgIds.includes(billingOrganizationId)) throw new MissionPayerLostError();
 }
 
-/** Bills each wake LLM call to the mission's stored payer, else to the owner (their org seat when present). */
+/** Bills each wake LLM call to the mission's stored payer, else to the owner's saved payer. */
 export async function missionWakeMeter(
   store: DeepAgentStore,
   agentId: string,
@@ -117,7 +117,7 @@ export async function assertOwnerCanFundWake(
   const modelInfo = models.find(m => m.id === modelId);
   if (!modelInfo) return;
   const requiredCredits = usdToCredits(completionCeilingUsd(modelInfo, [], WAKE_MAX_OUTPUT_TOKENS));
-  const payerOrgId = resolveRequestBillingOrgId({ user: owner }, payer);
+  const payerOrgId = payer === undefined ? await savedPayerOrgId(owner) : payer;
   const org = payerOrgId ? await organizationRepository.findById(payerOrgId) : null;
   if (payer && !org) throw new MissionPayerLostError();
   assertOwnerHasCredits(org ?? owner, { requiredCredits });
