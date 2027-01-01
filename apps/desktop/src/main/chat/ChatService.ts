@@ -5865,8 +5865,11 @@ export class ChatService {
     await this.deps.store.setModel(session.id, replacement);
     const name = available.find(model => model.id === replacement)?.name ?? replacement;
     this.deps.logger.warn(`CHAT: ${session.model} is not available here; using ${replacement}`);
-    const notice = `${session.model} is not available on this server. Switched this conversation to ${name}.`;
-    return { session: { ...session, model: replacement }, notice };
+    const locked = this.deps.models?.cachedLocked?.(session.model);
+    const reason = locked
+      ? `Free accounts can use ${locked.name} in web chat, but not here.`
+      : `${session.model} is not available on this server.`;
+    return { session: { ...session, model: replacement }, notice: `${reason} Switched this conversation to ${name}.` };
   }
 
   /**

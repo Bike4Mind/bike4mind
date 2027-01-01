@@ -871,6 +871,8 @@ export function useSessionStatusFeed(): SessionStatusFeed {
 
 export interface ModelCatalogController {
   models: ChatModelOption[];
+  /** Listed disabled after `models`; see ChatModelCatalog.locked. */
+  locked?: ChatModelOption[];
   loading: boolean;
   /** Set when the list could not be READ. An empty list with no error means the server has none. */
   error: string | null;
@@ -902,6 +904,7 @@ export const FOCUS_RELOAD_MIN_MS = 30_000;
  */
 export function useModelCatalog(local = false): ModelCatalogController {
   const [models, setModels] = useState<ChatModelOption[]>([]);
+  const [locked, setLocked] = useState<ChatModelOption[] | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<ModelRuntimeStatus | null>(null);
@@ -924,6 +927,7 @@ export function useModelCatalog(local = false): ModelCatalogController {
         // A slower, older response must not overwrite a newer one.
         if (mine !== latestLoad.current) return;
         setModels(catalog.models);
+        setLocked(catalog.locked);
         setError(catalog.error ?? null);
         setRuntime(status);
         setLoading(false);
@@ -995,7 +999,7 @@ export function useModelCatalog(local = false): ModelCatalogController {
 
   const reload = useCallback(() => forcedLoad.current ?? load(true), [load]);
 
-  return { models, loading, error, reload, runtime };
+  return { models, locked, loading, error, reload, runtime };
 }
 
 export interface ProjectBindingError {

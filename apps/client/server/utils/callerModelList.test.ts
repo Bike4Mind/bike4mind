@@ -303,7 +303,7 @@ describe('getCallerModelList free-tier gate', () => {
       expect(await listFor(call)).toEqual({
         offered: ['free'],
         locked: [
-          ['priced', paidOnly],
+          ['priced', { ...paidOnly, freeInWebChat: true }],
           ['image-model', paidOnly],
         ],
       });

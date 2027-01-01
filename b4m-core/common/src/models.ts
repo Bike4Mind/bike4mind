@@ -705,7 +705,12 @@ export type ModelName = z.infer<typeof supportedModels>;
 export type ModelPriceSource = UsagePriceSource;
 
 /** Why a listed model is shown to a caller but not selectable by them. */
-export type ModelAccessLock = { locked: true; reason: 'requires_paid_plan' | 'org_policy' };
+export type ModelAccessLock = {
+  locked: true;
+  reason: 'requires_paid_plan' | 'org_policy';
+  /** Set when a free account can still use the model in web chat, so a client can say so. */
+  freeInWebChat?: true;
+};
 
 export type ModelInfo = {
   id: ModelName;

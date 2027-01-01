@@ -35,12 +35,20 @@ const MODELS: ChatModelOption[] = [
 
 const catalog: ModelCatalogController = { models: MODELS, loading: false, error: null, reload: async () => {} };
 
-function Composer({ sources, initial }: { sources?: readonly ModelSource[]; initial: string }) {
+function Composer({
+  sources,
+  initial,
+  locked,
+}: {
+  sources?: readonly ModelSource[];
+  initial: string;
+  locked?: ChatModelOption[];
+}) {
   const [modelId, setModelId] = useState(initial);
   return (
     <Box sx={{ p: 2, pt: 52, maxWidth: 520 }}>
       <ModelPicker
-        catalog={catalog}
+        catalog={{ ...catalog, locked }}
         modelId={modelId}
         onSelect={setModelId}
         servers={[gpu]}
@@ -52,6 +60,17 @@ function Composer({ sources, initial }: { sources?: readonly ModelSource[]; init
 }
 
 export const BuiltInSources: Story = () => <Composer initial="claude-opus" />;
+
+/** A free account: some hosted models stay in web chat only. */
+const LOCKED: ChatModelOption[] = [
+  { id: 'claude-fable', name: 'Claude Fable 5.2', backend: 'anthropic', unavailable: 'Web chat only' },
+  { id: 'gpt-astra', name: 'GPT-6.2 Astra', backend: 'openai', unavailable: 'Web chat only' },
+];
+
+export const LockedModels: Story = () => <Composer initial="claude-opus" locked={LOCKED} />;
+
+/** A chat saved on a model that is now locked. */
+export const LockedCurrentModel: Story = () => <Composer initial="claude-fable" locked={LOCKED} />;
 
 /** A source a build adds through modelSourceExtensions.ts: heading slot, aside, footer and its own select. */
 function exampleSource(onPick: (model: ChatModelOption) => void, picked: string | null): ModelSource {

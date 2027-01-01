@@ -62,7 +62,11 @@ describe('ChatService model switch at a credit limit', () => {
     });
     service = new ChatService({
       store: new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-switch-sessions-')), 'test-model'),
-      models: { list: async () => ({ models: MODELS }), cached: () => MODELS } as unknown as ModelCatalog,
+      models: {
+        list: async () => ({ models: MODELS }),
+        cached: () => MODELS,
+        cachedLocked: (id: string) => (id === 'web-only' ? { id, name: 'Web Only' } : undefined),
+      } as unknown as ModelCatalog,
       access: { list: async () => [root] } as unknown as AccessStore,
       logger: { debug: vi.fn(), warn: vi.fn() },
       getApiClient: () =>
@@ -99,6 +103,18 @@ describe('ChatService model switch at a credit limit', () => {
     expect(session?.messages[1].error).toBeUndefined();
     expect(events.some(event => event.type === 'error')).toBe(false);
     expect(notices()).toMatchObject([{ kind: 'model-switch', message: expect.stringContaining(words) }]);
+  });
+
+  it.each([
+    ['web-only', 'Free accounts can use Web Only in web chat, but not here. Switched this conversation to Frontier.'],
+    ['gone', 'gone is not available on this server. Switched this conversation to Frontier.'],
+  ])('moves a conversation off a model it cannot use here and says why (%s)', async (model, notice) => {
+    answer = () => [{ type: 'content', text: 'frontier answer' }];
+    const { id } = await service.createSession();
+    await service.setSessionModel(id, model);
+    expect(await service.send(id, 'hello')).toMatchObject({ ok: true, notice });
+    await waitForReply('frontier answer');
+    expect(turns.map(turn => turn.model)).toEqual(['test-model']);
   });
 
   it('keeps the tool work done before a limit reached mid-turn, in one reply', async () => {

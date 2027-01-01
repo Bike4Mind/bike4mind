@@ -1595,8 +1595,17 @@ export function thinkingSwitchedOff(
  */
 export interface ChatModelCatalog {
   models: ChatModelOption[];
+  /**
+   * Hosted models this account can use in web chat but not here, each with `unavailable` set. Kept out of
+   * `models` so no default, saved pick or sub-agent can land on one; the picker lists them disabled.
+   */
+  locked?: ChatModelOption[];
   error?: string;
 }
+
+/** Why a model in `ChatModelCatalog.locked` cannot be picked here, and what unlocks it. */
+export const LOCKED_MODELS_EXPLANATION =
+  'Free accounts can use these in web chat. Buy credits or a plan to use them here.';
 
 /**
  * A generation tool the next Chat turn would declare, as `listCreationTools` answers. Derived from

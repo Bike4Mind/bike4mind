@@ -282,6 +282,25 @@ describe('ModelCatalog', () => {
     );
   });
 
+  it('lists models the account can only use in web chat as locked, apart from the usable ones', async () => {
+    const lock = { locked: true, reason: 'requires_paid_plan' };
+    get.mockResolvedValue({
+      models: [wireModel()],
+      lockedModels: [
+        wireModel({ id: 'web-only', name: 'Web Only', access: { ...lock, freeInWebChat: true } }),
+        wireModel({ id: 'paid-only', access: lock }),
+        wireModel({ id: 'org-blocked', access: { locked: true, reason: 'org_policy' } }),
+      ],
+    });
+    for (const read of [await catalog.list(), await catalog.list()]) {
+      expect(read.models.map(model => model.id)).toEqual(['claude-sonnet-4-5-20250929']);
+      expect(read.locked).toMatchObject([{ id: 'web-only', name: 'Web Only', unavailable: 'Web chat only' }]);
+    }
+    expect(catalog.cached()?.map(model => model.id)).toEqual(['claude-sonnet-4-5-20250929']);
+    expect(catalog.cachedLocked('web-only')?.name).toBe('Web Only');
+    expect(catalog.cachedLocked('paid-only')).toBeUndefined();
+  });
+
   it('serves a second read from cache', async () => {
     expect((await catalog.list()).models.map(model => model.id)).toEqual(['claude-sonnet-4-5-20250929']);
     await catalog.list();
