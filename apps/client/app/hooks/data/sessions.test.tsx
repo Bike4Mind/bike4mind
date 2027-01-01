@@ -16,12 +16,14 @@ import {
   useSnipSession,
   useOwnSessionCount,
   useSubscribeToSession,
+  useSubscribeToSessionQuests,
   useSessionHasOnlyLowSignalPrompts,
+  placeLiveQuest,
 } from './sessions';
 import { useSubscribeCollection } from '@client/app/utils/react-query';
 import { api } from '@client/app/contexts/ApiContext';
 import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
-import { ISessionDocument } from '@bike4mind/common';
+import { IChatHistoryItemDocument, ISessionDocument } from '@bike4mind/common';
 // Mocked below (vi.mock is hoisted); imported so the toast assertions can read the spy.
 import { toast } from 'sonner';
 
@@ -819,6 +821,96 @@ describe('useSubscribeToSession', () => {
     expect(onSessionEvent).toBeTypeOf('function');
     expect(idsAt(searchKey)).toEqual([]);
     expect(idsAt(listKey)).toEqual([id]);
+  });
+});
+
+describe('useSubscribeToSessionQuests', () => {
+  const key = ['quests', 'session', 's1'];
+  type QuestPages = InfiniteData<{ data: IChatHistoryItemDocument[]; hasMore: boolean }>;
+  const at = (minute: number) => `2026-01-01T00:${String(minute).padStart(2, '0')}:00.000Z`;
+  const quest = (id: string, timestamp: string | Date, extra: Record<string, unknown> = {}) =>
+    ({ id, sessionId: 's1', timestamp, ...extra }) as unknown as IChatHistoryItemDocument;
+  const loaded = () => [quest('newest', at(30)), quest('oldest', new Date(at(10)))];
+
+  const setup = (rows: IChatHistoryItemDocument[]) => {
+    vi.mocked(useSubscribeCollection).mockClear();
+    const queryClient = new QueryClient();
+    queryClient.setQueryData<QuestPages>(key, {
+      pages: [{ data: rows, hasMore: true }],
+      pageParams: [{ page: 1 }],
+    });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    renderHook(() => useSubscribeToSessionQuests('s1'), { wrapper });
+    const onEvent = vi.mocked(useSubscribeCollection).mock.lastCall?.[2];
+    return {
+      send: (data: IChatHistoryItemDocument) => act(() => onEvent?.('update', data)),
+      rows: () => queryClient.getQueryData<QuestPages>(key)?.pages[0].data ?? [],
+      ids: () => queryClient.getQueryData<QuestPages>(key)?.pages[0].data.map(q => q.id),
+      invalidated: () => queryClient.getQueryState(key)?.isInvalidated,
+    };
+  };
+
+  it.each([
+    ['newer than', at(40)],
+    ['tied with', at(30)],
+  ])('prepends a row %s the newest loaded one', (_, timestamp) => {
+    const view = setup(loaded());
+    view.send(quest('new', timestamp));
+    expect(view.ids()).toEqual(['new', 'newest', 'oldest']);
+    expect(view.invalidated()).toBe(false);
+  });
+
+  it.each([
+    ['between the loaded rows', at(20)],
+    ['tied with the oldest', at(10)],
+  ])('refetches instead of prepending a row %s', (_, timestamp) => {
+    const view = setup(loaded());
+    view.send(quest('middle', timestamp));
+    expect(view.ids()).toEqual(['newest', 'oldest']);
+    expect(view.invalidated()).toBe(true);
+  });
+
+  it('ignores a row older than the loaded pages', () => {
+    const view = setup(loaded());
+    view.send(quest('ancient', at(1)));
+    expect(view.ids()).toEqual(['newest', 'oldest']);
+    expect(view.invalidated()).toBe(false);
+  });
+
+  it('creates the row when nothing is loaded', () => {
+    const view = setup([]);
+    view.send(quest('first', at(1)));
+    expect(view.ids()).toEqual(['first']);
+  });
+
+  it('does not compare against an optimistic row stamped by a fast client clock', () => {
+    const view = setup([quest('pending', at(59), { _optimistic: true }), ...loaded()]);
+    view.send(quest('new', at(40)));
+    expect(view.ids()).toEqual(['new', 'pending', 'newest', 'oldest']);
+    expect(view.invalidated()).toBe(false);
+  });
+
+  it('updates a loaded row, however old', () => {
+    const view = setup(loaded());
+    view.send(quest('oldest', at(10), { prompt: 'edited' }));
+    expect(view.rows()[1].prompt).toBe('edited');
+    expect(view.invalidated()).toBe(false);
+  });
+
+  it.each([
+    ['soft-deleted', quest('gone', at(40), { deletedAt: at(41) })],
+    ['untimestamped', quest('gone', 'not a date')],
+  ])('does not add an unloaded %s row', (_, data) => {
+    const view = setup(loaded());
+    view.send(data);
+    expect(view.ids()).toEqual(['newest', 'oldest']);
+    expect(view.invalidated()).toBe(false);
+  });
+
+  it('skips a page without a data array', () => {
+    expect(placeLiveQuest({ pages: [{}, { data: loaded() }] }, quest('middle', at(20)))).toBe('refetch');
   });
 });
 

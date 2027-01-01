@@ -729,6 +729,29 @@ export const useSendSessionToDataLake = () => {
   });
 };
 
+type LiveQuestPlacement = 'loaded' | 'create' | 'refetch' | 'skip';
+
+/** Where a live write belongs relative to the loaded quest pages (newest first). */
+export function placeLiveQuest(
+  cached: { pages?: Array<{ data?: IChatHistoryItemDocument[] } | undefined> } | undefined,
+  quest: IChatHistoryItemDocument
+): LiveQuestPlacement {
+  const rows: Array<IChatHistoryItemDocument & { _optimistic?: boolean }> =
+    cached?.pages?.flatMap(page => (Array.isArray(page?.data) ? page.data : [])) ?? [];
+  if (rows.some(row => row.id === quest.id)) return 'loaded';
+
+  const time = new Date(quest.timestamp).getTime();
+  if (quest.deletedAt || !Number.isFinite(time)) return 'skip';
+
+  // Optimistic rows carry client-clock timestamps.
+  const loadedTimes = rows
+    .filter(row => !row._optimistic)
+    .map(row => new Date(row.timestamp).getTime())
+    .filter(Number.isFinite);
+  if (!loadedTimes.length || time >= Math.max(...loadedTimes)) return 'create';
+  return time >= Math.min(...loadedTimes) ? 'refetch' : 'skip';
+}
+
 export const useSubscribeToSessionQuests = (sessionId?: string, isStreaming?: boolean) => {
   const queryClient = useQueryClient();
   const callback = useCallback(
@@ -742,9 +765,24 @@ export const useSubscribeToSessionQuests = (sessionId?: string, isStreaming?: bo
       }
 
       const operation = type === 'delete' ? type : 'write';
+      const sessionKey = ['quests', 'session', data.sessionId];
+      const placementAt = (queryKey: readonly unknown[]) =>
+        placeLiveQuest(queryClient.getQueryData<InfiniteData<{ data?: IChatHistoryItemDocument[] }>>(queryKey), data);
+      const outOfOrderKeys =
+        operation === 'write'
+          ? queryClient
+              .getQueryCache()
+              .findAll({ queryKey: sessionKey })
+              .map(query => query.queryKey)
+              .filter(queryKey => placementAt(queryKey) === 'refetch')
+          : [];
+
       updateAllQueryData(queryClient, 'quests', operation, data, {
-        keysAllowedToCreate: [['quests', 'session', data.sessionId]],
+        keysAllowedToCreate: [sessionKey],
+        canCreateAt: queryKey => placementAt(queryKey) === 'create',
       });
+      // After the write: setQueryData would clear the invalidated flag.
+      outOfOrderKeys.forEach(queryKey => void queryClient.invalidateQueries({ queryKey, exact: true }));
     },
     [queryClient, isStreaming]
   );
