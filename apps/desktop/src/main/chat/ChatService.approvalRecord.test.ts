@@ -1053,7 +1053,10 @@ describe('ChatService approval record', () => {
         await service.setApprovalMode(created.id, 'auto');
         const script = join(root, 'tool.sh');
         await writeFile(script, 'rm -rf build\n');
-        await recordSessionWrite({ sessionId: created.id } as ToolContext, script);
+        await recordSessionWrite(
+          { sessionId: created.id, workingDirectory: root, roots: [root], signal: new AbortController().signal },
+          script
+        );
         await service.send(created.id, 'go');
         await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
         useTool(streams[0], 'c1', 'bash tool.sh');
