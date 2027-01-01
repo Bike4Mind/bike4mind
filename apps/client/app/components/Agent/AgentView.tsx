@@ -14,9 +14,11 @@ import {
 } from '@mui/joy';
 import CloseIcon from '@mui/icons-material/Close';
 import SettingsIcon from '@mui/icons-material/Settings';
+import { isAxiosError } from 'axios';
 import { IAgent } from '@bike4mind/common';
 import AgentViewSection from './AgentViewSection';
 import MissionsSection from '../DeepAgentConsole/MissionsSection';
+import { useAgentMissions } from '@client/app/hooks/data/deepAgents';
 import AgentPageHeader from './AgentPageHeader';
 import AgentCreditManagement from './AgentCreditManagement';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
@@ -67,6 +69,9 @@ const AgentView: React.FC<AgentViewProps> = ({ agent, title, subtitle, headerAct
   const { currentUser, setCurrentUser } = useUser();
   const isOwner = !!currentUser?.id && agent.userId === currentUser.id;
   const lowCreditsThreshold = useLowCreditsThreshold();
+  const missionsRoster = useAgentMissions(agent.id);
+  const missionsRefused =
+    !isOwner && isAxiosError(missionsRoster.error) && [403, 404].includes(missionsRoster.error.response?.status ?? 0);
 
   const { data: project, isLoading: isProjectLoading } = useGetProject(agent.projectId);
 
@@ -260,21 +265,24 @@ const AgentView: React.FC<AgentViewProps> = ({ agent, title, subtitle, headerAct
                           </Typography>
                         </Box>
 
-                        <IconButton
-                          onClick={() => setCreditModalOpen(true)}
-                          size="sm"
-                          variant="plain"
-                          color="neutral"
-                          sx={{
-                            ml: 'auto',
-                            minWidth: '40px',
-                            minHeight: '32px',
-                            borderRadius: '0px',
-                            transition: 'background-color 0.2s ease',
-                          }}
-                        >
-                          <SettingsIcon sx={{ fontSize: '16px' }} />
-                        </IconButton>
+                        {isOwner && (
+                          <IconButton
+                            data-testid="agent-view-credit-settings-btn"
+                            onClick={() => setCreditModalOpen(true)}
+                            size="sm"
+                            variant="plain"
+                            color="neutral"
+                            sx={{
+                              ml: 'auto',
+                              minWidth: '40px',
+                              minHeight: '32px',
+                              borderRadius: '0px',
+                              transition: 'background-color 0.2s ease',
+                            }}
+                          >
+                            <SettingsIcon sx={{ fontSize: '16px' }} />
+                          </IconButton>
+                        )}
                       </Box>
                       {/* <Typography level="title-sm" sx={{ fontWeight: 400, color: 'text.tertiary', mb: 1 }}>
                     Credit Management
@@ -561,7 +569,7 @@ const AgentView: React.FC<AgentViewProps> = ({ agent, title, subtitle, headerAct
           )}
 
           {/* Missions - standing goals pursued across wakes (deep-agent charters) */}
-          {isOwner && (
+          {!missionsRefused && (
             <AgentViewSection title="Missions">
               <MissionsSection b4mAgentId={agent.id} agentName={agent.name} />
             </AgentViewSection>

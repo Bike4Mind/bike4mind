@@ -69,7 +69,7 @@ vi.mock('@bike4mind/services/dataLakeService/authorizeLakeManage', async orig =>
 }));
 vi.mock('@bike4mind/services/projectService', () => ({ get: vi.fn() }));
 
-import { attachSpaceReach } from '@bike4mind/common';
+import { attachSpaceReach, spaceReachOf } from '@bike4mind/common';
 import { get as projectGet } from '@bike4mind/services/projectService';
 import handler from '../index';
 
@@ -158,8 +158,11 @@ describe('POST /api/v1/sessions - Space reach for agent picks', () => {
   });
 
   it('passes a spaceReach resolved from a bare user id when agentIds are posted', async () => {
-    await run(post({ name: 'N', agentIds: [agentId] }));
+    const user = { id: 'u1' };
+    await run(post({ name: 'N', agentIds: [agentId] }, { user }));
     expect(h.withSpaceReach).toHaveBeenCalledWith({ id: 'u1' });
+    expect(h.withSpaceReach.mock.calls[0][0]).not.toBe(user);
+    expect(spaceReachOf(user)).toBeUndefined();
     const options = optionsOf() as { spaceReach?: unknown };
     expect(options.spaceReach).toEqual(reach);
   });
