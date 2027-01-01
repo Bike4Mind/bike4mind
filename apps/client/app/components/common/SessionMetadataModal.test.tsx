@@ -19,9 +19,9 @@ vi.mock('@client/app/hooks/data/favorites', () => ({ useCheckFavorite: () => ({ 
 import SessionMetadataModal from './SessionMetadataModal';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const renderModal = (userId: string) => {
+const renderModal = (userId: string, users: Array<{ userId: string; permissions: string[] }> = []) => {
   h.currentUser = { id: userId };
-  const session = { id: 's1', name: 'Notes', userId: 'owner', users: [], tags: [{ name: 'alpha', strength: 1 }] };
+  const session = { id: 's1', name: 'Notes', userId: 'owner', users, tags: [{ name: 'alpha', strength: 1 }] };
   render(
     <CssVarsProvider theme={appTheme}>
       <SessionMetadataModal session={session as unknown as ISessionDocument} onClose={vi.fn()} />
@@ -35,6 +35,13 @@ describe('SessionMetadataModal write controls', () => {
     expect(screen.getByTestId('session-metadata-tag-add-btn')).toBeInTheDocument();
     expect(document.querySelector('.session-metadata-favorite-button')).not.toBeNull();
     expect(document.querySelector('.session-metadata-tag-remove-button')).not.toBeNull();
+  });
+
+  it('offers favorite, but no tag edits, to a direct read share', () => {
+    renderModal('viewer', [{ userId: 'viewer', permissions: ['read'] }]);
+    expect(document.querySelector('.session-metadata-favorite-button')).not.toBeNull();
+    expect(screen.queryByTestId('session-metadata-tag-add-btn')).toBeNull();
+    expect(document.querySelector('.session-metadata-tag-remove-button')).toBeNull();
   });
 
   it('hides them from a viewer, and keeps the tags readable', () => {

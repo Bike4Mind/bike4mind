@@ -17,13 +17,14 @@ vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSessionId: null }),
 }));
 const mutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
+const deleteAsync = vi.fn();
 const hasOnlyLowSignalPrompts = vi.fn();
 vi.mock('@client/app/hooks/data/sessions', () => ({
   useSessionHasOnlyLowSignalPrompts: (...args: unknown[]) => hasOnlyLowSignalPrompts(...args),
   useAutoRenameSession: () => mutation(),
   useCloneSession: () => mutation(),
   useCopySessionAsMarkdown: () => mutation(),
-  useDeleteSession: () => mutation(),
+  useDeleteSession: () => ({ mutateAsync: deleteAsync, isPending: false }),
   useDownloadSession: () => mutation(),
   useMoveSession: () => mutation(),
   useExportSessionToExcel: () => mutation(),
@@ -55,8 +56,9 @@ void i18n.init({ lng: 'en', resources: { en: { translation: enTranslations } }, 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: i18n.t.bind(i18n) }),
 }));
+const navigate = vi.fn();
 vi.mock('@tanstack/react-router', () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => navigate,
 }));
 
 // --- heavy child components (not under test) --------------------------------
@@ -111,5 +113,26 @@ describe('SidenavItem - delete notebook confirmation', () => {
     expect(dialogText).not.toContain('&quot;');
     expect(dialogText).not.toContain('&lt;');
     expect(dialogText).not.toContain('&#39;');
+  });
+});
+
+describe('SidenavItem - leaving a deleted notebook', () => {
+  it('leaves the notebook route even when the context has not adopted it yet', async () => {
+    isFeatureEnabled.mockReturnValue(true);
+    window.history.pushState({}, '', '/notebooks/session-1');
+    deleteAsync.mockResolvedValue({ deletedNotebookId: 'session-1', newLastNotebookId: 'session-2' });
+    const session = { id: 'session-1', name: 'Notes', userId: 'user-1', users: [] } as unknown as ISessionDocument;
+    render(
+      <TestWrapper>
+        <SidenavItem session={session} />
+      </TestWrapper>
+    );
+
+    fireEvent.click(screen.getByTestId('sidenav-item-menu-btn'));
+    fireEvent.click(await screen.findByTestId('sidenav-item-menuitem-delete'));
+    fireEvent.click(await screen.findByTestId('confirm-modal-confirm-btn'));
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/session-2' }));
+    window.history.pushState({}, '', '/');
   });
 });

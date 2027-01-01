@@ -397,7 +397,11 @@ const SessionSidenavItem: FC<{
     const { newLastNotebookId, deletedNotebookId } = await deleteSession.mutateAsync(session.id);
     if (!newLastNotebookId) {
       navigate({ to: '/new' });
-    } else if (deletedNotebookId === currentSessionId) {
+    } else if (
+      deletedNotebookId === currentSessionId ||
+      // The route can be ahead of currentSessionId while a notebook is still opening.
+      window.location.pathname.endsWith(`/notebooks/${deletedNotebookId}`)
+    ) {
       navigate({ to: `/notebooks/${newLastNotebookId}` });
     }
     setOpenDeleteModal(false);
@@ -507,7 +511,7 @@ const SessionSidenavItem: FC<{
   // The whole three-dot menu, shared by the header dropdown and the row menu.
   const menuItems = (
     <>
-      {canUpdate && (
+      {canClone && (
         <MenuItem onClick={handleToggleFavoriteSession} className="sidenav-item-menuitem-favorite">
           {isFavorite ? (
             <>

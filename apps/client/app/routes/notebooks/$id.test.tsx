@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 
 // Mocks
 const mockNavigate = vi.fn();
@@ -46,6 +46,7 @@ vi.mock('@client/app/utils/llm', () => ({
 }));
 
 import NotebookPage from './$id';
+import { markDeleting, unmarkDeleting, useDeletingSessions } from '@client/app/hooks/data/deletingSessions';
 
 const notFoundError = { isAxiosError: true, response: { status: 404 } };
 
@@ -57,6 +58,7 @@ beforeEach(() => {
   paramsValue = { id: 'sess-1' };
   pendingOptimisticId = null;
   sessionQuery = {};
+  useDeletingSessions.setState({ ids: new Set<string>() });
 });
 
 describe('NotebookPage not-found handling', () => {
@@ -162,5 +164,35 @@ describe('NotebookPage when access ends while the notebook is open', () => {
 
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(toastError).not.toHaveBeenCalled();
+  });
+});
+
+describe('NotebookPage while this tab deletes the notebook', () => {
+  const loaded = { id: 'sess-1', name: 'My notebook' };
+
+  it.each([
+    ['with data', loaded],
+    ['without data', undefined],
+  ])('ignores the 404 %s', (_label, data) => {
+    markDeleting(['sess-1']);
+    sessionQuery = { isLoading: false, isError: true, data, error: notFoundError };
+
+    render(<NotebookPage />);
+
+    expect(toastError).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('handles the 404 once the id is released, as after a failed delete', () => {
+    markDeleting(['sess-1']);
+    sessionQuery = { isLoading: false, isError: true, data: loaded, error: notFoundError };
+    render(<NotebookPage />);
+
+    act(() => {
+      unmarkDeleting(['sess-1']);
+    });
+
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/new' });
   });
 });

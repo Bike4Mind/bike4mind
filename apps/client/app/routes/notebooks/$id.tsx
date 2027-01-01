@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { useMarkSessionViewed } from '@client/app/hooks/useUnreadProactiveMessages';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
 import { isOptimisticId } from '@client/app/utils/llm';
+import { useDeletingSessions } from '@client/app/hooks/data/deletingSessions';
 
 const NotebookPage = () => {
   const { id } = useParams({ strict: false });
@@ -15,6 +16,7 @@ const NotebookPage = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const pendingOptimisticId = useSessionLayout(s => s.pendingOptimisticId);
+  const isBeingDeleted = useDeletingSessions(s => !!id && s.ids.has(id));
 
   // Redirect at most once per mount. The effect fires a toast, and it can run on
   // the error-commit render (twice under dev StrictMode); without this guard the
@@ -35,6 +37,8 @@ const NotebookPage = () => {
     // race the migration with a redirect to /new, stranding the assistant response.
     if (pendingOptimisticId || (id && isOptimisticId(id))) return;
     if (hasRedirectedRef.current) return;
+    // The delete flow navigates itself. Releasing the id re-runs this effect.
+    if (isBeingDeleted) return;
 
     // The backend returns 404 both when a session doesn't exist and when the
     // current user lacks read access (it can't reveal which, by design). Either
@@ -64,7 +68,7 @@ const NotebookPage = () => {
       hasRedirectedRef.current = true;
       navigate({ to: '/new' });
     }
-  }, [isLoading, isError, data, error, navigate, pendingOptimisticId, id, queryClient]);
+  }, [isLoading, isError, data, error, navigate, pendingOptimisticId, id, queryClient, isBeingDeleted]);
 
   useDocumentTitle(session?.data?.name, ' | Notebook');
 

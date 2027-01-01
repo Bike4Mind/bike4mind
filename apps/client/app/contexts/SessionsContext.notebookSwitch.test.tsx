@@ -194,4 +194,18 @@ describe('SessionsContext - a notebook that 404s on open', () => {
 
     expect(mockToast.error).toHaveBeenCalledTimes(count);
   });
+
+  it('stays quiet when the notebook route leaves the page before the fetch rejects', async () => {
+    window.history.pushState({}, '', '/notebooks/gone');
+    vi.mocked(getOrFetchSession).mockImplementationOnce(async () => {
+      window.history.pushState({}, '', '/new');
+      throw notFound;
+    });
+    mockToast.error.mockReset();
+    const { result } = setup();
+
+    await act(() => result.current.changeSession('gone'));
+
+    expect(mockToast.error).not.toHaveBeenCalled();
+  });
 });

@@ -116,7 +116,13 @@ vi.mock('./useBulkActions', () => ({
 
 // Child-component stubs
 vi.mock('./SidenavNav', () => ({ default: () => null }));
-vi.mock('./BulkActionsPanel', () => ({ default: () => null }));
+const bulkPanelProps = vi.hoisted(() => vi.fn());
+vi.mock('./BulkActionsPanel', () => ({
+  default: (props: unknown) => {
+    bulkPanelProps(props);
+    return null;
+  },
+}));
 vi.mock('./NotebookRow', () => ({ default: () => null }));
 
 // NotebookGroupList renders each item id so tests can assert membership
@@ -161,7 +167,10 @@ vi.mock('./ProjectSessionList', () => ({
 vi.mock('./ProjectModal', () => ({ default: () => null }));
 vi.mock('./TagModal', () => ({ default: () => null }));
 vi.mock('@client/app/components/common/ShareModal', () => ({ default: () => null }));
-vi.mock('@client/app/components/ConfirmActionModal', () => ({ default: () => null }));
+vi.mock('@client/app/components/ConfirmActionModal', () => ({
+  default: ({ open, description }: { open: boolean; description: string }) =>
+    open ? <div data-testid="confirm-description">{description}</div> : null,
+}));
 vi.mock('@client/app/components/Session/SearchBar', () => ({
   default: ({ handleChange }: { handleChange: (v: string) => void }) => (
     <input data-testid="search-stub" onChange={e => handleChange(e.target.value)} />
@@ -681,5 +690,34 @@ describe('CombinedNotebooks - projects past the first page', () => {
     expect(fetchNextPage).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Retry loading projects' }));
     expect(fetchNextPage).toHaveBeenCalledOnce();
+  });
+});
+
+describe('CombinedNotebooks - bulk selection gate', () => {
+  it('gates and counts only the visible selection, not a ghost one', () => {
+    const own = makeSession('session-own');
+    const ghost = { ...makeSession('session-ghost'), userId: 'someone-else' };
+    mockUseGetOwnSessions.mockReturnValue({
+      data: { pages: [{ data: [own, ghost], hasMore: false }] },
+      fetchNextPage: vi.fn(),
+      hasNextPage: false,
+      isFetching: false,
+    });
+    const base = vi.mocked(useBulkActions).getMockImplementation()!;
+    vi.mocked(useBulkActions).mockImplementation(args => ({
+      ...base(args),
+      selectedItems: new Set([own.id, ghost.id]),
+      visibleSelectedIds: new Set([own.id]),
+      bulkActionsOpen: true,
+      showDeleteConfirm: true,
+    }));
+
+    renderComponent();
+
+    const props = bulkPanelProps.mock.lastCall![0] as { selectedCount: number; hiddenActions: string[] };
+    expect(props.selectedCount).toBe(1);
+    expect(props.hiddenActions).not.toContain('delete');
+    expect(screen.getByTestId('confirm-description')).toHaveTextContent('delete 1 selected item?');
+    vi.mocked(useBulkActions).mockImplementation(base);
   });
 });

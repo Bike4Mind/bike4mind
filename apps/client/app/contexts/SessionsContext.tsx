@@ -545,6 +545,8 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
       // Clear recent artifacts when switching conversations
       clearRecentArtifacts();
 
+      // Read before the await: the notebook route may have left the page by the time it rejects.
+      const openedPath = window.location.pathname;
       let session;
       try {
         session = await getOrFetchSession(queryClient, sessionId);
@@ -552,9 +554,7 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
         console.error('Failed to open session:', err);
         // The notebook route explains its own 404 and leaves the page.
         const routeExplains =
-          isAxiosError(err) &&
-          err.response?.status === 404 &&
-          window.location.pathname.endsWith(`/notebooks/${sessionId}`);
+          isAxiosError(err) && err.response?.status === 404 && openedPath.endsWith(`/notebooks/${sessionId}`);
         if (!routeExplains) toast.error('Failed to open session');
         // Nothing will load for this id, so a restored pane must not keep its loading state.
         setSessionLayout({ layoutRestoredOnLoad: false });

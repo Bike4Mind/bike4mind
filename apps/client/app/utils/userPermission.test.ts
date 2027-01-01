@@ -96,7 +96,23 @@ describe('hiddenBulkActions', () => {
     expect(hiddenBulkActions(user, [mine])).toEqual([]);
   });
 
-  it('hides sharing and editing actions when any selected document is view only', () => {
-    expect(hiddenBulkActions(user, [mine, theirs])).toEqual(['share', 'project', 'favorite', 'tags']);
+  it('hides every gated action when any selected document is out of reach', () => {
+    expect(hiddenBulkActions(user, [mine, theirs])).toEqual(['share', 'project', 'favorite', 'tags', 'delete']);
+  });
+
+  it('keeps favorite for a direct read share', () => {
+    const shared = { userId: 'other', users: [{ userId: 'me', permissions: [Permission.read] }] };
+    expect(hiddenBulkActions(user, [mine, shared as unknown as ShareableDocWithUserId])).toEqual([
+      'share',
+      'project',
+      'tags',
+      'delete',
+    ]);
+  });
+
+  it('hides delete for a notebook the user only holds a delete share on', () => {
+    const all = [Permission.read, Permission.update, Permission.delete, Permission.share];
+    const shared = { userId: 'other', users: [{ userId: 'me', permissions: all }] };
+    expect(hiddenBulkActions(user, [shared as unknown as ShareableDocWithUserId])).toEqual(['delete']);
   });
 });

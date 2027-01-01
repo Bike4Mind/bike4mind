@@ -1,5 +1,5 @@
 import { renderHook, act } from '@testing-library/react';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { RefObject } from 'react';
 import { useBulkActions } from './useBulkActions';
 
@@ -188,5 +188,19 @@ describe('useBulkActions - handleFavoriteSelected', () => {
   it('sends nothing for an empty selection', async () => {
     await favorite([]);
     expect(mockPost).not.toHaveBeenCalled();
+  });
+});
+
+describe('useBulkActions - leaving a deleted notebook', () => {
+  afterEach(() => window.history.pushState({}, '', '/'));
+
+  it('navigates away when the route shows a deleted notebook the context has not adopted yet', async () => {
+    window.history.pushState({}, '', '/notebooks/session-1');
+    const { result } = renderHook(() => useBulkActions({ ...defaultArgs, selectableSessions: [{ id: 'session-1' }] }));
+
+    act(() => result.current.handleToggleItemSelection('session-1'));
+    await act(() => result.current.handleDeleteConfirm());
+
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/new' });
   });
 });

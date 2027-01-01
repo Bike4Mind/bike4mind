@@ -72,6 +72,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import { isAxiosError } from 'axios';
 import { z } from 'zod';
 import { useGeneratedMediaUrls } from '@client/app/hooks/data/generatedMedia';
+import { useGetSessionAgents } from '@client/app/hooks/data/agents';
 import {
   parseArtifactsWithFallback,
   shouldWarnElidedArtifact,
@@ -686,12 +687,14 @@ export default PromptReplies;
 
 // AgentAttribution
 
-export const AgentAttribution: FC<{ agentIds: string[] }> = ({ agentIds }) => {
+export const AgentAttribution: FC<{ agentIds: string[]; sessionId?: string }> = ({ agentIds, sessionId }) => {
+  // Attached agents include ones the session owner can read but this viewer cannot load by id.
+  const { data: sessionAgents, isLoading: isLoadingSessionAgents } = useGetSessionAgents(sessionId ?? null);
   const { data } = useQuery({
     queryKey: ['agents', agentIds],
     queryFn: async () => {
-      let lostAccess = false;
-      if (!agentIds || agentIds.length === 0) return { agents: [], lostAccess };
+      const deniedIds: string[] = [];
+      if (!agentIds || agentIds.length === 0) return { agents: [], deniedIds };
 
       const agentPromises = agentIds.map(async agentId => {
         try {
@@ -700,20 +703,25 @@ export const AgentAttribution: FC<{ agentIds: string[] }> = ({ agentIds }) => {
         } catch (error) {
           console.warn(`Failed to fetch agent ${agentId}:`, error);
           // Any other failure says nothing about access.
-          if (isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0)) lostAccess = true;
+          if (isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0)) deniedIds.push(agentId);
           return null;
         }
       });
 
       const results = await Promise.all(agentPromises);
-      return { agents: results.filter((agent): agent is IAgent => agent !== null), lostAccess };
+      return { agents: results.filter((agent): agent is IAgent => agent !== null), deniedIds };
     },
     enabled: agentIds && agentIds.length > 0,
     staleTime: 5 * 60 * 1000,
   });
 
-  const agents = data?.agents ?? [];
-  if (agents.length === 0 && !data?.lostAccess) {
+  const loaded = data?.agents ?? [];
+  const held = data
+    ? (sessionAgents ?? []).filter(a => agentIds.includes(a.id) && !loaded.some(l => l.id === a.id))
+    : [];
+  const agents = [...loaded, ...held];
+  const cannotView = !isLoadingSessionAgents && !!data?.deniedIds.some(id => !agents.some(agent => agent.id === id));
+  if (agents.length === 0 && !cannotView) {
     return null;
   }
 
@@ -732,13 +740,13 @@ export const AgentAttribution: FC<{ agentIds: string[] }> = ({ agentIds }) => {
       }}
     >
       <Typography level="body-xs" sx={{ color: 'text.tertiary', fontWeight: 'medium' }}>
-        {agents.length + (data?.lostAccess ? 1 : 0) === 1 ? 'Agent Response:' : 'Collaborative Response:'}
+        {agents.length + (cannotView ? 1 : 0) === 1 ? 'Agent Response:' : 'Collaborative Response:'}
       </Typography>
 
       <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', minWidth: 0 }}>
-        {data?.lostAccess && (
+        {cannotView && (
           <Chip variant="soft" color="neutral" size="sm" data-testid="reply-agent-no-access-chip">
-            An agent you no longer have access to
+            An agent you can&apos;t view
           </Chip>
         )}
         {agents.map(agent => (
@@ -1872,7 +1880,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
               endTime={deepResearchState.endTime}
             />
           )}
-          {agentIds && agentIds.length > 0 && <AgentAttribution agentIds={agentIds} />}
+          {agentIds && agentIds.length > 0 && <AgentAttribution agentIds={agentIds} sessionId={replySessionId} />}
           {promptMeta?.context?.mementoIds && promptMeta.context.mementoIds.length > 0 && (
             <Box sx={{ mb: 1 }}>
               <MementoIndicator mementoIds={promptMeta.context.mementoIds} />

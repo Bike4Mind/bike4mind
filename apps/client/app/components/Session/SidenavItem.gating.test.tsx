@@ -277,6 +277,13 @@ describe.each([
     expect(screen.getByText('Copy as Markdown')).toBeInTheDocument();
   });
 
+  it('keeps favorite for a viewer the notebook itself is shared with', () => {
+    renderAndOpenMenu(location, { ...owned, users: [{ userId: 'user-1', permissions: ['read'] }] } as ISessionDocument);
+
+    expect(document.querySelector('.sidenav-item-menuitem-favorite')).not.toBeNull();
+    expect(document.querySelector('.sidenav-item-menuitem-tags')).toBeNull();
+  });
+
   it('keeps clone for a viewer the notebook itself is shared with', () => {
     renderAndOpenMenu(location, { ...owned, users: [{ userId: 'user-1', permissions: ['read'] }] } as ISessionDocument);
 

@@ -619,11 +619,11 @@ const CombinedNotebooks = () => {
                 <BulkActionsPanel
                   ref={bulkPanelRef}
                   pos={bulkActionsPos}
-                  selectedCount={selectedItems.size}
+                  selectedCount={visibleSelectedIds.size}
                   selectableCount={selectableSessions.length}
                   hiddenActions={hiddenBulkActions(
                     currentUser,
-                    combinedSessions.filter(s => selectedItems.has(s.id))
+                    combinedSessions.filter(s => visibleSelectedIds.has(s.id))
                   )}
                   onClose={closeBulkActions}
                   onToggleSelectAll={handleToggleSelectAll}
@@ -851,7 +851,7 @@ const CombinedNotebooks = () => {
         data-testid="confirm-bulk-delete-modal"
         open={showDeleteConfirm}
         title={t('notebooks.delete')}
-        description={`Are you sure you want to delete ${selectedItems.size} selected item${selectedItems.size > 1 ? 's' : ''}? This action cannot be undone.`}
+        description={`Are you sure you want to delete ${visibleSelectedIds.size} selected item${visibleSelectedIds.size > 1 ? 's' : ''}? This action cannot be undone.`}
         onGoForward={handleDeleteConfirm}
         onGoBackward={() => setShowDeleteConfirm(false)}
         forwardButtonText="Delete"

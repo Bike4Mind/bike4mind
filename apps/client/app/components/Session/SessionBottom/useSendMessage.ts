@@ -42,6 +42,7 @@ import { commandHandlers } from './sessionBottomConstants';
 import { pickRoutingSource } from './pickRoutingSource';
 import {
   newSessionAgentIdsFor,
+  sendCreatesSession,
   pickerAttachedAgents,
   resolveDispatchAgent,
   resolveDispatchMaxIterations,
@@ -526,7 +527,7 @@ export function useSendMessage({
     } catch (error) {
       console.error('Error detecting agent mentions:', error);
     }
-    const createsSession = location.pathname === '/new' || (!currentSession && !currentSessionId);
+    const createsSession = sendCreatesSession(location.pathname, currentSession, currentSessionId);
     const newSessionAgentIds = newSessionAgentIdsFor(workBenchAgents, mentionedAgents, createsSession);
 
     // Data Lake mode with no session yet: create the grounded session up front so the FIRST

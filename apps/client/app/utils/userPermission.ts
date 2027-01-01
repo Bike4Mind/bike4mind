@@ -81,8 +81,8 @@ export const userCanShareDoc = (user: IUserDocument | null, doc: ShareableDocWit
 };
 
 /**
- * Whether the server would let the user clone: a read grant on the document itself, direct or
- * through a group. Access that arrives through a Space does not count there.
+ * Whether the server would let the user clone or favorite: a read grant on the document itself,
+ * direct or through a group. Access that arrives through a Space does not count there.
  */
 export const userCanCloneDoc = (
   user: IUserDocument | null,
@@ -94,14 +94,22 @@ export const userCanCloneDoc = (
   );
 };
 
-export type PermissionGatedBulkAction = 'share' | 'favorite' | 'project' | 'tags';
+export type PermissionGatedBulkAction = 'share' | 'favorite' | 'project' | 'tags' | 'delete';
 
-/** The bulk actions to hide because the user lacks the permission on at least one selected document. */
+/** The bulk actions to hide because the user may not apply them to at least one selected document. */
 export const hiddenBulkActions = (
   user: IUserDocument | null,
   docs: ShareableDocWithUserId[]
 ): PermissionGatedBulkAction[] => {
   const canShare = docs.every(doc => userCanShareDoc(user, doc));
   const canUpdate = docs.every(doc => userCanUpdateDoc(user, doc));
-  return [...(canShare ? [] : (['share', 'project'] as const)), ...(canUpdate ? [] : (['favorite', 'tags'] as const))];
+  const canFavorite = docs.every(doc => userCanCloneDoc(user, doc));
+  // Bulk delete removes only owned notebooks server-side, whatever a delete share says.
+  const ownsAll = docs.every(doc => !!user && doc.userId === user.id);
+  return [
+    ...(canShare ? [] : (['share', 'project'] as const)),
+    ...(canFavorite ? [] : (['favorite'] as const)),
+    ...(canUpdate ? [] : (['tags'] as const)),
+    ...(ownsAll ? [] : (['delete'] as const)),
+  ];
 };

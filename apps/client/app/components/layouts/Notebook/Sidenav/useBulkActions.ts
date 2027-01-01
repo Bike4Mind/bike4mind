@@ -136,7 +136,11 @@ export function useBulkActions({
     const result = await deleteSessions.mutateAsync(sessionIds);
 
     // Handle navigation if current session was deleted
-    if (currentSessionId && sessionIds.includes(currentSessionId)) {
+    // The route can be ahead of currentSessionId while a notebook is still opening.
+    const deletedOpen = sessionIds.some(
+      id => id === currentSessionId || window.location.pathname.endsWith(`/notebooks/${id}`)
+    );
+    if (deletedOpen) {
       if (!result.newLastNotebookId) {
         navigate({ to: '/new' });
       } else {
@@ -151,7 +155,7 @@ export function useBulkActions({
   }, [deleteSessions, navigate, currentSessionId, visibleSelectedIds]);
 
   const handleToggleSelectAll = () => {
-    if (selectableSessions.length > 0 && selectedItems.size === selectableSessions.length) {
+    if (selectableSessions.length > 0 && visibleSelectedIds.size === selectableSessions.length) {
       setSelectedItems(new Set());
     } else {
       setSelectedItems(new Set(selectableSessions.map(s => s.id)));

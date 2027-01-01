@@ -24,7 +24,7 @@ import { useToggleFavoriteSession } from '@client/app/hooks/data/sessions';
 import { useCheckFavorite } from '@client/app/hooks/data/favorites';
 import { formatSessionTitle } from '@client/app/utils/sessionTitle';
 import { useUser } from '@client/app/contexts/UserContext';
-import { userCanUpdateDoc } from '@client/app/utils/userPermission';
+import { userCanCloneDoc, userCanUpdateDoc } from '@client/app/utils/userPermission';
 
 interface SessionMetadataModalProps {
   session: ISessionDocument;
@@ -35,6 +35,8 @@ const SessionMetadataModal: FC<SessionMetadataModalProps> = ({ session, onClose 
   const { setSessionsMetaDataVersion } = useSessions();
   const currentUser = useUser(s => s.currentUser);
   const canUpdate = userCanUpdateDoc(currentUser, session);
+  // Favorite needs only read access on the server.
+  const canFavorite = userCanCloneDoc(currentUser, session);
   const [sessionTags, setSessionTags] = useState(session.tags || []);
   const [newTag, setNewTag] = useState('');
   const toggleFavoriteSession = useToggleFavoriteSession(session.id);
@@ -114,7 +116,7 @@ const SessionMetadataModal: FC<SessionMetadataModalProps> = ({ session, onClose 
             <Typography className="session-metadata-title" id="session-metadata-modal-title" level="h2" sx={{ mb: 1 }}>
               {formatSessionTitle(session.name)}
             </Typography>
-            {canUpdate && (
+            {canFavorite && (
               <Button
                 className="session-metadata-favorite-button"
                 variant="outlined"

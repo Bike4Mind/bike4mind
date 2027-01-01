@@ -38,7 +38,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({
-  withSpaceReach: async (user: object) => ({ ...user, spaceReachResolved: true }),
+  withSpaceReach: async (user: object) => Object.assign(user, { spaceReachResolved: true }),
 }));
 
 vi.mock('@bike4mind/database', () => ({
