@@ -1,6 +1,6 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -77,6 +77,10 @@ describe('AdminWhatsNewModalsTab', () => {
     // A fork stage hides the weekly highlights section; only the last test shows it.
     mocks.deployment.mockReturnValue({ data: { stage: 'production', isForkProduction: true } });
     mocks.highlights.mockReturnValue({ data: undefined, isLoading: false, refetch: vi.fn() });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('starts with the page header and lists active modals in the table', () => {
@@ -221,6 +225,8 @@ describe('AdminWhatsNewModalsTab', () => {
 
   it('removes an existing end date from the edit form', async () => {
     // Midday UTC so the stored instant is the same calendar day in every zone.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-01T00:00:00Z'));
     mocks.modals.mockReturnValue(listResult([modal('a', { description: 'Body', endDate: '2027-03-01T12:00:00Z' })]));
     renderTab();
 
