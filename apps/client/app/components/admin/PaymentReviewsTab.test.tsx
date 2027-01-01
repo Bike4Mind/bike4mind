@@ -10,7 +10,9 @@ const m = vi.hoisted(() => ({
   refetch: vi.fn(),
   search: {} as Record<string, unknown>,
   navigate: vi.fn(),
+  currentUser: { isAdmin: true } as { isAdmin: boolean; adminPermissions?: string[] },
 }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: m.currentUser }) }));
 vi.mock('@client/app/hooks/data/paymentReviews', () => ({ usePaymentReviews: m.usePaymentReviews }));
 vi.mock('@tanstack/react-router', () => ({
   useSearch: () => m.search,
@@ -79,6 +81,7 @@ const row = (id = 'r1') => within(screen.getByTestId(`payment-review-row-${id}`)
 beforeEach(() => {
   vi.clearAllMocks();
   m.search = {};
+  m.currentUser = { isAdmin: true };
   show([review()]);
 });
 
@@ -166,6 +169,14 @@ describe('PaymentReviewsTab', () => {
     expect(row('r2').getByText('Organization')).toBeInTheDocument();
   });
 
+  it('names an organization without a link for an admin who cannot open Organizations', () => {
+    m.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
+    show([review({ subject: 'organization', subjectId: 'o1', customerName: 'Acme', customerEmail: null })]);
+    renderTab();
+    expect(screen.getByTestId('payment-review-customer-r1')).toHaveTextContent('Acme');
+    expect(screen.getByTestId('payment-review-customer-r1')).not.toHaveAttribute('href');
+  });
+
   it('offers a refresh when nothing is open', () => {
     show([]);
     renderTab();
@@ -181,7 +192,8 @@ describe('PaymentReviewsTab', () => {
     expect(m.usePaymentReviews).toHaveBeenCalledWith({ state: 'closed' });
     expect(screen.getByText('No reviews match this filter')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('payment-review-clear-filters-btn'));
-    expect(m.navigate).toHaveBeenCalled();
+    const [{ search }] = m.navigate.mock.calls[0];
+    expect(search(m.search).paymentReviewState).toBeUndefined();
   });
 
   it('shows every state when the filter is removed', () => {
@@ -200,5 +212,6 @@ describe('PaymentReviewsTab', () => {
     });
     renderTab();
     expect(screen.getByText("Couldn't load payment reviews.")).toBeInTheDocument();
+    expect(screen.getByTestId('payment-review-open-queue-btn')).toBeInTheDocument();
   });
 });

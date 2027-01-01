@@ -130,6 +130,18 @@ describe('runPaymentReviewSync', () => {
     expect(m.slack).not.toHaveBeenCalled();
   });
 
+  it('leaves a review Stripe does not know open and carries on with the rest', async () => {
+    store('prv_unknown');
+    store('prv_done');
+    m.retrieve.mockImplementation(async id => {
+      if (id === 'prv_unknown') throw Object.assign(new Error('No such review'), { code: 'resource_missing' });
+      return { id, open: false, closed_reason: 'approved' };
+    });
+
+    expect(await run()).toMatchObject({ closed: 1 });
+    expect(m.store.get('prv_unknown')?.closedAt).toBeNull();
+  });
+
   it('closes nothing when the listing is cut off at the page cap', async () => {
     store('prv_unlisted');
     let page = 0;

@@ -71,14 +71,25 @@ async function resolveMissing(openReviews: Stripe.Review[]): Promise<PaymentRevi
   return missing;
 }
 
-/** The stored open reviews Stripe reports closed. The list only says a review left it, not why. */
-async function findClosed(openReviews: Stripe.Review[]): Promise<Stripe.Review[]> {
+const isStripeResourceMissing = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'resource_missing';
+
+/**
+ * The stored open reviews Stripe reports closed. The list only says a review left it, not why. One
+ * Stripe does not know stays open and is logged, so it cannot stop every later run.
+ */
+async function findClosed(openReviews: Stripe.Review[], logger: Logger): Promise<Stripe.Review[]> {
   const stillOpen = new Set(openReviews.map(review => review.id));
   const closed: Stripe.Review[] = [];
   for (const id of await paymentReviewRepository.listOpenStripeIds()) {
     if (stillOpen.has(id)) continue;
-    const review = await stripe.reviews.retrieve(id);
-    if (!review.open) closed.push(review);
+    try {
+      const review = await stripe.reviews.retrieve(id);
+      if (!review.open) closed.push(review);
+    } catch (error) {
+      if (!isStripeResourceMissing(error)) throw error;
+      logger.error('[PaymentReviewSync] Stripe has no such review; leaving it open', { stripeReviewId: id });
+    }
   }
   return closed;
 }
@@ -95,7 +106,7 @@ export function formatReminder(count: number, appUrl: string | null = process.en
 
 /**
  * Claims before posting, so no crash, retry or overlapping run can remind about a review twice. The
- * claim is undone only when nothing was sent for certain; a failed post may still have arrived.
+ * claim is undone only when Slack is not configured; any failed post counts as possibly sent.
  */
 async function remindOverdue(now: Date, logger: Logger): Promise<number> {
   const claimed = await paymentReviewRepository.claimReminders({
@@ -121,7 +132,7 @@ export async function runPaymentReviewSync(
 
   const { reviews, truncated } = await listOpenReviews();
   const missing = await resolveMissing(reviews);
-  const closedAtStripe = truncated ? [] : await findClosed(reviews);
+  const closedAtStripe = truncated ? [] : await findClosed(reviews, logger);
   if (truncated) logger.warn('[PaymentReviewSync] Open review list hit the page cap; closing nothing this run');
 
   let added = 0;

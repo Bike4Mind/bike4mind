@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Button, Stack, Tooltip, Typography } from '@mui/joy';
+import { Alert, Box, Button, Stack, Tooltip, Typography } from '@mui/joy';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import { Link } from '@tanstack/react-router';
 import {
@@ -23,6 +23,9 @@ import {
   type DataTablePhoneLayout,
 } from './shared';
 import { ADMIN_REGION_GAP } from './shared/adminStyles';
+import { useUser } from '@client/app/contexts/UserContext';
+import { AdminTab } from './adminSidebarConfig';
+import { canOpenAdminTab } from './adminTabPermissions';
 import { ADMIN_ORGANIZATIONS_TAB_SLUG, ORGS_ORG_ID_PARAM } from './organizationsTabSearch';
 import { ALL_PAYMENT_REVIEW_STATES, RADAR_REVIEW_SEARCH_KEYS, readPaymentReviewFilters } from './paymentReviewSearch';
 import { usePaymentReviews, type PaymentReviewRow } from '@client/app/hooks/data/paymentReviews';
@@ -45,13 +48,16 @@ const RISK_CHIPS = new Map<string, Chip>([
 ]);
 
 const PHONE_LAYOUT: DataTablePhoneLayout = {
-  areas: '"customer customer amount" "openedAt why why" "risk state state" "decision decision decision"',
+  areas: '"customer customer amount" "openedAt openedAt openedAt" "risk state state" "decision decision decision"',
   columns: 'auto minmax(0, 1fr) auto',
+  hidden: ['why'],
 };
 
 const muted = { color: 'admin.inkMuted' } as const;
 /** Phone rows have no column gap, so a cell that follows another adds its own. */
 const phoneGap = { ml: { xs: 1, sm: 0 } } as const;
+/** On phones, opened and why read as one small muted line: "3 hours ago - Radar rule". */
+const phoneMeta = { color: { xs: 'admin.inkMuted', sm: 'inherit' }, fontSize: { xs: 'xs', sm: 'sm' } } as const;
 /** DataTable grows only its buttons to 44 px on phones; these are links. */
 const phoneTarget = { minHeight: { xs: '2.75rem', sm: '2rem' } } as const;
 const externalIcon = <OpenInNewIcon sx={{ fontSize: 14 }} />;
@@ -86,18 +92,24 @@ const customerDetail = (row: PaymentReviewRow): string | null => {
   return row.customerName ? row.customerEmail : null;
 };
 
-const Opened: React.FC<{ iso: string; now: number }> = ({ iso, now }) => {
-  const date = new Date(iso);
+const OpenedCell: React.FC<{ row: PaymentReviewRow; now: number }> = ({ row, now }) => {
+  const date = new Date(row.openedAt);
   return (
     <Tooltip title={formatUtc(date)}>
-      <Typography component="time" dateTime={date.toISOString()} level="body-sm" noWrap>
+      <Typography component="time" dateTime={date.toISOString()} level="body-sm" noWrap sx={phoneMeta}>
         {relativeTime(date, now)}
+        <Box component="span" sx={{ display: { sm: 'none' } }}>
+          {` - ${openedReasonLabel(row.openedReason)}`}
+        </Box>
       </Typography>
     </Tooltip>
   );
 };
 
-const CustomerCell: React.FC<{ row: PaymentReviewRow }> = ({ row }) => {
+const CustomerCell: React.FC<{ row: PaymentReviewRow; canOpenOrganizations: boolean }> = ({
+  row,
+  canOpenOrganizations,
+}) => {
   const label = customerLabel(row);
   const detail = customerDetail(row);
   const testId = `payment-review-customer-${row.id}`;
@@ -113,7 +125,7 @@ const CustomerCell: React.FC<{ row: PaymentReviewRow }> = ({ row }) => {
         <Link to="/admin/users/$userId" params={{ userId: row.subjectId }} data-testid={testId} style={linkStyle}>
           {linkText}
         </Link>
-      ) : row.subject === 'organization' && row.subjectId ? (
+      ) : row.subject === 'organization' && row.subjectId && canOpenOrganizations ? (
         <Link
           to="/admin"
           search={{ [ADMIN_TAB_PARAM]: ADMIN_ORGANIZATIONS_TAB_SLUG, [ORGS_ORG_ID_PARAM]: row.subjectId }}
@@ -168,7 +180,16 @@ const DecisionCell: React.FC<{ row: PaymentReviewRow }> = ({ row }) => (
     endDecorator={externalIcon}
     aria-label={`Open in Stripe: ${customerLabel(row)}, ${formatMoney(row.amount, row.currency)} (opens in a new tab)`}
     data-testid={`payment-review-open-stripe-btn-${row.id}`}
-    sx={{ ...phoneTarget, width: { xs: '100%', sm: 'auto' } }}
+    sx={{
+      ...phoneTarget,
+      width: { xs: '100%', sm: 'auto' },
+      // The admin skin strips the outline from buttons in table rows; here it is the row's main step.
+      '&&&': {
+        borderColor: 'admin.borderStrong',
+        bgcolor: 'admin.surface',
+        '&:hover': { bgcolor: 'admin.hover' },
+      },
+    }}
   >
     Open in Stripe
   </Button>
@@ -181,6 +202,9 @@ const DecisionCell: React.FC<{ row: PaymentReviewRow }> = ({ row }) => (
 export const PaymentReviewsTab: React.FC = () => {
   const [view, updateView] = useAdminListUrlState(RADAR_REVIEW_SEARCH_KEYS);
   const query = readPaymentReviewFilters(view.filters);
+  const { currentUser } = useUser();
+  // The Organizations tab needs more than this page does; a link there would bounce straight back.
+  const canOpenOrganizations = canOpenAdminTab(currentUser, AdminTab.Organizations);
   const reviews = usePaymentReviews(query);
   // Ages are as of the last load, so returning to the page moves them on.
   const now = reviews.dataUpdatedAt;
@@ -189,11 +213,14 @@ export const PaymentReviewsTab: React.FC = () => {
     {
       id: 'openedAt',
       label: 'Opened',
-      render: row => <Opened iso={row.openedAt} now={now} />,
-      sortValue: row => row.openedAt,
+      render: row => <OpenedCell row={row} now={now} />,
       width: '8.5rem',
     },
-    { id: 'customer', label: 'Customer', render: row => <CustomerCell row={row} /> },
+    {
+      id: 'customer',
+      label: 'Customer',
+      render: row => <CustomerCell row={row} canOpenOrganizations={canOpenOrganizations} />,
+    },
     {
       id: 'amount',
       label: 'Amount',
@@ -202,7 +229,6 @@ export const PaymentReviewsTab: React.FC = () => {
           {formatMoney(row.amount, row.currency)}
         </Typography>
       ),
-      sortValue: row => row.amount,
       numeric: true,
       width: '7rem',
     },
@@ -211,7 +237,7 @@ export const PaymentReviewsTab: React.FC = () => {
       id: 'why',
       label: 'Why',
       render: row => (
-        <Typography level="body-sm" noWrap sx={phoneGap}>
+        <Typography level="body-sm" noWrap>
           {openedReasonLabel(row.openedReason)}
         </Typography>
       ),
@@ -244,22 +270,21 @@ export const PaymentReviewsTab: React.FC = () => {
         count={reviews.data?.openCount}
         description="Payments Stripe wants a person to check. The customer has usually been charged already. Approve or refund each one in Stripe and it clears here."
         actions={
-          reviews.data && (
-            <Button
-              component="a"
-              href={`${stripeDashboard(reviews.data.livemode)}/radar/reviews`}
-              target="_blank"
-              rel="noopener noreferrer"
-              variant="outlined"
-              color="neutral"
-              endDecorator={externalIcon}
-              aria-label="Open Stripe queue (opens in a new tab)"
-              data-testid="payment-review-open-queue-btn"
-              sx={{ minHeight: { xs: '2.75rem', sm: '2.25rem' } }}
-            >
-              Open Stripe queue
-            </Button>
-          )
+          // Kept while the list loads or fails, when Stripe is the only way to the reviews.
+          <Button
+            component="a"
+            href={`${stripeDashboard(reviews.data?.livemode ?? true)}/radar/reviews`}
+            target="_blank"
+            rel="noopener noreferrer"
+            variant="outlined"
+            color="neutral"
+            endDecorator={externalIcon}
+            aria-label="Open Stripe queue (opens in a new tab)"
+            data-testid="payment-review-open-queue-btn"
+            sx={{ minHeight: { xs: '2.75rem', sm: '2.25rem' } }}
+          >
+            Open Stripe queue
+          </Button>
         }
       />
       {reviews.data?.truncated && (
