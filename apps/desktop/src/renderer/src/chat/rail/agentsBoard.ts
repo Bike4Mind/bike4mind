@@ -16,7 +16,7 @@ import { projectGroupKey, projectGroupOf } from '../grouping';
 export type BoardGroupKey = 'waiting' | 'failed' | 'finished' | 'running';
 
 export const BOARD_GROUP_LABEL: Record<BoardGroupKey, string> = {
-  waiting: 'Needs action',
+  waiting: 'Waiting on you',
   failed: 'Failed',
   finished: 'Finished',
   running: 'Running',

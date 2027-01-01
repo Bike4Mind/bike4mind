@@ -79,7 +79,7 @@ const entry = (id: string) =>
 describe('agentsBoard', () => {
   it('groups what waits on the user first, then failed turns, unread replies and running sessions', () => {
     expect(board().map(group => [group.label, group.entries.map(candidate => candidate.id)])).toEqual([
-      ['Needs action', ['asks', 'approve', 'side']],
+      ['Waiting on you', ['asks', 'approve', 'side']],
       ['Failed', ['broke']],
       ['Finished', ['read', 'older']],
       ['Running', ['busy']],
