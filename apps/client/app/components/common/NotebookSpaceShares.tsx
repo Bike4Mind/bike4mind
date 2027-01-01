@@ -25,6 +25,7 @@ import {
 import { useSpacesEnabled } from '@client/app/hooks/useSpacesEnabled';
 import RemoveSpaceShareDialog from './RemoveSpaceShareDialog';
 import SpaceListStatus from './SpaceListStatus';
+import { mayTakeFocus } from './spaceShareFocus';
 
 interface Props {
   sessionId: string;
@@ -47,6 +48,7 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
   const [focusRequest, setFocusRequest] = useState(0);
   const sectionRef = useRef<HTMLDivElement>(null);
   const selectRef = useRef<HTMLButtonElement>(null);
+  const startedByRef = useRef<Element | null>(null);
   const [reads, setReads] = useState(0);
   const [settled, setSettled] = useState<{ key: string; status: 'ready' | 'failed' }>();
   const readKey = `${sessionId}:${reads}`;
@@ -76,7 +78,9 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
 
   // The control that had focus is disabled or gone after a share or removal.
   useEffect(() => {
-    if (focusRequest) (selectRef.current ?? sectionRef.current)?.focus();
+    if (focusRequest && mayTakeFocus(startedByRef.current, sectionRef.current)) {
+      (selectRef.current ?? sectionRef.current)?.focus();
+    }
   }, [focusRequest]);
 
   const sharedIds = new Set(shares.map(s => s.spaceId));
@@ -88,6 +92,12 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
         ? "Only a Space in this notebook's organization can be given it"
         : undefined;
   const knownName = (id: string) => spaces.find(s => s.id === id)?.name;
+  const listFailed = !spacesQuery.data && spacesQuery.isError;
+  // With no list, no share has a name, so rows are numbered to keep them apart.
+  const shareName = (id: string) => {
+    if (!listFailed) return knownName(id);
+    return shares.length > 1 ? `Shared Space ${shares.findIndex(s => s.spaceId === id) + 1}` : 'Shared Space';
+  };
 
   if (!enabled) return null;
 
@@ -108,7 +118,7 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
   const remove = () => {
     if (!removingId) return;
     unshare.mutate(
-      { spaceId: removingId, spaceName: knownName(removingId) ?? 'that Space' },
+      { spaceId: removingId, spaceName: shareName(removingId) ?? 'that Space' },
       {
         onSuccess: next => {
           setShares(next);
@@ -153,7 +163,7 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
             <Box sx={{ display: 'flex', gap: 1 }}>
               <Select
                 value={spaceId}
-                disabled={readState !== 'ready'}
+                disabled={readState !== 'ready' || share.isPending}
                 placeholder="Choose one of your Spaces"
                 onChange={(_e, value) => setSpaceId(value)}
                 sx={{ flex: 1, minWidth: 0 }}
@@ -195,7 +205,10 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
                 color="success"
                 disabled={!spaceId || pending}
                 loading={share.isPending}
-                onClick={add}
+                onClick={event => {
+                  startedByRef.current = event.currentTarget;
+                  add();
+                }}
               >
                 Share
               </Button>
@@ -204,7 +217,7 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
           </FormControl>
         )}
       </Stack>
-      {readState !== 'failed' && spacesQuery.data && shares.length > 0 && (
+      {readState !== 'failed' && (spacesQuery.data || spacesQuery.isError) && shares.length > 0 && (
         <Stack
           spacing={1}
           data-testid="notebook-space-share-list"
@@ -228,7 +241,7 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
               endDecorator={
                 <ChipDelete
                   data-testid={`notebook-space-share-remove-${id}`}
-                  aria-label={`Remove share with ${knownName(id) ?? 'a Space you are not in'}`}
+                  aria-label={`Remove share with ${shareName(id) ?? 'a Space you are not in'}`}
                   disabled={pending}
                   onDelete={() => setRemovingId(id)}
                 >
@@ -238,14 +251,14 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
                 </ChipDelete>
               }
             >
-              {knownName(id) ?? 'A Space you are not in'}
+              {shareName(id) ?? 'A Space you are not in'}
             </Chip>
           ))}
         </Stack>
       )}
       <RemoveSpaceShareDialog
         open={removingId !== null}
-        spaceName={removingId ? knownName(removingId) : undefined}
+        spaceName={removingId ? shareName(removingId) : undefined}
         itemNoun="notebook"
         pending={unshare.isPending}
         onConfirm={remove}

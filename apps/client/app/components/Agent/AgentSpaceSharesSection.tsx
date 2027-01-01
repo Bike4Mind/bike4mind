@@ -8,6 +8,7 @@ import { addAgentSpaceShare, removeAgentSpaceShare } from '@client/app/utils/age
 import { getErrorMessage } from '@client/app/utils/error';
 import RemoveSpaceShareDialog from '@client/app/components/common/RemoveSpaceShareDialog';
 import SpaceListStatus from '@client/app/components/common/SpaceListStatus';
+import { mayTakeFocus } from '@client/app/components/common/spaceShareFocus';
 
 export interface AgentSpaceSharesSectionProps {
   agentId: string;
@@ -38,10 +39,13 @@ export function AgentSpaceSharesSection({
   const [focusRequest, setFocusRequest] = useState(0);
   const sectionRef = useRef<HTMLDivElement>(null);
   const selectRef = useRef<HTMLButtonElement>(null);
+  const startedByRef = useRef<Element | null>(null);
 
   // The control that had focus is disabled or gone after a share or removal.
   useEffect(() => {
-    if (focusRequest) (selectRef.current ?? sectionRef.current)?.focus();
+    if (focusRequest && mayTakeFocus(startedByRef.current, sectionRef.current)) {
+      (selectRef.current ?? sectionRef.current)?.focus();
+    }
   }, [focusRequest]);
 
   if (!active) return null;
@@ -55,9 +59,15 @@ export function AgentSpaceSharesSection({
         ? "Only a Space in the agent's organization can be given this agent"
         : undefined;
   const knownName = (id: string) => mySpaces.find(space => space.id === id)?.name;
+  const listFailed = !spacesQuery.data && spacesQuery.isError;
+  // With no list, no share has a name, so rows are numbered to keep them apart.
+  const shareName = (id: string) => {
+    if (!listFailed) return knownName(id);
+    return shares.length > 1 ? `Shared Space ${shares.findIndex(share => share.spaceId === id) + 1}` : 'Shared Space';
+  };
 
   const run = async (kind: 'add' | 'remove', id: string) => {
-    const name = knownName(id) ?? 'that Space';
+    const name = shareName(id) ?? 'that Space';
     setBusy({ kind, spaceId: id });
     try {
       const add = kind === 'add';
@@ -91,13 +101,15 @@ export function AgentSpaceSharesSection({
       </Typography>
 
       <Box sx={{ mb: 1.5 }}>
-        <SpaceListStatus query={spacesQuery} testIdPrefix={testIdPrefix} />
+        {/* A new tab, so that unsaved agent form edits survive. */}
+        <SpaceListStatus query={spacesQuery} testIdPrefix={testIdPrefix} openInNewTab />
         {mySpaces.length > 0 && (
           <FormControl>
             <FormLabel>Space</FormLabel>
             <Stack direction="row" spacing={1}>
               <Select
                 value={spaceId}
+                disabled={busy?.kind === 'add'}
                 placeholder="Choose one of your Spaces"
                 onChange={(_e, value) => setSpaceId(value)}
                 sx={{ flex: 1, minWidth: 0 }}
@@ -136,7 +148,10 @@ export function AgentSpaceSharesSection({
               <Button
                 disabled={!spaceId || !!busy}
                 loading={busy?.kind === 'add'}
-                onClick={() => spaceId && run('add', spaceId)}
+                onClick={event => {
+                  startedByRef.current = event.currentTarget;
+                  if (spaceId) run('add', spaceId);
+                }}
                 data-testid={`${testIdPrefix}-add-btn`}
               >
                 Share
@@ -146,7 +161,7 @@ export function AgentSpaceSharesSection({
         )}
       </Box>
 
-      {spacesQuery.data && shares.length > 0 && (
+      {(spacesQuery.data || spacesQuery.isError) && shares.length > 0 && (
         <Stack spacing={1} data-testid={`${testIdPrefix}-list`}>
           {shares.map(share => (
             <Box
@@ -155,13 +170,13 @@ export function AgentSpaceSharesSection({
               data-testid={`${testIdPrefix}-row-${share.spaceId}`}
             >
               <Typography level="body-sm" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                {knownName(share.spaceId) ?? 'A Space you are not in'}
+                {shareName(share.spaceId) ?? 'A Space you are not in'}
               </Typography>
               <Button
                 size="sm"
                 variant="plain"
                 color="danger"
-                aria-label={`Remove share with ${knownName(share.spaceId) ?? 'a Space you are not in'}`}
+                aria-label={`Remove share with ${shareName(share.spaceId) ?? 'a Space you are not in'}`}
                 disabled={!!busy}
                 loading={busy?.kind === 'remove' && busy.spaceId === share.spaceId}
                 onClick={() => setRemovingId(share.spaceId)}
@@ -175,7 +190,7 @@ export function AgentSpaceSharesSection({
       )}
       <RemoveSpaceShareDialog
         open={removingId !== null}
-        spaceName={removingId ? knownName(removingId) : undefined}
+        spaceName={removingId ? shareName(removingId) : undefined}
         itemNoun="agent"
         pending={busy?.kind === 'remove'}
         onConfirm={() => removingId && run('remove', removingId)}

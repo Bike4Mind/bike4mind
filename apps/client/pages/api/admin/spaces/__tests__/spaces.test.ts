@@ -178,6 +178,15 @@ describe('admin Space routes', () => {
     });
 
     it('deletes, audits in the same transaction, then notifies the owner', async () => {
+      const inTx: Record<string, boolean> = {};
+      const record = (name: string) => async () => {
+        inTx[name] = mocks.inTx;
+        return {};
+      };
+      mocks.removeSessionShares.mockImplementation(record('sessionShares'));
+      mocks.removeAgentShares.mockImplementation(record('agentShares'));
+      mocks.removeAllForPrincipal.mockImplementation(record('lakeGrants'));
+      mocks.audit.mockImplementation(record('audit'));
       const res = await call(DETAIL_DELETE, { body: { reason: 'Abuse' } });
       expect(res._getJSONData()).toEqual({ id: SPACE });
       expect(mocks.txRuns).toBe(1);
@@ -192,6 +201,7 @@ describe('admin Space routes', () => {
           target: expect.objectContaining({ kind: 'space', id: SPACE }),
         })
       );
+      expect(inTx).toEqual({ sessionShares: true, agentShares: true, lakeGrants: true, audit: true });
       expect(mocks.notifyOwner).toHaveBeenCalledTimes(1);
     });
 

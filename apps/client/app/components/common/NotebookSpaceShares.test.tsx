@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -28,15 +28,30 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 
 vi.mock('@client/app/utils/sessionsAPICalls', () => ({ getSessionByIdFromServer: mocks.getSession }));
-vi.mock('@client/app/hooks/data/spaces', () => ({
-  useSpaces: () => ({ data: mocks.state.spaces, isError: mocks.state.spacesError, refetch: mocks.refetch }),
-  useShareSessionWithSpace: () => ({ mutate: mocks.shareMutate, isPending: false }),
-  useUnshareSessionFromSpace: () => ({
-    mutate: mocks.unshareMutate,
-    isPending: !!mocks.state.removing,
-    variables: mocks.state.removing ? { spaceId: mocks.state.removing } : undefined,
-  }),
-}));
+vi.mock('@client/app/hooks/data/spaces', async () => {
+  const { useState } = await import('react');
+  return {
+    useSpaces: () => ({ data: mocks.state.spaces, isError: mocks.state.spacesError, refetch: mocks.refetch }),
+    useShareSessionWithSpace: () => {
+      const [isPending, setPending] = useState(false);
+      const mutate = (target: unknown, opts: { onSuccess: (shares: unknown) => void }) => {
+        setPending(true);
+        mocks.shareMutate(target, {
+          onSuccess: (shares: unknown) => {
+            setPending(false);
+            opts.onSuccess(shares);
+          },
+        });
+      };
+      return { mutate, isPending };
+    },
+    useUnshareSessionFromSpace: () => ({
+      mutate: mocks.unshareMutate,
+      isPending: !!mocks.state.removing,
+      variables: mocks.state.removing ? { spaceId: mocks.state.removing } : undefined,
+    }),
+  };
+});
 vi.mock('@client/app/hooks/useSpacesEnabled', () => ({
   useSpacesEnabled: () => ({ enabled: mocks.state.enabled, ready: true }),
 }));
@@ -85,6 +100,7 @@ describe('NotebookSpaceShares', () => {
     expect(screen.queryByTestId('notebook-space-share-select')).not.toBeInTheDocument();
     const link = screen.getByTestId('notebook-space-shares-empty-link');
     expect(link).toHaveAttribute('href', '/spaces');
+    expect(link).not.toHaveAttribute('target');
     await user.click(link);
     expect(onNavigate).toHaveBeenCalled();
   });
@@ -105,6 +121,91 @@ describe('NotebookSpaceShares', () => {
     expect(screen.getByTestId('notebook-space-shares-load-error')).toBeInTheDocument();
     await user.click(screen.getByTestId('notebook-space-shares-load-retry'));
     expect(mocks.refetch).toHaveBeenCalled();
+  });
+
+  it('keeps unnamed shares removable when the Spaces list fails', async () => {
+    mocks.state.spaces = undefined;
+    mocks.state.spacesError = true;
+    mocks.getSession.mockResolvedValue({
+      id: 's1',
+      spaces: [
+        { spaceId: 'sp1', permissions: ['read'] },
+        { spaceId: 'sp2', permissions: ['read'] },
+      ],
+    });
+    mocks.unshareMutate.mockImplementation((_target: unknown, opts: { onSuccess: (s: unknown) => void }) =>
+      opts.onSuccess([{ spaceId: 'sp1', permissions: ['read'] }])
+    );
+    renderSection();
+    expect(await screen.findByTestId('notebook-space-share-row-sp1')).toHaveTextContent('Shared Space 1');
+    await user.click(screen.getByRole('button', { name: 'Remove share with Shared Space 2' }));
+    expect(screen.getByTestId('space-share-remove-summary')).toHaveTextContent('Every member of Shared Space 2');
+    await user.click(screen.getByTestId('space-share-remove-confirm-btn'));
+
+    expect(mocks.unshareMutate).toHaveBeenCalledWith(
+      { spaceId: 'sp2', spaceName: 'Shared Space 2' },
+      expect.any(Object)
+    );
+    await waitFor(() => expect(screen.queryByTestId('notebook-space-share-row-sp2')).not.toBeInTheDocument());
+    expect(screen.getByTestId('notebook-space-share-row-sp1')).toHaveTextContent(/^Shared Space$/);
+  });
+
+  const startShare = async () => {
+    let finish: () => void = () => {};
+    mocks.shareMutate.mockImplementation((_target: unknown, opts: { onSuccess: (s: unknown) => void }) => {
+      finish = () => act(() => opts.onSuccess([{ spaceId: 'sp1', permissions: ['read'] }]));
+    });
+    render(
+      wrap(
+        <>
+          <input data-testid="outside-input" />
+          <NotebookSpaceShares sessionId="s1" open />
+        </>
+      )
+    );
+    await waitFor(() => expect(screen.getByTestId('notebook-space-share-select')).not.toBeDisabled());
+    await user.click(screen.getByTestId('notebook-space-share-select'));
+    await user.click(screen.getByTestId('notebook-space-share-option-sp1'));
+    await user.click(screen.getByTestId('notebook-space-share-add-btn'));
+    return () => finish();
+  };
+
+  it('disables the picker while sharing, then focuses it', async () => {
+    const finish = await startShare();
+    const select = screen.getByTestId('notebook-space-share-select');
+    expect(select).toBeDisabled();
+    finish();
+    expect(select).not.toBeDisabled();
+    expect(select).toHaveFocus();
+  });
+
+  it('leaves focus on a control the user moved to while sharing', async () => {
+    const finish = await startShare();
+    await user.click(screen.getByTestId('outside-input'));
+    finish();
+    expect(screen.getByTestId('notebook-space-share-row-sp1')).toBeInTheDocument();
+    expect(screen.getByTestId('outside-input')).toHaveFocus();
+  });
+
+  it('takes focus back from a surrounding container, where a focus trap leaves it', async () => {
+    let finish: () => void = () => {};
+    mocks.shareMutate.mockImplementation((_target: unknown, opts: { onSuccess: (s: unknown) => void }) => {
+      finish = () => act(() => opts.onSuccess([]));
+    });
+    render(
+      wrap(
+        <div tabIndex={-1} data-testid="surrounding-dialog">
+          <NotebookSpaceShares sessionId="s1" open />
+        </div>
+      )
+    );
+    await waitFor(() => expect(screen.getByTestId('notebook-space-share-select')).not.toBeDisabled());
+    await user.click(screen.getByTestId('notebook-space-share-select'));
+    await user.click(screen.getByTestId('notebook-space-share-option-sp1'));
+    await user.click(screen.getByTestId('notebook-space-share-add-btn'));
+    screen.getByTestId('surrounding-dialog').focus();
+    finish();
+    expect(screen.getByTestId('notebook-space-share-select')).toHaveFocus();
   });
 
   it('disables a Space outside the notebook organization and shows the reason', async () => {

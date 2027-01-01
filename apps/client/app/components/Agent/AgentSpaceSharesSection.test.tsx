@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 
@@ -140,15 +140,73 @@ describe('AgentSpaceSharesSection', () => {
     h.spaces = undefined;
     h.spacesError = true;
     renderSection(shared);
-    expect(screen.queryByTestId('agent-space-shares-remove-s1')).toBeNull();
+    expect(screen.getByTestId('agent-space-shares-row-s1').textContent).toContain('Shared Space');
     fireEvent.click(screen.getByTestId('agent-space-shares-load-retry'));
     expect(h.refetch).toHaveBeenCalled();
+  });
+
+  it('numbers unnamed shares and removes one while the Spaces list is failed', async () => {
+    h.spaces = undefined;
+    h.spacesError = true;
+    h.removeAgentSpaceShare.mockResolvedValue([{ spaceId: 's1', permissions: ['read'] }]);
+    renderSection({
+      initialSpaces: [
+        { spaceId: 's1', permissions: ['read'] },
+        { spaceId: 's2', permissions: ['read'] },
+      ],
+    });
+    expect(screen.getByTestId('agent-space-shares-row-s1').textContent).toContain('Shared Space 1');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove share with Shared Space 2' }));
+    expect(screen.getByTestId('space-share-remove-summary').textContent).toContain('Every member of Shared Space 2');
+    fireEvent.click(screen.getByTestId('space-share-remove-confirm-btn'));
+
+    await waitFor(() => expect(screen.queryByTestId('agent-space-shares-row-s2')).toBeNull());
+    expect(h.removeAgentSpaceShare).toHaveBeenCalledWith('agent-1', 's2');
+    expect(h.toast.success).toHaveBeenCalledWith('Agent is no longer shared with Shared Space 2');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('agent-space-shares-section')));
+  });
+
+  const startShare = async () => {
+    let finish: (shares: unknown[]) => void = () => {};
+    h.addAgentSpaceShare.mockReturnValue(new Promise(resolve => (finish = resolve)));
+    render(
+      <Wrapper>
+        <input data-testid="outside-input" />
+        <AgentSpaceSharesSection agentId="agent-1" isOwner />
+      </Wrapper>
+    );
+    fireEvent.click(screen.getByTestId('agent-space-shares-select'));
+    fireEvent.click(await screen.findByTestId('agent-space-shares-option-s2'));
+    const add = screen.getByTestId('agent-space-shares-add-btn');
+    act(() => add.focus());
+    fireEvent.click(add);
+    return () => act(async () => finish([{ spaceId: 's2', permissions: ['read'] }]));
+  };
+
+  it('disables the picker while sharing, then focuses it', async () => {
+    const finish = await startShare();
+    const select = screen.getByTestId('agent-space-shares-select') as HTMLButtonElement;
+    expect(select.disabled).toBe(true);
+    await finish();
+    await waitFor(() => expect(document.activeElement).toBe(select));
+    expect(select.disabled).toBe(false);
+  });
+
+  it('leaves focus on a control the user moved to while sharing', async () => {
+    const finish = await startShare();
+    act(() => screen.getByTestId('outside-input').focus());
+    await finish();
+    expect(await screen.findByTestId('agent-space-shares-row-s2')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByTestId('outside-input'));
   });
 
   it('shows a link to the Spaces page instead of an empty picker', () => {
     h.spaces = [];
     renderSection();
-    expect(screen.getByTestId('agent-space-shares-empty-link').getAttribute('href')).toBe('/spaces');
+    const link = screen.getByTestId('agent-space-shares-empty-link');
+    expect(link.getAttribute('href')).toBe('/spaces');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener');
     expect(screen.queryByTestId('agent-space-shares-select')).toBeNull();
   });
 

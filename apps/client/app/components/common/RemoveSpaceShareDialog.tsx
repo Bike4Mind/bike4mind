@@ -23,9 +23,10 @@ interface Props {
 /** Confirms removing a notebook's or agent's share with a Space. */
 export default function RemoveSpaceShareDialog({ open, spaceName, itemNoun, pending, onConfirm, onClose }: Props) {
   return (
-    <Modal open={open} onClose={onClose}>
+    // Without onClose, Joy still stops Escape here, so a surrounding modal stays open too.
+    <Modal open={open} onClose={pending ? undefined : onClose}>
       <ModalDialog data-testid="space-share-remove-modal" sx={{ width: { xs: '95%', sm: '26rem' } }}>
-        <ModalClose data-testid="space-share-remove-close" />
+        <ModalClose disabled={pending} data-testid="space-share-remove-close" />
         <DialogTitle>
           <WarningIcon />
           Remove access
