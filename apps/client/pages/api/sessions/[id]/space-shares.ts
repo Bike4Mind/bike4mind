@@ -7,6 +7,7 @@ import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featu
 import { firstQueryValue } from '@bike4mind/server-utils/dataLakes/firstQueryValue';
 import { baseApi } from '@server/middlewares/baseApi';
 import { loadSpaceForMember } from '@server/spaces/spaceAccess';
+import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 
 // Space ids are lowercase hex; stored shares and Space reach compare the canonical string.
 const spaceIdSchema = z.string().trim().toLowerCase().min(1);
@@ -70,8 +71,19 @@ const handler = baseApi({ auth: 'jwtOnly' })
       if (!shared || space?.ownerUserId !== req.user!.id) throw new NotFoundError('Session not found');
     }
 
-    await Session.updateOne({ _id: id }, { $pull: { spaces: { spaceId } } }, { runValidators: true });
-    return res.json({ spaces: await spacesOf(id) });
+    const { modifiedCount } = await Session.updateOne(
+      { _id: id, 'spaces.spaceId': spaceId },
+      { $pull: { spaces: { spaceId } } },
+      { runValidators: true }
+    );
+    if (modifiedCount > 0) {
+      const space = await spaceRepository.findLiveById(spaceId);
+      if (space) {
+        await rescopeUserSubscriptions([space.ownerUserId, ...space.members.map(m => m.userId)], req.logger);
+      }
+    }
+    // This response lists the other Spaces only for a caller with share access.
+    return res.json({ spaces: canShare ? await spacesOf(id) : [] });
   });
 
 export default handler;

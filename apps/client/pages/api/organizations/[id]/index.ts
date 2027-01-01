@@ -26,6 +26,7 @@ import { clearDeletedOrganizationReferences } from '@bike4mind/server-utils/orga
 import { attachOrganizationLogos } from '@server/organizations/attachOrganizationLogos';
 import { recordOrganizationRead } from '@server/utils/orgReadAudit';
 import { endKeyRealtimeConnections } from '@server/utils/adminApiKeyActions';
+import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 import * as creditService from '@bike4mind/services/creditService';
 import { get as getOrganization } from '@bike4mind/services/organizationService/get';
 import { update as updateOrganization } from '@bike4mind/services/organizationService/update';
@@ -287,8 +288,19 @@ const handler = baseApi({
     // must commit together, or a partial failure leaves dangling group or lake access or an org that
     // never actually deletes.
     // Repositories join the session automatically via transactionAsyncLocalStorage.
-    const { revokedApiKeyIds } = await withTransaction(async session => {
+    const { revokedApiKeyIds, memberIds } = await withTransaction(async session => {
       const organization = await organizationRepository.findById(id);
+      const memberIds = [
+        ...new Set(
+          [
+            organization?.userId,
+            ...(organization?.users ?? []).map(member => member.userId),
+            ...(organization?.adminUserIds ?? []),
+          ]
+            .filter((memberId): memberId is string => !!memberId)
+            .map(String)
+        ),
+      ];
       const result = await deleteOrganization(
         req.user!,
         { id },
@@ -342,9 +354,10 @@ const handler = baseApi({
         summary: 'deleted the team',
         details: { revokedApiKeyCount: result.revokedApiKeyIds.length },
       });
-      return result;
+      return { revokedApiKeyIds: result.revokedApiKeyIds, memberIds };
     });
 
+    await rescopeUserSubscriptions(memberIds, req.logger);
     await clearDeletedOrganizationReferences(id, req.logger);
     // The delete has committed, so a failed teardown is logged rather than turned into an error response.
     const teardowns = await Promise.allSettled(

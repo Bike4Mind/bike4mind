@@ -26,6 +26,8 @@ import {
   IUserDocument,
   isSessionPinnableAttachment,
   SessionListFilters,
+  readableGroupIds,
+  spaceReachOf,
   type SessionRetentionMode,
   type SpaceReach,
   isTemporarySession,
@@ -490,7 +492,44 @@ export const getSharedSessionsByUser = async (
   }
   q.where(sessionListFilterQuery(options?.filters));
 
-  return paginatedSessions(q.getQuery(), options);
+  const page = await paginatedSessions(q.getQuery(), options);
+  return { ...page, data: await annotateSharedViaSpace(user, page.data) };
+};
+
+type SessionWithSpace = ISessionDocument & { sharedViaSpace?: { id: string; name: string } };
+
+/**
+ * Names the Space a notebook was reached through when the caller has no users[]/groups[] grant.
+ * Only Spaces the caller belongs to are considered, so no other Space name can surface.
+ */
+const annotateSharedViaSpace = async (
+  user: IUserDocument,
+  sessions: ISessionDocument[]
+): Promise<SessionWithSpace[]> => {
+  const reach = spaceReachOf(user);
+  const candidates = reach?.spaceIds.length ? sessions.filter(s => s.spaces?.length) : [];
+  if (!reach || candidates.length === 0) return sessions;
+
+  // Matches the read arms in SharableDocumentModel, which still honor a legacy 'write' grant.
+  const grantsRead = (permissions: readonly string[] = []) =>
+    permissions.includes('read') || permissions.includes('write');
+  const groupIds = new Set(readableGroupIds(user));
+  const reachedDirectly = (s: ISessionDocument) =>
+    !!s.users?.some(u => u.userId === user.id && grantsRead(u.permissions)) ||
+    !!s.groups?.some(g => groupIds.has(g.groupId) && grantsRead(g.permissions));
+
+  const { spaceRepository } = await import('@bike4mind/database/models/infra/admin/SpaceModel');
+  const mySpaces = new Map((await spaceRepository.listForUser(user.id)).map(sp => [String(sp.id), sp.name]));
+  const reachable = new Set(reach.spaceIds);
+  return sessions.map(session => {
+    if (!candidates.includes(session) || reachedDirectly(session)) return session;
+    const share = session.spaces?.find(
+      sp => reachable.has(sp.spaceId) && mySpaces.has(sp.spaceId) && grantsRead(sp.permissions)
+    );
+    if (!share) return session;
+    const plain = (session as { toJSON?: () => ISessionDocument }).toJSON?.() ?? session;
+    return { ...plain, sharedViaSpace: { id: share.spaceId, name: mySpaces.get(share.spaceId)! } };
+  });
 };
 
 const paginatedSessions = async (

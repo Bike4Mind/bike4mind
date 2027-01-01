@@ -69,6 +69,10 @@ const reportAndNotifyKeptPersonalLakeShares = vi.hoisted(() => vi.fn().mockResol
 vi.mock('@server/utils/keptPersonalLakeSharesNotifier', () => ({ reportAndNotifyKeptPersonalLakeShares }));
 const refreshSeatEntitlements = vi.hoisted(() => vi.fn(async (_userId: string) => ({ committed: txState.committed })));
 vi.mock('@server/organizations/refreshSeatEntitlements', () => ({ refreshSeatEntitlements }));
+const rescope = vi.hoisted(() =>
+  vi.fn(async (_ids: string[], _logger?: unknown) => ({ committed: txState.committed }))
+);
+vi.mock('@server/websocket/rescopeUserSubscriptions', () => ({ rescopeUserSubscriptions: rescope }));
 const getRoster = vi.hoisted(() =>
   vi.fn(async () => ({
     organization: {
@@ -246,6 +250,20 @@ describe('DELETE /api/organizations/[id]/members (leave) - personal-lake shares 
     expect(refreshSeatEntitlements).toHaveBeenCalledTimes(1);
     expect(refreshSeatEntitlements).toHaveBeenCalledWith('member2');
     await expect(refreshSeatEntitlements.mock.results[0].value).resolves.toEqual({ committed: true });
+  });
+
+  it('rescopes live subscriptions for the leaver after the commit, and not on a failed leave', async () => {
+    rescope.mockClear();
+    const { req, res } = createMocks({ method: 'DELETE', query: { id: 'org1' } });
+    Object.assign(req, { user: { id: 'member2', isAdmin: false }, ability: {} });
+    await mockRefs.deleteHandler!(req, res);
+    expect(rescope).toHaveBeenCalledExactlyOnceWith(['member2'], undefined);
+    await expect(rescope.mock.results[0].value).resolves.toEqual({ committed: true });
+
+    rescope.mockClear();
+    leave.mockRejectedValueOnce(new Error('boom'));
+    await expect(mockRefs.deleteHandler!(req, res)).rejects.toThrow('boom');
+    expect(rescope).not.toHaveBeenCalled();
   });
 
   it("logs the leaver's listed pages after the commit", async () => {

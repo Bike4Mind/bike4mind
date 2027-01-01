@@ -358,6 +358,11 @@ describe('catalog signal initial delivery ordering', () => {
     }
   );
 
+  it('does not load Space reach for a collection that does not read it', async () => {
+    await invoke({ collectionName: 'projects', query: {}, initialDataAfterSubscribe: false });
+    expect(mockWithSpaceReach).not.toHaveBeenCalled();
+  });
+
   it('delivers every initial row when one send fails', async () => {
     rows = Promise.resolve(
       Array.from({ length: 120 }, (_, index) => {
@@ -495,8 +500,7 @@ describe('dataSubscribeRequest WS handler - quest field scoping', () => {
     // The callback belongs to whichever API key armed it, possibly a collaborator's.
     expect(scopedFields).toEqual(serverOnlyQuestExclusions);
     expect(noopLogger.warn).not.toHaveBeenCalled();
-    // Nothing rescopes a subscription when Space access ends, so the scope must not use Space reach.
-    expect(mockWithSpaceReach).not.toHaveBeenCalled();
+    expect(mockWithSpaceReach).toHaveBeenCalledWith(expect.objectContaining({ id: 'caller-1' }));
   });
 
   it('still excludes returnValue/error when the caller only has a share on the requested session', async () => {
@@ -627,6 +631,7 @@ describe('dataSubscribeRequest WS handler - session field scoping', () => {
     );
 
     expect(find).toHaveBeenCalledWith({ $and: [{}, scope] }, expectedFields);
+    expect(mockWithSpaceReach).toHaveBeenCalledWith(expect.objectContaining({ id: 'caller-1' }));
     expect(mockUpsertSubscriber).toHaveBeenCalledWith(
       expect.objectContaining({ collectionName: 'sessions', fields: expectedFields }),
       expect.anything()

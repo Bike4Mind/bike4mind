@@ -33,6 +33,7 @@ import {
 } from '@bike4mind/server-utils/utils/adminAudit';
 import { reportAndNotifyKeptPersonalLakeShares } from '@server/utils/keptPersonalLakeSharesNotifier';
 import { refreshSeatEntitlements } from '@server/organizations/refreshSeatEntitlements';
+import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 
 const ROLE_LABELS: Record<(typeof ASSIGNABLE_ORG_ROLES)[number], string> = {
   manager: 'manager',
@@ -119,6 +120,7 @@ const handler = adminApi({
 
     // After the commit, as on the org's own removal route, so a retried transaction cannot mail twice.
     await refreshSeatEntitlements(userId);
+    await rescopeUserSubscriptions([userId], req.logger);
     await recordExploreHandover();
     const personalLakeSharesKept = await reportAndNotifyKeptPersonalLakeShares(userId, organization, req.logger);
     await logEventSafe(

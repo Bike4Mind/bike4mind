@@ -152,7 +152,9 @@ vi.mock('@bike4mind/database', () => ({
           const keep = fields.split(' ').map(field => field.split('.')[0]);
           // The session-end snapshot is the only read that asks for every block field; note
           // whether it happened inside the change callback (the transaction) or before it.
-          if (fields === 'email isBanned suspensionReasonCategory isModerated disputePending moderation') {
+          if (
+            fields === 'email isBanned suspensionReasonCategory isModerated disputePending moderation organizationId'
+          ) {
             txnState.snapshotReadInsideChange = txnState.changeRunning;
           }
           projected =
@@ -215,6 +217,8 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
 }));
 
 // The gate's own behaviour is covered in server/auth/stepUp.test.ts; here only where it applies.
+const mockRescope = vi.hoisted(() => vi.fn(async (_ids: string[], _logger?: unknown) => undefined));
+vi.mock('@server/websocket/rescopeUserSubscriptions', () => ({ rescopeUserSubscriptions: mockRescope }));
 vi.mock('@server/auth/stepUp', () => ({ requireStepUp: mockRequireStepUp }));
 vi.mock('@server/admin/approvals/service', () => ({
   requestApproval: mockRequestApproval,
@@ -277,6 +281,7 @@ beforeEach(() => {
   txnState.changeRunning = false;
   txnState.snapshotReadInsideChange = undefined;
   mockRequireStepUp.mockReset().mockResolvedValue(undefined);
+  mockRescope.mockClear();
   mockPropagateAccountRisk.mockReset().mockResolvedValue({ locked: [], review: [] });
   mockCancelAccountSubscriptions.mockReset().mockResolvedValue({ canceled: [], failed: [] });
   grantCap.received.mockReset().mockResolvedValue(0);
@@ -1060,6 +1065,18 @@ describe('PUT /api/users/:id/update - ends sessions on credential and account-st
     mockUserFindById.mockReturnValue(before);
     mockAdminUpdateUser.mockResolvedValue({ user: written, creditAdjustment: undefined });
   }
+
+  it("rescopes the target's live subscriptions when an admin moves them to another organization", async () => {
+    adminEdit({ ...BEFORE, organizationId: 'org-a' }, { ...BEFORE, organizationId: 'org-b' });
+    await run({ user: ADMIN, userId: 'target', body: { organizationId: 'org-b' } }).promise;
+    expect(mockRescope).toHaveBeenCalledExactlyOnceWith(['target'], expect.anything());
+  });
+
+  it('does not rescope when the organization is unchanged', async () => {
+    adminEdit({ ...BEFORE, organizationId: 'org-a' }, { ...BEFORE, organizationId: 'org-a', name: 'New' });
+    await run({ user: ADMIN, userId: 'target', body: { name: 'New' } }).promise;
+    expect(mockRescope).not.toHaveBeenCalled();
+  });
 
   it('signs the user out everywhere after a self-service password change', async () => {
     const { promise } = run({ user: SELF, userId: 'u1', body: { password: 'n3w-Passw0rd!' } });

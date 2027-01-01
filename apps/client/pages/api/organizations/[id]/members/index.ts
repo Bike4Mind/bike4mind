@@ -18,6 +18,7 @@ import { BadRequestError, ForbiddenError } from '@bike4mind/server-utils/utils/e
 import { logEvent } from '@bike4mind/server-utils/utils/analyticsLog';
 import { reportAndNotifyKeptPersonalLakeShares } from '@server/utils/keptPersonalLakeSharesNotifier';
 import { refreshSeatEntitlements } from '@server/organizations/refreshSeatEntitlements';
+import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 import {
   hasAdminPermission,
   OrganizationEvents,
@@ -153,6 +154,7 @@ const handler = baseApi()
     // After the commit, as on the removal route. The leaver gets no count back: they already know
     // what they were shared.
     await refreshSeatEntitlements(req.user.id);
+    await rescopeUserSubscriptions([req.user.id], req.logger);
     await recordExploreHandover();
     await reportAndNotifyKeptPersonalLakeShares(req.user.id, organization, req.logger);
 

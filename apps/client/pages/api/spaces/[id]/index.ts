@@ -14,6 +14,7 @@ import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { withdrawSpaceListings } from '@bike4mind/server-utils/skillMarket/market';
 import { loadSpaceView } from '@server/spaces/spaceAccess';
+import { rescopeUserSubscriptions } from '@server/websocket/rescopeUserSubscriptions';
 import { z } from 'zod';
 
 const patchBodySchema = z.object({
@@ -47,7 +48,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
   )
   .delete(
     asyncHandler<{}, unknown, unknown, Query>(async (req, res) => {
-      await withTransaction(async () => {
+      const deleted = await withTransaction(async () => {
         const space = await spaceService.remove(
           req.user!,
           { spaceId: req.query.id ?? '' },
@@ -55,7 +56,9 @@ const handler = baseApi({ auth: 'jwtOnly' })
         );
         await withdrawSpaceListings(space.id);
         await dataLakeAccessGrantRepository.removeAllForPrincipal('space', space.id);
+        return space;
       });
+      await rescopeUserSubscriptions([deleted.ownerUserId, ...deleted.members.map(m => m.userId)], req.logger);
       res.status(204).end();
     })
   );

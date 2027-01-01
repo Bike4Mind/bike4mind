@@ -4,6 +4,8 @@ import { Session, User } from '@bike4mind/database';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../database/src/__test__/createMongoServer';
 import defineAbilitiesFor from '../auth/ability';
 import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
+import { spaceRepository } from '@bike4mind/database/models/infra/admin/SpaceModel';
+import { attachSpaceReach } from '@bike4mind/common';
 import { getSessionsByUser, getSharedSessionsByUser, getVisibleSessions } from './sessionCrud';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -115,5 +117,54 @@ describe('getSharedSessionsByUser search term', () => {
     const user = await seedShared(['Chain rule', 'Other']);
     const { data } = await getSharedSessionsByUser(user, '  Chain  ');
     expect(data.map(s => s.name)).toEqual(['Chain rule']);
+  });
+});
+
+describe('getSharedSessionsByUser sharedViaSpace', () => {
+  const SPACE = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+  const OTHER_SPACE = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+
+  const seedSpaceShared = async (
+    extra: Record<string, unknown> = {},
+    spaces = [{ spaceId: SPACE, permissions: ['read'] }]
+  ) => {
+    const user = new User({ _id: new mongoose.Types.ObjectId(), username: 'space-user', email: 'space@example.com' });
+    attachSpaceReach(user, { spaceIds: [SPACE], organizationIds: [] });
+    const doc = {
+      _id: new mongoose.Types.ObjectId(),
+      name: 'Via space',
+      userId: 'someone-else',
+      lastUpdated: new Date(),
+      firstCreated: new Date(),
+      spaces,
+      ...extra,
+    };
+    await Session.collection.insertOne(doc);
+    vi.spyOn(sessionRepository.shareable, 'findAllShared').mockResolvedValue([{ id: String(doc._id) }] as Awaited<
+      ReturnType<typeof sessionRepository.shareable.findAllShared>
+    >);
+    vi.spyOn(spaceRepository, 'listForUser').mockResolvedValue([{ id: SPACE, name: 'Research' }] as Awaited<
+      ReturnType<typeof spaceRepository.listForUser>
+    >);
+    return user;
+  };
+
+  it('names the caller Space a notebook was reached through', async () => {
+    const user = await seedSpaceShared();
+    const { data } = await getSharedSessionsByUser(user);
+    expect((data[0] as { sharedViaSpace?: unknown }).sharedViaSpace).toEqual({ id: SPACE, name: 'Research' });
+  });
+
+  it('omits it when the caller also holds a direct users[] grant', async () => {
+    const user = await seedSpaceShared();
+    await Session.collection.updateMany({}, { $set: { users: [{ userId: user.id, permissions: ['read'] }] } });
+    const { data } = await getSharedSessionsByUser(user);
+    expect((data[0] as { sharedViaSpace?: unknown }).sharedViaSpace).toBeUndefined();
+  });
+
+  it('never names a Space outside the caller reach', async () => {
+    const user = await seedSpaceShared({}, [{ spaceId: OTHER_SPACE, permissions: ['read'] }]);
+    const { data } = await getSharedSessionsByUser(user);
+    expect((data[0] as { sharedViaSpace?: unknown }).sharedViaSpace).toBeUndefined();
   });
 });

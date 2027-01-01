@@ -3,6 +3,7 @@ import { projectRepository } from '@bike4mind/database/models/content/ProjectMod
 import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import { spaceRepository } from '@bike4mind/database/models/infra/admin/SpaceModel';
 import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
 import { sessionAgentConfigRepository } from '@bike4mind/database/models/ai/SessionAgentConfigModel';
 import { withTransaction } from '@bike4mind/db-core';
@@ -52,6 +53,7 @@ export async function deleteOwnSession(
           users: userRepository,
           organizations: organizationRepository,
           sessionAgentConfigs: sessionAgentConfigRepository,
+          spaces: spaceRepository,
         },
         logger,
         onAccessRemoved: ids => ids.forEach(id => affected.add(id)),

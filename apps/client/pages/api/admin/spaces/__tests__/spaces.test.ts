@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   notifyOwner: vi.fn(),
   withdrawSpaceListings: vi.fn(),
   removeAllForPrincipal: vi.fn(),
+  rescope: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -71,6 +72,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => {
   };
 });
 vi.mock('@bike4mind/server-utils/skillMarket/market', () => ({ withdrawSpaceListings: mocks.withdrawSpaceListings }));
+vi.mock('@server/websocket/rescopeUserSubscriptions', () => ({ rescopeUserSubscriptions: mocks.rescope }));
 vi.mock('@server/spaces/adminSpaces', async importOriginal => {
   const actual = await importOriginal<typeof import('@server/spaces/adminSpaces')>();
   return { ...actual, notifyOwnerSpaceDeletedByAdmin: mocks.notifyOwner };
@@ -123,6 +125,9 @@ beforeEach(() => {
   mocks.adminRemove.mockResolvedValue(buildSpace());
   mocks.adminRemoveMember.mockResolvedValue(buildSpace());
   mocks.audit.mockResolvedValue({});
+  mocks.rescope.mockImplementation(async () => {
+    expect(mocks.inTx).toBe(false);
+  });
   mocks.withdrawSpaceListings.mockImplementation(async () => {
     expect(mocks.inTx).toBe(true);
     return 0;
@@ -184,6 +189,11 @@ describe('admin Space routes', () => {
       expect(mocks.notifyOwner).toHaveBeenCalledTimes(1);
     });
 
+    it('rescopes the owner and members after the transaction commits', async () => {
+      await call(DETAIL_DELETE, { body: { reason: 'Abuse' } });
+      expect(mocks.rescope).toHaveBeenCalledExactlyOnceWith([OWNER, MEMBER], expect.anything());
+    });
+
     it('rolls back and sends no notice when the audit write fails', async () => {
       mocks.audit.mockRejectedValue(new Error('audit down'));
       await expect(call(DETAIL_DELETE, { body: { reason: 'Abuse' } })).rejects.toThrow('audit down');
@@ -211,9 +221,15 @@ describe('admin Space routes', () => {
       );
     });
 
+    it('rescopes the removed member after the transaction commits', async () => {
+      await call(MEMBER_DELETE, { body: { reason: 'Abuse' } });
+      expect(mocks.rescope).toHaveBeenCalledExactlyOnceWith([MEMBER], expect.anything());
+    });
+
     it('fails from inside the transaction when the audit write fails', async () => {
       mocks.audit.mockRejectedValue(new Error('audit down'));
       await expect(call(MEMBER_DELETE, { body: { reason: 'Abuse' } })).rejects.toThrow('audit down');
+      expect(mocks.rescope).not.toHaveBeenCalled();
     });
   });
 });

@@ -4,6 +4,7 @@ import {
   IProjectRepository,
   ISessionRepository,
   ISessionAgentConfigRepository,
+  ISpaceRepository,
   IOrganizationRepository,
   IUserRepository,
   NotFoundError,
@@ -37,6 +38,9 @@ interface DeleteSessionAdapters {
     // @bike4mind/services), so an existing caller built against the pre-cleanup shape must keep
     // compiling and running without it - the cleanup below is then just skipped for that caller.
     sessionAgentConfigs?: ISessionAgentConfigRepository;
+    // Optional like the others: without it, a deleted notebook's Space owners and members are not
+    // reported through `onAccessRemoved`.
+    spaces?: Pick<ISpaceRepository, 'findLiveById'>;
   };
   logger?: { warn?: (msg: string, ...args: unknown[]) => void };
   onAccessRemoved?: (userIds: string[]) => void;
@@ -100,6 +104,14 @@ export const deleteSession = async (
   const grantorUsers = needsCleanup || needsGroupActors ? requireGrantorUsers(db.users) : undefined;
   const groupActors =
     needsGroupActors && grantorUsers ? Object.values(await grantorUsers.findUserIdsByGroupIds(groupIds)).flat() : [];
+  const spaceActors: string[] = [];
+  if (adapters.onAccessRemoved && db.spaces) {
+    // Sequential: callers run inside a transaction, which MongoDB does not support parallel operations in.
+    for (const share of session.spaces ?? []) {
+      const space = await db.spaces.findLiveById(share.spaceId);
+      if (space) spaceActors.push(space.ownerUserId, ...space.members.map(member => member.userId));
+    }
+  }
   if (needsCleanup && grantorUsers) {
     const cleanup = createGrantLossCleanup({
       db: { projects: db.projects, fabFiles: db.fabFiles, sessions: db.sessions, users: grantorUsers },
@@ -120,7 +132,9 @@ export const deleteSession = async (
 
   await db.sessions.update({ id: session.id, deletedAt: session.deletedAt });
   await db.projects.removeSession(session.id);
-  adapters.onAccessRemoved?.([...new Set([userId, ...session.users.map(row => String(row.userId)), ...groupActors])]);
+  adapters.onAccessRemoved?.([
+    ...new Set([userId, ...session.users.map(row => String(row.userId)), ...groupActors, ...spaceActors]),
+  ]);
 
   await db.fabFiles.deleteManyInIds(ownedFiles.map(f => f.id));
 

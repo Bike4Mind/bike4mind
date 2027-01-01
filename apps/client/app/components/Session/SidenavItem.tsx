@@ -866,8 +866,12 @@ const SessionSidenavItem: FC<{
                     variant="plain"
                   >
                     {isShared && (
-                      <Tooltip title="Shared with you" placement="top">
+                      <Tooltip
+                        title={session.sharedViaSpace ? `Shared via ${session.sharedViaSpace.name}` : 'Shared with you'}
+                        placement="top"
+                      >
                         <Box
+                          data-testid="sidenav-item-shared-badge"
                           sx={theme => ({
                             width: '20px',
                             height: '20px',

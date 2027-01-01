@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
   } | null,
 }));
 
+vi.mock('./NotebookSpaceShares', () => ({ default: () => null }));
 vi.mock('@client/app/hooks/data/invites', () => ({
   useShareDocument: (options: { onError?: (error: unknown) => void }) => {
     mocks.shareDocumentOptions = options;

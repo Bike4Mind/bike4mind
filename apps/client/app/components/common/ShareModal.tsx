@@ -54,6 +54,7 @@ import GroupIcon from '@mui/icons-material/Group';
 import ShareIcon from '@mui/icons-material/Share';
 import EmailIcon from '@mui/icons-material/Email';
 
+import NotebookSpaceShares from './NotebookSpaceShares';
 import UsernameText, { getUserDisplayLabel, type UserIdentityFields } from './UsernameText';
 import { FormEvent, useEffect, useId, useRef, useState } from 'react';
 import cloneDeep from 'lodash/cloneDeep';
@@ -1032,6 +1033,7 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
             </Box>
           </Box>
         )}
+        {!isBulkSharing && !!id && type === InviteType.Session && <NotebookSpaceShares sessionId={id} open={open} />}
       </Sheet>
     </Modal>
   );
