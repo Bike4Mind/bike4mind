@@ -971,4 +971,14 @@ describe('ShareModal - dialog semantics', () => {
     renderModal([{ id: 'f1', fileName: 'a.txt' } as IFabFileDocument]);
     expect(screen.getByRole('dialog', { name: /^Share / })).toHaveAttribute('aria-modal', 'true');
   });
+
+  it('keeps the title and close button outside the scrolling body', () => {
+    renderModal();
+    const body = screen.getByTestId('share-modal-body');
+    expect(body).toContainElement(screen.getByTestId('share-modal-submit-button'));
+    expect(body).not.toContainElement(screen.getByRole('heading', { level: 2 }));
+    expect(body).not.toContainElement(screen.getByRole('button', { name: /close/i }));
+    expect(getComputedStyle(body).overflowY).toBe('auto');
+    expect(getComputedStyle(screen.getByRole('dialog')).maxHeight).toBe('calc(100dvh - 32px)');
+  });
 });

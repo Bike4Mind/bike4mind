@@ -11,14 +11,31 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   shareMutate: vi.fn(),
   unshareMutate: vi.fn(),
-  state: { spaces: [] as unknown[], enabled: true },
+  refetch: vi.fn(),
+  state: {
+    spaces: [] as unknown[] | undefined,
+    spacesError: false,
+    removing: undefined as string | undefined,
+    enabled: true,
+  },
+}));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ to, children, ...props }: { to: string; children: ReactNode }) => (
+    <a href={to} {...props}>
+      {children}
+    </a>
+  ),
 }));
 
 vi.mock('@client/app/utils/sessionsAPICalls', () => ({ getSessionByIdFromServer: mocks.getSession }));
 vi.mock('@client/app/hooks/data/spaces', () => ({
-  useSpaces: () => ({ data: mocks.state.spaces }),
+  useSpaces: () => ({ data: mocks.state.spaces, isError: mocks.state.spacesError, refetch: mocks.refetch }),
   useShareSessionWithSpace: () => ({ mutate: mocks.shareMutate, isPending: false }),
-  useUnshareSessionFromSpace: () => ({ mutate: mocks.unshareMutate, isPending: false }),
+  useUnshareSessionFromSpace: () => ({
+    mutate: mocks.unshareMutate,
+    isPending: !!mocks.state.removing,
+    variables: mocks.state.removing ? { spaceId: mocks.state.removing } : undefined,
+  }),
 }));
 vi.mock('@client/app/hooks/useSpacesEnabled', () => ({
   useSpacesEnabled: () => ({ enabled: mocks.state.enabled, ready: true }),
@@ -48,6 +65,8 @@ describe('NotebookSpaceShares', () => {
     user = userEvent.setup();
     mocks.state.enabled = true;
     mocks.state.spaces = [makeSpace()];
+    mocks.state.spacesError = false;
+    mocks.state.removing = undefined;
     mocks.getSession.mockResolvedValue({ id: 's1', spaces: [] });
   });
 
@@ -58,11 +77,34 @@ describe('NotebookSpaceShares', () => {
     expect(mocks.getSession).not.toHaveBeenCalled();
   });
 
-  it('renders nothing with no Spaces and no shares', async () => {
+  it('says there are no Spaces and links to the Spaces page', async () => {
     mocks.state.spaces = [];
+    const onNavigate = vi.fn();
+    render(wrap(<NotebookSpaceShares sessionId="s1" open onNavigate={onNavigate} />));
+    expect(await screen.findByTestId('notebook-space-shares-empty')).toHaveTextContent('You are not in any Space yet.');
+    expect(screen.queryByTestId('notebook-space-share-select')).not.toBeInTheDocument();
+    const link = screen.getByTestId('notebook-space-shares-empty-link');
+    expect(link).toHaveAttribute('href', '/spaces');
+    await user.click(link);
+    expect(onNavigate).toHaveBeenCalled();
+  });
+
+  it('shows loading while the Spaces list loads, with no share rows', async () => {
+    mocks.state.spaces = undefined;
+    mocks.getSession.mockResolvedValue({ id: 's1', spaces: [{ spaceId: 'sp1', permissions: ['read'] }] });
     renderSection();
     await waitFor(() => expect(mocks.getSession).toHaveBeenCalled());
-    expect(screen.queryByTestId('notebook-space-shares')).not.toBeInTheDocument();
+    expect(screen.getByTestId('notebook-space-shares-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('notebook-space-share-row-sp1')).not.toBeInTheDocument();
+  });
+
+  it('shows an error with Retry when the Spaces list fails', async () => {
+    mocks.state.spaces = undefined;
+    mocks.state.spacesError = true;
+    renderSection();
+    expect(screen.getByTestId('notebook-space-shares-load-error')).toBeInTheDocument();
+    await user.click(screen.getByTestId('notebook-space-shares-load-retry'));
+    expect(mocks.refetch).toHaveBeenCalled();
   });
 
   it('disables a Space outside the notebook organization and shows the reason', async () => {
@@ -88,8 +130,17 @@ describe('NotebookSpaceShares', () => {
     expect(screen.getByTestId('notebook-space-share-option-sp2')).not.toHaveAttribute('aria-disabled', 'true');
   });
 
+  it('lets the picker popup be narrower than its longest Space name', async () => {
+    const user = userEvent.setup();
+    renderSection();
+    await waitFor(() => expect(screen.getByTestId('notebook-space-share-select')).not.toBeDisabled());
+    await user.click(screen.getByTestId('notebook-space-share-select'));
+    const listbox = screen.getByTestId('notebook-space-share-option-sp1').closest('[role="listbox"]')!;
+    expect(getComputedStyle(listbox).minWidth).toMatch(/^0(px)?$/);
+  });
+
   it('adds a share by posting the chosen Space and shows the returned list', async () => {
-    mocks.shareMutate.mockImplementation((_id: string, opts: { onSuccess: (s: unknown) => void }) =>
+    mocks.shareMutate.mockImplementation((_target: unknown, opts: { onSuccess: (s: unknown) => void }) =>
       opts.onSuccess([{ spaceId: 'sp1', permissions: ['read'] }])
     );
     renderSection();
@@ -98,21 +149,60 @@ describe('NotebookSpaceShares', () => {
     await user.click(screen.getByTestId('notebook-space-share-option-sp1'));
     await user.click(screen.getByTestId('notebook-space-share-add-btn'));
 
-    expect(mocks.shareMutate).toHaveBeenCalledWith('sp1', expect.any(Object));
+    expect(mocks.shareMutate).toHaveBeenCalledWith({ spaceId: 'sp1', spaceName: 'Research Space' }, expect.any(Object));
+    await waitFor(() => expect(screen.getByTestId('notebook-space-share-select')).toHaveFocus());
     expect(await screen.findByTestId('notebook-space-share-row-sp1')).toHaveTextContent('Research Space');
   });
 
-  it('lists current shares by Space name and removes one with DELETE', async () => {
+  it('asks before removing a share, then removes it and keeps focus in the section', async () => {
     mocks.getSession.mockResolvedValue({ id: 's1', spaces: [{ spaceId: 'sp1', permissions: ['read'] }] });
-    mocks.unshareMutate.mockImplementation((_id: string, opts: { onSuccess: (s: unknown) => void }) =>
+    mocks.unshareMutate.mockImplementation((_target: unknown, opts: { onSuccess: (s: unknown) => void }) =>
       opts.onSuccess([])
     );
     renderSection();
     expect(await screen.findByTestId('notebook-space-share-row-sp1')).toHaveTextContent('Research Space');
     await user.click(screen.getByTestId('notebook-space-share-remove-sp1'));
 
-    expect(mocks.unshareMutate).toHaveBeenCalledWith('sp1', expect.any(Object));
+    expect(mocks.unshareMutate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('space-share-remove-summary')).toHaveTextContent(
+      'Every member of Research Space loses access to this notebook, unless they also have it another way.'
+    );
+    await user.click(screen.getByTestId('space-share-remove-confirm-btn'));
+
+    expect(mocks.unshareMutate).toHaveBeenCalledWith(
+      { spaceId: 'sp1', spaceName: 'Research Space' },
+      expect.any(Object)
+    );
     await waitFor(() => expect(screen.queryByTestId('notebook-space-share-row-sp1')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('space-share-remove-modal')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('notebook-space-share-select')).toHaveFocus());
+  });
+
+  it('keeps the share when the confirmation is cancelled', async () => {
+    mocks.getSession.mockResolvedValue({ id: 's1', spaces: [{ spaceId: 'sp1', permissions: ['read'] }] });
+    renderSection();
+    await user.click(await screen.findByTestId('notebook-space-share-remove-sp1'));
+    await user.click(screen.getByTestId('space-share-remove-cancel-btn'));
+    expect(mocks.unshareMutate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('notebook-space-share-row-sp1')).toBeInTheDocument();
+  });
+
+  it.each(['{Enter}', '{Delete}'])('opens the confirmation from the keyboard with %s', async key => {
+    mocks.getSession.mockResolvedValue({ id: 's1', spaces: [{ spaceId: 'sp1', permissions: ['read'] }] });
+    renderSection();
+    const remove = await screen.findByRole('button', { name: 'Remove share with Research Space' });
+    await waitFor(() => expect(remove).not.toBeDisabled());
+    remove.focus();
+    await user.keyboard(key);
+    expect(screen.getByTestId('space-share-remove-modal')).toBeInTheDocument();
+  });
+
+  it('puts the spinner on the share being removed, not on Share', async () => {
+    mocks.state.removing = 'sp1';
+    mocks.getSession.mockResolvedValue({ id: 's1', spaces: [{ spaceId: 'sp1', permissions: ['read'] }] });
+    renderSection();
+    expect(await screen.findByTestId('notebook-space-share-removing-sp1')).toBeInTheDocument();
+    expect(screen.getByTestId('notebook-space-share-add-btn').querySelector('[role="progressbar"]')).toBeNull();
   });
 
   it('shows an error with Retry when the initial read fails, and recovers on retry', async () => {

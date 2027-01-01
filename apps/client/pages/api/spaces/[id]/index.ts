@@ -4,6 +4,8 @@ import {
   organizationRepository,
   orgDomainClaimRepository,
   spaceRepository,
+  sessionRepository,
+  agentRepository,
   inviteRepository,
   withTransaction,
 } from '@bike4mind/database';
@@ -56,6 +58,8 @@ const handler = baseApi({ auth: 'jwtOnly' })
         );
         await withdrawSpaceListings(space.id);
         await dataLakeAccessGrantRepository.removeAllForPrincipal('space', space.id);
+        await sessionRepository.removeSpaceShares(space.id);
+        await agentRepository.removeSpaceShares(space.id);
         return space;
       });
       await rescopeUserSubscriptions([deleted.ownerUserId, ...deleted.members.map(m => m.userId)], req.logger);

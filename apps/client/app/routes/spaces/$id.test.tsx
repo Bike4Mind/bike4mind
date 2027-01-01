@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getThemeConfig } from '@client/app/utils/themes';
 
 const mocks = vi.hoisted(() => ({
   space: undefined as { id: string; name: string; viewerRole: string } | undefined,
+  confirm: vi.fn(),
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -17,7 +18,7 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
 }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: { id: 'user-1' } }) }));
-vi.mock('@client/app/hooks/useConfirmation', () => ({ useConfirmation: () => vi.fn() }));
+vi.mock('@client/app/hooks/useConfirmation', () => ({ useConfirmation: () => mocks.confirm }));
 vi.mock('@client/app/hooks/useSpacesEnabled', () => ({ useSpacesEnabled: () => ({ enabled: true, ready: true }) }));
 vi.mock('@client/app/hooks/data/spaces', () => ({
   useSpace: () => ({ data: mocks.space, isPending: !mocks.space, isError: false }),
@@ -37,7 +38,7 @@ const renderPage = () =>
   render(
     <CssVarsProvider theme={appTheme}>
       <SpaceDetailPage />
-    </CssVarsProvider>,
+    </CssVarsProvider>
   );
 
 describe('SpaceDetailPage document title', () => {
@@ -58,5 +59,23 @@ describe('SpaceDetailPage document title', () => {
   it('keeps the previous title while the space is still loading', () => {
     renderPage();
     expect(document.title).toBe('Bike4Mind');
+  });
+});
+
+describe('SpaceDetailPage leave confirmation', () => {
+  afterEach(() => {
+    mocks.space = undefined;
+  });
+
+  it('says leaving also loses what was shared with the Space', () => {
+    mocks.space = { id: 'space-1', name: 'Design', viewerRole: 'member' };
+    renderPage();
+    fireEvent.click(screen.getByTestId('space-leave-btn'));
+    expect(mocks.confirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description:
+          'You will lose access to Design and anything shared with this space, including notebooks, agents and data lakes.',
+      })
+    );
   });
 });

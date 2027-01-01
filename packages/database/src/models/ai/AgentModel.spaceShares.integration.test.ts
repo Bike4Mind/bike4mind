@@ -70,3 +70,24 @@ describe('Agent Space shares', () => {
     await expect(makeAgent('bad', { spaces: [{ spaceId: 'space-1', permissions: ['update'] }] })).rejects.toThrow();
   });
 });
+
+describe('agentRepository.removeSpaceShares', () => {
+  it('pulls only that Space from every agent and leaves updatedAt alone', async () => {
+    const both = await makeAgent('both', {
+      spaces: [
+        { spaceId: 'space-1', permissions: ['read'] },
+        { spaceId: 'space-2', permissions: ['read'] },
+      ],
+    });
+    const other = await makeAgent('other', spaceShare('space-2'));
+    const stored = async (id: string) => (await Agent.findById(id).lean())!;
+    const before = (await stored(both.id)).updatedAt;
+    await new Promise(resolve => setTimeout(resolve, 5));
+
+    expect(await agentRepository.removeSpaceShares('space-1')).toBe(1);
+
+    expect((await stored(both.id)).spaces?.map(row => row.spaceId)).toEqual(['space-2']);
+    expect((await stored(other.id)).spaces?.map(row => row.spaceId)).toEqual(['space-2']);
+    expect((await stored(both.id)).updatedAt).toEqual(before);
+  });
+});

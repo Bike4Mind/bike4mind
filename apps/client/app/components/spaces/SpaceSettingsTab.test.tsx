@@ -54,6 +54,9 @@ describe('SpaceSettingsTab', () => {
   it('holds the owner delete until the space name is typed', async () => {
     renderTab();
     fireEvent.click(screen.getByTestId('space-delete-btn'));
+    expect(screen.getByTestId('space-delete-dialog')).toHaveTextContent(
+      'They lose anything shared with this space, including notebooks, agents and data lakes.'
+    );
     const confirmBtn = await screen.findByTestId('space-delete-dialog-confirm-btn');
     expect(confirmBtn).toBeDisabled();
 
