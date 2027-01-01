@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import mongoose from 'mongoose';
-import { Annotation, DELETED_AUTHOR_ANNOTATION_MARKER, PublishedArtifact, User } from '@bike4mind/database';
+import {
+  Annotation,
+  DELETED_AUTHOR_ANNOTATION_MARKER,
+  Organization,
+  PublishedArtifact,
+  User,
+} from '@bike4mind/database';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../database/src/__test__/createMongoServer';
 
 vi.mock('../utils/config', () => ({ Config: {} }));
@@ -29,9 +35,15 @@ const silent = () => undefined;
 
 const ORG_ID = new mongoose.Types.ObjectId();
 
-const liveUser = async (organizationId: mongoose.Types.ObjectId | null = ORG_ID) => {
+/** A live member of ORG_ID. */
+const liveUser = async () => {
   const _id = new mongoose.Types.ObjectId();
-  await User.collection.insertOne({ _id, email: `${_id}@example.com`, username: String(_id), organizationId });
+  await User.collection.insertOne({ _id, email: `${_id}@example.com`, username: String(_id) });
+  await Organization.collection.updateOne(
+    { _id: ORG_ID },
+    { $push: { users: { userId: String(_id), permissions: ['read'] } } as never },
+    { upsert: true }
+  );
   return String(_id);
 };
 
