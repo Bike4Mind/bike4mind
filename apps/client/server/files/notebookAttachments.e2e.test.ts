@@ -181,11 +181,11 @@ const expectRefused = async (userId: string, sessionId: string, questId: string)
   for (const r of await lists(userId, sessionId, questId)) expect(r.status).toBe(404);
 };
 
-const expectOmitted = async (userId: string, sessionId: string, questId: string) => {
+const expectOmitted = async (userId: string, sessionId: string, questId: string, count = 1) => {
   for (const r of await lists(userId, sessionId, questId)) {
     expect(r.status).toBe(200);
     expect(r.files).toEqual([]);
-    expect(r.omitted).toBe('1');
+    expect(r.omitted).toBe(String(count));
     expect(r.raw).not.toContain('secret-plan');
   }
 };
@@ -408,9 +408,28 @@ describe('who a sent file is recorded against', () => {
 
     const id = await resends[kind as keyof typeof resends](s.owner, s.sessionId, [s.fileId], s.questId);
 
-    expect(await senderOf(id)).toBeUndefined();
+    // A retry that adds no file keeps the editor as the sender; the other writers record none.
+    expect(await senderOf(id)).toBe(kind.startsWith('retry') ? s.invitee : undefined);
     await expectOmitted(s.member, s.sessionId, id);
     await expectOmitted(s.invitee, s.sessionId, id);
+  });
+
+  it("keeps the owner's file open after an editor retries the owner's message", async () => {
+    const s = await scene({ sentBy: 'owner' });
+
+    await chatSend(s.invitee, s.sessionId, [s.fileId], s.questId);
+
+    expect(await senderOf(s.questId)).toBe(s.owner);
+    for (const r of await lists(s.member, s.sessionId, s.questId)) expect(r.files.map(f => f.id)).toEqual([s.fileId]);
+  });
+
+  it("does not open a file an editor's retry adds to the owner's message", async () => {
+    const s = await scene({ sentBy: 'owner' });
+    const added = await createFile(s.owner);
+    await chatSend(s.invitee, s.sessionId, [s.fileId, added], s.questId);
+
+    expect(await senderOf(s.questId)).toBeUndefined();
+    await expectOmitted(s.member, s.sessionId, s.questId, 2);
   });
 
   it.each(Object.keys(resends))("owner's %s of their own message keeps the file open", async kind => {

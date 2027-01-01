@@ -1,8 +1,17 @@
-import type { IChatHistoryItem, IFabFileDocument, ISessionDocument, IUserDocument } from '@bike4mind/common';
+import {
+  NotFoundError,
+  type IChatHistoryItem,
+  type IFabFileDocument,
+  type ISessionDocument,
+  type IUserDocument,
+} from '@bike4mind/common';
+import type { Logger } from '@bike4mind/observability';
 import { generateSignedUrl, getFabFile, GetFabFileAdapter } from './get';
 
 /** The user the notebook lookup runs as; carries Space reach when the route attached it. Never used per file. */
 export type NotebookReader = IUserDocument;
+
+export type NotebookFilesAdapter = GetFabFileAdapter & { logger?: Pick<Logger, 'warn'> };
 
 /**
  * The files a notebook's readers may open through it: the owner's own live file, on a message the owner
@@ -36,7 +45,8 @@ const toNotebookFile = (file: IFabFileDocument) => ({
 
 /**
  * Signs the files of a notebook read: in full where the caller passes the per-file check, reduced where only
- * the notebook opens them. `omittedCount` is the linked (attached or pinned) files left out.
+ * the notebook opens them. `omittedCount` is the linked (attached or pinned) files the caller may not open;
+ * a file that fails for any other reason is logged and left out uncounted.
  */
 export const readNotebookFiles = async (
   userId: string,
@@ -52,20 +62,30 @@ export const readNotebookFiles = async (
     /** Listed when the per-file check allows them, but not attachments: never opened or counted. */
     otherFiles?: IFabFileDocument[];
   },
-  adapters: GetFabFileAdapter
+  adapters: NotebookFilesAdapter
 ) => {
   const opened = notebookOpenedFileIds(session, messages, linkedFiles);
 
+  const requested = [...linkedFiles, ...otherFiles];
   const results = await Promise.allSettled(
-    [...linkedFiles, ...otherFiles].map(file =>
+    requested.map(file =>
       getFabFile(userId, { id: file.id }, adapters).catch(async error => {
-        if (!opened.has(file.id)) throw error;
+        if (!(error instanceof NotFoundError) || !opened.has(file.id)) throw error;
         return toNotebookFile(await generateSignedUrl(file, adapters));
       })
     )
   );
 
+  results.forEach((result, i) => {
+    if (result.status === 'rejected' && !(result.reason instanceof NotFoundError)) {
+      adapters.logger?.warn('Could not read a notebook file', { fileId: requested[i].id, error: result.reason });
+    }
+  });
+
   const files = results.filter(r => r.status === 'fulfilled').map(r => r.value);
-  const given = new Set(files.map(f => f.id));
-  return { files, omittedCount: linkedFiles.filter(f => !given.has(f.id)).length };
+  // `results` starts with the linked files, in order.
+  const omittedCount = results
+    .slice(0, linkedFiles.length)
+    .filter(r => r.status === 'rejected' && r.reason instanceof NotFoundError).length;
+  return { files, omittedCount };
 };

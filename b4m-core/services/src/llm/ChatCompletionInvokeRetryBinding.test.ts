@@ -122,6 +122,7 @@ describe('ChatCompletionInvoke retry path session binding', () => {
       type: 'error',
       prompt: body.message,
       errorCode: 'insufficient_credits',
+      attachmentsSentBy: 'user-A',
       turnTiming: {
         queueMs: 120,
         semaphoreWaitMs: 0,

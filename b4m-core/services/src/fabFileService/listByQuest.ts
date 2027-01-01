@@ -2,7 +2,7 @@ import { IFabFileRepository, IChatHistoryItemRepository, ISessionRepository } fr
 import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
 import { GetFabFileAdapter } from './get';
-import { NotebookReader, readNotebookFiles } from './notebookFiles';
+import { NotebookFilesAdapter, NotebookReader, readNotebookFiles } from './notebookFiles';
 
 const listFabFilesByQuestSchema = z.object({
   questId: z.string(),
@@ -10,7 +10,7 @@ const listFabFilesByQuestSchema = z.object({
 
 type ListFabFilesByQuestParameters = z.infer<typeof listFabFilesByQuestSchema>;
 
-type ListFabFilesByQuestAdapters = GetFabFileAdapter & {
+type ListFabFilesByQuestAdapters = NotebookFilesAdapter & {
   db: GetFabFileAdapter['db'] & {
     sessions: ISessionRepository;
     fabFiles: IFabFileRepository;
@@ -21,7 +21,7 @@ type ListFabFilesByQuestAdapters = GetFabFileAdapter & {
 export const listFabFilesByQuest = async (
   userId: string,
   parameters: ListFabFilesByQuestParameters,
-  { db, storage }: ListFabFilesByQuestAdapters,
+  { db, storage, logger }: ListFabFilesByQuestAdapters,
   { notebookReader }: { notebookReader?: NotebookReader } = {}
 ) => {
   const { questId } = secureParameters(parameters, listFabFilesByQuestSchema);
@@ -49,5 +49,5 @@ export const listFabFilesByQuest = async (
 
   const fabFiles = await db.fabFiles.findAllByIds(fabFileIds);
 
-  return readNotebookFiles(userId, { session, messages: [quest], linkedFiles: fabFiles }, { db, storage });
+  return readNotebookFiles(userId, { session, messages: [quest], linkedFiles: fabFiles }, { db, storage, logger });
 };

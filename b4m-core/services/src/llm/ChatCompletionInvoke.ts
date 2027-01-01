@@ -488,12 +488,15 @@ export class ChatCompletionInvoke {
             q.fallbackInfo = null;
             q.images = [];
             q.prompt = message;
-            // Before the overwrite, so the turn being retried is still among those checked.
-            const attachmentsSentBy = await resolveAttachmentSender(
-              this.db.quests,
-              { sessionId, fileIds: messageFileIds, userId },
-              this.logger
-            );
+            // Both read the stored turn, so they run before its files are overwritten.
+            const keepsSender = (messageFileIds ?? []).every(id => (q.fabFileIds ?? []).includes(id));
+            const attachmentsSentBy = keepsSender
+              ? q.attachmentsSentBy
+              : await resolveAttachmentSender(
+                  this.db.quests,
+                  { sessionId, fileIds: messageFileIds, userId },
+                  this.logger
+                );
             q.fabFileIds = messageFileIds || []; // ONLY message files
             q.attachmentsSentBy = attachmentsSentBy;
             q.timestamp = now;

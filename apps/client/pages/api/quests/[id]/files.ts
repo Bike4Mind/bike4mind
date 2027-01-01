@@ -20,6 +20,7 @@ const handler = baseApi({
     const { files, omittedCount } = await listQuestFiles(userId, id!, {
       browser: true,
       notebookReader: await withSpaceReach(req.user!),
+      logger: req.logger,
     });
 
     setOmittedFileCount(res, omittedCount);

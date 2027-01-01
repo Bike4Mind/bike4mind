@@ -4,7 +4,8 @@ import type { Logger } from '@bike4mind/observability';
 /**
  * The `attachmentsSentBy` value to store with a message's `fileIds`. A re-send repeats stored ids the caller
  * did not choose, so the caller is recorded only when no message of the notebook names one of them under a
- * different sender or none. Every writer of the field uses this; on a retry, call it before the overwrite.
+ * different sender or none. Every writer that names a sender uses this. A retry that adds no file id keeps the
+ * stored value instead; one that adds an id calls this before the overwrite.
  */
 export const resolveAttachmentSender = async (
   quests: Pick<IChatHistoryItemRepository, 'existsFileFromOtherSender'>,

@@ -5,6 +5,7 @@ import {
   sessionRepository,
   userRepository,
 } from '@bike4mind/database';
+import type { Logger } from '@bike4mind/observability';
 import { fabFilesService } from '@bike4mind/services';
 import {
   fileContentUrl,
@@ -23,7 +24,11 @@ import {
 export async function listQuestFiles(
   userId: string,
   questId: string,
-  { browser = false, notebookReader }: { browser?: boolean; notebookReader?: fabFilesService.NotebookReader } = {}
+  {
+    browser = false,
+    notebookReader,
+    logger,
+  }: { browser?: boolean; notebookReader?: fabFilesService.NotebookReader; logger?: Pick<Logger, 'warn'> } = {}
 ) {
   return fabFilesService.listFabFilesByQuest(
     userId,
@@ -41,6 +46,7 @@ export async function listQuestFiles(
           signFabFileGet(path, expireInSeconds, options),
         ...(browser && { contentUrl: fileContentUrl }),
       },
+      logger,
     },
     { notebookReader }
   );

@@ -7,7 +7,7 @@ import {
 } from '@bike4mind/common';
 import { z } from 'zod';
 import { GetFabFileAdapter } from './get';
-import { NotebookReader, readNotebookFiles } from './notebookFiles';
+import { NotebookFilesAdapter, NotebookReader, readNotebookFiles } from './notebookFiles';
 
 const listFabFilesBySessionSchema = z.object({
   sessionId: z.string(),
@@ -15,7 +15,7 @@ const listFabFilesBySessionSchema = z.object({
 
 type ListFabFilesBySessionParameters = z.infer<typeof listFabFilesBySessionSchema>;
 
-type ListFabFilesBySessionAdapters = GetFabFileAdapter & {
+type ListFabFilesBySessionAdapters = NotebookFilesAdapter & {
   db: GetFabFileAdapter['db'] & {
     sessions: ISessionRepository;
     fabFiles: IFabFileRepository;
@@ -26,7 +26,7 @@ type ListFabFilesBySessionAdapters = GetFabFileAdapter & {
 export const listFabFilesBySession = async (
   userId: string,
   parameters: ListFabFilesBySessionParameters,
-  { db, storage }: ListFabFilesBySessionAdapters,
+  { db, storage, logger }: ListFabFilesBySessionAdapters,
   { notebookReader }: { notebookReader?: NotebookReader } = {}
 ) => {
   const { sessionId } = secureParameters(parameters, listFabFilesBySessionSchema);
@@ -59,6 +59,6 @@ export const listFabFilesBySession = async (
       linkedFiles,
       otherFiles: generatedFiles.filter(f => !linkedIds.has(f.id)),
     },
-    { db, storage }
+    { db, storage, logger }
   );
 };

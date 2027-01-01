@@ -25,6 +25,7 @@ const handler = nextRouteForContract(listQuestFilesContract, {
 
   const { files, omittedCount } = await listQuestFiles(req.user.id, id, {
     notebookReader: await withSpaceReach(req.user),
+    logger: req.logger,
   });
   setOmittedFileCount(res, omittedCount);
 

@@ -610,6 +610,7 @@ describe('ImageGenerationService.invoke (image-parameter passthrough)', () => {
     });
 
     expect(create).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalled();
     for (const [data] of update.mock.calls as unknown as [Record<string, unknown>][]) {
       expect(data).not.toHaveProperty('attachmentsSentBy');
       expect(data).not.toHaveProperty('fabFileIds');

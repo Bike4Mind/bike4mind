@@ -45,6 +45,7 @@ export const sessionFilesHandler = ({ browser }: { browser: boolean }) =>
           },
           ...(browser && { contentUrl: fileContentUrl }),
         },
+        logger: req.logger,
       },
       { notebookReader: await withSpaceReach(req.user) }
     );
