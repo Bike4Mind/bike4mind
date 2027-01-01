@@ -21,6 +21,8 @@ async function findInstalledWorkspace(slackTeamId: string | undefined): Promise<
  * Whether the app is installed in the workspace it was created in (`own`: a Slack app an admin made
  * for that workspace) or in another one (`other`: an organization connecting the deployment's app).
  * Slack gives the second kind much lower read limits unless the app is in its Marketplace.
+ * Slack does not tell us where an app was created, so this is inferred from which record holds the
+ * workspace. A wrong guess still stops at Slack's own rate limit.
  */
 export type SlackAppHome = 'own' | 'other';
 

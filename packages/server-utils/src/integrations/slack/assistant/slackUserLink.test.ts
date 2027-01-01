@@ -40,6 +40,16 @@ describe('loadSlackUserLink', () => {
     });
   });
 
+  it("prefers the workspace's own app when an organization connected the same workspace", async () => {
+    findSystem.mockResolvedValue({ name: 'Acme', slackAppId: 'A1' });
+    findOrg.mockResolvedValue({ slackTeamName: 'Acme', slackAppId: 'A2' });
+    expect((await loadSlackUserLink('u1')).installation).toEqual({
+      slackAppId: 'A1',
+      slackTeamId: 'T1',
+      appHome: 'own',
+    });
+  });
+
   it('gives no token or installation unless connected', async () => {
     findOrg.mockResolvedValue({ slackTeamName: 'Acme', slackAppId: 'A1' });
     select.mockResolvedValue({ slackSettings: { ...settings, slackUserScopes: [] } });

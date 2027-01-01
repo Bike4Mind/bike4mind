@@ -28,8 +28,8 @@ export const SLACK_SEARCH_POLICY: SlackCallPolicy = {
  * (https://docs.slack.dev/reference/methods/conversations.history/).
  * - `own`: Tier 3, 50+ a minute. Exports and the Slack bot read through the same app without being
  *   counted here, so this leaves them room.
- * - `other`: 1 a minute for an app outside the Slack Marketplace. The extra 5 seconds keep two calls
- *   a minute apart at Slack even when the first one is slow to arrive.
+ * - `other`: 1 a minute for an app outside the Slack Marketplace. The extra 5 seconds allow for
+ *   a first call that reaches Slack a little late.
  */
 const SLACK_READ_LIMITS: Record<SlackAppHome, Omit<SlackCallPolicy, 'name'>> = {
   own: { maxCalls: 30, maxBackgroundCalls: 0, windowMs: 60_000 },
