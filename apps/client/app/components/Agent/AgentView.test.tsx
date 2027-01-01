@@ -106,7 +106,7 @@ describe('AgentView - a viewer who does not own the agent', () => {
     h.currentUser = { id: 'member-2' };
     renderView();
     expect(screen.queryByText('My credits')).toBeNull();
-    expect(screen.getByTestId('agent-view-shared-note')).toHaveTextContent('Shared with you. View only.');
+    expect(screen.getByTestId('agent-view-shared-note')).toHaveTextContent(/^View only\.$/);
   });
 
   it('names the Space when the payload has it', () => {

@@ -735,7 +735,7 @@ export const AgentAttribution: FC<{ agentIds: string[] }> = ({ agentIds }) => {
         {agents.length + (data?.lostAccess ? 1 : 0) === 1 ? 'Agent Response:' : 'Collaborative Response:'}
       </Typography>
 
-      <Stack direction="row" spacing={0.5}>
+      <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', minWidth: 0 }}>
         {data?.lostAccess && (
           <Chip variant="soft" color="neutral" size="sm" data-testid="reply-agent-no-access-chip">
             An agent you no longer have access to

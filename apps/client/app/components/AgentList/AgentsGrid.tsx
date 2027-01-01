@@ -99,7 +99,14 @@ const AgentsGrid: FC<AgentsGridProps> = ({ agents, currentUserCredits, onAgentDe
                 </Typography>
 
                 {agent.sharedViaSpace && (
-                  <Chip size="sm" variant="soft" color="primary" data-testid="agent-card-shared-via-space">
+                  <Chip
+                    size="sm"
+                    variant="soft"
+                    color="primary"
+                    title={`Shared via ${agent.sharedViaSpace.name}`}
+                    sx={{ maxWidth: '100%' }}
+                    data-testid="agent-card-shared-via-space"
+                  >
                     Shared via {agent.sharedViaSpace.name}
                   </Chip>
                 )}

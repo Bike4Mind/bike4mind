@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
+  Alert,
   Modal,
   ModalDialog,
   ModalClose,
@@ -152,10 +153,13 @@ const AgentProactiveMessagingModal: React.FC<AgentProactiveMessagingModalProps> 
               <CircularProgress />
             </Box>
           ) : isError && existingConfig === undefined ? (
-            <Typography color="danger" level="body-sm" data-testid="proactive-messaging-load-error">
-              Could not load these settings: {getServerErrorField(error) || 'the request failed'}. Close this window and
-              try again.
-            </Typography>
+            <Stack spacing={2}>
+              <Typography level="h4">Proactive Messaging Settings</Typography>
+              <Alert color="danger" variant="soft" data-testid="proactive-messaging-load-error">
+                Could not load these settings: {getServerErrorField(error) || 'the request failed'}. Close this window
+                and try again.
+              </Alert>
+            </Stack>
           ) : (
             <Stack spacing={3}>
               {/* Header */}

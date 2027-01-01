@@ -303,8 +303,12 @@ const AgentView: React.FC<AgentViewProps> = ({ agent, title, subtitle, headerAct
                   </Box>
 
                   {!isOwner && currentUser?.id && (
-                    <Typography level="body-sm" data-testid="agent-view-shared-note" sx={{ color: 'text.tertiary' }}>
-                      {sharedViaSpace ? `Shared via ${sharedViaSpace.name}. ` : 'Shared with you. '}
+                    <Typography
+                      level="body-sm"
+                      data-testid="agent-view-shared-note"
+                      sx={{ color: 'text.tertiary', textAlign: { xs: 'center', sm: 'left' }, wordBreak: 'break-word' }}
+                    >
+                      {sharedViaSpace ? `Shared via ${sharedViaSpace.name}. ` : ''}
                       View only.
                     </Typography>
                   )}
