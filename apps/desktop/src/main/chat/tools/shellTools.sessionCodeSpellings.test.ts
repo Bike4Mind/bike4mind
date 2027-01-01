@@ -237,7 +237,7 @@ describe('code this session wrote, run through a spelling the scan must still re
   });
 });
 
-describe('a spelling of a chat-written script outside the sandbox', () => {
+describe('a spelling of a chat-written script under a saved OutsideSandbox rule', () => {
   /** Spellings this change must read, besides the ones above. */
   const PATTERNS = [
     'bash m*.sh',
@@ -278,11 +278,7 @@ describe('a spelling of a chat-written script outside the sandbox', () => {
     }
   });
 
-  async function verdict(
-    command: string,
-    chat: Chat,
-    useSavedRule = false
-  ): Promise<{ verdict: string; codes: readonly string[] }> {
+  async function verdict(command: string, chat: Chat): Promise<{ verdict: string; codes: readonly string[] }> {
     const context = {
       roots: [folders[chat]],
       workingDirectory: folders[chat],
@@ -298,7 +294,7 @@ describe('a spelling of a chat-written script outside the sandbox', () => {
       prompt,
       subject,
       command: input.command,
-      rules: useSavedRule ? savedRule() : undefined,
+      rules: savedRule(),
       mode: 'auto',
       looping: false,
       sessionId: `spellings-rule-${chat}`,
@@ -312,13 +308,6 @@ describe('a spelling of a chat-written script outside the sandbox', () => {
 
   it.each([...SPELLINGS, ...PATTERNS])('asks once the record no longer lists every write: %j', async command => {
     expect(await verdict(command, 'overflowed'), command).toMatchObject({ verdict: 'ask' });
-  });
-
-  it('covers an unverified interpreter invocation under the saved rule', async () => {
-    expect(await verdict('python3 made.py', 'listed', true)).toMatchObject({
-      verdict: 'allow',
-      codes: expect.arrayContaining(['session-code-unchecked']),
-    });
   });
 
   it.each(PATTERNS)('runs in a chat that wrote no script: %j', async command => {

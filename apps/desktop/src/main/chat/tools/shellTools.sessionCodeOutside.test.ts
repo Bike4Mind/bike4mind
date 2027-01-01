@@ -401,12 +401,12 @@ describe('session code in a command the scan could not read at all', () => {
   const padded = `${'true; '.repeat(3000)}./x.sh`;
 
   it.each(['guard', 'none'] as const)(
-    'asks outside the full sandbox with the profile %s without a saved rule',
+    'asks outside the full sandbox with the profile %s, offering no saved rule',
     async profile => {
       const auto = await decided(padded, 'chains', profile, 'auto');
       expect(auto.codes).toContain('session-code-unchecked');
       expect(auto.prompt.effects).toContain('session-code-outside');
-      expect(isOutsideSandboxShell('bash_execute', auto.prompt)).toBe(true);
+      expect(isOutsideSandboxShell('bash_execute', auto.prompt)).toBe(false);
       expect(auto.verdict).toBe('ask');
     }
   );

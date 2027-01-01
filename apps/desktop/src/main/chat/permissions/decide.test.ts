@@ -97,9 +97,10 @@ describe('the decider order', () => {
     expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside']))).toBe(true);
     expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside'], ['script-unchecked']))).toBe(false);
     expect(isOutsideSandboxShell('bash_execute', prompt(['escape'], ['script-unchecked']))).toBe(false);
-    expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside'], ['session-code-unchecked']))).toBe(
-      true
-    );
+    for (const tool of ['bash_execute', 'bash_background']) {
+      expect(isOutsideSandboxShell(tool, prompt(['session-code-outside'], ['session-code-unchecked']))).toBe(false);
+      expect(isOutsideSandboxShell(tool, prompt(['escape'], ['session-code-unchecked']))).toBe(false);
+    }
     expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside'], ['session-code-sensitive']))).toBe(
       false
     );

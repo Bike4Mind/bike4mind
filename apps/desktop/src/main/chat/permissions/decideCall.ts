@@ -93,8 +93,12 @@ export function isOutsideSandboxShell(name: string, prompt: ApprovalPrompt | und
   return (
     CLAUDE_CODE_TOOLS.Bash.tools.includes(name) &&
     prompt?.sandboxed !== true &&
-    // An incomplete body scan alone can use the rule. A known concern or failed lookup cannot.
-    !(prompt?.reasonCodes?.some(code => code === 'script-unchecked' || code === 'session-code-sensitive') ?? false) &&
+    // A saved sandbox rule cannot settle an incomplete inspection or a separate concern.
+    !(
+      prompt?.reasonCodes?.some(
+        code => code === 'script-unchecked' || code === 'session-code-unchecked' || code === 'session-code-sensitive'
+      ) ?? false
+    ) &&
     (prompt?.effects?.some(effect => effect === 'escape' || effect === 'session-code-outside') ?? false)
   );
 }

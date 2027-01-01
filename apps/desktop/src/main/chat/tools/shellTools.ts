@@ -957,8 +957,8 @@ function contentWritesOf(bodies: readonly ReadBody[]): ContentWrite[] {
 /**
  * Why the session code a call runs outside the full sandbox still needs the user, with a saved OutsideSandbox rule:
  * the same scan a typed command gets, run on the contents of each session-written file the call runs as shell code.
- * Incomplete inspection is covered by a saved OutsideSandbox rule. Findings that require separate consent
- * are reported separately. A background command started earlier can still rewrite a file after this read.
+ * Incomplete inspection and separate concerns each keep the saved OutsideSandbox rule from applying.
+ * A background command started earlier can still rewrite a file after this read.
  */
 async function sessionBodyReasons(
   script: SessionScriptRun | null,

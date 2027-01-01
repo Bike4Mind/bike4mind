@@ -16,8 +16,8 @@ import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
 import { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import * as sessionScripts from './tools/sessionScripts';
-import { bashExecute } from './tools/shellTools';
 import { findTool } from './tools/registry';
+import { bashExecute } from './tools/shellTools';
 import type { ToolContext } from './tools/types';
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
@@ -196,7 +196,8 @@ describe('ChatService running a script written in the same session', () => {
       );
     });
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
-    const next = await reply(await session('auto'), [write('setup.py', 'print(1)\n'), shell('python3 setup.py')]);
+    // A shell script the scan reads clean: config another program interprets is answered call by call instead.
+    const next = await reply(await session('auto'), [write('setup.sh'), shell('bash setup.sh')]);
     const first = await awaitCall('bash_execute', 'awaiting-approval');
     expect(first.approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
     approvals.resolve(first.approvalId!, { decision: 'always', everywhere: true });
@@ -501,31 +502,30 @@ describe('ChatService running a script written in the same session', () => {
       ['is larger than Desktop reads', 'setup.sh', 'bash setup.sh', `# ${'x'.repeat(300_000)}\nls\n`, 'could not read'],
       ['holds a command Desktop refuses', 'setup.sh', 'bash setup.sh', 'sudo ls\n', 'holds a command Desktop refuses'],
     ])('asks for a script that %s', async (_, name, command, content, reason) => {
-      rules = new PermissionRuleSet([]);
-      await reply(await session('auto'), [write(name, content), shell(command)]);
+      await reply(await session('auto'), [write(name, content), shell(command)], 'ask');
 
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
       expect(asked.approvalDetail).toMatch(
         reason === 'could not read' ? /could not read|May rewrite code or Git hooks/ : reason
       );
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
     });
 
     it.each(['bash_execute', 'bash_background'])(
-      'reuses the saved rule for an unverified script via %s',
+      'asks before %s runs a script whose contents Desktop cannot inspect despite a saved rule',
       async tool => {
         const runner = findTool(tool);
-        expect(runner).toBeDefined();
-        vi.spyOn(runner!, 'run').mockResolvedValue('ok');
+        if (!runner) throw new Error(`Unknown shell tool: ${tool}`);
+        const run = vi.spyOn(runner, 'run').mockResolvedValue('ok');
         await reply(await session('auto'), [
-          write('unchecked.py', 'print(1)\n'),
-          [tool, { command: 'python3 unchecked.py', cwd: root }],
+          write('setup.py', 'print(1)\n'),
+          [tool, { command: 'python3 setup.py', cwd: root }],
         ]);
-        await settled(tool);
-        expect(calls(tool, 'awaiting-approval')).toHaveLength(0);
-        expect(calls(tool, 'done')[0]?.approval).toMatchObject({
-          asked: false,
-          decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
-        });
+
+        const asked = await awaitCall(tool, 'awaiting-approval');
+        expect(asked.approvalDetail).toContain('could not read');
+        expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+        expect(run).not.toHaveBeenCalled();
       }
     );
 
@@ -533,7 +533,7 @@ describe('ChatService running a script written in the same session', () => {
     it.each([
       ['is not valid UTF-8', [0x6c, 0x73, 0xff, 0x0a]],
       ['holds a NUL byte', [0x6c, 0x73, 0x00, 0x0a]],
-    ])('allows a script that %s under the saved rule', async (_, bytes) => {
+    ])('asks for a script that %s', async (_, bytes) => {
       const id = await session('auto');
       const next = await reply(id, [write('setup.sh', 'ls\n')]);
       await settled('file_write');
@@ -541,12 +541,10 @@ describe('ChatService running a script written in the same session', () => {
       await writeFile(join(root, 'setup.sh'), Buffer.from(bytes));
 
       events.length = 0;
-      await reply(id, [shell('bash setup.sh')]);
-      await settled('bash_execute');
-      expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({
-        asked: false,
-        decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
-      });
+      await reply(id, [shell('bash setup.sh')], 'ask');
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
     });
 
     it.each([
@@ -585,10 +583,11 @@ describe('ChatService running a script written in the same session', () => {
       );
 
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
-      expect(asked.approvalDetail).toMatch(/could not read|May rewrite code or Git hooks/);
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
     });
 
-    it('allows a script with another name for the same file under the saved rule', async () => {
+    it('asks for a script with another name for the same file', async () => {
       const id = await session('auto');
       const next = await reply(id, [write('setup.sh', 'ls\n')]);
       await settled('file_write');
@@ -596,12 +595,10 @@ describe('ChatService running a script written in the same session', () => {
       await link(join(root, 'setup.sh'), join(root, 'alias.sh'));
 
       events.length = 0;
-      await reply(id, [shell('bash setup.sh')]);
-      await settled('bash_execute');
-      expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({
-        asked: false,
-        decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
-      });
+      await reply(id, [shell('bash setup.sh')], 'ask');
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
     });
 
     it('reads a script in the folder a leading cd moves to', async () => {
@@ -618,6 +615,7 @@ describe('ChatService running a script written in the same session', () => {
 
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
       expect(asked.approvalDetail).toMatch(/could not read|May rewrite code or Git hooks/);
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
     });
 
     it.each(['bash_execute', 'bash_background'])(
@@ -642,12 +640,11 @@ describe('ChatService running a script written in the same session', () => {
         );
 
         events.length = 0;
-        await reply(id, [shell('node made.js')]);
-        await settled('bash_execute');
-        expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({
-          asked: false,
-          decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
-        });
+        await reply(id, [shell('node made.js')], 'ask');
+        const asked = await awaitCall('bash_execute', 'awaiting-approval');
+        expect(asked.approvalDetail).toContain('made.js, which was written in this session');
+        expect(asked.approvalDetail).toContain('could not read');
+        expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
       }
     );
 
@@ -668,7 +665,8 @@ describe('ChatService running a script written in the same session', () => {
       events.length = 0;
       await reply(id, [shell('for f in s*.sh; do bash "$f"; done')], 'ask');
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
-      expect(asked.approvalDetail).toMatch(/could not read|May rewrite code or Git hooks/);
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
     });
 
     it('does not count a file the contents of a declined script would have written', async () => {
@@ -696,6 +694,7 @@ describe('ChatService running a script written in the same session', () => {
 
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
       expect(asked.approvalDetail).toMatch(/could not read|May rewrite code or Git hooks/);
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
     });
   });
 
