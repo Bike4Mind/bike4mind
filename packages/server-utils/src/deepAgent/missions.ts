@@ -34,8 +34,12 @@ export interface CreateMissionInput {
   /** The authenticated caller (must own the agent, or be admin). */
   callerUserId: string;
   callerIsAdmin?: boolean;
+  /** The mission owner whose account the caller checked before enrollment. */
+  expectedOwnerUserId?: string;
   /** See EnrollDeepAgentInput.apiKeyModelAdmission. */
   apiKeyModelAdmission?: Charter['apiKeyModelAdmission'];
+  /** See EnrollDeepAgentInput.billingOrganizationId. */
+  billingOrganizationId?: Charter['billingOrganizationId'];
   goal: string;
   /** Toolbelt profile; defaults to 'default'. */
   role?: string;
@@ -68,12 +72,16 @@ export async function enrollMissionForAgent(
     throw new Error('not your agent');
   }
   const ownerUserId = agent.userId ?? input.callerUserId;
+  if (input.expectedOwnerUserId !== undefined && ownerUserId !== input.expectedOwnerUserId) {
+    throw new Error('not your agent');
+  }
 
   const enrolled = await enrollDeepAgent(
     {
       ownerUserId,
       linkedAgentId: agent.id,
       apiKeyModelAdmission: input.apiKeyModelAdmission,
+      billingOrganizationId: agent.userId === input.callerUserId ? input.billingOrganizationId : undefined,
       name: agent.name,
       role: input.role ?? 'default',
       goal: { description: input.goal, successCriteria: input.successCriteria },
@@ -106,7 +114,7 @@ export async function listMissionsForAgent(b4mAgentId: string, limit = 50): Prom
       currentTier: charter.currentTier,
       version: charter.version,
       semanticMemoryCount: charter.semanticMemory.length,
-      blockers: charter.blockers,
+      blockers: handoff?.openBlockers ?? charter.blockers,
       updatedAt: charter.updatedAt,
       ...(handoff && handoff.wakeCount > 0
         ? {
@@ -142,6 +150,7 @@ export function formatMissionStatusReport(agentName: string, missions: AgentRost
       `- **${m.goal.length > 90 ? `${m.goal.slice(0, 90)}…` : m.goal}**`,
       `  ${m.wakeCount ?? 0} wakes · ${m.semanticMemoryCount} memories · ${m.currentTier} · v${m.version}` +
         (m.blockers.length ? ` · ⚠️ ${m.blockers.length} blocker${m.blockers.length === 1 ? '' : 's'}` : ''),
+      ...m.blockers.map(blocker => `  Blocker: ${blocker}`),
       ...(m.nextIntendedAction ? [`  Next: ${m.nextIntendedAction.slice(0, 140)}`] : [])
     );
   }

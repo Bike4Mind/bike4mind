@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { deepAgentHandoffRepository, userRepository } from '@bike4mind/database';
+import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import { AI_ACCESS_DELETION_PENDING_MESSAGE } from '@bike4mind/services/userService/accountState';
 import { Logger } from '@bike4mind/observability';
 import {
@@ -23,15 +24,22 @@ import {
 } from '@bike4mind/common';
 import { meterCompletionBackend } from '@bike4mind/services';
 import { recordFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
+import { MongoDeepAgentStore } from '@bike4mind/server-utils/deepAgent/store';
 import { processWake, WakePayloadSchema } from './wakeHandler';
 import {
   MISSION_MODEL_REFUSED_BLOCKER,
   MISSION_NEEDS_CREDITS_BLOCKER,
   MISSION_OWNER_RESTRICTED_BLOCKER,
+  MISSION_PAYER_LOST_BLOCKER,
   MISSION_SPEND_FROZEN_BLOCKER,
   MissionModelRefusedError,
 } from '@bike4mind/server-utils/deepAgent/wakeMetering';
 
+const resolveBackend = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/deepAgent/resolveBackend', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/deepAgent/resolveBackend')>()),
+  resolveDeepAgentBackend: resolveBackend,
+}));
 vi.mock('@bike4mind/server-utils/analytics/featureUsed', () => ({ recordFeatureUsed: vi.fn() }));
 
 const NEUTRAL: DriveVector = {
@@ -249,6 +257,47 @@ describe('processWake', () => {
     const handoff = store.handoffs.get('agent-1')!;
     expect(handoff.nextWakeIntervalMs).toBeUndefined();
     expect(handoff.openBlockers).toEqual([MISSION_MODEL_REFUSED_BLOCKER]);
+  });
+
+  it('pauses the mission before any model call when its owner has left the organization that pays', async () => {
+    const store = new FakeStore();
+    store.charters.set('agent-1', { ...charter(), billingOrganizationId: 'org-1' });
+    store.handoffs.set('agent-1', {
+      agentId: 'agent-1',
+      wakeCount: 3,
+      lastWakeAt: ISO,
+      lastActionSummary: 'did a thing',
+      nextIntendedAction: 'next',
+      nextWakeIntervalMs: 60_000,
+      openBlockers: [],
+      updatedAt: ISO,
+    });
+    vi.spyOn(MongoDeepAgentStore.prototype, 'loadCharter').mockImplementation(id => store.loadCharter(id));
+    vi.spyOn(MongoDeepAgentStore.prototype, 'loadHandoff').mockImplementation(id => store.loadHandoff(id));
+    vi.spyOn(MongoDeepAgentStore.prototype, 'saveHandoff').mockImplementation(h => store.saveHandoff(h));
+    const lookupError = new Error('membership lookup unavailable');
+    const memberships = vi
+      .spyOn(organizationRepository, 'findMembershipOrgIds')
+      .mockRejectedValueOnce(lookupError)
+      .mockResolvedValue([]);
+
+    await expect(processWake({ agentId: 'agent-1' }, new Logger())).rejects.toBe(lookupError);
+    expect(store.handoffs.get('agent-1')?.nextWakeIntervalMs).toBe(60_000);
+
+    // No injected deps: the refusal comes from building the real meter.
+    await processWake({ agentId: 'agent-1' }, new Logger());
+
+    const handoff = store.handoffs.get('agent-1')!;
+    expect(handoff.nextWakeIntervalMs).toBeUndefined();
+    expect(handoff.openBlockers).toEqual([MISSION_PAYER_LOST_BLOCKER]);
+    expect(handoff.nextIntendedAction).toBe('');
+    expect(store.episodes).toHaveLength(0);
+    expect(resolveBackend).not.toHaveBeenCalled();
+
+    // The same message can be redelivered after the pause.
+    await processWake({ agentId: 'agent-1' }, new Logger());
+    expect(memberships).toHaveBeenCalledTimes(2);
+    expect(resolveBackend).not.toHaveBeenCalled();
   });
 
   describe('when spending is frozen for the owner', () => {

@@ -37,6 +37,7 @@ const AgentDetailPanel: FC<AgentDetailPanelProps> = ({
   const [wakeWithTools, setWakeWithTools] = useState(true);
   const [copied, setCopied] = useState(false);
   const { charter, handoff, episodes } = detail;
+  const blockers = handoff?.openBlockers ?? charter.blockers;
 
   const handleCopyMarkdown = () => {
     void navigator.clipboard.writeText(formatAgentDossierMarkdown(detail)).then(() => {
@@ -166,13 +167,13 @@ const AgentDetailPanel: FC<AgentDetailPanelProps> = ({
         )}
       </Box>
 
-      {charter.blockers.length > 0 && (
+      {blockers.length > 0 && (
         <Alert color="warning" variant="soft">
           <Box>
             <Typography level="body-xs" sx={{ fontWeight: 'lg' }}>
               BLOCKERS
             </Typography>
-            {charter.blockers.map((b, i) => (
+            {blockers.map((b, i) => (
               <Typography key={i} level="body-sm">
                 {b}
               </Typography>

@@ -28,8 +28,10 @@ import {
   isInsufficientCredits,
   MISSION_MODEL_REFUSED_BLOCKER,
   MISSION_NEEDS_CREDITS_BLOCKER,
+  MISSION_PAYER_LOST_BLOCKER,
   MISSION_SPEND_FROZEN_BLOCKER,
   MissionModelRefusedError,
+  MissionPayerLostError,
   missionWakeMeter,
   ownerAiAccessDenial,
   pauseMission,
@@ -119,19 +121,22 @@ export async function processWake(
   overrides?: ProcessWakeOverrides
 ): Promise<void> {
   const store = overrides?.deps?.store ?? new MongoDeepAgentStore();
+  const handoff = await store.loadHandoff(payload.agentId);
+  // Redeliveries of an already-paused wake must not restart its schedule.
+  if (handoff && handoff.wakeCount > 0 && handoff.nextWakeIntervalMs == null) return;
   // Before any backend is built, so a restricted owner's wake makes no model call at all.
   if (await ownerAiAccessDenial(store, payload.agentId)) {
     await deferWakeForAccountStanding(store, payload.agentId, logger);
     return;
   }
   await clearAccountStandingBlocker(store, payload.agentId);
-  const deps =
-    overrides?.deps ??
-    (await buildDefaultWakeDeps(payload.modelId, logger, {
-      meter: await missionWakeMeter(store, payload.agentId, logger),
-    }));
   let outcome: Awaited<ReturnType<typeof runWakeCycle>>;
   try {
+    const deps =
+      overrides?.deps ??
+      (await buildDefaultWakeDeps(payload.modelId, logger, {
+        meter: await missionWakeMeter(store, payload.agentId, logger),
+      }));
     outcome = await runWakeCycle(payload.agentId, deps);
   } catch (err) {
     if (isFreeTierDailyCapError(err)) {
@@ -140,11 +145,11 @@ export async function processWake(
     }
     // The owner was restricted mid-wake.
     if (isAiAccessRefusal(err)) {
-      await deferWakeForAccountStanding(deps.store, payload.agentId, logger);
+      await deferWakeForAccountStanding(store, payload.agentId, logger);
       return;
     }
     if (isSpendFrozenError(err)) {
-      await deferWakeForAccountStanding(deps.store, payload.agentId, logger, MISSION_SPEND_FROZEN_BLOCKER);
+      await deferWakeForAccountStanding(store, payload.agentId, logger, MISSION_SPEND_FROZEN_BLOCKER);
       return;
     }
     // None clears on retry, so pause instead of letting the cron re-claim the wake forever.
@@ -152,9 +157,11 @@ export async function processWake(
       ? MISSION_NEEDS_CREDITS_BLOCKER
       : err instanceof MissionModelRefusedError
         ? MISSION_MODEL_REFUSED_BLOCKER
-        : null;
+        : err instanceof MissionPayerLostError
+          ? MISSION_PAYER_LOST_BLOCKER
+          : null;
     if (!blocker) throw err;
-    await pauseMission(deps.store, payload.agentId, blocker, logger);
+    await pauseMission(store, payload.agentId, blocker, logger);
     return;
   }
   // Mission log: fire-and-forget - never fails the wake.

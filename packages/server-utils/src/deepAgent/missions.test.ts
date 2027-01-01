@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { applyAgentToolPolicy, type Charter, type DeepAgentStore, type Episode, type Handoff } from '@bike4mind/agents';
 
 // missions.ts touches agentRepository at module scope via @bike4mind/database -
@@ -9,7 +9,19 @@ vi.mock('@bike4mind/database', async importOriginal => {
   return { ...original, agentRepository: { findById } };
 });
 
-import { enrollMissionForAgent, loadLinkedAgentContext } from './missions';
+import {
+  deepAgentCharterRepository,
+  deepAgentHandoffRepository,
+  deserializeCharter,
+  deserializeHandoff,
+} from '@bike4mind/database';
+import { listAgentsForOwner } from './consoleReads';
+import {
+  enrollMissionForAgent,
+  formatMissionStatusReport,
+  listMissionsForAgent,
+  loadLinkedAgentContext,
+} from './missions';
 
 class FakeStore implements DeepAgentStore {
   charters: Charter[] = [];
@@ -43,7 +55,12 @@ const CEREBO = {
   deniedTools: ['image_generation'],
 };
 
-beforeEach(() => findById.mockReset());
+beforeEach(() => {
+  findById.mockReset();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('enrollMissionForAgent', () => {
   it('derives identity from the agent and records the linkage', async () => {
@@ -75,6 +92,33 @@ describe('enrollMissionForAgent', () => {
     expect(await create()).toBeUndefined();
   });
 
+  it.each(['org-1', null, undefined])('passes the chosen payer %s through to the charter', async payer => {
+    findById.mockResolvedValue(CEREBO);
+    const { charter } = await enrollMissionForAgent(
+      { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', goal: 'g', billingOrganizationId: payer },
+      new FakeStore()
+    );
+    expect(charter.billingOrganizationId).toBe(payer);
+  });
+
+  it('refuses enrollment when ownership changes after checking the payer', async () => {
+    findById.mockResolvedValueOnce({ ...CEREBO, userId: 'new-owner' });
+    const store = new FakeStore();
+    await expect(
+      enrollMissionForAgent(
+        {
+          b4mAgentId: 'b4m-cerebo',
+          callerUserId: 'admin',
+          callerIsAdmin: true,
+          expectedOwnerUserId: 'erik',
+          goal: 'g',
+        },
+        store
+      )
+    ).rejects.toThrow('not your agent');
+    expect(store.charters).toHaveLength(0);
+  });
+
   it("rejects creating a mission on someone else's agent (non-admin)", async () => {
     findById.mockResolvedValue(CEREBO);
     await expect(
@@ -85,15 +129,66 @@ describe('enrollMissionForAgent', () => {
   it('allows admins onto any agent, and 404s a missing agent', async () => {
     findById.mockResolvedValue(CEREBO);
     const ok = await enrollMissionForAgent(
-      { b4mAgentId: 'b4m-cerebo', callerUserId: 'admin', callerIsAdmin: true, goal: 'g' },
+      {
+        b4mAgentId: 'b4m-cerebo',
+        callerUserId: 'admin',
+        callerIsAdmin: true,
+        billingOrganizationId: 'admin-org',
+        goal: 'g',
+      },
       new FakeStore()
     );
     expect(ok.charter.identity.ownerUserId).toBe('erik'); // owner stays the agent's owner
+    expect(ok.charter.billingOrganizationId).toBeUndefined();
 
     findById.mockResolvedValue(null);
     await expect(
       enrollMissionForAgent({ b4mAgentId: 'ghost', callerUserId: 'erik', goal: 'g' }, new FakeStore())
     ).rejects.toThrow(/no agent ghost/);
+  });
+});
+
+describe('mission roster blockers', () => {
+  it('reads the pause reason from the handoff and the initial blockers from a charter without one', async () => {
+    findById.mockResolvedValue(CEREBO);
+    const { charter, missionId } = await enrollMissionForAgent(
+      { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', goal: 'g' },
+      new FakeStore()
+    );
+    const timestamp = new Date(charter.updatedAt);
+    const charterDoc = {
+      ...deserializeCharter({ ...charter, blockers: ['initial blocker'] }),
+      id: missionId,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    const pauseReason = 'The owner can no longer use the billing organization.';
+    const handoffDoc = {
+      ...deserializeHandoff({
+        agentId: missionId,
+        wakeCount: 1,
+        lastWakeAt: charter.updatedAt,
+        lastActionSummary: 'previous wake',
+        nextIntendedAction: '',
+        openBlockers: [pauseReason],
+        updatedAt: charter.updatedAt,
+      }),
+      id: missionId,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    vi.spyOn(deepAgentCharterRepository, 'listByLinkedAgentId').mockResolvedValue([charterDoc]);
+    vi.spyOn(deepAgentCharterRepository, 'listByOwnerUserId').mockResolvedValue([charterDoc]);
+    const handoffs = vi.spyOn(deepAgentHandoffRepository, 'findByAgentIds').mockResolvedValue([handoffDoc]);
+
+    const missions = await listMissionsForAgent('b4m-cerebo');
+    expect(missions[0]?.blockers).toEqual([pauseReason]);
+    expect((await listAgentsForOwner('erik'))[0]?.blockers).toEqual([pauseReason]);
+    expect(formatMissionStatusReport(CEREBO.name, missions)).toContain(pauseReason);
+
+    handoffs.mockResolvedValue([]);
+    expect((await listMissionsForAgent('b4m-cerebo'))[0]?.blockers).toEqual(['initial blocker']);
+    expect((await listAgentsForOwner('erik'))[0]?.blockers).toEqual(['initial blocker']);
   });
 });
 

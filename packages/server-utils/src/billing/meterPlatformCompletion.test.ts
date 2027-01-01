@@ -9,11 +9,14 @@ import {
 } from '@bike4mind/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { withholdAdminRole } from '../auth/apiKeyAdminScope';
+import type { DeepAgentStore } from '@bike4mind/agents';
+import { missionWakeMeter } from '../deepAgent/wakeMetering';
 
 const m = vi.hoisted(() => ({
   deductCredits: vi.fn(),
   userFindById: vi.fn(),
   orgFindById: vi.fn(),
+  findMembershipOrgIds: vi.fn(),
   userIncrement: vi.fn(),
   orgIncrement: vi.fn(),
   findBySettingName: vi.fn(),
@@ -45,7 +48,11 @@ vi.mock('@bike4mind/database', async () => ({
   adminSettingsRepository: { findOne: m.findBySettingName },
   spendFreezeRepository: { findActiveForSubject: m.findFreeze },
   creditTransactionRepository: {},
-  organizationRepository: { findById: m.orgFindById, incrementCredits: m.orgIncrement },
+  organizationRepository: {
+    findById: m.orgFindById,
+    findMembershipOrgIds: m.findMembershipOrgIds,
+    incrementCredits: m.orgIncrement,
+  },
   userRepository: { findById: m.userFindById, incrementCredits: m.userIncrement },
   usageEventRepository: { record: m.recordUsageEvent },
   cacheRepository: { tryAddWithinLimitFixedWindow: m.tokenCounter },
@@ -1111,6 +1118,43 @@ describe('one payer for every step of a web call', () => {
     expect(m.orgFindById).not.toHaveBeenCalled();
     await expect(assertOwnerCanAfford(owner, 'other')).rejects.toMatchObject({ statusCode: 422 });
     expect(m.orgFindById).toHaveBeenCalledExactlyOnceWith('other');
+  });
+
+  it.each([
+    ['chosen-org', ['chosen-org', 'chosen-org']],
+    [null, ['u1', 'u1']],
+    [undefined, ['seat', 'new-seat']],
+  ] as const)('records each wake against the account for stored payer %s', async (billingOrganizationId, ownerIds) => {
+    const store = {
+      loadCharter: async () => ({ identity: { ownerUserId: 'u1' }, billingOrganizationId }),
+    } as unknown as DeepAgentStore;
+    m.findMembershipOrgIds.mockResolvedValue(['chosen-org']);
+    m.orgFindById.mockImplementation(async (id: string) => ({ id, currentCredits: 500, userDetails: [] }));
+
+    for (const organizationId of ['seat', 'new-seat']) {
+      m.userFindById.mockResolvedValue(user({ organizationId, currentCredits: 500 }));
+      const meter = await missionWakeMeter(store, 'mission', logger as never);
+      const entry = await meter(model, [], 1000, [model]);
+      await entry.settle({ inputTokens: 1000, outputTokens: 1000 });
+    }
+
+    const ownerType = billingOrganizationId === null ? CreditHolderType.User : CreditHolderType.Organization;
+    expect(m.recordUsageEvent).toHaveBeenCalledTimes(2);
+    for (const [index, ownerId] of ownerIds.entries()) {
+      expect(m.recordUsageEvent).toHaveBeenNthCalledWith(
+        index + 1,
+        expect.objectContaining({ userId: 'u1', ownerId, ownerType })
+      );
+      expect(m.deductCredits).toHaveBeenNthCalledWith(
+        index + 1,
+        expect.objectContaining({
+          user: expect.objectContaining({ id: 'u1' }),
+          organization: billingOrganizationId === null ? null : expect.objectContaining({ id: ownerId }),
+        }),
+        expect.anything(),
+        expect.objectContaining({ skipBalanceUpdate: true })
+      );
+    }
   });
 
   it('picks a substitute model under the selected account, not the home org policy', async () => {
