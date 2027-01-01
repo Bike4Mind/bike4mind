@@ -646,4 +646,176 @@ describe('release-note native financial and business replay', () => {
     expect(await ReleaseNote.countDocuments()).toBe(1);
     expect(h.slack).toHaveBeenCalledOnce();
   });
+
+  describe('replies that fail validation twice', () => {
+    const malformed = '{"entries":[{"number":1 "customerFacing":true}]}';
+    const isTriage = (prompt: string) => prompt.includes('You triage');
+    const replyWith = (reply: (prompt: string) => string) =>
+      h.provider.mockImplementation(async (...args: Parameters<ICompletionBackend['complete']>) => {
+        await args[3]([reply(String(args[1][0].content))], { inputTokens: 10, outputTokens: 4 });
+      });
+    const valid = (prompt: string) => (isTriage(prompt) ? triage() : editorial());
+    const triageCalls = () => h.provider.mock.calls.filter(([, messages]) => isTriage(messages[0].content)).length;
+
+    it('asks the model again on redelivery after two malformed triage replies and stores the note', async () => {
+      replyWith(() => malformed);
+      await expect(run()).rejects.toThrow(/triage output invalid after one repair/);
+      expect(h.provider).toHaveBeenCalledTimes(2);
+
+      replyWith(valid);
+      await run();
+      await run();
+      expect(h.provider).toHaveBeenCalledTimes(4);
+      expect(await ReleaseNote.countDocuments()).toBe(1);
+      expect(h.slack).toHaveBeenCalledOnce();
+      // One ledger row per call proves every extra call had its own call id.
+      expect(await UsageEvent.countDocuments()).toBe(4);
+      expect(await PlatformAttempt.countDocuments({ state: 'recorded' })).toBe(4);
+    });
+
+    it('retries only the editorial phase and replays the valid triage reply', async () => {
+      replyWith(prompt => (isTriage(prompt) ? triage() : malformed));
+      await expect(run()).rejects.toThrow(/editorial output invalid after one repair/);
+      expect(h.provider).toHaveBeenCalledTimes(3);
+
+      replyWith(valid);
+      await run();
+      expect(h.provider).toHaveBeenCalledTimes(4);
+      expect(triageCalls()).toBe(1);
+      expect(await UsageEvent.countDocuments()).toBe(4);
+      expect(await ReleaseNote.countDocuments()).toBe(1);
+    });
+
+    it('retries the editorial rewrite without repeating the first draft', async () => {
+      h.settings.mockResolvedValue({ releaseNotesConfig: JSON.stringify({ ...enabled, denylist: ['blocked-term'] }) });
+      const isRewrite = (prompt: string) => prompt.includes('Fix these problems found in an earlier draft');
+      const reply = (rewrite: string) => (prompt: string) =>
+        isTriage(prompt) ? triage() : isRewrite(prompt) ? rewrite : editorial('blocked-term');
+      replyWith(reply(malformed));
+      await expect(run()).rejects.toThrow(/editorial output invalid after one repair/);
+      expect(h.provider).toHaveBeenCalledTimes(4);
+
+      replyWith(reply(editorial()));
+      await run();
+      expect(h.provider).toHaveBeenCalledTimes(5);
+      expect(await ReleaseNote.countDocuments()).toBe(1);
+    });
+
+    it('stops calling the model once the bound is reached, however often the job is redelivered', async () => {
+      replyWith(() => malformed);
+      await expect(run()).rejects.toThrow(/invalid after one repair/);
+      await expect(run()).rejects.toThrow(/invalid after one repair/);
+      await expect(run()).rejects.toThrow(/no more model calls/);
+      expect(h.provider).toHaveBeenCalledTimes(6);
+
+      replyWith(valid);
+      for (let redelivery = 0; redelivery < 3; redelivery++) await expect(run()).rejects.toThrow(/no more model calls/);
+      expect(h.provider).toHaveBeenCalledTimes(6);
+      expect(await UsageEvent.countDocuments()).toBe(6);
+      expect(await ReleaseNote.countDocuments()).toBe(0);
+      expect(h.metrics.mock.calls.flatMap(([metrics]) => metrics)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: 'Failure',
+            dimensions: expect.objectContaining({ errorType: 'ReleaseNotesRetriesExhaustedError' }),
+          }),
+        ])
+      );
+    });
+
+    it('shares one bound between the triage and editorial phases', async () => {
+      replyWith(() => malformed);
+      await expect(run()).rejects.toThrow(/triage output invalid/);
+      replyWith(prompt => (isTriage(prompt) ? triage() : malformed));
+      await expect(run()).rejects.toThrow(/editorial output invalid/);
+      await expect(run()).rejects.toThrow(/no more model calls/);
+      expect(h.provider).toHaveBeenCalledTimes(7);
+      await expect(run()).rejects.toThrow(/no more model calls/);
+      expect(h.provider).toHaveBeenCalledTimes(7);
+    });
+
+    it('keeps replaying a malformed follow-up triage, which is not fatal, so later prompts do not change', async () => {
+      const p = { ...payload, prs: [...payload.prs, { ...payload.prs[0], number: 2 }] };
+      let calls = 0;
+      replyWith(prompt => {
+        if (!isTriage(prompt)) return malformed;
+        return ++calls <= 2 ? triage([1]) : malformed;
+      });
+      await expect(run(p)).rejects.toThrow(/editorial output invalid/);
+      expect(h.provider).toHaveBeenCalledTimes(6);
+
+      replyWith(valid);
+      await run(p);
+      expect(h.provider).toHaveBeenCalledTimes(7);
+      expect(triageCalls()).toBe(4);
+      expect(await ReleaseNote.countDocuments()).toBe(1);
+    });
+
+    it('recovers a stored receipt that holds two malformed replies and no rejection record', async () => {
+      replyWith(() => malformed);
+      await expect(run()).rejects.toThrow(/triage output invalid/);
+      await Cache.updateOne({ key }, { $unset: { 'result.rejectedRounds': 1 } });
+      expect(await cacheRepository.readDedup(key)).not.toHaveProperty('rejectedRounds');
+
+      replyWith(valid);
+      await expect(run()).rejects.toThrow(/triage output invalid/);
+      expect(h.provider).toHaveBeenCalledTimes(2);
+      await run();
+      expect(h.provider).toHaveBeenCalledTimes(4);
+      expect(await ReleaseNote.countDocuments()).toBe(1);
+    });
+
+    it('does not ask again when the rejection could not be stored', async () => {
+      replyWith(() => malformed);
+      const update = cacheRepository.casUpdateDedup.bind(cacheRepository);
+      const spy = vi.spyOn(cacheRepository, 'casUpdateDedup').mockImplementation(async (...args) => {
+        if (args[3].rejectedRounds) throw new Error('receipt store unavailable');
+        return update(...args);
+      });
+      await expect(run()).rejects.toMatchObject({ reason: 'execution_persistence_failed' });
+      await expect(run()).rejects.toMatchObject({ reason: 'execution_persistence_failed' });
+      expect(h.provider).toHaveBeenCalledTimes(2);
+
+      spy.mockRestore();
+      replyWith(valid);
+      await expect(run()).rejects.toThrow(/triage output invalid/);
+      await run();
+      expect(h.provider).toHaveBeenCalledTimes(4);
+    });
+
+    it('keeps unresolved spend in a fresh round behind manual recovery', async () => {
+      replyWith(() => malformed);
+      await expect(run()).rejects.toThrow(/triage output invalid/);
+      h.provider.mockImplementationOnce(async (...args: Parameters<ICompletionBackend['complete']>) => {
+        await args[3]([triage()]);
+      });
+      await expect(run()).rejects.toMatchObject({ reason: 'provider_usage_unresolved' });
+      await expect(run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
+      expect(h.provider).toHaveBeenCalledTimes(3);
+    });
+
+    it('keeps an optional fallback working in a fresh round', async () => {
+      replyWith(prompt => (isTriage(prompt) ? triage() : malformed));
+      await expect(run()).rejects.toThrow(/editorial output invalid/);
+      failOptionalRepair();
+      vi.spyOn(ReleaseNotesRun.prototype, 'acceptOptionalFallback').mockRejectedValueOnce(
+        new PlatformCompletionAccountingError('simulated_crash')
+      );
+      await expect(run()).rejects.toMatchObject({ reason: 'simulated_crash' });
+      await run();
+      expect(h.provider).toHaveBeenCalledTimes(5);
+      expect(await ReleaseNote.countDocuments()).toBe(1);
+      expect(await PlatformAttempt.countDocuments({ state: 'unresolved' })).toBe(1);
+    });
+
+    it('refuses to reject a phase that has no stored replies or is not fatal', async () => {
+      const owned = await ReleaseNotesRun.acquire(payload, enabled, runtime());
+      await expect(owned!.rejectReplies('triage.primary', 'bad')).rejects.toMatchObject({
+        reason: 'invalid_rejection',
+      });
+      await expect(owned!.rejectReplies('triage.omitted', 'bad')).rejects.toMatchObject({
+        reason: 'invalid_rejection',
+      });
+    });
+  });
 });

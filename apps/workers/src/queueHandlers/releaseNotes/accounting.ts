@@ -31,6 +31,9 @@ export const RELEASE_NOTES_CALL_TIMEOUT_MS = 60_000;
 // Under the 5-minute Lambda timeout in infra/queues.ts, so a slow LLM still fails here and emits the Failure metric.
 export const RELEASE_NOTES_BUDGET_MS = 240_000;
 export const RELEASE_NOTES_MAX_RESPONSE_CHARS = 50_000;
+// A round is one phase's call plus its repair. Counted across the whole run, so a release makes at most
+// 12 model calls: the 8 phases below plus 2 for each rejected round that still allows another delivery.
+export const RELEASE_NOTES_MAX_REJECTED_ROUNDS = 3;
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const phases = [
   'triage.primary.0',
@@ -42,6 +45,11 @@ const phases = [
   'editorial.1.0',
   'editorial.1.1',
 ] as const;
+// Phases whose invalid replies fail the run. A failed triage.omitted only degrades it, and replaying that
+// outcome keeps the later prompts identical to the ones already admitted.
+const fatalPhases: readonly string[] = ['triage.primary', 'editorial.0', 'editorial.1'];
+const ROUND_SEPARATOR = '.round.';
+const phaseOfSlot = (slot: string): string => slot.split(ROUND_SEPARATOR)[0];
 const callSchema = z
   .object({
     promptHash: z.string(),
@@ -109,6 +117,8 @@ const receiptSchema = z
         .strict()
     ),
     optionalFallbacks: z.record(z.string(), optionalFallbackSchema).default({}),
+    // Absent until a round is rejected, and in receipts stored before it existed.
+    rejectedRounds: z.record(z.string(), z.number().int().min(1).max(RELEASE_NOTES_MAX_REJECTED_ROUNDS)).optional(),
     final: finalSchema.optional(),
     announcement: z.enum(['pending', 'attempted', 'finished']),
   })
@@ -123,6 +133,17 @@ export interface ReleaseNotesRuntime {
 const digest = (value: unknown): string => createHash('sha256').update(platformAccountingPayload(value)).digest('hex');
 const failure = (reason: string, cause?: unknown) =>
   new PlatformCompletionAccountingError(reason, undefined, cause === undefined ? undefined : { cause });
+
+/** Every allowed round of model replies failed validation; the run never calls the model again. */
+export class ReleaseNotesRetriesExhaustedError extends Error {
+  constructor(detail?: string) {
+    super(
+      `[releaseNotes] model replies failed validation in ${RELEASE_NOTES_MAX_REJECTED_ROUNDS} rounds; no more model calls ` +
+        `will be made for this run. Enqueue a fresh generationId to try again${detail ? `. Last failure: ${detail}` : ''}`
+    );
+    this.name = 'ReleaseNotesRetriesExhaustedError';
+  }
+}
 
 const readStored = async (key: string) => {
   try {
@@ -251,10 +272,11 @@ export class ReleaseNotesRun {
   async authorizeOptionalFallback(model: ModelInfo, prompt: string, phase: string, fallback: unknown): Promise<void> {
     if (!optionalPhases.has(phase)) throw failure('invalid_optional_phase');
     await this.assertOwned();
+    const slot = this.slot(phase);
     const promptHash = digest(prompt);
-    const admission = this.receipt.admissions[phase] ?? {
+    const admission = this.receipt.admissions[slot] ?? {
       generation: 0,
-      callKey: `${phase}.admission.0`,
+      callKey: `${slot}.admission.0`,
       promptHash,
       modelId: model.id,
     };
@@ -266,7 +288,7 @@ export class ReleaseNotesRun {
     } catch (error) {
       throw failure('optional_fallback_invalid', error);
     }
-    const previous = this.receipt.optionalFallbacks[phase];
+    const previous = this.receipt.optionalFallbacks[slot];
     if (
       previous &&
       (previous.artifact !== artifact || previous.promptHash !== promptHash || previous.modelId !== model.id)
@@ -282,15 +304,16 @@ export class ReleaseNotesRun {
     };
     await this.replace({
       ...this.receipt,
-      admissions: { ...this.receipt.admissions, [phase]: admission },
-      optionalFallbacks: { ...this.receipt.optionalFallbacks, [phase]: decision },
+      admissions: { ...this.receipt.admissions, [slot]: admission },
+      optionalFallbacks: { ...this.receipt.optionalFallbacks, [slot]: decision },
     });
   }
 
   async acceptOptionalFallback(error: unknown, phase: string, fallback: unknown): Promise<boolean> {
     if (!isPlatformCompletionAccountingError(error) || error.reason !== 'provider_usage_unresolved') return false;
     await this.assertOwned();
-    const decision = this.optionalDecision(phase);
+    const slot = this.slot(phase);
+    const decision = this.optionalDecision(slot);
     if (
       !decision ||
       error.providerCallId !== decision.providerCallId ||
@@ -302,17 +325,48 @@ export class ReleaseNotesRun {
     if (decision.state !== 'accepted')
       await this.replace({
         ...this.receipt,
-        optionalFallbacks: { ...this.receipt.optionalFallbacks, [phase]: { ...decision, state: 'accepted' } },
+        optionalFallbacks: { ...this.receipt.optionalFallbacks, [slot]: { ...decision, state: 'accepted' } },
       });
     return true;
   }
 
-  private optionalDecision(phase: string) {
-    const decision = this.receipt.optionalFallbacks[phase];
-    const admission = this.receipt.admissions[phase];
+  /**
+   * Records that both stored replies of a phase failed validation, so the next delivery calls the model again
+   * under new call ids instead of replaying them. Throws once the run has used all its rounds.
+   */
+  async rejectReplies(phase: string, detail: string): Promise<void> {
+    await this.assertOwned();
+    const replies = [0, 1].map(attempt => this.receipt.calls[this.slot(`${phase}.${attempt}`)]);
+    if (!fatalPhases.includes(phase) || replies.some(reply => !reply || reply.error))
+      throw failure('invalid_rejection');
+    await this.replace({
+      ...this.receipt,
+      rejectedRounds: { ...this.receipt.rejectedRounds, [phase]: this.round(phase) + 1 },
+    });
+    if (this.exhausted) throw new ReleaseNotesRetriesExhaustedError(detail);
+  }
+
+  private get exhausted(): boolean {
+    const rejected = Object.values(this.receipt.rejectedRounds ?? {}).reduce((total, rounds) => total + rounds, 0);
+    return rejected >= RELEASE_NOTES_MAX_REJECTED_ROUNDS;
+  }
+
+  private round(phase: string): number {
+    return this.receipt.rejectedRounds?.[phase] ?? 0;
+  }
+
+  /** Receipt key for a call in its phase's current round. Round 0 keeps the bare key that stored receipts use. */
+  private slot(callKey: string): string {
+    const round = this.round(callKey.slice(0, callKey.lastIndexOf('.')));
+    return round === 0 ? callKey : `${callKey}${ROUND_SEPARATOR}${round}`;
+  }
+
+  private optionalDecision(slot: string) {
+    const decision = this.receipt.optionalFallbacks[slot];
+    const admission = this.receipt.admissions[slot];
     if (!decision) return undefined;
     if (
-      !optionalPhases.has(phase) ||
+      !optionalPhases.has(phaseOfSlot(slot)) ||
       !admission ||
       decision.promptHash !== admission.promptHash ||
       decision.modelId !== admission.modelId ||
@@ -326,11 +380,13 @@ export class ReleaseNotesRun {
   async completeCall(backend: ICompletionBackend, model: ModelInfo, prompt: string, phase: string): Promise<string> {
     if (!(phases as readonly string[]).includes(phase)) throw failure('invalid_call_key');
     await this.assertOwned();
+    if (this.exhausted) throw new ReleaseNotesRetriesExhaustedError();
+    const slot = this.slot(phase);
     const promptHash = digest(prompt);
-    let admission = this.receipt.admissions[phase];
+    let admission = this.receipt.admissions[slot];
     if (!admission) {
-      admission = { generation: 0, callKey: `${phase}.admission.0`, promptHash, modelId: model.id };
-      await this.replace({ ...this.receipt, admissions: { ...this.receipt.admissions, [phase]: admission } });
+      admission = { generation: 0, callKey: `${slot}.admission.0`, promptHash, modelId: model.id };
+      await this.replace({ ...this.receipt, admissions: { ...this.receipt.admissions, [slot]: admission } });
     }
     if (admission.promptHash !== promptHash || admission.modelId !== model.id)
       throw failure('execution_input_conflict');
@@ -339,26 +395,26 @@ export class ReleaseNotesRun {
     while (existing?.state === 'registered' && existing.leaseExpiresAt.getTime() <= Date.now()) {
       if (admission.generation >= 2) throw failure('manual_recovery_required');
       const generation = admission.generation + 1;
-      admission = { ...admission, generation, callKey: `${phase}.admission.${generation}` };
-      await this.replace({ ...this.receipt, admissions: { ...this.receipt.admissions, [phase]: admission } });
+      admission = { ...admission, generation, callKey: `${slot}.admission.${generation}` };
+      await this.replace({ ...this.receipt, admissions: { ...this.receipt.admissions, [slot]: admission } });
       callId = createPlatformProviderCallId(this.context.attribution, admission.callKey);
       existing = await readAttempt(callId);
     }
-    const optional = this.receipt.optionalFallbacks[phase];
+    const optional = this.receipt.optionalFallbacks[slot];
     if (optional && (optional.providerCallId !== callId || optional.admissionGeneration !== admission.generation)) {
       if (optional.state !== 'authorized') throw failure('optional_fallback_conflict');
       await this.replace({
         ...this.receipt,
         optionalFallbacks: {
           ...this.receipt.optionalFallbacks,
-          [phase]: { ...optional, providerCallId: callId, admissionGeneration: admission.generation },
+          [slot]: { ...optional, providerCallId: callId, admissionGeneration: admission.generation },
         },
       });
     }
-    const decision = this.optionalDecision(phase);
+    const decision = this.optionalDecision(slot);
     if (existing?.state === 'unresolved' && decision?.state === 'accepted')
       throw new PlatformCompletionAccountingError('provider_usage_unresolved', callId);
-    const saved = this.receipt.calls[phase];
+    const saved = this.receipt.calls[slot];
     if (saved) {
       if (saved.promptHash !== promptHash || saved.modelId !== model.id) throw failure('execution_input_conflict');
       if (existing?.state !== 'recorded') throw failure('manual_recovery_required');
@@ -417,7 +473,7 @@ export class ReleaseNotesRun {
           ...this.receipt,
           calls: {
             ...this.receipt.calls,
-            [phase]: {
+            [slot]: {
               promptHash,
               modelId: model.id,
               text,
@@ -517,16 +573,16 @@ export class ReleaseNotesRun {
             await platformAttemptRepository.markUnresolved(attempt.providerCallId, 'expired_intent', new Date());
           unsafe = true;
         } else if (attempt.state === 'unresolved') {
-          const phase = Object.keys(this.receipt.optionalFallbacks).find(
+          const slot = Object.keys(this.receipt.optionalFallbacks).find(
             key => this.receipt.optionalFallbacks[key].providerCallId === attempt.providerCallId
           );
-          const decision = phase ? this.optionalDecision(phase) : undefined;
-          if (!phase || !decision) unsafe = true;
+          const decision = slot ? this.optionalDecision(slot) : undefined;
+          if (!slot || !decision) unsafe = true;
           else if (decision.state !== 'accepted') {
             await this.assertOwned();
             await this.replace({
               ...this.receipt,
-              optionalFallbacks: { ...this.receipt.optionalFallbacks, [phase]: { ...decision, state: 'accepted' } },
+              optionalFallbacks: { ...this.receipt.optionalFallbacks, [slot]: { ...decision, state: 'accepted' } },
             });
           }
         }
