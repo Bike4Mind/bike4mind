@@ -1,6 +1,6 @@
 import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
 import { SlackAssistantError } from '@bike4mind/common/slack/assistantTools';
-import type { SlackInstallation } from './slackUserLink';
+import type { SlackAppHome, SlackInstallation } from './slackUserLink';
 
 /** `assistant` is a request a person made and is waiting on; `background` keeps a view fresh. */
 export type SlackCallLane = 'assistant' | 'background';
@@ -21,6 +21,19 @@ export const SLACK_SEARCH_POLICY: SlackCallPolicy = {
   maxCalls: 12,
   maxBackgroundCalls: 5,
   windowMs: 60_000,
+};
+
+/**
+ * conversations.history and conversations.replies, by where the app is installed
+ * (https://docs.slack.dev/reference/methods/conversations.history/).
+ * - `own`: Tier 3, 50+ a minute. Exports and the Slack bot read through the same app without being
+ *   counted here, so this leaves them room.
+ * - `other`: 1 a minute for an app outside the Slack Marketplace. The extra 5 seconds keep two calls
+ *   a minute apart at Slack even when the first one is slow to arrive.
+ */
+const SLACK_READ_LIMITS: Record<SlackAppHome, Omit<SlackCallPolicy, 'name'>> = {
+  own: { maxCalls: 30, maxBackgroundCalls: 0, windowMs: 60_000 },
+  other: { maxCalls: 1, maxBackgroundCalls: 0, windowMs: 65_000 },
 };
 
 /** The wait when Slack says rate limited without saying for how long. */
@@ -63,7 +76,7 @@ export async function withStoreTimeout<T>(operation: Promise<T>): Promise<T> {
 
 /** The call budget one Slack app has in one workspace, shared by every person and server process. */
 export function createSlackCallBudget(
-  { slackAppId, slackTeamId }: SlackInstallation,
+  { slackAppId, slackTeamId }: Pick<SlackInstallation, 'slackAppId' | 'slackTeamId'>,
   { policy = SLACK_SEARCH_POLICY, store = cacheRepository, clock, random = Math.random }: SlackCallBudgetOptions = {}
 ): SlackCallBudget {
   const key = `slack-call-budget:${slackAppId}:${slackTeamId}:${policy.name}`;
@@ -98,6 +111,21 @@ export function createSlackCallBudget(
         )
       );
     },
+  };
+}
+
+/** One budget per Slack method the assistant reads messages with. */
+export type SlackAssistantBudgets = Record<'search' | 'history' | 'replies', SlackCallBudget>;
+
+export function createSlackAssistantBudgets(
+  installation: SlackInstallation,
+  options: Omit<SlackCallBudgetOptions, 'policy'> = {}
+): SlackAssistantBudgets {
+  const readLimits = SLACK_READ_LIMITS[installation.appHome];
+  return {
+    search: createSlackCallBudget(installation, { ...options, policy: SLACK_SEARCH_POLICY }),
+    history: createSlackCallBudget(installation, { ...options, policy: { name: 'history', ...readLimits } }),
+    replies: createSlackCallBudget(installation, { ...options, policy: { name: 'replies', ...readLimits } }),
   };
 }
 

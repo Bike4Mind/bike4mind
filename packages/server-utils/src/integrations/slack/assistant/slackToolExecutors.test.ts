@@ -1,19 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { findById, createAuditLog, loadSlackUserLink, search, WebClient, takeFromCallBudget } = vi.hoisted(() => {
-  const search = vi.fn();
-  return {
-    findById: vi.fn(),
-    createAuditLog: vi.fn(),
-    loadSlackUserLink: vi.fn(),
-    search,
-    // A plain function: the client is constructed with `new`.
-    WebClient: vi.fn(function () {
-      return { search: { messages: search } };
-    }),
-    takeFromCallBudget: vi.fn(),
-  };
-});
+const { findById, createAuditLog, loadSlackUserLink, search, history, replies, WebClient, takeFromCallBudget } =
+  vi.hoisted(() => {
+    const search = vi.fn();
+    const history = vi.fn();
+    const replies = vi.fn();
+    return {
+      findById: vi.fn(),
+      createAuditLog: vi.fn(),
+      loadSlackUserLink: vi.fn(),
+      search,
+      history,
+      replies,
+      // A plain function: the client is constructed with `new`.
+      WebClient: vi.fn(function () {
+        return { search: { messages: search }, conversations: { history, replies } };
+      }),
+      takeFromCallBudget: vi.fn(),
+    };
+  });
 vi.mock('@bike4mind/database', () => ({
   userRepository: { findById },
   toolExecutionLogRepository: { create: createAuditLog },
@@ -42,7 +47,7 @@ const connect = (token = 'xoxp-u1') =>
     status: 'connected',
     workspaceName: 'Acme',
     encryptedUserToken: token,
-    installation: { slackAppId: 'A1', slackTeamId: 'T1' },
+    installation: { slackAppId: 'A1', slackTeamId: 'T1', appHome: 'own' },
   });
 
 /** Everything the server wrote during a call: log lines and the audit row. */
@@ -86,6 +91,27 @@ describe('buildSlackToolExecutors', () => {
     );
     expect(search).not.toHaveBeenCalled();
     expect(result.content).not.toContain(SECRET);
+  });
+
+  it.each([
+    ['read_message', 'history'],
+    ['read_thread', 'replies'],
+  ])('counts %s in the %s budget and answers its refusal in plain words', async (toolName, method) => {
+    takeFromCallBudget.mockResolvedValue({ granted: false, paused: false, retryAt: new Date() });
+
+    const result = await executeToolWithLogging(
+      { toolName, input: { permalink: 'https://a.slack.com/archives/C1AB/p1712345678123456' } },
+      { userId: 'u1', logger, executors: buildSlackToolExecutors(logger) }
+    );
+
+    expect(takeFromCallBudget).toHaveBeenCalledExactlyOnceWith(
+      `slack-call-budget:A1:T1:${method}`,
+      expect.objectContaining({ lane: 'assistant' }),
+      undefined
+    );
+    expect(history).not.toHaveBeenCalled();
+    expect(replies).not.toHaveBeenCalled();
+    expect(result.content).toBe('Slack is limiting requests right now. Try again in a minute.');
   });
 
   it.each([

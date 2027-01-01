@@ -10,7 +10,7 @@ import {
   type SlackReadThreadResult,
   type SlackSearchMessagesResult,
 } from '@bike4mind/common/slack/assistantTools';
-import { runAssistantSlackCall, type SlackCallBudget } from './slackCallBudget';
+import { runAssistantSlackCall, type SlackAssistantBudgets } from './slackCallBudget';
 
 /** users.list pages searched by find_user before it says it stopped early (200 members a page). */
 export const FIND_USER_MAX_PAGES = 10;
@@ -150,8 +150,8 @@ const USER_ID = /^[UW](?=[A-Z0-9]*\d)[A-Z0-9]{8,}$/;
 export class SlackWebApiAssistantBackend implements SlackAssistantBackend {
   constructor(
     private readonly client: WebClient,
-    /** The workspace's shared search budget; searches are uncounted without one. */
-    private readonly searchBudget?: SlackCallBudget
+    /** The workspace's shared call budgets; calls are uncounted without them. */
+    private readonly budgets?: SlackAssistantBudgets
   ) {}
 
   private async call<T>(request: () => Promise<T>): Promise<T> {
@@ -162,10 +162,16 @@ export class SlackWebApiAssistantBackend implements SlackAssistantBackend {
     }
   }
 
+  /** A call to a budgeted method. Each request to Slack goes through here once, so each is counted once. */
+  private async countedCall<T>(method: keyof SlackAssistantBudgets, request: () => Promise<T>): Promise<T> {
+    const call = () => this.call(request);
+    return this.budgets ? runAssistantSlackCall(this.budgets[method], call) : call();
+  }
+
   async searchMessages({ query, limit }: { query: string; limit: number }): Promise<SlackSearchMessagesResult> {
-    const search = () =>
-      this.call(() => this.client.search.messages({ query, count: limit, sort: 'timestamp', sort_dir: 'desc' }));
-    const response = this.searchBudget ? await runAssistantSlackCall(this.searchBudget, search) : await search();
+    const response = await this.countedCall('search', () =>
+      this.client.search.messages({ query, count: limit, sort: 'timestamp', sort_dir: 'desc' })
+    );
     const matches: unknown[] = response.messages?.matches ?? [];
     const messages = matches.flatMap(match => {
       if (!isRecord(match)) return [];
@@ -260,7 +266,7 @@ export class SlackWebApiAssistantBackend implements SlackAssistantBackend {
   }
 
   private async findInHistory(channelId: string, ts: string): Promise<SlackAssistantMessage | null> {
-    const response = await this.call(() =>
+    const response = await this.countedCall('history', () =>
       this.client.conversations.history({ channel: channelId, oldest: ts, latest: ts, inclusive: true, limit: 1 })
     );
     return this.exactMatch(response.messages ?? [], channelId, ts);
@@ -285,7 +291,7 @@ export class SlackWebApiAssistantBackend implements SlackAssistantBackend {
     limit: number,
     window?: { oldest: string; latest: string }
   ): Promise<unknown[]> {
-    const response = await this.call(() =>
+    const response = await this.countedCall('replies', () =>
       this.client.conversations.replies({
         channel: channelId,
         ts: threadTs,
