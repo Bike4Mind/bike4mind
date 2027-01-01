@@ -1245,6 +1245,19 @@ describe('MultiStepLogin - email that cannot open a new account', () => {
     expect(mocks.toast.success).not.toHaveBeenCalled();
   });
 
+  it('swaps an earlier "code sent" toast for the notice when a Resend is refused', async () => {
+    mocks.sendOTC.mockResolvedValueOnce({ pendingToken: 'ptok-1' }).mockResolvedValueOnce(refused);
+    const user = await requestCode();
+    expect(mocks.toast.dismiss).not.toHaveBeenCalled();
+
+    await advance(31_000);
+    await user.click(screen.getByTestId('login-resend-btn'));
+
+    expect(await screen.findByTestId(NOTICE)).toBeInTheDocument();
+    expect(mocks.toast.success).toHaveBeenCalledTimes(1);
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith('otc-code-sent');
+  });
+
   it('still verifies a code for someone who has an account', async () => {
     mocks.sendOTC.mockResolvedValue(refused);
     mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code.' });

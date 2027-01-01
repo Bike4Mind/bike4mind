@@ -1034,7 +1034,7 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
                       '&:hover': { textDecoration: 'underline' },
                     }}
                   >
-                    ← {t(newAccountsRefused ? 'auth.useDifferentEmail' : 'auth.backToEmail')}
+                    {'\u2190'} {t(newAccountsRefused ? 'auth.useDifferentEmail' : 'auth.backToEmail')}
                   </Link>
 
                   <Link

@@ -8,7 +8,10 @@ interface OtcNoCodeHintProps {
   testId?: string;
 }
 
-/** Shown to every caller after the same delay, so it says nothing about whether a code was mailed. */
+/**
+ * Callers may hide this for an email domain that cannot open new accounts, never for anything that depends on
+ * an account; otherwise it appears after the same delay for everyone, so it never reveals whether a code was mailed.
+ */
 export default function OtcNoCodeHint({ testId = 'otc-no-code-hint' }: OtcNoCodeHintProps) {
   const { t } = useTranslation();
   const [visible, setVisible] = useState(false);

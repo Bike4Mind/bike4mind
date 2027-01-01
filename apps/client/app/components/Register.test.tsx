@@ -422,6 +422,7 @@ describe('Register - email that cannot open a new account', () => {
 
     await expectInlineError();
     expect(screen.getByTestId('register-email-error')).toHaveAttribute('role', 'alert');
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith('otc-code-sent');
     expect(mocks.toast.success).not.toHaveBeenCalled();
     expect(mocks.toast.error).not.toHaveBeenCalled();
 
@@ -456,6 +457,7 @@ describe('Register - email that cannot open a new account', () => {
     expect(emailInput()).toHaveFocus();
     expect(emailInput()).toHaveValue('new@test.com');
     expect(mocks.toast.success).not.toHaveBeenCalled();
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith('otc-code-sent');
   });
 });
 
