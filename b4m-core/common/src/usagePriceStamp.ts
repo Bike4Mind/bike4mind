@@ -39,6 +39,7 @@ const promptTokens = (turn: TurnUsage): number =>
 const turnEntry = (turn: TurnUsage, tierKey: number): IUsageEventTurn => ({
   inputTokens: turn.inputTokens,
   outputTokens: turn.outputTokens,
+  ...(turn.imageInputTokens ? { imageInputTokens: turn.imageInputTokens } : {}),
   ...(turn.cacheReadInputTokens ? { cacheReadTokens: turn.cacheReadInputTokens } : {}),
   ...(turn.cacheCreationInputTokens ? { cacheWriteTokens: turn.cacheCreationInputTokens } : {}),
   ...(turn.cacheWrite1hInputTokens ? { cacheWrite1hTokens: turn.cacheWrite1hInputTokens } : {}),
@@ -53,7 +54,7 @@ const turnEntry = (turn: TurnUsage, tierKey: number): IUsageEventTurn => ({
  * the cost was computed from.
  *
  * `rates` is the tier of the largest turn, priced at that turn's own instants (turnPricingInstants).
- * More than one turn adds `turnUsage`, one entry per turn with its timestamps; past
+ * Multiple requests or a separate image charge add `turnUsage`, with one entry per request. Past
  * USAGE_EVENT_TURN_USAGE_CAP the entries after the first CAP - 1 collapse into one summed tail (its
  * tierKey is the highest tier in it, and it carries no timestamps) and `turnUsageTruncated` is set.
  * A model with no priced tier gets the source only, since there is no tier to name.
@@ -102,7 +103,7 @@ function stampFor(model: ModelInfo, basis: UsagePriceStampBasis): UsagePriceStam
     stamp.cacheWrite1hTokens = oneHourWrites;
     if (stamp.rates) stamp.rates = { ...stamp.rates, cacheWrite1h: oneHourCacheWriteRate(stamp.rates) };
   }
-  if (!rates || turns.length < 2) return stamp;
+  if (!rates || (turns.length < 2 && !turns[0]?.imageInputTokens)) return stamp;
 
   const tierOf = (turn: TurnUsage): number => pricingTierForTokens(model, promptTokens(turn)) ?? rates.tierKey;
   if (turns.length <= USAGE_EVENT_TURN_USAGE_CAP) {
@@ -115,6 +116,7 @@ function stampFor(model: ModelInfo, basis: UsagePriceStampBasis): UsagePriceStam
     (sum, turn) => ({
       inputTokens: sum.inputTokens + turn.inputTokens,
       outputTokens: sum.outputTokens + turn.outputTokens,
+      imageInputTokens: (sum.imageInputTokens ?? 0) + (turn.imageInputTokens ?? 0),
       cacheReadInputTokens: (sum.cacheReadInputTokens ?? 0) + (turn.cacheReadInputTokens ?? 0),
       cacheCreationInputTokens: (sum.cacheCreationInputTokens ?? 0) + (turn.cacheCreationInputTokens ?? 0),
       cacheWrite1hInputTokens: (sum.cacheWrite1hInputTokens ?? 0) + (turn.cacheWrite1hInputTokens ?? 0),

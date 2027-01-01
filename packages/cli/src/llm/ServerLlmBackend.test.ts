@@ -353,6 +353,15 @@ describe('ServerLlmBackend pre-stream HTTP errors', () => {
     expect(isLlmUnavailableError(new Error(got))).toBe(true);
   });
 
+  it('shows an unpaid daily limit refusal in full and still triggers handoff fallback', async () => {
+    const message =
+      "Daily limit reached: accounts that haven't paid can make 7 API requests per day with each key. Buy credits or " +
+      "subscribe to use your key's full limit: https://app.example.com/billing/plans. This limit resets in 3600 seconds.";
+    const got = await messageOf(429, JSON.stringify({ error: message, errorCode: 'api_key_daily_limit_exceeded' }));
+    expect(got).toBe(`${message} (api_key_daily_limit_exceeded)`);
+    expect(isLlmUnavailableError(new Error(got))).toBe(true);
+  });
+
   it('surfaces provider_not_configured on a 503 and still triggers handoff fallback', async () => {
     const body = JSON.stringify({
       error: 'Failed to create LLM backend for model: x',

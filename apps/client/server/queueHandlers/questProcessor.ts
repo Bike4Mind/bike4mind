@@ -65,6 +65,7 @@ import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premi
 import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { ownerWithheldUsers, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { premiumWorkspaceDeniedTools } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceDeniedTools.generated';
 import { coreTutorialTurns } from '@bike4mind/server-utils/tutorials/chatTurns';
 import { premiumWorkspaceSessionSettings } from '@bike4mind/server-utils/premium-generated/premiumWorkspaceSessionSettings.generated';
@@ -81,7 +82,14 @@ import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index'
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { operationalBillingAdapters } from '@bike4mind/server-utils/billing/operationalBilling';
 import { accessibleBy } from '@casl/mongoose';
-import { IUserDocument, Permission, SPEND_FROZEN_ERROR_CODE, isSpendFrozenError, turnStopNow } from '@bike4mind/common';
+import {
+  IUserDocument,
+  Permission,
+  SPEND_FROZEN_ERROR_CODE,
+  isSpendFrozenError,
+  spaceReachOf,
+  turnStopNow,
+} from '@bike4mind/common';
 import type { ICompletionOptionTools } from '@bike4mind/llm-adapters';
 import { LLMEvents, SessionEvents } from '@bike4mind/server-utils/utils/eventBus';
 import {
@@ -120,6 +128,7 @@ import {
   cheapLaneProcessOption,
   type CheapLaneAdmission,
 } from '@bike4mind/server-utils/billing/cheapLane';
+import type { ModelTrialGrant } from '@bike4mind/server-utils/billing/modelTrial';
 import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
@@ -353,12 +362,17 @@ export type ProcessQuestOptions = {
   /** Sink for the turn's websocket frames; see IChatCompletionServiceOptions.clientMessageSender. */
   clientMessageSender?: ClientFrameSender;
   desktopTools?: readonly ((getTurnSignal: () => AbortSignal | undefined) => ICompletionOptionTools)[];
+  /**
+   * A free try granted by the turn route (packages/server-utils/src/billing/modelTrial.ts). An argument and not a
+   * field of the quest body, so no request or queued message can carry one.
+   */
+  modelTrial?: ModelTrialGrant['processOptions'];
 };
 
 export async function processQuest(
   params: z.infer<typeof QuestStartBodySchema>,
   logger: Logger,
-  { clientMessageSender, desktopTools }: ProcessQuestOptions = {}
+  { clientMessageSender, desktopTools, modelTrial }: ProcessQuestOptions = {}
 ): Promise<void> {
   const handlerStartTime = Date.now();
   logger.debug('Quest processor start');
@@ -519,9 +533,11 @@ export async function processQuest(
       tokenizer: getSharedTokenizer(logger),
       sessionId: params.sessionId,
       user,
+      // Resolved on a bare id object: reach on `user` itself would widen the turn's CASL ability.
+      spaceReach: spaceReachOf(await withSpaceReach({ id: user.id })),
       customMcp: functionAndConnectorToolHost('chat', origin),
       audioToolJobs: buildAudioToolJobs(undefined, origin),
-      ...(cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {}),
+      ...(modelTrial ?? (cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {})),
       onStatusUpdate: liveActivity.onStatusUpdate,
       onFeatureUsed: turnFeatures.onFeatureUsed,
       ...(clientMessageSender ? { clientMessageSender } : {}),

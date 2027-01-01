@@ -63,6 +63,7 @@ class SyncModelDescriptions {
     [ModelBackend.XAI]: 'xaiBackend.ts',
     [ModelBackend.Kimi]: 'kimiBackend.ts',
     [ModelBackend.DeepSeek]: 'deepseekBackend.ts',
+    [ModelBackend.SubQ]: 'subqBackend.ts',
     [ModelBackend.AWS]: 'awsBackend.ts',
     [ModelBackend.LocalImage]: 'localImageBackend.ts',
   } as const;

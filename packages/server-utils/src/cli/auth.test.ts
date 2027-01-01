@@ -103,6 +103,7 @@ const resolveUntrustedKeyLimits = vi.hoisted(() =>
       rateLimit: { requestsPerMinute: number; requestsPerDay: number };
       ownerUntrusted: boolean;
       unpaidAccountLimits?: Record<string, number>;
+      unpaidDailyLimit?: { emailVerified: boolean };
     }> => ({
       rateLimit: key.rateLimit,
       ownerUntrusted: false,
@@ -794,12 +795,17 @@ describe('api-key account-state gates (mirrors apiKeyAuth)', () => {
     const owner = { id: 'u1', isBanned: false };
     const clamped = { requestsPerMinute: 3, requestsPerDay: 100 };
     vi.mocked(User.findById).mockResolvedValue(owner);
-    resolveUntrustedKeyLimits.mockResolvedValueOnce({ rateLimit: clamped, ownerUntrusted: true });
+    resolveUntrustedKeyLimits.mockResolvedValueOnce({
+      rateLimit: clamped,
+      ownerUntrusted: true,
+      unpaidDailyLimit: { emailVerified: true },
+    });
 
     const info = await verifyApiKey({});
 
     expect(info.rateLimit).toEqual(clamped);
     expect(info.ownerUntrusted).toBe(true);
+    expect(info.unpaidDailyLimit).toEqual({ emailVerified: true });
     expect(resolveUntrustedKeyLimits).toHaveBeenLastCalledWith(
       owner,
       expect.objectContaining({ rateLimit: validKey.rateLimit })
@@ -1114,6 +1120,32 @@ describe('rate-limit errors carry their status and retry window', () => {
       },
     });
     await expect(rejection).rejects.toThrow('Rate limit exceeded: 10 requests per minute. Try again in 12 seconds.');
+  });
+
+  it('checkApiKeyRateLimitOrThrow hands the unpaid daily limit to the check and carries upgradeUrl', async () => {
+    const upgradeUrl = 'https://app.example.com/billing/plans';
+    vi.mocked(checkApiKeyRateLimit).mockResolvedValue({
+      allowed: false,
+      error: 'Daily limit reached',
+      retryAfter: 12,
+      limitType: 'day',
+      limit: 7,
+      upgradeUrl,
+      headers: {} as Awaited<ReturnType<typeof checkApiKeyRateLimit>>['headers'],
+    });
+    const rateLimit = { requestsPerMinute: 10, requestsPerDay: 7 };
+    const unpaidDailyLimit = { emailVerified: true };
+
+    await expect(
+      checkApiKeyRateLimitOrThrow({
+        keyId: 'k1',
+        userId: 'u1',
+        scopes: [ApiKeyScope.AI_CHAT],
+        rateLimit,
+        unpaidDailyLimit,
+      })
+    ).rejects.toMatchObject({ statusCode: 429, additionalInfo: { upgradeUrl } });
+    expect(checkApiKeyRateLimit).toHaveBeenLastCalledWith('k1', rateLimit, undefined, { unpaidDailyLimit });
   });
 });
 

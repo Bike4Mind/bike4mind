@@ -28,7 +28,7 @@ export const GroupShareableSchema: Schema<IGroupShare> = new Schema<IGroupShare>
   },
 });
 
-/** Spread into Session only (and later Agent), not ShareableDocumentSchema, which seven models share. */
+/** Spread into Session and Agent only, not ShareableDocumentSchema, which seven models share. */
 export const SpaceShareableSchema: Schema<ISpaceShare> = new Schema<ISpaceShare>(
   {
     spaceId: { type: String, required: true },

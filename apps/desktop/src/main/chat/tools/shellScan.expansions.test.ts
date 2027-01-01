@@ -364,8 +364,9 @@ describe('shell expansions reaching a protected location', () => {
   it.each([
     ['4000 negations', '! '.repeat(4000), '! ', '', ''],
     ['4001 negations', '! '.repeat(4001), '! ', '', ''],
-    ['1500 -a terms', 'x -a '.repeat(1500), 'x -a ', '', ''],
-    ['1500 -o terms', 'x -o '.repeat(1500), 'x -o ', '', ''],
+    // Close to the longest script the scan reads, so the result does not depend on how much stack a run has left.
+    ['3000 -a terms', 'x -a '.repeat(3000), 'x -a ', '', ''],
+    ['3000 -o terms', 'x -o '.repeat(3000), 'x -o ', '', ''],
     ['2000 nested parentheses (regression guard)', '( '.repeat(2000), '( ', ' )'.repeat(2000), ' )'],
   ])('reads a `[` test of %s as it reads a short one', async (_label, prefix, short, close, shortClose) => {
     for (const leaf of ['x', BRACED]) {
@@ -377,6 +378,15 @@ describe('shell expansions reaching a protected location', () => {
       const deepScan = await scanShell(deep, project, [project]);
       expect(deepScan?.unread).toBe((await scanShell(reference, project, [project]))?.unread);
     }
+  });
+
+  it.each([
+    ['[', 'x -a ', ']'],
+    ['[[', 'x && ', ']]'],
+  ])('reads the command at the end of a long `%s` chain', async (open, term, close) => {
+    const chain = (operand: string) => `${open} ${term.repeat(3000)}${operand} ${close}`;
+    expect(await decide(chain('x'))).toEqual({ auto: true, full: true });
+    await expectAsks(chain('"$(cat ../protected/value)"'));
   });
 });
 

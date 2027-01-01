@@ -31,6 +31,7 @@ const {
   mockDelete: vi.fn(),
 }));
 
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async <T>(user: T) => user }));
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
   resolveUntrustedKeyLimits: async (_owner: unknown, key: { rateLimit: unknown }) => ({
     rateLimit: key.rateLimit,

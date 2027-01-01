@@ -3,7 +3,7 @@ import type { ConfidenceGateMode } from '../../schemas/settings';
 import { IBaseRepository } from './BaseTypes';
 import { ICreditHolder, ICreditHolderMethods } from './CreditHolderTypes';
 import { IModelConfig } from './ModelConfigTypes';
-import { IShareableDocument, IShareableStaticMethods } from './ShareableDocumentTypes';
+import { IShareableDocument, IShareableStaticMethods, ISpaceShare } from './ShareableDocumentTypes';
 import type { IUserDocument } from './UserTypes';
 
 export interface IAgentMethods {
@@ -232,6 +232,9 @@ export interface IAgent extends ICreditHolder, IModelConfig {
   userId?: string;
   organizationId?: string;
   isSystem?: boolean;
+
+  /** Space reader shares (packages/database SpaceShareableSchema); owner-written only. */
+  spaces?: ISpaceShare[];
 
   projectId?: string; // Reference to the Project that powers this agent (optional for project-independent agents)
 

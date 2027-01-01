@@ -1,5 +1,7 @@
 import { isObjectId } from '../../ids';
+import { unexpectedStatus } from '../../rateLimit';
 import { defineResource } from '../../resource';
+import type { TransportResponse } from '../../transport/types';
 import {
   DEFAULT_REPLY_CHARS,
   NOTEBOOK_NOT_FOUND,
@@ -38,10 +40,10 @@ function renderTurn(turn: Turn, index: number): string {
   return [head, '### Prompt', prompt, '### Reply', reply].join('\n\n');
 }
 
-function refusal(status: number, what: string): Error {
-  if (status === 404) return new Error(NOTEBOOK_NOT_FOUND);
-  if (status === 403) return new Error(NOTEBOOKS_FORBIDDEN);
-  return new Error(`${what} failed with HTTP ${status}. Try again shortly.`);
+function refusal(res: TransportResponse, what: string): Error {
+  if (res.status === 404) return new Error(NOTEBOOK_NOT_FOUND);
+  if (res.status === 403) return new Error(NOTEBOOKS_FORBIDDEN);
+  return new Error(unexpectedStatus(res, what));
 }
 
 export const notebookResource = defineResource({
@@ -62,12 +64,12 @@ export const notebookResource = defineResource({
   async read(uri, { id }, ctx) {
     if (!isObjectId(id)) throw new Error('Not a notebook id: expected b4m://notebook/<24-character id>.');
     const session = await ctx.transport.call('getSessionById', { params: { id } });
-    if (session.status !== 200) throw refusal(session.status, 'Reading the notebook');
+    if (session.status !== 200) throw refusal(session, 'Reading the notebook');
     const quests = await ctx.transport.call('listSessionQuests', {
       params: { id },
       query: { limit: TRANSCRIPT_TURNS, order: 'desc' },
     });
-    if (quests.status !== 200) throw refusal(quests.status, 'Reading the notebook');
+    if (quests.status !== 200) throw refusal(quests, 'Reading the notebook');
 
     const name = String((session.json as { name?: unknown } | undefined)?.name ?? '');
     const body = (quests.json ?? {}) as { data?: UpstreamQuest[]; next_cursor?: unknown };

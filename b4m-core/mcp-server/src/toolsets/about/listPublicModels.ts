@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { unexpectedStatus } from '../../rateLimit';
 import { CURSOR_HINT, envelope, fail, ok, paginationInput, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
 
@@ -38,7 +39,7 @@ export const listPublicModels = defineTool({
       );
     }
     if (res.status === 422) return fail(CURSOR_HINT);
-    if (res.status !== 200) return fail(`Listing models failed with HTTP ${res.status}. Try again shortly.`);
+    if (res.status !== 200) return fail(unexpectedStatus(res, 'Listing models'));
     const body = (res.json ?? {}) as { data?: UpstreamModel[]; next_cursor?: unknown };
     const models = (body.data ?? []).map(m => ({
       id: String(m.id ?? ''),

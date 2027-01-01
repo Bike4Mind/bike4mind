@@ -1873,8 +1873,10 @@ export async function processFabFilesServer(
 
         sendStatusUpdate(`Processing image file ${file.fileName}...`);
 
-        const fileUrl = file.filePath ? await getCachedSignedUrl(file.filePath, storage, db) : undefined;
-        if (!fileUrl) {
+        const sendImageLink = modelInfo?.backend !== ModelBackend.SubQ;
+        if (!file.filePath) throw new Error(`No storage path for image file ${file.fileName}`);
+        const fileUrl = sendImageLink ? await getCachedSignedUrl(file.filePath, storage, db) : undefined;
+        if (sendImageLink && !fileUrl) {
           throw new Error(`Failed to get signed URL for file ${file.fileName}`);
         }
 
@@ -1889,10 +1891,13 @@ export async function processFabFilesServer(
           // Same OpenAI base64 block. Only deepseek-flash is multimodal; the
           // supportsVision gate above keeps deepseek-v4-pro from ever reaching
           // this switch, so grouping on the backend is safe.
-          case ModelBackend.DeepSeek: {
+          case ModelBackend.DeepSeek:
+          // SubQ takes the same base64 `image_url` block and rejects an http(s) URL with a 400, so the
+          // bytes are always inlined here.
+          case ModelBackend.SubQ: {
             // Download image from S3 and send as base64 data URL.
             // Presigned S3 URLs cause timeouts when OpenAI/XAI servers try to fetch them.
-            const openaiImageBuffer = await storage.download(file.filePath!);
+            const openaiImageBuffer = await storage.download(file.filePath);
             const { mime: openaiMimeType } = await getFileType(openaiImageBuffer, file.fileName, file.mimeType);
             const openaiBase64 = openaiImageBuffer.toString('base64');
 
@@ -1905,7 +1910,7 @@ export async function processFabFilesServer(
             // Add filename and fabFileId as text context to prevent hallucinated filenames
             imageContent.push({
               type: 'text',
-              text: `Image URL: ${fileUrl}\nFile: "${file.fileName}" (fabFileId: ${file.id})\nWhen referencing this file, use the exact filename "${file.fileName}" — do not rename based on image content.`,
+              text: `${fileUrl ? `Image URL: ${fileUrl}\n` : ''}File: "${file.fileName}" (fabFileId: ${file.id})\nWhen referencing this file, use the exact filename "${file.fileName}" \u2014 do not rename based on image content.`,
             });
             delivered = true;
             fullyDelivered = true; // images are always delivered whole

@@ -1250,6 +1250,32 @@ describe('POST /api/ai/v1/completions - rate limits from the real limiters', () 
     expect(body).not.toHaveProperty('retryAfter');
     expect(body).not.toHaveProperty('rateLimitHeaders');
   });
+
+  it('returns the unpaid daily limit message and upgradeUrl in the error envelope', async () => {
+    const actual = await loadActualAuth();
+    vi.mocked(checkApiKeyRateLimitOrThrow).mockImplementationOnce(actual.checkApiKeyRateLimitOrThrow);
+    const error = "Daily limit reached: accounts that haven't paid can make 7 API requests per day with each key.";
+    mockCheckApiKeyRateLimit.mockResolvedValue({
+      allowed: false,
+      error,
+      retryAfter: 3600,
+      limitType: 'day',
+      limit: 7,
+      upgradeUrl: 'https://app.example.com/billing/plans',
+      headers: { 'X-RateLimit-Limit-Day': 7, 'X-RateLimit-Remaining-Day': 0 },
+    });
+
+    const res = await post();
+    const body = await expectJsonError(res, 429);
+    expect(res.headers.get('retry-after')).toBe('3600');
+    expect(body).toMatchObject({
+      error,
+      errorCode: 'api_key_daily_limit_exceeded',
+      limit: 7,
+      windowSeconds: 86_400,
+      upgradeUrl: 'https://app.example.com/billing/plans',
+    });
+  });
 });
 
 describe('POST /api/ai/v1/completions - body-parser error handler', () => {

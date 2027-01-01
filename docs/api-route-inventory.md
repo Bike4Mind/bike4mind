@@ -551,6 +551,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/agents/[id]/generate-description` | POST | jwt+key | `agents:write` | - | no | - | 1: `utils/agentsAPICalls.ts` |
 | `/api/agents/[id]/generate-system-prompt` | POST | jwt+key | `agents:write` | - | no | - | 1: `utils/agentsAPICalls.ts` |
 | `/api/agents/[id]/missions` | GET, POST | jwt+key | `agents:read`, `agents:write` | - | no | - | 1: `hooks/data/deepAgents.ts` |
+| `/api/agents/[id]/space-shares` | POST, DELETE | jwt | - | - | no | - | 1: `utils/agentsAPICalls.ts` |
 | `/api/agents/[id]/transfer-credits` | POST | jwt+key | `agents:write` | - | no | - | 1: `components/Agent/AgentCreditManagement.tsx` |
 | `/api/agents/create-from-context` | POST | jwt+key | `agents:write` | - | no | - | 1: `components/commands/CreateAgentCommand.ts` |
 
@@ -1267,6 +1268,12 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/model-hub/curated/v2/[file]` | GET | handler | - | - | no | - | 0 |
+
+### model-trial
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/model-trial` | GET | jwt | - | - | no | - | 1: `hooks/data/modelTrial.ts` |
 
 ### models
 

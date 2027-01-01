@@ -1,6 +1,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { ToolContext } from './context';
 import type { JobStatus } from './jobs/types';
+import { rateLimitMessage } from './rateLimit';
 import { fail, ok, pending, type ResourceLink } from './results';
 import type { TransportResponse } from './transport/types';
 
@@ -30,7 +31,7 @@ export function startRefusal(res: TransportResponse, ctx: ToolContext, what: str
   const message = typeof body.error === 'string' && body.error ? body.error.replace(/\.+$/, '') : null;
   const billing = billingRefusal(code, ctx.baseUrl, what);
   if (billing) return fail(billing);
-  if (res.status === 429) return fail(`Rate limited. Wait a minute, then try again.`);
+  if (res.status === 429) return fail(rateLimitMessage(res));
   if (res.status === 401 || (res.status === 403 && !code))
     return fail(`This key cannot ${what}: ${message?.replace(/\.$/, '') ?? `HTTP ${res.status}`}.`);
   const detail = message ?? `HTTP ${res.status}`;

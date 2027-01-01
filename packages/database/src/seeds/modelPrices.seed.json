@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T08:58:58.704Z",
+  "generatedAt": "2026-12-30T12:10:55.091Z",
   "entries": [
     {
       "modelId": "claude-fable-5",
@@ -1060,6 +1060,30 @@
           "input": 0.0000011,
           "output": 0.0000044,
           "cache_read": 2.75e-7
+        }
+      }
+    },
+    {
+      "modelId": "subq-savant-1.4",
+      "unit": "per_token",
+      "pricing": {
+        "4194304": {
+          "input": 1.0000000000000001e-7,
+          "output": 5e-7,
+          "cache_read": 1e-8,
+          "image_input": 2.0000000000000002e-7
+        }
+      }
+    },
+    {
+      "modelId": "subq-savant-1.5",
+      "unit": "per_token",
+      "pricing": {
+        "4194304": {
+          "input": 1.0000000000000001e-7,
+          "output": 5e-7,
+          "cache_read": 1e-8,
+          "image_input": 2.0000000000000002e-7
         }
       }
     },

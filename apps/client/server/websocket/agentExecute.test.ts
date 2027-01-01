@@ -1055,6 +1055,46 @@ describe('agent_execute API-key check outcome', () => {
     expect(startAgentExecution).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      'an upgradeUrl',
+      { errorCode: 'api_key_daily_limit_exceeded', upgradeUrl: 'https://app.example.test/billing/plans' },
+    ],
+    ['no upgradeUrl', { errorCode: 'api_key_rate_limit_exceeded' }],
+  ])('relays a rate-limited key as its own refusal with %s, without trying the JWT', async (_label, refusal) => {
+    vi.mocked(verifyApiKey).mockResolvedValueOnce({ keyId: 'key-1', userId: 'user-1' } as never);
+    vi.mocked(checkApiKeyRateLimitOrThrow).mockRejectedValueOnce(
+      new TooManyRequestsError('Limit reached', { ...refusal, retryAfter: 60, rateLimitHeaders: {} })
+    );
+
+    await (func as unknown as (event: unknown, context: unknown, logger: unknown) => Promise<unknown>)(
+      event,
+      {},
+      noopLogger
+    );
+
+    expect(sentFrames()).toEqual([{ action: 'agent_error', message: 'Limit reached', ...refusal, retryAfter: 60 }]);
+    expect(verifyJwtToken).not.toHaveBeenCalled();
+    expect(startAgentExecution).not.toHaveBeenCalled();
+  });
+
+  it('relays a rate-limited JWT with its own message', async () => {
+    vi.mocked(verifyApiKey).mockRejectedValueOnce(new UnauthorizedError('Invalid or expired API key'));
+    vi.mocked(verifyJwtToken).mockResolvedValueOnce({ id: 'user-1' } as never);
+    vi.mocked(checkRateLimit).mockRejectedValueOnce(
+      new TooManyRequestsError('Rate limit exceeded', { retryAfter: 60 })
+    );
+
+    await (func as unknown as (event: unknown, context: unknown, logger: unknown) => Promise<unknown>)(
+      event,
+      {},
+      noopLogger
+    );
+
+    expect(sentFrames()).toEqual([{ action: 'agent_error', message: 'Rate limit exceeded', retryAfter: 60 }]);
+    expect(startAgentExecution).not.toHaveBeenCalled();
+  });
+
   it('keeps the auth-failed error for an unknown key that the JWT check also rejects', async () => {
     vi.mocked(verifyApiKey).mockRejectedValueOnce(new UnauthorizedError('Invalid or expired API key'));
     vi.mocked(verifyJwtToken).mockRejectedValueOnce(new Error('bad token'));

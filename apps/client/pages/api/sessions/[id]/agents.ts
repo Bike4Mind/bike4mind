@@ -9,6 +9,7 @@ import { findUsableAttachedAgents } from '@bike4mind/services/llm/attachedAgents
 import { BadRequestError, NotFoundError } from '@bike4mind/common';
 import { presentAgentsForViewer } from '@server/agents/presentAgentsForViewer';
 import { assertSessionAccess } from '@bike4mind/server-utils/utils/sessionAccess';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { redactSessionForClient } from '@bike4mind/common';
 
 const handler = baseApi()
@@ -24,7 +25,11 @@ const handler = baseApi()
 
       const agentIds = await sessionRepository.getAttachedAgents(sessionId);
       const sessionOwner = session.userId !== req.user!.id ? await userRepository.findById(session.userId) : null;
-      const validAgents = await findUsableAttachedAgents(agentIds, [req.user!, sessionOwner], agentRepository);
+      const validAgents = await findUsableAttachedAgents(
+        agentIds,
+        [await withSpaceReach(req.user!), sessionOwner],
+        agentRepository
+      );
 
       res.json({ agents: await presentAgentsForViewer(validAgents, req.user!.id) });
     })
@@ -45,7 +50,7 @@ const handler = baseApi()
       await assertSessionAccess(sessionId, req.user!.id, 'write', req.user!.groups ?? []);
 
       // Object-level authz honoring owner + user-shares + group-shares
-      const agent = await agentRepository.shareable.findAccessibleById(req.user!, agentId);
+      const agent = await agentRepository.shareable.findAccessibleById(await withSpaceReach(req.user!), agentId);
       if (!agent) {
         throw new NotFoundError('Agent not found');
       }

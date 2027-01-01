@@ -149,7 +149,8 @@ export async function runQueuedFunctionCall(
 
 /**
  * The caller's own call while its result is kept; another person's id reads as a missing one. A call still
- * `queued` past every receive is ended `error`/`worker_lost` here, the one place that sees it.
+ * `queued` past every receive, or still `running` past the consumer's timeout, is ended `error`/`worker_lost`
+ * here: a redelivery ends a lost worker too, but none comes once the job has used its last receive.
  */
 export async function readFunctionCall(
   caller: Pick<CallableFunctionCaller, 'id'>,
@@ -157,12 +158,15 @@ export async function readFunctionCall(
 ): Promise<ICallableFunctionResultDocument | null> {
   if (!/^[0-9a-f]{24}$/.test(callId)) return null;
   const call = await callableFunctionResultRepository.findForCaller(callId, caller.id);
-  if (call?.state !== 'queued') return call;
-  const { queuedSince } = pendingSince();
-  if (call.createdAt >= queuedSince) return call;
-  if (await callableFunctionResultRepository.endUnclaimed(callId, queuedSince)) {
-    await callableFunctionCallRepository.rewrite(callId, { outcome: 'error', reason: 'worker_lost' });
-  }
+  if (!call || call.state === 'finished') return call;
+  const { queuedSince, runningSince } = pendingSince();
+  const queued = call.state === 'queued';
+  if (queued ? call.createdAt >= queuedSince : call.updatedAt >= runningSince) return call;
+  const ended = queued
+    ? await callableFunctionResultRepository.endUnclaimed(callId, queuedSince)
+    : await callableFunctionResultRepository.endLost(callId, runningSince);
+  if (ended) await callableFunctionCallRepository.rewrite(callId, { outcome: 'error', reason: 'worker_lost' });
+  // Read again even when nothing was ended: a claim, a finish or a cancel may have landed since the first read.
   return callableFunctionResultRepository.findForCaller(callId, caller.id);
 }
 

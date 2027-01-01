@@ -6,7 +6,7 @@ import { videoGenerationKeys } from './videoGenerationKeys';
 describe('videoGenerationKeys', () => {
   it('nests every key under the all prefix', () => {
     expect(videoGenerationKeys.all).toEqual(['videoGenerations']);
-    expect(videoGenerationKeys.models).toEqual(['videoGenerations', 'models']);
+    expect(videoGenerationKeys.models('org-1')).toEqual(['videoGenerations', 'models', 'org-1']);
     expect(videoGenerationKeys.list).toEqual(['videoGenerations', 'list']);
     expect(videoGenerationKeys.details).toEqual(['videoGenerations', 'detail']);
     expect(videoGenerationKeys.detail('job-1')).toEqual(['videoGenerations', 'detail', 'job-1']);

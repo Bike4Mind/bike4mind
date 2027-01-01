@@ -5,6 +5,7 @@ import { GeminiCachingAdapter } from './gemini';
 import { XAICachingAdapter } from './xai';
 import { KimiCachingAdapter } from './kimi';
 import { DeepSeekCachingAdapter } from './deepseek';
+import { SubqCachingAdapter } from './subq';
 import { ModelBackend } from '@bike4mind/common';
 
 /**
@@ -31,6 +32,7 @@ const ADAPTERS: Record<ModelBackend, ICachingAdapter> = {
   [ModelBackend.XAI]: new XAICachingAdapter(),
   [ModelBackend.Kimi]: new KimiCachingAdapter(),
   [ModelBackend.DeepSeek]: new DeepSeekCachingAdapter(),
+  [ModelBackend.SubQ]: new SubqCachingAdapter(),
   [ModelBackend.Ollama]: new NoOpCachingAdapter(),
   [ModelBackend.OpenAICompatible]: new NoOpCachingAdapter(),
   [ModelBackend.BFL]: new NoOpCachingAdapter(),

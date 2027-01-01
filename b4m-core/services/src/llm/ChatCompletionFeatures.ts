@@ -12,6 +12,7 @@ import type { ChatCreditHolds } from './chatCreditHold';
 import type {
   CheapLaneExecutionOptions,
   ISpendFreezeRepository,
+  SpaceReach,
   IUserApiKeyRepository,
   UserLimitEventKind,
 } from '@bike4mind/common';
@@ -456,6 +457,11 @@ export interface IChatCompletionServiceOptions {
   imageProcessorLambdaName?: string; // Lambda function name for image processing
   abilityGetter: (user: IUserDocument | undefined) => MongoAbility;
   /**
+   * The requester's live Space reach, resolved by the host. Lets the turn run an agent a Space shared
+   * with them. Kept off the user so it never widens the turn's CASL ability.
+   */
+  spaceReach?: SpaceReach;
+  /**
    * `{ surface id: tool names }` denied to sessions on that surface, unioned with `session.disabledTools`.
    * Required on purpose: it is an options property every construction site must answer, so a new site
    * that forgets it is a compile error rather than a silent hole in the surface denials. The open-core
@@ -555,6 +561,8 @@ export interface IChatCompletionServiceOptions {
     /** Set when the account is out of credits: the platform pays for the turn out of this budget. */
     budget?: CheapLaneBudget;
   };
+  /** See ModelAdmissionInput.grantedModelId. Set with a `cheapLane` that carries the budget paying for the turn. */
+  grantedModelId?: string;
   /**
    * Resolve a session-activatable registry prompt's CURRENT content by id (e.g. 'triage_router').
    * Injected so the core takes no dependency on the app-layer prompt registry; the injector also
@@ -711,6 +719,7 @@ export type ChatCompletionContext = Pick<
   | 'priorUserPrompts'
   | 'fabFilesToMessages'
   | 'onFeatureUsed'
+  | 'spaceReach'
 > & {
   sendStatusUpdate: (
     q: IChatHistoryItemDocument,

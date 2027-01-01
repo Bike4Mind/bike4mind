@@ -88,6 +88,13 @@ import { estimateImageCredits } from '@bike4mind/services/imageCost';
 import ImageGenerationModelSelectionModal from './ImageGenerationModelSelectionModal';
 import { formatImageToolPrice } from './useImageToolPrice';
 
+// Before the scheduled image-model sunsets, so these cases hold whatever today is.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
+
 describe('ImageGenerationModelSelectionModal — handleModelChange size reset', () => {
   beforeEach(() => {
     mockSetLLM.mockClear();

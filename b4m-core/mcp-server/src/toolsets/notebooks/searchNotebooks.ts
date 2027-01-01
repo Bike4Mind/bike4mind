@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { rateLimitMessage, unexpectedStatus } from '../../rateLimit';
 import { CURSOR_HINT, envelope, fail, ok, paginationInput, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
+import type { TransportResponse } from '../../transport/types';
 import { NOTEBOOKS_FORBIDDEN } from './turns';
 
 const notebookSchema = z.object({
@@ -28,18 +30,16 @@ interface UpstreamScore {
  * The message for a failed searchSessions call, shared with `search` (toolsets/searchFetch). `alternative` is the
  * caller's free fallback, offered after the fix, e.g. "omit query to list recent notebooks".
  */
-export function searchFailure(
-  status: number,
-  body: { errorCode?: unknown; error?: unknown },
-  alternative?: string
-): string {
+export function searchFailure(res: TransportResponse, alternative?: string): string {
+  const { status } = res;
+  const body = (res.json ?? {}) as { errorCode?: unknown; error?: unknown };
   const or = alternative ? `, or ${alternative}` : '';
   if (status === 403) return `${NOTEBOOKS_FORBIDDEN} Or AI features or spending are off on the account.`;
   if (status === 422 && body.errorCode === 'insufficient_credits')
     return `Not enough credits for a notebook search. Add credits in Bike4Mind${or}.`;
   if (status === 422 && body.errorCode === 'spend_cap_exceeded' && typeof body.error === 'string')
     return alternative ? `${body.error} ${alternative[0].toUpperCase()}${alternative.slice(1)}.` : body.error;
-  if (status === 429) return 'Too many requests for this key. Wait a minute, then retry.';
+  if (status === 429) return rateLimitMessage(res);
   return `Searching notebooks failed with HTTP ${status}. Try again shortly${or}.`;
 }
 
@@ -106,7 +106,7 @@ export const searchNotebooks = defineTool({
       const res = await ctx.transport.call('listSessions', { query: { limit, cursor } });
       if (res.status === 422) return fail(CURSOR_HINT);
       if (res.status === 403) return fail(NOTEBOOKS_FORBIDDEN);
-      if (res.status !== 200) return fail(`Listing notebooks failed with HTTP ${res.status}. Try again shortly.`);
+      if (res.status !== 200) return fail(unexpectedStatus(res, 'Listing notebooks'));
       const body = (res.json ?? {}) as { data?: UpstreamSession[]; next_cursor?: unknown };
       return ok({
         notebooks: (body.data ?? []).map(s => ({
@@ -126,10 +126,7 @@ export const searchNotebooks = defineTool({
     const res = await ctx.transport.call('searchSessions', {
       body: { query, topK: limit, ...(min_similarity !== undefined ? { minSimilarity: min_similarity } : {}) },
     });
-    if (res.status !== 200)
-      return fail(
-        searchFailure(res.status, (res.json ?? {}) as { errorCode?: unknown; error?: unknown }, LIST_INSTEAD)
-      );
+    if (res.status !== 200) return fail(searchFailure(res, LIST_INSTEAD));
     const body = (res.json ?? {}) as { sessionIds?: unknown[]; scores?: UpstreamScore[]; partial?: unknown };
     const scores = new Map((body.scores ?? []).map(s => [String(s.sessionId ?? ''), s]));
     return ok({

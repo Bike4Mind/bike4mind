@@ -52,6 +52,7 @@ import {
 import { Logger } from '@bike4mind/observability';
 import { handleGateResponse } from '@bike4mind/server-utils/agentExecution/gateResponse';
 import { sendAgentEvent } from '@bike4mind/server-utils/agentExecution/sendAgentEvent';
+import { rateLimitRefusalFields } from './rateLimitRefusal';
 
 // ---------------------------------------------------------------------------
 // Schemas
@@ -217,6 +218,11 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
   // Re-attaching to a running execution is the client reconnecting, not the user acting.
   const isUserAction = body.command !== 'reconnect';
 
+  const refuseRateLimited = async (error: TooManyRequestsError) => {
+    await sendRateLimitRefusal(connectionId, endpoint, error);
+    return { statusCode: 200 };
+  };
+
   // Authenticate
   let userId: string;
   let apiKeyInfo: ApiKeyInfo | undefined;
@@ -229,6 +235,8 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
       method: 'WS',
     });
   } catch (apiKeyError) {
+    // The key is valid but over its limit: a JWT verdict would hide that behind "Authentication failed".
+    if (apiKeyError instanceof TooManyRequestsError) return refuseRateLimited(apiKeyError);
     // The key check itself failed (database unreachable): report that, not a JWT verdict.
     if (isAuthInfraFailure(apiKeyError)) {
       await sendAgentEvent(connectionId, endpoint, { action: 'agent_error', message: apiKeyError.message });
@@ -240,6 +248,7 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
       userId = user.id;
       await checkRateLimit(userId, undefined, { bucket: 'ws' });
     } catch (error) {
+      if (error instanceof TooManyRequestsError) return refuseRateLimited(error);
       await sendAgentEvent(connectionId, endpoint, {
         action: 'agent_error',
         message: error instanceof ForbiddenError || isAuthInfraFailure(error) ? error.message : 'Authentication failed',
@@ -288,6 +297,18 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
 // ---------------------------------------------------------------------------
 // Command handlers
 // ---------------------------------------------------------------------------
+
+async function sendRateLimitRefusal(
+  connectionId: string,
+  endpoint: string,
+  error: TooManyRequestsError
+): Promise<void> {
+  await sendAgentEvent(connectionId, endpoint, {
+    action: 'agent_error',
+    message: error.message,
+    ...rateLimitRefusalFields(error),
+  });
+}
 
 /**
  * The client behind a socket, for usage analytics. Only `handoffPlatform` names one: `source` is 'cli' for every
@@ -355,12 +376,7 @@ async function handleStart(
     );
   } catch (error) {
     if (!(error instanceof TooManyRequestsError)) throw error;
-    await sendAgentEvent(connectionId, endpoint, {
-      action: 'agent_error',
-      message: error.message,
-      ...(typeof error.additionalInfo?.errorCode === 'string' ? { errorCode: error.additionalInfo.errorCode } : {}),
-      ...(typeof error.additionalInfo?.retryAfter === 'number' ? { retryAfter: error.additionalInfo.retryAfter } : {}),
-    });
+    await sendRateLimitRefusal(connectionId, endpoint, error);
     return;
   }
 

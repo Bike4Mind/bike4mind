@@ -17,6 +17,8 @@ vi.mock('./tagCache', () => ({ tagCacheManager: { clearAllCaches: vi.fn().mockRe
 import { FIRST_SIGNUP_SESSION_KEY } from './firstSignupSession';
 import { MFA_ENROLLMENT_HINT_KEY } from './mfaEnrollmentHint';
 import { clearClientCaches } from './clearClientCaches';
+import { billingAccountHeaders } from '../components/Credits/billingAccountHeader';
+import { useSelectedAccount } from '../components/Credits/selectedAccountStore';
 import { useChatInput } from '../hooks/useChatInput';
 import { getStoredJupyterConfig, subscribeStoredJupyterConfig } from './jupyterBrowserClient';
 
@@ -105,6 +107,19 @@ describe('clearClientCaches identity-scoped stores', () => {
 
     expect(localStorage.getItem('chat-input-drafts')).toBeNull();
     expect(useChatInput.getState().getDraft('__new_notebook__')).toBe('');
+  });
+
+  it('drops the selected account, so no request names a payer after the wipe or a reload', async () => {
+    useSelectedAccount.getState().setSelectedAccount({ id: 'org-1', name: 'Team', personal: false, credits: 5 });
+    expect(Object.values(billingAccountHeaders())).toEqual(['org-1']);
+    expect(localStorage.getItem('selected-account-storage')).toContain('org-1');
+
+    await clearClientCaches();
+    expect(localStorage.getItem('selected-account-storage')).toBeNull();
+    expect(billingAccountHeaders()).toEqual({});
+
+    await useSelectedAccount.persist.rehydrate();
+    expect(billingAccountHeaders()).toEqual({});
   });
 
   it('drops the saved Jupyter server and token', async () => {

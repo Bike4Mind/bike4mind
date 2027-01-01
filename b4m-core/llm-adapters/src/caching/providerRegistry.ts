@@ -96,6 +96,18 @@ export const CACHING_CAPABILITIES: Record<ModelBackend, ProviderCachingCapabilit
     // uses Flash's figure as the estimate for both.
     costSavings: 98,
   },
+  [ModelBackend.SubQ]: {
+    backend: ModelBackend.SubQ,
+    supported: true,
+    automatic: true,
+    // prompt_cache_key steers which cache a request lands on; there is no explicit cache write.
+    explicitControl: false,
+    // No published floor.
+    minTokens: 0,
+    maxTTL: 'auto',
+    // Cached input is $0.005/M against $0.05/M.
+    costSavings: 90,
+  },
   [ModelBackend.Ollama]: {
     backend: ModelBackend.Ollama,
     supported: false,

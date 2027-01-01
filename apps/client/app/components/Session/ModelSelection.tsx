@@ -38,7 +38,8 @@ import { adminTabToSlug } from '@client/app/components/admin/adminTabSlugs';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useBillingView } from '@client/app/components/subscription/BillingDeepLinkModals';
-import LockedModelsSection from './LockedModelsSection';
+import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
+import LockedModelsSection, { type LockedModelsPlan } from './LockedModelsSection';
 import { useAccessibleModels } from '@client/app/hooks/useAccessibleModels';
 import FilterAltIcon from '@mui/icons-material/FilterAlt';
 import {
@@ -76,6 +77,10 @@ import { menuSurfaceSx, selectListboxSx } from '@client/app/components/layouts/N
 // Add any model IDs you want to hide here
 const emptyRecord: Record<string, number> = {};
 const emptyIds: string[] = [];
+
+const PRO_PLAN = SUBSCRIPTION_PLANS.find(plan => plan.name === 'Professional');
+// Without the plan the rows still open the plans page; they only lose their estimates.
+const LOCKED_MODELS_PLAN: LockedModelsPlan = { name: 'Professional', monthlyCredits: PRO_PLAN?.credits ?? 0 };
 
 const EXCLUDED_MODEL_IDS: ModelName[] = [
   // Now handled in admin settings
@@ -174,6 +179,8 @@ interface ModelSelectionProps {
   isModelSelectable?: (model: ModelInfo) => boolean;
   /** Hides the admin "Manage models" button, for embedded pickers whose host modal would stay open over /admin. */
   hideManageModels?: boolean;
+  /** The chat picker can carry a locked text model into this Billing entry. */
+  upgradeSessionId?: string | null;
 }
 
 export const SELF_HOSTED_BACKEND = SELF_HOSTED_PICKER_GROUP;
@@ -194,6 +201,7 @@ export const BACKEND_PRIORITY = [
   'xAI',
   'DeepSeek',
   'Moonshot',
+  'SubQ',
   'Mistral',
   'Black Forest Labs',
   'Cohere',
@@ -633,6 +641,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
   stickyHeader,
   isModelSelectable,
   hideManageModels,
+  upgradeSessionId,
 }) => {
   const { isLoading, error } = useModelInfo();
   const {
@@ -649,6 +658,7 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
   const theme = useTheme();
   const mode = theme.palette.mode;
   const isAdmin = useUser(s => s.isAdmin);
+  const userId = useUser(s => s.currentUser?.id);
   const setAdminTab = useAdminModal(s => s.setActiveTab);
   const navigate = useNavigate();
   const {
@@ -863,10 +873,25 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
 
   // lastUsedTextModel / lastUsedImageModel now ride along in buildModelSelectionPatch, which
   // setModel applies - see aiSettingsUtils.
-  const handleUpgrade = useCallback(() => {
-    onSelectionComplete?.();
-    openBillingView('plans');
-  }, [onSelectionComplete, openBillingView]);
+  const handleUpgrade = useCallback(
+    (lockedModel?: ModelInfo) => {
+      onSelectionComplete?.();
+      if (userId && lockedModel?.type === 'text' && upgradeSessionId !== undefined) {
+        openBillingView('plans', {
+          upgradeModel: {
+            id: lockedModel.id,
+            name: lockedModel.name,
+            sessionId: upgradeSessionId,
+            userId,
+            at: Date.now(),
+          },
+        });
+      } else {
+        openBillingView('plans');
+      }
+    },
+    [upgradeSessionId, userId, onSelectionComplete, openBillingView]
+  );
 
   // The free-tier gate locks every modality, so the locked group follows the type the list shows
   // (same choice as `availableModels` above).
@@ -1606,7 +1631,11 @@ const ModelSelection: React.FC<ModelSelectionProps> = ({
         </Box>
       )}
 
-      <LockedModelsSection models={lockedPickerModels} onUpgrade={isBillingEnabled ? handleUpgrade : undefined} />
+      <LockedModelsSection
+        models={lockedPickerModels}
+        onUpgrade={isBillingEnabled ? handleUpgrade : undefined}
+        plan={LOCKED_MODELS_PLAN}
+      />
     </Box>
   );
 };

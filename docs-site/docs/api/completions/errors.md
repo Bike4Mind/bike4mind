@@ -69,7 +69,7 @@ The `code` enum also includes `spend_cap_exceeded`, `spend_frozen`, `free_quest_
 Your key has a per-minute and a daily request limit. Some accounts also have a tokens-per-minute limit and a limit on completions in flight at once. A 429 for one of these names it in `errorCode`:
 
 - `api_key_rate_limit_exceeded`: the key's per-minute request limit. Wait for `Retry-After` seconds.
-- `api_key_daily_limit_exceeded`: the key's daily request limit. Wait for `Retry-After` seconds.
+- `api_key_daily_limit_exceeded`: the key's daily request limit. Wait for `Retry-After` seconds. When a lower limit for accounts that haven't paid refused the request, the body can also carry `upgradeUrl`, where the account owner can buy credits or subscribe.
 - `token_rate_limit_exceeded`: wait for `Retry-After` seconds. A retry can be refused again while your usage in the last minute is still over the limit.
 - `concurrency_limit_exceeded`: retry when one of your running completions finishes.
 

@@ -1,0 +1,10 @@
+{
+  "object": "list",
+  "data": [
+    { "id": "subq-savant-1.4", "name": "SubQ Savant 1.4", "object": "model", "created": 0, "owned_by": "subquadratic" },
+    { "name": "no id", "object": "model" },
+    { "id": 42, "object": "model" },
+    { "id": "subq-savant-1.5", "object": "file" },
+    null
+  ]
+}

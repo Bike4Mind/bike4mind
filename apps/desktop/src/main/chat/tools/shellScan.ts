@@ -176,6 +176,8 @@ export interface ShellScan {
   writes: string[];
   /** Folders whose contents the script may rewrite, such as an archive's extraction folder. */
   writtenTrees: string[];
+  /** The `writtenTrees` that hold nothing new beyond `writes` (`InPlaceWrites.restored`), such as `git restore .`. */
+  restoredTrees?: string[];
   /**
    * What the commands that are not read-only name, and the folder each runs in. A path named only by a
    * command that reads lies outside it, so auto mode need not ask about a folder that is only read.
@@ -1141,7 +1143,7 @@ const REBINDS_HOME = /(^|[^$\w{])(HOME|PWD|OLDPWD|CDPATH)\b/;
 /** A longer script is not read at all. */
 const MAX_SCRIPT = 16384;
 
-/** How long a scan may take before the script counts as unread; a WSL folder answers through the VM. */
+/** How long a scan may take before it counts as unfinished; a WSL folder answers through the VM. */
 const SCAN_DEADLINE_MS = 5000;
 const WSL_SCAN_DEADLINE_MS = 15000;
 
@@ -9397,34 +9399,38 @@ const TEST_EXPRESSIONS = new Set([
 ]);
 
 /**
+ * The nodes under a test expression that are not themselves one, operators included, in source order. Iterative: the
+ * parse nests a `-a`, `-o`, `&&` or `! ! !` chain one level per term, too deep to recurse into.
+ */
+function testExpressionLeaves(root: Node): Node[] {
+  const found: Node[] = [];
+  const pending: Node[] = [root];
+  for (let top = pending.pop(); top !== undefined; top = pending.pop()) {
+    if (!TEST_EXPRESSIONS.has(top.type)) {
+      found.push(top);
+      continue;
+    }
+    const children = top.children;
+    for (let at = children.length - 1; at >= 0; at--) {
+      const child = children[at];
+      if (child) pending.push(child);
+    }
+  }
+  return found;
+}
+
+/**
  * The words of `node` bash brace-expands: a command's, a declaration's (`local x=...` too), an `unset`'s, a `[`
  * test's, an array's, a for or select loop's list and a redirect target. Not a plain assignment, a here-string, a
  * `case` word or pattern, or a `[[` test.
  */
 function braceExpandedWords(node: Node): Node[] {
   const named = node.namedChildren.filter((child): child is Node => child !== null && child.type !== 'comment');
-  // Iterative, in source order: a long `! ! ! x` or `-a` chain would overflow the stack if recursed.
-  const leaves = (root: Node): Node[] => {
-    const found: Node[] = [];
-    const pending: Node[] = [root];
-    for (let top = pending.pop(); top !== undefined; top = pending.pop()) {
-      if (!TEST_EXPRESSIONS.has(top.type)) {
-        found.push(top);
-        continue;
-      }
-      const children = top.namedChildren;
-      for (let at = children.length - 1; at >= 0; at--) {
-        const child = children[at];
-        if (child !== null && child !== undefined) pending.push(child);
-      }
-    }
-    return found;
-  };
   switch (node.type) {
     case 'command':
       return named.filter(child => child.type !== 'variable_assignment' && !child.type.endsWith('redirect'));
     case 'test_command':
-      return node.firstChild?.type === '[' ? named.flatMap(leaves) : [];
+      return node.firstChild?.type === '[' ? named.flatMap(testExpressionLeaves).filter(leaf => leaf.isNamed) : [];
     case 'declaration_command':
     case 'unset_command':
     case 'array':
@@ -9498,6 +9504,7 @@ async function ownPlaces(
 /**
  * Every simple command a shell script would run, and every directory outside the project it
  * names. Null when the script does not parse; the caller decides by what the text names.
+ * Rejects when the scan does not finish (past its deadline, or it throws), which is not the same as null.
  *
  * `cd`, `pushd` and `popd` move the directory later commands resolve against, except inside a
  * subshell, a `$( )` or a pipeline, where the shell discards the move. An argument built from a
@@ -9764,6 +9771,9 @@ export async function scanShell(
     const redirectedWords = new Map<number, string>();
     const writes = new Set<string>();
     const writtenTrees = new Set<string>();
+    /** The `writtenTrees` something other than a restore from git wrote. */
+    const rewrittenTrees = new Set<string>();
+    let restoring = false;
     // Commands that write, or may change what git or a walk lists, in the order read; see `trusted`.
     const touchedBy: number[] = [];
     const laterChecks: { own: ReadonlySet<number>; anywhere: boolean; alongside: ReadonlySet<number> }[] = [];
@@ -11620,7 +11630,9 @@ export async function scanShell(
         unplacedWrite = true;
       }
       for (const file of inPlace.files) noteWrite(file);
+      restoring = inPlace.restored === true;
       for (const tree of inPlace.trees) noteWrite(tree, writtenTrees);
+      restoring = false;
       if (
         !CHANGES_DIRECTORY.has(program) &&
         (effects.outputs.length > 0 ||
@@ -12487,6 +12499,7 @@ export async function scanShell(
         }
         for (const target of operandTargets(state.cwd, text)) {
           into.add(target);
+          if (into === writtenTrees && !restoring) rewrittenTrees.add(target);
           if (writer !== null) configWrites.push({ id: writer, path: target, tree: into === writtenTrees });
         }
       }
@@ -12796,7 +12809,10 @@ export async function scanShell(
       );
       for (const path of inner.paths ?? []) addPath(path);
       for (const path of inner.writes) writes.add(path);
-      for (const path of inner.writtenTrees) writtenTrees.add(path);
+      for (const path of inner.writtenTrees) {
+        writtenTrees.add(path);
+        if (!inner.restoredTrees?.includes(path)) rewrittenTrees.add(path);
+      }
       for (const path of inner.writtenPlaces ?? []) writtenPlaces.add(path);
       for (const path of inner.envFiles) envFiles.add(path);
       for (const path of inner.directories) directories.add(path);
@@ -13141,6 +13157,10 @@ export async function scanShell(
         if (lastpipe && moved && node.type === 'pipeline') Object.assign(state, { lost: true, stackLost: true });
         return;
       }
+      if (TEST_EXPRESSIONS.has(node.type)) {
+        for (const leaf of testExpressionLeaves(node)) await visit(leaf);
+        return;
+      }
       for (const child of node.children) if (child) await visit(child);
     };
 
@@ -13337,6 +13357,7 @@ export async function scanShell(
       }
     }
     if (setsEnvironment) for (const entry of commands) if (entry.outbound) entry.outbound.target = null;
+    const restoredTrees = [...writtenTrees].filter(tree => !rewrittenTrees.has(tree));
     return {
       commands,
       ...(deferredSigningRisk ? { gitSigningRisk: true as const } : {}),
@@ -13352,6 +13373,7 @@ export async function scanShell(
       readOnly: readOnly && !setsEnvironment && !unlistedForms.some(form => form.changesState) && commands.length > 0,
       writes: [...writes],
       writtenTrees: [...writtenTrees],
+      ...(restoredTrees.length > 0 ? { restoredTrees } : {}),
       writtenPlaces: [...writtenPlaces],
       ...(unreadOperands > 0 ? { unread: true as const } : {}),
       ...(unreadScript ? { unreadScript: true as const } : {}),
@@ -13371,12 +13393,12 @@ export async function scanShell(
     };
   }).finally(() => tree.delete());
 
-  // A scan that outlives its deadline reads as one it could not follow; its walks and checks stop at their next step.
+  // A scan that outlives its deadline rejects; its walks and checks stop at their next step.
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<null>(resolve => {
+  const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       expired = true;
-      resolve(null);
+      reject(new Error('The shell scan passed its deadline.'));
     }, deadlineMs);
   });
   try {

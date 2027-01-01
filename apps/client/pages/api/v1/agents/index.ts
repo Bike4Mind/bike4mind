@@ -7,6 +7,7 @@
  */
 import { createAgentContract, listAgentsContract } from '@bike4mind/common';
 import { agentRepository } from '@bike4mind/database';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
@@ -34,7 +35,7 @@ const listRoute = nextRouteForContract(listAgentsContract, {
   }
 
   // Same reach as GET /api/v1/agents/{id} (assertAgentAccess 'view'), so every listed id can be fetched.
-  const page = await agentRepository.listAccessibleAfterId(req.user, { afterId, limit });
+  const page = await agentRepository.listAccessibleAfterId(await withSpaceReach(req.user), { afterId, limit });
   const lastId = page.data.at(-1)?.id;
 
   return res.json({

@@ -20,6 +20,7 @@ const mockRecordUserActivity = vi.hoisted(() => vi.fn());
 vi.mock('@server/users/recordUserActivity', () => ({ recordUserActivity: mockRecordUserActivity }));
 
 import { func } from './keepCommandRequest';
+import { MessageDataToClient, TooManyRequestsError } from '@bike4mind/common';
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
 
@@ -56,18 +57,55 @@ describe('keepCommandRequest websocket handler', () => {
     expect(mockRecordUserActivity).toHaveBeenCalledWith('u1', logger);
   });
 
-  it('does not relay the command when the JWT rate limit rejects', async () => {
-    vi.mocked(checkRateLimit).mockRejectedValueOnce(new Error('Rate limit exceeded'));
+  it('reports an unavailable limiter without relaying the command or asking for a new login', async () => {
+    const error = new Error('Mock cache read failed');
+    vi.mocked(checkRateLimit).mockRejectedValueOnce(error);
 
-    await run();
+    await expect(run()).resolves.toEqual({ statusCode: 200 });
 
     expect(sendToClient).not.toHaveBeenCalled();
     expect(mockRecordUserActivity).not.toHaveBeenCalled();
-    expect(sendToConnection).toHaveBeenCalledWith(
-      'conn-1',
-      'https://example.test/test',
-      expect.objectContaining({ action: 'keep_command_result', success: false })
+    expect(sendToConnection).toHaveBeenCalledExactlyOnceWith('conn-1', 'https://example.test/test', {
+      action: 'keep_command_result',
+      requestId: 'req-1',
+      success: false,
+      error: 'Keep command temporarily unavailable. Try again shortly.',
+    });
+    expect(logger.error).toHaveBeenCalledWith('[KEEP_CMD_REQ] Failed to check rate limit:', error);
+  });
+
+  it.each([
+    ['only the session reset time', {}],
+    ['optional refusal metadata', { errorCode: 'rate_limit_exceeded', upgradeUrl: 'https://example.test/plans' }],
+  ])('tells a rate-limited session when to retry with %s', async (_label, metadata) => {
+    const message = 'Rate limit exceeded. Try again in 42 seconds.';
+    vi.mocked(checkRateLimit).mockRejectedValueOnce(new TooManyRequestsError(message, { ...metadata, retryAfter: 42 }));
+
+    await expect(run()).resolves.toEqual({ statusCode: 200 });
+
+    const frame = {
+      action: 'keep_command_result',
+      requestId: 'req-1',
+      success: false,
+      error: message,
+      retryAfter: 42,
+      ...metadata,
+    };
+    expect(sendToConnection).toHaveBeenCalledExactlyOnceWith('conn-1', 'https://example.test/test', frame);
+    expect(MessageDataToClient.parse(frame)).toEqual(frame);
+    expect(sendToClient).not.toHaveBeenCalled();
+    expect(mockRecordUserActivity).not.toHaveBeenCalled();
+  });
+
+  it('propagates a failure to deliver the refusal to the WebSocket wrapper', async () => {
+    vi.mocked(checkRateLimit).mockRejectedValueOnce(
+      new TooManyRequestsError('Rate limit exceeded. Try again in 42 seconds.', { retryAfter: 42 })
     );
+    const deliveryError = new Error('WebSocket delivery failed');
+    vi.mocked(sendToConnection).mockRejectedValueOnce(deliveryError);
+
+    await expect(run()).rejects.toBe(deliveryError);
+    expect(sendToClient).not.toHaveBeenCalled();
   });
 });
 
@@ -89,15 +127,15 @@ describe('keepCommandRequest websocket handler - session-only auth', () => {
     await run();
 
     expect(sendToClient).not.toHaveBeenCalled();
-    expect(sendToConnection).toHaveBeenCalledWith(
-      'conn-1',
-      'https://example.test/test',
-      expect.objectContaining({
-        action: 'keep_command_result',
-        success: false,
-        error: 'Authentication failed. Sign in again and retry.',
-      })
-    );
+    expect(checkRateLimit).not.toHaveBeenCalled();
+    const frame = {
+      action: 'keep_command_result',
+      requestId: 'req-1',
+      success: false,
+      error: 'Authentication failed. Sign in again and retry.',
+    };
+    expect(sendToConnection).toHaveBeenCalledExactlyOnceWith('conn-1', 'https://example.test/test', frame);
+    expect(MessageDataToClient.parse(frame)).toEqual(frame);
   });
 });
 

@@ -880,6 +880,9 @@ export const SettingKeySchema = z.enum([
   'freeTierAllowedModels',
   'freeTierApiBlockedModels',
   'freeTierFeatureAccess',
+  'modelTrialTriesPerAccount',
+  'modelTrialModelId',
+  'modelTrialDailyBudgetUsd',
 
   // OAUTH SIGN-UP ABUSE CONTROLS
   'oauthAbuseAutoBlockEnabled',
@@ -3184,6 +3187,9 @@ export const API_SERVICE_GROUPS = {
       { key: 'freeTierAllowedModels', order: 3 },
       { key: 'freeTierFeatureAccess', order: 4 },
       { key: 'freeTierApiBlockedModels', order: 5 },
+      { key: 'modelTrialTriesPerAccount', order: 6 },
+      { key: 'modelTrialModelId', order: 7 },
+      { key: 'modelTrialDailyBudgetUsd', order: 8 },
     ],
   },
   THINKING_VISIBILITY: {
@@ -5990,6 +5996,44 @@ export const settingsMap = {
     dependsOn: 'freeTierModelGateEnabled',
     hideFromSettingsList: true, // no admin editor
     schema: FreeTierFeatureAccessSchema,
+  }),
+  // The three model-trial settings are read together (readModelTrialSettings); leaving any one unset keeps tries off.
+  modelTrialTriesPerAccount: makeNumberSetting({
+    key: 'modelTrialTriesPerAccount',
+    abuseControl: 'spend',
+    name: 'Model Trial: Free Tries per Account',
+    defaultValue: 0,
+    int: true,
+    min: 0,
+    max: 100,
+    description:
+      'How many web chat answers a free account may get, in total, from the model trial model, paid by the platform. The offer shows under the latest reply to accounts with a verified email while the Free-Tier Model Gate locks that model for them. A try runs without tools, and one that fails is given back. Set to 0 (default) to turn tries off. Needs the trial model and the daily budget too.',
+    category: 'SecOps',
+    group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
+    order: 6,
+  }),
+  modelTrialModelId: makeStringSetting({
+    key: 'modelTrialModelId',
+    abuseControl: 'spend',
+    name: 'Model Trial: Model ID',
+    defaultValue: '',
+    description:
+      'The text model free accounts may try, by model ID (for example claude-opus-5-5). It must be active, priced and outside the free-tier models. Leave empty (default) to turn tries off.',
+    category: 'SecOps',
+    group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
+    order: 7,
+  }),
+  modelTrialDailyBudgetUsd: makeNumberSetting({
+    key: 'modelTrialDailyBudgetUsd',
+    abuseControl: 'spend',
+    name: 'Model Trial: Daily Budget (USD)',
+    defaultValue: 0,
+    min: 0,
+    description:
+      'Most the platform pays per UTC day, across all accounts, for model tries. Each try reserves its largest possible cost first and returns what it did not use, so leave room for several at once. The offer is hidden once the budget is used up. Set to 0 (default) to turn tries off.',
+    category: 'SecOps',
+    group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
+    order: 8,
   }),
   // Tiers resolve in b4m-core/services/src/thinkingVisibility.ts. Multi-turn tool replay is
   // unaffected: provider thinking blocks still go back to the provider whatever the level.

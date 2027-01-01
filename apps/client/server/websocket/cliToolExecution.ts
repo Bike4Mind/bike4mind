@@ -1,5 +1,5 @@
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
-import { CliToolRequestAction } from '@bike4mind/common';
+import { CliToolRequestAction, TooManyRequestsError } from '@bike4mind/common';
 import {
   verifyJwtToken,
   checkRateLimit,
@@ -12,6 +12,7 @@ import { withWebSocketContext, sendToConnection } from '@bike4mind/server-utils/
 import { APIGatewayProxyWebsocketEventV2 } from 'aws-lambda';
 import { sanitizeErrorMessage } from '@server/utils/errorSanitization';
 import { buildWebToolExecutors } from '@bike4mind/server-utils/cli/webToolExecutors';
+import { rateLimitRefusalFields } from './rateLimitRefusal';
 
 /**
  * WebSocket handler for CLI tool execution (request-response)
@@ -44,6 +45,17 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
   }
   const { accessToken, requestId, toolName, input } = body;
 
+  const refuseRateLimited = async (error: TooManyRequestsError) => {
+    await sendToConnection(connectionId, endpoint, {
+      action: 'cli_tool_response' as const,
+      requestId,
+      success: false,
+      error: error.message,
+      ...rateLimitRefusalFields(error),
+    });
+    return { statusCode: 200 };
+  };
+
   // Authenticate (try API key first, then JWT)
   let userId: string;
   let userEmail: string | undefined;
@@ -61,6 +73,8 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
       method: 'WS',
     });
   } catch (apiKeyError) {
+    // The key is valid but over its limit: a JWT verdict would hide that behind "Authentication failed".
+    if (apiKeyError instanceof TooManyRequestsError) return refuseRateLimited(apiKeyError);
     // The key check itself failed (database unreachable): report that, not a JWT verdict.
     if (isAuthInfraFailure(apiKeyError)) {
       await sendToConnection(connectionId, endpoint, {
@@ -78,6 +92,7 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
       userEmail = user.email ?? undefined;
       await checkRateLimit(userId, undefined, { bucket: 'ws' });
     } catch (error) {
+      if (error instanceof TooManyRequestsError) return refuseRateLimited(error);
       await sendToConnection(connectionId, endpoint, {
         action: 'cli_tool_response' as const,
         requestId,

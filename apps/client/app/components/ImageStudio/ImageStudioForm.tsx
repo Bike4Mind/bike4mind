@@ -27,6 +27,8 @@ import {
 type ImageStudioFormProps = {
   // The user's runnable image models, as /api/v1/image-models lists them.
   models: NonEmptyList<{ id: string; name: string }>;
+  // The list is being replaced (an account switch): values stay editable, submit waits for the new list.
+  modelsUpdating?: boolean;
   isSubmitting: boolean;
   onSubmit: (body: CreateStudioImageJobsBody) => void;
 };
@@ -76,7 +78,7 @@ const submitLabelFor = ({ count, intent }: ImageFormState): string => {
  * holds Generate. Edit mode changes a chosen image (optionally inside a painted mask) instead of making a new one; the
  * cards then rank by what each model can edit.
  */
-const ImageStudioForm = ({ models, isSubmitting, onSubmit }: ImageStudioFormProps) => {
+const ImageStudioForm = ({ models, modelsUpdating = false, isSubmitting, onSubmit }: ImageStudioFormProps) => {
   const [form, setForm] = useState<ImageFormState>(INITIAL_FORM);
   const [pickedModel, setPickedModel] = useState<ImageModels | undefined>();
   // Why a restored take's values did not all come back; cleared by the next model pick, like a switch's notices.
@@ -191,7 +193,7 @@ const ImageStudioForm = ({ models, isSubmitting, onSubmit }: ImageStudioFormProp
       })}
       estimateCredits={perImage === null ? null : perImage * form.count}
       submitLabel={submitLabelFor(form)}
-      canSubmit={canSubmit}
+      canSubmit={!modelsUpdating && canSubmit}
       isSubmitting={isSubmitting}
       onSubmit={() => onSubmit(toCreateBody(model, form, cutouts.cutoutOf))}
     >

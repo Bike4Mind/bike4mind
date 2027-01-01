@@ -313,7 +313,7 @@ const DLQ_REGISTRY = [
     description: 'Runs one asynchronous call of a saved Python function.',
     replay: 'safe',
     replayNote:
-      'A job dead-lettered before its claim runs the call on replay. One already claimed is skipped, and ends the call as an error if its worker was lost.',
+      'A job dead-lettered before its claim runs the call on replay, unless a poll has already ended it as worker_lost. One already claimed is skipped, and ends the call as an error if its worker was lost.',
     owner: 'Chat',
     describe: entityAt('Call', 'callId'),
   },

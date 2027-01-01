@@ -10,20 +10,7 @@ import {
   type IncidentEscalationDelivery,
   type RecordedIncident,
 } from './incidentReviewAlerts';
-
-/**
- * Origin for the admin link. APP_URL is set only on the web Lambda, so the queue, chat, agent and
- * upload-scan Lambdas that also record incidents fall back to SERVER_DOMAIN (DEFAULT_LAMBDA_ENVIRONMENT),
- * which serves the app at app.<SERVER_DOMAIN> (infra/router.ts). Undefined leaves a relative link.
- */
-export function resolveAdminAppUrl(env: Record<string, string | undefined> = process.env): string | undefined {
-  const appUrl = env.APP_URL?.trim();
-  if (appUrl) return appUrl;
-  const domain = env.SERVER_DOMAIN?.trim()
-    .replace(/^https?:\/\//, '')
-    .replace(/\/+$/, '');
-  return domain ? `https://app.${domain}` : undefined;
-}
+import { resolveAppUrl } from '../utils/resolveAppUrl';
 
 // Loaded once, on the first alert.
 let mailerModule: Promise<typeof import('../utils/mailer/queuedMailer')> | undefined;
@@ -68,7 +55,7 @@ export function createReviewerAlertDelivery(options: { skipSettingsCache?: boole
       const { queuedMailer } = await (mailerModule ??= import('../utils/mailer/queuedMailer'));
       return queuedMailer.sendEmail(to, email, { mirror: false, logRecipient: false, ...(ref && { ref }) });
     },
-    appUrl: () => resolveAdminAppUrl(),
+    appUrl: () => resolveAppUrl(),
     logger: {
       warn: (msg, meta) => Logger.globalInstance.warn(msg, meta),
       error: (msg, meta) => Logger.globalInstance.error(msg, meta),

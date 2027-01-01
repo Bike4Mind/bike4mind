@@ -1018,7 +1018,7 @@ describe('shell scan: values bash evaluates', () => {
       `ls || ${'{ '.repeat(30)}${'x=1; '.repeat(300)}${'}; '.repeat(30)}${'echo $((x)); '.repeat(200)}`,
       `((${'x++,'.repeat(1000)}x++)); ${'echo $((x)); '.repeat(200)}`,
     ]) {
-      // Past its own deadline a scan answers null, which also counts as not fully read.
+      // Past its own deadline a scan rejects, which fails the test.
       const started = Date.now();
       expect(await notFullyRead(script)).toBe(true);
       expect(Date.now() - started).toBeLessThan(10_000);

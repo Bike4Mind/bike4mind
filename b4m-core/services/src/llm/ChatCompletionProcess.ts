@@ -1311,6 +1311,8 @@ export class ChatCompletionProcess {
   public recallMementosV2: IChatCompletionServiceOptions['recallMementosV2'];
   private adminAssistantBudget: IChatCompletionServiceOptions['adminAssistantBudget'];
   private cheapLane: IChatCompletionServiceOptions['cheapLane'];
+  private grantedModelId: string | undefined;
+  public spaceReach: IChatCompletionServiceOptions['spaceReach'];
   public recallLakeMemory: IChatCompletionServiceOptions['recallLakeMemory'];
   public loadSystemPromptById: IChatCompletionServiceOptions['loadSystemPromptById'];
   public logger: Logger;
@@ -1576,6 +1578,8 @@ export class ChatCompletionProcess {
     this.recallMementosV2 = options.recallMementosV2;
     this.adminAssistantBudget = options.adminAssistantBudget;
     this.cheapLane = options.cheapLane;
+    this.grantedModelId = options.grantedModelId;
+    this.spaceReach = options.spaceReach;
     this.recallLakeMemory = options.recallLakeMemory;
     this.loadSystemPromptById = options.loadSystemPromptById;
     this.storage = options.storage;
@@ -3290,6 +3294,7 @@ export class ChatCompletionProcess {
         models,
         enforceCredits: getSettingsValue('enforceCredits', defaultAdminSettings) === true,
         freeTierAllowedModels: await loadFreeTierAllowedModels(this.db.adminSettings),
+        grantedModelId: this.grantedModelId,
         call: { feature: 'chat', viaApiKey: parsedBody.authOrigin === 'apiKey' || Boolean(this.turnApiKeyId) },
         orgModelPolicy,
       });
@@ -3491,6 +3496,10 @@ export class ChatCompletionProcess {
             ? this.cheapLane.budget
             : null,
       });
+      // The plan does not include a granted model, so the turn may run only on the budget that came with the grant.
+      if (this.grantedModelId && payer.kind !== 'platform') {
+        throw new ForbiddenError('This free try is not available right now. Send your message on another model.');
+      }
 
       // Before any credit gate and whether or not credits are enforced: a frozen subject spends nothing new.
       // The org is the payer's, the one the reservation below holds against, so the two cannot diverge.
@@ -5659,7 +5668,10 @@ export class ChatCompletionProcess {
         this.reservationBasis = {
           modelInfo,
           inputTokens,
-          ...(laneModels && payer.kind !== 'organization' ? { cheapLaneModels: laneModels } : {}),
+          // A granted turn reuses the lane's limits but is not lane spend.
+          ...(laneModels && payer.kind !== 'organization' && !this.grantedModelId
+            ? { cheapLaneModels: laneModels }
+            : {}),
         };
 
         // The hold is a realistic estimate, not a bound: cap the turn at what this payer can pay
@@ -6342,6 +6354,10 @@ export class ChatCompletionProcess {
               // must outlive the history it prefixes or a 1h history entry has nothing to extend.
               cacheTTL: roundCacheTtl,
               conversationId: quest.id, // Use quest ID for xAI cache affinity
+              // Session-scoped, so every turn of the session shares SubQ's prompt cache.
+              ...(currentModel.backend === ModelBackend.SubQ && quest.sessionId
+                ? { promptCacheKey: String(quest.sessionId) }
+                : {}),
             };
             quest.promptMeta!.tokenUsage = { ...quest.promptMeta!.tokenUsage, promptCacheTtl: roundCacheTtl };
             cacheTtlForSettlement = roundCacheTtl;
@@ -7936,7 +7952,9 @@ export class ChatCompletionProcess {
           // for margin reporting. Fire-and-forget - must never affect billing.
           const settledLedgerModel = this.ledgerModel(currentModel);
           const cheapLane =
-            payer.kind !== 'organization' && laneModels?.includes(settledLedgerModel.id) ? true : undefined;
+            payer.kind !== 'organization' && !this.grantedModelId && laneModels?.includes(settledLedgerModel.id)
+              ? true
+              : undefined;
           const settledReasoning = chatReasoningOptionsFor(currentModel, explicitReasoningEffort, chatThinking);
           this.db.usageEvents
             ?.record({

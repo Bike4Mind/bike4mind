@@ -280,6 +280,7 @@ const VENDOR_BY_BACKEND: Record<ModelBackend, string> = {
   // Matches the `deepseek.` prefix the Bedrock-served rows resolve to, so both
   // tiers file under one vendor in the admin dashboard.
   [ModelBackend.DeepSeek]: 'deepseek',
+  [ModelBackend.SubQ]: 'subquadratic',
   [ModelBackend.BFL]: 'black-forest-labs',
   [ModelBackend.AWS]: 'amazon',
   [ModelBackend.VoyageAI]: 'voyageai',

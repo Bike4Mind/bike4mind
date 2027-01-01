@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { objectIdSchema } from '../../ids';
+import { unexpectedStatus } from '../../rateLimit';
 import { CURSOR_HINT, envelope, fail, ok, paginationInput, UNTRUSTED_NOTE } from '../../results';
 import { defineTool } from '../../tool';
 import { forbidden, SKILLS_SCOPE, str, strOrNull } from './shared';
@@ -45,7 +46,7 @@ export const listSkills = defineTool({
     if (res.status === 422) return fail(CURSOR_HINT);
     if (res.status === 403) return fail(forbidden(res, 'Listing skills'));
     if (res.status === 404) return fail('That organization does not exist, or you do not own or manage it.');
-    if (res.status !== 200) return fail(`Listing skills failed with HTTP ${res.status}. Try again shortly.`);
+    if (res.status !== 200) return fail(unexpectedStatus(res, 'Listing skills'));
     const body = (res.json ?? {}) as { data?: UpstreamSkill[]; next_cursor?: unknown };
     const skills = (body.data ?? []).map(s => ({
       id: str(s.id),

@@ -14,10 +14,8 @@ import {
 import { adminSettingsRepository, apiKeyRepository, cacheRepository, usageEventRepository } from '@bike4mind/database';
 import { apiKeyService, estimateMusicCredits, ProviderBusyError, runElevenLabsWithCapacity } from '@bike4mind/services';
 import { aiMusicService, getSettingsMap, getSettingsValue, ProviderQuotaExhaustedError } from '@bike4mind/utils';
-import {
-  reserveRequestCredits,
-  resolveRequestBillingOrgId,
-} from '@bike4mind/server-utils/billing/reserveRequestCredits';
+import { reserveRequestCredits } from '@bike4mind/server-utils/billing/reserveRequestCredits';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { recordRequestFeatureUsed } from '@bike4mind/server-utils/analytics/featureUsed';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { providerBusyHttpError } from '@server/utils/providerBusyHttpError';
@@ -66,7 +64,7 @@ const handler = nextRouteForContract(generateMusicContract).post(async (req, res
     await createModelAdmission(req.user!, undefined, false, {
       feature: 'music',
       viaApiKey: Boolean(req.apiKeyInfo),
-      organizationId: resolveRequestBillingOrgId(req),
+      organizationId: await resolveRequestPayer(req),
     })
   ).assert(modelId ?? DEFAULT_MUSIC_MODEL_ID, { orgModelBackend: resolveAudioVendorBackend(provider) });
 

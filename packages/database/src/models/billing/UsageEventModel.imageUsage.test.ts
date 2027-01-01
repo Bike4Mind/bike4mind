@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
 import mongoose from 'mongoose';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 import {
@@ -21,6 +21,13 @@ import { toStudioImageJob } from '../../../../../packages/server-utils/src/gener
 import { ImageGenerationService } from '../../../../../b4m-core/services/src/llm/ImageGeneration';
 import { OpenAIImageService } from '../../../../../b4m-core/utils/src/imageGeneration/OpenAIImageService';
 import { OpenAIImageProvider } from '../../../../../b4m-core/utils/src/imageProviders/openai/OpenAIImageProvider';
+
+// Before the scheduled image-model sunsets, so these cases hold whatever today is.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 const sdk = vi.hoisted(() => ({ generate: vi.fn(), edit: vi.fn(), options: vi.fn(), enforceCredits: true }));
 vi.mock('@bike4mind/llm-adapters', async original => ({

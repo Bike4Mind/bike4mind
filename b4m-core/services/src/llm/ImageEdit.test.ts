@@ -31,6 +31,13 @@ import { estimateImageCredits } from '../imageCost';
 import { ImageEditBodySchema, ImageEditService, type ImageEditBody } from './ImageEdit';
 import type { SaveGeneratedAssetFn } from './saveGeneratedImage';
 
+// Before the scheduled image-model sunsets, so these cases hold whatever today is.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
+
 const notFrozen = { findActiveForSubject: async () => null };
 const noKeySpend = {
   userApiKeys: { findSpendState: async () => null, incrementSpend: async () => undefined },

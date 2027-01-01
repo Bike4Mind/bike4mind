@@ -52,7 +52,9 @@ import { persistedIsAdmin } from '../auth/apiKeyAdminScope';
 import type { CreditLimitedFeature } from './freeTierFeatureDailyLimit';
 import { createModelAdmission, isCreditsEnforced } from './modelAdmission';
 import { resolveRequestUsageSource } from '../utils/resolveRequestUsageSource';
-import { reserveRequestCredits, resolveRequestBillingOrgId, type CreditReservation } from './reserveRequestCredits';
+import { reserveRequestCredits, type CreditReservation } from './reserveRequestCredits';
+import { resolveRequestBillingOrgId } from './resolveRequestBillingOrgId';
+import { resolveRequestPayer } from './resolveRequestPayer';
 import { spendFreezeSubjectForRequest, type SpendFreezeApiKey } from './spendFreezeSubject';
 
 /**
@@ -128,14 +130,12 @@ export async function reserveCompletionCredits(
     freeTierFeature?: CreditLimitedFeature;
   } = {}
 ): Promise<CreditReservation> {
+  const payerOrgId = (await resolveRequestPayer(req, organizationId)) ?? null;
   // Access gate and freeze run ahead of the restricted-tier cap so a moderated or paused caller is told so
   // and spends no daily token budget; reserveRequestCredits repeats both, which is harmless.
   if (req.user) assertAiAccessAllowed(req.user);
   await creditService.assertSpendNotFrozen(
-    spendFreezeSubjectForRequest(
-      { user: req.user, apiKeyInfo: req.apiKeyInfo ?? spendFreezeApiKey },
-      resolveRequestBillingOrgId(req, organizationId) ?? null
-    ),
+    spendFreezeSubjectForRequest({ user: req.user, apiKeyInfo: req.apiKeyInfo ?? spendFreezeApiKey }, payerOrgId),
     { db: { spendFreezes: spendFreezeRepository } }
   );
 
@@ -149,7 +149,7 @@ export async function reserveCompletionCredits(
           featureLabel,
           0,
           Math.max(1, usdToCredits(usd)),
-          Boolean(resolveRequestBillingOrgId(req, organizationId))
+          Boolean(payerOrgId)
         )
       );
     }
@@ -160,7 +160,7 @@ export async function reserveCompletionCredits(
     requiredCredits: usd === 0 ? 0 : usdToCredits(usd),
     enforceCredits: await isCreditsEnforced(),
     featureLabel,
-    billingOrganizationId: organizationId,
+    billingOrganizationId: payerOrgId,
     holdTtlMs,
     spendFreezeApiKey,
     freeTierFeature,
@@ -180,7 +180,7 @@ export async function resolveShadowSubstitute(
 ): Promise<ModelInfo | undefined> {
   const user = throttleUser(req);
   if (!user || !isShadowTier(user)) return undefined;
-  const organizationId = resolveRequestBillingOrgId(req);
+  const organizationId = await resolveRequestPayer(req);
   const [{ allowlist }, org] = await Promise.all([
     loadShadowTierSettings(adminSettingsRepository),
     organizationId ? organizationRepository.findById(organizationId) : null,
@@ -339,19 +339,20 @@ export function createRequestCompletionMeter(
   return async (modelInfo, messages, maxTokens, models, turns = 1, tools = []) => {
     if (opts.recordOnly)
       return recordOnlyMeterEntry(req, opts.recordOnly.dataLakeId, opts, modelInfo, messages, maxTokens, models, tools);
-    const organizationId = opts.systemModel ? null : resolveRequestBillingOrgId(req, opts.organizationId);
+    const payerOrgId = (await resolveRequestPayer(req, opts.organizationId)) ?? null;
     await (
       await createModelAdmission(req.user!, models ?? [modelInfo], opts.systemModel, {
         feature: 'chat',
         viaApiKey: Boolean(req.apiKeyInfo || opts.apiKeyId || opts.viaApiKey),
         featureAdminRoleWithheld: opts.featureAdminRoleWithheld,
-        organizationId,
+        // A model the platform picks is not held to the org's model policy; the call still bills the payer.
+        organizationId: opts.systemModel ? null : payerOrgId,
         orgModelPolicy: opts.orgModelPolicy,
       })
     ).assert(modelInfo.id);
     const ceilingUsd = completionCeilingUsd(modelInfo, messages, maxTokens, false, tools);
     const reservation = await reserveCompletionCredits(req, ceilingUsd * turns, featureLabel, {
-      organizationId: opts.organizationId,
+      organizationId: payerOrgId,
       spendFreezeApiKey: opts.apiKeyId ? { keyId: opts.apiKeyId } : undefined,
       freeTierFeature: opts.systemModel ? undefined : 'chat',
     });
@@ -431,20 +432,21 @@ async function recordOnlyMeterEntry(
  * Pre-enqueue gate for queued platform-key work billed later through createCompletionMeter: refuses
  * (403 spend_frozen) when the user or the billing owner is frozen, then (422 insufficient_credits) when
  * the billing owner - the org seat when present, else the user - has no credits or the member is at
- * their org cap. Only the freeze applies when enforceCredits is off.
+ * their org cap. Only the freeze applies when enforceCredits is off. `payer` is the account the queued
+ * work was started with (org id, null = the user), already validated; omit it for the org seat rule.
  */
-export async function assertOwnerCanAfford(user: IUserDocument): Promise<void> {
-  const organizationId = user.organizationId ? String(user.organizationId) : undefined;
+export async function assertOwnerCanAfford(user: IUserDocument, payer?: string | null): Promise<void> {
+  const organizationId = resolveRequestBillingOrgId({ user }, payer);
   await assertCanAfford(user, organizationId, { userId: user.id, organizationId: organizationId ?? null });
 }
 
 /**
  * assertOwnerCanAfford for work a route runs inline through createRequestCompletionMeter: gates the owner
- * the request bills (resolveRequestBillingOrgId), so an API key's billing owner is checked, not the
+ * the request bills (resolveRequestPayer), so an API key's billing owner is checked, not the
  * key holder's org seat.
  */
 export async function assertRequestCanAfford(req: MeteredRequest): Promise<void> {
-  const organizationId = resolveRequestBillingOrgId(req);
+  const organizationId = await resolveRequestPayer(req);
   await assertCanAfford(
     req.user!,
     organizationId,

@@ -35,6 +35,8 @@ interface OpenAIAssistantMessage {
   tool_calls?: OpenAIToolCall[];
   /** Only DeepSeek needs this replayed; see deepseekBackend.pushToolMessages. */
   reasoning_content?: string;
+  /** SubQ's encrypted reasoning, replayed unchanged; see subqBackend.pushToolRound. */
+  reasoning?: string;
 }
 
 export interface OpenAIConvertOptions {
@@ -44,6 +46,11 @@ export interface OpenAIConvertOptions {
    * not receive it, so it defaults to off - see convertMessageToOpenAIFormat.
    */
   preserveReasoningContent?: boolean;
+  /**
+   * Replay SubQ's encrypted `reasoning` (an opaque `rt1.` string) on an assistant tool-call message.
+   * SubQ only; every other target must not receive it, so it defaults to off.
+   */
+  preserveEncryptedReasoning?: boolean;
 }
 
 interface OpenAIToolMessage {
@@ -93,6 +100,8 @@ export function convertMessageToOpenAIFormat(
     // fallback hop off either would otherwise post a provider-private field to
     // whoever rescues the turn.
     const reasoningContent = (msg as { reasoning_content?: unknown }).reasoning_content;
+    // SubQ's encrypted reasoning follows the same rule: replayed for SubQ, stripped for everyone else.
+    const encryptedReasoning = (msg as { reasoning?: unknown }).reasoning;
     return [
       {
         role: 'assistant' as const,
@@ -101,6 +110,9 @@ export function convertMessageToOpenAIFormat(
         tool_calls: msg.tool_calls,
         ...(options.preserveReasoningContent && typeof reasoningContent === 'string'
           ? { reasoning_content: reasoningContent }
+          : {}),
+        ...(options.preserveEncryptedReasoning && typeof encryptedReasoning === 'string'
+          ? { reasoning: encryptedReasoning }
           : {}),
       },
     ];
@@ -207,12 +219,14 @@ function parseToolArguments(raw: string): MessageContentToolUse['input'] {
 function toolCallsToCanonical(msg: IMessage & { tool_calls: OpenAIToolCall[] }): IMessage {
   // reasoning_content is DeepSeek-private, and the Bedrock adapter forwards message objects
   // into its request body nearly as-is, so it must not survive the trip to another provider.
+  // SubQ's encrypted `reasoning` is provider-private the same way.
   const {
     tool_calls: toolCalls,
     content,
     reasoning_content: _reasoningContent,
+    reasoning: _encryptedReasoning,
     ...rest
-  } = msg as typeof msg & { reasoning_content?: unknown };
+  } = msg as typeof msg & { reasoning_content?: unknown; reasoning?: unknown };
   const text = typeof content === 'string' && content.trim() ? [{ type: 'text' as const, text: content }] : [];
   const toolUses: MessageContentToolUse[] = toolCalls.map(call => ({
     type: 'tool_use',

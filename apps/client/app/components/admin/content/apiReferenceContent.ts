@@ -115,6 +115,10 @@ a \`Retry-After\` header giving the seconds to wait before retrying. That includ
 completions endpoint (\`POST /api/ai/v1/completions\`), which rate-limits before it opens its event
 stream.
 
+Accounts that haven't paid can have a lower per-day ceiling. When that ceiling refuses a request, the
+\`429\` (\`errorCode: api_key_daily_limit_exceeded\`) can also carry \`upgradeUrl\`, where the account
+owner can buy credits or subscribe.
+
 Some reads and job polls are exempt from the per-day ceiling and count only against the
 per-minute one; the Rate limits section of the [generated API docs](/api/v1/docs) lists them.
 

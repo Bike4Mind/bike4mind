@@ -8,9 +8,10 @@ const MusicStudioWorkspace = ({ testId, createV2 = false }: { testId: string; cr
 
   return (
     <StudioModelsGate testId={testId} noun="music" models={models}>
-      {usable => (
+      {(usable, modelsUpdating) => (
         <MusicStudioForm
           models={usable}
+          modelsUpdating={modelsUpdating}
           isSubmitting={create.isPending}
           onSubmit={body => create.mutate(body)}
           createV2={createV2}

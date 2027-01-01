@@ -19,6 +19,8 @@ const mockRefs = vi.hoisted(() => ({
   refreshAgentAvatarUrls: vi.fn(),
 }));
 
+const withSpaceReachSpy = vi.hoisted(() => vi.fn(async (user: unknown) => user));
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: withSpaceReachSpy }));
 vi.mock('@server/middlewares/baseApi', () => {
   const chain: MockChain = {
     get: fn => {
@@ -97,6 +99,13 @@ describe('GET /api/sessions/[id]/agents', () => {
     expect(agents[1]).toMatchObject({ id: 'theirs', name: 'agent-theirs' });
     for (const field of Object.keys(OWNER_ONLY_FIELDS)) expect(agents[1]).not.toHaveProperty(field);
     expect(mockRefs.findSession).not.toHaveBeenCalled();
+  });
+
+  it('reads attached agents with the viewer Space reach resolved', async () => {
+    const { req, res } = createMocks({ method: 'GET', query: { id: 'session-1' } });
+    Object.assign(req, { user: { id: 'viewer' } });
+    await mockRefs.getHandler!(req as unknown as Request, res as unknown as Response);
+    expect(withSpaceReachSpy).toHaveBeenCalledWith({ id: 'viewer' });
   });
 
   it('omits an attached agent neither the caller nor the session owner can still read', async () => {

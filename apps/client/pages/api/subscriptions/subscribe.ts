@@ -172,7 +172,7 @@ const handler = baseApi()
       visitId: readVisitId(req.headers.cookie),
     });
 
-    return res.status(200).send({ sessionUrl: session.url });
+    return res.status(200).send({ sessionUrl: session.url, checkoutSessionId: session.id });
   });
 
 export const config = {

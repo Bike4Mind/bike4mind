@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { estimateImageCredits } from '@bike4mind/services/imageCost';
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { reserveRequestCredits } from '@bike4mind/server-utils/billing/reserveRequestCredits';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
 import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
@@ -193,8 +193,8 @@ export async function generateAgentAvatar(
     imageBackend: imageModelInfo.backend,
   });
 
-  const billing = billingRequest ?? { user, logger };
-  const billingOrganizationId = resolveRequestBillingOrgId(billing);
+  const billing = billingRequest ?? { user, logger, headers: {} };
+  const billingOrganizationId = await resolveRequestPayer(billing);
   await assertMediaModelAdmission(user, imageModelId, !user.isAdmin, billingOrganizationId, undefined, {
     feature: 'image',
     viaApiKey: Boolean(billingRequest?.apiKeyInfo),

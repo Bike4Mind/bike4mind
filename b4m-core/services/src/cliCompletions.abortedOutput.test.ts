@@ -18,6 +18,7 @@ const emitted: {
   frames?: { text: string[]; info: CompletionInfo }[];
   info: CompletionInfo;
   abortMidStream?: AbortController;
+  model?: typeof flatModel;
 } = { text: '', info: {} };
 
 // The free-tier gate reads settings these fixtures do not model; llm/modelAdmission.test.ts covers it.
@@ -38,7 +39,7 @@ vi.mock('@bike4mind/llm-adapters', () => ({
   resolveOutputMaxTokens: vi.fn(
     ({ requested, fallback }: { requested?: number; fallback: number }) => requested ?? fallback
   ),
-  getAvailableModels: vi.fn(async () => [flatModel]),
+  getAvailableModels: vi.fn(async () => [emitted.model ?? flatModel]),
   getLlmByModel: vi.fn(() => ({
     currentModel: '',
     complete: vi.fn(async (_model, _messages, _options, onChunk) => {
@@ -106,6 +107,7 @@ describe('executeCompletion - output of a first call cut short before the provid
     emitted.text = PARTIAL;
     emitted.abortMidStream = undefined;
     emitted.frames = undefined;
+    emitted.model = undefined;
   });
 
   it('bills an estimate of the streamed output when the user stopped the call', async () => {
@@ -189,6 +191,17 @@ describe('executeCompletion - output of a first call cut short before the provid
     const final = await settle(controller.signal);
 
     expect(final?.outputTokens).toBe(0);
+  });
+
+  it('prices a delivered Savant reply without a usage frame at the standard rates', async () => {
+    emitted.model = { ...flatModel, backend: 'subq', pricing: { 1_000_000: { input: perM(0.1), output: perM(0.5) } } };
+    emitted.info = {};
+
+    const final = await settle();
+
+    expect(final?.inputTokens).toBeGreaterThan(0);
+    expect(final?.outputTokens).toBe(ESTIMATED_OUTPUT);
+    expect(final?.usdCost).toBeCloseTo(final!.inputTokens! * perM(0.1) + ESTIMATED_OUTPUT * perM(0.5), 12);
   });
 
   it('does not estimate output for a call that was neither stopped nor aborted', async () => {

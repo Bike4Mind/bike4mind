@@ -2,6 +2,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { useStreamingState } from '@client/app/hooks/useStreamingState';
 import type {
+  FreeTierDailyCreditHeader,
   IChatHistoryItemDocument,
   ISessionDocument,
   LLMApiRequestBody,
@@ -19,9 +20,15 @@ const TOKEN_REFRESH_PROBE_PATH = '/api/v1/client-config';
 const NEW_SESSION_NAME = 'New Notebook';
 
 type ComposerTurnBody = SessionTurnRequest & { composer: SessionTurnComposerOptions };
+/** `modelTrial` asks the server to run the turn as a free try of the payload's model. */
+type ComposerTurnOptions = { modelTrial?: boolean };
 
 /** Splits the composer's llm.ts payload into the public turn request plus the `composer` extras. */
-export function buildComposerTurnBody(payload: LLMApiRequestBody, sessionId: string): ComposerTurnBody {
+export function buildComposerTurnBody(
+  payload: LLMApiRequestBody,
+  sessionId: string,
+  { modelTrial }: ComposerTurnOptions = {}
+): ComposerTurnBody {
   const {
     sessionId: _sessionId,
     agentIds: _agentIds,
@@ -40,7 +47,12 @@ export function buildComposerTurnBody(payload: LLMApiRequestBody, sessionId: str
     model,
     ...(organizationId !== undefined ? { organization_id: organizationId } : {}),
     ...(clientSubmittedAt !== undefined ? { client_submitted_at: clientSubmittedAt } : {}),
-    composer: { ...composerFields, params: llmParams, allowModelSwitch: true } as SessionTurnComposerOptions,
+    composer: {
+      ...composerFields,
+      params: llmParams,
+      allowModelSwitch: true,
+      ...(modelTrial ? { modelTrial: true } : {}),
+    } as SessionTurnComposerOptions,
   };
 }
 
@@ -55,7 +67,32 @@ const toAxiosError = (message: string, code: string, status?: number, data?: unk
   );
 };
 
-type TurnStarted = { questId: string; sessionId: string; modelSwitch?: SessionTurnModelSwitch };
+/** Today's free-tier credits, measured before the turn that reported them ran. */
+export type ComposerDailyAllowance = {
+  remainingCredits: number;
+  /** Epoch ms of the UTC midnight the allowance resets at. */
+  resetAt: number;
+};
+
+type TurnStarted = {
+  questId: string;
+  sessionId: string;
+  modelSwitch?: SessionTurnModelSwitch;
+  dailyAllowance?: ComposerDailyAllowance;
+};
+
+const REMAINING_HEADER: FreeTierDailyCreditHeader = 'X-Daily-Credits-Remaining';
+const RESET_HEADER: FreeTierDailyCreditHeader = 'X-Daily-Credits-Reset';
+
+/** The daily allowance on a turn's response, or undefined when no daily cap applied to it. */
+function readDailyAllowance(headers: Headers): ComposerDailyAllowance | undefined {
+  const remaining = headers.get(REMAINING_HEADER);
+  const reset = headers.get(RESET_HEADER);
+  if (!remaining || !reset) return undefined;
+  const remainingCredits = Number(remaining);
+  const resetAt = Number(reset) * 1000;
+  return Number.isFinite(remainingCredits) && Number.isFinite(resetAt) ? { remainingCredits, resetAt } : undefined;
+}
 
 /**
  * POSTs the turn and reads the SSE only up to its `turn` event, then closes the stream: the turn keeps
@@ -135,7 +172,12 @@ async function postTurn(body: ComposerTurnBody, timeoutMs: number): Promise<Turn
             continue;
           }
           if (event.type === 'turn' && event.quest_id && event.session_id) {
-            return { questId: event.quest_id, sessionId: event.session_id, modelSwitch: event.model_switch };
+            return {
+              questId: event.quest_id,
+              sessionId: event.session_id,
+              modelSwitch: event.model_switch,
+              dailyAllowance: readDailyAllowance(response.headers),
+            };
           }
           if (event.type === 'error') {
             throw toAxiosError('The turn failed before it started', AxiosError.ERR_BAD_RESPONSE, 500, event);
@@ -164,6 +206,8 @@ export type ComposerTurnResult = {
   streamingStarted: true;
   /** Set when the daily free limit moved this turn to a cheap-lane model. */
   modelSwitch?: SessionTurnModelSwitch;
+  /** Set when a free-tier daily cap applied to this turn. */
+  dailyAllowance?: ComposerDailyAllowance;
 };
 
 /**
@@ -175,7 +219,8 @@ export type ComposerTurnResult = {
 export async function sendComposerTurn(
   payload: LLMApiRequestBody,
   currentSession: ISessionDocument | null | undefined,
-  timeoutMs: number
+  timeoutMs: number,
+  options: ComposerTurnOptions = {}
 ): Promise<ComposerTurnResult> {
   const deadline = Date.now() + timeoutMs;
   const remainingMs = () => Math.max(deadline - Date.now(), 1);
@@ -207,7 +252,7 @@ export async function sendComposerTurn(
 
   let started: TurnStarted;
   try {
-    started = await postTurn(buildComposerTurnBody(payload, session.id), remainingMs());
+    started = await postTurn(buildComposerTurnBody(payload, session.id, options), remainingMs());
   } catch (error) {
     streaming.resetStreaming(session.id);
     // A 4xx is a refusal from before the turn was created, and the session is created only
@@ -231,5 +276,6 @@ export async function sendComposerTurn(
     quest,
     streamingStarted: true,
     ...(started.modelSwitch ? { modelSwitch: started.modelSwitch } : {}),
+    ...(started.dailyAllowance ? { dailyAllowance: started.dailyAllowance } : {}),
   };
 }

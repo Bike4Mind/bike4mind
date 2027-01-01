@@ -206,6 +206,8 @@ export type SessionTurnInput = {
     /** Re-read the owner by id with the role this request carries (tools run in this process). */
     scopeUserRereads?: boolean;
   };
+  /** The model of a free try the door granted (modelTrial.ts); never from a request body. */
+  grantedModelId?: string;
 };
 
 /** Creates the turn's quest without running it. A refusal inside invoke comes back as a settled error quest. */
@@ -249,6 +251,7 @@ export async function createSessionTurn(input: SessionTurnInput) {
     logger,
     ...(completion?.gpcSignalDetected !== undefined ? { gpcSignalDetected: completion.gpcSignalDetected } : {}),
     ...(completion?.features ? { features: completion.features } : {}),
+    ...(input.grantedModelId ? { grantedModelId: input.grantedModelId } : {}),
     invokeLambda: async params => {
       questStartParams = params;
       await input.dispatch?.(params);

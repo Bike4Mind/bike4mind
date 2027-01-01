@@ -45,6 +45,7 @@ const BACKEND_LABELS: Partial<Record<ModelBackend, string>> = {
   [ModelBackend.XAI]: 'xAI',
   [ModelBackend.Kimi]: 'Kimi',
   [ModelBackend.DeepSeek]: 'DeepSeek',
+  [ModelBackend.SubQ]: 'SubQ',
   [ModelBackend.VoyageAI]: 'Voyage AI',
   [ModelBackend.AWS]: 'AWS',
   [ModelBackend.BFL]: 'BFL',

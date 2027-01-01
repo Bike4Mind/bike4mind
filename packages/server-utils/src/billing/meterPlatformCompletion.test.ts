@@ -1043,6 +1043,87 @@ describe('assertRequestCanAfford', () => {
   });
 });
 
+describe('one payer for every step of a web call', () => {
+  const policy = { allowedProviders: null, allowedModels: ['claude'], allowedTools: null };
+  const seatHolder = (over: Record<string, unknown> = {}) => user({ organizationId: 'seat', ...over });
+  const selecting = (account: string | undefined, over?: Record<string, unknown>) =>
+    ({ user: seatHolder(over), logger, headers: account ? { 'x-billing-account': account } : {} }) as never;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m.enforceCredits = true;
+    m.recordUsageEvent.mockReset().mockResolvedValue(undefined);
+    m.findBySettingName.mockResolvedValue(null);
+    m.getUserEntitlements.mockResolvedValue([]);
+    m.userFindById.mockResolvedValue({ id: 'u1', isAdmin: false, currentCredits: 500 });
+    m.userIncrement.mockResolvedValue({ currentCredits: 500 });
+    m.orgIncrement.mockResolvedValue({ currentCredits: 500 });
+    m.orgFindById.mockImplementation(async (id: string) => ({
+      id,
+      currentCredits: 0,
+      userDetails: [],
+      users: [{ userId: 'u1' }],
+      modelPolicy: policy,
+    }));
+  });
+
+  it('admits, freeze-checks, holds, settles and records against personal credits when Personal is selected', async () => {
+    const meter = createRequestCompletionMeter(selecting('personal'), 'help chat');
+    const metered = await meter(model, [], 1000, [model]);
+    await metered.settle({ inputTokens: 1000, outputTokens: 1000 });
+
+    expect(m.orgFindById).not.toHaveBeenCalled();
+    expect(m.orgIncrement).not.toHaveBeenCalled();
+    for (const [subject] of m.findFreeze.mock.calls) {
+      expect((subject as { organizationId?: string | null }).organizationId ?? null).toBeNull();
+    }
+    expect(m.recordUsageEvent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ ownerId: 'u1', ownerType: CreditHolderType.User })
+    );
+  });
+
+  it('applies the home org policy to the same call when nothing is selected', async () => {
+    const meter = createRequestCompletionMeter(selecting(undefined), 'help chat');
+    await expect(meter(model, [], 1000, [model])).rejects.toMatchObject({
+      additionalInfo: { errorCode: 'org_model_not_allowed' },
+    });
+  });
+
+  it('bills the org for a platform-chosen model without applying its model policy', async () => {
+    const meter = createRequestCompletionMeter(selecting(undefined), 'rapid reply', { systemModel: true });
+    const metered = await meter(model, [], 1000, [model]);
+    await metered.settle({ inputTokens: 1000, outputTokens: 1000 });
+    expect(m.recordUsageEvent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ ownerId: 'seat', ownerType: CreditHolderType.Organization })
+    );
+  });
+
+  it('checks affordability against the selected account', async () => {
+    await expect(assertRequestCanAfford(selecting('personal', { currentCredits: 5 }))).resolves.toBeUndefined();
+    await expect(assertRequestCanAfford(selecting(undefined, { currentCredits: 5 }))).rejects.toMatchObject({
+      statusCode: 422,
+    });
+  });
+
+  it('checks queued work against the account it was started with, not the org seat', async () => {
+    const owner = seatHolder({ currentCredits: 5 });
+    await expect(assertOwnerCanAfford(owner, null)).resolves.toBeUndefined();
+    expect(m.orgFindById).not.toHaveBeenCalled();
+    await expect(assertOwnerCanAfford(owner, 'other')).rejects.toMatchObject({ statusCode: 422 });
+    expect(m.orgFindById).toHaveBeenCalledExactlyOnceWith('other');
+  });
+
+  it('picks a substitute model under the selected account, not the home org policy', async () => {
+    const [premium, cheap] = ['premium', 'cheap'].map(id => ({ id, type: 'text' }) as ModelInfo);
+    vi.mocked(loadShadowTierSettings).mockResolvedValue({ allowlist: ['cheap'], dailyTokenCap: 20000 } as never);
+    const throttled = { throttle: { tier: 'shadow' } };
+    await expect(resolveShadowSubstitute(selecting('personal', throttled), premium, [premium, cheap])).resolves.toBe(
+      cheap
+    );
+    expect(m.orgFindById).not.toHaveBeenCalled();
+  });
+});
+
 describe('direct completion ceilings', () => {
   it('includes the initial tool schemas in the held input budget', () => {
     const tools = [

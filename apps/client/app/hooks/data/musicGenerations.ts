@@ -4,6 +4,7 @@ import type { CreateMusicGenerationBody, MusicGeneration, PublicMusicModel } fro
 import { api } from '@client/app/contexts/ApiContext';
 import { invalidateGenerationCreditBalances } from './generationCreditBalances';
 import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
+import { useBillingAccountKey } from '@client/app/components/Credits/billingAccountHeader';
 import { switcherBillingTarget } from './generationBillingTarget';
 import { isTerminalGenerationState } from './generationJobPolling';
 import { prependMusicGeneration, upsertMusicGeneration } from './musicGenerationCache';
@@ -19,8 +20,9 @@ const MUSIC_GENERATIONS_URL = '/api/v1/music-generations';
 const musicJobUrl = (jobId: string): string => `${MUSIC_GENERATIONS_URL}/${encodeURIComponent(jobId)}`;
 
 export function useMusicModels() {
+  const account = useBillingAccountKey();
   return useQuery({
-    queryKey: musicGenerationKeys.models,
+    queryKey: musicGenerationKeys.models(account),
     queryFn: async () => (await api.get<{ models: PublicMusicModel[] }>('/api/v1/music-models')).data.models,
     staleTime: 5 * 60_000,
   });

@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
+import type { ApiClient } from '../auth/ApiClient';
+import { executeTool, setWebSocketToolExecutor } from '../llm/ToolRouter';
 import { WebSocketToolExecutor } from './WebSocketToolExecutor';
 import type { WebSocketConnectionManager } from './WebSocketConnectionManager';
 
@@ -39,5 +41,19 @@ describe('WebSocketToolExecutor', () => {
       error: 'You do not have enough credits for web search.',
       errorCode: 'insufficient_credits',
     });
+  });
+
+  it('shows a rate-limit refusal in full, link included, as the tool result', async () => {
+    const error = 'Daily limit reached. Buy credits or subscribe: https://app.example.test/billing/plans.';
+    setWebSocketToolExecutor(
+      executorAnswering({ success: false, error, errorCode: 'api_key_daily_limit_exceeded', retryAfter: 60 })
+    );
+    try {
+      expect(await executeTool('web_search', { query: 'q' }, {} as ApiClient)).toBe(
+        `Error executing web_search: ${error}`
+      );
+    } finally {
+      setWebSocketToolExecutor(null);
+    }
   });
 });

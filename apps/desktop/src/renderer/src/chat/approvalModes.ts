@@ -56,6 +56,7 @@ export const APPROVAL_ALWAYS_ASK: Readonly<Partial<Record<ApprovalReasonCode, st
   'settings-write-unfollowable': 'a command that may write permission or hook settings',
   'redirect-arguments': 'a command with arguments written after a redirect',
   'protected-unresolved': 'a write while Desktop cannot resolve a protected folder',
+  'scan-unfinished': 'a command Desktop could not finish checking',
   irreversible: 'an action that cannot be undone, such as deleting a conversation',
   'delete-outside-folders': 'a delete outside your folders',
   'git-clean': 'a git clean',

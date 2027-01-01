@@ -102,7 +102,9 @@ import { useContentTransformDetector } from '@client/app/hooks/useContentTransfo
 import { AffordableModelOffer } from '../AffordableModelOffer';
 import { useAffordableModelOffer } from '../useAffordableModelOffer';
 import { useContinuesWithoutCredits } from '@client/app/hooks/useContinuesWithoutCredits';
+import { DailyLimitHeadsUp } from '../DailyLimitHeadsUp';
 import { DailyLimitSwitchNotice } from '../DailyLimitSwitchNotice';
+import { UpgradeReturnNote } from '../UpgradeReturnNote';
 import { isModelLocked, isOwnCreditGateWaived, useAdminAssistantPlatformPays } from '../AISettings/modelLock';
 import { estimateNextInputTokens } from '@client/app/utils/creditEstimate';
 import { FirstRunEvents } from '@bike4mind/common';
@@ -206,7 +208,13 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
   const setSessionFilesOpen = useAdvancedAISettings(state => state.setSessionFilesOpen);
   const [stream, setStream] = useState<boolean>(true);
   const { data: modelInfo } = useModelInfo();
-  const { accessibleModels, isLoading: isModelsLoading, isModelsError, refetchModels } = useAccessibleModels();
+  const {
+    accessibleModels,
+    accessibleTextModels,
+    isLoading: isModelsLoading,
+    isModelsError,
+    refetchModels,
+  } = useAccessibleModels();
   const hasModels = !!accessibleModels && accessibleModels.length > 0;
   // No model to send with: the placeholder says so instead of inviting a message.
   const noModels = !isModelsLoading && !hasModels;
@@ -338,6 +346,15 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
 
   // Combine session agents and workBench agents for display
   const displayAgents = pickerAttachedAgents(currentSessionId, sessionAgents, workBenchAgents);
+
+  // The credit notes price one answer on the selected model; research, agent mode and agents run others.
+  const singleModelTurn = !researchModeEnabled && !agentModeEnabled && displayAgents.length === 0;
+  const nextInputTokens = estimateNextInputTokens(
+    contextUsage?.actualInputTokens,
+    chatInputValue,
+    model,
+    contextUsage?.inputModelId
+  );
 
   // Prepare data for LexicalChatInput. Memoised because the identity becomes the
   // mention plugin's `items`, where a new array per render drives an un-bailable
@@ -661,19 +678,34 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
           data-testid="session-composer-notes"
           sx={[aboveBoxSx, { display: 'flex', flexDirection: 'column', gap: '8px', '&:not(:empty)': { mb: '8px' } }]}
         >
+          <UpgradeReturnNote
+            sessionId={currentSessionId}
+            sessionReady={
+              !isSessionOpening &&
+              !pendingFirstMessage &&
+              (!currentSessionId || currentSession?.id === currentSessionId)
+            }
+            selectedModelId={model}
+            accessibleModels={accessibleTextModels}
+            models={modelInfo}
+            history={chatHistory}
+            canSwitchModel={!isModelLocked(currentSession, adminAssistantPlatformPays)}
+            canSend={
+              singleModelTurn &&
+              pendingMessageFiles.length === 0 &&
+              !creditUi.replaceComposer &&
+              !shouldShowStopButton &&
+              !composerCallKind
+            }
+          />
           {affordableOffer.show && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
             <AffordableModelOffer
-              enabled={!researchModeEnabled && !agentModeEnabled && displayAgents.length === 0}
+              enabled={singleModelTurn}
               models={modelInfo ?? []}
               accessibleModelIds={accessibleModels.map(candidate => candidate.id)}
               selectedModelId={model}
               credits={effectiveCredits}
-              inputTokens={estimateNextInputTokens(
-                contextUsage?.actualInputTokens,
-                chatInputValue,
-                model,
-                contextUsage?.inputModelId
-              )}
+              inputTokens={nextInputTokens}
               selectedMaxTokens={max_tokens}
               thinking={thinking}
               onSelect={affordableOffer.onSelect}
@@ -683,6 +715,23 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
           {!creditUi.replaceComposer && !isModelLocked(currentSession, adminAssistantPlatformPays) && (
             <DailyLimitSwitchNotice sessionId={currentSessionId} selectedModelId={model} models={modelInfo} />
           )}
+          {enforceCredits &&
+            singleModelTurn &&
+            !creditUi.replaceComposer &&
+            !creditUi.lowCreditsNotice &&
+            promptCache.modelSwitchCredits === null &&
+            !isModelLocked(currentSession, adminAssistantPlatformPays) && (
+              <DailyLimitHeadsUp
+                userId={currentUserId}
+                sessionId={currentSessionId}
+                selectedModelId={model}
+                models={modelInfo}
+                credits={effectiveCredits}
+                inputTokens={nextInputTokens}
+                selectedMaxTokens={max_tokens}
+                thinking={thinking}
+              />
+            )}
           <LowCreditsWarning
             show={creditUi.lowCreditsNotice}
             currentCredits={effectiveCredits}

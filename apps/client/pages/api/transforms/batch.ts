@@ -1,4 +1,4 @@
-import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
+import { resolveRequestPayer } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { admitRequestCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
 import { baseApi } from '@server/middlewares/baseApi';
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
@@ -106,7 +106,7 @@ const handler = baseApi({
   const admission = await createModelAdmission(req.user, catalog, false, {
     feature: 'chat',
     viaApiKey: Boolean(req.apiKeyInfo),
-    organizationId: resolveRequestBillingOrgId(req),
+    organizationId: await resolveRequestPayer(req),
   });
   for (const modelId of modelIds) await admission.assert(modelId);
   const modelInfos = new Map<string, ModelInfo>(catalog.filter(m => modelIds.includes(m.id)).map(m => [m.id, m]));

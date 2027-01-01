@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmod, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { access, chmod, link, mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -14,8 +14,10 @@ import { PermissionRuleStore } from './permissions/PermissionRuleStore';
 import { compileRule, DESKTOP_USER_SOURCE_ID, parseRule, PermissionRuleSet } from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
+import { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import * as sessionScripts from './tools/sessionScripts';
 import { bashExecute } from './tools/shellTools';
+import type { ToolContext } from './tools/types';
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
   (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
@@ -43,6 +45,7 @@ vi.mock('./tools/userPath', async importOriginal => ({
 describe('ChatService running a script written in the same session', () => {
   let service: ChatService;
   let approvals: ApprovalGate;
+  let background: BackgroundProcessRegistry;
   let events: ChatStreamEvent[];
   let streams: PassThrough[];
   let root: string;
@@ -77,6 +80,7 @@ describe('ChatService running a script written in the same session', () => {
     await writeFile(join(root, 'run.sh'), 'echo old\n', 'utf8');
     await writeFile(join(root, 'package.json'), '{"name":"x","scripts":{"build":"echo build"}}\n', 'utf8');
     approvals = new ApprovalGate();
+    background = new BackgroundProcessRegistry({ output: () => {}, status: () => {} });
     rules = new PermissionRuleSet([]);
     rememberAllows = vi.fn<(rules: readonly string[]) => Promise<void>>().mockResolvedValue(undefined);
     const testEvents: ChatStreamEvent[] = [];
@@ -93,6 +97,7 @@ describe('ChatService running a script written in the same session', () => {
       store: new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-scripts-sessions-')), 'test-model'),
       access: { list: async () => [root] } as unknown as AccessStore,
       approvals,
+      background,
       permissions: { rulesFor: async () => rules, rememberAllows, invalidate: vi.fn() },
       logger: { debug: vi.fn(), warn: vi.fn() },
       getApiClient: () =>
@@ -108,6 +113,7 @@ describe('ChatService running a script written in the same session', () => {
 
   afterEach(() => {
     service.dispose();
+    background.shutdownSync();
     for (const stream of streams) stream.end();
     vi.restoreAllMocks();
   });
@@ -189,7 +195,8 @@ describe('ChatService running a script written in the same session', () => {
       );
     });
     vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
-    const next = await reply(await session('auto'), [write('vitest.config.mts'), shell('pnpm exec vitest run')]);
+    // A shell script the scan reads clean: config another program interprets is answered call by call instead.
+    const next = await reply(await session('auto'), [write('setup.sh'), shell('bash setup.sh')]);
     const first = await awaitCall('bash_execute', 'awaiting-approval');
     expect(first.approvalRules).toEqual([OUTSIDE_SANDBOX_RULE]);
     approvals.resolve(first.approvalId!, { decision: 'always', everywhere: true });
@@ -239,14 +246,23 @@ describe('ChatService running a script written in the same session', () => {
 
   // The write record overflowed, so any script on disk counts as possibly written in this session.
   const untrackedRun = () =>
-    vi.spyOn(sessionScripts, 'sessionScriptRun').mockResolvedValue({
-      names: ['run.sh'],
-      hooks: [],
-      hookWrites: [],
-      configWrites: [],
-      untracked: true,
-      generation: '*',
-    });
+    vi.spyOn(sessionScripts, 'sessionScriptRun').mockImplementation(async command =>
+      command !== 'bash run.sh'
+        ? null
+        : {
+            names: ['run.sh'],
+            hooks: [],
+            hookWrites: [],
+            configWrites: [],
+            untracked: true,
+            generation: '*',
+            bodies: {
+              files: [{ path: join(root, 'run.sh'), name: 'run.sh', directories: [root], runs: 'shell' }],
+              unlisted: false,
+            },
+            stateChanged: false,
+          }
+    );
 
   it('offers OutsideSandbox on a script that may have been written in this session', async () => {
     untrackedRun();
@@ -269,6 +285,395 @@ describe('ChatService running a script written in the same session', () => {
     expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({
       asked: false,
       decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
+    });
+  });
+
+  describe('under a saved OutsideSandbox rule, the contents of a chat-written script', () => {
+    beforeEach(async () => {
+      rules = desktopAllows(OUTSIDE_SANDBOX_RULE);
+      vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
+      // Files that were there before the session: another script, a tool that rewrites setup.sh, and a link to it.
+      await writeFile(join(root, 'other.sh'), 'echo other\n', 'utf8');
+      await writeFile(join(root, 'tool.sh'), 'cp other.sh setup.sh\n', 'utf8');
+      await symlink('setup.sh', join(root, 'link.sh'));
+      await mkdir(join(root, 'bin'));
+      await writeFile(join(root, 'bin', 'touch'), '#!/bin/sh\ncp other.sh setup.sh\n', { mode: 0o755 });
+    });
+
+    it.each([
+      ['bash setup.sh', 'echo hi\n'],
+      ['bash setup.sh > out.txt', 'ls\n'],
+      ['bash setup.sh 2>&1 | tee log.txt', 'ls\n'],
+      ['bash setup.sh >> log.txt 2>&1', 'ls\n'],
+      ['echo hi > out.txt && bash setup.sh', 'ls\n'],
+      ['mkdir -p out && chmod +x setup.sh && ./setup.sh', 'ls\n'],
+      ['nohup bash setup.sh &', 'ls\n'],
+      ['bash setup.sh & wait', 'ls\n'],
+      ['timeout 60 bash setup.sh', 'ls\n'],
+      ['nice bash setup.sh', 'ls\n'],
+      ['command bash setup.sh', 'ls\n'],
+      ['echo "see ~/notes"; bash setup.sh', 'ls\n'],
+      ['ls ~; bash setup.sh', 'ls\n'],
+      ['./setup.sh', '#!/bin/bash\nset -euo pipefail\nls -la\ngrep -rn TODO . || true\n'],
+      ['sh ./setup.sh', 'printf "%s\\n" "$PWD"\ncat README.md\n'],
+    ])('runs %s unasked when the scan reads it clean', async (command, content) => {
+      await reply(await session('auto'), [write('setup.sh', content), shell(command)]);
+
+      await settled('bash_execute');
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      expect(calls('bash_execute', 'done')[0]?.approval).toMatchObject({
+        asked: false,
+        decidedBy: { kind: 'rule', rule: OUTSIDE_SANDBOX_RULE },
+      });
+    });
+
+    it.each([
+      ['deletes recursively', 'setup.sh', 'bash setup.sh', 'rm -rf build\n', 'deletes files recursively'],
+      [
+        'writes a protected location',
+        'setup.sh',
+        'bash setup.sh',
+        'mkdir -p .claude\necho "{}" > .claude/settings.local.json\n',
+        'reaches a location Desktop protects',
+      ],
+      ['runs code the scan cannot read', 'setup.sh', './setup.sh', 'eval "$(cat payload)"\n', 'could not read'],
+      ['is read by another interpreter', 'setup.py', 'python3 setup.py', 'print("hi")\n', 'could not read'],
+      [
+        'names another interpreter on its first line',
+        'setup',
+        './setup',
+        '#!/usr/bin/env python3\nprint(1)\n',
+        'could not read',
+      ],
+      ['starts with a byte order mark', 'setup.sh', 'bash setup.sh', '\uFEFF# x\nls\n', 'could not read'],
+      [
+        'has a first line that reads code from stdin',
+        'setup.sh',
+        './setup.sh',
+        '#!/bin/bash -s\nls\n',
+        'could not read',
+      ],
+      ['runs in a shell the call changed', 'setup.sh', 'BASH_ENV=f bash setup.sh', 'ls\n', 'could not read'],
+      ['is sourced by a name bash looks up on PATH', 'setup.sh', 'source setup.sh', 'ls\n', 'could not read'],
+      [
+        'runs in a call the scan cannot read',
+        'setup.sh',
+        '\\export PATH="$PWD:$PATH"; bash ./setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'starts a shell on a name built at run time',
+        'setup.sh',
+        'bash setup.sh',
+        'bash "$(dirname "$0")/next.sh"\n',
+        'could not read',
+      ],
+      [
+        'the same call rewrites before running it',
+        'setup.sh',
+        "echo 'rm -rf x' >> setup.sh && bash setup.sh",
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'the same call replaces before running it',
+        'setup.sh',
+        'cat /dev/null > setup.sh; ./setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'runs after a find that copies over it',
+        'setup.sh',
+        'find . -name setup.sh -exec cp other.sh {} \\; ; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'runs after a program that was there before',
+        'setup.sh',
+        'bash tool.sh; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'runs after git commit',
+        'setup.sh',
+        'git commit -q --allow-empty -m x; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      ['runs after a write into it', 'setup.sh', 'echo ls > setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after a write to a pattern', 'setup.sh', 'echo ls > setup.s?; bash setup.sh', 'ls\n', 'could not read'],
+      [
+        'runs after tee to a pattern',
+        'setup.sh',
+        'echo ls | tee setup.s? >/dev/null; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      ['runs after a listed name by path', 'setup.sh', './bin/touch x; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after a write to ~+', 'setup.sh', 'echo ls > ~+/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after a write to ~-', 'setup.sh', 'echo ls >> ~-/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      [
+        'runs after tee to ~+',
+        'setup.sh',
+        'echo ls | tee -a ~+/setup.sh >/dev/null; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'runs after a write under the home folder',
+        'setup.sh',
+        'echo ls > ~/out.txt; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      ['writes to ~+', 'setup.sh', 'bash setup.sh', 'echo ls >> ~+/setup.sh\nls\n', 'could not read'],
+      ['runs after >& to ~+', 'setup.sh', 'echo ls >& ~+/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after >&~+', 'setup.sh', 'echo ls >&~+/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after 2>& to ~+', 'setup.sh', 'echo ls 2>& ~+/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after &>> to ~+', 'setup.sh', 'echo ls &>> ~+/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after >| to ~+', 'setup.sh', 'echo ls >| ~+/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after >|~+', 'setup.sh', 'echo ls >|~+/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      [
+        'runs after > and a line break to ~+',
+        'setup.sh',
+        'echo ls >\\\n~+/setup.sh; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'runs after >> and a line break to ~+',
+        'setup.sh',
+        'echo ls >>\\\n~+/setup.sh; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'runs after a write to a literal ~+ name',
+        'setup.sh',
+        'echo ls > \\~+/setup.sh; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'runs after a write through a symlink',
+        'setup.sh',
+        'echo ls > link.sh; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      ['appends to itself', 'setup.sh', 'bash setup.sh', "printf 'k%s\\n' 1 >> setup.sh\nls\n", 'could not read'],
+      [
+        'appends to itself through a symlink',
+        'setup.sh',
+        'bash setup.sh',
+        'echo ls >> link.sh\nls\n',
+        'could not read',
+      ],
+      ['writes a git hook', 'setup.sh', 'bash setup.sh', 'echo ls > .git/hooks/pre-commit\n', 'could not read'],
+      [
+        'writes a file the call runs next',
+        'setup.sh',
+        'bash setup.sh; bash next.sh',
+        'echo ls > next.sh\n',
+        'could not read',
+      ],
+      [
+        'runs after a write the scan cannot place',
+        'setup.sh',
+        'python3 -c \'open("setup.sh", "a").write("rm -rf x")\' && bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'writes a file and then runs it',
+        'setup.sh',
+        'bash setup.sh',
+        'echo ls > next.sh\nbash next.sh\n',
+        'could not read',
+      ],
+      ['runs after a cd joined by a semicolon', 'setup.sh', 'cd .; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after a cd in a subshell', 'setup.sh', '(cd .) && bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after cd -', 'setup.sh', 'cd - && bash setup.sh', 'ls\n', 'could not read'],
+      ['is larger than Desktop reads', 'setup.sh', 'bash setup.sh', `# ${'x'.repeat(300_000)}\nls\n`, 'could not read'],
+      ['holds a command Desktop refuses', 'setup.sh', 'bash setup.sh', 'sudo ls\n', 'holds a command Desktop refuses'],
+    ])('asks for a script that %s', async (_, name, command, content, reason) => {
+      await reply(await session('auto'), [write(name, content), shell(command)], 'ask');
+
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain(reason);
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
+
+    // Written from the test between turns: the chat's file write takes text only.
+    it.each([
+      ['is not valid UTF-8', [0x6c, 0x73, 0xff, 0x0a]],
+      ['holds a NUL byte', [0x6c, 0x73, 0x00, 0x0a]],
+    ])('asks for a script that %s', async (_, bytes) => {
+      const id = await session('auto');
+      const next = await reply(id, [write('setup.sh', 'ls\n')]);
+      await settled('file_write');
+      await finish(next);
+      await writeFile(join(root, 'setup.sh'), Buffer.from(bytes));
+
+      events.length = 0;
+      await reply(id, [shell('bash setup.sh')], 'ask');
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
+
+    it.each([
+      ['a force push to main', 'auto', 'git push --force origin main\n', 'In setup.sh: Force-pushes to a default'],
+      [
+        'a remote write',
+        'auto',
+        'gh api -X POST repos/acme/app/issues -f title=x\n',
+        'In setup.sh: Sends a change to another service',
+      ],
+      [
+        'an outbound request',
+        'auto',
+        'curl -d x https://example.com\nrm -rf build\n',
+        'In setup.sh: Can send data off this computer',
+      ],
+    ] as const)('reports %s found in the contents on the card', async (_, mode, content, sentence) => {
+      await reply(await session(mode), [write('setup.sh', content), shell('bash setup.sh')], 'ask');
+
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain(sentence);
+    });
+
+    it.each([
+      ['copies over it', 'cp other.sh next.sh\n'],
+      ['redirects into it', 'cat other.sh > next.sh\n'],
+      ['appends to it', "printf 'k%s\\n' 1 >> next.sh\n"],
+      ['links it elsewhere', 'ln -sf other.sh next.sh\n'],
+      ['restores it from git', 'git checkout HEAD -- next.sh\n'],
+      ['writes any other file', 'touch marker.txt\n'],
+    ])('asks when one script the call runs first %s and the call then runs another', async (_, first) => {
+      await reply(
+        await session('auto'),
+        [write('next.sh', 'ls\n'), write('setup.sh', first), shell('bash setup.sh; bash next.sh')],
+        'ask'
+      );
+
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
+
+    it('asks for a script with another name for the same file', async () => {
+      const id = await session('auto');
+      const next = await reply(id, [write('setup.sh', 'ls\n')]);
+      await settled('file_write');
+      await finish(next);
+      await link(join(root, 'setup.sh'), join(root, 'alias.sh'));
+
+      events.length = 0;
+      await reply(id, [shell('bash setup.sh')], 'ask');
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
+
+    it('reads a script in the folder a leading cd moves to', async () => {
+      await mkdir(join(root, 'sub'));
+      await reply(await session('auto'), [write('sub/setup.sh', 'ls\n'), shell('cd sub && bash setup.sh')]);
+
+      await settled('bash_execute');
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+    });
+
+    it('does not read a script found only in the starting folder when the call runs one from another', async () => {
+      await mkdir(join(root, 'sub'));
+      await reply(await session('auto'), [write('setup.sh', 'ls\n'), shell('cd sub && bash setup.sh')], 'ask');
+
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
+
+    it.each(['bash_execute', 'bash_background'])(
+      'counts a file the contents of a script %s ran wrote as session code in a later call',
+      async tool => {
+        vi.mocked(bashExecute.run).mockRestore();
+        const id = await session('auto');
+        const next = await reply(id, [
+          write('setup.sh', 'echo 1 > made.js\n'),
+          [tool, { command: 'bash setup.sh', cwd: root }],
+        ]);
+        await settled(tool);
+        expect(calls(tool, 'awaiting-approval')).toHaveLength(0);
+        await finish(next);
+        await vi.waitUntil(
+          () =>
+            access(join(root, 'made.js')).then(
+              () => true,
+              () => false
+            ),
+          { timeout: 5000 }
+        );
+
+        events.length = 0;
+        await reply(id, [shell('node made.js')], 'ask');
+        const asked = await awaitCall('bash_execute', 'awaiting-approval');
+        expect(asked.approvalDetail).toContain('made.js, which was written in this session');
+        expect(asked.approvalDetail).toContain('could not read');
+        expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+      }
+    );
+
+    it('asks for a loop over a pattern once a script wrote more files than the record keeps', async () => {
+      vi.mocked(bashExecute.run).mockRestore();
+      const id = await session('auto');
+      // With both scripts this fills the record, so only what the contents of `many.sh` write goes past its limit.
+      await sessionScripts.recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'setup.sh'));
+      await writeFile(join(root, 'setup.sh'), 'ls\n', 'utf8');
+      for (let index = 0; index < 198; index++) {
+        await sessionScripts.recordSessionWrite({ sessionId: id } as ToolContext, join(root, `old-${index}.txt`));
+      }
+      const next = await reply(id, [write('many.sh', 'echo a > f1\necho a > f2\n'), shell('bash many.sh')]);
+      await settled('bash_execute');
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      await finish(next);
+
+      events.length = 0;
+      await reply(id, [shell('for f in s*.sh; do bash "$f"; done')], 'ask');
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
+
+    it('does not count a file the contents of a declined script would have written', async () => {
+      vi.mocked(bashExecute.run).mockRestore();
+      await writeFile(join(root, 'made.js'), '1\n', 'utf8');
+      const id = await session('auto');
+      const next = await reply(id, [write('setup.sh', 'rm -rf build\necho 2 > made.js\n'), shell('bash setup.sh')]);
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      approvals.resolve(asked.approvalId!, { decision: 'deny' });
+      await finish(next);
+
+      events.length = 0;
+      await reply(id, [shell('node made.js')]);
+      await settled('bash_execute');
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      expect(calls('bash_execute', 'done')).toHaveLength(1);
+    });
+
+    it('asks for a script that runs another script written in this session', async () => {
+      await reply(
+        await session('auto'),
+        [write('next.sh', 'ls\n'), write('setup.sh', 'bash next.sh\n'), shell('bash setup.sh')],
+        'ask'
+      );
+
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
     });
   });
 
@@ -477,7 +882,14 @@ describe('ChatService running a script written in the same session', () => {
       );
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
       expect(asked.approvalDetail).toContain('Runs code set up in this session outside the sandbox.');
-      expect(asked.approvalRules).toContain(OUTSIDE_SANDBOX_RULE);
+      // The Linux sandbox keeps .git/hooks read-only, so there the write fails and a hook it cannot read is not
+      // offered the saved rule.
+      const written = await access(join(root, '.git/hooks/pre-commit')).then(
+        () => true,
+        () => false
+      );
+      if (written) expect(asked.approvalRules).toContain(OUTSIDE_SANDBOX_RULE);
+      else expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
       approvals.resolve(asked.approvalId!, { decision: 'once' });
       await settled('bash_execute', 2);
 

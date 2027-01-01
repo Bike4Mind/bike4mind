@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { billingAccountHeaders } from '@client/app/components/Credits/billingAccountHeader';
 import { useAccessToken } from './useAccessToken';
 
 export interface HelpChatRelevantArticle {
@@ -147,6 +148,7 @@ export const useHelpChat = create<HelpChatStore>()(
             headers: {
               'Content-Type': 'application/json',
               ...(accessToken && { Authorization: `Bearer ${accessToken}` }),
+              ...billingAccountHeaders(),
             },
             body: JSON.stringify({
               question,

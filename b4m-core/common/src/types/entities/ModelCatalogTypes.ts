@@ -42,6 +42,10 @@ export const ADAPTER_FAMILIES = [
   // mode is a per-request parameter, the sampling group is silently ignored
   // while it is on, and the cache counters have their own field names.
   'deepseek',
+  // SubQ Savant direct. Not 'openai-chat': temperature is pinned, reasoning cannot be turned off,
+  // the reasoning comes back encrypted on `reasoning` and must be replayed, and the token parameter
+  // is `max_tokens`.
+  'subq',
   'ollama',
   'bfl',
   'local-image',

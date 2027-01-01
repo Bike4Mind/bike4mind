@@ -580,7 +580,7 @@ describe('SignupDomainHoldsTab', () => {
     getMock.mockResolvedValue({
       data: {
         data: [
-          reviews[0],
+          { ...reviews[0], triggeredAt: new Date(Date.now() - 3 * 86_400_000) },
           reviews[1],
           {
             ...reviews[2],

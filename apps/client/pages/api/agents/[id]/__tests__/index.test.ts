@@ -9,6 +9,8 @@ const mockRefs = vi.hoisted(() => ({
   deleteHandler: null as null | Handler,
 }));
 
+const withSpaceReachSpy = vi.hoisted(() => vi.fn(async (user: unknown) => user));
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: withSpaceReachSpy }));
 vi.mock('@client/server/middlewares/baseApi', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const chain: any = {
@@ -103,6 +105,12 @@ describe('/api/agents/[id] access levels', () => {
   afterEach(() => {
     if (originalStaging === undefined) delete process.env.API_KEY_SCOPE_STAGING;
     else process.env.API_KEY_SCOPE_STAGING = originalStaging;
+  });
+
+  it('resolves the viewer Space reach before the access check', async () => {
+    const { run } = invoke('GET', 'u1');
+    await run();
+    expect(withSpaceReachSpy).toHaveBeenCalledWith({ id: 'u1' });
   });
 
   describe('a shared viewer', () => {

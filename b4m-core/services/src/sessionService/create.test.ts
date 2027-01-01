@@ -7,7 +7,7 @@ vi.mock('../projectService', () => ({ addSessions: vi.fn() }));
 
 import { createSession } from './create';
 import type { CreateSessionAdapters } from './create';
-import { ADMIN_ASSISTANT_SURFACE, type IUserDocument } from '@bike4mind/common';
+import { ADMIN_ASSISTANT_SURFACE, spaceReachOf, type IUserDocument } from '@bike4mind/common';
 import { UnprocessableEntityError } from '@bike4mind/utils';
 
 /** Every id is readable: these suites are not about the added-id access filter. */
@@ -62,6 +62,38 @@ describe('createSession - agent object-level authz', () => {
     await createSession(user, { name: 'S', agentIds: [GROUP_SHARED_AGENT, VICTIM_AGENT] }, adapters);
 
     expect(create.mock.calls[0][0].agentIds).toEqual([GROUP_SHARED_AGENT]);
+  });
+
+  describe('a Space-shared agent', () => {
+    const SPACE_AGENT = '507f1f77bcf86cd799439104';
+    const reach = { spaceIds: ['space-1'], organizationIds: [] };
+
+    // Stands in for the repository: a Space-shared agent resolves only for a viewer carrying reach.
+    const spaceOnlyAdapters = () => {
+      const { create, findAllAccessibleByIds, adapters } = makeAdapters([]);
+      findAllAccessibleByIds.mockImplementation(async (viewer: object) =>
+        spaceReachOf(viewer) ? [{ id: SPACE_AGENT }] : []
+      );
+      return { create, findAllAccessibleByIds, adapters };
+    };
+
+    it('is kept when the route passes the caller Space reach, without widening the caller object', async () => {
+      const { create, findAllAccessibleByIds, adapters } = spaceOnlyAdapters();
+
+      await createSession(user, { name: 'S', agentIds: [SPACE_AGENT] }, adapters, { spaceReach: reach });
+
+      expect(create.mock.calls[0][0].agentIds).toEqual([SPACE_AGENT]);
+      expect(findAllAccessibleByIds.mock.calls[0][0]).not.toBe(user);
+      expect(spaceReachOf(user)).toBeUndefined();
+    });
+
+    it('is dropped when no reach is passed', async () => {
+      const { create, adapters } = spaceOnlyAdapters();
+
+      await createSession(user, { name: 'S', agentIds: [SPACE_AGENT] }, adapters);
+
+      expect(create.mock.calls[0][0].agentIds).toEqual([]);
+    });
   });
 
   it('does not query the agents repo when no agentIds are supplied', async () => {

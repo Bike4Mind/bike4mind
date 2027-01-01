@@ -159,6 +159,7 @@ vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async orig =>
     adminSettingsRepository: {
       ...(actual.adminSettingsRepository as object),
       getSettingsValue: (...a: unknown[]) => mockGetSettingsValue(...a),
+      findBySettingName: async () => null,
     },
   };
 });

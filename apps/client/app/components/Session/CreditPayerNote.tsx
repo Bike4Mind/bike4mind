@@ -50,8 +50,7 @@ export function useCreditPayerNote(session: ISessionDocument | null | undefined)
 
   if (!enforceCredits) return null;
   // Read the payer from the organizationId the send carries (useSendMessage), not the account menu:
-  // the menu's persisted pick is only copied into it while a useAccounts consumer is mounted, so
-  // after a reload with the sidebar closed the two disagree and the server bills the user.
+  // SelectedAccountSync copies the menu's persisted pick into it just after a reload, not before.
   const account = organizationId
     ? { name: selectedAccount?.id === organizationId ? selectedAccount.name : 'your organization', personal: false }
     : null;

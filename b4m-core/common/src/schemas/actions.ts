@@ -616,6 +616,14 @@ export const VoiceCreditsExhaustedAction = z.object({
 });
 export type IVoiceCreditsExhaustedAction = z.infer<typeof VoiceCreditsExhaustedAction>;
 
+/** Set on a rate-limit refusal, beside its `errorCode`. */
+const RateLimitRefusalShape = {
+  /** Where the account owner can lift the limit; absent when paying does not lift it. */
+  upgradeUrl: z.string().optional(),
+  /** Seconds until the limit resets. */
+  retryAfter: z.number().optional(),
+};
+
 /**
  * CLI Tool execution response over WebSocket
  */
@@ -625,8 +633,9 @@ export const CliToolResponseAction = z.object({
   success: z.boolean(),
   content: z.unknown().optional(),
   error: z.string().optional(),
-  /** Billing classifier on a failure, e.g. `insufficient_credits`. */
+  /** Classifier on a failure, e.g. `insufficient_credits` or a rate-limit code. */
   errorCode: z.string().optional(),
+  ...RateLimitRefusalShape,
 });
 export type ICliToolResponseAction = z.infer<typeof CliToolResponseAction>;
 
@@ -685,6 +694,8 @@ export const KeepCommandResultAction = z.object({
   success: z.boolean(),
   result: z.unknown().optional(),
   error: z.string().optional(),
+  errorCode: z.string().optional(),
+  ...RateLimitRefusalShape,
 });
 export type IKeepCommandResultAction = z.infer<typeof KeepCommandResultAction>;
 
@@ -1178,6 +1189,26 @@ export const CcAgentCommandAction = z.object({
 });
 export type ICcAgentCommandAction = z.infer<typeof CcAgentCommandAction>;
 
+/** The bridge messages a rate limit can refuse. */
+export const CcAgentRefusableAction = z.enum(['cc_agent_register', 'cc_agent_event', 'cc_agent_disconnect']);
+export type ICcAgentRefusableAction = z.infer<typeof CcAgentRefusableAction>;
+
+/**
+ * Server -> Bridge: a register, event or disconnect message was refused by a rate limit, and why.
+ * The refused message is dropped, not queued.
+ */
+export const CcAgentErrorAction = z.object({
+  action: z.literal('cc_agent_error'),
+  /** The session the refused message was about. */
+  instanceId: z.string(),
+  /** Which message was refused, so the bridge can retry a register without re-registering on every refused event. */
+  refusedAction: CcAgentRefusableAction.optional(),
+  message: z.string(),
+  errorCode: z.string().optional(),
+  ...RateLimitRefusalShape,
+});
+export type ICcAgentErrorAction = z.infer<typeof CcAgentErrorAction>;
+
 export const SessionCreatedAction = shareableDocumentSchema.extend({
   action: z.literal('session.created'),
   id: z.string(),
@@ -1344,6 +1375,8 @@ export const AgentErrorAction = z.object({
   action: z.literal('agent_error'),
   message: z.string(),
   executionId: z.string().optional(),
+  errorCode: z.string().optional(),
+  ...RateLimitRefusalShape,
 });
 
 export const AbortAcknowledgedAction = z.object({
@@ -1662,6 +1695,7 @@ export const MessageDataToClient = z.discriminatedUnion('action', [
   DataLakeBatchProgressAction,
   ImageModerationStatusAction,
   CcAgentCommandAction,
+  CcAgentErrorAction,
   // Agent execution (Phase 3)
   ExecutionStartedAction,
   IterationStepAction,

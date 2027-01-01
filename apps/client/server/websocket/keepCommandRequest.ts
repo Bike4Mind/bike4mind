@@ -1,10 +1,11 @@
 import { ForbiddenError } from '@bike4mind/server-utils/utils/errors';
 import { isAuthInfraFailure } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
-import { KeepCommandRequestAction } from '@bike4mind/common';
+import { KeepCommandRequestAction, TooManyRequestsError } from '@bike4mind/common';
 import { verifyJwtToken, checkRateLimit } from '@bike4mind/server-utils/cli/auth';
 import { withWebSocketContext, sendToClient, sendToConnection } from '@bike4mind/server-utils/websocket/utils';
 import { APIGatewayProxyWebsocketEventV2 } from 'aws-lambda';
 import { recordUserActivity } from '@server/users/recordUserActivity';
+import { rateLimitRefusalFields, type RateLimitRefusalFields } from './rateLimitRefusal';
 
 /**
  * WebSocket handler: Web HUD -> Keep (CLI) command relay
@@ -44,24 +45,38 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
 
   const { accessToken, requestId, commandType, params } = body;
 
+  const sendFailure = async (message: string, fields?: RateLimitRefusalFields) => {
+    await sendToConnection(connectionId, endpoint, {
+      action: 'keep_command_result',
+      requestId,
+      success: false,
+      error: message,
+      ...fields,
+    });
+    return { statusCode: 200 };
+  };
+
   // Session JWT only: a Keep command runs on the user's own machine, so an API key,
   // whatever its scopes, must not be able to send one. Same rule as /api/keep/command.
   let userId: string;
   try {
-    const user = await verifyJwtToken(accessToken);
-    userId = user.id;
+    userId = (await verifyJwtToken(accessToken)).id;
+  } catch (error) {
+    return sendFailure(
+      error instanceof ForbiddenError || isAuthInfraFailure(error)
+        ? error.message
+        : 'Authentication failed. Sign in again and retry.'
+    );
+  }
+
+  try {
     await checkRateLimit(userId, undefined, { bucket: 'ws' });
   } catch (error) {
-    await sendToConnection(connectionId, endpoint, {
-      action: 'keep_command_result' as const,
-      requestId,
-      success: false,
-      error:
-        error instanceof ForbiddenError || isAuthInfraFailure(error)
-          ? error.message
-          : 'Authentication failed. Sign in again and retry.',
-    });
-    return { statusCode: 200 };
+    if (error instanceof TooManyRequestsError) {
+      return sendFailure(error.message, rateLimitRefusalFields(error));
+    }
+    logger.error('[KEEP_CMD_REQ] Failed to check rate limit:', error);
+    return sendFailure('Keep command temporarily unavailable. Try again shortly.');
   }
 
   logger.info(`[KEEP_CMD_REQ] User ${userId} requesting ${commandType} via Keep relay`);

@@ -4,12 +4,13 @@ import { createMocks } from 'node-mocks-http';
 // Same middleware-strip pattern as index.test.ts: capture the handlers registered on the
 // baseApi chain so PUT/DELETE can be invoked directly. Everything referenced inside a
 // vi.mock factory must live in vi.hoisted (mocks are hoisted above const initialization).
-const { handlers, repo, invalidatePartnerRuleCache, audit, findPackage } = vi.hoisted(() => ({
+const { handlers, repo, invalidatePartnerRuleCache, audit, findPackage, findGateValues } = vi.hoisted(() => ({
   handlers: {} as Record<string, (req: unknown, res: unknown) => unknown>,
   repo: { update: vi.fn(), findById: vi.fn(), delete: vi.fn() },
   invalidatePartnerRuleCache: vi.fn(),
   audit: vi.fn(),
   findPackage: vi.fn(),
+  findGateValues: vi.fn(async () => ({ userTags: ['lake-readers'], entitlements: [] })),
 }));
 
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
@@ -38,6 +39,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 vi.mock('@bike4mind/database', () => ({
   partnerSignupRuleRepository: repo,
   grantPackageRepository: { findById: findPackage },
+  dataLakeRepository: { findGateValues },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({ recordAdminActionFromRequest: audit }));
@@ -288,7 +290,8 @@ describe('/api/admin/partner-signup-rules/[id] - update (PUT) by an identity:man
   const plainStored = {
     id: 'r1',
     domain: 'partner.com',
-    entitlements: ['meetings:pro'],
+    entitlements: [],
+    tags: ['beta'],
     signupCredits: 0,
     enabled: true,
   };
@@ -307,6 +310,7 @@ describe('/api/admin/partner-signup-rules/[id] - update (PUT) by an identity:man
   });
 
   it.each([
+    ['entitlements', { entitlements: ['meetings:pro'] }],
     ['signup credits', { signupCredits: 100 }],
     ['a subscription', { subscription: { priceId: SUBSCRIPTION_PLANS[0].priceId, durationMonths: 3 } }],
     ['a grant package', { grantPackageId: 'pkg-1' }],
@@ -320,6 +324,7 @@ describe('/api/admin/partner-signup-rules/[id] - update (PUT) by an identity:man
   });
 
   it.each([
+    ['entitlements', { entitlements: ['meetings:pro'] }],
     ['signup credits', { signupCredits: 100 }],
     ['a subscription', { subscription: { priceId: 'price_kept', durationMonths: 3 } }],
     ['a grant package', { grantPackageId: 'pkg-1' }],
@@ -333,9 +338,32 @@ describe('/api/admin/partner-signup-rules/[id] - update (PUT) by an identity:man
     expect(repo.update).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['adds a managed tag', {}, { tags: ['beta', 'meetings'] }],
+    ['adds a lake gate tag', {}, { tags: ['beta', 'lake-readers'] }],
+    ['keeps a stored managed tag', { tags: ['meetings'] }, { label: 'Renamed' }],
+    ['keeps a stored lake gate tag', { tags: ['lake-readers'] }, { enabled: true }],
+  ])('refuses an edit that %s', async (_name, stored, body) => {
+    repo.findById.mockResolvedValue({ ...plainStored, ...stored });
+    const { req, res } = makeReqRes('PUT', { user: delegate, query: { id: 'r1' }, body });
+    await expect(handlers.put(req, res)).rejects.toThrow(/^Only full administrators can assign/);
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it('lets the delegate change plain tags', async () => {
+    const { req, res } = makeReqRes('PUT', { user: delegate, query: { id: 'r1' }, body: { tags: ['cohort-b'] } });
+    await handlers.put(req, res);
+    expect(repo.update).toHaveBeenCalledOnce();
+  });
+
   it('lets the delegate clear every grant from a rule', async () => {
-    repo.findById.mockResolvedValue({ ...plainStored, signupCredits: 100, grantPackageId: 'pkg-1' });
-    const body = { signupCredits: 0, grantPackageId: null, organizationId: null, subscription: null };
+    repo.findById.mockResolvedValue({
+      ...plainStored,
+      entitlements: ['meetings:pro'],
+      signupCredits: 100,
+      grantPackageId: 'pkg-1',
+    });
+    const body = { entitlements: [], signupCredits: 0, grantPackageId: null, organizationId: null, subscription: null };
     const { req, res } = makeReqRes('PUT', { user: delegate, query: { id: 'r1' }, body });
     await handlers.put(req, res);
     expect(repo.update).toHaveBeenCalledOnce();

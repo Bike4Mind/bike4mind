@@ -147,6 +147,38 @@ describe('resolveRequestBillingOrgId', () => {
     });
   });
 
+  describe('the account selected in the web client', () => {
+    const selecting = (account: string, over: Record<string, unknown> = {}) => ({
+      user,
+      logger,
+      headers: { 'x-billing-account': account },
+      ...over,
+    });
+
+    it.each([
+      ['Personal', 'personal', null],
+      ['an organization', OTHER_ORG, OTHER_ORG],
+    ])('pays when the body names no payer: %s', async (_label, account, payer) => {
+      mockResolveBillingOrgId.mockImplementation(async (_req, requested) => requested ?? HOME_ORG);
+      await expect(resolveRequestBillingOrgId(selecting(account), undefined)).resolves.toBe(payer);
+    });
+
+    it.each([
+      ['an organization', KEY_ORG],
+      ['personal credits (null)', null],
+    ])('loses to a body naming %s', async (_label, requested) => {
+      mockResolveBillingOrgId.mockImplementation(async (_req, id) => id);
+      await expect(resolveRequestBillingOrgId(selecting(OTHER_ORG), requested)).resolves.toBe(requested);
+      expect(mockResolveBillingOrgId).toHaveBeenCalledExactlyOnceWith(expect.anything(), requested);
+    });
+
+    it('is not read for a user-billed API key', async () => {
+      const req = selecting('personal', { apiKeyInfo: { billingOwnerType: CreditHolderType.User } });
+      await expect(resolveRequestBillingOrgId(req, undefined)).resolves.toBe('resolved-by-session-rules');
+      expect(mockResolveBillingOrgId).toHaveBeenCalledExactlyOnceWith(req, undefined);
+    });
+  });
+
   it('is the function the media routes import under their own name', () => {
     expect(resolveMediaBillingOrgId).toBe(resolveRequestBillingOrgId);
   });

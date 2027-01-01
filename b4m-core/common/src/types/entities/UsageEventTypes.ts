@@ -78,6 +78,7 @@ export const UsageEventRates = z.object({
   output: z.number(),
   cacheRead: z.number().optional(),
   cacheWrite: z.number().optional(),
+  imageInput: z.number().optional(),
   /** Stamped only on a row that wrote with the 1-hour TTL. */
   cacheWrite1h: z.number().optional(),
   /** The off-peak factor (ModelInfo.offPeak) already applied to every rate above; absent for an unscheduled model. */
@@ -90,6 +91,7 @@ export type IUsageEventRates = z.infer<typeof UsageEventRates>;
 export const UsageEventTurn = z.object({
   inputTokens: z.number(),
   outputTokens: z.number(),
+  imageInputTokens: z.number().optional(),
   cacheReadTokens: z.number().optional(),
   cacheWriteTokens: z.number().optional(),
   cacheWrite1hTokens: z.number().optional(),

@@ -5,6 +5,7 @@ import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { assertSessionAccess } from '@bike4mind/server-utils/utils/sessionAccess';
 import { assertOwnerCanAfford } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
+import { resolveSelectedBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 
 const handler = baseApi().post(async (req, res) => {
@@ -42,7 +43,8 @@ const handler = baseApi().post(async (req, res) => {
   }
 
   // Each message is billed to the caller (their own configs only, above) when the worker runs it.
-  await assertOwnerCanAfford(req.user!);
+  const billingOrganizationId = await resolveSelectedBillingOrgId(req);
+  await assertOwnerCanAfford(req.user!, billingOrganizationId);
 
   logger.info(`Triggering proactive messages for ${enabledConfigs.length} agents in session ${sessionId}`);
 
@@ -53,6 +55,7 @@ const handler = baseApi().post(async (req, res) => {
       await sendToQueue(getSourceQueueUrl('agentProactiveMessageQueue'), {
         sessionAgentConfigId: config.id,
         ...(req.apiKeyInfo && { viaApiKey: true, adminRoleWithheld: adminRoleWithheldFor(req.apiKeyInfo) }),
+        ...(billingOrganizationId !== undefined && { billingOrganizationId }),
       });
 
       results.push({

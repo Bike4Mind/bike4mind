@@ -9,6 +9,7 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { isObjectId } from '../../ids';
+import { rateLimitMessage, unexpectedStatus } from '../../rateLimit';
 import { fail } from '../../results';
 import { defineTool } from '../../tool';
 import { searchFailure } from '../notebooks/searchNotebooks';
@@ -56,12 +57,13 @@ export const searchTool = defineTool({
     // one half is named in a note beside the other half's results, since a silent half reads as "no matches"; credits
     // and rate-limit refusals fail the call when nothing else matched, so the caller sees what to fix.
     const nbFailed = notebooks.status !== 200 && notebooks.status !== 403;
-    const nbBody = (notebooks.json ?? {}) as { errorCode?: unknown; error?: unknown };
-    const nbReason = nbFailed ? searchFailure(notebooks.status, nbBody) : '';
+    const nbBody = (notebooks.json ?? {}) as { error?: unknown };
+    const nbReason = nbFailed ? searchFailure(notebooks) : '';
     const nbRefused = [422, 429].includes(notebooks.status);
-    if (artifacts.status !== 200) {
+    if (artifacts.status !== 200 && notebooks.status !== 200) {
+      if (artifacts.status === 429 && !nbRefused) return fail(rateLimitMessage(artifacts));
       if (nbFailed) return fail(nbReason);
-      if (notebooks.status !== 200) return fail(`Search failed with HTTP ${artifacts.status}. Try again shortly.`);
+      return fail(unexpectedStatus(artifacts, 'Search'));
     }
     const results: z.infer<typeof resultSchema>[] = [];
     if (notebooks.status === 200) {
@@ -106,7 +108,10 @@ export const searchTool = defineTool({
     if (artifacts.status !== 200) {
       answer.content.push({
         type: 'text',
-        text: `Artifacts are missing from these results: searching them failed with HTTP ${artifacts.status}.`,
+        text:
+          artifacts.status === 429
+            ? `Artifacts are missing from these results. ${rateLimitMessage(artifacts)}`
+            : `Artifacts are missing from these results: searching them failed with HTTP ${artifacts.status}.`,
       });
     }
     return answer;
@@ -123,6 +128,8 @@ async function fetchNotebook(id: string, ctx: ToolContext): Promise<CallToolResu
   // An invisible notebook answers 404; a 403 is a scope or standing refusal on it. Either way the caller cannot read
   // this id, so both answer not found.
   if ([403, 404].includes(session.status) || [403, 404].includes(quests.status)) return fail(NOT_FOUND);
+  if (session.status === 429) return fail(rateLimitMessage(session));
+  if (quests.status === 429) return fail(rateLimitMessage(quests));
   if (session.status !== 200 || quests.status !== 200) {
     return fail(`Reading the notebook failed with HTTP ${session.status === 200 ? quests.status : session.status}.`);
   }
@@ -141,6 +148,7 @@ async function fetchNotebook(id: string, ctx: ToolContext): Promise<CallToolResu
 async function fetchArtifact(id: string, ctx: ToolContext): Promise<CallToolResult> {
   const res = await ctx.transport.call('getArtifact', { params: { id } });
   if (res.status === 403 || res.status === 404) return fail(NOT_FOUND);
+  if (res.status === 429) return fail(rateLimitMessage(res));
   if (res.status !== 200) return fail(`Reading the artifact failed with HTTP ${res.status}.`);
   const a = (res.json ?? {}) as { title?: unknown; content?: unknown; type?: unknown };
   const text = str(a.content);

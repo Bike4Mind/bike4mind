@@ -297,6 +297,7 @@
       "modelUnavailable": "This model is no longer available to you. Pick another model and send again.",
       "invalidRequest": "Invalid request. Please try again.",
       "tooManyRequests": "Too many requests. Please wait a moment and try again.",
+      "modelTrialUnavailable": "This free try is not available right now. Your question was not sent.",
       "dailyFreeLimitReached": "You have reached today's free-tier credit limit. It resets at midnight UTC, or upgrade your plan to keep going.",
       "serverError": "Server error. Please try again later.",
       "networkError": "Failed to send message. Please check your connection.",

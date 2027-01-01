@@ -79,5 +79,6 @@ export const pickerProviderGroup = (
   if (model.backend !== ModelBackend.Ollama && (modelName.includes('deepseek') || modelId.includes('deepseek'))) {
     return 'DeepSeek';
   }
+  if (modelId.startsWith('subq-') || model.backend === ModelBackend.SubQ) return 'SubQ';
   return 'Other';
 };

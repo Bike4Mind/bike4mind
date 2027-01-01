@@ -565,6 +565,12 @@ export interface ICacheStrategy {
   conversationId?: string;
 
   /**
+   * Stable id for one session (the B4M session id), sent hashed as SubQ's `prompt_cache_key` so
+   * every turn of a session lands on the same cache. Ignored by every other backend.
+   */
+  promptCacheKey?: string;
+
+  /**
    * Provider-specific overrides (advanced usage)
    * For most cases, leave undefined and use auto-detection
    */

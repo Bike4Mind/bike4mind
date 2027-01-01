@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import React from 'react';
+import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { getThemeConfig } from '@client/app/utils/themes';
 import ViewAgentPage from './$id';
 
 const getAgentByIdFromServer = vi.fn();
@@ -28,8 +30,16 @@ vi.mock('@client/app/hooks/agent/useAgentDelete', () => ({
   }),
 }));
 
+const currentUser = vi.hoisted(() => ({ id: 'owner-1' }));
+vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser }) }));
+
 vi.mock('@client/app/components/Agent/AgentView', () => ({
-  default: ({ title }: { title: string }) => <div data-testid="agent-view">{title}</div>,
+  default: ({ title, headerActions }: { title: string; headerActions?: React.ReactNode }) => (
+    <div data-testid="agent-view">
+      {title}
+      {headerActions}
+    </div>
+  ),
 }));
 vi.mock('@client/app/components/common/ConfirmationModal/index', () => ({ default: () => null }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
@@ -62,5 +72,34 @@ describe('ViewAgentPage - document title', () => {
 
     expect(await screen.findByText('Agent not found')).toBeInTheDocument();
     expect(useDocumentTitle).not.toHaveBeenCalledWith(expect.any(String));
+  });
+});
+
+const appTheme = extendTheme({ ...getThemeConfig() });
+const renderPage = () =>
+  render(
+    <CssVarsProvider theme={appTheme}>
+      <ViewAgentPage />
+    </CssVarsProvider>
+  );
+
+describe('ViewAgentPage - owner actions', () => {
+  beforeEach(() => getAgentByIdFromServer.mockReset());
+
+  it('offers edit and delete to the owner', async () => {
+    getAgentByIdFromServer.mockResolvedValue({ id: 'agent-1', name: 'Alpha', userId: 'owner-1' });
+    renderPage();
+
+    expect(await screen.findByTestId('agent-edit-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('agent-view-menu-btn')).toBeInTheDocument();
+  });
+
+  it('hides edit and delete from a viewer who reaches the agent by a share', async () => {
+    getAgentByIdFromServer.mockResolvedValue({ id: 'agent-1', name: 'Alpha', userId: 'someone-else' });
+    renderPage();
+
+    expect(await screen.findByTestId('agent-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('agent-edit-btn')).toBeNull();
+    expect(screen.queryByTestId('agent-view-menu-btn')).toBeNull();
   });
 });

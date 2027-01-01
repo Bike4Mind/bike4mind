@@ -65,7 +65,7 @@ export const apiKeyRateLimit =
       return next();
     }
 
-    const { keyId, rateLimit } = req.apiKeyInfo;
+    const { keyId, rateLimit, unpaidDailyLimit } = req.apiKeyInfo;
 
     // A route can exempt its cheap reads from the day quota; only safe methods
     // actually qualify, so a POST on an opted-in route still counts.
@@ -81,7 +81,7 @@ export const apiKeyRateLimit =
           endpoint: resolveRouteTemplate(req),
           method: req.method,
         },
-        { meterDailyLimit, counter: options.counter }
+        { meterDailyLimit, counter: options.counter, unpaidDailyLimit }
       );
 
       for (const header of API_KEY_RATE_LIMIT_HEADER_NAMES) {
