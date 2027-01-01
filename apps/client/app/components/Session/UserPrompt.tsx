@@ -13,6 +13,7 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import KeyboardArrowDown from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUp from '@mui/icons-material/KeyboardArrowUp';
 import { useContentTruncation } from '@client/app/hooks/useContentTruncation';
+import useSessionLayout, { openFileInChatViewer } from '@client/app/hooks/useSessionLayout';
 import remarkBreaks from 'remark-breaks';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
@@ -300,6 +301,8 @@ const UserPrompt: FC<UserPromptProps> = ({
   const editingMessageId = useMessageEditMode(s => s.editingMessageId);
   const editTarget = useMessageEditMode(s => s.editTarget);
   const clearEdit = useMessageEditMode(s => s.clearEdit);
+  // A docked chat renders no file viewer to open into.
+  const canOpenFiles = useSessionLayout(s => s.layout !== 'dockRight' && s.layout !== 'dockBottom');
 
   useEffect(() => {
     if (messageId && editingMessageId === messageId && editTarget === 'prompt') {
@@ -422,7 +425,20 @@ const UserPrompt: FC<UserPromptProps> = ({
                     .map(file => (
                       <Box
                         key={file.id}
+                        data-testid="user-prompt-file-chip"
+                        {...(canOpenFiles && {
+                          component: 'button' as const,
+                          type: 'button' as const,
+                          title: file.fileName,
+                          'aria-label': `Open ${file.fileName}`,
+                          onClick: () => openFileInChatViewer(file, null),
+                        })}
                         sx={{
+                          font: 'inherit',
+                          ...(canOpenFiles && {
+                            cursor: 'pointer',
+                            '&:hover': { backgroundColor: 'background.level2' },
+                          }),
                           display: 'flex',
                           alignItems: 'center',
                           gap: 0.5,

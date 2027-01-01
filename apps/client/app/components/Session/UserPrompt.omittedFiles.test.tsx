@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { IFabFileDocument } from '@bike4mind/common';
 import { describe, expect, it, vi } from 'vitest';
 import { getThemeConfig } from '@client/app/utils/themes';
+import useSessionLayout from '@client/app/hooks/useSessionLayout';
 import UserPrompt from './UserPrompt';
 
 const imageContainer = vi.hoisted(() => vi.fn((_props: { id?: string; src: string }) => null));
@@ -66,5 +67,30 @@ describe('UserPrompt omitted attachments', () => {
     show(0, [image({ userId: 'u1' })]);
 
     expect(imageContainer.mock.lastCall?.[0]).toMatchObject({ id: 'f1' });
+  });
+});
+
+describe('UserPrompt document chip', () => {
+  const pdf = image({ fileName: 'plan.pdf', mimeType: 'application/pdf', listingOnly: true });
+
+  it('opens the file in the chat viewer', () => {
+    useSessionLayout.setState({ layout: 'hide', previewFile: null, selectedArtifactId: undefined });
+    show(0, [pdf]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open plan.pdf' }));
+
+    expect(useSessionLayout.getState()).toMatchObject({
+      layout: 'vertical',
+      previewFile: pdf,
+      selectedArtifactId: 'f1',
+    });
+  });
+
+  it.each(['dockRight', 'dockBottom'] as const)('is not a button when the chat is docked (%s)', layout => {
+    useSessionLayout.setState({ layout });
+    show(0, [pdf]);
+
+    expect(screen.getByTestId('user-prompt-file-chip')).toHaveTextContent('plan.pdf');
+    expect(screen.queryByRole('button', { name: 'Open plan.pdf' })).not.toBeInTheDocument();
   });
 });
