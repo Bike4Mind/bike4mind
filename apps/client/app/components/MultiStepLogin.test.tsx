@@ -1169,6 +1169,116 @@ describe('MultiStepLogin - email step guidance and code-request errors', () => {
   });
 });
 
+describe('MultiStepLogin - email that cannot open a new account', () => {
+  const NOTICE = 'login-email-not-accepted-notice';
+  const refused = { pendingToken: 'ptok-1', newAccountsRefused: true };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    localStorage.clear();
+    // Reset, not clear: an unused mockResolvedValueOnce must not leak into the next test.
+    mocks.sendOTC.mockReset();
+    vi.clearAllMocks();
+    mocks.userState.currentUser = null;
+    mocks.accessTokenState.accessToken = null;
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ requiresRedirect: false }),
+    }) as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const requestCode = async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderLogin();
+    await enterText(user, textboxIn('login-email-input'), 'someone@test.com');
+    await user.click(screen.getByTestId('login-continue-btn'));
+    await screen.findByTestId('login-otc-input');
+    return user;
+  };
+  const advance = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+  it('shows the notice, subtitle and back link, with no "code sent" toast', async () => {
+    mocks.sendOTC.mockResolvedValue(refused);
+    await requestCode();
+
+    const notice = screen.getByTestId(NOTICE);
+    expect(notice).toHaveAttribute('role', 'status');
+    expect(notice).toHaveTextContent('auth.emailNotAcceptedTitle');
+    expect(notice).toHaveTextContent('auth.emailNotAccepted');
+    expect(screen.getByText('auth.codeSentIfAccount')).toBeInTheDocument();
+    expect(screen.queryByText('auth.codeSentTo')).not.toBeInTheDocument();
+    expect(screen.getByTestId('login-back-btn')).toHaveTextContent('auth.useDifferentEmail');
+    expect(textboxIn('login-otc-input')).toHaveFocus();
+    expect(mocks.toast.success).not.toHaveBeenCalled();
+  });
+
+  it('leaves the code step unchanged without the flag', async () => {
+    mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
+    const user = await requestCode();
+
+    expect(screen.queryByTestId(NOTICE)).not.toBeInTheDocument();
+    expect(screen.getByText('auth.codeSentTo')).toBeInTheDocument();
+    expect(screen.getByTestId('login-back-btn')).toHaveTextContent('auth.backToEmail');
+    expect(mocks.toast.success).toHaveBeenCalledTimes(1);
+    await advance(31_000);
+    expect(screen.getByTestId('otc-no-code-hint')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('login-back-btn'));
+    expect(textboxIn('login-email-input')).toHaveValue('');
+  });
+
+  it('keeps Resend working with no toast and no spam-folder hint', async () => {
+    mocks.sendOTC.mockResolvedValue(refused);
+    const user = await requestCode();
+
+    await advance(31_000);
+    expect(screen.queryByTestId('otc-no-code-hint')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('login-resend-btn'));
+
+    await waitFor(() => expect(screen.getByTestId('login-resend-btn')).toHaveAttribute('aria-disabled', 'true'));
+    expect(mocks.sendOTC).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId(NOTICE)).toBeInTheDocument();
+    expect(mocks.toast.success).not.toHaveBeenCalled();
+  });
+
+  it('still verifies a code for someone who has an account', async () => {
+    mocks.sendOTC.mockResolvedValue(refused);
+    mocks.verifyOTC.mockRejectedValueOnce({ message: 'Invalid code.' });
+    const user = await requestCode();
+
+    await enterText(user, textboxIn('login-otc-input'), '12345678');
+    await user.click(screen.getByTestId('login-verify-btn'));
+
+    await waitFor(() =>
+      expect(mocks.verifyOTC).toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'someone@test.com', code: '12345678', pendingToken: 'ptok-1' })
+      )
+    );
+  });
+
+  it('goes back with the email kept and focused, and drops the notice until the next send', async () => {
+    mocks.sendOTC.mockResolvedValueOnce(refused).mockResolvedValueOnce({ pendingToken: 'ptok-2' });
+    const user = await requestCode();
+
+    await user.click(screen.getByTestId('login-back-btn'));
+    const input = textboxIn('login-email-input');
+    expect(input).toHaveValue('someone@test.com');
+    expect(input).toHaveFocus();
+    expect(screen.queryByTestId(NOTICE)).not.toBeInTheDocument();
+
+    await user.clear(input);
+    await enterText(user, input, 'someone@work.com');
+    await user.click(screen.getByTestId('login-continue-btn'));
+    await screen.findByTestId('login-otc-input');
+    expect(screen.queryByTestId(NOTICE)).not.toBeInTheDocument();
+    expect(mocks.toast.success).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('MultiStepLogin - second-factor handoff', () => {
   beforeEach(() => {
     localStorage.clear();

@@ -117,6 +117,7 @@ const Register: React.FC = () => {
   const focusUsernameOnFormRef = useRef(false);
   const inviteInputRef = useRef<HTMLInputElement>(null);
   const focusInviteOnFormRef = useRef(false);
+  const focusEmailOnFormRef = useRef(false);
   const mfaChallenge = useMfaChallenge({
     // Navigate before setCurrentUser's root swap remounts this page and drops any local state.
     onComplete: ({ user }) => {
@@ -161,6 +162,7 @@ const Register: React.FC = () => {
     register,
     handleSubmit,
     control,
+    setFocus,
     formState: { errors, isValid },
   } = useForm<RegisterFormData>({
     // any: Zod v4 schema type is incompatible with @hookform/resolvers v5 Zod v3 overload signature
@@ -207,11 +209,14 @@ const Register: React.FC = () => {
     if (focusInviteOnFormRef.current) {
       focusInviteOnFormRef.current = false;
       inviteInputRef.current?.focus();
+    } else if (focusEmailOnFormRef.current) {
+      focusEmailOnFormRef.current = false;
+      setFocus('email');
     } else if (focusUsernameOnFormRef.current) {
       focusUsernameOnFormRef.current = false;
       usernameInputRef.current?.focus();
     }
-  }, [currentStep]);
+  }, [currentStep, setFocus]);
 
   // Cleanup cooldown timer
   useEffect(() => {
@@ -269,6 +274,12 @@ const Register: React.FC = () => {
 
     try {
       const result = await sendOTC({ email: data.email, ...botFields });
+      if (result.newAccountsRefused) {
+        // A toast from an earlier send would contradict the error.
+        dismissOtcCodeSentToast();
+        setServerEmailError(t('auth.emailNotAccepted'));
+        return;
+      }
 
       // Store pending data for after OTC verification
       setSubmittedData(data);
@@ -287,6 +298,16 @@ const Register: React.FC = () => {
     resendingRef.current = true;
     try {
       const result = await sendOTC({ email: submittedData.email, ...botFields });
+      if (result.newAccountsRefused) {
+        // The domain was refused after the first send, so no code can finish this sign-up.
+        dismissOtcCodeSentToast();
+        setServerEmailError(t('auth.emailNotAccepted'));
+        focusEmailOnFormRef.current = true;
+        setCurrentStep('form');
+        setOtcCode('');
+        setPendingToken(null);
+        return;
+      }
       setPendingToken(result.pendingToken);
       toastOtcCodeSent(t('auth.codeSent'));
       startResendCooldown();
