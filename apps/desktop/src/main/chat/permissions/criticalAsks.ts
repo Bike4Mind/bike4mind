@@ -26,7 +26,8 @@ export const CRITICALITY: Readonly<Record<ApprovalReasonCode, Criticality>> = {
   'session-code': 'runs',
   'git-hooks-changed': 'runs',
   'session-code-outside': 'asks', // a call outside the full sandbox runs code this session set up
-  'session-code-unchecked': 'asks', // ...and its contents are unread or do something a saved rule must not cover
+  'session-code-unchecked': 'asks', // incomplete scan of the script's contents
+  'session-code-sensitive': 'asks', // the script's contents raise a separate concern
   'git-program': 'runs',
   'git-path-unplaced': 'runs',
   'git-signing': 'runs',

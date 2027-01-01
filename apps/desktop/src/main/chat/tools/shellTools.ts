@@ -760,8 +760,7 @@ function readsSecret(scan: ShellScan, protectedPaths: readonly string[], spellin
   );
 }
 
-const SESSION_CODE_UNREAD =
-  'Runs code written in this session whose contents Desktop could not read, so it asks each time.';
+const SESSION_CODE_UNREAD = 'Runs code written in this session whose contents Desktop could not read in full.';
 
 /** Largest session script whose contents are read for a decision; a bigger one is answered call by call. */
 const SESSION_BODY_LIMIT = 256 * 1024;
@@ -958,11 +957,8 @@ function contentWritesOf(bodies: readonly ReadBody[]): ContentWrite[] {
 /**
  * Why the session code a call runs outside the full sandbox still needs the user, with a saved OutsideSandbox rule:
  * the same scan a typed command gets, run on the contents of each session-written file the call runs as shell code.
- * Code whose contents cannot be read as one bash script (another interpreter, a folder, a git setting, a binary), a
- * script that runs further session code, and one that deletes recursively give `session-code-unchecked`, which no
- * saved rule covers (decideCall.ts `isOutsideSandboxShell`). Floor items and effects found in the contents are
- * reported under their own codes, as for the typed command. Contents are read at decision time: a background command
- * still running from an earlier call can rewrite a file after this read.
+ * Incomplete inspection is covered by a saved OutsideSandbox rule. Findings that require separate consent
+ * are reported separately. A background command started earlier can still rewrite a file after this read.
  */
 async function sessionBodyReasons(
   script: SessionScriptRun | null,
@@ -983,9 +979,10 @@ async function sessionBodyReasons(
   const add = (reason: ShellReason): void => {
     if (!reasons.some(held => held.code === reason.code)) reasons.push(reason);
   };
-  const checks = (sentence: string): void => add(shellReason('session-code-unchecked', sentence, { auto: true }));
-  const unread = SESSION_CODE_UNREAD;
-  if (callChangesCode || !script || script.bodies.unlisted) checks(unread);
+  const unchecked = (): void => add(shellReason('session-code-unchecked', SESSION_CODE_UNREAD, { auto: true }));
+  const sensitive = (sentence: string): void => add(shellReason('session-code-sensitive', sentence, { auto: true }));
+  const mayRewriteCode = 'May rewrite code or Git hooks that can run outside the sandbox.';
+  if (callChangesCode || !script || script.bodies.unlisted) unchecked();
   const files = script?.bodies.files ?? [];
   // Contents are read before the call runs, so they hold only while nothing the call runs can write before them.
   const hooksKnown = new Map<string, Promise<string[]>>();
@@ -1017,42 +1014,43 @@ async function sessionBodyReasons(
     for (const path of paths) if (await writesRunCode(path)) return true;
     return false;
   };
-  if (!typedLeavesCodeAlone(typed, files) || (await anyWritesRunCode([...typed.writes, ...typed.writtenTrees]))) {
-    checks(unread);
-  }
+  if (!typedLeavesCodeAlone(typed, files)) unchecked();
+  if (await anyWritesRunCode([...typed.writes, ...typed.writtenTrees])) sensitive(mayRewriteCode);
   for (const { file, body, scans } of bodies) {
     const firstLine = body?.split('\n', 1)[0] ?? '';
     if (body === null || (file.runs === 'direct' && firstLine.startsWith('#!') && !SHELL_SHEBANG.test(firstLine))) {
-      checks(unread);
+      unchecked();
       continue;
     }
     if (refusedShellCommand(body)) {
-      checks(`Runs ${file.name}, written in this session, which holds a command Desktop refuses.`);
+      sensitive(`Runs ${file.name}, written in this session, which holds a command Desktop refuses.`);
       continue;
     }
     // A shell or interpreter the script starts on a name built at run time may run session code no one listed.
-    if (writesToTilde(body) || (await runsComputedCode(body).catch(() => null)) !== false) {
-      checks(unread);
-      continue;
-    }
-    if (passesArguments(typed, file) && (await readsArguments(body))) checks(unread);
+    if (writesToTilde(body) || (await runsComputedCode(body).catch(() => null)) !== false) unchecked();
+    if (passesArguments(typed, file) && (await readsArguments(body))) unchecked();
     for (const { directory, scan } of scans) {
-      if (scan === null || scanNotFullyRead(scan) || scanWritesUnread(scan)) {
-        checks(unread);
+      if (scan === null) {
+        unchecked();
+        for (const [code, sentence] of unreadShellFloor(body, { roots: context.roots, cwd: directory })) {
+          add(shellReason(code, `In ${file.name}: ${sentence}`, { auto: true, full: true }));
+        }
         continue;
       }
+      if (scanNotFullyRead(scan) || scanWritesUnread(scan)) unchecked();
       const writes = [...scan.writes, ...scan.writtenTrees];
       // With more than one file to run, an earlier one may change a later one in ways the scan does not report
       // (git rewriting the work tree), so each must only read. A file that writes code the call runs is not read.
-      if ((files.length > 1 && !scan.readOnly) || (await anyWritesRunCode(writes))) checks(unread);
+      if (files.length > 1 && !scan.readOnly) unchecked();
+      if (await anyWritesRunCode(writes)) sensitive(mayRewriteCode);
       // What the contents write counts as session-written for this lookup, so a script that writes a file and runs it
       // is seen running session code. It is recorded for later calls only when the call runs (`recordContentWrites`).
       const nested = await sessionScriptRun(body, directory, context.sessionId, scan.writes, writes).catch(
         () => undefined
       );
-      if (nested !== null) checks(unread);
+      if (nested !== null) unchecked();
       if (scan.commands.some(entry => entry.deletes)) {
-        checks(`Runs ${file.name}, written in this session, which deletes files recursively.`);
+        sensitive(`Runs ${file.name}, written in this session, which deletes files recursively.`);
       }
       const permissionRoots = context.uncoverablePaths ?? [];
       const writesProtected =
@@ -1076,7 +1074,7 @@ async function sessionBodyReasons(
         );
       } else if (scan.envFiles.length > 0) {
         // As for the typed command, only reading a .env file does not stop Full access.
-        checks(`Runs ${file.name}, written in this session, which reads a file that usually holds secrets.`);
+        sensitive(`Runs ${file.name}, written in this session, which reads a file that usually holds secrets.`);
       }
       for (const [code, sentence] of await scanFloorReasons(body, scan, scan.directories)) {
         add(shellReason(code, `In ${file.name}: ${sentence}`, { auto: true, full: true }));
@@ -1096,7 +1094,7 @@ async function sessionBodyReasons(
     const runs = (found: SessionScriptRun): string[] => [...found.names, ...found.hooks.map(([hook]) => hook)];
     const known = new Set(script ? runs(script) : []);
     if (again === undefined || (again && runs(again).some(name => !known.has(name)))) {
-      checks(unread);
+      unchecked();
     }
   }
   return reasons;

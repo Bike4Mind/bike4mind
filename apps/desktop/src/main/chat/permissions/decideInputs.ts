@@ -36,6 +36,7 @@ const AUTO_STOP_EFFECTS: Partial<Record<ApprovalReasonCode, Effect>> = {
   'git-path-unplaced': 'foreign-code',
   'session-code-outside': 'session-code-outside',
   'session-code-unchecked': 'session-code-outside',
+  'session-code-sensitive': 'session-code-outside',
 };
 
 /** The effect a reason code stands for, given the modes the tool says it stops; null for card context. */

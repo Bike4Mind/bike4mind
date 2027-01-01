@@ -115,7 +115,7 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
       await chatWrote('bin/setup.sh', body);
       expect(await decided('bash bin/setup.sh')).toMatchObject({
         verdict: 'ask',
-        codes: expect.arrayContaining([UNCHECKED]),
+        codes: expect.arrayContaining(['session-code-sensitive']),
       });
     });
 
@@ -150,6 +150,14 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
     });
   });
 
+  it('still asks for a force-push the scan finds in a partially inspected script', async () => {
+    await chatWrote('setup.sh', 'bash "$TOOL"\ngit push --force origin main\n');
+    expect(await decided('bash setup.sh')).toMatchObject({
+      verdict: 'ask',
+      codes: expect.arrayContaining([UNCHECKED, 'force-push']),
+    });
+  });
+
   describe('what an approved run records', () => {
     it.each([
       ['inside the sandbox', true, 'echo 1 > made.js\n'],
@@ -160,7 +168,10 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
       await chatWrote('setup.sh', body);
       await approvedRun('bash setup.sh', sandbox);
       await writeFile(join(root, 'made.js'), '1\n');
-      expect(await decided('node made.js')).toMatchObject({ verdict: 'ask' });
+      expect(await decided('node made.js')).toMatchObject({
+        verdict: 'allow',
+        codes: expect.arrayContaining([UNCHECKED]),
+      });
     });
 
     it.each([
@@ -173,7 +184,10 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
       commit();
       await chatWrote('setup.sh', 'git restore .\n');
       for (const step of steps) await approvedRun(step, true);
-      expect(await decided('f() { git log; }; f')).toMatchObject({ verdict: 'ask' });
+      expect(await decided('f() { git log; }; f')).toMatchObject({
+        verdict: 'allow',
+        codes: expect.arrayContaining([UNCHECKED]),
+      });
     });
 
     it('adds no question for git when the contents only restore the repository', async () => {
@@ -308,9 +322,9 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
       ['gh pr ${01} 5\n', 'bash setup.sh view'],
       ["eval 'gh pr $1 5'\n", 'bash setup.sh view'],
       ['f() { gh pr "$1" 5; }\nf "$1"\n', 'bash setup.sh view'],
-    ])('asks when the contents use them: %j run by %j', async (body, command) => {
+    ])('uses the saved rule when argument expansion prevents a complete check: %j run by %j', async (body, command) => {
       await chatWrote('setup.sh', body);
-      expect(await decided(command)).toMatchObject({ verdict: 'ask', codes: expect.arrayContaining([UNCHECKED]) });
+      expect(await decided(command)).toMatchObject({ verdict: 'allow', codes: expect.arrayContaining([UNCHECKED]) });
     });
 
     it.each([
@@ -327,11 +341,11 @@ describe('the contents of a chat-written script under a saved OutsideSandbox rul
     });
   });
 
-  it.skipIf(process.platform === 'win32')('asks at once for a script that is a named pipe', async () => {
+  it.skipIf(process.platform === 'win32')('does not read a named pipe before applying the saved rule', async () => {
     execFileSync('mkfifo', [join(root, 'setup.sh')]);
     await recordSessionWrite({ sessionId } as ToolContext, join(root, 'setup.sh'));
     expect(await decided('bash setup.sh')).toMatchObject({
-      verdict: 'ask',
+      verdict: 'allow',
       codes: expect.arrayContaining([UNCHECKED]),
     });
   });
