@@ -2,6 +2,7 @@ import { adminSettingsRepository, FabFile } from '@bike4mind/database';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
+import { ignoreIfNoneMatch } from '@server/middlewares/ignoreIfNoneMatch';
 import { MAX_FILE_SIZE_DEFAULT_MB } from '@bike4mind/server-utils/utils/maxFileSizeDefault';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { admitLandedUpload } from '@bike4mind/server-utils/s3/uploadSizeGate';
@@ -38,7 +39,7 @@ function isPreconditionFailed(err: unknown): boolean {
   return name === 'PreconditionFailed' || $metadata?.httpStatusCode === 412;
 }
 
-const uploadRoute = baseApi({ maxBodySize: BODY_CEILING_BYTES, requiredScopes: FILES_WRITE_SCOPES }).put(
+const handler = baseApi({ maxBodySize: BODY_CEILING_BYTES, requiredScopes: FILES_WRITE_SCOPES }).put(
   asyncHandler(async (req: Request, res: Response) => {
     if (process.env.B4M_SELF_HOST !== 'true') {
       return res.status(404).json({ error: 'Not found' });
@@ -133,16 +134,6 @@ const uploadRoute = baseApi({ maxBodySize: BODY_CEILING_BYTES, requiredScopes: F
   })
 );
 
-/**
- * The browser sends `If-None-Match: *` because a hosted presign requires it. Here the write is
- * create-only regardless, and Next answers 304 to ANY response of a request carrying that header,
- * errors included. So drop it first, ahead of baseApi so auth refusals keep their status too.
- */
-const handler = (req: Request, res: Response) => {
-  delete req.headers['if-none-match'];
-  return uploadRoute(req, res);
-};
-
 // Raw stream: disable Next's body parser so we can size-cap and forward the bytes ourselves.
 export const config = {
   api: {
@@ -151,4 +142,4 @@ export const config = {
   },
 };
 
-export default handler;
+export default ignoreIfNoneMatch(handler);
