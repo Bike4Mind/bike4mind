@@ -185,7 +185,7 @@ describe('catalog signal initial delivery ordering', () => {
   let initialReadFailure: Error | undefined;
   const find = vi.fn((query: Record<string, unknown>) => ({
     setOptions: () => ({
-      getQuery: () => query,
+      cast: () => query,
       then: (resolve: (value: Array<typeof row>) => unknown, reject: (error: unknown) => unknown) => {
         trace.push('find');
         return (initialReadFailure ? Promise.reject(initialReadFailure) : rows).then(resolve, reject);
@@ -474,7 +474,7 @@ describe('dataSubscribeRequest WS handler - quest field scoping', () => {
   });
 
   const fakeCollection = () => {
-    const find = vi.fn().mockReturnValue({ setOptions: vi.fn().mockReturnValue({ getQuery: () => ({}) }) });
+    const find = vi.fn().mockReturnValue({ setOptions: vi.fn().mockReturnValue({ cast: () => ({}) }) });
     return { find };
   };
 
@@ -620,7 +620,7 @@ describe('dataSubscribeRequest WS handler - session field scoping', () => {
     const scope = { userId: viewer === 'owner' ? 'caller-1' : 'someone-else' };
     vi.mocked(accessibleBy).mockReturnValue({ ofType: vi.fn().mockReturnValue(scope) } as never);
     const find = vi.fn().mockReturnValue({
-      setOptions: vi.fn().mockReturnValue({ getQuery: () => ({ $and: [{}, scope] }) }),
+      setOptions: vi.fn().mockReturnValue({ cast: () => ({ $and: [{}, scope] }) }),
     });
     mockFindModelByCollectionName.mockReturnValue({ find });
 
@@ -639,7 +639,7 @@ describe('dataSubscribeRequest WS handler - session field scoping', () => {
   });
 
   it('keeps exclusions when a session subscriber requests inclusion fields', async () => {
-    const find = vi.fn().mockReturnValue({ setOptions: vi.fn().mockReturnValue({ getQuery: () => ({}) }) });
+    const find = vi.fn().mockReturnValue({ setOptions: vi.fn().mockReturnValue({ cast: () => ({}) }) });
     mockFindModelByCollectionName.mockReturnValue({ find });
 
     await func(
@@ -670,7 +670,7 @@ describe('dataSubscribeRequest WS handler - organization field scoping', () => {
       fetchInitialData: false,
     }),
   });
-  const find = vi.fn().mockReturnValue({ setOptions: vi.fn().mockReturnValue({ getQuery: () => ({}) }) });
+  const find = vi.fn().mockReturnValue({ setOptions: vi.fn().mockReturnValue({ cast: () => ({}) }) });
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -826,7 +826,7 @@ describe('dataSubscribeRequest WS handler - filters on withheld fields', () => {
 
   it('still accepts the filters the app sends', async () => {
     const find = vi.fn().mockReturnValue({
-      setOptions: vi.fn().mockReturnValue({ getQuery: () => ({}), then: (r: (v: unknown[]) => void) => r([]) }),
+      setOptions: vi.fn().mockReturnValue({ cast: () => ({}), then: (r: (v: unknown[]) => void) => r([]) }),
     });
     mockFindModelByCollectionName.mockReturnValue({ find });
     vi.mocked(inviteSubscriptionScope).mockReturnValue({ $or: [] });
@@ -853,7 +853,7 @@ describe('dataSubscribeRequest - connection ended mid-subscribe', () => {
     (Project as unknown as { find: unknown }).find = vi.fn(() => ({ distinct: vi.fn().mockResolvedValue([]) }));
     mockFindModelByCollectionName.mockReturnValue({
       find: vi.fn().mockReturnValue({
-        setOptions: vi.fn().mockReturnValue({ getQuery: () => ({}), then: (r: (v: unknown[]) => void) => r([]) }),
+        setOptions: vi.fn().mockReturnValue({ cast: () => ({}), then: (r: (v: unknown[]) => void) => r([]) }),
       }),
     });
     vi.mocked(inviteSubscriptionScope).mockReturnValue({ $or: [] });
@@ -969,7 +969,7 @@ describe('dataSubscribeRequest WS handler - admin settings scope', () => {
     vi.mocked(accessibleBy).mockReturnValue({ ofType: vi.fn().mockReturnValue(accessibleScope) } as never);
     vi.mocked(adminSettingsSubscriptionScope).mockReturnValue(sentinelScope as never);
     const scoped = { $and: [{}, sentinelScope] };
-    const find = vi.fn().mockReturnValue({ setOptions: vi.fn().mockReturnValue({ getQuery: () => scoped }) });
+    const find = vi.fn().mockReturnValue({ setOptions: vi.fn().mockReturnValue({ cast: () => scoped }) });
     mockFindModelByCollectionName.mockReturnValue({ find });
 
     await func(
