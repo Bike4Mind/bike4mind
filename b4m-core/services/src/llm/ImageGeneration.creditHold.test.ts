@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
 import {
   ImageModels,
   ModelBackend,
@@ -15,6 +15,13 @@ import { GeminiImageCostCalculator } from './imageCostCalculator/GeminiImageCost
 import { holdCredits, releaseCreditHold, settleCreditHold, type CreditHoldAdapters } from '../creditService';
 import type { ImageCreditHolds } from './imageCreditHolds';
 import { silentLogger } from '../__tests__/utils/testUtils';
+
+// Before the scheduled image-model sunsets, so these cases hold whatever today is.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 const notFrozen = { findActiveForSubject: async () => null };
 const noKeySpend = {

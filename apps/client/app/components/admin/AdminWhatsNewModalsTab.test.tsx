@@ -224,9 +224,10 @@ describe('AdminWhatsNewModalsTab', () => {
   });
 
   it('removes an existing end date from the edit form', async () => {
-    // Midday UTC so the stored instant is the same calendar day in every zone.
+    // The tab's expiry status reads the current date, so a real clock past the end date would hide the row.
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2027-01-01T00:00:00Z'));
+    // Midday UTC so the stored instant is the same calendar day in every zone.
     mocks.modals.mockReturnValue(listResult([modal('a', { description: 'Body', endDate: '2027-03-01T12:00:00Z' })]));
     renderTab();
 

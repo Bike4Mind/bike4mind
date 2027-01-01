@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 import { ImageModels } from '@bike4mind/common';
 
 vi.mock('@/app/contexts/UserSettingsContext', () => ({
@@ -18,6 +18,13 @@ vi.mock('./AdminSettingsContext', () => ({
 }));
 
 import { useLLM } from './LLMContext';
+
+// Before the scheduled image-model sunsets, so these cases hold whatever today is.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 // A browser that last saved its settings before gpt-image-1 was retired still holds it; the
 // worker no longer lists it as an available model, so the store must hand out its successor.

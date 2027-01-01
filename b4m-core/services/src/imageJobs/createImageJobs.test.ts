@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
 import {
   ALL_IMAGE_MODELS,
   CreditHolderType,
@@ -38,6 +38,13 @@ import { holdCredits, releaseCreditHold, settleCreditHold } from '../creditServi
 
 vi.mock('../creditService/newAccountSpendCap', () => ({ checkNewAccountSpendCap: vi.fn(async () => null) }));
 import { checkNewAccountSpendCap } from '../creditService/newAccountSpendCap';
+
+// Before the scheduled image-model sunsets, so these cases hold whatever today is.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 const fakeHold = (params: { userId: string; requiredCredits: number }): CreditHold => ({
   ownerId: params.userId,
