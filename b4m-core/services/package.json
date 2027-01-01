@@ -750,6 +750,16 @@
         "default": "./dist/creditService/payCreditReward.cjs"
       }
     },
+    "./fabFileService/attachmentSender": {
+      "import": {
+        "types": "./dist/fabFileService/attachmentSender.d.mts",
+        "default": "./dist/fabFileService/attachmentSender.mjs"
+      },
+      "require": {
+        "types": "./dist/fabFileService/attachmentSender.d.cts",
+        "default": "./dist/fabFileService/attachmentSender.cjs"
+      }
+    },
     "./fabFileService/search": {
       "import": {
         "types": "./dist/fabFileService/search.d.mts",

@@ -134,6 +134,13 @@ describe('KnowledgeViewer toolbar button names', () => {
     expect(screen.getByLabelText(`Edit with AI disabled. ${reason}`)).toContainElement(editButton);
   });
 
+  it('offers no AI edit for a listing-only file', async () => {
+    await renderViewer({ ...markdownFile, listingOnly: true } as typeof h.file);
+
+    expect(screen.getByTestId('knowledgeviewer-copy-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('knowledgeviewer-ai-edit-btn')).not.toBeInTheDocument();
+  });
+
   it('copies Markdown and keeps the Copy content name through the confirmation', async () => {
     await renderViewer(markdownFile);
     vi.useFakeTimers();

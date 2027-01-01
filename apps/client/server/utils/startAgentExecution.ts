@@ -23,6 +23,7 @@ import {
   studioCompositionRepository,
   Quest,
   type AgentExecutionStatus,
+  questRepository,
 } from '@bike4mind/database';
 import type {
   GenerateImageToolCall,
@@ -35,6 +36,7 @@ import { readOrgModelPolicy, requestPublicLakeScope } from '@bike4mind/common';
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { orgDisallowedTools } from '@bike4mind/services/llm/orgToolPolicy';
+import { resolveAttachmentSender } from '@bike4mind/services/fabFileService/attachmentSender';
 import type { Logger } from '@bike4mind/observability';
 import { credentialExecutionFields, type ApiKeyCredential } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import type { ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
@@ -451,6 +453,11 @@ export async function startAgentExecution(
   // doc carries the query for the completion handler.
   let persistedQuestId: string | undefined;
   try {
+    const attachmentsSentBy = await resolveAttachmentSender(
+      questRepository,
+      { sessionId: input.sessionId, fileIds: input.messageFileIds, userId },
+      logger
+    );
     // The constructor, not create(): IChatHistoryItem's status union does not list the stored 'pending'.
     const quest = await new Quest({
       sessionId: input.sessionId,
@@ -467,7 +474,7 @@ export async function startAgentExecution(
       // Message files only, matching the chat path (ChatCompletionInvoke): the sent message's
       // attachment chip reads them off the Quest.
       fabFileIds: input.messageFileIds ?? [],
-      attachmentsSentBy: userId,
+      attachmentsSentBy,
     }).save();
     const linkedQuestId = quest.id;
     persistedQuestId = linkedQuestId;

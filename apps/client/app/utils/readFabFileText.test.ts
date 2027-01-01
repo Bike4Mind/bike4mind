@@ -175,3 +175,13 @@ describe('readFabFileText', () => {
     expect(h.byId).toHaveBeenCalledTimes(lookups);
   });
 });
+
+it('asks for no fresh link for a listing-only file', async () => {
+  h.content.mockReset().mockRejectedValue(httpError(404));
+  h.byId.mockReset();
+
+  await expect(
+    readFabFileText({ id: 'f1', fileUrl: LINK, mimeType: 'text/markdown', listingOnly: true })
+  ).rejects.toThrow('HTTP 404');
+  expect(h.byId).not.toHaveBeenCalled();
+});

@@ -6,6 +6,7 @@ const findOneAndUpdateMock = vi.fn();
 const createMock = vi.fn();
 
 vi.mock('@bike4mind/database', () => ({
+  questRepository: { existsFileFromOtherSender: async () => false },
   agentExecutionRepository: {
     findById: (...args: unknown[]) => findByIdMock(...args),
   },

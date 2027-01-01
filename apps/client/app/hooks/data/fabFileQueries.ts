@@ -4,13 +4,14 @@
  * fabFileMutations.ts, search in fabFileSearch.ts; the fabFiles.ts barrel re-exports
  * all three so existing import sites (and the premium overlay's pinned path) keep working.
  */
-import type { IFabFileDocument } from '@bike4mind/common';
+import { OMITTED_FILE_COUNT_HEADER, type IFabFileDocument } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { getFabFileByIdFromServer, getFabFileNameByIdFromServer } from '@client/app/utils/filesAPICalls';
 import { readFabFileText } from '@client/app/utils/readFabFileText';
 import { isOptimisticId } from '@client/app/utils/llm';
 import { useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { fabFileKeys, type FabFileListFilters } from '@client/app/hooks/data/fabFileKeys';
+import { markListingOnly } from '@client/app/utils/listingOnlyFile';
 
 /** Seeds the per-document cache from any list/search response so a later
  *  `useGetFabFile(id)` renders instantly. Same write the inline forEach loops did. */
@@ -69,9 +70,10 @@ export function useGetFabFilesBySessionId(sessionId: string, options: { enabled?
     queryFn: async () => {
       const result = await api.get<IFabFileDocument[]>(`/api/sessions/${sessionId}/files`);
 
-      seedFabFileDocCache(queryClient, result.data);
+      const files = markListingOnly(result.data);
+      seedFabFileDocCache(queryClient, files);
 
-      return result.data;
+      return files;
     },
     staleTime: 1000 * 60 * 30,
     // Suppress the fetch while the id is still a client-only optimistic
@@ -90,9 +92,10 @@ export function useGetFabFilesByQuestId(questId: string, options: { enabled?: bo
     queryFn: async () => {
       const result = await api.get<IFabFileDocument[]>(`/api/quests/${questId}/files`);
 
-      seedFabFileDocCache(queryClient, result.data);
+      const files = markListingOnly(result.data);
+      seedFabFileDocCache(queryClient, files);
 
-      return result.data;
+      return { files, omittedCount: Number(result.headers[OMITTED_FILE_COUNT_HEADER.toLowerCase()]) || 0 };
     },
     staleTime: 1000 * 60 * 30,
     // Same class of bug: quest ids can be optimistic placeholders too

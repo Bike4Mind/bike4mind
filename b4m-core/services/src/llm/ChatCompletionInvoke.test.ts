@@ -68,7 +68,12 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       sessions: { findById: vi.fn().mockResolvedValue(session), update: vi.fn() },
       organizations: { findById: vi.fn() },
       projects: { findAccessibleReferencing: vi.fn().mockResolvedValue([]) },
-      quests: { findById: vi.fn(), create: vi.fn(), update: vi.fn() },
+      quests: {
+        findById: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        existsFileFromOtherSender: vi.fn().mockResolvedValue(false),
+      },
       adminSettings: { getSettingsValue: vi.fn() },
     };
   });
@@ -245,15 +250,7 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       expect(updated).toEqual(expect.objectContaining({ id: 'quest-1', status: 'running' }));
       expect(updated).not.toHaveProperty('signupActivity');
       expect(options).toEqual({
-        unset: [
-          'errorCode',
-          'turnTiming',
-          'turnStop',
-          'turnDiagnostics',
-          'retryRequestedAt',
-          'questMasterPlanId',
-          'attachmentsSentBy',
-        ],
+        unset: ['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'retryRequestedAt', 'questMasterPlanId'],
       });
     }
   );
@@ -297,7 +294,6 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
         'turnDiagnostics',
         'retryRequestedAt',
         'questMasterPlanId',
-        'attachmentsSentBy',
         'lakeSaveCount',
       ],
     });
@@ -334,7 +330,6 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       'turnDiagnostics',
       'retryRequestedAt',
       'questMasterPlanId',
-      'attachmentsSentBy',
     ]);
   });
 
@@ -357,7 +352,8 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
     });
   });
 
-  it('drops the sender when a retry rewrites the files of a message', async () => {
+  it('drops the sender when a retry repeats a file another sender named', async () => {
+    mockDb.quests.existsFileFromOtherSender.mockResolvedValue(true);
     mockedGetAvailableModels.mockResolvedValue([
       { id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} },
     ] as never);
@@ -382,6 +378,24 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
     expect(updated.fabFileIds).toEqual(['file-1']);
     expect(updated).not.toHaveProperty('attachmentsSentBy');
     expect(options.unset).toContain('attachmentsSentBy');
+  });
+
+  it('still sends, with no sender recorded, when the sender check fails', async () => {
+    mockedGetAvailableModels.mockResolvedValue([
+      { id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} },
+    ] as never);
+    mockDb.quests.existsFileFromOtherSender.mockRejectedValue(new Error('query failed'));
+    mockDb.quests.create.mockResolvedValue({ id: 'quest-3', sessionId: 'session-1' });
+    mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
+
+    const quest = await makeInvoke({ id: OWNER_ID }).invoke({
+      body: { ...body, messageFileIds: ['file-1'] } as typeof body,
+      userId: OWNER_ID,
+      authOrigin: 'session',
+    });
+
+    expect(quest?.id).toBe('quest-3');
+    expect(mockDb.quests.create.mock.calls[0][0].attachmentsSentBy).toBeUndefined();
   });
 
   // Same boundary: a workflow-style caller's integration isolation would silently lapse on the

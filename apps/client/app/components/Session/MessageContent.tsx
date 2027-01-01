@@ -236,7 +236,7 @@ const MessageContent: React.FC<ContentProps> = memo(
     // Fetch message-level files for this quest. The hook itself guards against
     // optimistic placeholder ids, so the caller only needs to gate on whether the
     // message actually has files to fetch.
-    const { data: questFiles = [] } = useGetFabFilesByQuestId(messageData.id!, {
+    const { data: questFiles, isError: questFilesFailed } = useGetFabFilesByQuestId(messageData.id!, {
       enabled: !!messageData.fabFileIds?.length,
     });
     // A turn whose send failed keeps its optimistic id (createOptimisticQuest rewrites the bubble
@@ -471,7 +471,8 @@ const MessageContent: React.FC<ContentProps> = memo(
     }, [messageData.id, sessionId, fetchedQuest, fetchQuestEnabled, openPromptMetaInspector, currentSession]);
 
     // Use files fetched from the quest API instead of getMessageFiles
-    const messageFiles = questFiles;
+    const messageFiles = questFiles?.files ?? [];
+    const omittedFileCount = questFilesFailed ? 0 : (questFiles?.omittedCount ?? 0);
 
     // Subscribe to the async upload content-moderation scan result so a sent-message
     // image's "Scanning" placeholder flips live to the real image or the blocked
@@ -965,6 +966,7 @@ const MessageContent: React.FC<ContentProps> = memo(
             <UserPrompt
               prompt={messageData.prompt}
               messageFiles={messageFiles}
+              omittedFileCount={omittedFileCount}
               onEdit={readOnly ? undefined : prompt => onSendMessage({ ...messageData, prompt }, { isRetry: true })}
               onSendMessage={onSendMessage}
               messageId={messageData.id}

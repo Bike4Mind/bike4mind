@@ -31,6 +31,7 @@ import useSessionLayout from '@client/app/hooks/useSessionLayout';
 import { useMessageFiles } from '@client/app/hooks/useMessageFiles';
 import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
 import { renameDuplicateFiles } from '@client/app/utils/fabFileUtils';
+import { isListingOnly } from '@client/app/utils/listingOnlyFile';
 import { buildSortedKnowledgeItems } from '@client/app/utils/knowledgeViewerSorting';
 import { HEADER_ICON_BUTTON_SX } from './headerIconButtonSx';
 import { neutralFrame } from '@client/app/components/common/gearRewardStyles';
@@ -832,7 +833,7 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                       One message
                     </Chip>
                   </Tooltip>
-                  {(file.userId === currentUser?.id || isOwnNotebook) && (
+                  {(file.userId === currentUser?.id || isOwnNotebook) && !isListingOnly(file) && (
                     <Tooltip
                       title={
                         isImageAttachment(file.mimeType)

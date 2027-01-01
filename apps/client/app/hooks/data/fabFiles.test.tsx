@@ -117,7 +117,7 @@ describe('useGetFabFilesByQuestId', () => {
   });
 
   it('fetches for a real (non-optimistic) questId', async () => {
-    apiGet.mockResolvedValue({ data: [] });
+    apiGet.mockResolvedValue({ data: [], headers: {} });
     renderQuest('507f1f77bcf86cd799439012');
 
     await waitFor(() => {
@@ -452,5 +452,34 @@ describe('useCreateFabFile', () => {
     expect(createFabFileOnServerWithUpload).toHaveBeenCalledTimes(5);
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['fabFiles'] });
     expect(toastSuccess).not.toHaveBeenCalled();
+  });
+});
+
+describe('notebook file lists', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const listed = [{ id: 'mine', userId: 'u1' }, { id: 'theirs' }];
+  const marked = [
+    { id: 'mine', userId: 'u1' },
+    { id: 'theirs', listingOnly: true },
+  ];
+
+  it('marks the reduced records of the session list', async () => {
+    apiGet.mockResolvedValue({ data: listed });
+    const { result } = renderSession('507f1f77bcf86cd799439011');
+
+    await waitFor(() => expect(result.current.data).toEqual(marked));
+  });
+
+  it.each([
+    [{ 'x-omitted-file-count': '2' }, 2],
+    [{}, 0],
+  ])('reads the omitted count of the quest list from %o', async (headers, omittedCount) => {
+    apiGet.mockResolvedValue({ data: listed, headers });
+    const { result } = renderQuest('507f1f77bcf86cd799439012');
+
+    await waitFor(() => expect(result.current.data).toEqual({ files: marked, omittedCount }));
   });
 });

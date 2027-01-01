@@ -154,6 +154,7 @@ describe('ChatCompletionInvoke retry path session binding', () => {
     expect(Object.keys(questsUpdate.mock.calls[0][0]).sort()).toEqual(
       [
         'agentIds',
+        'attachmentsSentBy',
         'fabFileIds',
         'fallbackInfo',
         'id',

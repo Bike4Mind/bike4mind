@@ -1073,6 +1073,13 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     return this._plainUpdate({ _id: convertId(id), sessionId, deletedAt: null }, updateData as Record<string, unknown>);
   }
 
+  // Soft-deleted turns count, or deleting one would change what a later send records.
+  async existsFileFromOtherSender(sessionId: string, fileIds: string[], userId: string): Promise<boolean> {
+    return !!(await this.model
+      .exists({ sessionId, fabFileIds: { $in: fileIds }, attachmentsSentBy: { $ne: userId } })
+      .setOptions({ includeDeleted: true }));
+  }
+
   async findBySessionIdAndId(sessionId: string, id: string) {
     // A non-ObjectId id can never address a row - report no such row, not a CastError the
     // calling route cannot attribute. Same contract as `BaseRepository.findById`.

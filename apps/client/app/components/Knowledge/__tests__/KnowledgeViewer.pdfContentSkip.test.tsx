@@ -165,6 +165,17 @@ describe('FileContent follows a Markdown save', () => {
     expect(await screen.findByText('new text')).toBeTruthy();
   });
 
+  it('reads a listing-only file through its listed link, even one about to expire', async () => {
+    const listed = { ...saved, listingOnly: true, fileUrlExpireAt: new Date() } as IFabFileDocument;
+    h.getContentFromFabfile.mockResolvedValueOnce('listed text');
+
+    await renderFile(listed);
+
+    expect(await screen.findByText('listed text')).toBeTruthy();
+    expect(h.getContentFromFabfile).toHaveBeenCalledWith(expect.objectContaining({ fileUrl: listed.fileUrl }));
+    expect(h.getFabFileByIdFromServer).not.toHaveBeenCalled();
+  });
+
   it('stops asking for the link once the preview closes', async () => {
     vi.useFakeTimers();
     try {

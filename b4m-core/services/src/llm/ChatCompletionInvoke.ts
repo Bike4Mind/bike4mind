@@ -1,3 +1,4 @@
+import { resolveAttachmentSender } from '../fabFileService/attachmentSender';
 import {
   assertAuthOriginMatchesApiKey,
   BadRequestError,
@@ -487,9 +488,14 @@ export class ChatCompletionInvoke {
             q.fallbackInfo = null;
             q.images = [];
             q.prompt = message;
+            // Before the overwrite, so the turn being retried is still among those checked.
+            const attachmentsSentBy = await resolveAttachmentSender(
+              this.db.quests,
+              { sessionId, fileIds: messageFileIds, userId },
+              this.logger
+            );
             q.fabFileIds = messageFileIds || []; // ONLY message files
-            // A retry re-sends the stored message's file ids, so the caller did not necessarily choose them.
-            q.attachmentsSentBy = undefined;
+            q.attachmentsSentBy = attachmentsSentBy;
             q.timestamp = now;
             q.status = 'running';
             q.promptMeta = promptMeta;
@@ -523,11 +529,12 @@ export class ChatCompletionInvoke {
                 status: q.status,
                 promptMeta: q.promptMeta,
                 agentIds: q.agentIds,
+                ...(attachmentsSentBy && { attachmentsSentBy }),
               },
               {
                 unset: [
                   ...PER_ATTEMPT_FIELDS,
-                  'attachmentsSentBy',
+                  ...(attachmentsSentBy ? [] : (['attachmentsSentBy'] as const)),
                   ...(promptEdited ? (['lakeSaveCount'] as const) : []),
                 ],
               }
@@ -535,22 +542,25 @@ export class ChatCompletionInvoke {
             if (promptEdited) q.lakeSaveCount = undefined;
             return q;
           })
-        : this.db.quests.create({
-            sessionId,
-            prompt: message,
-            fabFileIds: messageFileIds || [], // ONLY message files
-            attachmentsSentBy: userId,
-            type: 'message' as const,
-            timestamp: now,
-            replies: [],
-            status: 'running',
-            promptMeta,
-            agentIds: session.agentIds || [],
-            // Session-bound by the guard above, so the chain a correction claims to extend is
-            // always one the caller can actually see.
-            correctsQuestId,
-            ...(apiKeyId && oauthClientId ? { apiKeyId, oauthClientId } : {}),
-          }),
+        : resolveAttachmentSender(this.db.quests, { sessionId, fileIds: messageFileIds, userId }, this.logger).then(
+            attachmentsSentBy =>
+              this.db.quests.create({
+                sessionId,
+                prompt: message,
+                fabFileIds: messageFileIds || [], // ONLY message files
+                attachmentsSentBy,
+                type: 'message' as const,
+                timestamp: now,
+                replies: [],
+                status: 'running',
+                promptMeta,
+                agentIds: session.agentIds || [],
+                // Session-bound by the guard above, so the chain a correction claims to extend is
+                // always one the caller can actually see.
+                correctsQuestId,
+                ...(apiKeyId && oauthClientId ? { apiKeyId, oauthClientId } : {}),
+              })
+          ),
 
       // Admin settings fetches
       this.db.adminSettings.getSettingsValue('defaultEmbeddingModel'),

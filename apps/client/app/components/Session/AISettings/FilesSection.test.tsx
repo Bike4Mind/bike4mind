@@ -215,6 +215,13 @@ describe('FilesSection message-scoped files', () => {
     expect(screen.queryByTestId('files-section-promote-btn-m1')).toBeNull();
   });
 
+  it("hides promote for a listing-only file even on the viewer's own notebook", () => {
+    messageFiles = [{ ...fab('m1', 'roster.pdf', 'someone-else'), listingOnly: true } as IFabFileDocument];
+    renderPanel();
+
+    expect(screen.queryByTestId('files-section-promote-btn-m1')).toBeNull();
+  });
+
   it('lets the shared writer reject an unscanned image without reporting success', async () => {
     messageFiles = [{ ...fab('m1', 'shot.png', 'me', 'image/png'), moderationStatus: 'pending' } as IFabFileDocument];
     mockAdd.mockResolvedValueOnce(false);

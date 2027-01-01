@@ -17,6 +17,7 @@ import remarkBreaks from 'remark-breaks';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { promoteInlineLatexDollars } from '@client/app/utils/remarkPlugins';
+import { isListingOnly } from '@client/app/utils/listingOnlyFile';
 import { Components } from 'react-markdown';
 import type { PluggableList } from 'unified';
 import { extractSnippetMeta } from '@bike4mind/common';
@@ -279,7 +280,14 @@ const EditButton: FC<{
   );
 };
 
-const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], onEdit, onSendMessage, messageId }) => {
+const UserPrompt: FC<UserPromptProps> = ({
+  prompt,
+  messageFiles = [],
+  omittedFileCount = 0,
+  onEdit,
+  onSendMessage,
+  messageId,
+}) => {
   const [isEditMode, setIsEditMode] = useState(false);
   const [expandedSnippets, setExpandedSnippets] = useState<Record<string, boolean>>({});
 
@@ -388,7 +396,8 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], onEdit, on
                       return (
                         <ImageContainer
                           key={file.id}
-                          id={file.id}
+                          // The id lets an image edit read the file by id, which a listing-only file refuses.
+                          id={isListingOnly(file) ? undefined : file.id}
                           src={imageUrl}
                           alt={file.fileName}
                           imageAlts={allAlts}
@@ -442,6 +451,23 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], onEdit, on
                 </Box>
               )}
             </Box>
+          )}
+          {omittedFileCount > 0 && (
+            <Typography
+              level="body-xs"
+              data-testid="user-prompt-omitted-files"
+              sx={{
+                color: 'text.tertiary',
+                textAlign: 'right',
+                maxWidth: '100%',
+                // Tucked under the chips it belongs with, not a full section gap below them.
+                mt: messageFiles.length > 0 ? -1 : 0,
+              }}
+            >
+              {omittedFileCount === 1
+                ? "1 attachment isn't shared with you"
+                : `${omittedFileCount} attachments aren't shared with you`}
+            </Typography>
           )}
           {/* Wrapper, not the button: MessageContent reveals .prompt-actions on message hover,
               and the button's own resting opacity has to compose with that. */}

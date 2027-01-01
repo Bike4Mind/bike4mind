@@ -15,6 +15,7 @@ export * from './reassignStorageOwner';
 export * from './listBySession';
 export * from './listByQuest';
 export * from './notebookFiles';
+export * from './attachmentSender';
 export * from './createByUrl';
 export * from './search';
 export * from './addFavorite';

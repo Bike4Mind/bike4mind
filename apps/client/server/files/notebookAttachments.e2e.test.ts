@@ -9,6 +9,7 @@ import { createMocks } from 'node-mocks-http';
 import mongoose from 'mongoose';
 import {
   createMongoReplSet,
+  MONGO_TEST_TIMEOUT_MS,
   settleAutoIndexBuilds,
 } from '../../../../packages/database/src/__test__/createMongoServer';
 import { KnowledgeType } from '@bike4mind/common';
@@ -26,6 +27,9 @@ import {
 import { Session } from '@bike4mind/database/auth';
 import { Space } from '@bike4mind/database/models/infra/admin/SpaceModel';
 import { sessionService } from '@bike4mind/services';
+import { ChatCompletionInvoke } from '@bike4mind/services/llm/ChatCompletionInvoke';
+import { HEADLESS_CONNECTION_ID } from '@bike4mind/server-utils/utils/headlessConnection';
+import { startAgentExecution } from '../utils/startAgentExecution';
 import { agentExecutionRepository } from '@bike4mind/database';
 import { persistRunAsQuest } from '@bike4mind/server-utils/utils/persistRunAsQuest';
 
@@ -42,6 +46,18 @@ vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({
   logEvent: vi.fn().mockResolvedValue(undefined),
   logEventSafe: vi.fn().mockResolvedValue(undefined),
 }));
+
+vi.mock('@aws-sdk/client-lambda', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  LambdaClient: class {
+    send = async () => ({});
+  },
+}));
+vi.mock('@bike4mind/server-utils/utils/agentExecutorFunctionName', () => ({
+  resolveAgentExecutorFunctionName: () => 'agent-executor',
+}));
+
+vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
 type Handler = (req: unknown, res: unknown) => Promise<unknown>;
 
@@ -65,12 +81,12 @@ beforeAll(async () => {
   fileById = (await import('../../pages/api/files/[id]/index')).default as unknown as Handler;
   v1FileById = (await import('../../pages/api/v1/files/[id]/index')).default as unknown as Handler;
   await settleAutoIndexBuilds(mongoose);
-}, 120_000);
+});
 
 afterAll(async () => {
   await mongoose.disconnect();
   await server?.stop();
-}, 30_000);
+});
 
 afterEach(async () => {
   await Promise.all([User, Session, Quest, FabFile, Space].map(model => model.collection.deleteMany({})));
@@ -284,7 +300,7 @@ describe('files a notebook opens to its readers', () => {
   });
 
   it("opens the owner's attachment from an agent run", async () => {
-    const s = await scene();
+    const s = await scene({ sentBy: 'owner' });
     const find = vi.spyOn(agentExecutionRepository, 'findById').mockResolvedValue({
       sessionId: s.sessionId,
       userId: s.owner,
@@ -299,6 +315,142 @@ describe('files a notebook opens to its readers', () => {
       expect(r.files).toHaveLength(1);
       expect(r.omitted).toBe('0');
     }
+  });
+});
+
+const AGENT_MODEL = 'claude-opus-5';
+
+async function chatSend(userId: string, sessionId: string, messageFileIds: string[], questId?: string) {
+  const invoke = new ChatCompletionInvoke({
+    db: {
+      quests: questRepository,
+      sessions: sessionRepository,
+      organizations: organizationRepository,
+      projects: { findAccessibleReferencing: async () => [] },
+      adminSettings: {
+        findAll: async () => [],
+        getSettingsValue: async (key: string) =>
+          key === 'defaultEmbeddingModel' ? 'text-embedding-ada-002' : undefined,
+      },
+      recordLimitEvent: async () => {},
+    },
+    logger: console,
+    user: await User.findById(userId),
+    invokeLambda: vi.fn(),
+  } as unknown as ConstructorParameters<typeof ChatCompletionInvoke>[0]);
+  // Preloaded so the send needs no provider keys or model catalog.
+  Object.assign(invoke, {
+    apiKeyTableCache: {},
+    modelInfoCache: [{ id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} }],
+  });
+  const quest = await invoke.invoke({
+    body: {
+      sessionId,
+      questId,
+      historyCount: 1,
+      fabFileIds: [],
+      message: 'again',
+      messageFileIds,
+      params: { model: 'gpt-4' },
+      queryComplexity: 'simple',
+      promptMeta: {},
+    } as never,
+    userId,
+    authOrigin: 'session',
+  });
+  return quest!.id as string;
+}
+
+async function agentStart(userId: string, sessionId: string, messageFileIds: string[]) {
+  await startAgentExecution(
+    {
+      userId,
+      sessionId,
+      questId: sessionId,
+      query: 'agent',
+      model: AGENT_MODEL,
+      connectionId: HEADLESS_CONNECTION_ID,
+      apiKeyInfo: undefined,
+      messageFileIds,
+    },
+    console as never
+  );
+  return (await Quest.findOne({ sessionId, prompt: 'agent' }))!.id as string;
+}
+
+async function agentFallback(userId: string, sessionId: string, messageFileIds: string[]) {
+  const find = vi
+    .spyOn(agentExecutionRepository, 'findById')
+    .mockResolvedValue({ sessionId, userId, query: 'q', messageFileIds } as never);
+  await persistRunAsQuest('exec-fallback', 'reply', console as never);
+  find.mockRestore();
+  return (await Quest.findOne({ agentExecutionId: 'exec-fallback' }))!.id as string;
+}
+
+const senderOf = async (questId: string) => (await Quest.findById(questId))!.attachmentsSentBy;
+
+const writers = {
+  'new message (variation, model trial)': (userId: string, sessionId: string, ids: string[]) =>
+    chatSend(userId, sessionId, ids),
+  'agent run': agentStart,
+  'agent run fallback': agentFallback,
+};
+
+const resends = {
+  ...writers,
+  'retry (try again, edit, re-prompt)': (userId: string, sessionId: string, ids: string[], source: string) =>
+    chatSend(userId, sessionId, ids, source),
+};
+
+describe('who a sent file is recorded against', () => {
+  it.each(Object.keys(resends))("owner's %s of an editor's message does not open the file it named", async kind => {
+    const s = await scene({ sentBy: 'invitee' });
+
+    const id = await resends[kind as keyof typeof resends](s.owner, s.sessionId, [s.fileId], s.questId);
+
+    expect(await senderOf(id)).toBeUndefined();
+    await expectOmitted(s.member, s.sessionId, id);
+    await expectOmitted(s.invitee, s.sessionId, id);
+  });
+
+  it.each(Object.keys(resends))("owner's %s of their own message keeps the file open", async kind => {
+    const s = await scene({ sentBy: 'owner' });
+
+    const id = await resends[kind as keyof typeof resends](s.owner, s.sessionId, [s.fileId], s.questId);
+
+    expect(await senderOf(id)).toBe(s.owner);
+    for (const r of await lists(s.member, s.sessionId, id)) expect(r.files.map(f => f.id)).toEqual([s.fileId]);
+  });
+
+  it.each(Object.keys(writers))("records the sender of the owner's newly uploaded file: %s", async kind => {
+    const s = await scene({ sentBy: 'invitee' });
+    const fresh = await createFile(s.owner);
+
+    const id = await writers[kind as keyof typeof writers](s.owner, s.sessionId, [fresh]);
+
+    expect(await senderOf(id)).toBe(s.owner);
+  });
+
+  it.each(Object.keys(writers))('records no sender when one of the files is already named: %s', async kind => {
+    const s = await scene({ sentBy: 'invitee' });
+    const fresh = await createFile(s.owner);
+
+    const id = await writers[kind as keyof typeof writers](s.owner, s.sessionId, [fresh, s.fileId]);
+
+    expect(await senderOf(id)).toBeUndefined();
+  });
+
+  it('records no sender when an earlier message naming the file has none', async () => {
+    const s = await scene();
+
+    expect(await senderOf(await chatSend(s.owner, s.sessionId, [s.fileId]))).toBeUndefined();
+  });
+
+  it('still counts a deleted message that named the file', async () => {
+    const s = await scene({ sentBy: 'invitee' });
+    await Quest.updateOne({ _id: s.questId }, { $set: { deletedAt: new Date() } });
+
+    expect(await senderOf(await chatSend(s.owner, s.sessionId, [s.fileId]))).toBeUndefined();
   });
 });
 

@@ -32,12 +32,15 @@ export async function readFabFileText({
   mimeType,
   bustCache,
   signal,
+  listingOnly,
 }: {
   id: string;
   fileUrl?: string;
   mimeType?: string;
   bustCache?: boolean;
   signal?: AbortSignal;
+  /** No fresh link can be asked for; `fileUrl` is all there is. */
+  listingOnly?: boolean;
 }) {
   let unavailable: unknown = new Error('File link is not available');
   if (fileUrl) {
@@ -48,7 +51,7 @@ export async function readFabFileText({
       unavailable = error;
     }
   }
-  if (signal?.aborted) throw unavailable;
+  if (listingOnly || signal?.aborted) throw unavailable;
 
   const wait = new AbortController();
   const stop = () => wait.abort();
