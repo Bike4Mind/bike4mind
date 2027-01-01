@@ -155,6 +155,8 @@ function BoardSection({
           '--List-padding': '0px',
           '--ListItem-paddingY': '0px',
           overflow: 'hidden',
+          // Rows and project headers run edge to edge; only the list's own corners are rounded.
+          '& > li, & > li > [role="button"]': { borderRadius: 0 },
           '& > li + li': { borderTop: '1px solid', borderColor: 'divider' },
         }}
       >
@@ -176,7 +178,7 @@ function BoardSection({
 function ProjectHeader({ project }: { project: BoardProject | undefined }) {
   const name = project?.name ?? 'No project';
   return (
-    <ListItem sx={{ minHeight: 0, px: 1.5, py: 0.5, bgcolor: 'background.level1' }} data-testid="agents-place-project">
+    <ListItem sx={{ minHeight: 0, px: 1.5, py: 0.75, bgcolor: 'background.level1' }} data-testid="agents-place-project">
       <Typography level="body-xs" fontWeight="lg" textColor="text.secondary" noWrap title={project?.directory ?? name}>
         {name}
       </Typography>
