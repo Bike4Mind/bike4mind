@@ -249,15 +249,18 @@ export async function pickCheapLaneSwitchModel(input: {
   laneModels: readonly string[];
   /** Whether the turn was authenticated with an API key; applies the chat feature's free-tier rule for it. */
   viaApiKey: boolean;
+  /** Whether the turn runs through the completions endpoint; see FreeTierCall.directApi. */
+  directApi?: boolean;
   logger: ILogger;
 }): Promise<string | undefined> {
-  const { user, laneModels, viaApiKey, logger } = input;
+  const { user, laneModels, viaApiKey, directApi, logger } = input;
   if (laneModels.length === 0) return undefined;
   try {
     const { createModelAdmission } = await import('./modelAdmission');
     const admission = await createModelAdmission(user, await loadPlatformCatalog(), false, {
       feature: 'chat',
       viaApiKey,
+      directApi,
     });
     for (const id of laneModels) {
       if (await admission.admits(id)) return id;
@@ -290,8 +293,8 @@ export async function offerCheapLaneSwitch(input: {
         : undefined;
   if (!reason || admission.inLane) return undefined;
   const laneModels = admission.turn?.laneModels ?? [];
-  // Only a signed-in Desktop session is offered a switch.
-  const to = await pickCheapLaneSwitchModel({ user, laneModels, viaApiKey: false, logger });
+  // Only a signed-in Desktop session is offered a switch, and it resends through the completions endpoint.
+  const to = await pickCheapLaneSwitchModel({ user, laneModels, viaApiKey: false, directApi: true, logger });
   if (!to) return undefined;
   try {
     const { usageEventRepository } = await import('@bike4mind/database/models/billing/UsageEventModel');

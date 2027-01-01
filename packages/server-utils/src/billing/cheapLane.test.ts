@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   emitCheapLaneMetric: vi.fn(async () => undefined),
   catalog: [] as unknown[],
   admits: vi.fn(),
+  createModelAdmission: vi.fn(),
   outstandingHolds: vi.fn(),
 }));
 
@@ -38,7 +39,12 @@ vi.mock('./freeTierDailyCapGate', async importOriginal => ({
   isFreeTierDailyCapError: (error: unknown) => error instanceof TooManyRequestsError,
 }));
 vi.mock('./cheapLaneMetric', () => ({ emitCheapLaneMetric: mocks.emitCheapLaneMetric }));
-vi.mock('./modelAdmission', () => ({ createModelAdmission: async () => ({ admits: mocks.admits }) }));
+vi.mock('./modelAdmission', () => ({
+  createModelAdmission: async (...args: unknown[]) => {
+    mocks.createModelAdmission(...args);
+    return { admits: mocks.admits };
+  },
+}));
 
 import {
   admitCheapLaneTurn,
@@ -347,6 +353,16 @@ describe('offerCheapLaneSwitch', () => {
     await expect(offer('insufficient_credits', { ...refused, outOfCredits: true })).resolves.toMatchObject({
       reason: 'out_of_credits',
     });
+  });
+
+  it('picks the model under the rules of the completions endpoint the switch is resent through', async () => {
+    await offer('daily_free_limit_reached');
+    expect(mocks.createModelAdmission).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      false,
+      expect.objectContaining({ feature: 'chat', viaApiKey: false, directApi: true })
+    );
   });
 
   it('offers nothing the lane could not serve', async () => {

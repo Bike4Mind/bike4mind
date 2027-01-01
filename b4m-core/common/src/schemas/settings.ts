@@ -5977,7 +5977,7 @@ export const settingsMap = {
     name: 'Models Blocked for Free API Use',
     defaultValue: ['claude-fable-*', 'claude-mythos-*', 'gpt-*-astra*'],
     description:
-      'One model ID per line. Use * to cover a whole family, for example claude-opus-*. Free accounts cannot call these with an API key. Web chat is not affected, and buying any credits or a plan lifts the block.',
+      'One model ID per line. Use * to cover a whole family, for example claude-opus-*. Free accounts cannot use these through the API, the CLI or the Desktop app, with an API key or signed in. Web chat is not affected, and buying any credits or a plan lifts the block.',
     category: 'SecOps',
     group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
     order: 5,

@@ -158,10 +158,13 @@ afterEach(() => {
   else process.env.B4M_SELF_HOST = savedSelfHost;
 });
 
-async function callRouteBody(userId?: string, extra: { query?: Record<string, string>; apiKeyInfo?: object } = {}) {
+async function callRouteBody(
+  userId?: string,
+  extra: { query?: Record<string, string>; apiKeyInfo?: object; clientId?: string } = {}
+) {
   const { req, res } = createMocks({ method: 'GET', query: extra.query ?? {} });
   Object.assign(req, {
-    user: userId ? { id: userId } : undefined,
+    user: userId ? { id: userId, clientId: extra.clientId } : undefined,
     apiKeyInfo: extra.apiKeyInfo,
     logger: { log: vi.fn(), warn: vi.fn(), error: vi.fn(), info: vi.fn() },
   });
@@ -351,6 +354,38 @@ describe('/api/models locked models', () => {
 
     expect(body.models.map(m => m.id)).toEqual(['free-model']);
     expect(body.lockedModels).toEqual([{ id: 'paid-model', access: { locked: true, reason: 'requires_paid_plan' } }]);
+  });
+});
+
+describe('/api/models models blocked for free API use', () => {
+  it.each([
+    ['b4m-cli', true],
+    ['b4m-desktop', true],
+    ['b4m-host', true],
+    ['b4m-desktop-web-session', false],
+    ['b4m-ios-app', false],
+    [undefined, false],
+  ])('for a session issued to %s, locked: %s', async (clientId, locked) => {
+    mockCacheFind.mockResolvedValue([
+      {
+        key: 'model-list:user-1:credits-off',
+        result: {
+          models: [
+            { id: 'free-model', type: 'text' },
+            { id: 'blocked-model', type: 'text' },
+          ],
+          supersededModels: [],
+        },
+      },
+    ]);
+    mockLoadFreeTierAllowedModels.mockResolvedValue(
+      Object.assign(new Set(['free-model', 'blocked-model']), { apiBlockedModels: ['blocked-*'] })
+    );
+
+    const body = await callRouteBody('user-1', { clientId });
+
+    expect(body.models.map(m => m.id)).toEqual(locked ? ['free-model'] : ['free-model', 'blocked-model']);
+    expect(body.lockedModels.map(m => m.id)).toEqual(locked ? ['blocked-model'] : []);
   });
 });
 

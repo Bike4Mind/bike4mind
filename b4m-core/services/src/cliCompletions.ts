@@ -288,6 +288,8 @@ export interface CompletionParams {
   };
   /** Whether an API key authenticated the call; needed when `apiKeyInfo` can be absent for one. Defaults to its presence. */
   viaApiKey?: boolean;
+  /** Set by the public completions route for every credential it accepts; see FreeTierCall.directApi. */
+  directApi?: boolean;
   /**
    * The door's cheap-lane admission. A prompt over the ceiling is refused with a 422 before the hold. With `budget`
    * (the account is out of credits) the platform pays for the completion and the user's balance does not move.
@@ -789,7 +791,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     models,
     enforceCredits: Boolean(enforceCredits),
     freeTierAllowedModels,
-    call: { feature: 'chat', viaApiKey: params.viaApiKey ?? Boolean(apiKeyInfo) },
+    call: { feature: 'chat', viaApiKey: params.viaApiKey ?? Boolean(apiKeyInfo), directApi: params.directApi },
     orgModelPolicy,
   }).assert(model);
 

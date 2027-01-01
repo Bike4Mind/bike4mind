@@ -30,8 +30,8 @@ import { holdsPaidPlan } from './paidFeatureAdmission';
  * The free-tier allowlist. `textModelsOpen` (freeTierModelGateScope "media") also admits any model the catalog
  * reports as text; only loadFreeTierAllowedModels sets it, so a plain Set keeps the all-modality gate.
  * `featureRules` holds the per-feature exceptions; read them through resolveFreeTierModels.
- * `apiBlockedModels` (freeTierApiBlockedModels) refuses API key calls and wins over everything that opens a model;
- * resolveFreeTierModels does not carry it, so decide one call with isFreeTierModelForCall.
+ * `apiBlockedModels` (freeTierApiBlockedModels) refuses API calls (isBlockedForCall) and wins over everything that
+ * opens a model; resolveFreeTierModels does not carry it, so decide one call with isFreeTierModelForCall.
  */
 export type FreeTierAllowedModels = FreeTierModelSet & {
   readonly featureRules?: FreeTierFeatureAccess;
@@ -71,7 +71,7 @@ export type ModelAdmissionInput = {
   getOrgModelBackend?: (modelId: string) => ModelBackend | null | undefined;
 };
 
-/** `feature` and `viaApiKey` override the admission's own `call` for one check. */
+/** `feature`, `viaApiKey` and `directApi` override the admission's own `call` for one check. */
 export type ModelAdmissionCallOptions = FreeTierCall & {
   /** Actual provider for this call; null explicitly denotes an unrepresentable provider. */
   orgModelBackend?: ModelBackend | null;
@@ -149,10 +149,13 @@ export function isApiKeyRequiresSubscriptionError(error: unknown): error is Forb
   );
 }
 
-/** Marks the refusal of one model to API key calls (freeTierApiBlockedModels); another model may be admitted. */
+/**
+ * Marks the refusal of one model to API calls (freeTierApiBlockedModels); another model may be admitted. Also sent
+ * when no key was used: clients already branch on this value.
+ */
 const API_KEY_MODEL_REQUIRES_SUBSCRIPTION_REASON = 'api_key_model_requires_subscription';
 
-/** Whether an admission error refuses this model to a free account's API key. */
+/** Whether an admission error refuses this model to a free account's API calls. */
 export function isApiKeyModelRequiresSubscriptionError(error: unknown): error is ForbiddenError {
   return (
     isModelRequiresSubscriptionError(error) &&
@@ -190,10 +193,11 @@ export function isFreeTierModel(
   return allowedModels.has(modelId) || (Boolean(allowedModels.textModelsOpen) && model?.type === 'text');
 }
 
-const isBlockedForCall = (modelId: string, allowedModels: FreeTierAllowedModels, { viaApiKey }: FreeTierCall) =>
-  viaApiKey === true && isFreeTierApiBlockedModel(modelId, allowedModels.apiBlockedModels ?? []);
+const isBlockedForCall = (modelId: string, allowedModels: FreeTierAllowedModels, call: FreeTierCall) =>
+  (call.viaApiKey === true || call.directApi === true) &&
+  isFreeTierApiBlockedModel(modelId, allowedModels.apiBlockedModels ?? []);
 
-/** isFreeTierModel under the rule for what the call is for, and the API block list for a call made with a key. */
+/** isFreeTierModel under the rule for what the call is for, and the block list for an API call. */
 export function isFreeTierModelForCall(
   modelId: string,
   allowedModels: FreeTierAllowedModels,
@@ -217,10 +221,12 @@ const FEATURE_OF_MODEL_TYPE: ReadonlyMap<string, FreeTierFeature> = new Map([
 export function isFreeTierListedModel(
   model: { id: string; type: string },
   allowedModels: FreeTierAllowedModels,
-  viaApiKey?: boolean
+  { viaApiKey, directApi }: Pick<FreeTierCall, 'viaApiKey' | 'directApi'> = {}
 ): boolean {
   const feature = FEATURE_OF_MODEL_TYPE.get(model.type);
-  return isFreeTierModelForCall(model.id, allowedModels, { feature, viaApiKey }, model);
+  // The completions endpoint serves text only; a session reaches the other model types through their own routes.
+  const call = { feature, viaApiKey, directApi: directApi && feature === 'chat' };
+  return isFreeTierModelForCall(model.id, allowedModels, call, model);
 }
 
 /** A text model with no usable per-token price settles at $0, so it cannot run while credits are enforced. */
@@ -229,7 +235,7 @@ export function isUnpricedTextModel(model: ModelInfo): boolean {
 }
 
 const PAID_PLAN_REFUSALS: Record<
-  'model' | 'modelViaApiKey' | 'apiKey',
+  'model' | 'modelViaApiKey' | 'modelViaSession' | 'apiKey',
   { message: (modelId: string) => string; reason?: string }
 > = {
   model: {
@@ -239,6 +245,11 @@ const PAID_PLAN_REFUSALS: Record<
   modelViaApiKey: {
     message: id =>
       `Model "${id}" is not available to free accounts through the API. Buy any credits or upgrade your plan to use it, or choose another model.`,
+    reason: API_KEY_MODEL_REQUIRES_SUBSCRIPTION_REASON,
+  },
+  modelViaSession: {
+    message: id =>
+      `Model "${id}" is not available to free accounts in the API, the CLI or the Desktop app. You can still use it in web chat. Buy any credits or upgrade your plan to use it here, or choose another model.`,
     reason: API_KEY_MODEL_REQUIRES_SUBSCRIPTION_REASON,
   },
   apiKey: {
@@ -278,7 +289,7 @@ export function createModelAdmission({
       return [];
     }));
 
-  /** What needs the paid plan: the model, this model with an API key, or any API key call to the feature. */
+  /** What needs the paid plan: the model, this model through the API, or any API key call to the feature. */
   const paidPlanReason = async (
     modelId: string,
     model: ModelInfo | undefined,
@@ -287,19 +298,23 @@ export function createModelAdmission({
     if (!freeTierAllowedModels) return null;
     const feature = options?.feature ?? call?.feature;
     const viaApiKey = options?.viaApiKey ?? call?.viaApiKey;
+    const directApi = options?.directApi ?? call?.directApi;
     if (grantedModelId === modelId && feature === 'chat' && viaApiKey !== true) return null;
     const { featureRules } = freeTierAllowedModels;
     const rule = feature ? featureRules?.[feature] : undefined;
     const keysRefused = viaApiKey === true && rule?.allowApiKey === false;
-    const modelBlocked = isBlockedForCall(modelId, freeTierAllowedModels, { viaApiKey });
+    const modelBlocked = isBlockedForCall(modelId, freeTierAllowedModels, { viaApiKey, directApi });
     const useKeyRole =
       featureAdminRoleWithheld && viaApiKey && (keysRefused || modelBlocked || Array.isArray(rule?.models));
     if (isFreeTierExempt(useKeyRole ? { tags: user.tags } : user)) return null;
 
-    if (isFreeTierModelForCall(modelId, freeTierAllowedModels, { feature, viaApiKey }, model)) return null;
+    if (isFreeTierModelForCall(modelId, freeTierAllowedModels, { feature, viaApiKey, directApi }, model)) return null;
     if (holdsPaidPlan(await resolveEntitlements())) return null;
     if (keysRefused) return 'apiKey';
-    return modelBlocked ? 'modelViaApiKey' : 'model';
+    if (!modelBlocked) return 'model';
+    if (viaApiKey) return 'modelViaApiKey';
+    // The session message points at web chat, so it is only for a model that is open there.
+    return isFreeTierModelForCall(modelId, freeTierAllowedModels, { feature }, model) ? 'modelViaSession' : 'model';
   };
 
   const assertAiAccess = (): void => {
