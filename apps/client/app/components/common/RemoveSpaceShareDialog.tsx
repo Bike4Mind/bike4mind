@@ -8,6 +8,7 @@ import {
   ModalDialog,
   Typography,
 } from '@mui/joy';
+import WarningIcon from '@mui/icons-material/Warning';
 
 interface Props {
   open: boolean;
@@ -25,7 +26,10 @@ export default function RemoveSpaceShareDialog({ open, spaceName, itemNoun, pend
     <Modal open={open} onClose={onClose}>
       <ModalDialog data-testid="space-share-remove-modal" sx={{ width: { xs: '95%', sm: '26rem' } }}>
         <ModalClose data-testid="space-share-remove-close" />
-        <DialogTitle>Remove access</DialogTitle>
+        <DialogTitle>
+          <WarningIcon />
+          Remove access
+        </DialogTitle>
         <DialogContent>
           <Typography level="body-sm" data-testid="space-share-remove-summary" sx={{ overflowWrap: 'anywhere' }}>
             Every member of {spaceName ?? 'that Space'} loses access to this {itemNoun}, unless they also have it
@@ -36,7 +40,13 @@ export default function RemoveSpaceShareDialog({ open, spaceName, itemNoun, pend
           <Button color="danger" loading={pending} onClick={onConfirm} data-testid="space-share-remove-confirm-btn">
             Remove access
           </Button>
-          <Button variant="plain" color="neutral" onClick={onClose} data-testid="space-share-remove-cancel-btn">
+          <Button
+            variant="outlined"
+            color="neutral"
+            disabled={pending}
+            onClick={onClose}
+            data-testid="space-share-remove-cancel-btn"
+          >
             Cancel
           </Button>
         </DialogActions>

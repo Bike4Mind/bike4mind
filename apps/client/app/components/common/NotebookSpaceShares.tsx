@@ -122,11 +122,15 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
   return (
     <Box data-testid="notebook-space-shares" ref={sectionRef} tabIndex={-1}>
       <Divider>
-        <Chip variant="soft" size="md" sx={{ flexShrink: 0 }}>
+        <Chip
+          variant="soft"
+          size="md"
+          sx={theme => ({ backgroundColor: theme.palette.notebooklist.focusedBackground, flexShrink: 0 })}
+        >
           Share with a Space
         </Chip>
       </Divider>
-      <Stack spacing={1.5} sx={{ p: 2 }}>
+      <Stack spacing={1.5} sx={{ px: '2em', py: '1em' }}>
         {readState === 'failed' && (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
             <Typography level="body-sm" color="danger" data-testid="notebook-space-shares-error">
@@ -145,7 +149,7 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
         <SpaceListStatus query={spacesQuery} testIdPrefix="notebook-space-shares" onNavigate={onNavigate} />
         {readState !== 'failed' && spaces.length > 0 && (
           <FormControl>
-            <FormLabel>Space</FormLabel>
+            <FormLabel sx={{ color: 'text.primary', fontSize: '14px', fontWeight: 600 }}>Space</FormLabel>
             <Box sx={{ display: 'flex', gap: 1 }}>
               <Select
                 value={spaceId}
@@ -188,6 +192,7 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
               </Select>
               <Button
                 data-testid="notebook-space-share-add-btn"
+                color="success"
                 disabled={!spaceId || pending}
                 loading={share.isPending}
                 onClick={add}
@@ -198,16 +203,28 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
             <FormHelperText>Every member of the Space can read this notebook. They cannot edit it.</FormHelperText>
           </FormControl>
         )}
-        {readState !== 'failed' &&
-          spacesQuery.data &&
-          shares.map(({ spaceId: id }) => (
+      </Stack>
+      {readState !== 'failed' && spacesQuery.data && shares.length > 0 && (
+        <Stack
+          spacing={1}
+          data-testid="notebook-space-share-list"
+          sx={theme => ({
+            alignItems: 'flex-start',
+            p: '1em',
+            m: '1em',
+            mt: 0,
+            border: `1px solid ${theme.palette.shareModal.sharedUsersBorder}`,
+            borderRadius: '10px',
+          })}
+        >
+          {shares.map(({ spaceId: id }) => (
             <Chip
               key={id}
               variant="soft"
               color="primary"
               size="md"
               data-testid={`notebook-space-share-row-${id}`}
-              sx={{ alignSelf: 'flex-start', maxWidth: '100%' }}
+              sx={theme => ({ backgroundColor: theme.palette.notebooklist.focusedBackground, maxWidth: '100%' })}
               endDecorator={
                 <ChipDelete
                   data-testid={`notebook-space-share-remove-${id}`}
@@ -224,15 +241,16 @@ export default function NotebookSpaceShares({ sessionId, open, onNavigate }: Pro
               {knownName(id) ?? 'A Space you are not in'}
             </Chip>
           ))}
-        <RemoveSpaceShareDialog
-          open={removingId !== null}
-          spaceName={removingId ? knownName(removingId) : undefined}
-          itemNoun="notebook"
-          pending={unshare.isPending}
-          onConfirm={remove}
-          onClose={() => setRemovingId(null)}
-        />
-      </Stack>
+        </Stack>
+      )}
+      <RemoveSpaceShareDialog
+        open={removingId !== null}
+        spaceName={removingId ? knownName(removingId) : undefined}
+        itemNoun="notebook"
+        pending={unshare.isPending}
+        onConfirm={remove}
+        onClose={() => setRemovingId(null)}
+      />
     </Box>
   );
 }
