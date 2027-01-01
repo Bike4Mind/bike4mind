@@ -538,7 +538,8 @@ const FreeTierRefusalDetailShape = {
     .describe(
       'With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a ' +
         'paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model ' +
-        'with an API key and another model may be accepted. Absent when a free-tier model would be accepted.'
+        'with an API key, or through the completions endpoint at all, and another model may be accepted. ' +
+        'Absent when a free-tier model would be accepted.'
     ),
 };
 

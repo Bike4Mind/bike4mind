@@ -830,7 +830,7 @@ describe('models blocked for free API use', () => {
       const error = await admission.assert(blocked).catch(e => e);
       expect(error).toBeInstanceOf(ForbiddenError);
       expect(error.message).toBe(
-        `Model "${blocked}" is not available to free accounts in the API, the CLI or the Desktop app. You can still use it in web chat. Buy any credits or upgrade your plan to use it here, or choose another model.`
+        `Model "${blocked}" is not available to free accounts through the completions API, which the CLI and the Desktop app use. You can still use it in web chat. Buy any credits or upgrade your plan to use it here, or choose another model.`
       );
       expect(error.additionalInfo).toEqual({
         errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,

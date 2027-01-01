@@ -267,7 +267,7 @@ export function requireLocalDefaultListed(models: ModelInfo[], defaultModel: str
 /**
  * Model choice for headless (`-p`) runs, which have no banner to show a fallback in. A missing default that is
  * plausibly local (Ollama did not list its models, or `b4m models use` chose it) is an error rather than a silent
- * switch to a hosted model; with Ollama configured any other fallback comes with a warning to print.
+ * switch to a hosted model; any other fallback comes with a warning to print.
  */
 export function resolveHeadlessModel(
   models: ModelInfo[],
@@ -277,8 +277,8 @@ export function resolveHeadlessModel(
   const { defaultModel } = config;
   requireLocalDefaultListed(models, defaultModel);
   const modelInfo = resolveModelInfo(models, defaultModel);
-  if (modelInfo.id === defaultModel || !ollama.ollamaHost) return { modelInfo, warning: null };
-  if (ollama.ollamaListingFailed || defaultModel === config.localDefaultModel) {
+  if (modelInfo.id === defaultModel) return { modelInfo, warning: null };
+  if (ollama.ollamaHost && (ollama.ollamaListingFailed || defaultModel === config.localDefaultModel)) {
     throw new Error(
       `Model "${defaultModel}" is not available from the server or from Ollama at ${ollama.ollamaHost}. ` +
         'Start Ollama, or pick another model with: b4m models use <name>'

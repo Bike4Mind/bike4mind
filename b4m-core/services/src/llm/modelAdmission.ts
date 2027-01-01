@@ -249,7 +249,7 @@ const PAID_PLAN_REFUSALS: Record<
   },
   modelViaSession: {
     message: id =>
-      `Model "${id}" is not available to free accounts in the API, the CLI or the Desktop app. You can still use it in web chat. Buy any credits or upgrade your plan to use it here, or choose another model.`,
+      `Model "${id}" is not available to free accounts through the completions API, which the CLI and the Desktop app use. You can still use it in web chat. Buy any credits or upgrade your plan to use it here, or choose another model.`,
     reason: API_KEY_MODEL_REQUIRES_SUBSCRIPTION_REASON,
   },
   apiKey: {
