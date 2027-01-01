@@ -1,5 +1,11 @@
 # @bike4mind/cli
 
+## 5.14.1
+
+### Patch Changes
+
+- [#11316](https://github.com/Bike4Mind/bike4mind/pull/11316) [`92771d7`](https://github.com/Bike4Mind/bike4mind/commit/92771d7f9002d35d7614b86df9222ebe04e09ee2) Thanks [@TRAP-RCG](https://github.com/TRAP-RCG)! - say when a rate limit resets in every read tool
+
 ## 5.14.0
 
 ### Minor Changes

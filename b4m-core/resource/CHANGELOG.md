@@ -1,5 +1,11 @@
 # @bike4mind/resource
 
+## 3.10.0
+
+### Minor Changes
+
+- [#11311](https://github.com/Bike4Mind/bike4mind/pull/11311) [`2fc3ede`](https://github.com/Bike4Mind/bike4mind/commit/2fc3edede12216035cbfc9fa82421fa9301c5435) Thanks [@erikbethke](https://github.com/erikbethke)! - add SubQ Savant 1.4 and 1.5 as chat models, with encrypted-reasoning replay in tool loops, session prompt caching and model discovery
+
 ## 3.9.0
 
 ### Minor Changes

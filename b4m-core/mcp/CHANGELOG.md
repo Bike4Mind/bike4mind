@@ -1,5 +1,13 @@
 # @bike4mind/mcp
 
+## 2.3.30
+
+### Patch Changes
+
+- Updated dependencies [[`35d213d`](https://github.com/Bike4Mind/bike4mind/commit/35d213d2b930986308ef14a9d717fcd04075a740), [`02e190a`](https://github.com/Bike4Mind/bike4mind/commit/02e190a9d66b42caa9584dd7a494a9ebbd58dc6f), [`bb87687`](https://github.com/Bike4Mind/bike4mind/commit/bb8768744ec93a8969316b0a3ebdc125b2aede1c), [`2fc3ede`](https://github.com/Bike4Mind/bike4mind/commit/2fc3edede12216035cbfc9fa82421fa9301c5435)]:
+  - @bike4mind/common@35.23.0
+  - @bike4mind/fab-pipeline@4.0.30
+
 ## 2.3.29
 
 ### Patch Changes
