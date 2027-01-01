@@ -167,8 +167,13 @@ async function withoutPaidOnlyModels(
   const models: ModelInfo[] = [];
   const lockedModels: ModelInfo[] = [];
   for (const model of list.models) {
-    if (isFreeTierListedModel(model, allowedModels, call)) models.push(model);
-    else if (!model.disabled && !isModelDeprecated(model)) lockedModels.push({ ...model, access: PAID_PLAN_LOCK });
+    if (isFreeTierListedModel(model, allowedModels, call)) {
+      models.push(model);
+      continue;
+    }
+    if (model.disabled || isModelDeprecated(model)) continue;
+    const freeInWebChat = isFreeTierListedModel(model, allowedModels, {});
+    lockedModels.push({ ...model, access: freeInWebChat ? { ...PAID_PLAN_LOCK, freeInWebChat } : PAID_PLAN_LOCK });
   }
   const offeredIds = new Set<string>(models.map(model => model.id));
   // An upgrade offer pointing at a paid-only model would only lead to a refusal.

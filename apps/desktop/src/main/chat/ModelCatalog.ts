@@ -7,7 +7,7 @@ import {
   type ReasoningEffort,
   type VideoModel,
 } from '@bike4mind/common';
-import type { ChatModelCatalog, ChatModelOption } from '@shared/chat';
+import { findModelOption, type ChatModelCatalog, type ChatModelOption } from '@shared/chat';
 import type { ModelListOptions } from '../modelServers/ModelServerRegistry';
 import { parseVideoModels } from './media/videoModels';
 import { hostedControls, withOllamaContext } from './modelControls';
@@ -70,6 +70,13 @@ interface WireModel {
   pricing?: unknown;
   offPeak?: unknown;
   disabled?: unknown;
+  access?: unknown;
+}
+
+/** What `/api/models` answers. `lockedModels` holds models this account sees but cannot use on this path. */
+interface ModelsResponse {
+  models?: WireModel[];
+  lockedModels?: unknown;
 }
 
 /**
@@ -130,7 +137,13 @@ export interface ModelCatalogDeps {
  * the same reasoning `/api/models` applies to its own server-side cache.
  */
 export class ModelCatalog {
-  private cache: { environmentUrl: string; wire: unknown; models: ChatModelOption[]; expiresAt: number } | null = null;
+  private cache: {
+    environmentUrl: string;
+    wire: unknown;
+    models: ChatModelOption[];
+    locked: ChatModelOption[];
+    expiresAt: number;
+  } | null = null;
 
   /** The last `/api/v1/models` read, kept past the list's TTL so a slow read never costs what is already known. */
   private reasoning: { environmentUrl: string; byId: HostedReasoningById } | null = null;
@@ -173,6 +186,13 @@ export class ModelCatalog {
     return this.mergeLocal(entry.models);
   }
 
+  /** A model this account can use in web chat but not here, by id. Undefined when nothing is cached. */
+  cachedLocked(modelId: string): ChatModelOption | undefined {
+    const entry = this.cache;
+    if (!entry || entry.environmentUrl !== this.deps.getEnvironmentUrl()) return undefined;
+    return findModelOption(entry.locked, modelId);
+  }
+
   /** Retain a known thinking preference through a failed refresh, without offering stale models. */
   lastKnownThinkingToggle(modelId: string): boolean | undefined {
     const entry = this.cache;
@@ -185,7 +205,7 @@ export class ModelCatalog {
     const entry = this.cache;
     const hostedHit =
       force !== true && api && entry?.environmentUrl === this.deps.getEnvironmentUrl() && Date.now() < entry.expiresAt
-        ? entry.models
+        ? entry
         : null;
     // The device and the server are asked at the same time; neither waits on the other, and the list
     // waits on neither the effort levels nor the reasoning floor, which update it when they land.
@@ -193,13 +213,13 @@ export class ModelCatalog {
     const [local, hosted] = await Promise.all([
       this.listLocal(force !== false),
       api && !hostedHit
-        ? api.get<{ models?: WireModel[] }>(MODELS_PATH).then(
-            response => ({ ok: true as const, wire: response?.models }),
+        ? api.get<ModelsResponse>(MODELS_PATH).then(
+            response => ({ ok: true as const, wire: response?.models, lockedWire: response?.lockedModels }),
             (err: unknown) => ({ ok: false as const, err })
           )
         : null,
     ]);
-    if (hostedHit) return { models: this.mergeLocal(hostedHit, local) };
+    if (hostedHit) return { models: this.mergeLocal(hostedHit.models, local), ...withLocked(hostedHit.locked) };
     if (!api || !hosted) return local.length ? { models: local } : { models: [], error: 'Sign in to see models.' };
 
     if (!hosted.ok) {
@@ -212,16 +232,17 @@ export class ModelCatalog {
     const environmentUrl = this.deps.getEnvironmentUrl();
     const known = this.reasoning?.environmentUrl === environmentUrl ? this.reasoning.byId : undefined;
     const models = selectUsableModels(hosted.wire, known);
+    const locked = selectLockedModels(hosted.lockedWire);
 
     if (models.length === 0) {
       this.cache = null;
       this.deps.logger.warn('CHAT: server returned no tool-capable text models');
-      return { models: local };
+      return { models: local, ...withLocked(locked) };
     }
 
-    this.cache = { environmentUrl, wire: hosted.wire, models, expiresAt: Date.now() + CACHE_TTL_MS };
+    this.cache = { environmentUrl, wire: hosted.wire, models, locked, expiresAt: Date.now() + CACHE_TTL_MS };
     this.deps.logger.debug(`CHAT: ${models.length} model(s) available`);
-    return { models: this.mergeLocal(models, local) };
+    return { models: this.mergeLocal(models, local), ...withLocked(locked) };
   }
 
   /** Starts one reasoning read per environment; a read that lands after the list rebuilds the cached one. */
@@ -539,6 +560,22 @@ export function selectUsableModels(wire: unknown, reasoning?: HostedReasoningByI
       };
     });
 }
+
+/**
+ * The models a free account keeps in web chat but cannot use here. Other locks (a paid-only model, an
+ * organization's policy) stay unlisted, as before: this screen's explanation would be wrong for them.
+ */
+export function selectLockedModels(wire: unknown): ChatModelOption[] {
+  if (!Array.isArray(wire)) return [];
+  return selectUsableModels(wire.filter(isOpenInWebChat)).map(model => ({ ...model, unavailable: 'Web chat only' }));
+}
+
+function isOpenInWebChat(model: unknown): boolean {
+  const access = model && typeof model === 'object' ? (model as WireModel).access : undefined;
+  return !!access && typeof access === 'object' && (access as { freeInWebChat?: unknown }).freeInWebChat === true;
+}
+
+const withLocked = (locked: ChatModelOption[]): Pick<ChatModelCatalog, 'locked'> => (locked.length ? { locked } : {});
 
 function maxTokensParamOf(profile: unknown): unknown {
   return profile && typeof profile === 'object' ? (profile as { maxTokensParam?: unknown }).maxTokensParam : undefined;

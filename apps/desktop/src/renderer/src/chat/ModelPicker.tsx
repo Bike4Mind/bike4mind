@@ -479,6 +479,7 @@ export function ModelPicker({
   // Local mode: a hosted id or the placeholder is replaced by main as soon as it sees a list.
   const selecting = missing && local && !parseLocalModelId(modelId);
   const unavailable = missing && !selecting;
+  const lockedPick = unavailable ? findModelOption(catalog.locked, modelId) : undefined;
   const serverDown = current?.pending ? undefined : current?.unavailable;
 
   const rows = useMemo(() => groups.flatMap(group => group.rows), [groups]);
@@ -537,7 +538,7 @@ export function ModelPicker({
         : claimed
           ? compactModelName(claimedRow?.name ?? claimed.current ?? '')
           : modelId
-            ? shortLabel(models, modelId)
+            ? shortLabel(lockedPick ? [lockedPick] : models, modelId)
             : 'No conversation';
   const chip = currentGroup?.chip;
   const warnChip = unavailable || !!serverDown;
@@ -606,9 +607,13 @@ export function ModelPicker({
 
         {unavailable && (
           <StatusLine color="warning.plainColor" testId="model-picker-unavailable">
-            This conversation is set to {modelId}, which{' '}
-            {local ? 'is not installed on this device' : 'this server does not offer'}. Pick another; otherwise the next
-            message switches automatically.
+            This conversation is set to {lockedPick?.name ?? modelId}, which{' '}
+            {lockedPick
+              ? 'free accounts can only use in web chat'
+              : local
+                ? 'is not installed on this device'
+                : 'this server does not offer'}
+            . Pick another; otherwise the next message switches automatically.
           </StatusLine>
         )}
 

@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
-import { localModelId, NO_LOCAL_MODEL, type ChatModelOption } from '@shared/chat';
+import { localModelId, LOCKED_MODELS_EXPLANATION, NO_LOCAL_MODEL, type ChatModelOption } from '@shared/chat';
 import { OLLAMA_NOT_RUNNING, LOCAL_SERVER_ID } from '@shared/modelServers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ModelPicker, rowDetails, sortByRecency } from './ModelPicker';
@@ -68,6 +68,7 @@ function mount(
     hasHistory?: boolean;
     sessionId?: string;
     error?: string;
+    locked?: ChatModelOption[];
     loading?: boolean;
     local?: boolean;
     noLocal?: NoLocalModels;
@@ -79,6 +80,7 @@ function mount(
   const reload = vi.fn(async () => {});
   const catalog: ModelCatalogController = {
     models,
+    locked: extra.locked,
     loading: extra.loading ?? false,
     error: extra.error ?? null,
     reload,
@@ -203,6 +205,33 @@ describe('ModelPicker filter box', () => {
     act(() => row.focus());
 
     expect(document.activeElement).toBe(row);
+  });
+});
+
+describe('ModelPicker locked models', () => {
+  const locked: ChatModelOption[] = [{ id: 'web-only', name: 'Claude Fable 5.2', unavailable: 'Web chat only' }];
+
+  it('lists them last and disabled, under what unlocks them', () => {
+    const { onSelect } = mount(MODELS.slice(0, 2), undefined, undefined, { locked });
+    expect(groupLabels().at(-1)).toBe('Locked');
+    expect(el('model-picker-locked-note').textContent).toBe(LOCKED_MODELS_EXPLANATION);
+    const row = options().at(-1)!;
+    expect(row.textContent).toContain('Web chat only');
+    act(() => row.click());
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('says why a chat saved on one needs another model, by name', () => {
+    mount(MODELS.slice(0, 2), 'web-only', undefined, { locked });
+    expect(document.body.textContent).toContain(
+      'This conversation is set to Claude Fable 5.2, which free accounts can only use in web chat. Pick'
+    );
+    expect(el('model-picker-btn').textContent).toContain('Fable 5.2');
+  });
+
+  it('adds no group when nothing is locked', () => {
+    mount(MODELS.slice(0, 2), undefined, undefined, { locked: [] });
+    expect(document.querySelector('[data-testid="model-picker-locked-note"]')).toBeNull();
   });
 });
 

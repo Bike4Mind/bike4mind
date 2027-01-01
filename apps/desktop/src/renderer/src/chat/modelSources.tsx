@@ -1,6 +1,7 @@
+import Typography from '@mui/joy/Typography';
 import { useMemo, type ReactNode } from 'react';
 import type { ChatMessage, ChatModelOption, ChatSessionMeta } from '@shared/chat';
-import { findModelOption, isLocalModel, parseLocalModelId } from '@shared/chat';
+import { findModelOption, isLocalModel, LOCKED_MODELS_EXPLANATION, parseLocalModelId } from '@shared/chat';
 import { LOCAL_SERVER_ID, LOCAL_SERVER_NAME, serverIdOfRuntime } from '@shared/modelServers';
 import { CloudIcon, ServerIcon } from './icons';
 import { modelLocation, modelServer, type ServerRef } from './modelPickerFilters';
@@ -174,6 +175,28 @@ export const LOCAL_SOURCE: ModelSource = {
   },
 };
 
+/** Hosted models this account can use in web chat but not here: listed disabled, under what unlocks them. */
+function lockedGroup(rows: ChatModelOption[]): ModelGroup {
+  return {
+    key: 'hosted-locked',
+    label: 'Locked',
+    order: 310,
+    location: 'hosted',
+    rows,
+    mark: hostedMark,
+    belowHeading: (
+      <Typography
+        level="body-xs"
+        textColor="text.tertiary"
+        sx={{ px: 1.5, pb: 0.5, whiteSpace: 'normal' }}
+        data-testid="model-picker-locked-note"
+      >
+        {LOCKED_MODELS_EXPLANATION}
+      </Typography>
+    ),
+  };
+}
+
 /**
  * The account's server catalog, one row per model and provider (see mergeRouteVariants). It also
  * carries the catalog's own loading, error and empty lines, since those are about the whole list.
@@ -182,7 +205,7 @@ export const HOSTED_SOURCE: ModelSource = {
   id: 'hosted',
   filter: { key: 'hosted', label: 'Hosted', always: true },
   useGroups: ({ catalog, modelId, hasHistory, local }) => {
-    const { models, loading, error } = catalog;
+    const { models, locked, loading, error } = catalog;
     const current = findModelOption(models, modelId)?.id ?? null;
     const rows = useMemo(
       () =>
@@ -193,7 +216,7 @@ export const HOSTED_SOURCE: ModelSource = {
       [models, current]
     );
     const warn = hasHistory && !!modelId && !!parseLocalModelId(modelId);
-    return useMemo(() => {
+    const hosted = useMemo((): ModelGroup[] => {
       const listEmpty = models.length === 0;
       if (rows.length === 0 && !listEmpty && !error) return [];
       return [
@@ -218,6 +241,7 @@ export const HOSTED_SOURCE: ModelSource = {
         },
       ];
     }, [rows, models.length, loading, error, local, warn]);
+    return useMemo(() => (locked?.length ? [...hosted, lockedGroup(locked)] : hosted), [hosted, locked]);
   },
   placeOf: (stamp, context) => {
     if (!stamp.model || isLocalModel(stamp.model)) return null;
