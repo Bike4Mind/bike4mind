@@ -54,6 +54,13 @@ const organizationRepository = vi.hoisted(() => ({
 }));
 const rescope = vi.hoisted(() => vi.fn(async (_ids: string[], _logger?: unknown) => ({ depth: txn.depth })));
 vi.mock('@server/websocket/rescopeUserSubscriptions', () => ({ rescopeUserSubscriptions: rescope }));
+const clearReferences = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/organizations/clearDeletedOrganizationReferences', async importOriginal => {
+  const original =
+    await importOriginal<typeof import('@bike4mind/server-utils/organizations/clearDeletedOrganizationReferences')>();
+  clearReferences.mockImplementation(original.clearDeletedOrganizationReferences);
+  return { ...original, clearDeletedOrganizationReferences: clearReferences };
+});
 const findSlackWorkspace = vi.hoisted(() => vi.fn());
 const deleteSlackWorkspace = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const clearApiPosting = vi.hoisted(() => vi.fn().mockResolvedValue([]));
@@ -189,6 +196,7 @@ describe('DELETE /api/organizations/[id]', () => {
     fenceWorkspace.mockClear();
     warn.mockClear();
     rescope.mockClear();
+    clearReferences.mockClear();
     txn.depth = 0;
     txn.depthAtDelete = -1;
   });
@@ -207,6 +215,16 @@ describe('DELETE /api/organizations/[id]', () => {
 
     expect(rescope).toHaveBeenCalledExactlyOnceWith(['owner1', 'member1', 'admin2'], expect.anything());
     await expect(rescope.mock.results[0].value).resolves.toEqual({ depth: 0 });
+  });
+
+  it('rescopes before clearing the org references, and still rescopes when that clearing throws', async () => {
+    await call();
+    expect(rescope.mock.invocationCallOrder[0]).toBeLessThan(clearReferences.mock.invocationCallOrder[0]);
+
+    rescope.mockClear();
+    clearReferences.mockRejectedValueOnce(new Error('cleanup down'));
+    await expect(call()).rejects.toThrow('cleanup down');
+    expect(rescope).toHaveBeenCalledTimes(1);
   });
 
   it('does not rescope when the delete fails', async () => {
