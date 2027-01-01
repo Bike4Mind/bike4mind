@@ -20,7 +20,11 @@ import {
  * Throws NotFoundError for a quest that does not exist, or whose session the caller cannot see.
  * `browser` hands out the stable app URL (browserFileSigner.ts) instead of a raw S3 link.
  */
-export async function listQuestFiles(userId: string, questId: string, { browser = false }: { browser?: boolean } = {}) {
+export async function listQuestFiles(
+  userId: string,
+  questId: string,
+  { browser = false, notebookReader }: { browser?: boolean; notebookReader?: fabFilesService.NotebookReader } = {}
+) {
   return fabFilesService.listFabFilesByQuest(
     userId,
     { questId },
@@ -37,6 +41,7 @@ export async function listQuestFiles(userId: string, questId: string, { browser 
           signFabFileGet(path, expireInSeconds, options),
         ...(browser && { contentUrl: fileContentUrl }),
       },
-    }
+    },
+    { notebookReader }
   );
 }

@@ -488,6 +488,8 @@ export class ChatCompletionInvoke {
             q.images = [];
             q.prompt = message;
             q.fabFileIds = messageFileIds || []; // ONLY message files
+            // A retry re-sends the stored message's file ids, so the caller did not necessarily choose them.
+            q.attachmentsSentBy = undefined;
             q.timestamp = now;
             q.status = 'running';
             q.promptMeta = promptMeta;
@@ -523,7 +525,11 @@ export class ChatCompletionInvoke {
                 agentIds: q.agentIds,
               },
               {
-                unset: promptEdited ? [...PER_ATTEMPT_FIELDS, 'lakeSaveCount'] : [...PER_ATTEMPT_FIELDS],
+                unset: [
+                  ...PER_ATTEMPT_FIELDS,
+                  'attachmentsSentBy',
+                  ...(promptEdited ? (['lakeSaveCount'] as const) : []),
+                ],
               }
             );
             if (promptEdited) q.lakeSaveCount = undefined;
@@ -533,6 +539,7 @@ export class ChatCompletionInvoke {
             sessionId,
             prompt: message,
             fabFileIds: messageFileIds || [], // ONLY message files
+            attachmentsSentBy: userId,
             type: 'message' as const,
             timestamp: now,
             replies: [],

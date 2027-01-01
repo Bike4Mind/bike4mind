@@ -120,6 +120,7 @@ export async function persistRunAsQuest(
         type: 'message',
         prompt: execution.query,
         fabFileIds: execution.messageFileIds ?? [],
+        attachmentsSentBy: execution.userId,
         replies: [replyText],
         timestamp: new Date(),
         status: 'done',

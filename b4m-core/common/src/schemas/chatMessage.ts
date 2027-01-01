@@ -16,6 +16,7 @@ import { redactPromptMetaForViewer } from '../utils/promptMetaRedaction';
  * - `turnStop`, `turnDiagnostics`: what ended the turn and what it was doing, for support and debugging.
  * - `retryRequestedAt`: a signal from the retry route to the running turn.
  * - `lakeSaveCount`: the per-turn data lake save cap's counter, read only by save_content_to_data_lake.
+ * - `attachmentsSentBy`: who attached the turn's files, read only by the notebook file lists.
  */
 export const CHAT_MESSAGE_WITHHELD_FIELDS = [
   'callback',
@@ -29,6 +30,7 @@ export const CHAT_MESSAGE_WITHHELD_FIELDS = [
   'turnStop',
   'turnDiagnostics',
   'retryRequestedAt',
+  'attachmentsSentBy',
 ] as const;
 
 /**

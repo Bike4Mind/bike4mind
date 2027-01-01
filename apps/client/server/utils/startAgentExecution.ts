@@ -467,6 +467,7 @@ export async function startAgentExecution(
       // Message files only, matching the chat path (ChatCompletionInvoke): the sent message's
       // attachment chip reads them off the Quest.
       fabFileIds: input.messageFileIds ?? [],
+      attachmentsSentBy: userId,
     }).save();
     const linkedQuestId = quest.id;
     persistedQuestId = linkedQuestId;

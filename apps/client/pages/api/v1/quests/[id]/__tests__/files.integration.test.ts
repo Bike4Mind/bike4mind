@@ -31,6 +31,7 @@ vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getFilesStorage: vi.fn() }));
 
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async (user: unknown) => user }));
 vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
@@ -125,7 +126,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockFindUser.mockResolvedValue({ id: 'user-1', _id: 'user-1', groups: [], isBanned: false, disputePending: false });
   mockRateLimit.mockResolvedValue({ allowed: true, retryAfter: undefined, headers: {} });
-  mockListByQuest.mockResolvedValue([FILE]);
+  mockListByQuest.mockResolvedValue({ files: [FILE], omittedCount: 2 });
 });
 
 describe('GET /api/v1/quests/{id}/files', () => {
@@ -156,7 +157,10 @@ describe('GET /api/v1/quests/{id}/files', () => {
       expect(res.getHeader('Cache-Control')).toBe('private, no-store');
       // Part of the chat-reply poll: a read costs no daily slot.
       expect(mockRateLimit.mock.calls[0][3]).toMatchObject({ meterDailyLimit: false });
-      expect(mockListByQuest).toHaveBeenCalledWith('user-1', { questId: QUEST_ID }, expect.anything());
+      expect(mockListByQuest).toHaveBeenCalledWith('user-1', { questId: QUEST_ID }, expect.anything(), {
+        notebookReader: expect.objectContaining({ id: 'user-1' }),
+      });
+      expect(res.getHeader('X-Omitted-File-Count')).toBe('2');
     }
   );
 

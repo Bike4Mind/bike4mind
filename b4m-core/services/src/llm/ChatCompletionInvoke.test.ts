@@ -245,7 +245,15 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       expect(updated).toEqual(expect.objectContaining({ id: 'quest-1', status: 'running' }));
       expect(updated).not.toHaveProperty('signupActivity');
       expect(options).toEqual({
-        unset: ['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'retryRequestedAt', 'questMasterPlanId'],
+        unset: [
+          'errorCode',
+          'turnTiming',
+          'turnStop',
+          'turnDiagnostics',
+          'retryRequestedAt',
+          'questMasterPlanId',
+          'attachmentsSentBy',
+        ],
       });
     }
   );
@@ -289,6 +297,7 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
         'turnDiagnostics',
         'retryRequestedAt',
         'questMasterPlanId',
+        'attachmentsSentBy',
         'lakeSaveCount',
       ],
     });
@@ -325,7 +334,54 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       'turnDiagnostics',
       'retryRequestedAt',
       'questMasterPlanId',
+      'attachmentsSentBy',
     ]);
+  });
+
+  it('records the authenticated sender with a new message, ignoring any the body names', async () => {
+    mockedGetAvailableModels.mockResolvedValue([
+      { id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} },
+    ] as never);
+    mockDb.quests.create.mockResolvedValue({ id: 'quest-2', sessionId: 'session-1' });
+    mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
+
+    await makeInvoke({ id: OWNER_ID }).invoke({
+      body: { ...body, messageFileIds: ['file-1'], attachmentsSentBy: ATTACKER_ID } as typeof body,
+      userId: OWNER_ID,
+      authOrigin: 'session',
+    });
+
+    expect(mockDb.quests.create.mock.calls[0][0]).toMatchObject({
+      fabFileIds: ['file-1'],
+      attachmentsSentBy: OWNER_ID,
+    });
+  });
+
+  it('drops the sender when a retry rewrites the files of a message', async () => {
+    mockedGetAvailableModels.mockResolvedValue([
+      { id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} },
+    ] as never);
+    mockDb.quests.findById.mockResolvedValue({
+      id: 'quest-1',
+      sessionId: 'session-1',
+      status: 'done',
+      prompt: body.message,
+      fabFileIds: [],
+      attachmentsSentBy: OWNER_ID,
+    });
+    mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
+
+    const quest = await makeInvoke({ id: OWNER_ID }).invoke({
+      body: { ...body, questId: 'quest-1', messageFileIds: ['file-1'], attachmentsSentBy: OWNER_ID } as typeof body,
+      userId: OWNER_ID,
+      authOrigin: 'session',
+    });
+
+    expect(quest?.attachmentsSentBy).toBeUndefined();
+    const [updated, options] = mockDb.quests.update.mock.calls[0];
+    expect(updated.fabFileIds).toEqual(['file-1']);
+    expect(updated).not.toHaveProperty('attachmentsSentBy');
+    expect(options.unset).toContain('attachmentsSentBy');
   });
 
   // Same boundary: a workflow-style caller's integration isolation would silently lapse on the

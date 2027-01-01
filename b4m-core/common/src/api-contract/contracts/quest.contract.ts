@@ -2,7 +2,7 @@ import { defineEndpoint } from '../defineEndpoint';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import { QuestIdParamSchema, QuestPollResponseSchema, StopQuestResponseSchema } from '../../schemas/quest';
 import { ApiErrorSchema, ScopeForbiddenErrorSchema } from '../../schemas/chat';
-import { ListQuestFilesResponseSchema } from '../../schemas/publicFile';
+import { ListQuestFilesResponseSchema, OMITTED_FILE_COUNT_HEADER_DOC } from '../../schemas/publicFile';
 
 const QUEST_SCOPES = [ApiKeyScope.READ_NOTEBOOKS, ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE];
 
@@ -55,6 +55,7 @@ export const listQuestFilesContract = defineEndpoint({
     200: {
       description: "The quest's files.",
       schema: ListQuestFilesResponseSchema,
+      headers: OMITTED_FILE_COUNT_HEADER_DOC,
       example: {
         files: [
           {

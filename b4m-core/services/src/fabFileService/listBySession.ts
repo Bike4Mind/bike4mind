@@ -6,7 +6,8 @@ import {
   secureParameters,
 } from '@bike4mind/common';
 import { z } from 'zod';
-import { getFabFile, GetFabFileAdapter } from './get';
+import { GetFabFileAdapter } from './get';
+import { NotebookReader, readNotebookFiles } from './notebookFiles';
 
 const listFabFilesBySessionSchema = z.object({
   sessionId: z.string(),
@@ -25,14 +26,15 @@ type ListFabFilesBySessionAdapters = GetFabFileAdapter & {
 export const listFabFilesBySession = async (
   userId: string,
   parameters: ListFabFilesBySessionParameters,
-  { db, storage }: ListFabFilesBySessionAdapters
+  { db, storage }: ListFabFilesBySessionAdapters,
+  { notebookReader }: { notebookReader?: NotebookReader } = {}
 ) => {
   const { sessionId } = secureParameters(parameters, listFabFilesBySessionSchema);
 
   const user = await db.users.findById(userId);
   if (!user) throw new NotFoundError('User not found');
 
-  const session = await db.sessions.shareable.findAccessibleById(user, sessionId);
+  const session = await db.sessions.shareable.findAccessibleById(notebookReader ?? user, sessionId);
   if (!session) {
     throw new NotFoundError('Session not found');
   }
@@ -48,13 +50,15 @@ export const listFabFilesBySession = async (
     db.fabFiles.findToolGeneratedBySessionId(session.id),
   ]);
   const linkedIds = new Set(linkedFiles.map(f => f.id));
-  const fabFiles = [...linkedFiles, ...generatedFiles.filter(f => !linkedIds.has(f.id))];
 
-  const result = await Promise.allSettled(
-    fabFiles.map(fabFile => getFabFile(userId, { id: fabFile.id }, { db, storage }))
-  ).then(results => {
-    return results.filter(r => r.status === 'fulfilled').map(r => r.value);
-  });
-
-  return result;
+  return readNotebookFiles(
+    userId,
+    {
+      session,
+      messages: chatHistories,
+      linkedFiles,
+      otherFiles: generatedFiles.filter(f => !linkedIds.has(f.id)),
+    },
+    { db, storage }
+  );
 };

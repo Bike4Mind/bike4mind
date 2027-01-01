@@ -1,0 +1,357 @@
+// @vitest-environment node
+/**
+ * Which files a notebook opens to its readers, through the real file-list routes, real services and a real
+ * database. Only URL signing and the request's authentication are stubbed.
+ */
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'events';
+import { createMocks } from 'node-mocks-http';
+import mongoose from 'mongoose';
+import {
+  createMongoReplSet,
+  settleAutoIndexBuilds,
+} from '../../../../packages/database/src/__test__/createMongoServer';
+import { KnowledgeType } from '@bike4mind/common';
+import {
+  AdminSettings,
+  FabFile,
+  Quest,
+  User,
+  fabFileRepository,
+  organizationRepository,
+  questRepository,
+  sessionRepository,
+  userRepository,
+} from '@bike4mind/database';
+import { Session } from '@bike4mind/database/auth';
+import { Space } from '@bike4mind/database/models/infra/admin/SpaceModel';
+import { sessionService } from '@bike4mind/services';
+import { agentExecutionRepository } from '@bike4mind/database';
+import { persistRunAsQuest } from '@bike4mind/server-utils/utils/persistRunAsQuest';
+
+vi.mock('@server/auth/auth', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  auth: (_req: unknown, _res: unknown, next: () => void) => next(),
+}));
+vi.mock('@bike4mind/server-utils/files/browserFileSigner', () => ({
+  signFabFileGet: async (path: string) => `https://files.example/${path}`,
+  fileContentUrl: (file: { id: string }) => `https://app.example/api/files/${file.id}/content`,
+}));
+vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getFilesStorage: () => ({ delete: vi.fn() }) }));
+vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({
+  logEvent: vi.fn().mockResolvedValue(undefined),
+  logEventSafe: vi.fn().mockResolvedValue(undefined),
+}));
+
+type Handler = (req: unknown, res: unknown) => Promise<unknown>;
+
+// A replica set because the delete routes run in a transaction.
+let server: Awaited<ReturnType<typeof createMongoReplSet>>;
+let v1SessionFiles: Handler;
+let legacySessionFiles: Handler;
+let v1QuestFiles: Handler;
+let legacyQuestFiles: Handler;
+let fileById: Handler;
+let v1FileById: Handler;
+
+beforeAll(async () => {
+  server = await createMongoReplSet();
+  await mongoose.connect(server.getUri(), { autoIndex: false });
+  await AdminSettings.create({ settingName: 'EnableSpaces', settingValue: 'true' });
+  v1SessionFiles = (await import('../../pages/api/v1/sessions/[id]/files')).default as unknown as Handler;
+  legacySessionFiles = (await import('../../pages/api/sessions/[id]/files')).default as unknown as Handler;
+  v1QuestFiles = (await import('../../pages/api/v1/quests/[id]/files')).default as unknown as Handler;
+  legacyQuestFiles = (await import('../../pages/api/quests/[id]/files')).default as unknown as Handler;
+  fileById = (await import('../../pages/api/files/[id]/index')).default as unknown as Handler;
+  v1FileById = (await import('../../pages/api/v1/files/[id]/index')).default as unknown as Handler;
+  await settleAutoIndexBuilds(mongoose);
+}, 120_000);
+
+afterAll(async () => {
+  await mongoose.disconnect();
+  await server?.stop();
+}, 30_000);
+
+afterEach(async () => {
+  await Promise.all([User, Session, Quest, FabFile, Space].map(model => model.collection.deleteMany({})));
+});
+
+const createUser = async (name: string) =>
+  (await User.create({ name, username: name, email: `${name}@example.com`, password: 'x' })).id as string;
+
+const createFile = async (userId: string, overrides: Record<string, unknown> = {}) =>
+  (
+    await FabFile.create({
+      userId,
+      fileName: 'secret-plan.txt',
+      mimeType: 'text/plain',
+      type: KnowledgeType.FILE,
+      filePath: 'plan.txt',
+      fileSize: 4,
+      moderationStatus: 'clean',
+      tags: [{ name: 'private-tag', strength: 1 }],
+      ...overrides,
+    })
+  ).id as string;
+
+const createSession = async (userId: string, overrides: Record<string, unknown> = {}) =>
+  (await Session.create({ name: 'n', userId, lastUpdated: new Date(), firstCreated: new Date(), ...overrides }))
+    .id as string;
+
+const createMessage = async (sessionId: string, fabFileIds: string[], attachmentsSentBy?: string) =>
+  (
+    await Quest.create({
+      sessionId,
+      type: 'message',
+      prompt: 'p',
+      timestamp: new Date(),
+      fabFileIds,
+      attachmentsSentBy,
+    })
+  ).id as string;
+
+async function call(handler: Handler, userId: string, url: string, id: string, method: 'GET' | 'DELETE' = 'GET') {
+  const { req, res } = createMocks({ method, url, query: { id } }, { eventEmitter: EventEmitter as never });
+  Object.assign(req, { user: await User.findById(userId), logger: console });
+  await handler(req, res);
+  const body = res._getData() ? (res._getJSONData?.() ?? res._getData()) : undefined;
+  return {
+    status: res._getStatusCode(),
+    body: typeof body === 'string' ? JSON.parse(body) : body,
+    omitted: res.getHeader('X-Omitted-File-Count') as string | undefined,
+    raw: JSON.stringify(res._getData()),
+  };
+}
+
+/** Both public and browser routes of both lists, normalized to the file array. */
+async function lists(userId: string, sessionId: string, questId: string) {
+  const responses = [
+    await call(v1SessionFiles, userId, `/api/v1/sessions/${sessionId}/files`, sessionId),
+    await call(legacySessionFiles, userId, `/api/sessions/${sessionId}/files`, sessionId),
+    await call(v1QuestFiles, userId, `/api/v1/quests/${questId}/files`, questId),
+    await call(legacyQuestFiles, userId, `/api/quests/${questId}/files`, questId),
+  ];
+  return responses.map(r => ({
+    ...r,
+    files: (r.status === 200 ? (Array.isArray(r.body) ? r.body : r.body.files) : []) as Record<string, unknown>[],
+  }));
+}
+
+/** The public quest route renames the fields (toPublicFile). */
+const linkOf = (file: Record<string, unknown>) => file.fileUrl ?? file.download_url ?? null;
+
+/** An owner's notebook with one message carrying the owner's file, shared read-only with a direct invitee. */
+async function scene({ sentBy, fileOwner, file = {} }: { sentBy?: string; fileOwner?: string; file?: object } = {}) {
+  const [owner, invitee, member, outsider, third] = await Promise.all(
+    ['owner', 'invitee', 'member', 'outsider', 'third'].map(createUser)
+  );
+  const ids = { owner, invitee, member, outsider, third };
+  const space = await Space.create({
+    name: 'team',
+    ownerUserId: owner,
+    members: [{ userId: member, role: 'member', joinedVia: 'invite', joinedAt: new Date() }],
+  });
+  const sessionId = await createSession(owner, {
+    users: [{ userId: invitee, permissions: ['read', 'update'] }],
+    spaces: [{ spaceId: space.id, permissions: ['read'] }],
+  });
+  const who = (name: string | undefined) => (name ? ids[name as keyof typeof ids] : undefined);
+  const fileId = await createFile(who(fileOwner ?? 'owner')!, file as Record<string, unknown>);
+  const questId = await createMessage(sessionId, [fileId], who(sentBy));
+  return { ...ids, spaceId: space.id as string, sessionId, questId, fileId };
+}
+
+const expectRefused = async (userId: string, sessionId: string, questId: string) => {
+  for (const r of await lists(userId, sessionId, questId)) expect(r.status).toBe(404);
+};
+
+const expectOmitted = async (userId: string, sessionId: string, questId: string) => {
+  for (const r of await lists(userId, sessionId, questId)) {
+    expect(r.status).toBe(200);
+    expect(r.files).toEqual([]);
+    expect(r.omitted).toBe('1');
+    expect(r.raw).not.toContain('secret-plan');
+  }
+};
+
+describe('files a notebook opens to its readers', () => {
+  it.each(['invitee', 'member'] as const)("opens the owner's attachment to a %s in the reduced shape", async who => {
+    const s = await scene({ sentBy: 'owner' });
+    for (const r of await lists(s[who], s.sessionId, s.questId)) {
+      expect(r.status).toBe(200);
+      expect(r.omitted).toBe('0');
+      expect(r.files).toHaveLength(1);
+      expect(r.files[0].id).toBe(s.fileId);
+      expect(linkOf(r.files[0])).toMatch(/^https:/);
+      expect(r.files[0].fileUrlExpireAt ?? r.files[0].download_url_expires_at).toBeTruthy();
+      for (const withheld of ['users', 'groups', 'tags', 'userId', 'filePath', 'isGlobalRead', 'primaryTag']) {
+        expect(r.files[0]).not.toHaveProperty(withheld);
+      }
+    }
+  });
+
+  it("keeps today's full shape for the owner", async () => {
+    const s = await scene({ sentBy: 'owner' });
+    const [session] = await lists(s.owner, s.sessionId, s.questId);
+    expect(session.files[0]).toHaveProperty('userId', s.owner);
+    expect(session.files[0]).toHaveProperty('tags');
+    expect(session.omitted).toBe('0');
+  });
+
+  it('404s an outsider', async () => {
+    const s = await scene({ sentBy: 'owner' });
+    await expectRefused(s.outsider, s.sessionId, s.questId);
+  });
+
+  it('404s a member removed from the Space', async () => {
+    const s = await scene({ sentBy: 'owner' });
+    await Space.updateOne({ _id: s.spaceId }, { $set: { members: [] } });
+    await expectRefused(s.member, s.sessionId, s.questId);
+  });
+
+  it('404s a member of a deleted Space', async () => {
+    const s = await scene({ sentBy: 'owner' });
+    await Space.collection.updateMany({}, { $set: { deletedAt: new Date() } });
+    await expectRefused(s.member, s.sessionId, s.questId);
+  });
+
+  it('404s an invitee whose share was removed', async () => {
+    const s = await scene({ sentBy: 'owner' });
+    await Session.updateOne({ _id: s.sessionId }, { $set: { users: [] } });
+    await expectRefused(s.invitee, s.sessionId, s.questId);
+  });
+
+  it("does not open the owner's private file named by an editor's message", async () => {
+    const s = await scene({ sentBy: 'invitee' });
+    await expectOmitted(s.invitee, s.sessionId, s.questId);
+    await expectOmitted(s.member, s.sessionId, s.questId);
+  });
+
+  it('does not open anything for a message with no attachmentsSentBy', async () => {
+    const s = await scene();
+    await expectOmitted(s.invitee, s.sessionId, s.questId);
+    await expectOmitted(s.member, s.sessionId, s.questId);
+  });
+
+  it.each(['invitee', 'third'])('omits and counts a file owned by the %s, without its name', async fileOwner => {
+    const s = await scene({ sentBy: 'owner', fileOwner });
+    await expectOmitted(s.member, s.sessionId, s.questId);
+  });
+
+  it('does not open or count a deleted file', async () => {
+    const s = await scene({ sentBy: 'owner', file: { deletedAt: new Date() } });
+    for (const r of await lists(s.member, s.sessionId, s.questId)) {
+      expect(r.files).toEqual([]);
+      expect(r.omitted).toBe('0');
+    }
+  });
+
+  it('counts a file pinned to the notebook without opening it', async () => {
+    const s = await scene({ sentBy: 'owner' });
+    const pinned = await createFile(s.owner, { fileName: 'pinned.txt' });
+    await Session.updateOne({ _id: s.sessionId }, { $set: { knowledgeIds: [pinned] } });
+    const [session] = await lists(s.member, s.sessionId, s.questId);
+    expect(session.files.map(f => f.id)).toEqual([s.fileId]);
+    expect(session.omitted).toBe('1');
+  });
+
+  it.each(['pending', 'blocked'])('returns no link for a %s image', async moderationStatus => {
+    const s = await scene({ sentBy: 'owner', file: { mimeType: 'image/png', moderationStatus } });
+    for (const r of await lists(s.member, s.sessionId, s.questId)) {
+      expect(r.files).toHaveLength(1);
+      expect(r.files[0].moderationStatus ?? r.files[0].moderation_status).toBe(moderationStatus);
+      expect(linkOf(r.files[0])).toBeNull();
+    }
+  });
+
+  it('keeps the single-file and delete routes closed to a reader', async () => {
+    const s = await scene({ sentBy: 'owner' });
+    for (const who of [s.invitee, s.member]) {
+      for (const [handler, url] of [
+        [fileById, `/api/files/${s.fileId}`],
+        [v1FileById, `/api/v1/files/${s.fileId}`],
+      ] as const) {
+        expect((await call(handler, who, url, s.fileId)).status).toBe(404);
+        const removal = await call(handler, who, url, s.fileId, 'DELETE');
+        // The browser route answers 200 for a file it will not touch; its action says nothing was done.
+        expect(handler === fileById ? removal.body.action : removal.status).toBe(
+          handler === fileById ? 'not_found' : 404
+        );
+      }
+    }
+    expect(await FabFile.findById(s.fileId)).not.toBeNull();
+    expect((await call(fileById, s.owner, `/api/files/${s.fileId}`, s.fileId)).status).toBe(200);
+  });
+
+  it("opens the owner's attachment from an agent run", async () => {
+    const s = await scene();
+    const find = vi.spyOn(agentExecutionRepository, 'findById').mockResolvedValue({
+      sessionId: s.sessionId,
+      userId: s.owner,
+      query: 'q',
+      messageFileIds: [s.fileId],
+    } as never);
+    await persistRunAsQuest('exec-1', 'reply', console as never);
+    find.mockRestore();
+    const quest = (await Quest.findOne({ agentExecutionId: 'exec-1' }))!;
+
+    for (const r of await lists(s.member, s.sessionId, quest.id)) {
+      expect(r.files).toHaveLength(1);
+      expect(r.omitted).toBe('0');
+    }
+  });
+});
+
+describe('copies of a notebook', () => {
+  const copyAdapters = {
+    db: {
+      users: userRepository,
+      sessions: sessionRepository,
+      fabFiles: fabFileRepository,
+      organizations: organizationRepository,
+      chatHistories: questRepository,
+    },
+    workspaceSurfaces: {},
+    workspaceSessionSettings: {},
+  } as unknown as Parameters<typeof sessionService.cloneSession>[2];
+
+  const copies: Record<string, (userId: string, sessionId: string, messageId: string) => Promise<{ id: string }>> = {
+    clone: (userId, id) => sessionService.cloneSession(userId, { id }, copyAdapters),
+    fork: (userId, sessionId, messageId) =>
+      sessionService.forkSession(userId, { sessionId, messageId }, copyAdapters as never),
+    snip: (userId, sessionId, messageId) =>
+      sessionService.snipSession(userId, { sessionId, messageId }, copyAdapters as never),
+  };
+
+  const questOf = async (sessionId: string) => (await Quest.findOne({ sessionId }))!;
+
+  it.each(Object.keys(copies))("owner's %s carries the sender, so an editor's message stays closed", async kind => {
+    const s = await scene({ sentBy: 'invitee' });
+    const copy = await copies[kind](s.owner, s.sessionId, s.questId);
+    await Session.updateOne({ _id: copy.id }, { $set: { users: [{ userId: s.third, permissions: ['read'] }] } });
+    const quest = await questOf(copy.id);
+
+    expect(quest.attachmentsSentBy).toBe(s.invitee);
+    await expectOmitted(s.third, copy.id, quest.id);
+  });
+
+  it.each(Object.keys(copies))("owner's %s of their own message still opens to readers", async kind => {
+    const s = await scene({ sentBy: 'owner' });
+    const copy = await copies[kind](s.owner, s.sessionId, s.questId);
+    await Session.updateOne({ _id: copy.id }, { $set: { users: [{ userId: s.third, permissions: ['read'] }] } });
+    const quest = await questOf(copy.id);
+
+    const [session] = await lists(s.third, copy.id, quest.id);
+    expect(session.files.map(f => f.id)).toEqual([s.fileId]);
+  });
+
+  it("a reader's clone does not open the original owner's files", async () => {
+    const s = await scene({ sentBy: 'owner' });
+    const copy = await copies.clone(s.invitee, s.sessionId, s.questId);
+    await Session.updateOne({ _id: copy.id }, { $set: { users: [{ userId: s.third, permissions: ['read'] }] } });
+    const quest = await questOf(copy.id);
+
+    await expectOmitted(s.invitee, copy.id, quest.id);
+    await expectOmitted(s.third, copy.id, quest.id);
+  });
+});

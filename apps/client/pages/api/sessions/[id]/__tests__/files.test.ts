@@ -36,6 +36,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 
 const listFabFilesBySession = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async (user: unknown) => user }));
 vi.mock('@bike4mind/services/fabFileService/listBySession', () => ({ listFabFilesBySession }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/database/models/content/FabFileModel', async importOriginal => ({
@@ -73,7 +74,7 @@ const call = (id?: string) => {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  listFabFilesBySession.mockResolvedValue([{ id: 'file1' }]);
+  listFabFilesBySession.mockResolvedValue({ files: [{ id: 'file1' }], omittedCount: 0 });
 });
 
 describe('GET /api/sessions/[id]/files (legacy alias of /api/v1/sessions/{id}/files)', () => {
@@ -82,7 +83,9 @@ describe('GET /api/sessions/[id]/files (legacy alias of /api/v1/sessions/{id}/fi
     await result;
 
     expect(res._getStatusCode()).toBe(200);
-    expect(listFabFilesBySession).toHaveBeenCalledWith('user1', { sessionId: SESSION_ID }, expect.anything());
+    expect(listFabFilesBySession).toHaveBeenCalledWith('user1', { sessionId: SESSION_ID }, expect.anything(), {
+      notebookReader: { id: 'user1' },
+    });
   });
 
   it('passes the canonical lowercase id on for an uppercase-hex session id', async () => {
@@ -90,7 +93,9 @@ describe('GET /api/sessions/[id]/files (legacy alias of /api/v1/sessions/{id}/fi
     await result;
 
     expect(res._getStatusCode()).toBe(200);
-    expect(listFabFilesBySession).toHaveBeenCalledWith('user1', { sessionId: SESSION_ID }, expect.anything());
+    expect(listFabFilesBySession).toHaveBeenCalledWith('user1', { sessionId: SESSION_ID }, expect.anything(), {
+      notebookReader: { id: 'user1' },
+    });
   });
 
   it('answers 404 for a malformed session id and rejects a missing one', async () => {

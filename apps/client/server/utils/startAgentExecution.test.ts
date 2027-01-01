@@ -320,7 +320,9 @@ describe('startAgentExecution', () => {
 
     // Message files only: session files live on the session and would otherwise render as a
     // chip on every agent turn.
-    expect(mockQuestCreate).toHaveBeenCalledWith(expect.objectContaining({ fabFileIds: ['file-csv'] }));
+    expect(mockQuestCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ fabFileIds: ['file-csv'], attachmentsSentBy: 'attachments' })
+    );
   });
 
   it('records an empty attachment list on the prompt Quest when the send has none', async () => {

@@ -626,6 +626,7 @@ export const ChatHistoryItemSchema: Schema<IChatHistoryItemDocument> = new Schem
     // Note `prompt ?? ''` is not an alternative: Mongoose's `required` on a String rejects '' too.
     prompt: { type: String, required: false },
     fabFileIds: { type: [String], required: false },
+    attachmentsSentBy: { type: String, required: false },
     agentIds: { type: [String], required: false },
     reply: { type: String, required: false },
     replies: { type: [String], required: false },

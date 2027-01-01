@@ -99,6 +99,13 @@ describe('persistRunAsQuest finishReason (#293)', () => {
       findOneAndUpdateMock.mockResolvedValue(null); // falsy → create path taken
     });
 
+    it('records the run user as the attachment sender on create', async () => {
+      stubExecution({ messageFileIds: ['file-1'] });
+      await persistRunAsQuest(EXECUTION_ID, 'reply', logger);
+
+      expect(createMock.mock.calls[0][0]).toMatchObject({ fabFileIds: ['file-1'], attachmentsSentBy: 'u1' });
+    });
+
     it('writes promptMeta.finishReason on create', async () => {
       await persistRunAsQuest(EXECUTION_ID, 'reply', logger, undefined, 'end_turn');
 

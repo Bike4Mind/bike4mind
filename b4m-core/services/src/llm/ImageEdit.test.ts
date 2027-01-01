@@ -278,6 +278,33 @@ describe('ImageEditService.process model dispatch', () => {
     vi.mocked(getAvailableModels).mockResolvedValue([]);
   });
 
+  it("leaves a retried message's files and their sender alone", async () => {
+    const update = vi.fn(async (_data: Record<string, unknown>, _options?: unknown) => undefined);
+    const create = vi.fn();
+    const { service } = makeService({
+      quests: { findById: vi.fn(async () => ({ id: 'quest1', sessionId: 'session1' })), update, create },
+    });
+
+    await service.invoke({
+      body: {
+        sessionId: 'session1',
+        questId: 'quest1',
+        prompt: 'make it blue',
+        model: ImageModels.FLUX_2_PRO,
+        image: 'https://example.invalid/source.png',
+        fabFileIds: [],
+        attachmentsSentBy: 'user1',
+      } as never,
+      userId: 'user1',
+    });
+
+    expect(create).not.toHaveBeenCalled();
+    const [data, options] = update.mock.calls[0];
+    expect(data).not.toHaveProperty('attachmentsSentBy');
+    expect(data).not.toHaveProperty('fabFileIds');
+    expect(JSON.stringify(options)).not.toContain('attachmentsSentBy');
+  });
+
   it('passes skipCache once per edit so an admin toggle applies on the next edit', async () => {
     vi.mocked(getSettingsMap).mockClear();
 

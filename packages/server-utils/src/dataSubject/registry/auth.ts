@@ -218,6 +218,7 @@ export const authHolders = {
     attribution: [
       { path: 'signupActivity.userId', matchBy: 'userId', action: 'anonymize' },
       { path: 'promptMeta.session.userId', matchBy: 'userId', action: 'anonymize' },
+      { path: 'attachmentsSentBy', matchBy: 'userId', action: 'anonymize' },
       { path: 'promptMeta.humanReview.reviewedBy', matchBy: 'userId', action: 'anonymize' },
     ],
     // Authors of cited works and attachments, not platform users.

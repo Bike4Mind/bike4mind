@@ -81,8 +81,8 @@ it.each(['list', 'search', 'session', 'quest'] as const)(
     const invoke = async () => {
       if (flow === 'list') return listFabFiles(user, { ids: ['clean', 'held'] }, adapter);
       if (flow === 'search') return (await search('owner', {}, adapter)).data;
-      if (flow === 'session') return listFabFilesBySession('owner', { sessionId: 'session' }, adapter);
-      return listFabFilesByQuest('owner', { questId: 'quest' }, adapter);
+      if (flow === 'session') return (await listFabFilesBySession('owner', { sessionId: 'session' }, adapter)).files;
+      return (await listFabFilesByQuest('owner', { questId: 'quest' }, adapter)).files;
     };
     const result = await invoke();
     const url = new URL(result.find(file => file.id === 'clean')!.fileUrl!);
