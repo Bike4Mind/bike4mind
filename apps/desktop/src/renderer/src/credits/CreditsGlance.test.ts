@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreditExpiry } from '@shared/account';
 import { creditsExpiryNotice, creditsRingLabel, creditsSubline, creditsVerdict } from './CreditsGlance';
 import { creditOutlook, DAY_MS } from './creditOutlook';
@@ -71,6 +71,14 @@ describe('creditsRingLabel', () => {
 });
 
 describe('creditsExpiryNotice', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('states the amount and the day', () => {
     expect(creditsExpiryNotice({ amount: 1800, expiresAt: Date.parse('2026-11-27T12:00:00Z') })).toMatch(
       /^1,800 credits expire Nov 27$/
@@ -78,5 +86,9 @@ describe('creditsExpiryNotice', () => {
     expect(creditsExpiryNotice({ amount: 1, expiresAt: Date.parse('2026-11-27T12:00:00Z') })).toMatch(
       /^1 credit expires Nov 27$/
     );
+  });
+
+  it('adds the year for a date outside the current year', () => {
+    expect(creditsExpiryNotice({ amount: 5, expiresAt: Date.parse('2027-01-05T12:00:00Z') })).toContain('2027');
   });
 });

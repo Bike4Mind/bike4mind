@@ -1,7 +1,14 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { ImageModels } from '@bike4mind/common';
 import { resolveImageArgs, type ImageToolArgs } from './resolveImageArgs';
 import { OMITTED_QUALITY_TIER, PRICEABLE_IMAGE_SIZES } from '../../../imageCostCalculator/OpenAIImageCostCalculator';
+
+// Before the scheduled image-model sunsets, so these cases hold whatever today is.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 describe('resolveImageArgs', () => {
   it('lets each tool-call arg win over the client imageConfig value', () => {
