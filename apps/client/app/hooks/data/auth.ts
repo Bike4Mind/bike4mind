@@ -66,6 +66,8 @@ interface SendOTCData {
 
 interface SendOTCResponse {
   pendingToken: string;
+  /** The email's domain cannot open a new account. Says nothing about whether this email has one. */
+  newAccountsRefused?: boolean;
 }
 
 interface VerifyOTCData {

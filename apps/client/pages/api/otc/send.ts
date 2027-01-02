@@ -233,6 +233,8 @@ const handler = baseApi({ auth: false })
     // Uniform response - never reveals whether user exists
     return res.status(200).json({
       pendingToken: result.pendingToken,
+      // Judged on the domain alone; must never depend on `account`, or it would reveal one exists.
+      ...(refusal === 'blocked-domain' && { newAccountsRefused: true }),
     });
   });
 

@@ -12,6 +12,7 @@ import { useTranslation, Trans } from 'react-i18next';
 import { toast } from 'sonner';
 import { dismissOtcCodeSentToast, toastOtcCodeSent } from './otcToast';
 import { AccountSuspendedNotice } from './AccountSuspendedNotice';
+import EmailNotAcceptedNotice from './EmailNotAcceptedNotice';
 import {
   Box,
   Button,
@@ -115,6 +116,7 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
   // Signed pending token from /api/otc/send - references the pending code by nonce (jti) and
   // is required by /api/otc/verify. Re-issued (attempt-tracked) on each wrong code.
   const [pendingToken, setPendingToken] = useState<string | null>(null);
+  const [newAccountsRefused, setNewAccountsRefused] = useState(false);
   const [isCheckingStrategy, setIsCheckingStrategy] = useState(false);
 
   // Resend cooldown
@@ -267,6 +269,19 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
 
   const resendBlockedSeconds = Math.max(resendCooldown, rateLimit.secondsLeft);
 
+  const handleCodeSent = (result: Awaited<ReturnType<typeof sendOTC>>) => {
+    const refused = result.newAccountsRefused === true;
+    setPendingToken(result.pendingToken);
+    setNewAccountsRefused(refused);
+    if (refused) {
+      // A toast from an earlier send would contradict the notice.
+      dismissOtcCodeSentToast();
+    } else {
+      toastOtcCodeSent(t('auth.codeSent'));
+    }
+    startResendCooldown();
+  };
+
   const handleEmailSubmit = async (e: React.FormEvent | React.KeyboardEvent) => {
     e.preventDefault();
     const trimmedEmail = email.trim();
@@ -303,11 +318,8 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
         return;
       }
 
-      const sendResult = await sendOTC({ email: trimmedEmail, ...botFields });
-      setPendingToken(sendResult.pendingToken);
-      toastOtcCodeSent(t('auth.codeSent'));
+      handleCodeSent(await sendOTC({ email: trimmedEmail, ...botFields }));
       setCurrentStep('otc');
-      startResendCooldown();
     } catch (error) {
       // A provider redirect that could not start must not leave the spinner up with no way back.
       setCurrentStep('email');
@@ -326,10 +338,7 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
     if (resendingRef.current || resendCooldown > 0 || rateLimit.secondsLeft > 0) return;
     resendingRef.current = true;
     try {
-      const sendResult = await sendOTC({ email: email.trim(), ...botFields });
-      setPendingToken(sendResult.pendingToken);
-      toastOtcCodeSent(t('auth.codeSent'));
-      startResendCooldown();
+      handleCodeSent(await sendOTC({ email: email.trim(), ...botFields }));
     } catch (error) {
       // Same plain-object rejection shape as handleEmailSubmit above.
       if (rateLimit.handleError(error)) return;
@@ -550,7 +559,9 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
   const handleBackToEmail = () => {
     setSuspendedCategory(null);
     setCurrentStep('email');
-    setEmail('');
+    // Keep a refused address so it can be edited into another one.
+    if (!newAccountsRefused) setEmail('');
+    setNewAccountsRefused(false);
     setOtcCode('');
     setUsername('');
     setUsernameError(null);
@@ -630,10 +641,17 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
           {currentStep === 'otc' && (
             <Typography
               className="otc-subtitle"
-              sx={{ color: 'text.tertiary', fontSize: '14px', mt: '4px', textAlign: 'center' }}
+              sx={{
+                color: 'text.tertiary',
+                fontSize: '14px',
+                mt: '4px',
+                textAlign: 'center',
+                // The longer copy wraps to the form's width, as the email step's subtitle does.
+                ...(newAccountsRefused && { maxWidth: '420px' }),
+              }}
             >
               <Trans
-                i18nKey="auth.codeSentTo"
+                i18nKey={newAccountsRefused ? 'auth.codeSentIfAccount' : 'auth.codeSentTo'}
                 values={{ email: email.trim() }}
                 components={{ email: <Box component="span" sx={{ color: 'text.primary', fontWeight: 600 }} /> }}
               />
@@ -943,6 +961,7 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
                 onSubmit={handleOTCSubmit}
                 style={{ marginTop: '32px', width: '100%', maxWidth: '420px' }}
               >
+                {newAccountsRefused && <EmailNotAcceptedNotice />}
                 <FormControl
                   className="otc-control"
                   required
@@ -1015,7 +1034,7 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
                       '&:hover': { textDecoration: 'underline' },
                     }}
                   >
-                    ← {t('auth.backToEmail')}
+                    {'\u2190'} {t(newAccountsRefused ? 'auth.useDifferentEmail' : 'auth.backToEmail')}
                   </Link>
 
                   <Link
@@ -1045,7 +1064,7 @@ const MultiStepLogin: React.FC<MultiStepLoginProps> = ({
                   capped={rateLimit.capped}
                   testId="login-otc-rate-limit-alert"
                 />
-                <OtcNoCodeHint />
+                {!newAccountsRefused && <OtcNoCodeHint />}
               </form>
             )}
 

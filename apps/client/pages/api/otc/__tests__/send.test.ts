@@ -753,18 +753,18 @@ describe('/api/otc/send recipient checks', () => {
     return { req, res };
   }
 
-  it('answers a refused address with no account exactly as a delivered one, without mailing', async () => {
+  it('answers a no-mail-host address with no account exactly as a delivered one, without mailing', async () => {
     const delivered = await send();
     expect(EmailEvents.Send.publish).toHaveBeenCalledTimes(1);
     expect(mockFindByEmail).toHaveBeenCalledWith(EMAIL);
 
     vi.mocked(EmailEvents.Send.publish).mockClear();
-    mockRecipientRefusal.mockResolvedValue('blocked-domain');
+    mockRecipientRefusal.mockResolvedValue('no-mail-host');
     const refused = await send();
 
     expect(EmailEvents.Send.publish).not.toHaveBeenCalled();
     expect(refused.req.logger.info).toHaveBeenCalledWith('otc-code-suppressed', {
-      reason: 'blocked-domain',
+      reason: 'no-mail-host',
       domain: EMAIL.split('@')[1],
     });
     expect(JSON.stringify(vi.mocked(refused.req.logger.info).mock.calls)).not.toContain(EMAIL);
@@ -779,6 +779,37 @@ describe('/api/otc/send recipient checks', () => {
       undefined,
       []
     );
+  });
+
+  it('flags a blocked domain identically with and without an account, mailing only the account', async () => {
+    mockRecipientRefusal.mockResolvedValue('blocked-domain');
+    const withoutAccount = await send();
+    expect(EmailEvents.Send.publish).not.toHaveBeenCalled();
+
+    mockFindByEmail.mockResolvedValue({ id: 'user-1' });
+    const withAccount = await send();
+    expect(EmailEvents.Send.publish).toHaveBeenCalledTimes(1);
+
+    // toStrictEqual on the whole body: nothing else, such as the reason or the domain, may appear.
+    for (const { res } of [withoutAccount, withAccount]) {
+      expect(res._getStatusCode()).toBe(200);
+      expect(res._getJSONData()).toStrictEqual({ pendingToken: 'pending-token', newAccountsRefused: true });
+    }
+    expect(withAccount.res._getData()).toBe(withoutAccount.res._getData());
+    expect(withAccount.res._getHeaders()).toEqual(withoutAccount.res._getHeaders());
+  });
+
+  it('flags a blocked domain when the account lookup fails', async () => {
+    mockRecipientRefusal.mockResolvedValue('blocked-domain');
+    mockFindByEmail.mockRejectedValueOnce(new Error('db down'));
+    const { res } = await send();
+    expect(res._getJSONData()).toStrictEqual({ pendingToken: 'pending-token', newAccountsRefused: true });
+  });
+
+  it.each([undefined, 'no-mail-host'])('sends no flag when the refusal is %s', async refusal => {
+    mockRecipientRefusal.mockResolvedValue(refusal);
+    const { res } = await send();
+    expect(res._getJSONData()).toStrictEqual({ pendingToken: 'pending-token' });
   });
 
   it('still mails an existing account on a refused domain', async () => {

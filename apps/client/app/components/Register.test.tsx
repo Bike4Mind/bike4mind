@@ -385,6 +385,82 @@ describe('Register - field errors and rate limiting', () => {
   });
 });
 
+describe('Register - email that cannot open a new account', () => {
+  const refused = { pendingToken: 'ptok-1', newAccountsRefused: true };
+  const emailInput = () => within(screen.getByTestId('register-email-input')).getByRole('textbox');
+
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mocks.sendOTC.mockReset();
+    vi.clearAllMocks();
+    mocks.allowOpenRegistration = true;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const submitForm = async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderRegister();
+    await fill(user, within(screen.getByTestId('register-username-input')).getByRole('textbox'), 'newbie');
+    await fill(user, emailInput(), 'new@test.com');
+    await user.click(within(screen.getByTestId('register-aup-tos-checkbox')).getByRole('checkbox'));
+    await user.click(within(screen.getByTestId('register-age-checkbox')).getByRole('checkbox'));
+    await user.click(screen.getByTestId('register-submit-btn'));
+    return user;
+  };
+  const expectInlineError = async () => {
+    await waitFor(() => expect(screen.getByTestId('register-email-error')).toHaveTextContent('auth.emailNotAccepted'));
+    expect(emailInput()).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByTestId('register-otc-input')).not.toBeInTheDocument();
+  };
+
+  it('stays on the form with an inline error and no toast, and typing clears it', async () => {
+    mocks.sendOTC.mockResolvedValue(refused);
+    const user = await submitForm();
+
+    await expectInlineError();
+    expect(screen.getByTestId('register-email-error')).toHaveAttribute('role', 'alert');
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith('otc-code-sent');
+    expect(mocks.toast.success).not.toHaveBeenCalled();
+    expect(mocks.toast.error).not.toHaveBeenCalled();
+
+    await user.type(emailInput(), 'x');
+    expect(screen.getByTestId('register-email-error')).toBeEmptyDOMElement();
+    expect(emailInput()).toHaveAttribute('aria-invalid', 'false');
+  });
+
+  it('accepts a different email straight after', async () => {
+    mocks.sendOTC.mockResolvedValueOnce(refused).mockResolvedValueOnce({ pendingToken: 'ptok-2' });
+    const user = await submitForm();
+    await expectInlineError();
+
+    await user.clear(emailInput());
+    await fill(user, emailInput(), 'new@work.com');
+    await user.click(screen.getByTestId('register-submit-btn'));
+
+    expect(await screen.findByTestId('register-otc-input')).toBeInTheDocument();
+    expect(mocks.sendOTC).toHaveBeenLastCalledWith(expect.objectContaining({ email: 'new@work.com' }));
+  });
+
+  it('returns to the form with the error, focused on the email, when a Resend is refused', async () => {
+    mocks.sendOTC.mockResolvedValueOnce({ pendingToken: 'ptok-1' }).mockResolvedValueOnce(refused);
+    const user = await submitForm();
+    await screen.findByTestId('register-otc-input');
+    mocks.toast.success.mockClear();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(31_000)));
+
+    await user.click(screen.getByTestId('register-resend-btn'));
+
+    await expectInlineError();
+    expect(emailInput()).toHaveFocus();
+    expect(emailInput()).toHaveValue('new@test.com');
+    expect(mocks.toast.success).not.toHaveBeenCalled();
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith('otc-code-sent');
+  });
+});
+
 describe('Register - second-factor handoff', () => {
   const submitCode = async (user: ReturnType<typeof userEvent.setup>) => {
     mocks.sendOTC.mockResolvedValue({ pendingToken: 'ptok-1' });
