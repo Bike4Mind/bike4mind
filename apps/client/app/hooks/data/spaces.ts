@@ -80,6 +80,8 @@ export function useSpaces(enabled = true) {
     queryKey: [...spacesKey, 'mine'],
     queryFn: async () => (await api.get<SpaceSummary[]>('/api/spaces')).data,
     enabled,
+    // The empty state can send the user to another tab to join or create a Space.
+    refetchOnWindowFocus: query => query.state.data?.length === 0,
   });
 }
 

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   useDeleteSpace,
   useJoinSpaceViaDomain,
@@ -33,6 +33,33 @@ const summary = (id: string): SpaceSummary => ({
 });
 
 const SPACES = [summary('a'), summary('b'), summary('c')];
+
+describe('useSpaces when the user comes back to the tab', () => {
+  afterEach(() => focusManager.setFocused(undefined));
+
+  it.each([
+    ['refetches an empty list', [], 2],
+    ['leaves a filled list alone', SPACES, 1],
+  ])('%s', async (_, spaces, requests) => {
+    h.get.mockReset().mockResolvedValue({ data: spaces });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+    });
+    const { result } = renderHook(() => useSpaces(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      ),
+    });
+    await vi.waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    expect(h.get).toHaveBeenCalledTimes(requests);
+  });
+});
 
 describe('useDeleteSpace', () => {
   let queryClient: QueryClient;
