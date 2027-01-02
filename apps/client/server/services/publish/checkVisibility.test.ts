@@ -30,6 +30,8 @@ const artifact = (over: Partial<VisibilityCheckArtifact> = {}): VisibilityCheckA
   ownerId: 'owner1',
   tier: 'user',
   scopeId: 'scope1',
+  publishedAs: undefined,
+  ownerOnly: false,
   organizationId: null,
   accessGate: null,
   ...over,
@@ -56,6 +58,31 @@ describe('checkVisibility', () => {
     expect(await checkVisibility(artifact({ visibility: 'private' }), user({ id: 'owner1' }))).toEqual({ ok: true });
     expect(await checkVisibility(artifact({ visibility: 'organization' }), user({ isAdmin: true }))).toEqual({
       ok: true,
+    });
+  });
+
+  describe('owner-only pages', () => {
+    it('preserves the signed-in owner read', async () => {
+      expect(await checkVisibility(artifact({ ownerOnly: true }), user({ id: 'owner1' }))).toEqual({ ok: true });
+    });
+
+    it('requires authentication even on a page marked public', async () => {
+      expect(await checkVisibility(artifact({ ownerOnly: true, visibility: 'public' }), undefined)).toMatchObject({
+        ok: false,
+        status: 401,
+      });
+    });
+
+    it('refuses an admin who does not own the page', async () => {
+      expect(await checkVisibility(artifact({ ownerOnly: true }), user({ isAdmin: true }))).toMatchObject({
+        ok: false,
+        status: 403,
+      });
+    });
+
+    it('refuses a viewer in the recorded organization', async () => {
+      const page = artifact({ ownerOnly: true, visibility: 'organization', organizationId: 'org_42' });
+      expect(await checkVisibility(page, user({ organizationId: 'org_42' }))).toMatchObject({ ok: false, status: 403 });
     });
   });
 

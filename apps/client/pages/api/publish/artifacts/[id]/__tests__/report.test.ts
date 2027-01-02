@@ -73,6 +73,17 @@ describe('POST /api/publish/artifacts/:id/report', () => {
     expect(mockReportCreate).not.toHaveBeenCalled();
   });
 
+  it('looks up only pages that are not owner-only', async () => {
+    mockArtifactFindOne.mockImplementation((filter: { ownerOnly?: { $ne: boolean } }) =>
+      filter.ownerOnly?.$ne === true ? null : PUBLIC
+    );
+    const { res, promise } = run({ user: { id: 'u1' } });
+    await promise;
+    expect(res._getStatusCode()).toBe(404);
+    expect(mockReportCreate).not.toHaveBeenCalled();
+    expect(mockArtifactUpdateOne).not.toHaveBeenCalled();
+  });
+
   it('records a report and flips an active page to reported', async () => {
     const { res, promise } = run({ user: { id: 'u1' }, body: { reason: 'malware', details: 'bad' } });
     await promise;

@@ -57,6 +57,8 @@ export interface IPublishedArtifactDocument extends Omit<PublishedArtifactData, 
   updatedAt: Date;
   /** A required key so permission checks cannot be handed a page without it (ControlledPublication). */
   publishedAs: PublishedArtifactData['publishedAs'];
+  /** A required key for the same reason (ManagedPublication). */
+  ownerOnly: PublishedArtifactData['ownerOnly'];
   accessGate?: PublishedArtifactAccessGate | null;
   thumbnail?: PublishedArtifactThumbnail | null;
   /** Current index payload relative to storageKeyPrefix; missing on legacy canonical writes. */

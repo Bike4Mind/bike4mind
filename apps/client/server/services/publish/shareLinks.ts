@@ -97,7 +97,7 @@ interface ShareTokenArtifactLean extends PublicationPolicyContext {
   shareTokens?: PublishedArtifactShareToken[];
   visibility?: string;
   accessGate?: unknown;
-  ownerOnly?: boolean;
+  ownerOnly: boolean | null | undefined;
   title?: string;
 }
 

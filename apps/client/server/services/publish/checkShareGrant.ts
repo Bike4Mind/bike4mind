@@ -1,8 +1,8 @@
-import type { PublishedAs, PublishScopeTier } from '@bike4mind/common';
 import type { PublishUser } from './checkScopePermission';
-import { ownerHoldsPublication } from './publicationControl';
+import { ownerHoldsPublication, type ControlledPublication } from './publicationControl';
 import {
   checkAccessGate,
+  checkOwnerOnlyRead,
   type AccessGateShape,
   type VisibilityContext,
   type VisibilityResult,
@@ -13,7 +13,7 @@ import {
  * checkVisibility (which stays the pure visibility-enum/membership ladder). The
  * share token has already been resolved to this artifact by the caller, so for
  * Tier-1 link-public sharing possession of the token IS the read grant: this
- * returns ok even when `visibility !== 'public'`.
+ * returns ok even when `visibility !== 'public'`. An owner-only page still requires its owner.
  *
  * Tiers 2+3 (issue #383) layer the artifact's optional `accessGate` ON TOP of
  * token possession, through the same checkAccessGate the /p/* path uses:
@@ -24,11 +24,8 @@ import {
  *    allowlist entry or is a subdomain of it (entries are matched as stored).
  * Owner/admin always pass their own gate, the owner only while they still hold the page.
  */
-export interface ShareGrantArtifact {
-  ownerId: string;
-  tier: PublishScopeTier;
-  scopeId: string;
-  publishedAs: PublishedAs | null | undefined;
+export interface ShareGrantArtifact extends ControlledPublication {
+  ownerOnly: boolean;
   accessGate?: AccessGateShape | null;
 }
 
@@ -37,6 +34,7 @@ export type ShareGrantContext = VisibilityContext & {
 };
 
 export async function checkShareGrant(artifact: ShareGrantArtifact, ctx: ShareGrantContext): Promise<VisibilityResult> {
+  if (artifact.ownerOnly) return checkOwnerOnlyRead(artifact, ctx.user);
   const holdsIt = !!ctx.user?.id && (await ownerHoldsPublication(artifact, String(ctx.user.id)));
   return checkAccessGate(artifact.accessGate, holdsIt ? artifact.ownerId : '', ctx.user, ctx);
 }

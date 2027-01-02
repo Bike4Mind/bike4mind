@@ -28,7 +28,13 @@ const NOT_MODERATED_OUT = {
 };
 
 /** What a page must be for Explore to show it, apart from its owner's choice to list it. */
-const EXPLORE_ELIGIBLE = { visibility: 'public', deletedAt: null, accessGate: null, ...NOT_MODERATED_OUT };
+const EXPLORE_ELIGIBLE = {
+  visibility: 'public',
+  deletedAt: null,
+  accessGate: null,
+  ownerOnly: { $ne: true },
+  ...NOT_MODERATED_OUT,
+};
 
 /**
  * The PublishedArtifact query for pages Explore may show. It re-checks visibility and gate rather than
@@ -66,6 +72,7 @@ export function explorePublicFilter(): Record<string, unknown> {
 export function teamListedFilter(organizationId: string): Record<string, unknown> {
   return {
     listedForTeam: true,
+    ownerOnly: { $ne: true },
     tier: 'organization',
     visibility: 'organization',
     scopeId: organizationId,

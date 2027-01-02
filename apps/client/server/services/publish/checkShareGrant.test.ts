@@ -1,22 +1,37 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { checkShareGrant } from './checkShareGrant';
+
+const page = { ownerId: 'owner1', tier: 'user' as const, scopeId: 'owner1', publishedAs: undefined, ownerOnly: false };
+
+describe('owner-only pages with a stored share grant', () => {
+  const gated = { ...page, ownerOnly: true, accessGate: { kind: 'passphrase' as const } };
+
+  it('requires an authenticated owner', async () => {
+    expect(await checkShareGrant(gated, { passphraseVerified: true })).toMatchObject({ ok: false, status: 401 });
+    expect(await checkShareGrant(gated, { user: { id: 'viewer1', isAdmin: true } })).toMatchObject({
+      ok: false,
+      status: 403,
+    });
+  });
+
+  it('preserves a read by the owner', async () => {
+    expect(await checkShareGrant(gated, { user: { id: 'owner1' } })).toEqual({ ok: true });
+  });
+});
 
 describe('checkShareGrant (Tier 1: token possession = read)', () => {
   it('grants read on a resolved token hit, regardless of visibility or caller', async () => {
-    expect(await checkShareGrant({ ownerId: 'owner1', tier: 'user' as const, scopeId: 'owner1' }, {})).toEqual({
+    expect(await checkShareGrant(page, {})).toEqual({
       ok: true,
     });
   });
 
   it('grants read even for an anonymous caller (no user in context)', async () => {
-    expect(
-      await checkShareGrant({ ownerId: 'owner1', tier: 'user' as const, scopeId: 'owner1' }, { user: undefined })
-    ).toEqual({ ok: true });
+    expect(await checkShareGrant(page, { user: undefined })).toEqual({ ok: true });
   });
 });
 
 // -- Tiers 2+3 (issue #383): accessGate layered on top of token possession -----
-import { vi } from 'vitest';
 
 const { mockOrg } = vi.hoisted(() => ({ mockOrg: vi.fn() }));
 
@@ -33,9 +48,7 @@ vi.mock('@bike4mind/database', () => ({
 
 describe('checkShareGrant - passphrase gate on a token link', () => {
   const gated = {
-    ownerId: 'owner1',
-    tier: 'user' as const,
-    scopeId: 'owner1',
+    ...page,
     accessGate: { kind: 'passphrase' as const },
   };
 
@@ -61,9 +74,7 @@ describe('checkShareGrant - passphrase gate on a token link', () => {
 
 describe('checkShareGrant - domain gate on a token link', () => {
   const gated = {
-    ownerId: 'owner1',
-    tier: 'user' as const,
-    scopeId: 'owner1',
+    ...page,
     accessGate: { kind: 'domain' as const, allowedDomains: ['acme.com'] },
   };
 

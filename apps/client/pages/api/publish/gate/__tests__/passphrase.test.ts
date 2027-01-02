@@ -167,7 +167,11 @@ describe('POST /api/publish/gate/passphrase - projection safety (regression: Mon
     await promise;
 
     expect(res._getStatusCode()).toBe(204);
-    expect(mocks.findOne.mock.calls[0][0]).toEqual({ __shareFilterFor: 'tok123', deletedAt: null });
+    expect(mocks.findOne).toHaveBeenCalledWith({
+      __shareFilterFor: 'tok123',
+      deletedAt: null,
+      ownerOnly: { $ne: true },
+    });
   });
 });
 
@@ -181,7 +185,11 @@ describe('POST /api/publish/gate/passphrase - expired share link', () => {
     const { res, promise } = run({ path: '/a/tok123', passphrase: 'hunter2secret' });
     await promise;
 
-    expect(mocks.findOne.mock.calls[0][0]).toEqual({ __shareFilterFor: 'tok123', deletedAt: null });
+    expect(mocks.findOne).toHaveBeenCalledWith({
+      __shareFilterFor: 'tok123',
+      deletedAt: null,
+      ownerOnly: { $ne: true },
+    });
     expect(res._getStatusCode()).toBe(404);
   });
 });

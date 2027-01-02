@@ -19,7 +19,13 @@ vi.mock('@bike4mind/database', () => ({
 
 const ORG = 'b'.repeat(24);
 const OTHER_ORG = 'c'.repeat(24);
-const post = { ownerId: 'author', tier: 'organization' as const, scopeId: ORG, publishedAs: 'organization' as const };
+const post = {
+  ownerId: 'author',
+  ownerOnly: false,
+  tier: 'organization' as const,
+  scopeId: ORG,
+  publishedAs: 'organization' as const,
+};
 
 const roster = (over: Record<string, unknown> = {}) => ({
   _id: ORG,

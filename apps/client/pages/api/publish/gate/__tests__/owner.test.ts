@@ -196,7 +196,11 @@ describe('POST /api/publish/gate/owner - who is admitted', () => {
 
     expect(res._getStatusCode()).toBe(204);
     expect(mocks.setCookie).toHaveBeenCalledWith(expect.anything(), 'pub1');
-    expect(mocks.findOne.mock.calls[0][0]).toEqual({ __shareFilterFor: 'tok123', deletedAt: null });
+    expect(mocks.findOne).toHaveBeenCalledWith({
+      __shareFilterFor: 'tok123',
+      deletedAt: null,
+      ownerOnly: { $ne: true },
+    });
   });
 
   // shareTokenFilter excludes revoked and expired entries (pinned against real Mongo in
@@ -208,7 +212,11 @@ describe('POST /api/publish/gate/owner - who is admitted', () => {
     const { res, promise } = run({ path: '/a/tok123' }, { id: 'owner1' });
     await promise;
 
-    expect(mocks.findOne.mock.calls[0][0]).toEqual({ __shareFilterFor: 'tok123', deletedAt: null });
+    expect(mocks.findOne).toHaveBeenCalledWith({
+      __shareFilterFor: 'tok123',
+      deletedAt: null,
+      ownerOnly: { $ne: true },
+    });
     expect(res._getStatusCode()).toBe(404);
     expect(mocks.setCookie).not.toHaveBeenCalled();
   });

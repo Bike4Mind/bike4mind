@@ -239,6 +239,13 @@ describe('createBundleUpload', () => {
       }
     );
 
+    it('refuses a private republish by an admin before issuing a draft', async () => {
+      const err = await failure(createBundleUpload({ ...baseUpload, user: { ...user, id: 'admin1', isAdmin: true } }));
+      expect(err?.statusCode).toBe(403);
+      expect(codeOf(err)).toBe('slug_owned_by_other');
+      expect(m.upload).not.toHaveBeenCalled();
+    });
+
     it('accepts a private republish', async () => {
       expect((await createBundleUpload(baseUpload)).uploadUrls).toHaveLength(1);
     });
@@ -506,6 +513,15 @@ describe('finalizeBundle', () => {
         expect(m.findOneAndUpdate).not.toHaveBeenCalled();
       }
     );
+
+    it('refuses a private draft by an admin and promotes nothing', async () => {
+      setDraft(manifest());
+      const err = await failure(run({ user: { ...user, id: 'admin1', isAdmin: true } }));
+      expect(err?.statusCode).toBe(403);
+      expect(codeOf(err)).toBe('slug_owned_by_other');
+      expect(m.upload).not.toHaveBeenCalled();
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    });
 
     it('republishes privately and leaves the marker as it is', async () => {
       setDraft(manifest());

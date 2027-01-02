@@ -80,7 +80,7 @@ const handler = baseApi({ auth: false })
 
     // Only the gate KIND is needed - never the hash. This route does not compare a passphrase,
     // so it has no business loading one (passphraseHash stays select:false and unread here).
-    const artifact = await PublishedArtifact.findOne(query)
+    const artifact = await PublishedArtifact.findOne({ ...query, ownerOnly: { $ne: true } })
       .select('publicId ownerId tier scopeId publishedAs accessGate.kind')
       .lean<GatedLean>();
 

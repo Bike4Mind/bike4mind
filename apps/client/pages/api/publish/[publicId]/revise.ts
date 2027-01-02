@@ -63,6 +63,7 @@ interface ReviseArtifactLean {
   title: string;
   visibility: PublishVisibility;
   ownerId: string;
+  ownerOnly: boolean | null | undefined;
   publishedAs: PublishedAs | null | undefined;
   lastPublishedBy?: string;
   storageKeyPrefix: string;

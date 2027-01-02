@@ -32,13 +32,14 @@ import {
   type PublishUser,
 } from '@server/services/publish';
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
+import { checkOwnerOnlyRead } from './checkVisibility';
 import { organizationAudience } from './organizationAudience';
 import {
   isOfficialPost,
   mayManagePublication,
   mayUnpublishPublication,
   ownerLivePublicationsFilter,
-  type ControlledPublication,
+  type ManagedPublication,
 } from './publicationControl';
 import { OFFICIAL_POST_ERROR_CODES, officialMustBePublic, recordOfficialPostChange } from './officialPublication';
 import { assertNotOwnerOnly, PAGE_OWNER_ONLY_ERROR_CODE } from './ownerOnlyPage';
@@ -116,7 +117,15 @@ function fail(
   throw new Error_(message, { errorCode, ...(legacyCode && { legacyCode }) });
 }
 
-export function canManage(artifact: ControlledPublication, user: { id: string; isAdmin?: boolean }): Promise<boolean> {
+async function requireOwnerForMarkedPage(artifact: ManagedPublication, user: PublishUser | undefined): Promise<void> {
+  if (artifact.ownerOnly !== true) return;
+  const access = await checkOwnerOnlyRead(artifact, user);
+  if (access.ok) return;
+  if (access.status === 401) fail(UnauthorizedError, 'authentication_required', access.error);
+  fail(ForbiddenError, 'forbidden', access.error);
+}
+
+export function canManage(artifact: ManagedPublication, user: { id: string; isAdmin?: boolean }): Promise<boolean> {
   return mayManagePublication(artifact, user);
 }
 
@@ -152,8 +161,9 @@ export async function getPublishedPage(input: GetPublishedPageInput): Promise<Ge
   // (owner-only, signed link on the owner list) and content snapshots are projected out here.
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null })
     .select('-shareTokens.token -thumbnail -accessGate.passphraseHash -citables -renderedBody')
-    .lean<(PublishedPageRecord & ControlledPublication & { visibility: string }) | null>();
+    .lean<(PublishedPageRecord & ManagedPublication & { visibility: string }) | null>();
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
+  await requireOwnerForMarkedPage(artifact, user);
   const isManager = !!user && (await canManage(artifact, user));
   if (artifact.visibility !== 'public') {
     if (!user) fail(UnauthorizedError, 'authentication_required', 'Authentication required');
@@ -227,6 +237,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   const { user, logger, publicId, request, credential } = input;
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
+  await requireOwnerForMarkedPage(artifact, user);
   if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
   // The listing and embed flags need no check of their own: they only take effect on a public or Team page.
   const changesGate = input.patch.accessGate !== undefined && !!(input.patch.accessGate || artifact.accessGate);
@@ -568,7 +579,7 @@ export async function setAgentUpdatePermission(
 ): Promise<{ visibility: PublishVisibility; grantedAt: Date } | null> {
   const { user, publicId, on } = input;
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null }).select(
-    'publicId tier scopeId ownerId publishedAs visibility shareTokens'
+    'publicId tier scopeId ownerId ownerOnly publishedAs visibility shareTokens'
   );
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');

@@ -18,6 +18,12 @@ export interface ControlledPublication {
   publishedAs: PublishedAs | null | undefined;
 }
 
+/** What the manage rule needs on top of ownership. */
+export interface ManagedPublication extends ControlledPublication {
+  /** A required key, like `publishedAs`: a caller whose projection leaves it out fails to compile. */
+  ownerOnly: boolean | null | undefined;
+}
+
 export const isOfficialPost = (artifact: Pick<ControlledPublication, 'publishedAs'>): boolean =>
   artifact.publishedAs === 'organization';
 
@@ -130,12 +136,19 @@ export async function ownerLivePublicationsFilter(userId: string): Promise<Recor
  * May this actor manage (edit, revise, restore, delete, share, republish) the publication? A platform
  * admin, the owner while they hold it, or, on the organization tier, anyone the org grants
  * `manageContent`, so the org can reclaim a page whose owner has left. An official post is managed only by
- * those who may publish as the org: neither authorship nor `manageContent` is enough.
+ * those who may publish as the org: neither authorship nor `manageContent` is enough. An owner-only page is
+ * managed only by the owner who holds it.
  *
  * Full admin only, on purpose: no delegated admin permission covers managing someone's published
  * pages, so this keeps the owner-or-admin rule the publish routes had (adminRawIsAdminGate.test.ts).
  */
-export async function mayManagePublication(artifact: ControlledPublication, user: PublicationActor): Promise<boolean> {
+export async function mayManagePublication(artifact: ManagedPublication, user: PublicationActor): Promise<boolean> {
+  if (artifact.ownerOnly) return ownerHoldsPublication(artifact, String(user.id));
+  return holdsManageRight(artifact, user);
+}
+
+/** The manage rule before the owner-only marker is applied. */
+async function holdsManageRight(artifact: ControlledPublication, user: PublicationActor): Promise<boolean> {
   if (isFullAdmin(user)) return true;
   const userId = String(user.id);
   if (artifact.tier !== 'organization') return artifact.ownerId === userId;
@@ -147,7 +160,8 @@ export async function mayManagePublication(artifact: ControlledPublication, user
 }
 
 /**
- * May this actor take the publication down? The manage rule, plus, for an official post, anyone the org grants
+ * May this actor take the publication down? The manage rule (owner-only pages included, so moderation can
+ * still remove them), plus, for an official post, anyone the org grants
  * `manageContent`: the org's owner and managers can always pull a post made in its name, even with official
  * publishing switched off.
  */
@@ -155,7 +169,7 @@ export async function mayUnpublishPublication(
   artifact: ControlledPublication,
   user: PublicationActor
 ): Promise<boolean> {
-  if (await mayManagePublication(artifact, user)) return true;
+  if (await holdsManageRight(artifact, user)) return true;
   if (!isOfficialPost(artifact)) return false;
   const org = await loadOrgRoster(artifact.scopeId);
   return !!org && hasOrgPermission({ id: String(user.id) }, org, 'manageContent');

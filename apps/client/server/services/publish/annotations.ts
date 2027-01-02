@@ -20,8 +20,14 @@ import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 // Through the barrel (a lazy cycle: only used inside functions) so callers that mock the barrel
 // mock the visibility gate and owner check these services run.
 import { checkVisibility, loadLivePublisher } from '@server/services/publish';
+import { checkOwnerOnlyRead } from './checkVisibility';
 import type { PublishUser } from './checkScopePermission';
-import { mayManagePublication, ownerHoldsPublication, type ControlledPublication } from './publicationControl';
+import {
+  mayManagePublication,
+  ownerHoldsPublication,
+  type ControlledPublication,
+  type ManagedPublication,
+} from './publicationControl';
 import { enforceExposureCeiling, pageAudience } from './exposureCeiling';
 import type { PublicationCredential } from './organizationPolicy';
 
@@ -129,6 +135,7 @@ interface ArtifactGateLean {
   scopeId: string;
   publishedAs: PublishedAs | null | undefined;
   commentPolicy: CommentPolicy;
+  ownerOnly: boolean;
   sha256Index?: string;
   // Required (explicit null) to match VisibilityCheckArtifact - the gate is enforced off this
   // field, so normalizing it here means no caller can pass a shape that silently bypasses it.
@@ -141,17 +148,23 @@ interface ArtifactGateLean {
 async function loadArtifact(publicId: string): Promise<ArtifactGateLean | null> {
   const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
     .select(
-      'publicId visibility ownerId tier scopeId organizationId publishedAs commentPolicy sha256Index accessGate shareTokens agentUpdatePermission'
+      'publicId visibility ownerId tier scopeId organizationId publishedAs ownerOnly commentPolicy sha256Index accessGate shareTokens agentUpdatePermission'
     )
     .lean<
-      Omit<ArtifactGateLean, 'accessGate' | 'organizationId'> & {
+      Omit<ArtifactGateLean, 'ownerOnly' | 'accessGate' | 'organizationId'> & {
+        ownerOnly?: boolean;
         accessGate?: ArtifactGateLean['accessGate'];
         organizationId?: string | null;
       }
     >();
   // Same owner check as the serve route: an artifact whose page 404s must not list or take comments.
   if (!doc || !(await loadLivePublisher(doc))) return null;
-  return { ...doc, accessGate: doc.accessGate ?? null, organizationId: doc.organizationId ?? null };
+  return {
+    ...doc,
+    ownerOnly: doc.ownerOnly === true,
+    accessGate: doc.accessGate ?? null,
+    organizationId: doc.organizationId ?? null,
+  };
 }
 
 /** A passphrase gate is satisfied by the per-artifact proof the viewer holds from unlocking the page. */
@@ -160,17 +173,18 @@ const gateContext = (artifact: ArtifactGateLean, hasGateProof: boolean) => ({
 });
 
 /** Open-public = public AND ungated: the only state whose list may be served from a shared cache. */
-const isOpenPublic = (a: ArtifactGateLean) => a.visibility === 'public' && !a.accessGate;
+const isOpenPublic = (a: ArtifactGateLean) => !a.ownerOnly && a.visibility === 'public' && !a.accessGate;
 
 async function mayModerate(publicId: string, user: { id: string; isAdmin?: boolean | null }): Promise<boolean> {
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-    .select('ownerId tier scopeId publishedAs')
-    .lean<ControlledPublication | null>();
+    .select('ownerId ownerOnly tier scopeId publishedAs')
+    .lean<ManagedPublication | null>();
   return (
     !!artifact &&
     (await mayManagePublication(
       {
         ownerId: String(artifact.ownerId),
+        ownerOnly: artifact.ownerOnly,
         tier: artifact.tier,
         scopeId: String(artifact.scopeId),
         publishedAs: artifact.publishedAs,
@@ -371,6 +385,13 @@ export async function updateAnnotation({
   if (!user?.id) throw authRequired();
   if (!publicId || !id) throw new BadRequestError('Missing publicId or id', { errorCode: 'missing_public_id' });
 
+  const page = await PublishedArtifact.findOne({ publicId, deletedAt: null, ownerOnly: true })
+    .select('ownerId tier scopeId publishedAs')
+    .lean<ControlledPublication | null>();
+  if (page) {
+    const access = await checkOwnerOnlyRead(page, toPublishUser(user));
+    if (!access.ok) throw new ForbiddenError(access.error, { errorCode: 'forbidden' });
+  }
   const ann = await loadAnnotation(publicId, id);
   const userId = String(user.id);
   const isAdmin = Boolean(user.isAdmin);

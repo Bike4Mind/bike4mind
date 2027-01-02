@@ -27,6 +27,7 @@ export async function listSearchListedPublishedArtifacts(
   return PublishedArtifact.find({
     visibility: 'public',
     discoverable: true,
+    ownerOnly: { $ne: true },
     deletedAt: null,
     accessGate: null,
     moderationStatus: { $ne: 'taken_down' },

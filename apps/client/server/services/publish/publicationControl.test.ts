@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mayManagePublication, ownerHoldsPublication } from './publicationControl';
+import { mayManagePublication, mayUnpublishPublication, ownerHoldsPublication } from './publicationControl';
 
 const { mockOrgFindById } = vi.hoisted(() => ({ mockOrgFindById: vi.fn() }));
 
@@ -12,8 +12,8 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 const ORG = 'b'.repeat(24);
-const orgPage = { ownerId: 'owner1', tier: 'organization' as const, scopeId: ORG };
-const userPage = { ownerId: 'owner1', tier: 'user' as const, scopeId: 'owner1' };
+const orgPage = { ownerId: 'owner1', tier: 'organization' as const, scopeId: ORG, publishedAs: null, ownerOnly: false };
+const userPage = { ownerId: 'owner1', tier: 'user' as const, scopeId: 'owner1', publishedAs: null, ownerOnly: false };
 
 const roster = (over: Record<string, unknown> = {}) => ({
   userId: 'boss',
@@ -83,5 +83,28 @@ describe('mayManagePublication', () => {
   it('refuses a manager whose roster row is gone', async () => {
     mockOrgFindById.mockResolvedValue(roster({ users: [{ userId: 'owner1' }] }));
     expect(await mayManagePublication(orgPage, { id: 'mgr' })).toBe(false);
+  });
+
+  it.each([
+    ['its owner', { id: 'owner1' }, true],
+    ['a platform admin', { id: 'x', isAdmin: true }, false],
+    ['the org owner', { id: 'boss' }, false],
+    ['a manager', { id: 'mgr' }, false],
+  ])('answers for an owner-only org-tier page: %s', async (_name, user, expected) => {
+    expect(await mayManagePublication({ ...orgPage, ownerOnly: true }, user)).toBe(expected);
+  });
+
+  it('refuses the owner of an owner-only page who has left the org', async () => {
+    mockOrgFindById.mockResolvedValue(roster({ users: [{ userId: 'mgr' }] }));
+    expect(await mayManagePublication({ ...orgPage, ownerOnly: true }, { id: 'owner1' })).toBe(false);
+  });
+});
+
+describe('mayUnpublishPublication', () => {
+  it('keeps the take-down right of an admin and a manager on an owner-only page', async () => {
+    const page = { ...orgPage, ownerOnly: true };
+    expect(await mayUnpublishPublication(page, { id: 'x', isAdmin: true })).toBe(true);
+    expect(await mayUnpublishPublication(page, { id: 'mgr' })).toBe(true);
+    expect(await mayUnpublishPublication(page, { id: 'member' })).toBe(false);
   });
 });

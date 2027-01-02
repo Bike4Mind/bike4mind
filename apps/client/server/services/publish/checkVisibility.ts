@@ -1,12 +1,14 @@
-import type { PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
+import type { PublishVisibility } from '@bike4mind/common';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import type { PublishUser } from './checkScopePermission';
-import { ownerHoldsPublication } from './publicationControl';
+import { ownerHoldsPublication, type ControlledPublication } from './publicationControl';
 
 /**
  * Publish - shared visibility gate for a PublishedArtifact. One code path for
  * "may this caller VIEW this artifact", used by both the public viewer and the
  * annotation routes.
+ *
+ * Owner-only pages require the authenticated owner before any audience rule applies.
  *
  * Visibility ladder { private, project, organization, public }:
  *  - public          -> anyone, even anonymous
@@ -23,13 +25,9 @@ import { ownerHoldsPublication } from './publicationControl';
  */
 
 /** The minimal artifact shape the gate needs. */
-export interface VisibilityCheckArtifact {
+export interface VisibilityCheckArtifact extends ControlledPublication {
   visibility: PublishVisibility;
-  ownerId: string;
-  /** Required for the same reason as `accessGate`: the owner arm depends on it for org-tier pages. */
-  tier: PublishScopeTier;
-  scopeId: string;
-  publishedAs: PublishedAs | null | undefined;
+  ownerOnly: boolean;
   /**
    * The org a user or project page is shared with at `organization` visibility. Required (explicit
    * `null` when absent) like `accessGate`, so a caller whose projection omits it fails to compile
@@ -72,11 +70,21 @@ export type VisibilityResult =
       reason?: 'passphrase' | 'domain';
     };
 
+export async function checkOwnerOnlyRead(
+  artifact: ControlledPublication,
+  user: PublishUser | undefined
+): Promise<VisibilityResult> {
+  if (!user?.id) return { ok: false, status: 401, error: 'Authentication required' };
+  if (await ownerHoldsPublication(artifact, String(user.id))) return { ok: true };
+  return { ok: false, status: 403, error: 'Not authorized' };
+}
+
 export async function checkVisibility(
   artifact: VisibilityCheckArtifact,
   user: PublishUser | undefined,
   ctx: VisibilityContext = {}
 ): Promise<VisibilityResult> {
+  if (artifact.ownerOnly) return checkOwnerOnlyRead(artifact, user);
   if (artifact.visibility === 'public') {
     // An owner who no longer holds the page (left its org) does not get the owner's gate bypass.
     const holdsIt = !!user?.id && (await ownerHoldsPublication(artifact, String(user.id)));

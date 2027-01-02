@@ -70,7 +70,7 @@ const handler = baseApi({ auth: false })
     // child - MongoDB rejects `{ accessGate: 1, 'accessGate.passphraseHash': 1 }`
     // with a path-collision error (500 on every call, so no passphrase gate could
     // ever be unlocked). passphraseHash is select:false, hence the leading `+`.
-    const artifact = await PublishedArtifact.findOne(query)
+    const artifact = await PublishedArtifact.findOne({ ...query, ownerOnly: { $ne: true } })
       .select('publicId ownerId scopeId publishedAs accessGate.kind +accessGate.passphraseHash')
       .lean<GatedLean>();
 

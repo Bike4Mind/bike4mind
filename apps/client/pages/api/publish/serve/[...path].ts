@@ -500,7 +500,9 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   // (the opaque-origin iframe can't carry the proof cookie on subresource
   // fetches).
   // Share links have their own always-no-store policy and are handled by kind.
-  const isOpenPublic = artifact.visibility === 'public' && !artifact.accessGate;
+  const ownerOnly = artifact.ownerOnly === true;
+  if (ownerOnly) res.setHeader('Cache-Control', cacheControlFor('private'));
+  const isOpenPublic = !ownerOnly && artifact.visibility === 'public' && !artifact.accessGate;
 
   // Search-engine indexability is an explicit owner opt-in (`discoverable`), NOT a
   // side effect of being public. "Anyone with the link may view" and "listed in every
@@ -570,7 +572,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   }
   const effectiveVisibility: PublishVisibility = isOpenPublic
     ? 'public'
-    : artifact.visibility === 'public'
+    : ownerOnly || artifact.visibility === 'public'
       ? 'private'
       : artifact.visibility;
 
@@ -579,13 +581,15 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   // other path uses the visibility-enum ladder. BOTH honor the artifact's accessGate:
   // the passphrase proof cookie is verified here (per-artifact, audience-scoped JWT)
   // and passed in as an established fact, never the raw cookie.
-  const passphraseVerified = artifact.accessGate?.kind === 'passphrase' && requestHasGateProof(req, artifact.publicId);
+  const passphraseVerified =
+    !ownerOnly && artifact.accessGate?.kind === 'passphrase' && requestHasGateProof(req, artifact.publicId);
   // Normalize accessGate to explicit null (a lean read of a pre-gate doc may omit
   // it) - VisibilityCheckArtifact now REQUIRES the field so a missing projection
   // can't silently bypass the gate.
   const gateArtifact = {
     ...artifact,
-    accessGate: artifact.accessGate ?? null,
+    ownerOnly,
+    accessGate: ownerOnly ? null : (artifact.accessGate ?? null),
     organizationId: artifact.organizationId ?? null,
   };
   const access = isShare
@@ -722,7 +726,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   // gate does NOT: that gate reads `req.user`, which a navigation cannot supply.
   // Deliberately stricter than `canFrameArtifacts` below, which treats every share link as
   // self-authorizing and has the same domain-gate gap for its `?a=` frames.
-  const exportSelfAuthorizes = isOpenPublic || passphraseVerified || (isShare && !artifact.accessGate);
+  const exportSelfAuthorizes = isOpenPublic || passphraseVerified || (isShare && !ownerOnly && !artifact.accessGate);
 
   // -- Reply / fabfile: render the snapshot body to a sanitized viewer page. --
   if (artifact.source.kind === 'reply' || artifact.source.kind === 'fabfile') {
@@ -811,7 +815,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     // reply (org/domain visibility) authorizes off `req.user` from the Authorization header, which
     // an iframe navigation cannot send - so it would dead-end at a nested loader shell. For those
     // we render the placeholder card instead of a frame that can never load.
-    const canFrameArtifacts = isOpenPublic || isShare || passphraseVerified;
+    const canFrameArtifacts = isOpenPublic || (isShare && !ownerOnly) || passphraseVerified;
     const exportFormats = exportSelfAuthorizes ? exportFormatsFor(artifact.source.kind) : [];
     // Same open-public / ungated-share split as the bundle wrapper's shareMeta: a token link
     // to an open-public artifact still gets only the token card. The page is already
@@ -1080,7 +1084,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   let inlineAssets: Map<string, SandboxAsset> | undefined;
   let signedAssets: Map<string, string> | undefined;
   let droppedAssets: string[] = [];
-  if (isShare ? !!artifact.accessGate : !isOpenPublic) {
+  if (ownerOnly || (isShare ? !!artifact.accessGate : !isOpenPublic)) {
     // The opaque frame's own requests carry no cookie, so media is pointed straight at
     // signed storage URLs minted here, after the gate.
     const signed = new Map<string, string>();
@@ -1115,7 +1119,7 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
     origin: docOrigin,
     scriptOrigin: isIsolated && PUBLISH_HOST ? `https://${PUBLISH_HOST}` : undefined,
     visibility: effectiveVisibility,
-    assetMode: isShare ? (artifact.accessGate ? 'inline' : 'base') : undefined,
+    assetMode: isShare ? (ownerOnly || artifact.accessGate ? 'inline' : 'base') : undefined,
     assets: inlineAssets,
     signedAssets,
     pagePath,
@@ -1797,6 +1801,7 @@ function buildReplyArtifactCsp(req: Request): string {
 
 // -- Types ---------------------------------------------------------------------
 interface PublishedArtifactLean {
+  ownerOnly?: boolean;
   publicId: string;
   tier: PublishScopeTier;
   scopeId: string;

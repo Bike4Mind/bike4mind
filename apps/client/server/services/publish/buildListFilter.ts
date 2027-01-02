@@ -12,7 +12,7 @@ import type { PublishVisibility } from '@bike4mind/common';
  *   (c) visibility === 'organization' AND it belongs to your org (an org-tier page) or is shared
  *       with it (a user or project page's recorded organizationId, see organizationAudience.ts)
  *   (d) visibility === 'project'   AND it belongs to one of your projects
- * Admins see everything (null filter = no restriction).
+ * Owner-only pages are listed for their owner. Admins still see all unmarked pages.
  *
  * The gate exclusion in (b) mirrors GET /api/publish/artifacts/[id], which 404s a gated
  * public artifact for a non-manager. Without it the list handed out the title, tags and
@@ -28,11 +28,12 @@ export interface BuildListFilterInput {
   userProjectIds?: string[];
 }
 
-export function buildListVisibilityFilter(input: BuildListFilterInput): { $or: Array<Record<string, unknown>> } | null {
-  if (input.isAdmin) return null;
+export function buildListVisibilityFilter(input: BuildListFilterInput): { $or: Array<Record<string, unknown>> } {
+  const ownPage = { ownerId: input.userId };
+  const unmarkedPage = { ownerOnly: { $ne: true } };
+  if (input.isAdmin) return { $or: [ownPage, unmarkedPage] };
 
   const clauses: Array<Record<string, unknown>> = [
-    { ownerId: input.userId },
     // `accessGate: null` matches both an absent field and an explicit null, so only
     // genuinely ungated public artifacts list to non-owners.
     { visibility: 'public' satisfies PublishVisibility, accessGate: null },
@@ -60,5 +61,5 @@ export function buildListVisibilityFilter(input: BuildListFilterInput): { $or: A
     });
   }
 
-  return { $or: clauses };
+  return { $or: [ownPage, ...clauses.map(clause => ({ ...clause, ...unmarkedPage }))] };
 }
