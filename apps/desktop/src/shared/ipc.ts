@@ -314,6 +314,7 @@ export const IPC_CHANNELS = {
   bobComparisonChanged: 'bob:comparison-changed',
   townAvailability: 'town:availability',
   townPrepare: 'town:prepare',
+  townDownload: 'town:download',
   townRequest: 'town:request',
   townPortrait: 'town:portrait',
   townOpenExternal: 'town:open-external',

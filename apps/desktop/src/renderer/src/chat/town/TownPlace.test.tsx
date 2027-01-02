@@ -3,7 +3,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TownChord, TownLiveEvent, TownPrepared, TownResponse } from '@shared/town';
+import type { TownChord, TownLiveEvent, TownOffer, TownPrepared, TownResponse } from '@shared/town';
 import { FOCUS_TIMEOUT_MS, SNAPSHOT_INTERVAL_MS, type TownFocus } from './TownFrame';
 import { TOWN_READY_TIMEOUT_MS, TownPlace } from './TownPlace';
 
@@ -23,6 +23,7 @@ let pushChord: (chord: TownChord) => void;
 const api = {
   availability: vi.fn(async () => 'available' as const),
   prepare: vi.fn(async (): Promise<TownPrepared> => ({ ok: true, page })),
+  download: vi.fn(async (_offerId: string): Promise<TownPrepared> => ({ ok: true, page })),
   request: vi.fn(async (): Promise<TownResponse> => ({ ok: true, status: 200, data: [1] })),
   portrait: vi.fn(async (): Promise<string | null> => 'data:image/png;base64,AA=='),
   openExternal: vi.fn(async () => undefined),
@@ -42,6 +43,7 @@ const ARTIFACT = { id: 'a1', title: 'Page', type: 'html', sessionId: null };
 const onOpenSession = vi.fn();
 const onOpenArtifact = vi.fn();
 const onOpenConnectors = vi.fn();
+const onDecline = vi.fn();
 const onFocused = vi.fn();
 
 let host: HTMLElement;
@@ -68,6 +70,7 @@ async function render(props: Partial<ComponentProps<typeof TownPlace>> = {}) {
           onOpenSession={onOpenSession}
           onOpenArtifact={onOpenArtifact}
           onOpenConnectors={onOpenConnectors}
+          onDecline={onDecline}
           focus={null}
           onFocused={onFocused}
           {...props}
@@ -483,6 +486,98 @@ describe('showing one thing', () => {
     expect(onFocused).not.toHaveBeenCalled();
     await act(async () => void vi.advanceTimersByTime(1));
     expect(onFocused).toHaveBeenCalledExactlyOnceWith(false);
+  });
+});
+
+describe('before a download', () => {
+  const offer = { id: 'first', server: 'app.example.test', bytes: 12_000_000 };
+  const other = { ...offer, id: 'second', bytes: 3_000_000 };
+  const click = (testId: string) => act(async () => find(testId)!.click());
+
+  it('asks the first time, saying what it is, where it comes from and how big it is', async () => {
+    api.prepare.mockResolvedValueOnce({ ok: false, kind: 'ask', offer });
+    await render();
+    const asked = find('town-ask')!.textContent;
+    for (const part of ['code that runs inside this app', offer.server, '12 MB']) expect(asked).toContain(part);
+    expect(frame()).toBeNull();
+    expect(api.download).not.toHaveBeenCalled();
+    await click('town-download-btn');
+    expect(api.download).toHaveBeenCalledExactlyOnceWith('first');
+    expect(frame()).not.toBeNull();
+  });
+
+  it('downloads nothing when declined, and can still be agreed to later', async () => {
+    api.prepare.mockResolvedValueOnce({ ok: false, kind: 'ask', offer });
+    await render();
+    await click('town-decline-btn');
+    expect(onDecline).toHaveBeenCalledOnce();
+    expect(api.download).not.toHaveBeenCalled();
+    await render({ active: false });
+    await render();
+    expect(find('town-download-btn')).not.toBeNull();
+  });
+
+  it('asks again when the page changed before the answer', async () => {
+    api.prepare.mockResolvedValueOnce({ ok: false, kind: 'ask', offer });
+    api.download.mockResolvedValueOnce({ ok: false, kind: 'ask', offer: other });
+    await render();
+    await click('town-download-btn');
+    expect(find('town-ask')!.textContent).toContain('changed on the server');
+    expect(find('town-ask')!.textContent).toContain('3 MB');
+    expect(frame()).toBeNull();
+    await click('town-download-btn');
+    expect(api.download).toHaveBeenLastCalledWith('second');
+  });
+
+  it('offers a new version over the page on disk, which stays until the new one has arrived', async () => {
+    api.prepare.mockResolvedValueOnce({ ok: true, page, update: offer });
+    await render();
+    await ready();
+    const before = frame();
+    expect(find('town-update')!.textContent).toContain('12 MB');
+    expect(api.download).not.toHaveBeenCalled();
+    let arrive = (_prepared: TownPrepared) => {};
+    api.download.mockReturnValueOnce(new Promise(resolve => (arrive = resolve)));
+    await click('town-update-btn');
+    expect(frame()).toBe(before);
+    expect(find('town-update-btn')).toBeNull();
+    await act(async () => arrive({ ok: true, page }));
+    expect(find('town-update')).toBeNull();
+    expect(frame()).not.toBeNull();
+    expect(frame()).not.toBe(before);
+  });
+
+  it('offers a declined version once, and the next one again', async () => {
+    const reopen = async (update: TownOffer) => {
+      act(() => root.unmount());
+      root = createRoot(host);
+      api.prepare.mockResolvedValueOnce({ ok: true, page, update });
+      await render();
+    };
+    await reopen({ ...offer, id: 'put-off' });
+    await click('town-update-dismiss-btn');
+    await reopen({ ...offer, id: 'put-off' });
+    expect(frame()).not.toBeNull();
+    expect(find('town-update')).toBeNull();
+    await reopen({ ...offer, id: 'after-that' });
+    expect(find('town-update')).not.toBeNull();
+  });
+
+  it('keeps the page on screen when the new version is put off, fails or changes again', async () => {
+    api.prepare.mockResolvedValueOnce({ ok: true, page, update: offer });
+    await render();
+    await ready();
+    const before = frame();
+    api.download.mockResolvedValueOnce({ ok: false, kind: 'failed', error: 'No connection.' });
+    await click('town-update-btn');
+    expect(find('town-update')!.textContent).toContain('did not finish');
+    api.download.mockResolvedValueOnce({ ok: true, page, update: other });
+    await click('town-update-btn');
+    expect(find('town-update')!.textContent).toContain('3 MB');
+    await click('town-update-dismiss-btn');
+    expect(find('town-update')).toBeNull();
+    expect(frame()).toBe(before);
+    expect(api.download).toHaveBeenCalledTimes(2);
   });
 });
 

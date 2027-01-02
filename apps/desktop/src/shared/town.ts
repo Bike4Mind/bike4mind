@@ -149,8 +149,21 @@ export type TownPage = {
   viewId: string;
 };
 
+/** A page the server publishes that is not on this computer, and is downloaded only once the user agrees. */
+export type TownOffer = {
+  /** Hash of the page the user is asked about. Agreeing covers this exact page and no other. */
+  id: string;
+  /** The server's host. */
+  server: string;
+  /** Total size of the files still missing. */
+  bytes: number;
+};
+
 export type TownPrepared =
-  { ok: true; page: TownPage } | { ok: false; kind: 'signed-out' | 'needs-update' | 'failed'; error: string };
+  /** `update` is a different page the server publishes now; the one already on disk opens meanwhile. */
+  | { ok: true; page: TownPage; update?: TownOffer }
+  | { ok: false; kind: 'ask'; offer: TownOffer }
+  | { ok: false; kind: 'signed-out' | 'needs-update' | 'failed'; error: string };
 
 /** Pushed on `town:live` while the place is on screen. */
 export type TownLiveEvent = Extract<TownHostMessage, { kind: 'ws' | 'ws-state' }>;
@@ -167,8 +180,13 @@ export interface TownChord {
 export interface TownApi {
   /** Successful availability is cached for the current sign-in. */
   availability(): Promise<TownAvailability>;
-  /** Fetch and verify the files and return the page to frame. */
+  /** Verify the files on disk and return the page to frame, or what to ask first. Downloads no file of the page. */
   prepare(): Promise<TownPrepared>;
+  /**
+   * The user agreed to the offer with this id: download it and return the page. Main refuses any id
+   * but the last one it offered, and asks again when the server has since published another page.
+   */
+  download(offerId: string): Promise<TownPrepared>;
   /** Main checks all of it: the method, the path against its allowlist, the body's size. */
   request(viewId: string, request: { method: string; path: string; body?: unknown }): Promise<TownResponse>;
   /** The picture of a GitHub account as a data URL, or null when there is none to show. */

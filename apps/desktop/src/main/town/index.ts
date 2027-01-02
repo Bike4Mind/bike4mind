@@ -73,6 +73,7 @@ export function registerTown(auth: AuthService, userData: string): () => void {
   );
   ipcMain.handle(IPC_CHANNELS.townAvailability, () => service.availability());
   ipcMain.handle(IPC_CHANNELS.townPrepare, () => service.prepare());
+  ipcMain.handle(IPC_CHANNELS.townDownload, (_event, offerId: unknown) => service.download(offerId));
   ipcMain.handle(IPC_CHANNELS.townRequest, (_event, viewId: unknown, raw: unknown) => service.request(viewId, raw));
   ipcMain.handle(IPC_CHANNELS.townPortrait, (_event, viewId: unknown, raw: unknown) => service.portrait(viewId, raw));
   ipcMain.handle(IPC_CHANNELS.townOpenExternal, (_event, viewId: unknown, raw: unknown) =>

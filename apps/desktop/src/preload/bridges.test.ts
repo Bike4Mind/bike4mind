@@ -82,6 +82,7 @@ describe('the main preload Town bridge', () => {
     const town = (exposed.get('b4m') as { town: Record<string, (...args: unknown[]) => unknown> }).town;
     expect(Object.keys(town).sort()).toEqual([
       'availability',
+      'download',
       'onChord',
       'onLive',
       'openExternal',
@@ -93,6 +94,7 @@ describe('the main preload Town bridge', () => {
     const request = { method: 'GET', path: '/api/agents' };
     await town.availability();
     await town.prepare();
+    await town.download('offer');
     await town.request('view', request);
     await town.portrait('view', 'sam');
     await town.openExternal('view', 'https://example.com/');
@@ -100,6 +102,7 @@ describe('the main preload Town bridge', () => {
     expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
       [IPC_CHANNELS.townAvailability],
       [IPC_CHANNELS.townPrepare],
+      [IPC_CHANNELS.townDownload, 'offer'],
       [IPC_CHANNELS.townRequest, 'view', request],
       [IPC_CHANNELS.townPortrait, 'view', 'sam'],
       [IPC_CHANNELS.townOpenExternal, 'view', 'https://example.com/'],

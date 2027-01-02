@@ -571,6 +571,17 @@ describe('the Town place', () => {
     expect(openTitle()).toBe('Kappa code');
   });
 
+  it('goes back when the download is declined, and asks again on return', async () => {
+    offer(async () => 'available');
+    const ask = { ok: false, kind: 'ask', offer: { id: 'o1', server: 'app.example.test', bytes: 5 } };
+    Object.assign(window.b4m.town, { prepare: async () => ask });
+    await mount({ place: 'town' }, auth);
+    await act(async () => el('town-decline-btn').click());
+    expect(el('place-rail-chat-btn').getAttribute('aria-current')).toBe('page');
+    await act(async () => el('place-rail-town-btn').click());
+    expect(find('town-ask')).not.toBeNull();
+  });
+
   describe('opening what the page shows', () => {
     const say = (message: object) =>
       act(async () => {

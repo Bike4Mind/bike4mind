@@ -86,7 +86,10 @@ The Desktop sandbox does not allow writing a `.claude/settings*` file or removin
 Town is a rail place that shows only when the signed-in server offers it. The page itself is not in
 this repo: main downloads it from the server, checks every file against its manifest and serves it
 in a sandboxed frame with storage scoped to the account and server (`src/main/town`,
-`src/renderer/src/chat/town`). If the server could not be reached, returning to the window
+`src/renderer/src/chat/town`). Only the small manifest is fetched unasked. The files are downloaded
+after the user agrees to that exact page, which main checks by a hash of what the manifest lists. When
+the server publishes another page, the one on disk keeps opening and the new one is offered with its
+size. If the server could not be reached, returning to the window
 or going back online checks availability again.
 
 To work on the place with a server that offers Town but has no published page, point a dev run

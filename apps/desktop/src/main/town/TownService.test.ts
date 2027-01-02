@@ -1,6 +1,6 @@
 import axios, { AxiosError, AxiosHeaders, type AxiosAdapter, type InternalAxiosRequestConfig } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TownManifestRead } from './TownBundleStore';
+import type { TownLoad, TownManifestRead } from './TownBundleStore';
 import {
   TOWN_PORTRAIT_MAX_BYTES,
   TOWN_PORTRAIT_RETRY_MS,
@@ -14,9 +14,9 @@ import { TOWN_BODY_LIMIT, TOWN_SCENE_BODY_LIMIT } from './townRoutes';
 import { TownService } from './TownService';
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' };
-const BUNDLE: TownManifestRead = {
+const BUNDLE: Extract<TownManifestRead, { status: 'ok' }> = {
   status: 'ok',
-  bundle: { manifest: { contract: 1, version: 'v1', entry: 'index.html', files: [] }, files: new Map() },
+  bundle: { id: 'v1', manifest: { contract: 1, version: 'v1', entry: 'index.html', files: [] }, files: new Map() },
 };
 
 function answer(config: InternalAxiosRequestConfig, status: number, data: unknown, headers = JSON_HEADERS) {
@@ -30,6 +30,9 @@ let published: TownManifestRead;
 let adapter: ReturnType<typeof vi.fn<AxiosAdapter>>;
 let probe: ReturnType<typeof vi.fn<AxiosAdapter>>;
 const peek = vi.fn(async () => published);
+const load = vi.fn(
+  async (_serverUrl: string, _signal?: AbortSignal, _agreedId?: string): Promise<TownLoad> => published
+);
 const openExternal = vi.fn(async (_url: string) => undefined);
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const picture = (bytes: number[] = PNG) => new Response(new Uint8Array(bytes));
@@ -50,7 +53,7 @@ function service() {
     serverUrl: () => 'https://app.example.test',
     store: {
       peek,
-      load: async () => published,
+      load,
       readFile: async () => ({ status: 'not_found' }),
     },
     openExternal,
@@ -64,13 +67,14 @@ beforeEach(() => {
   adapter = vi.fn<AxiosAdapter>(async config => answer(config, 200, { ok: 1 }));
   probe = vi.fn<AxiosAdapter>(async config => answer(config, 200, []));
   peek.mockClear();
+  load.mockReset().mockImplementation(async () => published);
   openExternal.mockClear();
   fetchPicture.mockReset().mockImplementation(async () => picture());
 });
 
 async function prepare(town: TownService) {
   const result = await town.prepare();
-  if (!result.ok) throw new Error(result.error);
+  if (!result.ok) throw new Error(result.kind);
   return result.page;
 }
 
@@ -116,6 +120,54 @@ it('rechecks a temporarily unreachable server and keeps its verified page once i
   probe.mockRejectedValue(new AxiosError('Offline again'));
   expect(await prepare(town)).toEqual(page);
   expect(probe).toHaveBeenCalledTimes(2);
+});
+
+describe('downloading the page', () => {
+  const OFFER = { id: 'offered', server: 'app.example.test', bytes: 5 };
+  const agreed = () => load.mock.calls.map(([, , agreedId]) => agreedId);
+
+  it('passes on only the id it offered, once the user agrees to it', async () => {
+    const town = service();
+    load.mockResolvedValueOnce({ status: 'ask', offer: OFFER });
+    expect(await town.prepare()).toEqual({ ok: false, kind: 'ask', offer: OFFER });
+    expect(town.activePage()).toBeNull();
+    expect(await town.download(OFFER.id)).toMatchObject({ ok: false, kind: 'failed' });
+    load.mockResolvedValueOnce({ ...BUNDLE, bundle: { ...BUNDLE.bundle, id: OFFER.id } });
+    expect(await town.download(OFFER.id)).toMatchObject({ ok: true });
+    expect(agreed()).toEqual([undefined, OFFER.id, OFFER.id]);
+  });
+
+  it('treats a call with no offer, another id or a spent one as no agreement', async () => {
+    const town = service();
+    load.mockResolvedValue({ status: 'ask', offer: OFFER });
+    expect(await town.download(OFFER.id)).toMatchObject({ ok: false, kind: 'ask' });
+    for (const id of [undefined, null, true, '', 'other', { id: OFFER.id }, [OFFER.id]]) await town.download(id);
+    load.mockResolvedValueOnce({ ...BUNDLE, bundle: { ...BUNDLE.bundle, id: OFFER.id } });
+    await town.download(OFFER.id);
+    await town.download(OFFER.id);
+    expect(agreed()).toEqual([...Array(8).fill(undefined), OFFER.id, undefined]);
+  });
+
+  it('forgets the offer when the account changes', async () => {
+    const town = service();
+    load.mockResolvedValue({ status: 'ask', offer: OFFER });
+    await town.prepare();
+    scope = 'server|b';
+    town.scopeChanged();
+    await town.download(OFFER.id);
+    expect(agreed()).toEqual([undefined, undefined]);
+  });
+
+  it('opens the page on disk beside the offer, and keeps it when the download fails', async () => {
+    const town = service();
+    load.mockResolvedValueOnce({ ...BUNDLE, update: OFFER });
+    expect(await town.prepare()).toMatchObject({ ok: true, update: OFFER });
+    const open = town.activePage();
+    expect(await town.download(OFFER.id)).toMatchObject({ ok: false, kind: 'failed' });
+    expect(town.activePage()).toBe(open);
+    await town.download(OFFER.id);
+    expect(agreed()).toEqual([undefined, OFFER.id, OFFER.id]);
+  });
 });
 
 describe('requests', () => {
