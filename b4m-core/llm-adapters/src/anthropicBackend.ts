@@ -73,6 +73,7 @@ import {
   withRetry,
   isUserInitiatedAbort,
   isRetryableError,
+  isSdkRetriedConnectionError,
   stripToolArtifactMarkup,
   ARTIFACT_DELIVERED_PLACEHOLDER,
   ARTIFACT_REMOVED_PLACEHOLDER,
@@ -120,16 +121,18 @@ import {
 import { buildJsonSchemaInstruction } from './responseFormatHelpers';
 import { logToolRound, summarizeToolOutcomes } from './toolRoundTiming';
 import { isTransportError } from './transportRetry';
+import { ANTHROPIC_API_VERSION_HEADERS, type AnthropicSamplingParams } from './anthropicApiVersion';
 import {
   createDegenerateStreamGuard,
   DEGENERATE_STREAM_STOP_REASON,
   type DegenerateStreamVerdict,
 } from './degenerateStreamGuard';
 
-type ExtendedMessageCreateParams = Omit<MessageCreateParamsBase, 'thinking'> & {
-  thinking?: ThinkingConfig['thinking'] | { type: 'disabled' };
-  output_config?: { effort?: AnthropicEffort; format?: JSONOutputFormat };
-};
+type ExtendedMessageCreateParams = Omit<MessageCreateParamsBase, 'thinking'> &
+  AnthropicSamplingParams & {
+    thinking?: ThinkingConfig['thinking'] | { type: 'disabled' };
+    output_config?: { effort?: AnthropicEffort; format?: JSONOutputFormat };
+  };
 
 interface ToolUseEvent {
   type: 'tool_use';
@@ -406,6 +409,7 @@ export class AnthropicBackend implements ICompletionBackend {
       maxRetries: 5,
       fetch: retryFetch,
       fetchOptions: providerFetchOptions(),
+      defaultHeaders: ANTHROPIC_API_VERSION_HEADERS,
     });
   }
 
@@ -515,6 +519,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Sonnet 4.5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         contextWindow: 200000,
         max_tokens: 16384,
         can_stream: true,
@@ -544,6 +549,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Haiku 4.5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         contextWindow: 200000,
         max_tokens: 64000,
         can_stream: true,
@@ -565,6 +571,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Sonnet 4.6',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
         can_stream: true,
@@ -590,6 +597,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Sonnet 5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
         can_stream: true,
@@ -616,6 +624,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Sonnet 5.5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
         can_stream: true,
@@ -639,6 +648,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Opus 4.6',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -662,6 +672,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Opus 4.7',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -686,6 +697,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Opus 4.8',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -710,6 +722,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Fable 5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -739,6 +752,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Fable 5.1',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -764,6 +778,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Fable 5.2',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -789,6 +804,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Opus 5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -812,6 +828,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Opus 5.5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -835,6 +852,7 @@ export class AnthropicBackend implements ICompletionBackend {
         type: 'text',
         name: 'Claude Haiku 5.5',
         backend: ModelBackend.Anthropic,
+        acceptsSamplingParams: false,
         supportsImageVariation: false,
         contextWindow: 1_000_000,
         max_tokens: 128_000,
@@ -918,6 +936,7 @@ export class AnthropicBackend implements ICompletionBackend {
    * form (the two agree on every model in the table today).
    */
   private omitsSamplingParams(model: string): boolean {
+    if (this.modelRecordFor(model)?.acceptsSamplingParams === false) return true;
     if (NO_TEMPERATURE_MODELS.has(model)) return true;
     return this.isCatalogOnly(model) && this._dispatch.for(model)?.thinkingStyle === 'adaptive';
   }
@@ -1269,9 +1288,8 @@ export class AnthropicBackend implements ICompletionBackend {
         // part of the content blocks.
         content: toAnthropicContent(m.content, this.logger),
       })),
-      // Claude 4.7 Opus does not accept temperature at all
       ...(this.omitsSamplingParams(model) ? {} : { temperature: options.temperature }),
-      // top_p and temperature together is not supported for claude-4-5-sonnet and claude-opus-4-1, use temp only
+      // Some models take temperature or top_p, not both
       ...(TEMPERATURE_ONLY_MODELS.includes(model as ChatModels) || this.omitsSamplingParams(model)
         ? {}
         : { top_p: options.topP }),
@@ -1761,7 +1779,10 @@ export class AnthropicBackend implements ICompletionBackend {
                   initialDelayMs: 500,
                   maxDelayMs: 10000,
                   jitterFactor: 0.25,
-                  isRetryable: err => isRetryableError(err) && !isUserInitiatedAbort(err, options.abortSignal),
+                  isRetryable: err =>
+                    isRetryableError(err) &&
+                    !isSdkRetriedConnectionError(err) &&
+                    !isUserInitiatedAbort(err, options.abortSignal),
                   logger: this.logger,
                   abortSignal: combinedSignal,
                   onRetry: ({ error, delayMs }) => options._internal?.turnTelemetry?.onRetry({ error, delayMs, model }),
@@ -2893,7 +2914,10 @@ export class AnthropicBackend implements ICompletionBackend {
                     initialDelayMs: 500,
                     maxDelayMs: 10000,
                     jitterFactor: 0.25,
-                    isRetryable: err => isRetryableError(err) && !isUserInitiatedAbort(err, options.abortSignal),
+                    isRetryable: err =>
+                      isRetryableError(err) &&
+                      !isSdkRetriedConnectionError(err) &&
+                      !isUserInitiatedAbort(err, options.abortSignal),
                     logger: this.logger,
                     abortSignal: options.abortSignal,
                     onRetry: ({ error, delayMs }) =>

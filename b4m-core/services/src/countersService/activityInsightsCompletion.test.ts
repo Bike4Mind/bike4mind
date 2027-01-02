@@ -180,12 +180,16 @@ describe('activity insights provider boundary', () => {
       expect.objectContaining({ temperature: 0.7, max_tokens: 500, store: false, stream: false }),
       { signal: expect.any(AbortSignal) }
     );
-    expect(h.anthropicConfig).toHaveBeenCalledWith(expect.objectContaining({ maxRetries: 0 }));
+    expect(h.anthropicConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ maxRetries: 0, defaultHeaders: { 'anthropic-version': '2023-06-01' } })
+    );
     expect(h.anthropic).toHaveBeenCalledWith(
       expect.objectContaining({ messages: [{ role: 'user', content: 'system\n\nuser' }], max_tokens: 500 }),
       { signal: expect.any(AbortSignal) }
     );
+    expect(h.anthropic.mock.calls[0][0]).not.toHaveProperty('temperature');
     expect(h.bedrockConfig).toHaveBeenCalledWith(expect.objectContaining({ maxAttempts: 1 }));
+    expect(JSON.parse(h.bedrock.mock.calls[0][0].input.body)).not.toHaveProperty('temperature');
     expect(h.bedrock).toHaveBeenCalledWith(
       expect.objectContaining({
         input: expect.objectContaining({ modelId: 'anthropic.test-model', body: expect.any(String) }),

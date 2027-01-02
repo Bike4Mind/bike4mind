@@ -63,9 +63,26 @@ export interface RetryResult<T> {
 }
 
 /**
+ * Whether `error` is an Anthropic SDK (1.x) connection failure on a request the SDK already retried
+ * itself: it retries both a failed connection ("Connection to <host> failed: ...") and a body that
+ * drops part-way through a non-streaming read. A `withRetry` wrapped around an SDK call must not
+ * run those retries again; fallback to another model still applies. A stream that drops while
+ * being iterated has the same shape, but no SDK call wrapper is around to see it.
+ */
+export function isSdkRetriedConnectionError(error: Error): boolean {
+  return error.name === 'APIConnectionError';
+}
+
+/**
  * Default retryable errors for LLM API calls
  */
 export function isRetryableError(error: Error): boolean {
+  // Anthropic SDK 1.x wraps a dropped stream (`TypeError: terminated`) in a bare
+  // APIConnectionError; classify it by the transport error it carries.
+  if (error.name === 'APIConnectionError' && error.cause instanceof Error && isRetryableError(error.cause)) {
+    return true;
+  }
+
   const message = error.message.toLowerCase();
 
   // Check Axios errors

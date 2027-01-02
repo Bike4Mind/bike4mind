@@ -27,6 +27,14 @@ const baseModels = [
     contextWindow: 1_000_000,
     max_tokens: 128_000,
   },
+  {
+    id: ChatModels.CLAUDE_4_6_SONNET,
+    name: 'Claude Sonnet 4.6',
+    type: 'text',
+    contextWindow: 1_000_000,
+    max_tokens: 64_000,
+    acceptsSamplingParams: false,
+  },
 ] as ModelInfo[];
 
 const mocks = vi.hoisted(() => ({
@@ -106,6 +114,39 @@ describe('ResearchConfigPanel sampling-param gating', () => {
     expect(queryByTestId('research-param-frequency-penalty')).toBeNull();
     // Max Tokens is supported by every model and must still render.
     expect(queryByTestId('research-param-max-tokens')).toBeTruthy();
+  });
+
+  it('shows Temperature and Top P disabled and empty for a default-sampling model', async () => {
+    const onUpdate = vi.fn();
+    const { getByTestId, findByRole } = render(
+      <ResearchConfigPanel
+        index={0}
+        config={makeConfig(ChatModels.CLAUDE_4_6_SONNET)}
+        onUpdate={onUpdate}
+        onRemove={vi.fn()}
+      />,
+      { wrapper: Wrapper }
+    );
+    for (const testId of ['research-param-temperature', 'research-param-top-p']) {
+      const input = getByTestId(testId).querySelector('input')!;
+      expect(input.disabled).toBe(true);
+      expect(input.value).toBe('');
+      expect(input.placeholder).toBe('Default');
+    }
+    expect(onUpdate).not.toHaveBeenCalled();
+
+    fireEvent.mouseOver(getByTestId('research-param-top-p-tooltip'));
+    expect((await findByRole('tooltip')).textContent).toBe(
+      "This model uses its default sampling, so temperature and Top P don't apply. Your settings are kept for models that use them."
+    );
+  });
+
+  it('keeps an unflagged model enabled with its stored values and no tooltip', () => {
+    const { getByTestId, queryByTestId } = renderPanel(ChatModels.GPT4_1);
+    const input = getByTestId('research-param-temperature').querySelector('input')!;
+    expect(input.disabled).toBe(false);
+    expect(input.value).toBe('0.7');
+    expect(queryByTestId('research-param-temperature-tooltip')).toBeNull();
   });
 
   it('does not propagate NaN when a parameter input is cleared', () => {

@@ -57,6 +57,15 @@ function createAwsSdkError(name: string, httpStatusCode?: number, message?: stri
 }
 
 describe('shouldTriggerFallback', () => {
+  it.each(['ENOTFOUND', 'ECONNREFUSED', 'TypeError: fetch failed'])(
+    'falls back on an Anthropic SDK 1.x connection failure (%s)',
+    reason => {
+      const error = new Error(`Connection to api.anthropic.com failed: ${reason}`);
+      error.name = 'APIConnectionError';
+      expect(shouldTriggerFallback(error)).toBe(true);
+    }
+  );
+
   describe('empty reasoning turns', () => {
     it('falls back on a stream that ended without a finish reason', () => {
       expect(shouldTriggerFallback(new StreamEndedWithoutFinishError('DeepSeek', 'deepseek-flash'))).toBe(true);

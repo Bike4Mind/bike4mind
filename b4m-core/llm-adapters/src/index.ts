@@ -764,6 +764,7 @@ export * from './dispatchResolver';
 export * from './endUserId';
 export { SubqBackend, subqPromptCacheKey } from './subqBackend';
 export * from './subqParams';
+export * from './anthropicApiVersion';
 export * from './mergeCatalog';
 export * from './openaiReasoning';
 export { matchesOpenAIResponseModel } from './openaiModelIdentity';

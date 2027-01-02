@@ -12,6 +12,7 @@ import {
   type CompletionInfo,
 } from '@bike4mind/common';
 import {
+  ANTHROPIC_API_VERSION_HEADERS,
   decodeOpenAiUsageObservation,
   matchesOpenAIResponseModel,
   splitCacheInclusiveInput,
@@ -192,12 +193,16 @@ export async function completeActivityInsights(
               finishReason: result.choices[0]?.finish_reason,
             });
         } else if (provider === ModelBackend.Anthropic) {
-          const client = new Anthropic({ apiKey, maxRetries: 0, baseURL: 'https://api.anthropic.com' });
+          const client = new Anthropic({
+            apiKey,
+            maxRetries: 0,
+            baseURL: 'https://api.anthropic.com',
+            defaultHeaders: ANTHROPIC_API_VERSION_HEADERS,
+          });
           const result = await client.messages.create(
             {
               model,
               max_tokens: 500,
-              temperature: 0.7,
               messages: [{ role: 'user', content: `${systemPrompt}\n\n${userPrompt}` }],
             },
             { signal: options.abortSignal }
@@ -210,7 +215,6 @@ export async function completeActivityInsights(
             ? {
                 anthropic_version: 'bedrock-2023-05-31',
                 max_tokens: 500,
-                temperature: 0.7,
                 messages: [{ role: 'user', content: `${systemPrompt}\n\n${userPrompt}` }],
               }
             : {

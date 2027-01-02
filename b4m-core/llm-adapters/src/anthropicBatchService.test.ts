@@ -2,10 +2,19 @@ import { describe, it, expect, vi } from 'vitest';
 import { Anthropic } from '@anthropic-ai/sdk';
 import { AnthropicBatchService, type BatchTransformRequest } from './anthropicBatchService';
 
+const clientConfig = vi.hoisted(() => vi.fn());
+vi.mock('@anthropic-ai/sdk', () => ({
+  Anthropic: class {
+    constructor(config: unknown) {
+      clientConfig(config);
+    }
+  },
+}));
+
 /**
  * Build a fake Anthropic client exposing just the `messages.batches` surface
  * the service touches. The service constructor accepts an `Anthropic`
- * instance, so we inject this stub directly - no module mocking needed.
+ * instance, so we inject this stub directly.
  */
 function fakeAnthropic(overrides: {
   create?: (...args: any[]) => any;
@@ -45,6 +54,13 @@ const sampleRequests: BatchTransformRequest[] = [
 ];
 
 describe('AnthropicBatchService', () => {
+  it('pins the anthropic-version header on the client fromApiKey builds', () => {
+    AnthropicBatchService.fromApiKey('test-key');
+    expect(clientConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultHeaders: { 'anthropic-version': '2023-06-01' } })
+    );
+  });
+
   describe('submitBatch', () => {
     it('maps each clientRef to a spec-safe req_<i> custom_id and returns the mapping', async () => {
       const create = vi.fn().mockResolvedValue({ id: 'msgbatch_xyz' });
@@ -80,6 +96,19 @@ describe('AnthropicBatchService', () => {
       const [withEffort, without] = create.mock.calls[0][0].requests;
       expect(withEffort.params.output_config).toEqual({ effort: 'low' });
       expect('output_config' in without.params).toBe(false);
+    });
+
+    it('does not re-run a connection failure the SDK already retried', async () => {
+      // The SDK 1.x shape: named APIConnectionError carrying the undici failure as its cause.
+      const connectionError = Object.assign(
+        new Error('Connection to api.anthropic.com failed: ECONNREFUSED', { cause: new TypeError('fetch failed') }),
+        { name: 'APIConnectionError' }
+      );
+      const create = vi.fn().mockRejectedValue(connectionError);
+      const svc = new AnthropicBatchService(fakeAnthropic({ create }));
+
+      await expect(svc.submitBatch(sampleRequests)).rejects.toBe(connectionError);
+      expect(create).toHaveBeenCalledTimes(1);
     });
 
     it('throws on an empty request list', async () => {

@@ -54,6 +54,16 @@
         "default": "./dist/endUserId.cjs"
       }
     },
+    "./anthropicApiVersion": {
+      "import": {
+        "types": "./dist/anthropicApiVersion.d.mts",
+        "default": "./dist/anthropicApiVersion.mjs"
+      },
+      "require": {
+        "types": "./dist/anthropicApiVersion.d.cts",
+        "default": "./dist/anthropicApiVersion.cjs"
+      }
+    },
     "./modelDataProviders": {
       "import": {
         "types": "./dist/modelDataProviders.d.mts",
@@ -109,7 +119,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.111.0",
+    "@anthropic-ai/sdk": "^1.25.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1196.0",
     "@aws-sdk/client-cloudwatch": "^3.1196.0",
     "@aws-sdk/client-sts": "^3.1196.0",
