@@ -29,6 +29,7 @@ const fullOrg = {
   budgetAlerts: { enabled: true, monthlyBudgetCredits: 5000, percentThresholds: [80], lowBalanceCredits: 100 },
   stripeCustomerId: 'cus_SECRET',
   signupGrantUnlockCount: 3,
+  grantedEntitlements: [{ key: 'alpha:pro', grantedBy: 'admin1', grantedAt: creditPeriod }],
   adminUserIds: ['manager1', 'former-manager'],
   users: [
     { userId: 'manager1', permissions: ['read'] },
@@ -66,6 +67,7 @@ describe('toSafeOrganization', () => {
     ]) {
       expect('stripeCustomerId' in toSafeOrganization(fullOrg, viewer)!).toBe(false);
       expect('signupGrantUnlockCount' in toSafeOrganization(fullOrg, viewer)!).toBe(false);
+      expect('grantedEntitlements' in toSafeOrganization(fullOrg, viewer)!).toBe(false);
     }
   });
 

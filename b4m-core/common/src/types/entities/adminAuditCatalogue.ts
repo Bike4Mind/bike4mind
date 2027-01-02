@@ -131,6 +131,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'org.conversion.initiated': { category: 'org', severity: 'notice', write: 'bestEffort' },
   'org.revoked': { category: 'org', severity: 'notice', write: 'strict' },
   'org.group_types.updated': { category: 'org', severity: 'info', write: 'strict' },
+  'org.product_access.changed': { category: 'org', severity: 'notice', write: 'strict' },
   'org.segment.changed': { category: 'org', severity: 'notice', write: 'strict' },
   'org.admins.updated': { category: 'org', severity: 'notice', write: 'bestEffort' },
   'org.official_publishing.changed': { category: 'org', severity: 'notice', write: 'strict' },

@@ -5,6 +5,7 @@ import { orgDomainPathIdSchema } from '@bike4mind/common';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { joinOrgViaDomain } from '@server/organizations/orgDomainClaims';
+import { refreshSeatEntitlements } from '@server/organizations/refreshSeatEntitlements';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 
 const handler = baseApi({ auth: 'jwtOnly' }).post(
@@ -13,6 +14,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
     if (!organizationId.success) throw new BadRequestError('Invalid organization id');
 
     const { joined, organization } = await joinOrgViaDomain(req.user!.id, organizationId.data);
+    if (joined) await refreshSeatEntitlements(req.user!.id);
     return res.status(200).json({ joined, organizationId: organization.id, organizationName: organization.name });
   })
 );

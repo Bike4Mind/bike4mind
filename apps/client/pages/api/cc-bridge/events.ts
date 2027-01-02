@@ -3,7 +3,7 @@ import { BadRequestError } from '@bike4mind/utils';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
-import { ensureTavernAccess } from '@bike4mind/server-utils/utils/errors';
+import { assertTavernProductAccess } from '@bike4mind/server-utils/entitlements/tavernAccess';
 import { z } from 'zod';
 
 const QuerySchema = z.object({
@@ -41,7 +41,7 @@ const handler = baseApi({ auth: true })
       if (!userId) {
         throw new BadRequestError('Missing authenticated user');
       }
-      ensureTavernAccess(req.user);
+      await assertTavernProductAccess(req);
 
       const parsed = QuerySchema.safeParse(req.query);
       if (!parsed.success) {

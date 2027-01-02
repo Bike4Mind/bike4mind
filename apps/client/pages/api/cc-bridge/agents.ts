@@ -3,7 +3,7 @@ import { activeCodeAgentRepository } from '@bike4mind/database';
 import { BadRequestError } from '@bike4mind/utils';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
-import { ensureTavernAccess } from '@bike4mind/server-utils/utils/errors';
+import { assertTavernProductAccess } from '@bike4mind/server-utils/entitlements/tavernAccess';
 
 /**
  * GET /api/cc-bridge/agents
@@ -26,7 +26,7 @@ const handler = baseApi({
 
     const userId = req.user?.id;
     if (!userId) throw new BadRequestError('Missing authenticated user');
-    ensureTavernAccess(req.user);
+    await assertTavernProductAccess(req);
 
     const live = await activeCodeAgentRepository.listForUser(userId);
 

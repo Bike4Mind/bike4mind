@@ -13,6 +13,7 @@ import { organizationRepository, userRepository, withTransaction } from '@bike4m
 import { organizationService } from '@bike4mind/services';
 import { notifyOrgEvent } from '@bike4mind/services/organizationService/orgEventObserver';
 import { adminApi } from '@server/middlewares/adminApi';
+import { refreshSeatEntitlements } from '@server/organizations/refreshSeatEntitlements';
 import { logEventSafe } from '@bike4mind/server-utils/utils/analyticsLog';
 import {
   parseAdminActionReason,
@@ -69,6 +70,8 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { POST: 'orgs:mana
     req.logger,
     organizationId
   );
+
+  await refreshSeatEntitlements(userId);
 
   return res.status(201).json({ organizationId, userId, role: 'member' });
 });

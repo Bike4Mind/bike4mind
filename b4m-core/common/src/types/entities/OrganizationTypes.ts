@@ -26,6 +26,17 @@ export interface IUserDetails {
   maxCredits?: number | null;
 }
 
+/**
+ * A product a platform admin gave to everyone in the organization. Stored on the organization but kept off
+ * IOrganization, so no organization create or update can write it and no response carries it by accident.
+ */
+export interface IOrganizationEntitlementGrant {
+  key: string;
+  /** User id of the platform admin. */
+  grantedBy: string;
+  grantedAt: Date;
+}
+
 export interface IOrganization extends ICreditHolder, IModelConfig {
   name: string;
   personal: boolean; // True if this is a personal organization

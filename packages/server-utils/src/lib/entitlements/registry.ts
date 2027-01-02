@@ -183,8 +183,7 @@ const TAG_GRANT_ROWS: TagGrantRow[] = [
   { tag: 'pi', entitlements: ['pi:pro'] },
   // [DELETION-FOOTPRINT] Tavern comp grant: the `tavern` tag bridges to
   // `tavern:pro`, preserving access for all existing tavern-tagged users through
-  // the tag->entitlement cutover (M3.5 migration). Call sites still use the legacy
-  // tag predicates until M3.5 migrates them to `requestHasTavernAccess`.
+  // the tag->entitlement cutover. Checks go through `entitlements/tavernAccess.ts`.
   { tag: 'tavern', entitlements: ['tavern:pro'] },
   // [DELETION-FOOTPRINT] Bob comp grant: the `bob` tag bridges to `bob:pro`. Bob is now
   // open to every signed-in account, so nothing checks `bob:pro` (not the `/bob` route,
@@ -620,6 +619,11 @@ export const DOMAIN_GRANTS: ReadonlyMap<string, readonly EntitlementKey[]> = new
  * signup rules) source their options from this so a typo can't persist a dead grant.
  */
 export const KNOWN_ENTITLEMENT_KEYS: readonly EntitlementKey[] = [...allKnownEntitlementKeys()].sort();
+
+/** The products a platform admin may give to a whole organization. */
+export const ORGANIZATION_GRANTABLE_ENTITLEMENT_KEYS: readonly EntitlementKey[] = KNOWN_ENTITLEMENT_KEYS.filter(
+  key => !isReservedContributionKey(key)
+);
 
 /**
  * Entitlement key family for lake-scoped grants (`IDataLake.requiredEntitlement`,

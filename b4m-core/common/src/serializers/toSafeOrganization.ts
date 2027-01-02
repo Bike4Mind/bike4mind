@@ -37,6 +37,7 @@ export const ORGANIZATION_SECRET_FIELDS = [
   'stripeCustomerId',
   'signupGrantUnlockCount',
   'signupInviteBonusCount',
+  'grantedEntitlements',
 ] as const;
 /** Withheld over REST from everyone without `manageBilling` (owner, billing managers) or platform admin. */
 export const ORGANIZATION_OWNER_ONLY_FIELDS = ['billingContact'] as const;

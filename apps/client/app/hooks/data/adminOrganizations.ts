@@ -170,3 +170,49 @@ export function useRevokeOrganization() {
     onError: err => toast.error(apiErrorMessage(err, 'Revoke failed')),
   });
 }
+
+export type OrgProductAccess = {
+  /** Product keys every member of the organization is granted. */
+  entitlements: string[];
+  grantable: string[];
+  /** Products the organization's active plan already gives. */
+  planEntitlements: string[];
+  memberCount: number;
+};
+
+/** Never cached or refetched on focus: the dialog compares a draft against the snapshot it opened with. */
+export function useOrgProductAccess(organizationId: string | null) {
+  return useQuery({
+    queryKey: ['admin', 'organizations', 'product-access', organizationId],
+    queryFn: async () => {
+      const res = await api.get<OrgProductAccess>(`/api/admin/organizations/${organizationId}/product-access`);
+      return res.data;
+    },
+    enabled: !!organizationId,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+}
+
+/** The caller confirms success with an undo toast, so this only toasts failures. */
+export function useUpdateOrgProductAccess() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: {
+      organizationId: string;
+      entitlements: string[];
+      expectedEntitlements: string[];
+      reason: string;
+    }) => {
+      const { organizationId, ...body } = params;
+      const res = await api.put<{ entitlements: string[] }>(
+        `/api/admin/organizations/${organizationId}/product-access`,
+        body
+      );
+      return res.data;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'user-entitlements'] }),
+    onError: err => toast.error(apiErrorMessage(err, 'Product access could not be saved')),
+  });
+}

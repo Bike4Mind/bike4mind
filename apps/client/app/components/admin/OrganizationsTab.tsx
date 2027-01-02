@@ -31,6 +31,7 @@ import {
 } from '@client/app/components/admin/shared/adminReason';
 import { useTeamSeatLimits } from '@client/app/hooks/data/teamPlanSettings';
 import { toast } from 'sonner';
+import { OrganizationProductAccessDialog } from './OrganizationProductAccessDialog';
 import OrganizationProfileModal from './OrganizationProfileModal';
 import OrganizationMembers from '@client/app/components/organizations/Member';
 import AddIcon from '@mui/icons-material/Add';
@@ -40,6 +41,7 @@ import {
   useAdminOrgGrants,
   useConvertOrgToPaid,
   useGrantOrganization,
+  useOrgProductAccess,
   useRevokeOrganization,
   useTopUpOrganization,
 } from '@client/app/hooks/data/adminOrganizations';
@@ -49,7 +51,12 @@ import { openInNewTab } from '@client/app/utils/externalLinks';
 import { organizationsPageToClampTo } from './organizationsTabSearch';
 import { useOpenOrganizationId, useOrganizationsParams, useOrganizationsTabUrlSync } from './useOrganizationsTabParams';
 import { RowActionsMenu } from './shared/RowActionsMenu';
-import { AdminPermissionAction, useMissingAdminPermission } from './shared/MissingPermission';
+import {
+  AdminPermissionAction,
+  FULL_ADMIN_ONLY,
+  useFullAdminOnlyReason,
+  useMissingAdminPermission,
+} from './shared/MissingPermission';
 
 /**
  * Adjust Seats modal, extracted so it can fetch pending invites for the org
@@ -141,6 +148,8 @@ const OrganizationsTab: React.FC = () => {
   const [seatsValue, setSeatsValue] = useState<number>(4);
 
   const [revokeOrg, setRevokeOrg] = useState<WithId<IOrganizationDocument> | null>(null);
+  const { data: revokeOrgAccess } = useOrgProductAccess(revokeOrg && !revokeOrg.personal ? revokeOrg.id : null);
+  const [productAccessOrg, setProductAccessOrg] = useState<WithId<IOrganizationDocument> | null>(null);
   const [convertOrg, setConvertOrg] = useState<WithId<IOrganizationDocument> | null>(null);
 
   useOrganizationsTabUrlSync();
@@ -161,6 +170,7 @@ const OrganizationsTab: React.FC = () => {
   });
 
   // The grants list is a credits read, which an orgs:manage delegate may not hold.
+  const fullAdminOnlyReason = useFullAdminOnlyReason();
   const missingGrantsRead = useMissingAdminPermission(CREDITS_PAGE_READ);
   const { data: grants } = useAdminOrgGrants({ enabled: !missingGrantsRead });
   const grantedOrgIds = useMemo(() => new Set((grants ?? []).map(g => g.ownerId)), [grants]);
@@ -328,6 +338,19 @@ const OrganizationsTab: React.FC = () => {
         <MenuItem onClick={() => setMembersOrg(org)} data-testid={`members-org-${org.id}`}>
           View members
         </MenuItem>
+        {!org.personal && (
+          <AdminPermissionAction requirement={FULL_ADMIN_ONLY} blockedReason={fullAdminOnlyReason}>
+            {disabled => (
+              <MenuItem
+                disabled={disabled}
+                data-testid={`product-access-org-${org.id}`}
+                onClick={() => setProductAccessOrg(org)}
+              >
+                Product access
+              </MenuItem>
+            )}
+          </AdminPermissionAction>
+        )}
         <AdminPermissionAction requirement="credits:adjust">
           {disabled => (
             <MenuItem
@@ -679,11 +702,17 @@ const OrganizationsTab: React.FC = () => {
         />
       )}
 
+      {productAccessOrg && (
+        <OrganizationProductAccessDialog organization={productAccessOrg} onClose={() => setProductAccessOrg(null)} />
+      )}
+
       <ActionDialog
         open={!!revokeOrg}
         onClose={() => setRevokeOrg(null)}
         title={`Revoke grant for ${revokeOrg?.name ?? 'organization'}`}
-        description="This will mark the org's active grant as canceled. Members keep access until you remove them."
+        description={`This will mark the org's active grant as canceled. Members keep access until you remove them.${
+          revokeOrgAccess?.entitlements.length ? ' Product access stays on. Remove it from Product access.' : ''
+        }`}
         reasonPresets={ADMIN_REASON_PRESETS.compChange}
         confirmLabel="Revoke"
         tone="danger"

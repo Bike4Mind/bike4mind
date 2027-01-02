@@ -5,6 +5,7 @@ import {
   type AssignableOrgRole,
   getMemberCreditPeriodStart,
   IOrganizationDocument,
+  IOrganizationEntitlementGrant,
   IOrganizationRepository,
   IUserShare,
   ORGANIZATION_SUBSCRIPTION_MAX_SEATS,
@@ -88,6 +89,12 @@ function captureLegacyStorageOverride(snapshot: StorageSnapshot): number | null 
 const orgMembershipFilter = (userId: string): Record<string, unknown> => ({
   $or: [{ userId }, { users: { $elemMatch: { userId, permissions: { $in: MEMBER_PERMISSIONS } } } }],
 });
+
+const planHolderFilter = (userId: string): Record<string, unknown> => ({
+  $or: [...(orgMembershipFilter(userId).$or as object[]), { adminUserIds: userId }],
+});
+
+export type OrganizationEntitlementGrants = { organizationId: string; organizationName: string; keys: string[] };
 
 const OrganizationSchema = new Schema<IOrganizationDocument>(
   {
@@ -286,6 +293,21 @@ const OrganizationSchema = new Schema<IOrganizationDocument>(
 OrganizationSchema.path('signupGrantUnlockCount', { type: Number, min: 0, select: false });
 // Same, for organization invite bonuses: bounded by seats in apps/client/server/credits/orgInviteBonus.ts.
 OrganizationSchema.path('signupInviteBonusCount', { type: Number, min: 0, select: false });
+// Product access every member holds; see IOrganizationEntitlementGrant for who may write it.
+OrganizationSchema.path('grantedEntitlements', {
+  type: [
+    new Schema<IOrganizationEntitlementGrant>(
+      {
+        key: { type: String, required: true },
+        grantedBy: { type: String, required: true },
+        grantedAt: { type: Date, required: true },
+      },
+      { _id: false }
+    ),
+  ],
+  default: undefined,
+  select: false,
+});
 OrganizationSchema.path('retentionSweepRevision', { type: Number, select: false });
 OrganizationSchema.path('retentionLastSweptAt', { type: Date, select: false });
 
@@ -717,10 +739,39 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
    * separate method so `findMembershipOrgIds` (data access) does not widen. Every arm is indexed.
    */
   async findPlanHolderOrgIds(userId: string): Promise<string[]> {
-    const docs = await this.organizationModel
-      .find({ $or: [...(orgMembershipFilter(userId).$or as object[]), { adminUserIds: userId }] }, { _id: 1 })
-      .lean();
+    const docs = await this.organizationModel.find(planHolderFilter(userId), { _id: 1 }).lean();
     return docs.map(d => String(d._id));
+  }
+
+  /** The product keys granted to each org in `findPlanHolderOrgIds`'s set; orgs with no grant are left out. */
+  async findPlanHolderEntitlementGrants(userId: string): Promise<OrganizationEntitlementGrants[]> {
+    const docs = await this.organizationModel
+      .find(
+        { $and: [planHolderFilter(userId), { 'grantedEntitlements.0': { $exists: true } }] },
+        { name: 1, grantedEntitlements: 1 }
+      )
+      .lean<{ _id: unknown; name: string; grantedEntitlements?: IOrganizationEntitlementGrant[] }[]>();
+    return docs.map(doc => ({
+      organizationId: String(doc._id),
+      organizationName: doc.name,
+      keys: (doc.grantedEntitlements ?? []).map(grant => grant.key),
+    }));
+  }
+
+  async getEntitlementGrants(organizationId: string): Promise<IOrganizationEntitlementGrant[]> {
+    const doc = await this.organizationModel
+      .findOne({ _id: organizationId }, { grantedEntitlements: 1 })
+      .lean<{ grantedEntitlements?: IOrganizationEntitlementGrant[] } | null>();
+    return doc?.grantedEntitlements ?? [];
+  }
+
+  /** For the audited platform-admin route only: it is the one writer of product access. */
+  async setEntitlementGrants(organizationId: string, grants: IOrganizationEntitlementGrant[]): Promise<void> {
+    await this.organizationModel.updateOne(
+      { _id: organizationId },
+      { $set: { grantedEntitlements: grants } },
+      { runValidators: true }
+    );
   }
 
   /**

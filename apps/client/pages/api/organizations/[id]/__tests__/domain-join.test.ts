@@ -64,6 +64,9 @@ vi.mock('@bike4mind/services', () => ({
   },
 }));
 
+const refreshSeatEntitlements = vi.hoisted(() => vi.fn());
+vi.mock('@server/organizations/refreshSeatEntitlements', () => ({ refreshSeatEntitlements }));
+
 const ORG = {
   id: 'aaaaaaaaaaaaaaaaaaaaaaaa',
   name: 'Acme',
@@ -129,6 +132,7 @@ describe('POST /api/organizations/:id/domain-join', () => {
       email: 'dee@acme.com',
       name: 'Dee',
     });
+    expect(refreshSeatEntitlements).toHaveBeenCalledWith('u1');
   });
 
   it('looks the claim up by the email on the stored user, not anything in the request', async () => {
@@ -173,6 +177,7 @@ describe('POST /api/organizations/:id/domain-join', () => {
     expect(res._getJSONData().joined).toBe(false);
     expect(orgs.addMemberIfUnderCeiling).not.toHaveBeenCalled();
     expect(users.update).not.toHaveBeenCalled();
+    expect(refreshSeatEntitlements).not.toHaveBeenCalled();
   });
 
   it('refuses with 409 when the org has no free seat and never raises the ceiling', async () => {

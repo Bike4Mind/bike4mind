@@ -8,6 +8,10 @@ const refs = vi.hoisted(() => ({
   send: vi.fn(),
 }));
 
+vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
+  getRequestEntitlements: vi.fn().mockResolvedValue([]),
+  getUserEntitlements: vi.fn().mockResolvedValue([]),
+}));
 vi.mock('@server/middlewares/baseApi', () => {
   const chain = {
     use: () => chain,

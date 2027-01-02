@@ -26,6 +26,8 @@ vi.mock('@server/credits/orgInviteBonus', () => ({ payOrgInviteBonus: vi.fn() })
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn() }));
 vi.mock('@bike4mind/server-utils/websocket/utils', () => ({ sendToClient: vi.fn() }));
 vi.mock('sst', () => ({ Resource: {} }));
+const refreshSeatEntitlements = vi.hoisted(() => vi.fn());
+vi.mock('@server/organizations/refreshSeatEntitlements', () => ({ refreshSeatEntitlements }));
 vi.mock('@bike4mind/utils', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/utils')>()),
   getSettingsMap: vi.fn(async () => ({})),
@@ -34,6 +36,12 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   isFeatureEnabled: vi.fn(async (name: string) => h.settings[name] === true),
 }));
+const acceptInvite = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/services', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/services')>();
+  acceptInvite.mockImplementation(actual.sharingService.acceptInvite);
+  return { ...actual, sharingService: { ...actual.sharingService, acceptInvite } };
+});
 const db = vi.hoisted(() => ({
   inviteRepository: {
     findByToken: vi.fn(async () => h.state.invite),
@@ -242,5 +250,21 @@ describe('acceptInviteForUser - feature use', () => {
     h.state.space = null;
     await expect(acceptInviteForUser({ user, logger: undefined } as never, 'named1')).rejects.toThrow();
     expect(recordUse).not.toHaveBeenCalled();
+  });
+});
+
+describe('acceptInviteForUser - entitlement refresh', () => {
+  const user = { id: 'joiner', email: 'joiner@example.com', emailVerified: true };
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it.each([
+    ['Organization', 1],
+    ['Project', 0],
+  ])('after accepting a %s invite, refreshes the joiner %i time(s)', async (type, times) => {
+    const invite = { id: 'invite1', type, documentId: 'doc1' };
+    acceptInvite.mockResolvedValueOnce({ invite, outcome: 'accepted' });
+    await acceptInviteForUser({ user, logger: undefined } as never, 'invite1');
+    expect(refreshSeatEntitlements.mock.calls).toEqual(Array(times).fill(['joiner']));
   });
 });

@@ -262,7 +262,7 @@ export const ProductAccessDialog: React.FC<ProfileDialogProps> = ({ user, onClos
       open
       onClose={onClose}
       title="Product access"
-      description={`Grant or revoke a product for ${displayName(user)}. Access from a domain, a subscription or the role is shown but changed elsewhere.`}
+      description={`Grant or revoke a product for ${displayName(user)}. Access from a domain, an organization, a subscription or the role is shown but changed elsewhere.`}
       reasonPresets={ADMIN_REASON_PRESETS.productAccess}
       reasonAudited={false}
       confirmLabel="Save access"

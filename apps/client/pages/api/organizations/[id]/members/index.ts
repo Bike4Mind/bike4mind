@@ -110,6 +110,8 @@ const handler = baseApi()
         { ability: req.ability, organizationAuditActorUserId: req.user.impersonatedBy ?? req.user.id }
       );
 
+      await refreshSeatEntitlements(newMember.id);
+
       return respond(res, safeUserResponseSchema, toSafeUser(newMember, 'same-org'));
     }
   )

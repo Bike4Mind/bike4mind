@@ -362,7 +362,9 @@ describe('POST /api/organizations/[id]/members (direct add) - orgs:manage gate',
   it('lets an orgs:manage delegate add the member, acting as the caller', async () => {
     const user = { id: 'd1', isAdmin: false, adminPermissions: ['orgs:manage'] };
     const { req, res } = post(user);
+    refreshSeatEntitlements.mockClear();
     await mockRefs.postHandler!(req, res);
+    expect(refreshSeatEntitlements).toHaveBeenCalledExactlyOnceWith('newbie');
     expect(addMember).toHaveBeenCalledTimes(1);
     expect(addMember).toHaveBeenCalledWith(
       user,

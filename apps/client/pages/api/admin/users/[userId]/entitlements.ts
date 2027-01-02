@@ -15,12 +15,14 @@ import {
   isBypassExemptEntitlement,
   normalizeTag,
 } from '@bike4mind/server-utils/lib/entitlements/registry';
+import { getOrganizationProductsForUser } from '@bike4mind/server-utils/entitlements/organizationProducts';
 import { partnerEntitlementsForEmail } from '@bike4mind/server-utils/entitlements/partnerRules';
 import { entitlementsForPaidSubscription } from '@bike4mind/server-utils/entitlements/paidStanding';
 import { ApiKeyScope, hasDeveloperUserTag, CREDITS_PAGE_READ } from '@bike4mind/common';
 import type { EntitlementKey } from '@bike4mind/server-utils/lib/entitlements/types';
 
-type EntitlementSourceType = 'tag' | 'domain' | 'subscription' | 'implied' | 'admin-bypass' | 'developer-bypass';
+type EntitlementSourceType =
+  'tag' | 'domain' | 'subscription' | 'organization' | 'implied' | 'admin-bypass' | 'developer-bypass';
 
 interface EntitlementSource {
   type: EntitlementSourceType;
@@ -40,7 +42,7 @@ interface EntitlementRow {
  * the fix for phantom-access visibility (admin-roles-product-access-redesign M2+M4). Unlike
  * `getUserEntitlements` (which returns only the held key set for gating),
  * this walks EVERY known product key and records every contributing source
- * -tag / domain / subscription / implied / admin bypass / developer-tag bypass - so an
+ * -tag / domain / subscription / organization / implied / admin bypass / developer-tag bypass - so an
  * admin can see and revoke a phantom grant instead of guessing at it. The two
  * bypass sources are suppressed for bypass-exempt keys (see
  * `isBypassExemptEntitlement`), whose enforcement honors neither bypass, so the
@@ -69,20 +71,22 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
       return normalizeTag(user.email.slice(at + 1));
     })();
 
-    const [activeSubscriptions, partnerKeys] = await Promise.all([
+    const [activeSubscriptions, partnerKeys, organizationProducts] = await Promise.all([
       getActiveSubscriptionsForUser(userId),
       partnerEntitlementsForEmail(user.email, user.emailVerified),
+      getOrganizationProductsForUser(userId),
     ]);
 
     const isDeveloper = hasDeveloperUserTag(tags);
 
     // The catalog (`allKnownEntitlementKeys`) deliberately excludes pattern-matched families
     // like `datalake:<slug>` (see registry.ts) - there is no fixed row to list. Widen the
-    // reported key set to also cover any partner-granted key outside the catalog, so a
+    // reported key set to also cover any partner- or organization-granted key outside the catalog, so a
     // `datalake:` grant still gets a row (with its real sources, bypass included) instead of
     // being invisible to this "why does this user have access" report.
     const knownKeys = allKnownEntitlementKeys();
-    const reportedKeys = [...knownKeys, ...[...partnerKeys].filter(key => !knownKeys.includes(key))];
+    const grantedKeys = [...partnerKeys, ...organizationProducts.flatMap(grant => grant.keys)];
+    const reportedKeys = [...new Set([...knownKeys, ...grantedKeys])];
 
     const paidSubscriptionKeys = new Set<string>(entitlementsForPaidSubscription(activeSubscriptions));
 
@@ -113,6 +117,9 @@ const handler = adminApi({ requiredScopes: [ApiKeyScope.ADMIN], adminPermissions
       }
       if (paidSubscriptionKeys.has(key)) {
         sources.push({ type: 'subscription', detail: 'Active paid subscription' });
+      }
+      for (const { keys, organizationName } of organizationProducts) {
+        if (keys.includes(key)) sources.push({ type: 'organization', detail: organizationName });
       }
       literalSources.set(key, sources);
     }

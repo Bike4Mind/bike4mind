@@ -6,12 +6,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@tanstack/react-router', async () => (await import('./__tests__/fakeAdminRouter')).fakeRouterModule);
 
-const { useSearchOrganizationsMock, useAdminOrgGrantsMock, useAdjustOrgSeatsMock, actions } = vi.hoisted(() => ({
-  actions: { create: vi.fn(), grant: vi.fn(), topup: vi.fn(), convert: vi.fn(), revoke: vi.fn() },
-  useSearchOrganizationsMock: vi.fn(),
-  useAdminOrgGrantsMock: vi.fn(),
-  useAdjustOrgSeatsMock: vi.fn(),
-}));
+const { useSearchOrganizationsMock, useAdminOrgGrantsMock, useAdjustOrgSeatsMock, useOrgProductAccessMock, actions } =
+  vi.hoisted(() => ({
+    actions: { create: vi.fn(), grant: vi.fn(), topup: vi.fn(), convert: vi.fn(), revoke: vi.fn() },
+    useSearchOrganizationsMock: vi.fn(),
+    useAdminOrgGrantsMock: vi.fn(),
+    useAdjustOrgSeatsMock: vi.fn(),
+    useOrgProductAccessMock: vi.fn(),
+  }));
 
 vi.mock('@client/app/hooks/data/organizations', () => ({
   useSearchOrganizations: useSearchOrganizationsMock,
@@ -21,6 +23,8 @@ vi.mock('@client/app/hooks/data/adminOrganizations', () => ({
   useAdjustOrgSeats: useAdjustOrgSeatsMock,
   useAdminOrgGrants: useAdminOrgGrantsMock,
   useConvertOrgToPaid: () => ({ mutateAsync: actions.convert, isPending: false }),
+  useOrgProductAccess: useOrgProductAccessMock,
+  useUpdateOrgProductAccess: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useGrantOrganization: () => usePendingMutation(actions.grant),
   useRevokeOrganization: () => ({ mutateAsync: actions.revoke, isPending: false }),
   useTopUpOrganization: () => ({ mutateAsync: actions.topup, isPending: false }),
@@ -114,6 +118,7 @@ beforeEach(() => {
   useSearchOrganizationsMock.mockReset();
   mockList();
   useAdminOrgGrantsMock.mockReturnValue({ data: [] });
+  useOrgProductAccessMock.mockReturnValue({ data: undefined });
   useAdjustOrgSeatsMock.mockReturnValue({ mutateAsync: vi.fn().mockResolvedValue({ seats: 6 }), isPending: false });
   act(() => {
     useOrganizationsTab.setState({ params: { ...DEFAULT_ORGANIZATIONS_PARAMS } });
@@ -466,5 +471,52 @@ describe('OrganizationsTab - orgs:manage delegate', () => {
   it('loads grants for a full admin', () => {
     renderTab();
     expect(useAdminOrgGrantsMock).toHaveBeenCalledWith({ enabled: true });
+  });
+});
+
+describe('OrganizationsTab - product access', () => {
+  it('opens from the row menu, right after View members', () => {
+    renderTab();
+    fireEvent.click(screen.getByTestId(`org-actions-${ORG_A}`));
+    const item = screen.getByTestId(`product-access-org-${ORG_A}`);
+    expect(screen.getByTestId(`members-org-${ORG_A}`).nextElementSibling).toContainElement(item);
+
+    fireEvent.click(item);
+    expect(screen.getByTestId('org-product-access-dialog')).toHaveTextContent('Product access for Alpha Org');
+  });
+
+  it('is absent for a personal organization and disabled for a delegate, even with credits:adjust', () => {
+    adminUser.current = { ...DELEGATE, adminPermissions: ['orgs:manage', 'credits:adjust'] };
+    mockList({
+      data: {
+        data: [{ ...organization(ORG_A, 'Me'), personal: true }, organization(ORG_B, 'Beta Org')],
+        totalOrganizations: 2,
+        totalPages: 1,
+      },
+    });
+    renderTab();
+    fireEvent.click(screen.getByTestId(`org-actions-${ORG_A}`));
+    expect(screen.getByTestId(`edit-org-${ORG_A}`)).toBeInTheDocument();
+    expect(screen.queryByTestId(`product-access-org-${ORG_A}`)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId(`org-actions-${ORG_B}`));
+    const item = screen.getByTestId(`product-access-org-${ORG_B}`);
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    expect(item.parentElement).toHaveAttribute('aria-label', 'Only full administrators can perform this action');
+  });
+
+  it.each([
+    [['alpha:pro'], true],
+    [[], false],
+  ])('says in the revoke dialog that product access %j stays on: %s', (entitlements, shown) => {
+    useAdminOrgGrantsMock.mockReturnValue({ data: [{ id: 'c'.repeat(24), ownerId: ORG_A }] });
+    useOrgProductAccessMock.mockReturnValue({ data: { entitlements } });
+    renderTab();
+    fireEvent.click(screen.getByTestId(`org-actions-${ORG_A}`));
+    fireEvent.click(screen.getByTestId(`revoke-grant-${ORG_A}`));
+
+    const text = screen.getByTestId('org-revoke-dialog').textContent ?? '';
+    expect(text).toContain('Members keep access until you remove them.');
+    expect(text.includes('Product access stays on. Remove it from Product access.')).toBe(shown);
   });
 });
