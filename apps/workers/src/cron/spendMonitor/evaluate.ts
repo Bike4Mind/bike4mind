@@ -616,7 +616,7 @@ export async function evaluateSpend(
   const paidKeys = await resolvePaidScopes(scopeKeys, deps.resolveScopeDeps, deps.paidScopeDeps, payers).catch(
     error => {
       deps.logger.error('spend-monitor-paid-lookup-failed', { error });
-      return new Set<string>();
+      return null;
     }
   );
   const accounts = [
@@ -639,7 +639,7 @@ export async function evaluateSpend(
         scopeKey,
         selectSpendAccountPolicy({
           context: payer ? contexts.get(scopeMapKey(payer.payerType, payer.payerId)) : undefined,
-          subscribed: paidKeys.has(scopeKey),
+          subscribed: paidKeys ? paidKeys.has(scopeKey) : null,
           explicitlyTrusted: trustedKeys.has(scopeKey),
           minimumPaidAgeDays: thresholds.paidAccountMinAgeDays,
           riskReviewScoreThreshold: thresholds.riskReviewScoreThreshold,

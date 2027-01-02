@@ -96,7 +96,7 @@ describe('selectAutoPauseCandidates', () => {
     expect(selectAutoPauseCandidates([alert({ clearRuns: 1 })], config())).toEqual([]);
   });
 
-  it.each(['account_context_unavailable', 'risk_flags_unknown'])(
+  it.each(['account_context_unavailable', 'risk_flags_unknown', 'subscription_unknown'])(
     'skips an incident whose tier fell back to standard for %s',
     reason => {
       const uncertain = alert({ context: { accountTier: 'standard', policyReasons: [reason] } });
@@ -107,6 +107,25 @@ describe('selectAutoPauseCandidates', () => {
   it('selects a standard incident whose tier came from recorded risk', () => {
     const risky = alert({ context: { accountTier: 'standard', policyReasons: ['payment_blocked'] } });
     expect(selectAutoPauseCandidates([risky], config())).toHaveLength(1);
+  });
+
+  it('skips a subscriber who is standard only for being new', () => {
+    const newSubscriber = alert({
+      context: { accountTier: 'standard', policyReasons: ['account_young', 'active_subscription'] },
+      lastValue: 1_000_000,
+    });
+    expect(selectAutoPauseCandidates([newSubscriber], config())).toEqual([]);
+    expect(selectAutoPauseCandidates([newSubscriber], config({ mode: 'shadow' }))).toEqual([]);
+  });
+
+  it.each([
+    [['account_young']],
+    [['active_subscription']],
+    [['account_young', 'active_subscription', 'email_not_verified']],
+    [['payment_risk_event']],
+  ])('selects a standard incident with reasons %j', policyReasons => {
+    const incident = alert({ context: { accountTier: 'standard', policyReasons } });
+    expect(selectAutoPauseCandidates([incident], config())).toHaveLength(1);
   });
 
   it.each(['platform', 'Agent', 'model'] as const)('skips %s incidents, which have no freezable payer', scopeType => {

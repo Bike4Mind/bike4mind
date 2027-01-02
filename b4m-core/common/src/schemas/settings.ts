@@ -7040,7 +7040,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Credits per 15-minute window. An open incident on a standard account or API key whose current window spend reaches this value is paused (or marked in shadow mode). 0 turns automatic pausing off for standard accounts.',
+      'Credits per 15-minute window. An open incident on a standard account or API key whose current window spend reaches this value is paused (or marked in shadow mode). An active subscriber who is standard only because the account is new is not paused. 0 turns automatic pausing off for standard accounts.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'SecOps',
   }),

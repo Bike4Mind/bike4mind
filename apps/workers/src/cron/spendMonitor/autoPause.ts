@@ -9,6 +9,7 @@ import {
   type SpendRuleId,
 } from '@bike4mind/common';
 import type { SlackAlarmMessage } from '../../events/alarmSlackMessage';
+import { isNewSubscriber } from './accountPolicy';
 import type { AccountTier } from './rules';
 
 export type AutoPauseConfig = {
@@ -48,7 +49,11 @@ const ACCOUNT_TIERS: ReadonlySet<string> = new Set<AccountTier>(['standard', 'pa
 const FREEZABLE_SCOPE_TYPES: ReadonlySet<string> = new Set<string>(SPEND_FREEZE_SCOPE_TYPES);
 
 /** Reasons the tier fell back to standard because the account could not be read; never paused on. */
-const UNCERTAIN_TIER_REASONS: ReadonlySet<string> = new Set(['account_context_unavailable', 'risk_flags_unknown']);
+const UNCERTAIN_TIER_REASONS: ReadonlySet<string> = new Set([
+  'account_context_unavailable',
+  'risk_flags_unknown',
+  'subscription_unknown',
+]);
 
 const isFreezableScopeType = (scopeType: string): scopeType is SpendFreezeScopeType =>
   FREEZABLE_SCOPE_TYPES.has(scopeType);
@@ -64,6 +69,11 @@ const tierIsUncertain = (alert: SpendAlertRecord): boolean => {
   return Array.isArray(reasons) && reasons.some(reason => UNCERTAIN_TIER_REASONS.has(String(reason)));
 };
 
+const isNewSubscriberIncident = (alert: SpendAlertRecord): boolean => {
+  const reasons = alert.context.policyReasons;
+  return tierOf(alert) === 'standard' && Array.isArray(reasons) && isNewSubscriber(reasons);
+};
+
 /** Undecided, or decided in shadow mode and now evaluated in enforce mode. */
 const awaitsDecision = (alert: SpendAlertRecord, mode: SpendAutoPauseMode): boolean =>
   !alert.autoPause || (mode === 'enforce' && alert.autoPause.mode !== 'enforce');
@@ -71,7 +81,8 @@ const awaitsDecision = (alert: SpendAlertRecord, mode: SpendAutoPauseMode): bool
 /**
  * Open incidents on a freezable payer that breached in the latest window (clearRuns 0, so lastValue is
  * that window's spend) at or above their tier's threshold. Acknowledged incidents are left to the admin
- * handling them; an incident whose tier is a fallback for an unreadable account is never paused.
+ * handling them; an incident whose tier is a fallback for an unreadable account is never paused,
+ * nor is a subscriber who is standard only for being new.
  */
 export function selectAutoPauseCandidates(alerts: SpendAlertRecord[], config: AutoPauseConfig): AutoPauseCandidate[] {
   if (config.mode === 'off') return [];
@@ -79,6 +90,7 @@ export function selectAutoPauseCandidates(alerts: SpendAlertRecord[], config: Au
   for (const alert of alerts) {
     if (alert.status !== 'open' || alert.clearRuns > 0 || !awaitsDecision(alert, config.mode)) continue;
     if (!isFreezableScopeType(alert.scopeType) || tierIsUncertain(alert)) continue;
+    if (isNewSubscriberIncident(alert)) continue;
     const tier = tierOf(alert);
     const thresholdCredits = config.minCreditsByTier[tier];
     if (thresholdCredits <= 0 || alert.lastValue < thresholdCredits) continue;
