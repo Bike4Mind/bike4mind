@@ -6,9 +6,10 @@ import { useEffect, useRef } from 'react';
 import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import { useMarkSessionViewed } from '@client/app/hooks/useUnreadProactiveMessages';
-import useSessionLayout from '@client/app/hooks/useSessionLayout';
+import useSessionLayout, { clearSessionScopedViewerState } from '@client/app/hooks/useSessionLayout';
 import { isOptimisticId } from '@client/app/utils/llm';
 import { useDeletingSessions } from '@client/app/hooks/data/deletingSessions';
+import { forgetNotebookFiles } from '@client/app/hooks/data/forgetNotebookFiles';
 
 const NotebookPage = () => {
   const { id } = useParams({ strict: false });
@@ -53,9 +54,12 @@ const NotebookPage = () => {
         toast.error('This notebook is no longer available.');
         updateSessionsQueryData(queryClient, 'delete', data);
         // Removed only after leaving, so the observers on this page do not refetch it.
-        void Promise.resolve(navigate({ to: '/new' })).then(() =>
-          queryClient.removeQueries({ queryKey: ['sessions', data.id], exact: true })
-        );
+        void Promise.resolve(navigate({ to: '/new' })).then(() => {
+          queryClient.removeQueries({ queryKey: ['sessions', data.id], exact: true });
+          forgetNotebookFiles(queryClient, data.id);
+          // Leaving unmounts the file viewer before it can drop its own preview.
+          clearSessionScopedViewerState();
+        });
         return;
       }
       toast.error('Notebook not found, or you do not have access to it.');
