@@ -99,6 +99,7 @@ Each row has an actions menu with **Download ElevenLabs config**, **Edit voice a
 
 ## Cost & credits
 
+- Replies are charged to the account selected when the call starts. Call time is always charged to your personal credits.
 - Each session reserves a pessimistic credit hold up to **5 minutes** of voice time (`MAX_SESSION_SECONDS` in `packages/server-utils/src/voice/voiceSessionLimits.ts`).
 - Reservation is skipped when `enforceCredits` is disabled.
 - On call end the browser calls `POST /api/voice/v2/sessions/:id/end`, which **reconciles the hold down to the call's connected time and refunds the unused portion** (`creditsForElapsed`). A call that never connected costs nothing. The endpoint is owner-scoped and idempotent. It fires from both the user-initiated end and a natural disconnect.

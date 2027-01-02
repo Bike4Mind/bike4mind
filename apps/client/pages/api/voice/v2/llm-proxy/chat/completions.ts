@@ -151,7 +151,9 @@ async function runFullPipeline(
     { names: ['defaultEmbeddingModel'] }
   );
   const embeddingModel = getSettingsValue('defaultEmbeddingModel', settings);
-  const organizationId = sessionCtx.organizationId || undefined;
+  // As in typed chat, the organization that pays also supplies the turn's model policy, tool policy and prompt.
+  const { billingOrganizationId = sessionCtx.organizationId } = sessionCtx;
+  const organizationId = billingOrganizationId || undefined;
   const origin: RequestOrigin = { client: sessionCtx.client, impersonated: sessionCtx.impersonated };
   // The turn itself is not counted as chat: the call it belongs to already counts as voice.
   const turnFeatures = createTurnFeatureReporter({ userId: sessionCtx.userId, ...origin }, logger);

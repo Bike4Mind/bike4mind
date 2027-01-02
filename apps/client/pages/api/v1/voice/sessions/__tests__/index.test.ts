@@ -329,7 +329,7 @@ describe('POST /api/v1/voice/sessions - spend freeze', () => {
     expect(h.signToken.mock.calls[0][0]).not.toHaveProperty('apiKeyBillingOwnerType');
   });
 
-  it('refuses a member whose home organization is frozen, since the proxy bills that org on every turn', async () => {
+  it('refuses a caller naming no account whose home organization is frozen, since the proxy bills that org', async () => {
     h.findFreeze.mockImplementation(async (subject: { organizationId: string | null }) =>
       subject.organizationId === 'home-org' ? { ...frozen, scopeType: 'Organization' } : null
     );

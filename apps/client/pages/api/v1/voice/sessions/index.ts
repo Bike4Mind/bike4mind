@@ -35,6 +35,7 @@ import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { assertKeyMonthlySpendWithinCap } from '@bike4mind/services/billing/keyMonthlySpendCap';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
+import { resolveSelectedBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestPayer';
 import {
   billedOrganizationIdForFreeze,
   spendFreezeSubjectForRequest,
@@ -124,8 +125,13 @@ async function loadReasoningCatalog(userId: string): Promise<ModelInfo[]> {
 const handler = nextRouteForContract(createVoiceSessionContract).post(async (req, res) => {
   assertAiAccessAllowed(req.user);
   const organizationId = billedOrganizationIdForFreeze(req.apiKeyInfo);
-  // The proxy checks and bills the token's org on every turn, so a frozen org must refuse here too.
-  const freezeOrganizationId = organizationId ?? (req.user.organizationId ? String(req.user.organizationId) : null);
+  // The provider calls the proxy without the browser's headers, so the selected account is settled here and signed
+  // into the token. The call's own time bills personal credits whatever is selected.
+  const selectedOrganizationId = await resolveSelectedBillingOrgId(req);
+  const homeOrganizationId = req.user.organizationId ? String(req.user.organizationId) : null;
+  const replyOrganizationId = selectedOrganizationId === undefined ? homeOrganizationId : selectedOrganizationId;
+  // The proxy checks and bills the replies' org on every turn, so a frozen org must refuse here too.
+  const freezeOrganizationId = organizationId ?? replyOrganizationId;
   // Before any gate that reads settings or the provider, and whether or not credits are enforced.
   await assertSpendNotFrozen(spendFreezeSubjectForRequest(req, freezeOrganizationId), {
     db: { spendFreezes: spendFreezeRepository },
@@ -201,12 +207,12 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   if (!catalog.some(model => model.id === answeringModelId)) {
     throw new BadRequestError(`Invalid model: "${reasoningModelId}" is not available`);
   }
-  // Under the policy of the organization the session token names, as on each turn. The transport is the
+  // Under the policy of the organization the replies bill, as on each turn. The transport is the
   // platform's choice, so it is not held to that policy.
   const reasoningAdmission = await createModelAdmission(req.user!, catalog, false, {
     feature: 'chat',
     viaApiKey: Boolean(req.apiKeyInfo),
-    organizationId: req.user.organizationId ? String(req.user.organizationId) : null,
+    organizationId: replyOrganizationId,
   });
   await reasoningAdmission.assert(answeringModelId);
 
@@ -214,12 +220,12 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   // reconnect keeps the slot its call already holds, and is never paused mid-call.
   if (!reuseHold) {
     await refuseFreeVoiceWhenPlanLow({ user: req.user, logger: req.logger, route: 'v2' });
-    // Each turn is a chat completion billed to the token's organization, the user's own, whatever the key bills.
+    // Each turn is a chat completion billed to the replies' organization, whatever the key bills.
     const chatRefusal = await dailyCapRefusal(() =>
       checkFreeTierFeatureDailyLimit({
         user: req.user,
         feature: 'chat',
-        billingOrganizationId: req.user.organizationId ? String(req.user.organizationId) : null,
+        billingOrganizationId: replyOrganizationId,
         req,
         logger: req.logger,
       })
@@ -298,13 +304,12 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
     // Sign a session-bound token the proxy verifies on every turn. The browser
     // forwards it to ElevenLabs; the proxy trusts only these claims, never raw
     // request-body fields, so the proxy URL can't be used to impersonate a user.
-    // Coerce ids to strings - req.user.organizationId is a Mongo ObjectId, and the
-    // token schema (and JWT payload) require plain strings.
     const publicLakeScope = requestPublicLakeScope(Boolean(req.apiKeyInfo), undefined);
     const sessionToken = signVoiceSessionToken(
       {
         userId: String(req.user.id),
-        organizationId: req.user.organizationId ? String(req.user.organizationId) : '',
+        organizationId: homeOrganizationId ?? '',
+        ...(selectedOrganizationId === undefined ? {} : { billingOrganizationId: selectedOrganizationId }),
         sessionId: String(resolvedSessionId),
         reasoningModelId,
         ...requestTurnAuth(req),
