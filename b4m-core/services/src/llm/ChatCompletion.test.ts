@@ -881,6 +881,27 @@ describe('ChatCompletionProcess', () => {
       expect(writes.length).toBeGreaterThan(0);
       for (const w of writes) expect(w).not.toHaveProperty('lakeSaveCount');
     });
+
+    it('never write the attachment pair back, so a turn cannot split what invoke stored', async () => {
+      mockSession.userId = 'user1';
+      mockQuest.fabFileIds = ['file-1'];
+      mockQuest.attachmentsSentBy = 'user1';
+      const writes: Record<string, unknown>[] = [];
+      const record = async (patch: Record<string, unknown>) => {
+        writes.push(JSON.parse(JSON.stringify(patch)));
+        return patch;
+      };
+      mockDb.quests.update.mockImplementation(record);
+      mockDb.quests.updateIfUnfinished.mockImplementation(record);
+
+      await service.process({ body: wireMinimalTurn(), logger: mockLogger });
+
+      expect(writes.length).toBeGreaterThan(0);
+      for (const w of writes) {
+        expect(w).not.toHaveProperty('fabFileIds');
+        expect(w).not.toHaveProperty('attachmentsSentBy');
+      }
+    });
   });
 
   describe('an unrecognised timezone', () => {

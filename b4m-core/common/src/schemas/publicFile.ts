@@ -100,8 +100,8 @@ export const UpdateFileRequestSchema = z
 export type UpdateFileRequest = z.infer<typeof UpdateFileRequestSchema>;
 
 /**
- * Response header on the session and quest file lists: how many linked, non-deleted files the caller was
- * not given. A header because the session list is a bare array.
+ * Response header on the session and quest file lists: how many linked, non-deleted files the caller may
+ * not open. A file that could not be read is not counted. A header because the session list is a bare array.
  */
 export const OMITTED_FILE_COUNT_HEADER = 'X-Omitted-File-Count';
 
