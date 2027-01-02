@@ -5,6 +5,7 @@ import { requestHasGateProof } from '@bike4mind/server-utils/services/publish/pu
 import { checkShareGrant } from './checkShareGrant';
 import type { PublishUser } from './checkScopePermission';
 import { checkVisibility } from './checkVisibility';
+import { TEAM_SHARE_FIELDS, teamShareFields } from './teamShare';
 import { parsePublishPath, segmentsFromViewerPathname } from './parsePublishPath';
 
 export type AdmittedViewerArtifact = {
@@ -16,10 +17,11 @@ export type AdmittedViewerArtifact = {
   visibility: PublishVisibility;
   accessGate?: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
   organizationId?: string | null;
+  listedForTeam?: boolean;
+  teamOrganizationId?: string | null;
 };
 
-const ADMISSION_FIELDS =
-  'publicId ownerId tier scopeId organizationId publishedAs visibility accessGate.kind accessGate.allowedDomains';
+const ADMISSION_FIELDS = `publicId ownerId tier scopeId organizationId publishedAs visibility accessGate.kind accessGate.allowedDomains ${TEAM_SHARE_FIELDS}`;
 
 /**
  * Resolve a viewer page path (/p/..., /uc/..., /a/<token>) to its live artifact and re-run the
@@ -53,6 +55,7 @@ export async function findAdmittedViewerArtifact<T extends AdmittedViewerArtifac
     ...artifact,
     accessGate: artifact.accessGate ?? null,
     organizationId: artifact.organizationId ?? null,
+    ...teamShareFields(artifact),
   };
   const passphraseVerified =
     gateArtifact.accessGate?.kind === 'passphrase' && requestHasGateProof(req, artifact.publicId);

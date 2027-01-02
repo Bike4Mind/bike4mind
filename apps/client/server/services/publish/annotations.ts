@@ -1,3 +1,4 @@
+import { TEAM_SHARE_FIELDS, teamShareFields } from './teamShare';
 import type {
   AnnotationDto,
   CommentPolicy,
@@ -134,6 +135,8 @@ interface ArtifactGateLean {
   // field, so normalizing it here means no caller can pass a shape that silently bypasses it.
   accessGate: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
   organizationId: string | null;
+  listedForTeam: boolean;
+  teamOrganizationId: string | null;
   shareTokens?: Parameters<typeof pageAudience>[0]['shareTokens'];
   agentUpdatePermission?: { visibility: string } | null;
 }
@@ -141,17 +144,24 @@ interface ArtifactGateLean {
 async function loadArtifact(publicId: string): Promise<ArtifactGateLean | null> {
   const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
     .select(
-      'publicId visibility ownerId tier scopeId organizationId publishedAs commentPolicy sha256Index accessGate shareTokens agentUpdatePermission'
+      `publicId visibility ownerId tier scopeId organizationId publishedAs commentPolicy sha256Index accessGate shareTokens agentUpdatePermission ${TEAM_SHARE_FIELDS}`
     )
     .lean<
-      Omit<ArtifactGateLean, 'accessGate' | 'organizationId'> & {
+      Omit<ArtifactGateLean, 'accessGate' | 'organizationId' | keyof ReturnType<typeof teamShareFields>> & {
         accessGate?: ArtifactGateLean['accessGate'];
         organizationId?: string | null;
+        listedForTeam?: boolean;
+        teamOrganizationId?: string | null;
       }
     >();
   // Same owner check as the serve route: an artifact whose page 404s must not list or take comments.
   if (!doc || !(await loadLivePublisher(doc))) return null;
-  return { ...doc, accessGate: doc.accessGate ?? null, organizationId: doc.organizationId ?? null };
+  return {
+    ...doc,
+    accessGate: doc.accessGate ?? null,
+    organizationId: doc.organizationId ?? null,
+    ...teamShareFields(doc),
+  };
 }
 
 /** A passphrase gate is satisfied by the per-artifact proof the viewer holds from unlocking the page. */

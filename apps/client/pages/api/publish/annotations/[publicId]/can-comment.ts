@@ -1,3 +1,4 @@
+import { TEAM_SHARE_FIELDS, teamShareFields } from '@server/services/publish/teamShare';
 import { baseApi } from '@server/middlewares/baseApi';
 import { optionalAuth } from '@server/middlewares/optionalAuth';
 import { Annotation, PublishedArtifact } from '@bike4mind/database';
@@ -37,6 +38,8 @@ interface ArtifactGateLean {
   // pre-gate doc may omit it, so it's coerced `?? null` at the call below.
   accessGate: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
   organizationId: string | null;
+  listedForTeam: boolean;
+  teamOrganizationId: string | null;
 }
 
 const handler = baseApi({ auth: false })
@@ -50,11 +53,15 @@ const handler = baseApi({ auth: false })
     if (!publicId) return res.status(400).json({ error: 'Missing publicId' });
 
     const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-      .select('publicId visibility ownerId tier scopeId organizationId publishedAs commentPolicy accessGate')
+      .select(
+        `publicId visibility ownerId tier scopeId organizationId publishedAs commentPolicy accessGate ${TEAM_SHARE_FIELDS}`
+      )
       .lean<
-        Omit<ArtifactGateLean, 'accessGate' | 'organizationId'> & {
+        Omit<ArtifactGateLean, 'accessGate' | 'organizationId' | keyof ReturnType<typeof teamShareFields>> & {
           accessGate?: ArtifactGateLean['accessGate'];
           organizationId?: string | null;
+          listedForTeam?: boolean;
+          teamOrganizationId?: string | null;
         }
       >();
     // Same owner check as the serve route and the list: a page that 404s answers nothing here either.
@@ -63,6 +70,7 @@ const handler = baseApi({ auth: false })
       ...doc,
       accessGate: doc.accessGate ?? null,
       organizationId: doc.organizationId ?? null,
+      ...teamShareFields(doc),
     };
 
     const publishUser = toPublishUser(req.user);

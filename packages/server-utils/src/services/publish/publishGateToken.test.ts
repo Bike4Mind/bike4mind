@@ -6,7 +6,7 @@ vi.mock('sst', () => ({
   Resource: new Proxy({} as Record<string, unknown>, { get: (_, key) => ({ value: `test-${String(key)}` }) }),
 }));
 import jwt from 'jsonwebtoken';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { Config } from '../../utils/config';
 import {
   gateCookieName,
@@ -14,6 +14,8 @@ import {
   signGateToken,
   verifyGateToken,
   requestHasGateProof,
+  setGateProofCookie,
+  clearGateProofCookies,
 } from './publishGateToken';
 
 const reqWithCookie = (cookieHeader?: string) => ({ headers: { cookie: cookieHeader } }) as unknown as Request;
@@ -67,5 +69,46 @@ describe('gateProofSecondsLeft', () => {
     expect(gateProofSecondsLeft(reqWithCookie(), 'abc123')).toBeNull();
     expect(gateProofSecondsLeft(reqWithCookie(`b4m_pg_abc123=${other}`), 'abc123')).toBeNull();
     expect(gateProofSecondsLeft(reqWithCookie('b4m_pg_abc123=garbage'), 'abc123')).toBeNull();
+  });
+});
+
+describe('clearGateProofCookies', () => {
+  const fakeRes = () => {
+    const headers = new Map<string, unknown>();
+    const res = {
+      getHeader: (name: string) => headers.get(name),
+      setHeader: (name: string, value: unknown) => headers.set(name, value),
+    } as unknown as Response;
+    return { res, setCookies: () => [headers.get('Set-Cookie') ?? []].flat() as string[] };
+  };
+  const attributes = (cookie: string) =>
+    cookie
+      .split('; ')
+      .slice(1)
+      .filter(part => !part.startsWith('Max-Age='))
+      .sort();
+
+  it('expires every proof the request carries and leaves other cookies alone', () => {
+    const { res, setCookies } = fakeRes();
+    clearGateProofCookies(reqWithCookie('b4m_pg_abc=t1; b4m_visit=v; b4m_pg_d-E_f=t2; b4m_pg_abc=t3'), res);
+    expect(setCookies().map(cookie => cookie.split('; ')[0])).toEqual(['b4m_pg_abc=', 'b4m_pg_d-E_f=']);
+    for (const cookie of setCookies()) expect(cookie).toContain('; Max-Age=0;');
+  });
+
+  it('uses the attributes the proof was set with, so the browser drops it', () => {
+    const minted = fakeRes();
+    setGateProofCookie(minted.res, 'abc123');
+    const cleared = fakeRes();
+    clearGateProofCookies(reqWithCookie(minted.setCookies()[0].split('; ')[0]), cleared.res);
+    expect(attributes(cleared.setCookies()[0])).toEqual(attributes(minted.setCookies()[0]));
+    expect(attributes(cleared.setCookies()[0])).toContain('Path=/');
+  });
+
+  it('keeps cookies already on the response, and ignores malformed names or no cookies', () => {
+    const { res, setCookies } = fakeRes();
+    res.setHeader('Set-Cookie', 'session=; Max-Age=0');
+    clearGateProofCookies(reqWithCookie('b4m_pg_=x; b4m_pg_bad id=x; b4m_pg_bad"id=x'), res);
+    clearGateProofCookies(reqWithCookie(undefined), res);
+    expect(setCookies()).toEqual(['session=; Max-Age=0']);
   });
 });

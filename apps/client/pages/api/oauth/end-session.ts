@@ -18,6 +18,8 @@ import passport from 'passport';
 import { z } from 'zod';
 import { oauthClientRepository } from '@bike4mind/database';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
+import { readRefreshCookie } from '@bike4mind/server-utils/auth/refreshCookie';
+import { clearGateProofCookies } from '@bike4mind/server-utils/services/publish/publishGateToken';
 import { baseApi } from '@server/middlewares/baseApi';
 import { verifyIdTokenHint } from '@server/auth/oauthServer';
 import { logOAuthError } from '@server/auth/oauthErrorLog';
@@ -78,7 +80,11 @@ const handler = baseApi({ auth: false, allowedMethods: ['POST'] })
     }
 
     const user = await resolveBrowserSession(req, res);
-    if (!user) return res.status(200).json({ status: 'signed_out', redirect_to: redirectTo });
+    if (!user) {
+      // A session that is already over still ends page access; a visitor who never had one keeps theirs.
+      if (req.headers.authorization || readRefreshCookie(req)) clearGateProofCookies(req, res);
+      return res.status(200).json({ status: 'signed_out', redirect_to: redirectTo });
+    }
 
     // Without a hint naming this user, a link from any site could sign them out silently.
     if (confirm !== true && hint?.sub !== user.id) {

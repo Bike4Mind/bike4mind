@@ -206,6 +206,16 @@ describe('POST /api/auth/refreshToken - account state', () => {
       expect(mockSetCookie).toHaveBeenCalledWith(res, 'new-refresh');
     });
 
+    // The passphrase prompt asks for a refresh on every load, so clearing here would undo a typed passphrase.
+    it('leaves page access alone when a stale session is refused', async () => {
+      mockRotateSession.mockRejectedValue(new Error('Invalid refresh token'));
+      const { req, res } = fire();
+      req.headers.cookie = 'b4m_rt=sid.old; b4m_pg_pageA=proof';
+
+      await expect(handler(req, res)).rejects.toThrow('Invalid refresh token');
+      expect([res.getHeader('Set-Cookie') ?? []].flat().join()).not.toContain('b4m_pg_');
+    });
+
     it('lets the service re-check the admin behind an impersonation session', async () => {
       const { req, res } = fire();
       await handler(req, res);

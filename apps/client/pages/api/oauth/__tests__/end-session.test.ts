@@ -78,7 +78,10 @@ vi.mock('@bike4mind/services', () => ({
   userService: { updateLogoutTime: h.updateLogoutTime, revokeUserSessions: h.revokeUserSessions },
   authSessionService: { revokeSession: h.revokeSession },
 }));
-vi.mock('@bike4mind/server-utils/auth/refreshCookie', () => ({ clearSessionCookies: h.clearSessionCookies }));
+vi.mock('@bike4mind/server-utils/auth/refreshCookie', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/auth/refreshCookie')>()),
+  clearSessionCookies: h.clearSessionCookies,
+}));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: h.logEvent }));
 vi.mock('@server/utils/authAudit', () => ({ logAuthAudit: h.logAuthAudit }));
 vi.mock('@server/middlewares/apiKeyAuth', () => ({ isApiKeyAuth: () => false }));
@@ -97,17 +100,23 @@ const hintFor = (userId: string, clientId = CLIENT_ID) =>
 /** What the mocked passport.authenticate hands its callback: (err, user), or calls `next` when `viaNext`. */
 let session: { err: Error | null; user: unknown; viaNext?: boolean };
 
-async function call(body: Record<string, unknown> | undefined, opts: { bearer?: boolean } = { bearer: true }) {
+async function call(
+  body: Record<string, unknown> | undefined,
+  opts: { bearer?: boolean; cookie?: string } = { bearer: true }
+) {
   const { req, res } = createMocks({
     method: 'POST',
     body,
-    headers: opts.bearer === false ? {} : { authorization: 'Bearer browser.token' },
+    headers: {
+      ...(opts.bearer === false ? {} : { authorization: 'Bearer browser.token' }),
+      ...(opts.cookie ? { cookie: opts.cookie } : {}),
+    },
   });
   if (body === undefined) req.body = undefined;
   const logger = { warn: vi.fn() };
   Object.assign(req, { logger });
   await h.handler!(req as unknown as Request, res as unknown as Response);
-  return { status: res._getStatusCode(), json: res._getJSONData(), req, logger };
+  return { status: res._getStatusCode(), json: res._getJSONData(), req, res, logger };
 }
 
 const expectSessionUntouched = () => {
@@ -261,6 +270,18 @@ describe('POST /api/oauth/end-session - sign-out', () => {
 });
 
 describe('POST /api/oauth/end-session - no Bike4Mind session', () => {
+  it.each([
+    ['a rejected token', { bearer: true, cookie: 'b4m_pg_pageA=proof' }, true],
+    ['only a session cookie', { bearer: false, cookie: 'b4m_rt=sid.old; b4m_pg_pageA=proof' }, true],
+    ['no session at all', { bearer: false, cookie: 'b4m_pg_pageA=proof' }, false],
+  ])('with %s, ends page access: %#', async (_n, opts, clears) => {
+    session = { err: null, user: false };
+    const { status, res } = await call({ client_id: CLIENT_ID }, opts);
+    expect(status).toBe(200);
+    const cookies = [res.getHeader('Set-Cookie') ?? []].flat().map(String);
+    expect(cookies.some(cookie => cookie.startsWith('b4m_pg_pageA=; Max-Age=0'))).toBe(clears);
+  });
+
   it.each([
     ['no Authorization header', { bearer: false }, () => undefined],
     ['a token passport rejects', { bearer: true }, () => (session = { err: null, user: false })],

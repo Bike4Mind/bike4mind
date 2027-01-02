@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import type { Request, Response } from 'express';
+import { appendSetCookie } from '../../auth/refreshCookie';
 import { Config } from '../../utils/config';
 
 // Publish access-gate proof token (passphrase mode).
@@ -21,6 +22,12 @@ const GATE_TOKEN_AUDIENCE = 'publish-passphrase-gate';
  *  exposure window. */
 export const GATE_TOKEN_TTL_SECONDS = 2 * 60 * 60;
 
+/**
+ * For a member of the team a page is shown to. The proof carries no identity, so it cannot be re-checked
+ * against the roster: this is how long an open page can outlast the membership or the owner's choice.
+ */
+export const TEAM_GATE_TOKEN_TTL_SECONDS = 15 * 60;
+
 const GateTokenClaimsSchema = z.object({
   publicId: z.string().min(1),
 });
@@ -30,16 +37,18 @@ export type GateTokenClaims = z.infer<typeof GateTokenClaimsSchema>;
 /** publicIds are URL-safe; enforce that before using one in a cookie name. */
 const SAFE_PUBLIC_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+const GATE_COOKIE_PREFIX = 'b4m_pg_';
+
 export function gateCookieName(publicId: string): string | null {
   if (!SAFE_PUBLIC_ID.test(publicId)) return null;
-  return `b4m_pg_${publicId}`;
+  return `${GATE_COOKIE_PREFIX}${publicId}`;
 }
 
-export function signGateToken(claims: GateTokenClaims): string {
+export function signGateToken(claims: GateTokenClaims, ttlSeconds: number = GATE_TOKEN_TTL_SECONDS): string {
   const payload = GateTokenClaimsSchema.parse(claims);
   return jwt.sign(payload, Config.JWT_SECRET, {
     audience: GATE_TOKEN_AUDIENCE,
-    expiresIn: GATE_TOKEN_TTL_SECONDS,
+    expiresIn: ttlSeconds,
   });
 }
 
@@ -92,21 +101,30 @@ export function gateProofSecondsLeft(req: Request, publicId: string, nowMs = Dat
 /** Set the proof cookie. SameSite=Lax so it rides top-level navigations to
  *  `/p/...` after the prompt page reloads; HttpOnly so bundle JS can't read it
  *  (the sandboxed iframe is opaque-origin anyway, belt and suspenders). */
-export function setGateProofCookie(res: Response, publicId: string): boolean {
+export function setGateProofCookie(
+  res: Response,
+  publicId: string,
+  ttlSeconds: number = GATE_TOKEN_TTL_SECONDS
+): boolean {
   const name = gateCookieName(publicId);
   if (!name) return false;
-  const token = signGateToken({ publicId });
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
-  const cookie = `${name}=${token}; Path=/; Max-Age=${GATE_TOKEN_TTL_SECONDS}; HttpOnly; SameSite=Lax${secure}`;
-  // Append rather than overwrite: `res.setHeader('Set-Cookie', string)` replaces
-  // any Set-Cookie already on the response (Node treats a string value as the
-  // whole header), so coexist with other cookies by preserving prior values.
-  const existing = res.getHeader('Set-Cookie');
-  const next = existing
-    ? Array.isArray(existing)
-      ? [...existing.map(String), cookie]
-      : [String(existing), cookie]
-    : cookie;
-  res.setHeader('Set-Cookie', next);
+  const token = signGateToken({ publicId }, ttlSeconds);
+  appendSetCookie(res, `${name}=${token}; Max-Age=${ttlSeconds}${gateCookieAttributes()}`);
   return true;
+}
+
+/** Shared by set and clear: a browser only drops a cookie when the name and Path match. */
+function gateCookieAttributes(): string {
+  return `; Path=/; HttpOnly; SameSite=Lax${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`;
+}
+
+/** Expire every page proof the request carries, so sign-out ends page access along with the session. */
+export function clearGateProofCookies(req: Pick<Request, 'headers'>, res: Response): void {
+  const names = (req.headers.cookie ?? '').split(';').map(part => part.split('=', 1)[0].trim());
+  for (const name of new Set(names)) {
+    if (!name.startsWith(GATE_COOKIE_PREFIX)) continue;
+    // Request input echoed into a header, so only names this module could have set.
+    if (gateCookieName(name.slice(GATE_COOKIE_PREFIX.length)) !== name) continue;
+    appendSetCookie(res, `${name}=; Max-Age=0${gateCookieAttributes()}`);
+  }
 }

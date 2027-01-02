@@ -152,6 +152,8 @@ export const ExploreItemSchema = z.object({
   isOwn: z.boolean(),
   publisher: ExplorePublisherSchema,
   thumbnailUrl: z.string().optional(),
+  /** Team tab only: the viewer's team opens this page past its passphrase, through POST /api/publish/gate/owner. */
+  passphraseProtected: z.boolean().optional(),
 });
 export type ExploreItem = z.infer<typeof ExploreItemSchema>;
 
@@ -263,7 +265,11 @@ export const ExplorePublicPublisherSchema = z.object({
 });
 export type ExplorePublicPublisher = z.infer<typeof ExplorePublicPublisherSchema>;
 
-export const ExplorePublicItemSchema = ExploreItemSchema.omit({ myReactions: true, isOwn: true }).extend({
+export const ExplorePublicItemSchema = ExploreItemSchema.omit({
+  myReactions: true,
+  isOwn: true,
+  passphraseProtected: true,
+}).extend({
   publisher: ExplorePublicPublisherSchema,
 });
 export type ExplorePublicItem = z.infer<typeof ExplorePublicItemSchema>;

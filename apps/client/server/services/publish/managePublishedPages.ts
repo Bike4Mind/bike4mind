@@ -39,12 +39,13 @@ import {
   mayUnpublishPublication,
   ownerLivePublicationsFilter,
   type ControlledPublication,
+  organizationMemberIds,
 } from './publicationControl';
 import { OFFICIAL_POST_ERROR_CODES, officialMustBePublic, recordOfficialPostChange } from './officialPublication';
 import { assertNotOwnerOnly, PAGE_OWNER_ONLY_ERROR_CODE } from './ownerOnlyPage';
 import { consumePublishAction } from './publishRateLimit';
 import { isExploreOpenTo, isExplorePublicOpen } from './exploreAccess';
-import { isTeamPage, teamListingAfterChange } from './teamListing';
+import { isTeamPage, isTeamShareable, teamListingAfterChange } from './teamListing';
 import { enforceExposureCeiling, opensComments, pageAudience } from './exposureCeiling';
 import type { PublishedPageRecord } from './listPublishedPages';
 
@@ -205,7 +206,8 @@ export interface PublishedPagePatch {
   listedInExplore?: boolean;
   /** Who Explore shows the listed page to. Only the owner may choose `everyone`; listing without it means `members`. */
   exploreAudience?: ExploreAudience;
-  /** Shown to the page's team in Explore. Only the owner may turn it on; cleared whenever the page is not a Team page. */
+  /** Shown to a team in Explore: a Team page's own, or for a public personal page the one the owner is working
+   *  in, whose members then skip the access gate. Only the owner may turn it on. */
   listedForTeam?: boolean;
   /** `null` clears the gate. */
   accessGate?: PublishedPageAccessGatePatch;
@@ -412,15 +414,33 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     ownerId: artifact.ownerId,
     actor: user,
   });
-  if (patch.listedForTeam && !isTeamPage(artifact)) {
-    fail(BadRequestError, 'invalid_override', 'Share the page with your team to show it to them in Explore');
+  const teamShareable = isTeamShareable(artifact);
+  if (patch.listedForTeam && !isTeamPage(artifact) && !teamShareable) {
+    fail(
+      BadRequestError,
+      'invalid_override',
+      artifact.tier === 'user'
+        ? 'Make the page public, with or without a passphrase, to show it to your team in Explore'
+        : 'Share the page with your team to show it to them in Explore'
+    );
   }
   const listsForTeam = patch.listedForTeam ?? teamListing.listedForTeam;
   const turnsOnTeamListing = !!listsForTeam && !artifact.listedForTeam;
   if (listsForTeam !== undefined) {
+    if (turnsOnTeamListing && teamShareable) {
+      // From the signed-in account, never the request.
+      const teamId = user.organizationId ? String(user.organizationId) : null;
+      if (!teamId || !(await organizationMemberIds(teamId)).includes(String(user.id))) {
+        fail(ForbiddenError, 'forbidden', 'Switch to the team you want to show this page to first');
+      }
+      artifact.teamOrganizationId = teamId;
+    }
     artifact.listedForTeam = listsForTeam;
     // As above: also undoes a listing saved since this page was loaded.
-    if (!listsForTeam) artifact.markModified('listedForTeam');
+    if (!listsForTeam) {
+      artifact.markModified('listedForTeam');
+      artifact.teamOrganizationId = undefined;
+    }
   }
 
   // Compared against the pre-PATCH value so an implicit de-arm counts: the flag changes the cached
@@ -501,8 +521,14 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     };
   }
   if (turnsOnTeamListing) {
-    // The same for a team listing, which only the page's owner may start.
-    artifact.$where = { ...samePublisher, ownerId: artifact.ownerId, visibility: before.visibility };
+    // The same for a team listing, which only the page's owner may start. The gate too: the owner was told
+    // whether members would skip one.
+    artifact.$where = {
+      ...artifact.$where,
+      ownerId: artifact.ownerId,
+      visibility: before.visibility,
+      ...(gateKindBefore ? { 'accessGate.kind': gateKindBefore } : { accessGate: null }),
+    };
   }
   try {
     await artifact.save();

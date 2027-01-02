@@ -14,7 +14,7 @@ describe('published artifact team explore index migration', () => {
 
     const declared = PublishedArtifact.schema
       .indexes()
-      .filter(([, options]) => options.partialFilterExpression?.listedForTeam);
+      .filter(([key, options]) => options.partialFilterExpression?.listedForTeam && 'scopeId' in key);
     expect(declared).toHaveLength(1);
     expect(createIndex).toHaveBeenCalledOnce();
     const [key, options] = createIndex.mock.calls[0];

@@ -33,7 +33,9 @@ vi.mock('@bike4mind/server-utils/services/publish/invalidatePublishCdn', async i
 import { checkVisibility } from './checkVisibility';
 import { addExploreReaction } from './exploreReactions';
 import { listExplorePages, listPublicExplorePages } from './listExplorePages';
+import { listPublishedPages } from './listPublishedPages';
 import { updatePublishedPage, type PublishedPagePatch } from './managePublishedPages';
+import { teamShareFields } from './teamShare';
 import { viewerTeamId } from './viewerTeam';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -353,6 +355,7 @@ describe('the team listing switch', () => {
     const team = await makeTeam('North');
     const author = await member(team);
     const isPrivate = await makePage(author, team, { visibility: 'private', listedForTeam: false });
+    // Personal pages qualify only while public: see "a personal page shown to the team".
     const personal = await makePage(author, team, {
       tier: 'user',
       scopeId: author,
@@ -425,5 +428,189 @@ describe('the team listing switch', () => {
     await expect(patchAs(author, publicId, { listedForTeam: true })).rejects.toMatchObject({ statusCode: 409 });
     save.mockRestore();
     expect(await stored(publicId)).toMatchObject({ ownerId: successor, listedForTeam: false });
+  });
+});
+
+describe('a personal page shown to the team', () => {
+  const PASSPHRASE = { kind: 'passphrase', passphraseHash: 'x' };
+  const makePersonal = (author: string, team: string, over: Record<string, unknown> = {}) =>
+    makePage(author, team, {
+      tier: 'user',
+      scopeId: author,
+      visibility: 'public',
+      accessGate: PASSPHRASE,
+      listedForTeam: false,
+      ...over,
+    });
+  /** The page's own admission, with no passphrase entered. */
+  const opens = async (publicId: string, viewerId: string | null) => {
+    const page = await stored(publicId);
+    const viewer = viewerId ? await signedIn(viewerId) : undefined;
+    const access = await checkVisibility(
+      {
+        ...page,
+        accessGate: page.accessGate ?? null,
+        organizationId: page.organizationId ?? null,
+        ...teamShareFields(page),
+      } as never,
+      viewer && { ...viewer, organizationId: viewer.organizationId ? String(viewer.organizationId) : null },
+      { passphraseVerified: false }
+    );
+    return access.ok;
+  };
+  async function shared(over: Record<string, unknown> = {}) {
+    const team = await makeTeam('North');
+    const author = await member(team);
+    const mate = await member(team);
+    const publicId = await makePersonal(author, team, over);
+    await patchAs(author, publicId, { listedForTeam: true });
+    return { team, author, mate, publicId };
+  }
+
+  it('is off by default: teammates neither find it nor open it', async () => {
+    const team = await makeTeam('North');
+    const author = await member(team);
+    const mate = await member(team);
+    const publicId = await makePersonal(author, team);
+    expect(ids(await openTab(mate))).toEqual([]);
+    expect(await opens(publicId, mate)).toBe(false);
+  });
+
+  it.each([
+    ['passphrase', PASSPHRASE],
+    ['email domain', { kind: 'domain', allowedDomains: ['elsewhere.test'] }],
+  ])('lets members find and open a page with a %s gate, and nobody else', async (_kind, accessGate) => {
+    const { team, mate, publicId } = await shared({ accessGate });
+    const other = await makeTeam('South');
+    const outsider = await member(other);
+    const stalePointer = await makeUser({ organizationId: oid(team) });
+
+    expect(await stored(publicId)).toMatchObject({ listedForTeam: true, teamOrganizationId: team });
+    expect(ids(await openTab(mate))).toEqual([publicId]);
+    expect(await opens(publicId, mate)).toBe(true);
+    for (const viewer of [outsider, stalePointer, await makeUser()]) {
+      expect(ids(await openTab(viewer))).toEqual([]);
+      expect(await opens(publicId, viewer)).toBe(false);
+    }
+    expect(await opens(publicId, null)).toBe(false);
+  });
+
+  it('tells its owner, in their own page list, which team it is shown to', async () => {
+    const { team, author, publicId } = await shared();
+    const { items } = await listPublishedPages({ user: (await signedIn(author)) as never, mine: true });
+    expect(items).toMatchObject([{ publicId, listedForTeam: true, teamOrganizationId: team }]);
+  });
+
+  it('never reaches a public tab or the signed-out list while it is gated', async () => {
+    const { mate } = await shared();
+    for (const tab of ['new', 'trending']) expect(ids(await openTab(mate, { tab }))).toEqual([]);
+    const visitor = await listPublicExplorePages({
+      query: ExplorePublicQuerySchema.parse({ tab: 'new' }) as ExploreQuery,
+    });
+    expect(ids(visitor)).toEqual([]);
+  });
+
+  it('ends for a member who leaves', async () => {
+    const { team, mate, publicId } = await shared();
+    await dropMembership(mate, team);
+    expect(ids(await openTab(mate))).toEqual([]);
+    expect(await opens(publicId, mate)).toBe(false);
+  });
+
+  it('ends for a member who works in another team, until they switch back', async () => {
+    const { team, mate, publicId } = await shared();
+    await join(mate, await makeTeam('South'));
+    expect(await opens(publicId, mate)).toBe(false);
+    await setCurrentTeam(mate, team);
+    expect(await opens(publicId, mate)).toBe(true);
+  });
+
+  it('ends for everyone when its owner leaves, but not when the owner switches team', async () => {
+    const { team, author, mate, publicId } = await shared();
+    await join(author, await makeTeam('South'));
+    expect(ids(await openTab(mate))).toEqual([publicId]);
+    expect(await opens(publicId, mate)).toBe(true);
+
+    await dropMembership(author, team);
+    expect(ids(await openTab(mate))).toEqual([]);
+    expect(await opens(publicId, mate)).toBe(false);
+  });
+
+  it('ends when the team is deleted', async () => {
+    const { team, mate, publicId } = await shared();
+    await Organization.updateOne({ _id: team }, { $set: { deletedAt: new Date() } });
+    expect(await opens(publicId, mate)).toBe(false);
+  });
+
+  it('ends when the owner turns it off or makes the page private, and going public again does not restore it', async () => {
+    const { author, mate, publicId } = await shared({ accessGate: undefined });
+    await patchAs(author, publicId, { visibility: 'private' });
+    expect(await opens(publicId, mate)).toBe(false);
+    await patchAs(author, publicId, { visibility: 'public' });
+    expect((await stored(publicId)).listedForTeam).toBe(false);
+
+    await patchAs(author, publicId, { listedForTeam: true });
+    await patchAs(author, publicId, { listedForTeam: false });
+    expect(ids(await openTab(mate))).toEqual([]);
+    expect((await stored(publicId)).teamOrganizationId).toBeUndefined();
+  });
+
+  it('tells the team list which pages are behind a passphrase, and only that list', async () => {
+    const { author, team, mate, publicId } = await shared();
+    const open = await makePersonal(author, team, { accessGate: undefined, listedInExplore: true });
+    await patchAs(author, open, { listedForTeam: true });
+    const flags = (await openTab(mate)).items.map(item => [item.publicId, item.passphraseProtected]);
+    expect(Object.fromEntries(flags)).toEqual({ [publicId]: true, [open]: undefined });
+    expect(JSON.stringify(await openTab(mate, { tab: 'new' }))).not.toContain('passphraseProtected');
+  });
+
+  it('answers 409 when a gate is added while an open page is being shown to the team', async () => {
+    const team = await makeTeam('North');
+    const author = await member(team);
+    const publicId = await makePersonal(author, team, { accessGate: undefined });
+    const realSave = PublishedArtifact.prototype.save;
+    const save = vi.spyOn(PublishedArtifact.prototype, 'save').mockImplementationOnce(async function (this: unknown) {
+      await PublishedArtifact.updateOne({ publicId }, { $set: { accessGate: PASSPHRASE } });
+      return realSave.call(this as never);
+    });
+    await expect(patchAs(author, publicId, { listedForTeam: true })).rejects.toMatchObject({ statusCode: 409 });
+    save.mockRestore();
+    expect((await stored(publicId)).listedForTeam).toBe(false);
+  });
+
+  it('survives an unrelated edit', async () => {
+    const { author, publicId } = await shared();
+    await patchAs(author, publicId, { title: 'Renamed', visibility: 'public' });
+    expect(await stored(publicId)).toMatchObject({ title: 'Renamed', listedForTeam: true });
+  });
+
+  it('takes the team from the account: refused without one, or with one the owner has left', async () => {
+    const team = await makeTeam('North');
+    const loner = await makeUser();
+    const former = await makeUser({ organizationId: oid(team) });
+    for (const author of [loner, former]) {
+      const publicId = await makePersonal(author, team);
+      await expect(patchAs(author, publicId, { listedForTeam: true })).rejects.toMatchObject({ statusCode: 403 });
+      expect((await stored(publicId)).teamOrganizationId).toBeUndefined();
+    }
+  });
+
+  it('cannot be turned on by an admin or an API key', async () => {
+    const team = await makeTeam('North');
+    const author = await member(team);
+    const admin = await member(team, { isAdmin: true });
+    const publicId = await makePersonal(author, team);
+    await expect(patchAs(admin, publicId, { listedForTeam: true })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(
+      patchAs(author, publicId, { listedForTeam: true }, { credential: { kind: 'api_key' } as never })
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('can be reacted to by a member only', async () => {
+    const { team, mate, publicId } = await shared();
+    const react = (userId: string, teamId: string | null) =>
+      addExploreReaction({ userId, teamId, publicId, type: EXPLORE_REACTION_TYPES[0] });
+    expect(await react(mate, team)).toMatchObject({ status: 'ok', myReactions: [EXPLORE_REACTION_TYPES[0]] });
+    expect(await react(await makeUser(), null)).toEqual({ status: 'not_found' });
   });
 });

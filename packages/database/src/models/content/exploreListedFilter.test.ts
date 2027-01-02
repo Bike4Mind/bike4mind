@@ -153,8 +153,8 @@ describe('teamListedFilter', () => {
     listedInExplore: false,
     listedForTeam: true,
   };
-  const teamSlugs = async (organizationId = 'org1') =>
-    (await PublishedArtifact.find(teamListedFilter(organizationId)).select('slug').lean())
+  const teamSlugs = async (organizationId = 'org1', memberIds: string[] = []) =>
+    (await PublishedArtifact.find(teamListedFilter(organizationId, memberIds)).select('slug').lean())
       .map(page => page.slug)
       .sort();
 
@@ -173,6 +173,20 @@ describe('teamListedFilter', () => {
 
     expect(await teamSlugs()).toEqual(['ok']);
     expect(await teamSlugs('org2')).toEqual(['other-team']);
+  });
+
+  it("adds the public personal pages the team's current members show it, gated or not", async () => {
+    const page = { ownerId: 'mate', visibility: 'public', listedForTeam: true, teamOrganizationId: 'org1' };
+    await make('open', page);
+    await make('gated', { ...page, accessGate: { kind: 'passphrase', passphraseHash: 'x' } });
+    await make('former-member', { ...page, ownerId: 'gone' });
+    await make('other-team', { ...page, teamOrganizationId: 'org2' });
+    await make('off', { ...page, listedForTeam: false });
+    await make('private', { ...page, visibility: 'private' });
+    await make('project', { ...page, tier: 'project' });
+
+    expect(await teamSlugs('org1', ['mate'])).toEqual(['gated', 'open']);
+    expect(await teamSlugs('org1', [])).toEqual([]);
   });
 
   it('lists a gated page, since members open it without the gate', async () => {
@@ -197,11 +211,12 @@ describe('teamListedFilter', () => {
   it('is served by the partial team index', async () => {
     await PublishedArtifact.syncIndexes();
     await make('ok', teamPage);
-    const explained = (await PublishedArtifact.find(teamListedFilter('org1'))
+    const explained = (await PublishedArtifact.find(teamListedFilter('org1', ['owner-a']))
       .sort({ publishedAt: -1, publicId: 1 })
       .explain()) as unknown as { queryPlanner: { winningPlan: unknown } };
     const plan = JSON.stringify(explained.queryPlanner.winningPlan);
     expect(plan).toContain('scopeId_1_publishedAt_-1_publicId_1');
+    expect(plan).toContain('teamOrganizationId_1_publishedAt_-1_publicId_1');
     expect(plan).not.toContain('"stage":"SORT"');
   });
 });

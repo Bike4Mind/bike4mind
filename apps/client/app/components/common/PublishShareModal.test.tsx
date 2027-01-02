@@ -3003,6 +3003,125 @@ describe('PublishShareModal - Show in Explore', () => {
     expect(exploreToggle().checked).toBe(false);
   });
 
+  describe('"Show to my team in Explore" on a personal page', () => {
+    const teamToggle = () => screen.getByTestId('publish-share-team-share-toggle') as HTMLInputElement;
+    const teamHelper = () => screen.getByTestId('publish-share-team-share-helper').textContent;
+    const bodies = () => apiPatch.mock.calls.map(([, body]) => body as Record<string, unknown>);
+    const teamPatches = () => bodies().filter(body => 'listedForTeam' in body);
+    const usePassphrase = () => {
+      fireEvent.click(radio('passphrase')!);
+      const passphrase = screen
+        .getAllByTestId('publish-share-gate-passphrase')
+        .find(element => element instanceof HTMLInputElement && element.type === 'password');
+      fireEvent.change(passphrase!, { target: { value: 'maple orbit 42' } });
+    };
+    const create = async () => {
+      fireEvent.click(screen.getByTestId('publish-share-create'));
+      await screen.findByTestId('publish-share-url');
+    };
+
+    beforeEach(() => {
+      userState.currentUser = { id: 'me', organizationId: 'org-1' };
+      useSelectedAccount.setState({ selectedAccount: { id: 'org-1', name: 'Acme', personal: false } as never });
+    });
+    afterEach(() => useSelectedAccount.setState({ selectedAccount: null }));
+
+    it('is off, and publishing never turns it on', async () => {
+      renderModal();
+      expect(teamToggle().checked).toBe(false);
+      await create();
+      expect(teamToggle().checked).toBe(false);
+      expect(teamPatches()).toEqual([]);
+    });
+
+    it('works with a passphrase, says members skip it, and is saved after the gate', async () => {
+      renderModal();
+      usePassphrase();
+      expect(exploreToggle().disabled).toBe(true);
+      expect(teamToggle().disabled).toBe(false);
+      expect(teamHelper()).toBe(
+        'Members of Acme can find this page in Explore and open it without the passphrase. It shows your name and avatar.'
+      );
+      fireEvent.click(teamToggle());
+      expect(apiPatch).not.toHaveBeenCalled();
+      await create();
+      expect(teamPatches()).toEqual([{ listedForTeam: true }]);
+      const keys = bodies().map(body => Object.keys(body));
+      expect(keys.findIndex(k => k.includes('accessGate'))).toBeGreaterThanOrEqual(0);
+      expect(keys.findIndex(k => k.includes('accessGate'))).toBeLessThan(
+        keys.findIndex(k => k.includes('listedForTeam'))
+      );
+      expect(teamToggle().checked).toBe(true);
+    });
+
+    it('is disabled on a private page and never saved from one', async () => {
+      renderModal();
+      fireEvent.click(teamToggle());
+      fireEvent.click(screen.getByTestId('publish-share-visibility-private'));
+      expect(teamToggle().disabled).toBe(true);
+      expect(teamHelper()).toBe('Make the page public, with or without a passphrase, to show it to your team.');
+      await create();
+      expect(teamPatches()).toEqual([]);
+    });
+
+    it('goes back to off when the save fails, and says so', async () => {
+      apiPatch.mockImplementation((_url: string, body: Record<string, unknown>) =>
+        'listedForTeam' in body ? Promise.reject(new Error('nope')) : Promise.resolve({ data: {} })
+      );
+      renderModal();
+      fireEvent.click(teamToggle());
+      await create();
+      expect(teamToggle().checked).toBe(false);
+      expect(toast.warning).toHaveBeenCalledWith(
+        'Published, but showing it to your team failed - you can turn it on below.'
+      );
+    });
+
+    it.each([
+      ['passphrase', 'open it without the passphrase'],
+      ['domain', 'open it with any email address'],
+    ] as const)('says members skip the %s gate already stored on the page being updated', async (gateKind, skips) => {
+      renderModal({
+        resolveExisting: listedExisting({ tier: 'user', ownerId: 'me', listedInExplore: false, gateKind }),
+      });
+      await waitFor(() => expect(teamHelper()).toContain(skips));
+      expect(radio('none')!.checked).toBe(true);
+
+      fireEvent.click(radio('new')!);
+      expect(teamHelper()).toBe('Members of Acme can find this page in Explore, shown with your name and avatar.');
+    });
+
+    it('does not name the current team on a page shown to another one', async () => {
+      renderModal({
+        resolveExisting: listedExisting({
+          tier: 'user',
+          ownerId: 'me',
+          listedInExplore: false,
+          listedForTeam: true,
+          teamOrganizationId: 'org-2',
+        }),
+      });
+      await waitFor(() => expect(teamHelper()).toContain('Members of the team you chose'));
+      expect(teamToggle().checked).toBe(true);
+
+      fireEvent.click(radio('new')!);
+      expect(teamHelper()).toContain('Members of Acme');
+      fireEvent.click(radio('update')!);
+      expect(teamHelper()).toContain('Members of the team you chose');
+
+      await create();
+      expect(teamHelper()).toContain('Members of the team you chose');
+      expect(teamPatches()).toEqual([]);
+    });
+
+    it('is not offered to someone who is not working in an organization', () => {
+      useSelectedAccount.setState({ selectedAccount: null });
+      userState.currentUser = { id: 'me' };
+      renderModal();
+      expect(screen.queryByTestId('publish-share-team-share-toggle')).toBeNull();
+    });
+  });
+
   describe('for a Team page', () => {
     const TEAM_RESULT = { publicId: 'pub-1', url: '/p/o/org-1/s', tier: 'organization' } as PublishResult;
     const pick = (value: string) => fireEvent.click(screen.getByTestId(`publish-share-visibility-${value}`));

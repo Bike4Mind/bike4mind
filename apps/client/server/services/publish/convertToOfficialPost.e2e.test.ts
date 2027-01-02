@@ -255,6 +255,20 @@ describe('converting a personal page', () => {
     expect(after.embedOrigins ?? []).toEqual([]);
   });
 
+  it('ends the sharing of a personal page with a team', async () => {
+    const publicId = await personalPage({
+      visibility: 'public',
+      accessGate: { kind: 'passphrase', passphraseHash: 'hash' },
+      listedForTeam: true,
+      teamOrganizationId: OTHER_ORG,
+    });
+    expect((await page(publicId)).teamOrganizationId).toBe(OTHER_ORG);
+    await convert(publicId);
+    const after = await page(publicId);
+    expect(after).toMatchObject({ ...OFFICIAL, listedForTeam: false });
+    expect(after.teamOrganizationId).toBeUndefined();
+  });
+
   it('refuses anyone but the owner, a platform admin and another publisher included', async () => {
     const publicId = await personalPage();
     await setOrg({ publisherUserIds: [AUTHOR, MEMBER] });

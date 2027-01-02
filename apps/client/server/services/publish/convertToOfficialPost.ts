@@ -359,6 +359,7 @@ export async function convertToOfficialPost(input: ConvertToOfficialPostInput): 
         },
         $unset: {
           gatedToGroupId: 1,
+          teamOrganizationId: 1,
           // Embedding is granted on an open page only, so a list left on any other page was not in force.
           ...(page.visibility !== 'public' || page.accessGate ? { embedOrigins: 1 } : {}),
         },

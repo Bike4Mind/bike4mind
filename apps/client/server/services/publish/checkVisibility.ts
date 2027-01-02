@@ -2,6 +2,7 @@ import type { PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4min
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import type { PublishUser } from './checkScopePermission';
 import { ownerHoldsPublication } from './publicationControl';
+import { teamShareAdmits, type TeamSharedPage } from './teamShare';
 
 /**
  * Publish - shared visibility gate for a PublishedArtifact. One code path for
@@ -19,11 +20,12 @@ import { ownerHoldsPublication } from './publicationControl';
  *  - passphrase -> anyone with the link who has presented the passphrase this
  *                  session (proof cookie -> ctx.passphraseVerified)
  *  - domain     -> logged-in viewers whose VERIFIED email domain is allowlisted
- * Owner/admin always pass their own gate.
+ * Owner/admin always pass their own gate, and so do members of the team the owner shows the page to
+ * (teamShare.ts). That last rule is for the page itself: a share link still asks for its gate.
  */
 
 /** The minimal artifact shape the gate needs. */
-export interface VisibilityCheckArtifact {
+export interface VisibilityCheckArtifact extends TeamSharedPage {
   visibility: PublishVisibility;
   ownerId: string;
   /** Required for the same reason as `accessGate`: the owner arm depends on it for org-tier pages. */
@@ -80,7 +82,8 @@ export async function checkVisibility(
   if (artifact.visibility === 'public') {
     // An owner who no longer holds the page (left its org) does not get the owner's gate bypass.
     const holdsIt = !!user?.id && (await ownerHoldsPublication(artifact, String(user.id)));
-    return checkAccessGate(artifact.accessGate, holdsIt ? artifact.ownerId : '', user, ctx);
+    const access = await checkAccessGate(artifact.accessGate, holdsIt ? artifact.ownerId : '', user, ctx);
+    return !access.ok && (await teamShareAdmits(artifact, user)) ? { ok: true } : access;
   }
   if (!user?.id) return { ok: false, status: 401, error: 'Authentication required' };
   if (user.isAdmin) return { ok: true };

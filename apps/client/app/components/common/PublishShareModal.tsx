@@ -53,6 +53,7 @@ import { PublishAsPicker, type PublishAsChoice } from './PublishAsPicker';
 import { MakeOfficialPost } from './MakeOfficialPost';
 import { ShareActions } from './ShareActions';
 import { EmbedAllowlistEditor } from './EmbedAllowlistEditor';
+import { PersonalTeamShareToggle } from './PersonalTeamShareToggle';
 import { ExploreListingToggle, EXPLORE_LISTING_COPY } from './ExploreListingToggle';
 import { ClearGateConfirmModal, StoredGateNote, STORED_GATE_CLEARED_MESSAGE } from './StoredGateClear';
 import { getPublishAccess, LIGHT_WARNING_TEXT, PUBLISH_ACCESS_META, type PublishAccess } from './PublishAccessBadge';
@@ -115,8 +116,12 @@ export interface PublishShareModalProps {
     discoverable?: boolean;
     /** Seeds the "Show in Explore" switch; `ownerId` decides whether this user may turn it on. */
     listedInExplore?: boolean;
-    /** Seeds the same switch on a page published to a team. */
+    /** Seeds the same switch on a page published to a team, and "Show to my team in Explore" on a personal one. */
     listedForTeam?: boolean;
+    /** The team a personal page is shown to while `listedForTeam` is on. */
+    teamOrganizationId?: string;
+    /** The gate stored on the page, which an update keeps. Absent when it has none. */
+    gateKind?: StoredGate;
     exploreAudience?: ExploreAudience;
     ownerId?: string;
     /** Set when the page became an official post of the organization in `scopeId`. */
@@ -414,6 +419,9 @@ export function PublishShareModal({
   // A Team page has its own listing. Null until it is chosen or stored: the server's default then applies.
   const [teamChoice, setTeamChoice] = useState<boolean | null>(null);
   const [pageScopeId, setPageScopeId] = useState<string | null>(null);
+  // "Show to my team in Explore" on a personal page. Null follows the stored value; unlike a Team page it starts off.
+  const [teamShareChoice, setTeamShareChoice] = useState<boolean | null>(null);
+  const [shareTeamId, setShareTeamId] = useState<string | null>(null);
   const teamOrg = useTeamOrg();
   // Set once the owner flips the switch while it is enabled; an untouched stored listing survives a round trip through an ineligible choice.
   const exploreTouched = useRef(false);
@@ -471,6 +479,11 @@ export function PublishShareModal({
     listedInExplore?: boolean;
     /** The stored team listing; undefined when the prior publication is not a Team page. */
     teamListed?: boolean;
+    tier?: PublishScopeTier;
+    /** Whether the prior publication is a personal page its owner shows to a team. */
+    teamShared?: boolean;
+    teamOrganizationId?: string;
+    gateKind?: StoredGate;
     exploreAudience?: ExploreAudience;
     ownerId?: string;
   } | null>(null);
@@ -551,6 +564,8 @@ export function PublishShareModal({
       setExploreOn(false);
       setTeamChoice(null);
       setPageScopeId(null);
+      setTeamShareChoice(null);
+      setShareTeamId(null);
       exploreTouched.current = false;
       setPageOwnerId(null);
       setAgentGrant(null);
@@ -641,10 +656,15 @@ export function PublishShareModal({
           listedInExplore: found.listedInExplore,
           teamListed:
             found.tier === 'organization' && found.visibility === 'organization' ? !!found.listedForTeam : undefined,
+          tier: found.tier,
+          teamShared: found.tier === 'user' && found.visibility === 'public' && !!found.listedForTeam,
+          teamOrganizationId: found.teamOrganizationId,
+          gateKind: found.gateKind,
           exploreAudience: found.exploreAudience,
           ownerId: found.ownerId,
         });
         if (found.ownerId) setPageOwnerId(found.ownerId);
+        setShareTeamId(found.teamOrganizationId ?? null);
         if (found.publishedAs === 'organization' && found.scopeId) setConvertedOrgId(found.scopeId);
         setMode('update');
         // Carry the existing publication's exposure into the (now default) "update" action.
@@ -693,6 +713,8 @@ export function PublishShareModal({
           setDiscoverableOn(state.discoverable);
           setExploreOn(state.listedInExplore);
           setTeamChoice(state.listedForTeam);
+          setTeamShareChoice(state.tier === 'user' && state.listedForTeam);
+          setShareTeamId(state.teamOrganizationId);
           setPageScopeId(state.scopeId);
           setExploreAudience(state.exploreAudience);
           setPageOwnerId(state.ownerId);
@@ -751,6 +773,8 @@ export function PublishShareModal({
     setPolicyError(null);
     setExploreOn(next === 'update' && !!existing?.listedInExplore);
     setTeamChoice(null);
+    setTeamShareChoice(null);
+    setShareTeamId((next === 'update' && existing?.teamOrganizationId) || null);
     setExploreAudience((next === 'update' && existing?.exploreAudience) || 'members');
     exploreTouched.current = false;
     setPageOwnerId(next === 'update' ? (existing?.ownerId ?? null) : null);
@@ -764,6 +788,14 @@ export function PublishShareModal({
   const teamDefault = (mode === 'update' ? existing?.teamListed : undefined) ?? exploreIsOwner;
   const teamOn = teamChoice ?? teamDefault;
   const teamName = !pageScopeId || pageScopeId === teamOrg?.id ? teamOrg?.name : undefined;
+  const isPersonalPage =
+    !isTeamPage && (result ? result.tier === 'user' : mode !== 'update' || (existing?.tier ?? 'user') === 'user');
+  const storedTeamShare = mode === 'update' && !!existing?.teamShared;
+  const teamShareOn = teamShareChoice ?? storedTeamShare;
+  // An update keeps the stored gate unless a new one is picked, so the switch has to name it before publishing too.
+  const keptGate = mode === 'update' ? (storedGate !== undefined ? storedGate : (existing?.gateKind ?? null)) : null;
+  const pickedGate = gateKind === 'none' ? keptGate : gateKind;
+  const teamShareGate = phase === 'shared' && storedGate !== undefined ? storedGate : pickedGate;
   const storedListed = !!existing?.listedInExplore;
   const storedAudience = existing?.exploreAudience ?? 'members';
   // Layout, not passive: a pending passive effect would run after a quick switch to "publish as new"
@@ -780,6 +812,15 @@ export function PublishShareModal({
       setExploreOn(next);
     },
     [exploreEligible]
+  );
+  const teamOrgId = teamOrg?.id ?? null;
+  const onTeamShareChange = useCallback(
+    (next: boolean) => {
+      setTeamShareChoice(next);
+      // The server records the team the owner is working in.
+      if (next) setShareTeamId(teamOrgId);
+    },
+    [teamOrgId]
   );
   const onExploreAudienceChange = useCallback((next: ExploreAudience) => {
     exploreTouched.current = true;
@@ -1069,6 +1110,30 @@ export function PublishShareModal({
         setTeamChoice(stored);
         void queryClient.invalidateQueries({ queryKey: ['explore'] });
       }
+      // Written after the gate, so members never skip one that is not there yet. A page leaving public was
+      // already taken out by the server.
+      if (r.tier === 'user' && visibility === 'public') {
+        let stored = storedTeamShare;
+        if (teamShareOn !== stored) {
+          try {
+            await updatePublishedListedForTeam(r.publicId, teamShareOn);
+            stored = teamShareOn;
+            if (teamShareOn) {
+              setShareTeamId(teamOrg?.id ?? null);
+              toast.success(EXPLORE_LISTING_COPY.teamListedToast);
+            }
+            void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
+            void queryClient.invalidateQueries({ queryKey: ['explore'] });
+          } catch {
+            toast.warning(
+              teamShareOn
+                ? 'Published, but showing it to your team failed - you can turn it on below.'
+                : 'Published, but removing it from your team failed - you can turn it off below.'
+            );
+          }
+        }
+        setTeamShareChoice(stored);
+      }
       // This is a page of the user's own, even when made next to one that became an official post.
       setConvertedOrgId(null);
       setPublishedAsOrg(null);
@@ -1174,6 +1239,7 @@ export function PublishShareModal({
       if (next !== 'public') setExploreOn(false);
       // The server shows a page its owner just shared with the team, and takes it out on the way back.
       setTeamChoice(result.tier === 'organization' && next === 'organization' && exploreIsOwner);
+      if (next !== 'public') setTeamShareChoice(false);
       void queryClient.invalidateQueries({ queryKey: ['explore'] });
       toast.success(next === 'public' ? 'Now public - anyone with the link can view' : `Visibility set to ${next}`);
     } catch (err) {
@@ -1727,6 +1793,22 @@ export function PublishShareModal({
               disabled={busy}
               testIdPrefix="publish-share-explore-listing"
             />
+            {isPersonalPage && (
+              <Box sx={{ mt: 2 }}>
+                <PersonalTeamShareToggle
+                  key={result?.publicId}
+                  publicId={result?.publicId}
+                  listed={teamShareOn}
+                  onListedChange={onTeamShareChange}
+                  isPublic={isPublic}
+                  gate={teamShareGate}
+                  teamOrganizationId={shareTeamId}
+                  isOwner={exploreIsOwner}
+                  disabled={busy}
+                  testIdPrefix="publish-share-team-share"
+                />
+              </Box>
+            )}
           </Box>
         )}
 

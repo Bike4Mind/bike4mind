@@ -29,6 +29,10 @@ export interface ExistingPublication {
   listedInExplore?: boolean;
   /** The same switch on a page published to a team. */
   listedForTeam?: boolean;
+  /** The team a personal page is shown to while `listedForTeam` is on. */
+  teamOrganizationId?: string;
+  /** The gate stored on the page, which an update keeps. Absent when it has none. */
+  gateKind?: 'passphrase' | 'domain';
   /** Who the listing is shown to; absent means signed-in people only. */
   exploreAudience?: ExploreAudience;
   /** Only the owner can turn the Explore listing on. */
