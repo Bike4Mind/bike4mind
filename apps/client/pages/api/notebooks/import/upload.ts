@@ -2,6 +2,7 @@ import { Permission } from '@bike4mind/common';
 import { Session } from '@bike4mind/database/auth';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
+import { ignoreIfNoneMatch } from '@server/middlewares/ignoreIfNoneMatch';
 import { S3Storage } from '@bike4mind/fab-pipeline';
 import { UploadTooLargeError, spoolRequestToFile } from '@server/utils/spoolRequestToFile';
 import { buildNotebookImportKeys, isValidNotebookImportId } from '@bike4mind/server-utils/utils/notebookImportKeys';
@@ -82,4 +83,4 @@ export const config = {
   },
 };
 
-export default handler;
+export default ignoreIfNoneMatch(handler);

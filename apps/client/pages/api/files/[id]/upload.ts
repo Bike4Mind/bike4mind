@@ -2,6 +2,7 @@ import { adminSettingsRepository, FabFile } from '@bike4mind/database';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
+import { ignoreIfNoneMatch } from '@server/middlewares/ignoreIfNoneMatch';
 import { MAX_FILE_SIZE_DEFAULT_MB } from '@bike4mind/server-utils/utils/maxFileSizeDefault';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { admitLandedUpload } from '@bike4mind/server-utils/s3/uploadSizeGate';
@@ -141,4 +142,4 @@ export const config = {
   },
 };
 
-export default handler;
+export default ignoreIfNoneMatch(handler);

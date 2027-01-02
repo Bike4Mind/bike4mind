@@ -3,6 +3,7 @@ import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { Session } from '@bike4mind/database/auth';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
+import { ignoreIfNoneMatch } from '@server/middlewares/ignoreIfNoneMatch';
 import { importHistoryService } from '@bike4mind/services';
 import { S3Storage } from '@bike4mind/fab-pipeline';
 import { resolveBrowserHistoryImportUploadUrl } from '@server/utils/browserUploadUrl';
@@ -144,4 +145,4 @@ export const config = {
   },
 };
 
-export default handler;
+export default ignoreIfNoneMatch(handler);
