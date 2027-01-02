@@ -39,6 +39,8 @@ vi.mock('@bike4mind/database', () => ({
   orgDomainClaimRepository: {},
   spaceRepository: {},
   spaceAuditRepository: {},
+  sessionRepository: { removeSpaceShares: vi.fn() },
+  agentRepository: { removeSpaceShares: vi.fn() },
   inviteRepository: {},
   userRepository: {},
   withTransaction: async (fn: () => unknown) => {

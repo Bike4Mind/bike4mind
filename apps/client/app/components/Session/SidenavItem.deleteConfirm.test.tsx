@@ -2,6 +2,7 @@ import React, { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createInstance } from 'i18next';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { ISessionDocument } from '@bike4mind/common';
@@ -17,13 +18,14 @@ vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSessionId: null }),
 }));
 const mutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false });
+const deleteAsync = vi.fn();
 const hasOnlyLowSignalPrompts = vi.fn();
 vi.mock('@client/app/hooks/data/sessions', () => ({
   useSessionHasOnlyLowSignalPrompts: (...args: unknown[]) => hasOnlyLowSignalPrompts(...args),
   useAutoRenameSession: () => mutation(),
   useCloneSession: () => mutation(),
   useCopySessionAsMarkdown: () => mutation(),
-  useDeleteSession: () => mutation(),
+  useDeleteSession: () => ({ mutateAsync: deleteAsync, isPending: false }),
   useDownloadSession: () => mutation(),
   useMoveSession: () => mutation(),
   useExportSessionToExcel: () => mutation(),
@@ -55,8 +57,9 @@ void i18n.init({ lng: 'en', resources: { en: { translation: enTranslations } }, 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: i18n.t.bind(i18n) }),
 }));
+const navigate = vi.fn();
 vi.mock('@tanstack/react-router', () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => navigate,
 }));
 
 // --- heavy child components (not under test) --------------------------------
@@ -70,11 +73,15 @@ vi.mock('@client/app/hooks/useAdminSettingsCache', () => ({
   useAdminSettingsCache: () => ({ isFeatureEnabled }),
 }));
 
+import { markDeleting, useDeletingSessions } from '@client/app/hooks/data/deletingSessions';
 import SidenavItem from './SidenavItem';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
+const queryClient = new QueryClient();
 const TestWrapper = ({ children }: { children: ReactNode }) => (
-  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  <QueryClientProvider client={queryClient}>
+    <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  </QueryClientProvider>
 );
 
 const TITLE = 'A/B & "C" <D> it\'s';
@@ -111,5 +118,40 @@ describe('SidenavItem - delete notebook confirmation', () => {
     expect(dialogText).not.toContain('&quot;');
     expect(dialogText).not.toContain('&lt;');
     expect(dialogText).not.toContain('&#39;');
+  });
+});
+
+describe('SidenavItem - leaving a deleted notebook', () => {
+  it.each([
+    ['session-2', '/notebooks/session-2'],
+    [null, '/new'],
+  ])('leaves before forgetting the notebook when the next one is %s', async (newLastNotebookId, to) => {
+    navigate.mockClear();
+    isFeatureEnabled.mockReturnValue(true);
+    window.history.pushState({}, '', '/notebooks/session-1');
+    queryClient.setQueryData(['sessions', 'session-1'], { id: 'session-1' });
+    markDeleting(['session-1']);
+    let arrive = () => {};
+    navigate.mockReturnValueOnce(new Promise<void>(resolve => (arrive = resolve)));
+    deleteAsync.mockResolvedValue({ deletedNotebookId: 'session-1', newLastNotebookId });
+    const session = { id: 'session-1', name: 'Notes', userId: 'user-1', users: [] } as unknown as ISessionDocument;
+    render(
+      <TestWrapper>
+        <SidenavItem session={session} />
+      </TestWrapper>
+    );
+
+    fireEvent.click(screen.getByTestId('sidenav-item-menu-btn'));
+    fireEvent.click(await screen.findByTestId('sidenav-item-menuitem-delete'));
+    fireEvent.click(await screen.findByTestId('confirm-modal-confirm-btn'));
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith({ to }));
+    expect(queryClient.getQueryData(['sessions', 'session-1'])).toBeDefined();
+    expect(useDeletingSessions.getState().ids.has('session-1')).toBe(true);
+
+    arrive();
+    await waitFor(() => expect(useDeletingSessions.getState().ids.has('session-1')).toBe(false));
+    expect(queryClient.getQueryData(['sessions', 'session-1'])).toBeUndefined();
+    window.history.pushState({}, '', '/');
   });
 });

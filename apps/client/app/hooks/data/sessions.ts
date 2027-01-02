@@ -13,6 +13,7 @@ import {
   updateSessionToServer,
   moveSessionToSurface,
 } from '@client/app/utils/sessionsAPICalls';
+import { markDeleting, releaseDeletedLater, unmarkDeleting } from '@client/app/hooks/data/deletingSessions';
 import type { SessionUpdatePayload } from '@client/app/utils/sessionsAPICalls';
 import {
   hashKey,
@@ -426,6 +427,7 @@ export function useDeleteSession(successCallback?: (sessionId: string) => void) 
 
   return useMutation({
     mutationFn: async (id: string) => {
+      markDeleting([id]);
       // OPTIMISTIC UPDATE
       const session = queryClient.getQueryData<ISessionDocument>(['sessions', id]);
       if (session) {
@@ -439,11 +441,13 @@ export function useDeleteSession(successCallback?: (sessionId: string) => void) 
         newLastNotebookId,
       };
     },
-    onError: e => {
+    onError: (e, id) => {
+      unmarkDeleting([id]);
       console.log(e);
       toast.error('Failed to delete session');
     },
     onSuccess: async ({ deletedNotebookId }) => {
+      releaseDeletedLater([deletedNotebookId]);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['sessions', 'own'] }),
         queryClient.invalidateQueries({ queryKey: ['sessions', 'shared'] }),
@@ -464,6 +468,7 @@ export function useDeleteSessions() {
 
   return useMutation({
     mutationFn: async (sessionIds: string[]) => {
+      markDeleting(sessionIds);
       // OPTIMISTIC UPDATE - remove all sessions from cache immediately
       for (const sessionId of sessionIds) {
         const session = queryClient.getQueryData<ISessionDocument>(['sessions', sessionId]);
@@ -481,11 +486,13 @@ export function useDeleteSessions() {
         deletedNotebookId: sessionIds[sessionIds.length - 1], // Last deleted session ID for navigation compatibility
       };
     },
-    onError: e => {
+    onError: (e, sessionIds) => {
+      unmarkDeleting(sessionIds);
       console.log(e);
       toast.error('Failed to delete sessions');
     },
-    onSuccess: async ({ deletedCount }) => {
+    onSuccess: async ({ deletedCount }, sessionIds) => {
+      releaseDeletedLater(sessionIds);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['sessions', 'own'] }),
         queryClient.invalidateQueries({ queryKey: ['sessions', 'shared'] }),
@@ -619,6 +626,9 @@ export const useCloneSession = () => {
     onSuccess: result => {
       toast.success(`Successfully clone session ${formatSessionTitle(result.name)}`);
     },
+    onError: () => {
+      toast.error('Could not clone this notebook. Please try again.');
+    },
   });
 };
 
@@ -729,6 +739,31 @@ export const useSendSessionToDataLake = () => {
   });
 };
 
+type LiveQuestPlacement = 'loaded' | 'create' | 'refetch' | 'skip';
+
+/** Where a live write belongs relative to the loaded quest pages (newest first). */
+export function placeLiveQuest(
+  cached: { pages?: Array<{ data?: IChatHistoryItemDocument[]; hasMore?: boolean } | undefined> } | undefined,
+  quest: IChatHistoryItemDocument
+): LiveQuestPlacement {
+  const rows: Array<IChatHistoryItemDocument & { _optimistic?: boolean }> =
+    cached?.pages?.flatMap(page => (Array.isArray(page?.data) ? page.data : [])) ?? [];
+  if (rows.some(row => row.id === quest.id)) return 'loaded';
+
+  const time = new Date(quest.timestamp).getTime();
+  if (quest.deletedAt || !Number.isFinite(time)) return 'skip';
+
+  // Optimistic rows carry client-clock timestamps.
+  const loadedTimes = rows
+    .filter(row => !row._optimistic)
+    .map(row => new Date(row.timestamp).getTime())
+    .filter(Number.isFinite);
+  if (!loadedTimes.length || time >= Math.max(...loadedTimes)) return 'create';
+  if (time >= Math.min(...loadedTimes)) return 'refetch';
+  // With no older page left to load, paging can never bring this row in.
+  return cached?.pages?.at(-1)?.hasMore === false ? 'refetch' : 'skip';
+}
+
 export const useSubscribeToSessionQuests = (sessionId?: string, isStreaming?: boolean) => {
   const queryClient = useQueryClient();
   const callback = useCallback(
@@ -742,9 +777,27 @@ export const useSubscribeToSessionQuests = (sessionId?: string, isStreaming?: bo
       }
 
       const operation = type === 'delete' ? type : 'write';
+      const sessionKey = ['quests', 'session', data.sessionId];
+      const placementAt = (queryKey: readonly unknown[]) =>
+        placeLiveQuest(
+          queryClient.getQueryData<InfiniteData<{ data?: IChatHistoryItemDocument[]; hasMore?: boolean }>>(queryKey),
+          data
+        );
+      const outOfOrderKeys =
+        operation === 'write'
+          ? queryClient
+              .getQueryCache()
+              .findAll({ queryKey: sessionKey })
+              .map(query => query.queryKey)
+              .filter(queryKey => placementAt(queryKey) === 'refetch')
+          : [];
+
       updateAllQueryData(queryClient, 'quests', operation, data, {
-        keysAllowedToCreate: [['quests', 'session', data.sessionId]],
+        keysAllowedToCreate: [sessionKey],
+        canCreateAt: queryKey => placementAt(queryKey) === 'create',
       });
+      // After the write: setQueryData would clear the invalidated flag.
+      outOfOrderKeys.forEach(queryKey => void queryClient.invalidateQueries({ queryKey, exact: true }));
     },
     [queryClient, isStreaming]
   );

@@ -48,17 +48,6 @@ export const userCanReadDoc = (user: IUserDocument | null, doc: ShareableDocWith
   return false;
 };
 
-export const userCanDeleteDoc = (user: IUserDocument | null, doc: ShareableDocWithUserId | null): boolean => {
-  if (!user || !doc) return false;
-  if (user.id === doc.userId) return true;
-
-  if (holdsPermission(doc, user.id, Permission.delete)) {
-    return true;
-  }
-
-  return false;
-};
-
 /**
  * Show the conversation when the user can read the session OR authorized content is
  * present. The /chat query is read-gated server-side (findAccessibleById), so its
@@ -78,4 +67,38 @@ export const userCanShareDoc = (user: IUserDocument | null, doc: ShareableDocWit
   }
 
   return false;
+};
+
+/**
+ * Whether the server would let the user clone or favorite: a read grant on the document itself,
+ * direct or through a group. Access that arrives through a Space does not count there.
+ */
+export const userCanCloneDoc = (
+  user: IUserDocument | null,
+  doc: (ShareableDocWithUserId & Partial<Pick<IShareableDocument, 'groups'>>) | null
+): boolean => {
+  if (userCanReadDoc(user, doc)) return true;
+  return (doc?.groups ?? []).some(
+    share => user?.groups?.includes(share.groupId) && share.permissions?.includes(Permission.read)
+  );
+};
+
+export type PermissionGatedBulkAction = 'share' | 'favorite' | 'project' | 'tags' | 'delete';
+
+/** The bulk actions to hide because the user may not apply them to at least one selected document. */
+export const hiddenBulkActions = (
+  user: IUserDocument | null,
+  docs: ShareableDocWithUserId[]
+): PermissionGatedBulkAction[] => {
+  const canShare = docs.every(doc => userCanShareDoc(user, doc));
+  const canUpdate = docs.every(doc => userCanUpdateDoc(user, doc));
+  const canFavorite = docs.every(doc => userCanCloneDoc(user, doc));
+  // Bulk delete removes only owned notebooks server-side, whatever a delete share says.
+  const ownsAll = docs.every(doc => !!user && doc.userId === user.id);
+  return [
+    ...(canShare ? [] : (['share', 'project'] as const)),
+    ...(canFavorite ? [] : (['favorite'] as const)),
+    ...(canUpdate ? [] : (['tags'] as const)),
+    ...(ownsAll ? [] : (['delete'] as const)),
+  ];
 };

@@ -25,7 +25,7 @@ describe('useSendMessage — Data Lake grounded-session creation (regression)', 
   it('gates the grounded-session create behind the Data Lake guard and awaits the shared hook', () => {
     const guardIdx = source.indexOf('!currentSession && useDataLakeMode.getState().enabled');
     expect(guardIdx).toBeGreaterThan(-1);
-    const createIdx = source.indexOf('await createDataLakeSession()', guardIdx);
+    const createIdx = source.indexOf('await createDataLakeSession({ agentIds: newSessionAgentIds })', guardIdx);
     expect(createIdx).toBeGreaterThan(guardIdx);
   });
 

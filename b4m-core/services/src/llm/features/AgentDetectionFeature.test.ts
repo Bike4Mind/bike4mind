@@ -149,3 +149,41 @@ describe('AgentDetectionFeature Space reach', () => {
     expect(vi.mocked(findUsableAttachedAgents).mock.calls.at(-1)![3]).toBe(spaceReach);
   });
 });
+
+describe('AgentDetectionFeature reply attribution', () => {
+  const attached = [
+    { id: 'agent-1', name: 'mine' },
+    { id: 'agent-2', name: 'gone' },
+  ];
+
+  const detect = async (readable: string[]) => {
+    const { context, attachAgent } = buildContext(attached, { 'user-1': readable });
+    const session = { id: 'session-1', userId: 'user-1', agentIds: ['agent-1', 'agent-2'] };
+    const quest = { agentIds: ['agent-1', 'agent-2'] };
+    await new AgentDetectionFeature(context).beforeDataGathering({
+      quest: quest as never,
+      session: session as never,
+      startParams: {},
+      llm: undefined,
+      model: 'gpt-4',
+      message: 'hello',
+      historyCount: 0,
+      fabFileIds: [],
+      questId: 'quest-1',
+    });
+    return { quest, session, attachAgent };
+  };
+
+  it('records only the attached agents the turn can use, and detaches none', async () => {
+    const { quest, session } = await detect(['agent-1']);
+
+    expect(quest.agentIds).toEqual(['agent-1']);
+    expect(session.agentIds).toEqual(['agent-1', 'agent-2']);
+  });
+
+  it('records no agent when none is usable', async () => {
+    const { quest } = await detect([]);
+
+    expect(quest.agentIds).toEqual([]);
+  });
+});

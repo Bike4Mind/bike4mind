@@ -5,6 +5,8 @@ import {
   inviteRepository,
   orgDomainClaimRepository,
   spaceRepository,
+  sessionRepository,
+  agentRepository,
   userRepository,
   withTransaction,
 } from '@bike4mind/database';
@@ -65,6 +67,8 @@ const handler = adminApi({
       );
       await withdrawSpaceListings(space.id);
       await dataLakeAccessGrantRepository.removeAllForPrincipal('space', space.id);
+      await sessionRepository.removeSpaceShares(space.id);
+      await agentRepository.removeSpaceShares(space.id);
       await recordAdminActionFromRequest(req, {
         action: 'space.deleted',
         target: { kind: 'space', id: space.id, displayName: space.name },

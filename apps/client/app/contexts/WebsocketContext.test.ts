@@ -629,9 +629,24 @@ describe('WebsocketProvider - catch-up refetch after a reconnect', () => {
     rerender(element());
     rerender(element());
 
-    expect(h.queryClient.invalidateQueries).toHaveBeenCalledTimes(2);
+    expect(h.queryClient.invalidateQueries).toHaveBeenCalledTimes(3);
     expect(h.queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['quests', 'session'] });
     expect(h.queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['invites'] });
+  });
+
+  it('re-reads single notebooks on reconnect, not the notebook lists', () => {
+    h.readyState = 1;
+    const { rerender } = render(element());
+    h.readyState = 3;
+    rerender(element());
+    h.readyState = 1;
+    rerender(element());
+
+    const call = h.queryClient.invalidateQueries.mock.calls
+      .map(([filters]) => filters as { queryKey: string[]; predicate?: (q: { queryKey: unknown[] }) => boolean })
+      .find(filters => filters.queryKey[0] === 'sessions');
+    expect(call?.predicate?.({ queryKey: ['sessions', 'a'.repeat(24)] })).toBe(true);
+    expect(call?.predicate?.({ queryKey: ['sessions', 'favorites'] })).toBe(false);
   });
 });
 

@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   notifyOwner: vi.fn(),
   withdrawSpaceListings: vi.fn(),
   removeAllForPrincipal: vi.fn(),
+  removeSessionShares: vi.fn(),
+  removeAgentShares: vi.fn(),
   rescope: vi.fn(),
 }));
 
@@ -42,6 +44,8 @@ vi.mock('@server/middlewares/adminApi', () => ({
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: Handler) => fn }));
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({ rateLimit: () => (_r: unknown) => undefined }));
 vi.mock('@bike4mind/database', () => ({
+  sessionRepository: { removeSpaceShares: mocks.removeSessionShares },
+  agentRepository: { removeSpaceShares: mocks.removeAgentShares },
   spaceRepository: { findLiveById: mocks.findLiveById, searchAll: mocks.searchAll },
   spaceAuditRepository: {},
   userRepository: { findByIds: mocks.findByIds, findAllByEmailsOrUsernames: mocks.findAllByEmailsOrUsernames },
@@ -174,11 +178,22 @@ describe('admin Space routes', () => {
     });
 
     it('deletes, audits in the same transaction, then notifies the owner', async () => {
+      const inTx: Record<string, boolean> = {};
+      const record = (name: string) => async () => {
+        inTx[name] = mocks.inTx;
+        return {};
+      };
+      mocks.removeSessionShares.mockImplementation(record('sessionShares'));
+      mocks.removeAgentShares.mockImplementation(record('agentShares'));
+      mocks.removeAllForPrincipal.mockImplementation(record('lakeGrants'));
+      mocks.audit.mockImplementation(record('audit'));
       const res = await call(DETAIL_DELETE, { body: { reason: 'Abuse' } });
       expect(res._getJSONData()).toEqual({ id: SPACE });
       expect(mocks.txRuns).toBe(1);
       expect(mocks.withdrawSpaceListings).toHaveBeenCalledWith(SPACE);
       expect(mocks.removeAllForPrincipal).toHaveBeenCalledWith('space', SPACE);
+      expect(mocks.removeSessionShares).toHaveBeenCalledWith(SPACE);
+      expect(mocks.removeAgentShares).toHaveBeenCalledWith(SPACE);
       expect(mocks.audit).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
@@ -186,6 +201,7 @@ describe('admin Space routes', () => {
           target: expect.objectContaining({ kind: 'space', id: SPACE }),
         })
       );
+      expect(inTx).toEqual({ sessionShares: true, agentShares: true, lakeGrants: true, audit: true });
       expect(mocks.notifyOwner).toHaveBeenCalledTimes(1);
     });
 

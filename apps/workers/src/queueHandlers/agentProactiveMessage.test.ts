@@ -37,6 +37,10 @@ const h = vi.hoisted(() => ({
   orgFindById: vi.fn(),
 }));
 
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({
+  withSpaceReach: async (user: object) => Object.assign(user, { spaceReachResolved: true }),
+}));
+
 vi.mock('@bike4mind/database', () => ({
   sessionAgentConfigRepository: { findById: h.configFindById },
   sessionRepository: { findById: h.sessionFindById, getAttachedAgents: h.getAttachedAgents },
@@ -149,6 +153,17 @@ describe('agentProactiveMessage consumer', () => {
 
     expect(h.generateAndSendProactiveMessage).toHaveBeenCalledTimes(1);
     expect(h.sendToClient).toHaveBeenCalledTimes(2);
+  });
+
+  it('resolves the agent with live Space reach, on a copy of the user', async () => {
+    await dispatch(makeEvent(payload), {}, logger);
+
+    expect(h.agentFindAccessibleById).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'editor', spaceReachResolved: true }),
+      'agent-1'
+    );
+    const adapters = h.generateAndSendProactiveMessage.mock.calls[0][0] as { user: object };
+    expect(adapters.user).not.toHaveProperty('spaceReachResolved');
   });
 
   it('publishes an agent_message push to config.userId after the message is sent', async () => {

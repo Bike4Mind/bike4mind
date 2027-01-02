@@ -678,6 +678,16 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
   async findAllWithKnowledgeId(knowledgeId: string) {
     return this.sessionModel.find({ knowledgeIds: { $in: [knowledgeId] } });
   }
+  async removeSpaceShares(spaceId: string) {
+    // `deletedAt: null` keeps this on the (deletedAt, spaces.spaceId) index; the timestamps stay put so
+    // notebook lists do not reorder.
+    const result = await this.sessionModel.updateMany(
+      { deletedAt: null, 'spaces.spaceId': spaceId },
+      { $pull: { spaces: { spaceId } } },
+      { timestamps: false, runValidators: true }
+    );
+    return result.modifiedCount;
+  }
   async pullKnowledgeIds(fabFileIds: string[]) {
     if (fabFileIds.length === 0) return 0;
     const result = await this.sessionModel.updateMany(

@@ -28,3 +28,17 @@ export function pickerAttachedAgents(
 ): readonly IAgent[] {
   return currentSessionId ? sessionAgents : workBenchAgents;
 }
+
+/** Whether this send creates the notebook. On /new a current session is stale and does not count. */
+export function sendCreatesSession(pathname: string, currentSession: unknown, currentSessionId: unknown): boolean {
+  return pathname === '/new' || (!currentSession && !currentSessionId);
+}
+
+/** The agents a new notebook is created with: the picked ones plus the first message's @mentions. */
+export function newSessionAgentIdsFor(
+  workBenchAgents: readonly IAgent[],
+  mentionedAgents: readonly IAgent[],
+  createsSession: boolean
+): string[] {
+  return Array.from(new Set([...workBenchAgents, ...(createsSession ? mentionedAgents : [])].map(agent => agent.id)));
+}

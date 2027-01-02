@@ -100,6 +100,13 @@ describe('session operational credit pre-flight wiring', () => {
       expect(mockPublishTag).not.toHaveBeenCalled();
     });
 
+    it('answers 404 for a session the caller cannot update', async () => {
+      mockFindOne.mockResolvedValue(null);
+
+      await expect(run(tagHandler)).rejects.toMatchObject({ statusCode: 404 });
+      expect(mockPublishTag).not.toHaveBeenCalled();
+    });
+
     it('reports a failed publish as a queueing failure, not an access denial', async () => {
       mockPublishTag.mockRejectedValue(new Error('queue down'));
 

@@ -109,6 +109,18 @@ describe('useCreateDataLakeSession', () => {
     );
   });
 
+  it('adds the caller-passed agents to the picked ones, once each', async () => {
+    apiPost.mockResolvedValue({ data: { id: 'session-mentions' } });
+    mockWorkBenchAgents = [{ id: 'agent-1' }];
+    const { result } = renderWithClient(() => useCreateDataLakeSession());
+
+    await act(async () => {
+      await result.current({ agentIds: ['agent-1', 'agent-9'] });
+    });
+
+    expect(apiPost.mock.calls[0][1]).toMatchObject({ agentIds: ['agent-1', 'agent-9'] });
+  });
+
   // Send clears the workbench after turn 1, so without these turn 2 would resolve no agent.
   it('creates the session holding the agents attached on /new', async () => {
     apiPost.mockResolvedValue({ data: { id: 'session-agents' } });

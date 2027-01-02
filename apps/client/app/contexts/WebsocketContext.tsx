@@ -33,6 +33,11 @@ const catchUpAfterGap = (queryClient: QueryClient) => {
   // InboxProvider's `invites` resubscribe skips the server replay once it has rescoped
   // (InboxContext.tsx), so a replay can no longer be relied on to catch invites up.
   void queryClient.invalidateQueries({ queryKey: ['invites'] });
+  // Access ending closes the socket, so re-read the open notebook. The id shape keeps list keys out.
+  void queryClient.invalidateQueries({
+    queryKey: ['sessions'],
+    predicate: ({ queryKey }) => queryKey.length === 2 && /^[a-f0-9]{24}$/i.test(String(queryKey[1])),
+  });
 };
 
 const reportLostChunkedMessage = (queryClient: QueryClient, reason: string) => {

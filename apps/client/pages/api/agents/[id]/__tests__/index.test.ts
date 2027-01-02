@@ -53,6 +53,9 @@ vi.mock('@server/utils/callerModelList', () => ({ getCallerModelList }));
 const refreshAgentAvatarUrls = vi.hoisted(() => vi.fn());
 vi.mock('@server/utils/refreshAgentAvatarUrls', () => ({ refreshAgentAvatarUrls }));
 
+const sharedViaSpaceByAgentId = vi.hoisted(() => vi.fn(async () => new Map()));
+vi.mock('@server/agents/sharedViaSpace', () => ({ sharedViaSpaceByAgentId }));
+
 import '@pages/api/agents/[id]/index';
 import { ApiKeyScope, Permission } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/utils';
@@ -114,6 +117,13 @@ describe('/api/agents/[id] access levels', () => {
   });
 
   describe('a shared viewer', () => {
+    it('is told which Space the agent reaches them through', async () => {
+      sharedViaSpaceByAgentId.mockResolvedValueOnce(new Map([['a1', { id: 'sp1', name: 'Research' }]]) as never);
+      const { res, run } = invoke('GET', 'u1');
+      await run();
+      expect(res._getJSONData().sharedViaSpace).toEqual({ id: 'sp1', name: 'Research' });
+    });
+
     it('can read the agent', async () => {
       const { res, run } = invoke('GET', 'u1');
       await run();

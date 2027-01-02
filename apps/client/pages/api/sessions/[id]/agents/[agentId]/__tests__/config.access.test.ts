@@ -58,6 +58,9 @@ vi.mock('@server/middlewares/baseApi', () => {
   return { baseApi: () => chain };
 });
 
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({
+  withSpaceReach: async (user: object) => Object.assign(user, { spaceReachResolved: true }),
+}));
 vi.mock('@bike4mind/database', () => ({
   sessionRepository: {
     findById: (...args: unknown[]) => mockRefs.sessionFindById(...args),
@@ -336,6 +339,22 @@ describe('/api/sessions/[id]/agents/[agentId]/config', () => {
       const { req, res } = invoke('DELETE', 'editor');
       await expect(mockRefs.deleteHandler!(req, res)).rejects.toThrow(NotFoundError);
       expect(mockRefs.deleteBySessionAndAgent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Space reach', () => {
+    const reaching = expect.objectContaining({ id: 'owner', spaceReachResolved: true });
+
+    it('resolves the agent with it, and keeps it off the session write check', async () => {
+      mockRefs.sessionFindById.mockResolvedValue(OWNED_SESSION);
+      const { req, res } = invoke('PUT', 'owner', {
+        proactiveMessaging: { enabled: true, activeHours: { startHour: 9, endHour: 17 } },
+      });
+
+      await mockRefs.putHandler!(req, res);
+
+      expect(mockRefs.agentFindAccessibleById).toHaveBeenCalledWith(reaching, 'agent-1');
+      expect(mockRefs.sessionFindUpdateAccessById.mock.calls[0][0]).not.toHaveProperty('spaceReachResolved');
     });
   });
 });

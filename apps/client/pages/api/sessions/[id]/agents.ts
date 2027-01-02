@@ -31,7 +31,10 @@ const handler = baseApi()
         agentRepository
       );
 
-      res.json({ agents: await presentAgentsForViewer(validAgents, req.user!.id) });
+      const usable = new Set(validAgents.map(agent => String(agent.id)));
+      const unavailableAgentIds = agentIds.map(String).filter(id => !usable.has(id));
+
+      res.json({ agents: await presentAgentsForViewer(validAgents, req.user!.id), unavailableAgentIds });
     })
   )
   .post(

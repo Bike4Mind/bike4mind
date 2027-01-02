@@ -298,7 +298,14 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
   const findPromise = collection
     .find(scopedQuery, scopedFields ?? undefined)
     .setOptions({ includeDeleted: true, limit: HARD_LIMIT, maxTimeMS: INITIAL_FETCH_MAX_TIME_MS });
-  const normalizedQuery = findPromise.getQuery();
+  // The fanout matches this filter against raw documents, so it needs schema types even when the query never runs.
+  let normalizedQuery: mongoose.QueryFilter<unknown>;
+  try {
+    normalizedQuery = findPromise.cast();
+  } catch (error) {
+    await notifySubscribeError(connectionId, endpoint, clientSubscriberId, error);
+    throw error;
+  }
   const subscriber = { endpoint, connectionId, clientId: clientSubscriberId };
 
   const assertConnectionStillRegistered = async () => {
@@ -329,8 +336,11 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
     // The gap is bounded by the connection's own lifetime, not by the deploy: API Gateway WebSocket
     // connections are forcibly closed after 10 minutes idle or 2 hours total, so every pre-deploy
     // subscriber reconnects (and re-hashes) well within a couple of hours regardless.
+    // JSON hashes an ObjectId like its hex string and the stored query is $setOnInsert, so the constant
+    // keeps a subscriber off a document saved with an uncast filter.
     const uniqueQuerySelector = crypto
       .createHash('sha256')
+      .update('cast-filter')
       .update(JSON.stringify(collectionName))
       .update(JSON.stringify(normalizedQuery))
       .update(JSON.stringify(scopedFields))

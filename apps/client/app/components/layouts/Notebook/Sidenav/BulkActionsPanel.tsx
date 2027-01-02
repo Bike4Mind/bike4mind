@@ -17,6 +17,7 @@ interface BulkActionsPanelProps {
   pos: { top: number; left: number };
   selectedCount: number;
   selectableCount: number;
+  hiddenActions?: readonly string[];
   onClose: () => void;
   onToggleSelectAll: () => void;
   onShare: () => void;
@@ -38,6 +39,7 @@ const BulkActionsPanel = forwardRef<HTMLDivElement, BulkActionsPanelProps>(funct
     pos,
     selectedCount,
     selectableCount,
+    hiddenActions = [],
     onClose,
     onToggleSelectAll,
     onShare,
@@ -190,55 +192,57 @@ const BulkActionsPanel = forwardRef<HTMLDivElement, BulkActionsPanelProps>(funct
         <Divider sx={{ my: '6px' }} />
 
         {/* Bulk actions */}
-        {actions.map(({ key, icon: Icon, label, onClick, danger }) => (
-          <Box
-            key={key}
-            data-testid={`sidenav-bulk-${key}`}
-            role="menuitem"
-            tabIndex={0}
-            onClick={onClick}
-            onKeyDown={e => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                void onClick();
-              }
-            }}
-            sx={theme => ({
-              display: 'flex',
-              alignItems: 'center',
-              gap: '12px',
-              px: '8px',
-              height: '36px',
-              borderRadius: '8px',
-              cursor: 'pointer',
-              color: danger ? theme.palette.danger[500] : theme.palette.sidenav?.navItemText,
-              // Joy icons read --Icon-color, not `color`. Tint them text.tertiary (danger -> red).
-              '--Icon-color': danger ? theme.palette.danger[500] : theme.palette.text.tertiary,
-              transition: 'background 0.15s',
-              '&:hover': { backgroundColor: theme.palette.notebooklist.hoverBg },
-              '&:focus-visible': {
-                outline: `2px solid ${theme.palette.primary[500]}`,
-                outlineOffset: '-2px',
-              },
-            })}
-          >
+        {actions
+          .filter(({ key }) => !hiddenActions.includes(key))
+          .map(({ key, icon: Icon, label, onClick, danger }) => (
             <Box
-              sx={{
-                width: 22,
-                height: 22,
+              key={key}
+              data-testid={`sidenav-bulk-${key}`}
+              role="menuitem"
+              tabIndex={0}
+              onClick={onClick}
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  void onClick();
+                }
+              }}
+              sx={theme => ({
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
+                gap: '12px',
+                px: '8px',
+                height: '36px',
+                borderRadius: '8px',
+                cursor: 'pointer',
+                color: danger ? theme.palette.danger[500] : theme.palette.sidenav?.navItemText,
+                // Joy icons read --Icon-color, not `color`. Tint them text.tertiary (danger -> red).
+                '--Icon-color': danger ? theme.palette.danger[500] : theme.palette.text.tertiary,
+                transition: 'background 0.15s',
+                '&:hover': { backgroundColor: theme.palette.notebooklist.hoverBg },
+                '&:focus-visible': {
+                  outline: `2px solid ${theme.palette.primary[500]}`,
+                  outlineOffset: '-2px',
+                },
+              })}
             >
-              <Icon sx={{ fontSize: '18px' }} />
+              <Box
+                sx={{
+                  width: 22,
+                  height: 22,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Icon sx={{ fontSize: '18px' }} />
+              </Box>
+              <Typography level="body-sm" sx={{ flex: 1, color: 'inherit', fontSize: '14px', fontWeight: 400 }} noWrap>
+                {label}
+              </Typography>
             </Box>
-            <Typography level="body-sm" sx={{ flex: 1, color: 'inherit', fontSize: '14px', fontWeight: 400 }} noWrap>
-              {label}
-            </Typography>
-          </Box>
-        ))}
+          ))}
       </Box>
     </>,
     document.body

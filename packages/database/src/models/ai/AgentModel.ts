@@ -75,6 +75,17 @@ export class AgentRepository extends BaseRepository<IAgentDocument> implements I
     return result?.toJSON() ?? null;
   }
 
+  async removeSpaceShares(spaceId: string) {
+    // `deletedAt: null` keeps this on the (deletedAt, spaces.spaceId) index; the timestamps stay put so
+    // agent lists do not reorder.
+    const result = await this.agentModel.updateMany(
+      { deletedAt: null, 'spaces.spaceId': spaceId },
+      { $pull: { spaces: { spaceId } } },
+      { timestamps: false, runValidators: true }
+    );
+    return result.modifiedCount;
+  }
+
   async findByTriggerWords(triggerWords: string[], userId: string) {
     const result = await this.agentModel.find({
       $or: [{ userId }, { 'users.userId': userId }],

@@ -117,5 +117,6 @@ describe('GET /api/sessions/[id]/agents', () => {
 
     const { agents } = res._getJSONData();
     expect(agents.map((a: { id: string }) => a.id)).toEqual(['mine']);
+    expect(res._getJSONData().unavailableAgentIds).toEqual(['revoked']);
   });
 });

@@ -80,3 +80,24 @@ describe('Session Space shares', () => {
     expect((await Session.findById(plain.id).lean())?.spaces).toBeUndefined();
   });
 });
+
+describe('sessionRepository.removeSpaceShares', () => {
+  it('pulls only that Space from every notebook and leaves updatedAt alone', async () => {
+    const both = await seed({
+      spaces: [
+        { spaceId: 'space-1', permissions: ['read'] },
+        { spaceId: 'space-2', permissions: ['read'] },
+      ],
+    });
+    const other = await seed(spaceShare('space-2'));
+    const stored = async (id: string) => (await Session.findById(id).lean())!;
+    const before = (await stored(both.id)).updatedAt;
+    await new Promise(resolve => setTimeout(resolve, 5));
+
+    expect(await sessionRepository.removeSpaceShares('space-1')).toBe(1);
+
+    expect((await stored(both.id)).spaces?.map(row => row.spaceId)).toEqual(['space-2']);
+    expect((await stored(other.id)).spaces?.map(row => row.spaceId)).toEqual(['space-2']);
+    expect((await stored(both.id)).updatedAt).toEqual(before);
+  });
+});

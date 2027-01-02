@@ -4,7 +4,17 @@ import { IAgent } from '@bike4mind/common';
 import { toast } from 'sonner';
 import { getAgentByIdFromServer } from '@client/app/utils/agentsAPICalls';
 import AgentView from '@client/app/components/Agent/AgentView';
-import { Button, Dropdown, IconButton as JoyIconButton, MenuButton, Menu, MenuItem, Box } from '@mui/joy';
+import {
+  Button,
+  Dropdown,
+  IconButton as JoyIconButton,
+  MenuButton,
+  Menu,
+  MenuItem,
+  Box,
+  Stack,
+  Typography,
+} from '@mui/joy';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteIcon from '@mui/icons-material/Delete';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
@@ -67,7 +77,12 @@ const ViewAgentPage: React.FC = () => {
   if (!agentData) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-        <div>Agent not found</div>
+        <Stack spacing={1} alignItems="center">
+          <Typography>Agent not found</Typography>
+          <Button data-testid="agent-not-found-back-btn" variant="plain" onClick={() => navigate({ to: '/agents' })}>
+            Back to agents
+          </Button>
+        </Stack>
       </div>
     );
   }
