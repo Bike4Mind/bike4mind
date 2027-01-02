@@ -52,6 +52,7 @@ import {
 import { clawbackRefundCredits } from '@server/billing/refundClawback';
 import { reversePurchaseStanding } from '@server/billing/purchaseReversal';
 import { respondToEarlyFraudWarning } from '@server/billing/earlyFraudWarning';
+import { recordPaymentReviewEvent } from '@bike4mind/server-utils/billing/paymentReviews';
 import { propagateAccountRisk } from '@bike4mind/server-utils/billing/linkedAccounts';
 import { disputeFacts, resolveLostUserDispute, resolveWonDispute } from '@server/billing/stripeDisputes';
 import {
@@ -478,7 +479,9 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
 
       // Created by this stage and not linked to any user/org - delete it from Stripe to avoid an orphan
       await stripe.customers.del(customerId);
-      req.logger.info(`Deleted customer ${customerId} because this stage created it and it is not associated with any users or organizations`);
+      req.logger.info(
+        `Deleted customer ${customerId} because this stage created it and it is not associated with any users or organizations`
+      );
 
       break;
     }
@@ -965,12 +968,20 @@ const handler = baseApi({ auth: false }).post(async (req, res) => {
       break;
     }
 
-    case 'radar.early_fraud_warning.created':
+    case 'radar.early_fraud_warning.created': {
+      await forfeitHeldUnlockForFraudWarning(event.data.object, req.logger);
+      await respondToEarlyFraudWarning(event, req.logger);
+      break;
+    }
+
     case 'review.opened': {
-      if (event.type === 'radar.early_fraud_warning.created') {
-        await forfeitHeldUnlockForFraudWarning(event.data.object, req.logger);
-        await respondToEarlyFraudWarning(event, req.logger);
-      } else await alertStripeRiskEvent(event, req.logger);
+      const reviewedCharge = await alertStripeRiskEvent(event, req.logger);
+      await recordPaymentReviewEvent(event, reviewedCharge, req.logger);
+      break;
+    }
+
+    case 'review.closed': {
+      await recordPaymentReviewEvent(event, null, req.logger);
       break;
     }
 

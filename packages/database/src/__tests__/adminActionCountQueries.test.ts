@@ -11,6 +11,7 @@ import {
   imageModerationIncidentRepository,
 } from '../models/content/ImageModerationIncidentModel';
 import { PublishedArtifact, publishedArtifactRepository } from '../models/content/PublishedArtifactModel';
+import { PaymentReviewModel, paymentReviewRepository } from '../models/billing/PaymentReviewModel';
 import { StripeDisputeModel, stripeDisputeRepository } from '../models/billing/StripeDisputeModel';
 import { ModelDiscoveryState, modelDiscoveryStateRepository } from '../models/ai/ModelDiscoveryStateModel';
 import { AdminApprovalModel, adminApprovalRepository } from '../models/infra/admin/AdminApprovalModel';
@@ -150,6 +151,17 @@ describe('admin action count queries', () => {
 
     expect(await stripeDisputeRepository.countAdminResolvable()).toBe(3);
     expect(await stripeDisputeRepository.countAdminResolvable({ limit: 2 })).toBe(2);
+  });
+
+  it('countOpen counts payment reviews Stripe has not closed, and stops at the limit', async () => {
+    await insertRaw(raw(PaymentReviewModel), [
+      { stripeReviewId: 'r1', closedAt: null },
+      { stripeReviewId: 'r2', closedAt: null },
+      { stripeReviewId: 'r3', closedAt: earlier },
+    ]);
+
+    expect(await paymentReviewRepository.countOpen()).toBe(2);
+    expect(await paymentReviewRepository.countOpen({ limit: 1 })).toBe(1);
   });
 
   it('countPendingSuggestions counts unresolved lifecycle suggestions, and stops at the limit', async () => {

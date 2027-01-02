@@ -12,6 +12,7 @@ const m = vi.hoisted(() => ({
   countDecidable: vi.fn(),
   countReported: vi.fn(),
   countAdminResolvable: vi.fn(),
+  countOpenReviews: vi.fn(),
   countPendingSuggestions: vi.fn(),
   countFailed: vi.fn(),
   countNewFeedback: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock('@bike4mind/database', () => ({
   },
   adminApprovalRepository: { countDecidable: m.countDecidable },
   publishedArtifactRepository: { countReported: m.countReported },
+  paymentReviewRepository: { countOpen: m.countOpenReviews },
   stripeDisputeRepository: { countAdminResolvable: m.countAdminResolvable },
   modelDiscoveryStateRepository: { countPendingSuggestions: m.countPendingSuggestions },
   sreErrorTrackingRepository: { countFailed: m.countFailed },
@@ -82,6 +84,7 @@ beforeEach(() => {
     m.countDecidable,
     m.countReported,
     m.countAdminResolvable,
+    m.countOpenReviews,
     m.countPendingSuggestions,
     m.countFailed,
     m.countNewFeedback,
@@ -146,6 +149,7 @@ describe('computeAdminActionCounts access gating', () => {
         'heldSignupGrants',
         'likelyAbuseDetections',
         'modelLifecycle',
+        'paymentReviews',
         'publishedPages',
         'signupDomainHolds',
         'signupRiskReview',
@@ -227,6 +231,7 @@ describe('computeAdminActionCounts failures and caps', () => {
     expect(m.countModerationReviewQueue).toHaveBeenCalledWith(limit);
     expect(m.countReported).toHaveBeenCalledWith(limit);
     expect(m.countAdminResolvable).toHaveBeenCalledWith(limit);
+    expect(m.countOpenReviews).toHaveBeenCalledWith(limit);
     expect(m.countPendingSuggestions).toHaveBeenCalledWith(limit);
     expect(m.countFailed).toHaveBeenCalledWith(limit);
     expect(m.countNewFeedback).toHaveBeenCalledWith(limit);

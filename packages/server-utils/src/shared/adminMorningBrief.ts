@@ -16,6 +16,7 @@ const LEGACY_BRIEF_TABS: ReadonlyMap<string, string> = new Map([
   ['74', 'moderation-incidents'],
   ['75', 'disputes'],
   ['76', 'approvals'],
+  ['88', 'payment-reviews'],
 ]);
 const BRIEF_TABS = new Set(LEGACY_BRIEF_TABS.values());
 

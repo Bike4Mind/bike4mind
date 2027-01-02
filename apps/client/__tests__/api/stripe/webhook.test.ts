@@ -167,6 +167,12 @@ vi.mock('@server/billing/paymentRisk', () => ({
   radarRiskLine: (...args: unknown[]) => mockRadarRiskLine(...args),
 }));
 
+// Storing the review has its own suite (packages/server-utils/src/billing/paymentReviews.test.ts).
+const mockRecordPaymentReviewEvent = vi.fn();
+vi.mock('@bike4mind/server-utils/billing/paymentReviews', () => ({
+  recordPaymentReviewEvent: (...args: unknown[]) => mockRecordPaymentReviewEvent(...args),
+}));
+
 const mockAutoApproveAfterPayment = vi.fn();
 vi.mock('@bike4mind/server-utils/security/riskReviewAutoApproval', () => ({
   autoApproveRiskReviewAfterPayment: (...args: unknown[]) => mockAutoApproveAfterPayment(...args),
@@ -352,6 +358,29 @@ describe('Stripe webhook — new fraud prevention handlers', () => {
       const { res } = await invokeWebhookWithEvent(event);
 
       expect(mockAlertStripeRiskEvent).toHaveBeenCalledWith(event, expect.anything());
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('stores an opened review after its alert, with the charge the alert already read', async () => {
+      const event = { type: 'review.opened', data: { object: { id: 'prv_1', charge: 'ch_1' } } };
+      const charge = { id: 'ch_1' };
+      mockAlertStripeRiskEvent.mockResolvedValueOnce(charge);
+
+      await invokeWebhookWithEvent(event);
+
+      expect(mockRecordPaymentReviewEvent).toHaveBeenCalledWith(event, charge, expect.anything());
+      expect(mockAlertStripeRiskEvent.mock.invocationCallOrder[0]).toBeLessThan(
+        mockRecordPaymentReviewEvent.mock.invocationCallOrder[0]
+      );
+    });
+
+    it('stores a closed review without alerting', async () => {
+      const event = { type: 'review.closed', data: { object: { id: 'prv_1', charge: 'ch_1' } } };
+
+      const { res } = await invokeWebhookWithEvent(event);
+
+      expect(mockRecordPaymentReviewEvent).toHaveBeenCalledWith(event, null, expect.anything());
+      expect(mockAlertStripeRiskEvent).not.toHaveBeenCalled();
       expect(res.status).toHaveBeenCalledWith(200);
     });
 

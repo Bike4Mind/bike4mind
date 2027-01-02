@@ -23,6 +23,7 @@ import { EVENTS_SEARCH_KEYS } from './EventMetrics/eventsTabSearch';
 import { INTEGRATION_DEMAND_SEARCH_KEYS } from './integrationDemandSearch';
 import { ANALYTICS_SEARCH_KEYS } from './Analytics/analyticsTabSearch';
 import { PACKAGES_SEARCH_KEYS, PENDING_SEARCH_KEYS } from './inviteCenterSearch';
+import { RADAR_REVIEW_SEARCH_KEYS } from './paymentReviewSearch';
 import { STRIPE_DISPUTE_SEARCH_KEYS } from './stripeDisputeSearch';
 import { MODEL_METRICS_SEARCH_KEYS } from './ModelMetrics/modelMetricsSearch';
 import { MODELS_LIST_SEARCH_KEYS } from './Models/modelsSearch';
@@ -456,6 +457,7 @@ describe('useAdminListUrlState keys', () => {
     PACKAGES_SEARCH_KEYS,
     PENDING_SEARCH_KEYS,
     STRIPE_DISPUTE_SEARCH_KEYS,
+    RADAR_REVIEW_SEARCH_KEYS,
     MODEL_METRICS_SEARCH_KEYS,
     MODELS_LIST_SEARCH_KEYS,
     PAYMENT_REVIEW_SEARCH_KEYS,
@@ -484,6 +486,8 @@ describe('useAdminListUrlState keys', () => {
     'pendingView',
     'disputeQuery',
     'disputeView',
+    'paymentReviewQuery',
+    'paymentReviewView',
     'metricsQuery',
     'metricsView',
     'paymentUnused',

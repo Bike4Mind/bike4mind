@@ -60,6 +60,7 @@ import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLe
 import { torExitRefreshDeadLetter } from './torExitRefreshDeadLetter';
 import { temporarySettingsSweepDeadLetter } from './temporarySettingsSweepDeadLetter';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
+import { paymentReviewSyncDeadLetter } from './paymentReviewSyncDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
 import { lakeDigestDeadLetter } from './lakeDigestDeadLetter';
@@ -322,6 +323,9 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
         'temporary-settings-sweep': temporarySettingsSweepDeadLetter.queue.url,
       }),
       ...(revenueSnapshotDeadLetter && { 'revenue-snapshot': revenueSnapshotDeadLetter.queue.url }),
+      ...(paymentReviewSyncDeadLetter && {
+        'payment-review-sync': paymentReviewSyncDeadLetter.queue.url,
+      }),
       ...(subscriptionReconciliationDeadLetter && {
         'subscription-reconciliation': subscriptionReconciliationDeadLetter.queue.url,
       }),

@@ -122,6 +122,21 @@ export const TRUST_AND_SAFETY_GUIDE: readonly AdminGuideEntry[] = [
     keywords: ['chargebacks', 'stripe disputes', 'lost dispute', 'contain', 'undo contain', 'resolve dispute'],
   },
   {
+    id: 'payment-reviews',
+    title: 'Payment reviews',
+    summary:
+      'Payments Stripe Radar put into review, oldest first, with the customer, amount, Radar risk and why each was sent. The customer has usually been charged already.',
+    views: ['admin.payment_reviews'],
+    settings: [],
+    howTo: [
+      'Open in Stripe opens the payment in the Stripe Dashboard, where it is approved or refunded. Neither can be done from this page.',
+      'A review leaves the open list when Stripe reports it closed. An hourly check picks up any review a webhook missed.',
+      'Filter by State (Open, Closed). An open review older than a day shows Over 1 day, and LiveOps gets one Slack reminder about it.',
+      'Delegated admins with support:read can view the tab; the sidebar count needs the users:moderate permission.',
+    ],
+    keywords: ['radar', 'stripe review', 'payment in review', 'approve payment', 'fraud review'],
+  },
+  {
     id: 'text-moderation-review',
     title: 'Text moderation review',
     summary:

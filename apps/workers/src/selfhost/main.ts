@@ -51,6 +51,7 @@ import { registerVoiceHoldSweep } from './voiceHoldSweep';
 import { registerBriefScheduleReconcile } from './briefScheduleReconcile';
 import { registerCreditHoldSweep } from './creditHoldSweep';
 import { registerExploreScores } from './exploreScores';
+import { registerPaymentReviewSync } from './paymentReviewSync';
 import { registerReferralRewardRelease } from './referralRewardRelease';
 import { registerAbandonedExecutionSweep } from './abandonedExecutionSweep';
 import { registerQuestTimeoutSweep } from './questTimeoutSweep';
@@ -180,6 +181,7 @@ async function main() {
   registerCreditHoldSweep(worker);
   registerExploreScores(worker);
   registerReferralRewardRelease(worker);
+  registerPaymentReviewSync(worker);
 
   worker.registerQueueHandler('researchEngineQueue', Resource.researchEngineQueue.url, researchEngineDispatch, {
     visibilityTimeoutSec: RESEARCH_VISIBILITY_TIMEOUT_SEC,

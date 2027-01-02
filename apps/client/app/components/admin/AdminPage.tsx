@@ -78,6 +78,7 @@ const ModerationIncidentsTab = dynamic(() => import('./ModerationIncidentsTab'),
 const TextModerationReviewTab = dynamic(() => import('./TextModerationReviewTab'), { ssr: false });
 const ShadowDetectionsTab = dynamic(() => import('./ShadowDetectionsTab'), { ssr: false });
 const StripeDisputesTab = dynamic(() => import('./StripeDisputesTab'), { ssr: false });
+const PaymentReviewsTab = dynamic(() => import('./PaymentReviewsTab'), { ssr: false });
 const OAuthClientsTab = dynamic(() => import('./OAuthClientsTab'), { ssr: false });
 const PreferenceArenaTab = dynamic(() => import('./PreferenceArenaTab'), { ssr: false });
 const AdminGrowthPricingTab = dynamic(() => import('./AdminGrowthPricingTab'), { ssr: false });
@@ -242,6 +243,9 @@ const AdminPage = ({ enableUserMigration }: AdminPageProps) => {
           </TabPanel>
           <TabPanel value={AdminTab.StripeDisputes}>
             {activeTab === AdminTab.StripeDisputes && <StripeDisputesTab />}
+          </TabPanel>
+          <TabPanel value={AdminTab.PaymentReviews}>
+            {activeTab === AdminTab.PaymentReviews && <PaymentReviewsTab />}
           </TabPanel>
           <TabPanel value={AdminTab.Revenue}>{activeTab === AdminTab.Revenue && <AdminRevenue />}</TabPanel>
           <TabPanel value={AdminTab.Subscriptions}>

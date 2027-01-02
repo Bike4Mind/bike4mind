@@ -40,6 +40,7 @@ import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLe
 import { torExitRefreshDeadLetter } from './torExitRefreshDeadLetter';
 import { temporarySettingsSweepDeadLetter } from './temporarySettingsSweepDeadLetter';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
+import { paymentReviewSyncDeadLetter } from './paymentReviewSyncDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
 import { lakeDigestDeadLetter } from './lakeDigestDeadLetter';
@@ -1589,6 +1590,42 @@ if (subscriptionReconciliationCron && subscriptionReconciliationDeadLetter) {
   subscriptionReconciliationDeadLetter.allowRules([$util.output(subscriptionReconciliationCron)]);
 }
 
+// Payment Review Sync -- brings PaymentReview records in step with Stripe's open Radar reviews and reminds
+// LiveOps once about each one open for over a day. Read-only against Stripe; every write is idempotent, so
+// retries are safe. APP_URL builds the reminder's admin link. A run that still fails lands in the DLQ.
+const paymentReviewSyncCron =
+  runsScheduledJobs && paymentReviewSyncDeadLetter
+    ? new sst.aws.Cron('paymentReviewSync', {
+        schedule: 'rate(1 hour)',
+        function: {
+          vpc: lambdaVpc,
+          handler: 'apps/workers/src/cron/paymentReviewSync.handler',
+          runtime: 'nodejs24.x',
+          timeout: '5 minutes',
+          link: [...allSecrets],
+          environment: {
+            ...DEFAULT_LAMBDA_ENVIRONMENT,
+            APP_URL: $dev ? 'http://localhost:3000' : appUrlForLambdaEnv(),
+          },
+          permissions: [paymentReviewSyncDeadLetter.sendPermission],
+          transform: paymentReviewSyncDeadLetter.functionTarget,
+          logging: {
+            retention: '1 month',
+          },
+        },
+        transform: {
+          target: {
+            ...paymentReviewSyncDeadLetter.ruleTarget.target,
+            input: undefined,
+          },
+        },
+      })
+    : undefined;
+
+if (paymentReviewSyncCron && paymentReviewSyncDeadLetter) {
+  paymentReviewSyncDeadLetter.allowRules([$util.output(paymentReviewSyncCron)]);
+}
+
 // Storage Reconciliation -- compares each user's currentStorageSize with the bytes their charged
 // files hold, records drift and alerts over threshold. Dry run unless STORAGE_RECONCILIATION_REPAIR
 // is 'true'; a daily pass resumes across hourly invocations.
@@ -1937,6 +1974,7 @@ export {
   creditPurchaseReconciliationCron,
   revenueSnapshotCron,
   subscriptionReconciliationCron,
+  paymentReviewSyncCron,
   storageReconciliationCron,
   driveLakeResyncPollCron,
   githubLakeReconcileCron,

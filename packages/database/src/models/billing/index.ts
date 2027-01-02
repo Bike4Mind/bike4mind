@@ -22,6 +22,7 @@ export * from './RevenueSnapshotModel';
 export * from './BillingEventModel';
 export * from './SpendRollupModel';
 export * from './StripeDisputeModel';
+export * from './PaymentReviewModel';
 export * from './newAccountSpendCapAdapters';
 export * from './HeldCreditRewardModel';
 export * from './SpendAlertModel';

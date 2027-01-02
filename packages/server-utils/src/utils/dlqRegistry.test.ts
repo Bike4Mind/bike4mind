@@ -60,6 +60,7 @@ const mockDlqUrls = vi.hoisted(() => ({
       'temporary-settings-sweep',
       'revenue-snapshot',
       'subscription-reconciliation',
+      'payment-review-sync',
       'account-deletion-sweep',
       'lake-digest',
       'dlq-triage-sweep',

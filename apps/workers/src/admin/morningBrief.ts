@@ -31,6 +31,7 @@ const QUEUE_TABS = {
   approvals: 'approvals',
   publishedPages: 'published-pages',
   stripeDisputes: 'disputes',
+  paymentReviews: 'payment-reviews',
   modelLifecycle: 'model-lifecycle',
   sreAgent: 'sre-agent',
   feedback: 'feedback',

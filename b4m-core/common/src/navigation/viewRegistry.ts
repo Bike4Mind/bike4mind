@@ -529,6 +529,16 @@ export const VIEW_REGISTRY: NavigableView[] = [
     requiresAdmin: true,
   },
   {
+    id: 'admin.payment_reviews',
+    section: 'admin',
+    label: 'Payment reviews',
+    description: 'See payments Stripe Radar put into review and open each one in Stripe to approve or refund it',
+    navigationType: 'tab',
+    target: '88', // AdminTab.PaymentReviews
+    keywords: ['payment reviews', 'radar', 'stripe', 'fraud review', 'approve payment'],
+    requiresAdmin: true,
+  },
+  {
     id: 'admin.spend_monitor',
     section: 'admin',
     label: 'Spend monitor',

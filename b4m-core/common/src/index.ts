@@ -168,6 +168,7 @@ export * from './schemas/feedbackAi';
 export * from './schemas/adminAiOperations';
 export * from './schemas/adminFileRepair';
 export * from './schemas/stripeDispute';
+export * from './schemas/paymentReview';
 export * from './schemas/autoContainment';
 export * from './utils/artifactHelpers';
 export * from './utils/creditTransactionDisplay';

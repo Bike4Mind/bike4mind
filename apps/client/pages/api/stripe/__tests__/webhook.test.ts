@@ -146,6 +146,7 @@ vi.mock('@server/billing/paymentRisk', () => ({
   radarRiskLine: vi.fn().mockResolvedValue(null),
   screenPaymentOutcome: vi.fn(),
 }));
+vi.mock('@bike4mind/server-utils/billing/paymentReviews', () => ({ recordPaymentReviewEvent: vi.fn() }));
 vi.mock('@server/billing/earlyFraudWarning', () => ({ respondToEarlyFraudWarning: vi.fn() }));
 vi.mock('@bike4mind/server-utils/billing/linkedAccounts', () => ({ propagateAccountRisk: vi.fn() }));
 vi.mock('@bike4mind/server-utils/analytics/signupEvents', () => ({

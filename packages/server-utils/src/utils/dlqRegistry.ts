@@ -785,6 +785,18 @@ const DLQ_REGISTRY = [
     staleWhen: 'superseded-schedule',
   },
   {
+    label: 'payment-review-sync',
+    displayName: 'Payment Review Sync',
+    application: 'Billing',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed payment review sync invocations for inspection.',
+    replayNote: 'No SQS replay destination; the next hourly run covers what the failed one missed.',
+    owner: 'Billing',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
     label: 'account-deletion-sweep',
     displayName: 'Account Deletion Sweep',
     application: 'Account',
