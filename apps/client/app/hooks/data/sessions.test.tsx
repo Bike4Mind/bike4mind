@@ -832,11 +832,11 @@ describe('useSubscribeToSessionQuests', () => {
     ({ id, sessionId: 's1', timestamp, ...extra }) as unknown as IChatHistoryItemDocument;
   const loaded = () => [quest('newest', at(30)), quest('oldest', new Date(at(10)))];
 
-  const setup = (rows: IChatHistoryItemDocument[]) => {
+  const setup = (rows: IChatHistoryItemDocument[], hasMore = true) => {
     vi.mocked(useSubscribeCollection).mockClear();
     const queryClient = new QueryClient();
     queryClient.setQueryData<QuestPages>(key, {
-      pages: [{ data: rows, hasMore: true }],
+      pages: [{ data: rows, hasMore }],
       pageParams: [{ page: 1 }],
     });
     const wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -877,6 +877,13 @@ describe('useSubscribeToSessionQuests', () => {
     view.send(quest('ancient', at(1)));
     expect(view.ids()).toEqual(['newest', 'oldest']);
     expect(view.invalidated()).toBe(false);
+  });
+
+  it('refetches for an older row when the whole notebook is loaded', () => {
+    const view = setup(loaded(), false);
+    view.send(quest('ancient', at(1)));
+    expect(view.ids()).toEqual(['newest', 'oldest']);
+    expect(view.invalidated()).toBe(true);
   });
 
   it('creates the row when nothing is loaded', () => {
