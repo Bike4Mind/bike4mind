@@ -24,6 +24,8 @@
 
 import { DEFAULT_LAMBDA_ENVIRONMENT } from './constants';
 import { chatCompletion } from './chatCompletion';
+import { relay } from './relay';
+import { RELAY_ELB_5XX_ALARM_THRESHOLD } from './relayConfig';
 import { secrets } from './secrets';
 import { alarmSlackMentionFunctionArgs } from './alarmSlackMention';
 import { subscriberFanout } from './subscriberFanout';
@@ -60,8 +62,9 @@ export const serviceHealthAlarmTopic = isMonitoredStage ? new sst.aws.SnsTopic('
  * PRECONDITION: only add a service whose task-count floor is at least 1. The alarm reads
  * "no metrics" as "no tasks" as "down", so a service allowed to scale to zero would trip it
  * every time it legitimately idled, and the resulting false pages would train everyone to
- * ignore the one that matters. Both entries below satisfy it: subscriberFanout takes SST's
- * default min=max=1, and chatCompletion is min 2 in production and min 1 elsewhere. A service
+ * ignore the one that matters. Every entry below satisfies it: subscriberFanout takes SST's
+ * default min=max=1, chatCompletion is min 2 in production and min 1 elsewhere, and the relay is
+ * min=max=1. A service
  * that can reach zero needs a different signal, not this one.
  *
  * Preview stages scale both services to zero on a schedule (infra/previewSleep.ts). That module
@@ -82,6 +85,18 @@ const MONITORED_SERVICES: (EcsServiceHealthAlarmDescriptor & { service: sst.aws.
     serviceName: 'ChatCompletion',
     service: chatCompletion,
   },
+  // Only on stages that stand the relay up (infra/relay.ts); its floor is 1 task.
+  ...(relay
+    ? [
+        {
+          label: 'relay',
+          displayName: 'Relay',
+          application: 'Relay',
+          serviceName: 'Relay',
+          service: relay.service,
+        },
+      ]
+    : []),
 ];
 
 /** The no-tasks alarms that mean realtime updates are down; the status tick reads them (infra/statusProbeAccess.ts). */
@@ -211,5 +226,29 @@ if (isMonitoredStage) {
       okActions: [serviceHealthAlarmTopic!.arn],
     });
     if (REALTIME_SERVICE_LABELS.includes(monitored.label)) realtimeHealthAlarms.push(alarm);
+  }
+
+  // --- Relay: the ALB itself failing requests (no healthy target, bad gateway) ---
+  // ELB-generated codes only: the relay's own refusals (401/403/429, and 503 before its ticket key
+  // is provisioned) are HTTPCode_Target_* and expected, so they never page.
+  if (relay) {
+    new aws.cloudwatch.MetricAlarm('relay-elb-5xx', {
+      name: `${$app.name}-${$app.stage}-relay-elb-5xx`,
+      alarmDescription:
+        'The relay load balancer is answering 5xx itself (no healthy relay task, or bad gateway): ' +
+        'phones and other computers cannot reach their machines. Check the Relay ECS service and its target health.',
+      namespace: 'AWS/ApplicationELB',
+      metricName: 'HTTPCode_ELB_5XX_Count',
+      dimensions: { LoadBalancer: relay.service.nodes.loadBalancer.arnSuffix },
+      statistic: 'Sum',
+      period: 300,
+      evaluationPeriods: 1,
+      threshold: RELAY_ELB_5XX_ALARM_THRESHOLD,
+      comparisonOperator: 'GreaterThanOrEqualToThreshold',
+      treatMissingData: 'notBreaching',
+      alarmActions: [serviceHealthAlarmTopic!.arn],
+      okActions: [serviceHealthAlarmTopic!.arn],
+      tags: { Application: 'Relay', Severity: 'High', MonitoringType: 'ApplicationELB' },
+    });
   }
 }
