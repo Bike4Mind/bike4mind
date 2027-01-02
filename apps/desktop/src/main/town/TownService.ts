@@ -43,6 +43,8 @@ export class TownService {
   private available = false;
   private probe: Promise<TownAvailability> | null = null;
   private active: ActiveTownPage | null = null;
+  /** The last offer the user was asked about: the only one they can have agreed to. */
+  private offeredId: string | null = null;
   private session = new AbortController();
   private lastScope: string | null;
   private readonly relay = new TownRelay(() => {
@@ -106,7 +108,16 @@ export class TownService {
     }
   }
 
-  async prepare(): Promise<TownPrepared> {
+  prepare(): Promise<TownPrepared> {
+    return this.open();
+  }
+
+  /** An id that was not offered is no agreement, so it opens what is on disk or asks. */
+  download(offerId: unknown): Promise<TownPrepared> {
+    return this.open(typeof offerId === 'string' && offerId === this.offeredId ? offerId : undefined);
+  }
+
+  private async open(agreedId?: string): Promise<TownPrepared> {
     const scope = this.lastScope;
     const { signal } = this.session;
     if (!scope || signal.aborted) return SIGNED_OUT;
@@ -121,12 +132,20 @@ export class TownService {
       };
     }
     const serverUrl = this.deps.serverUrl();
-    const load = await this.deps.store.load(serverUrl, signal).catch(() => ({ status: 'unreachable' as const }));
+    const load = await this.deps.store
+      .load(serverUrl, signal, agreedId)
+      .catch(() => ({ status: 'unreachable' as const }));
     if (signal.aborted) return SIGNED_OUT;
     if (load.status === 'needs-update') {
       return { ok: false, kind: 'needs-update', error: 'The Town needs a newer version of this app.' };
     }
-    if (load.status !== 'ok') {
+    if (load.status === 'ask') {
+      this.offeredId = load.offer.id;
+      return { ok: false, kind: 'ask', offer: load.offer };
+    }
+    // The cached page is still there, but it is not what the user asked for.
+    const notReplaced = agreedId !== undefined && load.status === 'ok' && load.bundle.id !== agreedId && !load.update;
+    if (load.status !== 'ok' || notReplaced) {
       return {
         ok: false,
         kind: 'failed',
@@ -139,7 +158,8 @@ export class TownService {
 
     const page = this.active?.page ?? pageFor(scope);
     this.active = { page, bundle: load.bundle, serverUrl };
-    return { ok: true, page };
+    this.offeredId = load.update?.id ?? null;
+    return { ok: true, page, ...(load.update ? { update: load.update } : {}) };
   }
 
   isCurrentView(viewId: unknown): viewId is string {
@@ -189,6 +209,7 @@ export class TownService {
     this.probe = null;
     this.available = false;
     this.active = null;
+    this.offeredId = null;
   }
 }
 

@@ -5,6 +5,7 @@ import { createTownRequestHandler, TOWN_CSP } from './townProtocol';
 const file = (path: string) => ({ path, size: 1, sha256: '0'.repeat(64) });
 const files = ['index.html', 'assets/app.js', 'assets/a b.png', 'assets/data.exe'].map(file);
 const bundle: TownBundle = {
+  id: 'v1',
   manifest: { contract: 1, version: 'v1', entry: 'index.html', files },
   files: new Map(files.map(entry => [entry.path, entry])),
 };

@@ -185,6 +185,7 @@ const api: DesktopApi = {
   town: {
     availability: () => ipcRenderer.invoke(IPC_CHANNELS.townAvailability),
     prepare: () => ipcRenderer.invoke(IPC_CHANNELS.townPrepare),
+    download: offerId => ipcRenderer.invoke(IPC_CHANNELS.townDownload, offerId),
     request: (viewId, request) => ipcRenderer.invoke(IPC_CHANNELS.townRequest, viewId, request),
     portrait: (viewId, login) => ipcRenderer.invoke(IPC_CHANNELS.townPortrait, viewId, login),
     openExternal: (viewId, url) => ipcRenderer.invoke(IPC_CHANNELS.townOpenExternal, viewId, url),

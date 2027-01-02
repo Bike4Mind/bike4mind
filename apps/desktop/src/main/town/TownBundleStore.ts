@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { dirname, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { AppBundlePathSchema } from '@bike4mind/common';
-import { TOWN_CONTRACT } from '@shared/town';
+import { TOWN_CONTRACT, type TownOffer } from '@shared/town';
 
 /** Where a server publishes the page, relative to its origin. */
 export const TOWN_BUNDLE_PATH = '/assets/tavern/desktop/';
@@ -47,6 +47,8 @@ export const townManifestSchema = z
 export type TownManifest = z.infer<typeof townManifestSchema>;
 
 export interface TownBundle {
+  /** Hash of the manifest: two bundles with the same id are the same page. */
+  readonly id: string;
   readonly manifest: TownManifest;
   readonly files: ReadonlyMap<string, TownFile>;
   /** Set for a development bundle, whose files are read from this folder rather than the cache. */
@@ -67,6 +69,13 @@ export type TownFileRead =
   /** The bytes no longer match the manifest; they are never served. */
   | { status: 'corrupt' };
 
+/** `update` is set when the server publishes another bundle than the cached one returned. */
+export type TownLoad =
+  | (Extract<TownManifestRead, { status: 'ok' }> & { update?: TownOffer })
+  | Exclude<TownManifestRead, { status: 'ok' }>
+  /** No usable bundle on disk, and the published one was not agreed to. */
+  | { status: 'ask'; offer: TownOffer };
+
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /**
@@ -74,9 +83,12 @@ type Fetch = (url: string, init: RequestInit) => Promise<Response>;
  * `current.json` the manifest it belongs to. The manifest is written last, after every file it
  * lists is on disk and verified, so its presence marks a complete bundle and a failed update
  * leaves the last good one in place. Every read hashes the bytes again before they are served.
+ *
+ * Only the manifest is fetched unasked. Its files are downloaded by a `load` given the id of that
+ * exact manifest as `agreedId`, and by nothing else.
  */
 export class TownBundleStore {
-  private readonly loads = new Map<string, { signal?: AbortSignal; result: Promise<TownManifestRead> }>();
+  private readonly loads = new Map<string, { signal?: AbortSignal; agreedId?: string; result: Promise<TownLoad> }>();
 
   constructor(
     private readonly root: string,
@@ -96,17 +108,20 @@ export class TownBundleStore {
     return cached ?? published;
   }
 
-  /** A bundle ready to serve: the published one once every file is verified, else the last good one. */
-  load(serverUrl: string, signal?: AbortSignal): Promise<TownManifestRead> {
+  /**
+   * A bundle ready to serve, or the offer to ask about. Without `agreedId`, or when the server now
+   * publishes another manifest than that, nothing but the manifest is downloaded.
+   */
+  load(serverUrl: string, signal?: AbortSignal, agreedId?: string): Promise<TownLoad> {
     if (this.devDirectory) return this.readDevManifest(this.devDirectory);
     const origin = httpsOrigin(serverUrl);
     if (!origin) return Promise.resolve({ status: 'absent' });
     const inFlight = this.loads.get(origin);
-    if (inFlight && inFlight.signal === signal) return inFlight.result;
-    const result = this.loadAfter(inFlight?.result, origin, signal).finally(() => {
+    if (inFlight && inFlight.signal === signal && inFlight.agreedId === agreedId) return inFlight.result;
+    const result = this.loadAfter(inFlight?.result, origin, signal, agreedId).finally(() => {
       if (this.loads.get(origin)?.result === result) this.loads.delete(origin);
     });
-    this.loads.set(origin, { signal, result });
+    this.loads.set(origin, { signal, agreedId, result });
     return result;
   }
 
@@ -129,38 +144,47 @@ export class TownBundleStore {
     return matches(file, bytes) ? { status: 'ok', bytes } : { status: 'corrupt' };
   }
 
-  /** A new sign-in waits for the previous write on this origin to settle. */
+  /** A new sign-in, or a different answer, waits for the previous write on this origin to settle. */
   private async loadAfter(
-    previous: Promise<TownManifestRead> | undefined,
+    previous: Promise<TownLoad> | undefined,
     origin: string,
-    signal?: AbortSignal
-  ): Promise<TownManifestRead> {
+    signal?: AbortSignal,
+    agreedId?: string
+  ): Promise<TownLoad> {
     if (previous) await previous;
     if (signal?.aborted) return { status: 'unreachable' };
     try {
-      return await this.loadUncached(origin, signal);
+      return await this.loadUncached(origin, signal, agreedId);
     } catch {
       console.warn('Town: could not save the bundle to the local cache.');
       return (await this.readCached(origin, true)) ?? { status: 'unreachable' };
     }
   }
 
-  private async loadUncached(origin: string, signal?: AbortSignal): Promise<TownManifestRead> {
+  private async loadUncached(origin: string, signal?: AbortSignal, agreedId?: string): Promise<TownLoad> {
     const published = await this.fetchManifest(origin, signal);
     if (signal?.aborted) return { status: 'unreachable' };
     if (published.status !== 'ok') return (await this.readCached(origin, true)) ?? published;
 
-    const { manifest } = published.bundle;
+    const { id, manifest } = published.bundle;
+    const usable = await this.readCached(origin, true);
+    if (signal?.aborted) return { status: 'unreachable' };
+    if (usable?.bundle.id === id) return usable;
+
     const missing: TownFile[] = [];
     for (const file of manifest.files) {
       if (signal?.aborted) return { status: 'unreachable' };
       if (!(await this.hasBlob(origin, file, true))) missing.push(file);
     }
+    if (agreedId !== id) {
+      const bytes = missing.reduce((total, file) => total + file.size, 0);
+      const offer = { id, server: new URL(origin).host, bytes };
+      return usable ? { ...usable, update: offer } : { status: 'ask', offer };
+    }
+
     const downloaded = await this.downloadAll(origin, missing, signal);
     if (signal?.aborted) return { status: 'unreachable' };
-    if (!downloaded) {
-      return (await this.readCached(origin, true)) ?? { status: 'unreachable' };
-    }
+    if (!downloaded) return usable ?? { status: 'unreachable' };
     const cached = await this.readCached(origin);
     if (signal?.aborted) return { status: 'unreachable' };
     await writeAtomically(this.manifestPath(origin), JSON.stringify(manifest));
@@ -300,7 +324,8 @@ function readManifest(text: string): TownManifestRead {
   const parsed = townManifestSchema.safeParse(raw);
   if (!parsed.success) return { status: 'absent' };
   const manifest = parsed.data;
-  return { status: 'ok', bundle: { manifest, files: new Map(manifest.files.map(file => [file.path, file])) } };
+  const id = sha256(new TextEncoder().encode(JSON.stringify(manifest)));
+  return { status: 'ok', bundle: { id, manifest, files: new Map(manifest.files.map(file => [file.path, file])) } };
 }
 
 function httpsOrigin(url: string): string | null {

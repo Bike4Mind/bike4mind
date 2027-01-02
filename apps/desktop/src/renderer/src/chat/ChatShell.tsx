@@ -3003,6 +3003,7 @@ export function ChatShell({
               onOpenSession={selectSessionInSurface}
               onOpenArtifact={openTownArtifact}
               onOpenConnectors={() => openCustomize('connectors', true)}
+              onDecline={() => setPlace(mode)}
               focus={shownInTown && !shownInTown.answered ? shownInTown : null}
               onFocused={onTownFocused}
             />
