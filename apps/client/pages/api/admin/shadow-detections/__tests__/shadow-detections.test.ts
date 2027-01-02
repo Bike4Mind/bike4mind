@@ -470,13 +470,13 @@ describe('GET /api/admin/shadow-detections', () => {
       burstPeers: [],
       reviewers: [],
     });
-    h.accountPaid.mockResolvedValue([{ userId: 'u1', hasPaid: true }]);
+    h.accountPaid.mockResolvedValue([{ userId: 'u1', hasPaid: true, paymentFlagged: false }]);
     const { req, res } = request('GET');
 
     await h.handlers.list.get(req, res);
 
-    expect(h.accountPaid).toHaveBeenCalledExactlyOnceWith(['u1', 'u2'], expect.any(Object));
-    expect(res._getJSONData().accountPaid).toEqual([{ userId: 'u1', hasPaid: true }]);
+    expect(h.accountPaid).toHaveBeenCalledExactlyOnceWith(['u1', 'u2'], expect.any(Function));
+    expect(res._getJSONData().accountPaid).toEqual([{ userId: 'u1', hasPaid: true, paymentFlagged: false }]);
   });
 
   it('lists the detections with no paid entries when that read fails', async () => {

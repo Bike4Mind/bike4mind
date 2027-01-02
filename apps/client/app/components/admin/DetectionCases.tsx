@@ -2,6 +2,7 @@ import React, { useRef, type MouseEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Box, Button, Typography } from '@mui/joy';
 import type {
+  AccountPaidByUserId,
   DetectionCase,
   DetectionCaseAccountLink,
   DetectionCaseBrief,
@@ -15,6 +16,7 @@ import { ACCOUNT_STATUS_DISPLAY, UserLink, countOf } from './detectionAccountDis
 import type { SpendingNow } from './SpendingNowChip';
 import { FlagReason } from './DetectionCaseBrief';
 import { CreditsLeftCell, WhoCell } from './DetectionRowParts';
+import { paidChipOf } from './HasPaidChip';
 
 export type DetectionCaseRow = DetectionCase<ShadowDetectionRow>;
 
@@ -29,7 +31,7 @@ export const OPENED_CASE: CaseView = { allAccounts: false, allOtherAccounts: fal
 export type CaseAccountFacts = {
   accounts: ReadonlyMap<string, ShadowDetectionAccount>;
   caseAccounts: ReadonlyMap<string, DetectionCaseAccountRow>;
-  paid: ReadonlyMap<string, boolean>;
+  paid: AccountPaidByUserId;
 };
 
 const UNKNOWN = 'Unknown';
@@ -209,7 +211,7 @@ const AccountList: React.FC<{
         </Box>
         {shown.map(link => {
           const credits = creditsLeftOf(link.userId, facts);
-          const paid = facts.paid.get(link.userId);
+          const paid = facts.paid.get(link.userId)?.hasPaid;
           return (
             <Box
               key={link.userId}
@@ -393,7 +395,15 @@ export const detectionCaseGroup = ({
           />
         ),
         credits: (
-          <CreditsLeftCell credits={caseCredits(entry, facts)} spending={spending} testId={`${testId}-credits`} />
+          <CreditsLeftCell
+            credits={caseCredits(entry, facts)}
+            spending={spending}
+            paid={paidChipOf(
+              entry.accounts.map(account => account.userId),
+              facts.paid
+            )}
+            testId={`${testId}-credits`}
+          />
         ),
         lastSeen: renderTime(lastSeen(entry.detections)),
         verdict: (

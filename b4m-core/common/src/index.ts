@@ -161,6 +161,7 @@ export * from './schemas/completionSynchrony';
 export * from './schemas/shadowDetection';
 export * from './schemas/detectionCaseBrief';
 export * from './detectionCases';
+export * from './detectionUrgency';
 export * from './schemas/campaignWatch';
 export * from './schemas/abuseAssessment';
 export * from './schemas/adminAi';

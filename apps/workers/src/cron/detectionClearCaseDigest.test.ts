@@ -96,7 +96,8 @@ function deps(overrides: Partial<ClearCaseDigestDeps> = {}) {
     loadBriefs: vi.fn(async () => briefs('likely_abuse', 'needs_review')),
     countStillActive: vi.fn(async () => 0),
     loadSpendingNow: vi.fn(async () => ({ accounts: 0, credits: 0, truncated: false })),
-    postMessage: vi.fn(async () => true),
+    loadSpendingSince: vi.fn(async () => []),
+    postMessage: vi.fn(async (_webhookUrl: string, _text: string) => true),
     appUrl: 'https://app.example.test',
     now: () => NOW,
     ...overrides,
@@ -179,6 +180,43 @@ describe('runDetectionClearCaseDigest', () => {
 
     await expect(runDetectionClearCaseDigest(d)).rejects.toThrow('db down');
     expect(d.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('reads spending for the listed cases only', async () => {
+    const loaded = briefs('likely_abuse', 'needs_review');
+    const d = deps({ loadBriefs: vi.fn(async () => loaded) });
+
+    await runDetectionClearCaseDigest(d);
+
+    expect(d.loadSpendingSince).toHaveBeenCalledExactlyOnceWith([loaded.cases[0]], NOW);
+  });
+
+  it('lists a case first for spending by an active account, not by a suspended one', async () => {
+    const loaded = briefs('likely_abuse', 'likely_abuse');
+    const [newer, older] = loaded.cases;
+    Object.assign(newer.item, { userIds: ['suspended-user'] });
+    Object.assign(older.item, { userIds: ['active-user'], detectedAt: new Date(NOW.getTime() - 60 * 60_000) });
+    newer.brief.headline = 'newer case';
+    older.brief.headline = 'older case';
+    loaded.accounts = new Map(
+      (['suspended', 'active'] as const).map(status => [
+        `${status}-user`,
+        { userId: `${status}-user`, status, maskedEmail: null, signedUpAt: null },
+      ])
+    ) as UnreviewedCaseBriefs['accounts'];
+    const d = deps({
+      loadBriefs: vi.fn(async () => loaded),
+      loadSpendingSince: vi.fn(async () => [
+        { detectionId: newer.item.id, userId: 'suspended-user' },
+        { detectionId: older.item.id, userId: 'active-user' },
+      ]),
+    });
+
+    await runDetectionClearCaseDigest(d);
+
+    const text = d.postMessage.mock.calls[0][1];
+    expect(text).toContain('newer case');
+    expect(text.indexOf('older case')).toBeLessThan(text.indexOf('newer case'));
   });
 
   it('throws when Slack does not take the post, so the run reaches the DLQ', async () => {
@@ -290,6 +328,14 @@ describe('handler', () => {
 });
 
 describe('liveDeps', () => {
+  it('puts no case first for spending when it cannot be read', async () => {
+    const { cases } = briefs('likely_abuse');
+    cases[0].item.userIds = ['someone'];
+    m.creditsChargedInWindows.mockRejectedValueOnce(new Error('timeout'));
+
+    await expect(liveDeps(NOW).loadSpendingSince(cases, NOW)).resolves.toEqual([]);
+  });
+
   it('looks for larger cases, so a detection inside one is not listed as needing review', async () => {
     m.loadUnreviewedCaseBriefs.mockResolvedValueOnce(briefs());
 

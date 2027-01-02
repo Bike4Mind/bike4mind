@@ -53,6 +53,22 @@ describe('PaymentAttemptModel', () => {
     expect(await PaymentAttemptModel.countDocuments()).toBe(1);
   });
 
+  it('finds the users with a succeeded payment rated elevated or higher', async () => {
+    const attempts = [
+      { ...outcome('pi_1', 'elevated', 'fp_1'), riskLevel: 'elevated' },
+      { ...outcome('pi_2', 'highest', 'fp_2'), riskLevel: 'highest' },
+      outcome('pi_3', 'highest', 'fp_2'),
+      outcome('pi_4', 'normal', 'fp_3'),
+      { ...outcome('pi_5', 'declined', 'fp_4'), riskLevel: 'highest', outcome: 'failed' as const },
+      { ...outcome('pi_6', 'unasked', 'fp_5'), riskLevel: 'highest' },
+    ];
+    for (const attempt of attempts) await paymentAttemptRepository.recordOutcome(attempt);
+
+    const users = ['elevated', 'highest', 'normal', 'declined'];
+    expect(await paymentAttemptRepository.findUsersWithRiskyPayment(users)).toEqual(new Set(['elevated', 'highest']));
+    expect(await paymentAttemptRepository.findUsersWithRiskyPayment([])).toEqual(new Set());
+  });
+
   it('creates the attempt when start-payment never saw it', async () => {
     const { attempt, changed } = await paymentAttemptRepository.recordOutcome({
       ...outcome('pi_sub', 'u1', 'fp_1'),

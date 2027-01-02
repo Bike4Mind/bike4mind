@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DetectionCaseAccount, DetectionCaseBrief, ShadowDetectionItem } from '@bike4mind/common';
+import { buildDetectionCaseBrief, type CaseBriefOptions } from './caseBrief';
 import { buildClearCaseDigest, CLEAR_CASE_DIGEST_MAX_LINES, type ClearCaseDigestInput } from './clearCaseDigest';
 import type { UnreviewedCase } from './unreviewedCaseBriefs';
 
@@ -80,6 +81,7 @@ const input = (cases: UnreviewedCase[], overrides: Partial<ClearCaseDigestInput>
   accounts: new Map(
     cases.flatMap(({ item }) => item.userIds.map(id => [id, account(id, `${id.slice(-2)}***@example.test`)] as const))
   ),
+  spendingDetectionIds: new Set(),
   truncated: false,
   largerCasesReadFailed: false,
   windowHours: 24,
@@ -129,6 +131,46 @@ describe('buildClearCaseDigest', () => {
     expect(text).toContain('1 likely-abuse case to review');
     expect(text).not.toContain('Part of a');
     expect(text).toContain('Other ungraded detections: 1 part of a larger case.');
+  });
+
+  it.each([
+    ['needs review on its own', null, '1 need review'],
+    ['is part of a larger case', { accounts: 20 }, '1 part of a larger case'],
+  ] satisfies [string, CaseBriefOptions['largerCase'], string][])(
+    'counts a fast-key detection, which names one account, without listing it when it %s',
+    (_name, largerCase, counted) => {
+      const brief = buildDetectionCaseBrief(
+        [
+          {
+            account: account('u-key', 'k***@example.test'),
+            role: 'named',
+            displayName: null,
+            emailDomain: 'example.test',
+            deviceKeys: [],
+            signupIp: null,
+            signupAsn: null,
+            hostingNetwork: null,
+            campaign: null,
+          },
+        ],
+        { isCommonDevice: () => false, largerCase }
+      );
+      const key = entry('key', brief);
+      const fastKey = { ...key, item: { ...key.item, detector: 'fastKeyFarming' as const } };
+
+      expect(buildClearCaseDigest(input([fastKey]))).toBeNull();
+      const text = buildClearCaseDigest(input([fastKey, entry('b', abuse('linked'))]))!;
+      expect(text).toContain('1 likely-abuse case to review');
+      expect(text).not.toContain('fastKeyFarming');
+      expect(text).toContain(`Other ungraded detections: ${counted}.`);
+    }
+  );
+
+  it('lists the cases still spending first, and the rest in the order given', () => {
+    const cases = ['a', 'b', 'c'].map(id => entry(id, abuse(`case ${id}`)));
+    const text = buildClearCaseDigest(input(cases, { spendingDetectionIds: new Set(['c']) }))!;
+
+    expect([...text.matchAll(/: case (\w+)/g)].map(match => match[1])).toEqual(['c', 'a', 'b']);
   });
 
   it('says when larger cases could not be checked, only beside the counts it affects', () => {

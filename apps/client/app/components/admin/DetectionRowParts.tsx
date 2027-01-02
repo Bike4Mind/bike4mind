@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, IconButton, Stack, Typography } from '@mui/joy';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { adminFocus } from './shared/adminStyles';
+import { HasPaidChip, type PaidChip } from './HasPaidChip';
 import { SpendingNowChip, type SpendingNow } from './SpendingNowChip';
 
 /** Cells shared by a single detection's row and a case's row, so the two line up under one header. */
@@ -86,8 +87,9 @@ export const CreditsLeftCell: React.FC<{
   /** Null when a balance could not be read; undefined when the row names no account. */
   credits: number | null | undefined;
   spending: SpendingNow | undefined;
+  paid?: PaidChip;
   testId: string;
-}> = ({ credits, spending, testId }) => (
+}> = ({ credits, spending, paid, testId }) => (
   <Stack
     direction={{ xs: 'row', sm: 'column' }}
     flexWrap="wrap"
@@ -100,5 +102,6 @@ export const CreditsLeftCell: React.FC<{
       {credits === undefined ? '-' : credits === null ? 'Unknown' : credits.toLocaleString()}
     </Typography>
     {spending && <SpendingNowChip spending={spending} testId={`${testId}-spending-now`} />}
+    {paid && <HasPaidChip paid={paid} testId={`${testId}-has-paid`} />}
   </Stack>
 );

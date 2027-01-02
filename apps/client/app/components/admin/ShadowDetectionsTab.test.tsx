@@ -3959,8 +3959,8 @@ describe('detection cases', () => {
       caseList({
         accounts: [account(A, 1200), account(B, 0, 'suspended'), account(C, 5)],
         accountPaid: [
-          { userId: A, hasPaid: true },
-          { userId: B, hasPaid: false },
+          { userId: A, hasPaid: true, paymentFlagged: null },
+          { userId: B, hasPaid: false, paymentFlagged: null },
         ],
       })
     );
@@ -4228,6 +4228,98 @@ describe('detection cases', () => {
       show(urgentList({ data: [...calmRows, ...urgentRows], briefs, spendingNow: [] }));
       fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
       expect(shown()).toEqual(ids(urgentRows[1], urgentRows[0], ...calmRows));
+    });
+
+    describe('for a fast-key detection whose account paid', () => {
+      const payer = '9c'.repeat(12);
+      const fastKey = (linkKinds = 0) =>
+        one('f1', '9', 23, {
+          detector: 'fastKeyFarming',
+          userIds: [payer],
+          signals: [{ key: 'accountLinkKinds', label: 'Links', observed: linkKinds, threshold: 1 }],
+        });
+      // One account alone needs review; it reads as likely abuse only as part of a larger case.
+      const showPaid = (
+        row: ShadowDetectionRow,
+        paid: ShadowDetectionListResponse['accountPaid'],
+        conclusion: DetectionCaseBrief['conclusion'] = 'needs_review'
+      ) =>
+        show(
+          urgentList({
+            data: [row, abuse, doubt, legitimate],
+            briefs: [
+              { detectionId: row.id, brief: briefFor(conclusion, 'Fast key') },
+              { detectionId: doubt.id, brief: briefFor('needs_review', 'Doubt') },
+              { detectionId: abuse.id, brief: briefFor('likely_abuse', 'Abuse') },
+              { detectionId: legitimate.id, brief: briefFor('likely_legitimate', 'Fine') },
+            ],
+            spendingNow: [spent(row)],
+            accountPaid: paid,
+          })
+        );
+      const chip = (id: string) => screen.queryByTestId(`shadow-detection-credits-${id}-has-paid`);
+
+      it('ranks it with likely legitimate and marks the row after its spending chip', () => {
+        const row = fastKey();
+        showPaid(row, [{ userId: payer, hasPaid: true, paymentFlagged: false }]);
+        expect(shown()).toEqual(ids(abuse, doubt, row, legitimate));
+        expect(chip(row.id)).toHaveTextContent('Has paid');
+        expect(chip(row.id)?.previousElementSibling).toHaveTextContent('Spending now');
+        expect(chip(abuse.id)).toBeNull();
+      });
+
+      it.each([
+        ['it is linked to other accounts', 1, true, false, 'Has paid'],
+        ['the payment was flagged', 0, true, true, 'Paid, flagged'],
+        ['the account has not paid', 0, false, null, null],
+      ])('keeps its rank when %s', (_name, linkKinds, hasPaid, paymentFlagged, label) => {
+        const row = fastKey(linkKinds);
+        showPaid(row, [{ userId: payer, hasPaid, paymentFlagged }]);
+        expect(shown()).toEqual(ids(abuse, row, doubt, legitimate));
+        expect(chip(row.id)?.textContent ?? null).toBe(label);
+      });
+
+      it('keeps it first when it reads as likely abuse, still saying it has paid', () => {
+        const row = fastKey();
+        showPaid(row, [{ userId: payer, hasPaid: true, paymentFlagged: false }], 'likely_abuse');
+        expect(shown()).toEqual(ids(row, abuse, doubt, legitimate));
+        expect(chip(row.id)).toHaveTextContent('Has paid');
+      });
+
+      it.each([
+        ['every account in it has paid', true, 'Has paid'],
+        ['one of its accounts has not', false, null],
+      ])('marks a case row only when every account has paid: %s', (_name, allPaid, label) => {
+        show(
+          caseList({
+            data: [core, a1],
+            accountPaid: [A, B, C].map(userId => ({
+              userId,
+              hasPaid: allPaid || userId !== C,
+              paymentFlagged: false,
+            })),
+          })
+        );
+        const caseChip = within(screen.getByTestId(testId)).queryByTestId(`${testId}-credits-has-paid`);
+        expect(caseChip?.textContent ?? null).toBe(label);
+      });
+
+      it('marks the account header too, after its spending chip', () => {
+        const row = fastKey();
+        const second = { ...row, id: 'f2'.repeat(12), detectedAt: hour(22) };
+        show(
+          urgentList({
+            data: [row, second],
+            accounts: [account(payer, 5)],
+            spendingNow: [spent(row)],
+            accountPaid: [{ userId: payer, hasPaid: true, paymentFlagged: false }],
+          })
+        );
+        fireEvent.click(screen.getByTestId('shadow-detection-group-by-account'));
+        const header = screen.getByTestId(`shadow-detection-group-account-${payer}-spend-has-paid`);
+        expect(header).toHaveTextContent('Has paid');
+        expect(header.previousElementSibling).toHaveTextContent('Spending now');
+      });
     });
 
     it('orders single detections the same way when nothing is grouped', () => {

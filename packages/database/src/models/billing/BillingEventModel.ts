@@ -104,6 +104,33 @@ export class BillingEventRepository extends BaseRepository<IBillingEventDocument
   }
 
   /**
+   * Which of `userIds` had a payment that drew an early fraud warning, was refunded (in part or in full, a
+   * subscription charge included) or was disputed. A dispute that closed as won no longer counts.
+   */
+  async findUsersWithFlaggedPayment(userIds: readonly string[]): Promise<Set<string>> {
+    if (userIds.length === 0) return new Set();
+    const rows = await this.billingEventModel
+      .find({
+        ownerType: 'user',
+        ownerId: { $in: [...userIds] },
+        type: { $in: ['radar.early_fraud_warning.created', ...BILLING_EVENT_PAYMENT_FOLLOW_UP_TYPES] },
+      })
+      .select('ownerId type data.disputeId data.status')
+      .maxTimeMS(2000)
+      .lean<Pick<BillingEventRow, 'ownerId' | 'type' | 'data'>[]>();
+    const wonDisputeIds = new Set(
+      rows.flatMap(({ type, data }) =>
+        type === 'charge.dispute.closed' && data?.status === 'won' && data.disputeId ? [data.disputeId] : []
+      )
+    );
+    return new Set(
+      rows.flatMap(({ ownerId, data }) =>
+        ownerId && !(data?.disputeId && wonDisputeIds.has(data.disputeId)) ? [ownerId] : []
+      )
+    );
+  }
+
+  /**
    * One subscription's events, plus its owner's events that name no subscription (refunds, disputes) when
    * `ownerLevelTypes` is given. Newest first on (occurredAt, _id), strictly after `cursor`.
    */

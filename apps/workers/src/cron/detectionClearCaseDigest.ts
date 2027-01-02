@@ -22,10 +22,14 @@ import {
   buildClearCaseDigest,
   type ClearCaseDigestInput,
 } from '@bike4mind/server-utils/security/detectionCaseBrief/clearCaseDigest';
-import { spendingNowSince } from '@bike4mind/server-utils/security/detectionCaseBrief/spendingSinceDetection';
+import {
+  spendingNowSince,
+  spendingSinceDetection,
+} from '@bike4mind/server-utils/security/detectionCaseBrief/spendingSinceDetection';
 import {
   isCaseToReview,
   loadUnreviewedCaseBriefs,
+  type UnreviewedCase,
   type UnreviewedCaseBriefs,
 } from '@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs';
 import { Config } from '@bike4mind/server-utils/utils/config';
@@ -48,6 +52,14 @@ export type ClearCaseDigestDeps = {
   loadBriefs: (since: Date, until: Date) => Promise<UnreviewedCaseBriefs>;
   countStillActive: () => Promise<number>;
   loadSpendingNow: (since: Date, until: Date) => Promise<ClearCaseDigestInput['spendingNow']>;
+  /**
+   * The accounts charged since each of these detections, suspended ones included. Only orders the
+   * lines, so it is empty when it could not be read.
+   */
+  loadSpendingSince: (
+    cases: readonly UnreviewedCase[],
+    until: Date
+  ) => Promise<{ detectionId: string; userId: string }[]>;
   postMessage: (webhookUrl: string, text: string) => Promise<boolean>;
   appUrl: string | null;
   now: () => Date;
@@ -63,10 +75,17 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
   if (evidenceReadFailed) throw new Error('Detection briefs were built without all of their evidence');
   const stillActive = await deps.countStillActive();
   const spendingNow = await deps.loadSpendingNow(since, until);
+  const toReview = cases.filter(isCaseToReview);
+  const spendingSince = await deps.loadSpendingSince(toReview, until);
   const { appUrl } = deps;
   const text = buildClearCaseDigest({
     cases,
     accounts,
+    spendingDetectionIds: new Set(
+      spendingSince.flatMap(({ detectionId, userId }) =>
+        accounts.get(userId)?.status === 'suspended' ? [] : [detectionId]
+      )
+    ),
     truncated,
     largerCasesReadFailed,
     windowHours: DIGEST_WINDOW_HOURS,
@@ -80,7 +99,7 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
   return {
     status: 'posted',
     scanned: cases.length,
-    clear: cases.filter(isCaseToReview).length,
+    clear: toReview.length,
     stillActive,
     spendingNow: spendingNow.accounts,
   };
@@ -125,6 +144,16 @@ export const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
     );
     return { ...spending, truncated: listed.length > SHADOW_DETECTION_LIST_LIMIT };
   },
+  loadSpendingSince: (cases, until) =>
+    spendingSinceDetection(
+      cases.map(({ item }) => item),
+      windows => usageEventRepository.creditsChargedInWindows(windows, until)
+    ).catch((error: unknown) => {
+      logger.warn('[detectionClearCaseDigest] spending unreadable; spending cases are not listed first', {
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
+      return [];
+    }),
   postMessage: postMessageToSlack,
   appUrl: process.env.APP_URL?.trim() || null,
   now: () => scheduledAt,

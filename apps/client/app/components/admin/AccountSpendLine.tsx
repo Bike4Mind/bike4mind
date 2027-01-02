@@ -3,14 +3,15 @@ import { Box, Stack, Tooltip, Typography } from '@mui/joy';
 import type { DetectionAccountActivityRow } from '@client/app/hooks/data/shadowDetections';
 import { withCreditUnit } from '@client/app/utils/formatUsd';
 import { StatusChip, formatUtc, relativeTime } from './shared';
+import { HasPaidChip, type PaidChip } from './HasPaidChip';
 import { SpendingNowChip, type SpendingNow } from './SpendingNowChip';
 
 const muted = { color: 'admin.inkMuted' } as const;
 
 /**
  * What a detection's account has had and done, on one muted line under its link: balance, 30-day spend,
- * latest API key use, a marker when its staged signup grant never paid and one when its usage was charged
- * after an unreviewed detection (`spending`). Each part needs its own read,
+ * latest API key use, a marker when its staged signup grant never paid, one when its usage was charged
+ * after an unreviewed detection (`spending`) and one when it has paid (`paid`). Each part needs its own read,
  * so a missing `spent30d` (no case brief) or `activity` (that read failed) drops only its parts, down to
  * the balance alone. A zero stays neutral: it is a fact, not a warning.
  */
@@ -19,15 +20,16 @@ export const AccountSpendLine: React.FC<{
   spent30d: number | undefined;
   activity: DetectionAccountActivityRow | undefined;
   spending?: SpendingNow;
+  paid?: PaidChip;
   testId: string;
-}> = ({ balance, spent30d, activity, spending, testId }) => {
+}> = ({ balance, spent30d, activity, spending, paid, testId }) => {
   const [now] = useState(Date.now);
   const parts: { key: string; node: ReactNode }[] = [];
   if (balance !== null) parts.push({ key: 'balance', node: `balance ${withCreditUnit(balance.toLocaleString())}` });
   if (spent30d !== undefined) parts.push({ key: 'spent', node: `spent ${spent30d.toLocaleString()} in 30d` });
   if (activity) parts.push({ key: 'key', node: <KeyUse at={activity.lastApiKeyUseAt} now={now} testId={testId} /> });
   const noGrant = activity?.receivedSignupGrant === false;
-  if (parts.length === 0 && !noGrant && !spending) return null;
+  if (parts.length === 0 && !noGrant && !spending && !paid) return null;
   return (
     <Stack direction="row" gap={0.75} alignItems="center" flexWrap="wrap" sx={{ minWidth: 0 }} data-testid={testId}>
       {parts.length > 0 && (
@@ -46,6 +48,7 @@ export const AccountSpendLine: React.FC<{
         </Box>
       )}
       {spending && <SpendingNowChip spending={spending} testId={`${testId}-spending-now`} />}
+      {paid && <HasPaidChip paid={paid} testId={`${testId}-has-paid`} />}
     </Stack>
   );
 };

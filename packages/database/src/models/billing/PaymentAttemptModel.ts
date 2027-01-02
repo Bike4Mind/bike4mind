@@ -57,6 +57,9 @@ export type PaymentAttempt = Pick<
 /** 90 days: longer than any card window, long enough to link accounts that share a card. */
 export const PAYMENT_ATTEMPT_RETENTION_SECONDS = 90 * 24 * 60 * 60;
 
+/** Radar risk levels that count as flagged; must stay in sync with ALERTING_RISK_LEVELS in the client's paymentRisk.ts. */
+const FLAGGED_RISK_LEVELS = ['elevated', 'highest'];
+
 // A bigger result set is reported as unknown (null), never as a low count.
 const MAX_COUNTED_ROWS = 1_000;
 
@@ -261,6 +264,17 @@ class PaymentAttemptRepository {
     return rows.map(toAttempt);
   }
 
+  /** Which of `userIds` made a payment that succeeded and that Radar rated elevated or higher, within the retention. */
+  async findUsersWithRiskyPayment(userIds: readonly string[]): Promise<Set<string>> {
+    if (userIds.length === 0) return new Set();
+    const found = await PaymentAttemptModel.distinct('userId', {
+      userId: { $in: [...userIds] },
+      outcome: 'succeeded',
+      riskLevel: { $in: FLAGGED_RISK_LEVELS },
+    }).maxTimeMS(2000);
+    return new Set(found.map(String));
+  }
+
   /** Distinct accounts that have used this card, successfully or not. Null when the scan is truncated. */
   async countAccountsForCard(cardFingerprint: string): Promise<number | null> {
     const userIds = await this.listAccountsForCard(cardFingerprint);
@@ -324,7 +338,7 @@ class PaymentAttemptRepository {
           succeeded: countIf({ $eq: ['$outcome', 'succeeded'] }),
           failed: countIf({ $eq: ['$outcome', 'failed'] }),
           radarBlocked: countIf({ $eq: ['$radarBlocked', true] }),
-          elevatedRisk: countIf({ $in: ['$riskLevel', ['elevated', 'highest']] }),
+          elevatedRisk: countIf({ $in: ['$riskLevel', FLAGGED_RISK_LEVELS] }),
           hostingNetwork: countIf({ $eq: ['$hostingNetwork', true] }),
           cards: { $addToSet: { $ifNull: ['$cardFingerprints', []] } },
         },

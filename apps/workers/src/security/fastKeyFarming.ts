@@ -1,3 +1,4 @@
+import { FAST_KEY_LINK_SIGNAL_KEY } from '@bike4mind/common';
 import {
   cacheRepository,
   type RecordShadowDetectionInput,
@@ -86,7 +87,7 @@ export function buildFastKeyFarmingDetection(
       // No entry in SHADOW_DETECTION_SIGNAL_RULES: a tripped rule is shown as "within windowMinutes",
       // which is not the period any of these cover.
       {
-        key: 'accountLinkKinds',
+        key: FAST_KEY_LINK_SIGNAL_KEY,
         label: 'Kinds of link to other accounts',
         observed: corroboration.linkKinds,
         threshold: 1,

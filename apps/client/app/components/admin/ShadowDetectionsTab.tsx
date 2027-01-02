@@ -30,6 +30,8 @@ import {
   SHADOW_DETECTORS,
   hasAdminPermission,
   shadowDetectionSignalTrip,
+  detectionUrgency,
+  type AccountPaidByUserId,
   type AccountCampaignIgnoredReason,
   type AccountCampaignRelationship,
   type DetectionCaseBrief,
@@ -39,7 +41,6 @@ import {
   type ShadowDetectionNetwork,
   type ShadowDetectionPayment,
   type ShadowDetectionSignal,
-  type DetectionCaseConclusion,
   type ShadowDetectionSignalRule,
   type ShadowDetectionVerdict,
   type ShadowDetectionVerdictSource,
@@ -106,6 +107,7 @@ import {
   type KeepActiveContext,
 } from './ConfirmedStillActive';
 import { AccountSpendLine } from './AccountSpendLine';
+import { paidChipOf, type PaidChip } from './HasPaidChip';
 import {
   accountHeaderSpending,
   accountSpending,
@@ -244,6 +246,8 @@ export type DetectionContext = {
   nonApiUsage: ReadonlyMap<string, DetectionNonApiUsageRow>;
   /** Credits charged since an unreviewed detection, keyed by spendingNowKey; null when they could not be read. */
   spendingNow: ReadonlyMap<string, SpentSinceDetection> | null;
+  /** Whether each account paid; one that is missing could not be read. */
+  paid: AccountPaidByUserId;
   campaignMembers: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
   listTruncated: boolean;
   keepActive: KeepActiveContext;
@@ -464,7 +468,8 @@ const AccountLine: React.FC<{
   linkTestId: string;
   testId: string;
   spending?: SpendingNow;
-}> = ({ userId, context, linkTestId, testId, spending }) => {
+  paid?: PaidChip;
+}> = ({ userId, context, linkTestId, testId, spending, paid }) => {
   const account = context.accounts.get(userId);
   return (
     <Stack gap={0.125} sx={{ minWidth: 0 }} data-testid={testId}>
@@ -489,6 +494,7 @@ const AccountLine: React.FC<{
           spent30d={context.caseAccounts.get(userId)?.spent30d}
           activity={context.activity.get(userId)}
           spending={spending}
+          paid={paid}
           testId={`${testId}-spend`}
         />
       )}
@@ -1665,27 +1671,17 @@ const compareDetections: Record<
     ),
 };
 
-const REVIEWED_URGENCY = 6;
-const NO_BRIEF_URGENCY = 4;
-/** The rank while spending; otherwise one is added. "Likely legitimate" comes after a detection with no brief. */
-const CONCLUSION_URGENCY: Record<DetectionCaseConclusion, number> = {
-  likely_abuse: 0,
-  needs_review: 2,
-  likely_legitimate: 5,
-};
-
-/** Lower is more urgent. Spending puts an open question ahead of others with the same conclusion. */
+/** The shared ranking (detectionUrgency) with what the page knows about the row. */
 const urgencyOf = (
   row: ShadowDetectionRow,
-  briefs: DetectionContext['briefs'],
+  { briefs, paid }: Pick<DetectionContext, 'briefs' | 'paid'>,
   spending: SpendingNow | undefined
-): number => {
-  if (row.verdict) return REVIEWED_URGENCY;
-  const conclusion = briefs.get(row.id)?.conclusion;
-  if (!conclusion) return NO_BRIEF_URGENCY;
-  const urgency = CONCLUSION_URGENCY[conclusion];
-  return conclusion === 'likely_legitimate' || spending?.status === 'spending' ? urgency : urgency + 1;
-};
+): number =>
+  detectionUrgency(row, {
+    conclusion: briefs.get(row.id)?.conclusion,
+    spending: spending?.status === 'spending',
+    paid,
+  });
 
 const SortMenu: React.FC<{ value: DetectionSort; onChange: (value: DetectionSort) => void }> = ({
   value,
@@ -1858,6 +1854,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       spendingNow: spendingNow
         ? new Map(spendingNow.map(entry => [spendingNowKey(entry.detectionId, entry.userId), entry]))
         : null,
+      paid: new Map((accountPaid ?? []).map(entry => [entry.userId, entry])),
       campaignMembers: new Map(campaignNests.map(nest => [nest.campaign.id, nest.members])),
       listTruncated: !!detections.data?.truncated,
       keepActive,
@@ -1873,6 +1870,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       accountActivity,
       nonApiUsage,
       spendingNow,
+      accountPaid,
       campaignNests,
       detections.data?.truncated,
       keepActive,
@@ -1885,9 +1883,9 @@ export const ShadowDetectionsTab: React.FC = () => {
     () => ({
       accounts: context.accounts,
       caseAccounts: context.caseAccounts,
-      paid: new Map((accountPaid ?? []).map(entry => [entry.userId, entry.hasPaid])),
+      paid: context.paid,
     }),
-    [context.accounts, context.caseAccounts, accountPaid]
+    [context.accounts, context.caseAccounts, context.paid]
   );
   const mayHideDetections = !!detections.data?.truncated || narrowsCases(detector, verdict);
   const spendingByAccount = useMemo(
@@ -1897,7 +1895,7 @@ export const ShadowDetectionsTab: React.FC = () => {
   // Keep this order shared with Save and next; account groups can span table pages.
   const { rows, caseRows, caseOrder, orderedAccountGroups } = useMemo(() => {
     const urgency = new Map(
-      (listed ?? []).map(row => [row.id, urgencyOf(row, context.briefs, detectionSpending(row, context))])
+      (listed ?? []).map(row => [row.id, urgencyOf(row, context, detectionSpending(row, context))])
     );
     const byUrgency = (left: ShadowDetectionRow, right: ShadowDetectionRow) =>
       (urgency.get(left.id) ?? 0) - (urgency.get(right.id) ?? 0);
@@ -1916,7 +1914,7 @@ export const ShadowDetectionsTab: React.FC = () => {
         const rankOf = (item: number | ShadowDetectionRow) => {
           if (typeof item !== 'number') return urgency.get(item.id) ?? 0;
           const spending = caseSpending(cases[item].accounts, spendingByAccount, suspended, false);
-          return Math.min(...caseRows[item].map(row => urgencyOf(row, context.briefs, spending)));
+          return Math.min(...caseRows[item].map(row => urgencyOf(row, context, spending)));
         };
         const newestOf = (item: number | ShadowDetectionRow) =>
           Math.max(...(typeof item === 'number' ? caseRows[item] : [item]).map(row => Date.parse(row.detectedAt)));
@@ -1959,6 +1957,7 @@ export const ShadowDetectionsTab: React.FC = () => {
             linkTestId={`shadow-detection-group-user-link-${group.userId}`}
             testId={`shadow-detection-group-account-${group.userId}`}
             spending={accountHeaderSpending(group.userId, spendingByAccount, mayHideDetections)}
+            paid={paidChipOf([group.userId], context.paid)}
           />
           <Typography level="body-xs" sx={muted}>
             {visibleCount === group.rows.length
@@ -2078,6 +2077,7 @@ export const ShadowDetectionsTab: React.FC = () => {
           <CreditsLeftCell
             credits={userIds.length > 0 ? totalCredits(userIds, context.accounts) : undefined}
             spending={detectionSpending(row, context)}
+            paid={paidChipOf(userIds, context.paid)}
             testId={`shadow-detection-credits-${row.id}`}
           />
         );
