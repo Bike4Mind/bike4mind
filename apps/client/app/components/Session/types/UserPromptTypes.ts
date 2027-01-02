@@ -12,6 +12,8 @@ import { SendMessageOptions } from '@client/app/utils/llm';
 export type UserPromptProps = {
   prompt: string;
   messageFiles: IFabFileDocument[];
+  /** Attachments of this message that the viewer cannot open; only their number is known. */
+  omittedFileCount?: number;
   onEdit?: (prompt: string) => void;
   onSendMessage: PromptReplyProps['onSendMessage'];
   messageId?: string;

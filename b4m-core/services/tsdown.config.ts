@@ -119,6 +119,7 @@ export default defineConfig({
     'src/llm/tools/mcpToolFetchCache.ts',
     'src/fabFileService/list.ts',
     'src/fabFileService/listBySession.ts',
+    'src/fabFileService/attachmentSender.ts',
     'src/dataLakeService/assertLakeAccess.ts',
     'src/dataLakeService/authorizeLakeManage.ts',
     'src/dataLakeService/classifyLakeAccess.ts',

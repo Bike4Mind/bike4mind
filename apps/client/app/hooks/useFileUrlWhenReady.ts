@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { IFabFileDocument } from '@bike4mind/common';
 import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
+import { isListingOnly } from '@client/app/utils/listingOnlyFile';
 
 export const FILE_URL_POLL_INTERVAL_MS = 1_000;
 export const FILE_URL_POLL_WINDOW_MS = 60_000;
@@ -24,11 +25,12 @@ export function useFileUrlWhenReady(
   const [settled, setSettled] = useState<{ fileId: string; url?: string }>();
   const fileId = file?.id;
   const blocked = file?.moderationStatus === 'blocked';
+  const listingOnly = isListingOnly(file);
 
   useEffect(() => {
     // Dropped as soon as a newer link arrives: an edit moves the file, so an older link is dead.
     setSettled(undefined);
-    if (!fileId || fileUrl || blocked) return;
+    if (!fileId || fileUrl || blocked || listingOnly) return;
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -63,11 +65,11 @@ export function useFileUrlWhenReady(
       clearTimeout(deadline);
       clearTimeout(nextPoll);
     };
-  }, [fileId, fileUrl, blocked]);
+  }, [fileId, fileUrl, blocked, listingOnly]);
 
   const mine = settled?.fileId === fileId ? settled : undefined;
   return {
     fileUrl: blocked ? undefined : fileUrl || mine?.url,
-    waiting: !!fileId && !fileUrl && !blocked && !mine,
+    waiting: !!fileId && !fileUrl && !blocked && !listingOnly && !mine,
   };
 }

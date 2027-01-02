@@ -68,7 +68,12 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       sessions: { findById: vi.fn().mockResolvedValue(session), update: vi.fn() },
       organizations: { findById: vi.fn() },
       projects: { findAccessibleReferencing: vi.fn().mockResolvedValue([]) },
-      quests: { findById: vi.fn(), create: vi.fn(), update: vi.fn() },
+      quests: {
+        findById: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        existsFileFromOtherSender: vi.fn().mockResolvedValue(false),
+      },
       adminSettings: { getSettingsValue: vi.fn() },
     };
   });
@@ -232,7 +237,13 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       mockedGetAvailableModels.mockResolvedValue([
         { id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} },
       ] as never);
-      const priorQuest = { id: 'quest-1', sessionId: 'session-1', status: 'error', prompt: body.message };
+      const priorQuest = {
+        id: 'quest-1',
+        sessionId: 'session-1',
+        status: 'error',
+        prompt: body.message,
+        attachmentsSentBy: OWNER_ID,
+      };
       mockDb.quests.findById.mockResolvedValue(priorQuest);
       mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
       await makeInvoke({ id: OWNER_ID, signupGrant: enrolledGrant }).invoke({
@@ -260,6 +271,7 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       status: 'error',
       prompt: storedPrompt,
       lakeSaveCount: 5,
+      attachmentsSentBy: OWNER_ID,
     });
     mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
 
@@ -304,6 +316,7 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       status: 'done',
       prompt: body.message,
       questMasterPlanId: 'plan-1',
+      attachmentsSentBy: OWNER_ID,
       questMasterReply: '{"title":"Plan"}',
     });
     mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
@@ -326,6 +339,157 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       'retryRequestedAt',
       'questMasterPlanId',
     ]);
+  });
+
+  it('records the authenticated sender with a new message, ignoring any the body names', async () => {
+    mockedGetAvailableModels.mockResolvedValue([
+      { id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} },
+    ] as never);
+    mockDb.quests.create.mockResolvedValue({ id: 'quest-2', sessionId: 'session-1' });
+    mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
+
+    await makeInvoke({ id: OWNER_ID }).invoke({
+      body: { ...body, messageFileIds: ['file-1'], attachmentsSentBy: ATTACKER_ID } as typeof body,
+      userId: OWNER_ID,
+      authOrigin: 'session',
+    });
+
+    expect(mockDb.quests.create.mock.calls[0][0]).toMatchObject({
+      fabFileIds: ['file-1'],
+      attachmentsSentBy: OWNER_ID,
+    });
+  });
+
+  it('drops the sender when a retry repeats a file another sender named', async () => {
+    mockDb.quests.existsFileFromOtherSender.mockResolvedValue(true);
+    mockedGetAvailableModels.mockResolvedValue([
+      { id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} },
+    ] as never);
+    mockDb.quests.findById.mockResolvedValue({
+      id: 'quest-1',
+      sessionId: 'session-1',
+      status: 'done',
+      prompt: body.message,
+      fabFileIds: [],
+      attachmentsSentBy: OWNER_ID,
+    });
+    mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
+
+    const quest = await makeInvoke({ id: OWNER_ID }).invoke({
+      body: { ...body, questId: 'quest-1', messageFileIds: ['file-1'], attachmentsSentBy: OWNER_ID } as typeof body,
+      userId: OWNER_ID,
+      authOrigin: 'session',
+    });
+
+    expect(quest?.attachmentsSentBy).toBeUndefined();
+    const [updated, options] = mockDb.quests.update.mock.calls[0];
+    expect(updated.fabFileIds).toEqual(['file-1']);
+    expect(updated).not.toHaveProperty('attachmentsSentBy');
+    expect(options.unset).toContain('attachmentsSentBy');
+  });
+
+  async function retryStoredTurn(
+    stored: { fabFileIds?: string[]; attachmentsSentBy?: string },
+    userId: string,
+    messageFileIds: string[]
+  ) {
+    mockedGetAvailableModels.mockResolvedValue([
+      { id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} },
+    ] as never);
+    mockDb.quests.findById.mockResolvedValue({
+      id: 'quest-1',
+      sessionId: 'session-1',
+      status: 'done',
+      prompt: body.message,
+      ...stored,
+    });
+    mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
+    mockDb.quests.update.mockClear();
+    mockDb.quests.existsFileFromOtherSender.mockClear();
+
+    const quest = await makeInvoke({ id: userId }).invoke({
+      body: { ...body, questId: 'quest-1', messageFileIds },
+      userId,
+      authOrigin: 'session',
+    });
+    const [updated, options] = mockDb.quests.update.mock.calls[0];
+    return { quest, updated, options };
+  }
+
+  it.each([
+    ['an editor repeats the same files', ['file-1', 'file-2']],
+    ['an editor sends a subset of the files', ['file-2']],
+    ['an editor sends no files', []],
+  ])('keeps the stored sender when %s', async (_label, fileIds) => {
+    const { quest, updated, options } = await retryStoredTurn(
+      { fabFileIds: ['file-1', 'file-2'], attachmentsSentBy: OWNER_ID },
+      EDITOR_ID,
+      fileIds
+    );
+
+    expect(quest?.attachmentsSentBy).toBe(OWNER_ID);
+    expect(updated).toMatchObject({ fabFileIds: fileIds, attachmentsSentBy: OWNER_ID });
+    expect(options.unset).not.toContain('attachmentsSentBy');
+    expect(mockDb.quests.existsFileFromOtherSender).not.toHaveBeenCalled();
+  });
+
+  it('resolves the sender again when an editor retry adds a file', async () => {
+    mockDb.quests.existsFileFromOtherSender.mockResolvedValue(true);
+
+    const { updated, options } = await retryStoredTurn(
+      { fabFileIds: ['file-1'], attachmentsSentBy: OWNER_ID },
+      EDITOR_ID,
+      ['file-1', 'file-2']
+    );
+
+    expect(mockDb.quests.existsFileFromOtherSender).toHaveBeenCalledWith('session-1', ['file-1', 'file-2'], EDITOR_ID);
+    expect(updated.fabFileIds).toEqual(['file-1', 'file-2']);
+    expect(updated).not.toHaveProperty('attachmentsSentBy');
+    expect(options.unset).toContain('attachmentsSentBy');
+  });
+
+  it.each([
+    ['the same files', ['file-1']],
+    ['no files', []],
+  ])('records no sender when the owner retries an unattributed turn with %s', async (_label, fileIds) => {
+    const { quest, updated, options } = await retryStoredTurn({ fabFileIds: ['file-1'] }, OWNER_ID, fileIds);
+
+    expect(quest?.attachmentsSentBy).toBeUndefined();
+    expect(updated).not.toHaveProperty('attachmentsSentBy');
+    expect(options.unset).toContain('attachmentsSentBy');
+  });
+
+  it('checks a file added after a retry emptied the list', async () => {
+    mockDb.quests.existsFileFromOtherSender.mockResolvedValue(true);
+    const emptied = await retryStoredTurn({ fabFileIds: ['file-1'], attachmentsSentBy: OWNER_ID }, EDITOR_ID, []);
+
+    const { updated, options } = await retryStoredTurn(
+      { fabFileIds: emptied.updated.fabFileIds, attachmentsSentBy: emptied.updated.attachmentsSentBy },
+      EDITOR_ID,
+      ['file-2']
+    );
+
+    expect(mockDb.quests.existsFileFromOtherSender).toHaveBeenCalledWith('session-1', ['file-2'], EDITOR_ID);
+    expect(updated).not.toHaveProperty('attachmentsSentBy');
+    expect(options.unset).toContain('attachmentsSentBy');
+  });
+
+  it('still sends, with no sender recorded, when the sender check fails', async () => {
+    mockedGetAvailableModels.mockResolvedValue([
+      { id: 'gpt-4', type: 'text', name: 'GPT-4', max_tokens: 100, contextWindow: 1000, pricing: {} },
+    ] as never);
+    mockDb.quests.existsFileFromOtherSender.mockRejectedValue(new Error('query failed'));
+    mockDb.quests.create.mockResolvedValue({ id: 'quest-3', sessionId: 'session-1' });
+    mockDb.adminSettings.getSettingsValue.mockResolvedValue('text-embedding-ada-002');
+
+    const quest = await makeInvoke({ id: OWNER_ID }).invoke({
+      body: { ...body, messageFileIds: ['file-1'] } as typeof body,
+      userId: OWNER_ID,
+      authOrigin: 'session',
+    });
+
+    expect(quest?.id).toBe('quest-3');
+    expect(mockDb.quests.create.mock.calls[0][0].attachmentsSentBy).toBeUndefined();
   });
 
   // Same boundary: a workflow-style caller's integration isolation would silently lapse on the

@@ -122,6 +122,7 @@ describe('ChatCompletionInvoke retry path session binding', () => {
       type: 'error',
       prompt: body.message,
       errorCode: 'insufficient_credits',
+      attachmentsSentBy: 'user-A',
       turnTiming: {
         queueMs: 120,
         semaphoreWaitMs: 0,
@@ -154,6 +155,7 @@ describe('ChatCompletionInvoke retry path session binding', () => {
     expect(Object.keys(questsUpdate.mock.calls[0][0]).sort()).toEqual(
       [
         'agentIds',
+        'attachmentsSentBy',
         'fabFileIds',
         'fallbackInfo',
         'id',

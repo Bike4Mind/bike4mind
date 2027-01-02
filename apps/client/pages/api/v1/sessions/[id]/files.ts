@@ -7,6 +7,8 @@ import { listSessionFilesContract } from '@bike4mind/common';
 import { listFabFilesBySession } from '@bike4mind/services/fabFileService/listBySession';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { toObjectIdString } from '@bike4mind/server-utils/utils/objectId';
+import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
+import { setOmittedFileCount } from '@server/files/setOmittedFileCount';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import {
   fileContentUrl,
@@ -26,7 +28,7 @@ export const sessionFilesHandler = ({ browser }: { browser: boolean }) =>
     const sessionId = toObjectIdString(req.validatedParams.id);
     if (!sessionId) throw new NotFoundError('Session not found');
 
-    const results = await listFabFilesBySession(
+    const { files, omittedCount } = await listFabFilesBySession(
       req.user.id,
       { sessionId },
       {
@@ -43,10 +45,13 @@ export const sessionFilesHandler = ({ browser }: { browser: boolean }) =>
           },
           ...(browser && { contentUrl: fileContentUrl }),
         },
-      }
+        logger: req.logger,
+      },
+      { notebookReader: await withSpaceReach(req.user) }
     );
 
-    return res.json(results);
+    setOmittedFileCount(res, omittedCount);
+    return res.json(files);
   });
 
 export default sessionFilesHandler({ browser: false });

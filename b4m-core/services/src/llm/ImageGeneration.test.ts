@@ -580,7 +580,7 @@ describe('ImageGenerationService.invoke (image-parameter passthrough)', () => {
     const create = vi.fn(async (input: any) => ({ id: 'quest1', ...input }));
     const update = vi.fn(async () => undefined);
     const getMostRecentChatHistory = vi.fn(async () => []);
-    const questsFindById = vi.fn(async () => ({ id: 'quest1' }) as any);
+    const questsFindById = vi.fn(async () => ({ id: 'quest1', sessionId: 'session1' }) as any);
     const service = new ImageGenerationService({
       assertModelAdmission: async () => {},
       db: {
@@ -591,8 +591,31 @@ describe('ImageGenerationService.invoke (image-parameter passthrough)', () => {
       },
       startImageGenerationProcess,
     } as any);
-    return { service, create };
+    return { service, create, update };
   };
+
+  it("leaves a retried message's files and their sender alone", async () => {
+    const { service, create, update } = makeInvokeService(vi.fn(async () => undefined));
+
+    await service.invoke({
+      body: {
+        sessionId: 'session1',
+        questId: 'quest1',
+        prompt: 'a cat',
+        model: ImageModels.FLUX_PRO_1_1,
+        fabFileIds: [],
+        attachmentsSentBy: 'user1',
+      } as never,
+      userId: 'user1',
+    });
+
+    expect(create).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalled();
+    for (const [data] of update.mock.calls as unknown as [Record<string, unknown>][]) {
+      expect(data).not.toHaveProperty('attachmentsSentBy');
+      expect(data).not.toHaveProperty('fabFileIds');
+    }
+  });
 
   it('forwards the user-set safety_tolerance, prompt_upsampling, seed, and output_format to the queue payload', async () => {
     const startImageGenerationProcess = vi.fn(async () => undefined);

@@ -34,7 +34,7 @@ import { useUserSettings } from '@client/app/contexts/UserSettingsContext';
 import { useFeatureEnabled } from '@client/app/hooks/useFeatureEnabled';
 import { useSubscribeCollection, updateAllQueryData } from '../utils/react-query';
 import { useQueryClient, useQuery } from '@tanstack/react-query';
-import { setSessionLayout, clearRecentArtifacts } from '../hooks/useSessionLayout';
+import { setSessionLayout, clearRecentArtifacts, clearSessionScopedViewerState } from '../hooks/useSessionLayout';
 import { useSettingsFromServer } from '@client/app/hooks/data/settings';
 import { useLLM } from './LLMContext';
 import { useHydrateModelFromSession } from '../components/Session/AISettings/useHydrateModelFromSession';
@@ -544,6 +544,8 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
 
       // Clear recent artifacts when switching conversations
       clearRecentArtifacts();
+      // A closed or docked file viewer is not mounted to drop its own preview.
+      clearSessionScopedViewerState();
 
       // Read before the await: the notebook route may have left the page by the time it rejects.
       const openedPath = window.location.pathname;

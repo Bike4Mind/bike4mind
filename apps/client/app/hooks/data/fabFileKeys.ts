@@ -44,6 +44,8 @@ export const fabFileKeys = {
   ownList: (params: { search: string; filters: FabFileListFilters; sort: string; sortField: string }) =>
     ['fabFiles', 'own', params] as const,
   ownBySession: (sessionId: string) => ['fabFiles', 'own', { sessionId }] as const,
+  /** Prefix covering every `quest` entry. */
+  questAll: ['fabFiles', 'quest'] as const,
   quest: (questId: string) => ['fabFiles', 'quest', questId] as const,
   /** The ids of the caller's starred files (GET /api/files/favorites). */
   starredIds: ['fabFiles', 'starred'] as const,

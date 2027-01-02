@@ -668,6 +668,7 @@ const questSaveMutex = createMutex();
 // Identity and server-owned keys; `deletedAt` belongs to soft delete, never to a turn's save.
 // `lakeSaveCount` moves only by claimLakeSaveSlot's atomic $inc; writing the in-memory copy back
 // would reset the count to what it was when the turn loaded the quest.
+// The attachment pair is written together by invoke; saving a loaded copy could split it.
 const QUEST_FIELDS_NEVER_SAVED: ReadonlySet<string> = new Set([
   'id',
   '_id',
@@ -676,6 +677,8 @@ const QUEST_FIELDS_NEVER_SAVED: ReadonlySet<string> = new Set([
   'updatedAt',
   'deletedAt',
   'lakeSaveCount',
+  'fabFileIds',
+  'attachmentsSentBy',
 ]);
 
 interface ProcessInitContext {

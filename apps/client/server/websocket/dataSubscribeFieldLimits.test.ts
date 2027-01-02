@@ -69,6 +69,7 @@ describe('resolveFieldLimits', () => {
       turnStop: false,
       turnDiagnostics: false,
       retryRequestedAt: false,
+      attachmentsSentBy: false,
     });
   });
 
@@ -287,6 +288,7 @@ describe('resolveFieldLimits', () => {
       turnStop: false,
       turnDiagnostics: false,
       retryRequestedAt: false,
+      attachmentsSentBy: false,
     });
   });
 

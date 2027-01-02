@@ -259,6 +259,17 @@ describe('notebook import: chat history', () => {
     }
   );
 
+  it('never takes an attachment sender from the imported file', async () => {
+    const payload = {
+      exportVersion: '1.0.0',
+      notebooks: [
+        { ...NOTEBOOK, chatHistory: [{ ...MESSAGE, attachedFiles: ['file-1'], attachmentsSentBy: 'user-1' }] },
+      ],
+    };
+    const item = await runImport({ preserveIds: false }, { payload: payload as never });
+    expect(item).not.toHaveProperty('attachmentsSentBy');
+  });
+
   it('omits the id when preserving was asked for but the message has none', async () => {
     const payload = {
       exportVersion: '1.0.0',

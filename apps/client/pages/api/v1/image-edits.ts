@@ -96,7 +96,9 @@ const handler = nextRouteForContract(editImageContract).post(async (req, res) =>
 
   await armGenerationCallback(quest.id, callback, req.logger);
 
-  return res.json(quest);
+  // A retried turn keeps its server-only attachment sender.
+  const { attachmentsSentBy: _withheld, ...publicQuest } = quest;
+  return res.json(publicQuest);
 });
 
 export const config = {

@@ -13,7 +13,8 @@
  * WebSocket `gate_response: stop` handler so both code paths produce
  * the same chat-history shape on refresh.
  */
-import { agentExecutionRepository, Quest } from '@bike4mind/database';
+import { agentExecutionRepository, Quest, questRepository } from '@bike4mind/database';
+import { resolveAttachmentSender } from '@bike4mind/services/fabFileService/attachmentSender';
 import type { Logger } from '@bike4mind/observability';
 import { materializePromptMetaSession, type PromptMeta, type UiSideEffect } from '@bike4mind/common';
 import { createAgentToolEchoMarker, persistedExecutionSteps } from './markAgentToolEchoes';
@@ -115,11 +116,17 @@ export async function persistRunAsQuest(
     // Bound (not discarded) so the artifact write below can link rows to the Quest.
     let questDoc = updated;
     if (!questDoc) {
+      const attachmentsSentBy = await resolveAttachmentSender(
+        questRepository,
+        { sessionId: execution.sessionId, fileIds: execution.messageFileIds, userId: execution.userId },
+        logger
+      );
       questDoc = await Quest.create({
         sessionId: execution.sessionId,
         type: 'message',
         prompt: execution.query,
         fabFileIds: execution.messageFileIds ?? [],
+        attachmentsSentBy,
         replies: [replyText],
         timestamp: new Date(),
         status: 'done',

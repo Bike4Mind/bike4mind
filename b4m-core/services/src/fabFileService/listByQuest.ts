@@ -1,7 +1,8 @@
 import { IFabFileRepository, IChatHistoryItemRepository, ISessionRepository } from '@bike4mind/common';
 import { NotFoundError, secureParameters } from '@bike4mind/utils';
 import { z } from 'zod';
-import { getFabFile, GetFabFileAdapter } from './get';
+import { GetFabFileAdapter } from './get';
+import { NotebookFilesAdapter, NotebookReader, readNotebookFiles } from './notebookFiles';
 
 const listFabFilesByQuestSchema = z.object({
   questId: z.string(),
@@ -9,7 +10,7 @@ const listFabFilesByQuestSchema = z.object({
 
 type ListFabFilesByQuestParameters = z.infer<typeof listFabFilesByQuestSchema>;
 
-type ListFabFilesByQuestAdapters = GetFabFileAdapter & {
+type ListFabFilesByQuestAdapters = NotebookFilesAdapter & {
   db: GetFabFileAdapter['db'] & {
     sessions: ISessionRepository;
     fabFiles: IFabFileRepository;
@@ -20,7 +21,8 @@ type ListFabFilesByQuestAdapters = GetFabFileAdapter & {
 export const listFabFilesByQuest = async (
   userId: string,
   parameters: ListFabFilesByQuestParameters,
-  { db, storage }: ListFabFilesByQuestAdapters
+  { db, storage, logger }: ListFabFilesByQuestAdapters,
+  { notebookReader }: { notebookReader?: NotebookReader } = {}
 ) => {
   const { questId } = secureParameters(parameters, listFabFilesByQuestSchema);
 
@@ -33,7 +35,7 @@ export const listFabFilesByQuest = async (
   }
 
   // Check if user has access to the session containing this quest
-  const session = await db.sessions.shareable.findAccessibleById(user, quest.sessionId);
+  const session = await db.sessions.shareable.findAccessibleById(notebookReader ?? user, quest.sessionId);
   if (!session) {
     throw new NotFoundError('Quest not found');
   }
@@ -42,16 +44,10 @@ export const listFabFilesByQuest = async (
   const fabFileIds = quest.fabFileIds || [];
 
   if (fabFileIds.length === 0) {
-    return [];
+    return { files: [], omittedCount: 0 };
   }
 
   const fabFiles = await db.fabFiles.findAllByIds(fabFileIds);
 
-  const result = await Promise.allSettled(
-    fabFiles.map(fabFile => getFabFile(userId, { id: fabFile.id }, { db, storage }))
-  ).then(results => {
-    return results.filter(r => r.status === 'fulfilled').map(r => r.value);
-  });
-
-  return result;
+  return readNotebookFiles(userId, { session, messages: [quest], linkedFiles: fabFiles }, { db, storage, logger });
 };

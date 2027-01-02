@@ -13,10 +13,12 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import KeyboardArrowDown from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUp from '@mui/icons-material/KeyboardArrowUp';
 import { useContentTruncation } from '@client/app/hooks/useContentTruncation';
+import useSessionLayout, { openFileInChatViewer } from '@client/app/hooks/useSessionLayout';
 import remarkBreaks from 'remark-breaks';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { promoteInlineLatexDollars } from '@client/app/utils/remarkPlugins';
+import { isListingOnly } from '@client/app/utils/listingOnlyFile';
 import { Components } from 'react-markdown';
 import type { PluggableList } from 'unified';
 import { extractSnippetMeta } from '@bike4mind/common';
@@ -279,7 +281,14 @@ const EditButton: FC<{
   );
 };
 
-const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], onEdit, onSendMessage, messageId }) => {
+const UserPrompt: FC<UserPromptProps> = ({
+  prompt,
+  messageFiles = [],
+  omittedFileCount = 0,
+  onEdit,
+  onSendMessage,
+  messageId,
+}) => {
   const [isEditMode, setIsEditMode] = useState(false);
   const [expandedSnippets, setExpandedSnippets] = useState<Record<string, boolean>>({});
 
@@ -292,6 +301,8 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], onEdit, on
   const editingMessageId = useMessageEditMode(s => s.editingMessageId);
   const editTarget = useMessageEditMode(s => s.editTarget);
   const clearEdit = useMessageEditMode(s => s.clearEdit);
+  // A docked chat renders no file viewer to open into.
+  const canOpenFiles = useSessionLayout(s => s.layout !== 'dockRight' && s.layout !== 'dockBottom');
 
   useEffect(() => {
     if (messageId && editingMessageId === messageId && editTarget === 'prompt') {
@@ -388,7 +399,8 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], onEdit, on
                       return (
                         <ImageContainer
                           key={file.id}
-                          id={file.id}
+                          // The id lets an image edit read the file by id, which a listing-only file refuses.
+                          id={isListingOnly(file) ? undefined : file.id}
                           src={imageUrl}
                           alt={file.fileName}
                           imageAlts={allAlts}
@@ -413,7 +425,20 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], onEdit, on
                     .map(file => (
                       <Box
                         key={file.id}
+                        data-testid="user-prompt-file-chip"
+                        {...(canOpenFiles && {
+                          component: 'button' as const,
+                          type: 'button' as const,
+                          title: file.fileName,
+                          'aria-label': `Open ${file.fileName}`,
+                          onClick: () => openFileInChatViewer(file, null),
+                        })}
                         sx={{
+                          font: 'inherit',
+                          ...(canOpenFiles && {
+                            cursor: 'pointer',
+                            '&:hover': { backgroundColor: 'background.level2' },
+                          }),
                           display: 'flex',
                           alignItems: 'center',
                           gap: 0.5,
@@ -442,6 +467,23 @@ const UserPrompt: FC<UserPromptProps> = ({ prompt, messageFiles = [], onEdit, on
                 </Box>
               )}
             </Box>
+          )}
+          {omittedFileCount > 0 && (
+            <Typography
+              level="body-xs"
+              data-testid="user-prompt-omitted-files"
+              sx={{
+                color: 'text.tertiary',
+                textAlign: 'right',
+                maxWidth: '100%',
+                // Tucked under the chips it belongs with, not a full section gap below them.
+                mt: messageFiles.length > 0 ? -1 : 0,
+              }}
+            >
+              {omittedFileCount === 1
+                ? "1 attachment isn't shared with you"
+                : `${omittedFileCount} attachments aren't shared with you`}
+            </Typography>
           )}
           {/* Wrapper, not the button: MessageContent reveals .prompt-actions on message hover,
               and the button's own resting opacity has to compose with that. */}

@@ -358,6 +358,8 @@ export interface IChatHistoryItem {
    * and intended for either (see .next) */
   prompt: string;
   fabFileIds?: string[];
+  /** Who sent `fabFileIds`, set server-side in the same write. Copies carry it unchanged; missing opens no attachment. */
+  attachmentsSentBy?: string;
   agentIds?: string[];
 
   /** Reply/Replies to the prompt from LLM - only one will be used */

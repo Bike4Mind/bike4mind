@@ -86,6 +86,7 @@ import {
 import ChessBoard from '../Chess/ChessBoard';
 import InteractiveChessBoard from '../Chess/InteractiveChessBoard';
 import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
+import { isListingOnly } from '@client/app/utils/listingOnlyFile';
 import { useFileUrlWhenReady } from '@client/app/hooks/useFileUrlWhenReady';
 import { useApplySavedFabFile } from '@client/app/hooks/useApplySavedFabFile';
 import { readFabFileText } from '@client/app/utils/readFabFileText';
@@ -1236,6 +1237,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
             id: currentItem.content.id,
             fileUrl: currentItem.content.fileUrl,
             mimeType: currentItem.content.mimeType,
+            listingOnly: isListingOnly(currentItem.content),
           });
           contentToPublish = fetchedContent || '';
         } catch (error) {
@@ -1422,6 +1424,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
               mimeType: file.mimeType,
               bustCache: fileRefreshKey > 0,
               signal,
+              listingOnly: isListingOnly(file),
             }));
         } catch (error) {
           if (signal.aborted) break;
@@ -1826,27 +1829,28 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
             )}
 
             <ButtonGroup className="knowledge-viewer-action-buttons" size="sm" variant="solid" sx={{ ml: 1 }}>
-              {knowledgeItems[selectedTabIndex]?.type === 'file' && (
-                <Tooltip title={buttonTooltipTitle(knowledgeItems[selectedTabIndex])} disableInteractive>
-                  <span>
-                    <IconButton
-                      size="sm"
-                      onClick={() => setIsEditDialogOpen(true)}
-                      sx={(theme: Theme) => ({
-                        borderColor: theme.palette.divider,
-                      })}
-                      disabled={
-                        !isAiEditableFile(knowledgeItems[selectedTabIndex]) ||
-                        !isWithinSizeLimit(knowledgeItems[selectedTabIndex])
-                      }
-                      data-testid="knowledgeviewer-ai-edit-btn"
-                      aria-label="Edit with AI"
-                    >
-                      <EditOutlinedIcon />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              )}
+              {knowledgeItems[selectedTabIndex]?.type === 'file' &&
+                !isListingOnly(knowledgeItems[selectedTabIndex].content) && (
+                  <Tooltip title={buttonTooltipTitle(knowledgeItems[selectedTabIndex])} disableInteractive>
+                    <span>
+                      <IconButton
+                        size="sm"
+                        onClick={() => setIsEditDialogOpen(true)}
+                        sx={(theme: Theme) => ({
+                          borderColor: theme.palette.divider,
+                        })}
+                        disabled={
+                          !isAiEditableFile(knowledgeItems[selectedTabIndex]) ||
+                          !isWithinSizeLimit(knowledgeItems[selectedTabIndex])
+                        }
+                        data-testid="knowledgeviewer-ai-edit-btn"
+                        aria-label="Edit with AI"
+                      >
+                        <EditOutlinedIcon />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                )}
               {canUseAdminTools && !exportActionsDisabled && (
                 <Tooltip title="Publish" disableInteractive>
                   <IconButton
@@ -2556,9 +2560,10 @@ export const FileContent = ({
 }) => {
   const { fileUrl: signedUrl, waiting: waitingForUrl } = useFileUrlWhenReady(file, initialSignedUrl);
   const { id, mimeType, fileUrlExpireAt } = file;
+  const listingOnly = isListingOnly(file);
   const textRequest = useMemo(
-    () => ({ id, mimeType, fileUrlExpireAt, signedUrl, bustCache }),
-    [id, mimeType, fileUrlExpireAt, signedUrl, bustCache]
+    () => ({ id, mimeType, fileUrlExpireAt, signedUrl, bustCache, listingOnly }),
+    [id, mimeType, fileUrlExpireAt, signedUrl, bustCache, listingOnly]
   );
   const [textResult, setTextResult] = useState<{ request: typeof textRequest; text?: string }>();
   const currentResult = textResult?.request === textRequest ? textResult : undefined;
@@ -2579,7 +2584,7 @@ export const FileContent = ({
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    const { id, mimeType, fileUrlExpireAt, signedUrl, bustCache } = textRequest;
+    const { id, mimeType, fileUrlExpireAt, signedUrl, bustCache, listingOnly } = textRequest;
     const fetchContent = async () => {
       if (!mimeType) return;
 
@@ -2599,7 +2604,7 @@ export const FileContent = ({
 
       try {
         const expiresSoon = fileUrlExpireAt && new Date(fileUrlExpireAt).getTime() - Date.now() < 5 * 60 * 1000;
-        const currentUrl = expiresSoon ? (await getFabFileByIdFromServer(id)).fileUrl : signedUrl;
+        const currentUrl = expiresSoon && !listingOnly ? (await getFabFileByIdFromServer(id)).fileUrl : signedUrl;
         if (signal.aborted) return;
         const fetchedContent = await readFabFileText({
           id,
@@ -2607,6 +2612,7 @@ export const FileContent = ({
           mimeType,
           bustCache,
           signal,
+          listingOnly,
         });
         if (!signal.aborted) setTextResult({ request: textRequest, text: fetchedContent });
       } catch (error) {

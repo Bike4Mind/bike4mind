@@ -6,6 +6,7 @@ const findOneAndUpdateMock = vi.fn();
 const createMock = vi.fn();
 
 vi.mock('@bike4mind/database', () => ({
+  questRepository: { existsFileFromOtherSender: async () => false },
   agentExecutionRepository: {
     findById: (...args: unknown[]) => findByIdMock(...args),
   },
@@ -97,6 +98,13 @@ describe('persistRunAsQuest finishReason (#293)', () => {
   describe('CREATE branch (no existing Quest)', () => {
     beforeEach(() => {
       findOneAndUpdateMock.mockResolvedValue(null); // falsy → create path taken
+    });
+
+    it('records the run user as the attachment sender on create', async () => {
+      stubExecution({ messageFileIds: ['file-1'] });
+      await persistRunAsQuest(EXECUTION_ID, 'reply', logger);
+
+      expect(createMock.mock.calls[0][0]).toMatchObject({ fabFileIds: ['file-1'], attachmentsSentBy: 'u1' });
     });
 
     it('writes promptMeta.finishReason on create', async () => {

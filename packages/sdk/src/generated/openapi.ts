@@ -1750,7 +1750,7 @@ export interface paths {
     };
     /**
      * List a session's files
-     * @description Lists every file a session draws on: the knowledge files attached to it, the files attached to its turns, and the files its tools generated. Each entry carries a short-lived signed `fileUrl`. Works for a session you own or one shared with you. A session that does not exist, was deleted, or is not visible to you is `404`. An API key needs `notebooks:read` or `notebooks:write`.
+     * @description Lists every file a session draws on: the knowledge files attached to it, the files attached to its turns, and the files its tools generated. Each entry carries a short-lived signed `fileUrl`. Works for a session you own or one shared with you. In a shared session, a file you cannot otherwise open is listed when the session owner attached their own file to their own message; such an entry has only `id`, `fileName`, `mimeType`, `type`, `fileSize`, `moderationStatus`, `createdAt`, `fileUrl` and `fileUrlExpireAt`. A session that does not exist, was deleted, or is not visible to you is `404`. An API key needs `notebooks:read` or `notebooks:write`.
      */
     get: operations['listSessionFiles'];
     put?: never;
@@ -37106,6 +37106,8 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description How many attached files are not listed because you cannot open them. */
+          'X-Omitted-File-Count'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -38138,6 +38140,8 @@ export interface operations {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description How many attached files are not listed because you cannot open them. */
+          'X-Omitted-File-Count'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */

@@ -15,6 +15,7 @@ const { mockNavigate, mockSetQuestLaunchIntent, mockConsumeTrusted, mockSetPrepa
     setWorkBenchAgents: vi.fn(),
     clearAllSessions: vi.fn(),
     setSessionLayout: vi.fn(),
+    clearSessionScopedViewerState: vi.fn(),
   },
 }));
 
@@ -32,7 +33,10 @@ vi.mock('@client/app/contexts/SessionsContext', () => ({
   useWorkBenchActions: () => ({ clearAllSessions: reset.clearAllSessions }),
 }));
 
-vi.mock('@client/app/hooks/useSessionLayout', () => ({ setSessionLayout: reset.setSessionLayout }));
+vi.mock('@client/app/hooks/useSessionLayout', () => ({
+  clearSessionScopedViewerState: reset.clearSessionScopedViewerState,
+  setSessionLayout: reset.setSessionLayout,
+}));
 vi.mock('@client/app/hooks/useDocumentTitle', () => ({ useDocumentTitle: vi.fn() }));
 vi.mock('@client/app/hooks/useQuestPreparation', () => ({
   useQuestPreparation: () => ({ setPreparingQuest: mockSetPreparingQuest, isPreparingQuest: false }),
@@ -102,7 +106,7 @@ describe('NewNotebookPage quest launch', () => {
 describe('NewNotebookPage reset', () => {
   // The notebook shell mounts this component on every entry to /new (shell.test.tsx), so its
   // mount is what New Chat from a notebook relies on to clear the previous notebook.
-  it('clears the current session, workbench and layout when it mounts', () => {
+  it('clears the current session, workbench, layout and file preview when it mounts', () => {
     render(<NewNotebookPage />);
 
     expect(reset.clearAllSessions).toHaveBeenCalledTimes(1);
@@ -110,14 +114,16 @@ describe('NewNotebookPage reset', () => {
     expect(reset.setCurrentSession).toHaveBeenCalledWith(null);
     expect(reset.setCurrentSessionId).toHaveBeenCalledWith(null);
     expect(reset.setSessionLayout).toHaveBeenCalledWith({ layout: 'hide' });
+    expect(reset.clearSessionScopedViewerState).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the layout for an article deep link', () => {
+  it('keeps the layout and file preview for an article deep link', () => {
     mockSearch = { article: 'file-1' };
 
     render(<NewNotebookPage />);
 
     expect(reset.setCurrentSessionId).toHaveBeenCalledWith(null);
     expect(reset.setSessionLayout).not.toHaveBeenCalled();
+    expect(reset.clearSessionScopedViewerState).not.toHaveBeenCalled();
   });
 });

@@ -52,6 +52,18 @@ describe('MediaPlayer', () => {
     vi.useRealTimers();
   });
 
+  describe('listing-only file', () => {
+    it('plays the listed link and asks for no fresh one when it fails', async () => {
+      renderPlayer({ ...makeFile(), listingOnly: true } as MediaPlayerFile);
+      expect(srcOf(audio())).toBe(OLD_URL);
+
+      fireEvent.error(audio());
+
+      expect(await screen.findByTestId('media-player-error')).toBeInTheDocument();
+      expect(getFabFileByIdFromServer).not.toHaveBeenCalled();
+    });
+  });
+
   describe('rendering', () => {
     it('renders an audio element for an audio file, with metadata preload by default', () => {
       renderPlayer(makeFile());

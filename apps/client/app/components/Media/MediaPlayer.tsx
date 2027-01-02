@@ -1,6 +1,7 @@
 import { isVideoMimeType, type IFabFileDocument } from '@bike4mind/common';
 import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
 import { downloadData } from '@client/app/utils/download';
+import { isListingOnly } from '@client/app/utils/listingOnlyFile';
 import DownloadIcon from '@mui/icons-material/Download';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import { Box, Button, IconButton, Stack, Tooltip, Typography } from '@mui/joy';
@@ -75,6 +76,12 @@ const PlayerBody: FC<MediaPlayerProps> = ({ file, preload = 'metadata', hideDown
   const unmountedRef = useRef(false);
   const isUnmounted = () => unmountedRef.current;
 
+  // /api/files/<id> refuses a listing-only file, so there is no fresh link to ask for.
+  const freshUrl = async () => {
+    if (isListingOnly(file)) throw new Error('the link cannot be renewed');
+    return fetchFreshUrl(file.id, isUnmounted);
+  };
+
   const refresh = async () => {
     const lastResignAt = lastResignAtRef.current;
     if (lastResignAt !== null && Date.now() - lastResignAt < RESIGN_GIVE_UP_WINDOW_MS) {
@@ -84,7 +91,7 @@ const PlayerBody: FC<MediaPlayerProps> = ({ file, preload = 'metadata', hideDown
     lastResignAtRef.current = Date.now();
     setStatus('refreshing');
     try {
-      setSrc(await fetchFreshUrl(file.id, isUnmounted));
+      setSrc(await freshUrl());
       setLoadAttempt(attempt => attempt + 1);
       setStatus('ready');
     } catch (error) {
@@ -119,7 +126,7 @@ const PlayerBody: FC<MediaPlayerProps> = ({ file, preload = 'metadata', hideDown
       if (!response.ok) {
         // Most likely expired while the player sat open; re-sign once and try again. The element keeps its own
         // src so playback is not interrupted; it re-signs through onError if it needs to.
-        response = await fetch(await fetchFreshUrl(file.id, isUnmounted), { cache: 'no-store' });
+        response = await fetch(await freshUrl(), { cache: 'no-store' });
       }
       if (!response.ok) throw new Error(`download failed: ${response.status}`);
       downloadData(await response.blob(), file.fileName);

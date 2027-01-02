@@ -44,6 +44,7 @@ vi.mock('@bike4mind/server-utils/utils/apiKeyRateLimitCheck', async orig => ({
 }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEvent: vi.fn().mockResolvedValue(undefined) }));
 
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async (user: unknown) => user }));
 vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<Record<string, unknown>>();
   return {
@@ -129,7 +130,7 @@ describe('GET /api/quests/[id]/files (integration — scope enforcement via real
       Promise.resolve({ id: 'user-1', _id: 'user-1', isBanned: false, disputePending: false })
     );
     mockRateLimit.mockResolvedValue({ allowed: true, retryAfter: undefined, headers: RATE_LIMIT_HEADERS });
-    mockListFiles.mockResolvedValue([{ id: 'file-1', name: 'a.txt' }]);
+    mockListFiles.mockResolvedValue({ files: [{ id: 'file-1', name: 'a.txt' }], omittedCount: 0 });
   });
 
   it('rejects a key lacking notebooks:read (403)', async () => {

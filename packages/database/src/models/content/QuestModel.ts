@@ -626,6 +626,7 @@ export const ChatHistoryItemSchema: Schema<IChatHistoryItemDocument> = new Schem
     // Note `prompt ?? ''` is not an alternative: Mongoose's `required` on a String rejects '' too.
     prompt: { type: String, required: false },
     fabFileIds: { type: [String], required: false },
+    attachmentsSentBy: { type: String, required: false },
     agentIds: { type: [String], required: false },
     reply: { type: String, required: false },
     replies: { type: [String], required: false },
@@ -1070,6 +1071,13 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
     // deletedAt: null is explicit for readability; without it the softDeletePlugin update hook
     // would add the same guard.
     return this._plainUpdate({ _id: convertId(id), sessionId, deletedAt: null }, updateData as Record<string, unknown>);
+  }
+
+  // Soft-deleted turns count, or deleting one would change what a later send records.
+  async existsFileFromOtherSender(sessionId: string, fileIds: string[], userId: string): Promise<boolean> {
+    return !!(await this.model
+      .exists({ sessionId, fabFileIds: { $in: fileIds }, attachmentsSentBy: { $ne: userId } })
+      .setOptions({ includeDeleted: true }));
   }
 
   async findBySessionIdAndId(sessionId: string, id: string) {

@@ -43,6 +43,8 @@ export interface IChatHistoryItemRepository extends IBaseRepository<IChatHistory
   // Counts live quests, restricted to the turns strictly before the cursor when supplied.
   countBySessionId: (sessionId: string, before?: SessionQuestCursor) => Promise<number>;
   findBySessionIdAndId: (sessionId: string, id: string) => Promise<IChatHistoryItemDocument | null>;
+  // Whether any turn of the session, soft-deleted ones included, names one of the files with a different or no `attachmentsSentBy`.
+  existsFileFromOtherSender: (sessionId: string, fileIds: string[], userId: string) => Promise<boolean>;
   // Partial update matched on the quest id AND sessionId; null when no live (not soft-deleted) quest of that session matches.
   updateInSession: (
     sessionId: string,

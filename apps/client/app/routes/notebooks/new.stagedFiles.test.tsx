@@ -65,7 +65,10 @@ vi.mock('@client/app/hooks/data/sessions', () => ({
   useGetSession: () => ({ isPending: false }),
 }));
 vi.mock('./$id', () => ({ default: () => null }));
-vi.mock('@client/app/hooks/useSessionLayout', () => ({ setSessionLayout: vi.fn() }));
+vi.mock('@client/app/hooks/useSessionLayout', () => ({
+  clearSessionScopedViewerState: vi.fn(),
+  setSessionLayout: vi.fn(),
+}));
 vi.mock('@client/app/hooks/useDocumentTitle', () => ({ useDocumentTitle: vi.fn() }));
 vi.mock('@client/app/hooks/useQuestPreparation', () => ({
   useQuestPreparation: () => ({ setPreparingQuest: vi.fn(), isPreparingQuest: false }),
@@ -123,7 +126,12 @@ describe('New Chat after adding a file with no chat open', () => {
     await go(router, '/new');
 
     expect(filesShown()).toBe('1 file');
-    expect(useWorkBenchStore.getState().getWorkBenchFiles('').map(f => f.id)).toEqual(['report']);
+    expect(
+      useWorkBenchStore
+        .getState()
+        .getWorkBenchFiles('')
+        .map(f => f.id)
+    ).toEqual(['report']);
   });
 
   it('keeps a file added on the New Chat page when New Chat is pressed again', async () => {
@@ -209,7 +217,12 @@ describe('New Chat after a first send from New Chat', () => {
     await go(router, '/notebooks/optimistic-1');
     h.currentSessionId = 'nb-x';
     await go(router, '/notebooks/nb-x');
-    expect(useWorkBenchStore.getState().getWorkBenchFiles('').map(f => f.id)).toEqual(['report']);
+    expect(
+      useWorkBenchStore
+        .getState()
+        .getWorkBenchFiles('')
+        .map(f => f.id)
+    ).toEqual(['report']);
   };
 
   // Deleting the open chat (SidenavItem) and an expired temporary chat (useCloseTemporaryChat) both

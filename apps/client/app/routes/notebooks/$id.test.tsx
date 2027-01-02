@@ -37,7 +37,9 @@ vi.mock('@client/app/hooks/useUnreadProactiveMessages', () => ({
 }));
 
 let pendingOptimisticId: string | null = null;
+const clearSessionScopedViewerState = vi.fn();
 vi.mock('@client/app/hooks/useSessionLayout', () => ({
+  clearSessionScopedViewerState: () => clearSessionScopedViewerState(),
   default: (selector: (s: { pendingOptimisticId: string | null }) => unknown) => selector({ pendingOptimisticId }),
 }));
 
@@ -46,6 +48,7 @@ vi.mock('@client/app/utils/llm', () => ({
 }));
 
 import NotebookPage from './$id';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { markDeleting, unmarkDeleting, useDeletingSessions } from '@client/app/hooks/data/deletingSessions';
 
 const notFoundError = { isAxiosError: true, response: { status: 404 } };
@@ -55,6 +58,7 @@ beforeEach(() => {
   toastError.mockClear();
   updateSessionsQueryData.mockClear();
   queryClient.removeQueries.mockClear();
+  clearSessionScopedViewerState.mockClear();
   paramsValue = { id: 'sess-1' };
   pendingOptimisticId = null;
   sessionQuery = {};
@@ -152,6 +156,25 @@ describe('NotebookPage when access ends while the notebook is open', () => {
     await vi.waitFor(() =>
       expect(queryClient.removeQueries).toHaveBeenCalledWith({ queryKey: ['sessions', 'sess-1'], exact: true })
     );
+  });
+
+  it('drops the cached attachments and the open preview only once the navigation has finished', async () => {
+    let arrive = () => {};
+    mockNavigate.mockReturnValueOnce(new Promise<void>(resolve => (arrive = resolve)));
+    sessionQuery = { isLoading: false, isError: true, data: loaded, error: notFoundError };
+    render(<NotebookPage />);
+
+    await act(async () => {});
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/new' });
+    expect(queryClient.removeQueries).not.toHaveBeenCalled();
+    expect(clearSessionScopedViewerState).not.toHaveBeenCalled();
+
+    await act(async () => arrive());
+    expect(queryClient.removeQueries).toHaveBeenCalledWith({
+      queryKey: fabFileKeys.ownBySession('sess-1'),
+      exact: true,
+    });
+    expect(clearSessionScopedViewerState).toHaveBeenCalledTimes(1);
   });
 
   it.each([

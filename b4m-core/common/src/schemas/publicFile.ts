@@ -99,6 +99,16 @@ export const UpdateFileRequestSchema = z
 
 export type UpdateFileRequest = z.infer<typeof UpdateFileRequestSchema>;
 
+/**
+ * Response header on the session and quest file lists: how many linked, non-deleted files the caller may
+ * not open. A file that could not be read is not counted. A header because the session list is a bare array.
+ */
+export const OMITTED_FILE_COUNT_HEADER = 'X-Omitted-File-Count';
+
+export const OMITTED_FILE_COUNT_HEADER_DOC = {
+  [OMITTED_FILE_COUNT_HEADER]: 'How many attached files are not listed because you cannot open them.',
+};
+
 /** GET /api/v1/quests/{id}/files. Named `files`, not `data`: bounded by the quest, so it is not paginated. */
 export const ListQuestFilesResponseSchema = z.object({
   files: z.array(FileResponseSchema),

@@ -47,7 +47,7 @@ describe('listFabFilesBySession', () => {
     const result = await listFabFilesBySession('u1', { sessionId: 's1' }, adapters);
 
     expect(findToolGeneratedBySessionId).toHaveBeenCalledWith('s1');
-    expect(result.map(f => f.id)).toEqual(['k1', 'c1', 'gen-audio', 'gen-image']);
+    expect(result.files.map(f => f.id)).toEqual(['k1', 'c1', 'gen-audio', 'gen-image']);
   });
 
   it('does not list a generated file twice when it is also attached to the session', async () => {
@@ -55,6 +55,6 @@ describe('listFabFilesBySession', () => {
 
     const result = await listFabFilesBySession('u1', { sessionId: 's1' }, adapters);
 
-    expect(result.map(f => f.id)).toEqual(['gen-image']);
+    expect(result.files.map(f => f.id)).toEqual(['gen-image']);
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useSessions, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
-import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
+import { clearSessionScopedViewerState, setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { useQuestPreparation } from '@client/app/hooks/useQuestPreparation';
 import { setQuestLaunchIntent, consumeTrustedQuestLaunch } from '@client/app/utils/questLaunchIntent';
@@ -63,7 +63,11 @@ const NewNotebookPage = () => {
     // the ordering is harmless, but react-query serves a warm cache synchronously - re-opening a
     // shared link for a file already viewed this session - and then this 'hide' would land last
     // and swallow the viewer the link exists to open.
-    if (!arrivedWithDeepLink.current) setSessionLayout({ layout: 'hide' });
+    if (!arrivedWithDeepLink.current) {
+      setSessionLayout({ layout: 'hide' });
+      // Hiding unmounts the file viewer before it can drop its own preview.
+      clearSessionScopedViewerState();
+    }
   }, [setCurrentSession, setCurrentSessionId, clearAllSessions, setWorkBenchAgents]);
 
   // Overlay is now rendered at app level (QuestPreparationOverlay in root layout)

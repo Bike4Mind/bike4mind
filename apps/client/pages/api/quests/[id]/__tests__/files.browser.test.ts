@@ -1,7 +1,7 @@
 import { afterEach, it, expect, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
-  list: vi.fn(async () => []),
+  list: vi.fn(async () => ({ files: [], omittedCount: 0 })),
   sign: vi.fn(async () => 'https://objects.example.invalid/file'),
 }));
 vi.mock('@server/middlewares/baseApi', () => ({ baseApi: () => ({ get: (handler: unknown) => handler }) }));
@@ -14,6 +14,7 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: {},
 }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getFilesStorage: () => ({ getSignedUrl: h.sign }) }));
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({ withSpaceReach: async (user: unknown) => user }));
 import handler from '../files';
 
 it.each([undefined, '', '   ', 'https://objects.example.invalid'])(
@@ -24,7 +25,11 @@ it.each([undefined, '', '   ', 'https://objects.example.invalid'])(
     const request = { user: { id: 'owner' }, query: { id: 'quest' } };
     const json = vi.fn();
     const status = vi.fn().mockReturnValue({ json });
-    await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(request, { json, status });
+    await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(request, {
+      json,
+      status,
+      setHeader: vi.fn(),
+    });
     const adapter = (h.list.mock.calls[0] as unknown[])[2] as {
       storage: { generateSignedUrl: (path: string, expiry: number) => Promise<string | null> };
     };

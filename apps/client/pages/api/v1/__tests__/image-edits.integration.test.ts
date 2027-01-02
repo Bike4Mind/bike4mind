@@ -282,6 +282,22 @@ describe('POST /api/v1/image-edits (integration - contract auth + validation)', 
     mockFindCallbackById.mockResolvedValue(null);
   });
 
+  it('never returns the stored attachment sender of a retried turn', async () => {
+    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    mockInvoke.mockResolvedValue({ id: 'quest-1', sessionId: 's1', type: 'message', attachmentsSentBy: 'user-2' });
+    // Only a production build sends what the contract does not declare; elsewhere the route layer strips it.
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.resetModules();
+    const { default: productionHandler } = await import('../image-edits');
+    vi.unstubAllEnvs();
+    const { req, res } = fire();
+    await productionHandler(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toMatchObject({ id: 'quest-1' });
+    expect(res._getJSONData()).not.toHaveProperty('attachmentsSentBy');
+  });
+
   it('refuses a caller over the free-tier daily cap (429) before creating a session or enqueuing the edit', async () => {
     validateWithScopes([ApiKeyScope.AI_GENERATE]);
     mockCheckDailyCap.mockRejectedValueOnce(
