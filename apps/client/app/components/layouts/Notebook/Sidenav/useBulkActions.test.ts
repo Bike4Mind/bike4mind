@@ -206,7 +206,12 @@ describe('useBulkActions - leaving a deleted notebook', () => {
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/new' });
   });
 
-  it('forgets the deleted notebook only once the navigation has finished', async () => {
+  it.each([
+    ['no notebook is left', null, '/new'],
+    ['another notebook is left', 'session-2', '/notebooks/session-2'],
+    ['the suggested notebook was in the same batch', 'session-1', '/new'],
+  ])('leaves, then forgets the deleted notebook, when %s', async (_, newLastNotebookId, to) => {
+    mockMutateAsync.mockResolvedValue({ newLastNotebookId });
     window.history.pushState({}, '', '/notebooks/session-1');
     markDeleting(['session-1']);
     let arrive = () => {};
@@ -218,7 +223,7 @@ describe('useBulkActions - leaving a deleted notebook', () => {
     await act(async () => {
       done = result.current.handleDeleteConfirm();
     });
-    expect(mockNavigate).toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledExactlyOnceWith({ to });
     expect(mockRemoveQueries).not.toHaveBeenCalled();
     expect(useDeletingSessions.getState().ids.has('session-1')).toBe(true);
 

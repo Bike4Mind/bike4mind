@@ -44,11 +44,11 @@ async function assertStillWritable(
 
 /**
  * Agent-level authz + attachment check, shared by all three verbs below: does the caller have
- * access to the agent itself (owner, user-share, or group-share - the same object-level
- * predicate agents.ts's POST agent-attach handler uses), and is that agent actually attached to
- * this session. Independent
- * of the session-level assertSessionAccess call above each one - that only proves the caller
- * belongs to THIS session, not that they may reach THIS agent's config.
+ * access to the agent itself (owner, user-share, group-share or Space share - the same
+ * object-level predicate agents.ts's POST agent-attach handler uses), and is that agent actually
+ * attached to this session. Independent of the session-level assertSessionAccess call above each
+ * one - that only proves the caller belongs to THIS session, not that they may reach THIS agent's
+ * config.
  */
 async function assertAgentAttached(
   user: { id: string; groups?: string[] | null },

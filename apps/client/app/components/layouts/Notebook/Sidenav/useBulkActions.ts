@@ -142,10 +142,12 @@ export function useBulkActions({
       id => id === currentSessionId || window.location.pathname.endsWith(`/notebooks/${id}`)
     );
     if (deletedOpen) {
-      if (!result.newLastNotebookId) {
+      const next = result.newLastNotebookId;
+      // Deleting every notebook can still suggest one from the same batch.
+      if (!next || sessionIds.includes(next)) {
         await navigate({ to: '/new' });
       } else {
-        await navigate({ to: `/notebooks/${result.newLastNotebookId}` });
+        await navigate({ to: `/notebooks/${next}` });
       }
     }
     forgetDeleted(queryClient, sessionIds);

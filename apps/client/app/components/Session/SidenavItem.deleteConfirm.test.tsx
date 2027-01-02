@@ -122,14 +122,18 @@ describe('SidenavItem - delete notebook confirmation', () => {
 });
 
 describe('SidenavItem - leaving a deleted notebook', () => {
-  it('leaves the route the context has not adopted yet, then forgets the notebook', async () => {
+  it.each([
+    ['session-2', '/notebooks/session-2'],
+    [null, '/new'],
+  ])('leaves before forgetting the notebook when the next one is %s', async (newLastNotebookId, to) => {
+    navigate.mockClear();
     isFeatureEnabled.mockReturnValue(true);
     window.history.pushState({}, '', '/notebooks/session-1');
     queryClient.setQueryData(['sessions', 'session-1'], { id: 'session-1' });
     markDeleting(['session-1']);
     let arrive = () => {};
     navigate.mockReturnValueOnce(new Promise<void>(resolve => (arrive = resolve)));
-    deleteAsync.mockResolvedValue({ deletedNotebookId: 'session-1', newLastNotebookId: 'session-2' });
+    deleteAsync.mockResolvedValue({ deletedNotebookId: 'session-1', newLastNotebookId });
     const session = { id: 'session-1', name: 'Notes', userId: 'user-1', users: [] } as unknown as ISessionDocument;
     render(
       <TestWrapper>
@@ -141,7 +145,7 @@ describe('SidenavItem - leaving a deleted notebook', () => {
     fireEvent.click(await screen.findByTestId('sidenav-item-menuitem-delete'));
     fireEvent.click(await screen.findByTestId('confirm-modal-confirm-btn'));
 
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: '/notebooks/session-2' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith({ to }));
     expect(queryClient.getQueryData(['sessions', 'session-1'])).toBeDefined();
     expect(useDeletingSessions.getState().ids.has('session-1')).toBe(true);
 
