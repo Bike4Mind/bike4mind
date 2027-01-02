@@ -39,13 +39,14 @@ import {
   toBobError,
   type BobApiClient,
 } from './BobApiClient';
+import { uploadBobCapture, type BobPut } from './BobCaptureUpload';
 import type { BobComparisonPoller } from './BobComparisonPoller';
+import { landingUrlOf, type BobCaptureResult } from './BobSignedInCapture';
+import type { BobAskConsent, BobSignedInConsent } from './BobSignedInConsent';
 import type { BobCookies } from './BobCookies';
 import type { BobRunPoller } from './BobRunPoller';
 
 export interface BobServiceDeps {
-  /** Bob's own signed-in jar, separate from the browser pane's. */
-  cookies: BobCookies;
   /** A client bound to the current session, or null when signed out. */
   client: () => BobApiClient | null;
   /** The signed-in account and server, or null when signed out. Availability is cached per key. */
@@ -55,6 +56,15 @@ export interface BobServiceDeps {
   comparisonPoller: BobComparisonPoller;
   /** Captures the authenticated client and a guard for the report's local side effects. */
   reportSession: () => { client: BobApiClient; webBase: string; isCurrent: () => boolean } | null;
+  signedIn: {
+    /** The active account's private browser partition, separate from the agent browser. */
+    session: () => {
+      cookies: Pick<BobCookies, 'usesImportedCookies' | 'retire'>;
+      capture: (url: string, signal: AbortSignal) => Promise<BobCaptureResult>;
+    } | null;
+    consent: Pick<BobSignedInConsent, 'allowed'>;
+    put?: BobPut;
+  };
 }
 
 /** Ask where to save and return a writer for the chosen destination, or null when cancelled. */
@@ -70,6 +80,11 @@ const SESSION_CHANGED: BobFailure = {
   ok: false,
   kind: 'signed-out',
   error: 'Your Bob session changed. Open the report again to continue.',
+};
+const SIGNED_IN_CANCELLED: BobFailure = {
+  ok: false,
+  kind: 'refused',
+  error: 'The signed-in read was cancelled. Start it again to continue.',
 };
 const FRESH_COMPARISON_MS = 10_000;
 const COMPARISON_VISIBILITY_RETRY_MS = 1_000;
@@ -129,11 +144,18 @@ export class BobService {
 
   private probing: Promise<BobAvailability> | null = null;
   private readonly freshComparisons = new Map<string, FreshComparison>();
+  private signedInStarts = new AbortController();
 
   constructor(private readonly deps: BobServiceDeps) {}
 
-  clearCookiesOnQuit(): Promise<void> {
-    return this.deps.cookies.clearOnQuit();
+  async clearCookiesOnQuit(): Promise<void> {
+    this.cancelSignedInStarts();
+    await this.deps.signedIn.session()?.cookies.retire();
+  }
+
+  cancelSignedInStarts(): void {
+    this.signedInStarts.abort();
+    this.signedInStarts = new AbortController();
   }
 
   /**
@@ -166,19 +188,95 @@ export class BobService {
   }
 
   /** Starts the read only: the view that shows the run owns its poll, so leaving mid-start leaves none behind. */
-  async start(raw: unknown): Promise<BobResult<{ runId: string }>> {
+  async start(raw: unknown, ask?: BobAskConsent, source?: AbortSignal): Promise<BobResult<{ runId: string }>> {
     const request = bobStartRequestSchema.safeParse(raw);
     if (!request.success) return INVALID;
     const client = this.deps.client();
     if (!client) return SIGNED_OUT;
+    const { signedIn, ...fields } = request.data;
+    const scopeSignal = this.signedInStarts.signal;
+    const stop = signedIn ? (source ? AbortSignal.any([scopeSignal, source]) : scopeSignal) : undefined;
+    let organizationId: string | null;
+    try {
+      // Read before a signed-in capture, so switching account mid-capture cannot bill another one.
+      organizationId = (await this.deps.payer()).organization_id;
+    } catch (error) {
+      return stop?.aborted ? SIGNED_IN_CANCELLED : failureOf(error, 'Starting the read');
+    }
+    let capture: { signedIn: true; captureId: string } | undefined;
+    if (stop) {
+      if (stop.aborted) return SIGNED_IN_CANCELLED;
+      const prepared = await this.prepareSignedIn(client, fields.url, ask, stop);
+      if (stop.aborted) return SIGNED_IN_CANCELLED;
+      if (!prepared.ok) return prepared;
+      capture = { signedIn: true, captureId: prepared.captureId };
+    }
     const runId = randomUUID();
     try {
-      const { organization_id } = await this.deps.payer();
-      await client.startRun({ ...request.data, runId, organizationId: organization_id });
+      const args = { ...fields, runId, organizationId };
+      if (capture) await client.startRun({ ...args, ...capture }, stop);
+      else await client.startRun(args);
     } catch (error) {
-      return failureOf(error, 'Starting the read');
+      return stop?.aborted ? SIGNED_IN_CANCELLED : failureOf(error, 'Starting the read');
     }
-    return { ok: true, runId };
+    return stop?.aborted ? SIGNED_IN_CANCELLED : { ok: true, runId };
+  }
+
+  /**
+   * Server support, consent, capture, then upload. Nothing is captured for a server that would read signed out, and
+   * nothing is uploaded unless the user allowed it and the capture was signed in.
+   */
+  private async prepareSignedIn(
+    client: BobApiClient,
+    rawUrl: string,
+    ask: BobAskConsent | undefined,
+    stop: AbortSignal
+  ): Promise<BobResult<{ captureId: string }>> {
+    const { signedIn } = this.deps;
+    const session = signedIn.session();
+    if (!session) return SIGNED_OUT;
+    const url = landingUrlOf(rawUrl);
+    if (!url) return { ok: false, kind: 'failed', error: 'That is not an address Bob reads.', field: 'url' };
+    const covered = session.cookies.usesImportedCookies({ url: url.href });
+    if (!covered.ok || !covered.signedIn) {
+      return {
+        ok: false,
+        kind: 'failed',
+        error: 'Bob has no imported sign-in for this site. Import it again to read it signed in.',
+      };
+    }
+    try {
+      await client.requireSignedInReads(stop);
+    } catch (error) {
+      return failureOf(error, 'Checking for signed-in reads');
+    }
+    if (stop.aborted) return SIGNED_IN_CANCELLED;
+    let allowed: boolean;
+    try {
+      allowed = await signedIn.consent.allowed(url, ask, stop);
+    } catch (error) {
+      return failureOf(error, 'Getting permission to read the site signed in');
+    }
+    if (stop.aborted) return SIGNED_IN_CANCELLED;
+    if (!allowed) {
+      return { ok: false, kind: 'refused', error: 'Bob did not read this site signed in: you did not allow it.' };
+    }
+    let captured: BobCaptureResult;
+    try {
+      captured = await session.capture(url.href, stop);
+    } catch (error) {
+      return failureOf(error, 'Capturing the site');
+    }
+    if (stop.aborted) return SIGNED_IN_CANCELLED;
+    if (!captured.ok) return { ok: false, kind: 'failed', error: captured.error };
+    try {
+      return {
+        ok: true,
+        captureId: await uploadBobCapture(client, captured.bundle, captured.screenshots, stop, signedIn.put),
+      };
+    } catch (error) {
+      return failureOf(error, 'Uploading the pages');
+    }
   }
 
   async read(raw: unknown): Promise<BobResult<{ run: BobRun }>> {
@@ -286,6 +384,8 @@ export class BobService {
     if (!request.success) return INVALID;
     const client = this.deps.client();
     if (!client) return SIGNED_OUT;
+    const covered = this.deps.signedIn.session()?.cookies.usesImportedCookies({ url: request.data.url });
+    if (covered?.ok && covered.signedIn) return { ok: true, suggestion: null };
     try {
       return { ok: true, suggestion: await client.classify(request.data.url) };
     } catch (error) {
@@ -549,6 +649,7 @@ export class BobService {
 
   /** Sign-out or an account switch: stop every poll and forget the probe. */
   scopeChanged(reason: 'signed-out' | 'account-switched'): void {
+    this.cancelSignedInStarts();
     this.availabilityCache = null;
     this.freshComparisons.clear();
     this.deps.poller.stopAll(reason);

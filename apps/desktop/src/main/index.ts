@@ -16,6 +16,7 @@ import { installCaptureGrant } from './dictation/captureGrant';
 import { registerAppMenu } from './appMenu';
 import { registerBob } from './bob';
 import { BobApiClient } from './bob/BobApiClient';
+import type { PermissionService } from './chat/permissions/PermissionService';
 import { currentVersion, currentVersionBasis } from './appVersion';
 import { BUILD_CHANNEL } from './buildChannel';
 import { onAuthStateChanged, registerAuth } from './auth';
@@ -246,7 +247,8 @@ void app.whenReady().then(async () => {
     notifyScopePath: join(app.getPath('userData'), 'attention-preferences.json'),
   });
   registerAccount(auth);
-  const bob = registerBob(auth);
+  let bobPermissions: PermissionService | null = null;
+  const bob = registerBob(auth, { permissions: () => bobPermissions });
   const bobForAgents = {
     peekAvailability: () => bob.peekAvailability(),
     client: () => {
@@ -277,6 +279,7 @@ void app.whenReady().then(async () => {
     modelSettings,
     capabilityLedger,
     host,
+    permissions: chatPermissions,
   } = registerChat(
     auth,
     { version: currentVersion(), onAuthStateChanged },
@@ -290,6 +293,7 @@ void app.whenReady().then(async () => {
       bob: bobForAgents,
     }
   );
+  bobPermissions = chatPermissions;
   // Off by default (localDaemonFlag.ts): this computer's host runs in its own daemon when on.
   const localDaemonOn = localDaemonEnabled();
   const artifactSource: HostArtifactSource = app.isPackaged

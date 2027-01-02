@@ -13,7 +13,7 @@ import type { BrowserPaneState } from '@shared/ipc';
  */
 const contents = vi.hoisted(() => {
   type Handler = (...args: unknown[]) => void;
-  type WebRequest = { id: number; webContentsId?: number };
+  type WebRequest = { id: number; webContentsId?: number; url?: string; resourceType?: string };
   const state = {
     handlers: new Map<string, Handler[]>(),
     url: '',
@@ -138,6 +138,29 @@ vi.mock('electron', () => {
     contents.made.push(made);
     return made;
   };
+  const makeSession = (name: string) => ({
+    setPermissionRequestHandler: () => undefined,
+    setPermissionCheckHandler: () => undefined,
+    clearStorageData: vi.fn(async () => undefined),
+    clearAuthCache: vi.fn(async () => undefined),
+    clearCache: vi.fn(async () => undefined),
+    cookies: name === 'bob-signed-in' ? contents.bobCookies : undefined,
+    on: () => undefined,
+    protocol: {
+      handle: (scheme: string, handler: (request: { url: string }) => Response) => {
+        contents.protocols.set(scheme, handler);
+      },
+    },
+    webRequest:
+      name === 'bob-signed-in'
+        ? contents.bobRequests
+        : {
+            onBeforeRequest: () => undefined,
+            onCompleted: () => undefined,
+            onErrorOccurred: () => undefined,
+          },
+  });
+  const bobSession = makeSession('bob-signed-in');
   return {
     /** Like Electron: a destroyed window throws on `contentView`, and destroy() emits 'closed' at once. */
     BrowserWindow: class {
@@ -183,28 +206,7 @@ vi.mock('electron', () => {
       }),
     },
     session: {
-      fromPartition: vi.fn((name: string) => ({
-        setPermissionRequestHandler: () => undefined,
-        setPermissionCheckHandler: () => undefined,
-        clearStorageData: vi.fn(async () => undefined),
-        clearAuthCache: vi.fn(async () => undefined),
-        clearCache: vi.fn(async () => undefined),
-        cookies: name === 'bob-signed-in' ? contents.bobCookies : undefined,
-        on: () => undefined,
-        protocol: {
-          handle: (scheme: string, handler: (request: { url: string }) => Response) => {
-            contents.protocols.set(scheme, handler);
-          },
-        },
-        webRequest:
-          name === 'bob-signed-in'
-            ? contents.bobRequests
-            : {
-                onBeforeRequest: () => undefined,
-                onCompleted: () => undefined,
-                onErrorOccurred: () => undefined,
-              },
-      })),
+      fromPartition: vi.fn((name: string) => (name === 'bob-signed-in' ? bobSession : makeSession(name))),
     },
   };
 });
@@ -224,6 +226,28 @@ const { resolveAddress } = await import('@shared/browserUrl');
 const never = <T>() => new Promise<T>(() => undefined);
 
 describe('Bob capture request tracking', () => {
+  it('limits navigation and requests to other imported sites in the signed-in capture', async () => {
+    const page = openBobCapturePage('bob-signed-in', {
+      landing: new URL('https://example.com/'),
+      usesImportedCookies: origin => origin === 'https://another.example.test',
+    });
+    try {
+      const pageId = contents.made.at(-1)!.id;
+      const start = contents.bobRequests.onBeforeRequest.mock.calls[0][0];
+      const respond = vi.fn();
+      start({ id: 11, webContentsId: pageId, resourceType: 'mainFrame', url: 'https://www.example.com/page' }, respond);
+      start({ id: 12, webContentsId: pageId, resourceType: 'mainFrame', url: 'https://outside.example.test' }, respond);
+      start({ id: 13, webContentsId: pageId, resourceType: 'subFrame', url: 'https://another.example.test' }, respond);
+      start(
+        { id: 14, webContentsId: pageId, resourceType: 'image', url: 'https://static.example.test/logo.png' },
+        respond
+      );
+      expect(respond.mock.calls).toEqual([[{}], [{ cancel: true }], [{ cancel: true }], [{}]]);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('distinguishes main-document navigation from in-page and subframe navigation', async () => {
     const page = openBobCapturePage();
     const own = contents.made.at(-1)!;

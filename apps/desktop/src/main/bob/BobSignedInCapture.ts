@@ -74,6 +74,7 @@ export interface BobCapturePage {
   readonly mainDocumentGeneration: number;
   readonly navigationGeneration: number;
   httpStatus(): number | undefined;
+  checkFrames?(): void;
   /** Each string with this page's cookie values replaced, in the same order. */
   redactCookies(url: string, htmls: readonly string[]): Promise<string[]>;
   hasCookieEcho(url: string, fields: readonly string[]): Promise<boolean>;
@@ -364,22 +365,47 @@ function pageOf(read: Read, landing: URL, limits: BobCaptureLimits): BobCaptured
 const bundleBytes = (bundle: BobCaptureBundle) => Buffer.byteLength(JSON.stringify(bundle));
 
 /** The byte sizes the server's capture upload request asks for. */
-export function bobCaptureSizes(bundle: BobCaptureBundle, screenshots: readonly BobCaptureScreenshots[]) {
+export function bobCaptureSizes(bundle: Uint8Array, screenshots: readonly BobCaptureScreenshots[]) {
   return {
-    bundleBytes: bundleBytes(bundle),
+    bundleBytes: bundle.byteLength,
     pages: screenshots.map(({ desktop, phone }) => ({ desktop: desktop.length, phone: phone.length })),
   };
 }
 
-let bobSession: Session | undefined;
-const capturePages = new Map<number, ElectronPage>();
-const pendingRequests = new Map<number, ElectronPage>();
+type CaptureSite = {
+  landing: URL;
+  usesImportedCookies: (origin: string) => boolean;
+};
 
-function captureSession(): Session {
-  if (bobSession) return bobSession;
-  const partition = hardenSession(electronSession.fromPartition(BOB_COOKIE_PARTITION));
-  partition.webRequest.onBeforeRequest(({ id, webContentsId }, callback) => {
-    const page = webContentsId === undefined ? undefined : capturePages.get(webContentsId);
+type TrackedCapture = {
+  page: ElectronPage;
+  site?: CaptureSite;
+};
+
+const captureSessions = new WeakMap<Session, ReturnType<typeof trackCaptureRequests>>();
+
+function belongsToOtherImportedSite(rawUrl: string, site: CaptureSite): boolean {
+  const url = parse(rawUrl);
+  return !!url && !isOwnSite(url, site.landing) && site.usesImportedCookies(url.origin);
+}
+
+function trackCaptureRequests(partition: Session) {
+  hardenSession(partition);
+  const pages = new Map<number, TrackedCapture>();
+  const pendingRequests = new Map<number, ElectronPage>();
+  partition.webRequest.onBeforeRequest(({ id, webContentsId, url, resourceType }, callback) => {
+    const tracking = webContentsId === undefined ? undefined : pages.get(webContentsId);
+    const { page, site } = tracking ?? {};
+    if (site) {
+      const target = parse(url);
+      if (
+        (resourceType === 'mainFrame' && (!target || !isOwnSite(target, site.landing))) ||
+        belongsToOtherImportedSite(url, site)
+      ) {
+        callback({ cancel: true });
+        return;
+      }
+    }
     if (page) {
       // Redirects can send another start for the same request ID.
       if (!pendingRequests.has(id)) {
@@ -399,17 +425,22 @@ function captureSession(): Session {
   };
   partition.webRequest.onCompleted(finish);
   partition.webRequest.onErrorOccurred(finish);
-  bobSession = partition;
-  return partition;
+  return { pages, pendingRequests };
 }
 
 /** An off-screen page in Bob's signed-in partition, never shown and never in the agent's tabs. */
-export function openBobCapturePage(): BobCapturePage {
+export function openBobCapturePage(partitionName = BOB_COOKIE_PARTITION, site?: CaptureSite): BobCapturePage {
   const ignore = () => undefined;
-  const partition = captureSession();
+  const partition = electronSession.fromPartition(partitionName);
+  let tracking = captureSessions.get(partition);
+  if (!tracking) {
+    tracking = trackCaptureRequests(partition);
+    captureSessions.set(partition, tracking);
+  }
+  const { pages, pendingRequests } = tracking;
   const page = new ElectronPage(partition, 0, {
     onClosed: () => {
-      capturePages.delete(page.contentsId);
+      pages.delete(page.contentsId);
       for (const [id, owner] of pendingRequests) {
         if (owner === page) pendingRequests.delete(id);
       }
@@ -420,7 +451,7 @@ export function openBobCapturePage(): BobCapturePage {
     onWindowOpen: ignore,
     onShortcut: ignore,
   });
-  capturePages.set(page.contentsId, page);
+  pages.set(page.contentsId, { page, site });
   // A page never on screen counts as a background tab, whose throttled timers stall lazy loaders.
   page.setActive(true);
   const cookieValues = async (url: string) => {
@@ -428,6 +459,11 @@ export function openBobCapturePage(): BobCapturePage {
     return (await partition.cookies.get({ url })).map(cookie => cookie.value);
   };
   return Object.assign(page, {
+    checkFrames: () => {
+      if (site && page.frameUrls().some(url => belongsToOtherImportedSite(url, site))) {
+        throw new CapturePrivacyError('The page contains another imported site and cannot be captured.');
+      }
+    },
     redactCookies: async (url: string, htmls: readonly string[]) => {
       const values = await cookieValues(url);
       return htmls.map(html => redactCookieValues(html, values));
@@ -446,7 +482,7 @@ export class BobSignedInCapture {
   private readonly pacing: BobCapturePacing;
 
   constructor(
-    private readonly openPage: () => BobCapturePage = openBobCapturePage,
+    private readonly openPage: (landing: URL) => BobCapturePage = () => openBobCapturePage(),
     limits: Partial<BobCaptureLimits> = {},
     pacing: Partial<BobCapturePacing> = {}
   ) {
@@ -461,7 +497,7 @@ export class BobSignedInCapture {
     if (signal?.aborted) return CANCELLED;
     const deadline = AbortSignal.timeout(limits.timeoutMs);
     const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
-    const page = this.openPage();
+    const page = this.openPage(landing);
     const onStop = () => page.stop();
     if (stop.aborted) onStop();
     else stop.addEventListener('abort', onStop, { once: true });
@@ -554,6 +590,7 @@ export class BobSignedInCapture {
     const currentUrl = ready.url;
     // Pin the settled frame tree and exact address before reading any fields for the bundle.
     const identity = { ...scrollDocument, url: currentUrl, navigationGeneration: page.navigationGeneration };
+    page.checkFrames?.();
     const probe = probeSchema.parse(await untilStopped(() => page.evaluate(probeScript(this.limits.htmlChars)), stop));
     verifyPage(page, identity);
     if (looksLikeSignInForm(probe)) return SIGN_IN_REQUIRED;
@@ -664,10 +701,13 @@ export class BobSignedInCapture {
     stop: AbortSignal
   ): Promise<BobCaptureScreenshots | undefined> {
     verifyPage(page, identity);
+    page.checkFrames?.();
     const desktop = await untilStopped(() => page.screenshot(), stop);
     verifyPage(page, identity);
+    page.checkFrames?.();
     const phone = await untilStopped(() => page.screenshotAt(PHONE_VIEWPORT), stop);
     verifyPage(page, identity);
+    page.checkFrames?.();
     const max = this.limits.screenshotBytes;
     return desktop.length <= max && phone.length <= max ? { desktop, phone } : undefined;
   }
