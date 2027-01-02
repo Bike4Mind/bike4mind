@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
+  Alert,
   Modal,
   ModalDialog,
   ModalClose,
@@ -23,6 +24,7 @@ import {
   useUpdateAgentProactiveConfig,
 } from '@client/app/hooks/data/agentProactiveMessaging';
 import { ISessionAgentConfigProactiveMessaging } from '@bike4mind/common';
+import { getServerErrorField } from '@client/app/utils/error';
 
 interface AgentProactiveMessagingModalProps {
   open: boolean;
@@ -46,7 +48,7 @@ const AgentProactiveMessagingModal: React.FC<AgentProactiveMessagingModalProps> 
   agent,
   sessionId,
 }) => {
-  const { data: existingConfig, isLoading } = useGetAgentProactiveConfig(sessionId, agent.id);
+  const { data: existingConfig, isLoading, isError, error } = useGetAgentProactiveConfig(sessionId, agent.id);
   const updateConfig = useUpdateAgentProactiveConfig();
 
   const [enabled, setEnabled] = useState(false);
@@ -150,6 +152,14 @@ const AgentProactiveMessagingModal: React.FC<AgentProactiveMessagingModalProps> 
             >
               <CircularProgress />
             </Box>
+          ) : isError && existingConfig === undefined ? (
+            <Stack spacing={2}>
+              <Typography level="h4">Proactive Messaging Settings</Typography>
+              <Alert color="danger" variant="soft" data-testid="proactive-messaging-load-error">
+                Could not load these settings: {getServerErrorField(error) || 'the request failed'}. Close this window
+                and try again.
+              </Alert>
+            </Stack>
           ) : (
             <Stack spacing={3}>
               {/* Header */}

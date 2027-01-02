@@ -7,6 +7,7 @@ import { IAgent, IAgentCapabilities, groupShareSchema, userShareSchema } from '@
 import { BadRequestError } from '@bike4mind/utils';
 import { withSpaceReach } from '@bike4mind/server-utils/auth/spaceReach';
 import { presentAgentsForViewer } from '@server/agents/presentAgentsForViewer';
+import { sharedViaSpaceByAgentId } from '@server/agents/sharedViaSpace';
 import { deleteAgent } from '@server/agents/deleteAgent';
 import { validateAgentUpdate } from '@server/utils/agentValidation';
 import { z } from 'zod';
@@ -249,11 +250,16 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
     const { id } = req.query;
 
     const agent = await agentRepository.findById(id as string);
-    assertAgentAccess(agent, await withSpaceReach(req.user!), 'view');
+    const viewer = await withSpaceReach(req.user!);
+    assertAgentAccess(agent, viewer, 'view');
 
-    const [presented] = await presentAgentsForViewer([agent], req.user!.id);
+    const [[presented], sharedVia] = await Promise.all([
+      presentAgentsForViewer([agent], req.user!.id),
+      sharedViaSpaceByAgentId([agent], viewer),
+    ]);
+    const sharedViaSpace = sharedVia.get(agent.id);
 
-    res.json(presented);
+    res.json(sharedViaSpace ? { ...presented, sharedViaSpace } : presented);
   })
   .put(async (req, res) => {
     assertAgentsWriteScope(req);

@@ -1,5 +1,6 @@
 import { useNavigate, useParams } from '@tanstack/react-router';
-import { useGetSession } from '@client/app/hooks/data/sessions';
+import { updateSessionsQueryData, useGetSession } from '@client/app/hooks/data/sessions';
+import { useQueryClient } from '@tanstack/react-query';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { useEffect, useRef } from 'react';
 import { isAxiosError } from 'axios';
@@ -7,12 +8,15 @@ import { toast } from 'sonner';
 import { useMarkSessionViewed } from '@client/app/hooks/useUnreadProactiveMessages';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
 import { isOptimisticId } from '@client/app/utils/llm';
+import { useDeletingSessions } from '@client/app/hooks/data/deletingSessions';
 
 const NotebookPage = () => {
   const { id } = useParams({ strict: false });
   const session = useGetSession(id ?? null);
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const pendingOptimisticId = useSessionLayout(s => s.pendingOptimisticId);
+  const isBeingDeleted = useDeletingSessions(s => !!id && s.ids.has(id));
 
   // Redirect at most once per mount. The effect fires a toast, and it can run on
   // the error-commit render (twice under dev StrictMode); without this guard the
@@ -33,6 +37,8 @@ const NotebookPage = () => {
     // race the migration with a redirect to /new, stranding the assistant response.
     if (pendingOptimisticId || (id && isOptimisticId(id))) return;
     if (hasRedirectedRef.current) return;
+    // The delete flow navigates itself. Releasing the id re-runs this effect.
+    if (isBeingDeleted) return;
 
     // The backend returns 404 both when a session doesn't exist and when the
     // current user lacks read access (it can't reveal which, by design). Either
@@ -42,6 +48,16 @@ const NotebookPage = () => {
     const isNotFound = isAxiosError(error) && error.response?.status === 404;
     if (isNotFound) {
       hasRedirectedRef.current = true;
+      // A failed refetch keeps the earlier data: the notebook was open and is now deleted or unshared.
+      if (data) {
+        toast.error('This notebook is no longer available.');
+        updateSessionsQueryData(queryClient, 'delete', data);
+        // Removed only after leaving, so the observers on this page do not refetch it.
+        void Promise.resolve(navigate({ to: '/new' })).then(() =>
+          queryClient.removeQueries({ queryKey: ['sessions', data.id], exact: true })
+        );
+        return;
+      }
       toast.error('Notebook not found, or you do not have access to it.');
       navigate({ to: '/new' });
       return;
@@ -52,7 +68,7 @@ const NotebookPage = () => {
       hasRedirectedRef.current = true;
       navigate({ to: '/new' });
     }
-  }, [isLoading, isError, data, error, navigate, pendingOptimisticId, id]);
+  }, [isLoading, isError, data, error, navigate, pendingOptimisticId, id, queryClient, isBeingDeleted]);
 
   useDocumentTitle(session?.data?.name, ' | Notebook');
 

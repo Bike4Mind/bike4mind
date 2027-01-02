@@ -72,6 +72,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import { isAxiosError } from 'axios';
 import { z } from 'zod';
 import { useGeneratedMediaUrls } from '@client/app/hooks/data/generatedMedia';
+import { useGetSessionAgents } from '@client/app/hooks/data/agents';
 import {
   parseArtifactsWithFallback,
   shouldWarnElidedArtifact,
@@ -686,11 +687,14 @@ export default PromptReplies;
 
 // AgentAttribution
 
-const AgentAttribution: FC<{ agentIds: string[] }> = ({ agentIds }) => {
-  const { data: agents } = useQuery({
+export const AgentAttribution: FC<{ agentIds: string[]; sessionId?: string }> = ({ agentIds, sessionId }) => {
+  // Attached agents include ones the session owner can read but this viewer cannot load by id.
+  const { data: sessionAgents, isLoading: isLoadingSessionAgents } = useGetSessionAgents(sessionId ?? null);
+  const { data } = useQuery({
     queryKey: ['agents', agentIds],
     queryFn: async () => {
-      if (!agentIds || agentIds.length === 0) return [];
+      const deniedIds: string[] = [];
+      if (!agentIds || agentIds.length === 0) return { agents: [], deniedIds };
 
       const agentPromises = agentIds.map(async agentId => {
         try {
@@ -698,18 +702,26 @@ const AgentAttribution: FC<{ agentIds: string[] }> = ({ agentIds }) => {
           return response.data;
         } catch (error) {
           console.warn(`Failed to fetch agent ${agentId}:`, error);
+          // Any other failure says nothing about access.
+          if (isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0)) deniedIds.push(agentId);
           return null;
         }
       });
 
       const results = await Promise.all(agentPromises);
-      return results.filter((agent): agent is IAgent => agent !== null);
+      return { agents: results.filter((agent): agent is IAgent => agent !== null), deniedIds };
     },
     enabled: agentIds && agentIds.length > 0,
     staleTime: 5 * 60 * 1000,
   });
 
-  if (!agents || agents.length === 0) {
+  const loaded = data?.agents ?? [];
+  const held = data
+    ? (sessionAgents ?? []).filter(a => agentIds.includes(a.id) && !loaded.some(l => l.id === a.id))
+    : [];
+  const agents = [...loaded, ...held];
+  const cannotView = !isLoadingSessionAgents && !!data?.deniedIds.some(id => !agents.some(agent => agent.id === id));
+  if (agents.length === 0 && !cannotView) {
     return null;
   }
 
@@ -728,10 +740,15 @@ const AgentAttribution: FC<{ agentIds: string[] }> = ({ agentIds }) => {
       }}
     >
       <Typography level="body-xs" sx={{ color: 'text.tertiary', fontWeight: 'medium' }}>
-        {agents.length === 1 ? 'Agent Response:' : 'Collaborative Response:'}
+        {agents.length + (cannotView ? 1 : 0) === 1 ? 'Agent Response:' : 'Collaborative Response:'}
       </Typography>
 
-      <Stack direction="row" spacing={0.5}>
+      <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: 'wrap', minWidth: 0 }}>
+        {cannotView && (
+          <Chip variant="soft" color="neutral" size="sm" data-testid="reply-agent-no-access-chip">
+            An agent you can&apos;t view
+          </Chip>
+        )}
         {agents.map(agent => (
           <Tooltip key={agent.id} title={agent.description || agent.name} placement="top">
             <Chip
@@ -1863,7 +1880,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
               endTime={deepResearchState.endTime}
             />
           )}
-          {agentIds && agentIds.length > 0 && <AgentAttribution agentIds={agentIds} />}
+          {agentIds && agentIds.length > 0 && <AgentAttribution agentIds={agentIds} sessionId={replySessionId} />}
           {promptMeta?.context?.mementoIds && promptMeta.context.mementoIds.length > 0 && (
             <Box sx={{ mb: 1 }}>
               <MementoIndicator mementoIds={promptMeta.context.mementoIds} />

@@ -2,7 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import type { IAgent } from '@bike4mind/common';
-import { pickerAttachedAgents, resolveDispatchAgent, resolveDispatchMaxIterations } from './resolveDispatchAgent';
+import {
+  pickerAttachedAgents,
+  resolveDispatchAgent,
+  resolveDispatchMaxIterations,
+  sendCreatesSession,
+} from './resolveDispatchAgent';
 
 const agent = (id: string, extra: Partial<IAgent> = {}) => ({ id, name: id, ...extra }) as IAgent;
 
@@ -90,5 +95,19 @@ describe('resolveDispatchMaxIterations', () => {
 
   it('sends nothing when agentless', () => {
     expect(resolveDispatchMaxIterations(null)).toBeUndefined();
+  });
+});
+
+describe('sendCreatesSession', () => {
+  it.each([
+    ['/new with nothing current', '/new', null, null, true],
+    ['/new with a stale current session id', '/new', null, 'stale', true],
+    ['/new with a stale current session', '/new', { id: 'stale' }, 'stale', true],
+    ['a notebook route with no session yet', '/notebooks/a', null, null, true],
+    ['an open notebook', '/notebooks/a', { id: 'a' }, 'a', false],
+    ['a current id whose document is not loaded', '/notebooks/a', null, 'a', false],
+    ['a current document without an id set', '/opti', { id: 'a' }, null, false],
+  ])('%s', (_label, pathname, session, sessionId, expected) => {
+    expect(sendCreatesSession(pathname, session, sessionId)).toBe(expected);
   });
 });

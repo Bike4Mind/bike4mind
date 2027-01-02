@@ -40,6 +40,9 @@ vi.mock('@server/middlewares/asyncHandler', () => ({
   asyncHandler: (fn: RouteHandler) => fn,
 }));
 
+vi.mock('@bike4mind/server-utils/auth/spaceReach', () => ({
+  withSpaceReach: async (user: object) => ({ ...user, spaceReachResolved: true }),
+}));
 vi.mock('@bike4mind/database', () => ({
   sessionRepository: { findById: (...args: unknown[]) => mockRefs.findById(...args) },
   sessionAgentConfigRepository: { findBySessionId: (...args: unknown[]) => mockRefs.findBySessionId(...args) },
@@ -138,5 +141,18 @@ describe('GET /api/sessions/[id]/agents/configs', () => {
 
     await expect(mockRefs.getHandler!(req, res)).rejects.toThrow(NotFoundError);
     expect(mockRefs.findBySessionId).not.toHaveBeenCalled();
+  });
+
+  it('filters agents with the caller Space reach resolved', async () => {
+    mockRefs.findById.mockResolvedValue({ id: 'aaaaaaaaaaaaaaaaaaaaaaaa', userId: 'owner', users: [] });
+    mockRefs.findAllAccessibleByIds.mockResolvedValue([]);
+    const { req, res } = invoke('owner');
+
+    await mockRefs.getHandler!(req, res);
+
+    expect(mockRefs.findAllAccessibleByIds).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'owner', spaceReachResolved: true }),
+      ['agent-a', 'agent-b']
+    );
   });
 });

@@ -1069,11 +1069,6 @@
       "count": 3
     }
   },
-  "apps/client/app/hooks/data/agentProactiveMessaging.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    }
-  },
   "apps/client/app/hooks/data/artifacts.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 4

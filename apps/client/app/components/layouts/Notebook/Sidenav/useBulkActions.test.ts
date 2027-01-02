@@ -1,16 +1,18 @@
 import { renderHook, act } from '@testing-library/react';
-import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { RefObject } from 'react';
+import { markDeleting, useDeletingSessions } from '@client/app/hooks/data/deletingSessions';
 import { useBulkActions } from './useBulkActions';
 
 // Module mocks
 
 const mockMutateAsync = vi.fn();
 const mockNavigate = vi.fn();
+const mockRemoveQueries = vi.fn();
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mockNavigate }));
 vi.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({ invalidateQueries: vi.fn(), removeQueries: mockRemoveQueries }),
 }));
 vi.mock('@client/app/contexts/SessionsContext', () => ({
   useSessions: () => ({ currentSessionId: null }),
@@ -188,5 +190,48 @@ describe('useBulkActions - handleFavoriteSelected', () => {
   it('sends nothing for an empty selection', async () => {
     await favorite([]);
     expect(mockPost).not.toHaveBeenCalled();
+  });
+});
+
+describe('useBulkActions - leaving a deleted notebook', () => {
+  afterEach(() => window.history.pushState({}, '', '/'));
+
+  it('navigates away when the route shows a deleted notebook the context has not adopted yet', async () => {
+    window.history.pushState({}, '', '/notebooks/session-1');
+    const { result } = renderHook(() => useBulkActions({ ...defaultArgs, selectableSessions: [{ id: 'session-1' }] }));
+
+    act(() => result.current.handleToggleItemSelection('session-1'));
+    await act(() => result.current.handleDeleteConfirm());
+
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/new' });
+  });
+
+  it.each([
+    ['no notebook is left', null, '/new'],
+    ['another notebook is left', 'session-2', '/notebooks/session-2'],
+    ['the suggested notebook was in the same batch', 'session-1', '/new'],
+  ])('leaves, then forgets the deleted notebook, when %s', async (_, newLastNotebookId, to) => {
+    mockMutateAsync.mockResolvedValue({ newLastNotebookId });
+    window.history.pushState({}, '', '/notebooks/session-1');
+    markDeleting(['session-1']);
+    let arrive = () => {};
+    mockNavigate.mockReturnValueOnce(new Promise<void>(resolve => (arrive = resolve)));
+    const { result } = renderHook(() => useBulkActions({ ...defaultArgs, selectableSessions: [{ id: 'session-1' }] }));
+    act(() => result.current.handleToggleItemSelection('session-1'));
+
+    let done = Promise.resolve();
+    await act(async () => {
+      done = result.current.handleDeleteConfirm();
+    });
+    expect(mockNavigate).toHaveBeenCalledExactlyOnceWith({ to });
+    expect(mockRemoveQueries).not.toHaveBeenCalled();
+    expect(useDeletingSessions.getState().ids.has('session-1')).toBe(true);
+
+    await act(async () => {
+      arrive();
+      await done;
+    });
+    expect(mockRemoveQueries).toHaveBeenCalledWith({ queryKey: ['sessions', 'session-1'], exact: true });
+    expect(useDeletingSessions.getState().ids.has('session-1')).toBe(false);
   });
 });

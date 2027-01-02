@@ -8,6 +8,7 @@ import { AGENT_FORM_ID } from '@client/app/constants/agentForm';
 import { Button, Box } from '@mui/joy';
 import SaveIcon from '@mui/icons-material/Save';
 import { useQueryClient } from '@tanstack/react-query';
+import { useUser } from '@client/app/contexts/UserContext';
 
 const EditAgentPage: React.FC = () => {
   const navigate = useNavigate();
@@ -16,6 +17,13 @@ const EditAgentPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [agentData, setAgentData] = useState<Partial<IAgent> | null>(null);
   const queryClient = useQueryClient();
+  const { currentUser } = useUser();
+  // Only the owner can save; anyone else gets the read-only agent page.
+  const isForeignAgent = !!agentData && !!currentUser?.id && agentData.userId !== currentUser.id;
+
+  useEffect(() => {
+    if (isForeignAgent) navigate({ to: `/agents/${id}`, replace: true });
+  }, [isForeignAgent, id, navigate]);
 
   // Load agent data
   useEffect(() => {
@@ -61,7 +69,7 @@ const EditAgentPage: React.FC = () => {
     [agentData, navigate]
   );
 
-  if (isLoading) {
+  if (isLoading || isForeignAgent) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
         <div>Loading...</div>

@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '@client/app/contexts/ApiContext';
 import { ISessionAgentConfigDocument, ISessionAgentConfigProactiveMessaging } from '@bike4mind/common';
 import { toast } from 'sonner';
+import { getServerErrorField } from '@client/app/utils/error';
 
 /**
  * Get proactive messaging config for a specific agent in a session
@@ -66,9 +67,9 @@ export const useUpdateAgentProactiveConfig = () => {
       queryClient.invalidateQueries({ queryKey: ['session-agent-configs', variables.sessionId] });
       toast.success('Proactive messaging settings saved');
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       console.error('Failed to update proactive messaging config:', error);
-      toast.error(error?.response?.data?.message || 'Failed to save settings');
+      toast.error(getServerErrorField(error) || 'Failed to save settings');
     },
   });
 };
@@ -88,9 +89,9 @@ export const useDeleteAgentProactiveConfig = () => {
       queryClient.invalidateQueries({ queryKey: ['session-agent-configs', variables.sessionId] });
       toast.success('Proactive messaging disabled');
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       console.error('Failed to delete proactive messaging config:', error);
-      toast.error(error?.response?.data?.message || 'Failed to disable proactive messaging');
+      toast.error(getServerErrorField(error) || 'Failed to disable proactive messaging');
     },
   });
 };
@@ -124,9 +125,9 @@ export const useTriggerProactiveMessages = () => {
         toast.info(data.message);
       }
     },
-    onError: (error: any) => {
+    onError: (error: unknown) => {
       console.error('Failed to trigger proactive messages:', error);
-      toast.error(error?.response?.data?.message || 'Failed to trigger proactive messages');
+      toast.error(getServerErrorField(error) || 'Failed to trigger proactive messages');
     },
   });
 };

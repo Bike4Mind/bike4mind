@@ -15,6 +15,7 @@ import {
   useToggleFavoriteSession,
   useUpdateSessionTags,
 } from '@client/app/hooks/data/sessions';
+import { forgetDeleted } from '@client/app/hooks/data/deletingSessions';
 import type { Theme } from '@mui/joy/styles';
 import { conversationRowSx } from '@client/app/components/layouts/Notebook/Sidenav/kit';
 import { menuItemListSx, menuSurfaceSx } from '@client/app/components/layouts/Notebook/Sidenav/menuSurfaceSx';
@@ -70,7 +71,8 @@ import { FC, ReactNode, memo, useRef, useState, useCallback, useMemo, useEffect 
 import SessionMetadataModal from '@client/app/components/common/SessionMetadataModal';
 import ShareDocumentModal from '@client/app/components/common/ShareModal';
 import SessionRenameInput from '@client/app/components/Session/RenameInput';
-import { userCanDeleteDoc, userCanShareDoc, userCanUpdateDoc } from '@client/app/utils/userPermission';
+import { userCanCloneDoc, userCanShareDoc, userCanUpdateDoc } from '@client/app/utils/userPermission';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import ConfirmActionModal from '@client/app/components/ConfirmActionModal';
@@ -208,6 +210,7 @@ const SessionSidenavItem: FC<{
   const [isTextTruncated, setIsTextTruncated] = useState(false);
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [openDeleteModal, setOpenDeleteModal] = useState(false);
   const isFavorite = useMemo(
     () => favoriteSessions.some(favSession => favSession.id === session.id),
@@ -255,10 +258,12 @@ const SessionSidenavItem: FC<{
 
   const canShare = useMemo(() => userCanShareDoc(currentUser, session), [currentUser, session]);
   const canUpdate = useMemo(() => userCanUpdateDoc(currentUser, session), [currentUser, session]);
+  const canClone = useMemo(() => userCanCloneDoc(currentUser, session), [currentUser, session]);
   // The server refuses share, file export, clone, move and project for a temporary chat; Copy as
   // Markdown stays, since it only copies what is already on screen.
   const isTemporary = isTemporarySession(session);
-  const canDelete = useMemo(() => userCanDeleteDoc(currentUser, session), [currentUser, session]);
+  // The server lets only the owner delete, whatever the share grants.
+  const canDelete = !!currentUser && session.userId === currentUser.id;
 
   const isProcessing =
     downloadSession.isPending ||
@@ -395,12 +400,17 @@ const SessionSidenavItem: FC<{
   const handleDeleteSessionConfirm = useCallback(async () => {
     const { newLastNotebookId, deletedNotebookId } = await deleteSession.mutateAsync(session.id);
     if (!newLastNotebookId) {
-      navigate({ to: '/new' });
-    } else if (deletedNotebookId === currentSessionId) {
-      navigate({ to: `/notebooks/${newLastNotebookId}` });
+      await navigate({ to: '/new' });
+    } else if (
+      deletedNotebookId === currentSessionId ||
+      // The route can be ahead of currentSessionId while a notebook is still opening.
+      window.location.pathname.endsWith(`/notebooks/${deletedNotebookId}`)
+    ) {
+      await navigate({ to: `/notebooks/${newLastNotebookId}` });
     }
+    forgetDeleted(queryClient, [deletedNotebookId]);
     setOpenDeleteModal(false);
-  }, [deleteSession, session.id, navigate, currentSessionId]);
+  }, [deleteSession, session.id, navigate, currentSessionId, queryClient]);
 
   const handleDeleteSessionCancel = useCallback(() => {
     setOpenDeleteModal(false);
@@ -414,31 +424,32 @@ const SessionSidenavItem: FC<{
   // is nothing to choose, so Clone stays a plain item; Move to is a submenu even with one target.
   const workspaceMenuItems = (
     <>
-      {copyTargets.length > 1 ? (
-        <MenuSubmenu
-          panelSx={menuPanelSx}
-          label={t('notebooks.clone_to')}
-          icon={<FolderCopyIcon />}
-          testId="session-menu-clone-into"
-          onCloseMenu={closeMenu}
-          disabled={cloneSession.isPending}
-        >
-          <WorkspaceTargetMenuItems
-            targets={copyTargets}
-            testIdPrefix="session-menu-clone-into"
-            onSelect={handleCloneInto}
+      {canClone &&
+        (copyTargets.length > 1 ? (
+          <MenuSubmenu
+            panelSx={menuPanelSx}
+            label={t('notebooks.clone_to')}
+            icon={<FolderCopyIcon />}
+            testId="session-menu-clone-into"
+            onCloseMenu={closeMenu}
             disabled={cloneSession.isPending}
-          />
-        </MenuSubmenu>
-      ) : (
-        <MenuItem
-          onClick={handleCloneSession}
-          className="sidenav-item-menuitem-clone"
-          data-testid="sidenav-item-menuitem-clone"
-        >
-          <FolderCopyIcon /> {t('notebooks.clone')}
-        </MenuItem>
-      )}
+          >
+            <WorkspaceTargetMenuItems
+              targets={copyTargets}
+              testIdPrefix="session-menu-clone-into"
+              onSelect={handleCloneInto}
+              disabled={cloneSession.isPending}
+            />
+          </MenuSubmenu>
+        ) : (
+          <MenuItem
+            onClick={handleCloneSession}
+            className="sidenav-item-menuitem-clone"
+            data-testid="sidenav-item-menuitem-clone"
+          >
+            <FolderCopyIcon /> {t('notebooks.clone')}
+          </MenuItem>
+        ))}
       {moveTargets.length > 0 && (
         <MenuSubmenu
           panelSx={menuPanelSx}
@@ -505,7 +516,7 @@ const SessionSidenavItem: FC<{
   // The whole three-dot menu, shared by the header dropdown and the row menu.
   const menuItems = (
     <>
-      {canUpdate && (
+      {canClone && (
         <MenuItem onClick={handleToggleFavoriteSession} className="sidenav-item-menuitem-favorite">
           {isFavorite ? (
             <>
@@ -553,8 +564,13 @@ const SessionSidenavItem: FC<{
           <DataLakeIcon /> Send to {DATA_LAKE}
         </MenuItem>
       )}
-      {!isTemporary && (
-        <MenuItem id="add-project" onClick={handleAddProjectModalOpen} className="sidenav-item-menuitem-addproject">
+      {canShare && !isTemporary && (
+        <MenuItem
+          id="add-project"
+          data-testid="sidenav-item-menuitem-addproject"
+          onClick={handleAddProjectModalOpen}
+          className="sidenav-item-menuitem-addproject"
+        >
           <FolderPlusIcon /> {t('projects.add_to_project')}
         </MenuItem>
       )}

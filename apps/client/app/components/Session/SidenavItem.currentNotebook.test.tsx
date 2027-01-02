@@ -1,6 +1,7 @@
 import React, { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { ISessionDocument } from '@bike4mind/common';
@@ -71,8 +72,11 @@ import SidenavItem from './SidenavItem';
 import { FIRST_STEPS_STEPS } from '@bike4mind/server-utils/tutorials/modules/first-steps/steps';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
+const queryClient = new QueryClient();
 const TestWrapper = ({ children }: { children: ReactNode }) => (
-  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  <QueryClientProvider client={queryClient}>
+    <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  </QueryClientProvider>
 );
 
 const session = (id: string) => ({ id, name: id, userId: 'user-1', users: [] }) as unknown as ISessionDocument;

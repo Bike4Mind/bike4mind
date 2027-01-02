@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { MAX_BULK_ITEMS } from '@bike4mind/common';
 import { useSessions } from '@client/app/contexts/SessionsContext';
 import { useDeleteSessions, useDownloadSession } from '@client/app/hooks/data/sessions';
+import { forgetDeleted } from '@client/app/hooks/data/deletingSessions';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage, getServerErrorField } from '@client/app/utils/error';
 import type { CombinedSessionDocument } from './types';
@@ -136,22 +137,29 @@ export function useBulkActions({
     const result = await deleteSessions.mutateAsync(sessionIds);
 
     // Handle navigation if current session was deleted
-    if (currentSessionId && sessionIds.includes(currentSessionId)) {
-      if (!result.newLastNotebookId) {
-        navigate({ to: '/new' });
+    // The route can be ahead of currentSessionId while a notebook is still opening.
+    const deletedOpen = sessionIds.some(
+      id => id === currentSessionId || window.location.pathname.endsWith(`/notebooks/${id}`)
+    );
+    if (deletedOpen) {
+      const next = result.newLastNotebookId;
+      // Deleting every notebook can still suggest one from the same batch.
+      if (!next || sessionIds.includes(next)) {
+        await navigate({ to: '/new' });
       } else {
-        navigate({ to: `/notebooks/${result.newLastNotebookId}` });
+        await navigate({ to: `/notebooks/${next}` });
       }
     }
+    forgetDeleted(queryClient, sessionIds);
 
     // Success - clean up state
     setSelectedItems(new Set());
     setShowDeleteConfirm(false);
     setIsEditMode(false);
-  }, [deleteSessions, navigate, currentSessionId, visibleSelectedIds]);
+  }, [deleteSessions, navigate, currentSessionId, visibleSelectedIds, queryClient]);
 
   const handleToggleSelectAll = () => {
-    if (selectableSessions.length > 0 && selectedItems.size === selectableSessions.length) {
+    if (selectableSessions.length > 0 && visibleSelectedIds.size === selectableSessions.length) {
       setSelectedItems(new Set());
     } else {
       setSelectedItems(new Set(selectableSessions.map(s => s.id)));

@@ -13,6 +13,7 @@ import {
   updateSessionToServer,
   moveSessionToSurface,
 } from '@client/app/utils/sessionsAPICalls';
+import { markDeleting, releaseDeletedLater, unmarkDeleting } from '@client/app/hooks/data/deletingSessions';
 import type { SessionUpdatePayload } from '@client/app/utils/sessionsAPICalls';
 import {
   hashKey,
@@ -426,6 +427,7 @@ export function useDeleteSession(successCallback?: (sessionId: string) => void) 
 
   return useMutation({
     mutationFn: async (id: string) => {
+      markDeleting([id]);
       // OPTIMISTIC UPDATE
       const session = queryClient.getQueryData<ISessionDocument>(['sessions', id]);
       if (session) {
@@ -439,11 +441,13 @@ export function useDeleteSession(successCallback?: (sessionId: string) => void) 
         newLastNotebookId,
       };
     },
-    onError: e => {
+    onError: (e, id) => {
+      unmarkDeleting([id]);
       console.log(e);
       toast.error('Failed to delete session');
     },
     onSuccess: async ({ deletedNotebookId }) => {
+      releaseDeletedLater([deletedNotebookId]);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['sessions', 'own'] }),
         queryClient.invalidateQueries({ queryKey: ['sessions', 'shared'] }),
@@ -464,6 +468,7 @@ export function useDeleteSessions() {
 
   return useMutation({
     mutationFn: async (sessionIds: string[]) => {
+      markDeleting(sessionIds);
       // OPTIMISTIC UPDATE - remove all sessions from cache immediately
       for (const sessionId of sessionIds) {
         const session = queryClient.getQueryData<ISessionDocument>(['sessions', sessionId]);
@@ -481,11 +486,13 @@ export function useDeleteSessions() {
         deletedNotebookId: sessionIds[sessionIds.length - 1], // Last deleted session ID for navigation compatibility
       };
     },
-    onError: e => {
+    onError: (e, sessionIds) => {
+      unmarkDeleting(sessionIds);
       console.log(e);
       toast.error('Failed to delete sessions');
     },
-    onSuccess: async ({ deletedCount }) => {
+    onSuccess: async ({ deletedCount }, sessionIds) => {
+      releaseDeletedLater(sessionIds);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['sessions', 'own'] }),
         queryClient.invalidateQueries({ queryKey: ['sessions', 'shared'] }),
@@ -618,6 +625,9 @@ export const useCloneSession = () => {
     },
     onSuccess: result => {
       toast.success(`Successfully clone session ${formatSessionTitle(result.name)}`);
+    },
+    onError: () => {
+      toast.error('Could not clone this notebook. Please try again.');
     },
   });
 };

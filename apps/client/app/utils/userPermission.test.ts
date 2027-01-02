@@ -3,7 +3,7 @@ import { Permission } from '@bike4mind/common';
 import type { IUserDocument } from '@bike4mind/common';
 import {
   canShowConversation,
-  userCanDeleteDoc,
+  hiddenBulkActions,
   userCanReadDoc,
   userCanShareDoc,
   userCanUpdateDoc,
@@ -61,7 +61,6 @@ describe('userCan*Doc across multiple share rows', () => {
 
   it('unions a permission held only on a later row', () => {
     expect(userCanUpdateDoc(user, multiRow)).toBe(true);
-    expect(userCanDeleteDoc(user, multiRow)).toBe(true);
     expect(userCanShareDoc(user, multiRow)).toBe(true);
   });
 
@@ -75,7 +74,6 @@ describe('userCan*Doc across multiple share rows', () => {
       { userId: 'u1', permissions: [Permission.read] },
     ]);
     expect(userCanUpdateDoc(user, readOnly)).toBe(false);
-    expect(userCanDeleteDoc(user, readOnly)).toBe(false);
     expect(userCanShareDoc(user, readOnly)).toBe(false);
   });
 
@@ -83,5 +81,35 @@ describe('userCan*Doc across multiple share rows', () => {
     const someoneElse = doc([{ userId: 'u2', permissions: [Permission.read, Permission.update] }]);
     expect(userCanReadDoc(user, someoneElse)).toBe(false);
     expect(userCanUpdateDoc(user, someoneElse)).toBe(false);
+  });
+});
+
+describe('hiddenBulkActions', () => {
+  const user = { id: 'me' } as IUserDocument;
+  const mine = { userId: 'me' } as ShareableDocWithUserId;
+  const theirs = { userId: 'other', users: [] } as unknown as ShareableDocWithUserId;
+
+  it('offers everything for the caller own documents', () => {
+    expect(hiddenBulkActions(user, [mine])).toEqual([]);
+  });
+
+  it('hides every gated action when any selected document is out of reach', () => {
+    expect(hiddenBulkActions(user, [mine, theirs])).toEqual(['share', 'project', 'favorite', 'tags', 'delete']);
+  });
+
+  it('keeps favorite for a direct read share', () => {
+    const shared = { userId: 'other', users: [{ userId: 'me', permissions: [Permission.read] }] };
+    expect(hiddenBulkActions(user, [mine, shared as unknown as ShareableDocWithUserId])).toEqual([
+      'share',
+      'project',
+      'tags',
+      'delete',
+    ]);
+  });
+
+  it('hides delete for a notebook the user only holds a delete share on', () => {
+    const all = [Permission.read, Permission.update, Permission.delete, Permission.share];
+    const shared = { userId: 'other', users: [{ userId: 'me', permissions: all }] };
+    expect(hiddenBulkActions(user, [shared as unknown as ShareableDocWithUserId])).toEqual(['delete']);
   });
 });

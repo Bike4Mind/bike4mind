@@ -79,6 +79,7 @@ vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
 }));
 
 import { SessionsProvider, useSessions } from './SessionsContext';
+import { getOrFetchSession } from '@client/app/hooks/data/sessions';
 
 const DEEP_RESEARCH_TOAST = 'Deep Research disabled when switching notebooks. Re-enable in tools if needed.';
 
@@ -170,5 +171,41 @@ describe('SessionsContext - deep research auto-disable on notebook switch', () =
 
     expect(mockSetLLM).not.toHaveBeenCalled();
     expect(mockToast.info).not.toHaveBeenCalled();
+  });
+});
+
+describe('SessionsContext - a notebook that 404s on open', () => {
+  const notFound = { isAxiosError: true, response: { status: 404 } };
+
+  afterEach(() => {
+    window.history.pushState({}, '', '/');
+  });
+
+  it.each([
+    ['its own page, which explains it', '/notebooks/gone', 0],
+    ['another page', '/new', 1],
+  ])('toasts correctly on %s', async (_label, path, count) => {
+    window.history.pushState({}, '', path);
+    vi.mocked(getOrFetchSession).mockRejectedValueOnce(notFound);
+    mockToast.error.mockReset();
+    const { result } = setup();
+
+    await act(() => result.current.changeSession('gone'));
+
+    expect(mockToast.error).toHaveBeenCalledTimes(count);
+  });
+
+  it('stays quiet when the notebook route leaves the page before the fetch rejects', async () => {
+    window.history.pushState({}, '', '/notebooks/gone');
+    vi.mocked(getOrFetchSession).mockImplementationOnce(async () => {
+      window.history.pushState({}, '', '/new');
+      throw notFound;
+    });
+    mockToast.error.mockReset();
+    const { result } = setup();
+
+    await act(() => result.current.changeSession('gone'));
+
+    expect(mockToast.error).not.toHaveBeenCalled();
   });
 });
