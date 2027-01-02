@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
+import { OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
 import { decideCall } from '../permissions/decideCall';
 import { resolveSubject } from '../permissions/resolveSubject';
 import {
@@ -16,12 +17,20 @@ import {
 import { permissionSubject } from '../permissions/subject';
 import { permissionProtectedLocations } from '../protectedLocations';
 import type { ProtectedRoot } from '../permissions/protectedPlaces';
+import { recordSessionWrite } from './sessionScripts';
 import { scanShell } from './shellScan';
+import { mkdtempOutsideTemp } from '../../../../vitest.tempRoot';
 import { ApprovalGate } from './ApprovalGate';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
-const host = vi.hoisted(() => ({ sandboxAvailable: true, scan: 'finishes' as 'finishes' | 'times-out' | 'throws' }));
+const host = vi.hoisted(() => ({
+  sandboxAvailable: true,
+  scan: 'finishes' as 'finishes' | 'times-out' | 'throws',
+  /** Which scans the outcome above applies to: all of them, a script's contents, or the linked-folder rescan. */
+  only: 'all' as 'all' | 'contents' | 'linked',
+  computedCheckThrows: false,
+}));
 vi.mock('./sandbox', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandbox')>()),
   sandboxAvailable: () => host.sandboxAvailable,
@@ -41,14 +50,29 @@ vi.mock('node:fs/promises', async importOriginal => {
   }) as typeof actual.realpath;
   return { ...actual, realpath, default: { ...actual, realpath } };
 });
+vi.mock('./sessionScripts', async importOriginal => {
+  const actual = await importOriginal<typeof import('./sessionScripts')>();
+  return {
+    ...actual,
+    runsComputedCode: async (script: string) => {
+      if (host.computedCheckThrows) throw new RangeError('Maximum call stack size exceeded');
+      return actual.runsComputedCode(script);
+    },
+  };
+});
 // The deadline is the scan's own argument, shortened.
 vi.mock('./shellScan', async importOriginal => {
   const actual = await importOriginal<typeof import('./shellScan')>();
   return {
     ...actual,
     scanShell: async (...[command, cwd, roots, deadline, readOnlyRoots]: Parameters<typeof actual.scanShell>) => {
-      if (host.scan === 'throws') throw new RangeError('Maximum call stack size exceeded');
-      return actual.scanShell(command, cwd, roots, host.scan === 'times-out' ? 1 : deadline, readOnlyRoots);
+      const hit =
+        host.only === 'all' ||
+        (host.only === 'contents' && command.includes('# contents')) ||
+        (host.only === 'linked' && (readOnlyRoots?.length ?? 0) > 0);
+      const outcome = hit ? host.scan : 'finishes';
+      if (outcome === 'throws') throw new RangeError('Maximum call stack size exceeded');
+      return actual.scanShell(command, cwd, roots, outcome === 'times-out' ? 1 : deadline, readOnlyRoots);
     },
   };
 });
@@ -85,6 +109,8 @@ afterAll(async () => {
 afterEach(() => {
   host.sandboxAvailable = true;
   host.scan = 'finishes';
+  host.only = 'all';
+  host.computedCheckThrows = false;
 });
 
 /** An allow rule the user saved in the app; the bare tool name allows everything. */
@@ -103,6 +129,7 @@ type Held = {
   typed?: string;
   gate?: ApprovalGate;
   looping?: boolean;
+  linkedRoots?: string[];
 };
 
 async function decided(command: string, profile: Profile, mode: ChatApprovalMode, held: Held = {}) {
@@ -114,6 +141,7 @@ async function decided(command: string, profile: Profile, mode: ChatApprovalMode
     signal: new AbortController().signal,
     sessionId: 's1',
     protectedPaths: [userData],
+    ...(held.linkedRoots ? { linkedRoots: held.linkedRoots } : {}),
     uncoverablePaths: permissionRoots,
     ...(profile === 'full' ? { shellSandbox: true } : {}),
   };
@@ -234,7 +262,120 @@ it('rejects a scan past its deadline, apart from a script that does not parse', 
   await expect(scanShell('echo (', project, [project])).resolves.toBeNull();
 });
 
+/** Writes a script into the project as this chat would, so a call that runs it has its contents read. */
+async function chatWrote(name: string, body: string): Promise<void> {
+  await writeFile(join(project, name), body, { mode: 0o755 });
+  await recordSessionWrite({ sessionId: 's1' } as ToolContext, join(project, name));
+}
+
+/** The second script does not parse as bash. */
+const SCRIPTS = { 'plain.sh': '# contents\necho hi\n', 'unparsed.sh': '# contents\necho (\n' };
+
+describe.each(['times-out', 'throws'] as const)('a scan of a chat-written script that %s', outcome => {
+  beforeAll(() => chatWrote('plain.sh', SCRIPTS['plain.sh']));
+
+  it.each(CELLS)('asks once in $mode mode under the $profile profile', async ({ profile, mode }) => {
+    for (const saved of [false, true, OUTSIDE_SANDBOX_RULE]) {
+      host.scan = outcome;
+      host.only = 'contents';
+      const { verdict, codes, prompt } = await decided('./plain.sh', profile, mode, { saved });
+      expect({ saved, verdict }).toEqual({ saved, verdict: 'ask' });
+      expect(codes).toContain('scan-unfinished');
+      expect(prompt.allowOnce).toBe(true);
+    }
+  });
+
+  it.each(PROFILES)('is not settled by an earlier chat answer under the %s profile', async profile => {
+    const gate = new ApprovalGate();
+    const earlier = await decided('./plain.sh', profile, 'ask', { gate });
+    await allowInChat(gate, earlier.prompt);
+    expect((await decided('./plain.sh', profile, 'ask', { gate })).verdict).toBe('allow');
+
+    host.scan = outcome;
+    host.only = 'contents';
+    for (const mode of MODES) {
+      expect((await decided('./plain.sh', profile, mode, { gate })).verdict).toBe('ask');
+    }
+  });
+
+  it.each(['guard', 'none'] as const)('keeps the reason it already had under the %s profile', async profile => {
+    host.scan = outcome;
+    host.only = 'contents';
+    expect((await decided('./plain.sh', profile, 'auto')).codes).toEqual(
+      expect.arrayContaining(['session-code-unchecked', 'scan-unfinished'])
+    );
+  });
+});
+
+describe('a check for computed code in a chat-written script that throws', () => {
+  beforeAll(() => chatWrote('push.sh', 'git push --force origin main\n'));
+
+  it.each(CELLS)('asks once in $mode mode under the $profile profile', async ({ profile, mode }) => {
+    host.computedCheckThrows = true;
+    const { verdict, codes, prompt } = await decided('./push.sh', profile, mode, { saved: true });
+    expect(verdict).toBe('ask');
+    expect(codes).toContain('scan-unfinished');
+    expect(prompt.allowOnce).toBe(true);
+  });
+});
+
+describe('a chat-written script that does not parse', () => {
+  beforeAll(() => chatWrote('unparsed.sh', SCRIPTS['unparsed.sh']));
+
+  it.each(['guard', 'none'] as const)('is decided as unread contents under the %s profile', async profile => {
+    const auto = await decided('./unparsed.sh', profile, 'auto');
+    expect(auto.verdict).toBe('ask');
+    expect(auto.codes).toContain('session-code-unchecked');
+    expect(auto.codes).not.toContain('scan-unfinished');
+    expect(auto.prompt.allowOnce).toBeUndefined();
+    expect((await decided('./unparsed.sh', profile, 'full')).verdict).toBe('allow');
+  });
+});
+
+describe.each(['times-out', 'throws'] as const)('a linked-folder rescan that %s', outcome => {
+  // Outside the temp folder, which a command may reach without leaving the project.
+  let folder: string;
+  const linked = (): Held => ({ linkedRoots: [folder] });
+  const command = (): string => `cat ${join(folder, 'notes.txt')}`;
+  beforeAll(async () => {
+    folder = await realpath(await mkdtempOutsideTemp('b4m-linked-'));
+    await writeFile(join(folder, 'notes.txt'), 'x\n');
+  });
+  afterAll(() => rm(folder, { recursive: true, force: true }));
+
+  it.each(CELLS)('asks once in $mode mode under the $profile profile', async ({ profile, mode }) => {
+    for (const saved of [false, true]) {
+      host.scan = outcome;
+      host.only = 'linked';
+      const { verdict, codes, prompt } = await decided(command(), profile, mode, { ...linked(), saved });
+      expect({ saved, verdict }).toEqual({ saved, verdict: 'ask' });
+      expect(codes).toContain('scan-unfinished');
+      expect(prompt.allowOnce).toBe(true);
+    }
+  });
+
+  it.each(PROFILES)('is not settled by an earlier chat answer under the %s profile', async profile => {
+    const gate = new ApprovalGate();
+    const earlier = await decided(command(), profile, 'ask', { ...linked(), gate });
+    await allowInChat(gate, earlier.prompt);
+    expect((await decided(command(), profile, 'ask', { ...linked(), gate })).verdict).toBe('allow');
+
+    host.scan = outcome;
+    host.only = 'linked';
+    for (const mode of MODES) {
+      expect((await decided(command(), profile, mode, { ...linked(), gate })).verdict).toBe('ask');
+    }
+  });
+});
+
 describe('a scan that finishes', () => {
+  it.each(MODES)('adds no ask for a read of a linked folder in %s mode', async mode => {
+    const folder = await realpath(await mkdtempOutsideTemp('b4m-linked-'));
+    const read = await decided(`cat ${join(folder, 'notes.txt')}`, 'none', mode, { linkedRoots: [folder] });
+    expect(read.codes).not.toContain('scan-unfinished');
+    await rm(folder, { recursive: true, force: true });
+  });
+
   it.each(PROFILES)('does not carry the unfinished reason under the %s profile', async profile => {
     for (const command of COMMANDS) {
       expect((await decided(command, profile, 'auto')).codes).not.toContain('scan-unfinished');
