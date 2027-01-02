@@ -93,9 +93,12 @@ export function isOutsideSandboxShell(name: string, prompt: ApprovalPrompt | und
   return (
     CLAUDE_CODE_TOOLS.Bash.tools.includes(name) &&
     prompt?.sandboxed !== true &&
-    // A failed script check can only ever be allowed once (see COVER in decide.ts), and session code whose contents
-    // the scan could not clear is answered call by call (shellTools.ts `sessionBodyReasons`).
-    !(prompt?.reasonCodes?.some(code => code === 'script-unchecked' || code === 'session-code-unchecked') ?? false) &&
+    // A saved sandbox rule cannot settle an incomplete inspection or a separate concern.
+    !(
+      prompt?.reasonCodes?.some(
+        code => code === 'script-unchecked' || code === 'session-code-unchecked' || code === 'session-code-sensitive'
+      ) ?? false
+    ) &&
     (prompt?.effects?.some(effect => effect === 'escape' || effect === 'session-code-outside') ?? false)
   );
 }
