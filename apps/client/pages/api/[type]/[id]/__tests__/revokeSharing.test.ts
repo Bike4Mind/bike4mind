@@ -188,3 +188,13 @@ describe('/api/[type]/[id]/revokeSharing - live subscriptions', () => {
     ]);
   });
 });
+
+describe('/api/[type]/[id]/revokeSharing - response', () => {
+  it('returns a session without its server-owned fields', async () => {
+    mockRevoke.mockResolvedValueOnce({ id: 's1', ownerPinnedFileIds: ['f1'] });
+    const { req, res } = request({ type: 'sessions', id: 's1' }, { userId: 'u2' });
+    await mockRefs.useHandler!(req, res);
+
+    expect(res._getJSONData()).toEqual({ id: 's1' });
+  });
+});

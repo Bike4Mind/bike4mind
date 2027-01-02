@@ -14,6 +14,7 @@ describe('forgetNotebookFiles', () => {
     const ownList = fabFileKeys.ownList({ search: '', filters: {}, sort: 'asc', sortField: 'createdAt' });
     const dropped = [
       [fabFileKeys.ownBySession('left'), [attachment, mine]],
+      [fabFileKeys.sessionListing('left', ['attachment']), { files: [attachment], omittedCount: 1 }],
       [fabFileKeys.quest('q1'), { files: [attachment], omittedCount: 0 }],
       [fabFileKeys.doc('attachment'), attachment],
     ] as const;

@@ -664,6 +664,17 @@ const ShareDocumentModal = ({ id, onClose, type, open, name, users, ownerId, fil
           >
             Share {type === InviteType.Session ? 'Notebook' : type} - {displayName}
           </Typography>
+          {type === InviteType.Session && (!ownerId || ownerId === currentUser?.id) && (
+            <Typography
+              level="body-sm"
+              sx={{ mt: -1.5, mb: 2, color: 'text.secondary' }}
+              data-testid="share-modal-files-note"
+            >
+              {isBulkSharing
+                ? 'People you share with can open the files you added to these notebooks.'
+                : 'People you share with can open the files you added to this notebook.'}
+            </Typography>
+          )}
         </Box>
 
         <Box data-testid="share-modal-body" sx={{ minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>

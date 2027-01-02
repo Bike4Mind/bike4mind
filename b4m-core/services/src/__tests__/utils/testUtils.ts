@@ -225,6 +225,7 @@ export const createMockSessionRepository = (): MockedObject<ISessionRepository> 
     updateWithUpdateAccess: vi.fn(),
     addKnowledgeIdsWithUpdateAccess: vi.fn(),
     removeKnowledgeIdsWithUpdateAccess: vi.fn(),
+    addReplacementKnowledgeId: vi.fn(),
     upsertByOpenaiConversationId: vi.fn() as MockedFunction<ISessionRepository['upsertByOpenaiConversationId']>,
     upsertByClaudeConversationId: vi.fn() as MockedFunction<ISessionRepository['upsertByClaudeConversationId']>,
     search: vi.fn(),

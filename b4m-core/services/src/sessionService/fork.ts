@@ -124,6 +124,7 @@ export const forkSession = async (userId: string, parameters: ForkSessionParamet
     adapters,
     {
       knowledgeIdsFromSourceSession: true,
+      sourceOwnerPinnedFileIds: session.ownerPinnedFileIds,
       userSetFields: userSetSessionFields(session, adapters.workspaceSessionSettings, session.userSetFields),
     }
   );

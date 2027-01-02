@@ -26,14 +26,11 @@ import {
 } from '@bike4mind/utils/retrievalExclusion';
 import { z } from 'zod';
 import { Logger } from '@bike4mind/observability';
-import { usableSessionIds } from '../utils/objectIds';
+import { canonicalId, usableSessionIds } from '../utils/objectIds';
 import * as projectService from '../projectService';
 import { deriveRetrievalTagsFromFiles, type DeriveRetrievalTagsAdapters } from './deriveRetrievalTags';
 import { resolveLakeScopeForcedRetrieval } from './resolveLakeScopeForcedRetrieval';
-import {
-  filterAccessibleKnowledgeIds,
-  type FilterAccessibleKnowledgeIdsAdapters,
-} from './filterAccessibleKnowledgeIds';
+import { checkKnowledgeIdAccess, type FilterAccessibleKnowledgeIdsAdapters } from './filterAccessibleKnowledgeIds';
 
 const createSessionParametersSchema = z.object({
   name: z.string(),
@@ -147,6 +144,8 @@ export interface CreateSessionOptions {
    * access filter would drop the source's lake files. Export still re-checks access on the copy.
    */
   knowledgeIdsFromSourceSession?: boolean;
+  /** The source's `ownerPinnedFileIds`, passed by a copy path only when the caller owns the source. */
+  sourceOwnerPinnedFileIds?: string[];
   /**
    * Where the session is being created, resolved by the route from how the request authenticated
    * (see resolveSessionOrigin in apps/client). An option, not a parameter: the parameters are
@@ -181,9 +180,14 @@ export const createSession = async (
   // does NOT pass through here - the read-side guards still carry rows it produces.
   const dropLogger = adapters.logger ?? Logger.globalInstance;
   const usableKnowledgeIds = usableSessionIds(rawKnowledgeIds, 'knowledge', dropLogger);
-  const knowledgeIds = options.knowledgeIdsFromSourceSession
-    ? usableKnowledgeIds
-    : await filterAccessibleKnowledgeIds(user, usableKnowledgeIds, adapters);
+  // The creator owns the session, so what they supplied and could read is marked as their pin.
+  const { kept: knowledgeIds, verified } = options.knowledgeIdsFromSourceSession
+    ? { kept: usableKnowledgeIds, verified: [] }
+    : await checkKnowledgeIdAccess(user, usableKnowledgeIds, adapters);
+  const sourceMarks = new Set((options.sourceOwnerPinnedFileIds ?? []).map(canonicalId));
+  const ownerPinnedFileIds = options.knowledgeIdsFromSourceSession
+    ? knowledgeIds.map(canonicalId).filter(id => sourceMarks.has(id))
+    : verified.map(canonicalId);
   const agentIds = usableSessionIds(rawAgentIds, 'agent', dropLogger);
 
   // Explicit wins: a caller that already resolved a lake (resolveLakeSessionDefaults) or hand-set
@@ -250,6 +254,7 @@ export const createSession = async (
     userId: user.id,
     retentionOrganizationId: await adapters.resolveRetentionOrganization?.(user, organizationId),
     knowledgeIds,
+    ...(ownerPinnedFileIds.length ? { ownerPinnedFileIds } : {}),
     artifactIds,
     agentIds: authorizedAgentIds,
     firstCreated: new Date(),

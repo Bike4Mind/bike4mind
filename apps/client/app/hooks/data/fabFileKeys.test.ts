@@ -21,6 +21,13 @@ describe('fabFileKeys parity with pre-registry literals', () => {
     const params = { search: 'x', filters: {}, sort: 'asc', sortField: 'createdAt' };
     expect(fabFileKeys.ownList(params)).toEqual(['fabFiles', 'own', params]);
     expect(fabFileKeys.ownBySession('s1')).toEqual(['fabFiles', 'own', { sessionId: 's1' }]);
+    expect(fabFileKeys.sessionListing('s1', ['a', 'b'])).toEqual([
+      'fabFiles',
+      'own',
+      { sessionId: 's1' },
+      'listing',
+      'a,b',
+    ]);
     expect(fabFileKeys.questAll).toEqual(['fabFiles', 'quest']);
     expect(fabFileKeys.quest('q1')).toEqual(['fabFiles', 'quest', 'q1']);
     expect(fabFileKeys.starredIds).toEqual(['fabFiles', 'starred']);

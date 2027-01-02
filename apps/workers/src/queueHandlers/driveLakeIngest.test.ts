@@ -36,7 +36,7 @@ const h = vi.hoisted(() => ({
   fabFileFindById: vi.fn(),
   pushTagsByFabFileId: vi.fn(),
   sessionsWithKnowledgeId: vi.fn(),
-  sessionUpdate: vi.fn(),
+  sessionReplace: vi.fn(),
   deleteFabFile: vi.fn(),
   changeStorageSize: vi.fn(),
   incrementCurrentStorage: vi.fn(),
@@ -136,7 +136,7 @@ vi.mock('@bike4mind/database', () => ({
     clearSources: h.clearSkipSources,
     pruneMissing: h.pruneMissingSkips,
   },
-  sessionRepository: { findAllWithKnowledgeId: h.sessionsWithKnowledgeId, update: h.sessionUpdate },
+  sessionRepository: { findAllWithKnowledgeId: h.sessionsWithKnowledgeId, addReplacementKnowledgeId: h.sessionReplace },
   userRepository: { findById: h.userRepoFindById },
   orgGoogleDriveConnectionRepository: {
     findById: h.connFindById,
@@ -349,7 +349,7 @@ describe('driveLakeIngest consumer', () => {
     // Default: no other lake holds the copy, so the retire is free to delete it outright.
     h.findOtherLakeClaims.mockResolvedValue({ metaTagNames: [], prefixArmLakes: [] });
     h.sessionsWithKnowledgeId.mockResolvedValue([]);
-    h.sessionUpdate.mockImplementation(async () => void h.timeline.push('session-link'));
+    h.sessionReplace.mockImplementation(async () => void h.timeline.push('session-link'));
     h.pushTagsByFabFileId.mockImplementation(async () => void h.timeline.push('push-tags'));
     h.userSave.mockResolvedValue(undefined);
     h.changeStorageSize.mockResolvedValue(undefined);
@@ -860,7 +860,7 @@ describe('driveLakeIngest consumer', () => {
     expect(h.incrementCurrentStorage).not.toHaveBeenCalled();
     // Nothing is carried over either: the copy survives holding its own links and tags, so attaching
     // the replacement alongside it would put the same document in a notebook twice.
-    expect(h.sessionUpdate).not.toHaveBeenCalled();
+    expect(h.sessionReplace).not.toHaveBeenCalled();
     expect(h.pushTagsByFabFileId).not.toHaveBeenCalled();
     // The replacement is still ingested - lake A is up to date either way.
     expect(h.createFabFile).toHaveBeenCalledWith(
@@ -936,7 +936,7 @@ describe('driveLakeIngest consumer', () => {
     expect(h.incrementCurrentStorage).not.toHaveBeenCalled();
     // Same as the other-lake branch: the copy survives holding its own links and tags, so carrying
     // them onto the replacement would put the same document in a notebook twice.
-    expect(h.sessionUpdate).not.toHaveBeenCalled();
+    expect(h.sessionReplace).not.toHaveBeenCalled();
     expect(h.pushTagsByFabFileId).not.toHaveBeenCalled();
     // Lake A still gets the fresh copy.
     expect(h.createFabFile).toHaveBeenCalledWith(
@@ -1000,7 +1000,7 @@ describe('driveLakeIngest consumer', () => {
     expect(h.deleteFabFile).toHaveBeenCalledWith('user1', { id: 'ff-older' }, expect.anything());
     // The newest copy is what supersedes the duplicate, so it inherits the duplicate's notebook link
     // instead of the notebook silently losing the document.
-    expect(h.sessionUpdate).toHaveBeenCalledWith({ id: 'nb1', knowledgeIds: ['ff-older', 'ff-newest'] });
+    expect(h.sessionReplace).toHaveBeenCalledWith('nb1', 'ff-older', 'ff-newest');
     // Nothing was edited, so no re-ingest - and the "nothing to ingest" exit still settles what the
     // duplicate retire changed: the reclaimed bytes and the lake's stats.
     expect(h.batchCreate).not.toHaveBeenCalled();
@@ -1216,7 +1216,7 @@ describe('driveLakeIngest consumer', () => {
     await run();
 
     expect(h.deleteFabFile).toHaveBeenCalledWith('user1', { id: 'ff-d2' }, expect.anything());
-    expect(h.sessionUpdate).not.toHaveBeenCalled();
+    expect(h.sessionReplace).not.toHaveBeenCalled();
     expect(h.pushTagsByFabFileId).not.toHaveBeenCalled();
   });
 
@@ -2550,8 +2550,8 @@ describe('driveLakeIngest consumer', () => {
 
     // Every notebook that held the doc now points at the fresh copy. The retired id is still listed
     // here because deleteFabFile is what removes it, in the very next write.
-    expect(h.sessionUpdate).toHaveBeenCalledWith({ id: 'nb1', knowledgeIds: ['ff-old', 'other-file', 'ff1'] });
-    expect(h.sessionUpdate).toHaveBeenCalledWith({ id: 'nb2', knowledgeIds: ['ff-old', 'ff1'] });
+    expect(h.sessionReplace).toHaveBeenCalledWith('nb1', 'ff-old', 'ff1');
+    expect(h.sessionReplace).toHaveBeenCalledWith('nb2', 'ff-old', 'ff1');
     // Tags keep the strength a human gave them, so they are pushed grouped by it rather than flattened.
     expect(h.pushTagsByFabFileId).toHaveBeenCalledWith('ff1', ['q3-review', 'legal'], 7);
     expect(h.pushTagsByFabFileId).toHaveBeenCalledWith('ff1', ['urgent'], 3);

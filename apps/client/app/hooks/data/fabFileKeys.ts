@@ -44,6 +44,9 @@ export const fabFileKeys = {
   ownList: (params: { search: string; filters: FabFileListFilters; sort: string; sortField: string }) =>
     ['fabFiles', 'own', params] as const,
   ownBySession: (sessionId: string) => ['fabFiles', 'own', { sessionId }] as const,
+  /** A notebook list with its omitted count; `ownBySession` is its invalidation prefix. */
+  sessionListing: (sessionId: string, pinnedIds: string[]) =>
+    ['fabFiles', 'own', { sessionId }, 'listing', pinnedIds.join(',')] as const,
   /** Prefix covering every `quest` entry. */
   questAll: ['fabFiles', 'quest'] as const,
   quest: (questId: string) => ['fabFiles', 'quest', questId] as const,

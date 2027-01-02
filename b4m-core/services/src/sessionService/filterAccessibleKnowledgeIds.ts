@@ -19,8 +19,15 @@ export const filterAccessibleKnowledgeIds = async (
   user: IUserDocument,
   ids: string[],
   adapters: FilterAccessibleKnowledgeIdsAdapters
-): Promise<string[]> => {
-  if (ids.length === 0) return ids;
+): Promise<string[]> => (await checkKnowledgeIdAccess(user, ids, adapters)).kept;
+
+/** As filterAccessibleKnowledgeIds, also naming the ids proven readable (an outage keeps unproven ones). */
+export const checkKnowledgeIdAccess = async (
+  user: IUserDocument,
+  ids: string[],
+  adapters: FilterAccessibleKnowledgeIdsAdapters
+): Promise<{ kept: string[]; verified: string[] }> => {
+  if (ids.length === 0) return { kept: ids, verified: ids };
   const logger = adapters.logger ?? Logger.globalInstance;
 
   const lakeAccess = adapters.resolveAttachmentLakeAccess
@@ -37,7 +44,7 @@ export const filterAccessibleKnowledgeIds = async (
   );
   const accessible = new Set(files.map(f => f.id));
   const unresolved = ids.filter(id => !accessible.has(id));
-  if (unresolved.length === 0) return ids;
+  if (unresolved.length === 0) return { kept: ids, verified: ids };
 
   // An outage cannot prove an id foreign, and dropping it would silently detach a lake file the
   // caller just attached. Kept; readers of knowledgeIds (export, listBySession) re-check access
@@ -47,7 +54,7 @@ export const filterAccessibleKnowledgeIds = async (
       userId: user.id,
       unresolved,
     });
-    return ids;
+    return { kept: ids, verified: ids.filter(id => accessible.has(id)) };
   }
 
   logger.warn('filterAccessibleKnowledgeIds: dropping knowledge ids not accessible to the caller', {
@@ -55,5 +62,6 @@ export const filterAccessibleKnowledgeIds = async (
     refused: unresolved,
   });
   const refused = new Set(unresolved);
-  return ids.filter(id => !refused.has(id));
+  const kept = ids.filter(id => !refused.has(id));
+  return { kept, verified: kept };
 };

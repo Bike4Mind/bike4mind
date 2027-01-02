@@ -7,7 +7,7 @@ import { fabFileKeys } from './fabFileKeys';
  * without it stay. Call once the user has left, or the page refetches them.
  */
 export const forgetNotebookFiles = (queryClient: QueryClient, sessionId: string) => {
-  queryClient.removeQueries({ queryKey: fabFileKeys.ownBySession(sessionId), exact: true });
+  queryClient.removeQueries({ queryKey: fabFileKeys.ownBySession(sessionId) });
   // Per-message lists do not say which notebook they belong to. Other notebooks just refetch theirs.
   queryClient.removeQueries({ queryKey: fabFileKeys.questAll });
   queryClient.removeQueries({

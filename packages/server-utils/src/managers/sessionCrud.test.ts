@@ -122,6 +122,10 @@ vi.mock('@bike4mind/observability', () => ({
   Logger: { log: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
 
+const resolveSender = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/services/fabFileService/attachmentSender', () => ({ resolveAttachmentSender: resolveSender }));
+vi.mock('@bike4mind/database/models/content/QuestModel', () => ({ questRepository: {} }));
+
 vi.mock('../dataLakes/attachmentLakeAccess', () => ({
   createAttachmentLakeAccess: createAttachmentLakeAccessSpy,
 }));
@@ -353,6 +357,20 @@ describe('sessionCrud', () => {
       expect(result.session).toBe(updated);
     });
 
+    it.each([
+      ['marks a pin no one else named', 'user-1', 'user-1', true],
+      ['does not mark a file another sender named', 'user-1', undefined, false],
+      ["does not mark a pin on someone else's notebook", 'user-2', 'user-1', false],
+    ])('%s', async (_name, ownerId, sender, markOwnerPins) => {
+      resolveSender.mockResolvedValue(sender);
+      sessionRepoFindByIdAndUserId.mockResolvedValueOnce({ id: OWNED_ID, userId: ownerId });
+      updateSessionService.mockResolvedValueOnce({ id: OWNED_ID });
+
+      await getOrCreateSession({ sessionId: OWNED_ID, messageFileIds: ['f1'], user, logger });
+
+      expect(updateSessionService.mock.calls[0][3]).toEqual({ markOwnerPins });
+    });
+
     it('does not write when fabFileIds adds nothing or is omitted', async () => {
       SessionModelMock.findOne.mockResolvedValueOnce({ id: EXISTING_ID, knowledgeIds: ['a'] });
       await getOrCreateSession({
@@ -381,7 +399,8 @@ describe('sessionCrud', () => {
         expect.objectContaining({
           resolveLakeAccess: expect.any(Function),
           resolveAttachmentLakeAccess: expect.any(Function),
-        })
+        }),
+        { markOwnerPins: false }
       );
     });
 

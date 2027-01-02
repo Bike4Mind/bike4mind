@@ -167,6 +167,7 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
     firstCreated: { type: Date, required: true },
     language: { type: String, required: false },
     knowledgeIds: [{ type: String, required: false }],
+    ownerPinnedFileIds: { type: [String], default: undefined },
     artifactIds: [{ type: String, required: false }],
     toolIds: [{ type: String, required: false }],
     agentIds: [{ type: String, required: false }],
@@ -368,6 +369,13 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
   }
 );
 
+/** Marks are stored lowercase, as `knowledgeIds` can hold an ObjectId in either hex case. */
+const canonicalPinId = (id: string) => (mongoose.isObjectIdOrHexString(id) ? id.toLowerCase() : id);
+
+const pullPinned = (fabFileIds: string[]) => ({
+  $pull: { knowledgeIds: { $in: fabFileIds }, ownerPinnedFileIds: { $in: fabFileIds.map(canonicalPinId) } },
+});
+
 export class SessionRepository extends BaseRepository<ISessionDocument> implements ISessionRepository {
   shareable: ISessionRepository['shareable'];
   /**
@@ -391,6 +399,30 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     this.shareable = extensions.shareable;
     this.questModel = extensions.questModel;
     this.ctx = null;
+  }
+
+  // `ownerPinnedFileIds` is never `$set` by an update, and a replaced `knowledgeIds` drops the marks that left it.
+  protected async _plainUpdate<D = ISessionDocument>(
+    idFilter: Record<string, unknown>,
+    data: Record<string, unknown>,
+    options?: Record<string, unknown>,
+    extraOps?: Record<string, unknown>
+  ): Promise<D | null> {
+    const { ownerPinnedFileIds: _marks, ...writable } = data;
+    const prune = Array.isArray(writable.knowledgeIds)
+      ? { $pull: { ownerPinnedFileIds: { $nin: writable.knowledgeIds.map(id => canonicalPinId(String(id))) } } }
+      : undefined;
+    return super._plainUpdate<D>(idFilter, writable, options, prune ? { ...extraOps, ...prune } : extraOps);
+  }
+
+  protected async _versionedUpdate<D = ISessionDocument>(
+    idFilter: Record<string, unknown>,
+    data: Record<string, unknown>,
+    options?: Record<string, unknown>
+  ): Promise<D | null> {
+    // No caller replaces `knowledgeIds` through the guarded path, so only the direct write is refused.
+    const { ownerPinnedFileIds: _marks, ...writable } = data;
+    return super._versionedUpdate<D>(idFilter, writable, options);
   }
 
   async search(
@@ -475,7 +507,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     user: Pick<IUserDocument, 'id' | 'groups'>,
     data: Partial<Omit<ISessionDocument, 'knowledgeIds'>> & { id: string },
     knowledgeIds: string[],
-    opts?: { includeGlobalWrite?: boolean }
+    opts?: { includeGlobalWrite?: boolean; ownerPinnedFileIds?: string[] }
   ): Promise<ISessionDocument | null> {
     // `knowledgeIds` is written by the `$addToSet` below, so it must not also reach the `$set` - a
     // hydrated doc passes the parameter type structurally. `__v` is stripped by _plainUpdate.
@@ -485,7 +517,14 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       { _id: convertId(id), deletedAt: null, $or: updateAccessArms(user, opts) },
       setData as Record<string, unknown>,
       undefined,
-      { $addToSet: { knowledgeIds: { $each: knowledgeIds } } }
+      {
+        $addToSet: {
+          knowledgeIds: { $each: knowledgeIds },
+          ...(opts?.ownerPinnedFileIds?.length && {
+            ownerPinnedFileIds: { $each: opts.ownerPinnedFileIds.map(canonicalPinId) },
+          }),
+        },
+      }
     );
   }
 
@@ -503,7 +542,23 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       { _id: convertId(id), deletedAt: null, $or: updateAccessArms(user, opts) },
       setData as Record<string, unknown>,
       undefined,
-      { $pull: { knowledgeIds: { $in: knowledgeIds } } }
+      { $pull: { knowledgeIds: { $in: knowledgeIds }, ownerPinnedFileIds: { $in: knowledgeIds.map(canonicalPinId) } } }
+    );
+  }
+
+  /** Attaches the copy superseding `retiredId`, carrying the owner's mark with it in the same write. */
+  async addReplacementKnowledgeId(sessionId: string, retiredId: string, replacementId: string) {
+    if (!mongoose.isObjectIdOrHexString(sessionId)) return;
+    const marked = await this.sessionModel.updateOne(
+      { _id: sessionId, ownerPinnedFileIds: canonicalPinId(retiredId) },
+      { $addToSet: { knowledgeIds: replacementId, ownerPinnedFileIds: canonicalPinId(replacementId) } },
+      { runValidators: true }
+    );
+    if (marked.matchedCount > 0) return;
+    await this.sessionModel.updateOne(
+      { _id: sessionId },
+      { $addToSet: { knowledgeIds: replacementId } },
+      { runValidators: true }
     );
   }
 
@@ -690,10 +745,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
   }
   async pullKnowledgeIds(fabFileIds: string[]) {
     if (fabFileIds.length === 0) return 0;
-    const result = await this.sessionModel.updateMany(
-      { knowledgeIds: { $in: fabFileIds } },
-      { $pull: { knowledgeIds: { $in: fabFileIds } } }
-    );
+    const result = await this.sessionModel.updateMany({ knowledgeIds: { $in: fabFileIds } }, pullPinned(fabFileIds));
     return result.modifiedCount;
   }
   async pullKnowledgeIdsFromSession(sessionId: string, fabFileIds: string[]) {
@@ -702,7 +754,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     // timestamps are not bumped (which would reorder it in the session list).
     const result = await this.sessionModel.updateOne(
       { _id: sessionId, knowledgeIds: { $in: fabFileIds } },
-      { $pull: { knowledgeIds: { $in: fabFileIds } } }
+      pullPinned(fabFileIds)
     );
     return result.modifiedCount > 0;
   }
@@ -711,7 +763,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     // `deletedAt: null` puts this on the (deletedAt, userId, lastUpdated) index and skips deleted notebooks.
     const result = await this.sessionModel.updateMany(
       { deletedAt: null, userId: { $in: userIds }, knowledgeIds: { $in: fabFileIds } },
-      { $pull: { knowledgeIds: { $in: fabFileIds } } }
+      pullPinned(fabFileIds)
     );
     return result.modifiedCount;
   }

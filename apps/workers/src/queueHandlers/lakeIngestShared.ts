@@ -91,9 +91,8 @@ export function createLakeIngestRetirer(ctx: LakeIngestRetirerContext) {
     // retired id out of `knowledgeIds`, so an entry appended here survives that same write.
     const attached = await sessionRepository.findAllWithKnowledgeId(retiredCopy.id);
     for (const notebook of attached) {
-      const knowledgeIds = notebook.knowledgeIds ?? [];
-      if (knowledgeIds.includes(replacementFabFileId)) continue;
-      await sessionRepository.update({ id: notebook.id, knowledgeIds: [...knowledgeIds, replacementFabFileId] });
+      if (notebook.knowledgeIds?.includes(replacementFabFileId)) continue;
+      await sessionRepository.addReplacementKnowledgeId(notebook.id, retiredCopy.id, replacementFabFileId);
     }
 
     // Tags are membership, not content, so none carry over - a carried tag could otherwise enrol the

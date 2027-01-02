@@ -160,6 +160,7 @@ export const cloneSession = async (
   const cloneParams = stripSurfaceOwnedFields(buildCloneSession, adapters.workspaceSessionSettings, ownedFieldsSource);
   const clonedSession = await createSession(user, cloneParams, adapters, {
     knowledgeIdsFromSourceSession: true,
+    sourceOwnerPinnedFileIds: isOwner ? session.ownerPinnedFileIds : undefined,
     userSetFields: userSetSessionFields(
       session,
       adapters.workspaceSessionSettings,
